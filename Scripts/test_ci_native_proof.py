@@ -52,10 +52,17 @@ def fixture(sha, head, base, digest, shards=len(SHARDS)):
             job.update(conclusion="failure", steps=[dict(name=proof.CONSUMERS[name], conclusion="failure")])
         jobs.append(job)
     jobs.append(dict(next(j for j in jobs if j["name"] == "release-build"), run_attempt=2))
-    return dict(run=run, previous=previous, jobs=[dict(total_count=len(jobs), jobs=jobs)],
+    return dict({"attempt-1": previous}, run=run, jobs=[dict(total_count=len(jobs), jobs=jobs)],
                 artifact={"id": 9, "digest": "sha256:" + digest}, manifest={"logic": {"version": IMAGE[1], "build": IMAGE[2]}},
                 combined=dict(sha=sha, repository=run["repository"].copy(), statuses=[status]),
                 statuses=[dict(status, creator=creator), start])
+
+
+def successful(data):
+    data["attempt-1"]["conclusion"] = "success"
+    for job in data["jobs"][0]["jobs"]:
+        job.update(conclusion="success", steps=[], runner_id=57, runner_name="hosted")
+    return data
 
 
 def write(work, data):
@@ -165,11 +172,11 @@ class NativeProof(unittest.TestCase):
     def test_status_artifact_release_and_attempt_mismatches_require_a_new_run(self):
         for path, value in (
             ("combined.sha", "e" * 40), ("combined.repository.full_name", "other/repo"),
-            ("previous.repository.full_name", "other/repo"),
-            ("previous.id", 99), ("previous.run_attempt", 0), ("previous.status", "queued"),
-            ("previous.head_sha", "d" * 40), ("previous.conclusion", "cancelled"),
-            ("previous.path", ".github/workflows/other.yml"), ("previous.updated_at", at(14)),
-            ("previous.updated_at", at(41)), ("previous.run_started_at", at(16)),
+            ("attempt-1.repository.full_name", "other/repo"),
+            ("attempt-1.id", 99), ("attempt-1.run_attempt", 0), ("attempt-1.status", "queued"),
+            ("attempt-1.head_sha", "d" * 40), ("attempt-1.conclusion", "cancelled"),
+            ("attempt-1.path", ".github/workflows/other.yml"), ("attempt-1.updated_at", at(14)),
+            ("attempt-1.updated_at", at(41)), ("attempt-1.run_started_at", at(16)),
             ("statuses.0.creator.id", 33), ("statuses.0.creator.login", "someone"),
             ("statuses.0.id", 999), ("statuses.0.state", "failure"), ("statuses.0.context", "other"),
             ("statuses.0.description", "Native PASS"), ("statuses.0.target_url", "wrong"),
@@ -262,7 +269,7 @@ PY
       fi
       reply=run ;;
     "GET repos/$REPO/actions/runs/7/attempts/2") reply=run ;;
-    "GET repos/$REPO/actions/runs/7/attempts/1") reply=previous ;;
+    "GET repos/$REPO/actions/runs/7/attempts/1") reply=attempt-1 ;;
     "GET repos/$REPO/actions/runs/7/jobs?"*) reply=jobpage ;;
     "GET repos/$REPO/actions/runs/7/artifacts?"*) reply=artifacts ;;
     "GET repos/$REPO/actions/artifacts/9/zip")
@@ -353,7 +360,7 @@ git() {
         def invoke(race="no", merge=sha, response="lost", reuse=True):
             args = ["/bin/bash", scripts / "ci-native-qualify.sh", merge, "7", candidate]
             if reuse:
-                args.append("--reuse-only")
+                args.append("--reuse-only" if reuse is True else reuse)
             return subprocess.run(args, cwd=candidate, env={"PATH": os.environ["PATH"],
                                   "HOME": str(self.root / "different-home"), "RESPONSE": response,
                                   "FIXTURE": str(self.root), "PYTHONPATH": str(candidate), "RACE": race},
@@ -362,6 +369,179 @@ git() {
         return SimpleNamespace(invoke=invoke, post=self.root / "post", settings=settings, data=data,
                                sha=sha, directory=directory, git=git, candidate=candidate, workflow=workflow,
                                base=base, digest=digest, target=target, message=message)
+
+    def test_reissue_for_a_retry_and_read_only_verification_after_success(self):
+        publisher = self.publisher()
+        data = publisher.data
+        successful(data)
+        write(self.root, data)
+        self.assertEqual(publisher.invoke(reuse="--verify-pass=2").returncode, 76)
+        self.assertFalse(publisher.post.exists())
+        done = publisher.invoke(reuse="--reuse-pass=2")
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertIn(publisher.message, publisher.post.read_text())
+        self.assertFalse((self.root / "live").exists())
+        publisher.post.unlink()
+        data["run"].update(status="completed", conclusion="success", updated_at=at(55))
+        write(self.root, data)
+        done = publisher.invoke(reuse="--verify-pass=2")
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertFalse(publisher.post.exists() or (self.root / "live").exists())
+
+        # Repeat with a receipt actually reissued on the completed attempt.
+        page = data["jobpage"]
+        page["jobs"].extend([dict(job, run_attempt=2) for job in page["jobs"]
+                             if job["run_attempt"] == 1 and job["name"] != "release-build"])
+        page["total_count"] = len(page["jobs"])
+        latest = dict(data["ack"], created_at=at(45))
+        data["statuses"].insert(0, latest)
+        data["combined"]["statuses"] = [latest]
+        write(self.root, data)
+        done = publisher.invoke(reuse="--verify-pass=2")
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertFalse(publisher.post.exists() or (self.root / "live").exists())
+
+    def finish_recovery(self, data, attempt=2):
+        data["run"].update(run_attempt=attempt, status="completed", conclusion="success", updated_at=at(55))
+        data[f"attempt-{attempt}"] = data["run"].copy()
+        page = data["jobs"][0]
+        retries = [dict(job, run_attempt=attempt, conclusion="success", steps=[], runner_id=57)
+                   for job in page["jobs"] if job["conclusion"] != "success"]
+        page["jobs"].extend(retries)
+        page["total_count"] = len(page["jobs"])
+        original = data["statuses"][0]
+        latest = dict(original, id=41, created_at=at(45),
+                      description=original["description"].replace("a=1 ", f"a={attempt} "),
+                      target_url=original["target_url"][:-1] + str(attempt))
+        data["statuses"].insert(0, latest)
+        data["combined"]["statuses"] = [latest]
+
+    def test_completed_capacity_recovery_verifies_read_only(self):
+        publisher = self.publisher()
+        done = publisher.invoke(response="full", reuse="--reuse-only")
+        self.assertEqual(done.returncode, 0, done.stderr)
+        publisher.post.unlink()
+        self.finish_recovery(publisher.data)
+        write(self.root, publisher.data)
+        done = publisher.invoke(reuse="--verify-pass=2")
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertFalse(publisher.post.exists() or (self.root / "live").exists())
+
+    def test_completed_capacity_recovery_rejects_real_failures_and_missing_retries(self):
+        self.finish_recovery(self.data)
+        self.check(self.data, expected=None)
+        for number, name, mutation in (
+                (1, "test-shards (1)", {"runner_id": 57}),
+                (1, "test-shards (0)", {"conclusion": "failure"}),
+                (1, "native-logic-e2e", {"steps": [{"name": "Real failure", "conclusion": "failure"}]}),
+                (2, "native-logic-e2e", {"conclusion": "failure"}),
+                (2, "test-shards (1)", {"conclusion": "failure"}),
+                (2, "test-shards (1)", None)):
+            changed = copy.deepcopy(self.data)
+            page = changed["jobs"][0]
+            job = next(j for j in page["jobs"] if j["run_attempt"] == number and j["name"] == name)
+            if mutation:
+                job.update(mutation)
+            else:
+                page["jobs"].remove(job)
+                page["total_count"] -= 1
+            with self.subTest(number=number, name=name, mutation=mutation), self.assertRaises(ValueError):
+                self.check(changed, expected=None)
+
+    def test_capacity_cancellation_alone_cannot_supply_a_pass(self):
+        with self.assertRaises(ValueError):
+            self.check(self.data, expected=None)
+        self.data["run"].update(status="completed", conclusion="success")
+        with self.assertRaises(ValueError):
+            self.check(self.data, expected=None)
+
+    def test_completed_capacity_recovery_requires_immediate_reissue(self):
+        self.finish_recovery(self.data, attempt=3)
+        write(self.root, self.data)
+        with self.assertRaises(ValueError):
+            proof.check(self.root, self.sha, 7, 3, IMAGE)
+
+    def test_carried_receipt_cannot_hide_failed_current_consumer(self):
+        data = successful(self.data)
+        data["run"].update(status="completed", conclusion="success")
+        page = data["jobs"][0]
+        consumer = next(job for job in page["jobs"] if job["name"] == "native-logic-e2e")
+        page["jobs"].append(dict(consumer, run_attempt=2, conclusion="failure"))
+        page["total_count"] += 1
+        with self.assertRaises(ValueError):
+            self.check(data, expected=None)
+
+    def test_only_successful_attempts_and_native_jobs_can_supply_a_pass(self):
+        data = successful(self.data)
+        self.check(data, expected=None)
+        for conclusion in ("failure", "cancelled", "timed_out"):
+            changed = copy.deepcopy(data)
+            changed["attempt-1"]["conclusion"] = conclusion
+            with self.subTest(conclusion=conclusion), self.assertRaises(ValueError):
+                self.check(changed, expected=None)
+        for name in SHARDS | {"native-logic-e2e"}:
+            changed = copy.deepcopy(data)
+            next(j for j in changed["jobs"][0]["jobs"] if j["name"] == name)["conclusion"] = "failure"
+            with self.subTest(job=name), self.assertRaises(ValueError):
+                self.check(changed, expected=None)
+
+    def chain_fixture(self):
+        data = successful(self.data)
+        data["run"].update(run_attempt=5, run_started_at=at(55))
+        page = data["jobs"][0]
+        original = [job for job in page["jobs"] if job["run_attempt"] == 1]
+        page["jobs"] = original.copy()
+        for n, minute in ((2, 36), (4, 45)):
+            row = data["statuses"][0]
+            updated = dict(row, id=40+n, target_url=row["target_url"].rsplit("/", 1)[0] + f"/{n}",
+                           description=f"Native PASS a={n} id=9 d=" + "0"*64, created_at=at(minute+2))
+            data["statuses"].insert(0, updated)
+            data["combined"]["statuses"] = [updated]
+            data[f"attempt-{n}"] = dict(data["attempt-1"], run_attempt=n, run_started_at=at(minute),
+                                        updated_at=at(minute+7))
+            page["jobs"].extend(dict(job, run_attempt=n) for job in original)
+        page["total_count"] = len(page["jobs"])
+        return data
+
+    def test_intermediate_bindings(self):
+        data = self.chain_fixture()
+        write(self.root, data)
+        proof.check(self.root, self.sha, 7, 5, IMAGE)
+        for mutation in (dict(state="failure"), dict(creator=dict(data["statuses"][1]["creator"], id=1)),
+                         dict(creator=dict(data["statuses"][1]["creator"], login="someone")),
+                         dict(target_url="wrong"), dict(description="Native PASS a=2 id=9 d=" + "1"*64),
+                         dict(description="Native PASS a=2 id=8 d=" + "0"*64), dict(id=45),
+                         dict(created_at=at(35)), dict(created_at=at(43))):
+            changed = copy.deepcopy(data)
+            changed["statuses"][1].update(mutation)
+            write(self.root, changed)
+            with self.subTest(mutation=mutation), self.assertRaises(ValueError):
+                proof.check(self.root, self.sha, 7, 5, IMAGE)
+
+    def test_intermediate_attempt_identity(self):
+        data = self.chain_fixture()
+        for mutation in (dict(id=8), dict(run_attempt=3), dict(head_sha="other"), dict(status="queued"),
+                         dict(conclusion="failure"), dict(updated_at=at(46))):
+            changed = copy.deepcopy(data)
+            changed["attempt-2"].update(mutation)
+            write(self.root, changed)
+            with self.subTest(mutation=mutation), self.assertRaises(ValueError):
+                proof.check(self.root, self.sha, 7, 5, IMAGE)
+
+    def test_intermediate_attempt_order(self):
+        data = self.chain_fixture()
+        row = data["statuses"][1]
+        row.update(description=row["description"].replace("a=2", "a=6"), target_url=row["target_url"][:-1]+"6")
+        write(self.root, data)
+        with self.assertRaises(ValueError):
+            proof.pass_chain(self.root, 7, 5)
+
+    def test_missing_original_start(self):
+        data = self.chain_fixture()
+        data["statuses"].pop()
+        write(self.root, data)
+        with self.assertRaisesRegex(ValueError, "no trusted start"):
+            proof.pass_chain(self.root, 7, 5)
 
     def test_only_the_pinned_installed_resources_can_be_reused(self):
         publisher = self.publisher()
@@ -501,7 +681,7 @@ git() {
             archive.writestr("LogicProMCP", '#!/bin/sh\ntouch "$FIXTURE/executed"\n')
         alternate_digest = hashlib.sha256((self.root / "runtime.zip").read_bytes()).hexdigest()
         alternate = fixture(other, changed, base, alternate_digest)
-        write(self.root, {"run": alternate["run"], "previous": alternate["previous"],
+        write(self.root, {"run": alternate["run"], "attempt-1": alternate["attempt-1"],
                           "jobpage": alternate["jobs"][0], "combined": alternate["combined"],
                           "statuses": alternate["statuses"],
                           "published": [dict(alternate["statuses"][0], target_url=target, id=41,

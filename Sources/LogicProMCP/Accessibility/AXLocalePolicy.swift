@@ -1748,6 +1748,27 @@ enum AXLocalePolicy {
         derivedFrom: "logic-canon://strings/Contents%2FFrameworks%2FLogic.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/en/Join%20Regions%2FNotes#value"
     )
 
+    static let midiCommandRegionLoop = LabelSet(
+        canonical: "Loop Regions/Cells/Folders On/Off",
+        variants: ["루프 리전/셀/폴더 켬/끔", "リージョン/セル/フォルダをループ　オン/オフ", "„Loop für Regionen/Zellen/Ordner“ ein/aus", "Activar/desactivar loop de pasajes/celdas/carpetas", "Régions/Cellules/Dossiers de boucle activés/désactivés", "Attiva/disattiva loop regioni/celle/cartelle", "Ativar/Desativar Loop de Regiões/Células/Pastas", "循环片段/单元格/文件夹开/关", "開啟/關閉循環區段/輸入格/檔案夾"],
+        rationale: "Localized search text for the fixed MIDI Key Commands check. A matching label cannot identify the source port.",
+        derivedFrom: "logic-canon://strings/Contents%2FFrameworks%2FLogic.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/en/Loop%20Regions%2FCells%2FFolders%20On%2FOff#value"
+    )
+
+    static let midiCommandRegionStart = LabelSet(
+        canonical: "Set Region/Event/Marquee Start to Playhead Position",
+        variants: ["리전/이벤트/마키 시작점을 재생헤드 위치로 설정", "リージョン/イベント/マーキーの開始位置を再生ヘッドの位置に設定", "Region/Event/Marquee-Start auf Abspielposition setzen", "Establecer el inicio de pasaje/evento/marquesina en la posición del cursor de reproducción", "Régler le début de la région/l’évènement/la sélection sur la tête de lecture", "Imposta inizio regione/evento/selezione a cornice sulla posizione della testina di riproduzione", "Definir Início da Região/Evento/Marquee na Posição do Cursor de Reprodução", "将片段/事件/选取框开头设定到播放头位置", "將區段/事件/跑馬燈起點設為播放磁頭位置"],
+        rationale: "Localized search text for the fixed MIDI Key Commands check. A matching label cannot identify the source port.",
+        derivedFrom: "logic-canon://strings/Contents%2FFrameworks%2FLogic.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/en/Set%20Region%2FEvent%2FMarquee%20Start%20to%20Playhead%20Position#value"
+    )
+
+    static let midiCommandRegionEnd = LabelSet(
+        canonical: "Set Region/Event/Marquee End to Playhead Position",
+        variants: ["리전/이벤트/마키 끝점을 재생헤드 위치로 설정", "リージョン/イベント/マーキーの終了位置を再生ヘッドの位置に設定", "Region/Event/Marquee-Ende auf Abspielposition setzen", "Establecer el final de pasaje/evento/marquesina en la posición del cursor de reproducción", "Régler la fin de la région/l’évènement/la sélection sur la tête de lecture", "Imposta fine regione/evento/selezione a cornice sulla posizione della testina di riproduzione", "Definir Fim da Região/Evento/Marquee na Posição do Cursor de Reprodução", "将片段/事件/选取框末端设定到播放头位置", "將區段/事件/跑馬燈結尾設為播放磁頭位置"],
+        rationale: "Localized search text for the fixed MIDI Key Commands check. A matching label cannot identify the source port.",
+        derivedFrom: "logic-canon://strings/Contents%2FFrameworks%2FLogic.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/en/Set%20Region%2FEvent%2FMarquee%20End%20to%20Playhead%20Position#value"
+    )
+
     static let midiCommandBounceInPlace = LabelSet(
         canonical: "Bounce Regions/Cells in Place",
         variants: ["리전/셀 바운스 후 대치", "リージョン/セルを所定の場所にバウンス", "Regionen/Zellen an gleicher Stelle bouncen", "Bounce de pasajes/celdas in situ", "Bounce des régions/cellules à leur place", "Esegui il bounce delle regioni/celle in posizione", "Renderiza as regiões/células in loco", "原位并轨片段/单元格", "在原處與區段/輸入格併軌", "Bounce Regions/Cells in Place…", "리전/셀 바운스 후 대치…", "Regionen/Zellen an gleicher Stelle bouncen …"],
@@ -4114,6 +4135,9 @@ enum AXLocalePolicy {
         midiCommandSelectAll,
         midiCommandSplit,
         midiCommandJoin,
+        midiCommandRegionLoop,
+        midiCommandRegionStart,
+        midiCommandRegionEnd,
         midiCommandBounceInPlace,
         midiCommandCycleMode,
         midiCommandToggleFormat,
