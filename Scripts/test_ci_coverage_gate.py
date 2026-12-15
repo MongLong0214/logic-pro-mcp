@@ -80,10 +80,23 @@ def run(report_text, bins=1, profs=1, sources=1, header=HEADER,
         files = [{"filename": f"{original}/build/src/{name}"} for name in paths if name not in unmapped]
         files.extend({"filename": name} for name in extra_map)
         files.append({"filename": f"{original}/Tests/Spec.swift"})
+        for entry in files:
+            entry["summary"] = {kind: {"count": count} for kind, count in
+                                (("regions", 1000), ("functions", 200), ("lines", 5000))}
+        profdata = root / "fake-llvm-profdata"
+        profdata.write_text("""#!/usr/bin/env bash
+[[ $1 == merge && $2 == -sparse && -f $3 && ! -s $3 && $4 == -o ]] || exit 19
+echo independent > "$5"
+""")
+        profdata.chmod(0o755)
         (root / "map.json").write_text(json.dumps({"data": [{"files": files}]}))
         fake = root / "fake-llvm-cov"
         fake.write_text("""#!/usr/bin/env bash
 if [[ $1 == export ]]; then
+    if [[ -n "$STALE_PROFILE" && $(cat "$5") != independent ]]; then
+        sed 's/"count": 200/"count": 199/g' map.json
+        exit
+    fi
     cat map.json
     exit
 fi
@@ -128,6 +141,11 @@ def main():
     mapped = original + "/build/src/File0.swift " + total()[6:]
     rc, out = run(mapped + total(), LPM_COVERAGE_BUILD_ROOT=original, CHECK_REMAP=original)
     check("single source keeps its producer path", rc == 0, out[:250])
+
+    for name, count in (("regions", "1000"), ("functions", "200"), ("lines", "5000")):
+        reduced = mapped.replace(" " + count + " ", f" {int(count) - 1} ")
+        rc, out = run(reduced + total(), LPM_COVERAGE_BUILD_ROOT=original, STALE_PROFILE=1)
+        check(f"stale profile drops {name} from a surviving file", rc == 1, out[:250])
 
     def row(name):
         return name + " " + total()[6:]
@@ -278,7 +296,7 @@ def main():
         for failure in failures:
             print(f"FAIL {failure}")
         return 1
-    print("41 case(s) pass: the coverage gate refuses an ambiguous profile, an unreadable report, "
+    print("44 case(s) pass: the coverage gate refuses an ambiguous profile, an unreadable report, "
           "a shifted column and a missed floor")
     return 0
 

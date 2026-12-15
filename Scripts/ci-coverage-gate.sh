@@ -15,7 +15,7 @@
 #   LPM_COVERAGE_SOURCES     the directory whose .swift files are measured    (Sources/LogicProMCP)
 #   LPM_COVERAGE_BUILD_ROOT  checkout recorded by the producer               (same checkout)
 #   LPM_COVERAGE_REPORT      where the report is written                      (coverage-report.txt)
-#   LPM_LLVM_COV             the report command                              (xcrun llvm-cov)
+#   LPM_LLVM_COV             llvm-cov command with matching llvm-profdata    (xcrun llvm-cov)
 #   LPM_COVERAGE_MIN_REGION  hard floor, percent                             (70)
 #   LPM_COVERAGE_MIN_LINE    hard floor, percent                             (78)
 #   LPM_COVERAGE_TARGET      a notice, not a gate                            (90)
@@ -101,7 +101,11 @@ fi
 # identities from the unfiltered binary, including files with zero executions.
 # A Swift source that emitted no coverage regions is absent from this map.
 if [[ -n "${LPM_COVERAGE_BUILD_ROOT+x}" ]]; then
-  "${cov[@]}" export -summary-only "$BIN" -instr-profile "$PROFDATA" > "$WORK/map.json"
+  # A stale counter array can silently drop a function from both report and
+  # export. Read the binary with no execution counts for the expected totals.
+  : > "$WORK/empty.txt"
+  "${cov[@]/llvm-cov/llvm-profdata}" merge -sparse "$WORK/empty.txt" -o "$WORK/empty.profdata"
+  "${cov[@]}" export -summary-only "$BIN" -instr-profile "$WORK/empty.profdata" > "$WORK/map.json"
   if ! python3 - "$WORK/map.json" "$REPORT" "$root" "$SOURCES" <<'PY'
 import json
 import os
@@ -112,8 +116,9 @@ summary, report, root, sources = sys.argv[1:]
 data, = json.loads(Path(summary).read_text())["data"]
 directory = Path(sources).resolve()
 marker = "/" + directory.relative_to(Path.cwd()).as_posix() + "/"
-names = [entry["filename"] for entry in data["files"]]
-expected = [name for name in names if marker in name and name.endswith(".swift")]
+product = [entry for entry in data["files"]
+           if marker in entry["filename"] and entry["filename"].endswith(".swift")]
+expected = [entry["filename"] for entry in product]
 prefix = root + marker
 if not expected or any(not name.startswith(prefix) or not (directory / name[len(prefix):]).is_file()
                        for name in expected):
@@ -127,9 +132,14 @@ if len(expected) > 1:
 lines = Path(report).read_text().splitlines()[1:]
 total, = (line for line in lines if line.split()[:1] == ["TOTAL"])
 width = len(total.split()) - 1
-actual = [line.rsplit(None, width)[0] for line in lines if line != total and line.strip("-")]
-if sorted(actual) != sorted(expected) or len(set(actual)) != len(expected):
-    sys.exit(f"Expected {len(expected)} distinct product paths, measured {len(actual)}")
+rows = [line.rsplit(None, width) for line in lines if line != total and line.strip("-")]
+actual = {row[0]: row for row in rows}
+if len(rows) != len(actual) or sorted(actual) != sorted(expected):
+    sys.exit(f"Expected {len(expected)} distinct product paths, measured {len(rows)}")
+for name, entry in zip(expected, product):
+    for column, kind in ((1, "regions"), (4, "functions"), (7, "lines")):
+        if int(actual[name][column]) != entry["summary"][kind]["count"]:
+            sys.exit(f"Coverage {kind} count differs from the instrumented binary for {name}")
 PY
   then
     echo "::error::Mapped coverage does not exclusively measure all product sources."
