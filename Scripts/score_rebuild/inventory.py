@@ -167,9 +167,11 @@ def lanes(source):
     require(tracks, "empty_midi")
     if len(tracks) == 1:
         return {label(source.path): tracks[0][1]}
-    require(all(name.strip() for name, _ in tracks) and len(dict(tracks)) == len(tracks),
-            "ambiguous_track_names")
-    return dict(tracks)
+    grouped = defaultdict(list)
+    for name, notes in tracks:
+        require(name.strip(), "ambiguous_track_names")
+        grouped[name].extend(notes)
+    return {name: sorted(rows) for name, rows in grouped.items()}
 
 
 def _bind(samples, alternatives):

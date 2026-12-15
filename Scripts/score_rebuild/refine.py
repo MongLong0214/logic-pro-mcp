@@ -1,6 +1,6 @@
 """Use supplied MIDI as the performance. Audio can corroborate or trim each event."""
 
-from collections import Counter
+from collections import Counter, defaultdict
 from dataclasses import replace
 from pathlib import Path
 
@@ -9,6 +9,7 @@ from scipy.ndimage import gaussian_filter1d, median_filter
 from scipy.signal import find_peaks
 
 from . import arrange, inventory, performance, polyphony
+from .beat import PPQ
 from .notes import UNPITCHED, Note
 from .storage import check_dir, digest, key, require
 
@@ -47,7 +48,15 @@ def bind(song, source):
                 continue
             require(len(matches) == 1 and matches[0] not in selected, "ambiguous_midi_part")
             require(rows, "empty_midi")
-            selected[matches[0]] = tuple(rows)
+            # Several channels may double one strike. Preserve its strongest
+            # attack and longest release before estimating the dynamics.
+            strikes = {}
+            for note in rows:
+                identity = note.start, note.key
+                old = strikes.get(identity, note)
+                strikes[identity] = replace(note, velocity=max(old.velocity, note.velocity),
+                                            stop=max(old.stop, note.stop))
+            selected[matches[0]] = tuple(sorted(strikes.values()))
     require(len(selected) == len(song.parts), "missing_midi_part")
     identity = key([song.digest, "refine", separate, [(p.path.name, p.sha) for p in exports]])
     return replace(
@@ -152,7 +161,8 @@ def repair(x, role, supplied):
         replace(n, velocity=round(0.75 * n.velocity + 0.25 * v.velocity))
         for (n, _), v in zip(proposals, observed)
     ]
-    result = performance.tidy(adjusted, role, duration)
+    limit = {"strings": 5, "synth": 5, "keyboard": 5, "effects": 5}.get(role)
+    result = performance.tidy(adjusted, role, duration, voice_limit=limit)
     return result, dict(
         method="refine",
         supplied=len(supplied),
@@ -160,3 +170,39 @@ def repair(x, role, supplied):
         collisions=len(adjusted) - len(result),
         **counts,
     )
+
+
+def regularize(clock, line):
+    """Consolidate near-grid attacks and trim small release variations."""
+    def snap(tick):
+        # Only move attacks close to a straight or triplet subdivision.
+        choices = [round(tick / step) * step for step in (PPQ // 8, PPQ // 6)]
+        closest = min(choices, key=lambda t: abs(t - tick))
+        if abs(closest - tick) <= 10 and abs(clock.seconds(closest) - clock.seconds(tick)) <= .008:
+            return closest
+        return tick
+
+    groups = defaultdict(list)
+    for start, stop, key, velocity in line.rows:
+        # Apply the same monotone grid to releases and attacks. Moving only
+        # the second attack can turn a tiny gap into an overlapping unison.
+        on, end = snap(start), snap(stop)
+        if end <= on:
+            on, end = start, stop
+        # Shorten by less than one subdivision so releases never run into
+        # the next voice. Preserve very short percussion articulations.
+        step = PPQ // 48
+        length = (end - on) // step * step
+        if length >= 2 * step and clock.seconds(end) - clock.seconds(on + length) <= .016:
+            end = on + length
+        tier = min(127, max(8, (velocity + 4) // 8 * 8))
+        groups[on // clock.bar].append((on, end, key, tier))
+
+    # Resolve overloaded ensemble textures by retaining stronger attacks.
+    limit = {"strings": 15, "effects": 18, "synth": 18}.get(line.role)
+    rows = []
+    for group in groups.values():
+        if limit and len(group) > limit:
+            group = sorted(group, key=lambda r: (-r[3], r[0], r[2]))[:limit]
+        rows.extend(group)
+    return replace(line, rows=tuple(sorted(rows)), cc=())

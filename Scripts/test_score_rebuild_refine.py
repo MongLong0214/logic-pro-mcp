@@ -140,3 +140,72 @@ class RefineTests(unittest.TestCase):
             self.assertEqual([n.key for n in refine.bind(song, root).supplied[0]], [48, 52, 55])
             with self.assertRaisesRegex(storage.Refuse, "ambiguous_track_names"):
                 refine.bind(song, root / "05 기타.mid")
+
+    def test_layers_of_one_instrument_merge_before_density_limits(self):
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d).resolve()
+            doc = mido.MidiFile()
+            for channel in (0, 1):
+                t = doc.add_track("Synth")
+                t.append(mido.Message("note_on", note=60, channel=channel, velocity=70 + channel))
+                t.append(mido.Message("note_off", note=60, channel=channel, time=240))
+            doc.save(root / "Combined.mid")
+            part = inventory.Part("Synth", "synth", None, ())
+            song = inventory.Song("Test", None, (part,), (), (), root, "input")
+            self.assertEqual(refine.bind(song, root / "Combined.mid").supplied,
+                             ((Note(0., .25, 60, 71),),))
+
+    def test_duration_tiers_preserve_strums_and_adjacent_retriggers(self):
+        from .score_rebuild import arrange, beat
+        clock = beat.Clock.make([500000])
+        events = [Note(clock.seconds(a), clock.seconds(b), k, v) for a, b, k, v in
+                  [(238, 362, 60, 79), (362, 488, 60, 81), (530, 670, 63, 82)]]
+        line, = arrange.make(clock, [(0, "keyboard", "Keys", "", events)], ()).lines
+        result = refine.regularize(clock, line)
+        self.assertEqual(result.rows, ((240, 360, 60, 80), (360, 480, 60, 80), (530, 670, 63, 80)))
+        self.assertFalse(result.cc)
+
+    def test_dense_sustains_are_limited_by_instrument(self):
+        from .score_rebuild import arrange, beat
+        clock = beat.Clock.make([500000])
+        for role, limit in [("strings", 15), ("effects", 18)]:
+            events = [Note(i * .08, i * .08 + .06, 54 + i, 20 + i) for i in range(24)]
+            line, = arrange.make(clock, [(0, role, role, "", events)], ()).lines
+            rows = refine.regularize(clock, line).rows
+            self.assertEqual(len(rows), limit)
+            self.assertIn(77, [row[2] for row in rows])
+
+    def test_dense_chord_keeps_the_strongest_five_supported_keys(self):
+        from unittest.mock import patch
+
+        x = np.ones((24000, 2), "f")
+        power = np.zeros((101, 128))
+        power[20:60, 60:68] = .3
+        notes = [Note(.2, .6, k, 30 + 8 * (k - 60)) for k in range(60, 68)]
+        with patch.object(refine.polyphony, "_partials", return_value=(None, power)):
+            for role in ("keyboard", "strings", "synth", "effects"):
+                events, _ = refine.repair(x, role, notes)
+                self.assertEqual([n.key for n in events], list(range(63, 68)))
+
+    def test_tier_rounding_cannot_change_the_sample_layer(self):
+        from .score_rebuild import arrange, beat, dynamics, render, voices
+
+        clock = beat.Clock.make([500000])
+        hits = [Note(.1, .4, 60, 64), Note(.6, .9, 60, 72)]
+        line, = arrange.make(clock, [(0, "keyboard", "Keys", "", hits)], ()).lines
+        bank = [dynamics.Zone(60, 0, 127, a, b, 0, None, np.full((voices.RATE, 2), .1, "f"))
+                for a, b in [(0, 66), (67, 127)]]
+        target = render.play(clock, line, bank)[0]
+        target[:voices.RATE // 2] *= 2
+        target[voices.RATE // 2:] *= .1
+        (updated, _), = render.expression(clock, target, [(line, bank)], tiers=True)
+        self.assertEqual([row[3] for row in updated.rows], [64, 67])
+
+    def test_earlier_attack_does_not_overlap_the_previous_release(self):
+        from .score_rebuild import arrange, beat
+        clock = beat.Clock.make([500000])
+        hits = [Note(clock.seconds(a), clock.seconds(b), 60, 80)
+                for a, b in [(42, 242), (246, 480)]]
+        line, = arrange.make(clock, [(0, "keyboard", "Keys", "", hits)], ()).lines
+        rows = refine.regularize(clock, line).rows
+        self.assertLessEqual(rows[0][1], rows[1][0])

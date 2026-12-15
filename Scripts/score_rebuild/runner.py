@@ -75,7 +75,7 @@ def dynamics(song, score, folder, emit):
             bundle = list(_part(song, score, i, lines))
             target = inventory.decode(part.clip, voices.RATE)
             gains = {}
-            for line, zones in render.expression(score.clock, target, bundle):
+            for line, zones in render.expression(score.clock, target, bundle, tiers=bool(song.supplied)):
                 mapping = instruments.save(line.name, zones, *program_files(root, line))
                 gains[line.name] = dict(bank=key(mapping), velocities=[v for _, _, _, v in line.rows])
             put_json(file, dict(source=token, changes=gains, checksum=key(gains)))

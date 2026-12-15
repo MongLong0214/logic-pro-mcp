@@ -58,7 +58,10 @@ python3 -B -m Scripts.score_rebuild Mix.wav Stems --refine-midi Parts --output W
 
 Choose one export format per run. For example, a track named `04 Bass` or
 a file named `04 베이스.mid` can match `Bass.wav`. Exact names take priority
-over unique instrument families. Duplicate matches and missing MIDI for an
+over unique instrument families. Channels within one named part and tracks
+with the same name in a combined file are merged. For a doubled key at
+the same onset the strongest attack and longest release are retained.
+Separate files competing for a stem and missing MIDI for an
 instrumental stem stop that song. The command excludes vocals and reports
 unmatched MIDI parts. It cannot verify or build patches for those parts.
 
@@ -70,6 +73,18 @@ switches to a generated transcription. Check the per-part decisions in
 `Draft MIDI` contains individual tracks before host verification. Omit
 `--prepare-only` on the configured Logic worker to request the project and
 reopened exports in `MIDI`. A batch row with a `midi` path uses the same mode.
+
+Each matched instrument stays on one track and channel. Percussion uses
+channel 10. Attacks within 8 ms and ten ticks of a straight or triplet
+subdivision can move to that subdivision. Small length variations are
+trimmed in units of 1/48 beat. Velocity targets use eight-unit steps,
+bounded by the original sample layer and the minimum audible level.
+
+To reduce sustained tails, the command limits keyboard, strings, synth and
+effects parts to five simultaneous notes. It retains up to 15 string attacks
+and 18 synth or effects attacks per measure, favoring stronger notes. Inspect
+wide chords and fast runs in the draft because these limits can remove
+intentional notes.
 
 ### Check refinement on a wet recording
 

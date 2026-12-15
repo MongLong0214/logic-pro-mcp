@@ -10,7 +10,12 @@ from .storage import key, put_json, read_json, require
 def _record(source, clock, lanes, details, markers):
     score = arrange.make(clock, lanes, markers)
     if source.supplied:
-        score = replace(score, lines=tuple(replace(line, cc=()) for line in score.lines))
+        from . import refine
+        score = replace(score, lines=tuple(refine.regularize(clock, line) for line in score.lines))
+        for line in score.lines:
+            detail = details[line.part]
+            detail["selection"]["densityRemoved"] = detail["n"] - len(line.rows)
+            detail["n"] = detail["selection"]["emitted"] = len(line.rows)
     indices = {line.part for line in score.lines}
     require(all(i in indices or part.clip.peak == 0 for i, part in enumerate(source.parts)),
             "untranscribed_instrument")
@@ -72,7 +77,8 @@ def write(source, folder, fingerprint, emit=lambda *_: None):
         require(not events or (events == sorted(events) and
                 max(n.stop for n in events) <= part.clip.seconds + 1 / 8000), "invalid_span")
         if events:
-            for voice, body in performance.voices(events, part.role):
+            parts = [("", events)] if source.supplied else performance.voices(events, part.role)
+            for voice, body in parts:
                 lanes.append((i, part.role, part.name, voice, body))
         row = dict(part=i, role=part.role, n=len(events), selection=decision, seconds=result["elapsed"])
         details.append(row)
