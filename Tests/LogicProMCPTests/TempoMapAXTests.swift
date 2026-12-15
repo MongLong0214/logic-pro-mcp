@@ -394,11 +394,13 @@ struct TempoMapAXTests {
         #expect(result.rollback == .failed(failure: result.failure, writes: 0, finalObserved: 119))
     }
 
-    @Test("position padding cannot distinguish two events for a write")
-    func paddedDuplicateRefusesBeforeAction() throws {
+    @Test("position padding cannot distinguish two events for a write", arguments: [
+        " 1  1\t1 1", "01 1 1 001", "1 01 001 1 "
+    ])
+    func paddedDuplicateRefusesBeforeAction(position: String) throws {
         let fixture = TempoListFixture(
             tempo: 118, reportedCountText: "2개의 이벤트",
-            duplicatePosition: " 1  1\t1 1", duplicatePositionTempo: 130
+            duplicatePosition: position, duplicatePositionTempo: 130
         )
         let result = try #require(refusal(from: TempoMapAX.setExistingTempo(
             at: 0, to: 119, in: fixture.window, localeIdentifier: "ko-KR",

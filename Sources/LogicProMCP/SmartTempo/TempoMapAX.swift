@@ -1306,9 +1306,16 @@ enum TempoMapAX {
     private static func positionMatchCount(_ position: String, in events: [Event]) -> Int {
         // Display padding cannot disambiguate rows. Keep the raw position for
         // freshness checks so formatting drift still stops a pending write.
-        let fields = position.split(whereSeparator: \.isWhitespace)
+        func fields(_ text: String) -> [Substring] {
+            text.split(whereSeparator: \.isWhitespace).map { field in
+                guard field.allSatisfy({ $0.isASCII && $0.isNumber }) else { return field }
+                let digits = field.drop(while: { $0 == "0" })
+                return digits.isEmpty ? field.suffix(1) : digits
+            }
+        }
+        let target = fields(position)
         return events.reduce(into: 0) { count, event in
-            if event.position.split(whereSeparator: \.isWhitespace) == fields { count += 1 }
+            if fields(event.position) == target { count += 1 }
         }
     }
 
