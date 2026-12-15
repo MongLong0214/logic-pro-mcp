@@ -5,6 +5,7 @@ import io
 import math
 from pathlib import Path
 import re
+from typing import Optional
 import unicodedata
 
 import mido
@@ -83,6 +84,7 @@ class Song:
     supplied: tuple = ()
     exports: tuple = ()
     skipped: tuple = ()
+    export_folder: Optional[Path] = None
 
 
 def audio(path):
@@ -167,11 +169,27 @@ def events(source):
     return sorted(n for _, rows in _tracks(source) for n in rows)
 
 
-def lanes(source):
+def export_paths(source):
+    paths = check_dir(source).iterdir() if source.is_dir() else (source,)
+    return sorted(p for p in paths
+                  if p.suffix.lower() in (".mid", ".midi") and not p.name.startswith("."))
+
+
+def lanes(source, *, per_part=False):
     tracks = _tracks(source)
     require(tracks, "empty_midi")
+    # Check track-level exclusions before discarding channel names.
+    if per_part:
+        rows = sorted(n for name, notes in tracks if not VOCAL.search(name) for n in notes)
+        return {label(source.path): rows} if rows else {}
     if len(tracks) == 1:
-        return {label(source.path): tracks[0][1]}
+        name, notes = tracks[0]
+        filename = label(source.path)
+        if VOCAL.search(name) or VOCAL.search(filename):
+            return {}
+        if not name.strip() or (family(name) == "instrument" and family(filename) != "instrument"):
+            name = filename
+        return {name: notes}
     grouped = defaultdict(list)
     for name, notes in tracks:
         require(name.strip(), "ambiguous_track_names")
@@ -240,6 +258,8 @@ def collect(mix, folder):
 
 
 def verify(source):
+    if source.export_folder is not None:
+        require(export_paths(source.export_folder) == [f.path for f in source.exports], "input_changed")
     values = [p.clip for p in source.parts if p.clip is not None] + [f for p in source.parts for f in p.midi]
     values.extend(source.excluded)
     values.extend(source.unused)

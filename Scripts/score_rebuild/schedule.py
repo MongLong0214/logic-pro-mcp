@@ -179,6 +179,8 @@ def process(pair, out, freeze, offline, emit):
             from .storage import publish
             for line in score.lines:
                 publish(folder / "Draft MIDI" / (line.region + ".mid"), midi.smf(replace(score, lines=(line,))))
+        if not offline:
+            inventory.verify(song)
         status = "pending_host" if offline else native(song, folder, score, base / "References")
         inventory.verify(song)
         require(runner.revision() == freeze, "release_changed")

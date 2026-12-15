@@ -11,7 +11,7 @@ from scipy.signal import find_peaks
 from . import arrange, inventory, performance, polyphony
 from .beat import PPQ
 from .notes import UNPITCHED, Note
-from .storage import check_dir, digest, key, require
+from .storage import digest, key, require
 
 RATE = polyphony.RATE
 
@@ -19,8 +19,7 @@ RATE = polyphony.RATE
 def bind(song, source):
     source = Path(source).absolute()
     separate = source.is_dir()
-    paths = sorted(check_dir(source).iterdir()) if separate else [source]
-    paths = [p for p in paths if p.suffix.lower() in (".mid", ".midi") and not p.name.startswith(".")]
+    paths = inventory.export_paths(source)
     require(0 < len(paths) <= 512, "missing_or_excess_midi")
     exports = tuple(inventory.File(p, digest(p)) for p in paths)
     selected, skipped = {}, []
@@ -28,10 +27,7 @@ def bind(song, source):
     for export in exports:
         # A numbered file is one instrument even when each channel lives on
         # its own anonymous track. Only combined exports use track names.
-        if separate:
-            lanes = {inventory.label(export.path): inventory.events(export)}
-        else:
-            lanes = inventory.lanes(export)
+        lanes = inventory.lanes(export, per_part=separate)
         for name, rows in lanes.items():
             if inventory.VOCAL.search(name):
                 continue
@@ -69,6 +65,7 @@ def bind(song, source):
         parts=tuple(parts),
         supplied=tuple(selected[i] for i in range(len(selected))),
         exports=exports,
+        export_folder=source if separate else None,
         skipped=tuple(skipped),
         digest=identity,
     )

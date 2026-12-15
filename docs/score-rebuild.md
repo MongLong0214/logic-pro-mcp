@@ -61,8 +61,12 @@ a file named `04 베이스.mid` can match `Bass.wav`. Exact names take priority
 over unique instrument families. Channels within one named part and tracks
 with the same name in a combined file are merged. For a doubled key at
 the same onset the strongest attack and longest release are retained.
-The command excludes vocals and backing chorus. Competing files for one
-stem or missing MIDI for an audible stem stop that song.
+The command excludes vocals and backing chorus, including named vocal
+tracks inside a part file. A combined file with a single played track
+can use its track name to identify the instrument. Competing files for
+one stem or missing MIDI for an audible stem stop that song. The command
+rechecks the MIDI folder before launching Logic and at completion.
+Adding, removing or changing an input MIDI file invalidates the run.
 
 A missing stem or one below −60 dBFS RMS puts the corresponding MIDI in
 editing mode. It receives timing and density cleanup and a playable guide

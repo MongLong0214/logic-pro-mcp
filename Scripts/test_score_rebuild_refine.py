@@ -365,3 +365,53 @@ class StemLevelTests(unittest.TestCase):
         self.assertIs(result[0], hard)
         self.assertLessEqual(np.linalg.norm(result[2].wave), 1.26 * np.linalg.norm(hard.wave))
         self.assertAlmostEqual(float(base.wave[0, 0]), .3)
+
+
+class ExportInventoryTests(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name).resolve()
+        self.parts = self.root / "Parts"
+        self.parts.mkdir()
+        stems = self.root / "Stems"
+        stems.mkdir()
+        import soundfile as sf
+
+        for path in (self.root / "Mix.wav", stems / "Bass.wav"):
+            sf.write(path, np.full(8000, .1, "f"), 8000)
+        self.song = inventory.collect(self.root / "Mix.wav", stems)
+
+    def write(self, path, tracks):
+        doc = mido.MidiFile(ticks_per_beat=480)
+        for name, pitch in tracks:
+            track = doc.add_track(name)
+            track.append(mido.Message("note_on", note=pitch, velocity=85))
+            track.append(mido.Message("note_off", note=pitch, time=240))
+        doc.save(path)
+        return path
+
+    def test_combined_with_only_one_played_track_uses_its_name(self):
+        path = self.write(self.root / "Combined.mid", [("04 Bass", 43)])
+        self.assertEqual(refine.bind(self.song, path).supplied, ((Note(0, .25, 43, 85),),))
+
+    def test_single_vocal_track_cannot_supply_a_mislabeled_instrument(self):
+        path = self.write(self.root / "Bass.mid", [("Backing Vocals", 55)])
+        with self.assertRaisesRegex(storage.Refuse, "missing_midi_part"):
+            refine.bind(self.song, path)
+
+    def test_per_part_merges_anonymous_channels_without_embedded_chorus(self):
+        self.write(self.parts / "Bass.mid", [("", 40), ("Chorus", 60), ("", 43)])
+        notes, = refine.bind(self.song, self.parts).supplied
+        self.assertEqual([n.key for n in notes], [40, 43])
+
+    def test_new_part_during_processing_invalidates_the_folder_only(self):
+        path = self.write(self.parts / "Bass.mid", [("Bass", 42)])
+        folder = refine.bind(self.song, self.parts)
+        single = refine.bind(self.song, path)
+        self.write(self.parts / ".ignored.mid", [("FX", 70)])
+        inventory.verify(folder)
+        self.write(self.parts / "Strings.MIDI", [("Strings", 64)])
+        inventory.verify(single)
+        with self.assertRaisesRegex(storage.Refuse, "input_changed"):
+            inventory.verify(folder)
