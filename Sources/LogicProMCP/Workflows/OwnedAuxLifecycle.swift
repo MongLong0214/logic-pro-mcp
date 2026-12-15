@@ -1216,6 +1216,9 @@ enum OwnedAuxLifecycle {
             guard await prepareCreatedTrackReadFocus(for: proof).status == .readFocusPrepared else {
                 return rejected("created_track_read_focus_required")
             }
+            // Focus and association reads can suspend. Recheck before each
+            // further navigation, even though the writer also checks the bus.
+            guard allocationCurrent() else { return rejected("initialization_allocation_changed") }
             let stop: @Sendable () -> Bool = { (try? SessionPopulationObservation.requireOwnedAcquisition()) == nil }
             let guardian = AXHelpers.HelpReadGuard(allowHelpReads: true, stop: stop)
             let population: SessionPopulationObservation.FreshPopulation
@@ -1231,6 +1234,7 @@ enum OwnedAuxLifecycle {
             } catch { return rejected("created_association_unavailable") }
             guard population.selectionAssociations.count == 1, let pair = population.selectionAssociations.first,
                   pair.track.matches(track) else { return rejected("created_track_association_changed") }
+            guard allocationCurrent() else { return rejected("initialization_allocation_changed") }
             let checked = await AXMixerStripBinding.$current.withValue(pair.strip) {
                 await AXMixerStripBinding.$outputAssociation.withValue(pair) {
                     await AccessibilityChannel.getCheckedInputObservation(runtime: runtime)

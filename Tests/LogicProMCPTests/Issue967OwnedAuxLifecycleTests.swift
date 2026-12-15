@@ -2067,7 +2067,8 @@ struct Issue967OwnedAuxLifecycleTests {
         }
     }
 
-    @Test func newlyOccupiedBusStopsInitializationBeforeFocusOrInputChanges() async throws {
+    @Test(arguments: [false, true])
+    func newlyOccupiedBusStopsInitializationBeforeFurtherNavigation(duringFocus: Bool) async throws {
         let preview = namespace([])
         guard case .allocate(let allocation) = Namespace.decision(for: 3, expected: preview.binding, snapshot: preview)
         else { Issue.record("Expected allocation"); return }
@@ -2078,19 +2079,29 @@ struct Issue967OwnedAuxLifecycleTests {
         try await owned(f) {
             let document = try #require(try AXLogicProElements.projectPickerDocumentRead(f.window, runtime: f.runtime).get())
             let request = OwnedAuxLifecycle.Destination(intent: .create(allocation)) {
-                (document, f.trackAppended ? occupied : preview)
+                (document, f.busOccupied ? occupied : preview)
             }
-            let context = try f.context(destination: request)
+            let context = try f.context(destination: request, waitForNextSample: {
+                if duringFocus && f.readFocusPresses > 0 { f.busOccupied = true }
+            })
             let proof = try #require(await context.create().inverse)
             #expect(await context.appendArrangeTrack(for: proof).status == .appended)
-            let focus = await context.prepareCreatedTrackReadFocus(for: proof)
-            #expect(focus.status == .rejectedBeforeWrite)
-            #expect(f.readFocusPresses == 0)
+            if !duringFocus {
+                f.busOccupied = true
+                let focus = await context.prepareCreatedTrackReadFocus(for: proof)
+                #expect(focus.status == .rejectedBeforeWrite)
+                #expect(f.readFocusPresses == 0)
+            }
             let actions = f.mouseEvents
             let result = await context.initializeInputBus(for: proof, destination: 3)
             #expect(result.status == .rejectedBeforeWrite)
             #expect(result.diagnostic == "initialization_allocation_changed")
-            #expect(f.mouseEvents == actions && f.readFocusPresses == 0 && f.deletePresses == 0)
+            let focusChanges = result.uiEffects.changed.filter { $0 == "created_track_read_focus" }
+            #expect(focusChanges.count == (duringFocus ? 1 : 0))
+            let retry = await context.initializeInputBus(for: proof, destination: 3)
+            #expect(retry.diagnostic == "initialization_allocation_changed")
+            #expect(f.readFocusPresses == (duringFocus ? 1 : 0))
+            #expect(f.mouseEvents == actions && f.deletePresses == 0)
         }
     }
 
