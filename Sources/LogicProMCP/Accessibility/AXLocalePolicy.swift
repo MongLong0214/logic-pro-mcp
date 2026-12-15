@@ -1828,8 +1828,8 @@ enum AXLocalePolicy {
 
     static let saveConfirmationButton = LabelSet(
         canonical: "Save",
-        variants: ["저장", "OK", "확인"],
-        rationale: "Retained scoped Save As commit-button family (exact match): Save/OK are alternatives on the structurally classified panel, and file existence verifies the result. Neither an unrelated Save/OK row among the corpus candidates nor the panel-window title establishes both button providers. No additional locale member or derivability claim is made."
+        variants: ["저장", "OK", "확인", "Sichern", "Guardar", "Enregistrer", "Salva", "Salvar", "保存", "儲存"],
+        rationale: "Exact commit-button titles read from the OKButton under the save-panel window in each project lifecycle census. Retain OK alternatives for compatibility. The caller requires a structurally classified panel and one matching button, then verifies the file."
     )
 
     /// The channel configurations a stock plug-in can be inserted as, in the order tried.

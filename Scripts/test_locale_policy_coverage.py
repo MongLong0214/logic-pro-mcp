@@ -1,4 +1,5 @@
 import importlib.util
+import json
 import pathlib
 import unittest
 
@@ -9,6 +10,41 @@ spec.loader.exec_module(guard)
 
 
 class PolicyCoverage(unittest.TestCase):
+    def test_save_commit_titles_match_each_recorded_panel(self):
+        root = pathlib.Path(guard.REPO) / "docs"
+        policy = json.loads((root / "locale/ui-labels.json").read_text())
+        label = policy["labels"]["saveConfirmationButton"]
+        self.assertEqual(label["match"], "exact")
+        titles = {label["canonical"], *label["variants"]}
+        for locale in policy["supported_locales"]:
+            with self.subTest(locale=locale):
+                evidence = root / "observations/evidence" / f"2026-12-12-{locale}-navigation.census.jsonl"
+                rows = [json.loads(line) for line in evidence.read_text().splitlines()]
+                self.assertEqual(rows[0]["host"]["locale"], locale)
+                panel, = [r for r in rows if r.get("identifier") == "save-panel"
+                          and r["surface"] == "project.lifecycle" and r["role"] == "AXWindow"]
+                buttons = [r for r in rows if r.get("role") == "AXButton"
+                           and r["path"].startswith(panel["path"] + "/")]
+                commit, = [r for r in buttons if r.get("identifier") == "OKButton"]
+                self.assertEqual([b for b in buttons if b.get("title") in titles], [commit])
+                self.assertEqual(label["coverage"][locale], "measured")
+
+    def test_arrange_content_resolves_without_generic_fallback(self):
+        root = pathlib.Path(guard.REPO) / "docs"
+        policy = json.loads((root / "locale/ui-labels.json").read_text())
+        explicit = policy["labels"]["trackContentExplicit"]
+        descriptions = {s.casefold() for s in [explicit["canonical"], *explicit["variants"]]}
+        for locale in policy["supported_locales"]:
+            with self.subTest(locale=locale):
+                evidence = root / "observations/evidence" / f"2026-12-12-{locale}-navigation-free.census.jsonl"
+                rows = [json.loads(line) for line in evidence.read_text().splitlines()]
+                self.assertEqual(rows[0]["host"]["locale"], locale)
+                matches = [r for r in rows if r.get("role") == "AXGroup"
+                           and r["surface"] == "arrange.window"
+                           and r.get("description", "").casefold() in descriptions]
+                self.assertEqual(len(matches), 1)
+                self.assertIn("/AXScrollArea/AXGroup[", matches[0]["path"])
+
     def test_literal_bypasses(self):
         for text in ('"Mute"', '"設定"', '"Édition"', '"some\u00a0label"', '"\\u{C124}정"'):
             with self.subTest(text=text):

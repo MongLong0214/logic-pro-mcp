@@ -12,13 +12,13 @@
   "en-US": {"current": 169, "superseded": 12, "unknown_version": 0, "unverified": 0, "derived": 104, "unmeasured": 1, "retired": 1, "not_measured_on_current": 117},
   "ko-KR": {"current": 177, "superseded": 7, "unknown_version": 0, "unverified": 0, "derived": 101, "unmeasured": 1, "retired": 1, "not_measured_on_current": 109},
   "ja-JP": {"current": 163, "superseded": 2, "unknown_version": 0, "unverified": 0, "derived": 118, "unmeasured": 3, "retired": 1, "not_measured_on_current": 123},
-  "de-DE": {"current": 158, "superseded": 3, "unknown_version": 0, "unverified": 0, "derived": 122, "unmeasured": 3, "retired": 1, "not_measured_on_current": 128},
-  "es-ES": {"current": 161, "superseded": 2, "unknown_version": 0, "unverified": 0, "derived": 119, "unmeasured": 4, "retired": 1, "not_measured_on_current": 125},
-  "fr-FR": {"current": 155, "superseded": 1, "unknown_version": 0, "unverified": 0, "derived": 126, "unmeasured": 4, "retired": 1, "not_measured_on_current": 131},
-  "it-IT": {"current": 151, "superseded": 1, "unknown_version": 0, "unverified": 0, "derived": 123, "unmeasured": 11, "retired": 1, "not_measured_on_current": 135},
-  "pt-BR": {"current": 129, "superseded": 0, "unknown_version": 0, "unverified": 0, "derived": 146, "unmeasured": 11, "retired": 1, "not_measured_on_current": 157},
-  "zh-CN": {"current": 166, "superseded": 2, "unknown_version": 0, "unverified": 0, "derived": 113, "unmeasured": 5, "retired": 1, "not_measured_on_current": 120},
-  "zh-TW": {"current": 150, "superseded": 2, "unknown_version": 0, "unverified": 0, "derived": 119, "unmeasured": 15, "retired": 1, "not_measured_on_current": 136}
+  "de-DE": {"current": 159, "superseded": 3, "unknown_version": 0, "unverified": 0, "derived": 121, "unmeasured": 3, "retired": 1, "not_measured_on_current": 127},
+  "es-ES": {"current": 162, "superseded": 2, "unknown_version": 0, "unverified": 0, "derived": 118, "unmeasured": 4, "retired": 1, "not_measured_on_current": 124},
+  "fr-FR": {"current": 156, "superseded": 1, "unknown_version": 0, "unverified": 0, "derived": 125, "unmeasured": 4, "retired": 1, "not_measured_on_current": 130},
+  "it-IT": {"current": 152, "superseded": 1, "unknown_version": 0, "unverified": 0, "derived": 122, "unmeasured": 11, "retired": 1, "not_measured_on_current": 134},
+  "pt-BR": {"current": 130, "superseded": 0, "unknown_version": 0, "unverified": 0, "derived": 145, "unmeasured": 11, "retired": 1, "not_measured_on_current": 156},
+  "zh-CN": {"current": 167, "superseded": 2, "unknown_version": 0, "unverified": 0, "derived": 113, "unmeasured": 4, "retired": 1, "not_measured_on_current": 119},
+  "zh-TW": {"current": 151, "superseded": 2, "unknown_version": 0, "unverified": 0, "derived": 119, "unmeasured": 14, "retired": 1, "not_measured_on_current": 135}
  },
  "labels": {
   "allMIDITracksAsMIDIFileMenuItem": {
@@ -3803,24 +3803,30 @@
   },
   "saveConfirmationButton": {
    "canonical": "Save",
-   "variants": ["저장", "OK", "확인"],
-   "rationale": "Retained scoped Save As commit-button family (exact match): Save/OK are alternatives on the structurally classified panel, and file existence verifies the result. Neither an unrelated Save/OK row among the corpus candidates nor the panel-window title establishes both button providers. No additional locale member or derivability claim is made.",
+   "variants": ["저장", "OK", "확인", "Sichern", "Guardar", "Enregistrer", "Salva", "Salvar", "保存", "儲存"],
+   "rationale": "Exact commit-button titles read from the OKButton under the save-panel window in each project lifecycle census. Retain OK alternatives for compatibility. The caller requires a structurally classified panel and one matching button, then verifies the file.",
    "provenance": {
     "저장": {"attribute": "title", "date": "2026-12-12", "host": "Logic Pro 13.0 (7801) on macOS 26.3 (25D125)", "locale": "ko-KR", "logic_build": "7801", "logic_version": "13.0", "match": "exact", "observed": "저장", "record": "2026-12-12-ko-KR-project-lifecycle-navigated-census", "record_sha256": "44646d898f0bd861d41c703cb99341c1eb4e9d02c1ee64379b8865d983caf222", "role": "AXButton"},
     "확인": {"attribute": "title", "date": "2026-12-12", "host": "Logic Pro 13.0 (7801) on macOS 26.3 (25D125)", "locale": "ko-KR", "logic_build": "7801", "logic_version": "13.0", "match": "exact", "observed": "확인", "record": "2026-12-12-ko-KR-arrange-locators-navigated-census", "record_sha256": "b46dadbc12fa6dc995a166852578d2b80eb99521d62e08e11c316f59ffc86c58", "role": "AXButton"},
-    "OK": {"attribute": "title", "date": "2026-12-12", "host": "Logic Pro 13.0 (7801) on macOS 26.3 (25D125)", "locale": "ja-JP", "logic_build": "7801", "logic_version": "13.0", "match": "exact", "observed": "OK", "record": "2026-12-12-ja-JP-arrange-locators-navigated-census", "record_sha256": "6d79ee737b6355f8c58d33ac25e8386b8e2e948118c5325384482c977639b826", "role": "AXButton"}
+    "OK": {"attribute": "title", "date": "2026-12-12", "host": "Logic Pro 13.0 (7801) on macOS 26.3 (25D125)", "locale": "ja-JP", "logic_build": "7801", "logic_version": "13.0", "match": "exact", "observed": "OK", "record": "2026-12-12-ja-JP-arrange-locators-navigated-census", "record_sha256": "6d79ee737b6355f8c58d33ac25e8386b8e2e948118c5325384482c977639b826", "role": "AXButton"},
+    "Sichern": {"attribute": "title", "date": "2026-12-12", "host": "Logic Pro 13.0 (7801) on macOS 26.3 (25D125)", "locale": "de-DE", "logic_build": "7801", "logic_version": "13.0", "match": "exact", "observed": "Sichern", "record": "2026-12-12-de-DE-project-lifecycle-navigated-census", "record_sha256": "0e195014fdf5cde94e6f7c071e86169fdef94564e59df552b8e490df9b090853", "role": "AXButton"},
+    "Guardar": {"attribute": "title", "date": "2026-12-12", "host": "Logic Pro 13.0 (7801) on macOS 26.3 (25D125)", "locale": "es-ES", "logic_build": "7801", "logic_version": "13.0", "match": "exact", "observed": "Guardar", "record": "2026-12-12-es-ES-project-lifecycle-navigated-census", "record_sha256": "1d986dfb29a2484c817f06bb5a27ccce75c8a2a8cfefc1bad227d7d6fc31b66e", "role": "AXButton"},
+    "Enregistrer": {"attribute": "title", "date": "2026-12-12", "host": "Logic Pro 13.0 (7801) on macOS 26.3 (25D125)", "locale": "fr-FR", "logic_build": "7801", "logic_version": "13.0", "match": "exact", "observed": "Enregistrer", "record": "2026-12-12-fr-FR-project-lifecycle-navigated-census", "record_sha256": "6b6896ee0a256bf38386e84b575a6d8f5ea3ef8099abe82f32238d22858db05a", "role": "AXButton"},
+    "Salva": {"attribute": "title", "date": "2026-12-12", "host": "Logic Pro 13.0 (7801) on macOS 26.3 (25D125)", "locale": "it-IT", "logic_build": "7801", "logic_version": "13.0", "match": "exact", "observed": "Salva", "record": "2026-12-12-it-IT-project-lifecycle-navigated-census", "record_sha256": "c002fef53014b05dadec018abd48bae14a5e4d3b3d1294d5aedb79d3f2b75051", "role": "AXButton"},
+    "Salvar": {"attribute": "title", "date": "2026-12-12", "host": "Logic Pro 13.0 (7801) on macOS 26.3 (25D125)", "locale": "pt-BR", "logic_build": "7801", "logic_version": "13.0", "match": "exact", "observed": "Salvar", "record": "2026-12-12-pt-BR-project-lifecycle-navigated-census", "record_sha256": "d8e0c6e45cb2b38262479da0452e35a3b3d97946d6f6609d80eb0d38ae3bb941", "role": "AXButton"},
+    "保存": {"attribute": "title", "date": "2026-12-12", "host": "Logic Pro 13.0 (7801) on macOS 26.3 (25D125)", "locale": "zh-CN", "logic_build": "7801", "logic_version": "13.0", "match": "exact", "observed": "保存", "record": "2026-12-12-zh-CN-project-lifecycle-navigated-census", "record_sha256": "7972b72adb701c19a32a797c7e7fc0cdd711bbac625661a62a07f71412d9a520", "role": "AXButton"},
+    "儲存": {"attribute": "title", "date": "2026-12-12", "host": "Logic Pro 13.0 (7801) on macOS 26.3 (25D125)", "locale": "zh-TW", "logic_build": "7801", "logic_version": "13.0", "match": "exact", "observed": "儲存", "record": "2026-12-12-zh-TW-project-lifecycle-navigated-census", "record_sha256": "64b3a3d4763c5753c25966ef4f1b9e00b03bc8a0672973eebb96670958a5d3eb", "role": "AXButton"}
    },
    "roles": ["AXButton"],
    "match": "exact",
-   "coverage": {"en-US": "measured", "ko-KR": "measured", "ja-JP": "measured", "de-DE": "derived", "es-ES": "derived", "fr-FR": "derived", "it-IT": "derived", "pt-BR": "derived", "zh-CN": "unmeasured", "zh-TW": "unmeasured"},
+   "coverage": {"en-US": "measured", "ko-KR": "measured", "ja-JP": "measured", "de-DE": "measured", "es-ES": "measured", "fr-FR": "measured", "it-IT": "measured", "pt-BR": "measured", "zh-CN": "measured", "zh-TW": "measured"},
    "coverage_records": {"en-US": "2026-12-12-en-US-project-lifecycle-navigated-census"},
    "coverage_roles": {"en-US": "AXButton"},
    "coverage_attributes": {"en-US": "title"},
    "coverage_logic_version": {"en-US": "13.0"},
    "coverage_logic_build": {"en-US": "7801"},
    "coverage_record_sha256": {"en-US": "9e896616ec0d5e8855adf614958fcbd65cdd20a0759341da1b8150f8992f370e"},
-   "coverage_derived": {"de-DE": "niblabels:de:ships_up_to_case:OK", "es-ES": "strings:es:ships_up_to_case:OK", "fr-FR": "niblabels:fr:ships_up_to_case:OK", "it-IT": "niblabels:it:ships_up_to_case:OK", "pt-BR": "niblabels:pt:ships_up_to_case:OK"},
-   "coverage_currency": {"en-US": "current", "ko-KR": "current", "ja-JP": "current"}
+   "coverage_currency": {"en-US": "current", "ko-KR": "current", "ja-JP": "current", "de-DE": "current", "es-ES": "current", "fr-FR": "current", "it-IT": "current", "pt-BR": "current", "zh-CN": "current", "zh-TW": "current"}
   },
   "savePanelFolderRadio": {
    "canonical": "Folder",
