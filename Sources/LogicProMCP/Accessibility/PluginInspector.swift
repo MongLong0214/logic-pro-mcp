@@ -513,7 +513,7 @@ public enum PluginInspector {
         var match: AXUIElement?
         for popup in popups.matches {
             guard let value = AXHelpers.getValue(popup, runtime: runtime) as? String else { return nil }
-            if AXLocalePolicy.settingPopupValue.labels.contains(where: { value.contains($0) }) {
+            if AXLocalePolicy.matchesSettingPopupValue(value) {
                 guard match == nil else { return nil }
                 match = popup
             }

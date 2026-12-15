@@ -2030,14 +2030,12 @@
       ],
       "es-ES": [
         "automationModeTrim",
-        "settingPopupValue",
         "trackContentGeneric",
         "transportRecordArmExclusion"
       ],
       "fr-FR": [
         "automationModeTrim",
         "sendLevelKnobHelpKeyword",
-        "settingPopupValue",
         "trackContentGeneric"
       ],
       "it-IT": [
@@ -2055,7 +2053,6 @@
       ],
       "ja-JP": [
         "automationModeTrim",
-        "settingPopupValue",
         "transportRecordArmExclusion"
       ],
       "ko-KR": [
@@ -2070,13 +2067,11 @@
         "outputSlotHelpKeyword",
         "sendLevelKnobHelpKeyword",
         "sendSlotHelpKeyword",
-        "settingPopupValue",
         "trackContentGeneric",
         "transportRecordArmExclusion"
       ],
       "zh-CN": [
         "automationModeTrim",
-        "settingPopupValue",
         "trackContentGeneric",
         "transportRecordArmExclusion"
       ],
@@ -2091,7 +2086,6 @@
         "sendLevelKnobHelpKeyword",
         "sendOrIOControlLabel",
         "sendSlotHelpKeyword",
-        "settingPopupValue",
         "sliderSendHint",
         "trackContentGeneric",
         "transportRecordArmExclusion"

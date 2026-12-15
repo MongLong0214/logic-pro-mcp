@@ -109,12 +109,12 @@
     "index/pluginsettings.values.tsv": "81c2945e23ef803ec6c80a4b3b1dab6f4d4d7f16554dc07956accb89e667190f",
     "index/quickhelp.tsv": "c7137fa138879937177d7a89744a05e3de1156887d4e51a931cafa9744e23782",
     "index/quickhelp.values.tsv": "45943193a34f7e45674cfee168c4d7f51b4cde5d5cc43ac11b86cdfe1408edb7",
-    "index/strings.tsv": "0f8294180ec9fabdc87d5c6a63370139d2346d88983c9e5b402d2828e24f7ab1",
+    "index/strings.tsv": "303a6d63b4245d4f84aff0f0afb5ea09aa6b9f07673ca54c8ac6d9cca0edc04b",
     "index/strings.values.tsv": "fb1479b115b4a84b309fb0915d96ef5737a1f4a5ae62bb4d0fb14dc2d4c7f4b0",
     "index/stringsdict.tsv": "538081502dfdd84fb916e331a08b1682b64807cdbc2adbfe6faf9c70a983a511",
     "index/stringsdict.values.tsv": "81c2945e23ef803ec6c80a4b3b1dab6f4d4d7f16554dc07956accb89e667190f",
-    "ledger/casefold.tsv": "a5d27ab527e2bbd2097d69f40cb3a6bb218ecf42e0ad5eb508403e6c20c0a5a5",
-    "ledger/presence.tsv": "9f0a3b4812f806145a967af94d584a49eef1f6d53e5b9389b1ca9577d0c541fb"
+    "ledger/casefold.tsv": "53055845d7ec19c21afbed0209d18db91b3d2564c25dbcfc81a23414b5a236d5",
+    "ledger/presence.tsv": "c0d90be472ac938de163d44ade125d34416d98f67aa9daa6dde892c043219bc3"
   },
   "extractor_version": 3,
   "ledger_casefold_entries": {
@@ -148,16 +148,16 @@
     },
     "strings": {
       "-": 2,
-      "de": 257,
-      "en": 253,
-      "es": 263,
-      "fr": 248,
-      "it": 254,
-      "ja": 258,
-      "ko": 257,
-      "pt": 263,
-      "zh_CN": 248,
-      "zh_TW": 234
+      "de": 259,
+      "en": 252,
+      "es": 266,
+      "fr": 251,
+      "it": 255,
+      "ja": 259,
+      "ko": 256,
+      "pt": 266,
+      "zh_CN": 249,
+      "zh_TW": 235
     }
   },
   "ledger_presence_entries": {
@@ -175,7 +175,7 @@
       "ko": 107,
       "pt": 85,
       "zh_CN": 101,
-      "zh_TW": 95
+      "zh_TW": 96
     },
     "nibstrings": {
       "en": 323
@@ -200,16 +200,16 @@
     },
     "strings": {
       "-": 3,
-      "de": 868,
-      "en": 843,
-      "es": 850,
-      "fr": 846,
-      "it": 846,
-      "ja": 834,
-      "ko": 858,
-      "pt": 872,
-      "zh_CN": 812,
-      "zh_TW": 818
+      "de": 869,
+      "en": 844,
+      "es": 851,
+      "fr": 847,
+      "it": 847,
+      "ja": 835,
+      "ko": 859,
+      "pt": 873,
+      "zh_CN": 813,
+      "zh_TW": 819
     }
   },
   "logic": {
@@ -845,7 +845,7 @@
         "zh_CN": 1.232489e-05,
         "zh_TW": 1.1653407e-05
       },
-      "cited_rows": 8460,
+      "cited_rows": 8490,
       "cited_values": 5030,
       "corpus_digest": "be163333a326c4ef3d9e1b4923e399cc1fcf01fd04652a26f3b849a6d8a7c641",
       "english_equal_rows_in_translated_units": {

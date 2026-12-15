@@ -2423,10 +2423,17 @@ enum AXLocalePolicy {
     // --- Plugin Setting popup locator (read-only, `.contains`) ---
 
     static let settingPopupValue = LabelSet(
-        canonical: "Preset",
-        variants: ["프리셋", "Default", "기본"],
-        rationale: "Retained case-sensitive substrings of the plug-in AXPopUpButton VALUE, which can be an arbitrary preset name; read-only locator. A Setting control title or an unrelated Default/Preset row is not authority for those names. The four existing fragments remain compatibility, not a claim of localized preset-name completeness."
+        canonical: "Default Preset",
+        variants: ["기본 프리셋", "デフォルトプリセット", "Standard-Preset", "Preajuste por omisión", "Préréglage par défaut", "Preset di default", "Pré-ajuste Padrão", "默认预置", "預設組"],
+        rationale: "The Compressor header AXPopUpButton value in English and Korean matches the Default Preset row in Logic.framework. Use whole shipped values for the other languages. Arbitrary user preset names are outside this evidence.",
+        derivedFrom: "logic-canon://strings/Contents%2FFrameworks%2FLogic.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/en/Default%20Preset#value"
     )
+
+    static func matchesSettingPopupValue(_ value: String) -> Bool {
+        // Preserve only the original case-sensitive substring tolerances.
+        settingPopupValue.labels.contains(value)
+            || ["Preset", "프리셋", "Default", "기본"].contains { value.contains($0) }
+    }
 
     // MARK: - Read-only heuristic token bags (Phase 3, issue #60)
     //
@@ -4406,24 +4413,21 @@ extension AXLocalePolicy {
     static let preFaderTitles: Set<String> = ["Pre Fader", "프리 페이더"]
     static let postFaderTitles: Set<String> = ["Post Fader", "포스트 페이더"]
     static let independentPanTitles: Set<String> = ["Independent Pan", "독립 패닝"]
-    static let metronomeSearchNames: [String: String] = [
-        "en-US": "Toggle Metronome Click",
-        "ko-KR": "토글 메트로놈 클릭",
-        "ja-JP": "メトロノームクリックを切り替え",
-        "de-DE": "Metronom-Klick ein/aus",
-        "es-ES": "Activar/desactivar Sonido del metrónomo",
-        "fr-FR": "Activer/Désactiver Clic du métronome",
-        "it-IT": "Attiva/disattiva Clic metronomo",
-        "pt-BR": "Alternar Clique do metrônomo",
-        "zh-CN": "开关节拍器咔嗒声",
-        "zh-TW": "切換 節拍器卡嗒聲",
-        "de": "Metronom-Klick ein/aus",
-        "en": "Toggle Metronome Click",
-        "es": "Activar/desactivar Sonido del metrónomo",
-        "fr": "Activer/Désactiver Clic du métronome",
-        "it": "Attiva/disattiva Clic metronomo",
-        "ja": "メトロノームクリックを切り替え",
-        "ko": "토글 메트로놈 클릭",
-        "pt": "Alternar Clique do metrônomo",
-    ]
+    // Use the same ordered compositions the command-name policy verifies.
+    // A language alone cannot choose between the two Chinese scripts.
+    static let metronomeSearchNames: [String: String] = {
+        let locales = ["en-US", "ko-KR", "ja-JP", "de-DE", "es-ES",
+                       "fr-FR", "it-IT", "pt-BR", "zh-CN", "zh-TW"]
+        let command = metronomeClickKeyCommandName
+        let titles = [command.canonical] + command.variants
+        guard titles.count == locales.count else { return [:] }
+        var names = [String: String]()
+        for (locale, title) in zip(locales, titles) {
+            names[locale] = title
+            if !locale.hasPrefix("zh-") {
+                names[String(locale.prefix(2))] = title
+            }
+        }
+        return names
+    }()
 }

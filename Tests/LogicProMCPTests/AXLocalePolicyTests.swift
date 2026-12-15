@@ -753,18 +753,20 @@ struct AXLocalePolicyTests {
         #expect(!labels.contains("record enable"))
     }
 
-    /// The plugin Setting popup value label set is matched VERBATIM
-    /// (case-sensitive substring) at the call site. Pin EN+KO tokens and order.
-    @Test("setting popup value labels are verbatim and ordered")
+    @Test("default popup values match verbatim in every shipped language")
     func settingPopupValueLabels() {
-        let labels = AXLocalePolicy.settingPopupValue.labels
-        #expect(labels == ["Preset", "프리셋", "Default", "기본"])
-        #expect(labels.contains(where: { "#0 Preset 1".contains($0) }))
-        #expect(labels.contains(where: { "프리셋 없음".contains($0) }))
-        #expect(labels.contains(where: { "Default Setting".contains($0) }))
-        #expect(labels.contains(where: { "기본 설정".contains($0) }))
-        // Case-sensitive substring: lowercased English must not match.
-        #expect(!labels.contains(where: { "preset".contains($0) }))
+        let matches = AXLocalePolicy.matchesSettingPopupValue
+        let defaults = ["Default Preset", "기본 프리셋", "デフォルトプリセット", "Standard-Preset", "Preajuste por omisión", "Préréglage par défaut", "Preset di default", "Pré-ajuste Padrão", "默认预置", "預設組"]
+        #expect(Set(AXLocalePolicy.settingPopupValue.labels) == Set(defaults))
+        for value in defaults {
+            #expect(matches(value))
+        }
+        #expect(!matches("user / Préréglage par défaut"))
+        #expect(matches("#0 Preset 1"))
+        #expect(matches("프리셋 없음"))
+        #expect(matches("Default Setting"))
+        #expect(matches("기본 설정"))
+        #expect(!matches("preset"))
     }
 }
 

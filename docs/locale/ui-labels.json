@@ -11,14 +11,14 @@
  "currency": {
   "en-US": {"current": 169, "superseded": 12, "unknown_version": 0, "unverified": 0, "derived": 104, "unmeasured": 1, "retired": 1, "not_measured_on_current": 117},
   "ko-KR": {"current": 177, "superseded": 7, "unknown_version": 0, "unverified": 0, "derived": 101, "unmeasured": 1, "retired": 1, "not_measured_on_current": 109},
-  "ja-JP": {"current": 163, "superseded": 2, "unknown_version": 0, "unverified": 0, "derived": 118, "unmeasured": 3, "retired": 1, "not_measured_on_current": 123},
+  "ja-JP": {"current": 163, "superseded": 2, "unknown_version": 0, "unverified": 0, "derived": 119, "unmeasured": 2, "retired": 1, "not_measured_on_current": 123},
   "de-DE": {"current": 161, "superseded": 3, "unknown_version": 0, "unverified": 0, "derived": 119, "unmeasured": 3, "retired": 1, "not_measured_on_current": 125},
-  "es-ES": {"current": 165, "superseded": 2, "unknown_version": 0, "unverified": 0, "derived": 115, "unmeasured": 4, "retired": 1, "not_measured_on_current": 121},
-  "fr-FR": {"current": 158, "superseded": 1, "unknown_version": 0, "unverified": 0, "derived": 123, "unmeasured": 4, "retired": 1, "not_measured_on_current": 128},
+  "es-ES": {"current": 165, "superseded": 2, "unknown_version": 0, "unverified": 0, "derived": 116, "unmeasured": 3, "retired": 1, "not_measured_on_current": 121},
+  "fr-FR": {"current": 158, "superseded": 1, "unknown_version": 0, "unverified": 0, "derived": 124, "unmeasured": 3, "retired": 1, "not_measured_on_current": 128},
   "it-IT": {"current": 154, "superseded": 1, "unknown_version": 0, "unverified": 0, "derived": 120, "unmeasured": 11, "retired": 1, "not_measured_on_current": 132},
-  "pt-BR": {"current": 132, "superseded": 0, "unknown_version": 0, "unverified": 0, "derived": 143, "unmeasured": 11, "retired": 1, "not_measured_on_current": 154},
-  "zh-CN": {"current": 167, "superseded": 2, "unknown_version": 0, "unverified": 0, "derived": 113, "unmeasured": 4, "retired": 1, "not_measured_on_current": 119},
-  "zh-TW": {"current": 151, "superseded": 2, "unknown_version": 0, "unverified": 0, "derived": 119, "unmeasured": 14, "retired": 1, "not_measured_on_current": 135}
+  "pt-BR": {"current": 132, "superseded": 0, "unknown_version": 0, "unverified": 0, "derived": 144, "unmeasured": 10, "retired": 1, "not_measured_on_current": 154},
+  "zh-CN": {"current": 167, "superseded": 2, "unknown_version": 0, "unverified": 0, "derived": 114, "unmeasured": 3, "retired": 1, "not_measured_on_current": 119},
+  "zh-TW": {"current": 151, "superseded": 2, "unknown_version": 0, "unverified": 0, "derived": 120, "unmeasured": 13, "retired": 1, "not_measured_on_current": 135}
  },
  "labels": {
   "allMIDITracksAsMIDIFileMenuItem": {
@@ -3970,13 +3970,13 @@
    "coverage_derived": {"en-US": "nibstrings:en:ships_up_to_case:Set Locators", "ko-KR": "strings:ko:ships_up_to_case:로케이터 설정", "ja-JP": "strings:ja:ships_up_to_case:ロケータを設定", "de-DE": "strings:de:ships_up_to_case:Locator-Punkte setzen", "es-ES": "strings:es:ships_up_to_case:Fijar localizadores", "fr-FR": "strings:fr:ships_up_to_case:Placer les locators", "it-IT": "strings:it:ships_up_to_case:Imposta localizzatori", "pt-BR": "strings:pt:ships_up_to_case:Definir Localizadores", "zh-CN": "strings:zh_CN:ships_up_to_case:设定定位符", "zh-TW": "strings:zh_TW:ships_up_to_case:設定定位點"}
   },
   "settingPopupValue": {
-   "canonical": "Preset",
-   "variants": ["프리셋", "Default", "기본"],
-   "rationale": "Retained case-sensitive substrings of the plug-in AXPopUpButton VALUE, which can be an arbitrary preset name; read-only locator. A Setting control title or an unrelated Default/Preset row is not authority for those names. The four existing fragments remain compatibility, not a claim of localized preset-name completeness.",
-   "roles": ["AXMenuItem"],
+   "canonical": "Default Preset",
+   "variants": ["기본 프리셋", "デフォルトプリセット", "Standard-Preset", "Preajuste por omisión", "Préréglage par défaut", "Preset di default", "Pré-ajuste Padrão", "默认预置", "預設組"],
+   "rationale": "The Compressor header AXPopUpButton value in English and Korean matches the Default Preset row in Logic.framework. Use whole shipped values for the other languages. Arbitrary user preset names are outside this evidence.",
+   "roles": ["AXPopUpButton"],
    "match": "exact",
-   "coverage": {"en-US": "derived", "ko-KR": "derived", "ja-JP": "unmeasured", "de-DE": "derived", "es-ES": "unmeasured", "fr-FR": "unmeasured", "it-IT": "derived", "pt-BR": "unmeasured", "zh-CN": "unmeasured", "zh-TW": "unmeasured"},
-   "coverage_derived": {"en-US": "nibstrings:en:ships_up_to_case:Default", "ko-KR": "niblabels:ko:ships_up_to_case:프리셋", "de-DE": "strings:de:ships_up_to_case:Preset", "it-IT": "niblabels:it:ships_up_to_case:Preset"}
+   "coverage": {"en-US": "derived", "ko-KR": "derived", "ja-JP": "derived", "de-DE": "derived", "es-ES": "derived", "fr-FR": "derived", "it-IT": "derived", "pt-BR": "derived", "zh-CN": "derived", "zh-TW": "derived"},
+   "coverage_derived": {"en-US": "strings:en:ships_up_to_case:Default Preset", "ko-KR": "strings:ko:ships_up_to_case:기본 프리셋", "ja-JP": "strings:ja:ships_up_to_case:デフォルトプリセット", "de-DE": "strings:de:ships_up_to_case:Standard-Preset", "es-ES": "strings:es:ships_up_to_case:Preajuste por omisión", "fr-FR": "strings:fr:ships_up_to_case:Préréglage par défaut", "it-IT": "strings:it:ships_up_to_case:Preset di default", "pt-BR": "strings:pt:ships_up_to_case:Pré-ajuste Padrão", "zh-CN": "strings:zh_CN:ships_up_to_case:默认预置", "zh-TW": "strings:zh_TW:ships_up_to_case:預設組"}
   },
   "showLibraryMenuItem": {
    "canonical": "Show Library",
