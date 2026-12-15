@@ -268,7 +268,9 @@ PY
         touch "$FIXTURE/contended"
       fi
       reply=run ;;
-    "GET repos/$REPO/actions/runs/7/attempts/"[23]) reply=run ;;
+    "GET repos/$REPO/actions/runs/7/attempts/"[23])
+      reply=attempt-${2##*/}
+      if [ ! -f "$FIXTURE/$reply.json" ]; then reply=run; fi ;;
     "GET repos/$REPO/actions/runs/7/attempts/1") reply=attempt-1 ;;
     "GET repos/$REPO/actions/runs/7/jobs?"*) reply=jobpage ;;
     "GET repos/$REPO/actions/runs/7/artifacts?"*) reply=artifacts ;;
@@ -458,6 +460,7 @@ git() {
     def capacity_gap(self, data):
         # Run 49562723752: two unassigned shards, only the first attempt posted.
         data["run"].update(run_attempt=3)
+        data["attempt-2"] = dict(data["attempt-1"], run_attempt=2, run_started_at=at(36), updated_at=at(39))
         page = data["jobs"][0]
         original = [job for job in page["jobs"] if job["run_attempt"] == 1]
         page["jobs"].extend(dict(job, run_attempt=2) for job in original if job["name"] != "release-build")
@@ -482,6 +485,75 @@ git() {
         done = publisher.invoke(reuse="--verify-pass=3")
         self.assertEqual(done.returncode, 0, done.stderr)
         self.assertFalse(publisher.post.exists() or (self.root / "live").exists())
+
+    def test_recovery_requires_the_newly_cancelled_shard(self):
+        data = self.capacity_gap(self.data)
+        page = data["jobs"][0]
+        for job in page["jobs"]:
+            if job["run_attempt"] == 2 and job["name"] in SHARDS:
+                job["name"] = {"test-shards (0)": "test-shards (1)",
+                               "test-shards (1)": "test-shards (0)"}.get(job["name"], job["name"])
+        # finish_recovery retries only the original failures, omitting shard 0.
+        self.finish_recovery(data, attempt=3)
+        write(self.root, data)
+        with self.assertRaisesRegex(ValueError, "native consumer or shards"):
+            proof.check(self.root, self.sha, 7, 3, IMAGE)
+        retry = next(job for job in page["jobs"] if job["run_attempt"] == 3 and job["name"] == "test-shards (1)")
+        page["jobs"].append(dict(retry, name="test-shards (0)"))
+        page["total_count"] += 1
+        write(self.root, data)
+        proof.check(self.root, self.sha, 7, 3, IMAGE)
+
+    def test_silent_attempt_metadata(self):
+        data = self.capacity_gap(self.data)
+        write(self.root, data)
+        proof.check(self.root, self.sha, 7, 3, IMAGE)
+        for mutation in (dict(id=8), dict(run_attempt=1), dict(head_sha="other"), dict(event="push"),
+                         dict(repository={"full_name": "other/repo"}), dict(path=".github/workflows/other.yml"),
+                         dict(status="in_progress"), dict(conclusion="cancelled"), dict(conclusion="timed_out"),
+                         dict(conclusion="success"), dict(run_started_at=at(34)), dict(updated_at=at(41)),
+                         dict(updated_at=at(35))):
+            write(self.root, {"attempt-2": dict(data["attempt-2"], **mutation)})
+            with self.subTest(mutation=mutation), self.assertRaises(ValueError):
+                proof.check(self.root, self.sha, 7, 3, IMAGE)
+
+    def test_successful_origin_gap_rejects_real_shard_failure(self):
+        data = self.capacity_gap(self.data)
+        data["attempt-1"]["conclusion"] = "success"
+        for job in data["jobs"][0]["jobs"]:
+            if job["run_attempt"] == 1:
+                job.update(conclusion="success", steps=[], runner_id=57, runner_name="hosted")
+        self.assert_gap_failure_rejected(data, 2)
+
+    def assert_gap_failure_rejected(self, data, number):
+        def check():
+            write(self.root, data)
+            proof.check(self.root, self.sha, 7, data["run"]["run_attempt"], IMAGE)
+
+        check()
+        shard = next(job for job in data["jobs"][0]["jobs"]
+                     if job["run_attempt"] == number and job["name"] == "test-shards (0)")
+        shard["conclusion"] = "failure"
+        with self.assertRaisesRegex(ValueError, "a shard ran"):
+            check()
+
+    def test_multiple_receipt_gap_rejects_real_shard_failure(self):
+        self.assert_gap_failure_rejected(self.chain_fixture(), 3)
+
+    def test_carried_receipt_requires_recovery_after_silent_failure(self):
+        data = self.chain_fixture()
+        data["statuses"].pop(0)
+        data["combined"]["statuses"] = data["statuses"][:1]
+        data["run"] = data["attempt-4"]
+        page = data["jobs"][0]
+        write(self.root, data)
+        proof.check(self.root, self.sha, 7, 4, IMAGE)
+        page["jobs"].remove(next(job for job in page["jobs"]
+                                 if job["run_attempt"] == 4 and job["name"] == "test-shards (1)"))
+        page["total_count"] -= 1
+        write(self.root, data)
+        with self.assertRaisesRegex(ValueError, "missing successful recovery"):
+            proof.check(self.root, self.sha, 7, 4, IMAGE)
 
     def test_gap_native_failure_blocks_reuse(self):
         data = self.capacity_gap(self.data)
@@ -523,6 +595,7 @@ git() {
             proof.check(self.root, self.sha, 7, 3, IMAGE)
 
     def test_completed_capacity_recovery_requires_evidence_for_the_gap(self):
+        self.data["attempt-2"] = dict(self.data["attempt-1"], run_attempt=2, run_started_at=at(36), updated_at=at(39))
         self.finish_recovery(self.data, attempt=3)
         write(self.root, self.data)
         with self.assertRaises(ValueError):
@@ -553,11 +626,14 @@ git() {
                 self.check(changed, expected=None)
 
     def chain_fixture(self):
+        gap = [dict(job, run_attempt=3) for job in self.data["jobs"][0]["jobs"] if job["run_attempt"] == 1]
         data = successful(self.data)
+        data["attempt-3"] = dict(data["attempt-1"], run_attempt=3, conclusion="failure",
+                                 run_started_at=at(43), updated_at=at(45))
         data["run"].update(run_attempt=5, run_started_at=at(55))
         page = data["jobs"][0]
         original = [job for job in page["jobs"] if job["run_attempt"] == 1]
-        page["jobs"] = original.copy()
+        page["jobs"] = original + gap
         for n, minute in ((2, 36), (4, 45)):
             row = data["statuses"][0]
             updated = dict(row, id=40+n, target_url=row["target_url"].rsplit("/", 1)[0] + f"/{n}",

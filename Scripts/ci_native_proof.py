@@ -236,50 +236,57 @@ def check(work, sha, run_id, attempt, image, shards=None):
     chain, start = pass_chain(work, run_id, attempt + int(completed))
     prior, original = chain[-1]
     pages = read("jobs")
-    live_attempt = read(f"attempt-{prior}")
-    recovery_jobs = {}
+    receipts = dict(chain)
     if shards is not None:
         require(not completed and prior == attempt - 1, "cancellation retry must follow the live attempt")
-        check_cancellations(pages, run_id, prior, run["head_sha"], shards)
+        matrix = shards
     else:
         workflow = Path(__file__).resolve().parents[1] / ".github/workflows/ci.yml"
         matrix = protected_shards(workflow.read_text(encoding="utf-8"))
-        required = matrix | {"native-logic-e2e"}
-        # pass_chain has ruled out any intervening native status. A failed
-        # live run still needs capacity proof for itself and every silent retry.
-        # On completion require the reissue and replay the latest failed jobs
-        # so a shard that still needs a successful retry cannot be omitted.
-        reissued = completed and len(chain) == 2 and chain[0][0] == attempt
-        gap_retry = not completed and len(chain) == 1 and prior < attempt - 1
-        if (reissued or gap_retry) and live_attempt["conclusion"] == "failure":
-            for number in range(prior, attempt):
-                recovery_jobs = check_cancellations(pages, run_id, number, run["head_sha"], matrix)
-        if completed and chain[0][0] != attempt:
-            # A carried receipt cannot override a failed job on the completed retry.
-            current = attempt_jobs(pages, run_id, attempt, run["head_sha"])
-            require(all(current[name]["conclusion"] == "success" for name in required & current.keys()),
-                    "failed native job on completed retry")
-    # Walk backwards so each attempt must have ended before its successor began.
-    boundary = timestamp(run["run_started_at"])
-    for number, status in chain:
-        previous = live_attempt if number == prior else read(f"attempt-{number}")
-        cancellation = shards is not None or (bool(recovery_jobs) and number == prior)
+    required = matrix | {"native-logic-e2e"}
+    # Only a direct reissue or a silent gap before the first reissue can
+    # recover a failed live attempt under the PASS policy.
+    reissued = completed and len(chain) == 2 and chain[0][0] == attempt
+    gap_retry = not completed and len(chain) == 1 and prior < attempt - 1
+    recovery_jobs = {}
+    current_start = timestamp(run["run_started_at"])
+    last_end = None
+    for number in range(prior, attempt + int(attempt in receipts)):
+        previous = read(f"attempt-{number}")
+        cancellation = (number not in receipts or shards is not None
+                        or (number == prior and (reissued or gap_retry) and previous["conclusion"] == "failure"))
         require(previous["id"] == run_id and previous["run_attempt"] == number
                 and previous["event"] == "pull_request" and previous["repository"]["full_name"] == REPO
                 and previous["path"] == ".github/workflows/ci.yml" and previous["head_sha"] == run["head_sha"]
                 and previous["status"] == "completed"
                 and previous["conclusion"] == ("failure" if cancellation else "success"),
                 "unrelated or unsuccessful receipt attempt")
-        if not cancellation:
-            # Failed-only retries can omit successful shards. A retried job
-            # overrides its original result, including any new failure.
+        began, ended = timestamp(previous["run_started_at"]), timestamp(previous["updated_at"])
+        require(began < ended and (last_end is None or last_end <= began), "attempt window mismatch")
+        require(began == current_start if number == attempt else ended <= current_start, "attempt window mismatch")
+        last_end = ended
+        if number == prior:
+            live_start = began
+        if number in receipts:
+            require(began <= timestamp(receipts[number]["created_at"]) < ended, "PASS outside its attempt")
+        if cancellation:
+            # Every silent attempt needs its own complete capacity evidence.
+            recovery_jobs = check_cancellations(pages, run_id, number, run["head_sha"], matrix)
+        else:
+            # A retry overrides the latest failed snapshot, including any new failure.
             jobs = recovery_jobs | attempt_jobs(pages, run_id, number, run["head_sha"])
             require(required <= jobs.keys() and all(jobs[name]["conclusion"] == "success" for name in required),
                     "native consumer or shards did not succeed")
-        began, ended = timestamp(previous["run_started_at"]), timestamp(previous["updated_at"])
-        require(began <= timestamp(status["created_at"]) < ended, "PASS outside its attempt")
-        require(began == boundary if number == attempt else ended <= boundary, "attempt window mismatch")
-        boundary = began
+            recovery_jobs = {}
+    if completed and attempt not in receipts:
+        # A carried receipt cannot override a failed job on the completed retry.
+        current = attempt_jobs(pages, run_id, attempt, run["head_sha"])
+        require(all(current[name]["conclusion"] == "success" for name in required & current.keys()),
+                "failed native job on completed retry")
+        if recovery_jobs:
+            jobs = recovery_jobs | current
+            require(all(jobs[name]["conclusion"] == "success" for name in required),
+                    "missing successful recovery on completed retry")
     require(combined["sha"] == sha and combined["repository"]["full_name"] == REPO,
             "combined status does not identify this merge")
     statuses = [row for row in combined["statuses"] if row["context"].casefold() == CONTEXT]
@@ -297,7 +304,7 @@ def check(work, sha, run_id, attempt, image, shards=None):
     pending = f"Native RUN a={prior} id={artifact['id']} i={binding(sha, target, receipt, image)}"
     require(trusted(start, target, "pending", pending) and start["id"] < original["id"],
             "no prior qualification on this installation")
-    require(boundary <= timestamp(start["created_at"]) <= timestamp(original["created_at"]),
+    require(live_start <= timestamp(start["created_at"]) <= timestamp(original["created_at"]),
             "native start was outside the live attempt")
     logic = read("manifest")["logic"]
     require(image[:3] == ["com.apple.logic10", logic["version"], logic["build"]],
@@ -316,7 +323,7 @@ if __name__ == "__main__":
             verify_carry(Path(sys.argv[2]), *map(int, sys.argv[3:6]), live=sys.argv[6:] == ["0"])
         elif sys.argv[1] == "attempts":
             chain, _ = pass_chain(Path(sys.argv[2]), int(sys.argv[3]), int(sys.argv[4]))
-            print(*(number for number, _ in chain))
+            print(*range(int(sys.argv[4]) - 1, chain[-1][0] - 1, -1))
         elif sys.argv[1] == "check":
             workflow = Path(__file__).resolve().parents[1] / ".github/workflows/ci.yml"
             check(Path(sys.argv[2]), sys.argv[3], int(sys.argv[4]), int(sys.argv[5]), installation()[1],
