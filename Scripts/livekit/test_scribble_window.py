@@ -104,8 +104,10 @@ class ScribbleWindowTests(unittest.TestCase):
 
         driver.tool.side_effect, driver.resource.side_effect = tool, resource
         script = Path(__file__).with_name("live_862_bank_answers_from_the_redrawn_upper_row.py")
-        clock = Mock(monotonic=lambda: now, sleep=advance)
-        with patch.dict(sys.modules, evidence=evidence, time=clock), patch.dict(os.environ, LPM_EVIDENCE_ROOT="fake"), \
+        # datetime may load its timestamp parser during the first simulated poll.
+        # Keep the real time module available for its calendar and locale functions.
+        with patch("time.monotonic", lambda: now), patch("time.sleep", advance), \
+                patch.dict(sys.modules, evidence=evidence), patch.dict(os.environ, LPM_EVIDENCE_ROOT="fake"), \
                 patch.object(sys, "argv", [str(script), "fixture", "head"]), patch.object(sys, "path", sys.path[:]), \
                 patch("builtins.print"), self.assertRaises(SystemExit) as exit_status:
             runpy.run_path(str(script))
@@ -135,6 +137,7 @@ class ScribbleWindowTests(unittest.TestCase):
         self.assertFalse(self.replay(self.names, changed_selection=True)[0])
 
     def test_matching_endpoints_cannot_hide_a_changed_bank_observation(self):
+        self.assertEqual(self.replay(self.names), (True, True, "exact_three_window_round_trip"))
         for move in range(-1, 8):
             for fault in ("selection", "project", "replay"):
                 with self.subTest(move=move, fault=fault):
