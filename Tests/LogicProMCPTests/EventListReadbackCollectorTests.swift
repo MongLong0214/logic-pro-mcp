@@ -2085,6 +2085,31 @@ import Testing
         #expect(counter.writes == 0)
     }
 
+    @Test(arguments: [false, true], ["Num", "값"])
+    func changedHeaderRevokesRowSelection(afterWrite: Bool, replacement: String) throws {
+        let f = Self.fixture(rowCount: 3, hollowRows: [1, 2])
+        let b = f.builder
+        b.setAttribute(f.eventTab, kAXValueAttribute as String, 1)
+        let probe = Probe()
+        let counter = SelectionCounter()
+        let runtime = b.makeLogicRuntime(appElement: f.app, attributeValueHandler: { element, key in
+            let title = b.attributeValue(element, kAXTitleAttribute as String) as? String
+            // Filters are read after the ordered headers have been bound.
+            if key == kAXValueAttribute as String, title == "Notes" { probe.reads += 1 }
+            guard key == kAXTitleAttribute as String, title == "Val",
+                  afterWrite ? counter.writes > 0 : probe.reads > 0 else { return nil }
+            return .some(replacement as NSString)
+        }, setAttributeHandler: { element, key, value in
+            counter.writes += 1
+            b.setAttribute(element, key, value)
+            return true
+        }, performActionHandler: { _, _ in true })
+        let expected: EventListReadbackCollectorError = afterWrite
+            ? .rowSelectionRestorationFailed(primary: .contextChanged) : .contextChanged
+        #expect(throws: expected) { try Self.collect(f, runtime: runtime) }
+        #expect(counter.writes == (afterWrite ? 1 : 0))
+    }
+
     @Test(arguments: [false, true])
     func changedNoteFilterRevokesRowSelection(afterWrite: Bool) throws {
         let f = Self.fixture(rowCount: 3, hollowRows: [1, 2])
@@ -2332,6 +2357,48 @@ import Testing
             try Self.collect(fixture, runtime: runtime)
         }
         #expect(counter.actions.isEmpty)
+    }
+
+    @Test(arguments: [false, true])
+    func cancelledProviderDoesNotActivateTabOrOpenMenu(active: Bool) {
+        let f = Self.fixture(viewMenuInitiallyOpen: false)
+        f.builder.setAttribute(f.eventTab, kAXValueAttribute as String, active ? 1 : 0)
+        let counter = MenuActionCounter()
+        let runtime = f.builder.makeLogicRuntime(appElement: f.app, setAttributeHandler: nil,
+            performActionHandler: { _, action in
+                counter.actions.append(action)
+                return false
+            })
+        let context = OperationTraceContext(mutationGateAcquired: true, ownsGate: { true },
+                                            cancellationRequested: { true })
+        OperationTraceContext.$current.withValue(context) {
+            #expect(throws: EventListReadbackCollectorError.self) { try Self.collect(f, runtime: runtime) }
+        }
+        #expect(counter.actions.isEmpty)
+    }
+
+    @Test func reclaimedGatePreventsMenuAndTabCleanup() {
+        let f = Self.fixture(viewMenuInitiallyOpen: false)
+        let access = AccessBoundaryState()
+        let counter = MenuActionCounter()
+        let runtime = f.builder.makeLogicRuntime(appElement: f.app, setAttributeHandler: nil,
+            performActionHandler: { element, action in
+                counter.actions.append(action)
+                if element == f.eventTab {
+                    f.builder.setAttribute(element, kAXValueAttribute as String, 1)
+                } else if element == f.viewButton {
+                    f.builder.setChildren(element, [f.viewMenu])
+                    access.reclaimGate()
+                }
+                return true
+            })
+        let context = OperationTraceContext(mutationGateAcquired: true, ownsGate: { access.ownsGate })
+        OperationTraceContext.$current.withValue(context) {
+            #expect(throws: EventListReadbackCollectorError.viewMenuDismissalFailed(primary: nil)) {
+                try Self.collect(f, runtime: runtime)
+            }
+        }
+        #expect(counter.actions == [kAXPressAction as String, kAXShowMenuAction as String])
     }
 
     @Test func aDelayedOwnedViewMenuIsObservedAndCancelled() throws {

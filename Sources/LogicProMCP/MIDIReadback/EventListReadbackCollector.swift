@@ -664,7 +664,8 @@ enum EventListReadbackCollector {
                 throw EventListReadbackCollectorError.contextChanged
             }
             if !eventTabWasSelected {
-                guard AXHelpers.performAction(eventTab, kAXPressAction, runtime: runtime.ax) else {
+                guard forwardActionPermitted(),
+                      AXHelpers.performAction(eventTab, kAXPressAction, runtime: runtime.ax) else {
                     throw EventListReadbackCollectorError.eventTabActivationFailed
                 }
                 // A transient read failure must not erase an acknowledged press. The deferred
@@ -700,11 +701,13 @@ enum EventListReadbackCollector {
             }
 
             // The pane and row handles can survive a region switch. Once the tab is
-            // active, require stable text and filters before selection or cleanup.
+            // active, require stable text, ordered headers and filters before selection or cleanup.
             // Agreement alone does not establish ownership of the requested region.
             let paneIsCurrent = rowSelectionTelemetry.isCurrent
             rowSelectionTelemetry.isCurrent = {
                 guard paneIsCurrent(),
+                      let currentHeaders = try? readHeaders(of: table, runtime: runtime.ax),
+                      currentHeaders.liveTitles == headers.liveTitles,
                       let path = try? readStaticText(
                           label: AXLocalePolicy.eventListRegionPathHelp, in: paneAndTable.pane, runtime: runtime.ax
                       ), path.utf8.elementsEqual(regionPath.utf8),
@@ -812,6 +815,7 @@ enum EventListReadbackCollector {
     private static let maximumMaterializationPasses = 64
 
     private struct HeaderBinding {
+        let liveTitles: [String]
         let orderedIDs: [AXColumnID]
         let positionID: AXColumnID
         let numberID: AXColumnID
@@ -989,7 +993,8 @@ enum EventListReadbackCollector {
         wasSelected: Bool,
         runtime: AXHelpers.Runtime
     ) {
-        guard let selected = try? checkedState(of: tab, runtime: runtime), selected != wasSelected else {
+        guard let selected = try? checkedState(of: tab, runtime: runtime), selected != wasSelected,
+              restorationActionPermitted() else {
             return
         }
         _ = AXHelpers.performAction(tab, kAXPressAction, runtime: runtime)
@@ -1004,7 +1009,7 @@ enum EventListReadbackCollector {
         guard telemetry.contextHolds(), telemetry.ownsSelection(in: table, runtime: runtime) else { return false }
         guard let last = telemetry.lastConfirmed else { return !telemetry.writeAttempted }
         if rowSelectionsMatch([last], originalRows) { return true }
-        guard rowSelectionRestorationWritePermitted() else { return false }
+        guard restorationActionPermitted() else { return false }
         guard AXHelpers.setAttribute(
             table,
             kAXSelectedRowsAttribute,
@@ -1028,7 +1033,7 @@ enum EventListReadbackCollector {
         lhs.count == rhs.count && zip(lhs, rhs).allSatisfy { CFEqual($0, $1) }
     }
 
-    private static func rowSelectionForwardWritePermitted() -> Bool {
+    private static func forwardActionPermitted() -> Bool {
         guard !Task.isCancelled else { return false }
         guard let context = OperationTraceContext.current else { return true }
         guard !context.cancellationRequested(),
@@ -1039,7 +1044,7 @@ enum EventListReadbackCollector {
 
     /// Cancellation still permits the owned inverse, but a reclaimed claim never does. A late
     /// restoration write could otherwise disturb the successor that acquired the gate.
-    private static func rowSelectionRestorationWritePermitted() -> Bool {
+    private static func restorationActionPermitted() -> Bool {
         guard let context = OperationTraceContext.current else { return true }
         return !context.mutationGateAcquired || context.ownsGate()
     }
@@ -1087,6 +1092,7 @@ enum EventListReadbackCollector {
 
         let ids = expectedHeaderTitles.map(AXColumnID.init(id:))
         return HeaderBinding(
+            liveTitles: titles.compactMap { $0 },
             orderedIDs: ids,
             positionID: ids[2],
             numberID: ids[5],
@@ -1233,7 +1239,7 @@ enum EventListReadbackCollector {
                     passes: selections
                 )
             }
-            guard telemetry.permitsMaterialization, rowSelectionForwardWritePermitted() else {
+            guard telemetry.permitsMaterialization, forwardActionPermitted() else {
                 throw EventListReadbackCollectorError.rowSelectionFailed(index: nextIndex)
             }
             telemetry.writeAttempted = true
@@ -1426,6 +1432,7 @@ enum EventListReadbackCollector {
                 openedByCollector: false
             ))
         }
+        guard forwardActionPermitted() else { return .unavailable }
         _ = AXHelpers.performAction(button, kAXShowMenuAction as String, runtime: runtime)
         let deadline = Date().addingTimeInterval(viewMenuAppearanceTimeout)
         repeat {
@@ -1476,6 +1483,7 @@ enum EventListReadbackCollector {
                   runtime: runtime
               ),
               actions.contains(kAXCancelAction as String),
+              restorationActionPermitted(),
               AXHelpers.performAction(
                   acquisition.menu,
                   kAXCancelAction as String,
