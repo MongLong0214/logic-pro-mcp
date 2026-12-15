@@ -58,6 +58,27 @@ private func midiSetupRuntime(
     #expect(await probe.recorded.isEmpty)
 }
 
+@Test(arguments: [MIDIKeyCommandSetup.Mode.check, .apply])
+func midiSetupRejectsRegionMappingBeforeInspection(mode: MIDIKeyCommandSetup.Mode) async throws {
+    for (operation, cc) in [("fixture.command", UInt8(81)), ("region.toggle_loop", 119)] {
+        var mapping = MIDIKeyCommandsChannel.mappingTable
+        try #require(!mapping.values.contains(cc))
+        mapping[operation] = cc
+        let probe = MIDISetupProbe()
+        let outcome = await MIDIKeyCommandSetup.run(
+            consent: true, mode: mode,
+            runtime: midiSetupRuntime(probe: probe, inspection: .missing),
+            mapping: mapping
+        )
+
+        #expect(outcome == .failed(stage: "catalog_mapping", cleanupConfirmed: true, writeAttempted: false))
+        #expect(await probe.inspections == 0)
+        #expect(await probe.learns == 0)
+        #expect(await probe.verifications == 0)
+        #expect(await probe.recorded.isEmpty)
+    }
+}
+
 @Test func midiSetupCheckNeverLearnsVerifiesOrMarksReady() async {
     let probe = MIDISetupProbe()
     let runtime = midiSetupRuntime(probe: probe, inspection: .matchingLabelUnverifiedSource)

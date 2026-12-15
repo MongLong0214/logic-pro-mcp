@@ -38,6 +38,9 @@ jobs:
     name: change-scope
     runs-on: ubuntu-latest
     timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: read
     outputs:
       gate: ${{ steps.scope.outputs.gate }}
       shards: ${{ steps.scope.outputs.shards }}
@@ -51,13 +54,22 @@ jobs:
         id: scope
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           # Check both revisions before publishing the plan. The branch determines
           # the work required, even if the only change is documentation.
           git cat-file -e "$BASE_SHA^{commit}"
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
-          if [[ "${GITHUB_EVENT_NAME:-}" == pull_request && -n "${GITHUB_HEAD_REF:-}" &&
+          # A source PR labeled merge-ready gets the full checks on its own head, read when the
+          # run starts (a rerun after labeling re-reads it), so a single PR merges without a batch.
+          merge_ready=false
+          if [[ -n "${PR_NUMBER:-}" ]] &&
+             gh api "repos/$GITHUB_REPOSITORY/issues/$PR_NUMBER/labels" --jq '.[].name' | grep -qx merge-ready; then
+            merge_ready=true
+          fi
+          if [[ "${GITHUB_EVENT_NAME:-}" == pull_request && -n "${GITHUB_HEAD_REF:-}" && "$merge_ready" == false &&
                 "$GITHUB_HEAD_REF" != batch/* && "$GITHUB_HEAD_REF" != release/* && "$GITHUB_HEAD_REF" != main ]]; then
             gate=source-smoke
             shards='[0]'

@@ -6,6 +6,9 @@
     --pr N         the pull request `land` brings in (default: the one from release/vX.Y.Z)
     --dry-run      every read and local computation; no push, PR, dispatch, tag, merge or deploy
 
+    Scripts/release-pipeline.sh land-pr N   one pull request onto main without a batch: label it
+                                           merge-ready, full CI on its own head, native, merge commit
+
 Stages, in order. Each decides "already done" from the world (git refs, the GitHub API, files at
 origin/main, public URLs), never from a record this program wrote, and ends with one line
 
@@ -677,6 +680,22 @@ def front_document_path():
     raise Stop("failed", "foreign-logic-document-open: the front document cannot be identified; nothing was touched")
 
 
+def close_fixture():
+    """Close the pipeline's own fixture copy when it is Logic's front document, so the next job that
+    drives Logic finds an empty host. Anything else is left alone; the copy itself stays for prepare_logic."""
+    try:
+        record = json.loads(fixture_record().read_text(encoding="utf-8"))
+        old = Path(record["path"])
+    except (OSError, ValueError, KeyError, TypeError):
+        return
+    try:
+        front = front_document_path()
+    except Stop:
+        return
+    if front is not None and Path(front).resolve() == old.resolve() and created_by_pipeline(record):
+        run(["osascript", "-e", f'tell application "Logic Pro" to close (first document whose path is "{old}") saving no'], check=False)
+
+
 def prepare_logic():
     """Make a fresh fixture copy Logic's front document. The caller holds `driving_logic`; only the copy
     the ownership record proves is the pipeline's is ever closed or removed."""
@@ -771,10 +790,15 @@ def classify_native(output):
     return None
 
 
-def run_native(ctx, merge_sha, run_id, trusted, candidate):
+def run_native(ctx, merge_sha, run_id, trusted, candidate, *, reuse_attempt=None, verify_attempt=None):
     """(exit code, output) of one native qualification through ci-native-qualify.sh."""
     token = gh(["auth", "token"]).stdout.strip()
-    done = run(["bash", "Scripts/ci-native-qualify.sh", merge_sha, str(run_id), candidate],
+    args = ["bash", "Scripts/ci-native-qualify.sh", merge_sha, str(run_id), candidate]
+    if verify_attempt is not None:
+        args.append(f"--verify-pass={verify_attempt}")
+    elif reuse_attempt is not None:
+        args.append(f"--reuse-pass={reuse_attempt}")
+    done = run(args,
                cwd=trusted, check=False, stdin=token + "\n")
     (ctx.work / f"native-{run_id}.log").write_text(done.stdout + done.stderr, encoding="utf-8")
     return done.returncode, done.stdout + done.stderr
@@ -812,10 +836,14 @@ def run_detail(run_id):
 
 
 def native_state(detail):
-    """'exempt' only on affirmative evidence (the native job started and its qualification step was skipped),
-    'required' when that step is going to run, else 'unknown' (a job list without the job is not yet known)."""
+    """Only the workflow's source-smoke verdict can excuse a missing or skipped job."""
     jobs = [job for job in detail["jobs"] if job["name"] == "native-logic-e2e"]
-    if not jobs or jobs[0].get("status") not in ("in_progress", "completed"):
+    if not jobs or jobs[0].get("conclusion") == "skipped":
+        if detail["status"] == "completed" and detail.get("conclusion") == "success" and any(
+                job["name"] == "source-smoke" and job.get("conclusion") == "success" for job in detail["jobs"]):
+            return "exempt"
+        return "unknown"
+    if jobs[0].get("status") not in ("in_progress", "completed"):
         return "unknown"
     steps = [step for step in jobs[0].get("steps", []) if step["name"].startswith("Require successful exact-artifact")]
     return "exempt" if steps and steps[0].get("conclusion") == "skipped" else "required"
@@ -885,16 +913,23 @@ def land(ctx, pr):
             if now["status"] == "completed":
                 if now.get("conclusion") != "success":
                     raise Stop("failed", f"run {ci['id']} ended {now.get('conclusion')} before native")
-                return "reuse"  # finished, native evidence included
+                return "exempt" if native_state(now) == "exempt" else "verify"
             state = native_state(now)
             return None if state == "unknown" else state
         need = poll("whether the run needs native", decision)
-        if need != "required":
+        if need == "exempt":
             base = main_head(ctx)  # nothing for the wrapper to qualify
         else:
             merged = merge_ref_for(ctx, pr, head)
             base = git(["rev-parse", f"{merged}^1"], str(ctx.root)).stdout.strip()
-            native(ctx, ci["id"], merged)
+            if need == "verify":
+                with worktree(ctx, "trusted-main", "origin/main") as trusted, worktree(ctx, "candidate", merged) as candidate:
+                    code, _ = run_native(ctx, merged, ci["id"], trusted, candidate,
+                                         verify_attempt=ci.get("run_attempt", 1))
+                    if code:
+                        raise Stop("failed", f"completed run {ci['id']} failed native receipt verification ({code})")
+            else:
+                native(ctx, ci["id"], merged, ci.get("run_attempt", 1))
         pending, bad = poll("all checks of the head", lambda: (lambda p, b: (p, b) if not p else None)(*checks_state(pr_view(pr))))
         if bad:
             raise Stop("failed", f"checks not green: {','.join(bad)}"[:160])
@@ -918,22 +953,33 @@ def land(ctx, pr):
     raise Stop("failed", f"#{pr}: its head or main moved during qualification three times")
 
 
-def native(ctx, run_id, merged):
+def native(ctx, run_id, merged, run_attempt=1):
     """One native qualification of the merge ref, retried once and only for an environmental cause."""
     with worktree(ctx, "trusted-main", "origin/main") as trusted, worktree(ctx, "candidate", merged) as candidate:
+        # Protected main validates the original live receipt and reissues it for
+        # the hosted consumer before we acquire Logic or touch the user's UI.
+        if run_attempt > 1:
+            code, _ = run_native(ctx, merged, run_id, trusted, candidate, reuse_attempt=run_attempt)
+            if code == 0:
+                return
+            if code != 76:
+                raise Stop("failed", f"native reuse check exited {code}; inspect the attempt before retrying")
         with driving_logic(f"native {run_id}"):
-            for attempt in (1, 2):
-                prepare_logic()
-                code, output = run_native(ctx, merged, run_id, trusted, candidate)
-                if code == 0:
-                    return
-                if code == 79:
-                    raise Stop("failed", "native status delivery uncertain; check this attempt before retrying")
-                cause = classify_native(output)
-                if cause is None:
-                    raise Stop("failed", f"native failed (exit {code}) and it is not an environmental cause; not retried")
-                if attempt == 2:
-                    raise Stop("failed", f"native failed twice, both times: {cause}")
+            try:
+                for attempt in (1, 2):
+                    prepare_logic()
+                    code, output = run_native(ctx, merged, run_id, trusted, candidate)
+                    if code == 0:
+                        return
+                    if code == 79:
+                        raise Stop("failed", "native status delivery uncertain; check this attempt before retrying")
+                    cause = classify_native(output)
+                    if cause is None:
+                        raise Stop("failed", f"native failed (exit {code}) and it is not an environmental cause; not retried")
+                    if attempt == 2:
+                        raise Stop("failed", f"native failed twice, both times: {cause}")
+            finally:
+                close_fixture()
 
 
 def stage_land(ctx):
@@ -1059,9 +1105,12 @@ def stage_qualify_and_tag(ctx):
                            f"{'(HELD: ' + reason + ')' if reason else ''}")
     sync_checkout(ctx)
     with driving_logic(f"qualify-and-tag {ctx.version}"):
-        prepare_logic()
-        # One trusted invocation: release.sh qualifies, checks the hold, then tags. A hold means a rerun qualifies again.
-        result = release_sh(ctx, done["id"], {})
+        try:
+            prepare_logic()
+            # One trusted invocation: release.sh qualifies, checks the hold, then tags. A hold means a rerun qualifies again.
+            result = release_sh(ctx, done["id"], {})
+        finally:
+            close_fixture()
     if result.returncode == 3:
         reason = next((l for l in reversed(result.stderr.splitlines()) if l.startswith("HELD:")), "HELD: (no reason printed)")
         raise Stop("held", f"qualified; tag withheld: {reason[6:]}"[:160])
@@ -1515,6 +1564,45 @@ def emit(stage, status, detail):
     print(f"RESULT stage={stage} status={status} detail={detail}", flush=True)
 
 
+def land_pr(pr):
+    """One pull request onto main without a batch: label it merge-ready, make its CI the full run
+    (a smoke run from before the label is rerun so change-scope reads the label), then `land`."""
+    ctx = Ctx(f"vpr{pr}", False, pr=pr)
+    view = pr_view(pr)
+    if view["state"] == "OPEN":
+        gh(["pr", "edit", str(pr), "-R", REPO, "--add-label", "merge-ready"])
+        ci = newest_pr_run(view["headRefOid"])
+        if ci is not None:
+            # Wait only until the run shows which kind it is. A full run never completes on its own:
+            # its native job waits for the native status that `land` posts, so waiting for the whole
+            # run would deadlock. source-smoke resolves first: skipped in a full run, run in a smoke run.
+            # A rerun attempt may list only the jobs it reran, without source-smoke; a native job that has
+            # started is itself proof of a full run (a smoke run skips it). Someone else may rerun the same
+            # run id at any moment, so every wait re-reads and reclassifies.
+            def native_started(detail):  # running, or finished without being skipped: a full attempt
+                return any(job["name"] == "native-logic-e2e" and (job.get("status") == "in_progress" or (
+                    job.get("status") == "completed" and job.get("conclusion") not in (None, "skipped")))
+                    for job in detail["jobs"])
+
+            def settled(detail):
+                smoke = next((job for job in detail["jobs"] if job["name"] == "source-smoke"), None)
+                if detail["status"] == "completed" or native_started(detail) \
+                        or (smoke is not None and smoke.get("status") == "completed"):
+                    return detail
+                return None
+            done = poll(f"run {ci['id']} to show smoke or full", lambda: settled(run_detail(ci["id"])))
+            smoke = not native_started(done) and any(
+                job["name"] == "source-smoke" and job.get("conclusion") not in (None, "skipped") for job in done["jobs"])
+            if smoke and done["status"] != "completed":
+                done = poll(f"smoke run {ci['id']} to finish", lambda: (
+                    lambda d: d if d["status"] == "completed" or native_started(d) else None)(run_detail(ci["id"])))
+                smoke = not native_started(done)
+            if smoke:
+                gh(["run", "rerun", str(ci["id"]), "-R", REPO])
+                sleep(30)
+    return land(ctx, pr)
+
+
 def main(argv):
     args, options, flags = argv[1:], {}, set()
     positional = []
@@ -1526,6 +1614,13 @@ def main(argv):
             options[arg] = args.pop(0)
         else:
             positional.append(arg)
+    if len(positional) == 2 and positional[0] == "land-pr" and positional[1].isdigit():
+        try:
+            outcome = land_pr(int(positional[1]))
+        except Stop as stop:
+            outcome = (stop.status, stop.detail)
+        emit("land-pr", *outcome)
+        return 0 if outcome[0] in ("done", "skipped") else 1
     if len(positional) != 1 or not SEMVER.match(positional[0]):
         print(__doc__, file=sys.stderr)
         return 2
