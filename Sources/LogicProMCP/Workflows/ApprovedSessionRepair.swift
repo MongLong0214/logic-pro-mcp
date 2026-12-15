@@ -715,7 +715,10 @@ final class ApprovedSessionRepair: @unchecked Sendable {
                       && CFEqual($0.binding.window, goals[0].binding.window) }) else { return nil }
         }
         let changed = goals.filter { !$0.before.utf8.elementsEqual($0.name.utf8) }
-        guard changed.count <= SagaWire.maxPlanSteps else { return nil }
+        // Only internally compiled, name-only repairs can exceed the public Saga step limit.
+        let namesOnly = policy.outputs.isEmpty && policy.sends.isEmpty && policy.inputs.isEmpty
+            && policy.mixerVisible == nil
+        guard changed.count <= (namesOnly ? ProjectSessionAudit.maxApprovedNames : SagaWire.maxPlanSteps) else { return nil }
         var selectionOrigin: AXTrackBinding.Binding?
         if changed.count > 1 {
             // Display-name collisions do not retarget these exact physical pairs.

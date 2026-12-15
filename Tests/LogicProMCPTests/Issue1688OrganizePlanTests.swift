@@ -225,13 +225,15 @@ struct Issue1688OrganizePlanTests {
         #expect(f.selections == writes)
     }
 
-    private static func labelledInspection(navigation: Bool = true) async throws
+    private static func labelledInspection(navigation: Bool = true, count: Int = 2) async throws
         -> (f: Issue965HeldSelectionAssociationTests.Fixture, cache: StateCache, registry: TargetRegistry,
             snapshot: String, refs: [String]) {
-        let f = try Issue965HeldSelectionAssociationTests.Fixture()
+        let f = try Issue965HeldSelectionAssociationTests.Fixture(trackCount: count)
         let cache = StateCache(), registry = TargetRegistry()
-        addStripText(f, strip: 0, id: 1_965_980, description: "label", value: "Audio 1")
-        addStripText(f, strip: 1, id: 1_965_981, description: "label", value: "Drummer 2")
+        for index in f.strips.indices {
+            addStripText(f, strip: index, id: 1_965_980 + index, description: "label",
+                         value: index == 1 ? "Drummer 2" : "Audio \(index + 1)")
+        }
         let report = try await Issue965HeldSelectionAssociationTests().inspect(f, navigation: navigation, cache: cache,
             registry: registry, domains: ["tracks", "strips", "associations"])
         let snapshot = try #require(report["snapshot_id"] as? String)
@@ -397,6 +399,63 @@ struct Issue1688OrganizePlanTests {
         let description = ProjectDispatcher.tool.description ?? ""
         let organizeDocs = try #require(description.range(of: "organize_plan -> {")).upperBound
         #expect(description[organizeDocs...].contains("allow_ui_navigation: true"))
+    }
+
+    @Test(arguments: [17, 18, 30, 60, 61])
+    func renameOnlyRetainsEveryApprovedTargetOrRefuses(count: Int) async throws {
+        let s = try await Self.labelledInspection(count: count)
+        try #require(s.refs.count == count)
+        let overrides: [Value] = s.refs.enumerated().map { index, ref in
+            .object(["target_ref": .string(ref), "name": .string("Kick \(index)")])
+        }
+        let result = await FeatureFlags.withAdr002TargetRefForTests(true) {
+            await FeatureFlags.withAdr004MutationSagaForTests(true) {
+                await ProjectDispatcher.handle(command: "organize_plan", params: [
+                    "snapshot_id": .string(s.snapshot), "rename_only": .bool(true), "overrides": .array(overrides)
+                ], router: ChannelRouter(), cache: s.cache, targetRegistry: s.registry)
+            }
+        }
+        let json = sharedToolText(result)
+        let preview = try #require(sharedJSONObject(json))
+        if count > 60 {
+            #expect(preview["state"] as? String == "C")
+            #expect(preview["plan_id"] == nil)
+            return
+        }
+        let id = try #require(preview["plan_id"] as? String)
+        let digest = try #require(preview["digest"] as? String)
+        #expect(await s.cache.retainedRepairPlan(id: id, digest: digest) == json)
+        let steps = try #require(preview["steps"] as? [[String: Any]])
+        #expect(steps.count == count)
+        for (index, ref) in s.refs.enumerated() {
+            let step = try #require(steps.first { $0["target_ref"] as? String == ref })
+            #expect((step["after"] as? [String: Any])?["name"] as? String == "Kick \(index)")
+        }
+        let executable = try #require(preview["executable"] as? Bool)
+        let approval = await FeatureFlags.withAdr002TargetRefForTests(true) {
+            await FeatureFlags.withAdr004MutationSagaForTests(true) {
+                await ApprovedSessionRepair.retained(id: id, digest: digest, key: "organize-large",
+                    cache: s.cache, registry: s.registry, journal: SagaJournal())
+            }
+        }
+        if count >= 18 {
+            #expect(!executable)
+            #expect(preview["reasons"] as? [String] == ["deadline_budget_exceeded"])
+            #expect(approval == nil)
+            return
+        }
+        #expect(executable)
+        let retained = try #require(approval)
+        let saga = MutationSaga(targetRegistry: s.registry, enabled: true, approvedSessionRepair: retained,
+                                routeAvailable: { _ in true })
+        let preflight = await saga.preflight(retained.plan)
+        #expect(preflight.issues.isEmpty)
+        let compiled = retained.plan.steps
+        #expect(compiled.allSatisfy { $0.operationID == .tracksRename })
+        #expect(compiled.compactMap { $0.targetRef?.rawValue } == steps.compactMap { $0["target_ref"] as? String })
+        #expect(compiled.compactMap { $0.params["name"]?.stringValue } == steps.compactMap {
+            ($0["after"] as? [String: Any])?["name"] as? String
+        })
     }
 
     @Test func renameOnlyRetainsExactlyTheCanonicalPreview() async throws {

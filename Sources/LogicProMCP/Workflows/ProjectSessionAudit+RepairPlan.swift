@@ -5,6 +5,8 @@ import MCP
 extension ProjectSessionAudit {
     static let sessionRepairPlanSchema = "logic_pro_mcp_session_repair_plan.v2"
 
+    static let maxApprovedNames = 60
+
     struct ApprovedName: Sendable {
         let target: String
         let name: String
@@ -13,7 +15,7 @@ extension ProjectSessionAudit {
     /// Names are explicit approved values, not inferred roles or a second naming policy.
     static func parseApprovedNames(_ value: Value?, policy: IntentPolicy) -> [ApprovedName]? {
         guard let value else { return [] }
-        guard case .array(let entries) = value, entries.count <= 32 else { return nil }
+        guard case .array(let entries) = value, entries.count <= maxApprovedNames else { return nil }
         let handles = Set(policy.targets.map(\.handle))
         var seen = Set<String>()
         var result: [ApprovedName] = []
@@ -453,6 +455,10 @@ extension ProjectSessionAudit {
         let topologyIDs = (Array(auxStepForBus.values) + routingIDs).sorted()
         // Matching names still require the same opted-in execution lifecycle for fresh verification.
         if !names.isEmpty, !FeatureFlags.adr004MutationSaga { reasons.insert("mutation_saga_unavailable") }
+        // This checks the entire immutable capture and all targets together. Repeating it
+        // per name needlessly rescans the same coupled Track and Mixer footprint.
+        let canVerifyGoals = ApprovedSessionRepair.canVerifyCapturedGoals(policy: policy, policyValue: policyValue,
+            names: names, source: capture, request: request)
         for desired in names {
             guard let target = policy.targets.first(where: { $0.handle == desired.target }) else {
                 throw CocoaError(.coderInvalidValue)
@@ -479,8 +485,7 @@ extension ProjectSessionAudit {
             } else { blocked.insert("target_not_in_snapshot") }
             // A registered rename alone cannot prove this richer footprint.
             // Only the finite retained producer-bound adapter can qualify it.
-            if !ApprovedSessionRepair.canVerifyCapturedGoals(policy: policy, policyValue: policyValue,
-                names: names, source: capture, request: request) {
+            if !canVerifyGoals {
                 blocked.insert("naming_preservation_adapter_unavailable")
             }
             if OperationRegistry.spec(tool: "logic_tracks", command: "rename") == nil {
@@ -533,8 +538,7 @@ extension ProjectSessionAudit {
             // A readable rail is not proof of the whole project. Preserve that scope in the
             // proposed inverse; no live locale/footprint/adapter is invented by this draft.
             var blocked = Set<String>()
-            if !ApprovedSessionRepair.canVerifyCapturedGoals(policy: policy, policyValue: policyValue,
-                names: names, source: capture, request: request) {
+            if !canVerifyGoals {
                 blocked.formUnion(["sort_coupled_footprint_unavailable", "sort_preservation_adapter_unavailable"])
             }
             let locale = capture.freshPopulation?.presentationObservation?.uiLocale
@@ -628,9 +632,15 @@ extension ProjectSessionAudit {
         }
         // Sampled compliance is not a provider. The retained adapter owns its finite scope
         // and required captured footprint; execution repeats freshness/registry/AX checks.
-        if reasons.isEmpty, !ApprovedSessionRepair.canVerifyCapturedGoals(policy: policy, policyValue: policyValue,
-            names: names, source: capture, request: request) {
+        if reasons.isEmpty, !canVerifyGoals {
             reasons.insert("retained_goal_verification_unavailable")
+        }
+        // A retained dry run can describe more changes than fit in one confirmed
+        // request. Keep the complete list, but never offer a known-overdue apply.
+        if !steps.isEmpty, steps.allSatisfy({ $0.objectValue?["kind"] == .string("name") }),
+           let rename = OperationRegistry.spec(tool: "logic_tracks", command: "rename"),
+           MutationSaga.deadlineIssue(worstCaseSeconds: Double(steps.count) * rename.deadline.seconds) != nil {
+            reasons.insert("deadline_budget_exceeded")
         }
         // Preview is this canonical step array; no independently generated preview can drift.
         var body: [String: Value] = [

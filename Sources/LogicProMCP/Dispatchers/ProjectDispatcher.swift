@@ -641,7 +641,7 @@ struct ProjectDispatcher: OperationTraceDispatching {
                 return refused("invalid repair policy: " + reasons.map(\.sortKey).joined(separator: "; "))
             }
             guard let names = ProjectSessionAudit.parseApprovedNames(params["names"], policy: policy) else {
-                return refused("names must be at most 32 unique declared target/name objects with valid scalar names; no partial plan was created")
+                return refused("names must be at most \(ProjectSessionAudit.maxApprovedNames) unique declared target/name objects with valid scalar names; no partial plan was created")
             }
             guard let options = ProjectSessionAudit.PlanningOptions.parse(params) else {
                 return refused("on_ambiguity must be terminate or report_only (legacy ask is a terminal alias), and allow_create_aux, allow_stack_membership_change and allow_replace_send must be booleans; no plan was created")
@@ -757,7 +757,7 @@ struct ProjectDispatcher: OperationTraceDispatching {
                 guard let projectRef, overrides.allSatisfy({ $0.group == nil }),
                       let intent = SessionOrganizePlanner.renameIntent(plan, projectRef: projectRef) else {
                     return toolStateCResult(.invalidParams,
-                        hint: "rename_only requires a bound project, matched name overrides and 1–32 valid rename changes. No partial plan was retained.",
+                        hint: "rename_only requires a bound project, matched name overrides and 1–\(ProjectSessionAudit.maxApprovedNames) valid rename changes. No partial plan was retained.",
                         extras: ["write_attempted": false])
                 }
                 do {

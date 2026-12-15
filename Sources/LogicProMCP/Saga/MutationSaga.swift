@@ -307,6 +307,26 @@ actor MutationSaga {
         self.routeAvailable = routeAvailable
     }
 
+    nonisolated static func deadlineIssue(worstCaseSeconds: Double) -> PreflightIssue? {
+        // ADR-004: reject before step 1 when the plan's modeled duration
+        // cannot fit the saga-execute command budget — otherwise the
+        // whole-command deadline could fire mid-plan. HONEST SCOPE: the model
+        // is COARSE — 2× the per-step registry deadline (write + verification
+        // readback); availability capture, cache refresh, and a late-failure
+        // compensation replay are NOT reserved, so a mid-flight timeout
+        // remains possible for pathological plans — this check bounds the
+        // obvious overcommit, it does not guarantee completion. Rejection is
+        // >= (an exact-fit plan has zero headroom for the unmodeled work).
+        // The budget is registry-derived, never a local constant.
+        let budgetSeconds = OperationRegistry.spec(
+            tool: ToolID.logicSystem.rawValue,
+            command: "saga_execute"
+        )?.deadline.seconds ?? DeadlineClass.saga.seconds
+        let modeledSeconds = worstCaseSeconds * 2
+        guard modeledSeconds >= budgetSeconds else { return nil }
+        return .deadlineBudgetExceeded(totalSeconds: modeledSeconds, budgetSeconds: budgetSeconds)
+    }
+
     func preflight(_ plan: SagaPlan) async -> PreflightResult {
         guard enabled else {
             return PreflightResult(status: .rejected, issues: [.featureDisabled])
@@ -447,26 +467,8 @@ actor MutationSaga {
             }
         }
 
-        // ADR-004: reject before step 1 when the plan's modeled duration
-        // cannot fit the saga-execute command budget — otherwise the
-        // whole-command deadline could fire mid-plan. HONEST SCOPE: the model
-        // is COARSE — 2× the per-step registry deadline (write + verification
-        // readback); availability capture, cache refresh, and a late-failure
-        // compensation replay are NOT reserved, so a mid-flight timeout
-        // remains possible for pathological plans — this check bounds the
-        // obvious overcommit, it does not guarantee completion. Rejection is
-        // >= (an exact-fit plan has zero headroom for the unmodeled work).
-        // The budget is registry-derived, never a local constant.
-        let budgetSeconds = OperationRegistry.spec(
-            tool: ToolID.logicSystem.rawValue,
-            command: "saga_execute"
-        )?.deadline.seconds ?? DeadlineClass.saga.seconds
-        let modeledSeconds = worstCaseSeconds * 2
-        if modeledSeconds >= budgetSeconds {
-            issues.append(.deadlineBudgetExceeded(
-                totalSeconds: modeledSeconds,
-                budgetSeconds: budgetSeconds
-            ))
+        if let issue = Self.deadlineIssue(worstCaseSeconds: worstCaseSeconds) {
+            issues.append(issue)
         }
 
         return PreflightResult(
