@@ -851,6 +851,81 @@ class DriverTests(unittest.TestCase):
         self.assertNotIn("LOGIC_SCORE_E2E_DIR=", output.getvalue())
         self.assertEqual(list(self.root.rglob("complete.json")), [])
 
+    def test_cleanup_waits_for_the_original_lane_before_any_recovery_action(self):
+        job = self.job
+        job.pending_save = (11, 22, 44)
+        job.check_lane = Mock(side_effect=[live.LaneUnavailable("busy"), None])
+        def resume():
+            self.assertEqual(job.check_lane.call_count, 2)
+            job.pending_save = None
+        job.recover_private_save = Mock(side_effect=resume)
+        with patch.object(live.time, "sleep"):
+            job.cleanup()
+        job.recover_private_save.assert_called_once()
+        job.pending_save = (11, 22, 44)
+        job.check_lane.side_effect = live.LaneUnavailable("busy")
+        job.recover_private_save.reset_mock()
+        with patch.object(live.time, "monotonic", side_effect=[0, 100]), self.assertRaises(TimeoutError):
+            job.cleanup()
+        job.recover_private_save.assert_not_called()
+
+    def test_interrupted_first_save_resumes_only_the_bound_private_folder(self):
+        job = self.job
+        job.owned, job.document, job.existing = 22, None, []
+        job.pending_save = (11, 22, 44)
+        job.active = Mock()
+        job.ax.elements.return_value = dict(status=0, elements=[11, 22])
+        attrs = {(11, "Subrole"): "AXDialog", (11, "Modal"): 1, (11, "Identifier"): "save-panel",
+                 (22, "Main"): 0, (22, "Title"): "무제 7 - 트랙", (44, "Value"): str(job.root),
+                 (55, "Value"): job.root.name}
+        job.value = lambda w, k: attrs.get((w, k), {"Role": "AXWindow", "Subrole": "AXStandardWindow"}.get(k))
+        job.one = lambda window, role, **kw: 44 if role == "TextField" else 55
+        job.find = Mock(return_value=[])
+        job.key_in_panel, job.panel, job.close_project = Mock(), Mock(), Mock()
+        job.saved = Mock(return_value=True)
+        job.package_view = Mock(return_value=live.Window(22, "AXStandardWindow",
+                                                          job.project.as_uri(), job.project))
+        for pending, path in [((12, 22, 44), str(job.root)), ((11, 33, 44), str(job.root)),
+                              ((11, 22, 42), str(job.root)), ((11, 22, 44), "/wrong")]:
+            job.pending_save, attrs[44, "Value"] = pending, path
+            with self.assertRaisesRegex(RuntimeError, "private_save"):
+                job.cleanup()
+            job.key_in_panel.assert_not_called()
+            job.panel.assert_not_called()
+            job.close_project.assert_not_called()
+        job.pending_save, attrs[44, "Value"] = (11, 22, 44), str(job.root)
+        job.cleanup()
+        job.key_in_panel.assert_called_once_with(11, "36")
+        job.panel.assert_called_once_with(job.project, "저장", package=True)
+        job.close_project.assert_called_once_with()
+        self.assertIsNone(job.pending_save)
+
+    def test_cleanup_releases_only_recorded_bounce_before_closing(self):
+        job = self.job
+        job.owned, job.document, job.existing = 22, job.project.as_uri(), []
+        job.pending_bounce = 11
+        job.active = Mock()
+        job.ax.elements.return_value = dict(status=0, elements=[11,22])
+        attrs = {(11,"Subrole"): "AXDialog", (11,"Modal"): 1, (11,"Identifier"): "_NS:1217",
+                 (22,"Document"): job.document, (22,"Main"): 0}
+        job.value = lambda w,k: attrs.get((w,k), {"Role":"AXWindow","Subrole":"AXStandardWindow"}.get(k))
+        job.one = Mock(return_value=77)
+        job.press = Mock()
+        job.project_front = Mock(return_value=22)
+        job.close_project = Mock()
+        job.cleanup()
+        job.press.assert_called_once_with(77)
+        job.close_project.assert_called_once()
+        job.press.reset_mock()
+        for dialog,ident,document in [(12,"_NS:1217",job.document), (11,"other",job.document),
+                                     (11,"_NS:1217","file:///other.logicx")]:
+            job.pending_bounce = dialog
+            attrs[11,"Identifier"] = ident
+            attrs[22,"Document"] = document
+            with self.assertRaisesRegex(RuntimeError, "bounce_dialog"):
+                job.cleanup()
+            job.press.assert_not_called()
+
     def test_verify_output_in_a_second_dialog_before_forgetting_defaults(self):
         job = self.job
         job.last_stage = "timing"

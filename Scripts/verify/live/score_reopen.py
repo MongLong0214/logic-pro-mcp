@@ -114,6 +114,10 @@ def document_path(document):
     return Path(path).resolve()
 
 
+class LaneUnavailable(RuntimeError):
+    """The original live claim no longer proves exclusive access."""
+
+
 class PendingWindowRead(Exception):
     """Only a read in the post-New poll can request another observation."""
 
@@ -248,7 +252,10 @@ class Host:
                   "competing modal owner")
         else:
             # Opening and saving can clear AXMain even before the first save.
-            check(len(views) == 2 and self.value(dialog, "Identifier") in ("open-panel", "save-panel"),
+            ident = self.value(dialog, "Identifier")
+            bound_bounce = (ident == "_NS:1217" and self.pending_bounce
+                            and self.ax.same(self.pending_bounce, dialog) and owner.path == self.project)
+            check(len(views) == 2 and (ident in ("open-panel", "save-panel") or bound_bounce),
                   "ambiguous panel owner")
 
     def front_view(self):
@@ -520,7 +527,11 @@ class Host:
             for _ in range(2):
                 check(self.value(field, "Value").rstrip("/") == dest, "path autocomplete")
                 time.sleep(0.15)
+            if package and not opening and path == self.project:
+                self.pending_save = (w, self.owned, field)
             self.key_in_panel(w, "36")
+            if package:
+                self.pending_save = None
             wait(lambda: not self.find(w, "TextField", ident="PathTextField"), "Go to Folder closed")
             time.sleep(0.4)
         if not opening:
@@ -566,6 +577,8 @@ class Qualification(Host):
         self.creating = False
         self.in_settings = False
         self.restores = 0
+        self.pending_bounce = None
+        self.pending_save = None
         self.validated = {}
         self.check_lane = check_lane
         super().__init__()
@@ -869,6 +882,7 @@ class Qualification(Host):
         self.select_all()
         self.menu("bounce", window=self.tracks())
         dialog = self.dialog("_NS:1217")
+        self.pending_bounce = dialog
         time.sleep(0.3)
         self.modal_owner(dialog)
         return dialog
@@ -878,6 +892,18 @@ class Qualification(Host):
         self.modal_owner(dialog)
         self.press(cancel)
         wait(self.project_front, "bounce dialog closed")
+        self.pending_bounce = None
+
+    def recover_bounce(self):
+        if self.pending_bounce is None:
+            return
+        front = self.front()
+        if self.ax.same(front, self.owned) and self.project_front():
+            self.pending_bounce = None
+            return
+        check(self.ax.same(front, self.pending_bounce)
+              and self.value(front, "Identifier") == "_NS:1217", "bounce dialog changed")
+        self.cancel_bounce(front)
 
     def restore_output(self):
         # Logic persists these controls when it renders. Verify in a fresh
@@ -904,6 +930,7 @@ class Qualification(Host):
         self.modal_owner(dialog)
         self.press(confirm)
         self.panel(path, "바운스")
+        self.pending_bounce = None
         wait(lambda: path.stat().st_size >= 338688 * 6, "render", 120)
         time.sleep(0.45)
         wait(self.project_front, "return to generated project", 20)
@@ -1085,7 +1112,39 @@ class Qualification(Host):
                 signal.signal(signal.SIGTERM, term)
                 signal.signal(signal.SIGALRM, alarm)
 
+    def recover_private_save(self):
+        """Resume only a verified first-save folder entry interrupted before Return."""
+        panel, owner, field = self.pending_save
+        self.modal_owner(panel)
+        check(len(self.inventory()) == 2 and self.ax.same(owner, self.owned)
+              and self.untitled(owner) and self.value(panel, "Identifier") == "save-panel"
+              and self.ax.same(field, self.one(panel, "TextField", ident="PathTextField"))
+              and self.value(field, "Value").rstrip("/") == str(self.root)
+              and self.root.resolve() == self.root and not os.path.lexists(self.project),
+              "private save changed")
+        self.key_in_panel(panel, "36")
+        wait(lambda: not self.find(panel, "TextField", ident="PathTextField"), "folder entry closed")
+        wait(lambda: self.value(self.one(panel, "PopUpButton", ident="where popup"), "Value")
+             == self.root.name, "private destination")
+        self.modal_owner(panel)
+        self.panel(self.project, "저장", package=True)
+        self.bind_package(wait(self.package_view, "private package", 30))
+        wait(lambda: self.saved(self.owned), "saved state")
+        self.pending_save = None
+
     def cleanup(self):
+        # A competing test may have appeared during a panel operation. The
+        # capture stays failed. Wait only for cleanup, using the original claim
+        # and all the same checks, without replaying the interrupted command.
+        def safe_to_restore():
+            try:
+                self.check_lane()
+            except LaneUnavailable:
+                return False
+            return True
+
+        if self.pending_save or self.pending_bounce or self.owned or self.policy or self.open_pending:
+            wait(safe_to_restore, "exclusive access for cleanup", 30)
         residual = []
         failures = {}
 
@@ -1111,11 +1170,17 @@ class Qualification(Host):
             self.settings(restore=True)
             self.settings(verify=True)
 
+        if self.pending_save is not None:
+            attempt("private_save", self.recover_private_save)
+        if self.pending_bounce is not None:
+            attempt("bounce_dialog", self.recover_bounce)
         if self.open_pending:
             attempt("generated_project", recover_pending)
         if self.bounce_defaults:
             attempt("bounce_defaults", restore_output)
-        if self.creating or self.open_pending:
+            if self.pending_bounce is not None and "bounce_dialog" not in residual:
+                attempt("bounce_dialog", self.recover_bounce)
+        if self.creating or self.open_pending or self.pending_save is not None:
             if "generated_project" not in residual:
                 residual.append("generated_project")
         elif self.owned is not None:
@@ -1126,7 +1191,10 @@ class Qualification(Host):
             else:
                 attempt("generated_project", self.close_project)
         if self.policy:
-            attempt("project_policy", restore_policy)
+            if self.pending_save is not None:
+                residual.append("project_policy")
+            else:
+                attempt("project_policy", restore_policy)
         state = {"residual": residual, "failures": failures}
         report = json.dumps(state, sort_keys=True)
         print("cleanup", report, file=sys.stderr, flush=True)
@@ -1185,7 +1253,8 @@ def main():
         check(acquired, record.get("refused"))
 
         def check_lane():
-            check(exclusive.still_exclusive(record, **options), "live lane changed")
+            if not exclusive.still_exclusive(record, **options):
+                raise LaneUnavailable("live lane changed")
 
         fixture = Qualification(root, check_lane)
         try:
