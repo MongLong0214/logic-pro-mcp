@@ -1555,8 +1555,10 @@ def land_pr(pr):
             # A rerun attempt may list only the jobs it reran, without source-smoke; a native job that has
             # started is itself proof of a full run (a smoke run skips it). Someone else may rerun the same
             # run id at any moment, so every wait re-reads and reclassifies.
-            def native_started(detail):
-                return any(job["name"] == "native-logic-e2e" and job.get("status") == "in_progress" for job in detail["jobs"])
+            def native_started(detail):  # running, or finished without being skipped: a full attempt
+                return any(job["name"] == "native-logic-e2e" and (job.get("status") == "in_progress" or (
+                    job.get("status") == "completed" and job.get("conclusion") not in (None, "skipped")))
+                    for job in detail["jobs"])
 
             def settled(detail):
                 smoke = next((job for job in detail["jobs"] if job["name"] == "source-smoke"), None)
