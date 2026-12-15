@@ -319,6 +319,20 @@ struct Issue1688OrganizePlanTests {
         #expect(SessionOrganizePlanner.classify(name: "808.wav", type: .audio).group == .bass)
     }
 
+    @Test func defaultTrackOrdinalsStayNeutralWithSuffixes() throws {
+        let names = ["Audio_808_02.wav", "Inst 808 (3)", "Audio 808 - Vox", "Inst_808_보컬"]
+        let plan = SessionOrganizePlanner.plan(snapshotID: "s", projectRef: nil,
+            inputs: names.enumerated().map { input($0.offset, $0.element) },
+            overrides: [], stackKind: .folder)
+        let rows = try #require(plan["tracks"] as? [[String: Any]])
+        #expect(rows.compactMap { $0["group"] as? String } == ["other", "other", "vocals", "vocals"])
+        let steps = try #require(plan["steps"] as? [[String: Any]])
+        #expect(steps.compactMap { $0["color"] as? String } == ["red", "red"])
+        #expect(steps.compactMap { $0["member_refs"] as? [String] } == [["trk_2", "trk_3"]])
+        #expect(SessionOrganizePlanner.classify(name: "Audio 808 808", type: .audio).group == .bass)
+        #expect(SessionOrganizePlanner.classify(name: "Take 808 Vox", type: .audio).signal == .none)
+    }
+
     @Test func defaultTrackNumbersAreNotKeywords() {
         for name in ["Audio 808", "Inst 808", "Audio 42", "Inst 42"] {
             #expect(SessionOrganizePlanner.classify(name: name, type: .audio).group == .other)

@@ -129,10 +129,17 @@ enum SessionOrganizePlanner {
         // Use the same stem before and after cleanup. In an imported default
         // name such as Audio_808.wav the number is a track ordinal.
         let cleaned = cleanName(name)
-        if numberedKind(cleaned) != nil {
-            return .init(group: .other, signal: .none)
+        // A take number or instrument can follow the default label. Remove
+        // only the leading label so a later independent "808" still counts.
+        var evidence = cleaned[...]
+        if let digit = cleaned.firstIndex(where: { $0.isNumber }) {
+            let end = cleaned[digit...].prefix(while: { $0.isNumber }).endIndex
+            if (end == cleaned.endIndex || !cleaned[end].isLetter),
+               numberedKind(String(cleaned[..<end])) != nil {
+                evidence = cleaned[end...]
+            }
         }
-        let lowered = cleaned.lowercased()
+        let lowered = evidence.lowercased()
         let tokens = lowered.split(whereSeparator: { !$0.isLetter && !$0.isNumber })
         // A token such as "kick2" still names a kick: compare with trailing digits removed too.
         let wordsInOrder = tokens.map { token -> String in
