@@ -43,6 +43,22 @@ class RefineTests(unittest.TestCase):
         self.assertLess(events[0].stop, 0.5)
         self.assertAlmostEqual(events[1].start, 0.67, delta=0.025)
 
+    def test_guitar_strike_does_not_confirm_a_fading_neighbor(self):
+        rate = refine.RATE
+        t = np.arange(rate) / rate
+        supplied = [Note(.1, .45, 57, 96), Note(.55, .65, 57, 42), Note(.55, .85, 64, 90)]
+        for restrike in (False, True):
+            with self.subTest(restrike=restrike):
+                # The first string rings softly while the second is picked.
+                envelope = np.where(t < .36, .6, .025) * (t >= .1)
+                if restrike:
+                    envelope += .07 * ((t >= .55) & (t < .65))
+                wave = envelope * np.sin(2 * np.pi * 220 * t)
+                wave += .4 * (t >= .55) * np.sin(2 * np.pi * 330 * t)
+                stereo = np.column_stack((wave, wave)).astype("f")
+                notes, _ = refine.repair(stereo, "guitar", supplied)
+                self.assertEqual([n.key for n in notes], [57, 57, 64] if restrike else [57, 64])
+
     def test_short_gm_chord_survives_without_signal_keys(self):
         x = np.zeros((24000, 2), "f")
         x[6000:6500] = 0.5

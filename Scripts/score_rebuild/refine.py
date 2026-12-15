@@ -153,6 +153,7 @@ def repair(x, role, supplied):
     if not kit:
         fund, strength = polyphony._partials(x, role == "bass")
     proposals = []
+    last_pick = {}
     for index, n in enumerate(supplied):
         if not arrange.legal(role, n.key) or n.velocity <= 1 or n.start >= duration:
             counts["invalid"] += 1
@@ -198,6 +199,17 @@ def repair(x, role, supplied):
             if not attack and (energy < 0.00007 or (not sustain and energy <= 1.12 * prior)):
                 counts["ghost"] += 1
                 continue
+            if role == "guitar":
+                # A pick on a different string can coincide with the tail of
+                # this pitch. Keep quiet restrikes with their own energy rise.
+                if n.key in last_pick:
+                    previous, peak = last_pick[n.key]
+                    if (0 <= n.start - previous.stop <= .25 and n.stop - n.start <= .16
+                            and n.velocity <= .6 * previous.velocity and energy <= .2 * peak
+                            and energy <= max(.00007, 1.5 * prior)):
+                        counts["ghost"] += 1
+                        continue
+                last_pick[n.key] = n, energy
             low = level < 0.235 * np.maximum.accumulate(level)
             edges = np.diff(np.r_[0, low, 0])
             for left, right in zip(np.flatnonzero(edges > 0), np.flatnonzero(edges < 0)):
