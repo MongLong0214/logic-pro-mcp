@@ -9,16 +9,16 @@
  "coverage_values": ["measured", "derived", "identifier", "unmeasured", "retired"],
  "currency_classes": ["current", "superseded", "unknown_version", "unverified", "derived", "unmeasured", "retired"],
  "currency": {
-  "en-US": {"current": 168, "superseded": 11, "unknown_version": 0, "unverified": 0, "derived": 106, "unmeasured": 1, "retired": 1, "not_measured_on_current": 118},
+  "en-US": {"current": 165, "superseded": 11, "unknown_version": 0, "unverified": 0, "derived": 109, "unmeasured": 1, "retired": 1, "not_measured_on_current": 121},
   "ko-KR": {"current": 177, "superseded": 7, "unknown_version": 0, "unverified": 0, "derived": 101, "unmeasured": 1, "retired": 1, "not_measured_on_current": 109},
-  "ja-JP": {"current": 163, "superseded": 1, "unknown_version": 0, "unverified": 0, "derived": 120, "unmeasured": 2, "retired": 1, "not_measured_on_current": 123},
-  "de-DE": {"current": 161, "superseded": 3, "unknown_version": 0, "unverified": 0, "derived": 120, "unmeasured": 2, "retired": 1, "not_measured_on_current": 125},
-  "es-ES": {"current": 165, "superseded": 2, "unknown_version": 0, "unverified": 0, "derived": 117, "unmeasured": 2, "retired": 1, "not_measured_on_current": 121},
-  "fr-FR": {"current": 159, "superseded": 1, "unknown_version": 0, "unverified": 0, "derived": 124, "unmeasured": 2, "retired": 1, "not_measured_on_current": 127},
-  "it-IT": {"current": 154, "superseded": 1, "unknown_version": 0, "unverified": 0, "derived": 121, "unmeasured": 10, "retired": 1, "not_measured_on_current": 132},
-  "pt-BR": {"current": 134, "superseded": 0, "unknown_version": 0, "unverified": 0, "derived": 143, "unmeasured": 9, "retired": 1, "not_measured_on_current": 152},
+  "ja-JP": {"current": 160, "superseded": 1, "unknown_version": 0, "unverified": 0, "derived": 123, "unmeasured": 2, "retired": 1, "not_measured_on_current": 126},
+  "de-DE": {"current": 158, "superseded": 3, "unknown_version": 0, "unverified": 0, "derived": 123, "unmeasured": 2, "retired": 1, "not_measured_on_current": 128},
+  "es-ES": {"current": 161, "superseded": 2, "unknown_version": 0, "unverified": 0, "derived": 121, "unmeasured": 2, "retired": 1, "not_measured_on_current": 125},
+  "fr-FR": {"current": 156, "superseded": 1, "unknown_version": 0, "unverified": 0, "derived": 127, "unmeasured": 2, "retired": 1, "not_measured_on_current": 130},
+  "it-IT": {"current": 151, "superseded": 1, "unknown_version": 0, "unverified": 0, "derived": 124, "unmeasured": 10, "retired": 1, "not_measured_on_current": 135},
+  "pt-BR": {"current": 132, "superseded": 0, "unknown_version": 0, "unverified": 0, "derived": 145, "unmeasured": 9, "retired": 1, "not_measured_on_current": 154},
   "zh-CN": {"current": 167, "superseded": 2, "unknown_version": 0, "unverified": 0, "derived": 115, "unmeasured": 2, "retired": 1, "not_measured_on_current": 119},
-  "zh-TW": {"current": 152, "superseded": 2, "unknown_version": 0, "unverified": 0, "derived": 120, "unmeasured": 12, "retired": 1, "not_measured_on_current": 134}
+  "zh-TW": {"current": 153, "superseded": 2, "unknown_version": 0, "unverified": 0, "derived": 119, "unmeasured": 12, "retired": 1, "not_measured_on_current": 133}
  },
  "labels": {
   "allMIDITracksAsMIDIFileMenuItem": {
@@ -2331,26 +2331,26 @@
    "variants": ["모두", "すべて", "Alle", "Todo", "Tout", "Tutto", "Tudo", "全部"],
    "rationale": "The All mode radio button in the Mixer-own toolbar; does not itself prove whole population coverage.",
    "provenance": {
-    "모두": {"attribute": "title", "date": "2026-12-12", "host": "Logic Pro 13.0 (7801) on macOS 26.3 (25D125)", "locale": "ko-KR", "logic_build": "7801", "logic_version": "13.0", "match": "exact", "observed": "모두", "record": "2026-12-12-ko-KR-arrange-menus-census", "record_sha256": "a8f8fe2259f513f108667e34e6488b451bebaccbec86397dd25a7bd8f63c7ec4", "role": "AXMenuItem"},
-    "すべて": {"attribute": "title", "date": "2026-12-12", "host": "Logic Pro 13.0 (7801) on macOS 26.3 (25D125)", "locale": "ja-JP", "logic_build": "7801", "logic_version": "13.0", "match": "exact", "observed": "すべて", "record": "2026-12-12-ja-JP-arrange-menus-census", "record_sha256": "33ef00397399a3a6f997095ad025ac677a63ed60015d96f5fd9dad029b96bed2", "role": "AXMenuItem"},
-    "Alle": {"attribute": "title", "date": "2026-12-12", "host": "Logic Pro 13.0 (7801) on macOS 26.3 (25D125)", "locale": "de-DE", "logic_build": "7801", "logic_version": "13.0", "match": "exact", "observed": "Alle", "record": "2026-12-12-de-DE-arrange-menus-census", "record_sha256": "7eabd84cd3fc026aafdb020743b6d4e98623b2a3f30f71a7b450018f0a0a2fbe", "role": "AXMenuItem"},
-    "Todo": {"attribute": "title", "date": "2026-12-12", "host": "Logic Pro 13.0 (7801) on macOS 26.3 (25D125)", "locale": "es-ES", "logic_build": "7801", "logic_version": "13.0", "match": "exact", "observed": "Todo", "record": "2026-12-12-es-ES-arrange-menus-census", "record_sha256": "07373a648ab908fa4359fbcb1822f7b798c0251075acab4c3fd3ab10c0fb1ebd", "role": "AXMenuItem"},
-    "Tout": {"attribute": "title", "date": "2026-12-12", "host": "Logic Pro 13.0 (7801) on macOS 26.3 (25D125)", "locale": "fr-FR", "logic_build": "7801", "logic_version": "13.0", "match": "exact", "observed": "Tout", "record": "2026-12-12-fr-FR-arrange-menus-census", "record_sha256": "95899244659bd8242d5d6df3cbd8e9349d23f78bf80039458ceceaa995928560", "role": "AXMenuItem"},
-    "Tutto": {"attribute": "title", "date": "2026-12-12", "host": "Logic Pro 13.0 (7801) on macOS 26.3 (25D125)", "locale": "it-IT", "logic_build": "7801", "logic_version": "13.0", "match": "exact", "observed": "Tutto", "record": "2026-12-12-it-IT-arrange-menus-census", "record_sha256": "8be4a64c6993be930876f03f4c89ec0e87f387dbcd7c3e756ffd38e4d9391f4f", "role": "AXMenuItem"},
-    "Tudo": {"attribute": "title", "date": "2026-12-12", "host": "Logic Pro 13.0 (7801) on macOS 26.3 (25D125)", "locale": "pt-BR", "logic_build": "7801", "logic_version": "13.0", "match": "exact", "observed": "Tudo", "record": "2026-12-12-pt-BR-arrange-menus-census", "record_sha256": "aae732123475ed358bef4ad4978c8d7a9317387239f994e93ed608ad497a5e52", "role": "AXMenuItem"},
-    "全部": {"attribute": "title", "date": "2026-12-12", "host": "Logic Pro 13.0 (7801) on macOS 26.3 (25D125)", "locale": "zh-CN", "logic_build": "7801", "logic_version": "13.0", "match": "exact", "observed": "全部", "record": "2026-12-12-zh-CN-arrange-menus-census", "record_sha256": "abfd346c91a124547dbe51e2ce9a2a45e09e7e94c51fe600c34f69edf1322806", "role": "AXMenuItem"}
+    "모두": {"attribute": "description", "date": "2026-12-12", "host": "Logic Pro 13.0 (7801) on macOS 26.3 (25D125)", "locale": "ko-KR", "logic_build": "7801", "logic_version": "13.0", "match": "exact", "observed": "모두", "record": "2026-12-12-ko-KR-mixer-channel_strips-census", "record_sha256": "b8474817b9023effd29453bbbc7f174d39e1f7a3c6ba7d2dff3a0421fd4cb396", "role": "AXRadioButton"},
+    "すべて": {"attribute": "description", "date": "2026-12-12", "host": "Logic Pro 13.0 (7801) on macOS 26.3 (25D125)", "locale": "ja-JP", "logic_build": "7801", "logic_version": "13.0", "match": "exact", "observed": "すべて", "record": "2026-12-12-ja-JP-mixer-channel_strips-census", "record_sha256": "833cd59e80ce161e7da14423aa1c6bc3472b84e43650549a9940c078bc930c49", "role": "AXRadioButton"},
+    "Alle": {"attribute": "description", "date": "2026-12-12", "host": "Logic Pro 13.0 (7801) on macOS 26.3 (25D125)", "locale": "de-DE", "logic_build": "7801", "logic_version": "13.0", "match": "exact", "observed": "Alle", "record": "2026-12-12-de-DE-mixer-channel_strips-census", "record_sha256": "8ca4b9289c66ce589b9ffa85a023e92ba0907d5bacf668f2e085fda869c42ed7", "role": "AXRadioButton"},
+    "Todo": {"attribute": "description", "date": "2026-12-12", "host": "Logic Pro 13.0 (7801) on macOS 26.3 (25D125)", "locale": "es-ES", "logic_build": "7801", "logic_version": "13.0", "match": "exact", "observed": "Todo", "record": "2026-12-12-es-ES-mixer-channel_strips-census", "record_sha256": "3a6cd94b642e798dd44235279199b5ac390dd69f4d4c45c9f42e4db4624cc92d", "role": "AXRadioButton"},
+    "Tout": {"attribute": "description", "date": "2026-12-12", "host": "Logic Pro 13.0 (7801) on macOS 26.3 (25D125)", "locale": "fr-FR", "logic_build": "7801", "logic_version": "13.0", "match": "exact", "observed": "Tout", "record": "2026-12-12-fr-FR-mixer-channel_strips-census", "record_sha256": "7977c879bbc0272b05557a8d0b05280e756023cf2e0a1122daec2d169972c416", "role": "AXRadioButton"},
+    "Tutto": {"attribute": "description", "date": "2026-12-12", "host": "Logic Pro 13.0 (7801) on macOS 26.3 (25D125)", "locale": "it-IT", "logic_build": "7801", "logic_version": "13.0", "match": "exact", "observed": "Tutto", "record": "2026-12-12-it-IT-mixer-channel_strips-census", "record_sha256": "d1ffead0b4c3cbd41137389d36e25500b220287f802b54d65b4541a0e90c39b5", "role": "AXRadioButton"},
+    "Tudo": {"attribute": "description", "date": "2026-12-12", "host": "Logic Pro 13.0 (7801) on macOS 26.3 (25D125)", "locale": "pt-BR", "logic_build": "7801", "logic_version": "13.0", "match": "exact", "observed": "Tudo", "record": "2026-12-12-pt-BR-mixer-channel_strips-census", "record_sha256": "3228fa2a3d4014f64b03665d77774e38fd5d90fa2cb6eb57dc87758549434a42", "role": "AXRadioButton"},
+    "全部": {"attribute": "description", "date": "2026-12-12", "host": "Logic Pro 13.0 (7801) on macOS 26.3 (25D125)", "locale": "zh-CN", "logic_build": "7801", "logic_version": "13.0", "match": "exact", "observed": "全部", "record": "2026-12-12-zh-CN-mixer-channel_strips-census", "record_sha256": "299625a4817e98ae0871a24bb2951f4cb351dc983b5b1fe4b8350c8bf65ce09b", "role": "AXRadioButton"}
    },
-   "roles": ["AXMenuItem", "AXRadioButton"],
+   "roles": ["AXRadioButton"],
+   "evidence_scope": {"attribute": "description", "path_contains": "]/AXRadioGroup/AXRadioButton[", "reason": "Mixer presentation uses radio descriptions in the mode selector and checkbox descriptions in the filter group. Menu titles and track group names cannot establish these readings."},
    "match": "exact",
-   "coverage": {"en-US": "measured", "ko-KR": "measured", "ja-JP": "measured", "de-DE": "measured", "es-ES": "measured", "fr-FR": "measured", "it-IT": "measured", "pt-BR": "measured", "zh-CN": "measured", "zh-TW": "derived"},
-   "coverage_records": {"en-US": "2026-12-12-en-US-arrange-menus-census"},
-   "coverage_roles": {"en-US": "AXMenuItem"},
-   "coverage_attributes": {"en-US": "title"},
-   "coverage_logic_version": {"en-US": "13.0"},
-   "coverage_logic_build": {"en-US": "7801"},
-   "coverage_record_sha256": {"en-US": "40eebb526fd2656cb191627970efd58d183352c3398af000aebed18b41477549"},
-   "coverage_derived": {"zh-TW": "strings:zh_TW:ships_up_to_case:全部"},
-   "coverage_currency": {"en-US": "current", "ko-KR": "current", "ja-JP": "current", "de-DE": "current", "es-ES": "current", "fr-FR": "current", "it-IT": "current", "pt-BR": "current", "zh-CN": "current"}
+   "coverage": {"en-US": "measured", "ko-KR": "measured", "ja-JP": "measured", "de-DE": "measured", "es-ES": "measured", "fr-FR": "measured", "it-IT": "measured", "pt-BR": "measured", "zh-CN": "measured", "zh-TW": "measured"},
+   "coverage_records": {"en-US": "2026-12-12-en-US-mixer-channel_strips-census", "zh-TW": "2026-12-12-zh-TW-mixer-channel_strips-census"},
+   "coverage_roles": {"en-US": "AXRadioButton", "zh-TW": "AXRadioButton"},
+   "coverage_attributes": {"en-US": "description", "zh-TW": "description"},
+   "coverage_logic_version": {"en-US": "13.0", "zh-TW": "13.0"},
+   "coverage_logic_build": {"en-US": "7801", "zh-TW": "7801"},
+   "coverage_record_sha256": {"en-US": "002017b02c40bc1da9e8ff18cca66658a0d5973207c7ad29d6357b7f4c1e4e3e", "zh-TW": "9585025415699ba9f6a819ac1b5a97b7c307898ea46ff5dcbdb78d6956f928fa"},
+   "coverage_currency": {"en-US": "current", "ko-KR": "current", "ja-JP": "current", "de-DE": "current", "es-ES": "current", "fr-FR": "current", "it-IT": "current", "pt-BR": "current", "zh-CN": "current", "zh-TW": "current"}
   },
   "mixerPresentationSingle": {
    "canonical": "Single",
@@ -2368,6 +2368,7 @@
     "獨奏": {"attribute": "description", "date": "2026-12-12", "host": "Logic Pro 13.0 (7801) on macOS 26.3 (25D125)", "locale": "zh-TW", "logic_build": "7801", "logic_version": "13.0", "match": "exact", "observed": "獨奏", "record": "2026-12-12-zh-TW-mixer-channel_strips-census", "record_sha256": "9585025415699ba9f6a819ac1b5a97b7c307898ea46ff5dcbdb78d6956f928fa", "role": "AXRadioButton"}
    },
    "roles": ["AXRadioButton"],
+   "evidence_scope": {"attribute": "description", "path_contains": "]/AXRadioGroup/AXRadioButton[", "reason": "Mixer presentation uses radio descriptions in the mode selector and checkbox descriptions in the filter group. Menu titles and track group names cannot establish these readings."},
    "match": "exact",
    "coverage": {"en-US": "measured", "ko-KR": "measured", "ja-JP": "measured", "de-DE": "measured", "es-ES": "measured", "fr-FR": "measured", "it-IT": "measured", "pt-BR": "measured", "zh-CN": "measured", "zh-TW": "measured"},
    "coverage_records": {"en-US": "2026-12-12-en-US-mixer-channel_strips-census"},
@@ -2383,26 +2384,26 @@
    "variants": ["트랙", "トラック", "Spuren", "Pistas", "Pistes", "Tracce", "轨道", "音軌"],
    "rationale": "The Tracks mode radio button in the Mixer-own toolbar; not the Tracks main-window area.",
    "provenance": {
-    "트랙": {"attribute": "description", "date": "2026-12-12", "host": "Logic Pro 13.0 (7801) on macOS 26.3 (25D125)", "locale": "ko-KR", "logic_build": "7801", "logic_version": "13.0", "match": "exact", "observed": "트랙", "record": "2026-12-12-ko-KR-arrange-area_controls-census", "record_sha256": "29b01460b23d999266ae9b9ee877928a13b91f3355c748695448fbd396c1e76c", "role": "AXGroup"},
-    "トラック": {"attribute": "description", "date": "2026-12-12", "host": "Logic Pro 13.0 (7801) on macOS 26.3 (25D125)", "locale": "ja-JP", "logic_build": "7801", "logic_version": "13.0", "match": "exact", "observed": "トラック", "record": "2026-12-12-ja-JP-arrange-area_controls-census", "record_sha256": "b0403a7ea6088d0877f522e4d97723432ff6b46f94c180e60407ca95a99cf14d", "role": "AXGroup"},
-    "Spuren": {"attribute": "description", "date": "2026-12-12", "host": "Logic Pro 13.0 (7801) on macOS 26.3 (25D125)", "locale": "de-DE", "logic_build": "7801", "logic_version": "13.0", "match": "exact", "observed": "Spuren", "record": "2026-12-12-de-DE-arrange-area_controls-census", "record_sha256": "546f2e96e7ee0b631adc0cc59ed809853b72169813acf4960a0afa80bd9e114d", "role": "AXGroup"},
-    "Pistas": {"attribute": "description", "date": "2026-12-12", "host": "Logic Pro 13.0 (7801) on macOS 26.3 (25D125)", "locale": "es-ES", "logic_build": "7801", "logic_version": "13.0", "match": "exact", "observed": "Pistas", "record": "2026-12-12-es-ES-arrange-area_controls-census", "record_sha256": "4c2518357d834d83f020cdfb109fb0814e07ec3cfad387c2c505cbc6f3a9f2e6", "role": "AXGroup"},
-    "Pistes": {"attribute": "description", "date": "2026-12-12", "host": "Logic Pro 13.0 (7801) on macOS 26.3 (25D125)", "locale": "fr-FR", "logic_build": "7801", "logic_version": "13.0", "match": "exact", "observed": "Pistes", "record": "2026-12-12-fr-FR-arrange-area_controls-census", "record_sha256": "8572e9086e7225cf6e95cbf8f3aefafec48abe7ddbe2a06fa72ec42616eefe28", "role": "AXGroup"},
-    "Tracce": {"attribute": "description", "date": "2026-12-12", "host": "Logic Pro 13.0 (7801) on macOS 26.3 (25D125)", "locale": "it-IT", "logic_build": "7801", "logic_version": "13.0", "match": "exact", "observed": "Tracce", "record": "2026-12-12-it-IT-arrange-area_controls-census", "record_sha256": "9392e44841e78be346085110c267542b9dc4c4418f090ba11d1ea75d64ab15a9", "role": "AXGroup"},
-    "轨道": {"attribute": "description", "date": "2026-12-12", "host": "Logic Pro 13.0 (7801) on macOS 26.3 (25D125)", "locale": "zh-CN", "logic_build": "7801", "logic_version": "13.0", "match": "exact", "observed": "轨道", "record": "2026-12-12-zh-CN-arrange-area_controls-census", "record_sha256": "1848bd5df0f66e700d67d4f1c67490c1a373ae9f9317d2377d7ca21d3718a744", "role": "AXGroup"},
-    "音軌": {"attribute": "description", "date": "2026-12-12", "host": "Logic Pro 13.0 (7801) on macOS 26.3 (25D125)", "locale": "zh-TW", "logic_build": "7801", "logic_version": "13.0", "match": "exact", "observed": "音軌", "record": "2026-12-12-zh-TW-arrange-area_controls-census", "record_sha256": "efdc8b9b0b6c7e34ff4b6598f656a608c29b228424aeb445f32fc7ab0f0d6b66", "role": "AXGroup"}
+    "트랙": {"attribute": "description", "date": "2026-12-12", "host": "Logic Pro 13.0 (7801) on macOS 26.3 (25D125)", "locale": "ko-KR", "logic_build": "7801", "logic_version": "13.0", "match": "exact", "observed": "트랙", "record": "2026-12-12-ko-KR-mixer-channel_strips-census", "record_sha256": "b8474817b9023effd29453bbbc7f174d39e1f7a3c6ba7d2dff3a0421fd4cb396", "role": "AXRadioButton"},
+    "トラック": {"attribute": "description", "date": "2026-12-12", "host": "Logic Pro 13.0 (7801) on macOS 26.3 (25D125)", "locale": "ja-JP", "logic_build": "7801", "logic_version": "13.0", "match": "exact", "observed": "トラック", "record": "2026-12-12-ja-JP-mixer-channel_strips-census", "record_sha256": "833cd59e80ce161e7da14423aa1c6bc3472b84e43650549a9940c078bc930c49", "role": "AXRadioButton"},
+    "Spuren": {"attribute": "description", "date": "2026-12-12", "host": "Logic Pro 13.0 (7801) on macOS 26.3 (25D125)", "locale": "de-DE", "logic_build": "7801", "logic_version": "13.0", "match": "exact", "observed": "Spuren", "record": "2026-12-12-de-DE-mixer-channel_strips-census", "record_sha256": "8ca4b9289c66ce589b9ffa85a023e92ba0907d5bacf668f2e085fda869c42ed7", "role": "AXRadioButton"},
+    "Pistas": {"attribute": "description", "date": "2026-12-12", "host": "Logic Pro 13.0 (7801) on macOS 26.3 (25D125)", "locale": "es-ES", "logic_build": "7801", "logic_version": "13.0", "match": "exact", "observed": "Pistas", "record": "2026-12-12-es-ES-mixer-channel_strips-census", "record_sha256": "3a6cd94b642e798dd44235279199b5ac390dd69f4d4c45c9f42e4db4624cc92d", "role": "AXRadioButton"},
+    "Pistes": {"attribute": "description", "date": "2026-12-12", "host": "Logic Pro 13.0 (7801) on macOS 26.3 (25D125)", "locale": "fr-FR", "logic_build": "7801", "logic_version": "13.0", "match": "exact", "observed": "Pistes", "record": "2026-12-12-fr-FR-mixer-channel_strips-census", "record_sha256": "7977c879bbc0272b05557a8d0b05280e756023cf2e0a1122daec2d169972c416", "role": "AXRadioButton"},
+    "Tracce": {"attribute": "description", "date": "2026-12-12", "host": "Logic Pro 13.0 (7801) on macOS 26.3 (25D125)", "locale": "it-IT", "logic_build": "7801", "logic_version": "13.0", "match": "exact", "observed": "Tracce", "record": "2026-12-12-it-IT-mixer-channel_strips-census", "record_sha256": "d1ffead0b4c3cbd41137389d36e25500b220287f802b54d65b4541a0e90c39b5", "role": "AXRadioButton"},
+    "轨道": {"attribute": "description", "date": "2026-12-12", "host": "Logic Pro 13.0 (7801) on macOS 26.3 (25D125)", "locale": "zh-CN", "logic_build": "7801", "logic_version": "13.0", "match": "exact", "observed": "轨道", "record": "2026-12-12-zh-CN-mixer-channel_strips-census", "record_sha256": "299625a4817e98ae0871a24bb2951f4cb351dc983b5b1fe4b8350c8bf65ce09b", "role": "AXRadioButton"},
+    "音軌": {"attribute": "description", "date": "2026-12-12", "host": "Logic Pro 13.0 (7801) on macOS 26.3 (25D125)", "locale": "zh-TW", "logic_build": "7801", "logic_version": "13.0", "match": "exact", "observed": "音軌", "record": "2026-12-12-zh-TW-mixer-channel_strips-census", "record_sha256": "9585025415699ba9f6a819ac1b5a97b7c307898ea46ff5dcbdb78d6956f928fa", "role": "AXRadioButton"}
    },
-   "roles": ["AXGroup", "AXRadioButton"],
+   "roles": ["AXRadioButton"],
+   "evidence_scope": {"attribute": "description", "path_contains": "]/AXRadioGroup/AXRadioButton[", "reason": "Mixer presentation uses radio descriptions in the mode selector and checkbox descriptions in the filter group. Menu titles and track group names cannot establish these readings."},
    "match": "exact",
-   "coverage": {"en-US": "measured", "ko-KR": "measured", "ja-JP": "measured", "de-DE": "measured", "es-ES": "measured", "fr-FR": "measured", "it-IT": "measured", "pt-BR": "derived", "zh-CN": "measured", "zh-TW": "measured"},
-   "coverage_records": {"en-US": "2026-12-12-en-US-arrange-area_controls-census"},
-   "coverage_roles": {"en-US": "AXGroup"},
-   "coverage_attributes": {"en-US": "description"},
-   "coverage_logic_version": {"en-US": "13.0"},
-   "coverage_logic_build": {"en-US": "7801"},
-   "coverage_record_sha256": {"en-US": "657a3c3b75d80ef66871f921b2c5de6a63e772becf39580c3ede0df32e1f9be0"},
-   "coverage_derived": {"pt-BR": "strings:pt:ships_up_to_case:Pistas"},
-   "coverage_currency": {"en-US": "current", "ko-KR": "current", "ja-JP": "current", "de-DE": "current", "es-ES": "current", "fr-FR": "current", "it-IT": "current", "zh-CN": "current", "zh-TW": "current"}
+   "coverage": {"en-US": "measured", "ko-KR": "measured", "ja-JP": "measured", "de-DE": "measured", "es-ES": "measured", "fr-FR": "measured", "it-IT": "measured", "pt-BR": "measured", "zh-CN": "measured", "zh-TW": "measured"},
+   "coverage_records": {"en-US": "2026-12-12-en-US-mixer-channel_strips-census", "pt-BR": "2026-12-12-pt-BR-mixer-channel_strips-census"},
+   "coverage_roles": {"en-US": "AXRadioButton", "pt-BR": "AXRadioButton"},
+   "coverage_attributes": {"en-US": "description", "pt-BR": "description"},
+   "coverage_logic_version": {"en-US": "13.0", "pt-BR": "13.0"},
+   "coverage_logic_build": {"en-US": "7801", "pt-BR": "7801"},
+   "coverage_record_sha256": {"en-US": "002017b02c40bc1da9e8ff18cca66658a0d5973207c7ad29d6357b7f4c1e4e3e", "pt-BR": "3228fa2a3d4014f64b03665d77774e38fd5d90fa2cb6eb57dc87758549434a42"},
+   "coverage_currency": {"en-US": "current", "ko-KR": "current", "ja-JP": "current", "de-DE": "current", "es-ES": "current", "fr-FR": "current", "it-IT": "current", "pt-BR": "current", "zh-CN": "current", "zh-TW": "current"}
   },
   "mixerScrollToMenuItem": {
    "canonical": "Scroll To",
@@ -2458,41 +2459,36 @@
    "variants": ["오디오", "オーディオ", "Áudio", "音频", "音訊"],
    "rationale": "Mixer-own type-filter checkbox description, not an input or instrument slot.",
    "provenance": {
-    "오디오": {"attribute": "title", "date": "2026-12-12", "host": "Logic Pro 13.0 (7801) on macOS 26.3 (25D125)", "locale": "ko-KR", "logic_build": "7801", "logic_version": "13.0", "match": "exact", "observed": "오디오", "record": "2026-12-12-ko-KR-arrange-menus-census", "record_sha256": "a8f8fe2259f513f108667e34e6488b451bebaccbec86397dd25a7bd8f63c7ec4", "role": "AXMenuItem"},
-    "オーディオ": {"attribute": "title", "date": "2026-12-12", "host": "Logic Pro 13.0 (7801) on macOS 26.3 (25D125)", "locale": "ja-JP", "logic_build": "7801", "logic_version": "13.0", "match": "exact", "observed": "オーディオ", "record": "2026-12-12-ja-JP-arrange-menus-census", "record_sha256": "33ef00397399a3a6f997095ad025ac677a63ed60015d96f5fd9dad029b96bed2", "role": "AXMenuItem"},
-    "Áudio": {"attribute": "title", "date": "2026-12-12", "host": "Logic Pro 13.0 (7801) on macOS 26.3 (25D125)", "locale": "pt-BR", "logic_build": "7801", "logic_version": "13.0", "match": "exact", "observed": "Áudio", "record": "2026-12-12-pt-BR-arrange-menus-census", "record_sha256": "aae732123475ed358bef4ad4978c8d7a9317387239f994e93ed608ad497a5e52", "role": "AXMenuItem"},
-    "音频": {"attribute": "title", "date": "2026-12-12", "host": "Logic Pro 13.0 (7801) on macOS 26.3 (25D125)", "locale": "zh-CN", "logic_build": "7801", "logic_version": "13.0", "match": "exact", "observed": "音频", "record": "2026-12-12-zh-CN-arrange-menus-census", "record_sha256": "abfd346c91a124547dbe51e2ce9a2a45e09e7e94c51fe600c34f69edf1322806", "role": "AXMenuItem"},
-    "音訊": {"attribute": "title", "date": "2026-12-12", "host": "Logic Pro 13.0 (7801) on macOS 26.3 (25D125)", "locale": "zh-TW", "logic_build": "7801", "logic_version": "13.0", "match": "exact", "observed": "音訊", "record": "2026-12-12-zh-TW-arrange-menus-census", "record_sha256": "c3ae772bd6af5a72fc8bd16722ebb559cd24098def03baab9f800a0d347c9fe2", "role": "AXMenuItem"}
+    "오디오": {"attribute": "description", "date": "2026-12-12", "host": "Logic Pro 13.0 (7801) on macOS 26.3 (25D125)", "locale": "ko-KR", "logic_build": "7801", "logic_version": "13.0", "match": "exact", "observed": "오디오", "record": "2026-12-12-ko-KR-mixer-channel_strips-census", "record_sha256": "b8474817b9023effd29453bbbc7f174d39e1f7a3c6ba7d2dff3a0421fd4cb396", "role": "AXCheckBox"},
+    "音频": {"attribute": "description", "date": "2026-12-12", "host": "Logic Pro 13.0 (7801) on macOS 26.3 (25D125)", "locale": "zh-CN", "logic_build": "7801", "logic_version": "13.0", "match": "exact", "observed": "音频", "record": "2026-12-12-zh-CN-mixer-channel_strips-census", "record_sha256": "299625a4817e98ae0871a24bb2951f4cb351dc983b5b1fe4b8350c8bf65ce09b", "role": "AXCheckBox"},
+    "音訊": {"attribute": "description", "date": "2026-12-12", "host": "Logic Pro 13.0 (7801) on macOS 26.3 (25D125)", "locale": "zh-TW", "logic_build": "7801", "logic_version": "13.0", "match": "exact", "observed": "音訊", "record": "2026-12-12-zh-TW-mixer-channel_strips-census", "record_sha256": "9585025415699ba9f6a819ac1b5a97b7c307898ea46ff5dcbdb78d6956f928fa", "role": "AXCheckBox"}
    },
-   "roles": ["AXMenuItem"],
+   "roles": ["AXCheckBox"],
+   "evidence_scope": {"attribute": "description", "path_contains": "]/AXGroup/AXCheckBox[", "reason": "Mixer presentation uses radio descriptions in the mode selector and checkbox descriptions in the filter group. Menu titles and track group names cannot establish these readings."},
    "match": "exact",
-   "coverage": {"en-US": "measured", "ko-KR": "measured", "ja-JP": "measured", "de-DE": "measured", "es-ES": "measured", "fr-FR": "measured", "it-IT": "measured", "pt-BR": "measured", "zh-CN": "measured", "zh-TW": "measured"},
-   "coverage_records": {"en-US": "2026-12-12-en-US-arrange-menus-census", "de-DE": "2026-12-12-de-DE-arrange-menus-census", "es-ES": "2026-12-12-es-ES-arrange-menus-census", "fr-FR": "2026-12-12-fr-FR-arrange-menus-census", "it-IT": "2026-12-12-it-IT-arrange-menus-census"},
-   "coverage_roles": {"en-US": "AXMenuItem", "de-DE": "AXMenuItem", "es-ES": "AXMenuItem", "fr-FR": "AXMenuItem", "it-IT": "AXMenuItem"},
-   "coverage_attributes": {"en-US": "title", "de-DE": "title", "es-ES": "title", "fr-FR": "title", "it-IT": "title"},
-   "coverage_logic_version": {"en-US": "13.0", "de-DE": "13.0", "es-ES": "13.0", "fr-FR": "13.0", "it-IT": "13.0"},
-   "coverage_logic_build": {"en-US": "7801", "de-DE": "7801", "es-ES": "7801", "fr-FR": "7801", "it-IT": "7801"},
-   "coverage_record_sha256": {"en-US": "40eebb526fd2656cb191627970efd58d183352c3398af000aebed18b41477549", "de-DE": "7eabd84cd3fc026aafdb020743b6d4e98623b2a3f30f71a7b450018f0a0a2fbe", "es-ES": "07373a648ab908fa4359fbcb1822f7b798c0251075acab4c3fd3ab10c0fb1ebd", "fr-FR": "95899244659bd8242d5d6df3cbd8e9349d23f78bf80039458ceceaa995928560", "it-IT": "8be4a64c6993be930876f03f4c89ec0e87f387dbcd7c3e756ffd38e4d9391f4f"},
-   "coverage_currency": {"en-US": "current", "ko-KR": "current", "ja-JP": "current", "de-DE": "current", "es-ES": "current", "fr-FR": "current", "it-IT": "current", "pt-BR": "current", "zh-CN": "current", "zh-TW": "current"}
+   "coverage": {"en-US": "derived", "ko-KR": "measured", "ja-JP": "derived", "de-DE": "derived", "es-ES": "derived", "fr-FR": "derived", "it-IT": "derived", "pt-BR": "derived", "zh-CN": "measured", "zh-TW": "measured"},
+   "coverage_derived": {"en-US": "niblabels:en:ships_up_to_case:Audio", "ja-JP": "niblabels:ja:ships_up_to_case:オーディオ", "de-DE": "niblabels:de:ships_up_to_case:Audio", "es-ES": "niblabels:es:ships_up_to_case:Audio", "fr-FR": "niblabels:fr:ships_up_to_case:Audio", "it-IT": "niblabels:it:ships_up_to_case:Audio", "pt-BR": "niblabels:pt:ships_up_to_case:Áudio"},
+   "coverage_currency": {"ko-KR": "current", "zh-CN": "current", "zh-TW": "current"}
   },
   "mixerTypeFilterAux": {
    "canonical": "Aux",
    "variants": ["Aux.", "辅助"],
    "rationale": "Mixer-own auxiliary type-filter checkbox description.",
    "provenance": {
-    "Aux.": {"attribute": "title", "date": "2026-12-12", "host": "Logic Pro 13.0 (7801) on macOS 26.3 (25D125)", "locale": "fr-FR", "logic_build": "7801", "logic_version": "13.0", "match": "exact", "observed": "Aux.", "record": "2026-12-12-fr-FR-arrange-menus-census", "record_sha256": "95899244659bd8242d5d6df3cbd8e9349d23f78bf80039458ceceaa995928560", "role": "AXMenuItem"},
-    "辅助": {"attribute": "title", "date": "2026-12-12", "host": "Logic Pro 13.0 (7801) on macOS 26.3 (25D125)", "locale": "zh-CN", "logic_build": "7801", "logic_version": "13.0", "match": "exact", "observed": "辅助", "record": "2026-12-12-zh-CN-arrange-menus-census", "record_sha256": "abfd346c91a124547dbe51e2ce9a2a45e09e7e94c51fe600c34f69edf1322806", "role": "AXMenuItem"}
+    "辅助": {"attribute": "description", "date": "2026-12-12", "host": "Logic Pro 13.0 (7801) on macOS 26.3 (25D125)", "locale": "zh-CN", "logic_build": "7801", "logic_version": "13.0", "match": "exact", "observed": "辅助", "record": "2026-12-12-zh-CN-mixer-channel_strips-census", "record_sha256": "299625a4817e98ae0871a24bb2951f4cb351dc983b5b1fe4b8350c8bf65ce09b", "role": "AXCheckBox"}
    },
-   "roles": ["AXMenuItem"],
+   "roles": ["AXCheckBox"],
+   "evidence_scope": {"attribute": "description", "path_contains": "]/AXGroup/AXCheckBox[", "reason": "Mixer presentation uses radio descriptions in the mode selector and checkbox descriptions in the filter group. Menu titles and track group names cannot establish these readings."},
    "match": "exact",
-   "coverage": {"en-US": "measured", "ko-KR": "measured", "ja-JP": "measured", "de-DE": "measured", "es-ES": "measured", "fr-FR": "measured", "it-IT": "measured", "pt-BR": "measured", "zh-CN": "measured", "zh-TW": "measured"},
-   "coverage_records": {"en-US": "2026-12-12-en-US-arrange-menus-census", "ko-KR": "2026-12-12-ko-KR-arrange-menus-census", "ja-JP": "2026-12-12-ja-JP-arrange-menus-census", "de-DE": "2026-12-12-de-DE-arrange-menus-census", "es-ES": "2026-12-12-es-ES-arrange-menus-census", "it-IT": "2026-12-12-it-IT-arrange-menus-census", "pt-BR": "2026-12-12-pt-BR-arrange-menus-census", "zh-TW": "2026-12-12-zh-TW-arrange-menus-census"},
-   "coverage_roles": {"en-US": "AXMenuItem", "ko-KR": "AXMenuItem", "ja-JP": "AXMenuItem", "de-DE": "AXMenuItem", "es-ES": "AXMenuItem", "it-IT": "AXMenuItem", "pt-BR": "AXMenuItem", "zh-TW": "AXMenuItem"},
-   "coverage_attributes": {"en-US": "title", "ko-KR": "title", "ja-JP": "title", "de-DE": "title", "es-ES": "title", "it-IT": "title", "pt-BR": "title", "zh-TW": "title"},
-   "coverage_logic_version": {"en-US": "13.0", "ko-KR": "13.0", "ja-JP": "13.0", "de-DE": "13.0", "es-ES": "13.0", "it-IT": "13.0", "pt-BR": "13.0", "zh-TW": "13.0"},
-   "coverage_logic_build": {"en-US": "7801", "ko-KR": "7801", "ja-JP": "7801", "de-DE": "7801", "es-ES": "7801", "it-IT": "7801", "pt-BR": "7801", "zh-TW": "7801"},
-   "coverage_record_sha256": {"en-US": "40eebb526fd2656cb191627970efd58d183352c3398af000aebed18b41477549", "ko-KR": "a8f8fe2259f513f108667e34e6488b451bebaccbec86397dd25a7bd8f63c7ec4", "ja-JP": "33ef00397399a3a6f997095ad025ac677a63ed60015d96f5fd9dad029b96bed2", "de-DE": "7eabd84cd3fc026aafdb020743b6d4e98623b2a3f30f71a7b450018f0a0a2fbe", "es-ES": "07373a648ab908fa4359fbcb1822f7b798c0251075acab4c3fd3ab10c0fb1ebd", "it-IT": "8be4a64c6993be930876f03f4c89ec0e87f387dbcd7c3e756ffd38e4d9391f4f", "pt-BR": "aae732123475ed358bef4ad4978c8d7a9317387239f994e93ed608ad497a5e52", "zh-TW": "c3ae772bd6af5a72fc8bd16722ebb559cd24098def03baab9f800a0d347c9fe2"},
-   "coverage_currency": {"en-US": "current", "ko-KR": "current", "ja-JP": "current", "de-DE": "current", "es-ES": "current", "fr-FR": "current", "it-IT": "current", "pt-BR": "current", "zh-CN": "current", "zh-TW": "current"}
+   "coverage": {"en-US": "derived", "ko-KR": "measured", "ja-JP": "derived", "de-DE": "derived", "es-ES": "derived", "fr-FR": "derived", "it-IT": "derived", "pt-BR": "derived", "zh-CN": "measured", "zh-TW": "measured"},
+   "coverage_records": {"ko-KR": "2026-12-12-ko-KR-mixer-channel_strips-census", "zh-TW": "2026-12-12-zh-TW-mixer-channel_strips-census"},
+   "coverage_roles": {"ko-KR": "AXCheckBox", "zh-TW": "AXCheckBox"},
+   "coverage_attributes": {"ko-KR": "description", "zh-TW": "description"},
+   "coverage_logic_version": {"ko-KR": "13.0", "zh-TW": "13.0"},
+   "coverage_logic_build": {"ko-KR": "7801", "zh-TW": "7801"},
+   "coverage_record_sha256": {"ko-KR": "b8474817b9023effd29453bbbc7f174d39e1f7a3c6ba7d2dff3a0421fd4cb396", "zh-TW": "9585025415699ba9f6a819ac1b5a97b7c307898ea46ff5dcbdb78d6956f928fa"},
+   "coverage_derived": {"en-US": "nibstrings:en:ships_up_to_case:Aux", "ja-JP": "strings:ja:ships_up_to_case:Aux", "de-DE": "strings:de:ships_up_to_case:Aux", "es-ES": "strings:es:ships_up_to_case:Aux", "fr-FR": "strings:fr:ships_up_to_case:Aux", "it-IT": "strings:it:ships_up_to_case:Aux", "pt-BR": "strings:pt:ships_up_to_case:Aux"},
+   "coverage_currency": {"ko-KR": "current", "zh-CN": "current", "zh-TW": "current"}
   },
   "mixerTypeFilterBus": {
    "canonical": "Bus",
@@ -2504,6 +2500,7 @@
     "匯流排": {"attribute": "description", "date": "2026-12-12", "host": "Logic Pro 13.0 (7801) on macOS 26.3 (25D125)", "locale": "zh-TW", "logic_build": "7801", "logic_version": "13.0", "match": "exact", "observed": "匯流排", "record": "2026-12-12-zh-TW-mixer-channel_strips-census", "record_sha256": "9585025415699ba9f6a819ac1b5a97b7c307898ea46ff5dcbdb78d6956f928fa", "role": "AXCheckBox"}
    },
    "roles": ["AXCheckBox"],
+   "evidence_scope": {"attribute": "description", "path_contains": "]/AXGroup/AXCheckBox[", "reason": "Mixer presentation uses radio descriptions in the mode selector and checkbox descriptions in the filter group. Menu titles and track group names cannot establish these readings."},
    "match": "exact",
    "coverage": {"en-US": "derived", "ko-KR": "measured", "ja-JP": "derived", "de-DE": "derived", "es-ES": "derived", "fr-FR": "derived", "it-IT": "derived", "pt-BR": "derived", "zh-CN": "measured", "zh-TW": "measured"},
    "coverage_derived": {"en-US": "nibstrings:en:ships_up_to_case:Bus", "ja-JP": "quickhelp:ja:ships_up_to_case:バス", "de-DE": "quickhelp:de:ships_up_to_case:Bus", "es-ES": "quickhelp:es:ships_up_to_case:Bus", "fr-FR": "strings:fr:ships_up_to_case:Bus", "it-IT": "strings:it:ships_up_to_case:Bus", "pt-BR": "strings:pt:ships_up_to_case:Bus"},
@@ -2519,6 +2516,7 @@
     "輸入": {"attribute": "description", "date": "2026-12-12", "host": "Logic Pro 13.0 (7801) on macOS 26.3 (25D125)", "locale": "zh-TW", "logic_build": "7801", "logic_version": "13.0", "match": "exact", "observed": "輸入", "record": "2026-12-12-zh-TW-mixer-channel_strips-census", "record_sha256": "9585025415699ba9f6a819ac1b5a97b7c307898ea46ff5dcbdb78d6956f928fa", "role": "AXCheckBox"}
    },
    "roles": ["AXCheckBox"],
+   "evidence_scope": {"attribute": "description", "path_contains": "]/AXGroup/AXCheckBox[", "reason": "Mixer presentation uses radio descriptions in the mode selector and checkbox descriptions in the filter group. Menu titles and track group names cannot establish these readings."},
    "match": "exact",
    "coverage": {"en-US": "derived", "ko-KR": "measured", "ja-JP": "derived", "de-DE": "derived", "es-ES": "derived", "fr-FR": "derived", "it-IT": "derived", "pt-BR": "derived", "zh-CN": "measured", "zh-TW": "measured"},
    "coverage_derived": {"en-US": "niblabels:en:ships_up_to_case:Input", "ja-JP": "quickhelp:ja:ships_up_to_case:Input", "de-DE": "strings:de:ships_up_to_case:Input", "es-ES": "niblabels:es:ships_up_to_case:Entrada", "fr-FR": "niblabels:fr:ships_up_to_case:Entrée", "it-IT": "niblabels:it:ships_up_to_case:Ingresso", "pt-BR": "niblabels:pt:ships_up_to_case:Entrada"},
@@ -2529,31 +2527,33 @@
    "variants": ["악기", "Inst.", "Instr", "Strum.", "Instrumento", "乐器", "樂器"],
    "rationale": "Mixer-own instrument type-filter checkbox description.",
    "provenance": {
-    "악기": {"attribute": "title", "date": "2026-12-12", "host": "Logic Pro 13.0 (7801) on macOS 26.3 (25D125)", "locale": "ko-KR", "logic_build": "7801", "logic_version": "13.0", "match": "exact", "observed": "악기", "record": "2026-12-12-ko-KR-arrange-menus-census", "record_sha256": "a8f8fe2259f513f108667e34e6488b451bebaccbec86397dd25a7bd8f63c7ec4", "role": "AXMenuItem"},
-    "Instrumento": {"attribute": "title", "date": "2026-12-12", "host": "Logic Pro 13.0 (7801) on macOS 26.3 (25D125)", "locale": "es-ES", "logic_build": "7801", "logic_version": "13.0", "match": "exact", "observed": "Instrumento", "record": "2026-12-12-es-ES-arrange-menus-census", "record_sha256": "07373a648ab908fa4359fbcb1822f7b798c0251075acab4c3fd3ab10c0fb1ebd", "role": "AXMenuItem"},
-    "乐器": {"attribute": "title", "date": "2026-12-12", "host": "Logic Pro 13.0 (7801) on macOS 26.3 (25D125)", "locale": "zh-CN", "logic_build": "7801", "logic_version": "13.0", "match": "exact", "observed": "乐器", "record": "2026-12-12-zh-CN-arrange-menus-census", "record_sha256": "abfd346c91a124547dbe51e2ce9a2a45e09e7e94c51fe600c34f69edf1322806", "role": "AXMenuItem"},
-    "樂器": {"attribute": "title", "date": "2026-12-12", "host": "Logic Pro 13.0 (7801) on macOS 26.3 (25D125)", "locale": "zh-TW", "logic_build": "7801", "logic_version": "13.0", "match": "exact", "observed": "樂器", "record": "2026-12-12-zh-TW-arrange-menus-census", "record_sha256": "c3ae772bd6af5a72fc8bd16722ebb559cd24098def03baab9f800a0d347c9fe2", "role": "AXMenuItem"}
+    "악기": {"attribute": "description", "date": "2026-12-12", "host": "Logic Pro 13.0 (7801) on macOS 26.3 (25D125)", "locale": "ko-KR", "logic_build": "7801", "logic_version": "13.0", "match": "exact", "observed": "악기", "record": "2026-12-12-ko-KR-mixer-channel_strips-census", "record_sha256": "b8474817b9023effd29453bbbc7f174d39e1f7a3c6ba7d2dff3a0421fd4cb396", "role": "AXCheckBox"},
+    "乐器": {"attribute": "description", "date": "2026-12-12", "host": "Logic Pro 13.0 (7801) on macOS 26.3 (25D125)", "locale": "zh-CN", "logic_build": "7801", "logic_version": "13.0", "match": "exact", "observed": "乐器", "record": "2026-12-12-zh-CN-mixer-channel_strips-census", "record_sha256": "299625a4817e98ae0871a24bb2951f4cb351dc983b5b1fe4b8350c8bf65ce09b", "role": "AXCheckBox"},
+    "樂器": {"attribute": "description", "date": "2026-12-12", "host": "Logic Pro 13.0 (7801) on macOS 26.3 (25D125)", "locale": "zh-TW", "logic_build": "7801", "logic_version": "13.0", "match": "exact", "observed": "樂器", "record": "2026-12-12-zh-TW-mixer-channel_strips-census", "record_sha256": "9585025415699ba9f6a819ac1b5a97b7c307898ea46ff5dcbdb78d6956f928fa", "role": "AXCheckBox"}
    },
-   "roles": ["AXCheckBox", "AXMenuItem"],
+   "roles": ["AXCheckBox"],
+   "evidence_scope": {"attribute": "description", "path_contains": "]/AXGroup/AXCheckBox[", "reason": "Mixer presentation uses radio descriptions in the mode selector and checkbox descriptions in the filter group. Menu titles and track group names cannot establish these readings."},
    "match": "exact",
-   "coverage": {"en-US": "derived", "ko-KR": "measured", "ja-JP": "derived", "de-DE": "derived", "es-ES": "measured", "fr-FR": "derived", "it-IT": "derived", "pt-BR": "derived", "zh-CN": "measured", "zh-TW": "measured"},
-   "coverage_derived": {"en-US": "nibstrings:en:ships_up_to_case:Inst", "ja-JP": "strings:ja:ships_up_to_case:Inst", "de-DE": "strings:de:ships_up_to_case:Inst", "fr-FR": "strings:fr:ships_up_to_case:Instr", "it-IT": "strings:it:ships_up_to_case:Strum.", "pt-BR": "niblabels:pt:ships_up_to_case:Instrumento"},
-   "coverage_currency": {"ko-KR": "current", "es-ES": "current", "zh-CN": "current", "zh-TW": "current"}
+   "coverage": {"en-US": "derived", "ko-KR": "measured", "ja-JP": "derived", "de-DE": "derived", "es-ES": "derived", "fr-FR": "derived", "it-IT": "derived", "pt-BR": "derived", "zh-CN": "measured", "zh-TW": "measured"},
+   "coverage_derived": {"en-US": "nibstrings:en:ships_up_to_case:Inst", "ja-JP": "strings:ja:ships_up_to_case:Inst", "de-DE": "strings:de:ships_up_to_case:Inst", "es-ES": "niblabels:es:ships_up_to_case:Instrumento", "fr-FR": "strings:fr:ships_up_to_case:Instr", "it-IT": "strings:it:ships_up_to_case:Strum.", "pt-BR": "niblabels:pt:ships_up_to_case:Instrumento"},
+   "coverage_currency": {"ko-KR": "current", "zh-CN": "current", "zh-TW": "current"}
   },
   "mixerTypeFilterMIDI": {
    "canonical": "MIDI",
    "variants": [],
    "rationale": "Mixer-own MIDI type-filter checkbox description; this row is MIDI in all installed locales.",
-   "roles": ["AXMenuItem"],
+   "roles": ["AXCheckBox"],
+   "evidence_scope": {"attribute": "description", "path_contains": "]/AXGroup/AXCheckBox[", "reason": "Mixer presentation uses radio descriptions in the mode selector and checkbox descriptions in the filter group. Menu titles and track group names cannot establish these readings."},
    "match": "exact",
-   "coverage": {"en-US": "measured", "ko-KR": "measured", "ja-JP": "measured", "de-DE": "measured", "es-ES": "measured", "fr-FR": "measured", "it-IT": "measured", "pt-BR": "measured", "zh-CN": "measured", "zh-TW": "measured"},
-   "coverage_records": {"en-US": "2026-12-12-en-US-arrange-menus-census", "ko-KR": "2026-12-12-ko-KR-arrange-menus-census", "ja-JP": "2026-12-12-ja-JP-arrange-menus-census", "de-DE": "2026-12-12-de-DE-arrange-menus-census", "es-ES": "2026-12-12-es-ES-arrange-menus-census", "fr-FR": "2026-12-12-fr-FR-arrange-menus-census", "it-IT": "2026-12-12-it-IT-arrange-menus-census", "pt-BR": "2026-12-12-pt-BR-arrange-menus-census", "zh-CN": "2026-12-12-zh-CN-arrange-menus-census", "zh-TW": "2026-12-12-zh-TW-arrange-menus-census"},
-   "coverage_roles": {"en-US": "AXMenuItem", "ko-KR": "AXMenuItem", "ja-JP": "AXMenuItem", "de-DE": "AXMenuItem", "es-ES": "AXMenuItem", "fr-FR": "AXMenuItem", "it-IT": "AXMenuItem", "pt-BR": "AXMenuItem", "zh-CN": "AXMenuItem", "zh-TW": "AXMenuItem"},
-   "coverage_attributes": {"en-US": "title", "ko-KR": "title", "ja-JP": "title", "de-DE": "title", "es-ES": "title", "fr-FR": "title", "it-IT": "title", "pt-BR": "title", "zh-CN": "title", "zh-TW": "title"},
-   "coverage_logic_version": {"en-US": "13.0", "ko-KR": "13.0", "ja-JP": "13.0", "de-DE": "13.0", "es-ES": "13.0", "fr-FR": "13.0", "it-IT": "13.0", "pt-BR": "13.0", "zh-CN": "13.0", "zh-TW": "13.0"},
-   "coverage_logic_build": {"en-US": "7801", "ko-KR": "7801", "ja-JP": "7801", "de-DE": "7801", "es-ES": "7801", "fr-FR": "7801", "it-IT": "7801", "pt-BR": "7801", "zh-CN": "7801", "zh-TW": "7801"},
-   "coverage_record_sha256": {"en-US": "40eebb526fd2656cb191627970efd58d183352c3398af000aebed18b41477549", "ko-KR": "a8f8fe2259f513f108667e34e6488b451bebaccbec86397dd25a7bd8f63c7ec4", "ja-JP": "33ef00397399a3a6f997095ad025ac677a63ed60015d96f5fd9dad029b96bed2", "de-DE": "7eabd84cd3fc026aafdb020743b6d4e98623b2a3f30f71a7b450018f0a0a2fbe", "es-ES": "07373a648ab908fa4359fbcb1822f7b798c0251075acab4c3fd3ab10c0fb1ebd", "fr-FR": "95899244659bd8242d5d6df3cbd8e9349d23f78bf80039458ceceaa995928560", "it-IT": "8be4a64c6993be930876f03f4c89ec0e87f387dbcd7c3e756ffd38e4d9391f4f", "pt-BR": "aae732123475ed358bef4ad4978c8d7a9317387239f994e93ed608ad497a5e52", "zh-CN": "abfd346c91a124547dbe51e2ce9a2a45e09e7e94c51fe600c34f69edf1322806", "zh-TW": "c3ae772bd6af5a72fc8bd16722ebb559cd24098def03baab9f800a0d347c9fe2"},
-   "coverage_currency": {"en-US": "current", "ko-KR": "current", "ja-JP": "current", "de-DE": "current", "es-ES": "current", "fr-FR": "current", "it-IT": "current", "pt-BR": "current", "zh-CN": "current", "zh-TW": "current"}
+   "coverage": {"en-US": "derived", "ko-KR": "measured", "ja-JP": "derived", "de-DE": "derived", "es-ES": "derived", "fr-FR": "derived", "it-IT": "derived", "pt-BR": "derived", "zh-CN": "measured", "zh-TW": "measured"},
+   "coverage_records": {"ko-KR": "2026-12-12-ko-KR-mixer-channel_strips-census", "zh-CN": "2026-12-12-zh-CN-mixer-channel_strips-census", "zh-TW": "2026-12-12-zh-TW-mixer-channel_strips-census"},
+   "coverage_roles": {"ko-KR": "AXCheckBox", "zh-CN": "AXCheckBox", "zh-TW": "AXCheckBox"},
+   "coverage_attributes": {"ko-KR": "description", "zh-CN": "description", "zh-TW": "description"},
+   "coverage_logic_version": {"ko-KR": "13.0", "zh-CN": "13.0", "zh-TW": "13.0"},
+   "coverage_logic_build": {"ko-KR": "7801", "zh-CN": "7801", "zh-TW": "7801"},
+   "coverage_record_sha256": {"ko-KR": "b8474817b9023effd29453bbbc7f174d39e1f7a3c6ba7d2dff3a0421fd4cb396", "zh-CN": "299625a4817e98ae0871a24bb2951f4cb351dc983b5b1fe4b8350c8bf65ce09b", "zh-TW": "9585025415699ba9f6a819ac1b5a97b7c307898ea46ff5dcbdb78d6956f928fa"},
+   "coverage_derived": {"en-US": "nibstrings:en:ships_up_to_case:MIDI", "ja-JP": "strings:ja:ships_up_to_case:MIDI", "de-DE": "strings:de:ships_up_to_case:MIDI", "es-ES": "strings:es:ships_up_to_case:MIDI", "fr-FR": "strings:fr:ships_up_to_case:MIDI", "it-IT": "strings:it:ships_up_to_case:MIDI", "pt-BR": "strings:pt:ships_up_to_case:MIDI"},
+   "coverage_currency": {"ko-KR": "current", "zh-CN": "current", "zh-TW": "current"}
   },
   "mixerTypeFilterMasterVCA": {
    "canonical": "Master/VCA",
@@ -2565,6 +2565,7 @@
     "主聲道/VCA": {"attribute": "description", "date": "2026-12-12", "host": "Logic Pro 13.0 (7801) on macOS 26.3 (25D125)", "locale": "zh-TW", "logic_build": "7801", "logic_version": "13.0", "match": "exact", "observed": "主聲道/VCA", "record": "2026-12-12-zh-TW-mixer-channel_strips-census", "record_sha256": "9585025415699ba9f6a819ac1b5a97b7c307898ea46ff5dcbdb78d6956f928fa", "role": "AXCheckBox"}
    },
    "roles": ["AXCheckBox"],
+   "evidence_scope": {"attribute": "description", "path_contains": "]/AXGroup/AXCheckBox[", "reason": "Mixer presentation uses radio descriptions in the mode selector and checkbox descriptions in the filter group. Menu titles and track group names cannot establish these readings."},
    "match": "exact",
    "coverage": {"en-US": "derived", "ko-KR": "measured", "ja-JP": "derived", "de-DE": "derived", "es-ES": "derived", "fr-FR": "derived", "it-IT": "derived", "pt-BR": "derived", "zh-CN": "measured", "zh-TW": "measured"},
    "coverage_derived": {"en-US": "strings:en:ships_up_to_case:Master/VCA", "ja-JP": "strings:ja:ships_up_to_case:マスター/VCA", "de-DE": "strings:de:ships_up_to_case:Master/VCA", "es-ES": "strings:es:ships_up_to_case:Maestro/VCA", "fr-FR": "strings:fr:ships_up_to_case:Maître/VCA", "it-IT": "strings:it:ships_up_to_case:Master/VCA", "pt-BR": "strings:pt:ships_up_to_case:Master/VCA"},
@@ -2580,6 +2581,7 @@
     "輸出": {"attribute": "description", "date": "2026-12-12", "host": "Logic Pro 13.0 (7801) on macOS 26.3 (25D125)", "locale": "zh-TW", "logic_build": "7801", "logic_version": "13.0", "match": "exact", "observed": "輸出", "record": "2026-12-12-zh-TW-mixer-channel_strips-census", "record_sha256": "9585025415699ba9f6a819ac1b5a97b7c307898ea46ff5dcbdb78d6956f928fa", "role": "AXCheckBox"}
    },
    "roles": ["AXCheckBox"],
+   "evidence_scope": {"attribute": "description", "path_contains": "]/AXGroup/AXCheckBox[", "reason": "Mixer presentation uses radio descriptions in the mode selector and checkbox descriptions in the filter group. Menu titles and track group names cannot establish these readings."},
    "match": "exact",
    "coverage": {"en-US": "derived", "ko-KR": "measured", "ja-JP": "derived", "de-DE": "derived", "es-ES": "derived", "fr-FR": "derived", "it-IT": "derived", "pt-BR": "derived", "zh-CN": "measured", "zh-TW": "measured"},
    "coverage_derived": {"en-US": "niblabels:en:ships_up_to_case:Output", "ja-JP": "niblabels:ja:ships_up_to_case:Output", "de-DE": "niblabels:de:ships_up_to_case:Output", "es-ES": "niblabels:es:ships_up_to_case:Salida", "fr-FR": "niblabels:fr:ships_up_to_case:Sortie", "it-IT": "niblabels:it:ships_up_to_case:Uscita", "pt-BR": "niblabels:pt:ships_up_to_case:Saída"},

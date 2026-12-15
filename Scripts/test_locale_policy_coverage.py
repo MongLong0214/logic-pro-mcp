@@ -15,6 +15,40 @@ spec.loader.exec_module(proposer)
 
 
 class PolicyCoverage(unittest.TestCase):
+    def test_mixer_presentation_uses_radio_and_filter_descriptions(self):
+        root = pathlib.Path(guard.REPO) / "docs"
+        labels = root / "locale/ui-labels.json"
+        policy = json.loads(labels.read_text())
+        for locale in policy["supported_locales"]:
+            path = root / "observations/evidence" / f"2026-12-12-{locale}-navigation-free.census.jsonl"
+            census = proposer._read_census(path)
+            rows = [r for r in census["census"] if r["role"] in ("AXRadioButton", "AXCheckBox")
+                    and proposer._records().classify(r, locale) == "mixer.channel_strips"
+                    and r.get("subrole") == "AXSegment" and r.get("description")]
+            samples = list(rows)
+            for r in rows:
+                samples.extend([dict(r, role="AXMenuItem", surface="arrange.menus"),
+                                dict(r, path="AXWindow/AXToolbar"),
+                                dict(r, title=r["description"], description=None)])
+            hits = proposer.proposals_for(dict(census, census=samples), labels)[2]
+            for name, entry in policy["labels"].items():
+                if not name.startswith(("mixerPresentation", "mixerTypeFilter")):
+                    continue
+                with self.subTest(locale=locale, label=name):
+                    mode = name.startswith("mixerPresentation")
+                    role = "AXRadioButton" if mode else "AXCheckBox"
+                    measured = mode or locale in ("ko-KR", "zh-CN", "zh-TW")
+                    expected = [("mixer.channel_strips", role, "description")] if measured else []
+                    self.assertEqual([(h["surface"], h["role"], h["attribute"])
+                                      for h in hits.get(name, [])], expected)
+                    records = [v["record"] for v in entry.get("provenance", {}).values()
+                               if v["locale"] == locale]
+                    if locale in entry.get("coverage_records", {}):
+                        records.append(entry["coverage_records"][locale])
+                    self.assertEqual(records, [f"2026-12-12-{locale}-mixer-channel_strips-census"]
+                                     if measured else [])
+                    self.assertEqual(entry["coverage"][locale], "measured" if measured else "derived")
+
     def test_control_bar_evidence_comes_from_the_mixer_toggle_containers(self):
         root = pathlib.Path(guard.REPO) / "docs"
         labels = root / "locale/ui-labels.json"
