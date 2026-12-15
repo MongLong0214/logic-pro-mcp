@@ -1274,6 +1274,7 @@ enum TempoMapAX {
                     )
                 }
                 let observed = reread.events[index]
+                let previousTempo = lastObservedTempo
                 lastObservedTempo = observed.tempo
                 if let ambiguity {
                     return .failure(ambiguity, lastObserved: observed.tempo)
@@ -1294,6 +1295,15 @@ enum TempoMapAX {
                             expected: expectedUnrelatedEvents,
                             observed: observedUnrelatedEvents
                         ),
+                        lastObserved: observed.tempo
+                    )
+                }
+                // One action can explain only one transition. A second change
+                // before confirmation revokes both forward and inverse authority,
+                // even if the latest reading is the expected one-BPM step.
+                if previousTempo != current.tempo, observed.tempo != previousTempo {
+                    return .failure(
+                        .selectedEventChanged(expectedTempo: previousTempo, observedTempo: observed.tempo),
                         lastObserved: observed.tempo
                     )
                 }

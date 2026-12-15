@@ -188,6 +188,40 @@ struct TempoMapAXTests {
         #expect(fixture.currentTempo == 119)
     }
 
+    @Test(arguments: [117, 120])
+    func contradictoryStepCannotAuthorizeAnotherAction(first: Int) {
+        let fixture = TempoListFixture(tempo: 118)
+        fixture.tempoDisplay = (1, String(first))
+        fixture.tempoDisplayReads = 2 // One complete two-pass inventory, then the actual 119.
+        let outcome = TempoMapAX.setExistingTempo(
+            at: 0, to: 120, in: fixture.window, localeIdentifier: "ko-KR",
+            clock: fixture.clock(), runtime: fixture.runtime()
+        )
+        #expect(outcome == .unresolved(
+            failure: .selectedEventChanged(expectedTempo: Double(first), observedTempo: 119),
+            forward: .init(attempts: 1, acceptedWrites: 1, finalObserved: 119)
+        ))
+        #expect(fixture.unitActions == [kAXIncrementAction as String])
+        #expect(fixture.currentTempo == 119)
+    }
+
+    @Test func contradictoryInverseCannotAuthorizeAnotherRestoreStep() throws {
+        let fixture = TempoListFixture(tempo: 118, steps: [.toward, .toward, .invalidSlider, .toward])
+        fixture.tempoDisplay = (4, "118")
+        fixture.tempoDisplayReads = 2
+        let result = try #require(refusal(from: TempoMapAX.setExistingTempo(
+            at: 0, to: 121, in: fixture.window, localeIdentifier: "ko-KR",
+            clock: fixture.clock(), runtime: fixture.runtime()
+        )))
+        #expect(result.failure == .axWriteFailed)
+        #expect(result.rollback == .failed(
+            failure: .selectedEventChanged(expectedTempo: 118, observedTempo: 119),
+            writes: 1, finalObserved: 119
+        ))
+        #expect(fixture.unitActions.count == 4)
+        #expect(fixture.currentTempo == 119)
+    }
+
     @Test("a timeout after an unmeasured jump cannot authorize undoing a different edit")
     func unstablePeerAfterJumpDoesNotAuthorizeRollback() throws {
         let fixture = TempoListFixture(
@@ -1781,6 +1815,7 @@ private final class TempoListFixture: @unchecked Sendable {
     private var peerTempoCell: AXUIElement?
     var shareGroupBeforeSecondWrite = false
     var tempoDisplay: (afterActions: Int, text: String)?
+    var tempoDisplayReads = Int.max
     var driftOnSegmentRead: (afterActions: Int, fault: String)?
     var switchAfterActions: Int?
     var replaceTable = false
@@ -1947,9 +1982,10 @@ private final class TempoListFixture: @unchecked Sendable {
         builder.makeLogicRuntime(
             appElement: app,
             attributeValueHandler: { [self] element, attribute in
-                if let tempoDisplay, unitActions.count == tempoDisplay.afterActions,
+                if let tempoDisplay, tempoDisplayReads > 0, unitActions.count == tempoDisplay.afterActions,
                    let activeTempoGroup, CFEqual(element, activeTempoGroup),
                    attribute == kAXDescriptionAttribute as String {
+                    tempoDisplayReads -= 1
                     return .some(tempoDisplay.text as NSString)
                 }
                 if let drift = driftOnSegmentRead, unitActions.count == drift.afterActions,
