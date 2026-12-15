@@ -179,15 +179,6 @@ func verifyRegion(observed: MIDIRegionNoteSnapshot, expected: IndependentExpecte
         return .incompleteCannotVerify(reason: "R1 grants no positive match; independent positive verification is R2 live-ingestion")
     }
 
-    // Duplicate-preserving multiset diff.
-    var unmatched = wanted
-    var added: [MIDINoteEvent] = []
-    for note in actual {
-        if let index = unmatched.firstIndex(of: note) {
-            unmatched.remove(at: index)
-        } else {
-            added.append(note)
-        }
-    }
-    return .mismatch(added: added, removed: unmatched)
+    let delta = comparisonDelta(expected: wanted, actual: actual)
+    return .mismatch(added: delta.added, removed: delta.removed)
 }

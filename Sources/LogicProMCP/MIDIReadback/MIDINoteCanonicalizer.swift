@@ -10,13 +10,39 @@ func comparisonNotes(_ notes: [MIDINoteEvent], ppq: Int) -> [MIDINoteEvent] {
 
     return notes
         .filter { $0.velocity > 0 && $0.durationTicks > 0 }
-        .sorted { lhs, rhs in
-            if lhs.startTicks != rhs.startTicks { return lhs.startTicks < rhs.startTicks }
-            if lhs.pitch != rhs.pitch { return lhs.pitch < rhs.pitch }
-            if lhs.channel != rhs.channel { return lhs.channel < rhs.channel }
-            if lhs.velocity != rhs.velocity { return lhs.velocity < rhs.velocity }
-            return lhs.durationTicks < rhs.durationTicks
+        .sorted(by: precedesInComparison)
+}
+
+private func precedesInComparison(_ lhs: MIDINoteEvent, _ rhs: MIDINoteEvent) -> Bool {
+    if lhs.startTicks != rhs.startTicks { return lhs.startTicks < rhs.startTicks }
+    if lhs.pitch != rhs.pitch { return lhs.pitch < rhs.pitch }
+    if lhs.channel != rhs.channel { return lhs.channel < rhs.channel }
+    if lhs.velocity != rhs.velocity { return lhs.velocity < rhs.velocity }
+    return lhs.durationTicks < rhs.durationTicks
+}
+
+/// Merge two outputs of comparisonNotes on the same tick grid. Consume
+/// just one occurrence from each side on equality, even for identical spans.
+func comparisonDelta(
+    expected: [MIDINoteEvent], actual: [MIDINoteEvent]
+) -> (added: [MIDINoteEvent], removed: [MIDINoteEvent]) {
+    var added: [MIDINoteEvent] = []
+    var removed: [MIDINoteEvent] = []
+    var left = expected[...]
+    var right = actual[...]
+    while let old = left.first, let new = right.first {
+        if old == new {
+            left.removeFirst()
+            right.removeFirst()
+        } else if precedesInComparison(old, new) {
+            removed.append(left.removeFirst())
+        } else {
+            added.append(right.removeFirst())
         }
+    }
+    removed.append(contentsOf: left)
+    added.append(contentsOf: right)
+    return (added, removed)
 }
 
 func canonicalize(_ notes: [MIDINoteEvent], ppq: Int) -> [MIDINoteEvent] {

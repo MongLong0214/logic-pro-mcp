@@ -61,16 +61,8 @@ func verifyTransform(
         )
     }
 
-    var unmatched = wanted
-    var unexpected: [MIDINoteEvent] = []
-    for note in actual {
-        if let index = unmatched.firstIndex(of: note) {
-            unmatched.remove(at: index)
-        } else {
-            unexpected.append(note)
-        }
-    }
-    return .mismatch(unexpected: unexpected, missing: unmatched)
+    let delta = comparisonDelta(expected: wanted, actual: actual)
+    return .mismatch(unexpected: delta.added, missing: delta.removed)
 }
 
 func compensationNotes(plan: RegionTransformPlan) -> [MIDINoteEvent] {

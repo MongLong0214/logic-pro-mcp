@@ -123,6 +123,35 @@ import Testing
         #expect(snap.notes.first?.channel == 1)
     }
 
+    @Test func thousandRowsPreserveOverlappingPairsAndSingleOccurrenceEdits() throws {
+        let keys = (0..<1_000).map { RowKey(index: $0) }
+        var rows: [RowKey: RawEventRow] = [:]
+        var expected: [MIDINoteEvent] = []
+        for key in keys {
+            let tick = key.index / 2
+            rows[key] = Self.noteRow(position: [1, 0, 0, Double(tick)], length: [0, 4, 0, 0])
+            expected.append(MIDINoteEvent(
+                pitch: 60, startTicks: Int64(tick + 1), durationTicks: 4, velocity: 100, channel: 1
+            ))
+        }
+        let before = assessReadback(Self.evidence(countText: "1000 Events", keys: keys, passA: rows))
+        try #require(before.complete)
+        #expect(before.notes == expected)
+
+        rows[keys[0]]?[Self.velCol] = RawCell(valueDescription: "99")
+        rows[keys[501]]?[Self.chCol] = RawCell(sliderValue: 2)
+        rows[keys[999]]?[Self.lenCol] = RawCell(groupSliderValues: [0, 5, 0, 0])
+        let after = assessReadback(Self.evidence(countText: "1000 Events", keys: keys, passA: rows))
+        try #require(after.complete)
+        let delta = try #require(diffRegions(before: before, after: after))
+        #expect(delta.removed == [expected[0], expected[501], expected[999]])
+        #expect(delta.added == [
+            MIDINoteEvent(pitch: 60, startTicks: 1, durationTicks: 4, velocity: 99, channel: 1),
+            MIDINoteEvent(pitch: 60, startTicks: 251, durationTicks: 4, velocity: 100, channel: 2),
+            MIDINoteEvent(pitch: 60, startTicks: 500, durationTicks: 5, velocity: 100, channel: 1),
+        ])
+    }
+
     @Test func verifiedEmptyIsComplete() {
         let snap = assessReadback(Self.evidence(
             countText: "0 Events",

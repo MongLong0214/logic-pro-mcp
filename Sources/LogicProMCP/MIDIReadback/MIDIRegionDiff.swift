@@ -37,16 +37,6 @@ func diffRegions(
     let previous = comparisonNotes(previousNotes, ppq: comparisonPPQ)
     let current = comparisonNotes(currentNotes, ppq: comparisonPPQ)
 
-    // ponytail: O(n²) preserves duplicate-note multiset semantics; index if qualified
-    // providers make very large region diffs a measured hot path.
-    var unmatchedPrevious = previous
-    var added: [MIDINoteEvent] = []
-    for note in current {
-        if let index = unmatchedPrevious.firstIndex(of: note) {
-            unmatchedPrevious.remove(at: index)
-        } else {
-            added.append(note)
-        }
-    }
-    return (added: added, removed: unmatchedPrevious, ppq: comparisonPPQ)
+    let delta = comparisonDelta(expected: previous, actual: current)
+    return (added: delta.added, removed: delta.removed, ppq: comparisonPPQ)
 }
