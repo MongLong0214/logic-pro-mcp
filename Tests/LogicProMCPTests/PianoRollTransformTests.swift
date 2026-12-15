@@ -112,6 +112,28 @@ struct PianoRollTransformTests {
         #expect(start(interval, grid: interval * 2 + 1, strength: 0.5, swing: 0) == half + 1)
     }
 
+    @Test func quantizeRoundsTheExactProductOnce() {
+        func start(_ tick: Int64, grid: Int64, strength: Double = 1, swing: Double = 0) -> Int64? {
+            checkedTransform(
+                .quantize(grid: .quarter, strength: strength, swing: swing),
+                to: [note(pitch: 60, start: tick)], ppq: Int(grid)
+            )?.first?.startTicks
+        }
+
+        // At this magnitude a Double product rounds a half tick to an even integer
+        // before the final position can decide which way the tie should go.
+        let up = (Int64(1) << 53) - 2
+        let down = up - 4
+        #expect(start(up, grid: up * 2, strength: 0.75) == up + up * 3 / 4 + 1)
+        #expect(start(down, grid: down * 2 + 1, strength: 0.75) == down - down * 3 / 4)
+        #expect(start(up * 2, grid: up * 2, swing: 0.75) == up * 2 + up * 3 / 4 + 1)
+        #expect(start(up * 2, grid: up * 2, swing: -0.75) == up * 2 - up * 3 / 4 - 1)
+
+        // Even an integral offset can lose multiple ticks in the product.
+        let wide = (Int64(1) << 59) + 128
+        #expect(start(wide, grid: wide * 2, strength: 0.875) == wide + wide / 8 * 7)
+    }
+
     @Test func humanizeIsSeedDeterministic() {
         let notes = [
             note(pitch: 60, start: 100, velocity: 30),

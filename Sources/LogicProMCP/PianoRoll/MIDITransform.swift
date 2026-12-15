@@ -160,9 +160,27 @@ private func scaledTicks(_ ticks: Int64, by factor: Double, tiesTowardZero: Bool
         return factor < 0 ? -half : half
     }
     guard let exact = Double(exactly: ticks) else { return nil }
-    let scaled = exact * factor
-    let halfTick = abs(scaled - scaled.rounded()) == 0.5
-    return Int64(exactly: scaled.rounded(tiesTowardZero && halfTick ? .towardZero : .toNearestOrAwayFromZero))
+    // Recover the multiplication error with one fused operation. A rounded
+    // product can land on a false half tick or lose several whole ticks.
+    let magnitude = abs(exact) * abs(factor)
+    let error = (-magnitude).addingProduct(abs(exact), abs(factor))
+    let whole = magnitude.rounded(.down)
+    guard let base = Int64(exactly: whole) else { return nil }
+    let adjustment: Int64
+    if whole == magnitude {
+        // The error can be negative. At a tie choose the smaller magnitude
+        // for a move toward zero and the larger magnitude otherwise.
+        let lower = error.rounded(.down)
+        let fraction = error - lower
+        adjustment = Int64(lower) + (fraction > 0.5 || (fraction == 0.5 && !tiesTowardZero) ? 1 : 0)
+    } else if magnitude - whole == 0.5 {
+        adjustment = error > 0 || (error == 0 && !tiesTowardZero) ? 1 : 0
+    } else {
+        adjustment = magnitude - whole > 0.5 ? 1 : 0
+    }
+    let (rounded, overflow) = base.addingReportingOverflow(adjustment)
+    guard !overflow else { return nil }
+    return exact.sign == factor.sign ? rounded : -rounded
 }
 
 private func deterministicWord(seed: UInt64, index: Int, lane: UInt64) -> UInt64 {
