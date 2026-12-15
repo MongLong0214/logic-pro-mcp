@@ -1015,7 +1015,6 @@
         "trackTypeGMDevice",
         "trackTypeInstrument",
         "transportAutopunchControl",
-        "transportContainerMetadata",
         "transportRecordArmExclusion",
         "transportRewindControl",
         "transportStopControl",

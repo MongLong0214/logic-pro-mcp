@@ -15,6 +15,42 @@ spec.loader.exec_module(proposer)
 
 
 class PolicyCoverage(unittest.TestCase):
+    def test_control_bar_evidence_comes_from_the_mixer_toggle_containers(self):
+        root = pathlib.Path(guard.REPO) / "docs"
+        labels = root / "locale/ui-labels.json"
+        policy = json.loads(labels.read_text())
+        for locale in policy["supported_locales"]:
+            path = root / "observations/evidence" / f"2026-12-12-{locale}-navigation-free.census.jsonl"
+            census = proposer._read_census(path)
+            rows = census["census"]
+            toggle, = [r for r in rows if r.get("identifier") == "controlBar/mixerButton"]
+            toolbar, = [r for r in rows if r["path"] == toggle["path"].rsplit("/", 2)[0]]
+            group, = [r for r in rows if r["role"] == "AXGroup" and r["path"].count("/") == 1
+                      and any(child["path"].rsplit("/", 1)[0] == r["path"]
+                              and child.get("role") == "AXCheckBox"
+                              and child.get("description") == toggle["description"] for child in rows)]
+            self.assertEqual(toolbar["role"], "AXToolbar")
+            self.assertEqual(toolbar["description"] != group["description"], locale == "pt-BR")
+            samples = [group, toolbar, dict(group, role="AXMenuItem"),
+                       dict(group, description=None, title=group["description"])]
+            samples.extend(r for r in rows if r["surface"] == "arrange.menus"
+                           and r.get("title") == toolbar["description"])
+            hits = proposer.proposals_for(dict(census, census=samples), labels)[2]
+            for name in ("controlBarGroupLabel", "transportContainerMetadata"):
+                with self.subTest(locale=locale, name=name):
+                    expected = [group]
+                    if name == "controlBarGroupLabel" or locale != "pt-BR":
+                        expected.append(toolbar)
+                    self.assertCountEqual(
+                        [(h["surface"], h["role"], h["attribute"], h["observed"]) for h in hits[name]],
+                        [("arrange.transport", r["role"], "description", r["description"]) for r in expected])
+                    entry = policy["labels"][name]
+                    records = [v["record"] for v in entry["provenance"].values() if v["locale"] == locale]
+                    if locale in entry["coverage_records"]:
+                        records.append(entry["coverage_records"][locale])
+                    self.assertEqual(records, [f"2026-12-12-{locale}-arrange-transport-census"])
+                    self.assertEqual(entry["coverage_currency"][locale], "current")
+
     def test_mixer_toggle_uses_the_toolbar_checkbox_in_each_locale(self):
         root = pathlib.Path(guard.REPO) / "docs"
         labels = root / "locale/ui-labels.json"
