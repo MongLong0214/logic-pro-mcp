@@ -393,10 +393,11 @@ struct TempoMapAXTests {
         #expect(result.forward == .none)
     }
 
-    @Test(arguments: [0, 1, 2])
-    func sameWindowWithAnotherDocumentRevokesTempoActions(afterActions: Int) throws {
+    @Test(arguments: [0, 1, 2], [false, true])
+    func sameWindowWithAnotherDocumentOrTableRevokesTempoActions(afterActions: Int, replaceTable: Bool) throws {
         let fixture = TempoListFixture(tempo: 118, steps: [.toward, .invalidSlider])
-        fixture.switchDocumentAfterActions = afterActions
+        fixture.switchAfterActions = afterActions
+        fixture.replaceTable = replaceTable
         let outcome = TempoMapAX.setExistingTempo(
             at: 0, to: 120, in: fixture.window, localeIdentifier: "ko-KR",
             clock: fixture.clock(), runtime: fixture.runtime()
@@ -406,7 +407,7 @@ struct TempoMapAXTests {
         #expect(fixture.currentTempo == (afterActions == 0 ? 118 : 119))
         if afterActions == 1 {
             guard case let .unresolved(failure, receipt) = outcome else {
-                Issue.record("An acknowledged step lost its document before readback")
+                Issue.record("An acknowledged step lost its document or table before readback")
                 return
             }
             #expect(failure == lost)
@@ -1518,7 +1519,7 @@ private final class TempoListFixture: @unchecked Sendable {
     let builder = FakeAXRuntimeBuilder()
     let app: AXUIElement
     let window: AXUIElement
-    private let table: AXUIElement
+    private var table: AXUIElement
     private let countText: AXUIElement
     private let unreadableCompetingTable: AXUIElement?
     private let unreadableCompetingWindowTable: AXUIElement?
@@ -1537,7 +1538,23 @@ private final class TempoListFixture: @unchecked Sendable {
     private var activeTempoGroup: AXUIElement?
     private var peerTempoCell: AXUIElement?
     var shareGroupBeforeSecondWrite = false
-    var switchDocumentAfterActions: Int?
+    var switchAfterActions: Int?
+    var replaceTable = false
+
+    private func switchContext() {
+        switchAfterActions = nil
+        if replaceTable {
+            let rows = builder.attributeValue(table, "AXRows") as? [AXUIElement] ?? []
+            table = builder.element(99_998)
+            builder.setRole(table, kAXTableRole as String)
+            builder.setChildren(table, rows)
+            builder.setAttribute(table, "AXRows", rows)
+            builder.setChildren(window, [table, countText])
+        } else {
+            builder.setAttribute(window, kAXDocumentAttribute as String, "file:///Second.logicx")
+        }
+    }
+
     var shareUnitsAfterSteps: Int?
     private var activeTempoCell: AXUIElement?
     private var activeRow: AXUIElement?
@@ -1683,9 +1700,9 @@ private final class TempoListFixture: @unchecked Sendable {
         builder.makeLogicRuntime(
             appElement: app,
             attributeValueHandler: { [self] element, attribute in
-                if switchDocumentAfterActions == 0, let unitsSlider, CFEqual(element, unitsSlider),
+                if switchAfterActions == 0, let unitsSlider, CFEqual(element, unitsSlider),
                    attribute == kAXDescriptionAttribute as String {
-                    builder.setAttribute(window, kAXDocumentAttribute as String, "file:///Second.logicx")
+                    switchContext()
                 }
                 if peerTimecodeDrift, let peerTimecode, CFEqual(element, peerTimecode),
                    attribute == kAXDescriptionAttribute as String,
@@ -1817,8 +1834,8 @@ private final class TempoListFixture: @unchecked Sendable {
             performActionHandler: nil,
             performActionResultHandler: { [self] element, action in
                 unitActions.append(action)
-                if unitActions.count == switchDocumentAfterActions {
-                    builder.setAttribute(window, kAXDocumentAttribute as String, "file:///Second.logicx")
+                if unitActions.count == switchAfterActions {
+                    switchContext()
                 }
                 guard let unitsSlider, CFEqual(element, unitsSlider),
                       action == kAXIncrementAction as String || action == kAXDecrementAction as String

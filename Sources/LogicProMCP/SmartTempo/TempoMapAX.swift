@@ -70,7 +70,7 @@ enum TempoMapAX {
             case .tempoListWindowUnavailable:
                 return "Tempo List window is unavailable."
             case .tempoListWindowCustodyLost:
-                return "The chosen Tempo List window no longer belongs to the held current project."
+                return "The chosen Tempo List window, table or project changed."
             case .tempoListMenuUnavailable:
                 return "Edit > Tempo > Show Tempo List is unavailable."
             case .tempoListMenuDisabled:
@@ -486,11 +486,12 @@ enum TempoMapAX {
     }
 
     // The same window can be reused for a different document with identical
-    // events. Pin its original document across the entire walk, including rollback.
+    // events. Pin its document and table across the walk, including rollback.
     // This does not establish an external caller's requested project or generation.
     private struct WriteWindow {
         let element: AXUIElement
         let document: String
+        let table: AXUIElement
         let localeIdentifier: String?
         let runtime: AXLogicProElements.Runtime
 
@@ -501,11 +502,18 @@ enum TempoMapAX {
                   url.path.hasPrefix("/"), url.path != "/" else { throw ReadRefusal.tempoListWindowCustodyLost }
             self.element = element
             self.document = document
+            self.table = try tempoListTable(in: element, runtime: runtime.ax)
             self.localeIdentifier = localeIdentifier
             self.runtime = runtime
         }
 
         func isHeld() -> Bool {
+            guard let current = try? tempoListTable(in: element, runtime: runtime.ax),
+                  CFEqual(current, table) else { return false }
+            return documentIsHeld()
+        }
+
+        private func documentIsHeld() -> Bool {
             guard case .success(let current?) = AXLogicProElements.projectPickerDocumentRead(element, runtime: runtime)
             else { return false }
             return current.utf8.elementsEqual(document.utf8)
@@ -513,7 +521,11 @@ enum TempoMapAX {
 
         func inventory() throws -> Inventory {
             try requireMeasuredLocale(runtime: runtime, localeIdentifier: localeIdentifier)
-            return try TempoMapAX.inventory(in: element, runtime: runtime.ax, permittingRead: isHeld)
+            let result = try TempoMapAX.inventory(
+                in: element, runtime: runtime.ax, expectedTable: table, permittingRead: documentIsHeld
+            )
+            guard isHeld() else { throw ReadRefusal.tempoListWindowCustodyLost }
+            return result
         }
     }
 
@@ -529,12 +541,13 @@ enum TempoMapAX {
     private static func inventory(
         in window: AXUIElement,
         runtime: AXHelpers.Runtime,
+        expectedTable: AXUIElement? = nil,
         permittingRead: () -> Bool = { true }
     ) throws -> Inventory {
         guard permittingRead() else { throw ReadRefusal.tempoListWindowCustodyLost }
-        let first = try inventoryPass(in: window, runtime: runtime)
+        let first = try inventoryPass(in: window, runtime: runtime, expectedTable: expectedTable)
         guard permittingRead() else { throw ReadRefusal.tempoListWindowCustodyLost }
-        let second = try inventoryPass(in: window, runtime: runtime)
+        let second = try inventoryPass(in: window, runtime: runtime, expectedTable: expectedTable)
         guard permittingRead() else { throw ReadRefusal.tempoListWindowCustodyLost }
         let firstWitness = InventoryWitness(
             reportedEventCount: first.snapshot.reportedEventCount,
@@ -567,9 +580,13 @@ enum TempoMapAX {
 
     private static func inventoryPass(
         in window: AXUIElement,
-        runtime: AXHelpers.Runtime
+        runtime: AXHelpers.Runtime,
+        expectedTable: AXUIElement?
     ) throws -> Inventory {
         let table = try tempoListTable(in: window, runtime: runtime)
+        if let expectedTable, !CFEqual(table, expectedTable) {
+            throw ReadRefusal.tempoListWindowCustodyLost
+        }
         let rows = try tempoListRows(in: table, runtime: runtime)
         let count = try itemCount(in: window, runtime: runtime)
 
