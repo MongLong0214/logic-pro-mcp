@@ -247,6 +247,18 @@ struct Issue1688OrganizePlanTests {
         }
     }
 
+    @Test func importedDefaultNumbersStayUnclassifiedAcrossCleanup() throws {
+        for names in [["Audio_808.wav", "Inst  808.AIF"], ["Audio 808", "Inst 808"]] {
+            let plan = SessionOrganizePlanner.plan(snapshotID: "s", projectRef: nil,
+                inputs: names.enumerated().map { input($0.offset, $0.element) }, overrides: [],
+                stackKind: .folder)
+            let steps = try #require(plan["steps"] as? [[String: Any]])
+            #expect(plan["unclassified_count"] as? Int == 2)
+            #expect(steps.allSatisfy { $0["kind"] as? String == "rename" })
+        }
+        #expect(SessionOrganizePlanner.classify(name: "808.wav", type: .audio).group == .bass)
+    }
+
     @Test func defaultTrackNumbersAreNotKeywords() {
         for name in ["Audio 808", "Inst 808", "Audio 42", "Inst 42"] {
             #expect(SessionOrganizePlanner.classify(name: name, type: .audio).group == .other)
@@ -505,11 +517,13 @@ struct Issue1688OrganizePlanTests {
         #expect(description[organizeDocs...].contains("allow_ui_navigation: true"))
     }
 
-    @Test(arguments: [17, 18, 30, 60, 61])
-    func renameOnlyRetainsEveryApprovedTargetOrRefuses(count: Int) async throws {
-        let s = try await Self.labelledInspection(count: count)
-        try #require(s.refs.count == count)
-        let overrides: [Value] = s.refs.enumerated().map { index, ref in
+    @Test(arguments: [(17, 17), (18, 18), (30, 17), (30, 30), (60, 17), (60, 60), (61, 61)])
+    func renameOnlyRetainsEveryApprovedTargetOrRefuses(trackCount: Int, count: Int) async throws {
+        let s = try await Self.labelledInspection(count: trackCount)
+        try #require(s.refs.count == trackCount)
+        // The deadline applies to changed names, even on a larger rail.
+        let targets = s.refs.suffix(count)
+        let overrides: [Value] = targets.enumerated().map { index, ref in
             .object(["target_ref": .string(ref), "name": .string("Kick \(index)")])
         }
         let result = await FeatureFlags.withAdr002TargetRefForTests(true) {
@@ -531,7 +545,7 @@ struct Issue1688OrganizePlanTests {
         #expect(await s.cache.retainedRepairPlan(id: id, digest: digest) == json)
         let steps = try #require(preview["steps"] as? [[String: Any]])
         #expect(steps.count == count)
-        for (index, ref) in s.refs.enumerated() {
+        for (index, ref) in targets.enumerated() {
             let step = try #require(steps.first { $0["target_ref"] as? String == ref })
             #expect((step["after"] as? [String: Any])?["name"] as? String == "Kick \(index)")
         }

@@ -125,10 +125,13 @@ enum SessionOrganizePlanner {
 
     static func classify(name: String, type: TrackType) -> Classification {
         if type == .drummer { return .init(group: .drums, signal: .trackType) }
-        if numberedKind(name.trimmingCharacters(in: .whitespacesAndNewlines)) != nil {
+        // Use the same stem before and after cleanup. In an imported default
+        // name such as Audio_808.wav the number is a track ordinal.
+        let cleaned = cleanName(name)
+        if numberedKind(cleaned) != nil {
             return .init(group: .other, signal: .none)
         }
-        let lowered = name.lowercased()
+        let lowered = cleaned.lowercased()
         let tokens = Set(lowered.split(whereSeparator: { !$0.isLetter && !$0.isNumber }).map(String.init))
         // A token such as "kick2" still names a kick: compare with trailing digits removed too.
         let stems = Set(tokens.map { token -> String in
