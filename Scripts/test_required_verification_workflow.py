@@ -1198,6 +1198,36 @@ echo REACHED_THE_END_OF_THE_TAIL
                             update()
                     self.assertEqual(calls, [(handoff.candidate, handoff.status(withdraw))])
 
+    def test_native_handoff_rechecks_the_attempt_after_each_history_read(self):
+        from native_deferral import NativeDeferral
+        handoff = NativeDeferral(41, "a" * 40, 123, 2, 65, "c" * 40)
+        actor = {"login": "MongLong0214", "id": 97578200}
+        for withdraw in (False, True):
+            for phase in ("before_write", "existing", "readback", "lost_response"):
+                with self.subTest(withdraw=withdraw, phase=phase):
+                    initial = withdraw if phase == "existing" else not withdraw
+                    rows = [dict(handoff.status(initial), creator=actor)]
+                    current = (123, 2)
+                    writes = []
+
+                    def history(sha):
+                        nonlocal current
+                        if phase in ("before_write", "existing") or writes:
+                            current = (123, 3)
+                        return rows
+
+                    def publish(sha, status):
+                        writes.append(status)
+                        rows.insert(0, dict(status, creator=actor))
+                        if phase == "lost_response":
+                            raise TimeoutError("response lost")
+
+                    confirmed = handoff.update(history, publish, withdraw=withdraw,
+                                               current_attempt=lambda source: current)
+                    self.assertFalse(confirmed)
+                    expected = [] if phase in ("before_write", "existing") else [handoff.status(withdraw)]
+                    self.assertEqual(writes, expected)
+
     def test_stale_source_cannot_admit_a_handoff(self):
         from native_deferral import NativeDeferral
         handoff = NativeDeferral(41, "a" * 40, 123, 2, 65, "c" * 40)

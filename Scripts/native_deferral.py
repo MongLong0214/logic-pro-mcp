@@ -66,12 +66,17 @@ class NativeDeferral:
             return (actor.get("login") == "MongLong0214" and actor.get("id") == 97578200
                     and all(row.get(k) == v for k, v in status.items()))
 
+        def still_current():
+            return current_attempt is None or current_attempt(self.source) == (self.run, self.attempt)
+
         wanted = self.status(withdraw)
         if withdraw and current_attempt is None:
             return False
-        if current_attempt is not None and current_attempt(self.source) != (self.run, self.attempt):
-            return False
+        # A rerun can start while history is being fetched. Check after the
+        # read, before accepting an existing marker or publishing a change.
         prior = latest()
+        if not still_current():
+            return False
         if matches(prior, wanted):
             return True
         if not (prior is None and not withdraw or matches(prior, self.status(not withdraw))):
@@ -82,11 +87,11 @@ class NativeDeferral:
             # A lost response can follow an accepted write. Reconcile once
             # using the same trusted readback without sending another status.
             if matches(latest(), wanted):
-                return True
+                return still_current()
             raise
         if not matches(latest(), wanted):
             raise RuntimeError("could not confirm native handoff on the source attempt")
-        return True
+        return still_current()
 
     def only_deferred(self, jobs):
         """A failed-only retry on withdrawal must have no other failing or unfinished work."""
