@@ -586,13 +586,25 @@ struct Issue1688OrganizePlanTests {
         #expect(generic["rename_progress"] == nil)
     }
 
-    @Test(arguments: ["folder", "summing", "missing_pair", "count_gap"])
+    @Test("A missing Mixer pair leaves the visible order intact without suppressing independent renames")
+    func incompleteAssociationsWithholdMoves() throws {
+        let tracks = [input(0, "Bass_01"), input(1, "Audio 2", .unknown), input(2, "Kick"), input(3, "Vox")]
+        let plan = SessionOrganizePlanner.plan(snapshotID: "s", projectRef: nil, inputs: tracks,
+            overrides: [], includeColors: false, associationsComplete: false)
+        let steps = try #require(plan["steps"] as? [[String: Any]])
+        #expect(steps.compactMap { $0["kind"] as? String } == ["rename"])
+        #expect(plan["moves_withheld"] as? String == "incomplete_track_associations")
+        #expect(plan["planned_order"] as? [String] == ["trk_0", "trk_2", "trk_3"])
+    }
+
+    @Test(arguments: ["folder", "summing", "missing_pair", "missing_pair_move", "count_gap"])
     func stackPreviewFromWholeInspection(_ scenario: String) async throws {
         typealias Inspection = Issue965HeldSelectionAssociationTests
         let f = try Inspection.Fixture(withViewport: true, fourTracks: true)
         let cache = StateCache(), registry = TargetRegistry()
         let reader = try Inspection.configureSinglePage(f, fileCount: scenario == "count_gap" ? 5 : 4)
-        f.thirdRetainsPreviousFocus = scenario == "missing_pair"
+        let missingPair = scenario == "missing_pair" || scenario == "missing_pair_move"
+        f.thirdRetainsPreviousFocus = missingPair
         for index in f.strips.indices {
             Self.addStripText(f, strip: index, id: 1_968_980 + index,
                               description: AXLocalePolicy.mixerStripTypeNumberLabel.canonical,
@@ -605,7 +617,10 @@ struct Issue1688OrganizePlanTests {
         let rows = try #require(tracks["rows"] as? [[String: Any]])
         let refs = rows.compactMap { $0["track_ref"] as? String }
         try #require(refs.count == 4)
-        let entries: [Value] = refs.map { .object(["target_ref": .string($0), "group": .string("drums")]) }
+        let entries: [Value] = refs.enumerated().map { index, ref in
+            let group = scenario == "missing_pair_move" && index == 0 ? "bass" : "drums"
+            return .object(["target_ref": .string(ref), "group": .string(group)])
+        }
         let kind = scenario == "summing" ? "summing" : "folder"
         let originalSelections = f.selections
         let result = await FeatureFlags.withAdr002TargetRefForTests(true) {
@@ -616,10 +631,12 @@ struct Issue1688OrganizePlanTests {
         let plan = try #require(sharedJSONObject(sharedToolText(result)))
         let steps = try #require(plan["steps"] as? [[String: Any]])
         let stacks = steps.filter { $0["kind"] as? String == "stack" }
-        if scenario == "missing_pair" || scenario == "count_gap" {
+        if missingPair || scenario == "count_gap" {
             #expect(stacks.isEmpty)
-            let reason = scenario == "missing_pair" ? "incomplete_track_associations" : "incomplete_track_population"
+            let reason = missingPair ? "incomplete_track_associations" : "incomplete_track_population"
             #expect(plan["stacks_withheld"] as? String == reason)
+            #expect(plan["moves_withheld"] as? String == reason)
+            #expect(!steps.contains { $0["kind"] as? String == "move" })
         } else {
             #expect(stacks.count == 1)
             #expect(stacks.first?["member_refs"] as? [String] == refs)

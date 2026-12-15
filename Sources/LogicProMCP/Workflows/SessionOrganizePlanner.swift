@@ -237,11 +237,15 @@ enum SessionOrganizePlanner {
         // target_ref yields the planned order. A session with a stack header or a row whose
         // stack state is unread gets no moves: stack membership cannot be shown preserved.
         let order = Group.allCases
-        var moveWithheld: String?
+        var orderWithheld: String?
         if coverage != .complete {
-            moveWithheld = "incomplete_track_population"
+            orderWithheld = "incomplete_track_population"
         } else if inputs.contains(where: { $0.isStackHeader != false }) {
-            moveWithheld = "stack_present_or_unread: moves are withheld so existing stack membership is preserved"
+            orderWithheld = "stack_present_or_unread: moves are withheld so existing stack membership is preserved"
+        } else if !associationsComplete {
+            // A full header count can still omit a Mixer pair. Both moves and
+            // stacks would then use positions from a truncated list of targets.
+            orderWithheld = "incomplete_track_associations"
         }
         let fixed = Set(organizable.indices.filter { organizable[$0].group == .other })
         let movable = organizable.indices.filter { !fixed.contains($0) }
@@ -255,7 +259,7 @@ enum SessionOrganizePlanner {
             target.append(fixed.contains(position) ? position : next.next()!)
         }
         var current = Array(organizable.indices)
-        if moveWithheld == nil {
+        if orderWithheld == nil {
             // Fixed tracks already have the right relative order. Place each movable
             // track after its predecessor, even when that predecessor is still offset
             // by tracks that will move later. Only movable tracks become step targets.
@@ -276,10 +280,7 @@ enum SessionOrganizePlanner {
         // After the proposed moves, current maps destination slots to source tracks.
         // A protected slot or an unclassified track breaks a run. Never bridge it
         // by gathering all tracks with the same group into a single selection.
-        // A full header count can coexist with a missing Mixer association.
-        // Do not silently propose a smaller stack from just the resolved peers.
-        let stackWithheld = moveWithheld ?? (associationsComplete ? nil : "incomplete_track_associations")
-        if let stackKind, stackWithheld == nil {
+        if let stackKind, orderWithheld == nil {
             var start = 0
             while start < current.count {
                 let group = organizable[current[start]].group
@@ -308,7 +309,7 @@ enum SessionOrganizePlanner {
             "snapshot_id": snapshotID,
             "project_ref": projectRef ?? NSNull(),
             "group_order": order.map(\.rawValue),
-            "moves_withheld": moveWithheld ?? NSNull(),
+            "moves_withheld": orderWithheld ?? NSNull(),
             "track_coverage": coverage.rawValue,
             "track_coverage_reasons": coverageReasons,
             "planned_order": current.map { organizable[$0].input.targetRef! },
@@ -323,7 +324,7 @@ enum SessionOrganizePlanner {
         ]
         if let stackKind {
             plan["stack_kind"] = stackKind.rawValue
-            plan["stacks_withheld"] = stackWithheld ?? NSNull()
+            plan["stacks_withheld"] = orderWithheld ?? NSNull()
         }
         return plan
     }
