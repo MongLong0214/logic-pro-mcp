@@ -37,6 +37,10 @@ func verifyTransform(
         return .stateBUnverified(reason: "PPQ must be positive")
     }
 
+    guard observedAfter.notes.allSatisfy(hasValidComparisonTiming),
+          independent.notes.allSatisfy(hasValidComparisonTiming) else {
+        return .stateBUnverified(reason: "invalid note timing")
+    }
     let actual = canonicalize(observedAfter.notes, ppq: observedAfter.ppq)
     guard let normalized = normalizePPQ(
         independent.notes,

@@ -40,6 +40,14 @@ func canonicalize(_ notes: [MIDINoteEvent], ppq: Int) -> [MIDINoteEvent] {
     return canonical
 }
 
+/// Validate on the source grid before scaling or overlap trimming can hide
+/// an invalid end. Velocity-zero events represent note-offs, not spans.
+func hasValidComparisonTiming(_ note: MIDINoteEvent) -> Bool {
+    if note.velocity == 0 { return true }
+    return note.startTicks >= 0 && note.durationTicks > 0
+        && !note.startTicks.addingReportingOverflow(note.durationTicks).overflow
+}
+
 /// Exact comparison requires integral start and duration ticks on the
 /// destination grid. Rounding can hide a moved note or erase a short one.
 func normalizePPQ(
@@ -63,9 +71,9 @@ func normalizePPQ(
 
     var scaled: [MIDINoteEvent] = []
     scaled.reserveCapacity(notes.count)
-    // Exclude the same non-note events as canonicalize before testing grid alignment.
-    for note in notes where note.velocity > 0 && note.durationTicks > 0 {
-        guard let start = scale(note.startTicks), let duration = scale(note.durationTicks),
+    for note in notes where note.velocity > 0 {
+        guard hasValidComparisonTiming(note),
+              let start = scale(note.startTicks), let duration = scale(note.durationTicks),
               !start.addingReportingOverflow(duration).overflow else { return nil }
         scaled.append(MIDINoteEvent(
             pitch: note.pitch,

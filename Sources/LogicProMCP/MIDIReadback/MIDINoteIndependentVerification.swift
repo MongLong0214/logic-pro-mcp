@@ -145,6 +145,10 @@ func verifyRegion(observed: MIDIRegionNoteSnapshot, expected: IndependentExpecte
     guard observed.ppq > 0, independent.ppq > 0 else {
         return .incompleteCannotVerify(reason: "PPQ must be positive")
     }
+    guard observed.notes.allSatisfy(hasValidComparisonTiming),
+          independent.notes.allSatisfy(hasValidComparisonTiming) else {
+        return .incompleteCannotVerify(reason: "invalid note timing")
+    }
     let actual = canonicalize(observed.notes, ppq: observed.ppq)
     guard let normalized = normalizePPQ(independent.notes, from: independent.ppq, to: observed.ppq) else {
         return .incompleteCannotVerify(reason: "PPQ normalization overflow or fractional tick")

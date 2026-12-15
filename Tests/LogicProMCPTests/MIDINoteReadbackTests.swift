@@ -85,6 +85,24 @@ import Testing
         #expect(diffRegions(before: b, after: a) == nil)
     }
 
+    @Test func invalidSourceTimingCannotProduceARegionDelta() {
+        let empty = makeSnapshot()
+        for note in [
+            makeNote(pitch: 60, duration: 0),
+            makeNote(pitch: 60, duration: -1),
+            makeNote(pitch: 60, start: -1),
+        ] {
+            let invalid = makeSnapshot(notes: [note])
+            #expect(diffRegions(before: invalid, after: empty) == nil)
+            #expect(diffRegions(before: empty, after: invalid) == nil)
+        }
+        // Downscaling would hide the overflow on the original grid.
+        let overflow = makeNote(pitch: 60, start: Int64.max - 1, duration: 2)
+        #expect(normalizePPQ([overflow], from: 960, to: 480) == nil)
+        let off = makeNote(pitch: 60, duration: 0, velocity: 0)
+        #expect(normalizePPQ([off], from: 960, to: 480) == [])
+    }
+
     @Test func ppqScalingChecksTheExactResultAndNoteEnd() {
         let large = makeNote(pitch: 60, start: Int64.max - 3, duration: 2)
         let half = makeNote(pitch: 60, start: (Int64.max - 3) / 2, duration: 1)

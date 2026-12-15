@@ -161,6 +161,18 @@ private func e0TestFixture(
         #expect(reason.contains("PPQ must be positive"))
     }
 
+    @Test func invalidTimingOnEitherSideRefusesIndependentComparison() {
+        let good = e0Note(60)
+        let bad = e0Note(64, dur: 0)
+        for invalidObserved in [true, false] {
+            guard case .incompleteCannotVerify(let reason) = verifyRegion(
+                observed: e0Observed(notes: invalidObserved ? [good, bad] : [good]),
+                expected: e0TestFixture(notes: invalidObserved ? [good] : [good, bad])
+            ) else { Issue.record("An invalid note cannot justify a delta"); continue }
+            #expect(reason.contains("invalid note timing"))
+        }
+    }
+
     @Test func subTickExpectedNoteCannotDisappearIntoAnEmptyComparison() {
         guard case .incompleteCannotVerify(let reason) = verifyRegion(
             observed: e0Observed(ppq: 480, notes: []),
