@@ -336,7 +336,8 @@ def main(census_path, labels_path):
 
 
 def proposals_for(census, labels_path):
-    labels = json.load(open(labels_path, encoding="utf-8"))["labels"]
+    with open(labels_path, encoding="utf-8") as handle:
+        labels = json.load(handle)["labels"]
     host = census["host"]
     locale = host["locale"]
     rows = census["census"]
