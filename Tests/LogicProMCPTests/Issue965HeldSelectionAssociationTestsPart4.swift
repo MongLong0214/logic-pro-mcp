@@ -3420,6 +3420,9 @@ extension Issue965HeldSelectionAssociationTests {
                                     f.routingLateScopeInjected = true
                                     switch inverseFault {
                                     case "empty_replaced": b.setChildren(replacement, [name, extraSend[0]])
+                                    case "empty_shifted":
+                                        b.setChildren(replacement, [name, extraSend[0], renewedSend[0]])
+                                        #expect(!proof.permits(runtime: f.logic()))
                                     case "another_occupied": b.setChildren(replacement, [name] + renewedSend)
                                     case "foreign_project": b.setAttribute(f.window, kAXDocumentAttribute as String, "file:///tmp/Foreign.logicx")
                                     case "conflicting_echo": b.setAttribute(echo, "AXMenuItemMarkChar", "✓")

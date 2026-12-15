@@ -598,7 +598,7 @@ extension Issue965HeldSelectionAssociationTests {
             survivingSource: true, emptyModeMenu: true)
     }
 
-    @Test(arguments: ["empty_replaced", "another_occupied", "foreign_project", "after_level", "after_bypass", "after_mode",
+    @Test(arguments: ["empty_replaced", "empty_shifted", "another_occupied", "foreign_project", "after_level", "after_bypass", "after_mode",
                       "conflicting_echo", "unreadable_echo_mark"])
     func typedRemovedSendInverseRefusesNewerOrUnknownState(fault: String) async throws {
         try await assertOccupiedSingleSendRenewal(removing: true, restoring: true, inverseFault: fault)

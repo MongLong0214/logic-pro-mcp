@@ -198,13 +198,16 @@ extension AXLogicProElements {
     }
 
     /// A request-local empty anchor from the same complete source walk.
-    /// Its current CF/path, not an old occupied ordinal, is the restoration target.
+    /// Retain the position from the empty census alongside the button and path.
+    /// Padding can move a surviving button between removal and restoration.
     struct EmptySendMenuControl {
+        let ordinal: Int
         let control: AXUIElement
         let sourcePath: [AXUIElement]
 
         func matches(_ other: Self) -> Bool {
-            CFEqual(control, other.control) && sourcePath.count == other.sourcePath.count
+            ordinal == other.ordinal && CFEqual(control, other.control)
+                && sourcePath.count == other.sourcePath.count
                 && zip(sourcePath, other.sourcePath).allSatisfy { CFEqual($0, $1) }
         }
     }
@@ -1656,7 +1659,7 @@ extension AXLogicProElements {
             guard claim(controls) else { return nil }
             if observation.state == .observedEmpty, observingEmptySlot != nil {
                 guard let path = sourcePath(at: index) else { return nil }
-                emptyControls.append(.init(control: visit.element, sourcePath: path))
+                emptyControls.append(.init(ordinal: observation.ordinal, control: visit.element, sourcePath: path))
             }
             observations.append(observation)
         }
