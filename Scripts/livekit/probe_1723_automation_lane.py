@@ -315,14 +315,20 @@ def probe(lang, project, scenario, out):
         require(roles == lanes or (converted and roles == pattern * 3 + ["AXLayoutArea"] * 2),
                 "Unexpected lanes")
         areas = [c for c, kind in zip(nodes, roles) if kind == "AXLayoutArea"]
-        region = only((item for lane in areas for item in kids(lane, "AXLayoutArea")), "fixture region")
-        selection = only((item for lane in areas for item in children(lane, "AXSelectedChildren")),
-                         "selected region")
-        require(ax.same(selection, region) and value(region, "AXSelected") is True
+        # Keep the lane with each observation. A stale parent and selection
+        # can agree with one another after the region has moved elsewhere.
+        member_lane, region = only(((lane, item) for lane in areas for item in kids(lane, "AXLayoutArea")),
+                                   "fixture region")
+        selected_lane, selection = only(((lane, item) for lane in areas for item in children(lane, "AXSelectedChildren")),
+                                        "selected region")
+        require(ax.same(member_lane, areas[3]) and ax.same(selected_lane, member_lane)
+                and ax.same(selection, region) and value(region, "AXSelected") is True
                 and "MIDI" in (value(region, "AXHelp") or ""), "Selection disagrees")
         lane = ax.copy(region, "AXParent")[1]
-        require(lane and ax.same(lane, areas[3]) and ax.same(only(children(lane, "AXSelectedChildren"),
-                "owner selection"), region), "Expected the only region on track four")
+        require(lane and ax.same(lane, member_lane)
+                and ax.same(only(children(lane, "AXSelectedChildren"), "owner selection"), region)
+                and ax.same(only(kids(lane, "AXLayoutArea"), "owner region"), region),
+                "Expected the only region on track four")
         return region, lane
 
     def find_header(title):

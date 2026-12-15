@@ -438,6 +438,53 @@ class ProbeTests(unittest.TestCase):
         self.assertNotIn("second", self.output)
         self.assertNotIn("stable", self.output)
 
+    def test_region_membership_must_agree_with_the_selected_lane(self):
+        for trigger in ("initial", "enabled", "owner_selection", "selection_lane", "event_read"):
+            with self.subTest(trigger=trigger):
+                ax = self.fresh()
+                armed = False
+
+                def move():
+                    # Selection and AXParent can still report the former track.
+                    ax.tree["third"] = ["clip"]
+                    ax.tree["fourth"] = []
+
+                def read(item, key):
+                    nonlocal armed
+                    if (item, key) == ("make_points", "AXEnabled"):
+                        armed = True
+                        if trigger == "enabled":
+                            move()
+                    if trigger == "event_read" and ax.event_read == 2:
+                        move()
+
+                def children(item, key, previous):
+                    nonlocal armed
+                    if not armed or key != "AXSelectedChildren":
+                        return
+                    if trigger == "selection_lane":
+                        # Only the census is inconsistent. A later direct check
+                        # on the fourth lane would see the original selection.
+                        if item == "third":
+                            return {"status": 0, "elements": ["clip"]}
+                        if item == "fourth":
+                            armed = False
+                            return {"status": 0, "elements": []}
+                    if trigger == "owner_selection" and item == "fourth":
+                        move()
+
+                if trigger == "initial":
+                    move()
+                ax.read_hook = read
+                ax.child_hook = children
+                reason = "owner region" if trigger == "owner_selection" else "Selection disagrees"
+                with self.assertRaisesRegex(RuntimeError, reason):
+                    self.run_probe("baseline" if trigger == "event_read" else "create")
+                self.assertNotIn("stable", self.output)
+                self.assertNotIn("make_points", ax.actions)
+                if trigger == "initial":
+                    self.assertEqual(ax.actions, [])
+
     def test_enablement_read_cannot_authorize_creation_after_target_drift(self):
         changes = ("track", "region", "mode", "sheet", "trim", "project")
         for change, trigger in ((change, n) for change in changes for n in (1, 2)):
