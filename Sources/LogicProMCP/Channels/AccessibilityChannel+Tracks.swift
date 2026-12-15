@@ -2519,9 +2519,9 @@ extension AccessibilityChannel {
             ))
         }
         let finder: (Int) -> AXUIElement? = switch buttonName {
-        case "Mute": { AXLogicProElements.findTrackMuteButton(trackIndex: $0, runtime: runtime) }
-        case "Solo": { AXLogicProElements.findTrackSoloButton(trackIndex: $0, runtime: runtime) }
-        case "Record": { AXLogicProElements.findTrackArmButton(trackIndex: $0, runtime: runtime) }
+        case AXLocalePolicy.trackMuteButton.canonical: { AXLogicProElements.findTrackMuteButton(trackIndex: $0, runtime: runtime) }
+        case AXLocalePolicy.trackSoloButton.canonical: { AXLogicProElements.findTrackSoloButton(trackIndex: $0, runtime: runtime) }
+        case AXLocalePolicy.trackRecordButton.canonical: { AXLogicProElements.findTrackArmButton(trackIndex: $0, runtime: runtime) }
         default: { _ in nil }
         }
         guard let button = finder(index) else {
@@ -2584,7 +2584,7 @@ extension AccessibilityChannel {
         // below, and an unreadable transport can never be coerced to "not
         // recording" under an arm State-A claim (#2).
         let recordingBaselineState: Bool? =
-            (buttonName == "Record") ? transportRecordingState(runtime: runtime) : nil
+            (buttonName == AXLocalePolicy.trackRecordButton.canonical) ? transportRecordingState(runtime: runtime) : nil
 
         // The press rung is skipped only where this process and this document were already seen
         // to acknowledge a press of this button and change nothing (`TrackRungMemory`). The key
@@ -2687,7 +2687,7 @@ extension AccessibilityChannel {
             // A retry was refused after a key had been posted: the control may have changed, and for
             // arm the key may have started transport recording instead. The reply says so and
             // carries the post history; it does not claim that no key was posted.
-            if buttonName == "Record",
+            if buttonName == AXLocalePolicy.trackRecordButton.canonical,
                let post = transportRecordingState(runtime: runtime),
                post, recordingBaselineState != true {
                 return .error(HonestContract.encodeStateC(
@@ -2711,7 +2711,7 @@ extension AccessibilityChannel {
 
         case .landed(let action):
             // ARM honesty guard — only when we would otherwise claim State A.
-            if buttonName == "Record" {
+            if buttonName == AXLocalePolicy.trackRecordButton.canonical {
                 guard let post = transportRecordingState(runtime: runtime) else {
                     // Transport Record UNREADABLE post-actuate: we cannot prove the
                     // arm key did not instead start transport recording, so never
@@ -2760,7 +2760,7 @@ extension AccessibilityChannel {
         case .exhausted:
             // Even a FAILED arm may have started transport Record via a
             // mis-assigned key — surface that distinctly when it is readable.
-            if buttonName == "Record",
+            if buttonName == AXLocalePolicy.trackRecordButton.canonical,
                let post = transportRecordingState(runtime: runtime),
                post, recordingBaselineState != true {
                 return .error(HonestContract.encodeStateC(
@@ -3539,21 +3539,21 @@ extension AccessibilityChannel {
         }
 
         switch buttonName {
-        case "Solo":
+        case AXLocalePolicy.trackSoloButton.canonical:
             let keyRung: TrackToggleRung = ("keyboard-solo", syntheticKeyRetryPollMs, { poll in
                 retryingKeyOutcome(keyCode: trackSoloKeyCode, flags: [], pollMatched: poll) {
                     _ = keyRuntime.postKeyEvent(trackSoloKeyCode)
                 }
             })
             return includePress ? [pressRung, keyRung] : [keyRung]
-        case "Mute":
+        case AXLocalePolicy.trackMuteButton.canonical:
             let keyRung: TrackToggleRung = ("keyboard-mute", syntheticKeyRetryPollMs, { poll in
                 retryingKeyOutcome(keyCode: trackMuteKeyCode, flags: [], pollMatched: poll) {
                     _ = keyRuntime.postKeyEvent(trackMuteKeyCode)
                 }
             })
             return includePress ? [pressRung, keyRung] : [keyRung]
-        case "Record":
+        case AXLocalePolicy.trackRecordButton.canonical:
             let keyRung: TrackToggleRung = ("keyboard-arm", syntheticKeyRetryPollMs, { poll in
                 // #7 configurable chord — a present-but-invalid override is a
                 // config error, never a silent fallback to the default chord.
@@ -3948,7 +3948,7 @@ extension AccessibilityChannel {
         guard let id, !inputSourceDeliversLatinKeys(id) else { return "" }
         return " The active macOS input source is '\(id)', which composes characters: a synthetic "
             + "key carrying a letter reaches Logic as that source's character (Ctrl+Shift+E arrives "
-            + "as ⌃⇧ㄷ under 2-set Korean) and matches no key command. This invocation terminated "
+            + "under the Korean keyboard layout) and matches no key command. This invocation terminated "
             + "without posting another key."
     }
 
@@ -4072,13 +4072,13 @@ extension AccessibilityChannel {
         buttonName: String, index: Int, desired: Bool
     ) -> String {
         switch buttonName {
-        case "Record":
+        case AXLocalePolicy.trackRecordButton.canonical:
             return "record-arm readback never matched after the configured key chord; the invocation "
                 + "terminated without posting another key and no verified arm change is claimed."
-        case "Mute":
+        case AXLocalePolicy.trackMuteButton.canonical:
             return "track \(index) Mute=\(desired): read-back never matched after AXPress + "
                 + "exclusive-select then key 'm' (coordinate-free actuators only)."
-        case "Solo":
+        case AXLocalePolicy.trackSoloButton.canonical:
             return "track \(index) Solo=\(desired): read-back never matched after AXPress + "
                 + "exclusive-select then key 's' (coordinate-free actuators only)."
         default:

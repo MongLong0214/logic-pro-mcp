@@ -355,17 +355,22 @@ enum ControlSurfaceSetup {
     /// on ko-KR the first match is a coin flip between the Setup window and a preferences dialog.
     static func setupMenuCandidates(runtime: Runtime) -> [AXUIElement] {
         guard let bar = AXLogicProElements.getMenuBar(runtime: runtime.elements) else { return [] }
-        guard let appMenu = AXHelpers.getChildren(bar, runtime: runtime.ax).first(where: {
-            AXLocalePolicy.applicationMenuBarItem.matches(AXHelpers.getTitle($0, runtime: runtime.ax))
-        }) else { return [] }
-        // menu-bar item -> AXMenu -> `Control Surfaces` -> AXMenu -> the items.
-        let surfaces = descendants(of: appMenu, depth: 2, runtime: runtime).filter {
-            AXLocalePolicy.controlSurfacesMenuItem.matches(AXHelpers.getTitle($0, runtime: runtime.ax))
+        func matches(_ item: AXUIElement, role: String, labels: AXLocalePolicy.LabelSet) -> Bool {
+            AXHelpers.getRole(item, runtime: runtime.ax) == role
+                && labels.matches(AXHelpers.getTitle(item, runtime: runtime.ax))
         }
-        return surfaces.flatMap { parent in
-            descendants(of: parent, depth: 2, runtime: runtime).filter {
-                AXLocalePolicy.controlSurfaceSetupMenuItem.matches(AXHelpers.getTitle($0, runtime: runtime.ax))
-            }
+        let apps = AXHelpers.getChildren(bar, runtime: runtime.ax).filter {
+            matches($0, role: kAXMenuBarItemRole as String, labels: AXLocalePolicy.applicationMenuBarItem)
+        }
+        guard apps.count == 1, let app = apps.first else { return [] }
+        let surfaces = descendants(of: app, depth: 2, runtime: runtime).filter {
+            matches($0, role: kAXMenuItemRole as String, labels: AXLocalePolicy.controlSurfacesMenuItem)
+        }
+        guard surfaces.count == 1, let parent = surfaces.first else { return [] }
+        // Setup and Settings can be siblings with the same title and role.
+        // Retain both candidates for the existing window identity check.
+        return descendants(of: parent, depth: 2, runtime: runtime).filter {
+            matches($0, role: kAXMenuItemRole as String, labels: AXLocalePolicy.controlSurfaceSetupMenuItem)
         }
     }
 

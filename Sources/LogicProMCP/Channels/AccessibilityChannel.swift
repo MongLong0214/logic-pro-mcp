@@ -2077,7 +2077,7 @@ actor AccessibilityChannel: Channel {
 
         // MARK: - Transport mutations
         case "transport.toggle_cycle":
-            return runtime.toggleTransportButton("Cycle")
+            return runtime.toggleTransportButton(AXLocalePolicy.cycleRangeLabel.canonical)
         case "transport.toggle_metronome":
             return runtime.toggleTransportButton("Metronome")
         case "transport.toggle_count_in":
@@ -2125,7 +2125,7 @@ actor AccessibilityChannel: Channel {
                 ]
             ))
         case "transport.record":
-            return runtime.toggleTransportButton("Record")
+            return runtime.toggleTransportButton(AXLocalePolicy.trackRecordButton.canonical)
 
         case "transport.set_tempo":
             return runtime.setTempo(params)
@@ -2189,11 +2189,11 @@ actor AccessibilityChannel: Channel {
         case "track.select":
             return await runtime.selectTrack(params)
         case "track.set_mute":
-            return runtime.setTrackToggle(params, "Mute")
+            return runtime.setTrackToggle(params, AXLocalePolicy.trackMuteButton.canonical)
         case "track.set_solo":
-            return runtime.setTrackToggle(params, "Solo")
+            return runtime.setTrackToggle(params, AXLocalePolicy.trackSoloButton.canonical)
         case "track.set_arm":
-            return runtime.setTrackToggle(params, "Record")
+            return runtime.setTrackToggle(params, AXLocalePolicy.trackRecordButton.canonical)
         case "track.set_input_monitoring":
             return Self.defaultSetTrackInputMonitoring(params: params, runtime: runtime.logicRuntime)
         case "track.rename":

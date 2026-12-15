@@ -20,6 +20,8 @@ An entry naming a set that no longer exists does not compile, so it needs no che
 
 Exit: 0 = every declaration is listed · 1 = something is missing
 """
+import json
+from pathlib import Path
 import os
 import re
 import sys
@@ -28,7 +30,105 @@ REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SOURCE = os.path.join(REPO, "Sources", "LogicProMCP", "Accessibility", "AXLocalePolicy.swift")
 
 
+# A title shared by two commands cannot select a control on its own.
+# Korean menu inventory, including homonyms whose English meanings differ.
+_AMBIGUOUS = {
+    "controlSurfaceSettingsMenuItem",
+    "controlSurfaceSetupMenuItem",
+    "deleteTrackMenuItem",
+    "goToMenuItem",
+    "mixerScrollToOutputsMenuItem",
+    "moveMenuItem",
+    "navigateMenuBar",
+    "noInputMenuLabel",
+    "pluginWindowControlsViewMenuItem",
+    "pluginWindowEditorViewMenuItem",
+    "sliderPanHint",
+    "sliderVolumeHint",
+    "sortTracksByCreationDateMenuItem",
+    "sortTracksByInstrumentNameMenuItem",
+    "sortTracksByMIDIChannelMenuItem",
+    "sortTracksByOutputChannelMenuItem",
+    "trackMenuBar",
+    "viewMenuBar",
+}
+_MENU = r"AXLocalePolicy\.(?:\w+(?:MenuItem|MenuLabel|MenuBar)|" + "|".join(sorted(_AMBIGUOUS)) + ")"
+_UNSCOPED = re.compile(
+    rf"\blabelPath\s*:\s*\[\s*{_MENU}\s*,?\s*\]"
+    rf"|\b{_MENU}\.matches\s*\("
+    rf"|\b(?:findDescendant|findMenuItem|menuItem)\s*\([^()]*?\b{_MENU}\b[^()]*?\)"
+)
+_STRING = re.compile(r'"((?:[^"\\]|\\.)*)"|//.*')
+_ESCAPE = re.compile(r"\\u\{([0-9a-fA-F]{1,8})\}")
+
+
+# Short and lowercase words like "pan" are also protocol keys. Check them
+# where a control is looked up without treating a JSON dictionary as UI.
+_UI_CONTEXT = re.compile(
+    r"(?:\b(?:\w*title|axlabel|identifier|axhelp|axdescription)\s*(?::|==|!=|=)"
+    r"|\b(?:menuItem|findButton|findMenuItem|findDescendant)\s*\([^)]*)\s*$", re.I)
+
+
+def source_problems(source, labels):
+    problems = []
+    lines = []
+    for number, line in enumerate(source.splitlines(), 1):
+        if line.lstrip().startswith(("//", "/*", "*", "-- ")):
+            lines.append("")
+            continue
+        for token in _STRING.finditer(line):
+            value = token.group(1)
+            if value is None:
+                line = line[:token.start()]
+                break
+            if not value:
+                continue
+            value = _ESCAPE.sub(lambda m: chr(int(m[1], 16)), value)
+            localized = "\u00a0" in value or any(c.isalpha() and not c.isascii() for c in value)
+            duplicate = value in labels and (
+                (len(value) > 3 and (" " in value or not value.islower()))
+                or _UI_CONTEXT.search(line[:token.start()]))
+            if localized or duplicate:
+                problems.append(f"{number}: UI literal {value!r} belongs in AXLocalePolicy")
+        lines.append(line)
+    code = "\n".join(lines)
+    for match in _UNSCOPED.finditer(code):
+        call = match.group()
+        if ".matches(" in call and call.split(".")[1] not in _AMBIGUOUS:
+            continue
+        if re.search(r"\b(?:under|role|inMenuBar|parentPath)\s*:", call):
+            continue
+        if re.search(r"labelPath\s*:\s*\[[^]]+,\s*\w", call):
+            continue
+        number = code.count("\n", 0, match.start()) + 1
+        problems.append(f"{number}: menu lookup needs an owning path or AX role: {call.strip()}")
+    return problems
+
+
+def check_sources():
+    root = Path(REPO) / "Sources"
+    with open(Path(REPO) / "docs/locale/ui-labels.json", encoding="utf-8") as handle:
+        labels = {s for label in json.load(handle)["labels"].values()
+                  for s in (label["canonical"], *label["variants"])}
+    policy = root / "LogicProMCP/Accessibility"
+    problems = []
+    for path in sorted(root.rglob("*.swift")):
+        if path in (policy / "AXLocalePolicy.swift", policy / "AXLocaleValues.swift"):
+            continue
+        source = path.read_text(encoding="utf-8")
+        # Generated Linux protocol listing is one raw JSON string, with no AX calls.
+        if path == root / "LogicProMCPListing/Listing.swift":
+            source = re.sub(r'(?s)let listingJSON = #"""\n.*?\n"""#', '', source)
+        for failure in source_problems(source, labels):
+            problems.append(f"{path.relative_to(REPO)}:{failure}")
+    return problems
+
+
 def main() -> int:
+    failures = check_sources()
+    if failures:
+        print("\n".join(failures), file=sys.stderr)
+        return 1
     with open(SOURCE, encoding="utf-8") as handle:
         text = handle.read()
 

@@ -1291,7 +1291,7 @@ enum StockPluginCatalog {
     private static let spaceDesignerParameters = controlsViewReads([
         ("load_ir", "Load IR", "Load IR:", "AXPopUpButton"),
         ("predelay", "Predelay", "Predelay:", "AXSlider"),
-        ("length", "Length", "Length:", "AXSlider"),
+        ("length", AXLocalePolicy.eventListColumnLength.canonical, "Length:", "AXSlider"),
         ("dry_output", "Dry Output", "Output Dry:", "AXSlider"),
         ("wet_output", "Wet Output", "Output Wet:", "AXSlider"),
     ], observedAt: "2026-12-14", evidence: "Space Designer Controls view on a mono-to-stereo insert under the Korean UI.")
@@ -1387,7 +1387,7 @@ enum StockPluginCatalog {
     // logic-canon://madsp/Tape%20Delay/-/23#name
     //   value: Delay Time
     private static let tapeDelayParameters = controlsViewReads([
-        ("note", "Note", "Note:", "AXPopUpButton"),
+        ("note", AXLocalePolicy.pluginNoteTitle, "Note:", "AXPopUpButton"),
         ("feedback", "Feedback", "Feedback:", "AXSlider"),
         ("low_cut", "Low Cut", "Low Cut:", "AXSlider"),
         ("high_cut", "High Cut", "High Cut:", "AXSlider"),
@@ -1426,7 +1426,7 @@ enum StockPluginCatalog {
     private static let overdriveParameters = controlsViewReads([
         ("drive", "Drive", "Drive:", "AXSlider"),
         ("tone", "Tone", "Tone:", "AXSlider"),
-        ("output", "Output", "Output:", "AXSlider"),
+        ("output", AXLocalePolicy.mixerTypeFilterOutput.canonical, "Output:", "AXSlider"),
     ], evidence: "Overdrive Controls view: Drive, Tone, Output slider rows")
 
     // logic-canon://madsp/ChromaVerb/-/3#name
@@ -1477,7 +1477,7 @@ enum StockPluginCatalog {
         ("phase_invert_left", "Phase Invert Left", "Phase Left:", "Norm", "Inv"),
         ("phase_invert_right", "Phase Invert Right", "Phase Right:", "Norm", "Inv"),
         ("swap_lr", "Swap L/R", "Swap L/R:", "Norm", "Swap"),
-        ("mono", "Mono", "Make Mono:", "Stereo", "Mono"),
+        ("mono", AXLocalePolicy.pluginFormatMono.canonical, "Make Mono:", AXLocalePolicy.pluginFormatStereo.canonical, AXLocalePolicy.pluginFormatMono.canonical),
     ].map { id, name, row, off, on in
         StockPluginParameterMetadata(id: id, displayName: name, unit: "boolean",
             valueRange: nil, writeMethod: nil, readbackMethod: "ax_controls_view_radio_pair",
@@ -2089,10 +2089,10 @@ enum StockPluginCatalog {
         fx("pitch_shifter", "Pitch Shifter", "Pitch"),
         fx("vocal_transformer", "Vocal Transformer", "Pitch"),
         // Utility
-        fx("gain", "Gain", "Utility", type: .utility, write: .insertOnly, parameters: gainParameters,
+        fx("gain", "Gain", AXLocalePolicy.pluginMenuUtility.canonical, type: .utility, write: .insertOnly, parameters: gainParameters,
            notes: ["insert path is a hint unless live Logic evidence upgrades this entry"]),
-        fx("io", "I/O", "Utility", type: .utility, notes: ["external hardware insert utility"]),
-        fx("test_oscillator", "Test Oscillator", "Utility", type: .utility),
+        fx("io", "I/O", AXLocalePolicy.pluginMenuUtility.canonical, type: .utility, notes: ["external hardware insert utility"]),
+        fx("test_oscillator", "Test Oscillator", AXLocalePolicy.pluginMenuUtility.canonical, type: .utility),
         // Metering
         fx("correlation_meter", "Correlation Meter", "Metering", type: .metering),
         fx("level_meter", "Level Meter", "Metering", type: .metering),
@@ -2123,8 +2123,8 @@ enum StockPluginCatalog {
         inst("es1", "ES1", "Synthesizer"),
         inst("es2", "ES2", "Synthesizer"),
         inst("evoc_20_polysynth", "EVOC 20 PolySynth", "Synthesizer"),
-        inst("external_instrument", "External Instrument", "Utility"),
-        inst("playback", "Playback", "Utility", notes: ["availability varies by Logic version"]),
+        inst("external_instrument", "External Instrument", AXLocalePolicy.pluginMenuUtility.canonical),
+        inst("playback", "Playback", AXLocalePolicy.pluginMenuUtility.canonical, notes: ["availability varies by Logic version"]),
         inst("quick_sampler", "Quick Sampler", "Sampler"),
         inst("retro_synth", "Retro Synth", "Synthesizer"),
         inst("sample_alchemy", "Sample Alchemy", "Sampler"),

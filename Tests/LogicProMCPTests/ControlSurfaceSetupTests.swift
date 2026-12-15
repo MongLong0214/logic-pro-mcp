@@ -159,7 +159,14 @@ import Testing
         b.setChildren(barMenu, [surfaces])
         b.setAttribute(surfaces, kAXTitleAttribute as String, "컨트롤 서피스")
         b.setChildren(surfaces, [surfacesMenu])
-        b.setChildren(surfacesMenu, [setup, settings, rebuild])
+        b.setRole(logicMenu, kAXMenuBarItemRole as String)
+        for item in [surfaces, setup, settings, rebuild] {
+            b.setRole(item, kAXMenuItemRole as String)
+        }
+        let unrelated = b.element(9)
+        b.setRole(unrelated, kAXStaticTextRole as String)
+        b.setAttribute(unrelated, kAXTitleAttribute as String, "설정…")
+        b.setChildren(surfacesMenu, [setup, settings, rebuild, unrelated])
         // Logic renders `Setup…` and `Settings…` identically in Korean, and gives both the same
         // AXIdentifier. Measured en-US 2026-09-12 / ko-KR 2026-09-05.
         b.setAttribute(setup, kAXTitleAttribute as String, "설정…")

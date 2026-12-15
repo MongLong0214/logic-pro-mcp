@@ -481,7 +481,7 @@ extension AXLogicProElements {
             return area
         }
         if let area = AXHelpers.findDescendant(
-            of: window, role: kAXScrollAreaRole, identifier: "Tracks", runtime: runtime.ax
+            of: window, role: kAXScrollAreaRole, identifier: AXLocalePolicy.mixerPresentationTracks.canonical, runtime: runtime.ax
         ) {
             return area
         }
@@ -1260,7 +1260,7 @@ extension AXLogicProElements {
                     candidates.lists.append(element)
                 } else if role == (kAXScrollAreaRole as String),
                           case .success(let identifier) = string(kAXIdentifierAttribute as String),
-                          identifier == "Tracks" {
+                          identifier == AXLocalePolicy.mixerPresentationTracks.canonical {
                     candidates.scrollAreas.append(element)
                 } else if role == (kAXGroupRole as String),
                           // #1606: only the first rail group is ever read, so a later group needs
@@ -1360,7 +1360,7 @@ extension AXLogicProElements {
                     candidates.lists.append(element)
                 } else if role == (kAXScrollAreaRole as String),
                           case .success(let identifier) = string(kAXIdentifierAttribute as String),
-                          identifier == "Tracks" {
+                          identifier == AXLocalePolicy.mixerPresentationTracks.canonical {
                     candidates.scrollAreas.append(element)
                 } else if role == (kAXGroupRole as String),
                           isTrackHeadersGroup(element, runtime: runtime) {
@@ -1675,7 +1675,7 @@ extension AXLogicProElements {
     static func findTrackMuteButton(trackIndex: Int, runtime: Runtime = .production) -> AXUIElement? {
         guard let header = findTrackHeader(at: trackIndex, runtime: runtime) else { return nil }
         return findTrackToggleControl(
-            in: header, labels: AXLocalePolicy.trackMuteButton.labels, legacyTitle: "M", runtime: runtime
+            in: header, labels: AXLocalePolicy.trackMuteButton.labels, legacyTitle: AXLocalePolicy.legacyMuteTitle, runtime: runtime
         )
     }
 
@@ -1683,7 +1683,7 @@ extension AXLogicProElements {
     static func findTrackSoloButton(trackIndex: Int, runtime: Runtime = .production) -> AXUIElement? {
         guard let header = findTrackHeader(at: trackIndex, runtime: runtime) else { return nil }
         return findTrackToggleControl(
-            in: header, labels: AXLocalePolicy.trackSoloButton.labels, legacyTitle: "S", runtime: runtime
+            in: header, labels: AXLocalePolicy.trackSoloButton.labels, legacyTitle: AXLocalePolicy.legacySoloTitle, runtime: runtime
         )
     }
 

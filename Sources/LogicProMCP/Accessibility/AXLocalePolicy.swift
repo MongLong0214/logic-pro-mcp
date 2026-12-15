@@ -4370,3 +4370,60 @@ extension AXLocalePolicy {
         "1/16T": quantizeGridSixteenthTriplet,
     ]
 }
+
+extension AXLocalePolicy {
+    /// Only classify titles from the input popup. The checked root and
+    /// submenu relationship are verified by the routing reader.
+    enum InputMenu {
+        static func isNoInput(_ title: String) -> Bool {
+            noInputMenuLabel.matches(title, mode: .exact)
+        }
+    }
+
+    static func matchesMenuBarItem(
+        _ labels: LabelSet, role: String, title: @autoclosure () throws -> String
+    ) rethrows -> Bool {
+        guard role == kAXMenuBarItemRole as String else { return false }
+        return try labels.matches(title(), mode: .exact)
+    }
+
+    static let inputPrefix = mixerTypeFilterInput.canonical + " "
+    static let auxiliaryPrefix = mixerTypeFilterAux.canonical + " "
+    static let deletePrefix = markerListDeleteMenuItem.canonical + " "
+    static let tempoUnitSuffix = " bpm"
+    static let legacyMuteTitle = "M"
+    static let legacySoloTitle = "S"
+    static let pluginNoteTitle = "Note"
+
+    // Preserve exact menu spellings and singleton checks for routing writes.
+    static func isOnlyPostFader(_ checks: [String]?) -> Bool {
+        guard let checks else { return false }
+        return checks.count == 1 && postFaderTitles.contains(checks[0])
+    }
+
+    static let noSendTitles: Set<String> = ["No Send", "센드 없음"]
+    static let postPanTitles: Set<String> = ["Post Pan", "포스트 패닝"]
+    static let preFaderTitles: Set<String> = ["Pre Fader", "프리 페이더"]
+    static let postFaderTitles: Set<String> = ["Post Fader", "포스트 페이더"]
+    static let independentPanTitles: Set<String> = ["Independent Pan", "독립 패닝"]
+    static let metronomeSearchNames: [String: String] = [
+        "en-US": "Toggle Metronome Click",
+        "ko-KR": "토글 메트로놈 클릭",
+        "ja-JP": "メトロノームクリックを切り替え",
+        "de-DE": "Metronom-Klick ein/aus",
+        "es-ES": "Activar/desactivar Sonido del metrónomo",
+        "fr-FR": "Activer/Désactiver Clic du métronome",
+        "it-IT": "Attiva/disattiva Clic metronomo",
+        "pt-BR": "Alternar Clique do metrônomo",
+        "zh-CN": "开关节拍器咔嗒声",
+        "zh-TW": "切換 節拍器卡嗒聲",
+        "de": "Metronom-Klick ein/aus",
+        "en": "Toggle Metronome Click",
+        "es": "Activar/desactivar Sonido del metrónomo",
+        "fr": "Activer/Désactiver Clic du métronome",
+        "it": "Attiva/disattiva Clic metronomo",
+        "ja": "メトロノームクリックを切り替え",
+        "ko": "토글 메트로놈 클릭",
+        "pt": "Alternar Clique do metrônomo",
+    ]
+}
