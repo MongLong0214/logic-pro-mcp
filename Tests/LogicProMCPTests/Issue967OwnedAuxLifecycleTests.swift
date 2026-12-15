@@ -2278,6 +2278,38 @@ struct Issue967OwnedAuxLifecycleTests {
         try await checkOccupiedBusDuringInitialization(duringFocus: true)
     }
 
+    @Test(arguments: ["text_editing", "wrong_window"])
+    func allocationReadCannotRedirectFocusKey(change: String) async throws {
+        let preview = namespace([])
+        guard case .allocate(let allocation) = Namespace.decision(for: 3, expected: preview.binding, snapshot: preview)
+        else { Issue.record("Expected allocation"); return }
+        let f = Fixture()
+        f.modelTrackAppend()
+        f.readFocusFault = "healthy"
+        try await owned(f) {
+            let document = try #require(try AXLogicProElements.projectPickerDocumentRead(f.window, runtime: f.runtime).get())
+            let request = OwnedAuxLifecycle.Destination(intent: .create(allocation)) {
+                if f.readFocusFault == change {
+                    if change == "text_editing" {
+                        f.b.setAttribute(f.app, kAXFocusedUIElementAttribute, f.b.element(967_2022))
+                    } else {
+                        f.b.setAttribute(f.app, kAXFocusedWindowAttribute, f.b.element(967_2200))
+                    }
+                    f.readFocusFault = "healthy"
+                }
+                return (document, preview)
+            }
+            let context = try f.context(destination: request)
+            let proof = try #require(await context.create().inverse)
+            #expect(await context.appendArrangeTrack(for: proof).status == .appended)
+            f.readFocusFault = change
+            let result = await context.prepareCreatedTrackReadFocus(for: proof)
+            #expect(f.readFocusFault == "healthy")
+            #expect(result.status == .rejectedBeforeWrite)
+            #expect(f.readFocusPresses == 0)
+        }
+    }
+
     private func checkOccupiedBusDuringInitialization(duringFocus: Bool) async throws {
         let preview = namespace([])
         guard case .allocate(let allocation) = Namespace.decision(for: 3, expected: preview.binding, snapshot: preview)

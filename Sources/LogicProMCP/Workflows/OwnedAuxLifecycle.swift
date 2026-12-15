@@ -1206,9 +1206,9 @@ enum OwnedAuxLifecycle {
                       current.indices.contains(index), selectedOnly(current[index]),
                       let focus = currentFocus(), focus.onRail || mixerIsFocused(),
                       let bookend = census(), same(current, bookend),
+                      allocationCurrent(),
                       let decidingFocus = currentFocus(), CFEqual(focus.element, decidingFocus.element),
-                      selectedOnly(current[index]),
-                      allocationCurrent(), actionContextCurrent() else {
+                      selectedOnly(current[index]), actionContextCurrent() else {
                     return trackReceipt(.rejectedBeforeWrite, "created_track_read_focus_before_changed")
                 }
                 // The ordinal is a refusal-only UI bookend, not an Aux identity
