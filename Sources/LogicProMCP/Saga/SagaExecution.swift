@@ -1038,16 +1038,21 @@ struct ProductionSagaStepExecutor: SagaStepExecutor {
         _ response: CallTool.Result,
         operationID: OperationID
     ) -> StepResult {
+        let plugin = operationID == .pluginsSetParamVerified || operationID == .pluginsSetEQBandVerified
         guard case .text(let rawJSON, _, _) = response.content.first,
               let object = decodedJSONObject(rawJSON),
               let rawState = object["state"] as? String,
               let state = StepResultState(rawValue: rawState),
-              validEnvelope(object, state: state)
+              validEnvelope(object, state: state),
+              !plugin || ["success", "verified", "write_attempted"].allSatisfy({
+                  object[$0].map(JSONInspector.isBoolean) ?? true
+              })
         else {
             return StepResult(
                 state: .stateC,
                 writeBoundaryCrossed: true,
-                detail: "\(operationID.rawValue): error=malformed_hc_response"
+                detail: "\(operationID.rawValue): error=malformed_hc_response",
+                invalidParameterReceipt: plugin ? true : nil
             )
         }
 
@@ -1056,10 +1061,7 @@ struct ProductionSagaStepExecutor: SagaStepExecutor {
             let verified = object["verified"] as? Bool
             // Both plug-in writers can verify a value without changing it.
             // Only a literal false in a valid envelope rules out a write here.
-            let plugin = operationID == .pluginsSetParamVerified || operationID == .pluginsSetEQBandVerified
-            let noWrite = plugin && object["write_attempted"].map {
-                JSONInspector.isBoolean($0) && ($0 as? Bool) == false
-            } == true
+            let noWrite = plugin && (object["write_attempted"] as? Bool) == false
             return StepResult(
                 state: state,
                 writeBoundaryCrossed: !noWrite,

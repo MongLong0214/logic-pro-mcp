@@ -46,6 +46,9 @@ struct StepResult: Codable, Equatable, Sendable {
     let state: StepResultState
     let writeBoundaryCrossed: Bool
     let detail: String
+    // An unreadable receipt cannot rule out a write or prove ownership.
+    // Absent on existing records and on ordinary step results.
+    var invalidParameterReceipt: Bool? = nil
 }
 
 /// Which live AX primitive produced a saga observation. These are the SAME
@@ -701,12 +704,17 @@ actor MutationSaga {
                 if executionResult.writeBoundaryCrossed {
                     markReconciliation(outcome: &outcome)
                     let readback = await executor.readState(step)
-                    let disposition = classify(
-                        readback,
-                        desiredValue: desiredValue,
-                        beforeState: beforeState,
-                        step: step
-                    )
+                    // A matching observation can belong to another actor. Preserve
+                    // the fresh read, but never invert an unauthenticated change.
+                    let disposition: VerificationDisposition
+                    if executionResult.invalidParameterReceipt == true {
+                        outcome.journal[index].inverseOperation = nil
+                        disposition = .unknown
+                    } else {
+                        disposition = classify(
+                            readback, desiredValue: desiredValue, beforeState: beforeState, step: step
+                        )
+                    }
                     outcome.journal[index].verificationEvidence = VerificationEvidence(
                         disposition: disposition,
                         readback: readback,

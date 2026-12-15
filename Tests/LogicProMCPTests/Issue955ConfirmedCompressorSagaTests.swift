@@ -71,10 +71,29 @@ private actor CompressorSagaChannel: Channel {
             returnedNoOp = true
             return .success(HonestContract.encodeV2StateA(extras: ["write_attempted": false]))
         }
+        if param == "threshold", fault.hasPrefix("numeric_"), threshold == 60 {
+            threshold = 38 // A matching external change cannot authenticate the receipt.
+            switch fault {
+            case "numeric_failure":
+                return .error(HonestContract.encodeV2StateC(error: .axWriteFailed, extras: ["write_attempted": 0]))
+            case "numeric_pending":
+                return .success(HonestContract.encodeV2StateB(reason: .readbackUnavailable,
+                    extras: ["write_attempted": 0]))
+            default:
+                return .success(HonestContract.encodeV2StateA(extras: [
+                    String(fault.dropFirst("numeric_".count)): 1
+                ]))
+            }
+        }
         if param == "threshold", fault == "external", threshold == 60 {
             threshold = 38 // Another actor reached the requested value.
             return .success(HonestContract.encodeV2StateB(reason: .readbackUnavailable,
                 extras: ["write_attempted": false]))
+        }
+        if param == "limiter_on", fault == "invalid_limiter", !limiter {
+            limiter = true
+            return .success(HonestContract.encodeV2StateB(reason: .readbackUnavailable,
+                extras: ["write_attempted": 0]))
         }
         if param == "limiter_on" && ["second", "user_edit", "unchanged"].contains(fault) {
             if fault == "user_edit" { threshold = 39 }
@@ -215,6 +234,45 @@ struct Issue955ConfirmedCompressorSagaTests {
             #expect(!hint.contains("Confirm this"))
         }
         if fault == "expired" { try await waitForVerifiedIdle() }
+    }
+
+    @Test(arguments: ["numeric_failure", "numeric_pending", "numeric_success", "numeric_verified",
+                      "numeric_write_attempted"])
+    func malformedFlagsCannotAuthorizeParameterRecovery(_ fault: String) async throws {
+        let f = await fixture(fault)
+        let result = try await run(f, params: confirmed(f))
+        let snapshot = await f.channel.snapshot()
+        #expect(snapshot.0 == 38)
+        #expect(snapshot.2.isEmpty)
+        #expect(result["saga_state"] as? String == "rollbackUncertain")
+        let rows = try #require(result["parameters"] as? [[String: Any]])
+        #expect(rows[0]["status"] as? String == "unknown")
+        #expect(JSONInspector.number(of: rows[0]["observed_after"]) == 38)
+        let started = try #require(rows[1]["step_started"] as? Bool)
+        #expect(!started)
+        let recovery = try #require(rows[0]["compensation"] as? [String: Any])
+        #expect(recovery["disposition"] as? String == "uncertain")
+        let attempted = try #require(recovery["write_attempted"] as? Bool)
+        #expect(!attempted)
+    }
+
+    @Test func malformedLaterReceiptRestoresOnlyTheEarlierOwnedChange() async throws {
+        let f = await fixture("invalid_limiter")
+        let result = try await run(f, params: confirmed(f))
+        let snapshot = await f.channel.snapshot()
+        #expect(snapshot.0 == 60)
+        #expect(snapshot.1)
+        #expect(snapshot.2 == ["threshold", "threshold"])
+        #expect(result["saga_state"] as? String == "rollbackUncertain")
+        let rows = try #require(result["parameters"] as? [[String: Any]])
+        let first = try #require(rows[0]["compensation"] as? [String: Any])
+        #expect(first["disposition"] as? String == "verified")
+        #expect(rows[1]["status"] as? String == "unknown")
+        let second = try #require(rows[1]["compensation"] as? [String: Any])
+        #expect(second["disposition"] as? String == "uncertain")
+        let replay = try await run(f, params: confirmed(f))
+        #expect(replay["saga_state"] as? String == "rollbackUncertain")
+        #expect(await f.channel.snapshot().2 == snapshot.2)
     }
 
     @Test(arguments: ["unchanged", "external"])
