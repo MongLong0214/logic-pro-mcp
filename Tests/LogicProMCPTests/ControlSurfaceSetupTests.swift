@@ -180,6 +180,41 @@ import Testing
     }
 
 
+    @Test(arguments: ["AXTitle", "AXRole", "AXChildren"])
+    func failedInstallCensusCannotPromoteAnotherMenu(_ fault: String) {
+        let b = FakeAXRuntimeBuilder()
+        let app = b.element(0)
+        let label = AXLocalePolicy.controlSurfaceInstallMenuItem
+        b.setChildren(app, [b.element(1), b.element(2)])
+        for index in 1...2 {
+            let menu = b.element(index), item = b.element(index + 2)
+            b.setRole(menu, kAXMenuRole as String)
+            b.setChildren(menu, [item])
+            b.setRole(item, kAXMenuItemRole as String)
+            b.setAttribute(item, kAXTitleAttribute as String, label.canonical)
+        }
+        let error = AXHelpers.AXStatusError(raw: AXError.cannotComplete.rawValue)
+        let itemID = b.elementID(b.element(3))
+        let menuID = b.elementID(b.element(1))
+        let ax = b.makeAXRuntime(appElement: app,
+            attributeValueHandler: { element, key in
+                if b.elementID(element) == itemID && key == fault { return .some(nil) }
+                return nil
+            },
+            attributeValueResultHandler: { element, key in
+                b.elementID(element) == itemID && key == fault ? .failure(error) : nil
+            },
+            childrenHandler: { element in
+                b.elementID(element) == menuID && fault == "AXChildren" ? [] : nil
+            },
+            childrenResultHandler: { element in
+                b.elementID(element) == menuID && fault == "AXChildren" ? .failure(error) : nil
+            }, setAttributeHandler: nil, performActionHandler: nil)
+        let runtime = ControlSurfaceSetup.Runtime(
+            ax: ax, elements: AXLogicProElements.Runtime(logicProPID: { 4242 }, ax: ax))
+        #expect(ControlSurfaceSetup.openMenuItem(titled: label, runtime: runtime) == nil)
+    }
+
     @Test("both Korean 설정… items are returned, because only the window they open tells them apart")
     func setupMenuCandidatesReturnsBoth() {
         let b = FakeAXRuntimeBuilder()

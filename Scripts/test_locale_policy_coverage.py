@@ -605,8 +605,20 @@ class PolicyCoverage(unittest.TestCase):
             with self.subTest(call=call):
                 self.assertTrue(guard.source_problems(call, set()))
 
+    def test_event_list_element_matches_requires_the_filtered_role(self):
+        path = pathlib.Path(guard.REPO) / "Sources/LogicProMCP/MIDIReadback/EventListReadbackCollector.swift"
+        source = path.read_text()
+        self.assertEqual(guard.source_problems(source, set()), [])
+        for role in ("kAXMenuButtonRole", "kAXMenuItemRole"):
+            with self.subTest(role=role):
+                mutant = source.replace("role: " + role + " as String,", "")
+                self.assertTrue(guard.source_problems(mutant, set()))
+        self.assertTrue(guard.source_problems(
+            "AXLocalePolicy.elementMatches(row, AXLocalePolicy.viewMenuBar, runtime: runtime)", set()))
+
     def test_unscoped_menu_lookups(self):
         for source in (
+            'rows.first { AXLocalePolicy.moveMenuItem.hasPrefixAny($0.title) }',
             'menuItem(labelPath: [AXLocalePolicy.goToMenuItem])',
             'let found = AXLocalePolicy.moveMenuItem.matches(title)',
             'let found = AXLocalePolicy.moveMenuItem.containsAny(in: title)',
