@@ -2497,16 +2497,22 @@ extension AccessibilityChannel {
                       raw as? Bool == true else {
                     return (.staleSnapshot, "The Send menu item was no longer confirmed enabled; nothing was selected.")
                 }
-                // (6) The final check does no AX tree traversal and is the last call before the press: request
-                // ownership (in memory), Logic the focused process, one frontmost attribute, the focused element
-                // unchanged, and this popup's own element still answers (one role read; a closed popup does not).
+                // (6) A retained handle can change role or label during the reads above.
+                // Check the offered leaf without another traversal, then finish with
+                // foreground, focus and the original popup's menu role.
+                guard AXHelpers.getRole(item, runtime: runtime.ax) == kAXMenuItemRole as String,
+                      let offered = path.last,
+                      let title: String = AXHelpers.getAttribute(item, kAXTitleAttribute as String, runtime: runtime.ax),
+                      title.utf8.elementsEqual(offered.utf8) else {
+                    return (.staleSnapshot, "The offered Send menu item changed before the press; nothing was selected.")
+                }
                 guard (try? SessionPopulationObservation.requireOwnedAcquisition()) != nil,
                       runtime.focusedApplicationPID() == pid,
                       app.flatMap({ AXHelpers.getAttribute($0, kAXFrontmostAttribute as String, runtime: runtime.ax) as Bool? }) == true,
                       let focusAtCustody,
                       app.flatMap({ AXHelpers.getAttribute($0, kAXFocusedUIElementAttribute as String, runtime: runtime.ax) as AXUIElement? })
                           .map({ CFEqual($0, focusAtCustody) }) == true,
-                      AXHelpers.getRole(root, runtime: runtime.ax) != nil else {
+                      AXHelpers.getRole(root, runtime: runtime.ax) == kAXMenuRole as String else {
                     return (.staleSnapshot,
                         "Foreground, focus, request ownership or the open popup changed after the last read; nothing was selected.")
                 }
