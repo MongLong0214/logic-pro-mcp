@@ -82,6 +82,7 @@ class DriverTests(unittest.TestCase):
         selected = bar[spec["bar"]]
         tree = {1: bar, selected: [22]}
         attributes = {v: dict(Role="AXMenuBarItem") for v in bar}
+        attributes.update({1: dict(Role="AXMenuBar"), 50: dict(Role="AXWindow", Main=True)})
         attributes[selected]["Title"] = spec["path"][0]
         attributes[22] = dict(Role="AXMenu")
         parent = 22
@@ -178,6 +179,61 @@ class DriverTests(unittest.TestCase):
         with patch.object(live.time, "monotonic", side_effect=[0, 11]), self.assertRaises(TimeoutError):
             self.job.menu("select_all", window=50)
         self.job.press.assert_not_called()
+
+    def test_mute_presses_once_and_waits_for_both_readbacks(self):
+        job = self.job
+        job.lanes = Mock(return_value={"bass": (1, 2)})
+        job.tracks = Mock(return_value=50)
+        job.one = Mock(return_value=3)
+        job.flag = Mock(return_value=False)
+        job.click = Mock()
+        job.press = Mock()
+        job.current = Mock()
+        job.value = Mock(side_effect=[1, "Bass", 1, "Bass, 음소거"])
+        with patch.object(live.time, "sleep"):
+            job.mute("bass", True)
+        job.press.assert_called_once_with(3)
+        job.current.assert_called_once_with(50)
+        job.click.assert_not_called()
+        job.value.side_effect = [1, "Bass"]
+        with patch.object(live.time, "monotonic", side_effect=[0, 10]), self.assertRaises(TimeoutError):
+            job.mute("bass", True)
+
+    def test_bounce_targets_regions_when_export_leaves_table_focused(self):
+        job = self.job
+        job.tracks = Mock(return_value=50)
+        job.lanes = Mock(return_value={"lead": (1, 2), "bass": (3, 4)})
+        job.one = Mock(return_value=5)
+        job.click = Mock()
+        job.current = Mock()
+        job.value = Mock(return_value=0)
+        job.menu = Mock(side_effect=AssertionError("global selection"))
+        selected = {2}
+        job.flag = lambda e, key="Value": e in selected
+        job.set = Mock(side_effect=lambda e, value, key: selected.add(e))
+        job.select_all()
+        job.set.assert_called_once_with(4, True, "Selected")
+        job.click.assert_not_called()
+        selected.clear()
+        job.set.side_effect = None
+        with self.assertRaisesRegex(RuntimeError, "bounce selection"):
+            job.select_all()
+
+    def test_timeout_distinguishes_tracks_from_edit_tree(self):
+        for focused, why in [(False, "Tracks focus unavailable"), (True, "selector missing")]:
+            tree, attrs, leaf = self.command_fixture("select_all")
+            attrs[leaf]["Identifier"] = "wrong:"
+            attrs[50] = dict(Role="AXWindow", Main=True)
+            attrs[51] = dict(Role="AXLayoutArea")
+            self.job.ax.copy.side_effect = lambda app, key: (0, {
+                "AXFocusedWindow": 50, "AXFocusedUIElement": 51, "AXMenuBar": 1}[key])
+            self.job.tracks_key.return_value = focused
+            with patch.object(live.time, "monotonic", side_effect=[0, 11]), self.assertRaisesRegex(
+                    TimeoutError, why) as result:
+                self.job.menu("select_all", window=50)
+            self.assertIn('"edit_children": 1', str(result.exception))
+            self.assertIn('"focus_role": "AXLayoutArea"', str(result.exception))
+            self.job.press.assert_not_called()
 
     def test_text_focus_and_non_key_windows_do_not_own_selection(self):
         job = self.job
@@ -812,6 +868,20 @@ class DriverTests(unittest.TestCase):
         job.restore_output()
         self.assertFalse(job.bounce_defaults)
         self.assertNotEqual(*(call.args[0] for call in job.bounce.call_args_list))
+
+    def test_failed_output_recovery_still_closes_bound_project_and_blocks_receipt(self):
+        job = self.job
+        job.owned = 50
+        job.project_front = Mock(return_value=50)
+        job.bounce_defaults = {"295": "initial"}
+        job.restore_output = Mock(side_effect=RuntimeError("readback failed"))
+        job.close_project = Mock()
+        with self.assertRaisesRegex(RuntimeError, "bounce_defaults"):
+            job.cleanup()
+        job.close_project.assert_called_once_with(recovering=True)
+        self.assertTrue(job.bounce_defaults)
+        with self.assertRaisesRegex(RuntimeError, "unverified cleanup"):
+            live.seal(self.root, {})
 
     def test_policy_readback_failure_blocks_receipt(self):
         job = self.job

@@ -408,31 +408,62 @@ class Host:
             status, element = self.ax.copy(element, "AXParent")
         return False
 
+    def selection_snapshot(self, window, title):
+        """Only structural evidence. Never log project titles, paths or focused text."""
+        self.current(window)
+        status, key = self.ax.copy(self.ax.app, "AXFocusedWindow")
+        key_owned = status == 0 and bool(key) and self.ax.same(window, key)
+        status, focus = self.ax.copy(self.ax.app, "AXFocusedUIElement")
+        role = self.value(focus, "Role") if status == 0 and focus else None
+        status, bar = self.ax.copy(self.ax.app, "AXMenuBar")
+        entries = self.find(bar, "MenuBarItem", title, depth=1) if status == 0 and bar else []
+        menus = self.find(entries[0], "Menu", depth=1) if len(entries) == 1 else []
+        count = len(self.find(menus[0], "MenuItem", depth=1)) if len(menus) == 1 else None
+        return dict(window=self.value(window, "Role"), main=self.flag(window, "Main"),
+                    key_owned=key_owned, focus_role=role, edit_children=count)
+
     def menu(self, name, window=None):
         spec = COMMANDS[name]
         path, selector = spec["path"], spec["identifier"]
         select = selector == "selectAll:"
         check(not select or window, "selection requires Tracks")
 
+        reason = "not observed"
+
         def ready():
+            nonlocal reason
             self.active()
             if window:
                 self.current(window)
             if select and not self.tracks_key(window):
+                reason = "Tracks focus unavailable"
                 return None
             command = self.command_item(path, selector, spec["bar"])
             if not command or not self.flag(command, "Enabled"):
+                reason = "selector missing" if not command else "selector disabled"
                 return None
             if window:
                 self.current(window)
             if select:
                 if not self.tracks_key(window):
+                    reason = "Tracks focus changed"
                     return None
                 self.tracks()
             check(self.value(command, "Identifier") == selector, "command changed")
             return command
 
-        command = wait(ready, "menu not ready or wrong focus: " + selector + " " + path[-1], 8)
+        try:
+            command = wait(ready, "menu not ready: " + selector + " " + path[-1], 8)
+        except TimeoutError as error:
+            if not select or not str(error).startswith("menu not ready: "):
+                raise
+            try:
+                state = self.selection_snapshot(window, path[0])
+            except TimeoutError:
+                raise
+            except (RuntimeError, ValueError, OSError) as diagnostic:
+                state = {"unavailable": type(diagnostic).__name__}
+            raise TimeoutError(f"{error} ({reason}) {json.dumps(state)}") from error
         self.press(command)
 
     def popup(self, w, popup, value, *, bound=False):
@@ -681,12 +712,12 @@ class Qualification(Host):
         time.sleep(1.5)
         self.lanes()
 
-    def close_project(self, clean_only=False):
+    def close_project(self, clean_only=False, *, recovering=False):
         w = self.tracks()
         front = self.project_front()
         check(front and self.ax.same(w, front), "only close the generated project")
         # Never carry changed defaults through the gap between projects.
-        if self.bounce_defaults:
+        if self.bounce_defaults and not recovering:
             self.restore_output()
             w = self.tracks()
         if clean_only:
@@ -757,21 +788,36 @@ class Qualification(Host):
         row, region = self.lanes()[lane]
         button = self.one(row, "CheckBox", "음소거")
         if self.flag(button) != muted:
-            self.click(self.tracks(), button)
-        row, region = self.lanes()[lane]
-        check(self.value(self.one(row, "CheckBox", "음소거"), "Value") == int(muted)
-              and ("음소거" in self.value(region, "Description")) == muted, "mute readback")
+            self.current(self.tracks())
+            self.press(button)
+
+        observed = {}
+
+        def confirmed():
+            row, region = self.lanes()[lane]
+            header = self.value(self.one(row, "CheckBox", "음소거"), "Value")
+            marked = "음소거" in self.value(region, "Description")
+            observed.update(header=header, region=marked)
+            return header == int(muted) and marked == muted
+
+        try:
+            wait(confirmed, "mute readback", 4)
+        except TimeoutError as error:
+            raise TimeoutError(f"mute readback {lane} expected={muted} {observed}") from error
 
     def select_all(self):
         w = self.tracks()
-        row, _ = self.lanes()["lead"]
-        self.click(w, self.one(row, "RadioButton", "포커스 있음"))
         toolbar = self.one(w, "Toolbar", depth=1)
         cycle = self.one(toolbar, "CheckBox", ident="controlBar/cycleButton")
         if self.flag(cycle):
             self.click(w, cycle)
         check(self.value(cycle, "Value") == 0, "cycle off")
-        self.menu("select_all", window=w)
+        # Export can leave keyboard focus on a table in the same key window.
+        # Select the two verified regions directly, as for an isolated edit.
+        for _, region in self.lanes().values():
+            if not self.flag(region, "Selected"):
+                self.current(w)
+                self.set(region, True, "Selected")
         check(all(self.flag(region, "Selected") for _, region in self.lanes().values()), "bounce selection")
 
 
@@ -1069,11 +1115,16 @@ class Qualification(Host):
             attempt("generated_project", recover_pending)
         if self.bounce_defaults:
             attempt("bounce_defaults", restore_output)
-        if self.creating or self.open_pending or self.bounce_defaults and self.owned is not None:
+        if self.creating or self.open_pending:
             if "generated_project" not in residual:
                 residual.append("generated_project")
         elif self.owned is not None:
-            attempt("generated_project", self.close_project)
+            # A failed restore remains a blocking residual. Still release the
+            # verified fixture when it is safe to close its Tracks window.
+            if self.bounce_defaults:
+                attempt("generated_project", lambda: self.close_project(recovering=True))
+            else:
+                attempt("generated_project", self.close_project)
         if self.policy:
             attempt("project_policy", restore_policy)
         state = {"residual": residual, "failures": failures}
