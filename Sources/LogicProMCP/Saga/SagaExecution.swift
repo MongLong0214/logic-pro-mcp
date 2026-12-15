@@ -920,7 +920,7 @@ struct ProductionSagaStepExecutor: SagaStepExecutor {
         }
 
         let mapped = Self.mapResponse(response, operationID: step.operationID)
-        if approvedSessionRepair?.supports(step) == true || step.operationID == .pluginsSetParamVerified,
+        if approvedSessionRepair?.supports(step) == true,
            case .text(let text, _, _) = response.content.first,
            let body = decodedJSONObject(text), let attempted = body["write_attempted"] as? Bool {
             var detail = mapped.detail
@@ -1054,9 +1054,15 @@ struct ProductionSagaStepExecutor: SagaStepExecutor {
         switch state {
         case .stateA, .stateB:
             let verified = object["verified"] as? Bool
+            // Both plug-in writers can verify a value without changing it.
+            // Only a literal false in a valid envelope rules out a write here.
+            let plugin = operationID == .pluginsSetParamVerified || operationID == .pluginsSetEQBandVerified
+            let noWrite = plugin && object["write_attempted"].map {
+                JSONInspector.isBoolean($0) && ($0 as? Bool) == false
+            } == true
             return StepResult(
                 state: state,
-                writeBoundaryCrossed: true,
+                writeBoundaryCrossed: !noWrite,
                 detail: "\(operationID.rawValue): verified=\(verified.map(String.init) ?? "unknown")"
             )
         case .stateC:

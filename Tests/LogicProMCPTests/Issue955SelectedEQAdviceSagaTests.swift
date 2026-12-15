@@ -54,7 +54,12 @@ private actor SelectedEQSurface: Channel {
         let deadline = try? #require(context?.deadline)
         if let deadline { #expect(ContinuousClock.now.duration(to: deadline) <= .seconds(25)) }
         if writes.isEmpty { #expect(reads >= 3) } // Both approved before-values plus this step's fresh read.
-        if parameter == "gain", fault == "second" || fault == "plateau_edit" {
+        if parameter == "frequency", unit == "Hz", fault == "external" {
+            frequencyRaw = 600
+            frequencyDisplay = "800 Hz"
+            return .success(HonestContract.encodeV2StateA(extras: ["write_attempted": false]))
+        }
+        if parameter == "gain", fault == "second" || fault == "plateau_edit" || fault == "external" {
             if fault == "plateau_edit" { frequencyRaw = 601 } // Same display, distinct actual owned state.
             return .error(HonestContract.encodeV2StateC(error: .axWriteFailed, extras: ["write_attempted": false]))
         }
@@ -148,6 +153,18 @@ struct Issue955SelectedEQAdviceSagaTests {
         let evidence = try #require(steps.first?["evidence"] as? [String: Any])
         let beforeState = try #require(evidence["before_state"] as? [String: Any])
         #expect(JSONInspector.number(of: beforeState["value"]) == 525)
+    }
+
+    @Test func noWriteNeverOwnsAnExternalEQChange() async throws {
+        let f = await fixture("external")
+        let result = try await run(f, params: confirmed(f))
+        let after = await f.surface.snapshot()
+        #expect(after.0 == 600)
+        #expect(after.2.isEmpty)
+        let rows = try #require(result["parameters"] as? [[String: Any]])
+        #expect(rows[0]["write_attempted"] as? Bool == false)
+        #expect(rows[0]["status"] as? String == "unknown")
+        #expect(rows[1]["step_started"] as? Bool == false)
     }
 
     @Test(arguments: ["second", "plateau_edit"])

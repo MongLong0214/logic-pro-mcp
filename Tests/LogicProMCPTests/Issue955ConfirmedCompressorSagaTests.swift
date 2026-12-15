@@ -25,6 +25,7 @@ private actor CompressorSagaChannel: Channel {
     var threshold = 60.0
     var limiter = false
     var writes: [String] = []
+    var returnedNoOp = false
     var reads: [String] = []
     let fault: String
     let barrier: CompressorReadBarrier?
@@ -65,7 +66,17 @@ private actor CompressorSagaChannel: Channel {
         } else { ownedChild = false }
         // Approved before-state is an internal typed context, never a public setter string.
         #expect(params["expected_before"] == nil)
-        if param == "limiter_on" && (fault == "second" || fault == "user_edit") {
+        if param == "threshold", fault == "unchanged", !returnedNoOp, params["value"].flatMap(Double.init) == 60 {
+            // Only the forward request is a no-op. Count any inverse dispatched.
+            returnedNoOp = true
+            return .success(HonestContract.encodeV2StateA(extras: ["write_attempted": false]))
+        }
+        if param == "threshold", fault == "external", threshold == 60 {
+            threshold = 38 // Another actor reached the requested value.
+            return .success(HonestContract.encodeV2StateB(reason: .readbackUnavailable,
+                extras: ["write_attempted": false]))
+        }
+        if param == "limiter_on" && ["second", "user_edit", "unchanged"].contains(fault) {
             if fault == "user_edit" { threshold = 39 }
             return .error(HonestContract.encodeV2StateC(error: .axWriteFailed,
                 extras: ["write_attempted": false]))
@@ -108,7 +119,7 @@ struct Issue955ConfirmedCompressorSagaTests {
         let steps: [SagaStep] = [
             .init(operationID: .pluginsSetParamVerified, targetRef: reference,
                 params: ["param": .string("threshold"), "unit": .string("normalized"),
-                    "value": .double(38), "expected_before": .double(60)],
+                    "value": .double(fault == "unchanged" ? 60 : 38), "expected_before": .double(60)],
                 expectedInverse: .init(operationID: .pluginsSetParamVerified, valueParameter: "value")),
             .init(operationID: .pluginsSetParamVerified, targetRef: reference,
                 params: ["param": .string("limiter_on"), "unit": .string("boolean"),
@@ -204,6 +215,22 @@ struct Issue955ConfirmedCompressorSagaTests {
             #expect(!hint.contains("Confirm this"))
         }
         if fault == "expired" { try await waitForVerifiedIdle() }
+    }
+
+    @Test(arguments: ["unchanged", "external"])
+    func noWriteNeverAuthorizesCompressorRecovery(_ fault: String) async throws {
+        let f = await fixture(fault)
+        let result = try await run(f, params: confirmed(f))
+        let snapshot = await f.channel.snapshot()
+        #expect(snapshot.0 == (fault == "external" ? 38 : 60))
+        #expect(snapshot.2.isEmpty)
+        let rows = try #require(result["parameters"] as? [[String: Any]])
+        #expect(rows[0]["write_attempted"] as? Bool == false)
+        #expect(rows[0]["status"] as? String == (fault == "external" ? "unknown" : "unchanged"))
+        #expect(rows[1]["step_started"] as? Bool == (fault == "unchanged"))
+        let recovery = try #require(rows[0]["compensation"] as? [String: Any])
+        #expect(recovery["disposition"] as? String == "notNeeded")
+        #expect(result["saga_state"] as? String != "fullyCompensated")
     }
 
     @Test(arguments: ["second", "user_edit"])

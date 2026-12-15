@@ -589,6 +589,34 @@ actor MutationSaga {
             outcome.journal[index].executionResult = executionResult
             sessions[plan.idempotencyKey] = outcome
 
+            // A matching read after a no-op cannot give us ownership of an
+            // intervening edit. Only a verified, unchanged raw value can continue.
+            if !executionResult.writeBoundaryCrossed, executionResult.state != .stateC,
+               step.operationID == .pluginsSetParamVerified || step.operationID == .pluginsSetEQBandVerified {
+                let readback = await executor.readState(step)
+                let comparison = SagaValueComparator.evidence(
+                    observedState: readback, desired: desiredValue, step: step
+                )
+                let unchanged = SagaValueComparator.ownershipEvidence(
+                    observed: readback?.value, desired: beforeState.value
+                ).equal
+                let verified = executionResult.state == .stateA && unchanged && comparison.equal
+                outcome.journal[index].inverseOperation = nil
+                outcome.journal[index].verificationEvidence = VerificationEvidence(
+                    disposition: verified ? .applied : .unknown, readback: readback, comparison: comparison
+                )
+                outcome.journal[index].compensationEvidence = CompensationEvidence(
+                    disposition: .notNeeded, executionResult: nil, readback: nil
+                )
+                sessions[plan.idempotencyKey] = outcome
+                if verified { continue }
+                markReconciliation(outcome: &outcome)
+                return await compensate(
+                    appliedIndices: appliedIndices, rollbackIsUncertain: !unchanged,
+                    executor: executor, outcome: outcome, deadlineReached: deadlineReached
+                )
+            }
+
             switch executionResult.state {
             case .stateA:
                 let readback = await executor.readState(step)
@@ -746,6 +774,7 @@ actor MutationSaga {
     ) async -> SagaOutcome {
         let appliedIndices = outcome.journal.indices.filter {
             outcome.journal[$0].verificationEvidence?.disposition == .applied
+                && outcome.journal[$0].compensationEvidence?.disposition != .notNeeded
         }
         return await cancel(
             appliedIndices: appliedIndices,
