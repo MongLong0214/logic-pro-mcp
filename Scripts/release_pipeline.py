@@ -790,10 +790,15 @@ def classify_native(output):
     return None
 
 
-def run_native(ctx, merge_sha, run_id, trusted, candidate):
+def run_native(ctx, merge_sha, run_id, trusted, candidate, *, reuse_attempt=None, verify_attempt=None):
     """(exit code, output) of one native qualification through ci-native-qualify.sh."""
     token = gh(["auth", "token"]).stdout.strip()
-    done = run(["bash", "Scripts/ci-native-qualify.sh", merge_sha, str(run_id), candidate],
+    args = ["bash", "Scripts/ci-native-qualify.sh", merge_sha, str(run_id), candidate]
+    if verify_attempt is not None:
+        args.append(f"--verify-pass={verify_attempt}")
+    elif reuse_attempt is not None:
+        args.append(f"--reuse-pass={reuse_attempt}")
+    done = run(args,
                cwd=trusted, check=False, stdin=token + "\n")
     (ctx.work / f"native-{run_id}.log").write_text(done.stdout + done.stderr, encoding="utf-8")
     return done.returncode, done.stdout + done.stderr
@@ -831,10 +836,14 @@ def run_detail(run_id):
 
 
 def native_state(detail):
-    """'exempt' only on affirmative evidence (the native job started and its qualification step was skipped),
-    'required' when that step is going to run, else 'unknown' (a job list without the job is not yet known)."""
+    """Only the workflow's source-smoke verdict can excuse a missing or skipped job."""
     jobs = [job for job in detail["jobs"] if job["name"] == "native-logic-e2e"]
-    if not jobs or jobs[0].get("status") not in ("in_progress", "completed"):
+    if not jobs or jobs[0].get("conclusion") == "skipped":
+        if detail["status"] == "completed" and detail.get("conclusion") == "success" and any(
+                job["name"] == "source-smoke" and job.get("conclusion") == "success" for job in detail["jobs"]):
+            return "exempt"
+        return "unknown"
+    if jobs[0].get("status") not in ("in_progress", "completed"):
         return "unknown"
     steps = [step for step in jobs[0].get("steps", []) if step["name"].startswith("Require successful exact-artifact")]
     return "exempt" if steps and steps[0].get("conclusion") == "skipped" else "required"
@@ -904,16 +913,23 @@ def land(ctx, pr):
             if now["status"] == "completed":
                 if now.get("conclusion") != "success":
                     raise Stop("failed", f"run {ci['id']} ended {now.get('conclusion')} before native")
-                return "reuse"  # finished, native evidence included
+                return "exempt" if native_state(now) == "exempt" else "verify"
             state = native_state(now)
             return None if state == "unknown" else state
         need = poll("whether the run needs native", decision)
-        if need != "required":
+        if need == "exempt":
             base = main_head(ctx)  # nothing for the wrapper to qualify
         else:
             merged = merge_ref_for(ctx, pr, head)
             base = git(["rev-parse", f"{merged}^1"], str(ctx.root)).stdout.strip()
-            native(ctx, ci["id"], merged)
+            if need == "verify":
+                with worktree(ctx, "trusted-main", "origin/main") as trusted, worktree(ctx, "candidate", merged) as candidate:
+                    code, _ = run_native(ctx, merged, ci["id"], trusted, candidate,
+                                         verify_attempt=ci.get("run_attempt", 1))
+                    if code:
+                        raise Stop("failed", f"completed run {ci['id']} failed native receipt verification ({code})")
+            else:
+                native(ctx, ci["id"], merged, ci.get("run_attempt", 1))
         pending, bad = poll("all checks of the head", lambda: (lambda p, b: (p, b) if not p else None)(*checks_state(pr_view(pr))))
         if bad:
             raise Stop("failed", f"checks not green: {','.join(bad)}"[:160])
@@ -937,9 +953,17 @@ def land(ctx, pr):
     raise Stop("failed", f"#{pr}: its head or main moved during qualification three times")
 
 
-def native(ctx, run_id, merged):
+def native(ctx, run_id, merged, run_attempt=1):
     """One native qualification of the merge ref, retried once and only for an environmental cause."""
     with worktree(ctx, "trusted-main", "origin/main") as trusted, worktree(ctx, "candidate", merged) as candidate:
+        # Protected main validates the original live receipt and reissues it for
+        # the hosted consumer before we acquire Logic or touch the user's UI.
+        if run_attempt > 1:
+            code, _ = run_native(ctx, merged, run_id, trusted, candidate, reuse_attempt=run_attempt)
+            if code == 0:
+                return
+            if code != 76:
+                raise Stop("failed", f"native reuse check exited {code}; inspect the attempt before retrying")
         with driving_logic(f"native {run_id}"):
             try:
                 for attempt in (1, 2):
