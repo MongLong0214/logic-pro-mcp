@@ -250,13 +250,22 @@ func invokeMenu<Handle>(
         return initial
     }
 
+    // A popup number can survive replacement of the underlying AX menu.
+    // Keep the entire open chain bound before acting on any descendant.
+    func ownsMenus(_ numbers: Set<Int>) -> Bool {
+        let prefix = owned.prefix(numbers.count)
+        guard Set(prefix.map(\.number)) == numbers else { return false }
+        for entry in prefix {
+            guard let current = submenu(entry.owner), same(entry.menu, current) else { return false }
+        }
+        return popups() == numbers
+    }
+
     func restore() -> Bool? {
         guard var remaining = popups() else { return nil }
         while !remaining.isEmpty {
-            let prefix = owned.prefix(remaining.count)
-            guard Set(prefix.map(\.number)) == remaining, let last = prefix.last,
-                  let menu = submenu(last.owner), same(last.menu, menu),
-                  popups() == remaining, dismiss(menu),
+            guard ownsMenus(remaining), let last = owned.prefix(remaining.count).last,
+                  dismiss(last.menu),
                   let next = settled(after: remaining), next.isStrictSubset(of: remaining) else { return nil }
             remaining = next
         }
@@ -266,7 +275,7 @@ func invokeMenu<Handle>(
     if pick {
         for ancestor in chain.dropLast() {
             let before = Set(owned.map(\.number))
-            guard let menu = submenu(ancestor), popups() == before, press(ancestor) else { return restore() }
+            guard let menu = submenu(ancestor), ownsMenus(before), press(ancestor) else { return restore() }
             guard let now = settled(after: before) else { return nil }
             guard now.count == before.count + 1, now.isSuperset(of: before),
                   let added = now.subtracting(before).first else { return restore() }
@@ -279,7 +288,7 @@ func invokeMenu<Handle>(
     let expected = Set(owned.map(\.number))
     guard popups() == expected, readyToChoose(),
           let current = resolve(), current.elementsEqual(chain, by: same),
-          popups() == expected, choose(leaf, pick) else { return restore() }
+          ownsMenus(expected), choose(leaf, pick) else { return restore() }
     for _ in 0..<12 {
         wait()
         guard let now = popups() else { return nil }

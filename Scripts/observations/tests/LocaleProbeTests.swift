@@ -212,7 +212,8 @@ struct LocaleProbeTests {
             precondition(resolve(fault) == nil)
         }
         for fault in ["none", "changed", "unavailable", "press", "already open", "unreadable",
-                      "no transition", "foreign popup", "stuck pick", "failed cancel", "replaced menu"] {
+                      "no transition", "foreign popup", "stuck pick", "failed cancel", "replaced menu",
+                      "replaced parent", "replaced before pick", "replaced before cleanup"] {
             var trace = [String]()
             var active: Set<Int> = fault == "already open" ? [7] : []
             let picked = invokeMenu(pick: fault != "press", resolve: {
@@ -220,7 +221,11 @@ struct LocaleProbeTests {
             }, same: ==, popups: {
                 fault == "unreadable" ? nil : active
             }, submenu: { n in
-                (fault == "replaced menu" && active.contains(n)) ? 9 : n
+                if fault == "replaced menu" && active.contains(n) { return 9 }
+                if fault == "replaced parent" && active.count == 2 && n == 1 { return 9 }
+                if fault == "replaced before pick" && trace.last == "ready" && n == 2 { return 9 }
+                if fault == "replaced before cleanup" && trace.last == "pick 3" && n == 1 { return 9 }
+                return n
             }, press: { n in
                 trace.append("open \(n)")
                 if fault != "no transition" { active.insert(n) }
@@ -230,7 +235,10 @@ struct LocaleProbeTests {
                 trace.append("dismiss \(n)")
                 if fault != "failed cancel" { active.remove(n) }
                 return true
-            }, readyToChoose: { true }, choose: { n, pick in
+            }, readyToChoose: {
+                if fault == "replaced before pick" { trace.append("ready") }
+                return true
+            }, choose: { n, pick in
                 guard fault != "unavailable" else { return false }
                 trace.append(pick ? "pick \(n)" : "press \(n)")
                 if fault == "none" { active.removeAll() }
@@ -246,7 +254,10 @@ struct LocaleProbeTests {
             case "foreign popup": precondition(picked == nil && trace == ["open 1"])
             case "stuck pick": precondition(picked == false && active.isEmpty && trace.suffix(2) == ["dismiss 2", "dismiss 1"])
             case "failed cancel": precondition(picked == nil && trace.last == "dismiss 2")
-            default: precondition(picked == nil && !trace.contains(where: { $0.hasPrefix("dismiss") }))
+            case "replaced menu": precondition(picked == nil && trace == ["open 1"], "\(trace)")
+            case "replaced parent": precondition(picked == nil && trace == ["open 1", "open 2"])
+            case "replaced before pick": precondition(picked == nil && trace == ["open 1", "open 2", "ready"])
+            default: precondition(picked == nil && trace == ["open 1", "open 2", "pick 3"])
             }
         }
         for pick in [false, true] {
