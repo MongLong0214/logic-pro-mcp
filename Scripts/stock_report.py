@@ -73,6 +73,15 @@ def report(out):
     yield from table('Search',['Part','Metric','Count','First','Score','Second','Score','Gap','Gap CI','Joint IDs','Independent ID','Spearman','Unrestricted ID'],comparisons)
     yield from table('Repetition',['Part','Equal','Lag','Residual dB','L1','Repeat ID','Equal distances'],repeat)
     yield from table('Hold-out D0 and all-bar checks',['Part','Mode','Held D0','Reduction','Fraction saved','Reduction CI','Median dB','P95 dB','Mean bands of 24','Quiet','Acoustic passes','L2 passes','L2 fraction'],validation)
+    coverage = []
+    for path in sorted(out.glob('*-coverage.json')):
+        c = read(path)
+        coverage.append([c['role'],label(c['id']),len(c['used']),len(c['dead']),
+                         c['notesAtMissingKeys'],c['total'],len(c['missing'])])
+    if coverage:
+        yield from table('Isolated keys at velocity 96',
+            ['Part','Preset','Used keys','Missing used','Affected events','All events','Missing with extensions'],coverage)
+        yield 'A failed isolated probe does not measure the velocity or duration of an actual event. A sounding note cannot certify the intended articulation.\n'
     if result['d11']:
         yield from table('Mix spectral upper bounds',['Mode','Possible bars','Short median dB','Long median dB'],
             ([name,f"{r['upperBound']}/{r['bars']}",*map(fmt,r['medians'])] if 'upperBound' in r

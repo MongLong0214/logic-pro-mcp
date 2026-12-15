@@ -88,3 +88,12 @@ class SelectionTests(unittest.TestCase):
             self.assertEqual(result['excludedSilent'],[3])
             self.assertTrue(result['familyChanged'])
             write(root/'rank.json',result)
+
+    def test_key_probe_counts_repeated_notes_without_counting_extensions(self):
+        from stock_coverage import summarize
+        line = dict(role='bass',rows=[[0,1,48,93],[1,2,49,87],[2,3,49,90]])
+        row = summarize(line,7,{48:dict(sounds=True,sha='x'),49:dict(sounds=False),
+                                50:dict(sounds=False,error='load')})
+        self.assertEqual(row['dead'],[49])
+        self.assertEqual(row['notesAtMissingKeys'],2)
+        self.assertEqual(row['missing'],[49,50])

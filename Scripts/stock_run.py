@@ -41,6 +41,8 @@ def main():
     evaluate(args)
     if not args.freeze_only:
         from stock_report import report
+        from stock_coverage import audit
+        audit(args)
         (args.out/"report.md").write_text("\n".join(report(args.out))+"\n")
 
 
