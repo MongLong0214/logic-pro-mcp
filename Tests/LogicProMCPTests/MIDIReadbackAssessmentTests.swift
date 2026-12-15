@@ -147,6 +147,17 @@ import Testing
         #expect(snap.noteCompleteness.partialReason == .timingUnproven)
     }
 
+    @Test func emptyHarvestWithoutTimingCannotJustifyNoteChanges() {
+        let empty = assessReadback(Self.evidence(
+            countText: "0 Events", keys: [], passA: [:], timing: .unproven, calibration: nil
+        ))
+        let populated = assessReadback(Self.evidence())
+        #expect(!empty.complete)
+        #expect(empty.noteCompleteness.partialReason == .timingUnproven)
+        #expect(diffRegions(before: empty, after: populated) == nil)
+        #expect(diffRegions(before: populated, after: empty) == nil)
+    }
+
     @Test func unprovenExhaustionCannotComplete() {
         let snap = assessReadback(Self.evidence(exhaustion: .unproven))
         #expect(!snap.complete)

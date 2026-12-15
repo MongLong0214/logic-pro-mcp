@@ -180,6 +180,12 @@ private func evaluate(_ e: EventListReadbackEvidence) -> AssessmentOutcome {
         return .incomplete(.harvestNotExhaustive)
     }
 
+    // Empty snapshots can drive a diff against a populated region, so
+    // both sides must establish their timing basis before comparison.
+    guard e.timing.isProven else {
+        return .incomplete(.timingUnproven)
+    }
+
     // --- Branch: notes-bearing vs proven-empty ---
     if e.harvest.passA.isEmpty {
         // Proven-empty branch: full column identity (so the columns are proven
@@ -207,9 +213,6 @@ private func evaluate(_ e: EventListReadbackEvidence) -> AssessmentOutcome {
     }
     guard columnsUniquelyResolve(roles: roles, calibration: calibration, harvest: e.harvest) else {
         return .incomplete(.columnUnresolved)
-    }
-    guard e.timing.isProven else {
-        return .incomplete(.timingUnproven)
     }
 
     // Parse every row; any failure fails the whole scan.
