@@ -124,6 +124,7 @@ class PolicyCoverage(unittest.TestCase):
 
     def test_string_boundaries_preserve_following_code(self):
         for literal in (
+            '/["]/',
             r'#"\"#', r'##"\"##', '"""\npart \\\nmore\n"""',
             '#"""\npart \\#\nmore\n"""#',
         ):
@@ -142,6 +143,25 @@ class PolicyCoverage(unittest.TestCase):
         for literal in (r'#"\u{C124}"#', r'##"\#u{C124}"##', r'"\\u{C124}"'):
             with self.subTest(literal=literal):
                 self.assertEqual(guard.source_problems('let text = ' + literal, set()), [])
+
+    def test_interpolation_contains_executable_swift(self):
+        for expression in (
+            r'"\(findMenuItem(matching: AXLocalePolicy.moveMenuItem))"',
+            r'#"item \#(findButton(title: "Mute"))"#',
+            r'"\(name ?? "設定")"',
+            r'"\(format("text \(findButton(title: "pan"))"))"',
+            r'"\(format(")", /* ) */ findButton(title: "Mute")))"',
+        ):
+            with self.subTest(expression=expression):
+                problems = guard.source_problems('\nlet s = ' + expression, {"Mute", "pan"})
+                self.assertEqual([p.split(":")[0] for p in problems], ["2"])
+        for expression in (
+            r'#"example \(findButton(title: "Mute"))"#',
+            r'"\\(findMenuItem(matching: AXLocalePolicy.moveMenuItem))"',
+            r'"\(findMenuItem(under: parent, matching: AXLocalePolicy.moveMenuItem))"',
+            r'/* outer /* inner */ "Mute" */',
+        ):
+            self.assertEqual(guard.source_problems(expression, {"Mute"}), [])
 
     def test_protocol_snapshot_is_one_string(self):
         listing = 'let listingJSON = #"""\n{"name": "Mixer"}\n"""#\n'

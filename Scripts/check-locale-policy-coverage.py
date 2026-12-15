@@ -105,13 +105,75 @@ def normalized(value):
     return unicodedata.normalize("NFC", value).replace("\u00a0", " ").strip()
 
 
-# A backslash only escapes a character when followed by the opening
-# delimiter's hash count. Ordinary quotes cannot consume the next line.
-_TOKEN = re.compile(
-    r'//[^\n]*|/\*[\s\S]*?\*/|(?P<hashes>#*)(?:(?P<multi>""")|")'
-    r'(?P<value>(?:\\(?P=hashes)[\s\S]|\\(?!(?P=hashes))|'
-    r'(?(multi)(?!"""(?P=hashes))[^\\]|(?!"(?P=hashes))[^\\\n]))*)'
-    r'(?(multi)"""|")(?P=hashes)')
+_CODE = re.compile(r'//[^\n]*|/\*|#*(?:"""|")|[()]')
+_COMMENT = re.compile(r'/\*|\*/')
+
+
+def swift_code(source, inspect):
+    """Mask strings and comments, scanning each interpolation as a separate expression."""
+    blocks = []
+
+    def comment_end(start):
+        depth = 1
+        for marker in _COMMENT.finditer(source, start):
+            depth += 1 if marker[0] == '/*' else -1
+            if not depth:
+                return marker.end()
+        return len(source)
+
+    def string_end(opening):
+        hashes = opening[0].rstrip('"')
+        quotes = opening[0][len(hashes):]
+        delimiter = quotes + hashes
+        escape = '\\' + hashes
+        pos = opening.end()
+        parts = []
+        while pos < len(source):
+            # A quote in a regex must not swallow code on later lines.
+            if len(quotes) == 1 and source[pos] == '\n':
+                return pos, '""'
+            if source.startswith(delimiter, pos):
+                return pos + len(delimiter), inspect(opening.start(), ''.join(parts), hashes)
+            if source.startswith(escape, pos):
+                end = pos + len(escape) + 1
+                if source[end - 1:end] == '(':
+                    pos = scan(end)
+                    parts.append('_')
+                else:
+                    parts.append(source[pos:end])
+                    pos = end
+            else:
+                parts.append(source[pos])
+                pos += 1
+        return pos, '""'
+
+    def scan(start):
+        pos = start
+        depth = 0
+        masked = []
+        while match := _CODE.search(source, pos):
+            masked.append(source[pos:match.start()])
+            pos = match.end()
+            token = match[0]
+            if token in ('(', ')'):
+                if token == ')' and not depth and start:
+                    break
+                depth += 1 if token == '(' else -1
+                masked.append(token)
+                continue
+            replacement = ' '
+            if token == '/*':
+                pos = comment_end(pos)
+            elif not token.startswith('//'):
+                pos, replacement = string_end(match)
+            masked.append(replacement + '\n' * source.count('\n', match.start(), pos))
+        else:
+            masked.append(source[pos:])
+        blocks.append((start, ''.join(masked)))
+        return pos
+
+    scan(0)
+    return blocks
 
 
 def literal_value(value, hashes):
@@ -138,39 +200,35 @@ _UI_CONTEXT = re.compile(
 def source_problems(source, labels):
     problems = []
 
-    def inspect(token):
-        value = token.group("value")
-        padding = "\n" * token.group().count("\n")
-        if value is None:
-            return " " + padding
+    def inspect(start, value, hashes):
         try:
-            value = literal_value(value, token["hashes"])
+            value = literal_value(value, hashes)
         except ValueError:
-            number = source.count("\n", 0, token.start()) + 1
+            number = source.count("\n", 0, start) + 1
             problems.append(f"{number}: invalid Unicode escape")
-            return '""' + padding
+            return '""'
         localized = "\u00a0" in value or any(c.isalpha() and not c.isascii() for c in value)
         value = normalized(value)
         duplicate = value in labels and (
             (len(value) > 3 and (" " in value or not value.islower()))
-            or _UI_CONTEXT.search(source[max(0, token.start() - 256):token.start()]))
+            or _UI_CONTEXT.search(source[max(0, start - 256):start]))
         if localized or duplicate:
-            number = source.count("\n", 0, token.start()) + 1
+            number = source.count("\n", 0, start) + 1
             problems.append(f"{number}: UI literal {value!r} belongs in AXLocalePolicy")
-        return ('"_"' if value else '""') + padding
+        return '"_"' if value else '""'
 
-    code = _TOKEN.sub(inspect, source)
-    for match in _DIRECT.finditer(code):
-        number = code.count("\n", 0, match.start()) + 1
-        problems.append(f"{number}: menu lookup needs an owning path or AX role: {match.group()}")
-    for match in _LOOKUP.finditer(code):
-        args = lookup_arguments(code, match.end())
-        if not _MENU_REF.search(args) or _SCOPE.search(args):
-            continue
-        if _PATH.search(args) or _PARENT_PATH.search(args):
-            continue
-        number = code.count("\n", 0, match.start()) + 1
-        problems.append(f"{number}: menu lookup needs an owning path or AX role: {match.group()}{args})")
+    for start, code in swift_code(source, inspect):
+        for match in _DIRECT.finditer(code):
+            number = source.count("\n", 0, start) + code.count("\n", 0, match.start()) + 1
+            problems.append(f"{number}: menu lookup needs an owning path or AX role: {match.group()}")
+        for match in _LOOKUP.finditer(code):
+            args = lookup_arguments(code, match.end())
+            if not _MENU_REF.search(args) or _SCOPE.search(args):
+                continue
+            if _PATH.search(args) or _PARENT_PATH.search(args):
+                continue
+            number = source.count("\n", 0, start) + code.count("\n", 0, match.start()) + 1
+            problems.append(f"{number}: menu lookup needs an owning path or AX role: {match.group()}{args})")
     return problems
 
 
