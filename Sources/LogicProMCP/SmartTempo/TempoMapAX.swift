@@ -552,9 +552,9 @@ enum TempoMapAX {
 
     private struct Inventory {
         let snapshot: Snapshot
-        /// Keep the cell and group together for one immediate action. A later
-        /// observation must resolve both again after a possible row render.
-        let tempoFields: [(cell: AXUIElement, group: AXUIElement)]
+        /// Keep the row, cell and group together for one immediate action. A later
+        /// observation must resolve all three again after a possible row render.
+        let tempoFields: [(row: AXUIElement, cell: AXUIElement, group: AXUIElement)]
     }
 
     private static func inventory(
@@ -610,7 +610,7 @@ enum TempoMapAX {
         let count = try itemCount(in: window, runtime: runtime)
 
         var events: [Event] = []
-        var tempoFields: [(cell: AXUIElement, group: AXUIElement)] = []
+        var tempoFields: [(row: AXUIElement, cell: AXUIElement, group: AXUIElement)] = []
         events.reserveCapacity(rows.count)
         tempoFields.reserveCapacity(rows.count)
 
@@ -649,7 +649,7 @@ enum TempoMapAX {
             let smpte = try description(of: distinctGroup(2), row: rowIndex, cell: 2, runtime: runtime)
 
             events.append(Event(position: position, tempo: tempo, smpte: smpte))
-            tempoFields.append((cells[1], tempoGroup))
+            tempoFields.append((row, cells[1], tempoGroup))
         }
 
         guard count == events.count else {
@@ -1060,6 +1060,22 @@ enum TempoMapAX {
                   let attached = try? group(in: field.cell, row: index, cellIndex: 1, runtime: runtime.ax),
                   CFEqual(attached, field.group) else {
                 return .failure(.tempoControlUnavailable, receipt: receipt(finalObserved: current.tempo))
+            }
+            // A detached cell can still answer every slider query. Rebind the
+            // position through the same row before either a forward or inverse step.
+            guard let cells = try? directChildren(
+                of: field.row, withRole: kAXCellRole as String,
+                site: "row \(index) AXCells", runtime: runtime.ax
+            ), cells.count == 3, CFEqual(cells[1], field.cell),
+               let positionGroup = try? group(in: cells[0], row: index, cellIndex: 0, runtime: runtime.ax),
+               let position = try? description(of: positionGroup, row: index, cell: 0, runtime: runtime.ax) else {
+                return .failure(.tempoControlUnavailable, receipt: receipt(finalObserved: current.tempo))
+            }
+            guard position == initial.position else {
+                return .failure(
+                    .positionChanged(expected: initial.position, observed: position),
+                    receipt: receipt(finalObserved: current.tempo)
+                )
             }
             guard tempo == current.tempo else {
                 return .failure(

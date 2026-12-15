@@ -481,7 +481,7 @@ struct TempoMapAXTests {
         #expect(result.forward == .none)
     }
 
-    @Test(arguments: [0, 2], ["segments", "group", "value"])
+    @Test(arguments: [0, 2], ["segments", "group", "value", "position", "cell"])
     func segmentReadCannotAuthorizeAStaleControl(afterActions: Int, fault: String) throws {
         let changeValue = fault == "value"
         let fixture = TempoListFixture(tempo: 118, steps: [.toward, .invalidSlider])
@@ -493,9 +493,11 @@ struct TempoMapAXTests {
         #expect(fixture.unitActions.count == afterActions)
         let result = try #require(refusal(from: outcome))
         let original = afterActions == 0 ? 118.0 : 119.0
-        let failure: TempoMapAX.WriteFailure = changeValue
-            ? .selectedEventChanged(expectedTempo: original, observedTempo: 123)
-            : .tempoControlUnavailable
+        let failure: TempoMapAX.WriteFailure = switch fault {
+        case "value": .selectedEventChanged(expectedTempo: original, observedTempo: 123)
+        case "position": .positionChanged(expected: "1 1 1 1 ", observed: "2 1 1 1 ")
+        default: .tempoControlUnavailable
+        }
         if afterActions == 0 {
             #expect(result.failure == failure)
             #expect(result.forward.attempts == 0)
@@ -1904,7 +1906,14 @@ private final class TempoListFixture: @unchecked Sendable {
                    let unitsSlider, CFEqual(element, unitsSlider), attribute == kAXDescriptionAttribute as String,
                    let activeTempoGroup {
                     driftOnSegmentRead = nil
-                    if drift.fault == "group", let activeTempoCell {
+                    if drift.fault == "position", let activeRow {
+                        let ax = builder.makeAXRuntime()
+                        let position = ax.children(ax.children(activeRow)[0])[0]
+                        builder.setAttribute(position, kAXDescriptionAttribute as String, "2 1 1 1 ")
+                    } else if drift.fault == "cell", let activeRow {
+                        // The old cell still answers queries after the row drops it.
+                        builder.setChildren(activeRow, [])
+                    } else if drift.fault == "group", let activeTempoCell {
                         builder.setChildren(activeTempoCell, [])
                     } else if drift.fault == "value" {
                         builder.setAttribute(activeTempoGroup, kAXDescriptionAttribute as String, "123.0000")
