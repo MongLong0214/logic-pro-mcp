@@ -55,7 +55,7 @@ HEADER = ("Filename                    Regions    Missed Regions     Cover   Fun
 
 
 def run(report_text, bins=1, profs=1, sources=1, header=HEADER,
-        filenames=(), linked=None, unmapped=(), extra_map=(), **env_overrides):
+        filenames=(), linked=None, split_build=False, unmapped=(), extra_map=(), **env_overrides):
     """Run the gate over a fixture tree and a fake `llvm-cov` that prints `report_text`.
 
     `header` defaults to the real one; a case testing the column names passes its own, and one
@@ -67,6 +67,9 @@ def run(report_text, bins=1, profs=1, sources=1, header=HEADER,
         build = root / "build"
         build.mkdir()
         src = _tree(build, bins=bins, profs=profs, sources=sources)
+        if split_build:
+            (build / "other" / "debug").mkdir(parents=True)
+            (build / "arch0/debug/codecov").rename(build / "other/debug/codecov")
         if linked:
             target = src / "implementation.inc"
             target.write_text("// swift\n")
@@ -200,6 +203,14 @@ def main():
     rc, out = run(mapped + "Tests/Spec.swift " + total()[6:] + total(),
                   LPM_COVERAGE_BUILD_ROOT=original)
     check("one valid source cannot mask test coverage", rc == 1, out[:250])
+
+    # A lone stale profile in another architecture still satisfies both file counts.
+    for mode, text, env in (
+            ("local", good, {}),
+            ("mapped", mapped + total(), {"LPM_COVERAGE_BUILD_ROOT": original})):
+        rc, out = run(text, split_build=True, **env)
+        check(f"{mode} binary and profile from different builds",
+              rc == 1 and "same debug directory" in out, out[:250])
 
     # A05 -- the shape a stale cached profile takes once the fresh one is also there. The gate
     # cannot tell which is this run's, and picking is what it must not do.

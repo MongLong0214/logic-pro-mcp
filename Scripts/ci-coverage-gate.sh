@@ -57,6 +57,13 @@ PROFDATA=$(cat "$WORK/profs.txt")
 echo "Test binary: $BIN"
 echo "Profdata:    $PROFDATA"
 
+# A stale profile can be the only one left in a different build tree.
+DEBUG_DIR=${BIN%/LogicProMCPPackageTests.xctest/Contents/MacOS/LogicProMCPPackageTests}
+if [[ "$PROFDATA" != "$DEBUG_DIR/codecov/default.profdata" ]]; then
+  echo "::error::The test binary and profile must share the same debug directory."
+  exit 1
+fi
+
 # Keep a linked source's checkout path without traversing linked directories.
 find "$SOURCES" -name '*.swift' \( -type f -o \( -type l -exec test -f {} \; \) \) -print0 | LC_ALL=C sort -z > "$WORK/sources.txt"
 if ! [ -s "$WORK/sources.txt" ]; then
