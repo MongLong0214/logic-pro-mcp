@@ -1545,6 +1545,11 @@ struct QualificationRunnerTests {
         #expect(completeParams?[.mixerGetSendDestinationVerified]?.count == 2)
         let malformedMenuFields: [[String: Any]] = [
             ["checked_nonrouting_titles": []], ["checked_nonrouting_titles": [1]],
+            ["checked_nonrouting_titles": ["  "]], ["checked_nonrouting_titles": ["Bus 1"]],
+            ["checked_nonrouting_titles": ["Post Pan", "Bus 2 → Aux 2"]],
+            ["checked_nonrouting_titles": ["Stereo Output"]],
+            ["checked_nonrouting_titles": ["Output 3-4"]],
+            ["checked_nonrouting_titles": ["No Output"]],
             ["nonrouting_source": "display"], ["mode": "unknown"], ["mode_source": "display"],
             ["independent_pan": 1], ["level_raw": true], ["level_description": 1], ["destination_display": false],
         ]

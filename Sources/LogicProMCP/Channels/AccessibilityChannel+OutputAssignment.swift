@@ -1076,14 +1076,19 @@ extension AccessibilityChannel {
         return .item(item.element, path: [item.title])
     }
 
+    static func isNonRoutingSendTitle(_ title: String) -> Bool {
+        !title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            && OutputAssignment.observed(slotLabel: title) == nil
+            && !OutputAssignment.isBusMenuItemTitle(title)
+    }
+
     /// Complete raw non-routing root checkmarks, solely to detect collateral
     /// changes during an occupied-send replacement. No label supplies routing authority.
     static func sendMenuNonRoutingChecks(in root: AXUIElement, runtime: AXHelpers.Runtime) -> [String]? {
         guard let roots = titledMenuItems(of: root, runtime: runtime) else { return nil }
         var checked: [String] = []
         for item in roots where !item.hasSubmenu {
-            if OutputAssignment.observed(slotLabel: item.title) != nil
-                || OutputAssignment.isBusMenuItemTitle(item.title, receiverArrow: "→") { continue }
+            guard isNonRoutingSendTitle(item.title) else { continue }
             let result: Result<String?, AXHelpers.AXStatusError> = AXHelpers.getAttributeResult(item.element,
                 "AXMenuItemMarkChar", runtime: runtime)
             switch result {

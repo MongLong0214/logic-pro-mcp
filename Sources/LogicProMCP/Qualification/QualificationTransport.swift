@@ -6857,6 +6857,7 @@ struct QualificationTransport: Sendable {
         if slot["checked_nonrouting_titles"] != nil || slot["nonrouting_source"] != nil {
             guard state == .occupiedKnownDestination,
                   let titles = slot["checked_nonrouting_titles"] as? [String], !titles.isEmpty,
+                  titles.allSatisfy(AccessibilityChannel.isNonRoutingSendTitle),
                   slot["nonrouting_source"] as? String == "ax_send_menu_checkmark" else { return false }
         }
         if slot["mode"] != nil || slot["independent_pan"] != nil || slot["mode_source"] != nil {
