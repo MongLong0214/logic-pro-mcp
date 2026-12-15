@@ -83,6 +83,17 @@ private func e0TestFixture(
         #expect(reason.contains("expected proof is not bound to the observed region"))
     }
 
+    @Test func missingSimultaneousDuplicateIsAMismatchAfterPPQConversion() {
+        let expected = e0Note(60, dur: 240)
+        let observed = e0Note(60, dur: 120)
+        guard case .mismatch(let added, let removed) = verifyRegion(
+            observed: e0Observed(notes: [observed]),
+            expected: e0TestFixture(ppq: 960, notes: [expected, expected])
+        ) else { Issue.record("A missing occurrence must produce a mismatch"); return }
+        #expect(added.isEmpty)
+        #expect(removed == [observed])
+    }
+
     @Test func foreignNotesYieldMismatch() {
         // AC-5: a fixture carries its OWN independent notes; against different observed
         // notes the result is a structured mismatch (added = observed-only, removed =

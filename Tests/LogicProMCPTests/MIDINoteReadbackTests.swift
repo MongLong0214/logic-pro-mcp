@@ -23,6 +23,27 @@ import Testing
     }
 
     #if FAULT_TEST_SEAM
+    @Test func regionDiffCountsIdenticalNotesAtTheSameTick() {
+        let note = makeNote(pitch: 60, channel: 1)
+        let pair = makeSnapshot(notes: [note, note])
+        let single = makeSnapshot(notes: [note])
+        #expect(diffRegions(before: pair, after: single)?.removed == [note])
+        #expect(diffRegions(before: single, after: pair)?.added == [note])
+    }
+
+    @Test func simultaneousNotesTrimOnlyAtTheNextDistinctOnset() {
+        let short = makeNote(pitch: 60, start: 0, duration: 10, channel: 1)
+        let long = makeNote(pitch: 60, start: 0, duration: 100, channel: 1)
+        let clipped = makeNote(pitch: 60, start: 0, duration: 40, channel: 1)
+        let peer = makeNote(pitch: 64, start: 20, duration: 10, channel: 1)
+        let next = makeNote(pitch: 60, start: 40, duration: 30, channel: 1)
+        let off = makeNote(pitch: 60, start: 25, velocity: 0, channel: 1)
+        let input = [long, short, long, peer, next, off]
+        let expected = [short, clipped, clipped, peer, next]
+        #expect(canonicalize(input, ppq: 480) == expected)
+        #expect(canonicalize(input.reversed(), ppq: 480) == expected)
+    }
+
     @Test func regionDiffReportsAddedAndRemovedNotes() {
         let removedNote = makeNote(pitch: 60)
         let unchanged = makeNote(pitch: 62, start: 120)

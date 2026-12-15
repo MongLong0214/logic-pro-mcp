@@ -6,45 +6,38 @@ private struct MIDIOverlapKey: Hashable {
 func canonicalize(_ notes: [MIDINoteEvent], ppq: Int) -> [MIDINoteEvent] {
     guard ppq > 0 else { return [] }
 
-    var canonical = notes.enumerated()
-        .filter { $0.element.velocity > 0 && $0.element.durationTicks > 0 }
-        .sorted { left, right in
-            let lhs = left.element
-            let rhs = right.element
+    var canonical = notes
+        .filter { $0.velocity > 0 && $0.durationTicks > 0 }
+        .sorted { lhs, rhs in
             if lhs.startTicks != rhs.startTicks { return lhs.startTicks < rhs.startTicks }
             if lhs.pitch != rhs.pitch { return lhs.pitch < rhs.pitch }
             if lhs.channel != rhs.channel { return lhs.channel < rhs.channel }
             if lhs.velocity != rhs.velocity { return lhs.velocity < rhs.velocity }
-            return left.offset < right.offset
+            return lhs.durationTicks < rhs.durationTicks
         }
-        .map(\.element)
 
-    var latestIndex: [MIDIOverlapKey: Int] = [:]
-    for index in canonical.indices {
+    // Simultaneous occurrences share the next distinct onset. They do not
+    // cut each other off, even when their entire payloads are identical.
+    var onsets: [MIDIOverlapKey: (current: Int64, next: Int64?)] = [:]
+    for index in canonical.indices.reversed() {
         let note = canonical[index]
         let key = MIDIOverlapKey(pitch: note.pitch, channel: note.channel)
-        if let previousIndex = latestIndex[key] {
-            let previous = canonical[previousIndex]
-            let (previousEnd, overflow) = previous.startTicks.addingReportingOverflow(
-                previous.durationTicks
-            )
-            if overflow || previousEnd > note.startTicks {
-                // Overflow-safe truncation: for adversarial (e.g. Int64.min/max)
-                // expected notes the difference can overflow; keep the original
-                // duration in that case rather than trapping.
-                let (gap, subOverflow) = note.startTicks.subtractingReportingOverflow(previous.startTicks)
-                canonical[previousIndex] = MIDINoteEvent(
-                    pitch: previous.pitch,
-                    startTicks: previous.startTicks,
-                    durationTicks: subOverflow ? previous.durationTicks : max(0, gap),
-                    velocity: previous.velocity,
-                    channel: previous.channel
-                )
-            }
-        }
-        latestIndex[key] = index
+        let later = onsets[key]
+        let next = later?.current == note.startTicks ? later?.next : later?.current
+        onsets[key] = (note.startTicks, next)
+        guard let next else { continue }
+        let (gap, overflow) = next.subtractingReportingOverflow(note.startTicks)
+        // A gap wider than Int64 cannot be shorter than a valid duration.
+        guard !overflow, gap < note.durationTicks else { continue }
+        canonical[index] = MIDINoteEvent(
+            pitch: note.pitch,
+            startTicks: note.startTicks,
+            durationTicks: gap,
+            velocity: note.velocity,
+            channel: note.channel
+        )
     }
-    return canonical.filter { $0.durationTicks > 0 }
+    return canonical
 }
 
 /// Returns nil if any note cannot be scaled without Int64 overflow — a caller

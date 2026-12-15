@@ -793,6 +793,19 @@ struct PianoRollTransformTests {
         #expect(reason.contains("expected proof content binding is invalid"))
     }
 
+    @Test func extraSimultaneousOccurrenceIsAnUnexpectedTransformNote() throws {
+        let plan = try #require(makePlan())
+        let event = note(pitch: 60, start: 120)
+        let observed = snapshot(
+            region: plan.regionRef, generation: plan.boundProjectEpoch + 1, notes: [event, event]
+        )
+        let verdict = verifyTransform(
+            plan: plan, observedAfter: observed,
+            expected: independentExpected(region: plan.regionRef, notes: [event])
+        )
+        #expect(verdict == .mismatch(unexpected: [event]))
+    }
+
     @Test func independentlySourcedCanonicalizedMatchReachesR1Refusal() throws {
         let plan = try #require(makePlan())
         let observedNotes = [
