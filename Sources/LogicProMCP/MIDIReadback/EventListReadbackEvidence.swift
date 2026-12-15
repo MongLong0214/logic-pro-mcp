@@ -28,11 +28,30 @@ struct RawCell: Hashable, Sendable {
     let sliderValue: Double?
     let valueDescription: String?
     let groupSliderValues: [Double]?
+    let displayedGroup: [Int64]?
+
+    // Preserve the integer fields for both observation formats. Only bridge
+    // to the assessment's floating-point inputs when every field is exact.
+    init(valueDescription: String?, displayedGroup: [Int64]?) {
+        self.valueDescription = valueDescription
+        self.displayedGroup = displayedGroup
+        sliderValue = nil
+        groupSliderValues = displayedGroup.flatMap { group in
+            let values = group.compactMap { Double(exactly: $0) }
+            return values.count == group.count ? values : nil
+        }
+    }
+
+    var reportedGroupValues: [NSNumber]? {
+        if let displayedGroup { return displayedGroup.map { NSNumber(value: $0) } }
+        return groupSliderValues?.map { NSNumber(value: $0) }
+    }
 
     init(sliderValue: Double? = nil, valueDescription: String? = nil, groupSliderValues: [Double]? = nil) {
         self.sliderValue = sliderValue
         self.valueDescription = valueDescription
         self.groupSliderValues = groupSliderValues
+        displayedGroup = nil
     }
 }
 

@@ -1030,6 +1030,57 @@ import Testing
         #expect(throws: (any Error).self) { _ = try read(.noValue) }
     }
 
+    @Test(arguments: ["1 2 1 1 ", "1  2 1 1", "1 2 1 1  ", "1 2 1 1 x", "01:00:00:00.00"])
+    func positionKeepsOriginalDisplayAndAcceptsOnlyMeasuredPadding(position: String) throws {
+        let f = try Self.arrangeFixture()
+        f.builder.setAttribute(f.rowFields[0].position, kAXDescriptionAttribute as String, position)
+        let runtime = f.builder.makeLogicRuntime(appElement: f.app)
+        let result = try SelectedRegionEventListReader.readProduction(runtime: runtime)
+        let body = try #require(sharedJSONObject(SelectedRegionEventListReader.responseJSON(result)))
+        let rows = try #require(body["raw_rows"] as? [[String: [String: Any]]])
+        let cell = try #require(rows[0]["Position"])
+        #expect(cell["value_description"] as? String == position)
+        if position == "1 2 1 1 " {
+            #expect(cell["group_slider_values"] as? [Int] == [1, 2, 1, 1])
+        } else {
+            #expect(cell["group_slider_values"] == nil)
+        }
+        #expect(!(try #require(body["canonical_notes_complete"] as? Bool)))
+    }
+
+    @Test(arguments: ["9007199254740993", "9223372036854775807", "9223372036854775808"])
+    func displayedTimingNeverRoundsIntoAnotherInteger(digits: String) throws {
+        let f = try Self.arrangeFixture()
+        let b = f.builder
+        let runtime = b.makeLogicRuntime(appElement: f.app)
+        let cells = AXHelpers.getChildren(f.rows[0], runtime: runtime.ax)
+        let length = try #require(AXHelpers.getChildren(cells[7], runtime: runtime.ax).first)
+        let positionText = digits + " 1 1 1"
+        let lengthText = "0 1 0 " + digits
+        b.setAttribute(f.rowFields[0].position, kAXDescriptionAttribute as String, positionText)
+        b.setAttribute(length, kAXDescriptionAttribute as String, lengthText)
+        let result = try SelectedRegionEventListReader.readProduction(runtime: runtime)
+        let body = try #require(sharedJSONObject(SelectedRegionEventListReader.responseJSON(result)))
+        let rows = try #require(body["raw_rows"] as? [[String: [String: Any]]])
+        let probe = MainEntrypoint.eventListProbeCells(result.rawRows[0])
+        for (title, text, index) in [("Position", positionText, 0), ("Length/Info", lengthText, 3)] {
+            let cell = try #require(rows[0][title])
+            let diagnostic = try #require(probe[title] as? [String: Any])
+            #expect(cell["value_description"] as? String == text)
+            #expect(diagnostic["valueDescription"] as? String == text)
+            for values in [cell["group_slider_values"], diagnostic["groupSliderValues"]] {
+                if let exact = Int64(digits) {
+                    let numbers = try #require(values as? [NSNumber])
+                    #expect(numbers[index].stringValue == String(exact))
+                } else {
+                    #expect(values == nil)
+                }
+            }
+            #expect(result.rawRows[0][AXColumnID(id: title)]?.groupSliderValues == nil)
+        }
+        #expect(!(try #require(body["canonical_notes_complete"] as? Bool)))
+    }
+
     @Test func productionReaderIssuesOnlyObservationScopedReferences() throws {
         let fixture = try Self.arrangeFixture()
         let runtime = fixture.builder.makeLogicRuntime(appElement: fixture.app)

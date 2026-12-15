@@ -215,7 +215,7 @@ enum SelectedRegionEventListReader {
                 if let description = entry.value.valueDescription {
                     cell["value_description"] = description
                 }
-                if let values = entry.value.groupSliderValues {
+                if let values = entry.value.reportedGroupValues {
                     cell["group_slider_values"] = values
                 }
                 output[entry.key.id] = cell

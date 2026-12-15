@@ -1225,10 +1225,7 @@ enum EventListReadbackCollector {
         switch title {
         case "Position", "Length/Info":
             let description = AXHelpers.getDescription(child, runtime: runtime)
-            return RawCell(
-                valueDescription: description,
-                groupSliderValues: bbtValues(description)
-            )
+            return RawCell(valueDescription: description, displayedGroup: bbtValues(description))
         case "Ch", "Num":
             return RawCell(sliderValue: AXValueExtractors.extractSliderValue(child, runtime: runtime))
         case "Val":
@@ -1255,17 +1252,19 @@ enum EventListReadbackCollector {
 
     /// Event-list BBT cells are exactly four ASCII integer groups separated by
     /// single spaces. Time display (`01:00:00:00.00`) cannot satisfy this.
-    private static func bbtValues(_ text: String?) -> [Double]? {
+    private static func bbtValues(_ text: String?) -> [Int64]? {
         guard let text else { return nil }
-        let groups = text.split(separator: " ", omittingEmptySubsequences: false)
+        // Position can include one trailing ASCII space. Keep the
+        // original description unchanged for comparison and reporting.
+        let fields = text.last == " " ? text.dropLast() : text[...]
+        let groups = fields.split(separator: " ", omittingEmptySubsequences: false)
         guard groups.count == 4,
               groups.allSatisfy({ !$0.isEmpty && $0.allSatisfy { $0.isASCII && $0.isNumber } })
         else {
             return nil
         }
-        let values = groups.compactMap { Double($0) }
-        guard values.count == 4, values.allSatisfy(\.isFinite) else { return nil }
-        return values
+        let values = groups.compactMap { Int64($0) }
+        return values.count == 4 ? values : nil
     }
 
     // MARK: - Display mode
@@ -1427,7 +1426,7 @@ enum EventListReadbackCollector {
             )
             let markedAsTime = !(mark?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
             let allPositionsAreBBT = rows.values.allSatisfy {
-                $0[positionColumn]?.groupSliderValues?.count == 4
+                $0[positionColumn]?.displayedGroup?.count == 4
             }
 
             switch (markedAsTime, allPositionsAreBBT) {
