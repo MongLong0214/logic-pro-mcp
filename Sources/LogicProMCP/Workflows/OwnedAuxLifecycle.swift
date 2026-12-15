@@ -1571,10 +1571,12 @@ enum OwnedAuxLifecycle {
                                        beforeControlChildren: previousChildren) else { return menuRefusal(.residual, strip: strip) }
                 guard opened,
                       let delete = leaf(edit, creator: false), permitted(),
+                      // Reading selection can outlast a change to the Aux, a peer or focus.
+                      // Check preservation after that read and confirm selection again before Delete.
+                      actionContextCurrent(), selectedOnly(strip), actionContextCurrent(),
                       let final = census(), same(current, final), preserved(),
                       matches(proof.footprint, footprint(strip)), focusedOn(strip, allowing: edit),
                       permitted(), let decidingMenu = ownedMenuExclusion(), decidingMenu.count == 1,
-                      actionContextCurrent(), selectedOnly(strip), actionContextCurrent(),
                       // The menu can survive a changed command during preservation or selection reads.
                       // Require the original unique enabled leaf, then recheck its menu and sole target.
                       let finalDelete = leaf(edit, creator: false), CFEqual(finalDelete, delete),

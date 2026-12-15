@@ -689,6 +689,10 @@ struct Issue967OwnedAuxLifecycleTests {
                 if editOpen, let lateDeleteChange, !changedDelete {
                     changedDelete = true
                     switch lateDeleteChange {
+                    case "volume": b.setAttribute(controls[.volume]!, kAXValueAttribute, 1)
+                    case "plugin": b.setAttribute(b.element(967_130), kAXDescriptionAttribute, "Compressor")
+                    case "peer": b.setAttribute(original[0], kAXValueAttribute, 1)
+                    case "focus": b.setAttribute(app, kAXFocusedUIElementAttribute, original[0])
                     case "disabled": b.setAttribute(delete, kAXEnabledAttribute, false)
                     case "retitled": b.setAttribute(delete, kAXIdentifierAttribute, "other:")
                     default:
@@ -2440,8 +2444,8 @@ struct Issue967OwnedAuxLifecycleTests {
         }
     }
 
-    @Test(arguments: ["disabled", "retitled", "replaced", "duplicate"])
-    func deleteLeafMustSurviveSelectionRead(change: String) async throws {
+    @Test(arguments: ["disabled", "retitled", "replaced", "duplicate", "volume", "plugin", "peer", "focus"])
+    func deleteAuthorityMustSurviveSelectionRead(change: String) async throws {
         try await owned {
             let f = Fixture(); let context = try f.context(nativeControls: true)
             let proof = try #require(await context.create().inverse)
