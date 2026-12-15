@@ -49,7 +49,7 @@ class ProbeTests(unittest.TestCase):
             fx = Fixture((bad, (0, 1), (2, 3), (2, 3)))
             with self.assertRaises(ProbeError):
                 measure(fx)
-            self.assertEqual(fx.current, (2,))
+            self.assertEqual(fx.current, (2,) if 0 in bad else bad)
 
     def test_conflicting_pairs_stop_at_first_contradiction_and_restore(self):
         for first, second in [((0, 1), (1, 2)), ((0, 2), (1, 2))]:
@@ -74,7 +74,7 @@ class ProbeTests(unittest.TestCase):
         fx.same_coloured = lose_selection
         with self.assertRaises(ProbeError):
             measure(fx)
-        self.assertEqual(fx.current, (2,))
+        self.assertEqual(fx.current, ())
 
     def test_restoration_must_be_observed(self):
         fx = Fixture()
@@ -161,7 +161,7 @@ class AdapterTests(unittest.TestCase):
         self.select_rows(2)
 
     def select_rows(self, *rows):
-        self.seed = rows[0]
+        self.seed = rows[0] if rows else None
         for row in self.fx.rows:
             self.values[row, "AXSelected"] = row in rows
         self.values["mixer", "AXSelectedChildren"] = [self.fx.strips[i] for i in rows]
@@ -304,6 +304,22 @@ class AdapterTests(unittest.TestCase):
             fx.ax.perform.assert_not_called()
             fx.ax.set.assert_called_once_with("mixer", "AXSelectedChildren", [10])
             self.assertEqual(fx.selection(), (3,))
+
+    @patch.object(probe, "blocking_modal", return_value=None)
+    @patch.object(probe.time, "sleep")
+    def test_post_press_selection_without_seed_is_not_ours_to_restore(self, _sleep, _modal):
+        fx = self.fx
+        for selection in ((), (3,), (1, 3), (2,)):
+            with self.subTest(selection=selection):
+                self.select_rows(2)
+                fx.ax.reset_mock()
+
+                fx.ax.perform.side_effect = lambda *args: self.select_rows(*selection)
+                with self.assertRaisesRegex(ProbeError, "lost the seed"):
+                    measure(fx)
+                self.assertEqual(fx.selection(), selection)
+                fx.ax.perform.assert_called_once_with("same", "AXPress")
+                fx.ax.set.assert_called_once_with("mixer", "AXSelectedChildren", [10])
 
     def test_intervening_selection_before_next_seed_or_restore_is_preserved(self):
         fx = self.fx

@@ -45,8 +45,13 @@ def measure(host):
             require(host.selection() == expected, "exclusive selection failed")
             host.same_coloured(seed)
             group = host.selection()
+            # Same-Colored includes its seed. A selection without it may
+            # belong to the user, even if both surfaces agree on the change.
+            if seed not in group:
+                expected = None
+                raise ProbeError("selection lost the seed after Same-Colored; left unchanged")
             expected = group
-            require(len(group) == 2 and seed in group and all(i in range(4) for i in group),
+            require(len(group) == 2 and all(i in range(4) for i in group),
                     "expected the seed and one matching peer")
             # Both members must continue to identify the same pair. Stop before
             # selecting another seed if either has already appeared elsewhere.
@@ -54,9 +59,10 @@ def measure(host):
                 require(groups.setdefault(peer, group) == group, "inconsistent colour groups")
         return sorted(set(groups.values()))
     finally:
-        if expected != original:
-            host.select(original[0], expected=expected)
-        require(host.selection() == original, "could not restore track selection")
+        if expected is not None:
+            if expected != original:
+                host.select(original[0], expected=expected)
+            require(host.selection() == original, "could not restore track selection")
 
 
 class Fixture:
