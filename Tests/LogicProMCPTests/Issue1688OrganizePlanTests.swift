@@ -27,6 +27,21 @@ struct Issue1688OrganizePlanTests {
         #expect(SessionOrganizePlanner.classify(name: "Gitarre", type: .audio).group == .guitars)
     }
 
+    @Test("A role or song section alone does not identify an instrument")
+    func roleAndSectionNames() {
+        for name in ["Lead", "Lead2", "Chorus", "Chorus_03.wav"] {
+            let decision = SessionOrganizePlanner.classify(name: name, type: .audio)
+            #expect(decision.group == .other)
+            #expect(decision.signal == .none)
+        }
+        for name in ["Lead Guitar", "Chorus_Gitarre", "Lead 기타", "Lead ギター", "Chorus 吉他"] {
+            #expect(SessionOrganizePlanner.classify(name: name, type: .audio).group == .guitars)
+        }
+        #expect(SessionOrganizePlanner.classify(name: "Lead 보컬", type: .audio).group == .vocals)
+        #expect(SessionOrganizePlanner.classify(name: "Lead Synth", type: .audio).group == .synths)
+        #expect(SessionOrganizePlanner.classify(name: "Chorus", type: .drummer).group == .drums)
+    }
+
     @Test("name cleanup strips audio extensions and underscores only")
     func cleanup() {
         #expect(SessionOrganizePlanner.cleanName("Lead_Vox_01.wav") == "Lead Vox 01")

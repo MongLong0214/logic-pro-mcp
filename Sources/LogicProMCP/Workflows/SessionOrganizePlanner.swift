@@ -43,9 +43,11 @@ enum SessionOrganizePlanner {
     }
 
     /// Whole-token keywords for Latin-script names, substrings for CJK names.
+    /// Omit "lead" and "chorus": a role or section can accompany any instrument,
+    /// including a name matched later by the CJK substring table.
     static let tokenKeywords: [(Group, Set<String>)] = [
         (.vocals, ["vocal", "vocals", "vox", "voice", "bgv", "choir", "gesang", "stimme", "voz", "voix",
-                   "chant", "voce", "coro", "chorus"]),
+                   "chant", "voce", "coro"]),
         (.drums, ["drum", "drums", "kick", "snare", "hihat", "hh", "tom", "toms", "overhead", "overheads",
                   "perc", "percussion", "cymbal", "ride", "clap", "schlagzeug", "bateria", "batería",
                   "batterie", "batteria", "caja", "grosse"]),
@@ -57,7 +59,7 @@ enum SessionOrganizePlanner {
         (.guitars, ["guitar", "guitars", "gtr", "gitarre", "guitarra", "guitare", "chitarra"]),
         (.keys, ["piano", "keys", "rhodes", "organ", "epiano", "wurli", "klavier", "orgel", "órgano",
                  "organo", "orgue", "órgão", "teclado", "clavier", "pianoforte"]),
-        (.synths, ["synth", "synths", "pad", "pads", "lead", "arp", "pluck", "sintetizador",
+        (.synths, ["synth", "synths", "pad", "pads", "arp", "pluck", "sintetizador",
                    "synthé", "sintetizzatore"]),
         (.fx, ["fx", "sfx", "riser", "impact", "sweep", "noise", "efecto", "effet", "effetto",
                "efeito", "effekt"]),
