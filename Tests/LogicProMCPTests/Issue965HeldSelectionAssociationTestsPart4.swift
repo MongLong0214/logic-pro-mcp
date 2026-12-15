@@ -3143,6 +3143,7 @@ extension Issue965HeldSelectionAssociationTests {
                             b.setRole(peer, kAXLayoutItemRole as String); b.setChildren(peer, peerChildren)
                             f.routingOtherReplacement = peer
                             b.setChildren(f.mixer, [peer, f.strips[1]])
+                        case "late_disabled": b.setAttribute(stereo, kAXEnabledAttribute as String, false)
                         case "late_empty": b.setChildren(f.strips[1], originalChildren + [extraSend[0]])
                         case "late_document": b.setAttribute(f.window, kAXDocumentAttribute as String, "file:///tmp/Foreign.logicx")
                         case "late_play": b.setAttribute(b.element(1_965_721), kAXValueAttribute as String, 1)
@@ -3172,7 +3173,7 @@ extension Issue965HeldSelectionAssociationTests {
                         #expect(f.routingDestinationPresses == 0)
                         if freshEmpty == "three_empty" { #expect(!f.routingWrongSourcePressed) }
                         if freshEmpty == "expired_pair" { try assertTerminalAssociationRefusal(body) }
-                        if ["unread_mark", "late_empty", "late_document", "late_play", "before_peer"].contains(freshEmpty ?? "") { #expect(f.routingLateScopeInjected) }
+                        if ["unread_mark", "late_empty", "late_disabled", "late_document", "late_play", "before_peer"].contains(freshEmpty ?? "") { #expect(f.routingLateScopeInjected) }
                         return
                     }
                     if ["peer_occupied", "peer_padding_three", "peer_padding_lost", "after_source", "after_mode", "late_target", "boolean_after"].contains(freshEmpty ?? "") {

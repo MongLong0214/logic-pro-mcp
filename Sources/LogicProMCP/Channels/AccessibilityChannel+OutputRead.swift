@@ -2489,6 +2489,14 @@ extension AccessibilityChannel {
                     return (.staleSnapshot,
                         "The protected Send values were not completely read in both samples, or changed, during the final reads; nothing was selected.")
                 }
+                // Action discovery and the population reads can outlast the leaf's
+                // enabled state even when its identity and menu path are unchanged.
+                let enabled: Result<AnyObject?, AXHelpers.AXStatusError> = AXHelpers.getAttributeResult(
+                    item, kAXEnabledAttribute as String, runtime: runtime.ax)
+                guard case .success(.some(let raw)) = enabled, CFGetTypeID(raw) == CFBooleanGetTypeID(),
+                      raw as? Bool == true else {
+                    return (.staleSnapshot, "The Send menu item was no longer confirmed enabled; nothing was selected.")
+                }
                 // (6) The final check does no AX tree traversal and is the last call before the press: request
                 // ownership (in memory), Logic the focused process, one frontmost attribute, the focused element
                 // unchanged, and this popup's own element still answers (one role read; a closed popup does not).
