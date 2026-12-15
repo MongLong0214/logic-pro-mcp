@@ -123,12 +123,22 @@ def decode(source, rate):
     return x
 
 
+def _track_name(name):
+    # SMF text has no charset tag. Latin-1 preserves each byte so a legacy
+    # label on one track cannot prevent decoding UTF-8 on another.
+    try:
+        name = name.encode("latin1").decode("utf-8-sig")
+    except UnicodeDecodeError:
+        pass
+    return unicodedata.normalize("NFC", name)
+
+
 def _tracks(source):
     """Parse supplied alternatives in real time, preserving overlapping voices and tempo events."""
     raw = data(source.path, 8 << 20)
     require(digest(source.path) == source.sha, "input_changed")
     try:
-        smf = mido.MidiFile(file=io.BytesIO(raw), clip=False)
+        smf = mido.MidiFile(file=io.BytesIO(raw), clip=False, charset="latin1")
         require(smf.type in (0, 1) and smf.ticks_per_beat > 0, "unsupported_smf")
         result = defaultdict(list)
         # A tempo map can be on another track. Note ownership remains per track.
@@ -162,7 +172,7 @@ def _tracks(source):
         if isinstance(exc, Refuse):
             raise
         raise Refuse("invalid_midi") from exc
-    return [(smf.tracks[i].name, sorted(rows)) for i, rows in sorted(result.items())]
+    return [(_track_name(smf.tracks[i].name), sorted(rows)) for i, rows in sorted(result.items())]
 
 
 def events(source):

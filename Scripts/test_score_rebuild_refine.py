@@ -382,8 +382,8 @@ class ExportInventoryTests(unittest.TestCase):
             sf.write(path, np.full(8000, .1, "f"), 8000)
         self.song = inventory.collect(self.root / "Mix.wav", stems)
 
-    def write(self, path, tracks):
-        doc = mido.MidiFile(ticks_per_beat=480)
+    def write(self, path, tracks, charset="latin1"):
+        doc = mido.MidiFile(ticks_per_beat=480, charset=charset)
         for name, pitch in tracks:
             track = doc.add_track(name)
             track.append(mido.Message("note_on", note=pitch, velocity=85))
@@ -404,6 +404,23 @@ class ExportInventoryTests(unittest.TestCase):
         self.write(self.parts / "Bass.mid", [("", 40), ("Chorus", 60), ("", 43)])
         notes, = refine.bind(self.song, self.parts).supplied
         self.assertEqual([n.key for n in notes], [40, 43])
+
+    def test_utf8_combined_routes_korean_names_and_excludes_vocal_parts(self):
+        path = self.write(self.root / "Combined.mid",
+                          [("01 보컬", 65), ("02 코러스", 60), ("04 베이스", 43)], "utf-8")
+        self.assertEqual(refine.bind(self.song, path).supplied, ((Note(0, .25, 43, 85),),))
+
+    def test_decomposed_chorus_cannot_enter_numbered_instrument(self):
+        import unicodedata
+
+        chorus = unicodedata.normalize("NFD", "코러스")
+        self.write(self.parts / "Bass.mid", [("", 40), (chorus, 60)], "utf-8")
+        self.assertEqual(refine.bind(self.song, self.parts).supplied, ((Note(0, .25, 40, 85),),))
+
+    def test_legacy_latin_track_name_survives_decoding(self):
+        path = self.write(self.root / "Combined.mid", [("Café Bass", 42)])
+        lanes = inventory.lanes(inventory.File(path, storage.digest(path)))
+        self.assertEqual(list(lanes), ["Café Bass"])
 
     def test_new_part_during_processing_invalidates_the_folder_only(self):
         path = self.write(self.parts / "Bass.mid", [("Bass", 42)])
