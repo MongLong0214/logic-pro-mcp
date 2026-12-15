@@ -569,8 +569,8 @@ enum AXLocalePolicy {
 
     static let newProjectMenuItem = LabelSet(
         canonical: "New",
-        variants: ["신규", "新規", "Neu", "Nuevo", "Nouveau", "Nuovo", "Novo", "新建", "新增"],
-        rationale: "Reveals the New Project chooser, or creates the project directly where Logic skips it. German read 2026-09-12 by aligning the en-US and de-DE navigation-free censuses of that day (#876): 1986 aligned pairs with 13 base and 2 target rows unplaced, and this label's string was read off a de-DE element whose AX role its own name requires."
+        variants: ["신규", "新規", "Neu", "Nuevo", "Nouveau", "Nuovo", "Novo", "新建", "新增", "Nueva"],
+        rationale: "The Spanish File menu title comes from the arrange menu census. Reveals the New Project chooser, or creates the project directly where Logic skips it. German read 2026-09-12 by aligning the en-US and de-DE navigation-free censuses of that day (#876): 1986 aligned pairs with 13 base and 2 target rows unplaced, and this label's string was read off a de-DE element whose AX role its own name requires."
             + " Extended on 2026-09-16 to every locale Logic ships by reading the row Apple keys this control, keyed `#mti` in Apple's own namespace; the strings this label already carried are each one of that row's own values, so nothing measured was dropped and nothing was typed. Checked offline by Scripts/check-labelsets-are-derived.py.",
         derivedFrom: "logic-canon://strings/Contents%2FFrameworks%2FLogic.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/en/New%23mti#value"
     )
@@ -945,8 +945,8 @@ enum AXLocalePolicy {
 
     static let sortTracksByMIDIChannelMenuItem = LabelSet(
         canonical: "MIDI 채널",
-        variants: ["MIDI Channel", "MIDI Channels", "MIDIチャンネル", "MIDI-Kanäle", "Canales MIDI", "Canaux MIDI", "Canali MIDI", "Canais de MIDI", "MIDI 通道", "MIDI 聲道"],
-        rationale: "Measured 2026-09-02 on Korean Logic Pro 12.3 as a Track > Sort Tracks By leaf; no other locale is measured."
+        variants: ["MIDI Channel", "MIDI Channels", "MIDIチャンネル", "MIDI-Kanäle", "Canales MIDI", "Canaux MIDI", "Canali MIDI", "Canais de MIDI", "MIDI 通道", "MIDI 聲道", "MIDI-Kanal", "Canal MIDI", "Canale MIDI", "Canal de MIDI"],
+        rationale: "Measured 2026-09-02 on Korean Logic Pro 12.3 as a Track > Sort Tracks By leaf. The arrange menu census also records singular sort titles in German, Spanish, French, Italian and Brazilian Portuguese."
             + " Extended on 2026-09-16 to every locale Logic ships by reading the row Apple keys this control, keyed `#mti` in Apple's own namespace; the strings this label already carried are each one of that row's own values, so nothing measured was dropped and nothing was typed. Checked offline by Scripts/check-labelsets-are-derived.py. The singular English sort leaf was independently read in the en-US arrange-menu censuses and reconfirmed live 2026-10-09; the plural derived value remains retained.",
         derivedFrom: "logic-canon://strings/Contents%2FFrameworks%2FLogic.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/en/MIDI%20Channels%23mti#value"
     )
@@ -969,8 +969,8 @@ enum AXLocalePolicy {
 
     static let sortTracksByInstrumentNameMenuItem = LabelSet(
         canonical: "악기 이름",
-        variants: ["Instrument Name", "Instrument Names", "音源名", "Instrumentennamen", "Nombres de instrumento", "Noms des instruments", "nomi strumenti", "Nomes dos Instrumentos", "乐器名称", "樂器名稱"],
-        rationale: "Measured 2026-09-02 on Korean Logic Pro 12.3 as a Track > Sort Tracks By leaf; no other locale is measured."
+        variants: ["Instrument Name", "Instrument Names", "音源名", "Instrumentennamen", "Nombres de instrumento", "Noms des instruments", "nomi strumenti", "Nomes dos Instrumentos", "乐器名称", "樂器名稱", "Instrumentname", "Nombre de instrumento", "Nom d’instrument", "Nome strumento", "Nome do instrumento"],
+        rationale: "Measured 2026-09-02 on Korean Logic Pro 12.3 as a Track > Sort Tracks By leaf. The arrange menu census also records singular sort titles in German, Spanish, French, Italian and Brazilian Portuguese."
             + " Extended on 2026-09-16 to every locale Logic ships by reading the row Apple keys this control, keyed `#acc` in Apple's own namespace; the strings this label already carried are each one of that row's own values, so nothing measured was dropped and nothing was typed. Checked offline by Scripts/check-labelsets-are-derived.py. The singular English sort leaf was independently read in the en-US arrange-menu censuses and reconfirmed live 2026-10-09; the plural derived value remains retained.",
         derivedFrom: "logic-canon://strings/Contents%2FFrameworks%2FLogic.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/en/Instrument%20Names%23acc#value"
     )

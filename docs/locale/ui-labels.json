@@ -12,11 +12,11 @@
   "en-US": {"current": 169, "superseded": 12, "unknown_version": 0, "unverified": 0, "derived": 104, "unmeasured": 1, "retired": 1, "not_measured_on_current": 117},
   "ko-KR": {"current": 177, "superseded": 7, "unknown_version": 0, "unverified": 0, "derived": 101, "unmeasured": 1, "retired": 1, "not_measured_on_current": 109},
   "ja-JP": {"current": 163, "superseded": 2, "unknown_version": 0, "unverified": 0, "derived": 118, "unmeasured": 3, "retired": 1, "not_measured_on_current": 123},
-  "de-DE": {"current": 159, "superseded": 3, "unknown_version": 0, "unverified": 0, "derived": 121, "unmeasured": 3, "retired": 1, "not_measured_on_current": 127},
-  "es-ES": {"current": 162, "superseded": 2, "unknown_version": 0, "unverified": 0, "derived": 118, "unmeasured": 4, "retired": 1, "not_measured_on_current": 124},
-  "fr-FR": {"current": 156, "superseded": 1, "unknown_version": 0, "unverified": 0, "derived": 125, "unmeasured": 4, "retired": 1, "not_measured_on_current": 130},
-  "it-IT": {"current": 152, "superseded": 1, "unknown_version": 0, "unverified": 0, "derived": 122, "unmeasured": 11, "retired": 1, "not_measured_on_current": 134},
-  "pt-BR": {"current": 130, "superseded": 0, "unknown_version": 0, "unverified": 0, "derived": 145, "unmeasured": 11, "retired": 1, "not_measured_on_current": 156},
+  "de-DE": {"current": 161, "superseded": 3, "unknown_version": 0, "unverified": 0, "derived": 119, "unmeasured": 3, "retired": 1, "not_measured_on_current": 125},
+  "es-ES": {"current": 165, "superseded": 2, "unknown_version": 0, "unverified": 0, "derived": 115, "unmeasured": 4, "retired": 1, "not_measured_on_current": 121},
+  "fr-FR": {"current": 158, "superseded": 1, "unknown_version": 0, "unverified": 0, "derived": 123, "unmeasured": 4, "retired": 1, "not_measured_on_current": 128},
+  "it-IT": {"current": 154, "superseded": 1, "unknown_version": 0, "unverified": 0, "derived": 120, "unmeasured": 11, "retired": 1, "not_measured_on_current": 132},
+  "pt-BR": {"current": 132, "superseded": 0, "unknown_version": 0, "unverified": 0, "derived": 143, "unmeasured": 11, "retired": 1, "not_measured_on_current": 154},
   "zh-CN": {"current": 167, "superseded": 2, "unknown_version": 0, "unverified": 0, "derived": 113, "unmeasured": 4, "retired": 1, "not_measured_on_current": 119},
   "zh-TW": {"current": 151, "superseded": 2, "unknown_version": 0, "unverified": 0, "derived": 119, "unmeasured": 14, "retired": 1, "not_measured_on_current": 135}
  },
@@ -2695,8 +2695,8 @@
   },
   "newProjectMenuItem": {
    "canonical": "New",
-   "variants": ["신규", "新規", "Neu", "Nuevo", "Nouveau", "Nuovo", "Novo", "新建", "新增"],
-   "rationale": "Reveals the New Project chooser, or creates the project directly where Logic skips it. German read 2026-09-12 by aligning the en-US and de-DE navigation-free censuses of that day (#876): 1986 aligned pairs with 13 base and 2 target rows unplaced, and this label's string was read off a de-DE element whose AX role its own name requires.",
+   "variants": ["신규", "新規", "Neu", "Nuevo", "Nouveau", "Nuovo", "Novo", "新建", "新增", "Nueva"],
+   "rationale": "The Spanish File menu title comes from the arrange menu census. Reveals the New Project chooser, or creates the project directly where Logic skips it. German read 2026-09-12 by aligning the en-US and de-DE navigation-free censuses of that day (#876): 1986 aligned pairs with 13 base and 2 target rows unplaced, and this label's string was read off a de-DE element whose AX role its own name requires.",
    "provenance": {
     "신규": {"attribute": "title", "date": "2026-12-12", "host": "Logic Pro 13.0 (7801) on macOS 26.3 (25D125)", "locale": "ko-KR", "logic_build": "7801", "logic_version": "13.0", "match": "exact", "observed": "신규", "record": "2026-12-12-ko-KR-arrange-menus-census", "record_sha256": "a8f8fe2259f513f108667e34e6488b451bebaccbec86397dd25a7bd8f63c7ec4", "role": "AXMenuItem"},
     "新規": {"attribute": "title", "date": "2026-12-12", "host": "Logic Pro 13.0 (7801) on macOS 26.3 (25D125)", "locale": "ja-JP", "logic_build": "7801", "logic_version": "13.0", "match": "exact", "observed": "新規", "record": "2026-12-12-ja-JP-arrange-menus-census", "record_sha256": "33ef00397399a3a6f997095ad025ac677a63ed60015d96f5fd9dad029b96bed2", "role": "AXMenuItem"},
@@ -2705,19 +2705,19 @@
     "Nuovo": {"attribute": "title", "date": "2026-12-12", "host": "Logic Pro 13.0 (7801) on macOS 26.3 (25D125)", "locale": "it-IT", "logic_build": "7801", "logic_version": "13.0", "match": "exact", "observed": "Nuovo", "record": "2026-12-12-it-IT-arrange-menus-census", "record_sha256": "8be4a64c6993be930876f03f4c89ec0e87f387dbcd7c3e756ffd38e4d9391f4f", "role": "AXMenuItem"},
     "Novo": {"attribute": "title", "date": "2026-12-12", "host": "Logic Pro 13.0 (7801) on macOS 26.3 (25D125)", "locale": "pt-BR", "logic_build": "7801", "logic_version": "13.0", "match": "exact", "observed": "Novo", "record": "2026-12-12-pt-BR-arrange-menus-census", "record_sha256": "aae732123475ed358bef4ad4978c8d7a9317387239f994e93ed608ad497a5e52", "role": "AXMenuItem"},
     "新建": {"attribute": "title", "date": "2026-12-12", "host": "Logic Pro 13.0 (7801) on macOS 26.3 (25D125)", "locale": "zh-CN", "logic_build": "7801", "logic_version": "13.0", "match": "exact", "observed": "新建", "record": "2026-12-12-zh-CN-arrange-menus-census", "record_sha256": "abfd346c91a124547dbe51e2ce9a2a45e09e7e94c51fe600c34f69edf1322806", "role": "AXMenuItem"},
-    "新增": {"attribute": "title", "date": "2026-12-12", "host": "Logic Pro 13.0 (7801) on macOS 26.3 (25D125)", "locale": "zh-TW", "logic_build": "7801", "logic_version": "13.0", "match": "exact", "observed": "新增", "record": "2026-12-12-zh-TW-arrange-menus-census", "record_sha256": "c3ae772bd6af5a72fc8bd16722ebb559cd24098def03baab9f800a0d347c9fe2", "role": "AXMenuItem"}
+    "新增": {"attribute": "title", "date": "2026-12-12", "host": "Logic Pro 13.0 (7801) on macOS 26.3 (25D125)", "locale": "zh-TW", "logic_build": "7801", "logic_version": "13.0", "match": "exact", "observed": "新增", "record": "2026-12-12-zh-TW-arrange-menus-census", "record_sha256": "c3ae772bd6af5a72fc8bd16722ebb559cd24098def03baab9f800a0d347c9fe2", "role": "AXMenuItem"},
+    "Nueva": {"attribute": "title", "date": "2026-12-12", "host": "Logic Pro 13.0 (7801) on macOS 26.3 (25D125)", "locale": "es-ES", "logic_build": "7801", "logic_version": "13.0", "match": "exact", "observed": "Nueva", "record": "2026-12-12-es-ES-arrange-menus-census", "record_sha256": "07373a648ab908fa4359fbcb1822f7b798c0251075acab4c3fd3ab10c0fb1ebd", "role": "AXMenuItem"}
    },
    "roles": ["AXMenuItem"],
    "match": "exact",
-   "coverage": {"en-US": "measured", "ko-KR": "measured", "ja-JP": "measured", "de-DE": "measured", "es-ES": "derived", "fr-FR": "measured", "it-IT": "measured", "pt-BR": "measured", "zh-CN": "measured", "zh-TW": "measured"},
+   "coverage": {"en-US": "measured", "ko-KR": "measured", "ja-JP": "measured", "de-DE": "measured", "es-ES": "measured", "fr-FR": "measured", "it-IT": "measured", "pt-BR": "measured", "zh-CN": "measured", "zh-TW": "measured"},
    "coverage_records": {"en-US": "2026-12-12-en-US-arrange-menus-census"},
    "coverage_roles": {"en-US": "AXMenuItem"},
    "coverage_attributes": {"en-US": "title"},
    "coverage_logic_version": {"en-US": "13.0"},
    "coverage_logic_build": {"en-US": "7801"},
    "coverage_record_sha256": {"en-US": "40eebb526fd2656cb191627970efd58d183352c3398af000aebed18b41477549"},
-   "coverage_derived": {"es-ES": "niblabels:es:ships_up_to_case:Nuevo"},
-   "coverage_currency": {"en-US": "current", "ko-KR": "current", "ja-JP": "current", "de-DE": "current", "fr-FR": "current", "it-IT": "current", "pt-BR": "current", "zh-CN": "current", "zh-TW": "current"}
+   "coverage_currency": {"en-US": "current", "ko-KR": "current", "ja-JP": "current", "de-DE": "current", "es-ES": "current", "fr-FR": "current", "it-IT": "current", "pt-BR": "current", "zh-CN": "current", "zh-TW": "current"}
   },
   "newSessionPlayerTrackMenuItem": {
    "canonical": "New Session Player SI Track…",
@@ -4189,47 +4189,54 @@
   },
   "sortTracksByInstrumentNameMenuItem": {
    "canonical": "악기 이름",
-   "variants": ["Instrument Name", "Instrument Names", "音源名", "Instrumentennamen", "Nombres de instrumento", "Noms des instruments", "nomi strumenti", "Nomes dos Instrumentos", "乐器名称", "樂器名稱"],
-   "rationale": "Measured 2026-09-02 on Korean Logic Pro 12.3 as a Track > Sort Tracks By leaf; no other locale is measured.",
+   "variants": ["Instrument Name", "Instrument Names", "音源名", "Instrumentennamen", "Nombres de instrumento", "Noms des instruments", "nomi strumenti", "Nomes dos Instrumentos", "乐器名称", "樂器名稱", "Instrumentname", "Nombre de instrumento", "Nom d’instrument", "Nome strumento", "Nome do instrumento"],
+   "rationale": "Measured 2026-09-02 on Korean Logic Pro 12.3 as a Track > Sort Tracks By leaf. The arrange menu census also records singular sort titles in German, Spanish, French, Italian and Brazilian Portuguese.",
    "provenance": {
     "Instrument Name": {"attribute": "title", "date": "2026-12-12", "host": "Logic Pro 13.0 (7801) on macOS 26.3 (25D125)", "locale": "en-US", "logic_build": "7801", "logic_version": "13.0", "match": "exact", "observed": "Instrument Name", "record": "2026-12-12-en-US-arrange-menus-census", "record_sha256": "40eebb526fd2656cb191627970efd58d183352c3398af000aebed18b41477549", "role": "AXMenuItem"},
     "音源名": {"attribute": "title", "date": "2026-12-12", "host": "Logic Pro 13.0 (7801) on macOS 26.3 (25D125)", "locale": "ja-JP", "logic_build": "7801", "logic_version": "13.0", "match": "exact", "observed": "音源名", "record": "2026-12-12-ja-JP-arrange-menus-census", "record_sha256": "33ef00397399a3a6f997095ad025ac677a63ed60015d96f5fd9dad029b96bed2", "role": "AXMenuItem"},
     "乐器名称": {"attribute": "title", "date": "2026-12-12", "host": "Logic Pro 13.0 (7801) on macOS 26.3 (25D125)", "locale": "zh-CN", "logic_build": "7801", "logic_version": "13.0", "match": "exact", "observed": "乐器名称", "record": "2026-12-12-zh-CN-arrange-menus-census", "record_sha256": "abfd346c91a124547dbe51e2ce9a2a45e09e7e94c51fe600c34f69edf1322806", "role": "AXMenuItem"},
-    "樂器名稱": {"attribute": "title", "date": "2026-12-12", "host": "Logic Pro 13.0 (7801) on macOS 26.3 (25D125)", "locale": "zh-TW", "logic_build": "7801", "logic_version": "13.0", "match": "exact", "observed": "樂器名稱", "record": "2026-12-12-zh-TW-arrange-menus-census", "record_sha256": "c3ae772bd6af5a72fc8bd16722ebb559cd24098def03baab9f800a0d347c9fe2", "role": "AXMenuItem"}
+    "樂器名稱": {"attribute": "title", "date": "2026-12-12", "host": "Logic Pro 13.0 (7801) on macOS 26.3 (25D125)", "locale": "zh-TW", "logic_build": "7801", "logic_version": "13.0", "match": "exact", "observed": "樂器名稱", "record": "2026-12-12-zh-TW-arrange-menus-census", "record_sha256": "c3ae772bd6af5a72fc8bd16722ebb559cd24098def03baab9f800a0d347c9fe2", "role": "AXMenuItem"},
+    "Instrumentname": {"attribute": "title", "date": "2026-12-12", "host": "Logic Pro 13.0 (7801) on macOS 26.3 (25D125)", "locale": "de-DE", "logic_build": "7801", "logic_version": "13.0", "match": "exact", "observed": "Instrumentname", "record": "2026-12-12-de-DE-arrange-menus-census", "record_sha256": "7eabd84cd3fc026aafdb020743b6d4e98623b2a3f30f71a7b450018f0a0a2fbe", "role": "AXMenuItem"},
+    "Nombre de instrumento": {"attribute": "title", "date": "2026-12-12", "host": "Logic Pro 13.0 (7801) on macOS 26.3 (25D125)", "locale": "es-ES", "logic_build": "7801", "logic_version": "13.0", "match": "exact", "observed": "Nombre de instrumento", "record": "2026-12-12-es-ES-arrange-menus-census", "record_sha256": "07373a648ab908fa4359fbcb1822f7b798c0251075acab4c3fd3ab10c0fb1ebd", "role": "AXMenuItem"},
+    "Nom d’instrument": {"attribute": "title", "date": "2026-12-12", "host": "Logic Pro 13.0 (7801) on macOS 26.3 (25D125)", "locale": "fr-FR", "logic_build": "7801", "logic_version": "13.0", "match": "exact", "observed": "Nom d’instrument", "record": "2026-12-12-fr-FR-arrange-menus-census", "record_sha256": "95899244659bd8242d5d6df3cbd8e9349d23f78bf80039458ceceaa995928560", "role": "AXMenuItem"},
+    "Nome strumento": {"attribute": "title", "date": "2026-12-12", "host": "Logic Pro 13.0 (7801) on macOS 26.3 (25D125)", "locale": "it-IT", "logic_build": "7801", "logic_version": "13.0", "match": "exact", "observed": "Nome strumento", "record": "2026-12-12-it-IT-arrange-menus-census", "record_sha256": "8be4a64c6993be930876f03f4c89ec0e87f387dbcd7c3e756ffd38e4d9391f4f", "role": "AXMenuItem"},
+    "Nome do instrumento": {"attribute": "title", "date": "2026-12-12", "host": "Logic Pro 13.0 (7801) on macOS 26.3 (25D125)", "locale": "pt-BR", "logic_build": "7801", "logic_version": "13.0", "match": "exact", "observed": "Nome do instrumento", "record": "2026-12-12-pt-BR-arrange-menus-census", "record_sha256": "aae732123475ed358bef4ad4978c8d7a9317387239f994e93ed608ad497a5e52", "role": "AXMenuItem"}
    },
    "roles": ["AXMenuItem"],
    "match": "exact",
-   "coverage": {"en-US": "measured", "ko-KR": "measured", "ja-JP": "measured", "de-DE": "derived", "es-ES": "derived", "fr-FR": "derived", "it-IT": "derived", "pt-BR": "derived", "zh-CN": "measured", "zh-TW": "measured"},
+   "coverage": {"en-US": "measured", "ko-KR": "measured", "ja-JP": "measured", "de-DE": "measured", "es-ES": "measured", "fr-FR": "measured", "it-IT": "measured", "pt-BR": "measured", "zh-CN": "measured", "zh-TW": "measured"},
    "coverage_records": {"ko-KR": "2026-12-12-ko-KR-arrange-menus-census"},
    "coverage_roles": {"ko-KR": "AXMenuItem"},
    "coverage_attributes": {"ko-KR": "title"},
    "coverage_logic_version": {"ko-KR": "13.0"},
    "coverage_logic_build": {"ko-KR": "7801"},
    "coverage_record_sha256": {"ko-KR": "a8f8fe2259f513f108667e34e6488b451bebaccbec86397dd25a7bd8f63c7ec4"},
-   "coverage_derived": {"de-DE": "strings:de:ships_up_to_case:Instrumentennamen", "es-ES": "strings:es:ships_up_to_case:Nombres de instrumento", "fr-FR": "strings:fr:ships_up_to_case:Noms des instruments", "it-IT": "strings:it:ships_up_to_case:nomi strumenti", "pt-BR": "strings:pt:ships_up_to_case:Nomes dos Instrumentos"},
-   "coverage_currency": {"en-US": "current", "ko-KR": "current", "ja-JP": "current", "zh-CN": "current", "zh-TW": "current"}
+   "coverage_currency": {"en-US": "current", "ko-KR": "current", "ja-JP": "current", "de-DE": "current", "es-ES": "current", "fr-FR": "current", "it-IT": "current", "pt-BR": "current", "zh-CN": "current", "zh-TW": "current"}
   },
   "sortTracksByMIDIChannelMenuItem": {
    "canonical": "MIDI 채널",
-   "variants": ["MIDI Channel", "MIDI Channels", "MIDIチャンネル", "MIDI-Kanäle", "Canales MIDI", "Canaux MIDI", "Canali MIDI", "Canais de MIDI", "MIDI 通道", "MIDI 聲道"],
-   "rationale": "Measured 2026-09-02 on Korean Logic Pro 12.3 as a Track > Sort Tracks By leaf; no other locale is measured.",
+   "variants": ["MIDI Channel", "MIDI Channels", "MIDIチャンネル", "MIDI-Kanäle", "Canales MIDI", "Canaux MIDI", "Canali MIDI", "Canais de MIDI", "MIDI 通道", "MIDI 聲道", "MIDI-Kanal", "Canal MIDI", "Canale MIDI", "Canal de MIDI"],
+   "rationale": "Measured 2026-09-02 on Korean Logic Pro 12.3 as a Track > Sort Tracks By leaf. The arrange menu census also records singular sort titles in German, Spanish, French, Italian and Brazilian Portuguese.",
    "provenance": {
     "MIDI Channel": {"attribute": "title", "date": "2026-12-12", "host": "Logic Pro 13.0 (7801) on macOS 26.3 (25D125)", "locale": "en-US", "logic_build": "7801", "logic_version": "13.0", "match": "exact", "observed": "MIDI Channel", "record": "2026-12-12-en-US-arrange-menus-census", "record_sha256": "40eebb526fd2656cb191627970efd58d183352c3398af000aebed18b41477549", "role": "AXMenuItem"},
     "MIDIチャンネル": {"attribute": "title", "date": "2026-12-12", "host": "Logic Pro 13.0 (7801) on macOS 26.3 (25D125)", "locale": "ja-JP", "logic_build": "7801", "logic_version": "13.0", "match": "exact", "observed": "MIDIチャンネル", "record": "2026-12-12-ja-JP-arrange-menus-census", "record_sha256": "33ef00397399a3a6f997095ad025ac677a63ed60015d96f5fd9dad029b96bed2", "role": "AXMenuItem"},
     "MIDI 通道": {"attribute": "title", "date": "2026-12-12", "host": "Logic Pro 13.0 (7801) on macOS 26.3 (25D125)", "locale": "zh-CN", "logic_build": "7801", "logic_version": "13.0", "match": "exact", "observed": "MIDI 通道", "record": "2026-12-12-zh-CN-arrange-menus-census", "record_sha256": "abfd346c91a124547dbe51e2ce9a2a45e09e7e94c51fe600c34f69edf1322806", "role": "AXMenuItem"},
-    "MIDI 聲道": {"attribute": "title", "date": "2026-12-12", "host": "Logic Pro 13.0 (7801) on macOS 26.3 (25D125)", "locale": "zh-TW", "logic_build": "7801", "logic_version": "13.0", "match": "exact", "observed": "MIDI 聲道", "record": "2026-12-12-zh-TW-arrange-menus-census", "record_sha256": "c3ae772bd6af5a72fc8bd16722ebb559cd24098def03baab9f800a0d347c9fe2", "role": "AXMenuItem"}
+    "MIDI 聲道": {"attribute": "title", "date": "2026-12-12", "host": "Logic Pro 13.0 (7801) on macOS 26.3 (25D125)", "locale": "zh-TW", "logic_build": "7801", "logic_version": "13.0", "match": "exact", "observed": "MIDI 聲道", "record": "2026-12-12-zh-TW-arrange-menus-census", "record_sha256": "c3ae772bd6af5a72fc8bd16722ebb559cd24098def03baab9f800a0d347c9fe2", "role": "AXMenuItem"},
+    "MIDI-Kanal": {"attribute": "title", "date": "2026-12-12", "host": "Logic Pro 13.0 (7801) on macOS 26.3 (25D125)", "locale": "de-DE", "logic_build": "7801", "logic_version": "13.0", "match": "exact", "observed": "MIDI-Kanal", "record": "2026-12-12-de-DE-arrange-menus-census", "record_sha256": "7eabd84cd3fc026aafdb020743b6d4e98623b2a3f30f71a7b450018f0a0a2fbe", "role": "AXMenuItem"},
+    "Canal MIDI": {"attribute": "title", "date": "2026-12-12", "host": "Logic Pro 13.0 (7801) on macOS 26.3 (25D125)", "locale": "es-ES", "logic_build": "7801", "logic_version": "13.0", "match": "exact", "observed": "Canal MIDI", "record": "2026-12-12-es-ES-arrange-menus-census", "record_sha256": "07373a648ab908fa4359fbcb1822f7b798c0251075acab4c3fd3ab10c0fb1ebd", "role": "AXMenuItem"},
+    "Canale MIDI": {"attribute": "title", "date": "2026-12-12", "host": "Logic Pro 13.0 (7801) on macOS 26.3 (25D125)", "locale": "it-IT", "logic_build": "7801", "logic_version": "13.0", "match": "exact", "observed": "Canale MIDI", "record": "2026-12-12-it-IT-arrange-menus-census", "record_sha256": "8be4a64c6993be930876f03f4c89ec0e87f387dbcd7c3e756ffd38e4d9391f4f", "role": "AXMenuItem"},
+    "Canal de MIDI": {"attribute": "title", "date": "2026-12-12", "host": "Logic Pro 13.0 (7801) on macOS 26.3 (25D125)", "locale": "pt-BR", "logic_build": "7801", "logic_version": "13.0", "match": "exact", "observed": "Canal de MIDI", "record": "2026-12-12-pt-BR-arrange-menus-census", "record_sha256": "aae732123475ed358bef4ad4978c8d7a9317387239f994e93ed608ad497a5e52", "role": "AXMenuItem"}
    },
    "roles": ["AXMenuItem"],
    "match": "exact",
-   "coverage": {"en-US": "measured", "ko-KR": "measured", "ja-JP": "measured", "de-DE": "derived", "es-ES": "derived", "fr-FR": "derived", "it-IT": "derived", "pt-BR": "derived", "zh-CN": "measured", "zh-TW": "measured"},
-   "coverage_records": {"ko-KR": "2026-12-12-ko-KR-arrange-menus-census"},
-   "coverage_roles": {"ko-KR": "AXMenuItem"},
-   "coverage_attributes": {"ko-KR": "title"},
-   "coverage_logic_version": {"ko-KR": "13.0"},
-   "coverage_logic_build": {"ko-KR": "7801"},
-   "coverage_record_sha256": {"ko-KR": "a8f8fe2259f513f108667e34e6488b451bebaccbec86397dd25a7bd8f63c7ec4"},
-   "coverage_derived": {"de-DE": "strings:de:ships_up_to_case:MIDI-Kanäle", "es-ES": "strings:es:ships_up_to_case:Canales MIDI", "fr-FR": "strings:fr:ships_up_to_case:Canaux MIDI", "it-IT": "strings:it:ships_up_to_case:Canali MIDI", "pt-BR": "strings:pt:ships_up_to_case:Canais de MIDI"},
-   "coverage_currency": {"en-US": "current", "ko-KR": "current", "ja-JP": "current", "zh-CN": "current", "zh-TW": "current"}
+   "coverage": {"en-US": "measured", "ko-KR": "measured", "ja-JP": "measured", "de-DE": "measured", "es-ES": "measured", "fr-FR": "measured", "it-IT": "measured", "pt-BR": "measured", "zh-CN": "measured", "zh-TW": "measured"},
+   "coverage_records": {"ko-KR": "2026-12-12-ko-KR-arrange-menus-census", "fr-FR": "2026-12-12-fr-FR-arrange-menus-census"},
+   "coverage_roles": {"ko-KR": "AXMenuItem", "fr-FR": "AXMenuItem"},
+   "coverage_attributes": {"ko-KR": "title", "fr-FR": "title"},
+   "coverage_logic_version": {"ko-KR": "13.0", "fr-FR": "13.0"},
+   "coverage_logic_build": {"ko-KR": "7801", "fr-FR": "7801"},
+   "coverage_record_sha256": {"ko-KR": "a8f8fe2259f513f108667e34e6488b451bebaccbec86397dd25a7bd8f63c7ec4", "fr-FR": "95899244659bd8242d5d6df3cbd8e9349d23f78bf80039458ceceaa995928560"},
+   "coverage_currency": {"en-US": "current", "ko-KR": "current", "ja-JP": "current", "de-DE": "current", "es-ES": "current", "fr-FR": "current", "it-IT": "current", "pt-BR": "current", "zh-CN": "current", "zh-TW": "current"}
   },
   "sortTracksByMenuItem": {
    "canonical": "트랙을 다음으로 정렬",

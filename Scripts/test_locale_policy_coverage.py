@@ -10,6 +10,50 @@ spec.loader.exec_module(guard)
 
 
 class PolicyCoverage(unittest.TestCase):
+    def test_qualified_application_menu_paths_in_each_language(self):
+        root = pathlib.Path(guard.REPO) / "docs"
+        policy = json.loads((root / "locale/ui-labels.json").read_text())
+        names = {key: {guard.normalized(t).casefold() for t in [row["canonical"], *row["variants"]]}
+                 for key, row in policy["labels"].items()}
+        paths = [
+            ("navigateMenuBar", "goToMenuItem"),
+            ("editMenuBar", "moveMenuItem"),
+            ("fileMenuBar", "newProjectMenuItem"),
+            ("fileMenuBar", "exportMenuItem"),
+            ("fileMenuBar", "importMenuItem"),
+            ("trackMenuBar", "deleteTrackMenuItem"),
+            ("viewMenuBar",),
+        ]
+        for command in ("controlSurfaceSetupMenuItem", "controlSurfaceSettingsMenuItem"):
+            paths.append(("applicationMenuBarItem", "controlSurfacesMenuItem", command))
+        for leaf in ("AudioChannel", "CreationDate", "InstrumentName", "MIDIChannel", "OutputChannel"):
+            paths.append(("trackMenuBar", "sortTracksByMenuItem", f"sortTracksBy{leaf}MenuItem"))
+        for locale in policy["supported_locales"]:
+            evidence = root / "observations/evidence" / f"2026-12-12-{locale}-navigation-free.census.jsonl"
+            rows = [json.loads(line) for line in evidence.read_text().splitlines()]
+            self.assertEqual(rows[0]["host"]["locale"], locale)
+            menus = [r for r in rows if r.get("surface") == "arrange.menus"]
+            for path in paths:
+                with self.subTest(locale=locale, path=path):
+                    parent = "AXMenuBar"
+                    for index, key in enumerate(path):
+                        role = "AXMenuItem" if index else "AXMenuBarItem"
+                        hits = [r for r in menus if r["role"] == role
+                                and guard.normalized(r.get("title", "")).casefold() in names[key]
+                                and r["path"] == f"{parent}/{role}[{r['title']}]"]
+                        # Keep both siblings for window verification where the titles coincide.
+                        # The historic Simplified Chinese Setup title also matches Settings.
+                        if key in ("controlSurfaceSetupMenuItem", "controlSurfaceSettingsMenuItem"):
+                            shared = locale in ("ko-KR", "ja-JP", "zh-TW")
+                            legacy = locale == "zh-CN" and key == "controlSurfaceSetupMenuItem"
+                            self.assertEqual(len(hits), 2 if shared or legacy else 1, key)
+                            break
+                        self.assertEqual(len(hits), 1, key)
+                        if key in ("sortTracksByInstrumentNameMenuItem", "sortTracksByMIDIChannelMenuItem",
+                                   "newProjectMenuItem"):
+                            self.assertEqual(policy["labels"][key]["coverage_currency"][locale], "current")
+                        parent = hits[0]["path"] + "/AXMenu"
+
     def test_save_commit_titles_match_each_recorded_panel(self):
         root = pathlib.Path(guard.REPO) / "docs"
         policy = json.loads((root / "locale/ui-labels.json").read_text())
