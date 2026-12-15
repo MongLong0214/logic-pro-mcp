@@ -401,6 +401,73 @@ class RoutingSpecProbeTests(PinnedRoutingRowsTestCase):
         finally:
             spec_probes.controls.select_send_stereo = saved
 
+    def test_routing_rejects_only_frontier_cuts_in_the_mixer(self):
+        probes = spec_probes.live_probes
+        nodes = [{"path": [0, 1], "AXRole": probes.AX_LAYOUT_ITEM, "read_errors": []},
+                 {"path": [0, 1, 0], "AXRole": probes.AX_BUTTON, "AXHelp": "Output",
+                  "AXDescription": "Stereo Output", "read_errors": []}]
+        tree = {"nodes": nodes, "children_read_failures": []}
+        raw = {"labels": {"output": "Output", "input": "Input", "send": "Send"},
+               "walk": {"readable": True, "value": tree}}
+        tree["frontier_truncations"] = [{"path": [1, 1], "children": 1}]
+        self.assertEqual(probes.routing_slots_parse(raw)["read_failures"], 0)
+        tree["frontier_truncations"] = [{"path": [0, 1, 0], "children": 1}]
+        with self.assertRaisesRegex(spec_probes.Unreadable, "read failure"):
+            spec_probes.routing_slots_of({"observation": probes.routing_slots_parse(raw)}, APPLE_ROWS)
+
+    def test_send_setup_requires_complete_walk_and_stable_empty_control(self):
+        controls = spec_probes.controls
+
+        def reading():
+            send = {"path": [1, 2], "help": "Send slot", "description": "Send", "occupied": False}
+            return {"observation": {"readable": True, "mixer_found": True, "read_failures": 0,
+                                    "strips": [{"sends": [send]}]}}
+
+        for select in (controls.select_send_bus, controls.select_send_stereo):
+            for fault in ("initial", "fresh", "occupied", "replaced", "duplicate", "timeout", "clean"):
+                with self.subTest(control=select.__name__, fault=fault):
+                    initial, fresh = reading(), reading()
+                    if fault in ("initial", "fresh"):
+                        (initial if fault == "initial" else fresh)["observation"]["read_failures"] = 1
+                    if fault == "occupied":
+                        fresh["observation"]["strips"][0]["sends"][0]["occupied"] = True
+                    ax, menu = mock.Mock(), mock.Mock()
+                    ax.element_at.return_value = {"element": "slot"}
+                    ax.value.return_value = {"status": 0, "value": "Send slot"}
+                    ax.same.return_value = fault != "replaced"
+                    ax.perform.return_value = menu.perform.return_value = 0
+                    bus = select is controls.select_send_bus
+                    title = "Bus 12" if bus else "Stereo Output"
+                    items = [{"title": title, "enabled": True, "element": "chosen"}]
+                    if fault == "duplicate":
+                        items.append(dict(items[0]))
+                    if bus:
+                        items.append({"title": "Bus 2", "enabled": True, "element": "lower"})
+                    with mock.patch.object(controls.probes, "_single_logic_pid",
+                                           return_value={"readable": True, "value": 123}), \
+                         mock.patch.object(controls.live_locale, "apple_row",
+                                           return_value={"readable": True, "value": "Bus" if bus else title}), \
+                         mock.patch.object(controls.probes, "run", side_effect=[initial, fresh]), \
+                         mock.patch.object(controls.cfbridge, "AX", return_value=ax), \
+                         mock.patch.object(controls, "MENU_WAIT_S", 0), \
+                         mock.patch.object(controls, "_menu_items", return_value=(menu, 1, items),
+                                           side_effect=RuntimeError("no menu") if fault == "timeout" else None), \
+                         mock.patch.object(controls.screen, "settle_to_clean",
+                                           return_value={"final": {"dirt": []}}) as settle:
+                        record = select("en", 0)
+                    if fault in ("clean", "duplicate", "timeout"):
+                        ax.perform.assert_called_once_with("slot", "AXPress")
+                        settle.assert_called_once()
+                    else:
+                        ax.perform.assert_not_called()
+                        settle.assert_not_called()
+                    if fault == "clean":
+                        self.assertEqual(record["selected"], title)
+                        menu.perform.assert_called_once_with("chosen", "AXPress")
+                    else:
+                        self.assertIn("cause", record)
+                        menu.perform.assert_not_called()
+
     def test_stereo_send_control_selects_only_one_exact_localized_menu_row(self):
         selected = []
 
@@ -433,7 +500,8 @@ class RoutingSpecProbeTests(PinnedRoutingRowsTestCase):
             def close(self):
                 pass
 
-        reading = {"t": 1.0, "elapsed_s": 0.1, "observation": {"strips": [
+        reading = {"t": 1.0, "elapsed_s": 0.1, "observation": {
+            "readable": True, "mixer_found": True, "read_failures": 0, "strips": [
             {"sends": []},
             {"sends": [{"path": [1, 2], "help": "Send slot",
                          "description": "Send", "occupied": False}]},
@@ -486,7 +554,8 @@ class RoutingSpecProbeTests(PinnedRoutingRowsTestCase):
             def close(self):
                 pass
 
-        reading = {"t": 1.0, "elapsed_s": 0.1, "observation": {"strips": [
+        reading = {"t": 1.0, "elapsed_s": 0.1, "observation": {
+            "readable": True, "mixer_found": True, "read_failures": 0, "strips": [
             {"sends": []},
             {"sends": [{"path": [1, 2], "help": "Send slot",
                          "description": "Send", "occupied": False}]},
@@ -535,7 +604,8 @@ class RoutingSpecProbeTests(PinnedRoutingRowsTestCase):
         class MenuAX(SlotAX):
             pass
 
-        reading = {"t": 1.0, "elapsed_s": 0.1, "observation": {"strips": [
+        reading = {"t": 1.0, "elapsed_s": 0.1, "observation": {
+            "readable": True, "mixer_found": True, "read_failures": 0, "strips": [
             {"sends": []},
             {"sends": [{"path": [1, 2], "help": "Send slot",
                          "description": "Send", "occupied": False}]},
@@ -578,7 +648,8 @@ class RoutingSpecProbeTests(PinnedRoutingRowsTestCase):
             def close(self):
                 pass
 
-        reading = {"t": 1.0, "elapsed_s": 0.1, "observation": {"strips": [
+        reading = {"t": 1.0, "elapsed_s": 0.1, "observation": {
+            "readable": True, "mixer_found": True, "read_failures": 0, "strips": [
             {"sends": []},
             {"sends": [{"path": [1, 2], "help": "Send slot",
                          "description": "Stereo Output", "occupied": True}]},
@@ -617,12 +688,14 @@ class RoutingSpecProbeTests(PinnedRoutingRowsTestCase):
             def close(self):
                 pass
 
-        initial = {"t": 1.0, "elapsed_s": 0.1, "observation": {"strips": [
+        initial = {"t": 1.0, "elapsed_s": 0.1, "observation": {
+            "readable": True, "mixer_found": True, "read_failures": 0, "strips": [
             {"sends": []},
             {"sends": [{"path": [1, 2], "help": "Send slot",
                          "description": "Send", "occupied": False}]},
         ]}}
-        occupied = {"t": 1.1, "elapsed_s": 0.1, "observation": {"strips": [
+        occupied = {"t": 1.1, "elapsed_s": 0.1, "observation": {
+            "readable": True, "mixer_found": True, "read_failures": 0, "strips": [
             {"sends": []},
             {"sends": [{"path": [1, 2], "help": "Send slot",
                          "description": "Stereo Output", "occupied": True}]},
@@ -670,7 +743,8 @@ class RoutingSpecProbeTests(PinnedRoutingRowsTestCase):
             def close(self):
                 pass
 
-        reading = {"t": 1.0, "elapsed_s": 0.1, "observation": {"strips": [
+        reading = {"t": 1.0, "elapsed_s": 0.1, "observation": {
+            "readable": True, "mixer_found": True, "read_failures": 0, "strips": [
             {"sends": []},
             {"sends": [{"path": [1, 2], "help": "Send slot",
                          "description": "Send", "occupied": False}]},

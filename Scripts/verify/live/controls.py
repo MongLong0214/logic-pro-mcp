@@ -121,91 +121,39 @@ def _menu_items(pid):
 
 
 def select_send_bus(lproj, strip_index):
-    """Press the strip's first send slot and choose the highest-numbered bus. Raw record."""
-    record = {"strip": strip_index}
-    pid = probes._single_logic_pid(None)
-    record["pid"] = pid
-    bus = live_locale.apple_row(lproj, "Bus")
-    record["bus_row"] = bus
-    if not pid["readable"] or not bus["readable"]:
-        record["cause"] = "no single Logic pid, or Apple's Bus row did not resolve"
-        return record
-    before = probes.run("routing_slots_ax", {"lproj": lproj})
-    record["before"] = {k: before.get(k) for k in ("t", "elapsed_s")}
-    observation = before.get("observation") or {}
-    strips = observation.get("strips") or []
-    if strip_index >= len(strips) or not strips[strip_index]["sends"]:
-        record["cause"] = "the strip or its send slot is not in the probe's reading"
-        return record
-    send = strips[strip_index]["sends"][0]
-    record["send_slot"] = {k: send.get(k) for k in ("description", "help", "path", "occupied")}
-    ax = cfbridge.AX(pid["value"])
-    try:
-        found = ax.element_at(send["path"])
-        if found["element"] is None:
-            record["cause"] = "the send slot's path no longer resolves"
-            record["resolve"] = {k: found[k] for k in found if k != "element"}
-            return record
-        help_text, _ = cfbridge.text_of(ax.value(found["element"], "AXHelp"))
-        if help_text != send["help"]:
-            record["cause"] = "the element at the path is not the send slot the probe read"
-            record["help_at_path"] = help_text
-            return record
-        started = obs.now()
-        record["press"] = {"status": ax.perform(found["element"], "AXPress"),
-                           "elapsed_s": obs.now() - started}
-    finally:
-        ax.close()
-
-    pattern = re.compile(re.escape(bus["value"]) + r"\s*([0-9]+)")
-    sessions = []
-
-    def bus_items():
-        session, menus, items = _menu_items(pid["value"])
-        sessions.append(session)
-        numbered = [(int(m.group(1)), item) for item in items if item["enabled"] is True
-                    for m in [pattern.fullmatch(item["title"] or "")] if m]
-        return {"menus": menus, "items": len(items), "numbered": numbered} if numbered else None
-
-    try:
-        waited = obs.wait_until(bus_items, MENU_WAIT_S, interval_s=0.5)
-        record["menu_wait"] = {k: waited[k] for k in ("timed_out", "elapsed_s", "polls")}
-        found_menu = waited["last"]
-        if not found_menu:
-            record["cause"] = "no enabled bus item appeared in an open menu"
-            return record
-        highest = max(number for number, _ in found_menu["numbered"])
-        chosen = [item for number, item in found_menu["numbered"] if number == highest]
-        record["menu"] = {"menus": found_menu["menus"], "items": found_menu["items"],
-                          "bus_items": len(found_menu["numbered"]), "highest": highest,
-                          "titled_highest": len(chosen)}
-        if len(chosen) != 1:
-            record["cause"] = "the highest bus title is not unique; a pick would be a guess"
-            return record
-        record["selected"] = chosen[0]["title"]
-        record["select_status"] = sessions[-1].perform(chosen[0]["element"], "AXPress")
-    finally:
-        for session in sessions:
-            session.close()
-    record["settle"] = screen.settle_to_clean(timeout_s=8.0)
-    return record
+    """Choose the unique highest numbered Bus on the fixture's empty Send."""
+    return _select_send(lproj, strip_index, bus=True)
 
 
 def select_send_stereo(lproj, strip_index):
-    """Press the strip's first send slot and choose Apple's exact Stereo Output row."""
+    """Choose the exact Stereo Output row on the fixture's empty Send."""
+    return _select_send(lproj, strip_index, bus=False)
+
+
+def _complete_mixer(observation):
+    failures = observation.get("read_failures")
+    return (observation.get("readable") is True and observation.get("mixer_found") is True
+            and type(failures) is int and failures == 0)
+
+
+def _select_send(lproj, strip_index, *, bus):
     record = {"strip": strip_index}
     pid = probes._single_logic_pid(None)
     record["pid"] = pid
-    stereo = live_locale.apple_row(lproj, "Stereo Output")
-    record["stereo_row"] = stereo
-    if not pid["readable"] or not stereo["readable"]:
-        record["cause"] = "no single Logic pid, or Apple's Stereo Output row did not resolve"
+    label = "Bus" if bus else "Stereo Output"
+    row = live_locale.apple_row(lproj, label)
+    record["bus_row" if bus else "stereo_row"] = row
+    if not pid["readable"] or not row["readable"]:
+        record["cause"] = f"no single Logic pid, or Apple's {label} row did not resolve"
         return record
     before = probes.run("routing_slots_ax", {"lproj": lproj})
     record["before"] = {k: before.get(k) for k in ("t", "elapsed_s")}
     observation = before.get("observation") or {}
     strips = observation.get("strips") or []
-    if strip_index >= len(strips) or not strips[strip_index]["sends"]:
+    if not _complete_mixer(observation):
+        record["cause"] = "the initial Mixer walk is incomplete"
+        return record
+    if type(strip_index) is not int or not 0 <= strip_index < len(strips) or not strips[strip_index]["sends"]:
         record["cause"] = "the strip or its send slot is not in the probe's reading"
         return record
     sends = strips[strip_index]["sends"]
@@ -233,6 +181,9 @@ def select_send_stereo(lproj, strip_index):
         fresh_observation = fresh.get("observation") or {}
         fresh_strips = fresh_observation.get("strips") or []
         record["pre_press"] = {k: fresh.get(k) for k in ("t", "elapsed_s")}
+        if not _complete_mixer(fresh_observation):
+            record["cause"] = "the pre-press Mixer walk is incomplete"
+            return record
         if len(fresh_strips) != len(strips) or strip_index >= len(fresh_strips):
             record["cause"] = "the pre-press routing walk no longer has the same strip membership"
             return record
@@ -272,25 +223,34 @@ def select_send_stereo(lproj, strip_index):
         ax.close()
         ax = None
 
-        def stereo_items():
+        pattern = re.compile(re.escape(row["value"]) + r"\s*([0-9]+)") if bus else None
+
+        def destination_items():
             session, menus, items = _menu_items(pid["value"])
             sessions.append(session)
-            matching = [item for item in items
-                        if item["enabled"] is True and item["title"] == stereo["value"]]
-            return ({"menus": menus, "items": len(items), "matching": matching}
-                    if matching else None)
+            enabled = [item for item in items if item["enabled"] is True]
+            summary = {"menus": menus, "items": len(items)}
+            if bus:
+                numbered = [(int(m.group(1)), item) for item in enabled
+                            for m in [pattern.fullmatch(item["title"] or "")] if m]
+                if not numbered:
+                    return None
+                highest = max(number for number, _ in numbered)
+                matching = [item for number, item in numbered if number == highest]
+                summary.update(bus_items=len(numbered), highest=highest, titled_highest=len(matching))
+            else:
+                matching = [item for item in enabled if item["title"] == row["value"]]
+                summary["stereo_items"] = len(matching)
+            return (summary, matching) if matching else None
 
-        waited = obs.wait_until(stereo_items, MENU_WAIT_S, interval_s=0.5)
+        waited = obs.wait_until(destination_items, MENU_WAIT_S, interval_s=0.5)
         record["menu_wait"] = {k: waited[k] for k in ("timed_out", "elapsed_s", "polls")}
-        found_menu = waited["last"]
-        if not isinstance(found_menu, dict) or "matching" not in found_menu:
-            record["cause"] = "no enabled Stereo Output item appeared in an open menu"
+        if waited["timed_out"] or not waited["last"]:
+            record["cause"] = f"no enabled {label} item appeared in an open menu"
             return record
-        chosen = found_menu["matching"]
-        record["menu"] = {"menus": found_menu["menus"], "items": found_menu["items"],
-                          "stereo_items": len(chosen)}
+        record["menu"], chosen = waited["last"]
         if len(chosen) != 1:
-            record["cause"] = "the Stereo Output title is not unique; a pick would be a guess"
+            record["cause"] = f"the {label} title is not unique; a pick would be a guess"
             return record
         record["selected"] = chosen[0]["title"]
         record["select_status"] = sessions[-1].perform(chosen[0]["element"], "AXPress")

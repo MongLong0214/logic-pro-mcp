@@ -359,7 +359,12 @@ def routing_slots_parse(raw):
                 "raw": raw}
     mixer = containers[0]
     prefix = mixer["path"]
-    failures = [f for f in tree["children_read_failures"]
+    # A depth cutoff can hide a Send just as a failed child read can. Other
+    # windows outside the chosen Mixer do not affect this strip inventory.
+    frontier = tree.get("frontier_truncations")
+    if not isinstance(frontier, list):
+        return {"readable": False, "cause": "unknown Mixer walk frontier", "raw": raw}
+    failures = [f for f in tree["children_read_failures"] + frontier
                 if f.get("path", [])[:len(prefix)] == prefix or not f.get("path")]
     return {"readable": True, "mixer_found": True, "mixer_path": prefix, "containers": summary,
             "strips": mixer["strips"],
