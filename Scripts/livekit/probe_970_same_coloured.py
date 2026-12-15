@@ -107,12 +107,17 @@ class Fixture:
                 and Path(unquote(document.path)).resolve() == self.path, "wrong fixture")
         self.check_focus()
 
+    def inventory_role(self, element):
+        role = self.ax.value(element, "AXRole")
+        require(isinstance(role, str) and role, "unreadable role in fixture inventory")
+        return role
+
     def items(self, rail):
-        return [e for e in self.ax.children(rail) if self.ax.value(e, "AXRole") == "AXLayoutItem"]
+        return [e for e in self.ax.children(rail) if self.inventory_role(e) == "AXLayoutItem"]
 
     def inventory(self):
         rows = self.items(self.rail)
-        require(len(rows) == 4 and not any(self.ax.value(c, "AXRole") == "AXDisclosureTriangle"
+        require(len(rows) == 4 and not any(self.inventory_role(c) == "AXDisclosureTriangle"
                 for row in rows for c in self.ax.children(row)), "expected a flat fixture")
         return rows, self.items(self.mixer)
 

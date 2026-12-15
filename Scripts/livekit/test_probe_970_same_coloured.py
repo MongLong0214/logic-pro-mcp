@@ -160,6 +160,17 @@ class AdapterTests(unittest.TestCase):
         self.assertEqual(self.fx.ax.set.call_count, 9)
         self.fx.ax.set.assert_called_with("mixer", "AXSelectedChildren", [12])
 
+    def test_unreadable_child_cannot_hide_a_header_strip_or_disclosure(self):
+        with patch.object(probe, "blocking_modal", return_value=None), patch.object(probe.time, "sleep"):
+            for parent in ("rail", "mixer", 0):
+                with self.subTest(parent=parent), patch.dict(self.children, {
+                        parent: ["unknown", *self.children[parent]]}):
+                    self.select_rows(2)
+                    self.fx.ax.set.reset_mock()
+                    with self.assertRaisesRegex(ProbeError, "unreadable role"):
+                        self.fx.select(0, expected=(2,))
+                    self.fx.ax.set.assert_not_called()
+
     def test_group_selection_must_match_mixer_before_replacing_it(self):
         fx = self.fx
         with patch.object(probe, "blocking_modal", return_value=None), patch.object(probe.time, "sleep"):
