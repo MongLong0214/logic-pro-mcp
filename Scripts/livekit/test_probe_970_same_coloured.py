@@ -158,6 +158,27 @@ class AdapterTests(unittest.TestCase):
         self.assertEqual(self.fx.ax.set.call_count, 9)
         self.fx.ax.set.assert_called_with("mixer", "AXSelectedChildren", [12])
 
+    def test_project_switch_during_final_reads_prevents_input(self):
+        fx = self.fx
+        for trigger, action in (((33, "AXValue"), lambda: fx.select(0)),
+                                (("same", "AXEnabled"), lambda: fx.same_coloured(2))):
+            with self.subTest(trigger=trigger), patch.object(probe, "blocking_modal", return_value=None), \
+                    patch.object(probe.time, "sleep"):
+                self.values["window", "AXDocument"] = fx.path.as_uri()
+                self.select_rows(2)
+                fx.ax.reset_mock()
+
+                def read(element, name):
+                    if (element, name) == trigger:
+                        self.values["window", "AXDocument"] = (fx.path / "Other.logicx").as_uri()
+                    return self.values.get((element, name))
+
+                fx.ax.value.side_effect = read
+                with self.assertRaisesRegex(ProbeError, "wrong fixture"):
+                    action()
+                fx.ax.set.assert_not_called()
+                fx.ax.perform.assert_not_called()
+
     def test_lost_custody_after_menu_press_blocks_restoration(self):
         for change in (*self.modal_results, "focus"):
             message = "editing focus" if change == "focus" else "incomplete sheet search"

@@ -69,6 +69,25 @@ class ColourCheck(unittest.TestCase):
                 verify(START, replace(END, target=replace(END.target, owner=changed),
                                       target_image=replace(image, owner=changed)), CHECK)
 
+    def test_reselected_target_stays_distinct_from_the_original_sample(self):
+        # The initial sample is 206. A one-level shift after deselection
+        # brings 213 back within the six-level uncertainty band.
+        changed = (213, 53, 77)
+        after = frame(20, changed, changed, A.track)
+        stable = frame(30, changed, changed, B.track)
+        self.assertEqual(verify(START, after, stable)[1], changed)
+        with self.assertRaisesRegex(ValueError, "no stable colour change"):
+            verify(START, after, frame(30, changed, (212, 53, 77), B.track))
+
+    def test_control_stays_stable_between_after_and_reselection(self):
+        # Both 76 and 80 are within three of the original sample (79),
+        # but selecting the control must not move its sample by four.
+        after = replace(END, control_image=crop(B, 20, (76, 95, 229)))
+        self.assertEqual(verify(START, after, CHECK), verify(START, END, CHECK))
+        drift = replace(CHECK, control_image=crop(B, 30, (80, 95, 229)))
+        with self.assertRaisesRegex(ValueError, "changed or indistinguishable control"):
+            verify(START, after, drift)
+
     def test_control_and_selection_must_be_independent(self):
         for bad in (replace(CHECK, selected=A.track), frame(30, RED, RED, B.track),
                     frame(20, GREEN, GREEN, B.track),

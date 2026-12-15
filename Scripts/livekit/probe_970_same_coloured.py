@@ -166,6 +166,8 @@ class Fixture:
 
     def select(self, index):
         self.check_binding()
+        # Inventory and name reads can outlive the focused project.
+        self.check_window()
         require(self.ax.set(self.mixer, "AXSelectedChildren", [self.strips[index]]) == 0,
                 "selection setter failed")
         time.sleep(0.5)
@@ -180,8 +182,9 @@ class Fixture:
         item, = [e for e in self.ax.children(menu)
                  if self.ax.value(e, "AXTitle") in ("Same-Colored", "동일한 색상")]
         require(self.selection() == (seed,), "selection changed during menu lookup")
-        require(self.ax.value(item, "AXEnabled") and self.ax.perform(item, "AXPress") == 0,
-                "Same-Colored not available")
+        require(self.ax.value(item, "AXEnabled"), "Same-Colored not available")
+        self.check_window()
+        require(self.ax.perform(item, "AXPress") == 0, "Same-Colored not available")
         time.sleep(0.5)
 
 

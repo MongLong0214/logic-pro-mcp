@@ -112,10 +112,11 @@ def verify(before, after, reselected):
         previous_end = max(pair.target.end_ns, pair.control.end_ns)
         require(pair.control.rgb == before.control.rgb and distance(target, control) > 6
                 and distance(pair.target.rgb, pair.control.rgb) > 6
-                and (not samples or distance(control, samples[0][1]) <= 3),
+                and all(distance(control, prior) <= 3 for _, prior in samples),
                 "changed or indistinguishable control")
         samples.append((target, control))
-    require(after.target.rgb == reselected.target.rgb and distance(samples[0][0], samples[1][0]) > 6
+    require(after.target.rgb == reselected.target.rgb
+            and all(distance(samples[0][0], target) > 6 for target, _ in samples[1:])
             and distance(before.target.rgb, after.target.rgb) > 6
             and distance(samples[1][0], samples[2][0]) <= 3, "no stable colour change")
     return samples[0][0], samples[1][0]
