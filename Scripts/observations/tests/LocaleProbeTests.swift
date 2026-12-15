@@ -15,6 +15,11 @@ struct LocaleProbeTests {
         actionTests()
         menuInventoryTests()
         childReadTests()
+        precondition(LogicProbeIdentity.windowReadFailure(.apiDisabled) == "Accessibility access is disabled for the probe")
+        // A timeout or malformed success must not send the caller looking for a permission change.
+        for status in [AXError.cannotComplete, .failure, .success] {
+            precondition(LogicProbeIdentity.windowReadFailure(status) == "Cannot inspect the open project")
+        }
         embeddedMenuContentTests()
         try surfaceTests()
         traversalIdentifiers()
