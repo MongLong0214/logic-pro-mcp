@@ -278,6 +278,20 @@ class ListTests(unittest.TestCase):
                 with self.assertRaises(RuntimeError):
                     self.capture()
 
+    def test_reassigned_level_during_final_row_invalidates_the_capture(self):
+        original = self.ax.elements
+
+        def elements(item, key):
+            if item == "r3c1" and self.ax.epoch == 2:
+                # The row handles, owner and every displayed value stay the same.
+                cells = self.ax.nodes
+                cells["r0c6"], cells["r1c6"] = cells["r1c6"], cells["r0c6"]
+            return original(item, key)
+
+        self.ax.elements = elements
+        with self.assertRaisesRegex(RuntimeError, "Changing automation level"):
+            self.capture()
+
     def test_shared_level_is_not_independent_point_evidence(self):
         self.ax.nodes["r3c6"] = self.ax.nodes["r0c6"]
         with self.assertRaisesRegex(RuntimeError, "Shared level"):

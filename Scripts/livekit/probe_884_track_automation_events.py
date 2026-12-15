@@ -209,17 +209,23 @@ def observe(ax, project):
                          "raw": raw, "value_settable": settable(level), "lock": flag(cells[0]), "mute": flag(cells[1])})
             require(not any(ax.same(level, prior) for prior in sliders), "Shared level control")
             sliders.append(level)
-        return handles, binding, sliders, {
+        return handles, binding, rows, sliders, {
             "selected_header": 4, "path_matches_header": True, "headers": titles, "events": data
         }
 
     def same_handles(left, right):
         return len(left) == len(right) and all(ax.same(a, b) for a, b in zip(left, right))
 
-    before, binding, levels, first = read()
-    after, repeated, other_levels, second = read()
+    before, binding, _, levels, first = read()
+    after, repeated, rows, other_levels, second = read()
     require(same_handles(before, after) and same_handles(levels, other_levels)
             and binding == repeated and first == second, "Changing automation list")
+    # A row may survive while its value control moves to another point.
+    # Equal displayed levels cannot distinguish that reassignment.
+    for row, level in zip(rows, other_levels):
+        cells = children(row)
+        require(len(cells) == 8 and role(cells[6]) == "AXCell"
+                and ax.same(only(children(cells[6]), "level"), level), "Changing automation level")
     # The second pass samples its owner before reading the rows. A switch
     # during those reads can otherwise leave two identical but stale snapshots.
     final, current, _ = context()
