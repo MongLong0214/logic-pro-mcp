@@ -247,6 +247,38 @@ class EditorTests(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "Changing editor"):
             self.capture()
 
+    def test_repeated_sibling_cannot_stand_in_for_four_headers(self):
+        self.ax.nodes["rail"][-1] = "h2"
+        with self.assertRaises(RuntimeError):
+            self.capture()
+
+    def test_track_identity_must_survive_the_last_control_read(self):
+        for header, label in (("h1", "renamed"), ("h2", "track-one"), ("h3", None)):
+            with self.subTest(header=header, label=label):
+                self.ax = Fixture(self.ax.project)
+                original = self.ax.value
+
+                def read(item, key):
+                    if (item, key) == (header, "AXDescription") and self.ax.reads["mode", "AXEnabled"] == 2:
+                        return {"status": 0, "value": label}
+                    return original(item, key)
+
+                self.ax.value = read
+                with self.assertRaises(RuntimeError):
+                    self.capture()
+
+    def test_replaced_sibling_cannot_keep_the_old_track_census(self):
+        original = self.ax.elements
+
+        def children(item, key):
+            if (item, key) == ("rail", "AXChildren") and self.ax.reads["mode", "AXEnabled"] == 2:
+                return {"status": 0, "elements": ["h1", "new", "h3", "h4"]}
+            return original(item, key)
+
+        self.ax.elements = children
+        with self.assertRaises(RuntimeError):
+            self.capture()
+
     def test_unknown_sibling_label_cannot_establish_uniqueness(self):
         original = self.ax.value
 

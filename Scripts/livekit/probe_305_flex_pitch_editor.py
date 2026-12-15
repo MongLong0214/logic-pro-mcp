@@ -146,10 +146,16 @@ def observe(ax, project, region_name):
                 "Unexpected fixture")
         selected = children_result(ax.elements(rail.item, "AXSelectedChildren"))
         require(selected and len(selected) == 1 and ax.same(selected[0], headers[0]), "Wrong selected track")
-        labels = [value(h, "AXDescription") for h in headers]
-        label = labels[0]
-        require(all(isinstance(name, str) and name.strip() for name in labels)
-                and labels.count(label) == 1, "Ambiguous track")
+        require(not any(ax.same(item, prior) for i, item in enumerate(headers) for prior in headers[:i]),
+                "Repeated track header")
+
+        def unique_track_label():
+            labels = [value(h, "AXDescription") for h in headers]
+            require(all(isinstance(name, str) and name.strip() for name in labels)
+                    and labels.count(labels[0]) == 1, "Ambiguous track")
+            return labels[0]
+
+        label = unique_track_label()
 
         def audio_position(item):
             position, marker, _ = (value(item, "AXHelp") or "").partition("오디오 리전")
@@ -219,11 +225,15 @@ def observe(ax, project, region_name):
                     and value(node.item, "AXDescription") == region_name
                     and audio_position(node.item) == source_position,
                     "Region identity changed during editor observation")
-        for group, first_item in ((rail.item, selected[0]), (tracks[contents].item, source_lane.item)):
-            members = children_result(ax.elements(group, "AXChildren"))
-            require(members and ax.same(members[0], first_item)
-                    and not any(ax.same(child, first_item) for child in members[1:]),
-                    "Changing editor observation on track one")
+        # A sibling can acquire the selected name without moving track one.
+        current_headers = children_result(ax.elements(rail.item, "AXChildren"))
+        require(current_headers and len(current_headers) == len(headers)
+                and all(ax.same(a, b) for a, b in zip(current_headers, headers))
+                and unique_track_label() == label, "Changing editor observation on track one")
+        members = children_result(ax.elements(tracks[contents].item, "AXChildren"))
+        require(members and ax.same(members[0], source_lane.item)
+                and not any(ax.same(child, source_lane.item) for child in members[1:]),
+                "Changing editor observation on track one")
         check_siblings()
         final_selection = children_result(ax.elements(rail.item, "AXSelectedChildren"))
         require(final_selection and len(final_selection) == 1 and ax.same(final_selection[0], selected[0])
