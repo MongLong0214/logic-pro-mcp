@@ -836,10 +836,14 @@ def run_detail(run_id):
 
 
 def native_state(detail):
-    """'exempt' only on affirmative evidence (the native job started and its qualification step was skipped),
-    'required' when that step is going to run, else 'unknown' (a job list without the job is not yet known)."""
+    """Only the workflow's source-smoke verdict can excuse a missing or skipped job."""
     jobs = [job for job in detail["jobs"] if job["name"] == "native-logic-e2e"]
-    if not jobs or jobs[0].get("status") not in ("in_progress", "completed"):
+    if not jobs or jobs[0].get("conclusion") == "skipped":
+        if detail["status"] == "completed" and detail.get("conclusion") == "success" and any(
+                job["name"] == "source-smoke" and job.get("conclusion") == "success" for job in detail["jobs"]):
+            return "exempt"
+        return "unknown"
+    if jobs[0].get("status") not in ("in_progress", "completed"):
         return "unknown"
     steps = [step for step in jobs[0].get("steps", []) if step["name"].startswith("Require successful exact-artifact")]
     return "exempt" if steps and steps[0].get("conclusion") == "skipped" else "required"

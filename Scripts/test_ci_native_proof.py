@@ -401,6 +401,66 @@ git() {
         self.assertEqual(done.returncode, 0, done.stderr)
         self.assertFalse(publisher.post.exists() or (self.root / "live").exists())
 
+    def finish_recovery(self, data, attempt=2):
+        data["run"].update(run_attempt=attempt, status="completed", conclusion="success", updated_at=at(55))
+        data[f"attempt-{attempt}"] = data["run"].copy()
+        page = data["jobs"][0]
+        retries = [dict(job, run_attempt=attempt, conclusion="success", steps=[], runner_id=57)
+                   for job in page["jobs"] if job["conclusion"] != "success"]
+        page["jobs"].extend(retries)
+        page["total_count"] = len(page["jobs"])
+        original = data["statuses"][0]
+        latest = dict(original, id=41, created_at=at(45),
+                      description=original["description"].replace("a=1 ", f"a={attempt} "),
+                      target_url=original["target_url"][:-1] + str(attempt))
+        data["statuses"].insert(0, latest)
+        data["combined"]["statuses"] = [latest]
+
+    def test_completed_capacity_recovery_verifies_read_only(self):
+        publisher = self.publisher()
+        done = publisher.invoke(response="full", reuse="--reuse-only")
+        self.assertEqual(done.returncode, 0, done.stderr)
+        publisher.post.unlink()
+        self.finish_recovery(publisher.data)
+        write(self.root, publisher.data)
+        done = publisher.invoke(reuse="--verify-pass=2")
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertFalse(publisher.post.exists() or (self.root / "live").exists())
+
+    def test_completed_capacity_recovery_rejects_real_failures_and_missing_retries(self):
+        self.finish_recovery(self.data)
+        self.check(self.data, expected=None)
+        for number, name, mutation in (
+                (1, "test-shards (1)", {"runner_id": 57}),
+                (1, "test-shards (0)", {"conclusion": "failure"}),
+                (1, "native-logic-e2e", {"steps": [{"name": "Real failure", "conclusion": "failure"}]}),
+                (2, "native-logic-e2e", {"conclusion": "failure"}),
+                (2, "test-shards (1)", {"conclusion": "failure"}),
+                (2, "test-shards (1)", None)):
+            changed = copy.deepcopy(self.data)
+            page = changed["jobs"][0]
+            job = next(j for j in page["jobs"] if j["run_attempt"] == number and j["name"] == name)
+            if mutation:
+                job.update(mutation)
+            else:
+                page["jobs"].remove(job)
+                page["total_count"] -= 1
+            with self.subTest(number=number, name=name, mutation=mutation), self.assertRaises(ValueError):
+                self.check(changed, expected=None)
+
+    def test_capacity_cancellation_alone_cannot_supply_a_pass(self):
+        with self.assertRaises(ValueError):
+            self.check(self.data, expected=None)
+        self.data["run"].update(status="completed", conclusion="success")
+        with self.assertRaises(ValueError):
+            self.check(self.data, expected=None)
+
+    def test_completed_capacity_recovery_requires_immediate_reissue(self):
+        self.finish_recovery(self.data, attempt=3)
+        write(self.root, self.data)
+        with self.assertRaises(ValueError):
+            proof.check(self.root, self.sha, 7, 3, IMAGE)
+
     def test_carried_receipt_cannot_hide_failed_current_consumer(self):
         data = successful(self.data)
         data["run"].update(status="completed", conclusion="success")

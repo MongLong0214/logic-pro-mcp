@@ -92,6 +92,7 @@ def check_cancellations(pages, run_id, attempt, head, shards):
             continue
         failures = [s["name"] for s in job["steps"] if s["conclusion"] not in ("success", "skipped")]
         require(job["conclusion"] == "failure" and failures == [step], f"unexpected failure in {name}")
+    return jobs
 
 
 def verify_resources(manifest):
@@ -235,12 +236,20 @@ def check(work, sha, run_id, attempt, image, shards=None):
     chain, start = pass_chain(work, run_id, attempt + int(completed))
     prior, original = chain[-1]
     pages = read("jobs")
+    live_attempt = read(f"attempt-{prior}")
+    recovery_jobs = {}
     if shards is not None:
         require(not completed and prior == attempt - 1, "cancellation retry must follow the live attempt")
         check_cancellations(pages, run_id, prior, run["head_sha"], shards)
     else:
         workflow = Path(__file__).resolve().parents[1] / ".github/workflows/ci.yml"
-        required = protected_shards(workflow.read_text(encoding="utf-8")) | {"native-logic-e2e"}
+        matrix = protected_shards(workflow.read_text(encoding="utf-8"))
+        required = matrix | {"native-logic-e2e"}
+        # --reuse-only reissues the live PASS on the very next attempt. Replay
+        # its capacity checks only for that completed, two-receipt recovery.
+        if (completed and [number for number, _ in chain] == [attempt, attempt - 1]
+                and live_attempt["conclusion"] == "failure"):
+            recovery_jobs = check_cancellations(pages, run_id, prior, run["head_sha"], matrix)
         if completed and chain[0][0] != attempt:
             # A carried receipt cannot override a failed job on the completed retry.
             current = attempt_jobs(pages, run_id, attempt, run["head_sha"])
@@ -249,15 +258,18 @@ def check(work, sha, run_id, attempt, image, shards=None):
     # Walk backwards so each attempt must have ended before its successor began.
     boundary = timestamp(run["run_started_at"])
     for number, status in chain:
-        previous = read(f"attempt-{number}")
+        previous = live_attempt if number == prior else read(f"attempt-{number}")
+        cancellation = shards is not None or (bool(recovery_jobs) and number == prior)
         require(previous["id"] == run_id and previous["run_attempt"] == number
                 and previous["event"] == "pull_request" and previous["repository"]["full_name"] == REPO
                 and previous["path"] == ".github/workflows/ci.yml" and previous["head_sha"] == run["head_sha"]
                 and previous["status"] == "completed"
-                and previous["conclusion"] == ("failure" if shards is not None else "success"),
+                and previous["conclusion"] == ("failure" if cancellation else "success"),
                 "unrelated or unsuccessful receipt attempt")
-        if shards is None:
-            jobs = attempt_jobs(pages, run_id, number, run["head_sha"])
+        if not cancellation:
+            # Failed-only retries can omit successful shards. A retried job
+            # overrides its original result, including any new failure.
+            jobs = recovery_jobs | attempt_jobs(pages, run_id, number, run["head_sha"])
             require(required <= jobs.keys() and all(jobs[name]["conclusion"] == "success" for name in required),
                     "native consumer or shards did not succeed")
         began, ended = timestamp(previous["run_started_at"]), timestamp(previous["updated_at"])

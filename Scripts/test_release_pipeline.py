@@ -752,6 +752,26 @@ class LandTests(unittest.TestCase):
             self.assertEqual(P.land(ctx(), 7)[0], "done")
             self.assertEqual(verify.call_args.kwargs, {"verify_attempt": 1})
 
+    def test_completed_source_smoke_skips_native_verification(self):
+        for native in ([], [{"name": "native-logic-e2e", "status": "completed", "conclusion": "skipped"}]):
+            with self.subTest(native=native):
+                world = World(self, [], ci_status="completed", ci_conclusion="success")
+                world.detail = lambda w: {"status": "completed", "conclusion": "success", "jobs": native + [
+                    {"name": "source-smoke", "status": "completed", "conclusion": "success"}]}
+                with mock.patch.object(P, "run_native", return_value=(0, "")) as verify:
+                    self.assertEqual(P.land(ctx(), 7)[0], "done")
+                    verify.assert_not_called()
+
+    def test_whole_job_exemption_requires_successful_smoke_verdict(self):
+        skipped = {"name": "native-logic-e2e", "status": "completed", "conclusion": "skipped",
+                   "steps": [{"name": "Require successful exact-artifact", "conclusion": "skipped"}]}
+        for verdict in ({"name": "build", "conclusion": "success"},
+                        {"name": "source-smoke", "conclusion": "skipped"}):
+            for native in ([], [skipped]):
+                detail = {"status": "completed", "conclusion": "success", "jobs": native + [verdict]}
+                with self.subTest(detail=detail):
+                    self.assertNotEqual(P.native_state(detail), "exempt")
+
     def test_a_run_exempt_from_native_by_affirmative_evidence_does_not_call_the_wrapper(self):
         world = World(self, [])
         world.detail = lambda w: {"status": "in_progress", "conclusion": None, "jobs": [
