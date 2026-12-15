@@ -498,6 +498,42 @@ private func waitUntil(
     #expect(!writeAttempted)
 }
 
+@Test(arguments: [false, true])
+func testStopDuringVerifiedPreflightPreventsFirstSend(restart: Bool) async throws {
+    let gate = BlockingStopProbe()
+    let transport = MockKeyCmdTransport()
+    let channel = MIDIKeyCommandsChannel(transport: transport)
+    let operation = "transport.toggle_metronome"
+    try await channel.start()
+    await channel.recordVerifiedBinding(operation: operation)
+
+    let pending = Task {
+        await channel.executeIfReady(operation: operation, params: [:]) {
+            await gate.blockUntilReleased()
+            return true
+        }
+    }
+    await gate.waitUntilStopCalled()
+    let stop = Task { await channel.stop() }
+    while await channel.isReady(operation: operation) {
+        await Task.yield()
+    }
+    if restart {
+        // A new verification on the same actor cannot revive an older claim.
+        try await channel.start()
+        await channel.recordVerifiedBinding(operation: operation)
+        #expect(await channel.isReady(operation: operation))
+    }
+    gate.unblock()
+    let result = await pending.value
+    await stop.value
+
+    if case .executed = result {
+        Issue.record("A stopped channel claimed an unsent operation")
+    }
+    #expect(await transport.sentBytes.isEmpty)
+}
+
 @Test func testStopDrainsVerifiedExecutionAlreadyInsideFirstSend() async throws {
     let router = ChannelRouter()
     let probe = BlockingStopProbe()

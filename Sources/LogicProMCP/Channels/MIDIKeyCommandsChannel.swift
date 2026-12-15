@@ -24,6 +24,7 @@ actor MIDIKeyCommandsChannel: KeyCmdCCChannel, OperationReadinessProviding {
     private var recordedOperations: Set<String> = []
     private var verifiedOperations: Set<String> = []
     private var stopping = false
+    private var stopGeneration: UInt64 = 0
     private var verifiedExecutionsInFlight = 0
     private var stopWaiters: [CheckedContinuation<Void, Never>] = []
 
@@ -124,6 +125,7 @@ actor MIDIKeyCommandsChannel: KeyCmdCCChannel, OperationReadinessProviding {
 
     func stop() async {
         stopping = true
+        stopGeneration &+= 1
         verifiedOperations.removeAll()
         recordedIdentity = nil
         recordedOperations.removeAll()
@@ -172,7 +174,11 @@ actor MIDIKeyCommandsChannel: KeyCmdCCChannel, OperationReadinessProviding {
         verifiedExecutionsInFlight += 1
         defer { finishVerifiedExecution() }
 
-        guard await beforeExecution() else {
+        // The router callback suspends this actor. A stop revokes unsent
+        // claims even if the channel restarts and verifies the same binding.
+        // Once a press starts, the existing drain still covers its release.
+        let generation = stopGeneration
+        guard await beforeExecution(), generation == stopGeneration, isReady(operation: operation) else {
             return .notReady
         }
         return .executed(await execute(operation: operation, params: params, verified: true))
