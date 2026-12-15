@@ -115,6 +115,7 @@ struct Issue967OwnedAuxLifecycleTests {
         var childFaultDelivered = false
         var focusMenuOnEdit = false
         var expandDuringFocusFootprint = false
+        var deleteWindowChange: String?
         var focusReadAfterEdit = false
         var replacementCreated: AXUIElement?
         var lateLoss: LateLoss?
@@ -771,8 +772,13 @@ struct Issue967OwnedAuxLifecycleTests {
             if CFEqual(element, app), attribute == kAXFocusedUIElementAttribute, editOpen {
                 focusReadAfterEdit = true
             }
-            if CFEqual(element, delete), attribute == kAXEnabledAttribute,
-               focusReadAfterEdit, expandDuringFocusFootprint { selected = [created, original[0]] }
+            if CFEqual(element, delete), attribute == kAXEnabledAttribute, focusReadAfterEdit {
+                if expandDuringFocusFootprint { selected = [created, original[0]] }
+                if let deleteWindowChange {
+                    b.setAttribute(app, deleteWindowChange, b.element(967_499))
+                    self.deleteWindowChange = nil
+                }
+            }
             if CFEqual(element, create), attribute == kAXEnabledAttribute, optionOpen { creatorLeafReady = true }
             if replaceCreatorBeforeDispatch, creatorLeafReady, replacementCreator == nil,
                CFEqual(element, original[1]), attribute == kAXEnabledAttribute {
@@ -2478,6 +2484,23 @@ struct Issue967OwnedAuxLifecycleTests {
             f.b.setAttribute(try #require(f.extraMenuItem), kAXEnabledAttribute, 0)
             #expect(await context.remove(proof).status == .removed)
             #expect(f.deletePresses == 1)
+        }
+    }
+
+    @Test(arguments: [kAXMainWindowAttribute as String, kAXFocusedWindowAttribute as String])
+    func deleteRequiresOriginalWindowAfterCommandRead(attribute: String) async throws {
+        try await owned {
+            let f = Fixture()
+            let context = try f.context(nativeControls: true)
+            let proof = try #require(await context.create().inverse)
+            f.selected = [f.created]
+            f.b.setAttribute(f.app, kAXFocusedUIElementAttribute, f.created)
+            f.deleteWindowChange = attribute
+            let result = await context.remove(proof)
+            #expect(f.deleteWindowChange == nil)
+            #expect(result.status == .residual)
+            #expect(f.deletePresses == 0)
+            #expect(f.editCancelPresses == 1)
         }
     }
 

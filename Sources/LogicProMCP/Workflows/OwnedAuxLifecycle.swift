@@ -1565,7 +1565,8 @@ enum OwnedAuxLifecycle {
             guard proof.owner == owner, let held, let strip = held.created,
                   CFEqual(proof.strip, strip) else { return receipt(.residual) }
             if !deleteIssued {
-                guard permitted(), let current = census(), current.count == bindings.count + 1,
+                guard permitted(), let app = AXLogicProElements.appRoot(runtime: runtime),
+                      let current = census(), current.count == bindings.count + 1,
                       current.contains(where: { CFEqual($0, strip) }), originalsInOrder(current), preserved(),
                       matches(proof.footprint, footprint(strip)), defaults(strip) == acceptedDefaults,
                       focusedOn(strip), AXHelpers.getRole(edit, runtime: runtime.ax) == kAXMenuButtonRole as String,
@@ -1573,8 +1574,8 @@ enum OwnedAuxLifecycle {
                       case .success(let previousChildren) = AXHelpers.childrenResult(edit, runtime: runtime.ax),
                       let outsideMixer, let before,
                       let previousOwnedMenu = ownedMenuExclusion(), previousOwnedMenu.isEmpty,
-                      permitted(), actionContextCurrent(), selectedOnly(strip), actionContextCurrent(),
-                      (try? SessionPopulationObservation.requireOwnedAcquisition()) != nil else { return receipt(.residual, strip: strip) }
+                      permitted(), actionContextCurrent(), selectedOnly(strip),
+                      ownsActionWindow(app), actionContextCurrent() else { return receipt(.residual, strip: strip) }
                 ownedMenu = nil
                 let opened = AXHelpers.performAction(edit, kAXPressAction, runtime: runtime.ax)
                 guard retainOpenedMenu(edit, parent: parent,
@@ -1592,8 +1593,7 @@ enum OwnedAuxLifecycle {
                       // Require the original unique enabled leaf, then recheck its menu and sole target.
                       let finalDelete = leaf(edit, creator: false), CFEqual(finalDelete, delete),
                       let finalMenu = ownedMenuExclusion(), same(finalMenu, decidingMenu),
-                      selectedOnly(strip), actionContextCurrent(),
-                      (try? SessionPopulationObservation.requireOwnedAcquisition()) != nil else { return menuRefusal(.residual, strip: strip) }
+                      selectedOnly(strip), ownsActionWindow(app), actionContextCurrent() else { return menuRefusal(.residual, strip: strip) }
                 deleteIssued = true
                 _ = AXHelpers.performAction(finalDelete, kAXPressAction, runtime: runtime.ax)
             }
