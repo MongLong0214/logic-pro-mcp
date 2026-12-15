@@ -552,25 +552,21 @@ extension AXLogicProElements {
         var sawUnreadMixerContainer = false
         var sawIncompleteAbsence = false
         var remainingNodes = 4096
-        _ = try collectMixerAreaCandidates(
-            root,
-            runtime: runtime,
-            depth: 0,
-            maximumDepth: maximumDepth,
-            ancestorIsInspector: false,
-            ancestorIsMixer: false,
-            parentRequiresNonStripRole: false,
-            leafConstraint: .none,
-            ancestors: [],
-            owners: [],
-            remainingNodes: &remainingNodes,
-            requiresCompleteAbsence: requiresCompleteAbsence,
-            observingExposure: observingExposure,
-            checking: check,
-            into: &candidates,
-            sawUnreadMixerContainer: &sawUnreadMixerContainer,
-            sawIncompleteAbsence: &sawIncompleteAbsence
-        )
+        // Discovery also runs inside the final Send popup ownership check.
+        // Keep one cursor per level on the heap so a deep window cannot exhaust
+        // the worker stack. Resume siblings in AX order after each subtree.
+        var pending = [MixerLevel(children: [root])]
+        while var level = pending.popLast() {
+            guard let element = level.children.popFirst() else { continue }
+            if !level.children.isEmpty { pending.append(level) }
+            if try collectMixerAreaCandidates(
+                element, level: level, runtime: runtime, maximumDepth: maximumDepth,
+                remainingNodes: &remainingNodes, requiresCompleteAbsence: requiresCompleteAbsence,
+                observingExposure: observingExposure, checking: check, into: &candidates,
+                sawUnreadMixerContainer: &sawUnreadMixerContainer, sawIncompleteAbsence: &sawIncompleteAbsence,
+                pending: &pending
+            ) { break }
+        }
         return (candidates, sawUnreadMixerContainer, sawIncompleteAbsence)
     }
 
@@ -578,17 +574,22 @@ extension AXLogicProElements {
         case none, control, region
     }
 
+    private struct MixerLevel {
+        var children: ArraySlice<AXUIElement>
+        var ancestorIsInspector = false
+        var ancestorIsMixer = false
+        var parentRequiresNonStripRole = false
+        var leafConstraint: MixerLeafConstraint = .none
+        var ancestors: [AXUIElement] = []
+        var owners: [AXUIElement] = []
+        var unreadInAncestorCensus: [AXUIElement] = []
+    }
+
     private static func collectMixerAreaCandidates(
         _ element: AXUIElement,
+        level: MixerLevel,
         runtime: AXHelpers.Runtime,
-        depth: Int,
         maximumDepth: Int,
-        ancestorIsInspector: Bool,
-        ancestorIsMixer: Bool,
-        parentRequiresNonStripRole: Bool,
-        leafConstraint: MixerLeafConstraint,
-        ancestors: [AXUIElement],
-        owners: [AXUIElement],
         remainingNodes: inout Int,
         requiresCompleteAbsence: Bool,
         observingExposure: AXTrackBinding.Exposure?,
@@ -596,12 +597,13 @@ extension AXLogicProElements {
         into candidates: inout [MixerAreaCandidate],
         sawUnreadMixerContainer: inout Bool,
         sawIncompleteAbsence: inout Bool,
-        unreadInAncestorCensus: [AXUIElement] = []
+        pending: inout [MixerLevel]
     ) throws -> Bool {
+        let depth = level.ancestors.count
         try check()
         guard depth <= maximumDepth else { sawIncompleteAbsence = true; return false }
-        guard remainingNodes > 0, !ancestors.contains(where: { CFEqual($0, element) }) else {
-            if ancestorIsMixer { sawUnreadMixerContainer = true }
+        guard remainingNodes > 0, !level.ancestors.contains(where: { CFEqual($0, element) }) else {
+            if level.ancestorIsMixer { sawUnreadMixerContainer = true }
             sawIncompleteAbsence = true
             return false
         }
@@ -684,14 +686,14 @@ extension AXLogicProElements {
         // Logic's Browser open, this walk otherwise read identity, title and Help across the
         // Browser's rows and held the Accessibility channel for 26.7 s.
         if let role, AXHelpers.contentTableRoles.contains(role) { return false }
-        if parentRequiresNonStripRole, role == (kAXLayoutItemRole as String) {
+        if level.parentRequiresNonStripRole, role == (kAXLayoutItemRole as String) {
             sawIncompleteAbsence = true
         }
         // Recheck the shape that justified omitting an ancestor's Help.
         // A region is permitted only at the observed depth under a non-Mixer area.
         let isItem = role == (kAXLayoutItemRole as String)
-        if leafConstraint != .none,
-           isMixerContainerRole(role) || isItem != (leafConstraint == .region) {
+        if level.leafConstraint != .none,
+           isMixerContainerRole(role) || isItem != (level.leafConstraint == .region) {
             sawIncompleteAbsence = true
         }
         let identifier = try metadata(kAXIdentifierAttribute)
@@ -734,7 +736,7 @@ extension AXLogicProElements {
         // Help on a populated track area also transfers focus. Its direct
         // items cannot qualify a Mixer unless the area itself can be one.
         let allowsRegions = role == (kAXLayoutAreaRole as String) && description?.isEmpty == false
-            && !hasMixerName && !sawUnreadCandidateText && !ancestorIsMixer && leafConstraint == .none
+            && !hasMixerName && !sawUnreadCandidateText && !level.ancestorIsMixer && level.leafConstraint == .none
         var regionChildren = false
         var hasOnlyControlLeaves = false
         var censusRoles: [(element: AXUIElement, role: String?)] = []
@@ -742,7 +744,7 @@ extension AXLogicProElements {
         // reported as incomplete absence but cannot turn focus-moving Help back on; a failed
         // census read of this element or a censused descendant, even by an ancestor, can.
         var censusFailures: [AXUIElement] = []
-        let unreadInCensus: (AXUIElement) -> Bool = { e in unreadInAncestorCensus.contains { CFEqual($0, e) } }
+        let unreadInCensus: (AXUIElement) -> Bool = { e in level.unreadInAncestorCensus.contains { CFEqual($0, e) } }
         if requiresCompleteAbsence, !unreadInCensus(element), !canBeEmptyLegacyMixer, depth < maximumDepth,
            let observedChildren, observedChildren.count <= remainingNodes {
             hasOnlyControlLeaves = true
@@ -806,11 +808,11 @@ extension AXLogicProElements {
         let help = needsInspectorHelp
             ? try metadata(kAXHelpAttribute, allowUnreadContext: role != nil) : nil
         let text = [identifier, description, title, help].compactMap { $0 }.joined(separator: " ").lowercased()
-        let isInspector = ancestorIsInspector
+        let isInspector = level.ancestorIsInspector
             || AXLocalePolicy.mixerInspectorContext.containsAny(in: text)
-        let isMixerContainer = leafConstraint == .none && !isInspector
+        let isMixerContainer = level.leafConstraint == .none && !isInspector
             && hasMixerName && isMixerContainerRole(role)
-        let legacyRole = leafConstraint == .none && !isInspector && identifier == "Mixer"
+        let legacyRole = level.leafConstraint == .none && !isInspector && identifier == "Mixer"
             && (role == (kAXGroupRole as String) || role == (kAXScrollAreaRole as String)) ? role : nil
         // Performed Help retains its original post-Help deciding census. A
         // failed earlier read is not renewed by a later successful one.
@@ -819,7 +821,7 @@ extension AXLogicProElements {
             ? childrenIfRead(element, runtime: runtime) : observedChildren
         guard let children = decidingChildren else {
             sawIncompleteAbsence = true
-            if !isInspector, ancestorIsMixer || isMixerContainer { sawUnreadMixerContainer = true }
+            if !isInspector, level.ancestorIsMixer || isMixerContainer { sawUnreadMixerContainer = true }
             return false
         }
         observingExposure?.observeChildren(element: element, children: children)
@@ -860,8 +862,8 @@ extension AXLogicProElements {
                     element: element,
                     stripCount: stripCount,
                     totalChildCount: children.count,
-                    owners: owners,
-                    path: ancestors + [element],
+                    owners: level.owners,
+                    path: level.ancestors + [element],
                     legacyRole: legacyRole
                 ))
                 // The first legacy Group is already the ID-first lookup's winner.
@@ -873,29 +875,22 @@ extension AXLogicProElements {
 
         let childConstraint: MixerLeafConstraint
         if hasOnlyControlLeaves && regionChildren { childConstraint = .region }
-        else if leafConstraint != .none || hasOnlyControlLeaves { childConstraint = .control }
+        else if level.leafConstraint != .none || hasOnlyControlLeaves { childConstraint = .control }
         else { childConstraint = .none }
-        for child in children where !countedStrips.contains(where: { CFEqual($0, child) }) {
-            if try collectMixerAreaCandidates(
-                child,
-                runtime: runtime,
-                depth: depth + 1,
-                maximumDepth: maximumDepth,
+        let descendants = countedStrips.isEmpty ? children : children.filter { child in
+            !countedStrips.contains(where: { CFEqual($0, child) })
+        }
+        if !descendants.isEmpty {
+            pending.append(MixerLevel(
+                children: descendants[...],
                 ancestorIsInspector: isInspector,
-                ancestorIsMixer: !isInspector && (ancestorIsMixer || isMixerContainer),
+                ancestorIsMixer: !isInspector && (level.ancestorIsMixer || isMixerContainer),
                 parentRequiresNonStripRole: requiresNonStripChildren,
                 leafConstraint: childConstraint,
-                ancestors: ancestors + [element],
-                owners: isMixerContainer ? owners + [element] : owners,
-                remainingNodes: &remainingNodes,
-                requiresCompleteAbsence: requiresCompleteAbsence,
-                observingExposure: observingExposure,
-                checking: check,
-                into: &candidates,
-                sawUnreadMixerContainer: &sawUnreadMixerContainer,
-                sawIncompleteAbsence: &sawIncompleteAbsence,
-                unreadInAncestorCensus: unreadInAncestorCensus + censusFailures
-            ) { return true }
+                ancestors: level.ancestors + [element],
+                owners: isMixerContainer ? level.owners + [element] : level.owners,
+                unreadInAncestorCensus: level.unreadInAncestorCensus + censusFailures
+            ))
         }
         return false
     }

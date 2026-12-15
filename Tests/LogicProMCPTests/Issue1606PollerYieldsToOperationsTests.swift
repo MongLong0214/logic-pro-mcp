@@ -90,7 +90,7 @@ struct Issue1606PollerYieldsToOperationsTests {
 
     /// Logic 12.3+/13 shape, nested below the shallow pass's depth: window > split > group >
     /// Mixer owner > Mixer area > strips, each strip holding `controlsPerStrip` controls.
-    static func mixerFixture(strips: Int, controlsPerStrip: Int)
+    static func mixerFixture(strips: Int, controlsPerStrip: Int, extraGroups: Int = 0)
         -> (window: AXUIElement, runtime: AXLogicProElements.Runtime, reads: Reads)
     {
         let b = FakeAXRuntimeBuilder()
@@ -122,7 +122,13 @@ struct Issue1606PollerYieldsToOperationsTests {
         }
         b.setChildren(area, stripElements)
         b.setChildren(owner, [area])
-        b.setChildren(group, [owner])
+        var nested = owner
+        for _ in 0..<extraGroups {
+            let wrapper = make(kAXGroupRole as String)
+            b.setChildren(wrapper, [nested])
+            nested = wrapper
+        }
+        b.setChildren(group, [nested])
         b.setChildren(split, [group])
         b.setChildren(window, [split])
         let reads = Reads()
@@ -139,6 +145,26 @@ struct Issue1606PollerYieldsToOperationsTests {
         private var value = 0
         func add() { lock.withLock { value += 1 } }
         var count: Int { lock.withLock { value } }
+    }
+
+    @Test("Send ownership checks discover deeper Mixers without growing the native call stack")
+    func mixerDiscoveryStackDepth() throws {
+        // A Send can recheck membership while the routing popup is held. Compare
+        // the same synchronous read site, independent of the test runner's stack.
+        var peaks: [Int] = []
+        for extra in [0, 6] {
+            let f = Self.mixerFixture(strips: 2, controlsPerStrip: 1, extraGroups: extra)
+            var peak = 0
+            let result = try AXLogicProElements.mixerPopulationAreaLookup(
+                in: f.window, runtime: f.runtime, requiresCompleteAbsence: true,
+                checking: { peak = max(peak, Thread.callStackReturnAddresses.count) })
+            guard case .found = result.lookup else {
+                Issue.record("missing nested Mixer"); return
+            }
+            #expect(result.binding?.path.count == 5 + extra)
+            peaks.append(peak)
+        }
+        #expect(peaks[1] <= peaks[0] + 1)
     }
 
     @Test("one Mixer discovery costs AX reads independent of each strip's controls", arguments: [40, 100])
