@@ -240,6 +240,7 @@ enum OwnedAuxLifecycle {
         private var createdSelectionIssued = false
         private var topologyRefreshAttempted = false
         private var trackAppendIssued = false
+        private var blockedTrackAppend: TrackReceipt?
         private var trackBaseline: TrackBaseline?
         private var observedTrack: AXTrackBinding.Binding?
         private var createdReadFocusBefore: (population: [AXUIElement], selected: AXUIElement)?
@@ -890,6 +891,14 @@ enum OwnedAuxLifecycle {
             .init(status: status, track: observedTrack, diagnostic: diagnostic, uiEffects: uiEffects)
         }
 
+        // An incomplete dispatch or competing additions break attribution.
+        // Neither a later sole survivor nor a retry can restore it.
+        private func blockTrackAppend(_ status: TrackStatus, _ reason: String) -> TrackReceipt {
+            let result = trackReceipt(status, reason)
+            blockedTrackAppend = result
+            return result
+        }
+
         private func headerSelection(_ headers: [AXUIElement], selectedLast: Bool) -> Bool {
             for (index, header) in headers.enumerated() {
                 guard AXValueExtractors.extractSelectedState(header, runtime: runtime.ax)
@@ -1036,6 +1045,7 @@ enum OwnedAuxLifecycle {
         func appendArrangeTrack(for proof: OwnedInverse) async -> TrackReceipt {
             guard proof.owner == owner, !deleteIssued, let held, let strip = held.created,
                   CFEqual(proof.strip, strip) else { return trackReceipt(.rejectedBeforeWrite, "owned_aux_proof_required") }
+            if let blockedTrackAppend { return blockedTrackAppend }
             if !trackAppendIssued {
                 guard permitted(), let current = census(), current.count == bindings.count + 1,
                       current.filter({ CFEqual($0, strip) }).count == 1, originalsInOrder(current), preserved(),
@@ -1088,22 +1098,29 @@ enum OwnedAuxLifecycle {
                 uiEffects.navigationPerformed = true; uiEffects.restoration = "not_restored"
                 uiEffects.attempted.append("arrange_track_append")
                 guard mouse.postMouseEvent(.mouseMoved, CGPoint(x: frame.midX, y: frame.midY), 0) else {
-                    return trackReceipt(.pending, "track_append_pointer_unverified")
+                    return blockTrackAppend(.pending, "track_append_pointer_unverified")
                 }
-                guard click.postDown() else { return trackReceipt(.pending, "track_append_down_unverified") }
+                guard click.postDown() else { return blockTrackAppend(.pending, "track_append_down_unverified") }
                 let released = click.postUp()
                 guard released else { return trackReceipt(.pending, "track_append_release_unverified") }
             }
             guard let baseline = trackBaseline else { return trackReceipt(.pending) }
             for _ in 0..<samples {
                 do { try await waitForNextSample() } catch { return trackReceipt(.pending) }
-                guard permitted(), case .read(let headers) = AXLogicProElements.allTrackHeadersVerifiedRead(in: bindings[0].window, runtime: runtime),
-                      headers.count >= baseline.headers.count,
-                      same(Array(headers.prefix(baseline.headers.count)), baseline.headers) else { return trackReceipt(.configurationPartial, "original_headers_changed") }
+                if let blockedTrackAppend { return blockedTrackAppend }
+                guard permitted(), case .read(let headers) = AXLogicProElements.allTrackHeadersVerifiedRead(in: bindings[0].window, runtime: runtime) else {
+                    return trackReceipt(.configurationPartial, "original_headers_changed")
+                }
+                guard headers.count <= baseline.headers.count + 1 else {
+                    return blockTrackAppend(.configurationPartial, "track_append_ambiguous")
+                }
+                guard same(Array(headers.prefix(baseline.headers.count)), baseline.headers) else {
+                    return trackReceipt(.configurationPartial, "original_headers_changed")
+                }
                 let added = headers.filter { candidate in !baseline.headers.contains { CFEqual($0, candidate) } }
                 if added.isEmpty { continue }
                 guard added.count == 1, headers.count == baseline.headers.count + 1 else {
-                    return trackReceipt(.configurationPartial, "track_append_ambiguous")
+                    return blockTrackAppend(.configurationPartial, "track_append_ambiguous")
                 }
                 if let observedTrack {
                     guard CFEqual(observedTrack.header, added[0]) else { return trackReceipt(.configurationPartial, "observed_track_replaced") }
@@ -1125,8 +1142,13 @@ enum OwnedAuxLifecycle {
                 let trees = current.compactMap { footprint($0) }
                 guard trees.count == baseline.strips.count,
                       zip(baseline.strips, trees).allSatisfy({ sameValues($0, $1) }),
-                      case .read(let bookend) = AXLogicProElements.allTrackHeadersVerifiedRead(in: bindings[0].window, runtime: runtime),
-                      same(headers, bookend), headerSelection(baseline.headers, selectedLast: false),
+                      case .read(let bookend) = AXLogicProElements.allTrackHeadersVerifiedRead(in: bindings[0].window, runtime: runtime) else {
+                    return trackReceipt(.configurationPartial, "track_append_preservation_unverified")
+                }
+                guard bookend.count <= baseline.headers.count + 1 else {
+                    return blockTrackAppend(.configurationPartial, "track_append_ambiguous")
+                }
+                guard same(headers, bookend), headerSelection(baseline.headers, selectedLast: false),
                       AXValueExtractors.extractSelectedState(added[0], runtime: runtime.ax) == true,
                       appendOutsidePreserved(baseline, track: added[0]), actionContextCurrent() else {
                     return trackReceipt(.configurationPartial, "track_append_preservation_unverified")

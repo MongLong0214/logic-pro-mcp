@@ -1009,6 +1009,37 @@ struct Issue967OwnedAuxLifecycleTests {
         }
     }
 
+    @Test(arguments: ["move_failed", "down_failed", "concurrent"])
+    func laterHeaderCannotEstablishAnUnattributedAppend(fault: String) async throws {
+        let f = Fixture(); f.modelTrackAppend("late_effect")
+        try await owned(f) {
+            let context = try f.context()
+            let proof = try #require(await context.create().inverse)
+            if fault != "concurrent" { f.mouseFault = fault }
+            let first = await context.appendArrangeTrack(for: proof)
+            #expect(first.status == .pending && first.track == nil)
+            f.optionOpen = false
+            f.exposeAppendedTrack()
+            if fault == "concurrent" {
+                let extra = f.b.element(967_2101)
+                f.b.setRole(extra, kAXLayoutItemRole as String)
+                f.b.setAttribute(extra, kAXDescriptionAttribute, "Track 4")
+                f.b.setChildren(extra, [])
+                let headers = (0..<3).map { f.b.element(967_2001 + $0) }
+                f.b.setChildren(f.b.element(f.trackRailID), headers + [extra])
+                let ambiguous = await context.appendArrangeTrack(for: proof)
+                #expect(ambiguous.diagnostic == "track_append_ambiguous")
+                f.b.setChildren(f.b.element(f.trackRailID), headers)
+            }
+            for _ in 0..<2 {
+                let retry = await context.appendArrangeTrack(for: proof)
+                #expect(retry.status != .appended && retry.track == nil)
+            }
+            #expect(f.trackAppendPresses == (fault == "concurrent" ? 1 : 0))
+            #expect(f.createPresses == 1 && f.deletePresses == 0)
+        }
+    }
+
     @Test func anotherContextCannotGrantTrackCreationWithAnEqualNativeAux() async throws {
         let f = Fixture(); f.modelTrackAppend()
         let other = Fixture(); other.modelTrackAppend()
