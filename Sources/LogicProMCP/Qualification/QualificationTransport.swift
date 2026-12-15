@@ -6935,8 +6935,10 @@ struct QualificationTransport: Sendable {
             }
             guard let rawSlots = strip["send_slots"] else { continue }
             guard let slots = rawSlots as? [[String: Any]] else { return nil }
+            var ordinals = Set<Int>()
             for slot in slots {
-                guard let ordinal = slot["ordinal"] as? Int, ordinal >= 0,
+                guard let rawOrdinal = slot["ordinal"], let ordinal = JSONInspector.integer(of: rawOrdinal),
+                      ordinal >= 0, ordinals.insert(ordinal).inserted,
                       let state = slot["state"] as? String else { return nil }
                 guard [
                     "observed_empty", "occupied_unknown_destination",
@@ -6949,8 +6951,9 @@ struct QualificationTransport: Sendable {
                         "target_ref": reference, "ordinal": ordinal,
                     ]
                 }
-                if let bypassed = slot["bypassed"], !(bypassed is Bool) { return nil }
-                if params[.mixerGetSendBypassVerified] == nil, slot["bypassed"] is Bool {
+                guard let bypassed = slot["bypassed"] else { continue }
+                guard JSONInspector.isBoolean(bypassed) else { return nil }
+                if params[.mixerGetSendBypassVerified] == nil {
                     params[.mixerGetSendBypassVerified] = [
                         "target_ref": reference, "ordinal": ordinal,
                     ]

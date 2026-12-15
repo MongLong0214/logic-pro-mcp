@@ -1388,6 +1388,24 @@ struct QualificationRunnerTests {
             ]],
         ]
 
+        let occupied: [String: Any] = ["ordinal": 0, "state": "occupied_unknown_destination", "bypassed": false]
+        let invalidSlots: [[[String: Any]]] = [
+            [["ordinal": true, "state": "occupied_known_destination"]],
+            [["ordinal": 1, "state": "occupied_unknown_destination", "bypassed": 0]],
+            [occupied, ["ordinal": 0, "state": "observed_empty"]],
+        ]
+        for slots in invalidSlots {
+            var inspection = validButEmpty
+            inspection["strips"] = [
+                "coverage": "partial",
+                "rows": [["mixer_strip_ref": "mix_send", "send_slots": slots]],
+            ]
+            let params = QualificationTransport.validatedMixerReadProbeParams(
+                from: try JSONSerialization.data(withJSONObject: inspection)
+            )
+            #expect(params == nil, "Invalid Send evidence: \(slots)")
+        }
+
         let empty = QualificationTransport.validatedMixerReadProbeParams(
             from: try JSONSerialization.data(withJSONObject: validButEmpty)
         )
