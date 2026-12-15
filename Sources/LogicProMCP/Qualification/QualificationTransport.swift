@@ -6946,17 +6946,17 @@ struct QualificationTransport: Sendable {
                 ].contains(state) else { return nil }
                 guard state == "occupied_unknown_destination"
                         || state == "occupied_known_destination" else { continue }
+                let target: [String: Any] = ["target_ref": reference, "ordinal": ordinal]
                 if params[.mixerGetSendDestinationVerified] == nil {
-                    params[.mixerGetSendDestinationVerified] = [
-                        "target_ref": reference, "ordinal": ordinal,
-                    ]
+                    params[.mixerGetSendDestinationVerified] = target
                 }
                 guard let bypassed = slot["bypassed"] else { continue }
                 guard JSONInspector.isBoolean(bypassed) else { return nil }
                 if params[.mixerGetSendBypassVerified] == nil {
-                    params[.mixerGetSendBypassVerified] = [
-                        "target_ref": reference, "ordinal": ordinal,
-                    ]
+                    // The assigned group exposes a checkbox. Prefer it over a legacy
+                    // occupancy-only slot, but leave menu verification to the reader.
+                    params[.mixerGetSendDestinationVerified] = target
+                    params[.mixerGetSendBypassVerified] = target
                 }
             }
         }

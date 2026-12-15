@@ -1233,6 +1233,10 @@ struct QualificationRunnerTests {
                     "input_observation": ["state": "observed_source", "source": "버스 2"],
                 ],
                 [
+                    "mixer_strip_ref": "mix_legacy",
+                    "send_slots": [["ordinal": 0, "state": "occupied_unknown_destination"]],
+                ],
+                [
                     "mixer_strip_ref": "mix_send",
                     "send_slots": [
                         ["ordinal": 0, "state": "observed_empty"],
@@ -1271,6 +1275,26 @@ struct QualificationRunnerTests {
         #expect(params[.mixerGetSendDestinationVerified]?["ordinal"] as? Int == 3)
         #expect(params[.mixerGetSendBypassVerified]?["target_ref"] as? String == "mix_send")
         #expect(params[.mixerGetSendBypassVerified]?["ordinal"] as? Int == 3)
+    }
+
+    @Test func mixerReadProbeKeepsLegacyOccupancyAsDestinationOnlyFallback() throws {
+        let envelope: [String: Any] = [
+            "schema": "logic_pro_mcp_session_population.v1", "read_only": true,
+            "snapshot_id": "snap_legacy", "scope": "whole_project", "requested_domains": ["strips"],
+            "sources": ["strips": "ax_request_read"],
+            "strips": ["coverage": "partial", "rows": [[
+                "mixer_strip_ref": "mix_legacy",
+                "send_slots": [["ordinal": 0, "state": "occupied_unknown_destination"]],
+            ]]],
+            "ui_effects": ["navigation_performed": false, "restoration": "not_applicable",
+                           "attempted": [], "changed": []],
+        ]
+        let params = QualificationTransport.mixerReadProbeParams(
+            from: try JSONSerialization.data(withJSONObject: envelope)
+        )
+        #expect(params[.mixerGetSendDestinationVerified]?["target_ref"] as? String == "mix_legacy")
+        #expect(params[.mixerGetSendDestinationVerified]?["ordinal"] as? Int == 0)
+        #expect(params[.mixerGetSendBypassVerified] == nil)
     }
 
     @Test func sessionInspectionSeedPurposesKeepPlannerAndMixerReadsPassive() throws {
