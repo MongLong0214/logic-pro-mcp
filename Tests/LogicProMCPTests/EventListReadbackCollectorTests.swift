@@ -921,6 +921,29 @@ import Testing
         }
     }
 
+    @Test(arguments: [false, true])
+    func exactRegionNameMustSurviveRowSampling(hollow: Bool) throws {
+        let f = try Self.arrangeFixture(hollow: hollow)
+        let b = f.builder
+        try Self.rename(f, to: "Caf\u{e9}")
+        let probe = Probe()
+        let runtime = Self.materializingRuntime(f, probe: probe, attributeValueHandler: { element, key in
+            if CFEqual(element, f.rowFields[0].number), key == kAXValueAttribute as String {
+                // Only Arrange changes. The Event List still reports the opening name.
+                b.setAttribute(b.element(5004), kAXDescriptionAttribute as String, "Cafe\u{301}")
+                probe.armed = true
+            }
+            return nil
+        })
+        let failure = try #require(throws: SelectedRegionEventListReader.ReadAttemptFailure.self) {
+            _ = try SelectedRegionEventListReader.readProduction(runtime: runtime)
+        }
+        #expect(failure.refusal == .selectionChanged)
+        #expect(!failure.rowSelectionWriteAttempted)
+        #expect(probe.armed)
+        #expect(probe.writes == 0)
+    }
+
     @Test func aChangedRowSelectionIsNeverOurCleanup() throws {
         for legacy in [false, true] {
             let f = try Self.arrangeFixture()
