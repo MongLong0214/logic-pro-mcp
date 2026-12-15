@@ -42,6 +42,24 @@ struct Issue1688OrganizePlanTests {
         #expect(SessionOrganizePlanner.classify(name: "Chorus", type: .drummer).group == .drums)
     }
 
+    @Test("French drum names require adjacent words and preserve competing instrument evidence")
+    func frenchDrumPhrases() throws {
+        for name in ["Grosse", "Grosse2", "Grosse prise caisse", "Caisse", "Claire", "Caisse claire Piano"] {
+            #expect(SessionOrganizePlanner.classify(name: name, type: .audio).signal == .none)
+        }
+        for name in ["Grosse_Caisse.wav", "Caisse-Claire2", "Mic CAISSE CLAIRE 01.aif"] {
+            #expect(SessionOrganizePlanner.classify(name: name, type: .audio).group == .drums)
+        }
+        #expect(SessionOrganizePlanner.classify(name: "Grosse Basse", type: .audio).group == .bass)
+        #expect(SessionOrganizePlanner.classify(name: "Grosse Voix", type: .audio).group == .vocals)
+        let plan = SessionOrganizePlanner.plan(snapshotID: "s", projectRef: nil,
+            inputs: [input(0, "Grosse"), input(1, "Grosse Caisse"), input(2, "Caisse Claire")],
+            overrides: [], stackKind: .folder)
+        let steps = try #require(plan["steps"] as? [[String: Any]])
+        #expect(steps.compactMap { $0["target_ref"] as? String } == ["trk_1", "trk_2"])
+        #expect(steps.compactMap { $0["member_refs"] as? [String] } == [["trk_1", "trk_2"]])
+    }
+
     @Test("Contradictory instrument names cannot assign colors or form a stack")
     func conflictingNameGroups() throws {
         for name in ["Piano Vox", "Vox Piano", "Guitar 피아노", "钢琴 吉他", "ギター ドラム", "Gitarre Violon"] {

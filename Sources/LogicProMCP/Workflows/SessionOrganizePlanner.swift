@@ -52,7 +52,7 @@ enum SessionOrganizePlanner {
                    "chant", "voce", "coro"]),
         (.drums, ["drum", "drums", "kick", "snare", "hihat", "hh", "tom", "toms", "overhead", "overheads",
                   "perc", "percussion", "cymbal", "ride", "clap", "schlagzeug", "bateria", "batería",
-                  "batterie", "batteria", "caja", "grosse"]),
+                  "batterie", "batteria", "caja"]),
         (.orchestral, ["strings", "string", "violin", "violins", "viola", "cello", "contrabass", "brass",
                        "horn", "horns", "trumpet", "trombone", "flute", "oboe", "clarinet", "bassoon",
                        "streicher", "cuerdas", "cordes", "archi", "cordas", "violine", "violon",
@@ -132,15 +132,23 @@ enum SessionOrganizePlanner {
             return .init(group: .other, signal: .none)
         }
         let lowered = cleaned.lowercased()
-        let tokens = Set(lowered.split(whereSeparator: { !$0.isLetter && !$0.isNumber }).map(String.init))
+        let tokens = lowered.split(whereSeparator: { !$0.isLetter && !$0.isNumber }).map(String.init)
         // A token such as "kick2" still names a kick: compare with trailing digits removed too.
-        let stems = Set(tokens.map { token -> String in
+        let wordsInOrder = tokens.map { token -> String in
             let stem = String(token.reversed().drop(while: { $0.isNumber }).reversed())
             return stem.isEmpty ? token : stem
-        }).union(tokens)
+        }
+        let stems = Set(wordsInOrder).union(tokens)
         // A cross-group conflict is ambiguous regardless of keyword order or script.
         // Multiple names for the same group still corroborate one classification.
         var matches = Set<Group>()
+        // "Grosse" also modifies unrelated instruments. Only the complete
+        // drum phrases contribute a match, alongside any competing keywords.
+        for (first, second) in zip(wordsInOrder, wordsInOrder.dropFirst()) {
+            if (first == "grosse" && second == "caisse") || (first == "caisse" && second == "claire") {
+                matches.insert(.drums)
+            }
+        }
         for (group, words) in tokenKeywords where !words.isDisjoint(with: stems) {
             matches.insert(group)
         }
