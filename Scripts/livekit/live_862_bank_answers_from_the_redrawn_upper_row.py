@@ -26,6 +26,9 @@ path the bank decision reads: after a move from bank 0 to bank 1, the eight LCD 
 abbreviations of tracks 9-16 (the first letter, then letters of the name in order). The check
 rejects matches at any other offset in the exposed list. It cannot establish physical strip identity.
 
+It samples AX track references and selection at bank zero, after each measured move and after
+restoration. Changes between samples can still escape detection.
+
 It also watches the row after each reply. Measured 2026-09-26: a press sent without its release
 leaves the button held in Logic, and held Bank Left and Bank Right auto-repeat against each other, so
 the row kept flipping between two windows every ~30 ms for seconds after the reply. The poll that
@@ -184,6 +187,21 @@ ev.note("862/track-census", {"readable": census["readable"], "source": census["s
                              "count": len(census["names"])})
 names = census["names"]
 
+# Compare adjacent samples so a stale intermediate read or a selection change
+# followed by a return cannot disappear behind two matching endpoints.
+observations = [census]
+stability = []
+
+
+def sample_tracks(label):
+    current = track_names(d)
+    unchanged = stable_census(observations[-1], current)
+    ev.note(f"862/census/{label}", {"fetched_at": current["fetched_at"], "stable": unchanged})
+    stability.append(unchanged)
+    observations.append(current)
+    return current
+
+
 # Walk to bank 0 first, bounded: the run's comparisons are against a known starting window.
 walk = []
 for _ in range(6):
@@ -192,7 +210,9 @@ for _ in range(6):
     if body.get("state") != "A":
         break
 edge_left = bank(d, "left-at-bank-0", {"direction": "left"})
+sample_tracks("edge_left")
 right1, held = bank(d, "right-from-bank-0", {"direction": "right"}, observe=True)
+sample_tracks("right1")
 ev.check("862/the-window-holds-still-after-the-reply",
          right1.get("state") == "A" and len(held) == 1 and held[0] == right1.get("window_after"),
          "after one bank right from bank 0 answered State A, the upper row reads the reply's window_after "
@@ -202,9 +222,13 @@ ev.check("862/the-window-holds-still-after-the-reply",
          "send the bank press without its release in MCUChannel's press helper: Logic then holds "
          "both bank buttons and the row flips between two windows")
 right2, held_right2 = bank(d, "right-again", {"direction": "right"}, observe=True)
+sample_tracks("right2")
 left1, held_left1 = bank(d, "left-back", {"direction": "left"}, observe=True)
+sample_tracks("left1")
 left0, held_left0 = bank(d, "left-to-bank-0", {"direction": "left"}, observe=True)
+sample_tracks("left0")
 count2, held_count2 = bank(d, "right-count-2", {"direction": "right", "count": 2}, observe=True)
+sample_tracks("count2")
 
 replies = {"left-at-bank-0": edge_left, "right-from-bank-0": right1, "right-again": right2,
            "left-back": left1, "left-to-bank-0": left0, "right-count-2": count2}
@@ -292,12 +316,12 @@ ev.restored("862/window-back-at-bank-0",
             and isinstance(bank0_row, str) and bool(bank0_row.strip()) and final_rows == [bank0_row],
             json.dumps({"states": back, "bank0_row": bank0_row, "final_rows": final_rows}))
 
-final_census = track_names(d)
+final_census = sample_tracks("restored")
+stable = all(stability)
 # The independent witness: Logic's own track list through Accessibility, not the LCD path.
 if right1.get("state") == "A" and len(names) > 8:
     lcd = right1.get("strips") or []
     offsets = matching_offsets(lcd, names, right1.get("window_after"))
-    stable = stable_census(census, final_census)
     ev.check("862/the-window-after-one-right-is-tracks-9-to-16",
              stable and offsets == [8] and held == [right1.get("window_after")],
              "all eight held LCD cells abbreviate tracks 9-16 and no other complete exposed window",
@@ -313,7 +337,7 @@ ev.note("862/exact-scribble-windows", {
     "fresh": final_census["fresh"], "fetched_at": final_census["fetched_at"],
     "comparison": compare_windows(
         census, [right1, right2, left1, left0, count2], final_census,
-        [held, held_right2, held_left1, held_left0, held_count2]),
+        [held, held_right2, held_left1, held_left0, held_count2]) if stable else "unstable_census",
     "track_count": len(names),
 })
 

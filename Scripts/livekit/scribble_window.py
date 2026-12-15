@@ -100,6 +100,11 @@ def stable_census(before, after):
     names = before["names"]
     first, last = _snapshot_time(before), _snapshot_time(after)
     ids = list(range(len(names)))
+    # Versioned cache metadata is optional. Python otherwise equates True and 1.
+    for observation in (before, after):
+        epoch = observation.get("project_epoch")
+        if epoch is not None and (type(epoch) is not int or not 0 <= epoch < 2**64):
+            return False
     return (first is not None and last is not None and last > first
             and before.get("project_epoch") == after.get("project_epoch")
             and bool(before.get("identity")) and before["identity"] == after.get("identity")

@@ -37,7 +37,7 @@ class ScribbleWindowTests(unittest.TestCase):
                            requested_step_windows=self.rows[1:])
         self.held = [[move["window_after"]] for move in self.moves + [self.double]]
 
-    def replay(self, names, *, drift=False, stall=False, changed_selection=False):
+    def replay(self, names, *, drift=False, stall=False, changed_selection=False, transient=None):
         """Exercise the live driver with a simulated clock, surface and AX track resource."""
         evidence = Mock()
         evidence.have_tools.return_value = []
@@ -48,6 +48,7 @@ class ScribbleWindowTests(unittest.TestCase):
         replies = iter([edge, edge, *self.moves, self.double, *self.moves[2:], edge])
         now = 0.0
         row, move, sample = self.rows[0], -2, 0
+        last_stamp = None
 
         def advance(seconds):
             nonlocal now
@@ -64,13 +65,17 @@ class ScribbleWindowTests(unittest.TestCase):
             return receipt
 
         def resource(uri):
-            nonlocal sample
+            nonlocal sample, last_stamp
             if uri == "logic://tracks":
                 data = [dict(track, name=name) for track, name in zip(self.tracks["data"], names)]
-                if changed_selection and move >= 0:
+                if (changed_selection and move >= 0) or transient == (move, "selection"):
                     data[0]["isSelected"], data[1]["isSelected"] = False, True
-                stamp = self.tracks["fetched_at"] if move < 0 else "2026-01-01T00:00:10.000Z"
-                return dict(self.tracks, data=data, fetched_at=stamp)
+                stamp = f"2026-01-01T00:00:{move + 4:02d}.000Z"
+                if transient == (move, "replay"):
+                    stamp = last_stamp
+                last_stamp = stamp
+                epoch = 2 if transient == (move, "project") else 1
+                return dict(self.tracks, data=data, fetched_at=stamp, project_epoch=epoch)
             self.assertEqual(uri, "logic://mcu/state")
             sample += 1
             if stall and move == 1:
@@ -102,6 +107,19 @@ class ScribbleWindowTests(unittest.TestCase):
 
     def test_independent_match_requires_unchanged_selection(self):
         self.assertFalse(self.replay(self.names, changed_selection=True)[0])
+
+    def test_matching_endpoints_cannot_hide_a_changed_bank_observation(self):
+        for move in range(6):
+            for fault in ("selection", "project", "replay"):
+                with self.subTest(move=move, fault=fault):
+                    match, _, result = self.replay(self.names, transient=(move, fault))
+                    self.assertEqual((match, result), (False, "unstable_census"))
+
+    def test_optional_epoch_must_be_an_unsigned_integer_when_present(self):
+        for epoch in (True, -1, 1.0, "1", 2**64):
+            with self.subTest(epoch=epoch):
+                self.census["project_epoch"] = epoch
+                self.assertEqual(self.result(), "unstable_census")
 
     def test_count_claim_requires_both_ordered_redraws_from_the_same_start(self):
         self.replay(self.names)
