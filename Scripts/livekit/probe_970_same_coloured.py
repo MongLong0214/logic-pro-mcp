@@ -135,13 +135,25 @@ class Fixture:
         rows = self.items(self.rail)
         require(len(rows) == 4 and not any(self.inventory_role(c) == "AXDisclosureTriangle"
                 for row in rows for c in self.ax.children(row)), "expected a flat fixture")
-        return rows, self.items(self.mixer)
+        strips = self.items(self.mixer)
+        require(all(strips.count(strip) == 1 for strip in strips), "duplicate strip in fixture")
+        return rows, strips
 
-    def name(self, row, attribute="AXDescription"):
-        field = next((c for c in self.ax.children(row)
-                      if self.ax.value(c, "AXRole") == "AXTextField"), None)
-        name = self.ax.value(field, attribute) if field else None
-        require(isinstance(name, str) and name, "missing track or strip name")
+    def name(self, row, *, mixer=False):
+        fields = []
+        for child in self.ax.children(row):
+            if self.inventory_role(child) != "AXTextField":
+                continue
+            if mixer:
+                # Match the physical Mixer name plate, not another editable value.
+                description = self.ax.value(child, "AXDescription")
+                require(isinstance(description, str), "unreadable name field description")
+                if not matches(description, "mixerStripNameField"):
+                    continue
+            fields.append(child)
+        require(len(fields) == 1, "missing or ambiguous name field")
+        name = self.ax.value(fields[0], "AXValue" if mixer else "AXDescription")
+        require(isinstance(name, str) and name.strip(), "missing track or strip name")
         return name
 
     def check_layout(self):
@@ -175,7 +187,7 @@ class Fixture:
         self.check_layout()
         require(self.inventory() == (self.rows, self.strips) and len(self.strips) == 6
                 and [self.name(r) for r in self.rows] == self.names
-                and [self.name(s, "AXValue") for s in self.strips[:4]] == self.names,
+                and [self.name(s, mixer=True) for s in self.strips[:4]] == self.names,
                 "fixture changed or strips out of order")
 
     def selection(self):

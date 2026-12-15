@@ -151,6 +151,8 @@ class AdapterTests(unittest.TestCase):
             self.values[row, "AXRole"] = "AXLayoutItem"
             children[row] = [row + 20]
             self.values[row + 20, "AXRole"] = "AXTextField"
+        for strip in fx.strips[:4]:
+            self.values[strip + 20, "AXDescription"] = label("mixerStripNameField")[1][0]
         for row, name in enumerate(fx.names):
             self.values[row + 20, "AXDescription"] = self.values[row + 30, "AXValue"] = name
         fx.ax.children.side_effect = lambda element: children.get(element, [])
@@ -183,6 +185,40 @@ class AdapterTests(unittest.TestCase):
                     with self.assertRaisesRegex(ProbeError, "unreadable role"):
                         self.fx.select(0, expected=(2,))
                     self.fx.ax.set.assert_not_called()
+
+    @patch.object(probe.time, "sleep")
+    @patch.object(probe, "blocking_modal", return_value=None)
+    def test_ambiguous_fixture_identity_blocks_input(self, _modal, _sleep):
+        name = label("mixerStripNameField")[1][0]
+        for fault in ("duplicate_strip", "second_header_field", "second_name", "wrong_field",
+                      "unreadable_role", "unreadable_description"):
+            with self.subTest(fault=fault), patch.dict(self.values), patch.dict(self.children):
+                strips = self.fx.strips.copy()
+                if fault == "duplicate_strip":
+                    strips[-1] = strips[2]
+                    self.children["mixer"] = strips
+                elif fault == "wrong_field":
+                    self.values[32, "AXDescription"] = "Other"
+                else:
+                    row = 2 if fault == "second_header_field" else 12
+                    self.children[row] = [row + 20, "extra"]
+                    if fault != "unreadable_role":
+                        self.values["extra", "AXRole"] = "AXTextField"
+                    if fault != "unreadable_description":
+                        self.values["extra", "AXDescription"] = name
+                    self.values["extra", "AXValue"] = "other track"
+                with patch.object(self.fx, "strips", strips):
+                    self.select_rows(2)
+                    self.assert_selection_and_press_refused("fixture|name|role")
+
+    @patch.object(probe, "blocking_modal", return_value=None)
+    def test_only_localized_name_plate_identifies_the_strip(self, _modal):
+        self.children[12] = ["extra", 32]
+        self.values["extra", "AXRole"] = "AXTextField"
+        self.values["extra", "AXDescription"] = "Other"
+        self.values["extra", "AXValue"] = "other track"
+        self.values[32, "AXDescription"] = label("mixerStripNameField")[1][1]
+        self.assertEqual(self.fx.selection(), (2,))
 
     def test_group_selection_must_match_mixer_before_replacing_it(self):
         fx = self.fx
