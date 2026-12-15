@@ -618,6 +618,34 @@ struct TempoMapAXTests {
         #expect(receipt.acceptedWrites == 1)
     }
 
+    @Test func duplicatePeerPositionsInvalidateTheWholeWriteInventory() throws {
+        for phase: TempoListFixture.DuplicateInjectionPhase in [.initial, .beforeFirstFreshWrite, .firstSettle] {
+            let fixture = TempoListFixture(
+                tempo: 118, reportedCountText: "2개의 이벤트", steps: [.toward],
+                duplicatePosition: "02 1 1 001", duplicatePositionTempo: 130,
+                duplicateInjectionPhase: phase, peerTempo: 125
+            )
+            let outcome = TempoMapAX.setExistingTempo(
+                at: 0, to: 119, in: fixture.window, localeIdentifier: "ko-KR",
+                clock: fixture.clock(), runtime: fixture.runtime()
+            )
+            let ambiguity = TempoMapAX.WriteFailure.ambiguousPosition(position: "02 1 1 001", matches: 2)
+            if phase == .firstSettle {
+                #expect(outcome == .unresolved(
+                    failure: ambiguity, forward: .init(attempts: 1, acceptedWrites: 1, finalObserved: 119)
+                ))
+                #expect(fixture.unitActions == [kAXIncrementAction as String])
+            } else {
+                #expect(fixture.unitActions.isEmpty)
+                let result = try #require(refusal(from: outcome))
+                #expect(result.failure == ambiguity)
+                #expect(result.forward == .init(
+                    attempts: 0, acceptedWrites: 0, finalObserved: phase == .initial ? nil : 118
+                ))
+            }
+        }
+    }
+
     @Test("position padding cannot distinguish two events for a write", arguments: [
         " 1  1\t1 1", "01 1 1 001", "1 01 001 1 "
     ])
@@ -1942,7 +1970,8 @@ private final class TempoListFixture: @unchecked Sendable {
                 if attribute == (kAXValueAttribute as String),
                    CFEqual(element, countText),
                    duplicatePositionTempo != nil || peerTempo != nil || targetDriftPhase != nil {
-                    let observedCount = duplicateVisible ? "2개의 이벤트" : reportedCountText
+                    let duplicateCount = peerTempo == nil ? "2개의 이벤트" : "3개의 이벤트"
+                    let observedCount = duplicateVisible ? duplicateCount : reportedCountText
                     inventoryPassesObserved += 1
                     inventoryPassesSinceLastAcceptedWrite += 1
                     if let remaining = duplicateInventoryPassesRemaining, remaining > 0 {

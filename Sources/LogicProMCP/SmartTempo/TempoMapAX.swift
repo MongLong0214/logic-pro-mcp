@@ -382,11 +382,11 @@ enum TempoMapAX {
 
         let scope: WriteWindow
         let initial: Event
-        let initialPositionMatches: Int
         let unrelatedEvents: [UnrelatedEventWitness]
         do {
             scope = try WriteWindow(window, localeIdentifier: localeIdentifier, runtime: runtime)
-            let snapshot = try scope.inventory().snapshot
+            let (inventory, ambiguity) = try scope.inventory(for: index)
+            let snapshot = inventory.snapshot
             guard snapshot.events.indices.contains(index) else {
                 return .refused(
                     failure: .eventIndexOutOfRange(index: index, count: snapshot.events.count),
@@ -395,10 +395,12 @@ enum TempoMapAX {
                 )
             }
             initial = snapshot.events[index]
-            initialPositionMatches = positionMatchCount(
-                initial.position,
-                in: snapshot.events
-            )
+            if let ambiguity {
+                return .refused(
+                    failure: ambiguity, forward: .none,
+                    rollback: .notNeeded(writes: 0, finalObserved: nil)
+                )
+            }
             unrelatedEvents = unrelatedEventWitnesses(in: snapshot.events, excluding: index)
         } catch let refusal as ReadRefusal {
             return .refused(
@@ -409,17 +411,6 @@ enum TempoMapAX {
         } catch {
             return .refused(
                 failure: .readFailed(.tempoListWindowUnavailable),
-                forward: .none,
-                rollback: .notNeeded(writes: 0, finalObserved: nil)
-            )
-        }
-
-        guard initialPositionMatches == 1 else {
-            return .refused(
-                failure: .ambiguousPosition(
-                    position: initial.position,
-                    matches: initialPositionMatches
-                ),
                 forward: .none,
                 rollback: .notNeeded(writes: 0, finalObserved: nil)
             )
@@ -522,21 +513,38 @@ enum TempoMapAX {
             return current.utf8.elementsEqual(document.utf8)
         }
 
-        func inventory() throws -> Inventory {
+        func inventory(for index: Int) throws -> (Inventory, WriteFailure?) {
             try requireMeasuredLocale(runtime: runtime, localeIdentifier: localeIdentifier)
             let result = try TempoMapAX.inventory(
                 in: element, runtime: runtime.ax, expectedTable: table, permittingRead: documentIsHeld
             )
             // Raw reads preserve unrecognized displays. A write needs every
             // row to be comparable, since a malformed peer may hide a duplicate.
-            for (row, event) in result.snapshot.events.enumerated() {
+            let events = result.snapshot.events
+            var positions: [[Int64]] = []
+            var counts: [[Int64]: Int] = [:]
+            for (row, event) in events.enumerated() {
                 let fields = event.position.split(whereSeparator: \.isWhitespace)
-                guard fields.count == 4, fields.allSatisfy({ field in
-                    field.allSatisfy { $0.isASCII && $0.isNumber } && Int64(field) != nil
-                }) else { throw ReadRefusal.invalidPosition(row: row) }
+                let position = fields.compactMap { field -> Int64? in
+                    guard field.allSatisfy({ $0.isASCII && $0.isNumber }) else { return nil }
+                    return Int64(field)
+                }
+                guard fields.count == 4, position.count == 4 else { throw ReadRefusal.invalidPosition(row: row) }
+                positions.append(position)
+                counts[position, default: 0] += 1
             }
             guard isHeld() else { throw ReadRefusal.tempoListWindowCustodyLost }
-            return result
+            // Prefer the requested row's raw display when it is ambiguous.
+            // Peers also need unique positions to verify unrelated events.
+            func repeated(_ row: Int) -> Bool { counts[positions[row], default: 0] > 1 }
+            let duplicate = positions.indices.contains(index) && repeated(index)
+                ? index : positions.indices.first(where: repeated)
+            let failure = duplicate.map { row in
+                WriteFailure.ambiguousPosition(
+                    position: events[row].position, matches: counts[positions[row], default: 0]
+                )
+            }
+            return (result, failure)
         }
     }
 
@@ -957,8 +965,9 @@ enum TempoMapAX {
             // not an optimization opportunity: the prior group's AXDescription can become nil when
             // Logic re-renders the row, and nil is not an observation that the value changed.
             let fresh: Inventory
+            let ambiguity: WriteFailure?
             do {
-                fresh = try scope.inventory()
+                (fresh, ambiguity) = try scope.inventory(for: index)
             } catch let refusal as ReadRefusal {
                 return .failure(
                     .readFailed(refusal),
@@ -977,18 +986,8 @@ enum TempoMapAX {
                 )
             }
             let freshEvent = fresh.snapshot.events[index]
-            let positionMatches = positionMatchCount(
-                freshEvent.position,
-                in: fresh.snapshot.events
-            )
-            guard positionMatches == 1 else {
-                return .failure(
-                    .ambiguousPosition(
-                        position: freshEvent.position,
-                        matches: positionMatches
-                    ),
-                    receipt: receipt(finalObserved: freshEvent.tempo)
-                )
+            if let ambiguity {
+                return .failure(ambiguity, receipt: receipt(finalObserved: freshEvent.tempo))
             }
             guard freshEvent.position == initial.position else {
                 return .failure(
@@ -1204,7 +1203,8 @@ enum TempoMapAX {
         var late = false
         while clock.now() < deadline {
             do {
-                let reread = try scope.inventory().snapshot
+                let (inventory, ambiguity) = try scope.inventory(for: index)
+                let reread = inventory.snapshot
                 guard reread.events.indices.contains(index) else {
                     return .failure(
                         .eventIndexOutOfRange(index: index, count: reread.events.count),
@@ -1213,18 +1213,8 @@ enum TempoMapAX {
                 }
                 let observed = reread.events[index]
                 lastObservedTempo = observed.tempo
-                let positionMatches = positionMatchCount(
-                    observed.position,
-                    in: reread.events
-                )
-                guard positionMatches == 1 else {
-                    return .failure(
-                        .ambiguousPosition(
-                            position: observed.position,
-                            matches: positionMatches
-                        ),
-                        lastObserved: observed.tempo
-                    )
+                if let ambiguity {
+                    return .failure(ambiguity, lastObserved: observed.tempo)
                 }
                 guard observed.position == expectedPosition else {
                     return .failure(
@@ -1288,7 +1278,8 @@ enum TempoMapAX {
         let current: Event
         let observedUnrelatedEvents: [UnrelatedEventWitness]
         do {
-            let snapshot = try scope.inventory().snapshot
+            let (inventory, ambiguity) = try scope.inventory(for: index)
+            let snapshot = inventory.snapshot
             guard snapshot.events.indices.contains(index) else {
                 return .failed(
                     failure: .eventIndexOutOfRange(index: index, count: snapshot.events.count),
@@ -1297,19 +1288,8 @@ enum TempoMapAX {
                 )
             }
             current = snapshot.events[index]
-            let positionMatches = positionMatchCount(
-                current.position,
-                in: snapshot.events
-            )
-            guard positionMatches == 1 else {
-                return .failed(
-                    failure: .ambiguousPosition(
-                        position: current.position,
-                        matches: positionMatches
-                    ),
-                    writes: 0,
-                    finalObserved: current.tempo
-                )
+            if let ambiguity {
+                return .failed(failure: ambiguity, writes: 0, finalObserved: current.tempo)
             }
             observedUnrelatedEvents = unrelatedEventWitnesses(
                 in: snapshot.events,
@@ -1377,22 +1357,6 @@ enum TempoMapAX {
                 writes: receipt.acceptedWrites,
                 finalObserved: receipt.finalObserved
             )
-        }
-    }
-
-    private static func positionMatchCount(_ position: String, in events: [Event]) -> Int {
-        // Display padding cannot disambiguate rows. Keep the raw position for
-        // freshness checks so formatting drift still stops a pending write.
-        func fields(_ text: String) -> [Substring] {
-            text.split(whereSeparator: \.isWhitespace).map { field in
-                guard field.allSatisfy({ $0.isASCII && $0.isNumber }) else { return field }
-                let digits = field.drop(while: { $0 == "0" })
-                return digits.isEmpty ? field.suffix(1) : digits
-            }
-        }
-        let target = fields(position)
-        return events.reduce(into: 0) { count, event in
-            if fields(event.position) == target { count += 1 }
         }
     }
 
