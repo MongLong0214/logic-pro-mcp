@@ -2957,6 +2957,13 @@ extension AccessibilityChannel {
                 // ownership after its deciding viewport reads and immediately
                 // before the action. Do not repeat that census here.
                 guard await referenceIsCurrent(), !stop() else { restored = false; break }
+                // A Mixer probe into an expanded stack can scroll the rail while
+                // leaving both selections on the parent. End optional discovery
+                // before that probe so the original inverse still owns the viewport.
+                if allHeldHeaders, railSelectionProvenNoEffect, expectedIndex != originalIndex {
+                    let stack = AXValueExtractors.extractTrackStackState(from: headers[expectedIndex], runtime: logic.ax)
+                    guard stack.isStackHeader == false || stack.collapsed == true else { break }
+                }
                 let precedingStrip = associationStrip
                 let advanced = await select(challenge, referenceIsCurrent: referenceIsCurrent, stoppingWhen: stop,
                     requiresNonStackHeader: !allHeldHeaders,
