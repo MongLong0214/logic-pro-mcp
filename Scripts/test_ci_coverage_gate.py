@@ -54,7 +54,7 @@ HEADER = ("Filename                    Regions    Missed Regions     Cover   Fun
 
 
 def run(report_text, bins=1, profs=1, sources=1, header=HEADER,
-        filenames=(), unmapped=(), extra_map=(), **env_overrides):
+        filenames=(), linked=None, unmapped=(), extra_map=(), **env_overrides):
     """Run the gate over a fixture tree and a fake `llvm-cov` that prints `report_text`.
 
     `header` defaults to the real one; a case testing the column names passes its own, and one
@@ -66,6 +66,10 @@ def run(report_text, bins=1, profs=1, sources=1, header=HEADER,
         build = root / "build"
         build.mkdir()
         src = _tree(build, bins=bins, profs=profs, sources=sources)
+        if linked:
+            target = src / "implementation.inc"
+            target.write_text("// swift\n")
+            (src / linked).symlink_to(target.name)
         if filenames:
             for name in filenames:
                 path = src / name
@@ -130,7 +134,9 @@ def main():
 
     two = row("File0.swift") + row("File1.swift")
     cold = "Low Coverage/Cold.swift"
+    link = "Linked Source.swift"
     for name, report, ok, inputs in (
+            ("linked Swift source keeps its path", two + row(link), True, {"linked": link, "WANT_FILE": link}),
             ("complete instrumented set", two, True, {}),
             ("missing product row", row("File0.swift"), False, {}),
             ("duplicate masks absent row", row("File0.swift") * 2, False, {}),
@@ -272,7 +278,7 @@ def main():
         for failure in failures:
             print(f"FAIL {failure}")
         return 1
-    print("40 case(s) pass: the coverage gate refuses an ambiguous profile, an unreadable report, "
+    print("41 case(s) pass: the coverage gate refuses an ambiguous profile, an unreadable report, "
           "a shifted column and a missed floor")
     return 0
 

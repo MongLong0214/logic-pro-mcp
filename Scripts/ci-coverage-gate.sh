@@ -57,7 +57,8 @@ PROFDATA=$(cat "$WORK/profs.txt")
 echo "Test binary: $BIN"
 echo "Profdata:    $PROFDATA"
 
-find "$SOURCES" -type f -name '*.swift' -print0 | LC_ALL=C sort -z > "$WORK/sources.txt"
+# Keep a linked source's checkout path without traversing linked directories.
+find "$SOURCES" -name '*.swift' \( -type f -o \( -type l -exec test -f {} \; \) \) -print0 | LC_ALL=C sort -z > "$WORK/sources.txt"
 if ! [ -s "$WORK/sources.txt" ]; then
   echo "::error::No .swift files under $SOURCES, so the report would measure nothing."
   exit 1
