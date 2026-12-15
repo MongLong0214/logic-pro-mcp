@@ -285,10 +285,12 @@ enum ControlsViewParameterEnumerator {
         // A reused editor can keep the same Controls rows while its header
         // changes. Recheck the display evidence used in the fingerprint,
         // preserving the caller's exact title and plug-in requirements.
-        guard Self.identityEvidence(
+        // Swift string equality folds canonical Unicode equivalents. The
+        // encoded fingerprint preserves their different byte sequences.
+        guard let finalIdentity = Self.identityEvidence(
             for: editorWindow, expectedWindowTitle: expectedWindowTitle,
             exactPluginName: exactPluginName, runtime: runtime
-        ) == identityEvidence else { return nil }
+        ), fingerprint(finalIdentity) == fingerprint(identityEvidence) else { return nil }
 
         // This covers row label changes AND every observed trait that changes
         // whether a row is a parameter: paired control roles, readable-value
@@ -491,7 +493,9 @@ enum ControlsViewParameterEnumerator {
         initial.cells.count == final.cells.count
             && zip(initial.cells, final.cells).allSatisfy { initialCell, finalCell in
                 CFEqual(initialCell.cell, finalCell.cell)
-                    && initialCell.labelValues == finalCell.labelValues
+                    && initialCell.labelValues.elementsEqual(finalCell.labelValues, by: {
+                        $0.utf8.elementsEqual($1.utf8)
+                    })
                     && initialCell.controlRoles == finalCell.controlRoles
                     && samePhysicalElements(initialCell.labels, finalCell.labels)
                     && samePhysicalElements(initialCell.controls, finalCell.controls)

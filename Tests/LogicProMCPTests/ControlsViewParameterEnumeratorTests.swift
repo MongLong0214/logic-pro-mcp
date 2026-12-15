@@ -270,6 +270,22 @@ struct ControlsViewParameterEnumeratorTests {
         }
     }
 
+    @Test func fingerprintRequiresByteStableLabelsAndHeader() throws {
+        var rows = measuredRows
+        rows[0].label = "Caf\u{e9}"
+        for mutation in [RowListMutation?.none, .renormalizeLabel, .renormalizePlugin] {
+            let fixture = makeControlsFixture(pluginName: "Caf\u{e9}", rows: rows, rowListMutation: mutation)
+            let result = ControlsViewParameterEnumerator.enumerate(
+                in: fixture.window, buildFingerprint: "fixture", runtime: fixture.runtime)
+            if let mutation {
+                #expect(fixture.rowListReadCounter?.current == 2)
+                #expect(result == nil, "Fingerprint inputs changed during \(mutation)")
+            } else {
+                _ = try #require(result)
+            }
+        }
+    }
+
     @Test func readableDetachedRowsCannotProveTheEditorStillOwnsTheTable() {
         for mutation in [RowListMutation.removeTable, .replaceTable, .addTable] {
             let fixture = makeControlsFixture(rowListMutation: mutation)
@@ -911,7 +927,7 @@ private enum DepthBoundaryChildrenFixture {
 }
 
 private enum RowListMutation: Sendable {
-    case changePlugin, changeTitle, changeIdentifier
+    case changePlugin, changeTitle, changeIdentifier, renormalizePlugin, renormalizeLabel
     case removeTable, replaceTable, addTable
     case relabel, retype, loseLabel
     case dropLast
@@ -1341,7 +1357,8 @@ private func makeControlsFixture(
                     var observedRows = observedTableChildren
                     if read > 1, let rowListMutation {
                         switch rowListMutation {
-                        case .relabel, .retype, .loseLabel, .changePlugin, .changeTitle, .changeIdentifier,
+                        case .renormalizePlugin, .renormalizeLabel,
+                             .relabel, .retype, .loseLabel, .changePlugin, .changeTitle, .changeIdentifier,
                              .removeTable, .replaceTable, .addTable:
                             break
                         case .dropLast:
@@ -1355,6 +1372,14 @@ private func makeControlsFixture(
                     return .success(observedRows as NSArray)
                 }
                 if rowListReadCounter?.current == 2 {
+                    if attribute == kAXValueAttribute as String {
+                        if case .renormalizePlugin = rowListMutation, elementID == pluginTextID {
+                            return .success("Cafe\u{301}" as NSString)
+                        }
+                        if case .renormalizeLabel = rowListMutation, elementID == firstLabelID {
+                            return .success("Cafe\u{301}" as NSString)
+                        }
+                    }
                     if case .changePlugin = rowListMutation, elementID == pluginTextID,
                        attribute == kAXValueAttribute as String { return .success("Other" as NSString) }
                     if case .changeTitle = rowListMutation, elementID == windowID,
