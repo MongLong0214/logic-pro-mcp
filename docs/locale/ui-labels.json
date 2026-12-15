@@ -18,7 +18,7 @@
   "it-IT": {"current": 152, "superseded": 1, "unknown_version": 0, "unverified": 0, "derived": 124, "unmeasured": 9, "retired": 1, "not_measured_on_current": 134},
   "pt-BR": {"current": 133, "superseded": 0, "unknown_version": 0, "unverified": 0, "derived": 145, "unmeasured": 8, "retired": 1, "not_measured_on_current": 153},
   "zh-CN": {"current": 167, "superseded": 2, "unknown_version": 0, "unverified": 0, "derived": 115, "unmeasured": 2, "retired": 1, "not_measured_on_current": 119},
-  "zh-TW": {"current": 154, "superseded": 2, "unknown_version": 0, "unverified": 0, "derived": 119, "unmeasured": 11, "retired": 1, "not_measured_on_current": 132}
+  "zh-TW": {"current": 155, "superseded": 1, "unknown_version": 0, "unverified": 0, "derived": 119, "unmeasured": 11, "retired": 1, "not_measured_on_current": 131}
  },
  "labels": {
   "allMIDITracksAsMIDIFileMenuItem": {
@@ -2316,23 +2316,24 @@
    "variants": ["믹서", "ミキサー", "Mezclador", "Table de mixage", "混音器"],
    "rationale": "Identifies the mixer container by exact normalized name; read-only classifier.",
    "provenance": {
-    "믹서": {"attribute": "title", "date": "2026-12-12", "host": "Logic Pro 13.0 (7801) on macOS 26.3 (25D125)", "locale": "ko-KR", "logic_build": "7801", "logic_version": "13.0", "match": "exact", "observed": "믹서", "record": "2026-12-12-ko-KR-arrange-menus-census", "record_sha256": "a8f8fe2259f513f108667e34e6488b451bebaccbec86397dd25a7bd8f63c7ec4", "role": "AXMenuItem"},
-    "ミキサー": {"attribute": "title", "date": "2026-12-12", "host": "Logic Pro 13.0 (7801) on macOS 26.3 (25D125)", "locale": "ja-JP", "logic_build": "7801", "logic_version": "13.0", "match": "exact", "observed": "ミキサー", "record": "2026-12-12-ja-JP-arrange-menus-census", "record_sha256": "33ef00397399a3a6f997095ad025ac677a63ed60015d96f5fd9dad029b96bed2", "role": "AXMenuItem"},
-    "Mezclador": {"attribute": "title", "date": "2026-12-12", "host": "Logic Pro 13.0 (7801) on macOS 26.3 (25D125)", "locale": "es-ES", "logic_build": "7801", "logic_version": "13.0", "match": "exact", "observed": "Mezclador", "record": "2026-12-12-es-ES-arrange-menus-census", "record_sha256": "07373a648ab908fa4359fbcb1822f7b798c0251075acab4c3fd3ab10c0fb1ebd", "role": "AXMenuItem"},
-    "Table de mixage": {"attribute": "title", "date": "2026-12-12", "host": "Logic Pro 13.0 (7801) on macOS 26.3 (25D125)", "locale": "fr-FR", "logic_build": "7801", "logic_version": "13.0", "match": "exact", "observed": "Table de mixage", "record": "2026-12-12-fr-FR-arrange-menus-census", "record_sha256": "95899244659bd8242d5d6df3cbd8e9349d23f78bf80039458ceceaa995928560", "role": "AXMenuItem"},
-    "混音器": {"attribute": "title", "date": "2026-12-12", "host": "Logic Pro 13.0 (7801) on macOS 26.3 (25D125)", "locale": "zh-CN", "logic_build": "7801", "logic_version": "13.0", "match": "exact", "observed": "混音器", "record": "2026-12-12-zh-CN-arrange-menus-census", "record_sha256": "abfd346c91a124547dbe51e2ce9a2a45e09e7e94c51fe600c34f69edf1322806", "role": "AXMenuItem"}
+    "믹서": {"attribute": "description", "date": "2026-12-12", "host": "Logic Pro 13.0 (7801) on macOS 26.3 (25D125)", "locale": "ko-KR", "logic_build": "7801", "logic_version": "13.0", "match": "exact", "observed": "믹서", "path_contains": "/AXGroup[믹서]", "record": "2026-12-12-ko-KR-mixer-channel_strips-census", "record_sha256": "b8474817b9023effd29453bbbc7f174d39e1f7a3c6ba7d2dff3a0421fd4cb396", "role": "AXGroup"},
+    "ミキサー": {"attribute": "description", "date": "2026-12-12", "host": "Logic Pro 13.0 (7801) on macOS 26.3 (25D125)", "locale": "ja-JP", "logic_build": "7801", "logic_version": "13.0", "match": "exact", "observed": "ミキサー", "path_contains": "/AXGroup[ミキサー]", "record": "2026-12-12-ja-JP-mixer-channel_strips-census", "record_sha256": "833cd59e80ce161e7da14423aa1c6bc3472b84e43650549a9940c078bc930c49", "role": "AXGroup"},
+    "Mezclador": {"attribute": "description", "date": "2026-12-12", "host": "Logic Pro 13.0 (7801) on macOS 26.3 (25D125)", "locale": "es-ES", "logic_build": "7801", "logic_version": "13.0", "match": "exact", "observed": "Mezclador", "path_contains": "/AXGroup[Mezclador]", "record": "2026-12-12-es-ES-mixer-channel_strips-census", "record_sha256": "3a6cd94b642e798dd44235279199b5ac390dd69f4d4c45c9f42e4db4624cc92d", "role": "AXGroup"},
+    "Table de mixage": {"attribute": "description", "date": "2026-12-12", "host": "Logic Pro 13.0 (7801) on macOS 26.3 (25D125)", "locale": "fr-FR", "logic_build": "7801", "logic_version": "13.0", "match": "exact", "observed": "Table de mixage", "path_contains": "/AXGroup[Table de mixage]", "record": "2026-12-12-fr-FR-mixer-channel_strips-census", "record_sha256": "7977c879bbc0272b05557a8d0b05280e756023cf2e0a1122daec2d169972c416", "role": "AXGroup"},
+    "混音器": {"attribute": "description", "date": "2026-12-12", "host": "Logic Pro 13.0 (7801) on macOS 26.3 (25D125)", "locale": "zh-CN", "logic_build": "7801", "logic_version": "13.0", "match": "exact", "observed": "混音器", "path_contains": "/AXGroup[混音器]", "record": "2026-12-12-zh-CN-mixer-channel_strips-census", "record_sha256": "299625a4817e98ae0871a24bb2951f4cb351dc983b5b1fe4b8350c8bf65ce09b", "role": "AXGroup"}
    },
-   "roles": ["AXGroup", "AXLayoutArea", "AXMenuItem", "AXScrollArea"],
+   "roles": ["AXGroup", "AXLayoutArea", "AXScrollArea"],
+   "evidence_scope": {"attribute": "description", "path_contains": "AXWindow[", "reason": "Measure the Mixer container description in the window. Its menu command and control bar toggle share the name but do not identify the strip area."},
    "match": "exact",
    "coverage": {"en-US": "measured", "ko-KR": "measured", "ja-JP": "measured", "de-DE": "measured", "es-ES": "measured", "fr-FR": "measured", "it-IT": "measured", "pt-BR": "measured", "zh-CN": "measured", "zh-TW": "measured"},
-   "coverage_records": {"zh-TW": "2026-09-25-977-zh-TW-mixer-area-by-description", "en-US": "2026-12-12-en-US-arrange-menus-census", "de-DE": "2026-12-12-de-DE-arrange-menus-census", "it-IT": "2026-12-12-it-IT-arrange-menus-census", "pt-BR": "2026-12-12-pt-BR-arrange-menus-census"},
-   "coverage_roles": {"zh-TW": "AXLayoutArea", "en-US": "AXMenuItem", "de-DE": "AXMenuItem", "it-IT": "AXMenuItem", "pt-BR": "AXMenuItem"},
-   "coverage_attributes": {"zh-TW": "description", "en-US": "title", "de-DE": "title", "it-IT": "title", "pt-BR": "title"},
-   "coverage_paths": {"zh-TW": "/AXWindow/AXGroup/AXLayoutArea"},
-   "coverage_logic_version": {"en-US": "13.0", "de-DE": "13.0", "it-IT": "13.0", "pt-BR": "13.0", "zh-TW": "12.3"},
-   "coverage_logic_build": {"en-US": "7801", "de-DE": "7801", "it-IT": "7801", "pt-BR": "7801", "zh-TW": "6674"},
-   "coverage_record_sha256": {"en-US": "40eebb526fd2656cb191627970efd58d183352c3398af000aebed18b41477549", "de-DE": "7eabd84cd3fc026aafdb020743b6d4e98623b2a3f30f71a7b450018f0a0a2fbe", "it-IT": "8be4a64c6993be930876f03f4c89ec0e87f387dbcd7c3e756ffd38e4d9391f4f", "pt-BR": "aae732123475ed358bef4ad4978c8d7a9317387239f994e93ed608ad497a5e52", "zh-TW": "3a79acf143eecff4fe2dfebe0a4430985ca42bb4b7ec00c0b9c8de6a02d4baf5"},
-   "coverage_currency": {"en-US": "current", "ko-KR": "current", "ja-JP": "current", "de-DE": "current", "es-ES": "current", "fr-FR": "current", "it-IT": "current", "pt-BR": "current", "zh-CN": "current", "zh-TW": "superseded"}
+   "coverage_records": {"en-US": "2026-12-12-en-US-mixer-channel_strips-census", "de-DE": "2026-12-12-de-DE-mixer-channel_strips-census", "it-IT": "2026-12-12-it-IT-mixer-channel_strips-census", "pt-BR": "2026-12-12-pt-BR-mixer-channel_strips-census", "zh-TW": "2026-12-12-zh-TW-mixer-channel_strips-census"},
+   "coverage_roles": {"en-US": "AXGroup", "de-DE": "AXGroup", "it-IT": "AXGroup", "pt-BR": "AXGroup", "zh-TW": "AXGroup"},
+   "coverage_attributes": {"en-US": "description", "de-DE": "description", "it-IT": "description", "pt-BR": "description", "zh-TW": "description"},
+   "coverage_paths": {"en-US": "/AXGroup[Mixer]", "de-DE": "/AXGroup[Mixer]", "it-IT": "/AXGroup[Mixer]", "pt-BR": "/AXGroup[Mixer]", "zh-TW": "/AXGroup[混音器]"},
+   "coverage_logic_version": {"en-US": "13.0", "de-DE": "13.0", "it-IT": "13.0", "pt-BR": "13.0", "zh-TW": "13.0"},
+   "coverage_logic_build": {"en-US": "7801", "de-DE": "7801", "it-IT": "7801", "pt-BR": "7801", "zh-TW": "7801"},
+   "coverage_record_sha256": {"en-US": "002017b02c40bc1da9e8ff18cca66658a0d5973207c7ad29d6357b7f4c1e4e3e", "de-DE": "8ca4b9289c66ce589b9ffa85a023e92ba0907d5bacf668f2e085fda869c42ed7", "it-IT": "d1ffead0b4c3cbd41137389d36e25500b220287f802b54d65b4541a0e90c39b5", "pt-BR": "3228fa2a3d4014f64b03665d77774e38fd5d90fa2cb6eb57dc87758549434a42", "zh-TW": "9585025415699ba9f6a819ac1b5a97b7c307898ea46ff5dcbdb78d6956f928fa"},
+   "coverage_currency": {"en-US": "current", "ko-KR": "current", "ja-JP": "current", "de-DE": "current", "es-ES": "current", "fr-FR": "current", "it-IT": "current", "pt-BR": "current", "zh-CN": "current", "zh-TW": "current"}
   },
   "mixerPresentationAll": {
    "canonical": "All",

@@ -15,6 +15,42 @@ spec.loader.exec_module(proposer)
 
 
 class PolicyCoverage(unittest.TestCase):
+    def test_mixer_name_matches_the_owner_of_both_modes_and_strips(self):
+        root = pathlib.Path(guard.REPO) / "docs"
+        labels = root / "locale/ui-labels.json"
+        policy = json.loads(labels.read_text())
+        name = "mixerNamedElement"
+        entry = policy["labels"][name]
+        for locale in policy["supported_locales"]:
+            with self.subTest(locale=locale):
+                path = root / "observations/evidence" / f"2026-12-12-{locale}-navigation-free.census.jsonl"
+                census = proposer._read_census(path)
+                rows = census["census"]
+                toolbar_path, = {r["path"].rsplit("/", 2)[0] for r in rows
+                                 if r["role"] == "AXRadioButton" and "/AXRadioGroup/" in r["path"]
+                                 and proposer._records().classify(r, locale) == "mixer.channel_strips"}
+                owner_path = toolbar_path.rsplit("/", 1)[0]
+                owner, = [r for r in rows if r["path"] == owner_path]
+                toolbar, = [r for r in rows if r["path"] == toolbar_path]
+                strips, = [r for r in rows if r["role"] == "AXLayoutArea"
+                           and r["path"].rsplit("/", 1)[0] == owner_path]
+                text = owner["description"]
+                self.assertEqual((toolbar["description"], strips["description"]), (text, text))
+                samples = [owner, toolbar, strips, dict(owner, title=text, description=None)]
+                samples.extend(r for r in rows if r.get("identifier") == "controlBar/mixerButton"
+                               or (r["surface"] == "arrange.menus" and r.get("title") == text))
+                hits = proposer.proposals_for(dict(census, census=samples), labels)[2][name]
+                self.assertCountEqual([(h["surface"], h["role"], h["attribute"]) for h in hits],
+                                      [("mixer.channel_strips", r["role"], "description")
+                                       for r in (owner, toolbar, strips)])
+                if locale in entry["coverage_records"]:
+                    self.assertIn(entry["coverage_paths"][locale], owner_path)
+                else:
+                    self.assertIn(entry["provenance"][text]["path_contains"], owner_path)
+                record = entry["coverage_records"].get(locale) or entry["provenance"][text]["record"]
+                self.assertEqual(record, f"2026-12-12-{locale}-mixer-channel_strips-census")
+                self.assertEqual(entry["coverage_currency"][locale], "current")
+
     def test_mixer_presentation_uses_radio_and_filter_descriptions(self):
         root = pathlib.Path(guard.REPO) / "docs"
         labels = root / "locale/ui-labels.json"

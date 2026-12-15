@@ -1239,7 +1239,6 @@
         "mixerCreateAuxiliaryChannelStrip",
         "mixerMenuHideDirection",
         "mixerMenuShowDirection",
-        "mixerNamedElement",
         "mixerScrollToMenuItem",
         "mixerTrackStackSwitch",
         "moveMenuItem",
