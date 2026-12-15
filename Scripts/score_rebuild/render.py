@@ -95,7 +95,8 @@ def expression(clock, target, bundle):
             cols.extend([len(records)] * len(p))
             arrays.extend(p)
             strength = amplitude(wave[: off - on])
-            low = max(z.soft, 1, v - 28)
+            # Keep the quietest playable input distinct from velocity-one triggers.
+            low = max(z.soft, min(v, 2), v - 28)
             while low < v and VELOCITY[low] / VELOCITY[v] * strength < 0.0017:
                 low += 1
             high = min(z.hard, 127, v + 28)
