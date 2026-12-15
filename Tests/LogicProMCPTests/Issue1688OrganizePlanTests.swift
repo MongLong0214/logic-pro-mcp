@@ -62,6 +62,26 @@ struct Issue1688OrganizePlanTests {
         #expect(steps.compactMap { $0["member_refs"] as? [String] } == [["trk_1", "trk_2"]])
     }
 
+    @Test func bassClarinetNamesKeepTheInstrumentAndConflictingPartsSeparate() throws {
+        let parts = ["Bass Clarinet", "Bassklarinette", "Clarinette_Basse02.wav",
+                     "Clarinete Bajo", "Clarinetto Basso", "Clarinete Baixo"]
+        let names = ["Bass"] + parts + ["Cello"]
+        let plan = SessionOrganizePlanner.plan(snapshotID: "s", projectRef: nil,
+            inputs: names.enumerated().map { input($0.offset, $0.element) }, overrides: [], stackKind: .folder)
+        let steps = try #require(plan["steps"] as? [[String: Any]])
+        #expect(steps.compactMap { $0["color"] as? String } ==
+                ["purple"] + Array(repeating: "brown", count: parts.count + 1))
+        #expect(steps.compactMap { $0["member_refs"] as? [String] } ==
+                [(1..<names.count).map { "trk_\($0)" }])
+        for name in ["Clarinette Basse Basse", "Bajo Clarinete Bajo", "Clarinete / Baixo",
+                     "Clarinetto Basso Piano", "Bassklarinette Vox"] {
+            #expect(SessionOrganizePlanner.classify(name: name, type: .audio).signal == .none)
+        }
+        for name in ["Klarinette", "Clarinette", "Clarinete", "Clarinetto"] {
+            #expect(SessionOrganizePlanner.classify(name: name, type: .audio).group == .orchestral)
+        }
+    }
+
     @Test func compoundInstrumentNamesKeepIndependentEvidence() throws {
         for (name, group) in [("Double_Bass02.wav", SessionOrganizePlanner.Group.orchestral),
                               ("BASS DRUM2", .drums), ("Bass Guitar", .bass),

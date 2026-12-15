@@ -56,7 +56,8 @@ enum SessionOrganizePlanner {
         (.orchestral, ["strings", "string", "violin", "violins", "viola", "cello", "contrabass", "brass",
                        "horn", "horns", "trumpet", "trombone", "flute", "oboe", "clarinet", "bassoon",
                        "streicher", "cuerdas", "cordes", "archi", "cordas", "violine", "violon",
-                       "violino", "violín", "violoncelle"]),
+                       "violino", "violín", "violoncelle", "klarinette", "bassklarinette", "clarinette",
+                       "clarinete", "clarinetto"]),
         (.bass, ["bass", "sub", "808", "bajo", "basse", "basso", "baixo"]),
         (.guitars, ["guitar", "guitars", "gtr", "gitarre", "guitarra", "guitare", "chitarra"]),
         (.keys, ["piano", "keys", "rhodes", "organ", "epiano", "wurli", "klavier", "orgel", "órgano",
@@ -160,7 +161,9 @@ enum SessionOrganizePlanner {
             }
             guard lowered[first.endIndex..<tokens[i + 1].startIndex] == " " else { continue }
             switch (first, second) {
-            case ("double", "bass"), ("bass", "clarinet"): matches.insert(.orchestral)
+            case ("double", "bass"), ("bass", "clarinet"), ("clarinette", "basse"),
+                 ("clarinete", "bajo"), ("clarinetto", "basso"), ("clarinete", "baixo"):
+                matches.insert(.orchestral)
             case ("bass", "drum"): matches.insert(.drums)
             case ("bass", "guitar"): matches.insert(.bass)
             default: continue
