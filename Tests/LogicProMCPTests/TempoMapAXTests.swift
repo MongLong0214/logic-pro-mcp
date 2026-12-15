@@ -446,6 +446,30 @@ struct TempoMapAXTests {
         #expect(result.forward == .none)
     }
 
+    @Test(arguments: [0, 2], ["segments", "group", "value"])
+    func segmentReadCannotAuthorizeAStaleControl(afterActions: Int, fault: String) throws {
+        let changeValue = fault == "value"
+        let fixture = TempoListFixture(tempo: 118, steps: [.toward, .invalidSlider])
+        fixture.driftOnSegmentRead = (afterActions, fault)
+        let outcome = TempoMapAX.setExistingTempo(
+            at: 0, to: 120, in: fixture.window, localeIdentifier: "ko-KR",
+            clock: fixture.clock(), runtime: fixture.runtime()
+        )
+        #expect(fixture.unitActions.count == afterActions)
+        let result = try #require(refusal(from: outcome))
+        let original = afterActions == 0 ? 118.0 : 119.0
+        let failure: TempoMapAX.WriteFailure = changeValue
+            ? .selectedEventChanged(expectedTempo: original, observedTempo: 123)
+            : .tempoControlUnavailable
+        if afterActions == 0 {
+            #expect(result.failure == failure)
+            #expect(result.forward.attempts == 0)
+        } else {
+            #expect(result.failure == .axWriteFailed)
+            #expect(result.rollback == .failed(failure: failure, writes: 0, finalObserved: changeValue ? 123 : 119))
+        }
+    }
+
     @Test(arguments: [0, 1, 2], [false, true])
     func sameWindowWithAnotherDocumentOrTableRevokesTempoActions(afterActions: Int, replaceTable: Bool) throws {
         let fixture = TempoListFixture(tempo: 118, steps: [.toward, .invalidSlider])
@@ -1591,6 +1615,7 @@ private final class TempoListFixture: @unchecked Sendable {
     private var activeTempoGroup: AXUIElement?
     private var peerTempoCell: AXUIElement?
     var shareGroupBeforeSecondWrite = false
+    var driftOnSegmentRead: (afterActions: Int, fault: String)?
     var switchAfterActions: Int?
     var replaceTable = false
 
@@ -1753,6 +1778,18 @@ private final class TempoListFixture: @unchecked Sendable {
         builder.makeLogicRuntime(
             appElement: app,
             attributeValueHandler: { [self] element, attribute in
+                if let drift = driftOnSegmentRead, unitActions.count == drift.afterActions,
+                   let unitsSlider, CFEqual(element, unitsSlider), attribute == kAXDescriptionAttribute as String,
+                   let activeTempoGroup {
+                    driftOnSegmentRead = nil
+                    if drift.fault == "group", let activeTempoCell {
+                        builder.setChildren(activeTempoCell, [])
+                    } else if drift.fault == "value" {
+                        builder.setAttribute(activeTempoGroup, kAXDescriptionAttribute as String, "123.0000")
+                    } else {
+                        builder.setChildren(activeTempoGroup, [])
+                    }
+                }
                 if switchAfterActions == 0, let unitsSlider, CFEqual(element, unitsSlider),
                    attribute == kAXDescriptionAttribute as String {
                     switchContext()

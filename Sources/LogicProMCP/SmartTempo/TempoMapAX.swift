@@ -533,9 +533,9 @@ enum TempoMapAX {
 
     private struct Inventory {
         let snapshot: Snapshot
-        /// This is intentionally private to one immediate AXValue set. The next observation
-        /// must call `inventory(in:)` again because Logic invalidates the group on row re-render.
-        let tempoGroups: [AXUIElement]
+        /// Keep the cell and group together for one immediate action. A later
+        /// observation must resolve both again after a possible row render.
+        let tempoFields: [(cell: AXUIElement, group: AXUIElement)]
     }
 
     private static func inventory(
@@ -591,9 +591,9 @@ enum TempoMapAX {
         let count = try itemCount(in: window, runtime: runtime)
 
         var events: [Event] = []
-        var tempoGroups: [AXUIElement] = []
+        var tempoFields: [(cell: AXUIElement, group: AXUIElement)] = []
         events.reserveCapacity(rows.count)
-        tempoGroups.reserveCapacity(rows.count)
+        tempoFields.reserveCapacity(rows.count)
 
         // Two agreeing passes can repeat a row or expose one group as two
         // different fields. Handles need only be unique within a pass.
@@ -626,16 +626,11 @@ enum TempoMapAX {
             }
             let position = try description(of: distinctGroup(0), row: rowIndex, cell: 0, runtime: runtime)
             let tempoGroup = try distinctGroup(1)
-            let tempoDescription = try description(of: tempoGroup, row: rowIndex, cell: 1, runtime: runtime)
-            guard let tempo = Double(tempoDescription.trimmingCharacters(in: .whitespacesAndNewlines)),
-                  tempo.isFinite,
-                  TransportDispatcher.supportedTempoRange.contains(tempo) else {
-                throw ReadRefusal.invalidTempo(row: rowIndex, description: tempoDescription)
-            }
+            let tempo = try readTempo(tempoGroup, row: rowIndex, runtime: runtime)
             let smpte = try description(of: distinctGroup(2), row: rowIndex, cell: 2, runtime: runtime)
 
             events.append(Event(position: position, tempo: tempo, smpte: smpte))
-            tempoGroups.append(tempoGroup)
+            tempoFields.append((cells[1], tempoGroup))
         }
 
         guard count == events.count else {
@@ -646,7 +641,7 @@ enum TempoMapAX {
         }
         return Inventory(
             snapshot: Snapshot(reportedEventCount: count, events: events),
-            tempoGroups: tempoGroups
+            tempoFields: tempoFields
         )
     }
 
@@ -704,6 +699,15 @@ enum TempoMapAX {
             throw ReadRefusal.cellGroupMissing(row: row, cell: cellIndex)
         }
         return group
+    }
+
+    private static func readTempo(_ group: AXUIElement, row: Int, runtime: AXHelpers.Runtime) throws -> Double {
+        let text = try description(of: group, row: row, cell: 1, runtime: runtime)
+        guard let tempo = Double(text.trimmingCharacters(in: .whitespacesAndNewlines)),
+              tempo.isFinite, TransportDispatcher.supportedTempoRange.contains(tempo) else {
+            throw ReadRefusal.invalidTempo(row: row, description: text)
+        }
+        return tempo
     }
 
     private static func description(
@@ -876,14 +880,14 @@ enum TempoMapAX {
     /// A segmented group can acknowledge AXValue while its tempo stays put. The measured
     /// whole-BPM control is the fourth slider. Bind all seven ordered segments afresh on
     /// each forward and inverse step. A malformed row must never fall back to another write.
-    private static func tempoControl(_ group: AXUIElement, runtime: AXHelpers.Runtime) -> AXUIElement? {
+    private static func tempoSegments(_ group: AXUIElement, runtime: AXHelpers.Runtime) -> [AXUIElement]? {
         guard case .success(let children) = AXHelpers.childrenResult(group, runtime: runtime) else { return nil }
         guard children.count == 7 else { return nil }
         for (index, child) in children.enumerated() {
             guard AXHelpers.getRole(child, runtime: runtime) == kAXSliderRole as String,
                   AXHelpers.getDescription(child, runtime: runtime) == "Segment \(index)" else { return nil }
         }
-        return children[3]
+        return children
     }
 
     private static func converge(
@@ -1015,13 +1019,15 @@ enum TempoMapAX {
                     receipt: receipt(finalObserved: current.tempo)
                 )
             }
-            guard let control = tempoControl(fresh.tempoGroups[index], runtime: runtime.ax) else {
+            let field = fresh.tempoFields[index]
+            guard let segments = tempoSegments(field.group, runtime: runtime.ax) else {
                 return .failure(.tempoControlUnavailable, receipt: receipt(finalObserved: current.tempo))
             }
+            let control = segments[3]
             // Distinct groups can still expose the same actionable slider.
             // Verify the control itself on every forward and inverse step.
-            for (peer, group) in fresh.tempoGroups.enumerated() where peer != index {
-                guard case .success(let children) = AXHelpers.childrenResult(group, runtime: runtime.ax) else {
+            for (peer, other) in fresh.tempoFields.enumerated() where peer != index {
+                guard case .success(let children) = AXHelpers.childrenResult(other.group, runtime: runtime.ax) else {
                     return .failure(.tempoControlUnavailable, receipt: receipt(finalObserved: current.tempo))
                 }
                 guard !children.contains(where: { CFEqual($0, control) }) else {
@@ -1030,6 +1036,21 @@ enum TempoMapAX {
                         receipt: receipt(finalObserved: current.tempo)
                     )
                 }
+            }
+            // Resolving the seven segments and checking peers spans multiple
+            // AX reads. Renew the value and both child lists before dispatch.
+            guard let tempo = try? readTempo(field.group, row: index, runtime: runtime.ax),
+                  case .success(let renewed) = AXHelpers.childrenResult(field.group, runtime: runtime.ax),
+                  renewed.elementsEqual(segments, by: { CFEqual($0, $1) }),
+                  let attached = try? group(in: field.cell, row: index, cellIndex: 1, runtime: runtime.ax),
+                  CFEqual(attached, field.group) else {
+                return .failure(.tempoControlUnavailable, receipt: receipt(finalObserved: current.tempo))
+            }
+            guard tempo == current.tempo else {
+                return .failure(
+                    .selectedEventChanged(expectedTempo: current.tempo, observedTempo: tempo),
+                    receipt: receipt(finalObserved: tempo)
+                )
             }
             guard scope.isHeld() else {
                 return .failure(.readFailed(.tempoListWindowCustodyLost), receipt: receipt(finalObserved: current.tempo))
