@@ -141,7 +141,9 @@ enum SessionOrganizePlanner {
             }
         }
         let lowered = evidence.lowercased()
-        let tokens = lowered.split(whereSeparator: { !$0.isLetter && !$0.isNumber })
+        // Latin keywords can touch a CJK name without a space. Keep the original
+        // indices so a script boundary cannot join two words into a compound.
+        let tokens = lowered.matches(of: #/[\p{Latin}\p{N}]+/#).map(\.output)
         // A token such as "kick2" still names a kick: compare with trailing digits removed too.
         let wordsInOrder = tokens.map { token -> String in
             let stem = String(token.reversed().drop(while: { $0.isNumber }).reversed())
@@ -153,13 +155,15 @@ enum SessionOrganizePlanner {
         var compoundWords = Set<Int>()
         for i in tokens.indices.dropLast() {
             let first = tokens[i], second = wordsInOrder[i + 1]
+            let separator = lowered[first.endIndex..<tokens[i + 1].startIndex]
+            guard !separator.contains(where: \.isLetter) else { continue }
             // Keep the existing hyphenated French drum names. A separator
             // such as "/" between bass and guitar can list two instruments.
             if (wordsInOrder[i] == "grosse" && second == "caisse") || (wordsInOrder[i] == "caisse" && second == "claire") {
                 matches.insert(.drums)
                 continue
             }
-            guard lowered[first.endIndex..<tokens[i + 1].startIndex] == " " else { continue }
+            guard separator == " " else { continue }
             switch (first, second) {
             case ("double", "bass"), ("bass", "clarinet"), ("clarinette", "basse"),
                  ("clarinete", "bajo"), ("clarinetto", "basso"), ("clarinete", "baixo"):

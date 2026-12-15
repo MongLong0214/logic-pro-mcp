@@ -62,6 +62,22 @@ struct Issue1688OrganizePlanTests {
         #expect(steps.compactMap { $0["member_refs"] as? [String] } == [["trk_1", "trk_2"]])
     }
 
+    @Test func adjacentScriptsPreserveCompetingInstrumentNames() throws {
+        let names = ["Piano보컬", "보컬Guitar2", "Voxドラム", "ギターVox", "钢琴Bass", "Bass鋼琴"]
+        let plan = SessionOrganizePlanner.plan(snapshotID: "s", projectRef: nil,
+            inputs: names.enumerated().map { input($0.offset, $0.element) }, overrides: [], stackKind: .folder)
+        #expect(plan["unclassified_count"] as? Int == names.count)
+        let steps = try #require(plan["steps"] as? [[String: Any]])
+        #expect(steps.isEmpty)
+        for name in ["Vox보컬", "人聲Vox2", "人声Vocals"] {
+            #expect(SessionOrganizePlanner.classify(name: name, type: .audio).group == .vocals)
+        }
+        #expect(SessionOrganizePlanner.classify(name: "Bassoon钢琴", type: .audio).signal == .none)
+        #expect(SessionOrganizePlanner.classify(name: "Grosse楽器Caisse", type: .audio).signal == .none)
+        #expect(SessionOrganizePlanner.classify(name: "Bateri\u{301}a鋼琴", type: .audio).signal == .none)
+        #expect(SessionOrganizePlanner.classify(name: "Contrabassist鋼琴", type: .audio).group == .keys)
+    }
+
     @Test func bassClarinetNamesKeepTheInstrumentAndConflictingPartsSeparate() throws {
         let parts = ["Bass Clarinet", "Bassklarinette", "Clarinette_Basse02.wav",
                      "Clarinete Bajo", "Clarinetto Basso", "Clarinete Baixo"]
