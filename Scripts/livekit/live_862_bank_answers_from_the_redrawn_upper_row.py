@@ -45,6 +45,7 @@ import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import evidence as E  # noqa: E402
+from scribble_window import compare_windows  # noqa: E402
 
 
 COVERS = [
@@ -100,10 +101,12 @@ def row_changes_after(d, seconds=1.5, interval=0.02):
 def track_names(d):
     d.tool("logic_system", "refresh_cache")
     tracks = d.resource("logic://tracks") or {}
-    rows = sorted((r for r in (tracks.get("data") or []) if isinstance(r.get("id"), int)),
-                  key=lambda r: r["id"])
+    data = tracks.get("data") or []
+    if not all(isinstance(r, dict) and type(r.get("id")) is int for r in data):
+        return {"readable": False, "source": None, "ids": [], "names": []}
+    rows = sorted(data, key=lambda r: r["id"])
     return {"readable": tracks.get("readable"), "source": tracks.get("source"),
-            "names": [r.get("name") or "" for r in rows]}
+            "ids": [r["id"] for r in rows], "names": [r.get("name") or "" for r in rows]}
 
 
 def squash(text):
@@ -291,6 +294,13 @@ final_row = mcu_state(d)["upperRow"]
 ev.restored("862/window-back-at-bank-0",
             bool(back) and back[-1] == "B" and bool(bank0_row) and final_row == bank0_row,
             json.dumps({"states": back, "bank0_row": bank0_row, "final_row": final_row}))
+
+# Optional fixture: 24 or more unique six-character ASCII alphanumeric track names.
+# Compare the actual outward and return moves. This cannot prove follow-selection behavior.
+ev.note("862/exact-scribble-windows", {
+    "comparison": compare_windows(census, [right1, right2, left1, left0], track_names(d)),
+    "track_count": len(names),
+})
 
 d.close()
 out = ev.write()
