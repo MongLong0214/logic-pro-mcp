@@ -37,6 +37,28 @@ guard windowStatus == .success, let windows = rawWindows as? [AXUIElement] else 
 
 var visited = 0, unreadable = 0, colourValued = 0, axColorTyped = 0
 var additionalCandidates = 0, truncated = 0, failedReads = 0, paletteLabels = 0
+var projectHeaders = 0
+
+// Use the same strict header descriptions as the selection probe.
+struct HeaderLabels: Decodable {
+    struct Labels: Decodable {
+        struct Row: Decodable {
+            let canonical: String
+            let variants: [String]
+            let match: String
+        }
+        let trackHeadersDescription: Row
+    }
+    let labels: Labels
+}
+let labelsURL = URL(fileURLWithPath: "docs/locale/ui-labels.json")
+guard let data = try? Data(contentsOf: labelsURL),
+      let row = try? JSONDecoder().decode(HeaderLabels.self, from: data).labels.trackHeadersDescription,
+      row.match == "exact_strict" else {
+    print("Track header descriptions unavailable")
+    exit(2)
+}
+let headerDescriptions = Set(([row.canonical] + row.variants).map { $0.lowercased() })
 let needles = ["color", "colour", "#", "rgb", "swatch", "palette"]
 
 func mentionsColour(_ text: String) -> Bool {
@@ -60,10 +82,11 @@ func hasColourCandidate(_ text: NSAttributedString) -> Bool {
     return found
 }
 
-func walk(_ e: AXUIElement, _ d: Int) {
+func walk(_ e: AXUIElement, _ d: Int, inProject: Bool = false, underRail: Bool = false) {
     if d > 16 { truncated += 1; return }
     visited += 1
-    var windowRole: String?, windowTitle: String?, windowValue: String?
+    var role: String?, description: String?, document: String?
+    var windowTitle: String?, windowValue: String?
     var hasDocument = false
     for n in names(e) {
         let (s, v) = raw(e, n)
@@ -77,8 +100,10 @@ func walk(_ e: AXUIElement, _ d: Int) {
             additionalCandidates += 1
         }
         guard let str = v as? String, !str.isEmpty else { continue }
+        if n == kAXRoleAttribute as String { role = str }
+        if n == kAXDescriptionAttribute as String { description = str }
         if d == 0 {
-            if n == kAXRoleAttribute as String { windowRole = str }
+            if n == kAXDocumentAttribute as String { document = str }
             if n == kAXTitleAttribute as String { windowTitle = str }
             if n == kAXValueAttribute as String { windowValue = str }
         }
@@ -86,13 +111,23 @@ func walk(_ e: AXUIElement, _ d: Int) {
     }
     // Only the recorded top-level palette title/value pair is explained.
     // A descendant named Color is still a candidate, even inside that window.
-    if !hasDocument, windowRole == kAXWindowRole as String, windowTitle == "Color", windowValue == "Color" {
+    if d == 0, !hasDocument, role == kAXWindowRole as String, windowTitle == "Color", windowValue == "Color" {
         paletteLabels += 2
     }
+    // A large palette or Mixer tree alone says nothing about track headers.
+    // Keep the document, rail and direct row in the same window traversal.
+    var project = inProject && role != kAXWindowRole as String
+    if d == 0, role == kAXWindowRole as String, let document, let url = URL(string: document) {
+        project = url.isFileURL && (url.host ?? "").isEmpty && url.path.hasPrefix("/")
+            && url.pathExtension.lowercased() == "logicx"
+    }
+    let rail = project && role == kAXGroupRole as String
+        && description.map { headerDescriptions.contains($0.lowercased()) } == true
+    if underRail, role == kAXLayoutItemRole as String { projectHeaders += 1 }
     switch kidsOrNil(e) {
     case .unreadable: unreadable += 1
     case .none: break
-    case let .some(ks): for c in ks { walk(c, d + 1) }
+    case let .some(ks): for c in ks { walk(c, d + 1, inProject: project, underRail: rail) }
     }
 }
 for w in windows { walk(w, 0) }
@@ -104,3 +139,4 @@ print("attributes of CGColor type \(axColorTyped)")
 print("attribute reads failed  \(failedReads)")
 print("additional colour candidates \(additionalCandidates)")
 print("palette window labels   \(paletteLabels)")
+print("project track headers   \(projectHeaders)")

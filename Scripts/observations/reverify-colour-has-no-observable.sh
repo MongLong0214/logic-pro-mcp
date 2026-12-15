@@ -20,13 +20,14 @@ count() {
     value = $NF
     $NF = ""
     if ($0 == label " ") {
-      if (value !~ /^[0-9]+$/ || ++seen != 1) exit 1
+      if (value !~ /^(0|[1-9][0-9]*)$/ || ++seen != 1) exit 1
       print value
     }
   } END { if (seen != 1) exit 1 }' "$WORK/out.txt"
 }
 
 if ! VISITED=$(count "elements visited") ||
+   ! HEADERS=$(count "project track headers") ||
    ! UNREADABLE=$(count "child lists unreadable") ||
    ! TRUNCATED=$(count "subtrees truncated") ||
    ! FAILED=$(count "attribute reads failed") ||
@@ -45,6 +46,10 @@ if [ "$EXTRA" != 0 ]; then
   echo "REVERIFY INCONCLUSIVE: $EXTRA native or attributed colour candidate(s) require inspection"
   exit 1
 fi
+if [ "$HEADERS" = 0 ]; then
+  echo "REVERIFY INCONCLUSIVE: no track headers reached in a saved project window"
+  exit 1
+fi
 if [ "$VISITED" -lt 200 ] || [ "$UNREADABLE" != 0 ] || [ "$TRUNCATED" != 0 ] || [ "$FAILED" != 0 ]; then
   echo "REVERIFY INCONCLUSIVE: $VISITED elements, $UNREADABLE unreadable child lists, $TRUNCATED truncated subtrees, $FAILED failed attribute reads"
   exit 1
@@ -53,4 +58,4 @@ if [ "$TEXT" != "$PALETTE" ] || { [ "$PALETTE" != 0 ] && [ "$PALETTE" != 2 ]; };
   echo "REVERIFY INCONCLUSIVE: $TEXT colour mentions, $PALETTE palette window labels"
   exit 1
 fi
-echo "REVERIFY PASS — $VISITED elements, no colour type or unexplained colour text"
+echo "REVERIFY PASS — $VISITED elements, project track headers reached: $HEADERS, no colour type or unexplained colour text"
