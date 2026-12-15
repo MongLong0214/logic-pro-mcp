@@ -271,14 +271,29 @@ extension AccessibilityChannel {
         }
         // A send can create a strip between inventory and insertion. Prove the
         // bus on the retained receiver, not just its ordinal or display name.
+        // #1618, measured on Logic 13.0 (7801), ko: once the plug-in is selected, Logic rebuilds the
+        // receiving Aux strip's AX element in place (same ordinal, same name, same count). Before the
+        // press the retained element is required. After it, an element at the same ordinal is the same
+        // receiver only when every other strip is still the exact element from the inventory, the strip
+        // count is unchanged, the name is unchanged and it still reads the bus; reads then follow it.
+        var receiver = strip
+        var selectionPressed = false
         func receiverIsCurrent() -> Bool {
             guard let expectedBus else { return true }
-            guard let current = currentStrips(), CFEqual(current[track], strip) else { return false }
+            guard let current = currentStrips() else { return false }
+            if !CFEqual(current[track], receiver) {
+                guard selectionPressed, current.count == strips.count,
+                      current.indices.allSatisfy({ $0 == track || CFEqual(current[$0], strips[$0]) }),
+                      let name = stripNames[track],
+                      AXHelpers.getDescription(current[track], runtime: runtime.ax)?.utf8.elementsEqual(name.utf8) == true
+                else { return false }
+                receiver = current[track]
+            }
             for (index, peer) in current.enumerated() where index != track {
                 let input = AXLogicProElements.inputSlotReading(in: peer, runtime: runtime.ax)
                 if input == .unreadable || busNumber(feeding: input) == expectedBus { return false }
             }
-            guard busNumber(feeding: AXLogicProElements.inputSlotReading(in: strip, runtime: runtime.ax)) == expectedBus,
+            guard busNumber(feeding: AXLogicProElements.inputSlotReading(in: receiver, runtime: runtime.ax)) == expectedBus,
                   let final = currentStrips(), final.count == current.count else { return false }
             return zip(current, final).allSatisfy { CFEqual($0, $1) }
         }
@@ -293,7 +308,7 @@ extension AccessibilityChannel {
                 lostReceiver = true
                 return nil
             }
-            guard let current = currentStrips(), expectedBus == nil || CFEqual(current[track], strip),
+            guard let current = currentStrips(), expectedBus == nil || CFEqual(current[track], receiver),
                   let rows = verifiedInsertSlots(in: current[track], runtime: runtime.ax),
                   !rows.contains(where: { $0.readStatus == .unclassified }), ownsMixer() else { return nil }
             return rows.map(InsertSlotSnapshot.init)
@@ -358,6 +373,7 @@ extension AccessibilityChannel {
                 spec: spec, app: app, configuration: configuration, runtime: runtime.ax,
                 beforeSelection: maySelect)
         }
+        if selection.succeeded { selectionPressed = true }
         guard selection.succeeded else {
             // #1016 — the slot press opened a menu, and this refusal leaves it on screen unless it
             // is closed here. A blind Escape said nothing about whether it worked, and an open Logic

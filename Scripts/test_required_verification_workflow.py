@@ -112,7 +112,7 @@ def workflow_problems(workflow):
     native = job_body(workflow, "native-logic-e2e") or ""
     build = job_body(workflow, "build") or ""
     release = job_body(workflow, "release-build") or ""
-    shards = job_body(workflow, "test-shards") or ""
+    shards = job_body(workflow, "test-build") or ""
     build_needs = re.search(r"^    needs:\s*(.*)$", build, re.M)
     build_dependencies = build_needs.group(1) if build_needs else ""
     if not canon:
@@ -193,7 +193,7 @@ def workflow_problems(workflow):
 
 # Only these jobs build or execute the arm64 artifacts. The profile reader on Linux
 # consumes the same instrumented binary as data.
-MACOS_JOBS = ("release-build", "test-build", "test-shards")
+MACOS_JOBS = ("release-build", "test-build")
 MACOS_LABEL = "macos-15"
 
 
@@ -203,36 +203,32 @@ def shard_problems(workflow):
     declared = re.findall(r"^  TEST_SHARD_COUNT: '(\d+)'$", workflow, re.M)
     if len(declared) != 1 or int(declared[0]) < 2:
         return ["TEST_SHARD_COUNT is not declared once as a number of at least 2"]
-    count = int(declared[0])
-    shards = job_body(workflow, "test-shards") or ""
-    if count != 4:
-        problems.append("the two pairs must cover exactly four serial manifests")
-    scope = job_body(workflow, "change-scope") or ""
-    if (re.findall(r"^            shards='(.*)'$", scope, re.M) != ["[0]", "[0,1]"]
-            or re.findall(r"^        shard: (.*)$", shards, re.M) != ["${{ fromJSON(needs.change-scope.outputs.shards) }}"]):
-        problems.append("test-shards must run one source pair or both integration pairs")
-    if "include:" in shards:
-        problems.append("test-shards matrix carries hand-written include entries")
-    if not re.search(rf"^      max-parallel: {count // 2}$", shards, re.M):
-        problems.append("test-shards does not run both pairs concurrently")
+    if declared != ["4"]:
+        problems.append("expected exactly four serial manifests")
     build = job_body(workflow, "test-build") or ""
+    if job_body(workflow, "test-shards") or "matrix:" in build or "outputs.shards" in workflow:
+        problems.append("shards must run on the build runner")
     if '--shards "$TEST_SHARD_COUNT"' not in build or "ci-test-shard-manifest.py partition" not in build:
         problems.append("test-build does not deal the inventory into TEST_SHARD_COUNT shards")
     if "TEST_SHARD_SELECTOR" in workflow:
         problems.append("a hand-written suite selector is back")
     for needle, message in (
-        ('run_serial_shard "$PAIR" "$primary" &', "missing first serial shard"),
-        ('run_serial_shard "$((PAIR + 2))" "$other" &', "missing second serial shard"),
-        ('wait "$first" || failed=1', "first shard can fail silently"),
-        ('wait "$second" || failed=1', "second shard can fail silently"),
+        ('indices=(0 1 2 3)', "missing integration shards"),
+        ('indices=(0 2)', "missing smoke shards"),
+        ('for index in "${indices[@]}"; do', "missing shard loop"),
+        ('run_serial_shard "$index" &', "missing serial shard"),
+        ('wait "$!" || failed=1', "shard can fail silently"),
+        ('test "$failed" = 0', "shard failures ignored"),
+        ('--no-parallel', "parallel tests enabled"),
+        ('name: test-shard-results-${{ github.run_id }}', "missing shard upload"),
         ('test "$SHARD" -lt "$TEST_SHARD_COUNT"', "a shard does not refuse an index outside the count"),
         ('--filter "$(cat "$runtime/shard-$SHARD.filter")"', "a shard does not run its own filter"),
         ('--expected "$runtime/shard-$SHARD.txt"', "a shard does not verify its xUnit output against its own manifest"),
         ('cp "$(cat "$RUNNER_TEMP/profiles-$SHARD.txt")" "$out/shard-$SHARD.profdata"', "a shard does not keep its coverage profile"),
     ):
-        if needle not in shards:
+        if needle not in build:
             problems.append(message)
-    if re.search(r"--skip(?![-\w])", shards):
+    if re.search(r"--skip(?![-\w])", build):
         problems.append("a shard selects by exclusion instead of by its own manifest")
     validation = job_body(workflow, "product-validation") or ""
     ordered = [validation.find(needle) for needle in (
@@ -282,7 +278,7 @@ def runner_problems(workflow):
     if 'test "$(lipo -archs "$test_binary")" = arm64' not in build:
         problems.append("test-build does not assert the coverage test binary is arm64")
     problems.extend(shard_problems(workflow))
-    for dependency in ("release-build", "test-build", "test-shards"):
+    for dependency in ("release-build", "test-build"):
         needs = re.search(r"^    needs:\s*(.*)$", job_body(workflow, "product-validation") or "", re.M)
         if not needs or dependency not in needs.group(1):
             problems.append(f"product-validation does not wait for {dependency}")
@@ -296,22 +292,23 @@ class RequiredVerificationWorkflow(unittest.TestCase):
     def test_source_smoke_and_integration_run_different_work(self):
         workflow = read(".github/workflows/ci.yml")
         script = step_script(workflow, "change-scope", "Classify candidate")
-        shards = job_body(workflow, "test-shards")
+        shards = job_body(workflow, "test-build")
         product = job_body(workflow, "product-validation")
         native = job_body(workflow, "native-logic-e2e")
         verdict = job_body(workflow, "build")
         jobs = {name: job_body(workflow, name) for name in re.findall(r"^  ([a-zA-Z0-9_-]+):$", workflow, re.M)}
         mac = {name for name, body in jobs.items() if body and re.search(r"^    runs-on: macos-", body, re.M)}
-        self.assertEqual(mac, {"test-build", "release-build", "test-shards"})
-        self.assertNotRegex(jobs["test-build"], r"(?m)^    if:")
-        self.assertIn("    if: ${{ !cancelled() && needs.test-build.result == 'success' && "
+        self.assertEqual(mac, {"test-build", "release-build"})
+        self.assertIn("    needs: [change-scope, release-build]\n", shards)
+        self.assertIn("    timeout-minutes: 360\n", shards)
+        self.assertIn("    if: ${{ !cancelled() && needs.change-scope.result == 'success' && "
                       "(needs.change-scope.outputs.gate == 'source-smoke' || needs.release-build.result == 'success') }}\n",
                       shards)
         self.assertIn("    if: ${{ needs.change-scope.outputs.gate == 'build' }}\n", jobs["release-build"])
         for step in ("Check the release executable artifact name", "Download release executable"):
             self.assertIn(f"      - name: {step}\n"
                           "        if: ${{ needs.change-scope.outputs.gate == 'build' }}\n", shards)
-        self.assertNotRegex(jobs["test-build"] + shards + verdict, r"(?m)^ +continue-on-error:")
+        self.assertNotRegex(shards + verdict, r"(?m)^ +continue-on-error:")
         with tempfile.TemporaryDirectory() as directory:
             root = pathlib.Path(directory)
             def git(*args):
@@ -339,17 +336,14 @@ class RequiredVerificationWorkflow(unittest.TestCase):
                         BASE_SHA=base, GITHUB_OUTPUT=str(output), RUNNER_TEMP=str(root)))
                     plan = dict(line.split("=", 1) for line in output.read_text().splitlines())
                     self.assertEqual(plan.get("gate"), "source-smoke" if source else "build")
-                    matrix = json.loads(plan["shards"])
-                    self.assertEqual(matrix, [0] if source else [0, 1])
+                    self.assertNotIn("shards", plan)
                     scheduled = mac if plan["gate"] == "build" else mac - {"release-build"}
-                    jobs_scheduled = sum(len(matrix) if name == "test-shards" else 1 for name in scheduled)
-                    self.assertEqual(jobs_scheduled, 2 if source else 4)
+                    self.assertEqual(len(scheduled), 1 if source else 2)
                     # The legacy driver watches the native-required marker.
                     # A smoke-only source must not request a native handoff.
                     self.assertEqual(plan["native-required"], "false" if source else "true")
-        for key in ("shards", "gate", "native-required"):
+        for key in ("gate", "native-required"):
             self.assertIn(f"      {key}: ${{{{ steps.scope.outputs.{key} }}}}", job_body(workflow, "change-scope"))
-        self.assertIn("        shard: ${{ fromJSON(needs.change-scope.outputs.shards) }}\n", shards)
         self.assertIn("    if: ${{ always() && needs.change-scope.outputs.gate == 'build' }}\n", product)
         self.assertIn("    if: ${{ !cancelled() && needs.change-scope.outputs.gate == 'build' }}\n", native)
         # Never produce a skipped or green required 'build' under the smaller source test plan.
@@ -357,7 +351,7 @@ class RequiredVerificationWorkflow(unittest.TestCase):
         self.assertIn("    if: always()\n", verdict)
         self.assertIn("        if: ${{ needs.change-scope.outputs.gate == 'source-smoke' }}\n", verdict)
         self.assertIn("        if: ${{ needs.change-scope.outputs.gate != 'source-smoke' }}\n", verdict)
-        for producer in ("release-build", "test-build", "test-shards", "product-validation", "native-logic-e2e",
+        for producer in ("release-build", "test-build", "product-validation", "native-logic-e2e",
                          "change-scope", "canon-locales", "linux-listing"):
             self.assertIn(producer, re.search(r"^    needs: (.+)$", verdict, re.M)[1])
 
@@ -385,7 +379,7 @@ class RequiredVerificationWorkflow(unittest.TestCase):
         # successful smoke result cannot hide a failed producer.
         source = job_body(workflow, "build").split("      - name: Product validation must pass")[0]
         bindings = re.findall(r"^          (\w+): \$\{\{ needs\.([a-z-]+)\.result \}\}$", source, re.M)
-        passed = {"change-scope", "canon-locales", "linux-listing", "test-build", "test-shards"}
+        passed = {"change-scope", "canon-locales", "linux-listing", "test-build"}
         good = {name: "success" for name in passed}
         good.update({"release-build": "skipped", "native-logic-e2e": "skipped", "product-validation": "skipped"})
 
@@ -401,7 +395,7 @@ class RequiredVerificationWorkflow(unittest.TestCase):
                     self.assertFalse(accepts({**good, producer: result}))
         for result in ("success", "failure", "cancelled", ""):
             self.assertFalse(accepts({**good, "release-build": result}))
-        self.assertFalse(accepts({**good, "test-build": "skipped", "test-shards": "skipped"}))
+        self.assertFalse(accepts({**good, "test-build": "skipped"}))
 
     def test_source_renames_cannot_reduce_validation(self):
         self.check_path_plans({
@@ -457,9 +451,9 @@ class RequiredVerificationWorkflow(unittest.TestCase):
                 if case.startswith("source_to_"):
                     # A rename-aware, name-only diff can show just the document.
                     self.assertTrue(git("diff", "-M", "--name-status", base, head).startswith("R100\tSources/"))
-                for ref, gate, shards, native in (
-                    ("feat/source", "source-smoke", [0], "false"),
-                    ("batch/2026-12-12-1", "build", [0, 1], "true"),
+                for ref, gate, native in (
+                    ("feat/source", "source-smoke", "false"),
+                    ("batch/2026-12-12-1", "build", "true"),
                 ):
                     with self.subTest(ref=ref):
                         output = root / gate
@@ -473,7 +467,7 @@ class RequiredVerificationWorkflow(unittest.TestCase):
                         self.assertEqual(result.returncode, 0, result.stderr)
                         plan = dict(line.split("=", 1) for line in output.read_text().splitlines())
                         self.assertEqual(plan["gate"], gate)
-                        self.assertEqual(json.loads(plan["shards"]), shards)
+                        self.assertNotIn("shards", plan)
                         self.assertEqual(plan["native-required"], native)
 
     def test_real_locale_refusals_reach_the_required_gate(self):
@@ -788,7 +782,7 @@ class RequiredVerificationWorkflow(unittest.TestCase):
             (work / "artifact.json").write_text('{"id": 1}\n')
             harness = f"""set -euo pipefail
 SHA={merge} RUN_ID=7 REPO=o/r CANDIDATE_ROOT={repo} work={work}
-run_attempt=2 artifact_attempt=2 receipt=receipt target_url=target run_ended=0 reuse_only=0 succeeded=0 CANCEL_AT={cancel_at or "none"}
+run_attempt=2 artifact_attempt=2 receipt=receipt target_url=target run_ended=0 reuse_only=0 policy=cancel succeeded=0 CANCEL_AT={cancel_at or "none"}
 trusted_api() {{
   echo "$2" >> "$work/calls"
   case "$2" in
@@ -922,7 +916,7 @@ echo REACHED_THE_END_OF_THE_TAIL
     def test_shards_download_what_release_build_published_whichever_attempt_ran_it(self):
         workflow = read(".github/workflows/ci.yml")
         release = job_body(workflow, "release-build") or ""
-        shards = job_body(workflow, "test-shards") or ""
+        shards = job_body(workflow, "test-build") or ""
         # One name expression, evaluated in the attempt that ran release-build, feeds both the
         # upload and the job output the shards read.
         self.assertEqual(release.count("release-runtime-${{ github.run_id }}-${{ github.run_attempt }}"), 2)
@@ -930,7 +924,7 @@ echo REACHED_THE_END_OF_THE_TAIL
                       release)
         self.assertIn("name: release-runtime-${{ github.run_id }}-${{ github.run_attempt }}", release)
         self.assertEqual(shards.count("needs.release-build.outputs.runtime-artifact"), 2)
-        self.assertNotIn("github.run_attempt", re.sub(r"(?m)^\s*#.*$", "", shards))
+        self.assertNotIn("github.run_attempt", shards.split("Check the release executable artifact name")[1])
 
     def test_a_delayed_failed_shard_can_still_read_its_producers_and_successful_sibling(self):
         workflow = read(".github/workflows/ci.yml")
@@ -979,7 +973,7 @@ echo REACHED_THE_END_OF_THE_TAIL
             self.assertTrue(workflow_problems(workflow.replace(old, new)), old)
 
     def run_artifact_name_check(self, name, run_id="123", attempt="2"):
-        script = step_script(read(".github/workflows/ci.yml"), "test-shards",
+        script = step_script(read(".github/workflows/ci.yml"), "test-build",
                              "Check the release executable artifact name")
         return subprocess.run(
             [BASH32, "-c", script],
@@ -1250,7 +1244,7 @@ echo REACHED_THE_END_OF_THE_TAIL
             return dict(name=name, conclusion=conclusion)
         jobs = {name: step(name) for name in (
             "canon-locales", "linux-listing", "release-build", "test-build",
-            "test-shards (0)", "test-shards (1)", "product-validation",
+            "product-validation",
         )}
         jobs["change-scope"] = dict(conclusion="success", steps=[step("Native candidate " + handoff.candidate)])
         jobs["native-logic-e2e"] = dict(conclusion="failure", steps=[
@@ -1260,6 +1254,10 @@ echo REACHED_THE_END_OF_THE_TAIL
         for job in jobs.values():
             job.update(run_id=123, run_attempt=2)
         self.assertTrue(handoff.only_deferred(jobs))
+        with patch("native_deferral.runpy.run_path", side_effect=OSError):
+            self.assertFalse(handoff.only_deferred(jobs))
+        with patch("native_deferral.runpy.run_path", return_value={}):
+            self.assertFalse(handoff.only_deferred(jobs))
         native = jobs["native-logic-e2e"]
         qualify, record = native["steps"]
         build = jobs["build"]["steps"][0]
@@ -1296,18 +1294,17 @@ echo REACHED_THE_END_OF_THE_TAIL
         for name in jobs:
             with self.subTest(missing=name):
                 self.assertFalse(handoff.only_deferred({k: v for k, v in jobs.items() if k != name}))
-        # A successful row from a different matrix cannot complete this run.
-        extra = dict(jobs["test-shards (1)"], name="test-shards (2)")
-        self.assertFalse(handoff.only_deferred({**jobs, extra["name"]: extra}))
-        matrix = "\n  test-shards:\n      matrix:\n        shard: "
-        with patch.object(pathlib.Path, "read_text", return_value=matrix + "[0,1,2,3]"):
-            self.assertFalse(handoff.only_deferred(jobs))
-            fourth = dict(extra, name="test-shards (3)")
-            self.assertTrue(handoff.only_deferred({**jobs, extra["name"]: extra, fourth["name"]: fourth}))
-        with patch.object(pathlib.Path, "read_text", return_value=matrix + "[0]"):
-            self.assertFalse(handoff.only_deferred(jobs))
-        with patch.object(pathlib.Path, "read_text", side_effect=OSError):
-            self.assertFalse(handoff.only_deferred(jobs))
+        # Serial shards now run inside test-build. A legacy shard or a
+        # source smoke verdict cannot replace or supplement the full job set.
+        for name in ("test-shards (0)", "source-smoke"):
+            extra = dict(jobs["test-build"], name=name)
+            mixed = {**jobs, name: extra}
+            self.assertFalse(handoff.only_deferred(mixed))
+            del mixed["test-build"]
+            self.assertFalse(handoff.only_deferred(mixed))
+        for conclusion in ("cancelled", "failure", "skipped", None):
+            incomplete = dict(jobs["test-build"], conclusion=conclusion)
+            self.assertFalse(handoff.only_deferred({**jobs, "test-build": incomplete}))
         self.assertFalse(handoff.only_deferred({**jobs, "other": step("other", "failure")}))
         jobs["native-logic-e2e"]["steps"][-1]["conclusion"] = "skipped"
         self.assertFalse(handoff.only_deferred(jobs))
@@ -1441,6 +1438,15 @@ echo REACHED_THE_END_OF_THE_TAIL
             release_jobs=((1, 1, "success"), (2, 1, "success"), (3, 1, "success")),
             artifact_attempts=(1,), receipt_id=41)
         self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_attempt_five_needs_reissued_pass_for_the_same_runtime(self):
+        kwargs = dict(attempt="5", release_jobs=((1, 1, "success"), (5, 1, "success")),
+                      artifact_attempts=(1,), receipt_id=41)
+        self.assertEqual(self.run_native_consumer([("1", "success")], **kwargs).returncode, 3)
+        result = self.run_native_consumer([(None, "success"), ("1", "success")], **kwargs)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        kwargs["receipt_id"] = 42
+        self.assertEqual(self.run_native_consumer([(None, "success")], **kwargs).returncode, 1)
 
     def test_failed_only_rerun_still_binds_the_current_attempts_status(self):
         kwargs = dict(release_jobs=((1, 1, "success"), (2, 1, "success")),
@@ -1644,8 +1650,7 @@ echo REACHED_THE_END_OF_THE_TAIL
 
     def test_a_job_moved_to_another_macos_label_is_detected(self):
         workflow = read(".github/workflows/ci.yml")
-        for name, label in (("release-build", "macos-15-intel"), ("test-build", "macos-26"),
-                            ("test-shards", "macos-14")):
+        for name, label in (("release-build", "macos-15-intel"), ("test-build", "macos-26")):
             with self.subTest(job=name, label=label):
                 body = job_body(workflow, name)
                 moved = workflow.replace(body, body.replace(
@@ -1663,10 +1668,10 @@ echo REACHED_THE_END_OF_THE_TAIL
         for needle, replacement in (
             ('          test "$(lipo -archs .build/release/LogicProMCP)" = arm64\n', ""),
             ('          test "$(lipo -archs "$test_binary")" = arm64\n', ""),
-            ("      max-parallel: 2\n", ""),
-            ("        shard: ${{ fromJSON(needs.change-scope.outputs.shards) }}\n", "        shard: [0]\n"),
-            ("needs: [change-scope, release-build, test-build, test-shards]",
-             "needs: [change-scope, release-build, test-build]"),
+            ("indices=(0 1 2 3)", "indices=(0 1)"),
+            ("name: test-shard-results-", "name: other-"),
+            ("name: product-validation\n    needs: [change-scope, release-build, test-build]",
+             "name: product-validation\n    needs: [change-scope, release-build]"),
         ):
             with self.subTest(needle=needle):
                 mutant = workflow.replace(needle, replacement, 1)
@@ -1728,8 +1733,8 @@ fi
                     self.assertEqual((root / "merged").exists(), bad is None)
                     self.assertEqual((root / "measured").exists(), bad is None)
 
-    def test_two_processes_produce_independent_evidence_and_either_failure_fails_the_pair(self):
-        script = step_script(read(".github/workflows/ci.yml"), "test-shards", "Run this exact serial shard")
+    def test_serial_shards_produce_independent_evidence_and_propagate_each_failure(self):
+        script = step_script(read(".github/workflows/ci.yml"), "test-build", "Run exact serial shards")
         # Execute the actual Bash step with a tiny runtime, real manifest verifier and a fake SwiftPM.
         # A failing process still writes valid xUnit and profile data, so only its exit can catch it.
         swift = r'''
@@ -1753,13 +1758,12 @@ inventory = Path("Resources/library-inventory.json")
 assert inventory.read_text() == "original"
 inventory.write_text(str(index))
 (scratch / "driver.lock").touch(exist_ok=False)
-(root / f"started-{index}").touch()
-for _ in range(500):
-    if (root / f"started-{(index + 2) % 4}").exists():
-        break
-    time.sleep(0.01)
-else:
-    sys.exit("the sibling never started")
+lock = root / "active"
+lock.touch(exist_ok=False)
+with (root / "order").open("a") as log:
+    print(index, file=log)
+time.sleep(0.02)
+lock.unlink()
 assert inventory.read_text() == str(index)
 xml = Path(args[args.index("--xunit-output") + 1])
 xml.write_text(f'<testsuite><testcase classname="LogicProMCPTests.Pair" name="t{index}()"/></testsuite>')
@@ -1768,79 +1772,73 @@ profile.parent.mkdir()
 profile.write_text(str(index))
 sys.exit(17 if str(index) == os.environ["FAIL_SHARD"] else 0)
 '''
-        # Source PRs keep pair 0. Either member must fail the job even when
-        # the other succeeds and both leave valid evidence.
-        for gate, pair, failing in (("build", 0, ""), ("build", 1, ""), ("build", 1, "3"),
-                                    ("source-smoke", 0, ""), ("source-smoke", 0, "0"), ("source-smoke", 0, "2")):
-            with self.subTest(gate=gate, pair=pair, failing=failing), tempfile.TemporaryDirectory() as directory:
-                root = pathlib.Path(directory)
-                workspace = root / "checkout"
-                workspace.mkdir()
-                (workspace / "Scripts").symlink_to(pathlib.Path(REPO, "Scripts"))
-                (workspace / "Tests").mkdir()
-                (workspace / "Tests/not-run-on-hosted.json").write_text('{"tests":[]}')
-                (workspace / "Resources").mkdir()
-                (workspace / "Resources/library-inventory.json").write_text("original")
-                def git(*args):
-                    return subprocess.check_output(["git", "-c", "user.name=test", "-c", "user.email=test@example.org",
-                                                    *args], cwd=workspace, text=True).strip()
-                git("init", "-q")
-                git("add", "Scripts", "Tests", "Resources")
-                git("commit", "-qm", "fixture")
-                candidate = git("rev-parse", "HEAD")
-                driver = root / "swift"
-                driver.write_text(f"#!{sys.executable}\n" + swift)
-                driver.chmod(0o755)
-                runtime = root / "test-runtime"
-                release = root / "release-runtime"
-                runtime.mkdir()
-                (runtime / "candidate-sha.txt").write_text(candidate + "\n")
-                if gate == "build":
-                    release.mkdir()
-                    (release / "candidate-sha.txt").write_text(candidate + "\n")
-                    (release / "LogicProMCP").touch()
-                debug = root / "image/triple/debug"
-                debug.mkdir(parents=True)
-                (root / "image/debug").symlink_to("triple/debug")
-                for name in ("LogicProMCP", "LogicProMCPPackageTests.xctest/Contents/MacOS/LogicProMCPPackageTests"):
-                    binary = debug / name
-                    binary.parent.mkdir(parents=True, exist_ok=True)
-                    binary.touch(mode=0o755)
-                with tarfile.open(runtime / "runtime.tar.gz", "w:gz") as archive:
-                    archive.add(root / "image", arcname=".build")
-                tests = [f"LogicProMCPTests.Pair/t{i}()\n" for i in range(4)]
-                (runtime / "inventory.txt").write_text("".join(tests))
-                for index, test in enumerate(tests):
-                    (runtime / f"shard-{index}.txt").write_text(test)
-                    (runtime / f"shard-{index}.filter").write_text(str(index))
-                result = subprocess.run([BASH32, "-c", script], cwd=workspace, timeout=20,
-                                        text=True, capture_output=True, env=dict(
-                                            os.environ, PATH=directory + os.pathsep + os.environ["PATH"],
-                                            GITHUB_SHA=candidate, GITHUB_WORKSPACE=str(workspace),
-                                            RUNNER_TEMP=directory, TEST_SHARD_COUNT="4",
-                                            GATE=gate, PAIR=str(pair), FAIL_SHARD=failing))
-                self.assertEqual(result.returncode == 0, not failing, result.stdout + result.stderr)
-                expected = (pair, pair + 2)
-                self.assertEqual({p.name for p in root.glob("started-*")}, {f"started-{i}" for i in expected})
-                for index in expected:
-                    if str(index) == failing:
-                        continue
-                    out = root / f"test-shard-{pair}/shard-{index}"
-                    self.assertEqual((out / f"shard-{index}.profdata").read_text(), str(index))
-                    self.assertEqual((out / f"actual-shard-{index}.txt").read_text(), tests[index])
+        for gate, expected in (("build", (0, 1, 2, 3)), ("source-smoke", (0, 2))):
+            for failing in ("", *map(str, expected)):
+                with self.subTest(gate=gate, failing=failing), tempfile.TemporaryDirectory() as directory:
+                    root = pathlib.Path(directory)
+                    workspace = root / "checkout"
+                    workspace.mkdir()
+                    (workspace / "Scripts").symlink_to(pathlib.Path(REPO, "Scripts"))
+                    (workspace / "Tests").mkdir()
+                    (workspace / "Tests/not-run-on-hosted.json").write_text('{"tests":[]}')
+                    (workspace / "Resources").mkdir()
+                    (workspace / "Resources/library-inventory.json").write_text("original")
+                    def git(*args):
+                        return subprocess.check_output(["git", "-c", "user.name=test", "-c", "user.email=test@example.org",
+                                                        *args], cwd=workspace, text=True).strip()
+                    git("init", "-q")
+                    git("add", "Scripts", "Tests", "Resources")
+                    git("commit", "-qm", "fixture")
+                    candidate = git("rev-parse", "HEAD")
+                    driver = root / "swift"
+                    driver.write_text(f"#!{sys.executable}\n" + swift)
+                    driver.chmod(0o755)
+                    runtime = root / "test-runtime"
+                    release = root / "release-runtime"
+                    runtime.mkdir()
+                    (runtime / "candidate-sha.txt").write_text(candidate + "\n")
+                    if gate == "build":
+                        release.mkdir()
+                        (release / "candidate-sha.txt").write_text(candidate + "\n")
+                        (release / "LogicProMCP").touch()
+                    debug = root / "image/triple/debug"
+                    debug.mkdir(parents=True)
+                    (root / "image/debug").symlink_to("triple/debug")
+                    for name in ("LogicProMCP", "LogicProMCPPackageTests.xctest/Contents/MacOS/LogicProMCPPackageTests"):
+                        binary = debug / name
+                        binary.parent.mkdir(parents=True, exist_ok=True)
+                        binary.touch(mode=0o755)
+                    with tarfile.open(runtime / "runtime.tar.gz", "w:gz") as archive:
+                        archive.add(root / "image", arcname=".build")
+                    tests = [f"LogicProMCPTests.Pair/t{i}()\n" for i in range(4)]
+                    (runtime / "inventory.txt").write_text("".join(tests))
+                    for index, test in enumerate(tests):
+                        (runtime / f"shard-{index}.txt").write_text(test)
+                        (runtime / f"shard-{index}.filter").write_text(str(index))
+                    result = subprocess.run([BASH32, "-c", script], cwd=workspace, timeout=20,
+                                            text=True, capture_output=True, env=dict(
+                                                os.environ, PATH=directory + os.pathsep + os.environ["PATH"],
+                                                GITHUB_SHA=candidate, GITHUB_WORKSPACE=str(workspace),
+                                                RUNNER_TEMP=directory, TEST_SHARD_COUNT="4",
+                                                GATE=gate, FAIL_SHARD=failing))
+                    self.assertEqual(result.returncode == 0, not failing, result.stdout + result.stderr)
+                    self.assertEqual((root / "order").read_text().splitlines(), list(map(str, expected)))
+                    self.assertFalse(list(root.glob("checkout-*")))
+                    for index in expected:
+                        if str(index) == failing:
+                            continue
+                        out = root / f"test-shard-results/shard-{index}"
+                        self.assertEqual((out / f"shard-{index}.profdata").read_text(), str(index))
+                        self.assertEqual((out / f"actual-shard-{index}.txt").read_text(), tests[index])
 
     def test_every_way_of_dropping_a_shard_from_the_union_or_the_merge_is_detected(self):
         workflow = read(".github/workflows/ci.yml")
         for name, needle, replacement in (
-            ("count raised without a matrix entry", "TEST_SHARD_COUNT: '4'", "TEST_SHARD_COUNT: '5'"),
-            ("matrix entry dropped", "shards='[0,1]'", "shards='[0]'"),
-            ("matrix entry added", "shards='[0,1]'", "shards='[0,1,2]'"),
-            ("matrix hand-written", "        shard: ${{ fromJSON(needs.change-scope.outputs.shards) }}\n",
-             "        include:\n          - shard: 0\n"),
-            ("throttled", "max-parallel: 2", "max-parallel: 1"),
-            ("duplicated first shard", "PAIR + 2", "PAIR + 0"),
-            ("ignore first failure", 'wait "$first" || failed=1', 'wait "$first" || true'),
-            ("ignore second failure", 'wait "$second" || failed=1', 'wait "$second" || true'),
+            ("count raised", "TEST_SHARD_COUNT: '4'", "TEST_SHARD_COUNT: '5'"),
+            ("integration shard dropped", "indices=(0 1 2 3)", "indices=(0 1 2)"),
+            ("smoke shard dropped", "indices=(0 2)", "indices=(0)"),
+            ("ignore failure", 'wait "$!" || failed=1', 'wait "$!" || true'),
+            ("parallel", "--no-parallel", "--parallel"),
             ("inventory not dealt by count", '--shards "$TEST_SHARD_COUNT"', "--shards 2"),
             ("selector back", "  TEST_SHARD_COUNT: '4'\n",
              "  TEST_SHARD_COUNT: '4'\n  TEST_SHARD_SELECTOR: 'x'\n"),

@@ -742,8 +742,14 @@ struct Issue448TrackSortVerifiedTests {
         try await canonicalSort(cancelAfterSort: false, menuChange: mode)
     }
 
+    @Test(arguments: [false, true])
+    func repeatingNameSortCannotUndoAChangedOrder(alreadySorted: Bool) async throws {
+        try await canonicalSort(cancelAfterSort: false, composedMode: "forward",
+                                matchingMode: alreadySorted ? "clean" : nil, repeatSort: true)
+    }
+
     private func canonicalSort(cancelAfterSort: Bool, composedMode: String? = nil,
-                               matchingMode: String? = nil,
+                               matchingMode: String? = nil, repeatSort: Bool = false,
                                capturedSoloPresentation: Bool = false, menuChange: String? = nil) async throws {
         try await FeatureFlags.withAdr002TargetRefForTests(true) {
             try await FeatureFlags.withAdr004MutationSagaForTests(true) {
@@ -837,7 +843,7 @@ struct Issue448TrackSortVerifiedTests {
                     capturedEpoch: capture.projectEpoch, capturedPath: project.filePath, capture: capture, request: request))
                 var presentation: [String: Value] = ["sort": .object(["criterion": .string("track_name"),
                     "expected_order": .array((matchingMode == nil ? [order[1], order[0], order[2]] : order).map { .string($0.rawValue) }),
-                    "inverse_criterion": .string("creation_date")])]
+                    "inverse_criterion": .string(repeatSort ? "track_name" : "creation_date")])]
                 if composedMode != nil { presentation["mixer_visible"] = .bool(true) }
                 let raw: [String: Value] = ["schema": .string(ProjectSessionAudit.intentPolicySchema),
                     "project_ref": .string(projectRef.rawValue), "targets": .array([]),
@@ -848,6 +854,17 @@ struct Issue448TrackSortVerifiedTests {
                 let plan = try ProjectSessionAudit.buildCanonicalRepairPlan(policy: policy, policyValue: .object(raw),
                     names: [], capture: capture, request: request, snapshotCurrent: true)
                 let executable = try #require(sharedJSONObject(plan.json)?["executable"] as? Bool)
+                if repeatSort && matchingMode == nil {
+                    #expect(!executable)
+                    let reasons = try #require(sharedJSONObject(plan.json)?["reasons"] as? [String])
+                    #expect(reasons.contains("sort_inverse_repeats_forward"))
+                    #expect(await cache.retainRepairPlan(plan, snapshotID: capture.captureID))
+                    let approval = await ApprovedSessionRepair.retained(id: plan.id, digest: plan.digest,
+                        key: "repeated-sort", cache: cache, registry: registry, journal: journal)
+                    #expect(approval == nil)
+                    #expect(f.actionProbe.actionOrder.isEmpty)
+                    return
+                }
                 if composedMode == "unsupported_focus" {
                     #expect(!executable)
                     let reasons = try #require(sharedJSONObject(plan.json)?["reasons"] as? [String])

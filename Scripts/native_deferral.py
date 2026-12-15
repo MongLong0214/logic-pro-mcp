@@ -97,22 +97,21 @@ class NativeDeferral:
 
     def only_deferred(self, jobs):
         """A failed-only retry on withdrawal must have no other failing or unfinished work."""
-        # Use the same protected workflow and matrix parser as the native
-        # proof. A partial jobs response can hide an unrelated test failure.
-        scripts = Path(__file__).resolve().parent
+        # Match the native proof's full job set. Serial shards share
+        # test-build, so no separate shard jobs can satisfy this check.
         try:
-            proof = runpy.run_path(str(scripts / "ci_native_proof.py"))
-            workflow = (scripts.parent / ".github/workflows/ci.yml").read_text(encoding="utf-8")
-            shards = proof["protected_shards"](workflow)
-        except (OSError, ValueError):
+            proof = runpy.run_path(str(Path(__file__).resolve().with_name("ci_native_proof.py")))
+            consumers = proof["CONSUMERS"]
+            qualification = consumers["native-logic-e2e"]
+            validation = consumers["build"]
+            required = proof["PRODUCERS"] | set(consumers)
+        except (OSError, KeyError, ValueError):
             return False
-        if set(jobs) != proof["PRODUCERS"] | set(proof["CONSUMERS"]) | shards:
+        if set(jobs) != required:
             return False
 
         native = jobs["native-logic-e2e"]
         build = jobs["build"]
-        qualification = "Require successful exact-artifact native Logic qualification"
-        validation = "Product validation must pass"
 
         def verdicts(job):
             # Keep the ordered verdicts and every unexpected outcome. A cancelled

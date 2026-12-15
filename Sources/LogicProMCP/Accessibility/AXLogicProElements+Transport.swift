@@ -695,6 +695,44 @@ extension AXLogicProElements {
     /// the Browser open.
     static let controlBarCensusLeafRoles: Set<String> = AXHelpers.contentTableRoles
 
+    /// #1618: every scroll bar under `root`, the census the Tracks and Mixer viewport custody reads.
+    /// The viewport is window chrome, so it follows `AXHelpers.contentTableRoles`: an open Event List
+    /// answers AXChildren on its cells with -25200 on Logic 13.0 (7801), and a census that walked into
+    /// it failed, which left inspect_session without associations and the send workflow refused.
+    static func viewportScrollBarCensus(
+        of root: AXUIElement, runtime: AXHelpers.Runtime,
+        permittingRead: () -> Bool = { true },
+        observingRole: (AXUIElement, String?) -> Void = { _, _ in },
+        observingChildren: (AXUIElement, [AXUIElement]) -> Void = { _, _ in }
+    ) -> Result<AXHelpers.Census, AXHelpers.AXStatusError> {
+        let census = AXHelpers.censusDescendantResult(of: root, role: kAXScrollBarRole as String,
+            maxDepth: 32, runtime: runtime, requiresCompleteTraversal: true, batchingRoleAndChildren: true,
+            leafRoles: AXHelpers.contentTableRoles, permittingRead: permittingRead,
+            observingRole: observingRole, observingChildren: observingChildren)
+        guard case .success(let found) = census else { return census }
+        // A scroll area that wraps a table or outline scrolls that table (the Event List, the
+        // Browser), not the Tracks or Mixer viewport. On Logic 13.0 the Event List pane is not
+        // listed among the window's children, so its scroll bar has no reciprocal path either.
+        var kept: [AXUIElement] = []
+        for bar in found.matches {
+            guard permittingRead() else { return .failure(.init(raw: AXError.cannotComplete.rawValue)) }
+            guard let area: AXUIElement = AXHelpers.getAttribute(bar, kAXParentAttribute as String, runtime: runtime) else {
+                kept.append(bar); continue
+            }
+            switch AXHelpers.childrenResult(area, runtime: runtime) {
+            case .success(let siblings):
+                let wrapsTable = siblings.contains { sibling in
+                    (AXHelpers.getAttribute(sibling, kAXRoleAttribute as String, runtime: runtime) as String?)
+                        .map(AXHelpers.contentTableRoles.contains) == true
+                }
+                if !wrapsTable { kept.append(bar) }
+            case .failure(let error) where error.isDefinitiveAbsence: kept.append(bar)
+            case .failure(let error): return .failure(error)
+            }
+        }
+        return .success(AXHelpers.Census(element: kept.count == 1 ? kept[0] : nil, candidates: kept.count, matches: kept))
+    }
+
     /// #1677 review: the one candidate rule for every Control Bar census (batched, scalar retry,
     /// strict transport activity): an AXGroup or AXToolbar at any depth.
     static let controlBarCandidateRoles: Set<String> = [kAXGroupRole as String, kAXToolbarRole as String]
