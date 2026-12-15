@@ -58,7 +58,9 @@ class NativeDeferral:
                     and all(row.get(k) == v for k, v in status.items()))
 
         wanted = self.status(withdraw)
-        if withdraw and (not current_attempt or current_attempt(self.source) != (self.run, self.attempt)):
+        if withdraw and current_attempt is None:
+            return False
+        if current_attempt is not None and current_attempt(self.source) != (self.run, self.attempt):
             return False
         prior = latest()
         if matches(prior, wanted):
@@ -78,9 +80,13 @@ class NativeDeferral:
             return [s["name"] for s in job.get("steps", []) if s["conclusion"] not in ("success", "skipped")]
         # A failed-only rerun can carry successful producers. The failure
         # and the recorded handoff must both belong to this exact attempt.
+        for job in jobs.values():
+            attempt = job.get("run_attempt")
+            if (type(job.get("run_id")) is not int or job["run_id"] != self.run
+                    or type(attempt) is not int or not 1 <= attempt <= self.attempt):
+                return False
         return (source_candidate(jobs) == self.candidate
-                and all(job.get("run_id") == self.run and job.get("run_attempt") == self.attempt
-                        for job in (native, build))
+                and all(job.get("run_attempt") == self.attempt for job in (native, build))
                 and all(jobs.get(name, {}).get("conclusion") == "success"
                         for name in ("canon-locales", "linux-listing", "release-build", "product-validation"))
                 and {k for k, v in jobs.items() if v["conclusion"] != "success"} == {"native-logic-e2e", "build"}

@@ -1170,6 +1170,14 @@ echo REACHED_THE_END_OF_THE_TAIL
         with self.assertRaises(RuntimeError):
             handoff.update(lambda sha: [], lambda sha, status: None)
 
+    def test_stale_source_cannot_admit_a_handoff(self):
+        from native_deferral import NativeDeferral
+        handoff = NativeDeferral(41, "a" * 40, 123, 2, 65, "c" * 40)
+        for attempt in ((123, 3), (124, 1), None):
+            with self.subTest(current=attempt):
+                self.assertFalse(handoff.update(lambda sha: [], lambda *_: self.fail("stale publication"),
+                                                current_attempt=lambda source: attempt))
+
     def test_drop_can_only_retry_a_confirmed_deferred_source(self):
         from native_deferral import NativeDeferral, source_candidate
         handoff = NativeDeferral(41, "a" * 40, 123, 2, 65, "c" * 40)
@@ -1184,6 +1192,15 @@ echo REACHED_THE_END_OF_THE_TAIL
         for job in jobs.values():
             job.update(run_id=123, run_attempt=2)
         self.assertTrue(handoff.only_deferred(jobs))
+        # A failed-only rerun carries earlier successful jobs from this run only.
+        for name, job in jobs.items():
+            if job["conclusion"] == "success":
+                carried = {**jobs, name: {**job, "run_attempt": 1}}
+                self.assertTrue(handoff.only_deferred(carried))
+            for drift in ({"run_id": 122}, {"run_attempt": 3}, {"run_attempt": 0},
+                          {"run_attempt": True}, {"run_attempt": None}):
+                with self.subTest(name=name, drift=drift):
+                    self.assertFalse(handoff.only_deferred({**jobs, name: {**job, **drift}}))
         for other in ((41, 123, 3), (41, 124, 2), (42, 123, 2)):
             source, run, attempt = other
             with self.subTest(other=other):
