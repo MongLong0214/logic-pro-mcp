@@ -381,7 +381,7 @@ enum TrackStackEngine {
         if let refusal = refuseAmbiguousNames(names, in: before, action: action) { return refusal }
         let writes = performCreate(surface, kind: kind, rows: targets, action: action)
         if let failure = writes { return failure }
-        return verifyCreated(surface, kind: kind, memberNames: names, firstPosition: positions[0],
+        return verifyCreated(surface, kind: kind, memberNames: names, positions: positions,
                              before: before, action: action, extras: ["requested_indices": targets])
     }
 
@@ -416,7 +416,7 @@ enum TrackStackEngine {
     /// The created stack must sit where the first member was, be of `kind`, and have exactly
     /// `memberNames` as direct members, in order.
     private static func verifyCreated(
-        _ surface: TrackStackSurface, kind: TrackStackKind, memberNames: [String], firstPosition: Int,
+        _ surface: TrackStackSurface, kind: TrackStackKind, memberNames: [String], positions: [Int],
         before: TrackStackStructure, action: String, extras: [String: Any]
     ) -> ChannelResult {
         _ = surface.wait(3) { (surface.rows()?.contains { $0.isStackHeader == true } ?? false) }
@@ -425,6 +425,7 @@ enum TrackStackEngine {
         case .failure(let failure): return failureResult(failure, action: action, written: true, surface: surface)
         case .success(let s): after = s
         }
+        let firstPosition = positions[0]
         let created = after.stacks.first { $0.position == firstPosition }
         guard let node = created, after.entries.count == before.entries.count + 1 else {
             return stateC(.readbackMismatch, reason: "created_stack_not_found",
@@ -438,10 +439,25 @@ enum TrackStackEngine {
         body["requested_kind"] = kind.rawValue
         body["requested_members"] = memberNames
         let header = node.header.trimmingCharacters(in: .whitespacesAndNewlines)
+        // Entries are in preorder, including hidden descendants. Move each selected
+        // subtree intact under the new header while keeping all other rows in order.
+        var grouped = Set(positions)
+        for (index, entry) in before.entries.enumerated() {
+            if let parent = entry.parent, grouped.contains(parent) { grouped.insert(index) }
+        }
+        let indices = before.entries.indices
+        let order = Array(indices.prefix(firstPosition)) + indices.filter(grouped.contains)
+            + indices.dropFirst(firstPosition).filter { !grouped.contains($0) }
         let survivors = after.entries.enumerated().filter { $0.offset != firstPosition }
+        let preserved = zip(survivors, order).allSatisfy { current, index in
+            let original = before.entries[index]
+            return current.element.row.name.utf8.elementsEqual(original.row.name.utf8)
+                && current.element.kind == original.kind
+                && current.element.depth == original.depth + (grouped.contains(index) ? 1 : 0)
+        }
         guard !header.isEmpty, header != "0", node.kind == kind,
               members.elementsEqual(memberNames, by: { $0.utf8.elementsEqual($1.utf8) }),
-              zip(survivors, before.entries).allSatisfy({ $0.element.row.name.utf8.elementsEqual($1.row.name.utf8) }),
+              preserved, after.entries[firstPosition].depth == before.entries[firstPosition].depth,
               let index = after.entries[firstPosition].visibleIndex,
               let settled = surface.rows(), settled.indices.contains(index),
               settled[index].isStackHeader == true, settled[index].name.utf8.elementsEqual(node.header.utf8) else {

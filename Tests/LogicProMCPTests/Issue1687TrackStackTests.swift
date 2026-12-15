@@ -215,6 +215,22 @@ import Testing
         #expect(result["state"] as? String == "C")
     }
 
+    @Test(arguments: ["flat", "expanded", "collapsed"])
+    func noncontiguousCreateMovesSelectedSubtreesInOrder(_ shape: String) throws {
+        let logic = FakeLogic(["A", "B", "C", "D"])
+        let nested = try #require(logic.node("C"))
+        if shape != "flat" {
+            nested.kind = .folder
+            nested.collapsed = shape == "collapsed"
+            logic.add(FakeLogic.Node("Child"), to: nested)
+        }
+        let body = Self.json(TrackStackEngine.create(logic, kind: .summing, indices: [2, 0]))
+        #expect(body["state"] as? String == "A")
+        let tracks = try #require(body["tracks"] as? [[String: Any]])
+        let expected = ["Sum 1", "A", "C"] + (shape == "flat" ? [] : ["Child"]) + ["B", "D"]
+        #expect(tracks.compactMap { $0["name"] as? String } == expected)
+    }
+
     @Test("create refuses tracks of different nesting levels before any change")
     func createDifferentLevels() throws {
         let logic = FakeLogic(["A", "B", "C"])

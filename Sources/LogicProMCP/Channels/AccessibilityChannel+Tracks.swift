@@ -4573,6 +4573,15 @@ extension AccessibilityChannel {
                 }
             }
         }
+        var stackRail: AXUIElement?
+        var previousFocus: AXUIElement?
+        if parent {
+            guard readLogicKeyboardFocus(runtime: runtime).readsAsNoEditor,
+                  let rail = AXLogicProElements.uniqueTrackHeaderRail(in: window, runtime: runtime),
+                  let owner: AXUIElement = AXHelpers.getAttribute(header, kAXParentAttribute, runtime: runtime.ax),
+                  CFEqual(owner, rail) else { return refusal("Stack rail or initial keyboard focus unavailable") }
+            stackRail = rail
+        }
         if ordinaryAcquisition, !targetStillHeld(requiringExclusiveSelection: true) {
             guard let position = scalarParent == nil ? physical?.currentIndex() : index, targetStillHeld() else {
                 return refusal("Ordinary rename lost its held target before selection")
@@ -4640,7 +4649,12 @@ extension AccessibilityChannel {
                     guard ordinaryWindowIsFocused(), targetStillHeld(requiringExclusiveSelection: true),
                           let current = readHeldName(), current.utf8.elementsEqual(expected.utf8),
                           ordinaryWindowIsFocused() else { return false }
-                    if !parent { attempted = true }
+                    if parent {
+                        guard let heldApp, let focus: AXUIElement = AXHelpers.getAttribute(
+                            heldApp, kAXFocusedUIElementAttribute, runtime: runtime.ax),
+                            readLogicKeyboardFocus(of: focus, runtime: runtime).readsAsNoEditor else { return false }
+                        previousFocus = focus
+                    } else { attempted = true }
                     return true
                 })
             guard menu.isSuccess else { return refusal("Ordinary rename could not open its held name field") }
@@ -4656,6 +4670,17 @@ extension AccessibilityChannel {
                   let initialValue: String = AXHelpers.getAttribute(editor, kAXValueAttribute, runtime: runtime.ax),
                   initialValue.utf8.elementsEqual(expected.utf8) else {
                 return refusal("Ordinary rename menu did not expose its observed name editor")
+            }
+            func stackEditorIsBound() -> Bool {
+                guard let previousFocus, !CFEqual(previousFocus, editor), let stackRail,
+                      AXHelpers.getRole(editor, runtime: runtime.ax) == kAXTextFieldRole as String,
+                      let rail = AXLogicProElements.uniqueTrackHeaderRail(in: window, runtime: runtime),
+                      CFEqual(rail, stackRail),
+                      let owner: AXUIElement = AXHelpers.getAttribute(header, kAXParentAttribute, runtime: runtime.ax),
+                      CFEqual(owner, rail),
+                      let container: AXUIElement = AXHelpers.getAttribute(editor, kAXParentAttribute, runtime: runtime.ax)
+                else { return false }
+                return CFEqual(container, rail)
             }
             func editorIsHeld(allowOwnNamePreview: Bool = false) -> Bool {
                 func unavailable(_ component: String) -> Bool {
@@ -4683,7 +4708,8 @@ extension AccessibilityChannel {
                 if parent {
                     guard ordinaryWindowIsFocused(),
                           let owner: AXUIElement = AXHelpers.getAttribute(editor, kAXWindowAttribute, runtime: runtime.ax),
-                          CFEqual(owner, window), targetStillHeld(requiringExclusiveSelection: true) else { return false }
+                          CFEqual(owner, window), targetStillHeld(requiringExclusiveSelection: true),
+                          stackEditorIsBound() else { return false }
                 }
                 guard let finalFocus: AXUIElement = AXHelpers.getAttribute(
                         app, kAXFocusedUIElementAttribute, runtime: runtime.ax), CFEqual(finalFocus, editor) else {
@@ -4714,7 +4740,7 @@ extension AccessibilityChannel {
                 guard AXHelpers.setAttribute(editor, kAXValueAttribute as String, desired as CFTypeRef, runtime: runtime.ax) else {
                     return refusal("Ordinary rename editor value was attempted but its committed readback is unavailable")
                 }
-                func committedSetterResult() -> ChannelResult {
+                func committedSetterResult(via: String = "track_menu_ax_set_value_committed") -> ChannelResult {
                     // Logic can commit the String setter and close its editor itself.
                     // Never send Return into a different focus. Verify the original
                     // physical target and coupled footprint instead; an ack, preview,
@@ -4725,6 +4751,7 @@ extension AccessibilityChannel {
                           let currentApp = AXLogicProElements.appRoot(runtime: runtime), CFEqual(currentApp, heldApp),
                           let committedFocus: AXUIElement = AXHelpers.getAttribute(
                             heldApp, kAXFocusedUIElementAttribute, runtime: runtime.ax),
+                          !CFEqual(committedFocus, editor), !parent || ordinaryWindowIsFocused(),
                           case .notTextEditing = readLogicKeyboardFocus(of: committedFocus, runtime: runtime),
                           targetStillHeld(requiringExclusiveSelection: true),
                           let after = readHeldName(), after.utf8.elementsEqual(desired.utf8),
@@ -4739,7 +4766,7 @@ extension AccessibilityChannel {
                         return refusal("Ordinary rename editor closed without a verified held-target commit")
                     }
                     return .success(HonestContract.encodeStateA(extras: [
-                        "before": before, "observed": finalName, "via": "track_menu_ax_set_value_committed", "write_attempted": true,
+                        "before": before, "observed": finalName, "via": via, "write_attempted": true,
                         "track_index": physical?.currentIndex() ?? index,
                     ]))
                 }
@@ -4753,7 +4780,7 @@ extension AccessibilityChannel {
                           let owner: AXUIElement = AXHelpers.getAttribute(editor, kAXWindowAttribute, runtime: runtime.ax),
                           CFEqual(owner, window),
                           let value: String = AXHelpers.getAttribute(editor, kAXValueAttribute, runtime: runtime.ax),
-                          value.utf8.elementsEqual(desired.utf8),
+                          value.utf8.elementsEqual(desired.utf8), stackEditorIsBound(),
                           let finalFocus: AXUIElement = AXHelpers.getAttribute(heldApp, kAXFocusedUIElementAttribute, runtime: runtime.ax),
                           CFEqual(finalFocus, editor) else { return nil }
                     // Only cancel the retained editor. Escape could hit a replacement focus.
@@ -4783,8 +4810,11 @@ extension AccessibilityChannel {
                       editorIsHeld(allowOwnNamePreview: true) else {
                     return refusePendingStackEdit() ?? refusal("Editor custody changed before Return")
                 }
-                guard mouseRuntime.postKeyEvent(0x24),
-                      targetStillHeld(requiringExclusiveSelection: true),
+                guard mouseRuntime.postKeyEvent(0x24) else {
+                    return refusal("Rename Return was not acknowledged")
+                }
+                if parent { return committedSetterResult(via: "track_menu_ax_set_value") }
+                guard targetStillHeld(requiringExclusiveSelection: true),
                       let after = readHeldName(), after.utf8.elementsEqual(desired.utf8) else {
                     return refusal("Ordinary rename editor value was attempted but its committed readback is unavailable")
                 }

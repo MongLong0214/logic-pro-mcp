@@ -44,6 +44,7 @@ private final class ExactNameFixture: @unchecked Sendable {
     var menuFocusedEditor: AXUIElement?
     var typedCodeUnits: [UInt16] = []
     var postedReturn = false
+    var keepsEditorAfterReturn = false
     var onReturn: (@Sendable () -> Void)?
     var onTypedCodeUnit: (@Sendable () -> Void)?
     var typingPostReportsFailure = false
@@ -365,6 +366,9 @@ private final class ExactNameFixture: @unchecked Sendable {
                     writes.append(name)
                     builder.setAttribute(header, kAXTitleAttribute as String, name)
                     builder.setAttribute(field, kAXDescriptionAttribute as String, name)
+                    if !keepsEditorAfterReturn && !returnReportsFailure {
+                        builder.setAttribute(app, kAXFocusedUIElementAttribute as String, rail)
+                    }
                     onReturn?()
                     return !returnReportsFailure
                 },
@@ -1072,9 +1076,14 @@ struct Issue968ExactTrackNameAdapterTests {
         return (f, editor)
     }
 
-    @Test(arguments: ["appOnly", "acquired", "multiple", "memberDrift", "foreignWindow", "selectionDrift", "afterReturn"])
+    @Test(arguments: ["appOnly", "acquired", "multiple", "memberDrift", "foreignWindow", "selectionDrift", "afterReturn",
+                      "preexisting", "foreignRail", "lostRail", "previewOnly"])
     func stackParentRename(_ fault: String) throws {
         let (f, editor) = applicationEditorFixture()
+        f.builder.setAttribute(f.app, kAXFocusedUIElementAttribute as String, fault == "preexisting" ? editor : f.rail)
+        f.builder.setAttribute(f.header, kAXParentAttribute as String, f.rail)
+        f.builder.setAttribute(editor, kAXParentAttribute as String, fault == "foreignRail" ? f.window : f.rail)
+        f.keepsEditorAfterReturn = fault == "previewOnly"
         let triangle = f.builder.element(968_315)
         f.builder.setAttribute(triangle, kAXRoleAttribute as String, kAXDisclosureTriangleRole as String)
         f.builder.setAttribute(triangle, kAXValueAttribute as String, 1)
@@ -1091,22 +1100,36 @@ struct Issue968ExactTrackNameAdapterTests {
         }
         if fault == "foreignWindow" { f.builder.setAttribute(editor, kAXWindowAttribute as String, f.rail) }
         f.onMenuEditorValueSet = {
+            if fault == "lostRail" {
+                f.builder.setAttribute(editor, kAXParentAttribute as String, f.window)
+                f.builder.setAttribute(member, kAXSelectedAttribute as String, true)
+            }
             if fault == "memberDrift" { f.builder.setAttribute(secondName, kAXDescriptionAttribute as String, "Viola") }
             if fault == "selectionDrift" { f.builder.setAttribute(member, kAXSelectedAttribute as String, true) }
         }
         let result = f.execute(["index": "0", "name": "Strings"])
         let body = try #require(sharedJSONObject(result.message))
         let success = fault == "appOnly" || fault == "acquired"
-        if success || fault == "afterReturn" {
+        let uncertain = ["previewOnly", "afterReturn", "lostRail"].contains(fault)
+        if success || fault == "afterReturn" || fault == "previewOnly" {
             #expect(f.postedReturn)
         } else {
             #expect(!f.postedReturn)
         }
         #expect(f.typedCodeUnits.isEmpty)
-        #expect(body["state"] as? String == (success ? "A" : fault == "afterReturn" ? "B" : "C"))
+        #expect(body["state"] as? String == (success ? "A" : uncertain ? "B" : "C"))
         if success { #expect(f.menuEditorValueWrites == ["Strings"]) }
         if fault == "memberDrift" || fault == "selectionDrift" { #expect(f.events.last == "cancel_editor") }
-        if fault == "multiple" || fault == "foreignWindow" { #expect(f.menuEditorValueWrites.isEmpty) }
+        if ["multiple", "foreignWindow", "preexisting", "foreignRail"].contains(fault) {
+            #expect(f.menuEditorValueWrites.isEmpty)
+        }
+        if fault == "preexisting" { #expect(!f.events.contains("rename_menu")) }
+        if fault == "lostRail" { #expect(!f.events.contains("cancel_editor")) }
+        if success {
+            let focused: AXUIElement = try #require(AXHelpers.getAttribute(
+                f.app, kAXFocusedUIElementAttribute, runtime: f.runtime.ax))
+            #expect(CFEqual(focused, f.rail))
+        }
     }
 
     @Test func registeredOrdinaryReferenceRenameAcquiresAndVerifiesForegroundBeforeItsMenu() async throws {
