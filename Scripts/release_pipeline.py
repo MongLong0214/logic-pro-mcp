@@ -1552,9 +1552,13 @@ def land_pr(pr):
             # Wait only until the run shows which kind it is. A full run never completes on its own:
             # its native job waits for the native status that `land` posts, so waiting for the whole
             # run would deadlock. source-smoke resolves first: skipped in a full run, run in a smoke run.
+            # A rerun attempt may list only the jobs it reran, without source-smoke; a native job that has
+            # started is itself proof of a full run (a smoke run skips it).
             def kind(detail):
-                smoke = next((job for job in detail["jobs"] if job["name"] == "source-smoke"), None)
-                if detail["status"] == "completed" or (smoke is not None and smoke.get("status") == "completed"):
+                jobs = {job["name"]: job for job in detail["jobs"]}
+                smoke, native_job = jobs.get("source-smoke"), jobs.get("native-logic-e2e")
+                if detail["status"] == "completed" or (smoke is not None and smoke.get("status") == "completed") \
+                        or (native_job is not None and native_job.get("status") == "in_progress"):
                     return detail
                 return None
             done = poll(f"run {ci['id']} to show smoke or full", lambda: kind(run_detail(ci["id"])))

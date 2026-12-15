@@ -1686,6 +1686,13 @@ class LandPrWaitTests(unittest.TestCase):
         land.assert_called_once()
         self.assertFalse(any(args[:2] == ["run", "rerun"] for args in calls))
 
+    def test_rerun_attempt_without_source_smoke_lands_without_waiting(self):
+        calls, land = self.run_land_pr([
+            {"name": "test-build", "status": "completed", "conclusion": "success"},
+            {"name": "native-logic-e2e", "status": "in_progress", "conclusion": None}])
+        land.assert_called_once()
+        self.assertFalse(any(args[:2] == ["run", "rerun"] for args in calls))
+
     def test_finished_smoke_run_is_rerun(self):
         calls, land = self.run_land_pr([
             {"name": "source-smoke", "status": "completed", "conclusion": "success"}], status="completed")
