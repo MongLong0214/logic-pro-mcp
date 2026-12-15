@@ -1383,7 +1383,7 @@ enum StockPluginCatalog {
     //   value: Dry
     // logic-canon://madsp/Tape%20Delay/-/21#name
     //   value: Wet
-    // Delay Time is a single slider and is not read here:
+    // Delay Time uses the single-slider reader, as the Stereo Delay delay times do:
     // logic-canon://madsp/Tape%20Delay/-/23#name
     //   value: Delay Time
     private static let tapeDelayParameters = controlsViewReads([
@@ -1395,7 +1395,26 @@ enum StockPluginCatalog {
         ("flutter_intensity", "Flutter Intensity", "Flutter Intensity:", "AXSlider"),
         ("dry", "Dry", "Dry:", "AXSlider"),
         ("wet", "Wet", "Wet:", "AXSlider"),
-    ], evidence: "Tape Delay Controls view: Note popup 1/4; slider rows carry a display slider, a raw slider and an indicator")
+    ], evidence: "Tape Delay Controls view: Note popup 1/4; slider rows carry a display slider, a raw slider and an indicator") + [
+        StockPluginParameterMetadata(
+            id: "delay_time", displayName: "Delay Time", unit: "raw_ax_value",
+            valueRange: nil, writeMethod: nil, readbackMethod: "ax_controls_view_single_slider_display",
+            controlsViewRowLabel: "Delay Time:", controlsViewControlRole: "AXSlider",
+            availabilityState: .observed,
+            provenance: .observed(method: "controls_view_read_only_observation",
+                observedAt: "2026-12-15", logicVersion: "\(AXLocalePolicy.currentLogicVersion) (\(AXLocalePolicy.currentLogicBuild))",
+                locale: "ko-KR", evidence: ["Tape Delay Controls view, Delay Time: one AXSlider"])),
+        // Tempo Sync is a one-hot radio pair, Free/Sync, read from its current selection only.
+        StockPluginParameterMetadata(
+            id: "tempo_sync", displayName: "Tempo Sync", unit: "boolean",
+            valueRange: nil, writeMethod: nil, readbackMethod: "ax_controls_view_radio_pair",
+            readbackOffTitle: "Free", readbackOnTitle: "Sync",
+            controlsViewRowLabel: "Tempo Sync:", controlsViewControlRole: "AXRadioButton",
+            availabilityState: .observed,
+            provenance: .observed(method: "controls_view_radio_pair_read_only_observation",
+                observedAt: "2026-12-15", logicVersion: "\(AXLocalePolicy.currentLogicVersion) (\(AXLocalePolicy.currentLogicBuild))",
+                locale: "ko-KR", evidence: ["Tape Delay Controls view, Tempo Sync: radio pair Free, Sync; AXValue 0/1"])),
+    ]
 
     // Overdrive row names:
     // logic-canon://madsp/Overdrive/-/1#name

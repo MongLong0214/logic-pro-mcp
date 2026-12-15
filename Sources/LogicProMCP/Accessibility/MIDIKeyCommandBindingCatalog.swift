@@ -244,7 +244,15 @@ struct MIDIKeyCommandBindingCatalog {
         return names
     }()
 
-    static let checkEntries = entries + queries.map {
+    // Reserved for observation only. A routed mapping here would permit direct
+    // execution before a region target and a readback contract exist.
+    private static let regionQueries: [Query] = [
+        Query(operation: "region.toggle_loop", cc: 80, names: AXLocaleValues.midiCommandRegionLoop),
+        Query(operation: "region.set_start_to_playhead", cc: 81, names: AXLocaleValues.midiCommandRegionStart),
+        Query(operation: "region.set_end_to_playhead", cc: 82, names: AXLocaleValues.midiCommandRegionEnd),
+    ]
+
+    static let checkEntries = entries + (queries + regionQueries).map {
         Entry(operation: $0.operation, commandName: $0.names["en-US"] ?? "",
               cc: $0.cc, channel: 16, value: 127)
     }
@@ -253,7 +261,7 @@ struct MIDIKeyCommandBindingCatalog {
         guard checkEntries.contains(entry), !entry.commandName.isEmpty else { return nil }
         let language = locale ?? "en-US"
         if entries.contains(entry) { return metronomeSearchNames[language] }
-        return queries.first { $0.operation == entry.operation }?.names[language]
+        return (queries + regionQueries).first { $0.operation == entry.operation }?.names[language]
     }
 
     private static let metronomeSearchNames: [String: String] = [
@@ -279,6 +287,12 @@ struct MIDIKeyCommandBindingCatalog {
 
     static func disagreements(with mapping: [String: UInt8]) -> [String] {
         checkEntries.compactMap { entry in
+            if regionQueries.contains(where: { $0.operation == entry.operation }) {
+                guard mapping[entry.operation] == nil, !mapping.values.contains(entry.cc) else {
+                    return "\(entry.operation): inspection-only operation or CC \(entry.cc) already mapped"
+                }
+                return nil
+            }
             guard mapping[entry.operation] != entry.cc else { return nil }
             let actual = mapping[entry.operation].map(String.init) ?? "missing"
             return "\(entry.operation): catalog=\(entry.cc), mapping=\(actual)"

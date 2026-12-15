@@ -357,7 +357,8 @@ extension Issue965HeldSelectionAssociationTests {
             let originalChildren = b.makeAXRuntime().children(f.strips[1])
             b.setChildren(f.strips[1], originalChildren + (freshEmpty == nil ? originalSend : [originalSend[0]]))
             if freshEmpty != nil { b.setActionNames(originalSend[0], [kAXPressAction as String]) }
-            if freshEmpty == "multiple_empty" { b.setChildren(f.strips[1], originalChildren + [originalSend[0], extraSend[0]]) }
+            // #1618: a padded all-empty source; Logic fills the last empty row.
+            if freshEmpty == "padded_source" { b.setChildren(f.strips[1], originalChildren + [extraSend[0], originalSend[0]]) }
             if freshEmpty == "occupied" { b.setChildren(f.strips[1], originalChildren + originalSend) }
             let peerChildren = b.makeAXRuntime().children(f.strips[0])
             if modePeerBoundary != nil || freshEmpty?.hasPrefix("peer_") == true || ["calibrate_late_target", "late_target"].contains(freshEmpty ?? "") {
@@ -3144,7 +3145,7 @@ extension Issue965HeldSelectionAssociationTests {
                     }
                     let params = prepared
                     let slots = try #require(AXLogicProElements.sendSlotObservations(in: f.strips[1], runtime: f.logic().ax))
-                    if freshEmpty != "multiple_empty" && freshEmpty != "occupied" { #expect(slots.count == 1 && slots[0].state == .observedEmpty) }
+                    if freshEmpty != "padded_source" && freshEmpty != "occupied" { #expect(slots.count == 1 && slots[0].state == .observedEmpty) }
                     #expect(f.routingRemovedSend == nil && f.routingDestinationPresses == 0)
                     if let creationSaga {
                         try await assertFreshCreationSaga(creationSaga, fixture: f, cache: cache, registry: registry,
@@ -3154,7 +3155,7 @@ extension Issue965HeldSelectionAssociationTests {
                     let result = await LogicProServer.runWithDeadline(tool: "logic_mixer", command: "set_send_output_verified",
                         commandParams: params, mutationGate: gate) { await handler(dependencies, params) }
                     let body = try #require(sharedJSONObject(sharedToolText(result)))
-                    if !["observed", "peer_padding", "peer_occupied", "peer_padding_three", "after_source", "after_mode",
+                    if !["observed", "padded_source", "peer_padding", "peer_occupied", "peer_padding_three", "after_source", "after_mode",
                          "calibrate_late_target", "late_target", "boolean_after"].contains(freshEmpty ?? "") {
                         #expect(body["state"] as? String == "C", "Actual refused fresh-empty source: \(sharedToolText(result))")
                         #expect(f.routingDestinationPresses == 0)
