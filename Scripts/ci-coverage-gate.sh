@@ -110,6 +110,7 @@ if [[ -n "${LPM_COVERAGE_BUILD_ROOT+x}" ]]; then
 import json
 import os
 import sys
+from decimal import Decimal
 from pathlib import Path
 
 summary, report, root, sources = sys.argv[1:]
@@ -138,14 +139,26 @@ if len(rows) != len(actual) or sorted(actual) != sorted(expected):
     sys.exit(f"Expected {len(expected)} distinct product paths, measured {len(rows)}")
 totals = total.split()
 for column, kind in ((1, "regions"), (4, "functions"), (7, "lines")):
-    count = 0
+    count = missed = 0
     for name, entry in zip(expected, product):
         measured = int(actual[name][column])
         if measured != entry["summary"][kind]["count"]:
             sys.exit(f"Coverage {kind} count differs from the instrumented binary for {name}")
+        uncovered = int(actual[name][column + 1])
+        if not 0 <= uncovered <= measured:
+            sys.exit(f"Invalid missed {kind} count for {name}")
+        missed += uncovered
         count += measured
     if int(totals[column]) != count:
         sys.exit(f"Coverage TOTAL {kind} count differs from the instrumented product files")
+    if int(totals[column + 1]) != missed:
+        sys.exit(f"Coverage TOTAL missed {kind} differs from the product rows")
+    # LLVM rounds the displayed percentage to hundredths. Allow either
+    # direction at an exact tie without changing the existing floor policy.
+    if count:
+        percent = Decimal(totals[column + 2].removesuffix("%"))
+        if abs(percent * count - 100 * (count - missed)) > Decimal("0.005") * count:
+            sys.exit(f"Coverage TOTAL {kind} percentage disagrees with the product rows")
 PY
   then
     echo "::error::Mapped coverage does not exclusively measure all product sources."

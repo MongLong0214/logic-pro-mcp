@@ -126,8 +126,11 @@ cat <<'REPORT'
 
 def main():
     failures = []
+    checks = 0
 
     def check(name, condition, detail):
+        nonlocal checks
+        checks += 1
         if not condition:
             failures.append(f"{name}: {detail}")
 
@@ -150,6 +153,23 @@ def main():
         reduced_total = total().replace(" " + count + " ", f" {int(count) - 1} ")
         rc, out = run(mapped + reduced_total, LPM_COVERAGE_BUILD_ROOT=original)
         check(f"TOTAL drops {name} despite complete file rows", rc == 1, out[:250])
+
+    for name, actual, reported in (
+            ("regions", "175 82.50%", "174 82.60%"),
+            ("functions", "20 90.00%", "19 90.50%"),
+            ("lines", "600 88.00%", "599 88.02%")):
+        fewer = total().replace(actual, reported)
+        rc, out = run(mapped + fewer, LPM_COVERAGE_BUILD_ROOT=original)
+        check(f"TOTAL undercounts missed {name}", rc == 1, out[:250])
+
+    # Each report misses one floor even though its TOTAL percentages claim a pass.
+    for name, counters, below_floor in (
+            ("regions", " 175 82.50%", " 310 69.00%"),
+            ("lines", " 600 88.00%", " 1150 77.00%")):
+        measured = mapped.replace(counters, below_floor)
+        claimed = total().replace(counters.split()[0], below_floor.split()[0])
+        rc, out = run(measured + claimed, LPM_COVERAGE_BUILD_ROOT=original)
+        check(f"inflated TOTAL percentage hides below-floor {name}", rc == 1, out[:250])
 
     def row(name):
         return name + " " + total()[6:]
@@ -301,7 +321,7 @@ def main():
         for failure in failures:
             print(f"FAIL {failure}")
         return 1
-    print("47 case(s) pass: the coverage gate refuses an ambiguous profile, an unreadable report, "
+    print(f"{checks} check(s) pass: the coverage gate refuses an ambiguous profile, an unreadable report, "
           "a shifted column and a missed floor")
     return 0
 
