@@ -23,10 +23,29 @@ class PolicyCoverage(unittest.TestCase):
             ("fileMenuBar", "importMenuItem"),
             ("trackMenuBar", "deleteTrackMenuItem"),
             ("viewMenuBar",),
+            ("fileMenuBar", "exportMenuItem", "allMIDITracksAsMIDIFileMenuItem"),
+            ("fileMenuBar", "exportMenuItem", "allTracksAsAudioFilesMenuItem"),
+            ("fileMenuBar", "importMenuItem", "midiFileMenuItem"),
+            ("fileMenuBar", "bounceMenuItem", "projectOrSectionMenuItem"),
+            ("fileMenuBar", "saveAsMenuItem"),
+            ("navigateMenuBar", "goToMenuItem", "goToPositionMenuItem"),
+            ("navigateMenuBar", "createMarkerMenuItem"),
+            ("navigateMenuBar", "openMarkerListMenuItem"),
+            ("editMenuBar", "tempoMenuItem", "showTempoListMenuItem"),
+            ("editMenuBar", "moveMenuItem", "toPlayheadMenuItem"),
+            ("windowMenuBar", "hideAllPluginWindowsMenuItem"),
+            ("windowMenuBar", "showStepInputKeyboardMenuItem"),
+            ("trackMenuBar", "newAudioTrackMenuItem"),
+            ("trackMenuBar", "newExternalMIDITrackMenuItem"),
+            ("trackMenuBar", "newSessionPlayerTrackMenuItem"),
+            ("trackMenuBar", "newSoftwareInstrumentTrackMenuItem"),
+            ("trackMenuBar", "renameTrackMenuItem"),
+            ("trackMenuBar", "toggleHideViewMenuItem"),
         ]
         for command in ("controlSurfaceSetupMenuItem", "controlSurfaceSettingsMenuItem"):
             paths.append(("applicationMenuBarItem", "controlSurfacesMenuItem", command))
-        for leaf in ("AudioChannel", "CreationDate", "InstrumentName", "MIDIChannel", "OutputChannel"):
+        for leaf in ("AudioChannel", "CreationDate", "InstrumentName", "MIDIChannel", "OutputChannel",
+                     "TrackName", "Used"):
             paths.append(("trackMenuBar", "sortTracksByMenuItem", f"sortTracksBy{leaf}MenuItem"))
         for locale in policy["supported_locales"]:
             evidence = root / "observations/evidence" / f"2026-12-12-{locale}-navigation-free.census.jsonl"
@@ -122,6 +141,7 @@ class PolicyCoverage(unittest.TestCase):
     def test_scoped_lookups_and_comments(self):
         source = '''// "Mute"
             let url = "https://example.invalid/"
+            menuItem(AXLocalePolicy.importMenuItem, under: "menu bar item fileName of menu bar 1")
             menuItem(labelPath: [AXLocalePolicy.navigateMenuBar, AXLocalePolicy.goToMenuItem])
             findDescendant(of: group, role: kAXMenuItemRole, matching: AXLocalePolicy.moveMenuItem)
         '''
@@ -144,6 +164,20 @@ class PolicyCoverage(unittest.TestCase):
                 self.assertTrue(guard.source_problems(call, set()))
         scoped = 'findMenuItem(of: root(), role: roleFor(item), matching: AXLocalePolicy.moveMenuItem)'
         self.assertEqual(guard.source_problems(scoped, set()), [])
+
+    def test_lookup_scope_must_be_nonempty_and_belong_to_the_call(self):
+        for call in (
+            'findMenuItem(role: "", matching: AXLocalePolicy.goToMenuItem)',
+            'findMenuItem(role: .none, matching: AXLocalePolicy.moveMenuItem)',
+            'findMenuItem(inMenuBar: false, matching: AXLocalePolicy.moveMenuItem)',
+            'findDescendant(of: root, matching: wrap(AXLocalePolicy.moveMenuItem))',
+            'findDescendant(of: root, matching: AXLocalePolicy.controlSurfaceNewMenuButton)',
+            'findMenuItem(of: root, matching: AXLocalePolicy.markerListEditMenuButton)',
+            'menuItem(labelPath: [nil, AXLocalePolicy.goToMenuItem].compactMap { $0 })',
+            'menuItem(labelPath: [AXLocalePolicy.goToMenuItem, nil].compactMap { $0 })',
+        ):
+            with self.subTest(call=call):
+                self.assertTrue(guard.source_problems(call, set()))
 
     def test_unscoped_menu_lookups(self):
         for source in (

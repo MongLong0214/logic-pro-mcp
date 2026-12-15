@@ -53,7 +53,7 @@ _AMBIGUOUS = {
     "trackMenuBar",
     "viewMenuBar",
 }
-_MENU = r"AXLocalePolicy\s*\.\s*(?:\w+(?:MenuItem|MenuLabel|MenuBar)|" + "|".join(sorted(_AMBIGUOUS)) + ")"
+_MENU = r"AXLocalePolicy\s*\.\s*(?:\w+(?:MenuItem|MenuLabel|MenuBar|MenuButton)|" + "|".join(sorted(_AMBIGUOUS)) + ")"
 _MENU_TITLES = sorted(name for name in _AMBIGUOUS if name.endswith(("MenuItem", "MenuBar", "MenuLabel")))
 _DIRECT = re.compile(
     rf"\blabelPath\s*:\s*\[\s*{_MENU}\s*,?\s*\]"
@@ -63,13 +63,14 @@ _DIRECT = re.compile(
     r"\s*\.\s*(?:containsAny|labels\s*\.\s*contains)\s*\("
 )
 _LOOKUP = re.compile(r"\b(?:findDescendant|findMenuItem|menuItem(?:Read)?)\s*\(")
-_SCOPE = re.compile(r"(?:^|,)\s*(?:under|role|inMenuBar|parentPath)\s*:\s*(?!\s|nil\b|\[\s*\]|\()")
+_SCOPE = re.compile(r"(?:^|,)\s*(?:under|role|inMenuBar|parentPath)\s*:\s*(?!\s|nil\b|false\b|\.none\b|\"\"|\[\s*\]|\()")
 _MENU_REF = re.compile(rf"\b{_MENU}\b")
 
 
 def lookup_arguments(code, start):
     """Hide nested arguments so their role cannot qualify the outer lookup."""
     depth = 0
+    nested = start
     result = []
     for index in range(start, len(code)):
         char = code[index]
@@ -78,9 +79,15 @@ def lookup_arguments(code, start):
         if not depth:
             result.append(char)
         if char == '(':
+            if not depth:
+                nested = index + 1
             depth += 1
         elif char == ')':
             depth -= 1
+            if not depth:
+                # A wrapper can hide the label, but cannot supply the outer call's role.
+                result.extend(m.group() for m in _MENU_REF.finditer(code, nested, index))
+                result.append(')')
     return ''.join(result)
 
 
@@ -123,7 +130,7 @@ def source_problems(source, labels):
         if localized or duplicate:
             number = source.count("\n", 0, token.start()) + 1
             problems.append(f"{number}: UI literal {value!r} belongs in AXLocalePolicy")
-        return '""' + padding
+        return ('"_"' if value else '""') + padding
 
     code = _TOKEN.sub(inspect, source)
     for match in _DIRECT.finditer(code):
@@ -133,7 +140,7 @@ def source_problems(source, labels):
         args = lookup_arguments(code, match.end())
         if not _MENU_REF.search(args) or _SCOPE.search(args):
             continue
-        if re.search(r"labelPath\s*:\s*\[[^]]+,\s*\w", args):
+        if re.search(r"labelPath\s*:\s*\[(?![^]]*\b(?:nil|none)\b)[^]]+,\s*\w", args):
             continue
         number = code.count("\n", 0, match.start()) + 1
         problems.append(f"{number}: menu lookup needs an owning path or AX role: {match.group()}{args})")
