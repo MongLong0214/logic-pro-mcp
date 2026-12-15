@@ -66,3 +66,60 @@ class TagTests(unittest.TestCase):
         self.assertTrue((x[1, 16000:] == 0).all())
         with self.assertRaises(ValueError):
             windows([np.array([np.nan])])
+
+
+class CalibrationTests(unittest.TestCase):
+    def test_tagged_bank_uses_aliases_but_excludes_failed_and_silent_takes(self):
+        from stock_calibrate import tagged_bank
+
+        families = {'bass': [2, 5, 6, 8]}
+        clips = {2: np.ones(20), 5: np.zeros(20), 8: np.ones(20)}
+        bank = tagged_bank(families, 'bass', [1, 2, 5, 8], lambda i, take: clips[i])
+        self.assertEqual(bank, [2, 8])
+        self.assertEqual(tagged_bank(families, 'other', [1, 2], None), [])
+        with self.assertRaises(ValueError):
+            tagged_bank({'bass': [2, 2]}, 'bass', [2], lambda i, take: clips[i])
+
+    def test_encoder_uses_the_exact_saved_unknowns_and_counts_ties(self):
+        from unittest.mock import patch
+        from stock_calibrate import bundled_scores, rank
+
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp)
+            for name, sample in [('bank-2', [1, 0]), ('bank-8', [0, 1]),
+                                 ('dry-2', [1, 0]), ('wet-2', [1, 1]), ('changed-2', [0, 1])]:
+                np.save(folder / (name + '.npy'), np.array(sample, dtype=float))
+            trials = ['dry-2', 'wet-2', 'changed-2']
+            with patch('stock_tags.vectors', side_effect=lambda command, clips: np.array(clips)):
+                scores = bundled_scores(folder, [2, 8], trials, ['encoder'])
+            self.assertEqual([rank(scores[t], 2, 'clap') for t in trials], [1, 2, 2])
+
+    def test_tagged_restart_rejects_changed_family_or_take(self):
+        import json
+        from types import SimpleNamespace
+        from stock_calibrate import sha, tagged_inputs
+
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp)
+            args = SimpleNamespace(out=out, library=out/'capture', renderer=out/'render',
+                                   encoder=out/'encoder', tag_inventory=out/'tags', fx=out/'fx')
+            for path in (args.library, args.renderer, args.encoder, args.fx, out/'panel.json'):
+                path.write_bytes(b'fixture')
+            args.tag_inventory.write_text(json.dumps({'ml_models': [
+                {'name': name, 'path': name} for name in ('melspec.mlmodelc', 'CLAPAudioModel.mlmodelc')
+            ]}))
+            (out/'catalog.json').write_text(json.dumps(dict(inventory=sha(b'fixture'), renderer=sha(b'fixture'))))
+            for take in ('first', 'second'):
+                (out/take).mkdir()
+                (out/take/'0.json').write_text('{"sha":"initial"}')
+            families = out/'families.json'
+            families.write_text('{"families":{"bass":[0]}}')
+            panel = SimpleNamespace(valid=[0])
+            root = out/'identity-tagged'
+            self.assertEqual(tagged_inputs(args, panel, root)[0], {'bass': [0]})
+            for path in (families, out/'second/0.json'):
+                original = path.read_bytes()
+                path.write_text('{"sha":"changed"}')
+                with self.assertRaisesRegex(ValueError, 'changed input'):
+                    tagged_inputs(args, panel, root)
+                path.write_bytes(original)

@@ -13,7 +13,7 @@ import numpy as np
 from stock_distance import RATE, align, component, level_features, decision, inspect_bar
 from stock_models import transforms, distances, mos, Embedding
 from stock_trials import Panel, effects, note_spans, level, render, index_samples
-from rank_stock import write
+from rank_stock import sha, write
 
 LENGTH = int(1.5*RATE)
 
@@ -69,13 +69,57 @@ def rank(scores, origin, metric):
     return sum(v <= values[origin] for v in values.values())
 
 
+def tagged_bank(families, role, valid, clip):
+    ids = families.get(role, [])
+    if len(set(ids)) != len(ids):
+        raise ValueError('duplicate family member')
+    return [i for i in ids if i in valid and level(clip(i, 'first')) > 1.e-4]
+
+
+def bundled_scores(folder, bank, trials, command):
+    from stock_tags import similarity, vectors
+
+    names = [f'bank-{i}' for i in bank] + trials
+    batches = []
+    for offset in range(0, len(names), 32):
+        clips = [[np.load(folder/f'{name}.npy')] for name in names[offset:offset+32]]
+        batches.append(vectors(command, clips))
+    features = np.concatenate(batches)
+    distances = 1 - similarity(features[len(bank):], features[:len(bank)])
+    return {trial: {i: dict(clap=float(d)) for i, d in zip(bank, row)}
+            for trial, row in zip(trials, distances)}
+
+
+def tagged_inputs(args, panel, root):
+    catalog = json.loads((args.out/'catalog.json').read_bytes())
+    files = dict(library=args.library, inventory=args.tag_inventory, renderer=args.renderer,
+                 encoder=args.encoder, fx=args.fx, families=args.out/'families.json',
+                 panel=args.out/'panel.json', catalog=args.out/'catalog.json')
+    hashes = {name: sha(path.read_bytes()) for name, path in files.items()}
+    if hashes['library'] != catalog['inventory'] or hashes['renderer'] != catalog['renderer']:
+        raise ValueError('capture inputs changed')
+    hashes['takes'] = [[i, *[json.loads((args.out/take/f'{i}.json').read_bytes())['sha']
+                             for take in ('first', 'second')]] for i in panel.valid]
+    root.mkdir(exist_ok=True)
+    write(root/'inputs.json', hashes)
+    models = {x['name']: Path(x['path']) for x in json.loads(args.tag_inventory.read_bytes())['ml_models']}
+    command = [args.encoder, models['melspec.mlmodelc'], models['CLAPAudioModel.mlmodelc']]
+    return json.loads(files['families'].read_bytes())['families'], command
+
+
 def run(args):
     panel = Panel(args.out)
     index = index_samples(args.library)
     modes = ['dry', 'wet', 'changed']
     model = Embedding(args.clap) if args.mode == 'clap' else None
-    for role in sorted(panel.roles, key=lambda r: len(panel.eligible(r))):
-        folder = args.out/'identity'/role
+    tagged = args.mode == 'tagged'
+    root = args.out/('identity-tagged' if tagged else 'identity')
+    if tagged:
+        families, command = tagged_inputs(args, panel, root)
+    def size(role):
+        return len(families.get(role, [])) if tagged else len(panel.eligible(role))
+    for role in sorted(panel.roles, key=size):
+        folder = root/role
         folder.mkdir(parents=True, exist_ok=True)
         output = folder/(args.mode+'.json')
         if output.exists():
@@ -84,7 +128,10 @@ def run(args):
         j, start, notes = excerpt(trials)
         def clip(i, take):
             return panel.samples(role, i, take)[j][start:start+LENGTH]
-        bank = [i for i in panel.eligible(role) if level(clip(i,'first')) > 1.e-4]
+        if tagged:
+            bank = tagged_bank(families, role, panel.valid, clip)
+        else:
+            bank = [i for i in panel.eligible(role) if level(clip(i,'first')) > 1.e-4]
         rng = np.random.default_rng(1749)
         selected = sorted(map(int, rng.choice(bank, min(20,len(bank)), replace=False)))
         print(role, 'candidates', len(bank), 'trials', len(selected), flush=True)
@@ -126,6 +173,11 @@ def run(args):
             with ProcessPoolExecutor(args.workers, mp_context=mp.get_context('spawn')) as pool:
                 for trial, scores in pool.map(task, jobs):
                     results[trial] = scores
+        if tagged:
+            scores = bundled_scores(folder, bank, list(results), command)
+            for trial, candidates in scores.items():
+                for i, distance in candidates.items():
+                    results[trial][i].update(distance)
         rates = {}
         for metric in next(iter(next(iter(results.values())).values())):
             row = {}
@@ -147,6 +199,11 @@ if __name__ == '__main__':
     p.add_argument('--renderer', type=Path, required=True)
     p.add_argument('--fx', type=Path, required=True)
     p.add_argument('--clap', type=Path)
-    p.add_argument('--mode', choices=['base','clap','mos'], default='base')
+    p.add_argument('--mode', choices=['base','clap','mos','tagged'], default='base')
+    p.add_argument('--tag-inventory', type=Path)
+    p.add_argument('--encoder', type=Path)
     p.add_argument('--workers', type=int, default=3)
-    run(p.parse_args())
+    args = p.parse_args()
+    if args.mode == 'tagged' and not (args.tag_inventory and args.encoder and args.library.is_file()):
+        p.error('tagged mode requires --tag-inventory, --encoder and a capture manifest as --library')
+    run(args)

@@ -57,3 +57,17 @@ Use the existing training panel, family rules, audibility cutoff, blind identity
 Run `Scripts/stock_tags.py INVENTORY OUTPUT` to join the catalog to the immutable library index by relative path. Use the Source category of the database and patch tags. Keep every source family supported by an alias of the same dry program. Record the original family as a fallback when neither source gives a mapped tag. Exclude audio effects and individual kit pieces. Do not substitute a patch name match for a program link.
 
 Compile `Scripts/StockEmbedding.swift` with the local Swift compiler. Supply the resulting executable with `--encoder` and the reference directory with `--stems` after both independent takes are available. The diagnostic compares both takes of every audible family member on the training bars. Concatenate the bars in order, resample to mono 16 kHz, use nonoverlapping ten-second windows and zero-pad only the final window. Transpose the bundled mel output for the paired audio encoder. Normalize each 512-element vector, average the corresponding window cosine distances, and compare the first-take ordering to D0 using Spearman correlation. Test self-identification by querying each second take against the complete first-take family. Equal nearest distances at seven decimal places count as misses. The diagnostic never replaces the original blind metric selection or uses held-out bars.
+
+### Blind identification by source family
+
+After both captures and the source tag join, run the following command without a recording. Use the original capture manifest for sample resolution and the inventory containing the paired audio models for the encoder.
+
+```sh
+python3 -B Scripts/stock_calibrate.py "$OUTPUT" --mode tagged \
+  --library "$CAPTURE_MANIFEST" --tag-inventory "$MODEL_INVENTORY" \
+  --renderer "$RENDERER" --fx "$EFFECTS" --encoder "$ENCODER"
+```
+
+The command compares D0, multi-resolution STFT, MFCC and bundled CLAP using the same saved excerpts and unknowns. The encoder resamples each 1.5-second excerpt and pads it to ten seconds. The dry, randomized effect and changed-performance trials use the calibration rules above. Read each family's `identity-tagged/ROLE/tagged.json` for bank membership, sampled IDs, effect parameters, distances, ranks and top-one and top-three rates. A short bank or an ambiguous match cannot prove identification. The full-panel agreement report and the standalone metric selection remain separate.
+
+Keep the original files together when resuming. The input record binds the family list, manifests, catalog, panel, paired render hashes and executables. Start a fresh output directory if these inputs change.
