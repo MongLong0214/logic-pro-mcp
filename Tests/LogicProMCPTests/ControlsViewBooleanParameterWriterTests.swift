@@ -22,6 +22,38 @@ struct ControlsViewBooleanParameterWriterTests {
         #expect(resolved)
     }
 
+    @Test func replacedLabelCannotAuthorizeTheReplacementCheckbox() {
+        let f = fixture(label: "Limiter On:", controlRoles: [kAXCheckBoxRole as String])
+        let builder = f.builder
+        let replacement = builder.element(106)
+        builder.setRole(replacement, kAXStaticTextRole as String)
+        builder.setAttribute(replacement, kAXValueAttribute as String, "Auto Release:")
+        let runtime = builder.makeAXRuntime(attributeValueResultHandler: { element, attribute in
+            if CFEqual(element, builder.element(105)), attribute == (kAXValueAttribute as String) {
+                builder.setChildren(builder.element(103), [builder.element(106), builder.element(110)])
+            }
+            return nil
+        }, setAttributeHandler: nil, performActionHandler: nil)
+        let result = ControlsViewBooleanParameterWriter.locate(
+            label: "Limiter On", in: f.window, runtime: runtime
+        )
+        guard case .refused(.rowStructureInvalid) = result else {
+            Issue.record("A detached label must not bind the replacement row's checkbox")
+            return
+        }
+    }
+
+    @Test func aSecondTrailingColonDoesNotMatchTheRequestedLabel() {
+        let f = fixture(label: "Limiter On::", controlRoles: [kAXCheckBoxRole as String])
+        let result = ControlsViewBooleanParameterWriter.locate(
+            label: "Limiter On", in: f.window, runtime: f.runtime
+        )
+        guard case .refused(.rowLabelNotFound) = result else {
+            Issue.record("Normalize a label once on each side of the comparison")
+            return
+        }
+    }
+
     @Test func rowWithTwoCandidateControlsRefusesWithoutTraversalOrder() {
         let fixture = fixture(
             label: "Limiter On",

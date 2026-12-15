@@ -1395,13 +1395,13 @@ enum ControlsViewBooleanParameterWriter {
             case .failure:
                 return .failure(.accessibilityReadFailed)
             }
-            if labels.count > 1, labels.contains(where: { normalizedLabel($0.value) == target }) {
+            if labels.count > 1, labels.contains(where: { $0.value == target }) {
                 return .failure(.rowLabelAmbiguous)
             }
             let label = labels.count == 1 ? labels.first : nil
             sawMissingLabel = sawMissingLabel || labels.isEmpty
             sawAmbiguousLabel = sawAmbiguousLabel || labels.count > 1
-            let matches = label.map { normalizedLabel($0.value) == target } ?? false
+            let matches = label?.value == target
             if matches, cells.count != 1 { return .failure(.rowStructureInvalid) }
 
             // A stable value is still the wrong value if two rows point at
@@ -1713,6 +1713,14 @@ enum ControlsViewBooleanParameterWriter {
             siblings = observed
         case let .failure(error):
             return .failure(error)
+        }
+        // The cell can be reused between reading its label and looking for
+        // the control. A replacement label cannot identify the same parameter.
+        if let label {
+            let texts = siblings.filter { $0.role == (kAXStaticTextRole as String) }
+            guard texts.count == 1, let text = texts.first, CFEqual(text.element, label) else {
+                return .failure(.malformedAttribute)
+            }
         }
         var controls: [AXUIElement] = []
         for sibling in siblings {
