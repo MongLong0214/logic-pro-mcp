@@ -277,6 +277,14 @@ enum ControlsViewParameterEnumerator {
             return nil
         }
 
+        // A reused editor can keep the same Controls rows while its header
+        // changes. Recheck the display evidence used in the fingerprint,
+        // preserving the caller's exact title and plug-in requirements.
+        guard Self.identityEvidence(
+            for: editorWindow, expectedWindowTitle: expectedWindowTitle,
+            exactPluginName: exactPluginName, runtime: runtime
+        ) == identityEvidence else { return nil }
+
         // This covers row label changes AND every observed trait that changes
         // whether a row is a parameter: paired control roles, readable-value
         // state, and the explicit refusal state. Values themselves are not

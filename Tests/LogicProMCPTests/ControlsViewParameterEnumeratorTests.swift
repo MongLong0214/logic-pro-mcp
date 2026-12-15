@@ -270,6 +270,17 @@ struct ControlsViewParameterEnumeratorTests {
         }
     }
 
+    @Test func stableRowsDoNotProveTheEditorHeaderStayedBound() {
+        for mutation in [RowListMutation.changePlugin, .changeTitle, .changeIdentifier] {
+            let fixture = makeControlsFixture(rowListMutation: mutation)
+            let result = ControlsViewParameterEnumerator.enumerate(
+                in: fixture.window, buildFingerprint: "fixture", expectedWindowTitle: "Audio 1",
+                exactPluginName: "Raum", runtime: fixture.runtime)
+            #expect(fixture.rowListReadCounter?.current == 2)
+            #expect(result == nil)
+        }
+    }
+
     @Test func replacingAPhysicalCellAfterTheRowScanCannotProduceACompleteManifest() {
         let fixture = makeControlsFixture(
             rowStructureMutation: .replaceCell(rowIndex: 7)
@@ -890,6 +901,7 @@ private enum DepthBoundaryChildrenFixture {
 }
 
 private enum RowListMutation: Sendable {
+    case changePlugin, changeTitle, changeIdentifier
     case relabel, retype, loseLabel
     case dropLast
     case replace(index: Int)
@@ -1194,6 +1206,7 @@ private func makeControlsFixture(
     )
     let windowID = builder.elementID(window)
     let tableID = builder.elementID(table)
+    let pluginTextID = builder.elementID(pluginText)
     let headerDecorationID = builder.elementID(headerDecoration)
     let depthBoundaryFailure = depthBoundaryReadFailure
     let observedTableChildren = tableChildren
@@ -1313,7 +1326,7 @@ private func makeControlsFixture(
                     var observedRows = observedTableChildren
                     if read > 1, let rowListMutation {
                         switch rowListMutation {
-                        case .relabel, .retype, .loseLabel:
+                        case .relabel, .retype, .loseLabel, .changePlugin, .changeTitle, .changeIdentifier:
                             break
                         case .dropLast:
                             observedRows.removeLast()
@@ -1326,6 +1339,12 @@ private func makeControlsFixture(
                     return .success(observedRows as NSArray)
                 }
                 if rowListReadCounter?.current == 2 {
+                    if case .changePlugin = rowListMutation, elementID == pluginTextID,
+                       attribute == kAXValueAttribute as String { return .success("Other" as NSString) }
+                    if case .changeTitle = rowListMutation, elementID == windowID,
+                       attribute == kAXTitleAttribute as String { return .success("Other" as NSString) }
+                    if case .changeIdentifier = rowListMutation, elementID == windowID,
+                       attribute == kAXIdentifierAttribute as String { return .success("other-id" as NSString) }
                     if elementID == firstLabelID, attribute == kAXValueAttribute as String {
                         if case .relabel = rowListMutation { return .success("Other" as NSString) }
                         if case .loseLabel = rowListMutation { return .success(nil) }
