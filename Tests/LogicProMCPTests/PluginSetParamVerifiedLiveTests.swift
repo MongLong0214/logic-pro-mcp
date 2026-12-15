@@ -6095,16 +6095,20 @@ func testIssue299CompressorCircuitReadsCurrentValueWithoutOpeningOrWriting(_ con
     ("sidechain_filter_mode", "Mode:", "LP"),
     ("sidechain_filter_frequency", "Frequency:", "125 Hz"),
     ("sidechain_filter_q", "Q:", "0.71"),
+    ("sidechain_filter_gain", "Gain:", "0.0 dB"),
 ], [false, true])
 func testIssue299FilterRequiresItsSectionAndNeverWrites(
     _ row: (String, String, String), _ controls: Bool
 ) async throws {
     let (key, label, display) = row
-    let scalar = key == "sidechain_filter_frequency" || key == "sidechain_filter_q"
+    let scalar = ["sidechain_filter_frequency", "sidechain_filter_q", "sidechain_filter_gain"].contains(key)
     let fixture = scalar
         ? controlsScalarReadFixture(label: label, raw: 31, display: display, controls: controls)
         : controlsPopupReadFixture(label: label, value: display, controls: controls)
     let b = fixture.builder
+    if key == "sidechain_filter_gain" {
+        b.setChildren(b.element(100_905), [b.element(100_907), b.element(299_601)])
+    }
     let original = fixture.currentPluginViewTitle
     for heading in ["Dynamics", "Side Chain Filter"] {
         b.setAttribute(b.element(100_912), kAXValueAttribute as String, heading)
@@ -6137,6 +6141,23 @@ func testIssue299FilterRequiresItsSectionAndNeverWrites(
     #expect(fixture.axActions.value.count == actions)
     expectNoScalarActions(fixture)
     #expect(fixture.sliderWriteCount.value == 0)
+}
+
+@Test(arguments: ["Gain:", "Input Gain:", "Output Gain:", "Gain Reduction:"])
+func testIssue299FilterGainRejectsPairedOrNeighboringSliders(_ label: String) async throws {
+    let fixture = controlsScalarReadFixture(label: label, raw: 48, display: "0.0 dB", controls: true)
+    let b = fixture.builder
+    b.setAttribute(b.element(100_912), kAXValueAttribute as String, "Side Chain Filter")
+    if label != "Gain:" {
+        b.setChildren(b.element(100_905), [b.element(100_907), b.element(299_601)])
+    }
+    let read = await AccessibilityChannel.defaultGetParamVerified(
+        params: parameterReadParams("sidechain_filter_gain"), runtime: parameterReadRuntime(fixture))
+    let object = try #require(sharedJSONObject(read.message))
+    #expect(object["state"] as? String == "B")
+    #expect(object["observed_raw"] == nil)
+    #expect(object["observed_display"] == nil)
+    expectNoScalarActions(fixture)
 }
 
 @Test(arguments: ["Side Chain Filter", "Output Mix", ""])

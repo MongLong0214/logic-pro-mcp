@@ -1722,6 +1722,23 @@ enum StockPluginCatalog {
                 ]
             )
         ),
+        // The unscoped Gain key above retains its original refusal. Only the
+        // single display-bearing slider inside Side Chain Filter is readable.
+        StockPluginParameterMetadata(
+            id: "sidechain_filter_gain", displayName: "Side Chain Filter Gain", unit: "raw_ax_value",
+            valueRange: nil, writeMethod: nil, readbackMethod: "ax_controls_view_single_slider_display",
+            controlsViewRowLabel: "Gain", controlsViewSectionLabel: "Side Chain Filter",
+            controlsViewControlRole: "AXSlider", controlsViewActuationState: .measuredNotActuable,
+            availabilityState: .observed,
+            provenance: .observed(
+                method: "controls_view_ax_row_observation", observedAt: "2026-12-15T07:06:22Z",
+                logicVersion: nil, locale: "ko-KR",
+                evidence: [
+                    "Platinum Digital Side Chain Filter Gain in Korean and English: one slider, raw 48, display 0.0 dB.",
+                    "Prior Gain actuation measurement controls-view-write-20260902-113017 remained at 48.",
+                ]
+            )
+        ),
         // Apple's parameter metadata pins the shipped name:
         // logic-canon://madsp/Compressor/-/2#name = "Ratio".
         // Ratio's Controls row has a display-bearing slider that can be sampled
