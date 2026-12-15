@@ -44,6 +44,49 @@ The offline pass produces `Arrangement.mid`, an edit study, zone mappings,
 instruments and a forecast. Inspect the region names and note ranges in a
 MIDI editor. Predictions do not measure Sampler playback.
 
+## Refine an exported MIDI performance
+
+Use a combined file with named instrument tracks or a directory of individual
+MIDI files. Supply the original mix for the bar grid and one aligned WAV per
+instrument you want to rebuild. The command needs these WAVs to check attacks,
+measure releases and build multisample instruments.
+
+```sh
+python3 -B -m Scripts.score_rebuild Mix.wav Stems --refine-midi Combined.mid --output Work --prepare-only
+python3 -B -m Scripts.score_rebuild Mix.wav Stems --refine-midi Parts --output Work --prepare-only
+```
+
+Choose one export format per run. For example, a track named `04 Bass` or
+a file named `04 베이스.mid` can match `Bass.wav`. Exact names take priority
+over unique instrument families. Duplicate matches and missing MIDI for an
+instrumental stem stop that song. The command excludes vocals and reports
+unmatched MIDI parts. It cannot verify or build patches for those parts.
+
+The reader converts the global tempo map to elapsed seconds before replacing
+the grid. It checks supplied notes against energy rises and pitched decays,
+keeps short GM hits, and drops out-of-range keys and control data. It never
+switches to a generated transcription. Check the per-part decisions in
+`summary.json`, especially for quiet attacks or dense chord changes.
+`Draft MIDI` contains individual tracks before host verification. Omit
+`--prepare-only` on the configured Logic worker to request the project and
+reopened exports in `MIDI`. A batch row with a `midi` path uses the same mode.
+
+### Check refinement on a wet recording
+
+On macOS, compile the offline renderer and give the benchmark an empty directory.
+It renders a fixed score through Apple Sampler, high-shelf EQ and medium hall
+reverb, then adds grid errors, timing jitter, echoes and short noise to the
+MIDI input. The benchmark reads the refined files back and scores exact key
+and onset within 50 ms, one match per note. Each of four parts needs F1 ≥ 0.93.
+The printed downbeat error measures the grid separately.
+
+```sh
+swiftc Scripts/ScoreSampler.swift -o sampler
+python3 -B -m Scripts.score_rebuild_synthetic WetCheck --render ./sampler
+```
+
+To reuse the same recording, omit `--render ./sampler`.
+
 ## Run the Logic worker
 
 The native pass needs an isolated macOS desktop, Korean Logic Pro running
@@ -88,7 +131,7 @@ The manifest is a JSON array. Relative paths are resolved against its parent.
 ```json
 [
   {"mix":"A/Mix.wav","stems":"A/Stems"},
-  {"mix":"B/Mix.wav","stems":"B/Stems"}
+  {"mix":"B/Mix.wav","stems":"B/Stems","midi":"B/Combined.mid"}
 ]
 ```
 

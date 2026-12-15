@@ -18,11 +18,11 @@ def entries(manifest):
     rows = read_json(manifest)
     require(type(rows) is list and rows, "empty_manifest")
     for item in rows:
-        if (type(item) is not dict or set(item) != {"mix", "stems"}
+        if (type(item) is not dict or set(item) not in ({"mix", "stems"}, {"mix", "stems", "midi"})
                 or not all(type(x) is str and x and "\x00" not in x for x in item.values())):
             yield None
         else:
-            yield root / item["mix"], root / item["stems"]
+            yield tuple(root / item[k] for k in ("mix", "stems", "midi") if k in item)
 
 
 @contextmanager
@@ -117,9 +117,13 @@ def native(song, folder, score, refs):
 
 def process(pair, out, freeze, offline, emit):
     require(pair is not None, "invalid_manifest_row")
-    mix, stems = pair
-    base = prepare(out, [mix, stems])
+    mix, stems = pair[:2]
+    base = prepare(out, pair)
     song = inventory.collect(mix, stems)
+    if len(pair) == 3:
+        from . import refine
+        song = refine.bind(song, pair[2])
+        emit("midi", dict(parts=len(song.supplied), unmatched=list(song.skipped)))
     fingerprint = key(freeze)
     folder = private_dir(base / fingerprint / song.digest)
     request = dict(input=song.digest, revision=fingerprint,
@@ -127,6 +131,11 @@ def process(pair, out, freeze, offline, emit):
     with lease(folder):
         put_json(folder / "request.json", request)
         score, preview = runner.prepare(song, folder, freeze, emit)
+        if song.supplied:
+            from dataclasses import replace
+            from .storage import publish
+            for line in score.lines:
+                publish(folder / "Draft MIDI" / (line.region + ".mid"), midi.smf(replace(score, lines=(line,))))
         status = "pending_host" if offline else native(song, folder, score, base / "References")
         inventory.verify(song)
         require(runner.revision() == freeze, "release_changed")
