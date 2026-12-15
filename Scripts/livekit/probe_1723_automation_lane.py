@@ -191,16 +191,29 @@ def probe(lang, project, scenario, out):
         require(gap is None, f"Incomplete tree: {gap}")
         return nodes
 
-    def walk(item, depth=0):
-        require(depth <= 25, "Tree exceeds observation depth")
+    def walk(item, ancestors=()):
+        require(len(ancestors) <= 25, "Tree exceeds observation depth")
         kind = role(item)
         require(kind not in ("AXSheet", "AXDialog"), "Unexpected sheet or dialog")
         yield item
         # Table rows are read through AXRows in events().
         if kind in ("AXTable", "AXRow", "AXCell"):
             return
-        for child in kids(item, kind):
-            yield from walk(child, depth + 1)
+        # These displayed controls outside the track header and contents
+        # answered noValue on the fixture. Never extend this to the lane census.
+        if ancestors + (kind,) in (
+            ("AXWindow", "AXToolbar", "AXGroup", "AXGroup", "AXSlider"),
+            ("AXWindow", "AXGroup", "AXGroup", "AXSplitGroup", "AXSplitGroup",
+             "AXScrollArea", "AXLayoutArea", "AXLayoutItem"),
+        ):
+            status, nodes, gap = child_list(ax, item, kind)
+            if status == cb.AX_NO_VALUE and value(item, "AXValueDescription"):
+                return
+            require(gap is None, f"Incomplete tree: {gap}")
+        else:
+            nodes = kids(item, kind)
+        for child in nodes:
+            yield from walk(child, ancestors + (kind,))
 
     def role(item):
         kind = value(item, "AXRole")

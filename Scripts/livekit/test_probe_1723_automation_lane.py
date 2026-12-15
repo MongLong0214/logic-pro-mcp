@@ -285,6 +285,57 @@ class ProbeTests(unittest.TestCase):
             self.assertEqual(rows[4]["child_status"], -25212)
             self.assertEqual(rows[4]["child_count"], 0)
 
+    def test_only_displayed_toolbar_slider_can_answer_no_value_during_window_walk(self):
+        for status, display in [(-25212, True), (-25205, True), (-25212, False)]:
+            with self.subTest(status=status, display=display):
+                ax = self.fresh()
+                ax.tree["main_window"].append("toolbar")
+                ax.tree.update(toolbar=["outer"], outer=["inner"], inner=["toolbar_slider"])
+                roles = dict(toolbar="AXToolbar", outer="AXGroup", inner="AXGroup", toolbar_slider="AXSlider")
+
+                def read(item, key):
+                    if item in roles and key == "AXRole":
+                        return {"status": 0, "value": roles[item]}
+                    if (item, key) == ("toolbar_slider", "AXValueDescription") and display:
+                        return {"status": 0, "value": "40%"}
+
+                ax.read_hook = read
+                ax.child_hook = lambda item, key, previous: (
+                    {"status": status, "elements": None} if item == "toolbar_slider" else None)
+                if status == -25212 and display:
+                    self.assertTrue(self.run_probe()["stable"])
+                else:
+                    with self.assertRaisesRegex(RuntimeError, "AXSlider AXChildren"):
+                        self.run_probe()
+                    self.assertEqual(ax.actions, [])
+
+    def test_displayed_global_item_is_outside_the_track_census(self):
+        for display in (True, False):
+            with self.subTest(display=display):
+                ax = self.fresh()
+                ax.tree["main_window"].append("outer")
+                chain = ["outer", "inner", "split1", "split2", "scroll", "global_area", "global_item"]
+                roles = dict(zip(chain, ["AXGroup", "AXGroup", "AXSplitGroup", "AXSplitGroup",
+                                         "AXScrollArea", "AXLayoutArea", "AXLayoutItem"]))
+                for parent, child in zip(chain, chain[1:]):
+                    ax.tree[parent] = [child]
+
+                def read(item, key):
+                    if item in roles and key == "AXRole":
+                        return {"status": 0, "value": roles[item]}
+                    if (item, key) == ("global_item", "AXValueDescription") and display:
+                        return {"status": 0, "value": "1"}
+
+                ax.read_hook = read
+                ax.child_hook = lambda item, key, previous: (
+                    {"status": -25212, "elements": None} if item == "global_item" else None)
+                if display:
+                    self.assertTrue(self.run_probe()["stable"])
+                else:
+                    with self.assertRaisesRegex(RuntimeError, "AXLayoutItem AXChildren"):
+                        self.run_probe()
+                    self.assertEqual(ax.actions, [])
+
     def test_slider_without_its_indicator_is_an_incomplete_census(self):
         # A header slider answering no children in both captures used to hide its indicator.
         self.ax.tree["h4"].append("volume_slider")
