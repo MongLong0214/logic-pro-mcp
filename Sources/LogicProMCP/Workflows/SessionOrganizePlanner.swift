@@ -278,6 +278,29 @@ enum SessionOrganizePlanner {
         ]
     }
 
+    /// Only the server-generated preview contributes changes. Reuse the repair parser's
+    /// bounds and target checks. Padded handles keep canonical name order in track order.
+    static func renameIntent(_ plan: [String: Any], projectRef: String)
+        -> (policy: ProjectSessionAudit.IntentPolicy, value: Value, names: [ProjectSessionAudit.ApprovedName])? {
+        guard let unmatched = plan["unmatched_overrides"] as? [String], unmatched.isEmpty,
+              let steps = plan["steps"] as? [[String: Any]] else { return nil }
+        var targets: [Value] = [], names: [Value] = []
+        for step in steps where step["kind"] as? String == "rename" {
+            guard step["executable"] as? Bool == true,
+                  let ref = step["target_ref"] as? String, let name = step["to"] as? String else { return nil }
+            let handle = Value.string(String(format: "track_%03d", targets.count))
+            targets.append(.object(["handle": handle, "track_ref": .string(ref)]))
+            names.append(.object(["target": handle, "name": .string(name)]))
+        }
+        let object: [String: Value] = [
+            "schema": .string(ProjectSessionAudit.intentPolicySchema), "project_ref": .string(projectRef),
+            "targets": .array(targets), "roles": .array([]), "outputs": .array([])
+        ]
+        guard !names.isEmpty, case .accepted(let policy) = ProjectSessionAudit.parseIntentPolicy(object),
+              let approved = ProjectSessionAudit.parseApprovedNames(.array(names), policy: policy) else { return nil }
+        return (policy, .object(object), approved)
+    }
+
     /// Parses `overrides: [{target_ref, group?, name?}]`. Returns nil on any malformed entry.
     static func parseOverrides(_ value: Value?) -> [Override]? {
         guard let value else { return [] }

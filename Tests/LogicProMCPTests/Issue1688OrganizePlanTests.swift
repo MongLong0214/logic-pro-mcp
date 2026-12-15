@@ -399,6 +399,47 @@ struct Issue1688OrganizePlanTests {
         #expect(description[organizeDocs...].contains("allow_ui_navigation: true"))
     }
 
+    @Test func renameOnlyRetainsExactlyTheCanonicalPreview() async throws {
+        let s = try await Self.labelledInspection()
+        let ref = try #require(s.refs.first)
+        let name = "Kick"
+        let result = await FeatureFlags.withAdr002TargetRefForTests(true) {
+            await FeatureFlags.withAdr004MutationSagaForTests(true) {
+                await ProjectDispatcher.handle(command: "organize_plan", params: [
+                    "snapshot_id": .string(s.snapshot), "rename_only": .bool(true),
+                    "overrides": .array([.object(["target_ref": .string(ref), "name": .string(name)])])
+                ], router: ChannelRouter(), cache: s.cache, targetRegistry: s.registry)
+            }
+        }
+        let json = sharedToolText(result)
+        let preview = try #require(sharedJSONObject(json))
+        let id = try #require(preview["plan_id"] as? String)
+        let digest = try #require(preview["digest"] as? String)
+        #expect(await s.cache.retainedRepairPlan(id: id, digest: digest) == json)
+        #expect(await s.cache.retainedRepairPlan(id: id, digest: digest + "0") == nil)
+        let steps = try #require(preview["steps"] as? [[String: Any]])
+        #expect(steps.count == 1)
+        #expect(steps.first?["kind"] as? String == "name")
+        #expect(steps.first?["target_ref"] as? String == ref)
+        #expect((steps.first?["after"] as? [String: Any])?["name"] as? String == name)
+        let executable = try #require(preview["executable"] as? Bool)
+        #expect(executable, "Blocked: \(preview["reasons"] ?? [])")
+        let readOnly = try #require(preview["read_only"] as? Bool)
+        let confirmation = try #require(preview["requires_plan_confirmation"] as? Bool)
+        #expect(readOnly && confirmation)
+    }
+
+    @Test func renameIntentNeverDropsAnInvalidChangeOrUnmatchedOverride() {
+        let good: [String: Any] = ["kind": "rename", "target_ref": "trk_a", "to": "A", "executable": true]
+        var bad = good
+        bad["target_ref"] = "trk_b"
+        bad["executable"] = false
+        for (steps, unmatched) in [([good, bad], [String]()), ([good], ["trk_c"]), ([], [])] {
+            let plan: [String: Any] = ["steps": steps, "unmatched_overrides": unmatched]
+            #expect(SessionOrganizePlanner.renameIntent(plan, projectRef: "prj_example") == nil)
+        }
+    }
+
     /// REG-02 negative control: the same population in another order is a genuine reorder.
     @Test func aLiveReorderOfEligibleTracksRefusesThePlan() async throws {
         let s = try await Self.labelledInspection()
