@@ -512,6 +512,10 @@ struct Issue967OwnedAuxLifecycleTests {
             }
             if hitReads == 2 {
                 switch mouseFault {
+                case "late_peer_drift": b.setAttribute(original[0], kAXValueAttribute, 1)
+                case "late_peer_replacement":
+                    b.setRole(b.element(967_098), kAXLayoutItemRole as String)
+                    replaceOriginal = true
                 case "late_frame": setCreatorFrame(point: CGPoint(x: 101, y: 200))
                 case "lost_foreground": foregroundOwned = false
                 case "foreign_window_server": windowServerOwnerIsLogic = false
@@ -1706,7 +1710,8 @@ struct Issue967OwnedAuxLifecycleTests {
 
     @Test(arguments: ["missing_position", "malformed_position", "missing_size", "nonfinite_position", "nonfinite_size", "zero_size", "overflow_center",
                       "foreign_hit", "missing_hit", "unread_hit", "missing_hit_seam", "prepare_failed", "changed_frame", "late_frame", "late_foreign_hit",
-                      "lost_foreground", "foreign_window_server", "changed_document", "changed_window", "changed_focus", "changed_menu", "peer_drift", "cancelled"])
+                      "lost_foreground", "foreign_window_server", "changed_document", "changed_window", "changed_focus", "changed_menu", "peer_drift",
+                      "late_peer_drift", "late_peer_replacement", "cancelled"])
     func unprovedCreatorClickTargetOrCustodyRefusesBeforeInput(change: String) async throws {
         let f = Fixture(); f.useNativeAncestorPopupParent(); f.creatorRequiresMouse = true; f.mouseFault = change
         switch change {

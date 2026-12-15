@@ -1465,13 +1465,14 @@ enum OwnedAuxLifecycle {
                       let pair = mouse.prepareMouseClick(CGPoint(x: frame.midX, y: frame.midY), 1),
                       let hitTest = runtime.ax.elementAtPosition,
                       case .success(.some(let hit)) = hitTest(app, CGPoint(x: frame.midX, y: frame.midY)),
-                      CFEqual(hit, currentCreator), permitted(), preserved(), allocationCurrent(),
+                      CFEqual(hit, currentCreator), permitted(), allocationCurrent(),
                       let finalCreator = leaf(options, creator: true), CFEqual(finalCreator, currentCreator),
                       creatorFrame(currentCreator) == frame,
                       case .success(.some(let finalHit)) = hitTest(app, CGPoint(x: frame.midX, y: frame.midY)),
-                      // Hit testing can return the same item even as the menu moves
-                      // or another source claims the requested bus.
-                      CFEqual(finalHit, currentCreator), allocationCurrent(),
+                      // The same hit can survive a peer edit or replacement. Check
+                      // both the retained values and the current Mixer membership.
+                      CFEqual(finalHit, currentCreator), preserved(),
+                      let finalCensus = census(), same(current, finalCensus), allocationCurrent(),
                       let decidingCreator = leaf(options, creator: true), CFEqual(decidingCreator, currentCreator),
                       creatorFrame(decidingCreator) == frame,
                       let finalMenu = ownedMenuExclusion(), same(finalMenu, decidingMenu), finalMenu.count == 1,
@@ -1487,7 +1488,7 @@ enum OwnedAuxLifecycle {
                 // later: zero delta never permits reissue (observed delayed host behavior).
                 issued = true
                 // TEMP: held facts only; no new AX reads or input.
-                Log.info("Owned Aux prepared click: phase=before,leaf_cf_hash=\(CFHash(currentCreator)),menu_cf_hash=\(CFHash(finalMenu[0])),point_x=\(frame.midX),point_y=\(frame.midY),original_count=\(bindings.count),last_census_count=\(finalBefore.count)", subsystem: "ax")
+                Log.info("Owned Aux prepared click: phase=before,leaf_cf_hash=\(CFHash(currentCreator)),menu_cf_hash=\(CFHash(finalMenu[0])),point_x=\(frame.midX),point_y=\(frame.midY),original_count=\(bindings.count),last_census_count=\(finalCensus.count)", subsystem: "ax")
                 // Native menu tracking needs the observed pointer move before
                 // this one prepared click. No read or await separates its input.
                 guard mouse.postMouseEvent(.mouseMoved, CGPoint(x: frame.midX, y: frame.midY), 0) else {
