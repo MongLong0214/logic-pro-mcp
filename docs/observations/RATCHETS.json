@@ -73,6 +73,7 @@
         "mixerMenuShowDirection",
         "mixerScrollToMenuItem",
         "mixerScrollToOutputsMenuItem",
+        "mixerSoftwareInstrument",
         "mixerStripTypeNumberLabel",
         "mixerTrackStackSwitch",
         "mixerTypeFilterBus",
@@ -201,6 +202,7 @@
         "mixerMenuShowDirection",
         "mixerScrollToMenuItem",
         "mixerScrollToOutputsMenuItem",
+        "mixerSoftwareInstrument",
         "mixerStripNameField",
         "mixerStripTypeNumberLabel",
         "mixerTrackStackSwitch",
@@ -324,6 +326,7 @@
         "mixerMenuShowDirection",
         "mixerScrollToMenuItem",
         "mixerScrollToOutputsMenuItem",
+        "mixerSoftwareInstrument",
         "mixerStripTypeNumberLabel",
         "mixerTrackStackSwitch",
         "mixerTypeFilterBus",
@@ -454,6 +457,7 @@
         "mixerMenuShowDirection",
         "mixerScrollToMenuItem",
         "mixerScrollToOutputsMenuItem",
+        "mixerSoftwareInstrument",
         "mixerStripTypeNumberLabel",
         "mixerTrackStackSwitch",
         "mixerTypeFilterBus",
@@ -594,6 +598,7 @@
         "mixerMenuShowDirection",
         "mixerScrollToMenuItem",
         "mixerScrollToOutputsMenuItem",
+        "mixerSoftwareInstrument",
         "mixerStripTypeNumberLabel",
         "mixerTrackStackSwitch",
         "mixerTypeFilterBus",
@@ -722,6 +727,7 @@
         "mixerMenuShowDirection",
         "mixerScrollToMenuItem",
         "mixerScrollToOutputsMenuItem",
+        "mixerSoftwareInstrument",
         "mixerStripTypeNumberLabel",
         "mixerTrackStackSwitch",
         "mixerTypeFilterBus",
@@ -846,6 +852,7 @@
         "mixerMenuShowDirection",
         "mixerScrollToMenuItem",
         "mixerScrollToOutputsMenuItem",
+        "mixerSoftwareInstrument",
         "mixerStripTypeNumberLabel",
         "mixerTrackStackSwitch",
         "noInputMenuLabel",
@@ -978,6 +985,7 @@
         "mixerPresentationTracks",
         "mixerScrollToMenuItem",
         "mixerScrollToOutputsMenuItem",
+        "mixerSoftwareInstrument",
         "mixerStripNameField",
         "mixerStripTypeNumberLabel",
         "mixerTrackStackSwitch",
@@ -1122,6 +1130,7 @@
         "mixerMenuShowDirection",
         "mixerScrollToMenuItem",
         "mixerScrollToOutputsMenuItem",
+        "mixerSoftwareInstrument",
         "mixerStripTypeNumberLabel",
         "mixerTrackStackSwitch",
         "noInputMenuLabel",
@@ -1253,6 +1262,7 @@
         "mixerNamedElement",
         "mixerPresentationAll",
         "mixerScrollToMenuItem",
+        "mixerSoftwareInstrument",
         "mixerStripTypeNumberLabel",
         "mixerTrackStackSwitch",
         "moveMenuItem",
@@ -2133,72 +2143,82 @@
     "cells_not_measured_on_current_version.de-DE": {
       "date": "2026-12-15",
       "members": [
+        "mixerSoftwareInstrument",
         "mixerStripTypeNumberLabel"
       ],
-      "reason": "#1688 derives the Mixer type label from the localized MAMixer row. Independent live label measurements are still pending."
+      "reason": "#1688 derives the Mixer type label and long software instrument name from localized MAMixer rows. Independent live measurements remain pending."
     },
     "cells_not_measured_on_current_version.en-US": {
       "date": "2026-12-15",
       "members": [
+        "mixerSoftwareInstrument",
         "mixerStripTypeNumberLabel"
       ],
-      "reason": "#1688 derives the Mixer type label from the localized MAMixer row. Independent live label measurements are still pending."
+      "reason": "#1688 derives the Mixer type label and long software instrument name from localized MAMixer rows. Independent live measurements remain pending."
     },
     "cells_not_measured_on_current_version.es-ES": {
       "date": "2026-12-15",
       "members": [
+        "mixerSoftwareInstrument",
         "mixerStripTypeNumberLabel"
       ],
-      "reason": "#1688 derives the Mixer type label from the localized MAMixer row. Independent live label measurements are still pending."
+      "reason": "#1688 derives the Mixer type label and long software instrument name from localized MAMixer rows. Independent live measurements remain pending."
     },
     "cells_not_measured_on_current_version.fr-FR": {
       "date": "2026-12-15",
       "members": [
+        "mixerSoftwareInstrument",
         "mixerStripTypeNumberLabel"
       ],
-      "reason": "#1688 derives the Mixer type label from the localized MAMixer row. Independent live label measurements are still pending."
+      "reason": "#1688 derives the Mixer type label and long software instrument name from localized MAMixer rows. Independent live measurements remain pending."
     },
     "cells_not_measured_on_current_version.it-IT": {
       "date": "2026-12-15",
       "members": [
+        "mixerSoftwareInstrument",
         "mixerStripTypeNumberLabel"
       ],
-      "reason": "#1688 derives the Mixer type label from the localized MAMixer row. Independent live label measurements are still pending."
+      "reason": "#1688 derives the Mixer type label and long software instrument name from localized MAMixer rows. Independent live measurements remain pending."
     },
     "cells_not_measured_on_current_version.ja-JP": {
       "date": "2026-12-15",
       "members": [
+        "mixerSoftwareInstrument",
         "mixerStripTypeNumberLabel"
       ],
-      "reason": "#1688 derives the Mixer type label from the localized MAMixer row. Independent live label measurements are still pending."
+      "reason": "#1688 derives the Mixer type label and long software instrument name from localized MAMixer rows. Independent live measurements remain pending."
     },
     "cells_not_measured_on_current_version.ko-KR": {
       "date": "2026-12-15",
       "members": [
+        "mixerSoftwareInstrument",
         "mixerStripTypeNumberLabel"
       ],
-      "reason": "#1688 derives the Mixer type label from the localized MAMixer row. Independent live label measurements are still pending."
+      "reason": "#1688 derives the Mixer type label and long software instrument name from localized MAMixer rows. Independent live measurements remain pending."
     },
     "cells_not_measured_on_current_version.pt-BR": {
       "date": "2026-12-15",
       "members": [
+        "mixerSoftwareInstrument",
         "mixerStripTypeNumberLabel"
       ],
-      "reason": "#1688 derives the Mixer type label from the localized MAMixer row. Independent live label measurements are still pending."
+      "reason": "#1688 derives the Mixer type label and long software instrument name from localized MAMixer rows. Independent live measurements remain pending."
     },
     "cells_not_measured_on_current_version.zh-CN": {
       "date": "2026-12-15",
       "members": [
+        "mixerSoftwareInstrument",
         "mixerStripTypeNumberLabel"
       ],
-      "reason": "#1688 derives the Mixer type label from the localized MAMixer row. Independent live label measurements are still pending."
+      "reason": "#1688 derives the Mixer type label and long software instrument name from localized MAMixer rows. Independent live measurements remain pending."
     },
     "cells_not_measured_on_current_version.zh-TW": {
       "date": "2026-12-15",
       "members": [
+        "mixerSoftwareInstrument",
         "mixerStripTypeNumberLabel"
       ],
-      "reason": "#1688 derives the Mixer type label from the localized MAMixer row. Independent live label measurements are still pending."
+      "reason": "#1688 derives the Mixer type label and long software instrument name from localized MAMixer rows. Independent live measurements remain pending."
     },
     "label_readings_from_a_superseded_build": {
       "date": "2026-11-17",
