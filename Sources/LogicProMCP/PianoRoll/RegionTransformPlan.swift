@@ -76,7 +76,9 @@ func planTransform(
         predictedAfter[index] = note
     }
     guard predictedAfter.allSatisfy(isValidPlanNote),
-          overlapPolicy.permits(before: beforeSnapshot.notes, after: predictedAfter) else { return nil }
+          let overlapCount = overlapPolicy.permittedOverlapCount(
+              before: beforeSnapshot.notes, after: predictedAfter
+          ) else { return nil }
     let predictedChanges = selectedOccurrenceIndices.compactMap { index in
         let before = beforeSnapshot.notes[index]
         let after = predictedAfter[index]
@@ -86,9 +88,6 @@ func planTransform(
             after: after
         )
     }
-    guard let predictedOverlapPairs = samePitchAndChannelOverlapPairs(
-        in: predictedAfter
-    ) else { return nil }
     var warnings: [RegionTransformPlanWarning] = []
     if selectedOccurrenceIndices.isEmpty {
         warnings.append(.emptySelection)
@@ -100,9 +99,9 @@ func planTransform(
        let applied = transformedNotes.first?.velocity {
         warnings.append(.setVelocityClamped(requested: requested, applied: applied))
     }
-    if !predictedOverlapPairs.isEmpty {
+    if overlapCount > 0 {
         warnings.append(
-            .samePitchAndChannelOverlaps(count: predictedOverlapPairs.count)
+            .samePitchAndChannelOverlaps(count: overlapCount)
         )
     }
     return RegionTransformPlan(
@@ -141,52 +140,28 @@ private func isValidPlanNote(_ note: MIDINoteEvent) -> Bool {
     return !endOverflow
 }
 
+// Plan notes have nonnegative starts and checked ends. Touching endpoints
+// are disjoint, and velocity does not distinguish overlapping voices.
+private func overlaps(_ a: MIDINoteEvent, _ b: MIDINoteEvent) -> Bool {
+    a.pitch == b.pitch && a.channel == b.channel
+        && a.startTicks < b.startTicks + b.durationTicks
+        && b.startTicks < a.startTicks + a.durationTicks
+}
+
 private extension MIDIOverlapPolicy {
-    func permits(before: [MIDINoteEvent], after: [MIDINoteEvent]) -> Bool {
-        switch self {
-        case .allow:
-            return true
-        case .rejectNewSamePitchAndChannel:
-            guard let beforePairs = samePitchAndChannelOverlapPairs(in: before),
-                  let afterPairs = samePitchAndChannelOverlapPairs(in: after) else { return false }
-            return afterPairs.isSubset(of: beforePairs)
-        }
-    }
-}
-
-private struct MIDINoteOverlapPair: Hashable {
-    let lowerIndex: Int
-    let upperIndex: Int
-}
-
-private func samePitchAndChannelOverlapPairs(
-    in notes: [MIDINoteEvent]
-) -> Set<MIDINoteOverlapPair>? {
-    var pairs: Set<MIDINoteOverlapPair> = []
-    for lowerIndex in notes.indices {
-        let lower = notes[lowerIndex]
-        let (lowerEnd, lowerOverflow) = lower.startTicks.addingReportingOverflow(
-            lower.durationTicks
-        )
-        guard !lowerOverflow else { return nil }
-
-        for upperIndex in notes.indices where upperIndex > lowerIndex {
-            let upper = notes[upperIndex]
-            guard lower.pitch == upper.pitch,
-                  lower.channel == upper.channel else { continue }
-            let (upperEnd, upperOverflow) = upper.startTicks.addingReportingOverflow(
-                upper.durationTicks
-            )
-            guard !upperOverflow else { return nil }
-            if lower.startTicks < upperEnd, upper.startTicks < lowerEnd {
-                pairs.insert(MIDINoteOverlapPair(
-                    lowerIndex: lowerIndex,
-                    upperIndex: upperIndex
-                ))
+    // Count by occurrence pair without retaining a set of every overlap.
+    func permittedOverlapCount(before: [MIDINoteEvent], after: [MIDINoteEvent]) -> Int? {
+        var count = 0
+        for i in after.indices {
+            for j in after.indices.dropFirst(i + 1) where overlaps(after[i], after[j]) {
+                if self == .rejectNewSamePitchAndChannel && !overlaps(before[i], before[j]) {
+                    return nil
+                }
+                count += 1
             }
         }
+        return count
     }
-    return pairs
 }
 
 enum PlanApplyRejection: Equatable, Sendable {
@@ -198,6 +173,7 @@ enum PlanApplyRejection: Equatable, Sendable {
     case eventListReadbackRequired
     case noChanges
     case ambiguousNote(occurrenceIndex: Int)
+    case intermediateOverlap(occurrenceIndex: Int, pendingIndex: Int)
 }
 
 /// Occurrences refer to the ordered before image. Even within one project epoch a
@@ -251,6 +227,14 @@ func validateApply(
         guard unique(change.after, at: change.occurrenceIndex, in: plan.predictedAfter),
               !pending.contains(where: { $0.before == change.after }) else {
             return [.ambiguousNote(occurrenceIndex: change.occurrenceIndex)]
+        }
+        if plan.overlapPolicy == .rejectNewSamePitchAndChannel,
+           let peer = pending.first(where: {
+               overlaps(change.after, $0.before) && !overlaps(change.before, $0.before)
+           }) {
+            return [.intermediateOverlap(
+                occurrenceIndex: change.occurrenceIndex, pendingIndex: peer.occurrenceIndex
+            )]
         }
     }
     return []

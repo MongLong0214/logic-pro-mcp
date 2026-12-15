@@ -825,6 +825,40 @@ struct PianoRollTransformTests {
         #expect(validateApply(plan: distinct, currentSnapshot: distinct.beforeSnapshot).isEmpty)
     }
 
+    @Test func denseUnisonPlanCountsEveryExistingOverlap() throws {
+        let notes = Array(repeating: note(pitch: 60), count: 1_000)
+        let plan = try #require(planTransform(
+            region: region(), transform: .setVelocity(80), beforeSnapshot: snapshot(notes: notes)
+        ))
+        #expect(plan.warnings == [.samePitchAndChannelOverlaps(count: 499_500)])
+    }
+
+    @Test func orderedEditsMustRespectOverlapPolicyBetweenSteps() throws {
+        let transpose = MIDITransform.transpose(semitones: 1)
+        let quantize = MIDITransform.quantize(grid: .eighth, strength: 1, swing: 0)
+        let cases: [(MIDITransform, MIDINoteEvent, MIDINoteEvent)] = [
+            (transpose, note(pitch: 60), note(pitch: 61, start: 1)),
+            (quantize, note(pitch: 60, start: 230, duration: 130), note(pitch: 60, start: 365)),
+        ]
+        for (transform, first, second) in cases {
+            func rejections(_ notes: [MIDINoteEvent], policy: MIDIOverlapPolicy) throws -> [PlanApplyRejection] {
+                let plan = try #require(planTransform(
+                    region: region(), overlapPolicy: policy, transform: transform,
+                    beforeSnapshot: snapshot(notes: notes)
+                ))
+                #expect(plan.predictedChanges.count == 2)
+                #expect(plan.warnings.isEmpty)
+                return validateApply(plan: plan, currentSnapshot: plan.beforeSnapshot)
+            }
+            // Only the mixed state after the first edit overlaps.
+            #expect(try rejections([first, second], policy: .rejectNewSamePitchAndChannel) == [
+                .intermediateOverlap(occurrenceIndex: 0, pendingIndex: 1)
+            ])
+            #expect(try rejections([second, first], policy: .rejectNewSamePitchAndChannel).isEmpty)
+            #expect(try rejections([first, second], policy: .allow).isEmpty)
+        }
+    }
+
     @Test func velocityScaleMustPreserveOccurrenceIdentityBetweenSteps() throws {
         let soft = note(pitch: 60, velocity: 30)
         let medium = note(pitch: 60, velocity: 60)
