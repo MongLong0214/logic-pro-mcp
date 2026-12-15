@@ -46,6 +46,7 @@ struct LogicProbeIdentity: Equatable {
             actual = URL(fileURLWithPath: document, isDirectory: true)
         } else {
             guard let url = URL(string: document), url.isFileURL, url.query == nil, url.fragment == nil,
+                  url.user == nil, url.password == nil, url.port == nil,
                   ["", "localhost"].contains(url.host ?? "") else { return false }
             actual = url
         }

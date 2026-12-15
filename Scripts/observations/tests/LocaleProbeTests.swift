@@ -159,6 +159,12 @@ struct LocaleProbeTests {
         let project = URL(fileURLWithPath: "/tmp/Our Fixture.logicx", isDirectory: true)
         precondition(LogicProbeIdentity.matchesFixture(project.absoluteString, expected: project))
         precondition(LogicProbeIdentity.matchesFixture(project.path, expected: project))
+        let local = "file://localhost/tmp/Our%20Fixture.logicx"
+        precondition(LogicProbeIdentity.matchesFixture(local, expected: project))
+        for authority in ["guest@localhost", "localhost:1234", "guest@"] {
+            let document = "file://\(authority)/tmp/Our%20Fixture.logicx"
+            precondition(!LogicProbeIdentity.matchesFixture(document, expected: project))
+        }
         for wrong in [nil, "", "/tmp/Their Fixture.logicx", "file://other/tmp/Our%20Fixture.logicx",
                       project.path + ".old", project.absoluteString + "?other"] {
             precondition(!LogicProbeIdentity.matchesFixture(wrong, expected: project))
