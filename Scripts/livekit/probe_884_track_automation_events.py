@@ -154,12 +154,14 @@ def observe(ax, project):
             state[key] = value(item, key)
         return state
 
-    def read():
+    def context():
         arrange, event = windows()
         rail = only((e for e in nodes(arrange) if role(e) == "AXGroup"
                      and matches(value(e, "AXDescription"), "trackHeadersDescription")), "header rail")
         headers = children(rail)
         require(len(headers) == 4 and all(role(h) == "AXLayoutItem" for h in headers), "Unexpected fixture")
+        require(not any(ax.same(h, prior) for i, h in enumerate(headers) for prior in headers[:i]),
+                "Repeated track header")
         names = [track_name(h) for h in headers]
         selected = only(children(rail, "AXSelectedChildren"), "selected header")
         require(ax.same(selected, headers[3]) and [value(h, "AXSelected") for h in headers]
@@ -185,9 +187,14 @@ def observe(ax, project):
         expected = VOLUME_COLUMNS[parameter]
         require(titles == ["L", "M", *expected], "Not an event-level list")
         rows = children(table, "AXRows")
+        require(len(rows) == 4, "Expected four fixture rows")
+        return [arrange, event, rail, *headers, table, *rows], (names, path_text, parameter, titles), rows
+
+    def read():
+        handles, binding, rows = context()
+        _, _, parameter, titles = binding
         data = []
         sliders = []
-        require(len(rows) == 4, "Expected four fixture rows")
         for index, row in enumerate(rows):
             require(role(row) == "AXRow" and not any(ax.same(row, prior) for prior in rows[:index]),
                     "Invalid event row")
@@ -202,14 +209,21 @@ def observe(ax, project):
                          "raw": raw, "value_settable": settable(level), "lock": flag(cells[0]), "mute": flag(cells[1])})
             require(not any(ax.same(level, prior) for prior in sliders), "Shared level control")
             sliders.append(level)
-        return [arrange, event, selected, table, *rows, *sliders], (names[3], path_text, parameter), {
+        return handles, binding, sliders, {
             "selected_header": 4, "path_matches_header": True, "headers": titles, "events": data
         }
 
-    before, binding, first = read()
-    after, repeated, second = read()
-    require(len(before) == len(after) and all(ax.same(a, b) for a, b in zip(before, after))
+    def same_handles(left, right):
+        return len(left) == len(right) and all(ax.same(a, b) for a, b in zip(left, right))
+
+    before, binding, levels, first = read()
+    after, repeated, other_levels, second = read()
+    require(same_handles(before, after) and same_handles(levels, other_levels)
             and binding == repeated and first == second, "Changing automation list")
+    # The second pass samples its owner before reading the rows. A switch
+    # during those reads can otherwise leave two identical but stale snapshots.
+    final, current, _ = context()
+    require(same_handles(after, final) and repeated == current, "Changing automation target")
     expected = [[0, 4, 4, 240], [1, 1, 1, 1], [1, 4, 4, 240], [2, 1, 1, 1]]
     require([row["position"] for row in first["events"]] == expected
             and all((row["channel"], row["number"], row["raw"]) == (1, 7, 90) for row in first["events"]),

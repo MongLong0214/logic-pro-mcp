@@ -247,6 +247,37 @@ class ListTests(unittest.TestCase):
         with self.assertRaises(RuntimeError):
             self.capture()
 
+    def test_duplicate_header_handle_does_not_establish_track_four(self):
+        self.ax.same = lambda a, b: a == b or {a, b} == {"h1", "h2"}
+        with self.assertRaises(RuntimeError):
+            self.capture()
+
+    def test_binding_loss_during_final_row_is_not_a_stable_capture(self):
+        for change in ("project", "selection", "parameter", "path", "rows"):
+            with self.subTest(change=change):
+                self.ax = DedicatedList(self.ax.project)
+                original = self.ax.elements
+
+                def elements(item, key):
+                    if item == "r3c1" and self.ax.epoch == 2:
+                        if change == "project":
+                            project = self.ax.project
+                            project.rename(project.with_name("Previous.logicx"))
+                            project.mkdir()
+                        elif change == "parameter":
+                            self.ax.values["parameter_box"] = "Pan"
+                        elif change == "path":
+                            self.ax.path_override = "Other"
+                        elif change == "rows":
+                            self.ax.empty = True
+                    if change == "selection" and self.ax.epoch >= 2 and key == "AXSelectedChildren":
+                        return {"status": 0, "elements": ["h3"]}
+                    return original(item, key)
+
+                self.ax.elements = elements
+                with self.assertRaises(RuntimeError):
+                    self.capture()
+
     def test_shared_level_is_not_independent_point_evidence(self):
         self.ax.nodes["r3c6"] = self.ax.nodes["r0c6"]
         with self.assertRaisesRegex(RuntimeError, "Shared level"):
