@@ -28,6 +28,7 @@ count() {
 
 if ! VISITED=$(count "elements visited") ||
    ! UNREADABLE=$(count "child lists unreadable") ||
+   ! TRUNCATED=$(count "subtrees truncated") ||
    ! FAILED=$(count "attribute reads failed") ||
    ! TEXT=$(count "values mentioning colour") ||
    ! PALETTE=$(count "palette window labels") ||
@@ -39,8 +40,8 @@ if [ "$CGCOLOR" != 0 ]; then
   echo "REVERIFY FAIL: $CGCOLOR attribute(s) of CGColor type found"
   exit 1
 fi
-if [ "$VISITED" -lt 200 ] || [ "$UNREADABLE" != 0 ] || [ "$FAILED" != 0 ]; then
-  echo "REVERIFY INCONCLUSIVE: $VISITED elements, $UNREADABLE unreadable child lists, $FAILED failed attribute reads"
+if [ "$VISITED" -lt 200 ] || [ "$UNREADABLE" != 0 ] || [ "$TRUNCATED" != 0 ] || [ "$FAILED" != 0 ]; then
+  echo "REVERIFY INCONCLUSIVE: $VISITED elements, $UNREADABLE unreadable child lists, $TRUNCATED truncated subtrees, $FAILED failed attribute reads"
   exit 1
 fi
 if [ "$TEXT" != "$PALETTE" ] || { [ "$PALETTE" != 0 ] && [ "$PALETTE" != 2 ]; }; then

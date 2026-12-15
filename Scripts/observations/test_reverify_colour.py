@@ -12,7 +12,7 @@ SCRIPT = Path(__file__).with_name("reverify-colour-has-no-observable.sh")
 class ColourRecheck(unittest.TestCase):
     def run_sweep(self, **changes):
         counts = {"elements visited": 1304, "child lists unreadable": 0,
-                  "attribute reads failed": 0, "values mentioning colour": 0,
+                  "subtrees truncated": 0, "attribute reads failed": 0, "values mentioning colour": 0,
                   "palette window labels": 0, "attributes of CGColor type": 0}
         counts.update(changes)
         report = "".join(f"{key} {value}\n" for key, value in counts.items() if value is not None)
@@ -40,6 +40,7 @@ chmod +x "$2"
 
     def test_incomplete_or_unexplained_sweep_cannot_confirm_absence(self):
         for changes in ({"child lists unreadable": 1}, {"attribute reads failed": 1},
+                        {"subtrees truncated": 1}, {"subtrees truncated": None},
                         {"values mentioning colour": 1},
                         {"values mentioning colour": 3, "palette window labels": 2},
                         {"child lists unreadable": None}, {"values mentioning colour": None},

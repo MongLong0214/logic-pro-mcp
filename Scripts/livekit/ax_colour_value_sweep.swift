@@ -36,11 +36,11 @@ guard windowStatus == .success, let windows = rawWindows as? [AXUIElement] else 
 }
 
 var visited = 0, unreadable = 0, colourValued = 0, axColorTyped = 0
-var failedReads = 0, paletteLabels = 0
+var truncated = 0, failedReads = 0, paletteLabels = 0
 let needles = ["color", "colour", "#", "rgb", "swatch", "palette"]
 
 func walk(_ e: AXUIElement, _ d: Int) {
-    if d > 16 { return }
+    if d > 16 { truncated += 1; return }
     visited += 1
     var windowRole: String?, windowTitle: String?, windowValue: String?
     var hasDocument = false
@@ -75,6 +75,7 @@ func walk(_ e: AXUIElement, _ d: Int) {
 for w in windows { walk(w, 0) }
 print("elements visited        \(visited)")
 print("child lists unreadable  \(unreadable)")
+print("subtrees truncated      \(truncated)")
 print("values mentioning colour \(colourValued)")
 print("attributes of CGColor type \(axColorTyped)")
 print("attribute reads failed  \(failedReads)")
