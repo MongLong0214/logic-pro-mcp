@@ -161,10 +161,16 @@ struct RoutingGraphTests {
         #expect(routingPath(from: sourceRef, to: aux.id, in: recorded) == .unverified)
     }
 
-    @Test(arguments: ["missing", "wrong_kind", "feedback", "safe", "no_output"])
+    @Test(arguments: ["missing", "unclassified", "unread", "wrong_kind", "feedback", "safe", "no_output"])
     func busReturnRequiresItsOwnOutputEdge(_ route: String) throws {
+        let classification: RoutingOutputClassification? = switch route {
+        case "unclassified": .unclassified
+        case "unread": nil
+        case "no_output": .noOutput
+        default: .bus
+        }
         let receiver = RoutingNode(id: "receiver", kind: .aux, displayName: "Return",
-            busNumber: nil, targetRef: nil, outputClassification: route == "no_output" ? .noOutput : .bus)
+            busNumber: nil, targetRef: nil, outputClassification: classification)
         let output = RoutingNode(id: "output", kind: .output, displayName: "Output", busNumber: nil, targetRef: nil)
         let nodes = [trackNode, busNode(1), busNode(2), busNode(3), receiver, output]
         var edges = [
@@ -183,7 +189,7 @@ struct RoutingGraphTests {
         let path = routingPath(from: sourceRef, to: "bus-2", in: after)
         let cycle = routingIntroducesCycle(before: before, after: after)
         #expect(!decision.writeAttempted)
-        if route == "missing" || route == "wrong_kind" {
+        if ["missing", "unclassified", "unread", "wrong_kind"].contains(route) {
             #expect(!decision.allowed)
             #expect(path == .unverified)
             #expect(cycle == nil)
@@ -197,13 +203,39 @@ struct RoutingGraphTests {
         }
     }
 
+    @Test func unrelatedMissingOutputDoesNotHideProvenFeedback() {
+        let receiver = RoutingNode(id: "receiver", kind: .aux, displayName: "Return",
+            busNumber: nil, targetRef: nil, outputClassification: .unclassified)
+        let unrelated = RoutingNode(id: "other", kind: .aux, displayName: "Other",
+            busNumber: nil, targetRef: nil, outputClassification: .bus)
+        let nodes = [trackNode, busNode(1), busNode(2), busNode(3), receiver, unrelated]
+        let edges = [
+            assignment(.inputAssignment, source: "bus-1", destination: receiver.id),
+            assignment(.mainOutput, source: receiver.id, destination: "bus-2"),
+            assignment(.inputAssignment, source: "bus-2", destination: trackNode.id),
+            assignment(.inputAssignment, source: "bus-3", destination: unrelated.id),
+        ]
+        let before = graph(nodes: nodes, edges: edges)
+        let after = graph(nodes: nodes, edges: edges + [
+            assignment(.mainOutput, source: trackNode.id, destination: "bus-1"),
+        ])
+        #expect(routingPath(from: sourceRef, to: "bus-2", in: after) == .connected)
+        let introduced = routingIntroducesCycle(before: before, after: after)
+        let connection = routingConnectionIntroducesCycle(from: trackNode.id, to: "bus-1", in: before)
+        if let introduced { #expect(introduced) } else { Issue.record("Lost the proven cycle in the proposed graph") }
+        if let connection { #expect(connection) } else { Issue.record("Lost the proven return path") }
+        #expect(evaluate(request(), against: before).rejections.contains(.cycleIntroduced))
+    }
+
     @Test(arguments: [false, true], [false, true])
     func intermediateReturnIdentityMustBeUnambiguous(sharedReference: Bool, reverse: Bool) throws {
         let receiver = TargetReference(rawValue: "mix_receiver")
         let inlet = RoutingNode(id: "inlet", kind: .aux, displayName: "Return",
-            busNumber: nil, targetRef: receiver)
+            busNumber: nil, targetRef: receiver, outputClassification: .noOutput)
         let outlet = RoutingNode(id: "outlet", kind: .aux, displayName: "Return",
             busNumber: nil, targetRef: sharedReference ? receiver : TargetReference(rawValue: "mix_other"))
+        let trackNode = RoutingNode(id: "track-1", kind: .track, displayName: "Vocal", busNumber: nil,
+            targetRef: sourceRef, outputClassification: .noOutput)
         var nodes = [trackNode, busNode(1), busNode(2), inlet, outlet]
         if reverse { nodes.reverse() }
         let edges = [
@@ -289,7 +321,8 @@ struct RoutingGraphTests {
 
     @Test(arguments: ["replacement", "empty_slot", "existing", "acyclic", "ambiguous", "ambiguous_acyclic", "partial"])
     func standaloneSendGateRefusesNewCyclesAndAmbiguousSources(_ change: String) {
-        let aux = RoutingNode(id: "aux", kind: .aux, displayName: "Same", busNumber: nil, targetRef: nil)
+        let aux = RoutingNode(id: "aux", kind: .aux, displayName: "Same", busNumber: nil, targetRef: nil,
+            outputClassification: change == "acyclic" || change == "ambiguous_acyclic" ? .noOutput : nil)
         var ns = [trackNode, busNode(1), busNode(2), aux]
         var es = [assignment(.inputAssignment, source: "bus-1", destination: "aux")]
         if change != "acyclic" && change != "ambiguous_acyclic" { es.append(assignment(.mainOutput, source: "aux", destination: "track-1")) }
@@ -319,7 +352,8 @@ struct RoutingGraphTests {
 
     @Test(arguments: ["new_cycle", "self_loop", "existing", "removal", "scalar", "acyclic", "partial", "inconsistent", "cross_capture"])
     func structuralCycleChangesRequireBoundEvidenceWithoutRewritingExistingLoops(_ change: String) throws {
-        let aux = RoutingNode(id: "aux", kind: .aux, displayName: "Same", busNumber: nil, targetRef: nil)
+        let aux = RoutingNode(id: "aux", kind: .aux, displayName: "Same", busNumber: nil, targetRef: nil,
+            outputClassification: change == "acyclic" ? .noOutput : nil)
         let forward = assignment(.inputAssignment, source: "bus-1", destination: "aux")
         let back = assignment(.mainOutput, source: "aux", destination: "bus-1")
         var baseEdges = change == "existing" || change == "removal" || change == "scalar" ? [forward, back] : [forward]
@@ -477,7 +511,7 @@ struct RoutingGraphTests {
 
     private func inputReceiverGraph(_ edges: [RoutingEdge]) -> RoutingGraph {
         let receivers = ["receiver-a", "receiver-b"].map {
-            RoutingNode(id: $0, kind: .aux, displayName: "Same", busNumber: nil, targetRef: nil)
+            RoutingNode(id: $0, kind: .aux, displayName: "Same", busNumber: nil, targetRef: nil, outputClassification: .noOutput)
         }
         let result = graph(nodes: [busNode(1), busNode(2)] + receivers, edges: edges)
         #expect(result.isConsistent, "The fanout counterexample must be a valid graph")

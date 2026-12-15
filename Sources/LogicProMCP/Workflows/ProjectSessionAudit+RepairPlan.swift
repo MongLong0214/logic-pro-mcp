@@ -800,6 +800,7 @@ extension ProjectSessionAudit {
             guard node.id == source.id else { return node }
             return RoutingNode(id: node.id, kind: node.kind, displayName: node.displayName,
                 busNumber: node.busNumber, targetRef: node.targetRef,
+                outputClassification: desired == nil ? .noOutput : .bus,
                 observedInputSlot: node.observedInputSlot, observedTypeLabel: node.observedTypeLabel)
         }
         let after = RoutingGraph(
