@@ -725,6 +725,27 @@ struct PianoRollTransformTests {
         #expect(reason.contains("expected root shares the observed conversion pipeline"))
     }
 
+    @Test func invalidSourcesCannotJustifyTransformDifferences() throws {
+        let plan = try #require(makePlan())
+        let observed = snapshot(region: plan.regionRef, generation: plan.boundProjectEpoch + 1, notes: [])
+        for id in ["", observed.conversionPipelineID + " "] {
+            let expected = independentExpected(rootID: id, region: plan.regionRef, notes: plan.predictedAfter)
+            guard case .stateBUnverified(let reason) = verifyTransform(
+                plan: plan, observedAfter: observed, expected: expected
+            ) else { Issue.record("Invalid source identifier produced a transform mismatch"); continue }
+            #expect(reason.contains("expected root identifier"))
+        }
+        let unknown = MIDIRegionNoteSnapshot.makeCompleteForTesting(
+            regionReference: plan.regionRef, projectEpoch: plan.boundProjectEpoch + 1,
+            ppq: 480, notes: [], provenance: .none
+        )
+        guard case .stateBUnverified(let reason) = verifyTransform(
+            plan: plan, observedAfter: unknown,
+            expected: independentExpected(region: plan.regionRef, notes: plan.predictedAfter)
+        ) else { Issue.record("Missing observation provenance produced a transform mismatch"); return }
+        #expect(reason.contains("Event List"))
+    }
+
     @Test func invalidChannelCannotJustifyATransformMismatch() throws {
         let plan = try #require(makePlan())
         let bad = note(pitch: 60, channel: 17)

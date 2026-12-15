@@ -73,6 +73,28 @@ private func e0TestFixture(
         #expect(reason.contains("expected root shares the observed conversion pipeline"))
     }
 
+    @Test func malformedSourceIdentifiersCannotJustifyRegionDifferences() {
+        let observed = e0Observed(notes: [e0Note(60)])
+        for id in ["", " ", "\t" + observed.conversionPipelineID, observed.conversionPipelineID + "\n"] {
+            guard case .incompleteCannotVerify(let reason) = verifyRegion(
+                observed: observed, expected: e0TestFixture(rootID: id, notes: [e0Note(62)])
+            ) else { Issue.record("Invalid source identifier produced a region mismatch"); continue }
+            #expect(reason.contains("expected root identifier"))
+        }
+    }
+
+    @Test func exportCannotServeAsBothObservedAndExpectedSource() {
+        let exported = MIDIRegionNoteSnapshot.makeCompleteForTesting(
+            regionReference: e0RegionA, projectEpoch: 1, ppq: 480,
+            notes: [e0Note(60)], provenance: .controlledSMFExport
+        )
+        guard case .incompleteCannotVerify(let reason) = verifyRegion(
+            observed: exported,
+            expected: e0TestFixture(root: .controlledExport, rootID: "export.fixture", notes: [e0Note(62)])
+        ) else { Issue.record("A second export label cannot establish independent evidence"); return }
+        #expect(reason.contains("Event List"))
+    }
+
     @Test func wrongRegionBindingRejected() {
         // A fixture bound to region A cannot certify an observation of region B.
         let notes = [e0Note(60)]

@@ -24,8 +24,8 @@ func verifyTransform(
     guard let independent = expected.independentPayload else {
         return .stateBUnverified(reason: "expected must carry a sealed independent provenance proof")
     }
-    guard independent.rootID != observedAfter.conversionPipelineID else {
-        return .stateBUnverified(reason: "expected root shares the observed conversion pipeline")
+    if let reason = observedAfter.comparisonSourceRefusal(expectedRootID: independent.rootID) {
+        return .stateBUnverified(reason: reason)
     }
     guard independent.region == observedAfter.regionReference else {
         return .stateBUnverified(reason: "expected proof is not bound to the observed region")

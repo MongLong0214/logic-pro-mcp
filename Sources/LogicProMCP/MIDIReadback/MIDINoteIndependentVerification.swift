@@ -120,6 +120,24 @@ enum IndependentExpectedSeam {
 }
 #endif
 
+extension MIDIRegionNoteSnapshot {
+    /// A distinct identifier alone cannot prove independence. Only the
+    /// Event List conversion is an observed source for this comparison.
+    func comparisonSourceRefusal(expectedRootID: String) -> String? {
+        guard provenance == .eventListAX, conversionPipelineID == Self.eventListConversionID else {
+            return "observed source is not the Event List conversion"
+        }
+        guard !expectedRootID.isEmpty,
+              expectedRootID == expectedRootID.trimmingCharacters(in: .whitespacesAndNewlines) else {
+            return "invalid expected root identifier"
+        }
+        guard expectedRootID != conversionPipelineID else {
+            return "expected root shares the observed conversion pipeline"
+        }
+        return nil
+    }
+}
+
 /// Verify an OBSERVED complete snapshot against an INDEPENDENT expected proof.
 /// R1 grants NO positive match — rejection-only; the expected is a seam-only fixture, not a proof.
 /// In a release build `independentPayload` is always nil, so no positive match is possible.
@@ -130,9 +148,8 @@ func verifyRegion(observed: MIDIRegionNoteSnapshot, expected: IndependentExpecte
     guard let independent = expected.independentPayload else {
         return .incompleteCannotVerify(reason: "expected must carry a sealed independent provenance proof")
     }
-    // Independence: the expected's root must differ from the observed conversion.
-    guard independent.rootID != observed.conversionPipelineID else {
-        return .incompleteCannotVerify(reason: "expected root shares the observed conversion pipeline")
+    if let reason = observed.comparisonSourceRefusal(expectedRootID: independent.rootID) {
+        return .incompleteCannotVerify(reason: reason)
     }
     // Region-identity binding.
     guard independent.region == observed.regionReference else {
