@@ -898,7 +898,23 @@ import Testing
         }
     }
 
-    @Test func detachedHeaderRailCannotProveAnEmptySelection() throws {
+    private enum VisibilityChange: CaseIterable, Sendable {
+        case detachRail, detachLegend, detachSplit, hideTracks
+
+        func apply(to fixture: Fixture) {
+            let b = fixture.builder
+            // Detached controls still answer through their stale parent links.
+            switch self {
+            case .detachRail: b.setChildren(b.element(5005), [])
+            case .detachLegend: b.setChildren(b.element(5008), [])
+            case .detachSplit: b.setChildren(b.element(5007), [b.element(5006)])
+            case .hideTracks: b.setAttribute(b.element(5010), kAXValueAttribute as String, 0)
+            }
+        }
+    }
+
+    @Test(arguments: VisibilityChange.allCases)
+    private func changedTrackVisibilityCannotProveAnEmptySelection(change: VisibilityChange) throws {
         let f = try Self.arrangeFixture()
         let b = f.builder
         b.setAttribute(b.element(5004), kAXSelectedAttribute as String, false)
@@ -906,7 +922,7 @@ import Testing
         let probe = Probe()
         let runtime = Self.materializingRuntime(f, probe: probe, attributeValueHandler: { element, key in
             if CFEqual(element, b.element(5013)), key == kAXValueAttribute as String {
-                b.setChildren(b.element(5005), [])
+                change.apply(to: f)
                 probe.armed = true
             }
             return nil
@@ -918,7 +934,8 @@ import Testing
         #expect(probe.writes == 0)
     }
 
-    @Test func detachedHeaderRailCannotAuthorizeRowSelection() throws {
+    @Test(arguments: VisibilityChange.allCases)
+    private func changedTrackVisibilityCannotAuthorizeRowSelection(change: VisibilityChange) throws {
         for sample in 1...8 {
             let f = try Self.arrangeFixture(hollow: true)
             let b = f.builder
@@ -928,8 +945,7 @@ import Testing
                 guard CFEqual(element, b.element(5013)), key == kAXValueAttribute as String else { return nil }
                 probe.reads += 1
                 if probe.reads == sample {
-                    // The old rail and its header still answer through their stale parent links.
-                    b.setChildren(b.element(5005), [])
+                    change.apply(to: f)
                     probe.armed = true
                 }
                 return nil

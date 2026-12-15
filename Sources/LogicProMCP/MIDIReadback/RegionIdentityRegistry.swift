@@ -100,8 +100,9 @@ struct SelectedMIDIRegion {
             ? bind(region: selected[0].identity, inventory: inventory, headers: headers, rail: rail,
                    lanes: lanes, window: window, content: content, runtime: runtime)
             : nil
+        let hidden = AXLogicProElements.hiddenTrackViewRead(headers: headers, in: window, runtime: runtime)
         var shown = false
-        if let hidden = AXLogicProElements.hiddenTrackViewRead(headers: headers, in: window, runtime: runtime),
+        if let hidden,
            let legend: AXUIElement = AXHelpers.getAttribute(hidden.control, kAXParentAttribute, runtime: ax),
            case .success(let controls) = AXHelpers.childrenResult(legend, runtime: ax),
            controls.contains(where: { CFEqual($0, hidden.control) }) {
@@ -112,6 +113,14 @@ struct SelectedMIDIRegion {
                                  sampled: &sampled)
         let aligned = try laneCoverage(lanes, rail: rail, inventory: inventory,
                                        selected: selected.map { $0.item }, sampled: &sampled, ax: ax)
+        // A detached legend can still report its old children. Check the path
+        // from the window and the visibility value again after sampling the lanes.
+        if shown {
+            guard let hidden,
+                  let current = AXLogicProElements.hiddenTrackViewRead(headers: headers, in: window, runtime: runtime),
+                  CFEqual(current.control, hidden.control), current.shown
+            else { throw Reader.Refusal.selectionUnreadable }
+        }
         // Nothing is sampled after this point. A detached element can keep answering for its old
         // parent, so a list that changed since it was read voids the whole observation. Lists were
         // recorded outermost first; renew them innermost first so each container is read after
