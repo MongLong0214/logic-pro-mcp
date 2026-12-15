@@ -103,6 +103,34 @@ class EditorTests(unittest.TestCase):
         with patch.object(probe.cb, "to_python", side_effect=names.__getitem__):
             return probe.observe(self.ax, self.ax.project, self.ax.name)
 
+    def test_matching_lane_name_cannot_move_the_source_to_track_two(self):
+        self.ax.nodes["contents"].insert(0, "replacement")
+        with self.assertRaisesRegex(RuntimeError, "source lane"):
+            self.capture()
+
+    def test_lost_selection_during_second_control_read(self):
+        for target in ("rail", "source", "clip"):
+            with self.subTest(target=target):
+                self.ax = Fixture(self.ax.project)
+                value, elements = self.ax.value, self.ax.elements
+
+                def changed():
+                    return self.ax.reads["mode", "AXEnabled"] == 2
+
+                def read(item, key):
+                    if changed() and item == target and key == "AXSelected":
+                        return {"status": 0, "value": False}
+                    return value(item, key)
+
+                def children(item, key):
+                    if changed() and item == target and key == "AXSelectedChildren":
+                        return {"status": 0, "elements": ["h2"]}
+                    return elements(item, key)
+
+                self.ax.value, self.ax.elements = read, children
+                with self.assertRaisesRegex(RuntimeError, "Selection changed"):
+                    self.capture()
+
     def test_same_path_replacement_during_second_capture_is_rejected(self):
         original = self.ax.elements
 

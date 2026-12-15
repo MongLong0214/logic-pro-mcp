@@ -174,6 +174,7 @@ def observe(ax, project, region_name):
             return only(candidates, "selected audio region")
 
         source_path, source, source_position = region(tracks, contents)
+        require(source_path[-2] == 0, "Unexpected source lane for track one")
         source_lane = tracks[source_path[:-1]].item
         path, clip, editor_position = region(tree)
         require(has_position(source_position) and source_position == editor_position,
@@ -185,6 +186,12 @@ def observe(ax, project, region_name):
         show_value = value(show, "AXValue")
         require(show_value == 1 and value(mode, "AXEnabled"), "Inactive Flex controls")
         require(clip.children is not None, "Unreadable editor region children")
+        # Reading the editor controls can outlast a change in selection
+        # without replacing either window or either region.
+        final_selection = children_result(ax.elements(rail.item, "AXSelectedChildren"))
+        require(final_selection and len(final_selection) == 1 and ax.same(final_selection[0], selected[0])
+                and value(source.item, "AXSelected") is True and value(clip.item, "AXSelected") is True,
+                "Selection changed during editor observation")
         current = check_windows()
         require(ax.same(arrange, current[0]) and ax.same(editor, current[1]), "Context changed")
         context = [arrange, editor, rail.item, tracks[contents].item, selected[0],
