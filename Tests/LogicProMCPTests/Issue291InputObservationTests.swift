@@ -114,7 +114,8 @@ struct Issue291InputObservationTests {
             poller: StatePoller(axChannel: channel, cache: cache,
                                runtime: .init(hasVisibleWindow: { true }, projectFileReader: .unavailable)),
             dialogPresent: { false }, supportBundleExporter: nil, mutationGate: gate,
-            liveTrackNames: { [:] }, projectFileReader: .unavailable
+            liveTrackNames: { [:] }, projectFileReader: .unavailable,
+            verifiedGate: VerifiedOpGate()
         )
         let handler = try #require(OperationHandlerRegistry.handler(tool: "logic_project", command: "inspect_session"))
         let params: [String: Value] = ["domains": .array([.string("strips"), .string("routing")])]

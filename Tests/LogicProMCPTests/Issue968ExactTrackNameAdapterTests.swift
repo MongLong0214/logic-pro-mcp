@@ -781,7 +781,7 @@ struct Issue968ExactTrackNameAdapterTests {
             let dependencies = HandlerDependencies(router: f.router, cache: f.cache, targetRegistry: f.registry,
                 poller: StatePoller(axChannel: AccessibilityChannel(), cache: f.cache,
                     runtime: .init(hasVisibleWindow: { false })), dialogPresent: { false }, supportBundleExporter: nil,
-                liveTrackNames: { AXLogicProElements.trackNames(runtime: runtime) }, projectFileReader: .unavailable)
+                liveTrackNames: { AXLogicProElements.trackNames(runtime: runtime) }, projectFileReader: .unavailable, verifiedGate: VerifiedOpGate())
             let handler = try #require(OperationHandlerRegistry.handler(tool: "logic_tracks", command: "rename"))
             let result = await handler(dependencies, ["project_ref": .string(project.rawValue),
                 "target_ref": .string(target.rawValue), "name": .string("Probe")])
@@ -1072,7 +1072,7 @@ struct Issue968ExactTrackNameAdapterTests {
             let dependencies = HandlerDependencies(router: f.router, cache: f.cache, targetRegistry: f.registry,
                 poller: StatePoller(axChannel: AccessibilityChannel(), cache: f.cache,
                     runtime: .init(hasVisibleWindow: { false })), dialogPresent: { false }, supportBundleExporter: nil,
-                liveTrackNames: { AXLogicProElements.trackNames(runtime: runtime) }, projectFileReader: .unavailable)
+                liveTrackNames: { AXLogicProElements.trackNames(runtime: runtime) }, projectFileReader: .unavailable, verifiedGate: VerifiedOpGate())
             let handler = try #require(OperationHandlerRegistry.handler(tool: "logic_tracks", command: "rename"))
             let result = await handler(dependencies, ["project_ref": .string(project.rawValue),
                 "target_ref": .string(target.rawValue), "name": .string("C")])
@@ -1387,7 +1387,7 @@ struct Issue968ExactTrackNameAdapterTests {
                     dialogPresent: { false }, supportBundleExporter: nil, sagaJournal: journal,
                     mutationGate: LogicMutationGate(),
                     liveTrackNames: { AXLogicProElements.trackNames(runtime: runtime) },
-                    projectFileReader: .unavailable)
+                    projectFileReader: .unavailable, verifiedGate: VerifiedOpGate())
                 let replay = try #require(sharedJSONObject(sharedToolText(
                     await ApprovedSessionRepair.apply(request: applyRequest, dependencies: dependencies))))
                 let duplicate = try #require(replay["duplicate"] as? Bool)
@@ -1923,7 +1923,7 @@ struct Issue968ExactTrackNameAdapterTests {
                     dialogPresent: { false }, supportBundleExporter: nil, sagaJournal: journal,
                     mutationGate: LogicMutationGate(),
                     liveTrackNames: { AXLogicProElements.trackNames(runtime: runtime) },
-                    projectFileReader: .unavailable)
+                    projectFileReader: .unavailable, verifiedGate: VerifiedOpGate())
                 let replay = try #require(sharedJSONObject(sharedToolText(
                     await ApprovedSessionRepair.apply(request: request, dependencies: dependencies))))
                 #expect(replay["saga_state"] as? String == "fullyCompensated")
@@ -2902,7 +2902,7 @@ struct Issue968ExactTrackNameAdapterTests {
         }
     }
 
-    @Test(arguments: ["", String(repeating: "x", count: 256), "line\nfeed"])
+    @Test(arguments: ["", String(repeating: "x", count: 512), "line\nfeed"])
     func invalidRawNamesAreRejectedBeforeAnyWrite(name: String) async throws {
         try await FeatureFlags.withAdr002TargetRefForTests(true) {
             let f = ExactNameFixture()

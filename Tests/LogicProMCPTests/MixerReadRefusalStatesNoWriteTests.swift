@@ -13,7 +13,7 @@ struct MixerReadRefusalStatesNoWriteTests {
                       "get_send_bypass_verified"])
     func aReadWithoutATargetRefStatesNoWrite(command: String) async throws {
         let result = await MixerDispatcher.handle(
-            command: command, params: [:], router: ChannelRouter(), cache: StateCache())
+            command: command, params: [:], router: ChannelRouter(), cache: StateCache(), verifiedGate: VerifiedOpGate())
         let body = try #require(sharedJSONObject(sharedToolText(result)))
         #expect(body["error"] as? String == "invalid_params")
         let writeAttempted = try #require(body["write_attempted"] as? Bool)

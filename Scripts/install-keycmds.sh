@@ -21,6 +21,7 @@ PRESET_SRC="$(dirname "$0")/keycmd-preset.plist"
 TIMESTAMP=$(date +%Y%m%d_%H%M%S)
 
 echo "=== LogicProMCP Key Commands Installer ==="
+echo 'For consented inspection use logic_system setup_midi_key_commands with consent="true" and mode="check" (docs/SETUP.md). This does not bind commands.'
 echo ""
 
 # Verify preset file exists

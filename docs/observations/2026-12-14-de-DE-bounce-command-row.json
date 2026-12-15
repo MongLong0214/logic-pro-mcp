@@ -1,0 +1,53 @@
+{
+  "id": "2026-12-14-de-DE-bounce-command-row",
+  "date": "2026-12-14",
+  "schema": 3,
+  "subject": "Bounce in Place command row in de-DE",
+  "question": "What exact text does the command row expose after filtering?",
+  "verdict": "works",
+  "issues": [
+    1516
+  ],
+  "surface": "system.preferences",
+  "host": {
+    "app": "Logic Pro",
+    "version": "13.0",
+    "build": "7801",
+    "locale": "de-DE",
+    "os": "macOS 26.3 (25D125)"
+  },
+  "reverify": {
+    "kind": "script",
+    "command": "python3 Scripts/check-locale-labels-json.py",
+    "expected": "The exact AXStaticText value and locale in the captured row back the catalog variant."
+  },
+  "depends": [
+    "Sources/LogicProMCP/Accessibility/MIDIKeyCommandCheckSession.swift"
+  ],
+  "evidence": [
+    "evidence/2026-12-14-de-DE-bounce-command-row.json"
+  ],
+  "method": "Confirmed the active interface language by the Tracks window title and Edit menu. During a read-only Key Commands check on a disposable project, captured AXValue in the first cell of the filtered outline row.",
+  "observations": [
+    {
+      "what": "Key Commands filter text",
+      "search_value": "Regionen/Zellen an gleicher Stelle bouncen"
+    }
+  ],
+  "conclusion": "The displayed command includes dialog punctuation absent from the search text.",
+  "limits": [
+    "One interface language and one command. This does not verify any MIDI assignment."
+  ],
+  "supersedes": null,
+  "canon": [
+    {
+      "ref": "logic-canon://strings/Contents%2FFrameworks%2FLogic.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/de/StrToolbTooltip%7C%7C%7CBounce%20Regions%2FCells%20in%20Place#value",
+      "value": "Regionen/Zellen an gleicher Stelle bouncen",
+      "used_for": "The localized filter used to find the command. The displayed punctuation comes from the captured row.",
+      "binding": {
+        "kind": "record",
+        "field": "observations"
+      }
+    }
+  ]
+}

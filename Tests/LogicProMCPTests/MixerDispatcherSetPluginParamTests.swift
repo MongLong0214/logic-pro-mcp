@@ -44,7 +44,8 @@ private actor StateBSelectForPluginMockChannel: Channel {
             "value": .double(0.5),
         ],
         router: router,
-        cache: StateCache()
+        cache: StateCache(),
+        verifiedGate: VerifiedOpGate()
     )
 
     #expect(result.isError!, "set_plugin_param must error on State B select")
@@ -78,7 +79,8 @@ private actor StateBSelectForPluginMockChannel: Channel {
             "value": .double(0.75),
         ],
         router: router,
-        cache: StateCache()
+        cache: StateCache(),
+        verifiedGate: VerifiedOpGate()
     )
 
     #expect(!(result.isError!), "verified selection should route to Scripter")
@@ -111,7 +113,8 @@ private actor StateBSelectForPluginMockChannel: Channel {
         command: "set_plugin_param",
         params: ["track": .int(1), "insert": .int(0), "param": .int(3), "value": .string("abc")],
         router: router,
-        cache: StateCache()
+        cache: StateCache(),
+        verifiedGate: VerifiedOpGate()
     )
 
     #expect(result.isError!)
@@ -134,7 +137,8 @@ private actor StateBSelectForPluginMockChannel: Channel {
         command: "set_plugin_param",
         params: ["track": .int(1), "insert": .int(0), "param": .int(3), "value": .double(2.0)],
         router: router,
-        cache: StateCache()
+        cache: StateCache(),
+        verifiedGate: VerifiedOpGate()
     )
 
     #expect(result.isError!)
@@ -154,7 +158,8 @@ private actor StateBSelectForPluginMockChannel: Channel {
         command: "set_plugin_param",
         params: ["track": .int(1), "insert": .int(0), "param": .int(18), "value": .double(0.5)],
         router: router,
-        cache: StateCache()
+        cache: StateCache(),
+        verifiedGate: VerifiedOpGate()
     )
 
     #expect(result.isError!)

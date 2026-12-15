@@ -108,7 +108,8 @@ enum MIDIKeyCommandLearnSession {
     static func run(entry: Entry, runtime: Runtime) async -> Result {
         let ax = runtime.ax
         func authorized() -> Bool { !Task.isCancelled && runtime.permitsMutation() }
-        guard authorized(), MIDIKeyCommandBindingCatalog.entries.contains(entry),
+        guard authorized(), entry.operation == "transport.toggle_metronome",
+              MIDIKeyCommandBindingCatalog.entries.contains(entry),
               MIDIKeyCommandsChannel.mappingTable[entry.operation] == entry.cc,
               (1...16).contains(entry.channel), entry.value == 127,
               let target = resolve(entry, runtime) else {
@@ -176,7 +177,11 @@ enum MIDIKeyCommandLearnSession {
         guard let armed = read(), armed.selected, armed.armed else {
             return .failed(stage: "learn_arm", cleanupConfirmed: false, writeAttempted: true)
         }
-        guard armed.observation == .missing else {
+        // Logic can show its temporary "1" only after our observed off-to-on
+        // transition. It is never an empty initial row or proof of a binding.
+        switch armed.observation {
+        case .missing, .provisional: break
+        default:
             return .conflict(cleanupConfirmed: disarm(), writeAttempted: true)
         }
         guard authorized() else {

@@ -37,7 +37,8 @@ private func runAdversarialDispatcherCase(
             command: testCase.command,
             params: testCase.params,
             router: router,
-            cache: cache
+            cache: cache,
+            verifiedGate: VerifiedOpGate()
         )
     case "logic_midi":
         result = await MIDIDispatcher.handle(

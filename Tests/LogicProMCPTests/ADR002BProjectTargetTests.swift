@@ -267,7 +267,8 @@ struct ADR002BProjectTargetTests {
                 params: ["target_ref": .string(mixerReference), "value": .double(0.5)],
                 router: mixerRouter,
                 cache: cache,
-                targetRegistry: registry
+                targetRegistry: registry,
+                verifiedGate: VerifiedOpGate()
             )
             let mixerBody = try requireStateC(mixerResult)
             #expect(try #require(mixerBody["error"] as? String) == "stale_target_reference")

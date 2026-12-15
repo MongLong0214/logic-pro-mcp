@@ -852,6 +852,22 @@ class LogicTests(unittest.TestCase):
                 self.assertEqual(calls.count(["fixture-focus"]), 0 if swap_at == 15 else 1)
                 self.assertIn("fixture-copy-changed", error.detail)
 
+    def test_project_data_changed_inside_owned_directory_stops_focus(self):
+        for stage, expected in (("opening", 0), ("retry", 1), ("after", 2)):
+            def front(now):
+                if not now:
+                    return None
+                if self.events.count(("focus", 15)) + self.events.count(("focus", 20)) == expected:
+                    (self.copy / self.data).write_bytes(b"different project")
+                return str(self.copy)
+
+            with self.subTest(stage=stage):
+                calls, error, _ = self.prepare(front, first_focus_fails=True,
+                                               LPM_FIXTURE_DIR=str(self.source.parent / stage))
+                self.assertIsNotNone(error)
+                self.assertIn("fixture-copy-changed", error.detail)
+                self.assertEqual(calls.count(["fixture-focus"]), expected)
+
     def test_empty_document_list_gets_one_bounded_opening_grace_period(self):
         calls, error, _ = self.prepare(lambda now: str(self.copy) if now >= 18 else None)
         self.assertIsNone(error)

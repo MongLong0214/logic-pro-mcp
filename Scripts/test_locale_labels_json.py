@@ -109,6 +109,19 @@ def main():
         if not condition:
             failures.append(f"{name}: {detail}")
 
+    catalog = labels.load_json()
+    bounce = catalog["labels"]["midiCommandBounceInPlace"]
+    current = catalog["logic"]
+    rows = labels.measured_command_rows(bounce, current)
+    case("a measured German command keeps its nonbreaking space",
+         rows.get("de-DE", "").endswith("\u00a0…"), rows)
+    for change in ({"record_sha256": "0" * 64}, {"locale": "zz-ZZ"}, {"role": "AXSearchField"}):
+        altered = {text: {**reading, **change} for text, reading in bounce["provenance"].items()}
+        result = labels.measured_command_rows({**bounce, "provenance": altered}, current)
+        case(f"command rows refuse an invalid reading {change}", not result, result)
+    case("a different Logic build has no measured dialog rows",
+         not labels.measured_command_rows(bounce, {**current, "build": "other"}), rows)
+
     guard.OBS = _ledger({
         "2026-09-05-ko":       ("ko-KR", [_row("AXButton", help="입력 슬롯. 채널 스트립 입력 소스", description="입력 1"),
                                           _row("AXMenuBarItem", title="편집"),

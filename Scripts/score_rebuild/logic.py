@@ -1,0 +1,1215 @@
+"""Guarded host operations. Import only in the foreground macOS worker, under both locks."""
+
+import ctypes
+import json
+import os
+from pathlib import Path
+import re
+import subprocess
+import time
+import unicodedata
+from urllib.parse import unquote, urlsplit
+
+import Quartz as Q
+from AppKit import NSWorkspace, NSApplicationActivateIgnoringOtherApps
+from Scripts.verify.live import cfbridge as axb
+from .storage import digest as sha, data
+from . import midi
+
+base = None
+owner = None
+
+
+def check_lock():
+    if owner is None:
+        raise RuntimeError("missing live lease")
+    owner()
+
+
+def checked(pid, ax, workspace, record):
+    app = workspace()
+    if not app or not ax or app.processIdentifier() != pid:
+        record(dict(foreground=False))
+        raise RuntimeError("Logic lost focus")
+
+
+def note(*args):
+    # Only the local session log contains project and instrument details.
+    return None
+
+
+def ensure(cond, why):
+    if not cond:
+        raise RuntimeError(why)
+
+
+def one(values, label="target"):
+    ensure(len(values) == 1, f"{label} observed {len(values)}")
+    return values[0]
+
+
+def wait(fn, label="wait", duration=15, period=0.15):
+    deadline = time.monotonic() + duration
+    while True:
+        y = fn()
+        if y:
+            return y
+        if time.monotonic() > deadline:
+            raise TimeoutError(label)
+        time.sleep(period)
+
+
+def seconds(raw):
+    values = re.findall(rb'^\s*"HIDIdleTime"\s*=\s*(.*?)\s*$', raw, re.MULTILINE)
+    if len(values) != 1 or not re.fullmatch(rb"[0-9]{1,20}", values[0]):
+        raise ValueError("cannot identify system input idle time")
+    return int(values[0]) // 1_000_000_000
+
+
+def idle():
+    raw = subprocess.check_output(["/usr/sbin/ioreg", "-c", "IOHIDSystem", "-r", "-d1"], timeout=6)
+    return seconds(raw)
+
+
+NAMES = {
+    "securityagent",
+    "usernotificationcenter",
+    "notificationcenterui",
+    "loginwindow",
+    "authorizationhost",
+    "coreauthui",
+    "securityagenthelper",
+    "usernotificationcenterservice",
+    "screenlock",
+    "screensaverengine",
+}
+
+
+def allowed(app):
+    if app is None:
+        return False
+    raw = app.bundleIdentifier()
+    url = app.executableURL()
+    if not raw or not url:
+        return False
+    name = url.lastPathComponent()
+    if not name:
+        return False
+
+    def collapse(v):
+        return str(v).lower().replace(" ", "").replace("-", "")
+
+    return all(collapse(n) not in NAMES for n in [name, str(raw).split(".")[-1], app.localizedName() or ""])
+
+
+def available():
+    from AppKit import NSWorkspace, NSRunningApplication
+    import Quartz as Q
+
+    owners = {
+        a.processIdentifier()
+        for a in NSRunningApplication.runningApplicationsWithBundleIdentifier_(
+            "com.apple.UserNotificationCenter"
+        )
+    }
+    if owners:
+        windows = Q.CGWindowListCopyWindowInfo(
+            Q.kCGWindowListOptionOnScreenOnly | Q.kCGWindowListExcludeDesktopElements, 0
+        )
+        if windows is None or any(w.get(Q.kCGWindowOwnerPID) in owners for w in windows):
+            return False
+    return allowed(NSWorkspace.sharedWorkspace().frontmostApplication())
+
+
+def keyboard_id():
+    """Read the live input source. A configured layout need not be the active one."""
+    carbon = ctypes.CDLL("/System/Library/Frameworks/Carbon.framework/Carbon")
+    cf = ctypes.CDLL("/System/Library/Frameworks/CoreFoundation.framework/CoreFoundation")
+    ptr = ctypes.c_void_p
+    carbon.TISCopyCurrentKeyboardInputSource.restype = ptr
+    carbon.TISGetInputSourceProperty.argtypes = [ptr, ptr]
+    carbon.TISGetInputSourceProperty.restype = ptr
+    cf.CFStringGetCString.argtypes = [ptr, ctypes.c_char_p, ctypes.c_long, ctypes.c_uint32]
+    cf.CFStringGetCString.restype = ctypes.c_bool
+    cf.CFRelease.argtypes = [ptr]
+    cf.CFRelease.restype = None
+    source = carbon.TISCopyCurrentKeyboardInputSource()
+    ensure(source, "missing input source")
+    try:
+        key = ptr.in_dll(carbon, "kTISPropertyInputSourceID")
+        value = carbon.TISGetInputSourceProperty(source, key)
+        buf = ctypes.create_string_buffer(512)
+        ensure(value and cf.CFStringGetCString(value, buf, len(buf), 0x08000100), "unreadable input source")
+        return buf.value.decode("utf-8")
+    finally:
+        cf.CFRelease(source)
+
+
+def automate(script):
+    from .storage import Refuse
+    try:
+        subprocess.run(["/usr/bin/osascript", "-e", script], check=True, timeout=8,
+                       stdin=subprocess.DEVNULL, capture_output=True)
+    except subprocess.TimeoutExpired as exc:
+        raise Refuse("system_events_unavailable") from exc
+    except subprocess.CalledProcessError as exc:
+        message = (exc.stderr or b"").lower()
+        if re.search(rb"(?<!\d)-1743(?!\d)|\bnot authorized\b", message):
+            raise Refuse("system_events_unavailable") from exc
+        for reason in ("panel lost", "process lost", "focus lost"):
+            if reason.encode() in message:
+                raise Refuse(reason) from exc
+        raise
+
+
+def preflight(pid):
+    ensure(keyboard_id() == "com.apple.keylayout.ABC", "ABC input source required")
+    automate('tell application "System Events" to tell process "Logic Pro"\n'
+             f'if unix id is not {int(pid)} then error "process lost"\nend tell')
+
+
+def clear_host(ax):
+    for _ in range(2):
+        obs = ax.elements(ax.app, "AXWindows")
+        if type(obs) is not dict or type(obs.get("status")) is not int or obs["status"] != 0:
+            raise RuntimeError("incomplete host window inventory")
+        views = obs.get("elements")
+        if type(views) is not list:
+            raise RuntimeError("missing host window inventory")
+        if views:
+            raise RuntimeError("pre-existing window; cannot attest an independent package")
+
+
+def read(s, attempts=8, pause=time.sleep):
+    changed = False
+    for trial in range(attempts):
+        if trial and hasattr(s, "initial"):
+            s.active()
+        a = s.ax.elements(s.ax.app, "AXWindows")
+        views = a["elements"]
+        if a["status"] == 0 and isinstance(views, list) and all(views):
+            output = []
+            for item in views:
+                answer = s.ax.value(item, "AXRole")
+                status = answer["status"]
+                if status in (-25202, -25204):
+                    break
+                if status:
+                    raise RuntimeError("window identity unavailable " + str(status))
+                role = answer["value"]
+                if role not in ("AXHelpTag", "AXWindow"):
+                    break
+                if role == "AXWindow":
+                    output.append(item)
+            else:
+                if changed and hasattr(s, "initial"):
+                    s.active()
+                    # A changed enumeration is admissible only if a separate reread
+                    # agrees on the complete ordered membership of this fresh list.
+                    b = s.ax.elements(s.ax.app, "AXWindows")
+                    if (
+                        b["status"]
+                        or not isinstance(b["elements"], list)
+                        or len(views) != len(b["elements"])
+                        or not all(s.same(x, y) for x, y in zip(views, b["elements"]))
+                    ):
+                        pause(0.25)
+                        continue
+                    if hasattr(s, "root"):
+                        s.log("passive inventory reacquired", dict(retries=trial, windows=len(output)))
+                return output
+        changed = True
+        pause(min(0.26 + 0.14 * trial, 0.85))
+    raise RuntimeError("cannot establish window inventory")
+
+
+def stalled(exc, *, opening, package, caption):
+    return bool(
+        not opening
+        and package
+        and caption == "저장"
+        and isinstance(exc, RuntimeError)
+        and str(exc) in ("read Role: -25204", "read Frontmost: -25204", "cannot establish window inventory")
+    )
+
+
+def matches(path, labels, prior=()):
+    if not path or path.suffix != ".logicx" or base not in path.parents or path != path.resolve():
+        return False
+    if any(p and Path(p).stem.casefold() == path.stem.casefold() for p in prior):
+        return False
+    hit = [m for t in labels for m in re.findall("‘([^’]*)’", t) if "저장" in t]
+    return len(hit) == 1 and hit[0] in (path.name, path.stem)
+
+
+def private(p):
+    p = Path(p)
+    ensure(
+        p.is_absolute() and p.resolve() == p and base in p.parents and not p.is_symlink(),
+        "outside private root",
+    )
+    return p
+
+
+class UI:
+    def __init__(self, app, ax):
+        self.app = app
+        self.ax = ax
+        self.pid = app.processIdentifier()
+        cv = ctypes.c_void_p
+        for func, rest, args in [
+            ("AXUIElementSetAttributeValue", ctypes.c_int, [cv, cv, cv]),
+            (
+                "AXUIElementCopyElementAtPosition",
+                ctypes.c_int,
+                [cv, ctypes.c_float, ctypes.c_float, ctypes.POINTER(cv)],
+            ),
+            ("AXUIElementCreateSystemWide", cv, []),
+        ]:
+            f = getattr(ax.ax, func)
+            f.restype = rest
+            f.argtypes = args
+        self.initial = self.windows()
+        ensure(not self.initial, "new window before activation; no input")
+        self.prevdocs = {self.v(w, "Document") for w in self.initial if self.v(w, "Document")}
+        self.prior = {self.v(w, "Document"): self.dirty(w) for w in self.initial if self.v(w, "Document")}
+        self.own = None
+        self.path = None
+        self.policy = None
+        self.output = None
+        self.last = None
+        self.opening = None
+        self.knownpanels = set()
+        self.collection = None
+        for w in self.initial:
+            ensure(
+                not self.v(w, "Modal")
+                and self.v(w, "Identifier")
+                not in ["newProjectDialog", "open-panel", "save-panel", "_NS:1217"]
+                and not self.find(w, "Sheet", depth=1)
+                and self.v(w, "Title") != "설정",
+                "other work is in a dialog",
+            )
+        ensure(idle() >= 120, "input active")
+        clear_host(ax)
+        self.activate()
+
+    def activate(self):
+        check_lock()
+        ensure(available(), "yield to system before activating Logic")
+        self.app.activateWithOptions_(NSApplicationActivateIgnoringOtherApps)
+        wait(lambda: self.v(self.ax.app, "Frontmost"), "Logic foreground")
+
+    def v(self, e, k):
+        for attempt in range(4):
+            r = self.ax.value(e, "AX" + k)
+            if r["status"] != axb.AX_CANNOT_COMPLETE:
+                break
+            time.sleep(0.6)
+        ensure(r["status"] in (0, *axb.AX_ANSWERS), f"read {k}: {r['status']}")
+        z = r["value"]
+        return unicodedata.normalize("NFC", z).replace("\u00a0", " ") if isinstance(z, str) else z
+
+    def el(self, e, k):
+        return self.ax.copy(e, "AX" + k)[1]
+
+    def kids(self, e, k="Children"):
+        for attempt in range(4):
+            r = self.ax.elements(e, "AX" + k)
+            if r["status"] != axb.AX_CANNOT_COMPLETE:
+                break
+            time.sleep(0.7)
+        ensure(r["status"] in (0, *axb.AX_ANSWERS), f"list {k}: {r['status']}")
+        return r["elements"] or []
+
+    def same(self, a, b):
+        return bool(a and b and self.ax.same(a, b))
+
+    def windows(self):
+        return read(self)
+
+    def front(self):
+        a = self.windows()
+        return a[0] if a else None
+
+    def fresh(self, w):
+        return w and not any(self.same(w, e) for e in self.initial)
+
+    def protected(self):
+        return {
+            self.v(w, "Document"): self.dirty(w)
+            for w in self.windows()
+            if self.v(w, "Document") in self.prevdocs
+        }
+
+    def dirty(self, w):
+        b = self.el(w, "CloseButton")
+        return None if not b else self.v(b, "Edited")
+
+    def active(self):
+        check_lock()
+
+        def report(info):
+            self.lost_front = True
+            note("foreground changed", info)
+            if hasattr(self, "root"):
+                self.log("foreground lost", info)
+
+        checked(
+            self.pid,
+            not self.app.isTerminated() and self.v(self.ax.app, "Frontmost"),
+            NSWorkspace.sharedWorkspace().frontmostApplication,
+            report,
+        )
+
+    def at(self, w):
+        self.active()
+        views = self.windows()
+        ensure(
+            w and views and self.same(w, views[0]) and self.fresh(w), "no longer the owned foreground window"
+        )
+        if self.own:
+            ensure(
+                sum(self.same(v, self.own) for v in views) == 1 and self.doc(self.own) == self.path,
+                "project owner lost",
+            )
+            if self.same(w, self.own):
+                ensure(self.v(w, "Main") == 1, "not main project")
+            else:
+                standards = [v for v in views[1:] if self.v(v, "Subrole") == "AXStandardWindow"]
+                ensure(standards and self.same(standards[0], self.own), "front underlying document changed")
+                others = [
+                    v for v in views[1:] if not self.same(v, self.own) and (self.doc(v) or v in self.initial)
+                ]
+                ensure(not any(self.v(v, "Main") for v in others), "changed document owner")
+                ensure(not others or self.v(self.own, "Main") == 1, "ambiguous document owner")
+
+    def doc(self, w):
+        p = unquote(urlsplit(self.v(w, "Document") or "").path) if w else ""
+        return Path(p).resolve() if p else None
+
+    def in_project(self):
+        w = self.front()
+        if self.fresh(w) and self.same(self.own, w) and self.v(w, "Main") and self.doc(w) == self.path:
+            return w
+
+    def project(self):
+        self.active()
+        w = self.in_project()
+        ensure(w and not self.find(w, "Sheet", depth=1), "project identity or sheet")
+        return w
+
+    def walk(self, w, depth=10):
+        if depth < 1:
+            return
+        for e in self.kids(w):
+            role = self.v(e, "Role")
+            yield e, role
+            if role not in {
+                "AXMenu",
+                "AXMenuItem",
+                "AXToolbar",
+                "AXTable",
+                "AXList",
+                "AXOutline",
+                "AXBrowser",
+                "AXLayoutArea",
+                "AXLayoutItem",
+            }:
+                yield from self.walk(e, depth - 1)
+
+    def find(self, w, role, name=None, ident=None, depth=10):
+        return [
+            e
+            for e, r in self.walk(w, depth)
+            if r == "AX" + role
+            and (ident is None or self.v(e, "Identifier") == ident)
+            and (name is None or name in (self.v(e, "Title"), self.v(e, "Description")))
+        ]
+
+    def get(self, w, *a, **kw):
+        return one(self.find(w, *a, **kw), str((a, kw)))
+
+    def desc(self, w):
+        if not w:
+            return None
+        out = []
+        for k in ("Role", "Title", "Identifier", "Description", "Value", "Subrole"):
+            t = self.v(w, k)
+            if t is None or t == "":
+                continue
+            if isinstance(t, str) and (str(Path.home()) in t or "file://" in t):
+                t = "<private>"
+            out.append(str(t)[:110])
+        return out
+
+    def press(self, e, w=None, act="AXPress"):
+        if w:
+            self.at(w)
+        else:
+            self.active()
+        rc = self.ax.perform(e, act)
+        ensure(rc in (0, axb.AX_CANNOT_COMPLETE), "press status " + str(rc))
+        time.sleep(0.14)
+
+    def set(self, e, val, w, key="Value"):
+        self.at(w)
+        attr = axb.cfstring("AX" + key)
+        flag = isinstance(val, bool)
+        obj = ctypes.c_void_p.in_dll(self.ax.cf, "kCFBoolean" + str(val)) if flag else axb.cfstring(val)
+        try:
+            rc = self.ax.ax.AXUIElementSetAttributeValue(e, attr, obj)
+            ensure(rc == 0, f"write {key} {rc}")
+        finally:
+            if not flag:
+                self.ax.cf.CFRelease(obj)
+            self.ax.cf.CFRelease(attr)
+        time.sleep(0.17)
+
+    def click(self, w, e):
+        self.at(w)
+        a = self.v(e, "Position")
+        b = self.v(e, "Size")
+        pos = (int(a["x"] + b["w"] / 2), int(a["y"] + b["h"] / 2))
+        desktop = self.ax.ax.AXUIElementCreateSystemWide()
+        ensure(desktop, "desktop AX")
+
+        def verify():
+            self.at(w)
+            self.active()
+            for root in [self.ax.app, desktop]:
+                hit = ctypes.c_void_p()
+                try:
+                    rc = self.ax.ax.AXUIElementCopyElementAtPosition(root, *pos, ctypes.byref(hit))
+                    ensure(rc == 0 and self.same(hit.value, e), f"obscured {self.desc(e)} at {pos}")
+                finally:
+                    if hit.value:
+                        self.ax.cf.CFRelease(hit.value)
+
+        try:
+            for t in [Q.kCGEventMouseMoved, Q.kCGEventLeftMouseDown, Q.kCGEventLeftMouseUp]:
+                ev = Q.CGEventCreateMouseEvent(None, t, pos, Q.kCGMouseButtonLeft)
+                ensure(ev is not None, "CG event")
+                if t != Q.kCGEventMouseMoved:
+                    Q.CGEventSetIntegerValueField(ev, Q.kCGMouseEventClickState, 1)
+                if t != Q.kCGEventLeftMouseUp:
+                    verify()
+                Q.CGEventPost(Q.kCGHIDEventTap, ev)
+                time.sleep(0.075)
+        finally:
+            self.ax.cf.CFRelease(desktop)
+        time.sleep(0.28)
+
+    def menu(self, *path, global_action=False):
+        self.active()
+        if global_action:
+            ensure(
+                list(path) in [["Logic Pro", "설정", "일반…"], ["파일", "신규"]], "disallowed global action"
+            )
+        else:
+            self.project()
+        root = self.el(self.ax.app, "MenuBar")
+        for i, title in enumerate(path):
+            if i:
+                root = self.get(root, "Menu", depth=1)
+            root = self.get(root, "MenuItem" if i else "MenuBarItem", title, depth=1)
+        ensure(self.v(root, "Enabled"), "disabled " + path[-1])
+        self.press(root, None if global_action else self.project())
+
+    def popup(self, w, e, val):
+        if self.v(e, "Value") == val:
+            return
+        self.press(e, w)
+        menu = self.get(e, "Menu", depth=1)
+        self.press(self.get(menu, "MenuItem", val, depth=1), w)
+        wait(lambda: self.v(e, "Value") == val, "popup readback " + val)
+
+    def dialog(self, ident=None, title=None, timeout=13):
+        def target():
+            w = self.front()
+            if (
+                self.fresh(w)
+                and (not ident or self.v(w, "Identifier") == ident)
+                and (not title or title in [self.v(w, "Title"), self.v(w, "Description")])
+            ):
+                return w
+
+        return wait(target, "dialog " + str(ident or title), timeout)
+
+    def done(self, w):
+        return not any(self.same(w, e) for e in self.windows())
+
+    def close_aux(self, w):
+        ensure(self.fresh(w) and not self.same(w, self.own) and self.v(w, "Title") == "설정", "settings only")
+        self.press(self.el(w, "CloseButton"), w)
+        wait(lambda: self.done(w), "settings closed")
+
+    def key(self, w, go):
+        self.at(w)
+        ident = self.v(w, "Identifier")
+        ensure(ident in ("open-panel", "save-panel"), "only native panels can accept keys")
+        script = (
+            'tell application "System Events" to tell process "Logic Pro"\n'
+            f' if unix id is not {self.pid} then error "process lost"\n'
+            ' if not frontmost then error "focus lost"\n'
+            f' if (value of attribute "AXIdentifier" of window 1) is not "{ident}" then error "panel lost"\n'
+            " key code " + ("5 using {command down, shift down}" if go else "36") + "\nend tell"
+        )
+        ensure(keyboard_id() == "com.apple.keylayout.ABC", "ABC input source required")
+        automate(script)
+
+    def panel(self, path, caption, opening=False, package=False, collect=False):
+        path = private(path)
+        w = self.dialog("open-panel" if opening else "save-panel")
+        time.sleep(0.35)
+        self.knownpanels.add(w)
+        ensure(
+            path.parent.is_dir() and (path.is_file() if opening else not os.path.lexists(path)),
+            "path unavailable",
+        )
+        where = self.get(w, "PopUpButton", ident="where popup")
+        # Enter full destination on first save regardless of the last directory's short name.
+        if opening or self.last != path.parent or self.v(where, "Value") != path.parent.name:
+            self.key(w, True)
+            f = one(wait(lambda: self.find(w, "TextField", ident="PathTextField"), "path field"))
+            target = str(path if opening else path.parent)
+            self.set(f, target, w)
+            time.sleep(0.62)
+            for i in range(2):
+                ensure(self.v(f, "Value").rstrip("/") == target, "autocomplete differs")
+                time.sleep(0.12)
+            self.key(w, False)
+
+            def committed():
+                self.at(w)
+                try:
+                    return not self.find(w, "Sheet", depth=1) and not self.find(
+                        w, "TextField", ident="PathTextField"
+                    )
+                except RuntimeError as exc:
+                    if str(exc).endswith("-25202"):
+                        return False
+                    raise
+
+            wait(committed, "path committed")
+            time.sleep(0.45)
+        if not opening:
+            if package:
+                ensure(self.v(self.get(w, "RadioButton", "패키지"), "Value") == 1, "package selection")
+                if collect:
+                    ck = self.get(w, "CheckBox", ident="_NS:40")
+                    ensure("Sampler" in str(self.desc(ck)), "sampler copy checkbox")
+                    state = self.v(ck, "Value")
+                    ensure(state in (0, 1), "unreadable collection")
+                    if collect == "verify":
+                        ensure(
+                            self.collection is not None and state == self.collection,
+                            "collection not restored",
+                        )
+                        self.press(self.get(w, "Button", "취소"), w)
+                        wait(self.in_project, "verify saved collection")
+                        self.log("collection restored", state)
+                        self.preferences.clear("collection", self.collection)
+                        self.collection = None
+                        return
+                    if collect == "restore":
+                        ensure(
+                            self.collection is not None and state in (1, self.collection),
+                            "collection conflict",
+                        )
+                        want = self.collection
+                    else:
+                        ensure(collect is True, "unexpected sampler policy")
+                        if self.collection is None:
+                            self.collection = self.preferences.remember("collection", state, 1)
+                            self.log("collection before", state)
+                            note("collection before", state)
+                        want = 1
+                    if state != want:
+                        self.press(ck, w)
+                    ensure(self.v(ck, "Value") == want, "Sampler audio collection")
+                    self.log("collection selected", want)
+            field = self.get(w, "TextField", ident="saveAsNameTextField")
+            self.set(field, path.stem, w)
+        for j in range(2):
+            time.sleep(0.27)
+            self.at(w)
+            ensure(
+                self.v(self.get(w, "PopUpButton", ident="where popup"), "Value") == path.parent.name,
+                "folder readback",
+            )
+            if opening:
+                listing = self.get(w, "Outline", ident="ListView")
+                row = one(self.kids(listing, "SelectedRows"), "selected input")
+                names = [self.v(e, "Value") for e in self.find(row, "TextField")]
+                ensure(path.name in names and path.is_file(), "selected filename")
+            else:
+                ensure(self.v(field, "Value") in (path.name, path.stem), "output name")
+                ensure(
+                    not os.path.lexists(path) and not os.path.lexists(path.with_suffix("")),
+                    "occupied filename",
+                )
+        try:
+            self.press(self.get(w, "Button", caption, ident="OKButton"), w)
+        except RuntimeError as e:
+            if str(e) != "press status -25205" or opening or caption != "바운스":
+                raise
+            ensure(
+                wait(lambda: self.done(w) and path.is_file(), "unconfirmed bounce", 18), "unconfirmed save"
+            )
+            self.log("late AX response verified at path", path.name)
+
+        def dissociated():
+            try:
+                return self.done(w)
+            except RuntimeError as exc:
+                if not stalled(exc, opening=opening, package=package, caption=caption):
+                    raise
+                check_lock()
+
+                def lost(info):
+                    self.lost_front = True
+                    self.log("foreground lost", info)
+                    note("foreground changed", info)
+
+                checked(
+                    self.pid,
+                    not self.app.isTerminated(),
+                    NSWorkspace.sharedWorkspace().frontmostApplication,
+                    lost,
+                )
+                self.log("busy package panel observation", dict(reason=str(exc), replay=False))
+                return False
+
+        wait(dissociated, "panel close", 75 if package else 30)
+        if package:
+            self.active()
+        self.last = None if opening else path.parent
+        if not opening:
+            wait(path.exists, "save " + path.name, 120)
+            private(path)
+
+    def settings(self, mode="set"):
+        self.menu("Logic Pro", "설정", "일반…", global_action=True)
+        w = self.dialog(title="설정")
+        keep = "현재 프로젝트를 계속 열어두기"
+        try:
+            time.sleep(0.42)
+            if not self.find(w, "PopUpButton", ident="_NS:844"):
+                self.press(self.get(w, "RadioButton", "프로젝트 제반"), w)
+            e = self.get(w, "PopUpButton", ident="_NS:844")
+            v = self.v(e, "Value")
+            ensure(isinstance(v, str) and v, "opening preference")
+            if mode == "set":
+                ensure(self.policy is None, "already opened settings")
+                self.policy = self.preferences.remember("policy", v, keep)
+                self.log("policy", dict(value=v))
+                self.popup(w, e, keep)
+            elif mode == "restore":
+                ensure(v in (self.policy, keep), "preference changed outside session")
+                self.popup(w, e, self.policy)
+            else:
+                ensure(v == self.policy, "project policy not restored")
+        finally:
+            self.close_aux(w)
+
+    def revert_policy(self):
+        if self.policy:
+            if self.policy != "현재 프로젝트를 계속 열어두기":
+                self.settings("restore")
+                self.settings("verify")
+            self.preferences.clear("policy", self.policy)
+            self.policy = None
+            note("opening preference restored")
+
+    def save_as(self, path, collect=False):
+        private(path)
+        ensure(not path.exists() and path.suffix == ".logicx", "fresh package")
+        self.menu("파일", "별도 저장…")
+        self.panel(path, "저장", package=True, collect=collect)
+
+        def saved():
+            w = self.front()
+            if (
+                self.fresh(w)
+                and self.same(w, self.own)
+                and self.doc(w) == path
+                and self.v(w, "Main")
+                and self.dirty(w) == 0
+            ):
+                return w
+
+        self.own = wait(saved, "package identity and saved state", 80)
+        self.path = path
+        self.project()
+        self.log("saved", dict(project=path.name, collect=collect))
+        note("saved", self.path.name)
+
+    def restore_collection(self):
+        if self.collection is not None:
+            self.project()
+            stamp = str(time.time_ns())
+            if self.collection != 1:
+                self.save_as(self.root / ("Session Preferences " + stamp + ".logicx"), "restore")
+            self.menu("파일", "별도 저장…")
+            self.panel(
+                self.root / ("OptionsCheck" + stamp + ".logicx"), "저장", package=True, collect="verify"
+            )
+            note("Sampler option restored")
+
+    def create(self, src):
+        src = private(src)
+        ensure(src.is_file() and sha(src) == self.meta["digest"], "MIDI source changed")
+        ensure(not self.own and not self.path and self.policy, "fresh start")
+        self.menu("파일", "신규", global_action=True)
+
+        def fresh():
+            w = self.front()
+            if self.fresh(w) and (
+                self.v(w, "Identifier") == "newProjectDialog" or self.find(w, "Sheet", "새로운 트랙", depth=1)
+            ):
+                return w
+
+        w = wait(fresh, "empty project", 32)
+        if self.v(w, "Identifier") == "newProjectDialog":
+            ensure(
+                any(
+                    self.v(e, "Value") == "비어 있는 프로젝트 생성"
+                    for e in self.find(w, "StaticText", depth=3)
+                ),
+                "empty template",
+            )
+            self.press(self.get(w, "Button", "선택"), w)
+            wait(lambda: self.done(w), "template closed")
+            w = wait(fresh, "new instrument", 30)
+        ensure(
+            re.fullmatch(r"무제(?: \d+)? - 트랙", self.v(w, "Title"))
+            and self.v(w, "Document") not in self.prevdocs,
+            "new project identity",
+        )
+        self.own = w
+        self.path = self.doc(w)
+        self.created = True
+        sheet = self.get(w, "Sheet", "새로운 트랙", depth=1)
+
+        def midi():
+            return one(
+                [
+                    g
+                    for g in self.find(sheet, "Group")
+                    if (self.v(g, "Description") or "").startswith("MIDI,")
+                ],
+                "the instrument pane",
+            )
+
+        rb = self.get(midi(), "RadioButton", "소프트웨어 악기")
+        ensure(self.v(rb, "Value") in (0, 1), "MIDI radio unreadable")
+        if self.v(rb, "Value") == 0:
+            self.press(rb, w)
+        wait(lambda: self.v(midi(), "Description") == "MIDI, 소프트웨어 악기, 선택됨", "software")
+        self.get(sheet, "PopUpButton", "기본 패치")
+        self.get(sheet, "PopUpButton", "Stereo Output")
+        ensure(str(self.v(self.get(sheet, "TextField", ident="_NS:601"), "Value")) == "1", "one track")
+        self.press(self.get(sheet, "Button", "생성"), w)
+        wait(lambda: not self.find(w, "Sheet", depth=1), "track ready")
+        time.sleep(1.3)
+        self.menu("파일", "가져오기", "MIDI 파일…")
+        self.panel(src, "가져오기", opening=True)
+        time.sleep(0.8)
+        if self.front() and not self.same(self.front(), w):
+            alert = self.dialog(title="경고")
+            ensure(
+                any(
+                    self.v(t, "Value") == "템포 정보도 가져오겠습니까?"
+                    for t in self.find(alert, "StaticText")
+                ),
+                "unexpected alert",
+            )
+            self.press(self.get(alert, "Button", "템포 가져오기"), alert)
+        wait(self.in_project, "imported", 45)
+        time.sleep(3)
+        ensure(sha(src) == self.meta["digest"], "input changed")
+        self.revert_policy()
+        note("imported", src.name)
+        self.inventory()
+
+    def reopen(self, path):
+        private(path)
+        ensure(
+            path.suffix == ".logicx"
+            and path.is_dir()
+            and not self.own
+            and self.policy
+            and path not in [self.doc(w) for w in self.windows()],
+            "new separate copy only",
+        )
+        self.active()
+        self.opening = path
+        subprocess.run(["open", "-b", "com.apple.logic10", str(path)], check=True, timeout=15)
+
+        def ready():
+            try:
+                w = self.front()
+                if self.fresh(w) and self.doc(w) == path and self.v(w, "Main"):
+                    return w
+            except RuntimeError as error:
+                if not str(error).endswith("-25202"):
+                    raise
+
+        self.own = wait(ready, "reopen", 65)
+        self.path = path
+        self.opening = None
+        time.sleep(2)
+        self.project()
+        self.revert_policy()
+        self.inventory()
+        note("reopened", path.name)
+
+    def close(self):
+        w = self.project()
+        ensure(
+            self.path and base in self.path.parents and self.path.suffix == ".logicx",
+            "only close own saved package",
+        )
+        p = self.path
+        self.menu("파일", "프로젝트 닫기")
+
+        def closed():
+            if self.done(w):
+                return True
+            f = self.front()
+            if self.fresh(f) and "경고" in [self.v(f, "Title"), self.v(f, "Description")]:
+                return f
+
+        r = wait(closed, "project close", 28)
+        if r is not True:
+            texts = [self.v(t, "Value") or "" for t in self.find(r, "StaticText")]
+            self.at(r)
+            prior = [unquote(urlsplit(u).path) for u in self.prevdocs]
+            ensure(p == self.doc(w) and matches(p, texts, prior), "not our discard panel")
+            self.press(self.get(r, "Button", "저장하지 않음"), r)
+            wait(lambda: self.done(w), "discard own transient settings")
+
+        def confirmed():
+            for v in self.windows():
+                if self.same(w, v):
+                    return False
+                role = self.v(v, "Subrole")
+                if role not in ("AXStandardWindow", "AXDialog", "AXSystemDialog", "AXFloatingWindow"):
+                    return False
+                if role == "AXStandardWindow" and self.doc(v) in (None, p):
+                    return False
+            return True
+
+        wait(confirmed, "close readback", 15)
+        self.own = None
+        self.path = None
+        self.log("closed", p.name)
+        note("closed", p.name)
+
+
+class Session(UI):
+    def log(self, event, payload):
+        with (self.root / "session.jsonl").open("a") as out:
+            out.write(
+                json.dumps(dict(time=time.time(), event=event, payload=payload), ensure_ascii=False) + "\n"
+            )
+
+    def track_groups(self):
+        main = self.get(self.project(), "Group", "트랙", depth=1)
+        return self.get(main, "Group", "트랙 헤더"), self.get(main, "Group", "트랙 콘텐츠")
+
+    def rows(self):
+        ht, ct = self.track_groups()
+        return self.find(ht, "LayoutItem", depth=1), self.find(ct, "LayoutArea", depth=1)
+
+    def inventory(self):
+        rows, areas = self.rows()
+        items = []
+        for idx, r in enumerate(rows):
+            group = areas[idx] if idx < len(areas) else None
+            regs = self.find(group, "LayoutItem", depth=1) if group else []
+            items.append(
+                [
+                    self.v(r, "Description"),
+                    self.v(group, "Description") if group else None,
+                    [self.v(e, "Description") for e in regs],
+                ]
+            )
+        note("inventory", len(rows), len(areas), items)
+        self.log("inventory", items)
+
+    def mapping(self, check_all=True):
+        rows, areas = self.rows()
+        result = {}
+        used = set()
+        for a in areas:
+            for e in self.find(a, "LayoutItem", depth=1):
+                desc = self.v(e, "Description") or ""
+                name = desc.split(",")[0].strip()
+                ensure(
+                    name in self.meta["lanes"] and name not in result,
+                    "unrecognized or duplicate region " + name,
+                )
+                rd = self.v(a, "Description")
+                matches = [
+                    (i, r) for i, r in enumerate(rows) if self.v(r, "Description") == rd and i not in used
+                ]
+                if len(matches) > 1:
+                    z = self.v(a, "Position")
+                    h = self.v(a, "Size")
+                    matches = [
+                        (i, r)
+                        for i, r in matches
+                        if abs(
+                            (self.v(r, "Position")["y"] + self.v(r, "Size")["h"] / 2) - (z["y"] + h["h"] / 2)
+                        )
+                        < 3
+                    ]
+                i, row = one(matches, "owned row " + name)
+                ensure(self.v(self.get(row, "CheckBox", "솔로"), "Value") == 0, "solo active or not measured")
+                used.add(i)
+                result[name] = (row, e)
+        if check_all:
+            ensure(
+                result.keys() == self.meta["lanes"].keys(),
+                "incomplete lane coverage: " + str(list(result.keys())),
+            )
+        return result
+
+    def export(self, label):
+        path = private(self.root / (label + ".mid"))
+        ensure(not os.path.lexists(path), "existing export")
+        self.menu("파일", "내보내기", "모든 MIDI 트랙을 MIDI 파일로…")
+        self.panel(path, "저장")
+        time.sleep(0.5)
+        self.project()
+        _, report = midi.verify(self.score, data(path))
+        self.log("export", report)
+        return report
+
+    def focus(self, lane):
+        row, reg = self.mapping()[lane]
+        w = self.project()
+        self.click(w, self.get(row, "RadioButton", "포커스 있음"))
+        row, reg = self.mapping()[lane]
+        ensure(self.v(self.get(row, "RadioButton", "포커스 있음"), "Value") == 1, "focus " + lane)
+        for name, (r, e) in self.mapping().items():
+            if bool(self.v(e, "Selected")) != (lane == name):
+                self.set(e, lane == name, w, "Selected")
+        ensure(
+            all(bool(self.v(e, "Selected")) == (name == lane) for name, (r, e) in self.mapping().items()),
+            "selection " + lane,
+        )
+
+    def mute_state(self):
+        values = {}
+        for k, (row, e) in self.mapping().items():
+            val = self.v(self.get(row, "CheckBox", "음소거"), "Value")
+            ensure(
+                val in (0, 1) and ("음소거" in self.v(e, "Description")) == bool(val),
+                "header / MIDI disagree " + k,
+            )
+            values[k] = bool(val)
+        return values
+
+    def set_mutes(self, targets):
+        ensure(set(targets) == set(self.meta["lanes"]), "complete mute set")
+        current = self.mute_state()
+        for k, m in targets.items():
+            if bool(m) == current[k]:
+                continue
+            row, reg = self.mapping()[k]
+            button = self.get(row, "CheckBox", "음소거")
+            ensure(bool(self.v(button, "Value")) == current[k], "concurrent mute")
+            self.click(self.project(), button)
+            current[k] = bool(m)
+            ensure(self.mute_state() == current, "unexpected mute change " + k)
+        ensure(self.mute_state() == targets, "mute final")
+
+    def select_all(self):
+        w = self.project()
+        group = self.get(w, "Toolbar", depth=1)
+        cycle = self.get(group, "CheckBox", ident="controlBar/cycleButton")
+        ensure(self.v(cycle, "Value") in (0, 1), "cycle state missing")
+        if self.v(cycle, "Value"):
+            self.click(w, cycle)
+        ensure(self.v(cycle, "Value") == 0, "cycle active or missing")
+        a = self.mapping()
+        if not all(self.v(e, "Selected") for r, e in a.values()):
+            for r, e in a.values():
+                if not self.v(e, "Selected"):
+                    self.set(e, True, w, "Selected")
+        ensure(all(self.v(e, "Selected") for r, e in self.mapping().values()), "select all regions")
+
+    def render_dialog(self):
+        self.select_all()
+        self.menu("파일", "바운스", "프로젝트 또는 섹션…")
+        d = self.dialog(ident="_NS:1217")
+        time.sleep(0.38)
+        return d
+
+    def configure(self, w, mode):
+        def e(role, key):
+            return self.get(w, role, ident="_NS:" + key)
+
+        table = self.get(w, "Table")
+        destinations = {}
+        for row in self.kids(table, "Rows"):
+            flag = self.get(row, "CheckBox", ident="enable")
+            name = self.v(flag, "Description")
+            destinations[name] = self.v(flag, "Value")
+            if name == "비압축":
+                ensure(self.v(row, "Selected"), "no PCM panel")
+        ensure(
+            destinations == {"비압축": 1, "MP3": 0, "M4A": 0, "CD/DVD에 굽기": 0},
+            "destinations " + str(destinations),
+        )
+        for k, x in {"911": 0, "731": 0, "739": 0, "277": 0, "30": 0, "44": 1}.items():
+            ensure(self.v(e("CheckBox", k), "Value") == x, "bounce option " + k)
+        positions = []
+        for g in self.find(w, "Group", depth=1):
+            t = self.v(g, "Value")
+            if isinstance(t, str) and len(t.split()) == 4:
+                positions.append(t.split())
+        end = str(self.meta["clock"].get("bars", self.meta["clock"]["endtick"] // 3840) + 1)
+        ensure(
+            positions == [["1", "1", "1", "1"], [end, "1", "1", "1"]],
+            "expected 1 to " + end + " observed " + str(positions),
+        )
+        required = {
+            "773": "WAVE",
+            "812": "24비트",
+            "837": "44.1kHz",
+            "894": "인터리브",
+            "746": "없음",
+            "295": "오프라인",
+            "710": "끔",
+        }
+        actual = {k: self.v(e("PopUpButton", k), "Value") for k in required}
+        if mode == "range":
+            self.log("range only", dict(options=actual, region=positions))
+            note("observed bounce interval", positions, actual)
+            return
+        if mode == "verify":
+            ensure(actual == self.output, "output restore failed " + str(actual))
+            return
+        if self.output is None:
+            ensure(
+                mode == "render" and all(isinstance(z, str) and z for z in actual.values()),
+                "output not readable",
+            )
+            self.output = self.preferences.remember("output", actual, required)
+            self.log("bounce before", actual)
+        want = required if mode == "render" else self.output
+        for k, val in want.items():
+            ensure(actual[k] in (self.output[k], required[k]), "output changed " + k)
+            self.popup(w, e("PopUpButton", k), val)
+        ensure(all(self.v(e("PopUpButton", k), "Value") == val for k, val in want.items()), "PCM contract")
+        self.log("format", dict(options=want, region=positions))
+
+    def bounce(self, name, mode="render"):
+        check_lock()
+        path = private(self.root / (name + ".wav"))
+        ensure(not path.exists(), "occupied render")
+        before = self.mute_state()
+        note("render request", name, [k for k, v in before.items() if not v])
+        start = time.time()
+        w = self.render_dialog()
+        try:
+            self.configure(w, mode)
+        except BaseException:
+            self.press(self.get(w, "Button", "취소"), w)
+            wait(self.in_project, "bounce dialog closed")
+            raise
+        self.press(self.get(w, "Button", "확인"), w)
+        self.log("request", dict(name=name, mutes=before, mode=mode))
+        self.output_committed = True
+        self.panel(path, "바운스")
+        return self.read_render(name, before, start, mode)
+
+    def read_render(self, name, before, start, mode="render"):
+        import soundfile as sf
+        import numpy as np
+
+        path = private(self.root / (name + ".wav"))
+        expected = round(self.meta["clock"]["end"] * 44100)
+        wait(
+            lambda: path.stat().st_size >= max(30, (expected - 100) * 6),
+            "writing PCM",
+            max(150, self.meta["clock"]["end"] * 3),
+            0.45,
+        )
+        wait(self.in_project, "render return", 80)
+        time.sleep(0.55)
+        size = path.stat().st_size
+        m = sf.info(path)
+        peak = 0.0
+        eng = 0
+        rails = 0
+        for x in sf.blocks(str(path), blocksize=65536, dtype="float64"):
+            peak = max(peak, np.abs(x).max())
+            eng += np.sum(x * x)
+            rails += np.count_nonzero((x >= 1 - 2**-23) | (x <= -1))
+        result = dict(
+            name=name,
+            seconds=round(time.time() - start, 2),
+            frames=m.frames,
+            expected=expected,
+            peak=float(peak),
+            rails=int(rails),
+            rms=float((eng / (m.frames * 2)) ** 0.5),
+            subtype=m.subtype,
+            channels=m.channels,
+            rate=m.samplerate,
+            sha256=sha(path),
+            mutes=before,
+        )
+        self.log("bounce", result)
+        note(
+            "render",
+            name,
+            "frames",
+            m.frames,
+            expected,
+            "peak",
+            round(float(peak), 6),
+            "rails",
+            rails,
+            "sec",
+            result["seconds"],
+        )
+        ensure(
+            m.channels == 2
+            and m.format.startswith("WAV")
+            and m.samplerate == 44100
+            and m.subtype.startswith("PCM_")
+            and path.stat().st_size == size,
+            "format mismatch",
+        )
+        if mode == "render":
+            ensure(
+                abs(m.frames - expected) <= max(7, len(self.meta["clock"]["tempi"]) * 2)
+                and m.subtype == "PCM_24",
+                "unverified frames",
+            )
+            ensure(before == self.mute_state(), "mutes changed")
+        return result
+
+    def restore_output(self):
+        if self.output:
+            if getattr(self, "output_committed", False) and (
+                self.output["295"] != "오프라인" or self.output["710"] != "끔"
+            ):
+                self.bounce("reset-" + str(time.time_ns()), "restore")
+            w = self.render_dialog()
+            try:
+                self.configure(w, "verify")
+            finally:
+                self.press(self.get(w, "Button", "취소"), w)
+                wait(self.in_project, "restore dialog closed")
+            self.preferences.clear("output", self.output)
+            self.output = None
+            self.output_committed = False
+            self.log("output restored", True)
+            note("output restored")

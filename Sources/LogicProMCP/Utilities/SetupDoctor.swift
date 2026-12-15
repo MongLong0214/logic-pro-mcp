@@ -318,6 +318,7 @@ enum SetupDoctor {
         var logicApps: () -> [LogicAppInfo] = { SetupDoctor.productionLogicApps() }
         var shareDirProbe: () -> ShareDirProbe = { SetupDoctor.productionShareDirProbe() }
         var readClaudeDesktopRegistration: () -> ClaudeRegistration = { SetupDoctor.readProductionClaudeDesktopRegistration() }
+        var bindingHistory: MIDIKeyCommandBindingHistory? = nil
         var keyCommandsPresetStaged: () -> Bool = { SetupDoctor.productionKeyCommandsPresetStaged() }
         var mcuPortReferenceProbe: () -> MCUPortReferenceProbe = {
             SetupDoctor.productionMCUPortReferenceProbe()
@@ -378,6 +379,7 @@ enum SetupDoctor {
                 SetupDoctor.readProductionClaudeRegistration()
             },
             logicLiveness: { LogicLivenessProbe.live() },
+            bindingHistory: .standard,
             runningExecutableIdentity: TCCResponsibility.executablePath(of: getpid()).flatMap(Runtime.fileIdentity),
             executableIdentity: Runtime.fileIdentity
         )

@@ -8,6 +8,39 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) 
 
 ## [Unreleased]
 
+- No caller-facing changes have landed after the v3.21.0 source candidate.
+
+---
+
+## [3.21.0] — 2026-12-14
+
+Verified on: Logic Pro 13.0 (build 7801), release qualification of the tagged build on one Mac.
+Not verified: Logic Pro 12.x (12.4 not run); Logic Pro in Apple Creator Studio.
+
+- Every tool now carries a title and behaviour annotations (read-only, destructive, idempotent) derived from the command registry (#1689).
+- `logic_tracks rename` accepts names through 511 UTF-8 bytes in all ten interface languages: 511 ASCII characters, or 170 three-byte Hangul or Han characters plus one ASCII character. Longer names are refused before any write instead of being cut by Logic (#1692, #1831).
+- MIDI input contracts (#1692): `send_chord` takes 1–128 notes, `duration_ms` accepts 0, `send_pitch_bend` accepts `signed_value`, and every note-on a chord sent gets its note-off on failure or cancellation. Chord, duration and pitch-bend bytes are checked at a CoreMIDI receiver in tests.
+- `logic_transport` adds `rewind_continuous` and `fast_forward_continuous`, ended by a verified `stop` (#1692). `goto_bar` accepts bars up to the measured project end of 43201, and generated MIDI files refuse bars that do not fit.
+- `logic_edit duplicate` takes `scope`: `selection` (default) or `all_regions`, which first verifies that the whole arrangement is in view and then checks each copy (#1692).
+- `logic_edit rename_region` renames a region addressed by track and start bar, verified on the edited element (#1588).
+- Track stacks: read, create and flatten folder and summing stacks, with membership re-read after every write (#1687).
+- `logic_tracks set_input_monitoring` sets one track's input monitoring and verifies it from the track header, reporting any other track Logic changed (#1693).
+- `remove_plugin` empties one occupied Audio FX slot and is the verified inverse of `insert_plugin`. `insert_plugin` for a send effect is checked on the receiving Mixer strip for that bus (#1618).
+- `set_bypass_verified` bypasses one exact insert on one exact strip, verified by readback (#1694).
+- `get_param_verified` reads Tape Delay, Overdrive, ChromaVerb, Space Designer, Stereo Delay and Compressor Mix parameters from occupied inserts (#1430, #299). A parameter read closes the editor it opened on every failure path. Third-party plug-in reads require existing Controls.
+- `insert_plugin` resolves the channel configuration (Mono, Stereo, Mono->Stereo) through the locale label sets (#1708), closes editors on strips whose name is not unique (#1713), and Sample Delay inserts no longer roll back (#1417).
+- The Mixer reports each strip's pan mode: pan or balance, stereo pan, or binaural (#1571).
+- `logic_system dialog_state` and `dialog_respond` read and answer the exact open dialog. Button roles come from Accessibility, and a destructive answer needs confirmation (#1696).
+- The System Overload alert is named in all ten interface languages, and writes go ahead once it is dismissed (#1602).
+- Bounce to PCM takes an explicit format and checks it against the exported file header (#1695).
+- Metronome and Cycle toggles try the MCU control surface before a foreground key command and verify the observed toggle. The 11 mapped MIDI Key Commands can be checked in one owned window (#1516).
+- Routing writes refuse split bus or receiver identities, conflicting Aux inputs and stale Aux ownership before approving a send or reusing a bus (#291, #967).
+- `set_volume` is faster: header reads are batched and reused while unchanged, fader steps use the read taken after each step, and background polling yields to user operations (#1606).
+- Document reads no longer relaunch a Logic that was quit (#1705). `arm_only` refuses a missing target before disarming any track. Mute, solo and arm restore the track selection after a keyboard fallback (#1598). `set_tempo` rescans an incomplete post-write dialog scan before refusing. The `set_color` refusal names the measured Logic 13 reason (#1686).
+- A Linux listing build serves the macOS server's exact tool catalog for directory inspection, with `glama.json` (#1690).
+- Downloaded release packages are verified against a pinned tag object (#816), and every signed release slice is checked against its designated requirement (#1655).
+- The offline bounce verifier checks complete render sets, note removal, part isolation, PCM integrity and restoration of the working copy (#1755).
+- The experimental [score rebuild command](docs/score-rebuild.md) prepares editable instrumental parts and Sampler banks from a local mix, aligned WAV stems and optional MIDI. Batch runs record failures per song and reuse verified intermediate files.
 - Reusable instrument models generate fresh 24-bit samples and a two-layer Sampler fixture from bounded parameters. The offline verifier checks each sample and zone against a deterministic rebuild (#1753).
 - Offline package checks create separate Logic project revisions and verify asset hashes, strip identity, Sampler diagnostics and reopen evidence (#1754).
 - The offline score tools estimate a conductor map from aligned local audio and an existing Logic MIDI export. They preserve the source note and control streams and report uncertain meter or pitch conflicts (#1752).

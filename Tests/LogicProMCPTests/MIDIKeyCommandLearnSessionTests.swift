@@ -30,12 +30,19 @@ final class MIDILearnFixture: @unchecked Sendable {
         let learn = builder.element(7)
         let extra = builder.element(8)
         builder.setRole(window, kAXWindowRole as String)
-        builder.setRole(header, kAXStaticTextRole as String)
-        builder.setAttribute(header, kAXValueAttribute as String, "Control Surface")
+        let group = builder.element(9)
+        let nameCell = builder.element(10)
+        let valueCell = builder.element(11)
+        builder.setRole(group, kAXGroupRole as String)
+        builder.setRole(nameCell, kAXCellRole as String)
+        builder.setRole(valueCell, kAXCellRole as String)
+        builder.setRole(header, kAXButtonRole as String)
+        builder.setAttribute(header, kAXSubroleAttribute as String, "AXSortButton")
+        builder.setAttribute(header, kAXTitleAttribute as String, "Control Surface")
         builder.setFrame(header, x: 500, y: 10, width: 180, height: 18)
         builder.setRole(outline, kAXOutlineRole as String)
         builder.setRole(row, kAXRowRole as String)
-        builder.setRole(command, kAXTextFieldRole as String)
+        builder.setRole(command, kAXStaticTextRole as String)
         builder.setAttribute(command, kAXValueAttribute as String, entry.commandName)
         builder.setFrame(command, x: 20, y: 100, width: 300, height: 18)
         builder.setRole(assignment, kAXStaticTextRole as String)
@@ -48,19 +55,23 @@ final class MIDILearnFixture: @unchecked Sendable {
                              fault == .wrongButton ? "Learn by Key Label" : "Learn New Assignment")
         builder.setAttribute(learn, kAXEnabledAttribute as String, fault != .disabled)
         builder.setAttribute(learn, kAXValueAttribute as String, fault == .alreadyArmed ? 1 : 0)
-        builder.setChildren(window, [header, outline, learn])
-        builder.setChildren(outline, [row])
-        builder.setChildren(row, [command, assignment])
+        builder.setChildren(window, [outline, learn])
+        builder.setChildren(outline, [row, group])
+        builder.setChildren(group, [header])
+        builder.setChildren(nameCell, [command])
+        builder.setChildren(valueCell, [assignment])
+        builder.setChildren(row, [nameCell, valueCell])
         if fault == .foreignRow {
             builder.setRole(extra, kAXRowRole as String)
-            builder.setChildren(outline, [row, extra])
-            builder.setChildren(row, [command])
-            builder.setChildren(extra, [assignment])
+            builder.setChildren(outline, [row, extra, group])
+            builder.setChildren(row, [nameCell])
+            builder.setRole(builder.element(12), kAXCellRole as String)
+            builder.setChildren(extra, [builder.element(12), valueCell])
         }
         if fault == .duplicateLearn {
             builder.setRole(extra, kAXCheckBoxRole as String)
             builder.setAttribute(extra, kAXTitleAttribute as String, "Learn New Assignment")
-            builder.setChildren(window, [header, outline, learn, extra])
+            builder.setChildren(window, [outline, learn, extra])
         }
         let ax = builder.makeAXRuntime(
             setAttributeHandler: { [self] element, key, value in
@@ -77,12 +88,15 @@ final class MIDILearnFixture: @unchecked Sendable {
                 presses += 1
                 if fault != .neverArmed && !(fault == .staysArmed && armed) { armed.toggle() }
                 builder.setAttribute(learn, kAXValueAttribute as String, armed ? 1 : 0)
+                if armed && fault == .none {
+                    builder.setAttribute(assignment, kAXValueAttribute as String, "1")
+                }
                 if fault == .armConflict {
                     builder.setAttribute(assignment, kAXValueAttribute as String, "CC 42 (127)")
                 }
                 if fault == .sheet {
                     builder.setRole(extra, kAXSheetRole as String)
-                    builder.setChildren(window, [header, outline, learn, extra])
+                    builder.setChildren(window, [outline, learn, extra])
                 }
                 if fault == .lostGate { owned = false }
                 return true
@@ -109,6 +123,17 @@ final class MIDILearnFixture: @unchecked Sendable {
 }
 
 @Suite struct MIDIKeyCommandLearnSessionTests {
+    @Test func refusesOtherCatalogEntriesBeforeSelection() async throws {
+        let fixture = MIDILearnFixture()
+        let entry = try #require(MIDIKeyCommandBindingCatalog.checkEntries.first {
+            $0.operation != "transport.toggle_metronome"
+        })
+        _ = await fixture.run(entry)
+        #expect(fixture.selections == 0)
+        #expect(fixture.presses == 0)
+        #expect(fixture.sends.isEmpty)
+    }
+
     @Test func sendsCatalogValueOnceAndDisarmsBeforeReturningProof() async throws {
         let fixture = MIDILearnFixture()
         let entry = try #require(MIDIKeyCommandBindingCatalog.entries.first)
@@ -160,6 +185,10 @@ final class MIDILearnFixture: @unchecked Sendable {
     #expect(await !owned.isReady(operation: entry.operation))
     await #expect(throws: CancellationError.self) {
         try await owned.sendLearnValue([0xBF, 98, 0], entry: entry) { true }
+    }
+    let other = try #require(MIDIKeyCommandBindingCatalog.checkEntries.first { $0 != entry })
+    await #expect(throws: CancellationError.self) {
+        try await owned.sendLearnValue([0xBF, other.cc, 127], entry: other) { true }
     }
     await router.register(MIDIKeyCommandsChannel(transport: MockKeyCmdTransport()))
     await #expect(throws: CancellationError.self) {

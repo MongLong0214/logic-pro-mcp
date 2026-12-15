@@ -106,7 +106,7 @@ private struct TrackSortAXFixture: @unchecked Sendable {
     enum Drift: Sendable {
         case stackDuringNames, stackDuringSecondPoll, retitle, disable, replace, rename
         case missingRole, malformedRole, missingRoleAfterPress, malformedRoleAfterPress
-        case hiddenStack, disabledAtLookup, scrollable, competingRail, transientWindowFailure
+        case recycledStack, recycledName, hiddenStack, disabledAtLookup, scrollable, competingRail, transientWindowFailure
         case stackDuringVisibility, stackDuringSecondVisibility, documentAfterPress, duplicateAfterPress
         case recordingDuringNames
         /// After every shape check of one census, before its closing document read.
@@ -440,6 +440,13 @@ private struct TrackSortAXFixture: @unchecked Sendable {
                     return true
                 }
                 guard drift != .scrollable, let number = value as? NSNumber else { return false }
+                if drift == .recycledStack {
+                    // A virtual rail reuses the very same handles at either end.
+                    builder.setChildren(headers[0], number.doubleValue == 0 ? [disclosure] : [])
+                }
+                if drift == .recycledName {
+                    builder.setAttribute(headers[0], kAXTitleAttribute as String, number.doubleValue == 0 ? "Other" : names[0])
+                }
                 probe.scrollValue = number.doubleValue
                 probe.scrollWrites += 1
                 if number.doubleValue == 0 { probe.walks += 1; probe.previousVisible = [] }
@@ -947,7 +954,7 @@ struct Issue448TrackSortVerifiedTests {
                     let dependencies = HandlerDependencies(router: router, cache: cache, targetRegistry: registry,
                         poller: StatePoller(axChannel: AccessibilityChannel(), cache: cache, runtime: .init(hasVisibleWindow: { false })),
                         dialogPresent: { false }, supportBundleExporter: nil, sagaJournal: journal, mutationGate: LogicMutationGate(),
-                        projectFileReader: .unavailable)
+                        projectFileReader: .unavailable, verifiedGate: VerifiedOpGate())
                     if succeeds, composedMode == nil {
                         f.builder.setAttribute(f.initialHeaders[2], kAXTitleAttribute as String, "Later human edit")
                     }
@@ -1002,7 +1009,7 @@ struct Issue448TrackSortVerifiedTests {
                 let dependencies = HandlerDependencies(router: router, cache: cache, targetRegistry: registry,
                     poller: StatePoller(axChannel: AccessibilityChannel(), cache: cache, runtime: .init(hasVisibleWindow: { false })),
                     dialogPresent: { false }, supportBundleExporter: nil, sagaJournal: journal, mutationGate: LogicMutationGate(),
-                    projectFileReader: .unavailable)
+                    projectFileReader: .unavailable, verifiedGate: VerifiedOpGate())
                 let replay = await ApprovedSessionRepair.apply(request: try #require(.parse(params)), dependencies: dependencies)
                 let duplicate = try #require(sharedJSONObject(sharedToolText(replay))?["duplicate"] as? Bool)
                 #expect(duplicate)
@@ -1419,6 +1426,18 @@ struct Issue448TrackSortVerifiedTests {
             let attempted = try #require(body["write_attempted"] as? Bool)
             #expect(!attempted)
         }
+    }
+
+    @Test(arguments: [true, false])
+    func recycledTopRowsRefuseBeforeSort(stack: Bool) throws {
+        let f = TrackSortAXFixture(orderAfterPress: [1, 0, 2], drift: stack ? .recycledStack : .recycledName,
+                                   pageSize: 3, initialScroll: 1)
+        let result = AccessibilityChannel.defaultSortTracks(
+            params: ["criterion": "track_name", "expected_order_json": f.expectedOrderJSON], runtime: f.runtime)
+        let body = try #require(sharedJSONObject(result.message))
+        #expect(body["state"] as? String == "C")
+        #expect(f.actionProbe.pressCount == 0)
+        #expect(f.actionProbe.scrollValue == 1)
     }
 
     private static let longSessions: [(count: Int, page: Int, virtualized: Bool, scroll: Double)] = [

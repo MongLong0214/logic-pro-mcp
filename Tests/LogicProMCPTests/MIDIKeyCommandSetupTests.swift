@@ -23,9 +23,9 @@ private func midiSetupRuntime(
     permitsMutation: @escaping @Sendable () -> Bool = { true }
 ) -> MIDIKeyCommandSetup.Runtime {
     MIDIKeyCommandSetup.Runtime(
-        inspect: { _ in
+        inspect: { entries in
             await probe.inspected()
-            return .inspected(inspection)
+            return .inspected(entries.map { _ in inspection })
         },
         learn: { entry in
             await probe.learned()
@@ -64,7 +64,9 @@ private func midiSetupRuntime(
 
     let outcome = await MIDIKeyCommandSetup.run(consent: true, mode: .check, runtime: runtime)
 
-    #expect(outcome == .checked(.matchingLabelUnverifiedSource))
+    #expect(outcome == .checked(MIDIKeyCommandBindingCatalog.checkEntries.map {
+        .init(operation: $0.operation, inspection: .matchingLabelUnverifiedSource)
+    }))
     #expect(await probe.inspections == 1)
     #expect(await probe.learns == 0)
     #expect(await probe.verifications == 0)
@@ -150,6 +152,28 @@ private func midiSetupRuntime(
     #expect(!writeAttempted)
 }
 
+@Test func midiSetupDispatcherRefusesDuplicateOperationsWithoutPublishingPartialResults() async throws {
+    let result = await SystemDispatcher.handle(
+        command: "setup_midi_key_commands",
+        params: ["consent": .string("true"), "mode": .string("check")],
+        router: ChannelRouter(),
+        cache: StateCache(),
+        midiKeyCommandSetup: { _, _ in
+            .checked([
+                .init(operation: "edit.undo", inspection: .matchingLabelUnverifiedSource),
+                .init(operation: "edit.undo", inspection: .conflicting),
+            ])
+        }
+    )
+    let body = try #require(sharedJSONObject(sharedToolText(result)))
+    #expect(body["state"] as? String == "C")
+    #expect(body["stage"] as? String == "duplicate_operation")
+    #expect(body["inspections"] == nil)
+    #expect(body["bound_operations"] == nil)
+    let attempted = try #require(body["write_attempted"] as? Bool)
+    #expect(!attempted)
+}
+
 @Test func midiSetupDispatcherKeepsMatchingLabelSourceUnverified() async throws {
     let result = await SystemDispatcher.handle(
         command: "setup_midi_key_commands",
@@ -159,7 +183,11 @@ private func midiSetupRuntime(
         midiKeyCommandSetup: { consent, mode in
             #expect(consent)
             #expect(mode == .check)
-            return .checked(.matchingLabelUnverifiedSource)
+            return .checked([
+                .init(operation: "transport.toggle_metronome", inspection: .matchingLabelUnverifiedSource),
+                .init(operation: "transport.toggle_cycle", inspection: .conflicting),
+                .init(operation: "edit.undo", inspection: .missing),
+            ])
         }
     )
     let body = try #require(sharedJSONObject(sharedToolText(result)))
@@ -177,6 +205,10 @@ private func midiSetupRuntime(
     #expect(!configurationWriteAttempted)
     #expect(cleanupConfirmed)
     #expect(body["bound_operations"] as? [String] == [])
+    #expect(body["catalog_count"] as? Int == 3)
+    #expect(body["conflicting_operations"] as? [String] == ["transport.toggle_cycle"])
+    #expect(body["missing_operations"] as? [String] == ["edit.undo"])
+    #expect((body["inspections"] as? [String: String])?["edit.undo"] == "missing")
     #expect(body["source_unverified_operations"] as? [String] == ["transport.toggle_metronome"])
 }
 
@@ -593,4 +625,16 @@ func midiSetupApplyDoesNotPublishRoutingAuthority(conflict: Bool) async throws {
     }
     let field = conflict ? "conflicting_operations" : "source_unverified_operations"
     #expect(body[field] as? [String] == ["transport.toggle_metronome"])
+}
+
+@Test func midiSetupRejectsPartialCatalogReadback() async {
+    let runtime = MIDIKeyCommandSetup.Runtime(
+        inspect: { _ in .inspected([.missing]) },
+        learn: { _ in .conflict(cleanupConfirmed: true, writeAttempted: false) },
+        verifyBackgroundExecution: { _ in .verifiedAndRestored },
+        recordVerifiedIfOwned: { _ in true },
+        permitsMutation: { true }
+    )
+    let outcome = await MIDIKeyCommandSetup.run(consent: true, mode: .check, runtime: runtime)
+    #expect(outcome == .failed(stage: "incomplete_catalog", cleanupConfirmed: true, writeAttempted: false))
 }

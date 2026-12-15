@@ -1,0 +1,224 @@
+"""Discover instruments from filenames, without song templates or known-take hashes."""
+from collections import defaultdict, deque
+from dataclasses import dataclass
+import io
+import math
+from pathlib import Path
+import re
+import unicodedata
+
+import mido
+import numpy as np
+from scipy.signal import resample_poly
+import soundfile as sf
+
+from .notes import Note
+from .storage import check_dir, data, digest, display, key, reading, regular, require, Refuse
+
+VOCAL = re.compile(r"(?:^|[\W_])(?:vocal(?:s|ise)?|vox|voice(?:s)?|singing|rap|choir|"
+                   r"bgv|acapella|a\s*cappella|whispers?|보컬|목소리|코러스)(?:$|[\W_])", re.I)
+FAMILIES = (
+    ("percussion", r"percussions?|percs?|shaker|maracas|tambourine|congas?|bongos?|handclaps?|퍼커션|타악기"),
+    ("drums", r"drums?|drumkit|kick|snare|tom|hi[ -]?hats?|hats?|cymbals?|kit|드럼"),
+    ("bass", r"bass|contrabass|subbass|베이스"),
+    ("guitar", r"guitar|gtr|fret|ukulele|banjo|mandolin|기타"),
+    ("keyboard", r"keyboards?|keys|piano|organ|ep|rhodes|clav|harpsichord|건반|피아노"),
+    ("brass", r"brass|horns?|sax(?:ophone)?|trumpet|trombone|winds?|woodwinds?|flute|관악기"),
+    ("strings", r"strings?|violin|viola|fiddle|cello|harp|현악기"),
+    ("synth", r"synth(?:esizer)?s?|pads?|leads?|arps?|신스"),
+    ("effects", r"effects?|sfx|fx|tape|echo(?:es)?|delay|ambience|noise|rain|reverb|효과음"),
+)
+
+
+def label(path):
+    name = re.sub(r"^\s*\d+[\s._-]+", "", path.stem)
+    return display(re.sub(r"[_]+", " ", name))
+
+
+def family(name):
+    for role, keywords in FAMILIES:
+        if re.search(r"(?:^|[\W_])(?:" + keywords + r")(?:$|[\W_])", name, re.I):
+            return role
+    return "instrument"
+
+
+def normalized(text):
+    return " ".join(re.findall(r"[^\W_]+", unicodedata.normalize("NFKC", text).casefold()))
+
+
+@dataclass(frozen=True)
+class File:
+    path: Path
+    sha: str
+    frames: int = 0
+    rate: int = 0
+    channels: int = 0
+    peak: float = 0.
+
+    @property
+    def seconds(self):
+        return self.frames / self.rate
+
+
+@dataclass(frozen=True)
+class Part:
+    name: str
+    role: str
+    clip: File
+    midi: tuple
+
+
+@dataclass(frozen=True)
+class Song:
+    title: str
+    mix: File
+    parts: tuple
+    excluded: tuple
+    unused: tuple
+    folder: Path
+    digest: str
+
+
+def audio(path):
+    h = digest(path)
+    with reading(path) as fp, sf.SoundFile(fp) as f:
+        require(f.format in ("WAV", "WAVEX", "RF64") and f.channels in (1, 2)
+                and f.subtype in ("PCM_16", "PCM_24", "PCM_32", "FLOAT", "DOUBLE")
+                and 8000 <= f.samplerate <= 192000 and 0 < len(f), "unsupported_audio")
+        frames, peak = 0, 0.
+        for block in f.blocks(blocksize=65536, dtype="float64", always_2d=True):
+            require(np.isfinite(block).all(), "invalid_pcm")
+            frames += len(block)
+            peak = max(peak, float(np.max(np.abs(block))))
+        require(frames == len(f) and peak <= 16, "invalid_pcm")
+        out = File(path, h, frames, f.samplerate, f.channels, peak)
+    require(h == digest(path), "input_changed")
+    return out
+
+
+def decode(source, rate):
+    """Return a stereo copy. The original is read-only even for mono or mixed rates."""
+    with reading(source.path) as fp, sf.SoundFile(fp) as f:
+        require((f.samplerate, f.channels, len(f)) == (source.rate, source.channels, source.frames),
+                "input_changed")
+        require(f.frames * f.channels <= 160_000_000, "recording_too_long")
+        x = f.read(dtype="float32", always_2d=True)
+    require(digest(source.path) == source.sha and np.isfinite(x).all(), "input_changed")
+    if rate != source.rate:
+        g = math.gcd(rate, source.rate)
+        x = resample_poly(x, rate // g, source.rate // g, window=("kaiser", 9.), axis=0)
+        x = x[:round(source.frames * rate / source.rate)]
+    if source.channels == 1:
+        x = np.repeat(x, 2, axis=1)
+    return x
+
+
+def events(source):
+    """Parse supplied alternatives in real time, preserving overlapping voices and tempo events."""
+    raw = data(source.path, 8 << 20)
+    require(digest(source.path) == source.sha, "input_changed")
+    try:
+        smf = mido.MidiFile(file=io.BytesIO(raw), clip=False)
+        require(smf.type in (0, 1) and smf.ticks_per_beat > 0, "unsupported_smf")
+        result = []
+        # A tempo map can be on another track. Note ownership remains per track.
+        ordered = []
+        for lane, track in enumerate(smf.tracks):
+            tick = 0
+            for i, e in enumerate(track):
+                tick += e.time
+                if e.type in ("set_tempo", "note_on", "note_off"):
+                    ordered.append((tick, lane, i, e))
+        now, last, tempo = 0., 0, 500000
+        held = defaultdict(deque)
+        for tick, track, _, e in sorted(ordered):
+            now += mido.tick2second(tick - last, smf.ticks_per_beat, tempo)
+            last = tick
+            if e.type == "set_tempo":
+                require(e.tempo > 0, "invalid_tempo")
+                tempo = e.tempo
+                continue
+            key = track, e.channel, e.note
+            if e.type == "note_on" and e.velocity:
+                held[key].append((now, e.velocity))
+            else:
+                require(held[key], "orphan_release")
+                t, v = held[key].popleft()
+                if now > t:
+                    result.append(Note(t, now, e.note, v))
+        require(not any(held.values()), "missing_release")
+    except (OSError, EOFError, ValueError, KeyError, IndexError, TypeError) as exc:
+        if isinstance(exc, Refuse):
+            raise
+        raise Refuse("invalid_midi") from exc
+    return sorted(result)
+
+
+def _bind(samples, alternatives):
+    routed = defaultdict(list)
+    unused = []
+    for clip in alternatives:
+        target = normalized(label(clip.path))
+        # Exact names win over take numbers, which win over unique family matches.
+        base = re.sub(r"(?: (?:take|ver|version|midi))? \d+$", "", target)
+        by_name = [x for x in samples if normalized(label(x.path)) == target]
+        if not by_name:
+            by_name = [x for x in samples if normalized(label(x.path)) == base]
+        if not by_name and family(base) != "instrument":
+            by_name = [x for x in samples if family(label(x.path)) == family(base)]
+        if len(by_name) == 1:
+            routed[by_name[0].path].append(clip)
+        else:
+            unused.append(clip)
+    return routed, tuple(unused)
+
+
+def _files(folder):
+    return sorted((p for p in folder.iterdir()
+                   if p.suffix.casefold() in (".wav", ".mid", ".midi") and not p.name.startswith(".")),
+                  key=lambda p: (normalized(p.name), p.name))
+
+
+def collect(mix, folder):
+    mix, folder = Path(mix).absolute(), check_dir(folder)
+    require(mix.suffix.casefold() == ".wav", "mix_wav_required")
+    master = audio(mix)
+    require(master.peak > .001, "silent_mix")
+    title = display(mix.stem)
+    samples, excluded, midi = [], [], []
+    names = set()
+    paths = _files(folder)
+    require(len(paths) <= 512, "too_many_files")
+    for p in paths:
+        regular(p)
+        if p == mix:
+            continue
+        name = label(p)
+        require(not p.samefile(mix), "mix_alias")
+        if VOCAL.search(name):
+            excluded.append(File(p, digest(p)))
+        elif p.suffix.casefold() != ".wav":
+            midi.append(File(p, digest(p)))
+        else:
+            require(normalized(name) not in names, "ambiguous_stems")
+            names.add(normalized(name))
+            take = audio(p)
+            require(abs(take.seconds - master.seconds) <= 1 / min(take.rate, master.rate),
+                    "duration_mismatch")
+            samples.append(take)
+    require(samples and any(t.peak > .001 for t in samples), "no_instrumental_audio")
+    routed, unused = _bind(samples, midi)
+    parts = tuple(Part(label(p.path), family(label(p.path)), p, tuple(routed[p.path])) for p in samples)
+    entries = [(v.path.name, v.sha) for v in (master, *samples, *midi, *excluded)]
+    require(paths == _files(folder), "input_changed")
+    return Song(title, master, parts, tuple(excluded), unused, folder, key(entries))
+
+
+def verify(source):
+    values = [p.clip for p in source.parts] + [f for p in source.parts for f in p.midi]
+    values.extend(source.excluded)
+    values.extend(source.unused)
+    present = {v.path for v in values}
+    require(present == set(_files(source.folder)) - {source.mix.path}, "input_changed")
+    for v in [source.mix] + values:
+        require(digest(v.path) == v.sha, "input_changed")
