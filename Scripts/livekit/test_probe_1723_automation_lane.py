@@ -472,6 +472,28 @@ class ProbeTests(unittest.TestCase):
                 self.assertEqual(checks, trigger)
                 self.assertNotIn("make_points", ax.actions)
 
+    def test_malformed_focus_and_enablement_cannot_authorize_automation(self):
+        for attribute, trigger in (("AXMain", 1), ("AXFrontmost", 1), ("AXEnabled", 1), ("AXEnabled", 2)):
+            for malformed in ("false", 1, 0.5):
+                with self.subTest(attribute=attribute, trigger=trigger, malformed=malformed):
+                    ax = self.fresh()
+                    reads = 0
+
+                    def read(item, key):
+                        nonlocal reads
+                        if key == attribute and (key != "AXEnabled" or item == "make_points"):
+                            reads += 1
+                            if reads == trigger:
+                                return {"status": 0, "value": malformed}
+
+                    ax.read_hook = read
+                    with self.assertRaises(RuntimeError):
+                        self.run_probe("create")
+                    self.assertEqual(reads, trigger)
+                    self.assertNotIn("make_points", ax.actions)
+                    if attribute != "AXEnabled":
+                        self.assertEqual(ax.actions, [])
+
     def test_creation_disabled_during_target_check_is_not_dispatched(self):
         enabled_reads = 0
 

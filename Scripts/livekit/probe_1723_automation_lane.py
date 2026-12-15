@@ -236,8 +236,8 @@ def probe(lang, project, scenario, out):
         check_pid()
         windows = project_windows()
         require(len(windows) == len(expected) and all(any(ax.same(w, e) for w in windows) for e in expected)
-                and all(owned(w) for w in expected) and any(value(w, "AXMain") for w in expected)
-                and value(ax.app, "AXFrontmost"), "Wrong project or focus")
+                and all(owned(w) for w in expected) and any(value(w, "AXMain") is True for w in expected)
+                and value(ax.app, "AXFrontmost") is True, "Wrong project or focus")
 
     def guard():
         """Every precondition, checked before every action and every capture."""
@@ -273,13 +273,13 @@ def probe(lang, project, scenario, out):
     def press(*trail):
         guard()
         item = menu(*trail)
-        require(value(item, "AXEnabled"), "Menu action unavailable")
+        require(value(item, "AXEnabled") is True, "Menu action unavailable")
         # Enablement is another host read. Renew the target after that read
         # and before dispatching either of the data-changing commands.
         if len(trail) > 1 and trail[0] == mix and trail[-1] != labels["Show Automation"]:
             confirm_lane()
             require(ax.same(menu(*trail), item), "Automation command changed")
-            require(value(item, "AXEnabled"), "Menu action unavailable")
+            require(value(item, "AXEnabled") is True, "Menu action unavailable")
             # Menu re-resolution and its final enabled read can change the lane.
             confirm_lane()
         focused()
