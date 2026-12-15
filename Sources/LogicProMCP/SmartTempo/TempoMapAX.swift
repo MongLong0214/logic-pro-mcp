@@ -906,6 +906,13 @@ enum TempoMapAX {
         case unresolved(WriteFailure, receipt: ForwardWriteReceipt)
     }
 
+    private static func isTempoSegment(
+        _ element: AXUIElement, at index: Int, runtime: AXHelpers.Runtime
+    ) -> Bool {
+        AXHelpers.getRole(element, runtime: runtime) == kAXSliderRole as String
+            && AXHelpers.getDescription(element, runtime: runtime) == "Segment \(index)"
+    }
+
     /// A segmented group can acknowledge AXValue while its tempo stays put. The measured
     /// whole-BPM control is the fourth slider. Bind all seven ordered segments afresh on
     /// each forward and inverse step. A malformed row must never fall back to another write.
@@ -913,8 +920,7 @@ enum TempoMapAX {
         guard case .success(let children) = AXHelpers.childrenResult(group, runtime: runtime) else { return nil }
         guard children.count == 7 else { return nil }
         for (index, child) in children.enumerated() {
-            guard AXHelpers.getRole(child, runtime: runtime) == kAXSliderRole as String,
-                  AXHelpers.getDescription(child, runtime: runtime) == "Segment \(index)" else { return nil }
+            guard isTempoSegment(child, at: index, runtime: runtime) else { return nil }
         }
         return children
     }
@@ -1064,7 +1070,8 @@ enum TempoMapAX {
             guard let segments = tempoSegments(field.group, runtime: runtime.ax) else {
                 return .failure(.tempoControlUnavailable, receipt: receipt(finalObserved: current.tempo))
             }
-            let control = segments[3]
+            let unitsIndex = 3
+            let control = segments[unitsIndex]
             // Distinct groups can still expose the same actionable slider.
             // Verify the control itself on every forward and inverse step.
             var renewedPeers: [UnrelatedEventWitness] = []
@@ -1092,9 +1099,10 @@ enum TempoMapAX {
                     receipt: receipt(finalObserved: current.tempo)
                 )
             }
-            // Resolving the seven segments and checking peers spans multiple
-            // AX reads. Renew the value and both child lists before dispatch.
-            guard let tempo = try? readTempo(field.group, row: index, runtime: runtime.ax),
+            // A retained handle can change meaning while the other segments
+            // and peers are sampled. Renew its role and label before dispatch.
+            guard isTempoSegment(control, at: unitsIndex, runtime: runtime.ax),
+                  let tempo = try? readTempo(field.group, row: index, runtime: runtime.ax),
                   case .success(let renewed) = AXHelpers.childrenResult(field.group, runtime: runtime.ax),
                   renewed.elementsEqual(segments, by: { CFEqual($0, $1) }),
                   let position = renewedPosition(in: fresh, at: index, runtime: runtime.ax) else {

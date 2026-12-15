@@ -503,7 +503,7 @@ struct TempoMapAXTests {
         #expect(result.forward == .none)
     }
 
-    @Test(arguments: [0, 2], ["segments", "group", "value", "position", "cell", "row"])
+    @Test(arguments: [0, 2], ["segments", "group", "value", "position", "cell", "row", "role", "label"])
     func segmentReadCannotAuthorizeAStaleControl(afterActions: Int, fault: String) throws {
         let changeValue = fault == "value"
         let fixture = TempoListFixture(tempo: 118, steps: [.toward, .invalidSlider])
@@ -1956,6 +1956,16 @@ private final class TempoListFixture: @unchecked Sendable {
                    let unitsSlider, CFEqual(element, unitsSlider), attribute == kAXDescriptionAttribute as String,
                    let activeTempoGroup {
                     driftOnSegmentRead = nil
+                    // The first sample is still valid, but the same handle is
+                    // repurposed before the remaining sliders have been read.
+                    if drift.fault == "role" || drift.fault == "label" {
+                        if drift.fault == "role" {
+                            builder.setRole(unitsSlider, kAXButtonRole as String)
+                        } else {
+                            builder.setAttribute(unitsSlider, kAXDescriptionAttribute as String, "Segment 4")
+                        }
+                        return .some("Segment 3" as NSString)
+                    }
                     if drift.fault == "peerPosition" || drift.fault == "peerTempo" {
                         let ax = builder.makeAXRuntime()
                         let peer = ax.children(table)[1]
