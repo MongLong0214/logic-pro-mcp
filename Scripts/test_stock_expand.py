@@ -26,6 +26,42 @@ class StripTests(unittest.TestCase):
 
 
 class ReferenceTests(unittest.TestCase):
+    def test_each_render_uses_a_disposable_program_even_on_timeout(self):
+        import subprocess
+        import sys
+        import tempfile
+        from pathlib import Path
+        from unittest.mock import patch
+
+        sys.path.insert(0, str(Path(__file__).resolve().parent))
+        from rank_stock import launch
+
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp)
+            original = folder / 'Factory Instrument.exs'
+            original.write_bytes(b'factory')
+            plan = folder / 'panel.json'
+            plan.write_text('[]')
+            attempts = []
+
+            def rewrite(argv, **kwargs):
+                program = Path(argv[1])
+                self.assertEqual(program.name, original.name)
+                self.assertEqual(program.read_bytes(), b'factory')
+                attempts.append(program)
+                program.write_bytes(b'updated references')
+                if len(attempts) == 1:
+                    raise subprocess.TimeoutExpired(argv, 35)
+                return subprocess.CompletedProcess(argv, 0, struct.pack('<f', 0.5))
+
+            with patch('rank_stock.subprocess.run', rewrite):
+                self.assertEqual(launch('renderer', str(original), plan, 1)[:2], (None, 'timeout'))
+                self.assertEqual(original.read_bytes(), b'factory')
+                self.assertFalse(attempts[0].exists())
+                self.assertEqual(launch('renderer', original, plan, 1)[:2], (struct.pack('<f', 0.5), 'ok'))
+                self.assertEqual(original.read_bytes(), b'factory')
+                self.assertFalse(attempts[1].exists())
+
     def test_short_aliases_preserve_zones_and_refuse_unindexed_samples(self):
         import sys
         import tempfile

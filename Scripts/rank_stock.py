@@ -93,7 +93,12 @@ def panel(score):
 def launch(program, patch, plan, size):
     started = time.monotonic()
     try:
-        proc = subprocess.run([program, patch, plan], capture_output=True, timeout=35)
+        # A sampler may rewrite references on load. Keep each take and retry independent.
+        with tempfile.TemporaryDirectory(dir=Path(plan).parent) as scratch:
+            source = Path(patch)
+            staged = Path(scratch) / source.name
+            staged.write_bytes(source.read_bytes())
+            proc = subprocess.run([program, staged, plan], capture_output=True, timeout=35)
     except subprocess.TimeoutExpired:
         return None, 'timeout', time.monotonic()-started
     status = 'ok'
