@@ -20,7 +20,9 @@ class Fixture:
     def selection(self):
         return self.current
 
-    def select(self, index):
+    def select(self, index, *, expected):
+        if self.current != expected:
+            raise ProbeError("selection changed before setter")
         self.current = (index,)
 
     def same_coloured(self, seed):
@@ -51,7 +53,7 @@ class ProbeTests(unittest.TestCase):
 
     def test_inert_selection_never_presses_menu(self):
         fx = Fixture()
-        fx.select = lambda _: None
+        fx.select = lambda _, **kwargs: None
         with self.assertRaises(ProbeError):
             measure(fx)
         self.assertEqual(fx.presses, 0)
@@ -68,7 +70,7 @@ class ProbeTests(unittest.TestCase):
     def test_restoration_must_be_observed(self):
         fx = Fixture()
         select = fx.select
-        fx.select = lambda i: select(i) if fx.presses < 8 else None
+        fx.select = lambda i, **kw: select(i, **kw) if fx.presses < 8 else None
         with self.assertRaisesRegex(ProbeError, "restore"):
             measure(fx)
 
@@ -119,7 +121,7 @@ class AdapterTests(unittest.TestCase):
             ("same", "AXEnabled"): True,
         })
         modes = ("mixerPresentationSingle", "mixerPresentationTracks", "mixerPresentationAll")
-        children = {
+        children = self.children = {
             "owner": ["mixer", "controls"], "controls": ["mode", "filters"],
             "mode": modes, "filters": range(40, 48), "rail": fx.rows, "mixer": fx.strips,
             "bar": ["edit"], "edit": ["edit-menu"], "edit-menu": ["tracks"],
@@ -158,9 +160,73 @@ class AdapterTests(unittest.TestCase):
         self.assertEqual(self.fx.ax.set.call_count, 9)
         self.fx.ax.set.assert_called_with("mixer", "AXSelectedChildren", [12])
 
+    def test_menu_replacement_during_enablement_prevents_press(self):
+        fx = self.fx
+        for parent, original in (("bar", "edit"), ("tracks-menu", "same")):
+            with self.subTest(parent=parent), patch.object(probe, "blocking_modal", return_value=None), \
+                    patch.object(probe.time, "sleep"):
+                fx.ax.reset_mock()
+                self.select_rows(2)
+                self.values["replacement", "AXTitle"] = self.values[original, "AXTitle"]
+                self.children["replacement"] = self.children.get(original, [])
+
+                def read(element, name):
+                    if (element, name) == ("same", "AXEnabled"):
+                        self.children[parent] = ["replacement"]
+                    return self.values.get((element, name))
+
+                fx.ax.value.side_effect = read
+                try:
+                    with self.assertRaisesRegex(ProbeError, "menu path"):
+                        fx.same_coloured(2)
+                    fx.ax.perform.assert_not_called()
+                finally:
+                    self.children[parent] = [original]
+
+    def test_seed_change_during_enablement_stops_menu_and_preserves_new_selection(self):
+        fx = self.fx
+
+        def read(element, name):
+            if (element, name) == ("same", "AXEnabled"):
+                self.select_rows(3)
+            return self.values.get((element, name))
+
+        fx.ax.value.side_effect = read
+        with patch.object(probe, "blocking_modal", return_value=None), patch.object(probe.time, "sleep"):
+            with self.assertRaises(ProbeError):
+                measure(fx)
+            fx.ax.perform.assert_not_called()
+            fx.ax.set.assert_called_once_with("mixer", "AXSelectedChildren", [10])
+            self.assertEqual(fx.selection(), (3,))
+
+    def test_intervening_selection_before_next_seed_or_restore_is_preserved(self):
+        fx = self.fx
+        for stop in (1, 8):
+            with self.subTest(stop=stop), patch.object(probe, "blocking_modal", return_value=None), \
+                    patch.object(probe.time, "sleep"):
+                fx.ax.reset_mock()
+                self.select_rows(2)
+                changed = False
+
+                def read(element, name):
+                    nonlocal changed
+                    value = self.values.get((element, name))
+                    if not changed and fx.ax.perform.call_count == stop and (element, name) == (3, "AXSelected"):
+                        changed = True
+                        self.select_rows(3)
+                    return value
+
+                fx.ax.value.side_effect = read
+                with self.assertRaises(ProbeError):
+                    measure(fx)
+                self.assertTrue(changed)
+                self.assertEqual(fx.ax.perform.call_count, stop)
+                self.assertEqual(fx.ax.set.call_count, stop)
+                self.assertEqual(fx.selection(), (3,))
+
     def test_project_switch_during_final_reads_prevents_input(self):
         fx = self.fx
-        for trigger, action in (((33, "AXValue"), lambda: fx.select(0)),
+        for trigger, action in (((33, "AXValue"), lambda: fx.select(0, expected=(2,))),
                                 (("same", "AXEnabled"), lambda: fx.same_coloured(2))):
             with self.subTest(trigger=trigger), patch.object(probe, "blocking_modal", return_value=None), \
                     patch.object(probe.time, "sleep"):
@@ -203,13 +269,13 @@ class AdapterTests(unittest.TestCase):
 
     def assert_no_write(self):
         with self.assertRaises(ProbeError):
-            self.fx.select(2)
+            self.fx.select(2, expected=(2,))
         self.fx.ax.set.assert_not_called()
         self.fx.ax.perform.assert_not_called()
 
     def assert_selection_and_press_refused(self, message):
         with self.assertRaisesRegex(ProbeError, message):
-            self.fx.select(0)
+            self.fx.select(0, expected=(2,))
         with self.assertRaisesRegex(ProbeError, message):
             self.fx.same_coloured(2)
         self.fx.ax.set.assert_not_called()

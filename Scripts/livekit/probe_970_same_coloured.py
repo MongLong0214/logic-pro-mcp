@@ -36,12 +36,15 @@ def measure(host):
     original = host.selection()
     require(len(original) == 1, "need one selected track")
     groups = {}
+    expected = original
     try:
         for seed in (0, 1, 2, 3, 3, 2, 1, 0):
-            host.select(seed)
-            require(host.selection() == (seed,), "exclusive selection failed")
+            host.select(seed, expected=expected)
+            expected = (seed,)
+            require(host.selection() == expected, "exclusive selection failed")
             host.same_coloured(seed)
             group = host.selection()
+            expected = group
             require(len(group) == 2 and seed in group and all(i in range(4) for i in group),
                     "expected the seed and one matching peer")
             require(groups.setdefault(seed, group) == group, "selection changed across passes")
@@ -49,7 +52,8 @@ def measure(host):
                 "selection is not reciprocal")
         return sorted(set(groups.values()))
     finally:
-        host.select(original[0])
+        if expected != original:
+            host.select(original[0], expected=expected)
         require(host.selection() == original, "could not restore track selection")
 
 
@@ -164,25 +168,37 @@ class Fixture:
                     "Mixer selection disagrees with the selected track")
         return selected
 
-    def select(self, index):
-        self.check_binding()
+    def select(self, index, *, expected):
+        # The next seed and cleanup can replace only the selection just observed.
+        require(self.selection() == expected, "selection changed before setter")
         # Inventory and name reads can outlive the focused project.
         self.check_window()
         require(self.ax.set(self.mixer, "AXSelectedChildren", [self.strips[index]]) == 0,
                 "selection setter failed")
         time.sleep(0.5)
 
-    def same_coloured(self, seed):
+    def colour_menu_path(self):
         # logic-canon://strings/Contents%2FFrameworks%2FLogic.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/en/Same-Colored#value
         # value: Same-Colored
-        menu = self.ax.value(self.app, "AXMenuBar")
-        for titles in (("Edit", "편집"), ("Select Tracks", "트랙 선택")):
-            item, = [e for e in self.ax.children(menu) if self.ax.value(e, "AXTitle") in titles]
-            menu, = self.ax.children(item)
-        item, = [e for e in self.ax.children(menu)
-                 if self.ax.value(e, "AXTitle") in ("Same-Colored", "동일한 색상")]
-        require(self.selection() == (seed,), "selection changed during menu lookup")
+        path = [self.ax.value(self.app, "AXMenuBar")]
+        require(path[0] is not None, "missing menu path")
+        titles = (("Edit", "편집"), ("Select Tracks", "트랙 선택"), ("Same-Colored", "동일한 색상"))
+        for index, names in enumerate(titles):
+            items = [e for e in self.ax.children(path[-1]) if self.ax.value(e, "AXTitle") in names]
+            require(len(items) == 1, "missing or ambiguous menu path")
+            path.append(items[0])
+            if index < len(titles) - 1:
+                menus = self.ax.children(items[0])
+                require(len(menus) == 1, "missing or ambiguous submenu path")
+                path.append(menus[0])
+        return path
+
+    def same_coloured(self, seed):
+        path = self.colour_menu_path()
+        item = path[-1]
         require(self.ax.value(item, "AXEnabled"), "Same-Colored not available")
+        require(self.selection() == (seed,), "selection changed during menu lookup")
+        require(self.colour_menu_path() == path, "menu path changed before press")
         self.check_window()
         require(self.ax.perform(item, "AXPress") == 0, "Same-Colored not available")
         time.sleep(0.5)
