@@ -103,6 +103,24 @@ class EditorTests(unittest.TestCase):
         with patch.object(probe.cb, "to_python", side_effect=names.__getitem__):
             return probe.observe(self.ax, self.ax.project, self.ax.name)
 
+    def test_main_window_and_flex_state_require_typed_answers(self):
+        for item, key, bad in (("arrange", "AXMain", None), ("arrange", "AXMain", 0),
+                               ("edit_window", "AXMain", "false"), ("mode", "AXEnabled", "false"),
+                               ("mode", "AXEnabled", 1), ("show", "AXValue", 1.0)):
+            with self.subTest(item=item, key=key, bad=bad):
+                self.ax = Fixture(self.ax.project)
+                original = self.ax.value
+
+                def read(element, attribute):
+                    answer = original(element, attribute)
+                    if (element, attribute) == (item, key):
+                        return {"status": -25212 if bad is None else 0, "value": bad}
+                    return answer
+
+                self.ax.value = read
+                with self.assertRaises(RuntimeError):
+                    self.capture()
+
     def test_matching_lane_name_cannot_move_the_source_to_track_two(self):
         self.ax.nodes["contents"].insert(0, "replacement")
         with self.assertRaisesRegex(RuntimeError, "source lane"):

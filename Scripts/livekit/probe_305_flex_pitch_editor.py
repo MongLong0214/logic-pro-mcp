@@ -122,7 +122,9 @@ def observe(ax, project, region_name):
         windows = [w for w in result["elements"] if role(w) != "AXHelpTag"]
         require(len(windows) == 2 and all(role(w) == "AXWindow" and project_url(value(w, "AXDocument"), project)
                                           for w in windows), "Expected two windows on the same saved copy")
-        editor = only((w for w in windows if value(w, "AXMain")), "main editor")
+        main = [(w, value(w, "AXMain")) for w in windows]
+        require(all(isinstance(state, bool) for _, state in main), "Unreadable main window state")
+        editor = only((w for w, state in main if state), "main editor")
         arrange = only((w for w in windows if not ax.same(editor, w)), "Arrange window")
         require(os.path.samestat(package, package_identity()), "Project package changed")
         return arrange, editor
@@ -189,7 +191,8 @@ def observe(ax, project, region_name):
         show = only((n.item for n in tree.values() if n.role == "AXCheckBox"
                      and (value(n.item, "AXHelp") or "").startswith("Flex 보기/가리기")), "Flex view")
         show_value = value(show, "AXValue")
-        require(show_value == 1 and value(mode, "AXEnabled"), "Inactive Flex controls")
+        require(type(show_value) in (int, bool) and show_value == 1
+                and value(mode, "AXEnabled") is True, "Inactive Flex controls")
         require(clip.children is not None, "Unreadable editor region children")
         # Reading the editor controls can outlast a change in selection
         # without replacing either window or either region.
