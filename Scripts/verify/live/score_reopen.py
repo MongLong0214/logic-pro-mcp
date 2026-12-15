@@ -151,6 +151,7 @@ class Host:
         self.ax.ax.AXUIElementCreateSystemWide.argtypes = []
         self.ax.ax.AXUIElementCreateSystemWide.restype = vp
         initial = self.inventory()
+        self.initial_documents = [(v.element, v.document) for v in initial if v.document]
         self.existing = [v.element for v in initial]
         self.existing_documents = {v.path for v in initial if v.path}
         check(all(self.value(w, "Identifier") != "newProjectDialog" for w in self.existing), "existing chooser")
@@ -262,8 +263,19 @@ class Host:
               and self.ax.same(views[0].element, dialog) and self.fresh(dialog)
               and self.flag(dialog, "Modal"), "modal owner changed")
         if owner.document is None:
-            check(len(views) == 2 and self.untitled(self.owned), "untitled owner changed")
-        if self.flag(owner.element, "Main"):
+            check(self.untitled(self.owned), "untitled owner changed")
+        main = self.flag(owner.element, "Main")
+        if owner.document is None or not main:
+            # The release fixture stays open. Only unchanged, inactive documents
+            # from the initial inventory may sit behind the generated project.
+            check(views[1] is owner, "ambiguous modal owner")
+            for other in views[2:]:
+                check(other.subrole == "AXStandardWindow" and not self.fresh(other.element)
+                      and any(self.ax.same(other.element, w) and other.document == doc
+                              for w, doc in self.initial_documents)
+                      and not self.flag(other.element, "Main") and not self.flag(other.element, "Modal")
+                      and not self.find(other.element, "Sheet", depth=1), "ambiguous background owner")
+        if main:
             check(all(not self.flag(v.element, "Main") for v in views[1:] if v is not owner),
                   "competing modal owner")
         else:
@@ -271,7 +283,7 @@ class Host:
             ident = self.value(dialog, "Identifier")
             bound_bounce = (ident == "_NS:1217" and self.pending_bounce
                             and self.ax.same(self.pending_bounce, dialog) and owner.path == self.project)
-            check(len(views) == 2 and (ident in ("open-panel", "save-panel") or bound_bounce),
+            check(ident in ("open-panel", "save-panel") or bound_bounce,
                   "ambiguous panel owner")
 
     def front_view(self):
@@ -1295,7 +1307,10 @@ def main():
             fixture.run()
         finally:
             fixture.ax.close()
-    check(record.get("release", {}).get("released"), "live lock release unverified")
+    if record.get("borrowed"):
+        check(record.get("retained"), "pipeline lock changed")
+    else:
+        check(record.get("release", {}).get("released"), "live lock release unverified")
     digest = seal(root, fixture.validated)
     print("LOGIC_SCORE_E2E_SHA256=" + digest, flush=True)
     print("LOGIC_SCORE_E2E_DIR=" + str(root), flush=True)

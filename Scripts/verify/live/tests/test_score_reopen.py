@@ -710,6 +710,36 @@ class DriverTests(unittest.TestCase):
                 with self.assertRaisesRegex(RuntimeError, "owner|Windows|document"):
                     job.modal_owner(11)
 
+    def test_release_fixture_stays_behind_import_save_and_bounce(self):
+        job = self.job
+        job.active = Mock()
+        job.find = Mock(return_value=[])
+        job.owned, job.document, job.existing = 22, None, [33]
+        uri = "file:///fixture.logicx"
+        job.initial_documents = [(33, uri)]
+        job.ax.elements.return_value = dict(status=0, elements=[11, 22, 33])
+        attrs = {(11, "Subrole"): "AXDialog", (11, "Modal"): 1,
+                 (22, "Main"): 0, (22, "Title"): "무제 7 - 트랙",
+                 (33, "Main"): 0, (33, "Modal"): 0, (33, "Document"): uri}
+        job.value = lambda w, k: attrs.get((w, k), {"Role": "AXWindow", "Subrole": "AXStandardWindow"}.get(k))
+        for kind in ("open-panel", "save-panel"):
+            attrs[11, "Identifier"] = kind
+            job.modal_owner(11)
+        attrs[22, "Main"] = 1
+        attrs[11, "Identifier"] = "tempo"
+        job.modal_owner(11)
+        attrs[22, "Main"] = 0
+        attrs[22, "Document"] = job.document = job.project.as_uri()
+        attrs[11, "Identifier"] = "_NS:1217"
+        job.pending_bounce = 11
+        job.modal_owner(11)
+        for key, value in [("Main", 1), ("Modal", 1), ("Document", "file:///changed.logicx")]:
+            with patch.dict(attrs, {(33, key): value}), self.assertRaises(RuntimeError):
+                job.modal_owner(11)
+        job.find.return_value = [44]
+        with self.assertRaises(RuntimeError):
+            job.modal_owner(11)
+
     def test_save_does_not_reread_the_document_after_matching_the_package(self):
         job = self.job
         job.active, job.lanes, job.menu, job.press = Mock(), Mock(), Mock(), Mock()
@@ -776,6 +806,7 @@ class DriverTests(unittest.TestCase):
                 job = self.job
                 job.active = Mock()
                 job.existing = [33]
+                job.initial_documents = [(33, "file:///other.logicx")]
                 job.owned = 22
                 job.document = job.project.as_uri()
                 job.ax.elements.return_value = dict(status=0, elements=[11, 22, 33])
@@ -1064,6 +1095,41 @@ class ExclusiveTests(unittest.TestCase):
         return ["/fixture/swiftpm-testing-helper", "--test-bundle-path", binary, "--no-parallel",
                 "--filter", requested, "--xunit-output", str(output), binary,
                 "--testing-library", "swift-testing"]
+
+    def test_release_driver_borrows_only_its_pipeline_ancestor_and_never_unlinks(self):
+        import os
+        from Scripts.verify.live import exclusive
+        tree = f"987654 987653 runner\n987653 {os.getpid()} shell\n{os.getpid()} 1 python\n"
+        with tempfile.TemporaryDirectory() as directory, patch.object(
+                exclusive.os, "getppid", return_value=987654
+        ), patch.object(exclusive.obs, "run", return_value=dict(returncode=0, stdout=tree)) as ps, patch.object(
+                exclusive, "competing_now", return_value=dict(readable=True, value=[dict(pid=987654)])
+        ), patch.object(exclusive, "_isolated_parent", return_value=True):
+            path = str(Path(directory) / "lock")
+            parent = exclusive.acquire("release-pipeline qualify-and-tag example", path)
+            record = {}
+            with exclusive.claim("child", 0, record, path=path, parent_test_filter="exact") as held:
+                self.assertTrue(held)
+                self.assertTrue(exclusive.still_exclusive(record, parent_test_filter="exact"))
+            self.assertTrue(record["retained"])
+            self.assertTrue(exclusive.same_lock(parent, exclusive.read_lock(path)))
+            with exclusive.claim("ordinary", 0, {}, path=path) as held:
+                self.assertFalse(held)
+            with patch.object(exclusive, "_isolated_parent", return_value=False):
+                with exclusive.claim("child", 0, {}, path=path, parent_test_filter="exact") as held:
+                    self.assertFalse(held)
+            ps.return_value = dict(returncode=0, stdout="987654 1 runner\n")
+            with exclusive.claim("child", 0, {}, path=path, parent_test_filter="exact") as held:
+                self.assertFalse(held)
+            ps.return_value = dict(returncode=0, stdout=tree)
+            record = {}
+            with exclusive.claim("child", 0, record, path=path, parent_test_filter="exact") as held:
+                self.assertTrue(held)
+                self.assertTrue(exclusive.release(parent)["released"])
+                replacement = exclusive.acquire("release-pipeline native example", path)
+                self.assertFalse(exclusive.still_exclusive(record, parent_test_filter="exact"))
+            self.assertFalse(record["retained"])
+            self.assertTrue(exclusive.release(replacement)["released"])
 
     def test_only_the_exact_parent_bundle_may_wait_for_its_driver(self):
         import os

@@ -395,11 +395,30 @@ def _isolated_parent(rivals, selector):
     ]
 
 
+def _pipeline_ancestor(found):
+    """Only an isolated test descended from the live pipeline may borrow its lock."""
+    holder = found.get("holder") or {}
+    if (found.get("pid_alive") is not True or "pane_pid" in holder
+            or not str(holder.get("purpose")).startswith(("release-pipeline native ",
+                                                          "release-pipeline qualify-and-tag "))):
+        return False
+    result = obs.run(["/bin/ps", "-axww", "-o", "pid=,ppid=,comm="], 5)
+    if result["returncode"] != 0:
+        return False
+    parents = {row["pid"]: row["ppid"] for row in parse_process_table(result["stdout"])}
+    pid = os.getppid()
+    while pid > 1 and pid in parents:
+        if pid == found["pid"]:
+            return True
+        pid = parents.pop(pid)
+    return False
+
+
 def still_exclusive(record, *, parent_test_filter=None):
     """Recheck the original claim and competitor set before continuing live work."""
     taken = record["lock"]
     found = read_lock(taken["path"])
-    if not same_lock(taken, found):
+    if not same_lock(taken, found) or (record.get("borrowed") and not _pipeline_ancestor(found)):
         return False
     rivals = competing_now()
     if not rivals["readable"]:
@@ -413,7 +432,7 @@ def still_exclusive(record, *, parent_test_filter=None):
 @contextlib.contextmanager
 def claim(purpose, timeout_s, record, interval_s=5.0, path=None, break_stale=True,
           *, parent_test_filter=None):
-    """Hold the live lane for the body of a `with`; always release.
+    """Hold the live lane for the body of a `with`; release only locally acquired locks.
 
     `record` is a dict the caller keeps: `lock`, `competing` and `release` are written into it, so
     the evidence has them whether the body finished or raised. The body is entered only when the
@@ -421,9 +440,17 @@ def claim(purpose, timeout_s, record, interval_s=5.0, path=None, break_stale=Tru
     body is not run (the manager yields False). With no `path` and LPM_LIVE_LOCK unusable, it
     refuses the same way, having touched no file.
     """
+    borrowed = False
     try:
-        taken = wait_and_acquire(purpose, timeout_s, interval_s=interval_s, path=path,
-                                 break_stale=break_stale)
+        if parent_test_filter is not None:
+            found = read_lock(path)
+            borrowed = _pipeline_ancestor(found)
+        if borrowed:
+            taken = dict(acquired=True, path=found["path"], holder=found["holder"], identity=found["identity"])
+            record["borrowed"] = True
+        else:
+            taken = wait_and_acquire(purpose, timeout_s, interval_s=interval_s, path=path,
+                                     break_stale=break_stale)
     except LockPathUnset as exc:
         record["refused"] = str(exc)
         yield False
@@ -452,7 +479,14 @@ def claim(purpose, timeout_s, record, interval_s=5.0, path=None, break_stale=Tru
             record["refused"] = "a LogicProMCP server or test bundle is running"
             yield False
             return
+        if borrowed and not same_lock(taken, read_lock(path)):
+            record["refused"] = "pipeline lock changed"
+            yield False
+            return
         yield True
     finally:
-        if taken.get("acquired"):
+        if borrowed:
+            found = read_lock(path)
+            record["retained"] = same_lock(taken, found) and _pipeline_ancestor(found)
+        elif taken.get("acquired"):
             record["release"] = release(taken)
