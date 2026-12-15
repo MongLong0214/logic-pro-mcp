@@ -201,6 +201,24 @@ struct PianoRollTransformTests {
         }
     }
 
+    @Test func fractionalSubdivisionsCannotShiftAnExactQuarterBoundary() throws {
+        for (grid, divisor) in [(QuantizeGrid.eighth, 2), (.sixteenth, 4), (.thirtySecond, 8)] {
+            let request = MIDITransform.quantize(grid: grid, strength: 1, swing: 0)
+            for ppq in [1, 480 + divisor / 2] {
+                let notes = [note(pitch: 60, start: Int64(ppq))]
+                let before = snapshot(notes: notes, ppq: ppq)
+                let plan = planTransform(region: before.regionReference, transform: request, beforeSnapshot: before)
+                #expect(plan == nil)
+                #expect(applyTransform(request, to: notes, ppq: ppq) == notes)
+            }
+            let exact = snapshot(notes: [note(pitch: 60, start: 479)], ppq: 480)
+            let plan = try #require(planTransform(
+                region: exact.regionReference, transform: request, beforeSnapshot: exact
+            ))
+            #expect(plan.predictedAfter[0].startTicks == 480)
+        }
+    }
+
     @Test func quantizationCannotSilentlySkipAnOverflowingSelectedTarget() throws {
         let before = snapshot(notes: [
             note(pitch: 60, start: 350, duration: 1),

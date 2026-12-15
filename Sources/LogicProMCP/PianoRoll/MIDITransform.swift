@@ -9,13 +9,15 @@ enum QuantizeGrid: String, Codable, Sendable {
     func ticks(ppq: Int) -> Int64 {
         guard ppq > 0 else { return 0 }
         let base = Int64(ppq)
+        // Rounding the interval once shifts every later grid line, including
+        // exact beats. Zero signals an unrepresentable interval to the planner.
         switch self {
         case .thirtySecond:
-            return max(1, base / 8)
+            return base.isMultiple(of: 8) ? base / 8 : 0
         case .sixteenth:
-            return max(1, base / 4)
+            return base.isMultiple(of: 4) ? base / 4 : 0
         case .eighth:
-            return max(1, base / 2)
+            return base.isMultiple(of: 2) ? base / 2 : 0
         case .quarter:
             return base
         case .half:
