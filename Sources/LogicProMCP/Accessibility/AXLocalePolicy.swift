@@ -4347,6 +4347,9 @@ extension AXLocalePolicy {
     /// Vocabulary for user-supplied track names. These words never identify UI controls.
     enum TrackName {
         typealias Group = SessionOrganizePlanner.Group
+        // Logic's Contrabass and the loop browser's Double Bass names.
+        // Consume the full name before checking for a separate bass part.
+        static let doubleBassNames = ["콘트라베이스", "더블 베이스", "コントラバス", "ダブルベース"]
         static let lowRegister = "低音"
 
         /// Whole-token keywords for Latin-script names, substrings for CJK names.
@@ -4362,7 +4365,8 @@ extension AXLocalePolicy {
                            "horn", "horns", "trumpet", "trombone", "flute", "oboe", "clarinet", "bassoon",
                            "streicher", "cuerdas", "cordes", "archi", "cordas", "violine", "violon",
                            "violino", "violín", "violoncelle", "klarinette", "bassklarinette", "clarinette",
-                           "clarinete", "clarinetto"]),
+                           "clarinete", "clarinetto",
+                           "kontrabass", "contrabajo", "contrebasse", "contrabasso", "contrabaixo"]),
             (.bass, ["bass", "sub", "808", "bajo", "basse", "basso", "baixo"]),
             (.guitars, ["guitar", "guitars", "gtr", "gitarre", "guitarra", "guitare", "chitarra"]),
             (.keys, ["piano", "keys", "rhodes", "organ", "epiano", "wurli", "klavier", "orgel", "órgano",

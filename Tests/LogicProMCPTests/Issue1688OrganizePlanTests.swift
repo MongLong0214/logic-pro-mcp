@@ -78,6 +78,30 @@ struct Issue1688OrganizePlanTests {
         #expect(SessionOrganizePlanner.classify(name: "Contrabassist鋼琴", type: .audio).group == .keys)
     }
 
+    @Test(arguments: [30, 60])
+    func doubleBassNamesUseTheSameGroupInEveryLanguage(count: Int) throws {
+        // Logic's Contrabass and the loop browser's Double Bass rows.
+        let names = ["Contrabass", "Double Bass", "Kontrabass", "Contrabajo", "Contrebasse",
+                     "Contrabasso", "Basso_doppio02.wav", "Contrabaixo", "콘트라베이스", "더블 베이스",
+                     "コントラバス", "ダブルベース", "低音提琴", "低音大提琴"]
+        let tracks = (0..<count).map { index in
+            input(index, index < names.count ? names[index] : "Audio \(index + 1)")
+        }
+        let plan = SessionOrganizePlanner.plan(snapshotID: "s", projectRef: nil, inputs: tracks,
+            overrides: [], includeRenames: false, stackKind: .folder)
+        #expect(plan["unclassified_count"] as? Int == count - names.count)
+        let steps = try #require(plan["steps"] as? [[String: Any]])
+        #expect(steps.compactMap { $0["color"] as? String } == Array(repeating: "brown", count: names.count))
+        #expect(steps.compactMap { $0["member_refs"] as? [String] } == [names.indices.map { "trk_\($0)" }])
+        #expect(!steps.contains { $0["kind"] as? String == "move" })
+        for name in ["더블_베이스_베이스", "콘트라베이스Bass", "ダブルベース / ベース", "Basso doppio Basso"] {
+            #expect(SessionOrganizePlanner.classify(name: name, type: .audio).signal == .none)
+        }
+        for name in ["베이스", "ベース", "Basso", "Basso / Doppio"] {
+            #expect(SessionOrganizePlanner.classify(name: name, type: .audio).group == .bass)
+        }
+    }
+
     @Test func bassClarinetNamesKeepTheInstrumentAndConflictingPartsSeparate() throws {
         let parts = ["Bass Clarinet", "Bassklarinette", "Clarinette_Basse02.wav",
                      "Clarinete Bajo", "Clarinetto Basso", "Clarinete Baixo"]

@@ -125,7 +125,7 @@ enum SessionOrganizePlanner {
             // hyphen also forms a compound, but a list or a script boundary does not.
             guard separator == " " || separator == "-" else { continue }
             switch (first, second) {
-            case ("double", "bass"), ("bass", "clarinet"), ("clarinette", "basse"),
+            case ("double", "bass"), ("basso", "doppio"), ("bass", "clarinet"), ("clarinette", "basse"),
                  ("clarinete", "bajo"), ("clarinetto", "basso"), ("clarinete", "baixo"):
                 matches.insert(.orchestral)
             case ("bass", "drum"), ("grosse", "caisse"), ("caisse", "claire"): matches.insert(.drums)
@@ -143,7 +143,12 @@ enum SessionOrganizePlanner {
         for (group, words) in AXLocalePolicy.TrackName.tokenKeywords where !words.isDisjoint(with: stems) {
             matches.insert(group)
         }
-        for (group, words) in AXLocalePolicy.TrackName.substringKeywords where words.contains(where: { lowered.contains($0) }) {
+        var remaining = lowered
+        for name in AXLocalePolicy.TrackName.doubleBassNames where remaining.contains(name) {
+            matches.insert(.orchestral)
+            remaining = remaining.replacingOccurrences(of: name, with: " ")
+        }
+        for (group, words) in AXLocalePolicy.TrackName.substringKeywords where words.contains(where: { remaining.contains($0) }) {
             matches.insert(group)
         }
         // A low register alone does not establish an instrument. A guitar
