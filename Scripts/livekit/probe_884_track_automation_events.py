@@ -217,7 +217,10 @@ def observe(ax, project, *, allow_unknown_flags=False):
                  "raw": raw, "value_settable": settable(level)}
         lock, event["lock"] = flag(cells[0])
         mute, event["mute"] = flag(cells[1])
-        return pos, level, lock + mute, (kind, channel, number, info), event
+        # A field can survive under a replacement cell. Bind the six data
+        # cells as well as their children, as flag() already does for L and M.
+        fields = (*cells[2:], kind, channel, number, info)
+        return pos, level, lock + mute, fields, event
 
     def read():
         handles, binding, rows = context()

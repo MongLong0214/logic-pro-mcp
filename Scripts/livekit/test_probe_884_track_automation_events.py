@@ -431,6 +431,30 @@ class ListTests(unittest.TestCase):
                 with self.assertRaises(RuntimeError):
                     self.capture(allow_unknown_flags=True)
 
+    def test_data_cell_ownership_cannot_change_behind_stable_fields(self):
+        for column in range(2, 8):
+            for phase in ("shared", "second", "last"):
+                with self.subTest(column=column, phase=phase):
+                    self.ax = DedicatedList(self.ax.project)
+                    cell = f"r0c{column}"
+                    original = self.ax.elements
+                    if phase == "shared":
+                        self.ax.same = lambda a, b: a == b or {a, b} == {cell, f"r3c{column}"}
+
+                    trigger = {"second": "r0", "last": "r3c1"}.get(phase)
+
+                    def elements(item, key):
+                        if self.ax.epoch == 2 and item == trigger:
+                            # The slider or text field survives under a replacement cell.
+                            self.ax.nodes["r0"][column] = "replacement"
+                            self.ax.roles["replacement"] = "AXCell"
+                            self.ax.nodes["replacement"] = self.ax.nodes[cell]
+                        return original(item, key)
+
+                    self.ax.elements = elements
+                    with self.assertRaises(RuntimeError):
+                        self.capture(allow_unknown_flags=phase == "last")
+
     def test_equal_event_fields_must_have_distinct_stable_owners(self):
         for column in (3, 4, 5, 7):
             for phase in ("shared", "second", "last"):
