@@ -222,12 +222,21 @@ func validateApply(
     guard case .complete(let proof) = currentSnapshot.noteCompleteness,
           proof.contentBinding.utf8.elementsEqual(plan.beforeFingerprint.utf8)
     else { return [.snapshotChanged] }
-    // Occurrence indices distinguish duplicates in a dry run. An unchanged
-    // fingerprint cannot tell which identical row would receive the write.
+    func unique(_ note: MIDINoteEvent, at index: Int, in notes: [MIDINoteEvent]) -> Bool {
+        notes.firstIndex(of: note) == index && notes.lastIndex(of: note) == index
+    }
+
+    // Resolve all existing targets before checking the proposed result.
+    // Occurrence indices alone can distinguish duplicates only in a dry run.
     for change in plan.predictedChanges {
-        let notes = currentSnapshot.notes
-        guard notes.firstIndex(of: change.before) == change.occurrenceIndex,
-              notes.lastIndex(of: change.before) == change.occurrenceIndex else {
+        guard unique(change.before, at: change.occurrenceIndex, in: currentSnapshot.notes) else {
+            return [.ambiguousNote(occurrenceIndex: change.occurrenceIndex)]
+        }
+    }
+    // A changed note that becomes identical to a peer cannot be located
+    // unambiguously for readback or compensation.
+    for change in plan.predictedChanges {
+        guard unique(change.after, at: change.occurrenceIndex, in: plan.predictedAfter) else {
             return [.ambiguousNote(occurrenceIndex: change.occurrenceIndex)]
         }
     }

@@ -746,6 +746,38 @@ struct PianoRollTransformTests {
         #expect(try rejections([1, 2]) == [.ambiguousNote(occurrenceIndex: 2)])
     }
 
+    @Test func applyRefusesVelocityEditsThatEraseOccurrenceIdentity() throws {
+        let target = note(pitch: 60, velocity: 48)
+        let destination = note(pitch: 60, velocity: 80)
+        func plan(_ notes: [MIDINoteEvent], _ indices: [Int]) throws -> RegionTransformPlan {
+            try #require(planTransform(
+                region: region(), selection: .occurrences(indices), transform: .setVelocity(80),
+                beforeSnapshot: snapshot(notes: notes)
+            ))
+        }
+
+        // A dry run can describe two identical rows, but a fresh read after
+        // applying the change could not identify which one to restore.
+        for index in [0, 1] {
+            let notes = index == 0 ? [target, destination] : [destination, target]
+            let edit = try plan(notes, [index])
+            #expect(edit.predictedAfter == [destination, destination])
+            #expect(validateApply(plan: edit, currentSnapshot: edit.beforeSnapshot) == [
+                .ambiguousNote(occurrenceIndex: index)
+            ])
+        }
+
+        let both = try plan([target, note(pitch: 60, velocity: 64)], [0, 1])
+        #expect(validateApply(plan: both, currentSnapshot: both.beforeSnapshot) == [
+            .ambiguousNote(occurrenceIndex: 0)
+        ])
+        let distinct = try plan([
+            target, note(pitch: 60, duration: 121, velocity: 80),
+            note(pitch: 60, velocity: 80, channel: 2)
+        ], [0])
+        #expect(validateApply(plan: distinct, currentSnapshot: distinct.beforeSnapshot).isEmpty)
+    }
+
     @Test func velocityPlanRejectsSameEpochDriftBeforeUsingAnOccurrence() throws {
         let first = note(pitch: 60)
         let second = note(pitch: 61)
