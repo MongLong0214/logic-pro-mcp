@@ -484,7 +484,18 @@ struct Issue967OwnedAuxLifecycleTests {
                 if trackAppendFault == "late_header", trackAppendHitReads == 2 {
                     b.setAttribute(b.element(967_2020), kAXValueAttribute, "Newer edit before dispatch")
                 }
-                return .success(b.element(967_2004))
+                let item = b.element(967_2004)
+                if trackAppendHitReads == 2 {
+                    switch trackAppendFault {
+                    case "moved":
+                        var point = CGPoint(x: 100, y: 300)
+                        b.setAttribute(item, kAXPositionAttribute, AXValueCreate(.cgPoint, &point)!)
+                    case "disabled": b.setAttribute(item, kAXEnabledAttribute, false)
+                    case "repurposed": b.setAttribute(item, kAXTitleAttribute, "Other command")
+                    default: break
+                    }
+                }
+                return .success(item)
             }
             #expect(CFEqual(root, app) && point == CGPoint(x: 190, y: 210))
             if mouseFault == "foreign_hit" || (mouseFault == "late_foreign_hit" && hitReads >= 2) {
@@ -987,6 +998,22 @@ struct Issue967OwnedAuxLifecycleTests {
                                   cancellationRequested: { fixture?.cancelled == true })) {
                 try await body()
             }
+    }
+
+    @Test(arguments: ["moved", "disabled", "repurposed"])
+    func appendRechecksCommandAfterFinalHit(fault: String) async throws {
+        let f = Fixture(); f.modelTrackAppend(fault)
+        try await owned(f) {
+            let context = try f.context()
+            let aux = await context.create()
+            let proof = try #require(aux.inverse)
+            let events = f.mouseEvents
+            let result = await context.appendArrangeTrack(for: proof)
+            #expect(f.trackAppendHitReads == 2)
+            #expect(result.status == .rejectedBeforeWrite)
+            #expect(f.mouseEvents == events)
+            #expect(f.trackAppendPresses == 0)
+        }
     }
 
     @Test(arguments: ["healthy", "unacked_effect", "late_effect", "no_effect", "header_edit", "peer_edit", "late_project", "selection_changed", "late_header", "late_transport_project", "post_header_edit"])

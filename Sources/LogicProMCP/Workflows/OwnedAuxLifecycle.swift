@@ -1089,6 +1089,9 @@ enum OwnedAuxLifecycle {
                       let finalChoice = leaf(options, creator: true, appendingTrack: true), CFEqual(finalChoice, choice),
                       creatorFrame(choice) == frame,
                       case .success(let finalHit?) = hit(app, CGPoint(x: frame.midX, y: frame.midY)), CFEqual(finalHit, choice),
+                      // The same item can move or change command during the hit test.
+                      let decidingChoice = leaf(options, creator: true, appendingTrack: true),
+                      CFEqual(decidingChoice, choice), creatorFrame(decidingChoice) == frame,
                       let currentFocus: AXUIElement = AXHelpers.getAttribute(app, kAXFocusedUIElementAttribute, runtime: runtime.ax), CFEqual(focus, currentFocus),
                       let decidingMenu = ownedMenuExclusion(), decidingMenu.count == 1,
                       permitted(), preserved(), matches(proof.footprint, footprint(strip)),
