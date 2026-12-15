@@ -531,9 +531,10 @@ extension AXLogicProElements {
     /// Owned disclosure navigation reuses the shared status-preserving rail discovery,
     /// but cannot choose the first of competing named rails.
     static func uniqueTrackHeaderRail(in window: AXUIElement, runtime: Runtime,
-                                      observingExposure: AXTrackBinding.Exposure? = nil) -> AXUIElement? {
+                                      observingExposure: AXTrackBinding.Exposure? = nil,
+                                      offscreenEventRows: AXHelpers.ElementIdentitySet? = nil) -> AXUIElement? {
         guard case .complete(let candidates) = verifiedTrackHeaderCandidates(in: window, maxDepth: 32,
-            runtime: runtime.ax, observingExposure: observingExposure) else { return nil }
+            runtime: runtime.ax, observingExposure: observingExposure, offscreenEventRows: offscreenEventRows) else { return nil }
         let rails = !candidates.lists.isEmpty ? candidates.lists
             : !candidates.scrollAreas.isEmpty ? candidates.scrollAreas : candidates.groups
         guard rails.count == 1,
@@ -1129,13 +1130,15 @@ extension AXLogicProElements {
         in window: AXUIElement,
         runtime: Runtime = .production,
         observingExposure: AXTrackBinding.Exposure? = nil,
-        requiringUniqueRail: Bool = false
+        requiringUniqueRail: Bool = false,
+        offscreenEventRows: AXHelpers.ElementIdentitySet? = nil
     ) -> VerifiedTrackHeaderRead {
         guard !projectPickerPreventsTrackRead(window, runtime: runtime) else {
             return .unavailable
         }
         switch verifiedTrackHeaderCandidates(in: window, maxDepth: 32, runtime: runtime.ax,
-                                             observingExposure: observingExposure) {
+                                             observingExposure: observingExposure,
+                                             offscreenEventRows: offscreenEventRows) {
         case .complete(let candidates):
             if requiringUniqueRail,
                candidates.lists.count + candidates.scrollAreas.count + candidates.groups.count != 1 {
@@ -1307,7 +1310,8 @@ extension AXLogicProElements {
         in root: AXUIElement,
         maxDepth: Int,
         runtime: AXHelpers.Runtime,
-        observingExposure: AXTrackBinding.Exposure? = nil
+        observingExposure: AXTrackBinding.Exposure? = nil,
+        offscreenEventRows: AXHelpers.ElementIdentitySet? = nil
     ) -> TrackHeaderCandidatesRead {
         var candidates = TrackHeaderCandidates()
         var encounteredUnreadableAX = false
@@ -1321,7 +1325,7 @@ extension AXLogicProElements {
             kAXImageRole, kAXToolbarRole, kAXUnknownRole,
         ].map { $0 as String })
 
-        func visit(_ element: AXUIElement, remainingDepth: Int, path: [Int]) {
+        func visit(_ element: AXUIElement, remainingDepth: Int, path: [Int], inVirtualRow: Bool = false) {
             guard !encounteredUnreadableAX else { return }
             // One fresh native tuple for this visited node. Keep the full
             // discovery and every status; this is neither a cached rail nor
@@ -1340,6 +1344,8 @@ extension AXLogicProElements {
                 }
             }
             var knownMenuChildrenStage: String?
+            var virtualRow = false
+            var eventCell = false
             var diagnosticRole = "absent"
             switch string(kAXRoleAttribute as String) {
             case .success(.some(let role)):
@@ -1348,6 +1354,8 @@ extension AXLogicProElements {
                 // Arrange rail remains readable. They cannot contain an Arrange
                 // rail; track/strip names are still independently read afterward.
                 if role == (kAXTextFieldRole as String) { return }
+                virtualRow = role == kAXRowRole as String && offscreenEventRows?.contains(element) == true
+                eventCell = inVirtualRow && role == kAXCellRole as String
                 diagnosticRole = structuralRoles.contains(role) ? role : "unclassified"
                 if role == (kAXMenuRole as String) {
                     knownMenuChildrenStage = "track_header_menu_children"
@@ -1388,8 +1396,13 @@ extension AXLogicProElements {
             case .success(let children):
                 observingExposure?.observeChildren(element: element, children: children)
                 for (index, child) in children.enumerated() {
-                    visit(child, remainingDepth: remainingDepth - 1, path: path + [index])
+                    visit(child, remainingDepth: remainingDepth - 1, path: path + [index], inVirtualRow: virtualRow)
                 }
+            // Offscreen Event List data cells report failure until materialized.
+            // Their contents cannot contain a track rail. The MIDI collector
+            // still has to read the actual values on both passes.
+            case .failure(let error) where eventCell && error.raw == AXError.failure.rawValue:
+                return
             case .failure(let error) where error.isDefinitiveAbsence:
                 return
             case .failure(let error):

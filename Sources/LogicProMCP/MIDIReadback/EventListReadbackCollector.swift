@@ -39,6 +39,10 @@ enum EventListReadbackCollector {
         let rawRegionPath: String
     }
 
+    enum VisibleRowsAfterRead: String, Sendable {
+        case changed, unchanged, unknown
+    }
+
     /// The public partial observer may move the Event List row selection only to materialize
     /// virtualized rows. Keep the observation result and the write/restore facts together so a
     /// failure cannot erase evidence that the probe actuated the table before refusing.
@@ -46,6 +50,7 @@ enum EventListReadbackCollector {
         let result: Result<ProbeObservation, Error>
         let rowSelectionWriteAttempted: Bool
         let rowSelectionRestored: Bool
+        var visibleRowsAfterRead: VisibleRowsAfterRead = .unknown
     }
 
     /// Row-selection authority of one attempt. Restoration is owed only for this attempt's own
@@ -54,11 +59,27 @@ enum EventListReadbackCollector {
     private struct RowSelectionTelemetry {
         let original: [AXUIElement]
         let population: [AXUIElement]
-        let isCurrent: () -> Bool
+        var isCurrent: () -> Bool
         var permitsMaterialization = true
         var writeAttempted = false
         var lastConfirmed: AXUIElement?
         var lostAuthority = false
+
+        init(original: [AXUIElement], population: [AXUIElement], isCurrent: @escaping () -> Bool,
+             permitsMaterialization: Bool = true) {
+            self.original = original
+            self.population = population
+            self.isCurrent = isCurrent
+            self.permitsMaterialization = permitsMaterialization
+
+            // Harvest keys are row indices. Two indices pointing at one AX row
+            // would count the same event twice on both passes. Compare handles,
+            // never note content: distinct events may have identical values.
+            var rows = AXHelpers.ElementIdentitySet()
+            var selected = AXHelpers.ElementIdentitySet()
+            lostAuthority = !population.allSatisfy { rows.insert($0) }
+                || !original.allSatisfy { rows.contains($0) && selected.insert($0) }
+        }
 
         mutating func contextHolds() -> Bool {
             guard !lostAuthority, isCurrent() else {
@@ -68,13 +89,22 @@ enum EventListReadbackCollector {
             return true
         }
 
+        // The same handles can survive a change of row order. AXIndex is a
+        // zero-based cross-check on the keys we harvest, not proof of the end.
+        private func indicesMatch(runtime: AXHelpers.Runtime) -> Bool {
+            population.enumerated().allSatisfy { index, row in
+                guard let value: NSNumber = AXHelpers.getAttribute(row, "AXIndex", runtime: runtime),
+                      CFGetTypeID(value) == CFNumberGetTypeID() else { return false }
+                return Int(exactly: value) == index
+            }
+        }
+
         mutating func ownsSelection(
             in table: AXUIElement, runtime: AXHelpers.Runtime, confirming requested: AXUIElement? = nil
         ) -> Bool {
-            guard !lostAuthority,
+            guard !lostAuthority, indicesMatch(runtime: runtime),
                   let rows: [AXUIElement] = AXHelpers.getAttribute(table, "AXRows", runtime: runtime),
                   rowSelectionsMatch(rows, population),
-                  original.allSatisfy({ selected in rows.filter { CFEqual(selected, $0) }.count == 1 }),
                   let selection: [AXUIElement] = AXHelpers.getAttribute(table, kAXSelectedRowsAttribute, runtime: runtime),
                   rowSelectionsMatch(selection, (requested ?? lastConfirmed).map { [$0] } ?? original)
             else {
@@ -210,6 +240,9 @@ enum EventListReadbackCollector {
             return refusal(error)
         }
 
+        guard !countContradictsRows(baseline.count, total: baseline.rows.count) else {
+            return refusal(EventListReadbackCollectorError.contextChanged)
+        }
         if let target, !target.matches(window: mainWindow, path: baseline.path, runtime: runtime) {
             return refusal(EventListReadbackCollectorError.contextChanged)
         }
@@ -232,6 +265,9 @@ enum EventListReadbackCollector {
                 && rowSelectionsMatch(fresh.rows, baseline.rows)
         }
 
+        // Restoring AXSelectedRows can leave the table at a different page.
+        // Compare row membership only, without claiming a pixel scroll offset.
+        let initialVisible = visibleRows(of: table, in: baseline.rows, runtime: runtime.ax)
         var telemetry = RowSelectionTelemetry(original: originalRows, population: baseline.rows,
                                               isCurrent: stillCurrent,
                                               permitsMaterialization: target?.permitsMaterialization ?? true)
@@ -273,6 +309,12 @@ enum EventListReadbackCollector {
                 rowSelectionRestored: false
             )
         }
+        let visibility: VisibleRowsAfterRead
+        if let initialVisible, let finalVisible = visibleRows(of: table, in: baseline.rows, runtime: runtime.ax) {
+            visibility = rowSelectionsMatch(initialVisible.rows, finalVisible.rows) ? .unchanged : .changed
+        } else {
+            visibility = .unknown
+        }
         // Selection unchanged before and after. A primary failure stays the reported one.
         let preserved = telemetry.contextHolds() && telemetry.ownsSelection(in: table, runtime: runtime.ax)
         let outcome: Result<ProbeObservation, Error> = preserved
@@ -280,8 +322,25 @@ enum EventListReadbackCollector {
         return PartialProbeAttempt(
             result: outcome,
             rowSelectionWriteAttempted: telemetry.writeAttempted,
-            rowSelectionRestored: preserved
+            rowSelectionRestored: preserved,
+            visibleRowsAfterRead: preserved ? visibility : .unknown
         )
+    }
+
+    // A stable AXRows prefix can still omit events. A single leading number
+    // can contradict the population even when the localized unit is attached.
+    // Only accept regular three-digit comma groups. Agreement never
+    // proves what the count includes or that traversal reached the end.
+    private static func countContradictsRows(_ text: String, total: Int) -> Bool {
+        let trimmed = text.drop(while: { $0.isWhitespace })
+        let token = trimmed.prefix { ($0.isASCII && $0.isNumber) || $0 == "," }
+        guard !token.isEmpty, !trimmed.dropFirst(token.count).contains(where: \.isNumber) else { return false }
+        let groups = token.split(separator: ",", omittingEmptySubsequences: false)
+        if groups.count > 1 {
+            guard (1...3).contains(groups[0].count),
+                  groups.dropFirst().allSatisfy({ $0.count == 3 }) else { return false }
+        }
+        return Int(groups.joined()) != total
     }
 
     private struct HarvestContext {
@@ -493,9 +552,10 @@ enum EventListReadbackCollector {
         var readable: [Int] = []
         var rows: [Int: RawEventRow] = [:]
         var unreadable: [Int: String] = [:]
+        var fields = AXHelpers.ElementIdentitySet()
         for (index, element) in rowElements.enumerated() {
             do {
-                rows[index] = try readRow(element, index: index, headers: headers, runtime: runtime.ax)
+                rows[index] = try readRow(element, index: index, headers: headers, fields: &fields, runtime: runtime.ax)
                 readable.append(index)
             } catch {
                 // The reason is kept per row rather than collapsed to a count: "this row is off
@@ -610,7 +670,8 @@ enum EventListReadbackCollector {
                 throw EventListReadbackCollectorError.contextChanged
             }
             if !eventTabWasSelected {
-                guard AXHelpers.performAction(eventTab, kAXPressAction, runtime: runtime.ax) else {
+                guard forwardActionPermitted(),
+                      AXHelpers.performAction(eventTab, kAXPressAction, runtime: runtime.ax) else {
                     throw EventListReadbackCollectorError.eventTabActivationFailed
                 }
                 // A transient read failure must not erase an acknowledged press. The deferred
@@ -629,6 +690,9 @@ enum EventListReadbackCollector {
                 in: paneAndTable.pane,
                 runtime: runtime.ax
             )
+            guard !countContradictsRows(itemCount, total: population.count) else {
+                throw EventListReadbackCollectorError.contextChanged
+            }
             // `ObservedRegionIdentityProof` intentionally exposes no release
             // constructible observed value. Still require the independent AX value
             // to be present, rather than silently treating a missing Region Path as
@@ -642,13 +706,34 @@ enum EventListReadbackCollector {
                 throw EventListReadbackCollectorError.regionPathMissing
             }
 
+            // The pane and row handles can survive a region switch. Once the tab is
+            // active, require stable text, ordered headers and filters before selection or cleanup.
+            // Agreement alone does not establish ownership of the requested region.
+            let paneIsCurrent = rowSelectionTelemetry.isCurrent
+            rowSelectionTelemetry.isCurrent = {
+                guard paneIsCurrent(),
+                      let currentHeaders = try? readHeaders(of: table, runtime: runtime.ax),
+                      currentHeaders.liveTitles == headers.liveTitles,
+                      let path = try? readStaticText(
+                          label: AXLocalePolicy.eventListRegionPathHelp, in: paneAndTable.pane, runtime: runtime.ax
+                      ), path.utf8.elementsEqual(regionPath.utf8),
+                      let count = try? readStaticText(
+                          label: AXLocalePolicy.eventListItemCountHelp, in: paneAndTable.pane, runtime: runtime.ax
+                      ), count == itemCount,
+                      let currentFilter = try? readFilters(in: paneAndTable.pane, runtime: runtime.ax)
+                else { return false }
+                return currentFilter.checkboxes.map(\.checked) == filter.checkboxes.map(\.checked)
+            }
+
             let harvest = try harvestRows(
                 from: paneAndTable.table,
                 headers: headers,
                 runtime: runtime.ax,
                 telemetry: &rowSelectionTelemetry
             )
-            guard rowSelectionTelemetry.contextHolds() else { throw EventListReadbackCollectorError.contextChanged }
+            guard rowSelectionTelemetry.contextHolds(),
+                  rowSelectionTelemetry.ownsSelection(in: paneAndTable.table, runtime: runtime.ax)
+            else { throw EventListReadbackCollectorError.contextChanged }
             try refuseTimeDisplayIfNeeded(
                 pane: paneAndTable.pane,
                 runtime: runtime,
@@ -738,6 +823,7 @@ enum EventListReadbackCollector {
     private static let maximumMaterializationPasses = 64
 
     private struct HeaderBinding {
+        let liveTitles: [String]
         let orderedIDs: [AXColumnID]
         let positionID: AXColumnID
         let numberID: AXColumnID
@@ -802,6 +888,33 @@ enum EventListReadbackCollector {
     private static func titlesMatch(_ titles: [String?], _ columns: [AXLocalePolicy.LabelSet]) -> Bool {
         guard titles.count == columns.count else { return false }
         return zip(titles, columns).allSatisfy { title, column in column.matches(title) }
+    }
+
+    private static func visibleRows(
+        of table: AXUIElement, in rows: [AXUIElement], runtime: AXHelpers.Runtime
+    ) -> (rows: [AXUIElement], members: AXHelpers.ElementIdentitySet)? {
+        guard let visible: [AXUIElement] = AXHelpers.getAttribute(table, "AXVisibleRows", runtime: runtime),
+              !visible.isEmpty, visible.count <= rows.count else { return nil }
+        var all = AXHelpers.ElementIdentitySet()
+        var shown = AXHelpers.ElementIdentitySet()
+        guard rows.allSatisfy({ all.insert($0) }),
+              visible.allSatisfy({ all.contains($0) && shown.insert($0) }) else { return nil }
+        return (visible, shown)
+    }
+
+    /// The Arrange rail walk also crosses Event List cells. Only an active
+    /// note table with an explicit visible subset can identify virtual rows.
+    static func offscreenRows(in window: AXUIElement, runtime: AXHelpers.Runtime) -> AXHelpers.ElementIdentitySet? {
+        guard let tab = try? findEventTab(in: window, runtime: runtime),
+              (try? checkedState(of: tab, runtime: runtime)) == true,
+              let table = try? findEventPaneAndTable(for: tab, in: window, runtime: runtime).table,
+              let rows: [AXUIElement] = AXHelpers.getAttribute(table, "AXRows", runtime: runtime),
+              let visible = visibleRows(of: table, in: rows, runtime: runtime),
+              visible.rows.count < rows.count,
+              (try? readHeaders(of: table, runtime: runtime)) != nil else { return nil }
+        var offscreen = AXHelpers.ElementIdentitySet()
+        for row in rows where !visible.members.contains(row) { offscreen.insert(row) }
+        return offscreen
     }
 
     private static func findEventPaneAndTable(
@@ -888,7 +1001,8 @@ enum EventListReadbackCollector {
         wasSelected: Bool,
         runtime: AXHelpers.Runtime
     ) {
-        guard let selected = try? checkedState(of: tab, runtime: runtime), selected != wasSelected else {
+        guard let selected = try? checkedState(of: tab, runtime: runtime), selected != wasSelected,
+              restorationActionPermitted() else {
             return
         }
         _ = AXHelpers.performAction(tab, kAXPressAction, runtime: runtime)
@@ -903,7 +1017,7 @@ enum EventListReadbackCollector {
         guard telemetry.contextHolds(), telemetry.ownsSelection(in: table, runtime: runtime) else { return false }
         guard let last = telemetry.lastConfirmed else { return !telemetry.writeAttempted }
         if rowSelectionsMatch([last], originalRows) { return true }
-        guard rowSelectionRestorationWritePermitted() else { return false }
+        guard restorationActionPermitted() else { return false }
         guard AXHelpers.setAttribute(
             table,
             kAXSelectedRowsAttribute,
@@ -927,7 +1041,7 @@ enum EventListReadbackCollector {
         lhs.count == rhs.count && zip(lhs, rhs).allSatisfy { CFEqual($0, $1) }
     }
 
-    private static func rowSelectionForwardWritePermitted() -> Bool {
+    private static func forwardActionPermitted() -> Bool {
         guard !Task.isCancelled else { return false }
         guard let context = OperationTraceContext.current else { return true }
         guard !context.cancellationRequested(),
@@ -938,7 +1052,7 @@ enum EventListReadbackCollector {
 
     /// Cancellation still permits the owned inverse, but a reclaimed claim never does. A late
     /// restoration write could otherwise disturb the successor that acquired the gate.
-    private static func rowSelectionRestorationWritePermitted() -> Bool {
+    private static func restorationActionPermitted() -> Bool {
         guard let context = OperationTraceContext.current else { return true }
         return !context.mutationGateAcquired || context.ownsGate()
     }
@@ -986,6 +1100,7 @@ enum EventListReadbackCollector {
 
         let ids = expectedHeaderTitles.map(AXColumnID.init(id:))
         return HeaderBinding(
+            liveTitles: titles.compactMap { $0 },
             orderedIDs: ids,
             positionID: ids[2],
             numberID: ids[5],
@@ -1014,17 +1129,24 @@ enum EventListReadbackCollector {
             maxDepth: 16,
             runtime: runtime
         )
+        // Resolve all roles from one title sample per control. Re-reading a
+        // changing title per role can make one checkbox stand in for two.
+        let labeled = controls.map { (element: $0, title: AXHelpers.getTitle($0, runtime: runtime)) }
+        var bound = AXHelpers.ElementIdentitySet()
         var evidence: [FilterEvidence.Checkbox] = []
         for filter in filterTitles {
-            let matches = controls.filter {
-                filter.labels.matches(AXHelpers.getTitle($0, runtime: runtime))
-            }
-            guard matches.count == 1, let control = matches.first,
+            let matches = labeled.filter { filter.labels.matches($0.title) }
+            guard matches.count == 1, let control = matches.first?.element, bound.insert(control),
                   let checked = AXValueExtractors.extractButtonState(control, runtime: runtime)
             else {
                 throw EventListReadbackCollectorError.filterEvidenceIncomplete(
                     title: filter.labels.canonical
                 )
+            }
+            // A stable table can still exclude every note. Stop before paging
+            // instead of selecting rows from the remaining event classes.
+            if filter.id == .noteEvents && !checked {
+                throw EventListReadbackCollectorError.noteEventsHidden
             }
             evidence.append(.init(id: filter.id.rawValue, checked: checked))
         }
@@ -1072,7 +1194,11 @@ enum EventListReadbackCollector {
             runtime: runtime,
             telemetry: &telemetry
         )
-        guard telemetry.contextHolds() else { throw EventListReadbackCollectorError.contextChanged }
+        // A second pass can put a reused row back at its original index.
+        // Check the row keys and selection while the first pass still stands.
+        guard telemetry.contextHolds(), telemetry.ownsSelection(in: table, runtime: runtime) else {
+            throw EventListReadbackCollectorError.contextChanged
+        }
         let passB = try harvestVirtualWindowPass(
             rows: rows,
             table: table,
@@ -1093,20 +1219,15 @@ enum EventListReadbackCollector {
         var windows: [VirtualWindowObservation] = []
         var observedKeys: Set<RowKey> = []
         var selections = 0
+        var lastRequested: Int?
+        var retriedRead = false
 
         while true {
-            let window = readVirtualWindow(rows, headers: headers, runtime: runtime)
+            let window = try readVirtualWindow(rows, table: table, headers: headers, runtime: runtime)
             windows.append(window)
             observedKeys.formUnion(window.rows.map(\.key))
             if observedKeys.count == rows.count { return windows }
 
-            guard selections < maximumMaterializationPasses else {
-                throw EventListReadbackCollectorError.harvestIncomplete(
-                    populated: observedKeys.count,
-                    total: rows.count,
-                    passes: selections
-                )
-            }
             guard let nextIndex = rows.indices.first(where: {
                 !observedKeys.contains(RowKey(index: $0))
             }) else {
@@ -1119,7 +1240,25 @@ enum EventListReadbackCollector {
             guard telemetry.contextHolds(), telemetry.ownsSelection(in: table, runtime: runtime) else {
                 throw EventListReadbackCollectorError.contextChanged
             }
-            guard telemetry.permitsMaterialization, rowSelectionForwardWritePermitted() else {
+            // Selection can be acknowledged before the row's cells arrive.
+            // Allow one more observation, but never reselect a stalled row.
+            if lastRequested == nextIndex {
+                guard !retriedRead else {
+                    throw EventListReadbackCollectorError.harvestIncomplete(
+                        populated: observedKeys.count, total: rows.count, passes: selections
+                    )
+                }
+                retriedRead = true
+                continue
+            }
+            guard selections < maximumMaterializationPasses else {
+                throw EventListReadbackCollectorError.harvestIncomplete(
+                    populated: observedKeys.count,
+                    total: rows.count,
+                    passes: selections
+                )
+            }
+            guard telemetry.permitsMaterialization, forwardActionPermitted() else {
                 throw EventListReadbackCollectorError.rowSelectionFailed(index: nextIndex)
             }
             telemetry.writeAttempted = true
@@ -1134,22 +1273,38 @@ enum EventListReadbackCollector {
             guard telemetry.ownsSelection(in: table, runtime: runtime, confirming: rows[nextIndex]) else {
                 throw EventListReadbackCollectorError.contextChanged
             }
+            lastRequested = nextIndex
+            retriedRead = false
             selections += 1
         }
     }
 
     private static func readVirtualWindow(
         _ rows: [AXUIElement],
+        table: AXUIElement,
         headers: HeaderBinding,
         runtime: AXHelpers.Runtime
-    ) -> VirtualWindowObservation {
-        let observations = rows.indices.compactMap { index -> VirtualWindowRow? in
-            guard let row = try? readRow(
-                rows[index],
-                index: index,
-                headers: headers,
-                runtime: runtime
-            ), isPopulated(row, headers: headers) else { return nil }
+    ) throws -> VirtualWindowObservation {
+        // Virtualization can recycle controls between windows. Within one
+        // window every cell and value must represent just one field.
+        var fields = AXHelpers.ElementIdentitySet()
+        // Only the measured offscreen data-cell failure can signal
+        // virtualization. Resolve the visible subset once, on demand.
+        lazy var visible = visibleRows(of: table, in: rows, runtime: runtime)
+        let observations = try rows.indices.compactMap { index -> VirtualWindowRow? in
+            let row: RawEventRow
+            do {
+                row = try readRow(rows[index], index: index, headers: headers, fields: &fields, runtime: runtime) {
+                    visible?.members.contains(rows[index]) == false
+                }
+            } catch let EventListReadbackCollectorError.rowCellCountMismatch(_, expected, actual) where actual < expected {
+                return nil
+            } catch EventListReadbackCollectorError.cellChildCountMismatch(_, _, 0) {
+                // Missing cells can materialize on selection. Shared controls
+                // invalidate this window and must never authorize paging.
+                return nil
+            }
+            guard isPopulated(row, headers: headers) else { return nil }
             return VirtualWindowRow(key: RowKey(index: index), row: row)
         }
         return VirtualWindowObservation(totalRows: rows.count, rows: observations)
@@ -1160,8 +1315,9 @@ enum EventListReadbackCollector {
         headers: HeaderBinding,
         runtime: AXHelpers.Runtime
     ) throws -> [RawEventRow] {
-        try rows.enumerated().map { index, row in
-            try readRow(row, index: index, headers: headers, runtime: runtime)
+        var fields = AXHelpers.ElementIdentitySet()
+        return try rows.enumerated().map { index, row in
+            try readRow(row, index: index, headers: headers, fields: &fields, runtime: runtime)
         }
     }
 
@@ -1169,21 +1325,34 @@ enum EventListReadbackCollector {
         _ row: AXUIElement,
         index: Int,
         headers: HeaderBinding,
-        runtime: AXHelpers.Runtime
+        fields: inout AXHelpers.ElementIdentitySet,
+        runtime: AXHelpers.Runtime,
+        isOffscreen: () -> Bool = { false }
     ) throws -> RawEventRow {
-        let cells = AXHelpers.getChildren(row, runtime: runtime)
-        guard cells.count == headers.orderedIDs.count else {
-            throw EventListReadbackCollectorError.rowCellCountMismatch(
-                row: index,
-                expected: headers.orderedIDs.count,
-                actual: cells.count
-            )
+        guard case .success(let cells) = AXHelpers.childrenResult(row, runtime: runtime) else {
+            throw EventListReadbackCollectorError.contextChanged
+        }
+        let expected = headers.orderedIDs.count
+        guard cells.count <= expected else {
+            throw EventListReadbackCollectorError.rowCellCountMismatch(row: index, expected: expected, actual: cells.count)
         }
 
+        // Inspect every present field before treating a gap as virtualization.
+        // An early gap must not mask a later alias or a multi-value cell.
+        var missingColumn: String?
         var result: RawEventRow = [:]
         for (columnIndex, cell) in cells.enumerated() {
+            guard fields.insert(cell) else { throw EventListReadbackCollectorError.contextChanged }
             let title = expectedHeaderTitles[columnIndex]
-            let children = AXHelpers.getChildren(cell, runtime: runtime)
+            let isFlag = flagColumnTitles.contains(title)
+            let children: [AXUIElement]
+            switch AXHelpers.childrenResult(cell, runtime: runtime) {
+            case .success(let items): children = items
+            case .failure(let error) where !isFlag && error.raw == AXError.failure.rawValue && isOffscreen():
+                missingColumn = missingColumn ?? title
+                continue
+            case .failure: throw EventListReadbackCollectorError.contextChanged
+            }
             // #293: L and M are the Lock and Mute FLAGS, and an unset flag is an EMPTY cell — measured
             // live on a three-note region, every row reads cell child counts [0, 0, 1, 1, 1, 1, 1, 1].
             // Requiring exactly one child everywhere therefore threw
@@ -1197,8 +1366,12 @@ enum EventListReadbackCollector {
             // Deliberately narrow: only the two flag columns may be empty. A missing child in a DATA
             // column is still a mismatch, because there the absence would be a datum that failed to
             // read rather than a state.
-            if flagColumnTitles.contains(title), children.isEmpty {
+            if isFlag, children.isEmpty {
                 result[headers.orderedIDs[columnIndex]] = RawCell()
+                continue
+            }
+            if children.isEmpty {
+                missingColumn = missingColumn ?? title
                 continue
             }
             guard children.count == 1, let child = children.first else {
@@ -1208,11 +1381,18 @@ enum EventListReadbackCollector {
                     actual: children.count
                 )
             }
-            result[headers.orderedIDs[columnIndex]] = rawCell(
-                title: title,
-                child: child,
-                runtime: runtime
-            )
+            guard fields.insert(child) else { throw EventListReadbackCollectorError.contextChanged }
+            let value = rawCell(title: title, child: child, runtime: runtime)
+            if isFlag, (value.valueDescription ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                throw EventListReadbackCollectorError.contextChanged
+            }
+            result[headers.orderedIDs[columnIndex]] = value
+        }
+        guard cells.count == expected else {
+            throw EventListReadbackCollectorError.rowCellCountMismatch(row: index, expected: expected, actual: cells.count)
+        }
+        if let missingColumn {
+            throw EventListReadbackCollectorError.cellChildCountMismatch(row: index, column: missingColumn, actual: 0)
         }
         return result
     }
@@ -1310,6 +1490,7 @@ enum EventListReadbackCollector {
                 openedByCollector: false
             ))
         }
+        guard forwardActionPermitted() else { return .unavailable }
         _ = AXHelpers.performAction(button, kAXShowMenuAction as String, runtime: runtime)
         let deadline = Date().addingTimeInterval(viewMenuAppearanceTimeout)
         repeat {
@@ -1360,6 +1541,7 @@ enum EventListReadbackCollector {
                   runtime: runtime
               ),
               actions.contains(kAXCancelAction as String),
+              restorationActionPermitted(),
               AXHelpers.performAction(
                   acquisition.menu,
                   kAXCancelAction as String,
@@ -1483,6 +1665,7 @@ enum EventListReadbackCollectorError: Error, Equatable, Sendable, CustomStringCo
     case paneAtRegionLevel
     case headerMismatch(expected: String, actual: String?)
     case filterEvidenceIncomplete(title: String)
+    case noteEventsHidden
     case itemCountMissing
     case regionPathMissing
     case rowsUnavailable
@@ -1522,6 +1705,7 @@ enum EventListReadbackCollectorError: Error, Equatable, Sendable, CustomStringCo
         case .paneAtRegionLevel: return "Event List is at region level; event-level rows are unavailable."
         case let .headerMismatch(expected, actual):
             return "Event List column mismatch at \(expected): found \(actual ?? "<missing>")."
+        case .noteEventsHidden: return "The Event List Notes filter is off."
         case let .filterEvidenceIncomplete(title): return "Event List filter evidence is incomplete: \(title)."
         case .itemCountMissing: return "Event List Number of Items text is unavailable."
         case .regionPathMissing: return "Event List Region Path text is unavailable."

@@ -35,6 +35,7 @@ enum SelectedRegionEventListReader {
         let writeAttempted: Bool
         let rowSelectionWriteAttempted: Bool
         let rowSelectionRestored: Bool
+        let visibleRowsAfterRead: EventListReadbackCollector.VisibleRowsAfterRead
 
         init(
             selectedRegionObservation: RegionIdentity,
@@ -47,7 +48,8 @@ enum SelectedRegionEventListReader {
             partialReason: PartialReason,
             writeAttempted: Bool,
             rowSelectionWriteAttempted: Bool? = nil,
-            rowSelectionRestored: Bool? = nil
+            rowSelectionRestored: Bool? = nil,
+            visibleRowsAfterRead: EventListReadbackCollector.VisibleRowsAfterRead = .unknown
         ) {
             self.selectedRegionObservation = selectedRegionObservation
             self.rawRows = rawRows
@@ -60,6 +62,7 @@ enum SelectedRegionEventListReader {
             self.writeAttempted = writeAttempted
             self.rowSelectionWriteAttempted = rowSelectionWriteAttempted ?? writeAttempted
             self.rowSelectionRestored = rowSelectionRestored ?? !writeAttempted
+            self.visibleRowsAfterRead = visibleRowsAfterRead
         }
     }
 
@@ -74,6 +77,11 @@ enum SelectedRegionEventListReader {
         case selectionChanged
         case regionBindingUnavailable
         case eventListContextChanged
+        case noteEventsHidden
+        case eventListFiltersIncomplete
+        case eventListColumnsUnavailable
+        case eventListAtRegionLevel
+        case eventListTabNotSelected
         case eventRowsChanged
         case eventListObservationUnavailable
     }
@@ -82,6 +90,7 @@ enum SelectedRegionEventListReader {
         let refusal: Refusal
         let rowSelectionWriteAttempted: Bool
         let rowSelectionRestored: Bool
+        var visibleRowsAfterRead: EventListReadbackCollector.VisibleRowsAfterRead = .unknown
     }
 
     static func readProduction(
@@ -173,23 +182,41 @@ enum SelectedRegionEventListReader {
             )
         }
 
+        // Only report the measured viewport after confirming the same Arrange selection.
+        func failedHarvest(_ refusal: Refusal) -> ReadAttemptFailure {
+            ReadAttemptFailure(
+                refusal: refusal,
+                rowSelectionWriteAttempted: attempt.rowSelectionWriteAttempted,
+                rowSelectionRestored: attempt.rowSelectionRestored,
+                visibleRowsAfterRead: attempt.visibleRowsAfterRead
+            )
+        }
+
         let observation: EventListReadbackCollector.ProbeObservation
         do {
             observation = try attempt.result.get()
+        } catch EventListReadbackCollector.WindowStitchRefusal.overlapChanged,
+                EventListReadbackCollector.WindowStitchRefusal.passDrift {
+            throw failedHarvest(.eventRowsChanged)
+        } catch EventListProbeRefusal.eventTabNotSelected {
+            throw failedHarvest(.eventListTabNotSelected)
+        } catch EventListReadbackCollectorError.paneAtRegionLevel {
+            throw failedHarvest(.eventListAtRegionLevel)
+        } catch EventListReadbackCollectorError.headerUnavailable,
+                EventListReadbackCollectorError.headerSortButtonsUnavailable,
+                EventListReadbackCollectorError.headerMismatch {
+            throw failedHarvest(.eventListColumnsUnavailable)
+        } catch EventListReadbackCollectorError.filterEvidenceIncomplete {
+            throw failedHarvest(.eventListFiltersIncomplete)
+        } catch EventListReadbackCollectorError.noteEventsHidden {
+            throw failedHarvest(.noteEventsHidden)
+        } catch EventListReadbackCollectorError.contextChanged {
+            throw failedHarvest(.eventListContextChanged)
         } catch {
-            throw ReadAttemptFailure(
-                refusal: (error as? EventListReadbackCollectorError) == .contextChanged
-                    ? .eventListContextChanged : .eventListObservationUnavailable,
-                rowSelectionWriteAttempted: attempt.rowSelectionWriteAttempted,
-                rowSelectionRestored: attempt.rowSelectionRestored
-            )
+            throw failedHarvest(.eventListObservationUnavailable)
         }
         guard observation.rows == observation.verificationRows else {
-            throw ReadAttemptFailure(
-                refusal: .eventRowsChanged,
-                rowSelectionWriteAttempted: attempt.rowSelectionWriteAttempted,
-                rowSelectionRestored: attempt.rowSelectionRestored
-            )
+            throw failedHarvest(.eventRowsChanged)
         }
 
         return PartialRead(
@@ -203,7 +230,8 @@ enum SelectedRegionEventListReader {
             partialReason: .identityTimingAndTraversalUnproven,
             writeAttempted: attempt.rowSelectionWriteAttempted,
             rowSelectionWriteAttempted: attempt.rowSelectionWriteAttempted,
-            rowSelectionRestored: attempt.rowSelectionRestored
+            rowSelectionRestored: attempt.rowSelectionRestored,
+            visibleRowsAfterRead: attempt.visibleRowsAfterRead
         )
     }
 
@@ -244,6 +272,7 @@ enum SelectedRegionEventListReader {
             "write_attempted": result.writeAttempted,
             "row_selection_write_attempted": result.rowSelectionWriteAttempted,
             "row_selection_restored": result.rowSelectionRestored,
+            "visible_rows_after_read": result.visibleRowsAfterRead.rawValue,
         ]
         if let binding = result.binding {
             response["scope"] = "selected_region_event_list_observation"
@@ -272,6 +301,16 @@ enum SelectedRegionEventListReader {
             reason = "selection_changed_during_collection"
         case Refusal.regionBindingUnavailable:
             reason = "selected_region_binding_unavailable"
+        case Refusal.eventListTabNotSelected:
+            reason = "event_list_tab_not_selected"
+        case Refusal.eventListAtRegionLevel:
+            reason = "event_list_at_region_level"
+        case Refusal.eventListColumnsUnavailable:
+            reason = "event_list_columns_unavailable"
+        case Refusal.eventListFiltersIncomplete:
+            reason = "event_list_filters_incomplete"
+        case Refusal.noteEventsHidden:
+            reason = "event_list_notes_hidden"
         case Refusal.eventListContextChanged:
             reason = "event_list_context_changed"
         case Refusal.eventRowsChanged:
@@ -295,6 +334,7 @@ enum SelectedRegionEventListReader {
             "write_attempted": attemptFailure?.rowSelectionWriteAttempted ?? false,
             "row_selection_write_attempted": attemptFailure?.rowSelectionWriteAttempted ?? false,
             "row_selection_restored": attemptFailure?.rowSelectionRestored ?? false,
+            "visible_rows_after_read": (attemptFailure?.visibleRowsAfterRead ?? .unknown).rawValue,
         ])
     }
 }
