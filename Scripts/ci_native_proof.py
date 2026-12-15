@@ -1,4 +1,4 @@
-"""Check whether the immediately preceding attempt lost only unassigned macOS jobs.
+"""Verify native PASS provenance across attempts of the same CI run.
 
 The caller has already checked the active run, its ordered parents and the release artifact.
 This code runs from protected main and reads only data. Any uncertainty requires fresh qualification.
@@ -32,38 +32,13 @@ def timestamp(text):
     return value
 
 
-def unassigned(job):
-    return (job["conclusion"] == "cancelled" and job["labels"] == ["macos-15"]
+def unassigned(job, label):
+    return (job["conclusion"] == "cancelled" and job["labels"] == [label]
             and type(job["runner_id"]) is int and job["runner_id"] == 0
             and job["runner_name"] == "" and job["steps"] == [])
 
 
-def protected_shards(workflow):
-    """Only a complete integration can supply a prior native result."""
-    parts = workflow.split("\n  test-shards:\n")
-    require(len(parts) == 2, "no unique test-shards job")
-    job = re.split(r"(?m)^  [a-z][a-z0-9-]*:", parts[1], maxsplit=1)[0]
-    matrices = re.findall(r"(?m)^        shard: (.*)$", job)
-    require(len(matrices) == 1 and job.count("      matrix:") == 1
-            and "        include:" not in job and "        exclude:" not in job,
-            "expected one explicit test matrix")
-    matrix = matrices[0].strip()
-    if matrix == "${{ fromJSON(needs.change-scope.outputs.shards) }}":
-        # Read the protected build declaration, never a size from the previous
-        # run. The smoke job is insufficient even on a single-member batch.
-        scopes = re.findall(r"(?ms)^  change-scope:\n(.*?)(?=^  [a-z][a-z0-9-]*:|\Z)", workflow)
-        require(len(scopes) == 1 and "      shards: ${{ steps.scope.outputs.shards }}\n" in scopes[0],
-                "unrecognized matrix producer")
-        pairs = re.findall(r"(?m)^            gate=(.+)\n            shards='(.+)'$", scopes[0])
-        require(pairs == [("source-smoke", "[0]"), ("build", "[0,1]")], "unexpected integration matrix")
-        matrix = pairs[1][1]
-    require(re.fullmatch(r"\[[0-9, ]+\]", matrix), "expected a literal test matrix")
-    shards = json.loads(matrix)
-    require(shards in ([0, 1], [0, 1, 2, 3]), "unrecognized protected test matrix")
-    return {f"test-shards ({n})" for n in shards}
-
-
-def check_cancellations(pages, run_id, attempt, head, shards):
+def attempt_jobs(pages, run_id, attempt, head):
     rows = [job for page in pages for job in page["jobs"]]
     require(all(page["total_count"] == len(rows) for page in pages), "incomplete job history")
     jobs = {}
@@ -74,19 +49,28 @@ def check_cancellations(pages, run_id, attempt, head, shards):
         require(job["run_id"] == run_id and job["head_sha"] == head and job["status"] == "completed"
                 and name not in jobs, "ambiguous job identity")
         jobs[name] = job
-    require(set(jobs) == PRODUCERS | set(CONSUMERS) | shards, "incomplete or unexpected test matrix")
-    require(all(jobs[name]["conclusion"] == "success" for name in PRODUCERS), "producer did not succeed")
-    require(all(jobs[name]["conclusion"] == "success" or unassigned(jobs[name]) for name in shards),
-            "a shard ran and did not pass")
-    cancelled = any(unassigned(jobs[name]) for name in shards)
-    require(cancelled or unassigned(jobs["product-validation"]), "no unassigned cancellation")
+    return jobs
+
+
+def check_cancellations(pages, run_id, attempt, head):
+    jobs = attempt_jobs(pages, run_id, attempt, head)
+    require(set(jobs) == PRODUCERS | set(CONSUMERS), "incomplete or unexpected job set")
+    require(all(jobs[name]["conclusion"] == "success" for name in PRODUCERS - {"test-build"}),
+            "producer did not succeed")
+    # The coverage compile and every shard now share one runner. A started
+    # test-build must succeed even if the aggregate was never assigned.
+    cancelled = unassigned(jobs["test-build"], "macos-15")
+    require(cancelled or jobs["test-build"]["conclusion"] == "success", "test-build did not pass")
+    aggregate_cancelled = unassigned(jobs["product-validation"], "ubuntu-latest")
+    require(cancelled or aggregate_cancelled, "no unassigned cancellation")
     # These steps check predecessor results before coverage or native validation can begin.
     for name, step in CONSUMERS.items():
         job = jobs[name]
-        if name == "product-validation" and unassigned(job):
+        if name == "product-validation" and aggregate_cancelled:
             continue
         failures = [s["name"] for s in job["steps"] if s["conclusion"] not in ("success", "skipped")]
         require(job["conclusion"] == "failure" and failures == [step], f"unexpected failure in {name}")
+    return jobs
 
 
 def verify_resources(manifest):
@@ -128,17 +112,22 @@ def verify_carry(work, run_id, attempt, origin, *, live=False):
         require(all(carried[k] == source[k] for k in ("started_at", "completed_at", "status", "conclusion")),
                 "the current release is not a carried success")
         return
-    # A new change-scope means that a full rerun could still produce a new
-    # release. A rebuilt test binary is independent of the release binary.
-    for name in ("change-scope", "test-build"):
-        if name in active:
-            job = active[name]
-            require(job["status"] == "completed" and job["conclusion"] == "success"
-                    and (live and name == "test-build" or timestamp(job["completed_at"]) < started),
-                    "producer cannot be carried on this attempt")
+    # A new change-scope means a full rerun could still produce a new release.
+    if "change-scope" in active:
+        scope = active["change-scope"]
+        require(scope["status"] == "completed" and scope["conclusion"] == "success"
+                and timestamp(scope["completed_at"]) < started, "scope cannot be carried on this attempt")
+    # On integration runs test-build now requires a successful release. Its
+    # runner assignment proves that dependency even before all four shards finish.
+    if "test-build" in active:
+        build = active["test-build"]
+        passed = build["status"] == "completed" and build["conclusion"] == "success"
+        if (passed or build["status"] == "in_progress") and build["runner_id"] and timestamp(build["started_at"]) >= started:
+            return
+        require(passed and timestamp(build["completed_at"]) < started, "test-build cannot be carried")
     # A retry of just native and build has no new shard. Its running native
-    # consumer and a successful prior aggregate can authorize a fresh live run.
-    # They cannot authorize reuse of the previous native result.
+    # consumer and a successful prior aggregate establish artifact provenance.
+    # Reusing a PASS separately requires the original installation commitment.
     consumer = active.get("native-logic-e2e", {})
     if (live and consumer.get("status") == "in_progress" and consumer.get("runner_id")
             and timestamp(consumer["started_at"]) >= started
@@ -148,13 +137,10 @@ def verify_carry(work, run_id, attempt, origin, *, live=False):
         if (len(previous) == 1 and previous[0]["conclusion"] == "success"
                 and timestamp(previous[0]["completed_at"]) < started):
             return
-    # Shards require a successful release. An aggregate can also run on
-    # failure, so only a completed successful aggregate proves that edge.
-    require(any((re.fullmatch(r"test-shards \([0-9]+\)", name)
-                 and (job["status"] == "in_progress"
-                      or job["status"] == "completed" and job["conclusion"] == "success")
-                 or name == "product-validation" and job["status"] == "completed" and job["conclusion"] == "success")
-                and job["runner_id"] and timestamp(job["started_at"]) >= started for name, job in active.items()),
+    # product-validation can also start on failure, so require success.
+    require(any(name == "product-validation" and job["status"] == "completed"
+                and job["conclusion"] == "success" and job["runner_id"]
+                and timestamp(job["started_at"]) >= started for name, job in active.items()),
             "no current dependent of the carried release has run")
 
 
@@ -196,40 +182,97 @@ def trusted(row, target, state, description):
             and row["creator"].get("login") == "MongLong0214")
 
 
-def check(work, sha, run_id, attempt, image, shards):
+def pass_chain(work, run_id, attempt):
+    """Walk consecutive reissues back to the live PASS. Never skip a newer non-PASS."""
+    history = json.loads((work / "statuses.json").read_text(encoding="utf-8"))
+    artifact = json.loads((work / "artifact.json").read_text(encoding="utf-8"))
+    chain = []
+    for row in history:
+        if row["context"].casefold() != CONTEXT:
+            continue
+        if row["state"] != "success":
+            require(chain and row["state"] == "pending", "no live PASS before this retry")
+            return chain, row
+        match = re.fullmatch(r"Native PASS a=([1-9][0-9]*) id=(\d+) d=([0-9a-f]{64})", row["description"])
+        require(match and match[2] == str(artifact["id"]) and "sha256:" + match[3] == artifact["digest"],
+                "native PASS artifact changed")
+        prior = int(match[1])
+        target = f"https://github.com/{REPO}/actions/runs/{run_id}/attempts/{prior}"
+        require(prior < attempt and trusted(row, target, "success", row["description"])
+                and (not chain or row["id"] < chain[-1][1]["id"]), "untrusted or unordered native PASS")
+        chain.append((prior, row))
+        attempt = prior
+    raise ValueError("no trusted start for this success")
+
+
+def check(work, sha, run_id, attempt, image, *, capacity_retry=False):
     def read(name):
         return json.loads((work / (name + ".json")).read_text(encoding="utf-8"))
 
-    prior = attempt - 1
-    run, previous, combined, artifact = (read(name) for name in ("run", "previous", "combined", "artifact"))
-    require(prior >= 1 and previous["id"] == run_id == run["id"] and previous["run_attempt"] == prior
-            and run["run_attempt"] == attempt and previous["event"] == "pull_request"
-            and previous["repository"]["full_name"] == REPO and previous["path"] == ".github/workflows/ci.yml"
-            and previous["head_sha"] == run["head_sha"] and previous["status"] == "completed"
-            and previous["conclusion"] == "failure", "unrelated prior attempt")
+    run, combined, artifact = (read(name) for name in ("run", "combined", "artifact"))
+    require(run["id"] == run_id and run["run_attempt"] == attempt, "wrong run or attempt")
+    completed = run["status"] == "completed"
+    require(run["conclusion"] == ("success" if completed else None), "unsuccessful current attempt")
+    chain, start = pass_chain(work, run_id, attempt + int(completed))
+    prior, original = chain[-1]
+    pages = read("jobs")
+    live_attempt = read(f"attempt-{prior}")
+    recovery_jobs = {}
+    if capacity_retry:
+        require(not completed and prior == attempt - 1, "cancellation retry must follow the live attempt")
+        check_cancellations(pages, run_id, prior, run["head_sha"])
+    else:
+        required = {"test-build", "product-validation", "native-logic-e2e"}
+        # --reuse-only reissues the live PASS on the very next attempt. Replay
+        # its capacity checks only for that completed, two-receipt recovery.
+        if (completed and [number for number, _ in chain] == [attempt, attempt - 1]
+                and live_attempt["conclusion"] == "failure"):
+            recovery_jobs = check_cancellations(pages, run_id, prior, run["head_sha"])
+        if completed and chain[0][0] != attempt:
+            # A carried receipt cannot override a failed job on the completed retry.
+            current = attempt_jobs(pages, run_id, attempt, run["head_sha"])
+            require(all(current[name]["conclusion"] == "success" for name in required & current.keys()),
+                    "failed native job on completed retry")
+    # Walk backwards so each attempt must have ended before its successor began.
+    boundary = timestamp(run["run_started_at"])
+    for number, status in chain:
+        previous = live_attempt if number == prior else read(f"attempt-{number}")
+        cancellation = capacity_retry or (bool(recovery_jobs) and number == prior)
+        require(previous["id"] == run_id and previous["run_attempt"] == number
+                and previous["event"] == "pull_request" and previous["repository"]["full_name"] == REPO
+                and previous["path"] == ".github/workflows/ci.yml" and previous["head_sha"] == run["head_sha"]
+                and previous["status"] == "completed"
+                and previous["conclusion"] == ("failure" if cancellation else "success"),
+                "unrelated or unsuccessful receipt attempt")
+        if not cancellation:
+            # Failed-only retries can omit successful producers. A retried job
+            # overrides its original result, including any new failure.
+            jobs = recovery_jobs | attempt_jobs(pages, run_id, number, run["head_sha"])
+            require(required <= jobs.keys() and all(jobs[name]["conclusion"] == "success" for name in required),
+                    "native consumer or shards did not succeed")
+        began, ended = timestamp(previous["run_started_at"]), timestamp(previous["updated_at"])
+        require(began <= timestamp(status["created_at"]) < ended, "PASS outside its attempt")
+        require(began == boundary if number == attempt else ended <= boundary, "attempt window mismatch")
+        boundary = began
     require(combined["sha"] == sha and combined["repository"]["full_name"] == REPO,
             "combined status does not identify this merge")
     statuses = [row for row in combined["statuses"] if row["context"].casefold() == CONTEXT]
     require(len(statuses) == 1, "missing or ambiguous latest native status")
     # The combined response carries the commit SHA, while the full status carries
     # the creator. Bind both reads to the same latest status, including its numeric ID.
-    history = [s for s in read("statuses") if s["context"].casefold() == CONTEXT]
-    require(len(history) >= 2, "no trusted start for this success")
-    row, start = history[:2]
+    row = chain[0][1]
     require(row and type(row["id"]) is int and row["id"] > 0
             and all(row[k] == statuses[0][k] for k in ("id", "state", "description", "target_url", "created_at")),
             "native status changed or is missing from the full history")
     digest = artifact["digest"].split(":", 1)[1]
     target = f"https://github.com/{REPO}/actions/runs/{run_id}/attempts/{prior}"
     receipt = f"Native PASS a={prior} id={artifact['id']} d={digest}"
-    require(trusted(row, target, "success", receipt), "prior native success does not bind this release artifact")
+    require(trusted(original, target, "success", receipt), "prior native success does not bind this release artifact")
     pending = f"Native RUN a={prior} id={artifact['id']} i={binding(sha, target, receipt, image)}"
-    require(trusted(start, target, "pending", pending) and start["id"] < row["id"],
+    require(trusted(start, target, "pending", pending) and start["id"] < original["id"],
             "no prior qualification on this installation")
-    require(timestamp(previous["run_started_at"]) <= timestamp(start["created_at"])
-            <= timestamp(row["created_at"]) < timestamp(previous["updated_at"])
-            <= timestamp(run["run_started_at"]), "native evidence was outside the prior attempt")
-    check_cancellations(read("jobs"), run_id, prior, run["head_sha"], shards)
+    require(boundary <= timestamp(start["created_at"]) <= timestamp(original["created_at"]),
+            "native start was outside the live attempt")
     logic = read("manifest")["logic"]
     require(image[:3] == ["com.apple.logic10", logic["version"], logic["build"]],
             "installed app differs from the qualified Logic release")
@@ -245,10 +288,12 @@ if __name__ == "__main__":
                     "unexpected status acknowledgement")
         elif sys.argv[1] == "carry":
             verify_carry(Path(sys.argv[2]), *map(int, sys.argv[3:6]), live=sys.argv[6:] == ["0"])
+        elif sys.argv[1] == "attempts":
+            chain, _ = pass_chain(Path(sys.argv[2]), int(sys.argv[3]), int(sys.argv[4]))
+            print(*(number for number, _ in chain))
         elif sys.argv[1] == "check":
-            workflow = Path(__file__).resolve().parents[1] / ".github/workflows/ci.yml"
             check(Path(sys.argv[2]), sys.argv[3], int(sys.argv[4]), int(sys.argv[5]), installation()[1],
-                  protected_shards(workflow.read_text(encoding="utf-8")))
+                  capacity_retry=sys.argv[6:] != ["pass"])
             verify_resources(json.loads((Path(sys.argv[2]) / "manifest.json").read_text(encoding="utf-8")))
         else:
             sys.exit("Unknown proof operation")
