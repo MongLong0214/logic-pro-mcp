@@ -182,7 +182,7 @@ private func evaluate(_ e: EventListReadbackEvidence) -> AssessmentOutcome {
 
     // Empty snapshots can drive a diff against a populated region, so
     // both sides must establish their timing basis before comparison.
-    guard e.timing.isProven else {
+    guard let conversion = e.timing.conversion(for: e.ppq) else {
         return .incomplete(.timingUnproven)
     }
 
@@ -221,7 +221,7 @@ private func evaluate(_ e: EventListReadbackEvidence) -> AssessmentOutcome {
         guard let row = e.harvest.passA[key] else {
             return .incomplete(.harvestNotContiguous)
         }
-        switch parseNote(row: row, roles: roles, regionStartTick: origin) {
+        switch parseNote(row: row, roles: roles, regionStartTick: origin, conversion: conversion) {
         case let .some(note):
             parsed.append(note)
         case .none:
@@ -347,7 +347,8 @@ private func columnsUniquelyResolve(
 private func parseNote(
     row: RawEventRow,
     roles: [ColumnRole: AXColumnID],
-    regionStartTick: Int64
+    regionStartTick: Int64,
+    conversion: EventTimeConversion
 ) -> MIDINoteEvent? {
     // Cell-shape XOR: a cell carries EXACTLY the numeric shape its role family
     // uses — scalar roles (pitch/velocity/channel) a `sliderValue` and NO group;
@@ -381,10 +382,10 @@ private func parseNote(
 
     guard let posCol = roles[.position], let posCell = row[posCol],
           posCell.sliderValue == nil,
-          let start = bbtToTicks(posCell) else { return nil }
+          let start = conversion.ticks(posCell, position: true) else { return nil }
     guard let lenCol = roles[.length], let lenCell = row[lenCol],
           lenCell.sliderValue == nil,
-          let duration = bbtToTicks(lenCell) else { return nil }
+          let duration = conversion.ticks(lenCell, position: false) else { return nil }
 
     // Subtracting a positive region origin can hide an overflowing project end.
     guard duration > 0, !start.addingReportingOverflow(duration).overflow else { return nil }
@@ -411,9 +412,30 @@ private func exactIntInRange(_ raw: Double, _ range: ClosedRange<Int>) -> Int? {
     return range.contains(value) ? value : nil
 }
 
-/// The proven test fixture treats four fields as tick contributions. Live
-/// display conversion still requires independent timing evidence.
-private func bbtToTicks(_ cell: RawCell) -> Int64? {
+private extension EventTimeConversion {
+    func ticks(_ cell: RawCell, position: Bool) -> Int64? {
+        switch self {
+        case let .fixedMeter(beats, divisions, ticks):
+            // Positions start at 1 1 1 1. Lengths count elapsed units from zero.
+            guard let fields = cell.displayedGroup, fields.count == 4 else { return nil }
+            let base: Int64 = position ? 1 : 0
+            guard fields.allSatisfy({ $0 >= base }) else { return nil }
+            var total = fields[0] - base
+            for (field, radix) in zip(fields.dropFirst(), [beats, divisions, ticks]) {
+                let digit = field - base
+                let (scaled, overflow) = total.multipliedReportingOverflow(by: radix)
+                let (sum, carry) = scaled.addingReportingOverflow(digit)
+                guard digit < radix, !overflow, !carry else { return nil }
+                total = sum
+            }
+            return total
+        case .tickContributions:
+            return syntheticTicks(cell)
+        }
+    }
+}
+
+private func syntheticTicks(_ cell: RawCell) -> Int64? {
     let fields: [Int64]
     if let displayed = cell.displayedGroup {
         fields = displayed

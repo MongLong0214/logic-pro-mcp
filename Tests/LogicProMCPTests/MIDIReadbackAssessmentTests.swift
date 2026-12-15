@@ -641,6 +641,68 @@ import Testing
         expectRowParseFail(Self.noteRow(position: [9.0e18, 9.0e18, 0, 0]), "tick-sum overflow")
     }
 
+    static let sixEight = TimingEvidence.fixedMeter(ppq: 480, beats: 6, denominator: 8, divisions: 2)
+
+    @Test func fixedMeterPreservesLargeBarsAndRejectsOverflow() {
+        for bar: Int64 in [9_007_199_254_740_993, .max] {
+            var row = Self.noteRow()
+            row[Self.posCol] = RawCell(valueDescription: nil, displayedGroup: [1, 1, 1, 1])
+            row[Self.lenCol] = RawCell(valueDescription: nil, displayedGroup: [bar, 0, 0, 0])
+            let key = RowKey(index: 0)
+            let snap = assessReadback(Self.evidence(
+                passA: [key: row], timing: .fixedMeter(ppq: 480, beats: 1, denominator: 4, divisions: 4)
+            ))
+            if bar == .max {
+                #expect(snap.noteCompleteness.partialReason == .rowParseFailed(key))
+            } else {
+                #expect(snap.notes.first?.durationTicks == bar * 480)
+                #expect(snap.notes.first?.startTicks == 0)
+            }
+        }
+    }
+
+    @Test func fixedMeterRequiresExactCalibrationEvenForEmptyRegions() {
+        for timing in [
+            Self.sixEight,
+            .fixedMeter(ppq: 481, beats: 6, denominator: 8, divisions: 2),
+            .fixedMeter(ppq: 481, beats: 4, denominator: 4, divisions: 2),
+            .fixedMeter(ppq: 481, beats: 4, denominator: 4, divisions: 0)
+        ] {
+            let snap = assessReadback(Self.evidence(
+                ppq: 481, countText: "0", keys: [], passA: [:], timing: timing
+            ))
+            #expect(snap.noteCompleteness.partialReason == .timingUnproven)
+        }
+    }
+
+    @Test func fixedMeterUsesOneBasedPositionAndZeroBasedLength() {
+        // Six eighth notes per bar, two divisions per beat, 480 ticks per quarter.
+        let origin = ResolvedRegionIdentity(name: "R1", ordinal: 0, startTick: 1440)
+        let key = RowKey(index: 0)
+        var row = Self.noteRow()
+        row[Self.posCol] = RawCell(valueDescription: nil, displayedGroup: [2, 3, 2, 8])
+        row[Self.lenCol] = RawCell(valueDescription: nil, displayedGroup: [1, 1, 1, 7])
+        let snap = assessReadback(Self.evidence(
+            resolved: RegionIdentityRegistrySeam.mint(boundRegion: Self.region, identity: origin),
+            observed: .proven(origin), passA: [key: row], timing: Self.sixEight,
+            calibration: CalibrationTriple(pitch: 60, velocity: 100, startTickValue: 2)
+        ))
+        #expect(snap.complete)
+        #expect(snap.notes.first?.startTicks == 607)
+        #expect(snap.notes.first?.durationTicks == 1807)
+    }
+
+    @Test func fixedMeterRejectsOutOfRangeFields() {
+        for fields: [Int64] in [[1, 0, 1, 1], [1, 7, 1, 1], [1, 1, 3, 1], [1, 1, 1, 121]] {
+            var row = Self.noteRow()
+            row[Self.posCol] = RawCell(valueDescription: nil, displayedGroup: fields)
+            row[Self.lenCol] = RawCell(valueDescription: nil, displayedGroup: [0, 1, 0, 0])
+            let key = RowKey(index: 0)
+            let snap = assessReadback(Self.evidence(passA: [key: row], timing: Self.sixEight))
+            #expect(snap.noteCompleteness.partialReason == .rowParseFailed(key))
+        }
+    }
+
     @Test func regionOriginCannotHideAnOverflowingAbsoluteEnd() {
         let origin = ResolvedRegionIdentity(name: "R1", ordinal: 0, startTick: Int64.max - 2)
         let key = RowKey(index: 0)
