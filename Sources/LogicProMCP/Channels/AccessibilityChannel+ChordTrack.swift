@@ -154,6 +154,8 @@ extension AccessibilityChannel {
                 for child in children {
                     guard let role = AXHelpers.getRole(child, runtime: runtime.ax) else { return nil }
                     if role == "AXPopover" || role == kAXMenuRole as String { continue }
+                    // The global lane and its header are outside tables. Unrelated cells can fail AXChildren.
+                    if role == kAXTableRole as String { continue }
                     if role == kAXLayoutAreaRole as String {
                         // Logic also exposes unrelated track areas with no readable description.
                         let label = AXHelpers.getDescription(child, runtime: runtime.ax)

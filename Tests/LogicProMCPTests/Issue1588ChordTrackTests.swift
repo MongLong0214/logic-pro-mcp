@@ -41,6 +41,7 @@ private final class ChordFake: @unchecked Sendable {
     var fault: Fault?
     var loseSecondHit = false
     var replaceEditor = false
+    var unreadableCell: AXUIElement?
     var menuReads = 0
     var itemPresses = 0
 
@@ -228,6 +229,9 @@ private final class ChordFake: @unchecked Sendable {
             }
             return nil
         }, childrenResultHandler: { [self] el in
+            if let unreadableCell, CFEqual(el, unreadableCell) {
+                return .failure(.init(raw: AXError.failure.rawValue))
+            }
             if fault == .enumeration && CFEqual(el, lane) {
                 return .failure(.init(raw: AXError.cannotComplete.rawValue))
             }
@@ -410,6 +414,25 @@ struct Issue1588ChordTrackTests {
         let body = decode(result.message)
         #expect(body["state"] as? String == "B")
         #expect((try #require(body["write_attempted"] as? Bool)))
+    }
+
+    @Test func unrelatedTableCellCannotBlockChordDiscovery() async throws {
+        let fake = ChordFake(existingAt: [5])
+        let table = fake.b.element(fake.id()), row = fake.b.element(fake.id()), cell = fake.b.element(fake.id())
+        fake.b.setAttribute(table, kAXRoleAttribute as String, kAXTableRole as String)
+        fake.b.setAttribute(row, kAXRoleAttribute as String, kAXRowRole as String)
+        fake.b.setAttribute(cell, kAXRoleAttribute as String, kAXCellRole as String)
+        fake.b.setChildren(table, [row])
+        fake.b.setChildren(row, [cell])
+        fake.b.setChildren(fake.window, [table])
+        fake.unreadableCell = cell
+
+        let result = await AccessibilityChannel.defaultReadChords(runtime: fake.runtime(), sleep: { _ in })
+        let body = decode(result.message)
+        #expect(body["state"] as? String == "A")
+        let chords = try #require(body["chords"] as? [[String: Any]])
+        #expect(chords.map { $0["start_bar"] as? Int } == [5])
+        #expect(!fake.shown)
     }
 
     @Test("read_chords lists groups with start bar and name and restores visibility")
