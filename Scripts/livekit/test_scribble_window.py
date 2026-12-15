@@ -39,7 +39,8 @@ class ScribbleWindowTests(unittest.TestCase):
         self.held = [[move["window_after"]] for move in self.moves + [self.double] + self.returns]
 
     def replay(self, names, *, drift=False, stall=False, changed_selection=False, transient=None,
-               initial=None, first_edge=None, second_edge=None, last_edge=None, after_refresh=False, return_fault=None):
+               initial=None, entry_state=None, first_edge=None, second_edge=None, last_edge=None,
+               after_refresh=False, return_fault=None):
         """Exercise the live driver with a simulated clock, surface and AX track resource."""
         evidence = Mock()
         evidence.have_tools.return_value = []
@@ -72,6 +73,7 @@ class ScribbleWindowTests(unittest.TestCase):
             nonlocal row, move, sample
             if action == "refresh_cache":
                 return self.refresh
+            self.assertNotEqual(action, "setup_control_surface", "a missing display must not authorize setup")
             self.assertEqual(action, "bank")
             self.presses += 1
             receipt = next(replies)
@@ -101,6 +103,9 @@ class ScribbleWindowTests(unittest.TestCase):
                 return dict(self.tracks, data=data, fetched_at=stamp, project_epoch=epoch)
             self.assertEqual(uri, "logic://mcu/state")
             sample += 1
+            # Feedback may arrive just after the first resource read.
+            if sample == 1 and move == -2 and entry_state is not None:
+                return entry_state
             if stall and move == 1:
                 advance(2)
             value = self.rows[1] if drift and move == 8 and sample == 4 else row
@@ -276,6 +281,15 @@ class ScribbleWindowTests(unittest.TestCase):
     def test_held_lcd_must_agree_with_the_claimed_strips(self):
         self.moves[0]["window_after"] = self.rows[2]
         self.assertFalse(self.replay(self.names)[0])
+
+    def test_late_feedback_cannot_trigger_a_probe_or_setup(self):
+        for state in [{}, ["unavailable"], {"connection": "unavailable"}, {"display": [1]},
+                      {"connection": {"isConnected": False}, "display": {"upperRow": self.rows[0]}},
+                      {"connection": {"isConnected": True}, "display": {"upperRow": " " * 56}},
+                      {"connection": {"isConnected": True}, "display": {"upperRow": 42}}]:
+            with self.subTest(state=state):
+                self.replay(self.names, entry_state=state)
+                self.assertEqual(self.presses, 0)
 
     def test_unidentified_or_nonzero_start_sends_no_bank_presses(self):
         for initial in (self.rows[1], "X" * 56, "short"):

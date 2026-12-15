@@ -26,7 +26,7 @@ path the bank decision reads: after a move from bank 0 to bank 1, the eight LCD 
 abbreviations of tracks 9-16 (the first letter, then letters of the name in order). The check
 rejects matches at any other offset in the exposed list. It cannot establish physical strip identity.
 
-Start on the first eight tracks. The initial row must uniquely match that exposed window before the walk.
+Start with a configured surface on the first eight tracks. The initial row must uniquely match that exposed window before the walk.
 It samples AX track references and selection at bank zero, after each measured move and after
 restoration. If a track sample changes or an observed display loses the expected row, the walk
 stops without sending further presses, including restoration. Changes between samples can still
@@ -76,9 +76,12 @@ ev = E.Evidence(HEAD, os.environ["LPM_EVIDENCE_ROOT"], surface="non_ui")
 
 
 def mcu_state(d):
-    raw = d.resource("logic://mcu/state") or {}
-    conn = raw.get("connection") or {}
-    disp = raw.get("display") or {}
+    raw = d.resource("logic://mcu/state")
+    if not isinstance(raw, dict):
+        return {}
+    conn, disp = raw.get("connection"), raw.get("display")
+    if not isinstance(conn, dict) or not isinstance(disp, dict):
+        return {}
     return {
         "isConnected": conn.get("isConnected"),
         "registeredAsDevice": conn.get("registeredAsDevice"),
@@ -99,17 +102,14 @@ def stop_walk(label, reason, *, started):
     sys.exit(1)
 
 
-def bank(d, label, params, *, observe=False):
+def bank(d, label, params):
     body = d.tool("logic_mixer", "bank", params) or {}
     ev.note(f"862/{label}", body)
-    if observe:
-        rows = row_changes_after(d)
-        ev.note(f"862/{label}/observed-rows", rows)
-        if rows != [body.get("window_after")]:
-            stop_walk(label, "unstable_window", started=True)
-        return body, rows
-    time.sleep(0.5)
-    return body
+    rows = row_changes_after(d)
+    ev.note(f"862/{label}/observed-rows", rows)
+    if rows != [body.get("window_after")]:
+        stop_walk(label, "unstable_window", started=True)
+    return body, rows
 
 
 def row_changes_after(d, seconds=1.5, interval=0.02):
@@ -170,36 +170,11 @@ time.sleep(8)
 start = mcu_state(d)
 ev.note("862/mcu-state-at-start", start)
 
-# The refusal that must precede any byte can only be read on a server that has not received an
-# upper row. On a host whose surface is already bound the row arrives during start-up, so this
-# branch records that it could not be exercised rather than pretending it was.
-pre = None
-if not start["isConnected"] or not (start["upperRow"] or "").strip():
-    pre = bank(d, "bank-right-before-any-upper-row", {"direction": "right"})
-    observed = {k: pre.get(k) for k in ("state", "error", "write_attempted", "bank_presses_sent", "banks_moved")}
-    if not start["isConnected"]:
-        # No MCU feedback: the router's health gate answers before any MCU handler runs.
-        ev.check("862/no-feedback-refuses-before-sending",
-                 pre.get("state") == "C" and pre.get("error") == "channels_exhausted"
-                 and pre.get("bank_presses_sent") is None,
-                 "State C channels_exhausted from the router, before any MCU handler ran",
-                 observed, "exempt mixer.bank from ChannelRouter's MCU health gate")
-    else:
-        # Feedback, but no upper row yet: the handler refuses and says it sent nothing.
-        ev.check("862/no-upper-row-refuses-before-sending",
-                 pre.get("state") == "C" and pre.get("error") == "readback_unavailable"
-                 and pre.get("write_attempted") is False and pre.get("bank_presses_sent") == 0
-                 and pre.get("banks_moved") == 0,
-                 "State C readback_unavailable with bank_presses_sent 0, before the surface ever drew an upper row",
-                 observed, "remove the `before.sequence > 0` guard in MCUChannel.executeBank")
-    setup = d.tool("logic_system", "setup_control_surface", {"consent": True}) or {}
-    ev.note("862/setup-control-surface", setup)
-    time.sleep(8)
-    start = mcu_state(d)
-    ev.note("862/mcu-state-after-setup", start)
-else:
-    ev.note("862/pre-upper-row-refusal-not-exercisable", {
-        "why": "the surface was already bound and the upper row arrived during start-up"})
+# A handshake can finish between this read and a refusal probe. The probe
+# could then move an unidentified bank. Leave setup to the fixture owner.
+initial = connected_upper_row(start)
+if not isinstance(initial, str) or len(initial) != 56 or not initial.strip():
+    stop_walk("entry", "starting_window_unresolved", started=False)
 
 census = track_names(d)
 ev.note("862/track-census", {"readable": census["readable"], "source": census["source"],
@@ -227,8 +202,7 @@ def sample_tracks(label, expected_row, *, started=True):
 
 
 # Walking left from an arbitrary starting bank would lose the original window.
-initial = connected_upper_row(start)
-cells = [initial[i:i+7].rstrip(" ") for i in range(0, 56, 7)] if isinstance(initial, str) else []
+cells = [initial[i:i+7].rstrip(" ") for i in range(0, 56, 7)]
 if (census_time(census) is None
         or matching_offsets(cells, names, initial) != [0] or row_changes_after(d) != [initial]):
     stop_walk("entry", "starting_window_unresolved", started=False)
@@ -251,7 +225,7 @@ def unchanged_left_edge(receipt):
 
 def confirm_starting_edge(label):
     # A later matching snapshot cannot rule out an intervening redraw.
-    receipt, _ = bank(d, label, {"direction": "left"}, observe=True)
+    receipt, _ = bank(d, label, {"direction": "left"})
     if not unchanged_left_edge(receipt):
         stop_walk(label, "starting_edge_unverified", started=True)
     sample_tracks(label, initial)
@@ -263,7 +237,7 @@ def checked_move(label, direction, previous, count=1, *, restoring=False):
     params = {"direction": direction}
     if count != 1:
         params["count"] = count
-    move, rows = bank(d, label, params, observe=True)
+    move, rows = bank(d, label, params)
     if restoring and move.get("state") != "A":
         # The final left-edge receipt is checked separately. No more presses.
         return move, rows
