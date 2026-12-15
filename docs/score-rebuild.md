@@ -85,10 +85,13 @@ trimmed in units of 1/48 beat. Velocity targets use eight-unit steps,
 bounded by the original sample layer and the minimum audible level.
 
 To reduce sustained tails, the command limits keyboard, strings, synth and
-effects parts to five simultaneous notes. It retains up to 15 string attacks
-and 18 synth or effects attacks per measure, favoring stronger notes. Inspect
-wide chords and fast runs in the draft because these limits can remove
-intentional notes.
+effects parts to five simultaneous notes. It allows an average of 15 string
+attacks and 18 synth or effects attacks per measure from the first attack
+through the last release, counting at least one measure. A dense fill can
+use space left by quieter measures. Above that average the command keeps
+the boundaries and favors stronger notes across the occupied measures.
+Inspect wide chords and fast runs because these limits can remove intentional
+notes.
 
 ### Check refinement on a wet recording
 

@@ -235,3 +235,21 @@ class RefineTests(unittest.TestCase):
             rows = refine.regularize(clock, line).rows
             self.assertEqual([r[0] for r in rows], [200, 200, 384])
             self.assertLessEqual(rows[0][1], rows[2][0])
+
+    def test_sparse_phrase_keeps_a_dense_fill_and_quiet_endpoints(self):
+        from .score_rebuild import arrange, beat
+
+        clock = beat.Clock.make([500000] * 3)
+        fill = [Note(.1 * i, .1 * i + .07, 60, 88) for i in range(1, 20)]
+        for role in ("strings", "synth", "effects"):
+            phrase = [Note(0, .08, 48, 24), *fill, Note(3.875, 4, 72, 24)]
+            line, = arrange.make(clock, [(0, role, role, "", phrase)], ()).lines
+            self.assertEqual(len(refine.regularize(clock, line).rows), len(phrase))
+
+        dense = [Note(0, .08, 48, 24), *fill,
+                 *(Note(n.start + 2, n.stop + 2, 61, 88) for n in fill[:-1]),
+                 Note(3.875, 4, 72, 24)]
+        line, = arrange.make(clock, [(0, "strings", "Strings", "", dense)], ()).lines
+        result = refine.regularize(clock, line)
+        self.assertEqual(len(result.rows), 30)
+        self.assertEqual((result.rows[0][2], result.rows[-1][2]), (48, 72))

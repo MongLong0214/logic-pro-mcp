@@ -210,11 +210,20 @@ def regularize(clock, line):
         tier = min(127, max(8, (velocity + 4) // 8 * 8))
         groups[on // clock.bar].append((on, end, key, tier))
 
-    # Resolve overloaded ensemble textures by retaining stronger attacks.
+    # Measure density across the sounding span. A short fill may be much
+    # busier than its surrounding phrase. Keep the boundaries so thinning
+    # cannot shrink the span, then share the budget across occupied bars.
+    rows = [row for group in groups.values() for row in group]
     limit = {"strings": 15, "effects": 18, "synth": 18}.get(line.role)
-    rows = []
-    for group in groups.values():
-        if limit and len(group) > limit:
-            group = sorted(group, key=lambda r: (-r[3], r[0], r[2]))[:limit]
-        rows.extend(group)
+    if limit and rows:
+        first = min(rows, key=lambda r: (r[0], -r[3]))
+        last = max(rows, key=lambda r: (r[1], r[3]))
+        budget = limit * max(clock.bar, last[1] - first[0]) // clock.bar
+        if len(rows) > budget:
+            ranked = []
+            for group in groups.values():
+                for rank, row in enumerate(sorted(group, key=lambda r: -r[3])):
+                    priority = -1 if row in (first, last) else rank
+                    ranked.append((priority, -row[3], row))
+            rows = [row for _, _, row in sorted(ranked)[:budget]]
     return replace(line, rows=tuple(sorted(rows)), cc=())
