@@ -725,6 +725,21 @@ struct PianoRollTransformTests {
         #expect(reason.contains("expected root shares the observed conversion pipeline"))
     }
 
+    @Test func fractionalExpectedPositionCannotRoundIntoAnObservedMatch() throws {
+        let plan = try #require(makePlan())
+        let observed = snapshot(
+            region: plan.regionRef, generation: plan.boundProjectEpoch + 1,
+            notes: [note(pitch: 60, start: 1, duration: 120)]
+        )
+        let expected = independentExpected(
+            region: plan.regionRef, notes: [note(pitch: 60, start: 1, duration: 240)], ppq: 960
+        )
+        guard case .stateBUnverified(let reason) = verifyTransform(
+            plan: plan, observedAfter: observed, expected: expected
+        ) else { Issue.record("A half-tick offset must refuse comparison"); return }
+        #expect(reason.contains("fractional tick"))
+    }
+
     @Test func ppqSkewedBareSortedMatchIsRejected() throws {
         let plan = try #require(makePlan())
         let unscaled = note(pitch: 60, start: 120, duration: 120)

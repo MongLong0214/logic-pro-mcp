@@ -147,7 +147,7 @@ func verifyRegion(observed: MIDIRegionNoteSnapshot, expected: IndependentExpecte
     }
     let actual = canonicalize(observed.notes, ppq: observed.ppq)
     guard let normalized = normalizePPQ(independent.notes, from: independent.ppq, to: observed.ppq) else {
-        return .incompleteCannotVerify(reason: "PPQ normalization overflow")
+        return .incompleteCannotVerify(reason: "PPQ normalization overflow or fractional tick")
     }
     let wanted = canonicalize(normalized, ppq: observed.ppq)
     guard actual != wanted else {

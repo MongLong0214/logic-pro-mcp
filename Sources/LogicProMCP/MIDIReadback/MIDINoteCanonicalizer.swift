@@ -40,26 +40,33 @@ func canonicalize(_ notes: [MIDINoteEvent], ppq: Int) -> [MIDINoteEvent] {
     return canonical
 }
 
-/// Returns nil if any note cannot be scaled without Int64 overflow — a caller
-/// must treat nil as unverifiable (fail-closed), never fall back to unscaled
-/// values (which would compare wrong ticks).
+/// Exact comparison requires integral start and duration ticks on the
+/// destination grid. Rounding can hide a moved note or erase a short one.
 func normalizePPQ(
     _ notes: [MIDINoteEvent],
     from sourcePPQ: Int,
     to destinationPPQ: Int
 ) -> [MIDINoteEvent]? {
-    // Fail closed on a non-positive PPQ (nil), never fall back to unscaled notes:
-    // an invalid PPQ cannot yield a trustworthy comparison. Equal positive PPQs
-    // need no scaling, so the notes pass through unchanged.
     guard sourcePPQ > 0, destinationPPQ > 0 else { return nil }
-    guard sourcePPQ != destinationPPQ else { return notes }
+
+    // Reduce once so a representable result cannot overflow an intermediate product.
+    var a = sourcePPQ
+    var b = destinationPPQ
+    while b != 0 { (a, b) = (b, a % b) }
+    let divisor = Int64(sourcePPQ / a)
+    let multiplier = Int64(destinationPPQ / a)
+    func scale(_ ticks: Int64) -> Int64? {
+        guard ticks.isMultiple(of: divisor) else { return nil }
+        let (value, overflow) = (ticks / divisor).multipliedReportingOverflow(by: multiplier)
+        return overflow ? nil : value
+    }
+
     var scaled: [MIDINoteEvent] = []
     scaled.reserveCapacity(notes.count)
-    for note in notes {
-        guard let start = scale(note.startTicks, from: sourcePPQ, to: destinationPPQ),
-              let duration = scale(note.durationTicks, from: sourcePPQ, to: destinationPPQ) else {
-            return nil
-        }
+    // Exclude the same non-note events as canonicalize before testing grid alignment.
+    for note in notes where note.velocity > 0 && note.durationTicks > 0 {
+        guard let start = scale(note.startTicks), let duration = scale(note.durationTicks),
+              !start.addingReportingOverflow(duration).overflow else { return nil }
         scaled.append(MIDINoteEvent(
             pitch: note.pitch,
             startTicks: start,
@@ -69,16 +76,4 @@ func normalizePPQ(
         ))
     }
     return scaled
-}
-
-private func scale(_ value: Int64, from sourcePPQ: Int, to destinationPPQ: Int) -> Int64? {
-    let divisor = Int64(sourcePPQ)
-    let (product, overflow) = value.multipliedReportingOverflow(by: Int64(destinationPPQ))
-    guard !overflow else { return nil }
-
-    let quotient = product / divisor
-    let remainder = product % divisor
-    let roundingThreshold = divisor / 2 + divisor % 2
-    guard abs(remainder) >= roundingThreshold else { return quotient }
-    return quotient + (product >= 0 ? 1 : -1)
 }

@@ -161,6 +161,14 @@ private func e0TestFixture(
         #expect(reason.contains("PPQ must be positive"))
     }
 
+    @Test func subTickExpectedNoteCannotDisappearIntoAnEmptyComparison() {
+        guard case .incompleteCannotVerify(let reason) = verifyRegion(
+            observed: e0Observed(ppq: 480, notes: []),
+            expected: e0TestFixture(ppq: 1920, notes: [e0Note(60, dur: 1)])
+        ) else { Issue.record("An unrepresentable note must refuse comparison"); return }
+        #expect(reason.contains("fractional tick"))
+    }
+
     @Test func ppqNormalizationOverflowRejected() {
         let overflowNote = e0Note(60, start: Int64.max / 240)
         guard case .incompleteCannotVerify(let reason) = verifyRegion(

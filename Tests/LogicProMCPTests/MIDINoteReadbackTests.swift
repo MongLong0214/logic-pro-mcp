@@ -78,6 +78,29 @@ import Testing
         ) == nil)
     }
 
+    @Test func regionDiffCannotRoundDifferentPositionsOntoOneTick() {
+        let a = makeSnapshot(ppq: 480, notes: [makeNote(pitch: 60, start: 1, duration: 480)])
+        let b = makeSnapshot(ppq: 720, notes: [makeNote(pitch: 60, start: 2, duration: 720)])
+        #expect(diffRegions(before: a, after: b) == nil)
+        #expect(diffRegions(before: b, after: a) == nil)
+    }
+
+    @Test func ppqScalingChecksTheExactResultAndNoteEnd() {
+        let large = makeNote(pitch: 60, start: Int64.max - 3, duration: 2)
+        let half = makeNote(pitch: 60, start: (Int64.max - 3) / 2, duration: 1)
+        #expect(normalizePPQ([large], from: 960, to: 480) == [half])
+        #expect(normalizePPQ([half], from: 480, to: 960) == [large])
+        let overflowing = makeNote(pitch: 60, start: Int64.max / 2, duration: 1)
+        #expect(normalizePPQ([overflowing], from: 1, to: 2) == nil)
+    }
+
+    @Test func exactScalingIgnoresOffGridNoteOffsAndKeepsAlignedNotes() {
+        let off = makeNote(pitch: 60, start: 1, velocity: 0)
+        let note = makeNote(pitch: 60, start: 2, duration: 4)
+        let expected = makeNote(pitch: 60, start: 3, duration: 6)
+        #expect(normalizePPQ([off, note], from: 480, to: 720) == [expected])
+    }
+
     @Test func regionDiffNormalizesPPQAcrossSnapshots() {
         // The same musical note at ppq 480 vs ppq 960 is equal after PPQ
         // normalization — the diff normalizes across snapshots and reports no delta.

@@ -43,7 +43,7 @@ func verifyTransform(
         from: independent.ppq,
         to: observedAfter.ppq
     ) else {
-        return .stateBUnverified(reason: "PPQ normalization overflow")
+        return .stateBUnverified(reason: "PPQ normalization overflow or fractional tick")
     }
     let wanted = canonicalize(normalized, ppq: observedAfter.ppq)
     guard actual != wanted else {
