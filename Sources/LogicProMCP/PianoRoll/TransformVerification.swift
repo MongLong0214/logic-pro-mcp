@@ -74,8 +74,6 @@ func planVelocityCompensation(
     guard case .setVelocity = plan.transform,
           plan.predictedChanges.count == 1, let change = plan.predictedChanges.first,
           plan.selectedOccurrenceIndices == [change.occurrenceIndex],
-          before.provenance == .eventListAX,
-          before.conversionPipelineID == MIDIRegionNoteSnapshot.eventListConversionID,
           validateApply(plan: plan, currentSnapshot: before).isEmpty,
           observedAfter.projectEpoch == plan.expectedPostWriteEpoch,
           observedAfter.provenance == before.provenance,

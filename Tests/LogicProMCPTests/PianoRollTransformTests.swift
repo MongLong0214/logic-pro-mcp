@@ -729,6 +729,53 @@ struct PianoRollTransformTests {
         )
     }
 
+    @Test func matchingNonEventListSnapshotsCannotAuthorizeAnEdit() throws {
+        for source: MIDIReadbackProvenance in [.controlledSMFExport, .projectPackageParser, .playbackCapture, .none] {
+            let current = MIDIRegionNoteSnapshot.makeCompleteForTesting(
+                regionReference: region(), projectEpoch: 1, ppq: 480,
+                notes: [note(pitch: 60, velocity: 48)], provenance: source
+            )
+            let plan = try #require(planTransform(
+                region: region(), transform: .setVelocity(80), beforeSnapshot: current
+            ))
+            #expect(plan.predictedChanges.count == 1)
+            #expect(validateApply(plan: plan, currentSnapshot: current) == [.eventListReadbackRequired])
+        }
+    }
+
+    @Test func eventListSourceWithDifferentConversionCannotDriveApply() throws {
+        let notes = [note(pitch: 60, velocity: 48)]
+        let pipeline = "alternate"
+        let binding = midiSnapshotCompletenessBinding(
+            regionReference: region(), projectEpoch: 1, provenance: .eventListAX,
+            conversionPipelineID: pipeline, notes: notes, ppq: 480
+        )
+        let current = MIDIRegionNoteSnapshot(
+            regionReference: region(), projectEpoch: 1,
+            noteCompleteness: .complete(.makeForTesting(contentBinding: binding)),
+            provenance: .eventListAX, ppq: 480, notes: notes,
+            tempoMap: [], timeSignatures: [], conversionPipelineID: pipeline
+        )
+        let plan = try #require(planTransform(
+            region: region(), transform: .setVelocity(80), beforeSnapshot: current
+        ))
+        #expect(validateApply(plan: plan, currentSnapshot: current) == [.eventListReadbackRequired])
+    }
+
+    @Test func emptyAndUnchangedVelocityPlansRemainDryRuns() throws {
+        let current = snapshot(notes: [note(pitch: 60, velocity: 127)])
+        for (selection, velocity): (MIDINoteSelection, Int) in [
+            (.occurrences([]), 80), (.all, 127), (.all, 200)
+        ] {
+            let plan = try #require(planTransform(
+                region: region(), selection: selection, transform: .setVelocity(velocity),
+                beforeSnapshot: current
+            ))
+            #expect(plan.predictedChanges.isEmpty)
+            #expect(validateApply(plan: plan, currentSnapshot: current) == [.noChanges])
+        }
+    }
+
     @Test func applyRequiresUniqueChangedNotesEvenWhenTheSnapshotIsUnchanged() throws {
         let repeated = note(pitch: 60)
         let distinct = note(pitch: 60, velocity: 99)

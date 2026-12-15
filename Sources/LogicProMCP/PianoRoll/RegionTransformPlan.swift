@@ -195,6 +195,8 @@ enum PlanApplyRejection: Equatable, Sendable {
     case snapshotIncomplete
     case regionMismatch
     case snapshotChanged
+    case eventListReadbackRequired
+    case noChanges
     case ambiguousNote(occurrenceIndex: Int)
 }
 
@@ -222,6 +224,13 @@ func validateApply(
     guard case .complete(let proof) = currentSnapshot.noteCompleteness,
           proof.contentBinding.utf8.elementsEqual(plan.beforeFingerprint.utf8)
     else { return [.snapshotChanged] }
+    // A matching file or playback snapshot can support a dry run, but
+    // cannot establish the Event List occurrence to edit.
+    guard currentSnapshot.provenance == .eventListAX,
+          currentSnapshot.conversionPipelineID == MIDIRegionNoteSnapshot.eventListConversionID
+    else { return [.eventListReadbackRequired] }
+    guard !plan.predictedChanges.isEmpty else { return [.noChanges] }
+
     func unique(_ note: MIDINoteEvent, at index: Int, in notes: [MIDINoteEvent]) -> Bool {
         notes.firstIndex(of: note) == index && notes.lastIndex(of: note) == index
     }
