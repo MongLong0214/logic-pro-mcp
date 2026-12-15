@@ -38,15 +38,20 @@ def track_names(driver):
     sections = receipt.get("changed_sections")
     valid = isinstance(data, list) and all(
         isinstance(row, dict) and type(row.get("id")) is int and isinstance(row.get("name"), str) for row in data)
-    rows = sorted(data, key=lambda row: row["id"]) if valid else []
+    # Resource positions are part of the witness. Sorting by id would hide a
+    # swap across the bank boundary before census_time checks the indices.
+    rows = data if valid else []
+    version = {key: tracks[key] for key in ("project_epoch", "section_revision") if key in tracks}
     fresh = (valid and receipt.get("operation") == "system.refresh_cache"
              and receipt.get("source") == "ax_fallback_poller" and receipt.get("refreshed") is True
              and isinstance(sections, list) and "tracks" in sections
              and tracks.get("source") == "ax_live" and tracks.get("readable") is True
              and tracks.get("ax_occluded") is False and tracks.get("reason") == "track_population_not_verified"
-             and not tracks.get("collapsed_stacks"))
+             and not tracks.get("collapsed_stacks")
+             and all(row.get("placeholder", False) is False and row.get("stack_collapsed", False) is False
+                     for row in rows))
     return {"readable": tracks.get("readable"), "source": tracks.get("source"), "fresh": fresh,
-            "fetched_at": tracks.get("fetched_at"), "project_epoch": tracks.get("project_epoch"),
+            "fetched_at": tracks.get("fetched_at"), **version,
             "identity": _track_identity(rows),
             "ids": [row["id"] for row in rows], "names": [row["name"] for row in rows]}
 
@@ -97,10 +102,13 @@ def verified_redraw(move, expected, *, probe_matches=None):
 
 def census_time(census):
     """Return a timestamp only for a usable track observation."""
-    epoch = census.get("project_epoch")
-    # Versioned cache metadata is optional. Python otherwise equates True and 1.
-    if epoch is not None and (type(epoch) is not int or not 0 <= epoch < 2**64):
-        return None
+    # The versioned cache emits both counters together. Python otherwise
+    # equates True and 1, including when comparing consecutive revisions.
+    if "project_epoch" in census or "section_revision" in census:
+        for key in ("project_epoch", "section_revision"):
+            n = census.get(key)
+            if type(n) is not int or not 0 <= n < 2**64:
+                return None
     if (census.get("fresh") is not True or census.get("readable") is not True
             or census.get("source") != "ax_live" or not census.get("identity")
             or census.get("ids") != list(range(len(census["names"])))):
@@ -116,6 +124,7 @@ def stable_census(before, after):
     first, last = census_time(before), census_time(after)
     return (first is not None and last is not None and last > first
             and before.get("project_epoch") == after.get("project_epoch")
+            and (before.get("section_revision") is None or after["section_revision"] > before["section_revision"])
             and before["identity"] == after["identity"] and before["names"] == after["names"])
 
 

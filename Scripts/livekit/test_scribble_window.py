@@ -102,7 +102,17 @@ class ScribbleWindowTests(unittest.TestCase):
                     epoch = 2
                 if transient == (move, "epoch"):
                     epoch = True
-                return dict(self.tracks, data=data, fetched_at=stamp, project_epoch=epoch)
+                envelope = dict(self.tracks, data=data, fetched_at=stamp, project_epoch=epoch,
+                                section_revision=track_reads)
+                if transient == (move, "reorder"):
+                    data[7], data[8] = data[8], data[7]
+                if transient == (move, "placeholder"):
+                    data[8]["placeholder"] = True
+                if transient == (move, "collapsed"):
+                    data[8]["stack_collapsed"] = True
+                if transient == (move, "revision"):
+                    envelope["section_revision"] = max(1, track_reads - 1)
+                return envelope
             self.assertEqual(uri, "logic://mcu/state")
             sample += 1
             # Feedback may arrive just after the first resource read.
@@ -171,6 +181,23 @@ class ScribbleWindowTests(unittest.TestCase):
                     self.assertEqual(self.presses, move + 2)
                     self.assertNotEqual(self.exit_code, 0)
 
+    def test_changed_row_order_or_invalid_population_stops_before_another_request(self):
+        for fault in ("reorder", "placeholder", "collapsed", "revision"):
+            for move in (-2, 1, 6):
+                with self.subTest(fault=fault, move=move):
+                    result = self.replay(self.names, transient=(move, fault))
+                    self.assertEqual(self.presses, move + 2)
+                    self.assertNotEqual(self.exit_code, 0)
+                    if move != -2:
+                        self.assertEqual(result, (False, False, "unstable_census"))
+
+    def test_a_newer_timestamp_cannot_override_a_replayed_tracks_revision(self):
+        self.census = self.snapshot(self.refresh, dict(self.tracks, project_epoch=5, section_revision=7))
+        for revision in (7, 6, True, -1, 8.0, "8", 2**64, None):
+            with self.subTest(revision=revision):
+                self.assertEqual(self.result(section_revision=revision), "unstable_census")
+        self.assertEqual(self.result(section_revision=10), "exact_three_window_round_trip")
+
     def test_entry_watch_must_end_on_the_original_project(self):
         self.replay(self.names, transient=(-2, "during_watch"))
         self.assertEqual(self.presses, 0)
@@ -227,11 +254,18 @@ class ScribbleWindowTests(unittest.TestCase):
                 self.replay(self.names, transient=(-2, fault))
                 self.assertEqual(self.presses, 0)
 
+    def test_versioned_tracks_require_both_counters(self):
+        for metadata in (dict(project_epoch=1), dict(section_revision=2),
+                         dict(project_epoch=None, section_revision=None)):
+            with self.subTest(metadata=metadata):
+                self.census = self.snapshot(self.refresh, {**self.tracks, **metadata})
+                self.assertEqual(self.result(), "unstable_census")
+
     def test_optional_epoch_must_be_an_unsigned_integer_when_present(self):
         for epoch in (True, -1, 1.0, "1", 2**64):
             with self.subTest(epoch=epoch):
-                self.census["project_epoch"] = epoch
-                self.assertEqual(self.result(), "unstable_census")
+                self.census.update(project_epoch=epoch, section_revision=1)
+                self.assertEqual(self.result(section_revision=2), "unstable_census")
 
     def test_count_claim_requires_both_ordered_redraws_from_the_same_start(self):
         self.replay(self.names)
@@ -507,9 +541,9 @@ class ScribbleWindowTests(unittest.TestCase):
         for stamp in [None, "invalid", self.census["fetched_at"], "2026-01-01T00:00:00.999Z"]:
             with self.subTest(stamp=stamp):
                 self.assertEqual(self.result(fetched_at=stamp), "unstable_census")
-        self.census["project_epoch"] = 5
-        self.assertEqual(self.result(project_epoch=6), "unstable_census")
-        self.assertEqual(self.result(project_epoch=5), "exact_three_window_round_trip")
+        self.census.update(project_epoch=5, section_revision=1)
+        self.assertEqual(self.result(project_epoch=6, section_revision=2), "unstable_census")
+        self.assertEqual(self.result(project_epoch=5, section_revision=2), "exact_three_window_round_trip")
 
     def test_same_labels_do_not_prove_the_same_tracks_or_selection(self):
         rows = self.tracks["data"]
