@@ -328,6 +328,42 @@ class ListTests(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "Changing automation level"):
             self.capture()
 
+    def test_final_row_cannot_hide_changes_to_an_earlier_point(self):
+        for change in ("position", "level", "channel", "number", "type", "parameter", "mute", "position_owner"):
+            with self.subTest(change=change):
+                self.ax = DedicatedList(self.ax.project)
+                original = self.ax.elements
+
+                def elements(item, key):
+                    if item == "r3c1" and self.ax.epoch == 2:
+                        if change == "position":
+                            self.ax.desc["r0c2_value"] = "2 1 1 2"
+                        elif change == "type":
+                            self.ax.desc["r0c3_value"] = "Note"
+                        elif change == "parameter":
+                            self.ax.desc["r0c7_value"] = "Pan"
+                        elif change == "mute":
+                            self.ax.nodes["r0c1"] = ["mute_flag"]
+                        elif change == "position_owner":
+                            self.ax.nodes["r0c2"] = ["replacement"]
+                            self.ax.roles["replacement"] = "AXGroup"
+                            self.ax.desc["replacement"] = self.ax.positions[0]
+                        else:
+                            column = {"channel": 4, "number": 5, "level": 6}[change]
+                            self.ax.values[f"r0c{column}_value"] += 1
+                    if item == "r2c0":
+                        return {"status": -25200, "elements": None}
+                    return original(item, key)
+
+                self.ax.elements = elements
+                with self.assertRaises(RuntimeError):
+                    self.capture(allow_unknown_flags=True)
+
+    def test_shared_position_is_not_independent_point_evidence(self):
+        self.ax.same = lambda a, b: a == b or {a, b} == {"r0c2_value", "r3c2_value"}
+        with self.assertRaisesRegex(RuntimeError, "Shared position"):
+            self.capture()
+
     def test_shared_level_is_not_independent_point_evidence(self):
         self.ax.nodes["r3c6"] = self.ax.nodes["r0c6"]
         with self.assertRaisesRegex(RuntimeError, "Shared level"):

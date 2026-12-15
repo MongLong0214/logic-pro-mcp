@@ -198,42 +198,50 @@ def observe(ax, project, *, allow_unknown_flags=False):
         require(len(rows) == 4, "Expected four fixture rows")
         return [arrange, event, rail, *headers, table, *rows], (names, path_text, parameter, titles), rows
 
+    def point(row, parameter):
+        require(role(row) == "AXRow", "Invalid event row")
+        cells = children(row)
+        require(len(cells) == 8 and all(role(cell) == "AXCell" for cell in cells), "Malformed row")
+        pos, kind, channel, number, level, info = [only(children(c), "cell field") for c in cells[2:]]
+        require(role(pos) == "AXGroup" and value(kind, "AXDescription") in ("페이더", "Fader")
+                and value(info, "AXDescription") == parameter, "Unexpected event type")
+        ch, num, raw = [slider(role(c), value(c, "AXValue"), value(c, "AXValueDescription"))
+                        for c in (channel, number, level)]
+        return pos, level, {
+            "position": position(value(pos, "AXDescription")), "channel": ch, "number": num,
+            "raw": raw, "value_settable": settable(level), "lock": flag(cells[0]), "mute": flag(cells[1])
+        }
+
     def read():
         handles, binding, rows = context()
         _, _, parameter, titles = binding
         data = []
-        sliders = []
+        controls = []
         for index, row in enumerate(rows):
-            require(role(row) == "AXRow" and not any(ax.same(row, prior) for prior in rows[:index]),
-                    "Invalid event row")
-            cells = children(row)
-            require(len(cells) == 8 and all(role(cell) == "AXCell" for cell in cells), "Malformed row")
-            pos, kind, channel, number, level, info = [only(children(c), "cell field") for c in cells[2:]]
-            require(role(pos) == "AXGroup" and value(kind, "AXDescription") in ("페이더", "Fader")
-                    and value(info, "AXDescription") == parameter, "Unexpected event type")
-            ch, num, raw = [slider(role(c), value(c, "AXValue"), value(c, "AXValueDescription"))
-                            for c in (channel, number, level)]
-            data.append({"position": position(value(pos, "AXDescription")), "channel": ch, "number": num,
-                         "raw": raw, "value_settable": settable(level), "lock": flag(cells[0]), "mute": flag(cells[1])})
-            require(not any(ax.same(level, prior) for prior in sliders), "Shared level control")
-            sliders.append(level)
-        return handles, binding, rows, sliders, {
+            require(not any(ax.same(row, prior) for prior in rows[:index]), "Invalid event row")
+            pos, level, event = point(row, parameter)
+            require(not any(ax.same(level, prior) for _, prior in controls), "Shared level control")
+            require(not any(ax.same(pos, prior) for prior, _ in controls), "Shared position control")
+            controls.append((pos, level))
+            data.append(event)
+        return handles, binding, rows, controls, {
             "selected_header": 4, "path_matches_header": True, "headers": titles, "events": data
         }
 
     def same_handles(left, right):
         return len(left) == len(right) and all(ax.same(a, b) for a, b in zip(left, right))
 
-    before, binding, _, levels, first = read()
-    after, repeated, rows, other_levels, second = read()
-    require(same_handles(before, after) and same_handles(levels, other_levels)
-            and binding == repeated and first == second, "Changing automation list")
-    # A row may survive while its value control moves to another point.
-    # Equal displayed levels cannot distinguish that reassignment.
-    for row, level in zip(rows, other_levels):
-        cells = children(row)
-        require(len(cells) == 8 and role(cells[6]) == "AXCell"
-                and ax.same(only(children(cells[6]), "level"), level), "Changing automation level")
+    before, binding, _, controls, first = read()
+    after, repeated, rows, other_controls, second = read()
+    require(same_handles(before, after) and binding == repeated and first == second
+            and all(same_handles(a, b) for a, b in zip(controls, other_controls)), "Changing automation list")
+    # Row identity alone cannot bind a level to a position. Recheck both
+    # controls and their data after sampling the last event.
+    _, _, parameter, _ = repeated
+    for row, (pos, level), event in zip(rows, other_controls, second["events"]):
+        current_pos, current_level, current_event = point(row, parameter)
+        require(ax.same(current_level, level), "Changing automation level")
+        require(ax.same(current_pos, pos) and current_event == event, "Changing automation point")
     # The second pass samples its owner before reading the rows. A switch
     # during those reads can otherwise leave two identical but stale snapshots.
     final, current, _ = context()
