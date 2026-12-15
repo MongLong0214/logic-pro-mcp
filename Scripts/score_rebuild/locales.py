@@ -14,7 +14,7 @@ def sections(score):
         for name, members in groupby(score.lines, key=lambda line: line.stack)
     ]
     require(len({name for name, _ in groups}) == len(groups), "split_stack")
-    return {name: members for name, members in groups if len(members) > 1}
+    return {name: members for name, members in groups if name and len(members) > 1}
 
 
 def header_order(score):

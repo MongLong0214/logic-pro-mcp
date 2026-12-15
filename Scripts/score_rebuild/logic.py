@@ -233,6 +233,12 @@ def stalled(exc, *, opening, package, caption):
     )
 
 
+def cleanup_package(session, path):
+    """Only a failed import can be closed with transient edits after Save As."""
+    return (session.created and path == session.root / "Unfinished Arrangement.logicx"
+            and not session.package.exists() and path.is_dir() and path.resolve() == path)
+
+
 def matches(path, labels, prior=()):
     if not path or path.suffix != ".logicx" or base not in path.parents or path != path.resolve():
         return False
@@ -735,7 +741,7 @@ class UI:
                 and self.same(w, self.own)
                 and self.doc(w) == path
                 and self.v(w, "Main")
-                and self.dirty(w) == 0
+                and (self.dirty(w) == 0 or cleanup_package(self, path))
             ):
                 return w
 

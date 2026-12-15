@@ -2,6 +2,7 @@
 import io
 from pathlib import Path
 import tempfile
+import sys
 import unittest
 
 import mido
@@ -32,6 +33,36 @@ class TestRoundTrip(unittest.TestCase):
             self.assertEqual(local.count(directory.encode()), 1)
             self.assertEqual(local.replace(directory.encode().ljust(256, b"\0"),
                                            b".".ljust(256, b"\0")), portable)
+
+    @unittest.skipUnless(sys.platform == "darwin", "macOS host adapter")
+    def test_edited_after_save_only_matches_own_cleanup_draft(self):
+        from unittest.mock import Mock
+        from Scripts.score_rebuild import logic
+
+        with tempfile.TemporaryDirectory() as d:
+            session = Mock(root=Path(d).resolve(), created=True)
+            session.package = session.root / "Release.logicx"
+            draft = session.root / "Unfinished Arrangement.logicx"
+            self.assertFalse(logic.cleanup_package(session, draft))
+            draft.mkdir()
+            self.assertTrue(logic.cleanup_package(session, draft))
+            self.assertFalse(logic.cleanup_package(session, session.package))
+            session.package.mkdir()
+            self.assertFalse(logic.cleanup_package(session, draft))
+
+    def test_plain_tracks_require_exact_order_without_groups(self):
+        from dataclasses import replace
+        from Scripts.score_rebuild import locales, schedule
+
+        lines = tuple(replace(line, stack="") for line in self.score.lines)
+        score = replace(self.score, lines=lines)
+        receipt = dict(headers=[[line.name, False] for line in lines], groups={})
+        self.assertEqual(locales.sections(score), {})
+        self.assertEqual(schedule.routing(score, receipt), receipt)
+        with self.assertRaisesRegex(Refuse, "unverified_track_order"):
+            schedule.routing(score, dict(receipt, headers=receipt["headers"][::-1]))
+        with self.assertRaisesRegex(Refuse, "unverified_stack_membership"):
+            schedule.routing(score, dict(receipt, groups={"Bus": ["Keys"]}))
 
     def test_focus_returns_to_music_before_removing_unused_tracks(self):
         from unittest.mock import Mock, call, patch

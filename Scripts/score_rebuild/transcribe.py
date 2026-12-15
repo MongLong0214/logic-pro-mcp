@@ -12,7 +12,7 @@ def _record(source, clock, lanes, details, markers):
     if source.supplied:
         from . import refine
         score = replace(score, lines=tuple(
-            replace(refine.regularize(clock, line), muted=source.parts[line.part].muted)
+            replace(refine.regularize(clock, line), stack="", muted=source.parts[line.part].muted)
             for line in score.lines))
         for line in score.lines:
             detail = details[line.part]

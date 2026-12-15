@@ -87,6 +87,10 @@ the separate edit study play them. Standard MIDI files retain their notes
 and do not store Logic track mutes. A quiet stem without MIDI is listed in
 the run log and has no track.
 
+MIDI refinement creates one software-instrument track per part. Each track
+routes directly to the output without a summing stack. The worker checks
+the track order and rejects unexpected groups after reopening.
+
 Active tracks target the RMS of their own stem after velocity fitting.
 Check the measured levels in the reopened audit before judging the mix.
 The mix WAV supplies timing only. The command freezes the unscaled
@@ -238,8 +242,8 @@ long sustains against the stem when assessing the sound.
 For section markers the importer uses a temporary MIDI file with one
 controller-only region per section. It checks the selected regions before
 deletion and requires all instrument regions to remain. Use the files in
-`MIDI` for editing. The host worker checks the saved stack layout again
-after reopening by collapsing and expanding each stack. Compare the
+`MIDI` for editing. For audio-only arrangements with stacks, the worker
+collapses and expands each stack after reopening to verify its members. Compare the
 `routing` entries in the audit with the visible track headers and mixer
 destinations. A header check alone cannot prove the signal path.
 
