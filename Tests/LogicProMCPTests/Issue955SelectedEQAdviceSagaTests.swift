@@ -162,9 +162,11 @@ struct Issue955SelectedEQAdviceSagaTests {
         #expect(after.0 == 600)
         #expect(after.2.isEmpty)
         let rows = try #require(result["parameters"] as? [[String: Any]])
-        #expect(rows[0]["write_attempted"] as? Bool == false)
+        let attempted = try #require(rows[0]["write_attempted"] as? Bool)
+        #expect(!attempted)
         #expect(rows[0]["status"] as? String == "unknown")
-        #expect(rows[1]["step_started"] as? Bool == false)
+        let started = try #require(rows[1]["step_started"] as? Bool)
+        #expect(!started)
     }
 
     @Test(arguments: ["second", "plateau_edit"])
