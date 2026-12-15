@@ -103,7 +103,8 @@ struct Issue1688RecreatedStripIdentityTests {
         #expect(outcome.effects.restoration == "restored")
         #expect(outcome.headerSelection == Self.originalHeaderSelection)
         #expect(outcome.mixerSelection.count == 1 && CFEqual(outcome.mixerSelection[0], f.strips[1]))
-        #expect(outcome.focus.map { CFEqual($0, f.rail) } == true)
+        let focus = try #require(outcome.focus)
+        #expect(CFEqual(focus, f.rail))
     }
 
     /// A different track at index 4 (same count, same frame, another name) is a moved
@@ -139,7 +140,8 @@ struct Issue1688RecreatedStripIdentityTests {
         #expect(outcome.effects.restoration == "restored")
         #expect(outcome.headerSelection == Self.originalHeaderSelection)
         #expect(outcome.mixerSelection.count == 1 && CFEqual(outcome.mixerSelection[0], fresh))
-        #expect(outcome.focus.map { CFEqual($0, f.rail) } == true)
+        let focus = try #require(outcome.focus)
+        #expect(CFEqual(focus, f.rail))
     }
 
     @Test func anUnselectedReplacementWithMatchingNameAndFrameStillRefuses() async throws {
