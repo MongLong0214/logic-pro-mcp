@@ -1187,6 +1187,25 @@ struct SemanticOracleMutationTests {
             mutant["target_identity"] = changed
             #expect(try !accepts(mutant))
         }
+        for field in ["opener_action_attempted", "plugin_view_restore_attempted"] {
+            var missing = response
+            missing.removeValue(forKey: field)
+            #expect(try !accepts(missing))
+        }
+        var wrongTrack = evidence
+        wrongTrack["window_title"] = "Drums"
+        wrongTrack["direct_static_text_values"] = ["Supercharger", "Drums"]
+        var mutant = response
+        mutant["identity_evidence"] = wrongTrack
+        #expect(try !accepts(mutant))
+        let rows = try #require(response["row_observations"] as? [[String: Any]])
+        mutant = response
+        mutant["row_observations"] = [try #require(rows.first)]
+        mutant["row_observation_count"] = 1
+        mutant["parameters"] = [Any]()
+        mutant["parameter_count"] = 0
+        #expect(try !accepts(mutant))
+
         evidence["plugin_name"] = slot
         evidence["direct_static_text_values"] = [slot, "Bass"]
         identity["strip_binding_source"] = "current_bank"

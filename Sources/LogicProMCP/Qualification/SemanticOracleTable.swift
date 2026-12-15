@@ -1003,14 +1003,16 @@ enum SemanticOracleTable {
             let expected = AccessibilityChannel.passiveManifestDisplayName(for: slot)
             guard expected.utf8.elementsEqual(name.utf8) else { return false }
             if slot.utf8.elementsEqual(expected.utf8) { return true }
-            return exactBool(receipt["opener_action_attempted"], false)
+            return (receipt["parameters"] as? [[String: Any]])?.isEmpty == false
+                && exactBool(receipt["opener_action_attempted"], false)
                 && exactBool(receipt["plugin_view_restore_attempted"], false)
         }
         func targetFingerprintMatchesIdentity(
             _ fingerprint: String,
             trackIndex: Int,
             insert: Int,
-            pluginID: String
+            pluginID: String,
+            identity: [String: Any]
         ) -> Bool {
             let bytes = Array(fingerprint.utf8)
             let trackPrefix = Array("\(trackIndex):".utf8)
@@ -1028,6 +1030,10 @@ enum SemanticOracleTable {
             guard nameStart <= bytes.count,
                   nameLength <= bytes.count - nameStart else { return false }
             let suffixStart = nameStart + nameLength
+            if AccessibilityChannel.passiveManifestDisplayName(for: pluginID) != pluginID {
+                guard let title = identity["window_title"] as? String,
+                      bytes[nameStart..<suffixStart].elementsEqual(title.utf8) else { return false }
+            }
             let expectedSuffix = Array("|insert=\(insert)|plugin=\(pluginID)".utf8)
             return bytes[suffixStart...].elementsEqual(expectedSuffix)
         }
@@ -1056,12 +1062,6 @@ enum SemanticOracleTable {
               nonEmptyString(targetPluginID) == targetPluginID,
               let pluginName = object["plugin_name"] as? String, nonEmptyString(pluginName) == pluginName,
               matchesPlugin(targetPluginID, pluginName, receipt: object),
-              targetFingerprintMatchesIdentity(
-                targetFingerprint,
-                trackIndex: targetTrackIndex,
-                insert: targetInsert,
-                pluginID: targetPluginID
-              ),
               nonEmptyString(object["build_fingerprint"]) != nil,
               nonEmptyString(object["ui_signature_fingerprint"]) != nil,
               nonEmptyString(object["manifest_fingerprint"]) != nil,
@@ -1071,6 +1071,8 @@ enum SemanticOracleTable {
               exactNonnegativeInt(object["row_observation_count"]) == rows.count,
               let declaredRefusedCount = exactNonnegativeInt(object["refused_row_count"]),
               let identity = object["identity_evidence"] as? [String: Any],
+              targetFingerprintMatchesIdentity(targetFingerprint, trackIndex: targetTrackIndex,
+                  insert: targetInsert, pluginID: targetPluginID, identity: identity),
               identity["plugin_name"] as? String == pluginName,
               identity["plugin_name_source"] as? String == "directWindowStaticText",
               nonEmptyString(identity["window_title"]) != nil,

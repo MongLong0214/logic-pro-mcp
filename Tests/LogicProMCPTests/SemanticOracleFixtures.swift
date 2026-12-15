@@ -234,7 +234,8 @@ enum SemanticOracleFixtures {
             ])),
             .init(.wellFormedButWrong, response(["refused_row_count": 0])),
             .init(.wellFormedButWrong, response([
-                "target_identity": ["track_index": 0, "insert": 6, "plugin_id": "Other"],
+                "target_identity": ["track_index": 0, "insert": 6, "plugin_id": "Other",
+                                    "acquired_mixer_strip_index": 2, "strip_binding_source": "ax_unique_track_and_strip_name"],
                 "target_fingerprint": "0:4:Bass|insert=6|plugin=Other",
             ])),
             .init(.wellFormedButWrong, response([
