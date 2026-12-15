@@ -178,13 +178,23 @@ extension AccessibilityChannel {
 
         private func beginDiagnosticStep(_ step: String) {
             diagnosticStep = step
-            diagnosticSelectionBefore = Self.selectedHeaderCount(headers, ax: logic.ax)
+            diagnosticSelectionBefore = diagnosticSelectionCount()
         }
 
-        private static func selectedHeaderCount(_ headers: [AXUIElement], ax: AXHelpers.Runtime) -> Int? {
-            let values = headers.map { AXValueExtractors.extractSelectedState($0, runtime: ax) }
-            guard values.allSatisfy({ $0 != nil }) else { return nil }
-            return values.filter { $0 == true }.count
+        // Diagnostics are optional, even during restoration. A previous AX read
+        // may have outlasted the acquisition, so renew before each sample.
+        private var maySampleDiagnostics: Bool {
+            !lost && (try? SessionPopulationObservation.requireOwnedAcquisition()) != nil
+        }
+
+        private func diagnosticSelectionCount() -> Int? {
+            var count = 0
+            for header in headers {
+                guard maySampleDiagnostics,
+                      let selected = AXValueExtractors.extractSelectedState(header, runtime: logic.ax) else { return nil }
+                if selected { count += 1 }
+            }
+            return count
         }
 
         /// #1688: one structured line per refusal or failed verification on the association
@@ -204,8 +214,9 @@ extension AccessibilityChannel {
             // (and so take part in) a focus transition the refusal has just declined to wait for.
             Log.info(Self.refusalDiagnosticLine(reason: reason, step: diagnosticStep,
                 selectionBefore: diagnosticSelectionBefore,
-                selectionAfter: diagnosticStep == "entry" ? nil : Self.selectedHeaderCount(headers, ax: logic.ax),
-                focusRole: AXHelpers.getRole(expectedFocus, runtime: logic.ax)), subsystem: "ax")
+                selectionAfter: diagnosticStep == "entry" ? nil : diagnosticSelectionCount(),
+                focusRole: maySampleDiagnostics ? AXHelpers.getRole(expectedFocus, runtime: logic.ax) : nil),
+                subsystem: "ax")
         }
 
         var hasPreparedPopulationFocusToRestore: Bool {
@@ -2898,8 +2909,7 @@ extension AccessibilityChannel {
                 }
                 let remaining = start.duration(to: deadline)
                 guard remaining > reserve else {
-                    diagnosticStep = "deadline_budget"
-                    diagnosticSelectionBefore = Self.selectedHeaderCount(headers, ax: logic.ax)
+                    beginDiagnosticStep("deadline_budget")
                     logRefusal("association_deadline_insufficient")
                     return []
                 }

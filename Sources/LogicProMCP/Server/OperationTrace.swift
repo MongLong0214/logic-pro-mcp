@@ -180,7 +180,8 @@ final class OperationTraceContext: @unchecked Sendable {
     func extendDeadlineOnce(to requested: ContinuousClock.Instant) -> DeadlineExtension {
         lock.lock()
         defer { lock.unlock() }
-        guard let current = currentDeadline else { return .refused }
+        // A delayed timer callback cannot grant more time once the instant has passed.
+        guard let current = currentDeadline, ContinuousClock.now < current else { return .refused }
         if requested <= current { return .unchanged }
         guard let deadlineCap, requested <= deadlineCap, !deadlineExtended else { return .refused }
         currentDeadline = requested
