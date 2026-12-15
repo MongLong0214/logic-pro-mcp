@@ -28,7 +28,9 @@ rejects matches at any other offset in the exposed list. It cannot establish phy
 
 Start on the first eight tracks. The initial row must uniquely match that exposed window before the walk.
 It samples AX track references and selection at bank zero, after each measured move and after
-restoration. Changes between samples can still escape detection.
+restoration. If a track sample changes or an observed display loses the expected row, the walk
+stops without sending further presses, including restoration. Changes between samples can still
+escape detection.
 
 It also watches the row after each reply. Measured 2026-09-26: a press sent without its release
 leaves the button held in Logic, and held Bank Left and Bank Right auto-repeat against each other, so
@@ -84,12 +86,27 @@ def mcu_state(d):
     }
 
 
+def stop_walk(label, reason, *, started):
+    # A changed project or a selection-induced re-bank makes even a left
+    # press unsafe. Do not claim restoration or chase the original window.
+    if started:
+        ev.restored("862/window-back-at-bank-0", False, f"{label}: {reason}")
+    ev.note("862/exact-scribble-windows", {
+        "comparison": reason, "stopped_at": label, "walk_started": started,
+    })
+    d.close()
+    print(json.dumps(ev.write(), indent=1))
+    sys.exit(1)
+
+
 def bank(d, label, params, *, observe=False):
     body = d.tool("logic_mixer", "bank", params) or {}
     ev.note(f"862/{label}", body)
     if observe:
         rows = row_changes_after(d)
         ev.note(f"862/{label}/observed-rows", rows)
+        if rows != [body.get("window_after")]:
+            stop_walk(label, "unstable_window", started=True)
         return body, rows
     time.sleep(0.5)
     return body
@@ -190,31 +207,32 @@ ev.note("862/track-census", {"readable": census["readable"], "source": census["s
                              "count": len(census["names"])})
 names = census["names"]
 
-# Compare adjacent samples so a stale intermediate read or a selection change
-# followed by a return cannot disappear behind two matching endpoints.
+
+# Check the independent track read and the connected display after each
+# refresh, before any further bank request, including the return walk.
 observations = [census]
-stability = []
 
 
-def sample_tracks(label):
+def sample_tracks(label, expected_row, *, started=True):
     current = track_names(d)
     unchanged = stable_census(observations[-1], current)
     ev.note(f"862/census/{label}", {"fetched_at": current["fetched_at"], "stable": unchanged})
-    stability.append(unchanged)
+    if not unchanged:
+        stop_walk(label, "unstable_census", started=started)
+    if (not isinstance(expected_row, str) or len(expected_row) != 56 or not expected_row.strip()
+            or connected_upper_row(mcu_state(d)) != expected_row):
+        stop_walk(label, "unstable_window", started=started)
     observations.append(current)
     return current
 
 
 # Walking left from an arbitrary starting bank would lose the original window.
-# Recheck the connected display after the independent track refresh.
 initial = connected_upper_row(start)
 cells = [initial[i:i+7].rstrip(" ") for i in range(0, 56, 7)] if isinstance(initial, str) else []
 if (census_time(census) is None
         or matching_offsets(cells, names, initial) != [0] or row_changes_after(d) != [initial]):
-    ev.note("862/starting-window-unresolved", {"track_count": len(names), "walk_started": False})
-    d.close()
-    print(json.dumps(ev.write(), indent=1))
-    sys.exit(1)
+    stop_walk("entry", "starting_window_unresolved", started=False)
+sample_tracks("after-entry-watch", initial, started=False)
 
 
 def unchanged_left_edge(receipt):
@@ -233,12 +251,12 @@ def unchanged_left_edge(receipt):
 
 first_left = bank(d, "walk-left-0", {"direction": "left"})
 walk = [first_left.get("state")]
-sample_tracks("walk-left-0")
+sample_tracks("walk-left-0", initial)
 edge_left = bank(d, "left-at-bank-0", {"direction": "left"})
 starting_edge = unchanged_left_edge(first_left) and unchanged_left_edge(edge_left)
-sample_tracks("edge_left")
+sample_tracks("edge_left", initial)
 right1, held = bank(d, "right-from-bank-0", {"direction": "right"}, observe=True)
-sample_tracks("right1")
+sample_tracks("right1", right1.get("window_after"))
 ev.check("862/the-window-holds-still-after-the-reply",
          right1.get("state") == "A" and len(held) == 1 and held[0] == right1.get("window_after"),
          "after one bank right from bank 0 answered State A, the upper row reads the reply's window_after "
@@ -248,13 +266,13 @@ ev.check("862/the-window-holds-still-after-the-reply",
          "send the bank press without its release in MCUChannel's press helper: Logic then holds "
          "both bank buttons and the row flips between two windows")
 right2, held_right2 = bank(d, "right-again", {"direction": "right"}, observe=True)
-sample_tracks("right2")
+sample_tracks("right2", right2.get("window_after"))
 left1, held_left1 = bank(d, "left-back", {"direction": "left"}, observe=True)
-sample_tracks("left1")
+sample_tracks("left1", left1.get("window_after"))
 left0, held_left0 = bank(d, "left-to-bank-0", {"direction": "left"}, observe=True)
-sample_tracks("left0")
+sample_tracks("left0", left0.get("window_after"))
 count2, held_count2 = bank(d, "right-count-2", {"direction": "right", "count": 2}, observe=True)
-sample_tracks("count2")
+sample_tracks("count2", count2.get("window_after"))
 
 replies = {"left-at-bank-0": edge_left, "right-from-bank-0": right1, "right-again": right2,
            "left-back": left1, "left-to-bank-0": left0, "right-count-2": count2}
@@ -337,14 +355,14 @@ for _ in range(6):
         break
     return_moves.append(body)
     return_rows.append(final_rows)
-    sample_tracks(label)
+    sample_tracks(label, body.get("window_after"))
 # An ignored press can also be State B. Require an actual identical redraw,
 # and sample again after AX refresh in case selection has re-banked the surface.
-final_census = sample_tracks("restored")
+final_census = sample_tracks("restored", initial)
 after_refresh = row_changes_after(d)
-stable = all(stability)
+stable = stable_census(census, final_census)
 restored = (unchanged_left_edge(body) and final_rows == after_refresh == [initial]
-            and stable_census(census, final_census))
+            and stable)
 ev.restored("862/window-back-at-bank-0", restored,
             json.dumps({"states": back, "initial": initial, "final_rows": final_rows, "after_refresh": after_refresh}))
 

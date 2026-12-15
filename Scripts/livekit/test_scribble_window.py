@@ -61,6 +61,8 @@ class ScribbleWindowTests(unittest.TestCase):
         now = 0.0
         row, move, sample = initial or self.rows[0], -2, 0
         last_stamp = None
+        track_reads = 0
+        refreshed_at = None
 
         def advance(seconds):
             nonlocal now
@@ -78,16 +80,22 @@ class ScribbleWindowTests(unittest.TestCase):
             return receipt
 
         def resource(uri):
-            nonlocal sample, last_stamp
+            nonlocal sample, last_stamp, track_reads, refreshed_at
             if uri == "logic://tracks":
                 data = [dict(track, name=name) for track, name in zip(self.tracks["data"], names)]
                 if (changed_selection and move >= 0) or transient == (move, "selection"):
                     data[0]["isSelected"], data[1]["isSelected"] = False, True
-                stamp = f"2026-01-01T00:00:{move + 4:02d}.000Z"
+                track_reads += 1
+                refreshed_at = move
+                if transient == (move, "replace"):
+                    data[0]["track_ref"] = "trk_00000000-0000-4000-8000-999999999999"
+                stamp = f"2026-01-01T00:00:{track_reads:02d}.000Z"
                 if transient == (move, "replay"):
                     stamp = last_stamp
                 last_stamp = stamp
                 epoch = 2 if transient == (move, "project") else 1
+                if transient == (-2, "during_watch") and track_reads == 2:
+                    epoch = 2
                 if transient == (move, "epoch"):
                     epoch = True
                 return dict(self.tracks, data=data, fetched_at=stamp, project_epoch=epoch)
@@ -96,10 +104,14 @@ class ScribbleWindowTests(unittest.TestCase):
             if stall and move == 1:
                 advance(2)
             value = self.rows[1] if drift and move == 8 and sample == 4 else row
-            if after_refresh and last_stamp == "2026-01-01T00:00:12.000Z":
+            if refreshed_at == move and transient == (move, "disconnect"):
+                return dict(connection=dict(isConnected=False), display=dict(upperRow=row))
+            if refreshed_at == move and transient == (move, "rebank"):
+                value = "Z" * 56
+            if after_refresh and refreshed_at == 8:
                 value = self.rows[1]
             if transient == (move, "lcd") and sample == 3:
-                value = self.rows[2]
+                value = "Y" * 56
             return dict(connection=dict(isConnected=True), display=dict(upperRow=value))
 
         driver.tool.side_effect, driver.resource.side_effect = tool, resource
@@ -111,12 +123,18 @@ class ScribbleWindowTests(unittest.TestCase):
                 patch.object(sys, "argv", [str(script), "fixture", "head"]), patch.object(sys, "path", sys.path[:]), \
                 patch("builtins.print"), self.assertRaises(SystemExit) as exit_status:
             runpy.run_path(str(script))
+        self.exit_code = exit_status.exception.code
         if not self.presses:
             self.assertNotEqual(exit_status.exception.code, 0)
             driver.close.assert_called_once()
             log.write.assert_called_once()
             return
-        self.assertEqual(exit_status.exception.code, 0)
+        if self.exit_code != 0:
+            driver.close.assert_called_once()
+            log.write.assert_called_once()
+            log.restored.assert_called_once()
+            self.assertIs(log.restored.call_args.args[1], False)
+            return False, False, log.note.call_args.args[1]["comparison"]
         checks = {call.args[0]: call.args[1] for call in log.check.call_args_list}
         _, edge_check, edge_reading, *_ = log.falsifiable.call_args_list[0].args
         self.edge_verified = edge_check(edge_reading)
@@ -139,10 +157,39 @@ class ScribbleWindowTests(unittest.TestCase):
     def test_matching_endpoints_cannot_hide_a_changed_bank_observation(self):
         self.assertEqual(self.replay(self.names), (True, True, "exact_three_window_round_trip"))
         for move in range(-1, 8):
-            for fault in ("selection", "project", "replay"):
+            for fault in ("selection", "project", "replay", "replace"):
                 with self.subTest(move=move, fault=fault):
                     match, _, result = self.replay(self.names, transient=(move, fault))
                     self.assertEqual((match, result), (False, "unstable_census"))
+                    self.assertEqual(self.presses, move + 2)
+                    self.assertNotEqual(self.exit_code, 0)
+
+    def test_entry_watch_must_end_on_the_original_project(self):
+        self.replay(self.names, transient=(-2, "during_watch"))
+        self.assertEqual(self.presses, 0)
+        self.assertNotEqual(self.exit_code, 0)
+
+    def test_no_next_press_on_a_changed_or_disconnected_surface_after_refresh(self):
+        for move in range(-1, 8):
+            for fault in ("rebank", "disconnect"):
+                with self.subTest(move=move, fault=fault):
+                    result = self.replay(self.names, transient=(move, fault))
+                    self.assertEqual(self.presses, move + 2)
+                    self.assertNotEqual(self.exit_code, 0)
+                    self.assertEqual(result, (False, False, "unstable_window"))
+
+    def test_transient_row_drift_stops_the_walk_before_the_next_request(self):
+        for move in range(1, 8):
+            with self.subTest(move=move):
+                result = self.replay(self.names, transient=(move, "lcd"))
+                self.assertEqual(self.presses, move + 2)
+                self.assertNotEqual(self.exit_code, 0)
+                self.assertEqual(result, (False, False, "unstable_window"))
+
+    def test_left_edge_that_moves_cannot_be_used_as_the_original_bank(self):
+        self.replay(self.names, first_edge={"window_after": self.rows[1]})
+        self.assertEqual(self.presses, 1)
+        self.assertNotEqual(self.exit_code, 0)
 
     def test_final_edge_cannot_hide_a_bad_return_move(self):
         for index in (0, 1):
