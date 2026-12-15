@@ -118,7 +118,7 @@ class AdapterTests(unittest.TestCase):
             ("mode", "AXRole"): "AXRadioGroup", ("filters", "AXRole"): "AXGroup",
             ("app", "AXMenuBar"): "bar", ("edit", "AXTitle"): "Edit",
             ("tracks", "AXTitle"): "Select Tracks", ("same", "AXTitle"): "Same-Colored",
-            ("same", "AXEnabled"): True,
+            ("same", "AXEnabled"): True, ("same", "AXRole"): "AXMenuItem",
         })
         modes = ("mixerPresentationSingle", "mixerPresentationTracks", "mixerPresentationAll")
         children = self.children = {
@@ -184,6 +184,38 @@ class AdapterTests(unittest.TestCase):
                     with self.assertRaisesRegex(ProbeError, "Mixer selection"):
                         fx.select(2, expected=(0, 1))
                     fx.ax.set.assert_not_called()
+
+    def test_final_menu_lookup_cannot_change_the_seed_or_command(self):
+        fx = self.fx
+        for fault in ("selection", "disabled", "wrong_role", "unreadable"):
+            with self.subTest(fault=fault), patch.object(probe, "blocking_modal", return_value=None), \
+                    patch.object(probe.time, "sleep"):
+                fx.ax.reset_mock()
+                self.select_rows(2)
+                self.values["same", "AXEnabled"] = True
+                self.values["same", "AXRole"] = "AXMenuItem"
+                lookups = 0
+
+                def read(element, name):
+                    nonlocal lookups
+                    if (element, name) == ("same", "AXTitle"):
+                        lookups += 1
+                        if lookups == 2:
+                            if fault == "selection":
+                                self.select_rows(3)
+                            elif fault == "disabled":
+                                self.values["same", "AXEnabled"] = False
+                            else:
+                                self.values["same", "AXRole"] = "AXButton" if fault == "wrong_role" else None
+                    return self.values.get((element, name))
+
+                fx.ax.value.side_effect = read
+                with self.assertRaises(ProbeError):
+                    fx.same_coloured(2)
+                self.assertEqual(lookups, 2)
+                fx.ax.perform.assert_not_called()
+                fx.ax.set.assert_not_called()
+                self.assertEqual(fx.selection(), (3,) if fault == "selection" else (2,))
 
     def test_menu_replacement_during_enablement_prevents_press(self):
         fx = self.fx

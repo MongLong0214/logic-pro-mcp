@@ -207,6 +207,10 @@ class Fixture:
         require(self.ax.value(item, "AXEnabled"), "Same-Colored not available")
         require(self.selection() == (seed,), "selection changed during menu lookup")
         require(self.colour_menu_path() == path, "menu path changed before press")
+        # Matching titles and element identities can survive a menu refresh.
+        require(self.ax.value(item, "AXRole") == "AXMenuItem"
+                and self.ax.value(item, "AXEnabled") is True, "Same-Colored not available")
+        require(self.selection() == (seed,), "selection changed before press")
         self.check_window()
         require(self.ax.perform(item, "AXPress") == 0, "Same-Colored not available")
         time.sleep(0.5)
