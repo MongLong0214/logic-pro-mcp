@@ -39,6 +39,9 @@ def main():
                         '--library',args.library,'--renderer',args.renderer,'--fx',args.fx,
                         '--mode',mode,'--clap',args.clap,'--workers',str(args.workers)],check=True)
     evaluate(args)
+    if not args.freeze_only:
+        from stock_report import report
+        (args.out/"report.md").write_text("\n".join(report(args.out))+"\n")
 
 
 if __name__ == '__main__':

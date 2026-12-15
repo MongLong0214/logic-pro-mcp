@@ -1,5 +1,7 @@
 """Compare stock candidates after freezing calibration. Keep hold-out audio out of search."""
 import itertools
+import multiprocessing as mp
+from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path
 import subprocess
 import tempfile
@@ -11,7 +13,7 @@ import soundfile as sf
 from rank_stock import write, sha
 from stock_trials import (Panel, read, fit, scores, recurrence, note_spans, audio, cuts, level,
                           render, effects, portion, index_samples)
-from stock_distance import decision, residual, inspect_bar, shift, lufs, align
+from stock_distance import decision, residual, inspect_bar, shift, lufs, align, calibration
 from stock_meter import uncertainty
 from stock_models import Embedding, transforms, distances, mos, at48
 
@@ -32,12 +34,12 @@ def freeze(out, roles):
     return result
 
 
-def measure(ref, raw, notes, primary, model):
+def measure(ref, raw, notes, primary, model, embeddings=None):
     aligned, lag, gain = fit(ref, raw)
     d0 = scores(ref, aligned, notes)
     values = d0
     if primary == 'clap':
-        values = [float(1-np.dot(model(x), model(y))) for x,y in zip(ref, aligned)]
+        values = [float(1-np.dot(x, model(y))) for x,y in zip(embeddings, aligned)]
     elif primary == 'visqol':
         values = [5-(mos(x, y) or 0) for x,y in zip(ref, aligned)]
     elif primary in ('stft','mfcc'):
@@ -49,20 +51,44 @@ def order(rows, key):
     return sorted(rows, key=lambda i:(round(float(np.mean(rows[i][key])), 7), i))
 
 
-def compare_panel(panel, role, ref, primary, model):
-    notes = list(map(note_spans, panel.bars(role)))
+def repeat_test(a,b):
+    x,y = map(np.concatenate,(a,b))
+    same = x.tobytes()==y.tobytes()
+    lag = 0 if same else calibration(a,b)[0]
+    db = residual(x,np.concatenate([shift(v,lag) for v in b]))
+    return dict(equal=same,lag=lag,db=db,passed=same or db<=-90)
+
+
+def initialize_worker(panel,role,ref,primary,encoder,family):
+    global worker
+    notes = list(map(note_spans,panel.bars(role)))
+    model = Embedding(encoder) if primary=='clap' else None
+    embeddings = [model(x) for x in ref] if model else None
+    worker = panel,role,ref,primary,family,notes,model,embeddings
+
+
+def candidate(i):
+    panel,role,ref,primary,family,notes,model,embeddings = worker
+    a = panel.samples(role,i)
+    row = measure(ref,a,notes,primary,model,embeddings)
+    if i not in family:
+        return i,row,None,None
+    b = panel.samples(role,i,'second')
+    check = repeat_test(a,b)
+    second = row if check['equal'] else measure(ref,b,notes,primary,model,embeddings)
+    return i,row,check,second
+
+
+def compare_panel(panel, role, ref, primary, args):
     family = panel.eligible(role)
     rows, repeat, identity = {}, {}, {}
-    for i in panel.eligible(role, False):
-        a = panel.samples(role, i)
-        rows[i] = measure(ref, a, notes, primary, model)
-        if i in family:
-            b = panel.samples(role, i, 'second')
-            x, y = map(np.concatenate, (a,b))
-            same = x.tobytes() == y.tobytes()
-            db = residual(x, y)
-            identity[i] = dict(equal=same, db=db, passed=same or db <= -90)
-            repeat[i] = rows[i] if same else measure(ref, b, notes, primary, model)
+    workers = min(args.workers,2 if primary=='clap' else 4)
+    with ProcessPoolExecutor(workers,mp_context=mp.get_context('spawn'),initializer=initialize_worker,
+                             initargs=(panel,role,ref,primary,args.clap,family)) as pool:
+        for i,row,check,second in pool.map(candidate,panel.eligible(role,False)):
+            rows[i] = row
+            if check:
+                identity[i],repeat[i] = check,second
     local = {i:rows[i] for i in family}
     result = dict(allRows=rows, repeatRows=repeat, l1=identity, d0=order(rows,'d0'),
                   unrestricted=order(rows,'primary'), family=order(local,'primary'),
@@ -212,7 +238,6 @@ def evaluate(args):
         raise ValueError('score changed')
     score = read(args.score)['score']
     index = index_samples(args.library)
-    model = Embedding(args.clap) if any(r['primary']=='clap' for r in frozen.values()) else None
     result = {}
     for line in score['lines']:
         if line['muted']:
@@ -227,7 +252,7 @@ def evaluate(args):
         print('Ranking',role,flush=True)
         stem = audio(path)
         primary = frozen[role]['primary']
-        rank = compare_panel(panel,role,cuts(stem,panel.bars(role)),primary,model)
+        rank = compare_panel(panel,role,cuts(stem,panel.bars(role)),primary,args)
         write(args.out/f'{role}-rank.json',rank)
         report = dict(primary=primary, separation='uncertain without complete stem reconstruction',
                       proven=False, baseline='previous native bounce' if args.native else 'first playable catalog proxy')
@@ -237,6 +262,20 @@ def evaluate(args):
                           validation=validate(args,panel,score,line,stem,rank,index))
         else:
             report.update(error='no playable family candidate')
+        reasons = []
+        if primary is None:
+            reasons.append('insufficient blind identification')
+        if not report.get('agreement'):
+            reasons.append('no independent agreement')
+        if not report.get('repeated') or not rank['l1'].get(rank.get('first'),{}).get('passed'):
+            reasons.append('repeatability unverified')
+        if report.get('validation',{}).get('dry',{}).get('interval',[0])[0] <= 0:
+            reasons.append('no positive lower improvement bound')
+        if not args.native:
+            reasons.append('default unavailable')
+        if read(args.out/'host.json') or panel.excluded:
+            reasons.append('incomplete catalog coverage')
+        report.update(reasons=reasons,proven=not reasons)
         write(target,report)
         result[role] = report
         print(role,report,flush=True)

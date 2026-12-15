@@ -6,6 +6,8 @@ import json
 import os
 import multiprocessing as mp
 
+os.environ.setdefault("NUMBA_NUM_THREADS", "1")
+
 import numpy as np
 
 from stock_distance import RATE, align, component, level_features, decision, inspect_bar

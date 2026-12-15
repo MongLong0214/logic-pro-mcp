@@ -51,3 +51,40 @@ class SelectionTests(unittest.TestCase):
             result = spectral_windows(x,x*10**(gain/20),[0,.5,1])
             self.assertEqual(result['upperBound'],2 if gain==0 else 0)
             np.testing.assert_allclose(result['windows'],gain,atol=.001)
+
+    def test_repeat_alignment_does_not_fit_gain(self):
+        import numpy as np
+        from stock_eval import repeat_test
+        x = np.random.default_rng(1749).normal(0,.1,44100)
+        x[:100] = x[-100:] = 0
+        y = np.roll(x,32)
+        self.assertTrue(repeat_test([x],[y])['passed'])
+        self.assertFalse(repeat_test([x],[y*.5])['passed'])
+
+    def test_repeated_panel_and_family_exclusions(self):
+        from types import SimpleNamespace
+        import numpy as np
+        from rank_stock import sha
+        from stock_trials import Panel
+        from stock_eval import compare_panel
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            trials = [dict(role='bass',bar=j+1,frames=22050,events=[[0,48,90],[21000,48,0]]) for j in range(2)]
+            write(root/'panel.json',trials)
+            write(root/'catalog.json',dict(patches=[dict(family=f,hash=str(i))
+                  for i,f in enumerate(['bass','bass','synth','bass'])]))
+            for take in ['first','second']:
+                folder = root/take
+                folder.mkdir()
+                for i,freq in enumerate([110,220,330,0]):
+                    x = (.1*np.sin(np.arange(44100)*freq*(2*np.pi/22050))).astype('<f4')
+                    (folder/f'{i}.pcm').write_bytes(x.tobytes())
+                    write(folder/f'{i}.json',dict(status='ok',sha=sha(x.tobytes())))
+            panel = Panel(root)
+            args = SimpleNamespace(workers=1,clap=None)
+            result = compare_panel(panel,'bass',panel.samples('bass',2),'d0',args)
+            self.assertEqual(result['unrestricted'][0],2)
+            self.assertTrue(result['sameDistances'])
+            self.assertEqual(result['excludedSilent'],[3])
+            self.assertTrue(result['familyChanged'])
+            write(root/'rank.json',result)
