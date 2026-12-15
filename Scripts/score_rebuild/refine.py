@@ -3,6 +3,7 @@
 from collections import Counter, defaultdict
 from dataclasses import replace
 from pathlib import Path
+import re
 
 import numpy as np
 from scipy.ndimage import gaussian_filter1d, median_filter
@@ -24,6 +25,9 @@ def bind(song, source):
     exports = tuple(inventory.File(p, digest(p)) for p in paths)
     selected, skipped = {}, []
     parts = [replace(p, muted=p.clip is not None and p.clip.rms < .001) for p in song.parts]
+    pending = []
+    by_name = {inventory.normalized(part.name): i for i, part in enumerate(parts)}
+    require(len(by_name) == len(parts), "ambiguous_stems")
     for export in exports:
         # A numbered file is one instrument even when each channel lives on
         # its own anonymous track. Only combined exports use track names.
@@ -32,28 +36,37 @@ def bind(song, source):
             if inventory.VOCAL.search(name):
                 continue
             clean = inventory.label(Path(name + ".mid"))
+            pending.append((clean, rows, by_name.get(inventory.normalized(clean))))
+
+    # An exact match takes precedence even if a generic track comes first.
+    reserved = {index for _, _, index in pending if index is not None}
+    for clean, rows, index in pending:
+        if index is None:
             role = inventory.family(clean)
-            matches = [
-                i
-                for i, part in enumerate(song.parts)
-                if inventory.normalized(clean) == inventory.normalized(part.name)
-            ]
-            if not matches and role != "instrument":
-                matches = [i for i, part in enumerate(song.parts) if part.role == role]
-            if not matches:
-                matches = [len(parts)]
+            family = [i for i, part in enumerate(song.parts)
+                      if role != "instrument" and part.role == role]
+            if family:
+                if len(family) > 1:
+                    # A qualified name may denote an alternate take of a reserved stem.
+                    require(re.fullmatch(dict(inventory.FAMILIES)[role], clean, re.I),
+                            "ambiguous_midi_part")
+                remaining = [i for i in family if i not in reserved]
+                require(len(remaining) == 1, "ambiguous_midi_part")
+                index = remaining[0]
+            else:
+                index = len(parts)
                 parts.append(inventory.Part(clean, role, None, (), muted=True))
-            require(len(matches) == 1 and matches[0] not in selected, "ambiguous_midi_part")
-            require(rows, "empty_midi")
-            # Several channels may double one strike. Preserve its strongest
-            # attack and longest release before estimating the dynamics.
-            strikes = {}
-            for note in rows:
-                identity = note.start, note.key
-                old = strikes.get(identity, note)
-                strikes[identity] = replace(note, velocity=max(old.velocity, note.velocity),
-                                            stop=max(old.stop, note.stop))
-            selected[matches[0]] = tuple(sorted(strikes.values()))
+        require(index not in selected, "ambiguous_midi_part")
+        require(rows, "empty_midi")
+        # Several channels may double one strike. Preserve its strongest
+        # attack and longest release before estimating the dynamics.
+        strikes = {}
+        for note in rows:
+            identity = note.start, note.key
+            old = strikes.get(identity, note)
+            strikes[identity] = replace(note, velocity=max(old.velocity, note.velocity),
+                                        stop=max(old.stop, note.stop))
+        selected[index] = tuple(sorted(strikes.values()))
     for i, part in enumerate(parts):
         if i not in selected:
             require(part.muted, "missing_midi_part")

@@ -56,11 +56,16 @@ python3 -B -m Scripts.score_rebuild Mix.wav Stems --refine-midi Combined.mid --o
 python3 -B -m Scripts.score_rebuild Mix.wav Stems --refine-midi Parts --output Work --prepare-only
 ```
 
-Choose one export format per run. For example, a track named `04 Bass` or
-a file named `04 베이스.mid` can match `Bass.wav`. Exact names take priority
-over unique instrument families. Channels within one named part and tracks
-with the same name in a combined file are merged. For a doubled key at
-the same onset the strongest attack and longest release are retained.
+Choose one export format per run. The command reserves exact name
+matches before matching the remaining parts by instrument family.
+For example, if you have both `Bass.wav` and `Upright Bass.wav`, a track
+named `Upright Bass` leaves `Bass.wav` for `04 베이스` in either track order.
+With multiple stems in one family, only a plain instrument label can
+match by elimination. A name such as `Bass Take 2` needs an exact match.
+
+The command merges channels within one named part and tracks with the
+same name in a combined file. For a doubled key at the same onset it
+retains the strongest attack and longest release.
 The command excludes vocals and backing chorus, including named vocal
 tracks inside a part file. A combined file with a single played track
 can use its track name to identify the instrument. Competing files for

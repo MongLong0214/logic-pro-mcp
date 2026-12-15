@@ -425,6 +425,39 @@ class ExportInventoryTests(unittest.TestCase):
         doc.save(path)
         return path
 
+    def test_exact_stem_names_are_reserved_before_family_matching(self):
+        import soundfile as sf
+
+        sf.write(self.song.folder / "Upright Bass.wav", np.zeros(8000), 8000)
+        song = inventory.collect(self.song.mix.path, self.song.folder)
+        tracks = [("01 베이스", 43), ("02 Upright Bass", 38)]
+        for name, pitch in tracks:
+            self.write(self.parts / (name + ".mid"), [("", pitch)])
+        combined = self.root / "Combined.mid"
+        for source in (self.parts, self.write(combined, tracks, "utf-8"),
+                       self.write(self.root / "Reverse.mid", tracks[::-1], "utf-8")):
+            result = refine.bind(song, source)
+            self.assertEqual([(part.name, part.muted, notes[0].key)
+                              for part, notes in zip(result.parts, result.supplied)],
+                             [("Bass", False, 43), ("Upright Bass", True, 38)])
+
+        # A second take must not claim another instrument by elimination.
+        self.write(combined, [("Bass", 43), ("Bass Take 2", 44)])
+        with self.assertRaisesRegex(storage.Refuse, "ambiguous_midi_part"):
+            refine.bind(song, combined)
+
+    def test_family_assignment_still_refuses_multiple_remaining_stems_or_takes(self):
+        import soundfile as sf
+
+        for name in ("Upright Bass", "Electric Bass"):
+            sf.write(self.song.folder / (name + ".wav"), np.zeros(8000), 8000)
+        song = inventory.collect(self.song.mix.path, self.song.folder)
+        tracks = [("Upright Bass", 38), ("베이스", 43)]
+        for inputs in (tracks, tracks + [("Electric Bass", 42), ("Subbass", 39)]):
+            path = self.write(self.root / "Combined.mid", inputs, "utf-8")
+            with self.assertRaisesRegex(storage.Refuse, "ambiguous_midi_part"):
+                refine.bind(song, path)
+
     def test_combined_with_only_one_played_track_uses_its_name(self):
         path = self.write(self.root / "Combined.mid", [("04 Bass", 43)])
         self.assertEqual(refine.bind(self.song, path).supplied, ((Note(0, .25, 43, 85),),))
