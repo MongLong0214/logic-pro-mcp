@@ -48,7 +48,9 @@ import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import evidence as E  # noqa: E402
-from scribble_window import compare_windows, connected_upper_row, stable_census, track_names, verified_redraw  # noqa: E402
+from scribble_window import (  # noqa: E402
+    census_time, compare_windows, connected_upper_row, stable_census, track_names, verified_redraw,
+)
 
 
 COVERS = [
@@ -207,7 +209,7 @@ def sample_tracks(label):
 # Recheck the connected display after the independent track refresh.
 initial = connected_upper_row(start)
 cells = [initial[i:i+7].rstrip(" ") for i in range(0, 56, 7)] if isinstance(initial, str) else []
-if (not census["fresh"] or not census["identity"] or census["ids"] != list(range(len(names)))
+if (census_time(census) is None
         or matching_offsets(cells, names, initial) != [0] or row_changes_after(d) != [initial]):
     ev.note("862/starting-window-unresolved", {"track_count": len(names), "walk_started": False})
     d.close()
@@ -231,6 +233,7 @@ def unchanged_left_edge(receipt):
 
 first_left = bank(d, "walk-left-0", {"direction": "left"})
 walk = [first_left.get("state")]
+sample_tracks("walk-left-0")
 edge_left = bank(d, "left-at-bank-0", {"direction": "left"})
 starting_edge = unchanged_left_edge(first_left) and unchanged_left_edge(edge_left)
 sample_tracks("edge_left")
@@ -325,15 +328,18 @@ ev.falsifiable(
 )
 
 # Put the window back at bank 0, bounded.
-back = []
+back, return_moves, return_rows = [], [], []
 for _ in range(6):
-    body = bank(d, f"restore-left-{len(back)}", {"direction": "left"})
+    label = f"restore-left-{len(back)}"
+    body, final_rows = bank(d, label, {"direction": "left"}, observe=True)
     back.append(body.get("state"))
     if body.get("state") != "A":
         break
+    return_moves.append(body)
+    return_rows.append(final_rows)
+    sample_tracks(label)
 # An ignored press can also be State B. Require an actual identical redraw,
 # and sample again after AX refresh in case selection has re-banked the surface.
-final_rows = row_changes_after(d)
 final_census = sample_tracks("restored")
 after_refresh = row_changes_after(d)
 stable = all(stability)
@@ -365,8 +371,8 @@ elif not restored:
     comparison = "restoration_unverified"
 else:
     comparison = compare_windows(
-        census, [right1, right2, left1, left0, count2], final_census,
-        [held, held_right2, held_left1, held_left0, held_count2])
+        census, [right1, right2, left1, left0, count2, *return_moves], final_census,
+        [held, held_right2, held_left1, held_left0, held_count2, *return_rows])
 ev.note("862/exact-scribble-windows", {
     "fresh": final_census["fresh"], "fetched_at": final_census["fetched_at"],
     "comparison": comparison,

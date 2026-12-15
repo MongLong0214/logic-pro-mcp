@@ -35,10 +35,11 @@ class ScribbleWindowTests(unittest.TestCase):
         self.double = dict(self.moves[1], window_before=self.rows[0], banks_requested=2,
                            banks_moved=2, bank_presses_sent=2, step_windows=self.rows[1:],
                            requested_step_windows=self.rows[1:])
-        self.held = [[move["window_after"]] for move in self.moves + [self.double]]
+        self.returns = [dict(move) for move in self.moves[2:]]
+        self.held = [[move["window_after"]] for move in self.moves + [self.double] + self.returns]
 
     def replay(self, names, *, drift=False, stall=False, changed_selection=False, transient=None,
-               initial=None, first_edge=None, last_edge=None, after_refresh=False):
+               initial=None, first_edge=None, last_edge=None, after_refresh=False, return_fault=None):
         """Exercise the live driver with a simulated clock, surface and AX track resource."""
         evidence = Mock()
         evidence.have_tools.return_value = []
@@ -51,7 +52,12 @@ class ScribbleWindowTests(unittest.TestCase):
                     banks_requested=1, banks_moved=0, upper_row_writes_observed=1,
                     step_windows=[self.rows[0]], requested_step_windows=[self.rows[0]], bank_probe_unresolved=False)
         self.presses = 0
-        replies = iter([{**edge, **(first_edge or {})}, edge, *self.moves, self.double, *self.moves[2:], {**edge, **(last_edge or {})}])
+        returns = [dict(move) for move in self.returns]
+        if return_fault:
+            index, change = return_fault
+            returns[index].update(change)
+        replies = iter([{**edge, **(first_edge or {})}, edge, *self.moves, self.double,
+                        *returns, {**edge, **(last_edge or {})}])
         now = 0.0
         row, move, sample = initial or self.rows[0], -2, 0
         last_stamp = None
@@ -82,6 +88,8 @@ class ScribbleWindowTests(unittest.TestCase):
                     stamp = last_stamp
                 last_stamp = stamp
                 epoch = 2 if transient == (move, "project") else 1
+                if transient == (move, "epoch"):
+                    epoch = True
                 return dict(self.tracks, data=data, fetched_at=stamp, project_epoch=epoch)
             self.assertEqual(uri, "logic://mcu/state")
             sample += 1
@@ -90,6 +98,8 @@ class ScribbleWindowTests(unittest.TestCase):
             value = self.rows[1] if drift and move == 8 and sample == 4 else row
             if after_refresh and last_stamp == "2026-01-01T00:00:12.000Z":
                 value = self.rows[1]
+            if transient == (move, "lcd") and sample == 3:
+                value = self.rows[2]
             return dict(connection=dict(isConnected=True), display=dict(upperRow=value))
 
         driver.tool.side_effect, driver.resource.side_effect = tool, resource
@@ -125,11 +135,28 @@ class ScribbleWindowTests(unittest.TestCase):
         self.assertFalse(self.replay(self.names, changed_selection=True)[0])
 
     def test_matching_endpoints_cannot_hide_a_changed_bank_observation(self):
-        for move in range(6):
+        for move in range(-1, 8):
             for fault in ("selection", "project", "replay"):
                 with self.subTest(move=move, fault=fault):
                     match, _, result = self.replay(self.names, transient=(move, fault))
                     self.assertEqual((match, result), (False, "unstable_census"))
+
+    def test_final_edge_cannot_hide_a_bad_return_move(self):
+        for index in (0, 1):
+            with self.subTest(index=index, fault="lcd"):
+                self.assertEqual(self.replay(self.names, transient=(6 + index, "lcd"))[2], "unstable_window")
+            for change in [dict(direction="right"), dict(verified=False), dict(upper_row_writes_observed=0),
+                           dict(step_windows=[]), dict(strips=[]), dict(window_before=self.rows[0])]:
+                with self.subTest(index=index, change=change):
+                    result = self.replay(self.names, return_fault=(index, change))
+                    self.assertEqual(result[2], "window_mismatch")
+                    self.assertEqual(self.presses, 10)
+
+    def test_invalid_starting_census_cannot_authorize_the_walk(self):
+        for fault in ["replay", "epoch"]:
+            with self.subTest(fault=fault):
+                self.replay(self.names, transient=(-2, fault))
+                self.assertEqual(self.presses, 0)
 
     def test_optional_epoch_must_be_an_unsigned_integer_when_present(self):
         for epoch in (True, -1, 1.0, "1", 2**64):
@@ -237,7 +264,7 @@ class ScribbleWindowTests(unittest.TestCase):
 
     def result(self, **after):
         end = {**self.census, "fetched_at": "2026-01-01T00:00:10.000Z", **after}
-        return compare_windows(self.census, self.moves + [self.double], end, self.held)
+        return compare_windows(self.census, self.moves + [self.double] + self.returns, end, self.held)
 
     def test_matching_rows_require_two_separate_track_observations(self):
         for stamp in [None, "invalid", self.census["fetched_at"], "2026-01-01T00:00:00.999Z"]:

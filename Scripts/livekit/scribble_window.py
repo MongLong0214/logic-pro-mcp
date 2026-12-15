@@ -51,13 +51,6 @@ def track_names(driver):
             "ids": [row["id"] for row in rows], "names": [row["name"] for row in rows]}
 
 
-def _snapshot_time(census):
-    try:
-        return datetime.strptime(census.get("fetched_at"), "%Y-%m-%dT%H:%M:%S.%fZ")
-    except (TypeError, ValueError):
-        return None
-
-
 def verified_redraw(move, expected, *, allow_probes=False):
     """Match the requested path and account for every additional press in the LCD trace."""
     trace = move.get("step_windows")
@@ -95,21 +88,28 @@ def verified_redraw(move, expected, *, allow_probes=False):
     return (len(trace), probes) in cursors
 
 
+def census_time(census):
+    """Return a timestamp only for a usable track observation."""
+    epoch = census.get("project_epoch")
+    # Versioned cache metadata is optional. Python otherwise equates True and 1.
+    if epoch is not None and (type(epoch) is not int or not 0 <= epoch < 2**64):
+        return None
+    if (census.get("fresh") is not True or census.get("readable") is not True
+            or census.get("source") != "ax_live" or not census.get("identity")
+            or census.get("ids") != list(range(len(census["names"])))):
+        return None
+    try:
+        return datetime.strptime(census.get("fetched_at"), "%Y-%m-%dT%H:%M:%S.%fZ")
+    except (TypeError, ValueError):
+        return None
+
+
 def stable_census(before, after):
     """Require two fresh, ordered observations of the same tracks and selection."""
-    names = before["names"]
-    first, last = _snapshot_time(before), _snapshot_time(after)
-    ids = list(range(len(names)))
-    # Versioned cache metadata is optional. Python otherwise equates True and 1.
-    for observation in (before, after):
-        epoch = observation.get("project_epoch")
-        if epoch is not None and (type(epoch) is not int or not 0 <= epoch < 2**64):
-            return False
+    first, last = census_time(before), census_time(after)
     return (first is not None and last is not None and last > first
             and before.get("project_epoch") == after.get("project_epoch")
-            and bool(before.get("identity")) and before["identity"] == after.get("identity")
-            and all(c.get("fresh") is True and c.get("readable") is True and c.get("source") == "ax_live"
-                    and c.get("ids") == ids and c.get("names") == names for c in (before, after)))
+            and before["identity"] == after["identity"] and before["names"] == after["names"])
 
 
 def compare_windows(before, moves, after, held):
@@ -125,8 +125,9 @@ def compare_windows(before, moves, after, held):
     if not all(name.isascii() and name.isalnum() and len(name) == 6 for name in names):
         return "unsupported_fixture"
     windows = ["".join(name + " " for name in names[i:i + 8]) for i in (0, 8, 16)]
-    # The final two-press walk must retrace both outward windows in order.
-    paths = [(0, 1), (1, 2), (2, 1), (1, 0), (0, 1, 2)]
+    # Both walks must return through the same two independently observed windows.
+    back = [(2, 1), (1, 0)]
+    paths = [(0, 1), (1, 2), *back, (0, 1, 2), *back]
     if len(moves) != len(paths):
         return "window_mismatch"
     if len(held) != len(paths):
