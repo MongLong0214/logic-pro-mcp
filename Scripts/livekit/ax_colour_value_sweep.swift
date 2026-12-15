@@ -36,8 +36,29 @@ guard windowStatus == .success, let windows = rawWindows as? [AXUIElement] else 
 }
 
 var visited = 0, unreadable = 0, colourValued = 0, axColorTyped = 0
-var truncated = 0, failedReads = 0, paletteLabels = 0
+var additionalCandidates = 0, truncated = 0, failedReads = 0, paletteLabels = 0
 let needles = ["color", "colour", "#", "rgb", "swatch", "palette"]
+
+func mentionsColour(_ text: String) -> Bool {
+    let lower = text.lowercased()
+    return needles.contains { lower.contains($0) }
+}
+
+// Count each value once, including colour on a later text run. Text styling
+// may come from the theme, so it cannot establish a track colour by itself.
+func hasColourCandidate(_ text: NSAttributedString) -> Bool {
+    if mentionsColour(text.string) { return true }
+    var found = false
+    text.enumerateAttributes(in: NSRange(location: 0, length: text.length)) { attributes, _, stop in
+        if attributes.contains(where: { key, value in
+            mentionsColour(key.rawValue) || value is NSColor || CFGetTypeID(value as CFTypeRef) == CGColor.typeID
+        }) {
+            found = true
+            stop.pointee = true
+        }
+    }
+    return found
+}
 
 func walk(_ e: AXUIElement, _ d: Int) {
     if d > 16 { truncated += 1; return }
@@ -52,14 +73,16 @@ func walk(_ e: AXUIElement, _ d: Int) {
         // A real AXValue of colour type would be the strongest possible answer.
         let tid = CFGetTypeID(v)
         if tid == CGColor.typeID { axColorTyped += 1 }
+        if v is NSColor || (v as? NSAttributedString).map(hasColourCandidate) == true {
+            additionalCandidates += 1
+        }
         guard let str = v as? String, !str.isEmpty else { continue }
         if d == 0 {
             if n == kAXRoleAttribute as String { windowRole = str }
             if n == kAXTitleAttribute as String { windowTitle = str }
             if n == kAXValueAttribute as String { windowValue = str }
         }
-        let low = str.lowercased()
-        if needles.contains(where: { low.contains($0) }) { colourValued += 1 }
+        if mentionsColour(str) { colourValued += 1 }
     }
     // Only the recorded top-level palette title/value pair is explained.
     // A descendant named Color is still a candidate, even inside that window.
@@ -79,4 +102,5 @@ print("subtrees truncated      \(truncated)")
 print("values mentioning colour \(colourValued)")
 print("attributes of CGColor type \(axColorTyped)")
 print("attribute reads failed  \(failedReads)")
+print("additional colour candidates \(additionalCandidates)")
 print("palette window labels   \(paletteLabels)")
