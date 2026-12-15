@@ -361,6 +361,39 @@ struct TempoMapAXTests {
         #expect(fixture.writeElementIDs.isEmpty)
     }
 
+    @Test(arguments: [true, false])
+    func reusedTempoHandlesCannotAuthorizeReadOrWrite(repeatRow: Bool) throws {
+        let fixture = TempoListFixture(tempo: 118, reportedCountText: "2개의 이벤트", peerTempo: 118)
+        fixture.aliasPeer(repeatRow: repeatRow)
+        #expect(throws: TempoMapAX.ReadRefusal.reusedEventElement(row: 1)) {
+            try TempoMapAX.read(in: fixture.window, localeIdentifier: "ko-KR", runtime: fixture.runtime())
+        }
+        let outcome = TempoMapAX.setExistingTempo(
+            at: 0, to: 119, in: fixture.window, localeIdentifier: "ko-KR",
+            clock: fixture.clock(), runtime: fixture.runtime()
+        )
+        #expect(fixture.unitActions.isEmpty)
+        #expect(fixture.currentTempo == 118)
+        let result = try #require(refusal(from: outcome))
+        #expect(result.failure == .readFailed(.reusedEventElement(row: 1)))
+        #expect(result.forward == .none)
+    }
+
+    @Test func transientSharedTempoGroupRevokesFurtherActions() throws {
+        let fixture = TempoListFixture(tempo: 118, reportedCountText: "2개의 이벤트", peerTempo: 119)
+        fixture.shareGroupBeforeSecondWrite = true
+        let outcome = TempoMapAX.setExistingTempo(
+            at: 0, to: 120, in: fixture.window, localeIdentifier: "ko-KR",
+            clock: fixture.clock(), runtime: fixture.runtime()
+        )
+        #expect(fixture.unitActions == [kAXIncrementAction as String])
+        #expect(fixture.currentTempo == 119)
+        let result = try #require(refusal(from: outcome))
+        #expect(result.failure == .readFailed(.reusedEventElement(row: 1)))
+        #expect(result.forward.acceptedWrites == 1)
+        #expect(result.rollback == .failed(failure: result.failure, writes: 0, finalObserved: 119))
+    }
+
     @Test("position padding cannot distinguish two events for a write")
     func paddedDuplicateRefusesBeforeAction() throws {
         let fixture = TempoListFixture(
@@ -1439,6 +1472,8 @@ private final class TempoListFixture: @unchecked Sendable {
     private var unitsSlider: AXUIElement?
     private(set) var unitActions: [String] = []
     private var activeTempoGroup: AXUIElement?
+    private var peerTempoCell: AXUIElement?
+    var shareGroupBeforeSecondWrite = false
     private var activeTempoCell: AXUIElement?
     private var activeRow: AXUIElement?
     private var staleTempoGroupIDs: Set<Int> = []
@@ -1611,6 +1646,12 @@ private final class TempoListFixture: @unchecked Sendable {
                     prepareDuplicateForInventoryIfNeeded()
                     prepareTargetDriftForInventoryIfNeeded()
                     preparePeerDriftForInventoryIfNeeded()
+                    // Both events now display 119. Alias only the next pre-write
+                    // pass, so a later rollback inventory would look normal again.
+                    if shareGroupBeforeSecondWrite, acceptedWriteCount == 1 {
+                        if postWriteAXRowsReads == 5 { aliasPeer(repeatRow: false) }
+                        if postWriteAXRowsReads == 6 { renderCurrentRow() }
+                    }
                     if !witnessPairs.isEmpty {
                         let pair = witnessPairs[min(witnessPairIndex, witnessPairs.count - 1)]
                         let rows = pair.rowVisible ? activeRow.map { [$0] } ?? [] : []
@@ -1739,6 +1780,19 @@ private final class TempoListFixture: @unchecked Sendable {
         )
     }
 
+    func aliasPeer(repeatRow: Bool) {
+        guard let activeRow, let activeTempoGroup, let peerTempoCell else {
+            Issue.record("Expected a two-event fixture")
+            return
+        }
+        if repeatRow {
+            builder.setAttribute(table, "AXRows", [activeRow, activeRow])
+        } else {
+            // Keep both positions distinct while sharing the editable BPM group.
+            builder.setChildren(peerTempoCell, [activeTempoGroup])
+        }
+    }
+
     private func renderCurrentRow() {
         if let activeTempoGroup {
             staleTempoGroupIDs.insert(builder.elementID(activeTempoGroup))
@@ -1823,6 +1877,7 @@ private final class TempoListFixture: @unchecked Sendable {
             let peerRow = builder.element(peerBase)
             let peerPositionCell = builder.element(peerBase + 1)
             let peerTempoCell = builder.element(peerBase + 2)
+            self.peerTempoCell = peerTempoCell
             let peerSMPTECell = builder.element(peerBase + 3)
             let peerPositionGroup = builder.element(peerBase + 4)
             let peerTempoGroup = builder.element(peerBase + 5)

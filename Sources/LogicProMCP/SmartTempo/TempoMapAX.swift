@@ -47,6 +47,7 @@ enum TempoMapAX {
         case tableMissing
         case tableAmbiguous(count: Int)
         case rowsUnavailable
+        case reusedEventElement(row: Int)
         case rowShapeMismatch(row: Int, expectedCells: Int, actualCells: Int)
         case cellGroupMissing(row: Int, cell: Int)
         case cellDescriptionMissing(row: Int, cell: Int)
@@ -83,6 +84,8 @@ enum TempoMapAX {
                 return "Tempo List table is ambiguous (\(count) candidates)."
             case .rowsUnavailable:
                 return "Tempo List AXRows is unavailable."
+            case let .reusedEventElement(row):
+                return "Tempo List row \(row) reuses another event’s row or tempo group."
             case let .rowShapeMismatch(row, expectedCells, actualCells):
                 return "Tempo List row \(row) has \(actualCells) cells; expected \(expectedCells)."
             case let .cellGroupMissing(row, cell):
@@ -188,7 +191,8 @@ enum TempoMapAX {
         var disprovesSelectedEventCustody: Bool {
             switch self {
             case .selectedEventChanged, .movedAway, .unmeasuredStep, .ambiguousPosition,
-                 .positionChanged, .unrelatedEventsChanged, .eventIndexOutOfRange:
+                 .positionChanged, .unrelatedEventsChanged, .eventIndexOutOfRange,
+                 .readFailed(.reusedEventElement):
                 return true
             default:
                 return false
@@ -540,7 +544,14 @@ enum TempoMapAX {
         events.reserveCapacity(rows.count)
         tempoGroups.reserveCapacity(rows.count)
 
+        // Two agreeing passes can repeat the same AX row or expose one editable
+        // group at distinct positions. Handles need only be unique within a pass.
+        var seenRows = AXHelpers.ElementIdentitySet()
+        var seenTempoGroups = AXHelpers.ElementIdentitySet()
         for (rowIndex, row) in rows.enumerated() {
+            guard seenRows.insert(row) else {
+                throw ReadRefusal.reusedEventElement(row: rowIndex)
+            }
             let cells = try directChildren(
                 of: row,
                 withRole: kAXCellRole as String,
@@ -561,6 +572,9 @@ enum TempoMapAX {
             let tempoGroup = try group(
                 in: cells[1], row: rowIndex, cellIndex: 1, runtime: runtime
             )
+            guard seenTempoGroups.insert(tempoGroup) else {
+                throw ReadRefusal.reusedEventElement(row: rowIndex)
+            }
             let tempoDescription = try description(of: tempoGroup, row: rowIndex, cell: 1, runtime: runtime)
             guard let tempo = Double(tempoDescription.trimmingCharacters(in: .whitespacesAndNewlines)),
                   tempo.isFinite,
