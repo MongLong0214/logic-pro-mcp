@@ -104,6 +104,43 @@ def _attacks(x, rate, drum=False):
     return np.maximum(0, indices * hop - round(0.006 * rate))
 
 
+def bass_pitch(note, strength, fund):
+    """Check an existing bass attack before a wrong key can shorten its release."""
+    start = round(note.start * 100)
+    # Ignore the transient and never borrow support from the next note.
+    span = slice(start + 3, min(start + 19, round(note.stop * 100)))
+    window = strength[span]
+    if len(window) < 8:
+        return note.key
+    prior = slice(max(0, start - 11), max(0, start - 3))
+    # The octave can be loud even when the lower note is correct. Its third
+    # harmonic is not part of the upper note's own harmonic series.
+    lower = note.key - 12
+    if arrange.legal("bass", lower) and lower + 19 < fund.shape[1]:
+        peaks = fund[span]
+        root = peaks[:, lower]
+        level = np.median(root)
+        present = ((root > .5 * peaks[:, note.key]) & (root > .35 * level)
+                   & (peaks[:, lower + 19] > .12 * root))
+        past = fund[prior, lower]
+        if (level >= max(.001, .5 * np.median(peaks.max(axis=1))) and present.mean() >= .8
+                and (not len(past) or np.median(past) <= .35 * level)):
+            return lower
+    winners = window.argmax(axis=1)
+    candidate = int(np.bincount(winners).argmax())
+    # A strong second harmonic alone is no reason to move up an octave.
+    if candidate - note.key not in (-12, -2, -1, 1, 2) or not arrange.legal("bass", candidate):
+        return note.key
+    level = np.median(window[:, candidate])
+    if (np.mean(winners == candidate) < .8 or level < .001
+            or level < 6 * np.median(window[:, note.key])):
+        return note.key
+    before = strength[prior, candidate]
+    if len(before) and np.median(before) > .35 * level:
+        return note.key
+    return candidate
+
+
 def repair(x, role, supplied):
     """Measure attacks at 5 ms and pitched decay at 10 ms, retaining the original clock in seconds."""
     kit = role in UNPITCHED
@@ -113,9 +150,10 @@ def repair(x, role, supplied):
     if not np.any(x):
         return [], {"reason": "silent"}
     hits = _attacks(x, RATE, kit) / RATE
-    strength = None if kit else polyphony._partials(x, role == "bass")[1]
+    if not kit:
+        fund, strength = polyphony._partials(x, role == "bass")
     proposals = []
-    for n in supplied:
+    for index, n in enumerate(supplied):
         if not arrange.legal(role, n.key) or n.velocity <= 1 or n.start >= duration:
             counts["invalid"] += 1
             continue
@@ -129,6 +167,13 @@ def repair(x, role, supplied):
         stop = min(duration, max(n.stop, start + (0.065 if kit else 0.055)))
         if stop <= start:
             continue
+        if role == "bass" and attack:
+            end = min(n.stop, supplied[index + 1].start) if index + 1 < len(supplied) else n.stop
+            if end > n.start:
+                key = bass_pitch(replace(n, stop=end), strength, fund)
+                if key != n.key:
+                    n = replace(n, key=key)
+                    counts["pitchCorrections"] += 1
         if kit:
             span = x[int(start * RATE) : int(min(duration, start + 0.055) * RATE)]
             energy = float(np.max(abs(span), initial=0))

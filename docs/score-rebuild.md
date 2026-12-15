@@ -87,6 +87,16 @@ the grid. It checks supplied notes against energy rises and pitched decays,
 keeps short GM hits, and drops out-of-range keys and control data. It never
 switches to a generated transcription. Check the per-part decisions in
 `summary.json`, especially for quiet attacks or dense chord changes.
+For monophonic bass, `pitchCorrections` counts changes of one or two
+semitones in either direction or one octave down. Only attacks confirmed
+by the stem are eligible. After the first 30 ms, the command checks at
+least eight 10 ms frames before the next note. A new pitch must rise
+above the preceding sound, dominate at least 80% of frames and have at
+least six times the supplied pitch's median strength. For octave errors,
+a strong lower fundamental and its third harmonic together in at least
+80% of frames also qualify. The command uses the corrected key to measure
+release and velocity. A loud upper harmonic cannot move the bass up an octave.
+
 `Draft MIDI` contains individual tracks before host verification. Omit
 `--prepare-only` on the configured Logic worker to request the project and
 reopened exports in `MIDI`. A batch row with a `midi` path uses the same mode.

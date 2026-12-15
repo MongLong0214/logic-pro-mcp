@@ -415,3 +415,37 @@ class ExportInventoryTests(unittest.TestCase):
         inventory.verify(single)
         with self.assertRaisesRegex(storage.Refuse, "input_changed"):
             inventory.verify(folder)
+
+
+class BassEvidenceTests(unittest.TestCase):
+    def test_sustained_tone_checks_an_octave_and_nearby_wrong_keys(self):
+        x = np.zeros((24000, 2), "f")
+        t = np.arange(10000) / 24000
+        x[6000:16000] = (.35 * np.sin(2 * np.pi * 110 * t))[:, None]
+        for key in (57, 44, 47, 45):
+            events, info = refine.repair(x, "bass", [Note(.25, .55, key, 90)])
+            self.assertEqual([n.key for n in events], [45])
+            self.assertEqual(info.get("pitchCorrections", 0), int(key != 45))
+
+    def test_uncertain_bass_pitch_never_changes_the_supplied_note(self):
+        for key, span, prior, original in [(45, 6, 0, 0), (45, 16, .2, 0),
+                                             (45, 16, 0, .1), (69, 16, 0, 0),
+                                             (60, 16, 0, 0), (58, 11, 0, 0)]:
+            power = np.zeros((100, 128))
+            power[:20, key] = prior
+            power[23:23 + span, key] = .3
+            power[23:39, 57] = original
+            note = Note(.2, .5, 57, 88)
+            with self.subTest(key=key, span=span, prior=prior, original=original):
+                self.assertEqual(refine.bass_pitch(note, power, power), note.key)
+
+    def test_strong_octave_requires_a_lower_fundamental_and_odd_harmonic(self):
+        note = Note(.2, .5, 57, 88)
+        power = np.zeros((100, 128))
+        power[23:39, 45] = .21
+        power[23:39, 57] = .25
+        self.assertEqual(refine.bass_pitch(note, power, power), 57)
+        power[23:39, 64] = .06
+        self.assertEqual(refine.bass_pitch(note, power, power), 45)
+        power[:20, 45] = .2
+        self.assertEqual(refine.bass_pitch(note, power, power), 57)
