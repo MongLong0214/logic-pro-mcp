@@ -237,11 +237,10 @@ struct SelectedMIDIRegion {
             }
             var flagged: [AXUIElement] = []
             for child in children {
-                guard let flag: NSNumber = AXHelpers.getAttribute(child, kAXSelectedAttribute, runtime: ax),
-                      flag == 0 || flag == 1,
-                      selected.filter({ CFEqual($0, child) }).count == flag.intValue
+                guard let flag = AccessibilityChannel.regionSelectionFlag(child, runtime: ax),
+                      selected.filter({ CFEqual($0, child) }).count == (flag ? 1 : 0)
                 else { throw Reader.Refusal.selectionUnreadable }
-                if flag == 1 { flagged.append(child) }
+                if flag { flagged.append(child) }
             }
             guard flagged.count == selected.count else { throw Reader.Refusal.selectionUnreadable }
             selectedItems.append(contentsOf: flagged)
@@ -340,7 +339,7 @@ struct SelectedMIDIRegion {
               areas.filter({ CFEqual($0, area) }).count == 1,
               let members: [AXUIElement] = AXHelpers.getAttribute(area, kAXSelectedChildrenAttribute, runtime: ax),
               members.count == 1, CFEqual(members[0], entry.item),
-              let flag: NSNumber = AXHelpers.getAttribute(entry.item, kAXSelectedAttribute, runtime: ax), flag == 1,
+              AccessibilityChannel.regionSelectionFlag(entry.item, runtime: ax) == true,
               let title = AXHelpers.getDescription(area, runtime: ax), !title.isEmpty,
               case .success(let children) = AXHelpers.childrenResult(area, runtime: ax),
               let ordinal = children.firstIndex(where: { CFEqual($0, entry.item) })

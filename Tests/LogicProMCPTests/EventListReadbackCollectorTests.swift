@@ -1549,6 +1549,27 @@ import Testing
         #expect(probe.writes == (hollow ? 2 : 0))
     }
 
+    @Test(arguments: [true, false])
+    func numericRegionSelectionCannotAuthorizeMaterialization(selected: Bool) throws {
+        // Inventory and lane coverage read both regions. Binding also reads the selected item.
+        for sample in 1...(selected ? 3 : 2) {
+            let f = try Self.arrangeFixture(hollow: true)
+            let sibling = Self.addSecondLane(f).region
+            let item = selected ? f.builder.element(5004) : sibling
+            let probe = Probe()
+            let runtime = Self.materializingRuntime(f, probe: probe, attributeValueHandler: { element, key in
+                guard CFEqual(element, item), key == kAXSelectedAttribute as String else { return nil }
+                probe.reads += 1
+                return probe.reads == sample ? NSNumber(value: selected ? 1 : 0) : nil
+            })
+            let refusal: SelectedRegionEventListReader.Refusal = selected && sample == 2
+                ? .regionBindingUnavailable : .selectionUnreadable
+            #expect(throws: refusal) { _ = try SelectedRegionEventListReader.readProduction(runtime: runtime) }
+            #expect(probe.reads >= sample)
+            #expect(probe.writes == 0)
+        }
+    }
+
     /// MIDI-302-03: equal selection counts are not the same selection. The inventory sees A, the
     /// lane aggregate sees B, then A is reselected while B stays selected. Every read position is
     /// tried, so the swap lands in each observation, including the renewal right before a write.
