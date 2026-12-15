@@ -10,6 +10,21 @@ spec.loader.exec_module(guard)
 
 
 class PolicyCoverage(unittest.TestCase):
+    def test_mixer_and_setup_roles_qualify_their_own_labels(self):
+        root = pathlib.Path(guard.REPO) / "Sources/LogicProMCP/Accessibility"
+        for file, role, label in (
+            ("AXLogicProElements+Mixer.swift", "kAXSliderRole", "sliderPanHint"),
+            ("AXLogicProElements+Mixer.swift", "kAXSliderRole", "sliderVolumeHint"),
+            ("ControlSurfaceSetup.swift", "kAXMenuItemRole", "controlSurfaceSetupMenuItem"),
+            ("ControlSurfaceSetup.swift", "kAXMenuBarItemRole", "applicationMenuBarItem"),
+        ):
+            source = (root / file).read_text()
+            self.assertEqual(guard.source_problems(source, set()), [])
+            for replacement in ("kAXStaticTextRole", "nil"):
+                with self.subTest(label=label, replacement=replacement):
+                    problems = guard.source_problems(source.replace(role, replacement), set())
+                    self.assertTrue(any(label in error for error in problems), problems)
+
     def test_qualified_application_menu_paths_in_each_language(self):
         root = pathlib.Path(guard.REPO) / "docs"
         policy = json.loads((root / "locale/ui-labels.json").read_text())

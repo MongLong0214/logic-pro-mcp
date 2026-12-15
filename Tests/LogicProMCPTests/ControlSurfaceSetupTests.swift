@@ -145,6 +145,40 @@ import Testing
     }
 
     // MARK: - The ko-KR menu collision
+    @Test("Install requires one menu item, even when another child has the same title",
+          arguments: AXLocalePolicy.controlSurfaceInstallMenuItem.labels)
+    func installMenuIdentity(title: String) {
+        let b = FakeAXRuntimeBuilder()
+        let app = b.element(0), menu = b.element(1), other = b.element(2)
+        let text = b.element(3), item = b.element(4), duplicate = b.element(5)
+        b.setChildren(app, [menu, other])
+        for parent in [menu, other] { b.setRole(parent, kAXMenuRole as String) }
+        let label = AXLocalePolicy.controlSurfaceInstallMenuItem
+        for child in [text, item, duplicate] {
+            b.setAttribute(child, kAXTitleAttribute as String, title)
+            b.setRole(child, kAXMenuItemRole as String)
+        }
+        b.setRole(text, kAXStaticTextRole as String)
+        let ax = b.makeAXRuntime(appElement: app)
+        let runtime = ControlSurfaceSetup.Runtime(
+            ax: ax, elements: AXLogicProElements.Runtime(logicProPID: { 4242 }, ax: ax))
+        func selection() -> AXUIElement? {
+            ControlSurfaceSetup.openMenuItem(titled: label, runtime: runtime)
+        }
+        b.setChildren(menu, [text])
+        #expect(selection() == nil)
+        b.setChildren(menu, [text, item])
+        #expect(selection() == item)
+        var cancelled = runtime
+        cancelled.isCancelled = { true }
+        #expect(ControlSurfaceSetup.openMenuItem(titled: label, runtime: cancelled) == nil)
+        b.setChildren(other, [duplicate])
+        #expect(selection() == nil)
+        b.setChildren(other, [])
+        b.setChildren(menu, [item, duplicate])
+        #expect(selection() == nil)
+    }
+
 
     @Test("both Korean 설정… items are returned, because only the window they open tells them apart")
     func setupMenuCandidatesReturnsBoth() {
