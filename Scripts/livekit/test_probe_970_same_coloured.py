@@ -115,6 +115,7 @@ class AdapterTests(unittest.TestCase):
             ("app", "AXFocusedWindow"): "window", ("window", "AXModal"): False,
             ("window", "AXDocument"): fx.path.as_uri(),
             ("app", "AXFocusedUIElement"): "focus", ("focus", "AXRole"): "AXGroup",
+            ("focus", "AXWindow"): "window",
             ("mixer", "AXSelectedChildren"): [12],
         }
         fx.ax.value.side_effect = lambda e, name: self.values.get((e, name))
@@ -353,6 +354,41 @@ class AdapterTests(unittest.TestCase):
                 self.select_rows(2)
                 self.fx.ax.reset_mock()
                 self.assert_selection_and_press_refused("incomplete sheet search")
+
+    def test_focus_must_belong_to_the_fixture_before_input(self):
+        fx = self.fx
+        with patch.object(probe, "blocking_modal", return_value=None), patch.object(probe.time, "sleep"):
+            for owner in (None, "another-window"):
+                for action in ("select", "press"):
+                    with self.subTest(owner=owner, action=action):
+                        fx.ax.reset_mock()
+                        self.select_rows(2)
+                        self.values["focus", "AXWindow"] = owner
+                        with self.assertRaisesRegex(ProbeError, "focus owner"):
+                            if action == "select":
+                                fx.select(0, expected=(2,))
+                            else:
+                                fx.same_coloured(2)
+                        fx.ax.set.assert_not_called()
+                        fx.ax.perform.assert_not_called()
+            self.values["app", "AXFocusedUIElement"] = "window"
+            self.values["window", "AXRole"] = "AXWindow"
+            self.select_rows(2)
+            self.assertEqual(fx.selection(), (2,))
+
+    def test_focus_leaving_fixture_after_press_blocks_cleanup(self):
+        fx = self.fx
+
+        def switch_window(*args):
+            self.values["focus", "AXWindow"] = "another-window"
+            return self.select_rows(0, 1)
+
+        fx.ax.perform.side_effect = switch_window
+        with patch.object(probe, "blocking_modal", return_value=None), patch.object(probe.time, "sleep"):
+            with self.assertRaisesRegex(ProbeError, "focus owner"):
+                measure(fx)
+        fx.ax.perform.assert_called_once_with("same", "AXPress")
+        fx.ax.set.assert_called_once_with("mixer", "AXSelectedChildren", [10])
 
     def test_unreadable_or_editing_focus_prevents_writes(self):
         with patch.object(probe, "blocking_modal", return_value=None):

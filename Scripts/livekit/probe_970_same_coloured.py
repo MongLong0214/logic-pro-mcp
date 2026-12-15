@@ -87,6 +87,10 @@ class Fixture:
         role = self.ax.value(focus, "AXRole") if focus else None
         require(role and role not in ("AXTextField", "AXTextArea", "AXComboBox"),
                 "unreadable or editing focus")
+        # The app can report the fixture as focused while its active control
+        # belongs to another window. The window itself has no enclosing window.
+        require(focus == self.window or self.ax.value(focus, "AXWindow") == self.window,
+                "missing or changed focus owner")
         status, _ = self.ax.f["AXUIElementCopyAttributeValue"](
             focus, "AXInsertionPointLineNumber", None)
         if status in (-25205, -25212):  # Unsupported or no value.
