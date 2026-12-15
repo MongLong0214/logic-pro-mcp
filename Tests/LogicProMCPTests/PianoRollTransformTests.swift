@@ -94,6 +94,24 @@ struct PianoRollTransformTests {
         #expect(starts(1) == [target, target, target])
     }
 
+    @Test func quantizeKeepsHalfTicksOnLargeOddIntervals() {
+        let interval = (Int64(1) << 54) + 1
+        let half = interval / 2
+        func start(_ tick: Int64, grid: Int64, strength: Double, swing: Double) -> Int64? {
+            checkedTransform(
+                .quantize(grid: .quarter, strength: strength, swing: swing),
+                to: [note(pitch: 60, start: tick)], ppq: Int(grid)
+            )?.first?.startTicks
+        }
+        #expect(start(interval, grid: interval, strength: 1, swing: 0) == interval)
+        #expect(start(interval, grid: interval, strength: 1, swing: 0.75) == nil)
+        #expect(start(interval, grid: interval * 2, strength: 0.75, swing: 0) == nil)
+        #expect(start(interval, grid: interval, strength: 1, swing: 1) == interval + half + 1)
+        #expect(start(interval, grid: interval, strength: 1, swing: -1) == interval - half - 1)
+        #expect(start(interval, grid: interval * 2, strength: 0.5, swing: 0) == interval + half + 1)
+        #expect(start(interval, grid: interval * 2 + 1, strength: 0.5, swing: 0) == half + 1)
+    }
+
     @Test func humanizeIsSeedDeterministic() {
         let notes = [
             note(pitch: 60, start: 100, velocity: 30),

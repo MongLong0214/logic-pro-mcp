@@ -119,9 +119,8 @@ private func quantized(
         let (baseTarget, baseOverflow) = gridIndex.multipliedReportingOverflow(by: gridTicks)
         guard !baseOverflow else { return nil }
 
-        let swingOffset = gridIndex % 2 == 0
-            ? 0
-            : roundedInt64(Double(gridTicks) * appliedSwing / 2)
+        let swingFactor = gridIndex % 2 == 0 ? 0 : appliedSwing / 2
+        guard let swingOffset = scaledTicks(gridTicks, by: swingFactor) else { return nil }
         let (swungTarget, swingOverflow) = baseTarget.addingReportingOverflow(swingOffset)
         guard !swingOverflow else { return nil }
 
@@ -134,13 +133,9 @@ private func quantized(
         // Double's exact integer range even when the displacement is one tick.
         let (delta, overflow) = swungTarget.subtractingReportingOverflow(note.startTicks)
         guard !overflow else { return nil }
-        let shift = Double(delta) * appliedStrength
-        // Half ticks round away from zero in the final position. When moving
-        // toward zero that means rounding the displacement toward zero.
+        // Round ties away from zero in the final position, not the displacement.
         let towardZero = swungTarget.magnitude < note.startTicks.magnitude
-        let halfTick = abs(shift - shift.rounded()) == 0.5
-        let step = shift.rounded(towardZero && halfTick ? .towardZero : .toNearestOrAwayFromZero)
-        guard let ticks = Int64(exactly: step) else { return nil }
+        guard let ticks = scaledTicks(delta, by: appliedStrength, tiesTowardZero: towardZero) else { return nil }
         let (start, startOverflow) = note.startTicks.addingReportingOverflow(ticks)
         guard !startOverflow else { return nil }
         result.append(replacing(note, startTicks: start))
@@ -156,11 +151,18 @@ private func roundedQuotient(_ value: Int64, divisor: Int64) -> Int64 {
     return quotient + (value >= 0 ? 1 : -1)
 }
 
-private func roundedInt64(_ value: Double) -> Int64 {
-    guard value.isFinite else { return 0 }
-    if value >= Double(Int64.max) { return Int64.max }
-    if value <= Double(Int64.min) { return Int64.min }
-    return Int64(value.rounded())
+private func scaledTicks(_ ticks: Int64, by factor: Double, tiesTowardZero: Bool = false) -> Int64? {
+    if factor == 0 { return 0 }
+    // Full swing and half strength can divide odd intervals exactly before
+    // rounding, even when converting the interval to Double would lose a tick.
+    if abs(factor) == 0.5 {
+        let half = tiesTowardZero ? ticks / 2 : roundedQuotient(ticks, divisor: 2)
+        return factor < 0 ? -half : half
+    }
+    guard let exact = Double(exactly: ticks) else { return nil }
+    let scaled = exact * factor
+    let halfTick = abs(scaled - scaled.rounded()) == 0.5
+    return Int64(exactly: scaled.rounded(tiesTowardZero && halfTick ? .towardZero : .toNearestOrAwayFromZero))
 }
 
 private func deterministicWord(seed: UInt64, index: Int, lane: UInt64) -> UInt64 {
