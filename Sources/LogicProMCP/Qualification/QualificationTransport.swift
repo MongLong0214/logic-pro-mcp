@@ -2192,9 +2192,8 @@ struct QualificationTransport: Sendable {
                         }
                         if responseFailure == nil, requestedMixerReads.contains(spec.id) {
                             let mixerInspectionID = nextID
-                            // This seed can navigate to establish physical track/strip association
-                            // custody, so it is deliberately one-shot. A second request after any
-                            // false refusal could repeat UI effects that the refusal failed to report.
+                            // Request a single passive census. Never retry a refusal that
+                            // could have omitted UI effects from its report.
                             nextID += 1
                             do {
                                 let inspection = try sessionInspectionSeedPayload(
@@ -6869,6 +6868,18 @@ struct QualificationTransport: Sendable {
         return true
     }
 
+    /// A request-owned read can age out while references are issued. Only
+    /// presentation and population-end limitations leave individual rows usable.
+    private static func validMixerCoverage(_ section: [String: Any]) -> Bool {
+        typealias Reason = SessionPopulationObservation.Reason
+        guard section["coverage"] as? String == "partial",
+              let reasons = section["reasons"] as? [String] else { return false }
+        let countOnly = Reason.countIsTheOnlyEndWitness.rawValue
+        return reasons == [Reason.mixerFiltersUnread.rawValue] || reasons == [countOnly]
+            || (reasons.count == 2 && reasons.contains(Reason.mixerPresentationFiltered.rawValue)
+                && reasons.contains(countOnly))
+    }
+
     /// Read-only Mixer probes must address the exact physical sources the current server issued.
     /// Names and Arrange indices cannot substitute for a `mix_` reference: Aux and output strips
     /// have no safe Arrange ordinal, and duplicate names are ordinary. The resource's typed slot
@@ -6895,7 +6906,7 @@ struct QualificationTransport: Sendable {
               let section = envelope["strips"] as? [String: Any],
               // Complete coverage requires a restored Select All census. This passive
               // request cannot supply that evidence. Even partial rows must all arrive.
-              section["coverage"] as? String == "partial",
+              validMixerCoverage(section),
               let strips = section["rows"] as? [[String: Any]],
               let witnesses = section["witnesses"] as? [String: Any],
               let count = witnesses["count"], JSONInspector.integer(of: count) == strips.count,

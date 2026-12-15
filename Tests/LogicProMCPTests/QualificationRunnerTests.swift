@@ -1216,7 +1216,7 @@ struct QualificationRunnerTests {
             "requested_domains": ["strips"],
             "sources": ["strips": "ax_request_read"],
             "strips": [
-                "coverage": "partial", "witnesses": ["count": 6],
+                "coverage": "partial", "reasons": ["mixer_filters_unread"], "witnesses": ["count": 6],
                 "rows": [
                 [
                     "mixer_strip_ref": "mix_output",
@@ -1285,7 +1285,7 @@ struct QualificationRunnerTests {
             "schema": "logic_pro_mcp_session_population.v1", "read_only": true,
             "snapshot_id": "snap_legacy", "scope": "whole_project", "requested_domains": ["strips"],
             "sources": ["strips": "ax_request_read"],
-            "strips": ["coverage": "partial", "witnesses": ["count": 1], "rows": [[
+            "strips": ["coverage": "partial", "reasons": ["mixer_filters_unread"], "witnesses": ["count": 1], "rows": [[
                 "mixer_strip_ref": "mix_legacy",
                 "send_slots": [["ordinal": 0, "state": "occupied_unknown_destination"]],
             ]]],
@@ -1351,7 +1351,7 @@ struct QualificationRunnerTests {
             "requested_domains": ["strips"],
             "sources": ["strips": "ax_request_read"],
             "strips": [
-                "coverage": "partial", "witnesses": ["count": rows.count],
+                "coverage": "partial", "reasons": ["mixer_filters_unread"], "witnesses": ["count": rows.count],
                 "rows": rows,
             ],
             "ui_effects": [
@@ -1383,7 +1383,7 @@ struct QualificationRunnerTests {
             "scope": "whole_project",
             "requested_domains": ["strips"],
             "sources": ["strips": "ax_request_read"],
-            "strips": ["coverage": "partial", "witnesses": ["count": 0], "rows": []],
+            "strips": ["coverage": "partial", "reasons": ["mixer_filters_unread"], "witnesses": ["count": 0], "rows": []],
             "ui_effects": [
                 "navigation_performed": false,
                 "restoration": "not_applicable",
@@ -1393,14 +1393,14 @@ struct QualificationRunnerTests {
         ]
         // A truncated census must fail even when the remaining rows have no probe target.
         let invalidSections: [[String: Any]] = [
-            ["coverage": "partial", "rows": []],
-            ["coverage": "partial", "witnesses": ["count": 1], "rows": []],
-            ["coverage": "partial", "witnesses": ["count": false], "rows": []],
-            ["coverage": "partial", "witnesses": ["count": 0, "expected_count": 1], "rows": []],
-            ["coverage": "partial", "witnesses": ["count": 0, "population_end_source": "cache"], "rows": []],
+            ["coverage": "partial", "reasons": ["mixer_filters_unread"], "rows": []],
+            ["coverage": "partial", "reasons": ["mixer_filters_unread"], "witnesses": ["count": 1], "rows": []],
+            ["coverage": "partial", "reasons": ["mixer_filters_unread"], "witnesses": ["count": false], "rows": []],
+            ["coverage": "partial", "reasons": ["mixer_filters_unread"], "witnesses": ["count": 0, "expected_count": 1], "rows": []],
+            ["coverage": "partial", "reasons": ["mixer_filters_unread"], "witnesses": ["count": 0, "population_end_source": "cache"], "rows": []],
             ["coverage": "complete", "witnesses": ["count": 1, "expected_count": 1,
                 "population_end_source": "ax_owned_mixer_select_all"], "rows": [["mixer_strip_ref": "mix_one"]]],
-            ["coverage": "partial", "witnesses": ["count": 2], "rows": [[
+            ["coverage": "partial", "reasons": ["mixer_filters_unread"], "witnesses": ["count": 2], "rows": [[
                 "mixer_strip_ref": "mix_one", "input_observation": ["state": "observed_source", "source": "Bus 1"],
             ]]],
         ]
@@ -1412,16 +1412,43 @@ struct QualificationRunnerTests {
             )
             #expect(result == nil, "Inconsistent strip census: \(section)")
         }
+        let reasonCases: [([String]?, Bool)] = [
+            (nil, false), ([], false), (["mixer_cache_stale"], false), (["target_snapshot_stale"], false),
+            (["mixer_presentation_filtered"], false), (["mixer_filters_unread", "mixer_cache_stale"], false),
+            (["mixer_filters_unread", "mixer_filters_unread"], false), (["unknown"], false),
+            (["mixer_filters_unread"], true), (["count_is_the_only_end_witness"], true),
+            (["mixer_presentation_filtered", "count_is_the_only_end_witness"], true),
+            (["count_is_the_only_end_witness", "mixer_presentation_filtered"], true),
+        ]
+        let outputRow: [String: Any] = [
+            "mixer_strip_ref": "mix_current",
+            "output_observation": ["state": "observed_destination", "destination": "Stereo Out"],
+        ]
+        for (reasons, admissible) in reasonCases {
+            for rows in [[], [outputRow]] {
+                var section: [String: Any] = ["coverage": "partial", "witnesses": ["count": rows.count], "rows": rows]
+                section["reasons"] = reasons
+                var inspection = validButEmpty
+                inspection["strips"] = section
+                let result = QualificationTransport.validatedMixerReadProbeParams(
+                    from: try JSONSerialization.data(withJSONObject: inspection)
+                )
+                #expect((result != nil) == admissible, "Coverage reasons: \(String(describing: reasons))")
+                if admissible {
+                    #expect(result?.count == rows.count)
+                }
+            }
+        }
         var unsafe = validButEmpty
         unsafe["read_only"] = false
         var unsafeReference = validButEmpty
         unsafeReference["strips"] = [
-            "coverage": "partial", "witnesses": ["count": 1],
+            "coverage": "partial", "reasons": ["mixer_filters_unread"], "witnesses": ["count": 1],
             "rows": [["mixer_strip_ref": "track_1"]],
         ]
         var unknownObservation = validButEmpty
         unknownObservation["strips"] = [
-            "coverage": "partial", "witnesses": ["count": 1],
+            "coverage": "partial", "reasons": ["mixer_filters_unread"], "witnesses": ["count": 1],
             "rows": [[
                 "mixer_strip_ref": "mix_unknown",
                 "output_observation": ["state": "future_state"],
@@ -1429,7 +1456,7 @@ struct QualificationRunnerTests {
         ]
         var unknownSend = validButEmpty
         unknownSend["strips"] = [
-            "coverage": "partial", "witnesses": ["count": 1],
+            "coverage": "partial", "reasons": ["mixer_filters_unread"], "witnesses": ["count": 1],
             "rows": [[
                 "mixer_strip_ref": "mix_unknown",
                 "send_slots": [["ordinal": 0, "state": "future_state"]],
@@ -1444,7 +1471,7 @@ struct QualificationRunnerTests {
         let emptySlot: [String: Any] = ["ordinal": 0, "state": "observed_empty"]
         var valid = validButEmpty
         valid["strips"] = [
-            "coverage": "partial", "witnesses": ["count": 1],
+            "coverage": "partial", "reasons": ["mixer_filters_unread"], "witnesses": ["count": 1],
             "rows": [["mixer_strip_ref": "mix_checked", "send_slots": [emptySlot, checked]]],
         ]
         let checkedParams = QualificationTransport.validatedMixerReadProbeParams(
@@ -1457,7 +1484,7 @@ struct QualificationRunnerTests {
         ]
         let complete = checked.merging(menu) { _, new in new }
         valid["strips"] = [
-            "coverage": "partial", "witnesses": ["count": 1],
+            "coverage": "partial", "reasons": ["mixer_filters_unread"], "witnesses": ["count": 1],
             "rows": [["mixer_strip_ref": "mix_checked", "send_slots": [emptySlot, complete]]],
         ]
         let completeParams = QualificationTransport.validatedMixerReadProbeParams(
@@ -1500,7 +1527,7 @@ struct QualificationRunnerTests {
         for slots in invalidSlots + unqualified + malformedSlots.map({ [emptySlot, $0] }) {
             var inspection = validButEmpty
             inspection["strips"] = [
-                "coverage": "partial", "witnesses": ["count": 1],
+                "coverage": "partial", "reasons": ["mixer_filters_unread"], "witnesses": ["count": 1],
                 "rows": [["mixer_strip_ref": "mix_send", "send_slots": slots]],
             ]
             let params = QualificationTransport.validatedMixerReadProbeParams(
@@ -1557,7 +1584,7 @@ struct QualificationRunnerTests {
                 "requested_domains": domains,
                 "sources": ["strips": stripSource],
                 "strips": [
-                    "coverage": stripCoverage, "witnesses": ["count": 1],
+                    "coverage": stripCoverage, "reasons": ["mixer_filters_unread"], "witnesses": ["count": 1],
                     "rows": [[
                         "mixer_strip_ref": stripRef,
                         "output_observation": [
