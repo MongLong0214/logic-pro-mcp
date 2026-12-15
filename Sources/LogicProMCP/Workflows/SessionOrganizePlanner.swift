@@ -34,6 +34,7 @@ enum SessionOrganizePlanner {
         let type: TrackType
         let isStackHeader: Bool?
         let targetRef: String?
+        var observedDepth: Int? = nil
     }
 
     struct Override: Sendable, Equatable {
@@ -187,8 +188,20 @@ enum SessionOrganizePlanner {
         var steps: [[String: Any]] = []
         var organizable: [(input: Input, group: Group)] = []
         var classifiedCount = 0
+        // A non-header can still be a child. Once a possible stack begins,
+        // only an observed root ends the uncertain span. Never infer its end
+        // from a name, strip type, or another non-header.
+        var possibleParent = false
         for input in inputs.sorted(by: { $0.trackIndex < $1.trackIndex }) {
-            if let reason = excludedReason(input) {
+            if input.observedDepth == 0 { possibleParent = false }
+            let membershipReason: String?
+            if let depth = input.observedDepth, depth > 0 {
+                membershipReason = "stack_member_preserved"
+            } else {
+                membershipReason = possibleParent ? "stack_membership_unverified" : nil
+            }
+            if input.isStackHeader != false || membershipReason != nil { possibleParent = true }
+            if let reason = excludedReason(input) ?? membershipReason {
                 trackRows.append([
                     "track_index": input.trackIndex, "track_ref": input.targetRef ?? NSNull(),
                     "name": input.name, "excluded": reason,

@@ -174,6 +174,37 @@ struct Issue1688OrganizePlanTests {
         }
     }
 
+    @Test("An ordinary header below a possible stack is not proof of root membership")
+    func preservePossibleStackMembers() throws {
+        for header in [true, nil] as [Bool?] {
+            let inputs = [input(2, "Kick_In.wav"), input(1, "Group", stack: header), input(0, "Vox_Main")]
+            let plan = SessionOrganizePlanner.plan(snapshotID: "s", projectRef: nil, inputs: inputs,
+                overrides: [.init(targetRef: "trk_2", group: .keys, name: "Keys", color: "green")])
+            let steps = try #require(plan["steps"] as? [[String: Any]])
+            #expect(steps.compactMap { $0["target_ref"] as? String } == ["trk_0", "trk_0"])
+            #expect(plan["unmatched_overrides"] as? [String] == ["trk_2"])
+            #expect(SessionOrganizePlanner.renameIntent(plan, projectRef: "prj_1") == nil)
+            let automatic = SessionOrganizePlanner.plan(snapshotID: "s", projectRef: nil, inputs: inputs,
+                                                        overrides: [])
+            #expect(automatic["planned_order"] as? [String] == ["trk_0"])
+        }
+    }
+
+    @Test func observedHierarchyProtectsChildrenAndReleasesRoots() throws {
+        var child = input(0, "Kick_In.wav")
+        child.observedDepth = 2
+        var root = input(3, "Vox_Main")
+        root.observedDepth = 0
+        let plan = SessionOrganizePlanner.plan(snapshotID: "s", projectRef: nil,
+            inputs: [child, input(1, "Group", stack: true), input(2, "Pad_Main"), root], overrides: [])
+        let rows = try #require(plan["tracks"] as? [[String: Any]])
+        #expect(rows.compactMap { $0["excluded"] as? String } ==
+                ["stack_member_preserved", "stack_header_preserved", "stack_membership_unverified"])
+        #expect(plan["planned_order"] as? [String] == ["trk_3"])
+        let steps = try #require(plan["steps"] as? [[String: Any]])
+        #expect(steps.compactMap { $0["target_ref"] as? String } == ["trk_3", "trk_3"])
+    }
+
     @Test func overridesCannotGrantEligibility() throws {
         let inputs = [input(0, "Vox_FX", .unknown), input(1, "Bass", .audio, stack: nil),
                       input(2, "Solo", .master), input(3, "Chorus", .bus), input(4, "Lead", .aux)]

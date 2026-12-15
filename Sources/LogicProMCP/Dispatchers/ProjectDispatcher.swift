@@ -755,7 +755,7 @@ struct ProjectDispatcher: OperationTraceDispatching {
                     reference = ref.rawValue
                 }
                 let input = SessionOrganizePlanner.Input(trackIndex: row.trackIndex, name: row.name, type: type,
-                    isStackHeader: row.isStackHeader, targetRef: reference)
+                    isStackHeader: row.isStackHeader, targetRef: reference, observedDepth: row.observedDepth)
                 if let reference, SessionOrganizePlanner.excludedReason(input) == nil {
                     var target: [String: Value] = ["target_ref": .string(reference)]
                     if let projectRef { target["project_ref"] = .string(projectRef) }
