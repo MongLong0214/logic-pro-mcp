@@ -6862,9 +6862,17 @@ struct QualificationTransport: Sendable {
         }
         if slot["mode"] != nil || slot["independent_pan"] != nil || slot["mode_source"] != nil {
             guard state == .occupiedKnownDestination,
-                  let mode = slot["mode"] as? String, AccessibilityChannel.SendMode(rawValue: mode) != nil,
+                  let rawMode = slot["mode"] as? String, let mode = AccessibilityChannel.SendMode(rawValue: rawMode),
                   let pan = slot["independent_pan"], JSONInspector.isBoolean(pan),
                   slot["mode_source"] as? String == "ax_send_mode_menu_census" else { return false }
+            // When both reads survived, their checkmarks must describe one mode
+            // and the same Independent Pan setting. Other checks are unrelated.
+            if let titles = slot["checked_nonrouting_titles"] as? [String] {
+                typealias Mode = AccessibilityChannel.SendMode
+                guard titles.compactMap(Mode.fromMenuTitle) == [mode],
+                      titles.filter(Mode.isIndependentPanTitle).count == (pan as? Bool == true ? 1 : 0)
+                else { return false }
+            }
         }
         return true
     }

@@ -1015,6 +1015,19 @@ extension AccessibilityChannel {
 
     enum SendMode: String, Sendable, CaseIterable {
         case postPan = "post_pan", postFader = "post_fader", preFader = "pre_fader"
+
+        static func fromMenuTitle(_ title: String) -> SendMode? {
+            switch title {
+            case "Post Pan", "포스트 패닝": .postPan
+            case "Post Fader", "포스트 페이더": .postFader
+            case "Pre Fader", "프리 페이더": .preFader
+            default: nil
+            }
+        }
+
+        static func isIndependentPanTitle(_ title: String) -> Bool {
+            ["Independent Pan", "독립 패닝"].contains(title)
+        }
     }
 
     /// Values from a complete owned mode menu, not a typed resource projection
@@ -1029,14 +1042,6 @@ extension AccessibilityChannel {
         -> (state: SendModeState, rows: [SendMode: TitledMenuItem])? {
         guard let items = titledMenuItems(of: root, runtime: runtime),
               let checks = sendMenuNonRoutingChecks(in: root, runtime: runtime) else { return nil }
-        func mode(_ title: String) -> SendMode? {
-            switch title {
-            case "Post Pan", "포스트 패닝": .postPan
-            case "Post Fader", "포스트 페이더": .postFader
-            case "Pre Fader", "프리 페이더": .preFader
-            default: nil
-            }
-        }
         func mark(_ item: TitledMenuItem) -> Bool? {
             let result: Result<AnyObject?, AXHelpers.AXStatusError> = AXHelpers.getAttributeResult(
                 item.element, "AXMenuItemMarkChar", runtime: runtime)
@@ -1051,12 +1056,12 @@ extension AccessibilityChannel {
         }
         var rows: [SendMode: TitledMenuItem] = [:], selected: [SendMode] = []
         for item in items {
-            guard let kind = mode(item.title) else { continue }
+            guard let kind = SendMode.fromMenuTitle(item.title) else { continue }
             guard !item.hasSubmenu, rows[kind] == nil, let checked = mark(item) else { return nil }
             rows[kind] = item
             if checked { selected.append(kind) }
         }
-        let independent = items.filter { ["Independent Pan", "독립 패닝"].contains($0.title) }
+        let independent = items.filter { SendMode.isIndependentPanTitle($0.title) }
         guard rows.count == SendMode.allCases.count, selected.count == 1,
               independent.count == 1, !independent[0].hasSubmenu, let panned = mark(independent[0]) else { return nil }
         let known = Set(rows.values.map(\.title) + [independent[0].title])

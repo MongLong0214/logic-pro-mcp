@@ -1543,7 +1543,29 @@ struct QualificationRunnerTests {
         )
         #expect(completeParams?[.mixerGetSendDestinationVerified]?["ordinal"] as? Int == 1)
         #expect(completeParams?[.mixerGetSendDestinationVerified]?.count == 2)
+        // The raw checkmarks and typed mode are separate reads of the same popup.
+        let consistent: [[String: Any]] = [
+            ["checked_nonrouting_titles": ["Independent Pan", "Pre Fader"], "mode": "pre_fader", "independent_pan": true],
+            ["checked_nonrouting_titles": ["포스트 페이더", "독립 패닝"], "mode": "post_fader", "independent_pan": true],
+            ["checked_nonrouting_titles": ["Post Pan", "Other"]],
+        ]
+        for fields in consistent {
+            let slot = complete.merging(fields) { _, new in new }
+            valid["strips"] = [
+                "coverage": "partial", "reasons": ["mixer_filters_unread"], "witnesses": ["count": 1],
+                "rows": [["strip_index": 0, "mixer_strip_ref": "mix_checked", "send_slots": [emptySlot, slot]]],
+            ]
+            let params = QualificationTransport.validatedMixerReadProbeParams(
+                from: try JSONSerialization.data(withJSONObject: valid))
+            #expect(params?[.mixerGetSendDestinationVerified]?["ordinal"] as? Int == 1)
+        }
         let malformedMenuFields: [[String: Any]] = [
+            ["mode": "pre_fader"], ["independent_pan": true],
+            ["checked_nonrouting_titles": ["Other"]],
+            ["checked_nonrouting_titles": ["Post Pan", "Pre Fader"]],
+            ["checked_nonrouting_titles": ["Post Pan", "포스트 패닝"]],
+            ["checked_nonrouting_titles": ["Post Pan", "Independent Pan"]],
+            ["checked_nonrouting_titles": ["Post Pan", "Independent Pan", "독립 패닝"], "independent_pan": true],
             ["checked_nonrouting_titles": []], ["checked_nonrouting_titles": [1]],
             ["checked_nonrouting_titles": ["  "]], ["checked_nonrouting_titles": ["Bus 1"]],
             ["checked_nonrouting_titles": ["Post Pan", "Bus 2 → Aux 2"]],
