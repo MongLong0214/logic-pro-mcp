@@ -45,6 +45,25 @@ class PolicyCoverage(unittest.TestCase):
                 self.assertEqual(len(matches), 1)
                 self.assertIn("/AXScrollArea/AXGroup[", matches[0]["path"])
 
+    def test_swift_multiline_and_block_comments(self):
+        for source in (
+            'let value = """\n  Mute\n  """',
+            'let value = #"""\n  設定\n  """#',
+            '/* note */ let value = "Mute"',
+            'let title =\n  "pan"',
+            'AXLocalePolicy.moveMenuItem /* reason */ .matches(title)',
+            'menuItem(under: /* unknown */ nil, matching: AXLocalePolicy.moveMenuItem)',
+            'menuItem(under: (nil), matching: AXLocalePolicy.moveMenuItem)',
+        ):
+            with self.subTest(source=source):
+                self.assertTrue(guard.source_problems(source, {"Mute", "pan"}))
+        self.assertEqual(guard.source_problems('/*\n "Mute"\n */', {"Mute"}), [])
+
+    def test_protocol_snapshot_is_one_string(self):
+        listing = 'let listingJSON = #"""\n{"name": "Mixer"}\n"""#\n'
+        self.assertEqual(guard.source_problems(listing, {"Mixer"}), [])
+        self.assertEqual(len(guard.source_problems(listing + 'let title = "Mixer"', {"Mixer"})), 1)
+
     def test_literal_bypasses(self):
         for text in ('"Mute"', '"設定"', '"Édition"', '"some\u00a0label"', '"\\u{C124}정"'):
             with self.subTest(text=text):

@@ -63,7 +63,7 @@ _DIRECT = re.compile(
     r"\s*\.\s*(?:containsAny|labels\s*\.\s*contains)\s*\("
 )
 _LOOKUP = re.compile(r"\b(?:findDescendant|findMenuItem|menuItem(?:Read)?)\s*\(")
-_SCOPE = re.compile(r"(?:^|,)\s*(?:under|role|inMenuBar|parentPath)\s*:\s*(?!\s|nil\b|\[\s*\])")
+_SCOPE = re.compile(r"(?:^|,)\s*(?:under|role|inMenuBar|parentPath)\s*:\s*(?!\s|nil\b|\[\s*\]|\()")
 _MENU_REF = re.compile(rf"\b{_MENU}\b")
 
 
@@ -88,7 +88,9 @@ def normalized(value):
     return unicodedata.normalize("NFC", value).replace("\u00a0", " ").strip()
 
 
-_STRING = re.compile(r'"((?:[^"\\]|\\.)*)"|//.*')
+_TOKEN = re.compile(
+    r'//[^\n]*|/\*[\s\S]*?\*/|(?P<hashes>#*)(?P<quote>"""|")'
+    r'(?P<value>(?:\\.|[^"\\]|(?!(?P=quote)(?P=hashes))")*)(?P=quote)(?P=hashes)')
 _ESCAPE = re.compile(r"\\u\{([0-9a-fA-F]{1,8})\}")
 
 
@@ -101,32 +103,29 @@ _UI_CONTEXT = re.compile(
 
 def source_problems(source, labels):
     problems = []
-    lines = []
-    for number, line in enumerate(source.splitlines(), 1):
-        if line.lstrip().startswith(("//", "/*", "*", "-- ")):
-            lines.append("")
-            continue
-        for token in _STRING.finditer(line):
-            value = token.group(1)
-            if value is None:
-                line = line[:token.start()]
-                break
-            if not value:
-                continue
-            try:
-                value = _ESCAPE.sub(lambda m: chr(int(m[1], 16)), value)
-            except ValueError:
-                problems.append(f"{number}: invalid Unicode escape")
-                continue
-            localized = "\u00a0" in value or any(c.isalpha() and not c.isascii() for c in value)
-            value = normalized(value)
-            duplicate = value in labels and (
-                (len(value) > 3 and (" " in value or not value.islower()))
-                or _UI_CONTEXT.search(line[:token.start()]))
-            if localized or duplicate:
-                problems.append(f"{number}: UI literal {value!r} belongs in AXLocalePolicy")
-        lines.append(_STRING.sub('""', line))
-    code = "\n".join(lines)
+
+    def inspect(token):
+        value = token.group("value")
+        padding = "\n" * token.group().count("\n")
+        if value is None:
+            return " " + padding
+        try:
+            value = _ESCAPE.sub(lambda m: chr(int(m[1], 16)), value)
+        except ValueError:
+            number = source.count("\n", 0, token.start()) + 1
+            problems.append(f"{number}: invalid Unicode escape")
+            return '""' + padding
+        localized = "\u00a0" in value or any(c.isalpha() and not c.isascii() for c in value)
+        value = normalized(value)
+        duplicate = value in labels and (
+            (len(value) > 3 and (" " in value or not value.islower()))
+            or _UI_CONTEXT.search(source[max(0, token.start() - 256):token.start()]))
+        if localized or duplicate:
+            number = source.count("\n", 0, token.start()) + 1
+            problems.append(f"{number}: UI literal {value!r} belongs in AXLocalePolicy")
+        return '""' + padding
+
+    code = _TOKEN.sub(inspect, source)
     for match in _DIRECT.finditer(code):
         number = code.count("\n", 0, match.start()) + 1
         problems.append(f"{number}: menu lookup needs an owning path or AX role: {match.group()}")
@@ -152,9 +151,6 @@ def check_sources():
         if path in (policy / "AXLocalePolicy.swift", policy / "AXLocaleValues.swift"):
             continue
         source = path.read_text(encoding="utf-8")
-        # Generated Linux protocol listing is one raw JSON string, with no AX calls.
-        if path == root / "LogicProMCPListing/Listing.swift":
-            source = re.sub(r'(?s)let listingJSON = #"""\n.*?\n"""#', '', source)
         for failure in source_problems(source, labels):
             problems.append(f"{path.relative_to(REPO)}:{failure}")
     return problems
