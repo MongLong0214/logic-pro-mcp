@@ -349,3 +349,19 @@ class StemLevelTests(unittest.TestCase):
             result = inventory.accompaniment(song)
             self.assertEqual(result.shape, (8000, 2))
             np.testing.assert_allclose(result, 1.3004, atol=1e-7)
+
+    def test_drum_layers_bound_energy_loss_across_velocity_edits(self):
+        from dataclasses import replace
+        from .score_rebuild import dynamics, runner
+
+        # A short, high-peak hard hit can carry less energy than a quiet long hit.
+        base = dynamics.Zone(42, 42, 42, 0, 63, 0, None, np.full((4000, 2), .3, "f"))
+        other = replace(base, root=44, low=44, high=44)
+        hard = replace(base, soft=64, hard=127, wave=np.full((160, 2), .4, "f"))
+        banks = [hard, other, base]
+        result = runner.balance_kit_layers(banks)
+        self.assertEqual(result, banks)
+        self.assertIs(result[1], other)
+        self.assertIs(result[0], hard)
+        self.assertLessEqual(np.linalg.norm(result[2].wave), 1.26 * np.linalg.norm(hard.wave))
+        self.assertAlmostEqual(float(base.wave[0, 0]), .3)

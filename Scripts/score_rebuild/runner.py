@@ -153,11 +153,31 @@ def scale_bank(zones, gain, envelopes):
     return result
 
 
+def balance_kit_layers(zones):
+    """Keep a soft hit within 2 dB of the weakest harder sample on that key."""
+    weakest = {}
+    result = list(zones)
+    for i in sorted(range(len(zones)), key=lambda j: -zones[j].soft):
+        zone = zones[i]
+        # Integrate over a common half-second including silence after short hits.
+        # Use a shared gain per layer so every performance retains its articulation.
+        wave = zone.wave[:voices.RATE // 2]
+        energy = math.sqrt(float(np.sum(np.square(wave, dtype=np.float64))))
+        identity = zone.root, zone.cycle
+        minimum = min(weakest.get(identity, energy), energy)
+        weakest[identity] = minimum
+        if energy > 1.25 * minimum:
+            result[i] = replace(zone, wave=zone.wave * (1.25 * minimum / energy))
+    return result
+
+
 def fit_level(song, clock, line, zones, envelopes, gain):
     frames = round(song.mix.seconds * voices.RATE)
     target = song.parts[line.part].clip.rms
     for _ in range(24):
         bank = scale_bank(zones, gain, envelopes)
+        if line.role in ("drums", "percussion"):
+            bank = balance_kit_layers(bank)
         pcm, _ = render.play(clock, line, bank)
         current = voices.rms(pcm[:frames])
         require(current > 0, "silent_program")

@@ -99,7 +99,11 @@ bounded by the original sample layer and the minimum audible level.
 If a kit needs more than 1.25 times its predicted RMS, the command moves
 the velocities into the upper half of the range and shifts layer boundaries
 with them. The selected samples stay the same. Peak reduction at a given
-sample position applies to every strike that uses that layer. The audit
+sample position applies to every strike that uses that layer. To reduce
+velocity inversions, the command compares drum samples over the first
+half-second, counting the silence after short hits. It trims a softer
+layer if its RMS exceeds 1.25 times that of any harder layer on the same
+key and round-robin cycle. The audit
 flags an active part more than 0.5 dB from its stem after reopening.
 
 To reduce sustained tails, the command limits keyboard, strings, synth,
