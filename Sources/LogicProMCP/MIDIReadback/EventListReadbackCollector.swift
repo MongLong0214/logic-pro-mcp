@@ -1097,12 +1097,24 @@ enum EventListReadbackCollector {
         in pane: AXUIElement,
         runtime: AXHelpers.Runtime
     ) throws -> String {
-        let matches = AXHelpers.findAllDescendants(
+        let missing: EventListReadbackCollectorError = label == AXLocalePolicy.eventListRegionPathHelp
+            ? .regionPathMissing : .itemCountMissing
+        // An unreadable sibling can hide a second path or count.
+        let matches = try AXHelpers.findAllDescendants(
             of: pane,
             role: kAXStaticTextRole as String,
             maxDepth: 16,
             runtime: runtime
-        ).filter { label.matches(AXHelpers.getHelp($0, runtime: runtime)) }
+        ).filter { text in
+            let help: Result<AnyObject?, AXHelpers.AXStatusError> =
+                AXHelpers.getAttributeResult(text, kAXHelpAttribute, runtime: runtime)
+            switch help {
+            case .success(let value as String): return label.matches(value)
+            case .success(nil): return false
+            case .failure(let error) where error.isDefinitiveAbsence: return false
+            default: throw missing
+            }
+        }
         // A title can remain readable after a failed value read. Only use
         // it when the static text has no value attribute or reports no value.
         func metadataValue(_ text: AXUIElement) -> String? {
@@ -1115,15 +1127,7 @@ enum EventListReadbackCollector {
             }
         }
         guard matches.count == 1, let text = matches.first, let value = metadataValue(text)
-        else {
-            // Keyed on the LabelSet, not on an English string. `help == "Region Path"` decided
-            // which error to raise, so once the comparison above stopped being English-only the
-            // branch would have reported every failure as a missing item count.
-            if label == AXLocalePolicy.eventListRegionPathHelp {
-                throw EventListReadbackCollectorError.regionPathMissing
-            }
-            throw EventListReadbackCollectorError.itemCountMissing
-        }
+        else { throw missing }
         return value
     }
 

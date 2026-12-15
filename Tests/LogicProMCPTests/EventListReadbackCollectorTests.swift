@@ -1955,6 +1955,34 @@ import Testing
         #expect(attempt.rowSelectionRestored)
     }
 
+    @Test(arguments: ["timeout", "malformed", "unsupported", "unrelated"])
+    func competingMetadataRequiresReadableHelp(fault: String) throws {
+        let f = try Self.arrangeFixture(hollow: true)
+        let b = f.builder
+        let pane = b.element(3), sibling = b.element(5030)
+        b.setRole(sibling, kAXStaticTextRole as String)
+        b.setChildren(pane, b.makeAXRuntime().children(pane) + [sibling])
+        let probe = Probe()
+        let runtime = Self.materializingRuntime(f, probe: probe, attributeValueResultHandler: { element, key in
+            guard element == sibling, key == kAXHelpAttribute as String else { return nil }
+            if fault == "unrelated" { return .success("Other" as NSString) }
+            if fault == "malformed" { return .success(NSNumber(value: 2)) }
+            let status: AXError = fault == "timeout" ? .cannotComplete : .attributeUnsupported
+            return .failure(.init(raw: status.rawValue))
+        })
+        let attempt = EventListReadbackCollector.observeHarvestedNoteTable(runtime: runtime)
+        if fault == "unsupported" || fault == "unrelated" {
+            let observation = try attempt.result.get()
+            #expect(observation.rows.count == 2)
+        } else {
+            #expect(throws: EventListReadbackCollectorError.regionPathMissing) {
+                _ = try attempt.result.get()
+            }
+            #expect(!attempt.rowSelectionWriteAttempted)
+            #expect(probe.writes == 0)
+        }
+    }
+
     @Test(arguments: ["Region Path", "Number of Items"], ["timeout", "malformed", "unsupported"])
     func metadataTitleCannotMaskAnUnreadableValue(label: String, fault: String) throws {
         let f = try Self.arrangeFixture(hollow: true)
