@@ -357,9 +357,10 @@ private func parseNote(
           let pitchRaw = pitchCell.sliderValue,
           let pitchInt = exactIntInRange(pitchRaw, 0...127) else { return nil }
 
-    // Velocity comes from the value-description string (strict integer parse).
+    // A displayed timing group is still a group when it cannot be bridged
+    // exactly to Double. Its description alone cannot establish velocity.
     guard let velCol = roles[.velocity], let velCell = row[velCol],
-          velCell.groupSliderValues == nil,
+          velCell.displayedGroup == nil, velCell.groupSliderValues == nil,
           let velString = velCell.valueDescription,
           let velInt = Int(velString), (1...127).contains(velInt) else { return nil }
 
@@ -378,7 +379,8 @@ private func parseNote(
 
     // Region-relative start; overflow-safe subtraction.
     let (relativeStart, overflow) = start.subtractingReportingOverflow(regionStartTick)
-    guard !overflow, relativeStart >= 0, duration > 0 else { return nil }
+    guard !overflow, relativeStart >= 0, duration > 0,
+          !relativeStart.addingReportingOverflow(duration).overflow else { return nil }
 
     return MIDINoteEvent(
         pitch: UInt8(pitchInt),

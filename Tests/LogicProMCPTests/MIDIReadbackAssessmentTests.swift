@@ -578,6 +578,29 @@ import Testing
         expectRowParseFail(Self.noteRow(position: [9.0e18, 9.0e18, 0, 0]), "tick-sum overflow")
     }
 
+    @Test func relativeNoteEndMustFitEvenWhenItsStartFits() {
+        // The fixture starts at tick four and lasts one tick.
+        for offset: Int64 in [5, 6] {
+            let origin = ResolvedRegionIdentity(name: "R1", ordinal: 0, startTick: Int64.min + offset)
+            let snap = assessReadback(Self.evidence(
+                resolved: RegionIdentityRegistrySeam.mint(boundRegion: Self.region, identity: origin),
+                observed: .proven(origin)
+            ))
+            if offset == 6 {
+                #expect(snap.complete)
+                #expect(snap.notes.first?.startTicks == Int64.max - 1)
+            } else {
+                #expect(snap.noteCompleteness.partialReason == .rowParseFailed(RowKey(index: 0)))
+            }
+        }
+    }
+
+    @Test func nonRepresentableTimingGroupStillDisqualifiesVelocity() {
+        var row = Self.noteRow()
+        row[Self.velCol] = RawCell(valueDescription: "100", displayedGroup: [Int64.max, 0, 0, 0])
+        expectRowParseFail(row, "integer group on a velocity cell with no exact floating-point bridge")
+    }
+
     @Test func tickSubtractionOverflowRejected() {
         // Region start at Int64.min makes every row's region-relative subtraction
         // overflow; the row must fail rather than trap.
