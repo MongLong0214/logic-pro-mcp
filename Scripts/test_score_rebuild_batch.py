@@ -210,6 +210,39 @@ class BatchTests(unittest.TestCase):
             self.assertEqual(row["status"], "failed")
             self.assertGreater(row["processHighWaterBytes"], 0)
 
+    def test_incomplete_exports_report_all_uncovered_parts_and_continue(self):
+        import mido
+        import numpy as np
+        import soundfile as sf
+
+        stems = self.root / "Stems"
+        stems.mkdir()
+        mix = self.root / "Mix.wav"
+        for name, level in [("Mix", .2), ("Bass", .1), ("Drums", .1), ("Guitar", .004),
+                            ("Strings", .0002), ("Vocals", .1)]:
+            sf.write(mix if name == "Mix" else stems / (name + ".wav"),
+                     np.full(8000, level), 8000, subtype="FLOAT")
+        empty = self.root / "Empty"
+        empty.mkdir()
+        part = self.root / "Bass.mid"
+        doc = mido.MidiFile()
+        lane = doc.add_track("Bass")
+        lane.append(mido.Message("note_on", note=40))
+        lane.append(mido.Message("note_off", note=40, time=120))
+        doc.save(part)
+        out = self.root / "Runs"
+        rows = batch.run([(mix, stems, part), (mix, stems, empty)], out, True)
+        book, = (out / "Attempts").iterdir()
+        self.assertEqual(batch.read_json(book / "results.json"), rows)
+        self.assertEqual(len(rows), 2)
+        for i, expected in enumerate((["Drums", "Guitar"], ["Bass", "Drums", "Guitar"]), 1):
+            record = batch.read_json(book / ("%04d.json" % i))
+            self.assertEqual(record, rows[i - 1])
+            self.assertEqual(record["status"], "failed")
+            self.assertEqual(record["reason"], "missing_midi_part")
+            self.assertEqual(record["missingMidi"], expected)
+            self.assertEqual(record["belowThresholdWithoutMidi"], ["Strings"])
+
     def test_rebalance_uses_only_measured_active_tracks(self):
         from types import SimpleNamespace as Obj
         from .score_rebuild import unattended

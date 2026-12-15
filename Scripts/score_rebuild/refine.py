@@ -12,18 +12,27 @@ from scipy.signal import find_peaks
 from . import arrange, inventory, performance, polyphony
 from .beat import PPQ
 from .notes import UNPITCHED, Note
-from .storage import digest, key, require
+from .storage import Refuse, digest, key, require
 
 RATE = polyphony.RATE
+
+
+class MissingMidiParts(Refuse):
+    """Keep local stem labels separate from the stable failure reason."""
+
+    def __init__(self, missing, skipped):
+        super().__init__("missing_midi_part")
+        self.missing = missing
+        self.skipped = skipped
 
 
 def bind(song, source):
     source = Path(source).absolute()
     separate = source.is_dir()
     paths = inventory.export_paths(source)
-    require(0 < len(paths) <= 512, "missing_or_excess_midi")
+    require(len(paths) <= 512, "missing_or_excess_midi")
     exports = tuple(inventory.File(p, digest(p)) for p in paths)
-    selected, skipped = {}, []
+    selected = {}
     parts = [replace(p, muted=p.clip is not None and p.clip.rms < .001) for p in song.parts]
     pending = []
     by_name = {inventory.normalized(part.name): i for i, part in enumerate(parts)}
@@ -67,16 +76,17 @@ def bind(song, source):
             strikes[identity] = replace(note, velocity=max(old.velocity, note.velocity),
                                         stop=max(old.stop, note.stop))
         selected[index] = tuple(sorted(strikes.values()))
-    for i, part in enumerate(parts):
-        if i not in selected:
-            require(part.muted, "missing_midi_part")
-            skipped.append(part.name)
-            selected[i] = ()
+    uncovered = [part for i, part in enumerate(parts) if i not in selected]
+    missing = [part.name for part in uncovered if not part.muted]
+    skipped = [part.name for part in uncovered if part.muted]
+    if missing:
+        raise MissingMidiParts(missing, skipped)
+    require(paths, "missing_or_excess_midi")
     identity = key([song.digest, "refine", separate, [(p.path.name, p.sha) for p in exports]])
     return replace(
         song,
         parts=tuple(parts),
-        supplied=tuple(selected[i] for i in range(len(selected))),
+        supplied=tuple(selected.get(i, ()) for i in range(len(parts))),
         exports=exports,
         export_folder=source if separate else None,
         skipped=tuple(skipped),

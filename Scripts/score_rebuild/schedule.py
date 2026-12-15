@@ -200,7 +200,11 @@ def process(pair, out, freeze, offline, emit):
     song = inventory.collect(mix, stems)
     if len(pair) == 3:
         from . import refine
-        song = refine.bind(song, pair[2])
+        try:
+            song = refine.bind(song, pair[2])
+        except refine.MissingMidiParts as exc:
+            return dict(status="failed", reason=str(exc), missingMidi=exc.missing,
+                        belowThresholdWithoutMidi=exc.skipped)
         emit("midi", dict(parts=sum(map(bool, song.supplied)),
                           belowThresholdWithoutMidi=list(song.skipped),
                           missingStem=[p.name for p in song.parts if p.clip is None]))

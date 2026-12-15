@@ -69,8 +69,13 @@ retains the strongest attack and longest release.
 The command excludes vocals and backing chorus, including named vocal
 tracks inside a part file. A combined file with a single played track
 can use its track name to identify the instrument. Competing files for
-one stem or missing MIDI for an audible stem stop that song. The command
-rechecks the MIDI folder before launching Logic and at completion.
+one stem or missing MIDI for an audible stem stop that song. For an
+incomplete export or an empty MIDI folder, the `missing_midi_part`
+receipt lists all uncovered audible stems in `missingMidi` and quiet
+stems without notes in `belowThresholdWithoutMidi`. Supply the missing
+parts and rerun the same batch to resume.
+
+The command rechecks the MIDI folder before launching Logic and at completion.
 Adding, removing or changing an input MIDI file invalidates the run.
 
 A missing stem or one below −60 dBFS RMS puts the corresponding MIDI in
