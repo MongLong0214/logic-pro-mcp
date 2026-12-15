@@ -138,6 +138,7 @@ enum TempoMapAX {
             observed: [UnrelatedEventWitness]
         )
         case unsupportedStartingTempo(Double)
+        case restorationMapChanged
         case tempoControlUnavailable
         case actionUnconfirmed(AXHelpers.AXActionError)
         case axWriteFailed
@@ -168,6 +169,8 @@ enum TempoMapAX {
                 return "Whole-BPM actions cannot start at \(tempo) BPM."
             case let .actionUnconfirmed(error):
                 return "Tempo action was not confirmed (\(error.diagnosticLabel)). Its effect is uncertain."
+            case .restorationMapChanged:
+                return "The original BPM returned but the Tempo List did not match the original map."
             case .tempoControlUnavailable:
                 return "The Tempo List control could not be resolved for a whole BPM step."
             case .axWriteFailed:
@@ -381,6 +384,7 @@ enum TempoMapAX {
         }
 
         let scope: WriteWindow
+        let original: Snapshot
         let initial: Event
         let unrelatedEvents: [UnrelatedEventWitness]
         do {
@@ -394,6 +398,7 @@ enum TempoMapAX {
                     rollback: .notNeeded(writes: 0, finalObserved: nil)
                 )
             }
+            original = snapshot
             initial = snapshot.events[index]
             if let ambiguity {
                 return .refused(
@@ -443,7 +448,7 @@ enum TempoMapAX {
             scope: scope,
             deadline: clock.now().addingTimeInterval(convergenceDeadlineOverride ?? convergenceDeadline),
             postWriteSettleInterval: convergenceDeadlineOverride ?? postWriteSettleDeadline,
-            observesCancellation: true,
+            restoring: nil,
             clock: clock
         )
         switch forward {
@@ -467,7 +472,7 @@ enum TempoMapAX {
             } else {
                 rollback = rollbackToInitialTempo(
                     at: index,
-                    initial: initial,
+                    original: original,
                     expectedUnrelatedEvents: unrelatedEvents,
                     scope: scope,
                     convergenceDeadlineOverride: convergenceDeadlineOverride,
@@ -939,9 +944,10 @@ enum TempoMapAX {
         scope: WriteWindow,
         deadline: Date,
         postWriteSettleInterval: TimeInterval,
-        observesCancellation: Bool,
+        restoring original: Snapshot?,
         clock: Clock
     ) -> Convergence {
+        let observesCancellation = original == nil
         let runtime = scope.runtime
         guard let budget = attemptBudget(from: initial.tempo, to: target) else {
             return .failure(
@@ -1036,6 +1042,9 @@ enum TempoMapAX {
             }
             current = freshEvent
             if current.tempo == target {
+                if let original, fresh.snapshot != original {
+                    return .failure(.restorationMapChanged, receipt: receipt(finalObserved: current.tempo))
+                }
                 guard !observesCancellation || !Task.isCancelled else {
                     return .failure(
                         .cancelled,
@@ -1141,6 +1150,7 @@ enum TempoMapAX {
                 expectedPosition: initial.position,
                 after: current,
                 toward: target,
+                restoring: original,
                 expectedUnrelatedEvents: expectedUnrelatedEvents,
                 scope: scope,
                 deadline: min(deadline, clock.now().addingTimeInterval(postWriteSettleInterval)),
@@ -1235,6 +1245,7 @@ enum TempoMapAX {
         expectedPosition: String,
         after current: Event,
         toward target: Double,
+        restoring original: Snapshot?,
         expectedUnrelatedEvents: [UnrelatedEventWitness],
         scope: WriteWindow,
         deadline: Date,
@@ -1243,6 +1254,7 @@ enum TempoMapAX {
         var corroborationCandidate: Event?
         var lastObservedTempo = current.tempo
         var late = false
+        var mapMismatch = false
         while clock.now() < deadline {
             do {
                 let (inventory, ambiguity) = try scope.inventory(for: index)
@@ -1281,10 +1293,17 @@ enum TempoMapAX {
                 // Only a changed value seen twice can complete this step. Both reads started before
                 // the deadline, so a corroborated value counts even if the read itself ended after it.
                 if observed.tempo == current.tempo, corroborationCandidate == observed { late = true }
-                if observed.tempo != current.tempo, corroborationCandidate == observed {
-                    return .success(observed, late: late)
+                // Derived timecodes may move along the way. At the original BPM
+                // both confirming inventories must also recover the original map.
+                mapMismatch = observed.tempo == target && original.map { reread != $0 } == true
+                if mapMismatch {
+                    corroborationCandidate = nil
+                } else {
+                    if observed.tempo != current.tempo, corroborationCandidate == observed {
+                        return .success(observed, late: late)
+                    }
+                    corroborationCandidate = observed
                 }
-                corroborationCandidate = observed
             } catch let refusal as ReadRefusal where refusal.isTransientDuringRebuild {
                 // A rebuild invalidates the pair; the next observation must be fresh again.
                 corroborationCandidate = nil
@@ -1301,6 +1320,9 @@ enum TempoMapAX {
             }
             if clock.now() < deadline { clock.sleep(postWriteSettlePollMicros) }
         }
+        if mapMismatch {
+            return .failure(.restorationMapChanged, lastObserved: lastObservedTempo)
+        }
         // An unchanged reading at the deadline can still be a late render, so it never proves no effect.
         return .failure(
             .deadlineExceeded(observed: lastObservedTempo, target: target),
@@ -1310,13 +1332,14 @@ enum TempoMapAX {
 
     private static func rollbackToInitialTempo(
         at index: Int,
-        initial: Event,
+        original: Snapshot,
         expectedUnrelatedEvents: [UnrelatedEventWitness],
         scope: WriteWindow,
         convergenceDeadlineOverride: TimeInterval?,
         clock: Clock,
         fallbackObserved: Double?
     ) -> RollbackOutcome {
+        let initial = original.events[index]
         let current: Event
         let observedUnrelatedEvents: [UnrelatedEventWitness]
         do {
@@ -1388,7 +1411,7 @@ enum TempoMapAX {
             postWriteSettleInterval: convergenceDeadlineOverride ?? postWriteSettleDeadline,
             // Forward cancellation has already won. Compensation remains bounded by the same
             // deadline/budget and must observe its real result instead of being skipped.
-            observesCancellation: false,
+            restoring: original,
             clock: clock
         ) {
         case let .success(observed, writes):

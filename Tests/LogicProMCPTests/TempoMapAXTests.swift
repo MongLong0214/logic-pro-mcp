@@ -241,6 +241,28 @@ struct TempoMapAXTests {
         #expect(fixture.currentTempo == 118)
     }
 
+    @Test(arguments: [0, 4, Int.max])
+    func rollbackMustRecoverTheOriginalPeerTimecode(shiftedReads: Int) throws {
+        let fixture = TempoListFixture(
+            tempo: 118, reportedCountText: "2개의 이벤트",
+            steps: [.toward, .invalidSlider, .toward], peerTempo: 130
+        )
+        fixture.shiftedPeerReadsAfterInverse = shiftedReads
+        let result = try #require(refusal(from: TempoMapAX.setExistingTempo(
+            at: 0, to: 120, in: fixture.window, localeIdentifier: "ko-KR",
+            clock: fixture.clock(), runtime: fixture.runtime()
+        )))
+        #expect(result.failure == .axWriteFailed)
+        #expect(result.forward == .init(attempts: 2, acceptedWrites: 1, finalObserved: 119))
+        #expect(fixture.unitActions == [kAXIncrementAction as String, kAXIncrementAction as String,
+                                        kAXDecrementAction as String])
+        if shiftedReads == Int.max {
+            #expect(result.rollback == .failed(failure: .restorationMapChanged, writes: 1, finalObserved: 118))
+        } else {
+            #expect(result.rollback == .restored(writes: 1, finalObserved: 118))
+        }
+    }
+
     @Test("an ambiguous second action does not authorize another write")
     func lostSecondReplyCannotAuthorizeAnInverse() throws {
         let fixture = TempoListFixture(tempo: 118, steps: [.toward, .lostReply])
@@ -1748,6 +1770,7 @@ private final class TempoListFixture: @unchecked Sendable {
     private var generation = 0
     var loseAcknowledgement = false
     var dropControlsAfterStep = false
+    var shiftedPeerReadsAfterInverse: Int?
     var peerTimecodeDrift = false
     private var peerTimecode: AXUIElement?
     private(set) var groupWrites = 0
@@ -1960,6 +1983,12 @@ private final class TempoListFixture: @unchecked Sendable {
                 if switchAfterActions == 0, let unitsSlider, CFEqual(element, unitsSlider),
                    attribute == kAXDescriptionAttribute as String {
                     switchContext()
+                }
+                if let remaining = shiftedPeerReadsAfterInverse, let peerTimecode, CFEqual(element, peerTimecode),
+                   attribute == kAXDescriptionAttribute as String, acceptedWriteCount > 0,
+                   acceptedWriteCount == 1 || remaining > 0 {
+                    if acceptedWriteCount > 1 { shiftedPeerReadsAfterInverse = remaining - 1 }
+                    return .some("01:00:01:29.00" as NSString)
                 }
                 if peerTimecodeDrift, let peerTimecode, CFEqual(element, peerTimecode),
                    attribute == kAXDescriptionAttribute as String,
