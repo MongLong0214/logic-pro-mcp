@@ -1804,6 +1804,39 @@ import Testing
         #expect(!attempt.rowSelectionRestored)
     }
 
+    @Test(arguments: [false, true])
+    func rowOrderChangedDuringSelectionReadBlocksWrite(restoring: Bool) {
+        let f = Self.fixture(rowCount: 2, hollowRows: [1])
+        let b = f.builder
+        b.setAttribute(f.eventTab, kAXValueAttribute as String, 1)
+        let probe = Probe()
+        let runtime = Self.materializingRuntime(f, probe: probe, attributeValueHandler: { element, key in
+            // Wait for a harvest read, skipping the baseline and immediate write confirmation.
+            if element == f.rowFields[0].number, key == kAXValueAttribute as String,
+               probe.writes == (restoring ? 1 : 0) {
+                probe.armed = true
+            }
+            if probe.armed, element == f.table, key == kAXSelectedRowsAttribute as String {
+                b.setAttribute(f.table, "AXRows", Array(f.rows.reversed()))
+                probe.pending = true
+            }
+            return nil
+        })
+        let attempt = EventListReadbackCollector.observeHarvestedNoteTable(runtime: runtime)
+        #expect(probe.pending)
+        #expect(probe.writes == (restoring ? 1 : 0))
+        if restoring {
+            #expect(attempt.rowSelectionWriteAttempted)
+            #expect(!attempt.rowSelectionRestored)
+            #expect(throws: EventListReadbackCollectorError.rowSelectionRestorationFailed(primary: nil)) {
+                _ = try attempt.result.get()
+            }
+        } else {
+            #expect(!attempt.rowSelectionWriteAttempted)
+            #expect(throws: EventListReadbackCollectorError.contextChanged) { _ = try attempt.result.get() }
+        }
+    }
+
     @Test func publicPartialObserverReportsRestorationReadbackFailure() {
         let fixture = Self.fixture(rowCount: 3, hollowRows: [1, 2])
         let builder = fixture.builder

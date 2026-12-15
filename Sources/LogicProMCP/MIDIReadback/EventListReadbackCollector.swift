@@ -76,7 +76,10 @@ enum EventListReadbackCollector {
                   rowSelectionsMatch(rows, population),
                   original.allSatisfy({ selected in rows.filter { CFEqual(selected, $0) }.count == 1 }),
                   let selection: [AXUIElement] = AXHelpers.getAttribute(table, kAXSelectedRowsAttribute, runtime: runtime),
-                  rowSelectionsMatch(selection, (requested ?? lastConfirmed).map { [$0] } ?? original)
+                  rowSelectionsMatch(selection, (requested ?? lastConfirmed).map { [$0] } ?? original),
+                  // Resolving the selection can outlive the row order used to choose its target.
+                  let currentRows: [AXUIElement] = AXHelpers.getAttribute(table, "AXRows", runtime: runtime),
+                  rowSelectionsMatch(currentRows, population)
             else {
                 // A later match may be the user's own selection. Never reacquire it for cleanup.
                 lostAuthority = true
