@@ -383,7 +383,7 @@ enum ControlsViewParameterEnumerator {
     ) -> Bool {
         var tableHasControl = false
         for row in rows {
-            guard let cells = rowCells(in: row, runtime: runtime), !cells.isEmpty else {
+            guard let cells = rowCells(in: row, runtime: runtime) else {
                 return false
             }
             for cell in cells {
@@ -443,11 +443,19 @@ enum ControlsViewParameterEnumerator {
         in row: AXUIElement,
         runtime: AXHelpers.Runtime
     ) -> [AXUIElement]? {
-        descendants(
+        guard let scanned = descendants(
             of: row,
             maxDepth: 3,
             runtime: runtime
-        )?.compactMap { $0.role == (kAXCellRole as String) ? $0.element : nil }
+        ) else { return nil }
+        // Cell-only classification would silently drop a competing label or
+        // control under a sibling group. Require cell ancestry on every pass.
+        guard !scanned.contains(where: {
+            !$0.insideCell && ($0.role == (kAXStaticTextRole as String)
+                || GenericParameterControlRole(rawValue: $0.role) != nil)
+        }) else { return nil }
+        let cells = scanned.filter { $0.role == (kAXCellRole as String) }.map(\.element)
+        return cells.isEmpty ? nil : cells
     }
 
     private static func physicalRowStructure(
@@ -827,6 +835,7 @@ enum ControlsViewParameterEnumerator {
         of element: AXUIElement,
         maxDepth: Int,
         runtime: AXHelpers.Runtime,
+        insideCell: Bool = false,
         into found: inout [DescendantRead]
     ) -> Bool {
         guard maxDepth > 0 else {
@@ -858,11 +867,12 @@ enum ControlsViewParameterEnumerator {
             guard let childRole = role(of: child, runtime: runtime) else {
                 return false
             }
-            found.append(DescendantRead(element: child, role: childRole))
+            found.append(DescendantRead(element: child, role: childRole, insideCell: insideCell))
             guard collectDescendants(
                 of: child,
                 maxDepth: maxDepth - 1,
                 runtime: runtime,
+                insideCell: insideCell || childRole == (kAXCellRole as String),
                 into: &found
             ) else {
                 return false
@@ -891,6 +901,7 @@ enum ControlsViewParameterEnumerator {
     private struct DescendantRead {
         let element: AXUIElement
         let role: String
+        let insideCell: Bool
     }
 
     private struct CellContents {

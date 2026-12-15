@@ -708,6 +708,15 @@ struct ControlsViewParameterEnumeratorTests {
         #expect(!result.manifest.parameters.contains { $0.name == "Mix" })
     }
 
+    @Test(arguments: [true, false])
+    func endpointsOutsideCellsCannotDisappearFromAPairedRow(isLabel: Bool) {
+        let fixture = makeControlsFixture(cellBinding: .orphan(isLabel: isLabel))
+        let result = ControlsViewParameterEnumerator.enumerate(
+            in: fixture.window, buildFingerprint: "fixture", runtime: fixture.runtime
+        )
+        #expect(result == nil)
+    }
+
     @Test func unreadableCellDescendantsRefuseInsteadOfClassifyingAPartialCell() {
         let fixture = makeControlsFixture(unreadableCellChildIndexes: [7])
         let result = ControlsViewParameterEnumerator.enumerate(
@@ -950,6 +959,7 @@ private let measuredRows: [RowFixture] = [
 
 private enum CellBinding {
     case paired
+    case orphan(isLabel: Bool)
     case absent
     case separateLabelAndControl(rowIndex: Int)
     case pairedPrimaryAndSeparateAdditional(rowIndex: Int)
@@ -1219,7 +1229,18 @@ private func makeControlsFixture(
             builder.setChildren(primaryCell, [label] + Array(controls.prefix(1)))
             builder.setChildren(additionalCell, Array(controls.dropFirst()))
             builder.setChildren(row, [primaryCell, additionalCell])
-        case .separateLabelAndControl, .pairedPrimaryAndSeparateAdditional:
+        case .orphan(let isLabel) where rowIndex == 7:
+            let cell = builder.element(base + 4)
+            let group = builder.element(base + 5)
+            let orphan = builder.element(base + 3)
+            builder.setRole(cell, kAXCellRole as String)
+            builder.setRole(group, kAXGroupRole as String)
+            builder.setRole(orphan, (isLabel ? kAXStaticTextRole : kAXSliderRole) as String)
+            builder.setAttribute(orphan, kAXValueAttribute as String, "extra")
+            builder.setChildren(cell, [label] + controls)
+            builder.setChildren(group, [orphan])
+            builder.setChildren(row, [cell, group])
+        case .orphan, .separateLabelAndControl, .pairedPrimaryAndSeparateAdditional:
             let cell = builder.element(base + 4)
             builder.setRole(cell, kAXCellRole as String)
             builder.setChildren(cell, [label] + controls)
