@@ -134,13 +134,19 @@ enum SessionOrganizePlanner {
             let stem = String(token.reversed().drop(while: { $0.isNumber }).reversed())
             return stem.isEmpty ? token : stem
         }).union(tokens)
+        // A cross-group conflict is ambiguous regardless of keyword order or script.
+        // Multiple names for the same group still corroborate one classification.
+        var matches = Set<Group>()
         for (group, words) in tokenKeywords where !words.isDisjoint(with: stems) {
-            return .init(group: group, signal: .nameKeyword)
+            matches.insert(group)
         }
         for (group, words) in substringKeywords where words.contains(where: { lowered.contains($0) }) {
-            return .init(group: group, signal: .nameKeyword)
+            matches.insert(group)
         }
-        return .init(group: .other, signal: .none)
+        guard matches.count == 1, let group = matches.first else {
+            return .init(group: .other, signal: .none)
+        }
+        return .init(group: group, signal: .nameKeyword)
     }
 
     /// Strips an audio file extension, turns underscores into spaces and collapses whitespace.

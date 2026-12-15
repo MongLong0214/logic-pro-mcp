@@ -42,6 +42,30 @@ struct Issue1688OrganizePlanTests {
         #expect(SessionOrganizePlanner.classify(name: "Chorus", type: .drummer).group == .drums)
     }
 
+    @Test("Contradictory instrument names cannot assign colors or form a stack")
+    func conflictingNameGroups() throws {
+        for name in ["Piano Vox", "Vox Piano", "Guitar 피아노", "钢琴 吉他", "ギター ドラム", "Gitarre Violon"] {
+            let decision = SessionOrganizePlanner.classify(name: name, type: .audio)
+            #expect(decision.group == .other)
+            #expect(decision.signal == .none)
+        }
+        #expect(SessionOrganizePlanner.classify(name: "Vox 보컬", type: .audio).group == .vocals)
+        #expect(SessionOrganizePlanner.classify(name: "Kick Snare", type: .audio).group == .drums)
+        #expect(SessionOrganizePlanner.classify(name: "Guitar 피아노", type: .drummer).signal == .trackType)
+        let tracks = [input(0, "Piano Vox"), input(1, "Vox Piano")]
+        let preview = SessionOrganizePlanner.plan(snapshotID: "snap", projectRef: "prj", inputs: tracks,
+                                                  overrides: [], stackKind: .folder)
+        #expect(preview["unclassified_count"] as? Int == 2)
+        let steps = try #require(preview["steps"] as? [[String: Any]])
+        #expect(steps.isEmpty)
+        let override = SessionOrganizePlanner.Override(targetRef: "trk_1", group: .keys, name: nil)
+        let resolved = SessionOrganizePlanner.plan(snapshotID: "snap", projectRef: "prj", inputs: tracks,
+                                                   overrides: [override])
+        #expect(resolved["unclassified_count"] as? Int == 1)
+        let colors = try #require(resolved["steps"] as? [[String: Any]])
+        #expect(colors.compactMap { $0["target_ref"] as? String } == ["trk_1"])
+    }
+
     @Test("name cleanup strips audio extensions and underscores only")
     func cleanup() {
         #expect(SessionOrganizePlanner.cleanName("Lead_Vox_01.wav") == "Lead Vox 01")
