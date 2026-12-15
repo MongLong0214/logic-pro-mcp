@@ -788,7 +788,7 @@ class RequiredVerificationWorkflow(unittest.TestCase):
             (work / "artifact.json").write_text('{"id": 1}\n')
             harness = f"""set -euo pipefail
 SHA={merge} RUN_ID=7 REPO=o/r CANDIDATE_ROOT={repo} work={work}
-run_attempt=2 artifact_attempt=2 receipt=receipt target_url=target run_ended=0 reuse_only=0 succeeded=0 CANCEL_AT={cancel_at or "none"}
+run_attempt=2 artifact_attempt=2 receipt=receipt target_url=target run_ended=0 reuse_only=0 policy=cancel succeeded=0 CANCEL_AT={cancel_at or "none"}
 trusted_api() {{
   echo "$2" >> "$work/calls"
   case "$2" in
@@ -1328,6 +1328,15 @@ echo REACHED_THE_END_OF_THE_TAIL
             release_jobs=((1, 1, "success"), (2, 1, "success"), (3, 1, "success")),
             artifact_attempts=(1,), receipt_id=41)
         self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_attempt_five_needs_reissued_pass_for_the_same_runtime(self):
+        kwargs = dict(attempt="5", release_jobs=((1, 1, "success"), (5, 1, "success")),
+                      artifact_attempts=(1,), receipt_id=41)
+        self.assertEqual(self.run_native_consumer([("1", "success")], **kwargs).returncode, 3)
+        result = self.run_native_consumer([(None, "success"), ("1", "success")], **kwargs)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        kwargs["receipt_id"] = 42
+        self.assertEqual(self.run_native_consumer([(None, "success")], **kwargs).returncode, 1)
 
     def test_failed_only_rerun_still_binds_the_current_attempts_status(self):
         kwargs = dict(release_jobs=((1, 1, "success"), (2, 1, "success")),
