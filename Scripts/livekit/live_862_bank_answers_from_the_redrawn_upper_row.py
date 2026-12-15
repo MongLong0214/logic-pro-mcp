@@ -23,9 +23,8 @@ is not State A. Both are properties of the REPLY, so the reading is the replies 
 
 The independent witness is the track list Logic answers through Accessibility, which is not the
 path the bank decision reads: after a move from bank 0 to bank 1, the eight LCD names must be
-abbreviations of tracks 9-16 (the first letter, then letters of the name in order), not of tracks
-1-8. The comparison is recorded, not assumed: if Logic abbreviates a name some other way, the check
-shows it.
+abbreviations of tracks 9-16 (the first letter, then letters of the name in order). The check
+rejects matches at any other offset in the exposed list. It cannot establish physical strip identity.
 
 It also watches the row after each reply. Measured 2026-09-26: a press sent without its release
 leaves the button held in Logic, and held Bank Left and Bank Right auto-repeat against each other, so
@@ -91,14 +90,23 @@ def bank(d, label, params, *, observe=False):
 
 
 def row_changes_after(d, seconds=1.5, interval=0.02):
-    """Every distinct upper row seen in `seconds` after a reply, in order, starting with the first."""
+    """Record changes in order. A missed observation is a gap, like a disconnect."""
     seen = []
-    deadline = time.monotonic() + seconds
-    while time.monotonic() < deadline:
+    previous = time.monotonic()
+    deadline = previous + seconds
+    while previous < deadline:
         row = connected_upper_row(mcu_state(d))
+        now = time.monotonic()
+        # Logic was observed alternating rows every 30 ms. A delayed RPC
+        # can consume the entire watch period without sampling either change.
+        if now - previous >= 0.030:
+            ev.note("862/lcd-poll-gap", {"seconds": now - previous})
+            seen.append(None)
+        previous = now
         if not seen or seen[-1] != row:
             seen.append(row)
-        time.sleep(interval)
+        if now < deadline:
+            time.sleep(interval)
     return seen
 
 
@@ -120,11 +128,15 @@ def abbreviates(cell, name):
     return all(ch in rest for ch in c[1:])
 
 
-def lcd_names_abbreviate_tracks(lcd, names):
-    """How many non-empty LCD cells abbreviate the track name at the same slot."""
-    pairs = [(c, n) for c, n in zip(lcd, names) if c]
-    hits = sum(1 for c, n in pairs if abbreviates(c, n))
-    return {"cells": len(pairs), "abbrev_hits": hits}
+def matching_offsets(lcd, names, row):
+    """Check every possible start, including a final bank shifted fewer than eight slots."""
+    if not isinstance(lcd, list) or len(lcd) != 8 or not all(isinstance(c, str) and c.strip() for c in lcd):
+        return []
+    # Mirror the eight seven-character fields in MCUChannel.bankWindowStrips.
+    if not isinstance(row, str) or len(row) != 56 or lcd != [row[i:i+7].rstrip(" ") for i in range(0, 56, 7)]:
+        return []
+    return [start for start in range(len(names) - 7)
+            if all(abbreviates(cell, names[start + i]) for i, cell in enumerate(lcd))]
 
 
 d = E.Driver()
@@ -259,16 +271,13 @@ ev.falsifiable(
 # The independent witness: Logic's own track list through Accessibility, not the LCD path.
 if right1.get("state") == "A" and len(names) > 8:
     lcd = right1.get("strips") or []
-    at_bank1 = lcd_names_abbreviate_tracks(lcd, names[8:16])
-    at_bank0 = lcd_names_abbreviate_tracks(lcd, names[0:8])
+    offsets = matching_offsets(lcd, names, right1.get("window_after"))
     ev.check("862/the-window-after-one-right-is-tracks-9-to-16",
-             census["fresh"] and at_bank1["cells"] > 0 and at_bank1["abbrev_hits"] == at_bank1["cells"]
-             and at_bank0["abbrev_hits"] < at_bank0["cells"],
-             "every named LCD cell after one bank right abbreviates the name of the track in the same "
-             "slot of tracks 9-16, and not every one abbreviates tracks 1-8",
-             {"lcd": lcd, "tracks_9_16": names[8:16], "tracks_1_8": names[0:8],
-              "against_bank1": at_bank1, "against_bank0": at_bank0},
-             "have Logic's bank press ignored: the row stays on tracks 1-8")
+             census["fresh"] and census["ids"] == list(range(len(names)))
+             and offsets == [8] and held == [right1.get("window_after")],
+             "all eight held LCD cells abbreviate tracks 9-16 and no other complete exposed window",
+             {"lcd": lcd, "tracks_9_16": names[8:16], "matching_offsets": offsets},
+             "return a different bank with abbreviated names that match more than one window")
 else:
     ev.note("862/independent-witness-not-exercisable", {
         "right1_state": right1.get("state"), "track_count": len(names)})
@@ -283,10 +292,11 @@ for _ in range(6):
 # Back at bank 0 means the row reads what it read at bank 0, not merely that the last press was refused:
 # a press Logic ignored is State B too.
 bank0_row = edge_left.get("window_after")
-final_row = connected_upper_row(mcu_state(d))
+final_rows = row_changes_after(d)
 ev.restored("862/window-back-at-bank-0",
-            bool(back) and back[-1] == "B" and bool(bank0_row) and final_row == bank0_row,
-            json.dumps({"states": back, "bank0_row": bank0_row, "final_row": final_row}))
+            bool(back) and back[-1] == "B" and edge_left.get("state") == "B"
+            and isinstance(bank0_row, str) and bool(bank0_row.strip()) and final_rows == [bank0_row],
+            json.dumps({"states": back, "bank0_row": bank0_row, "final_rows": final_rows}))
 
 # Optional fixture: 24 or more unique six-character ASCII alphanumeric track names.
 # Compare the actual outward and return moves. This cannot prove follow-selection behavior.

@@ -1,5 +1,9 @@
+import os
+from pathlib import Path
+import runpy
+import sys
 import unittest
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
 from scribble_window import compare_windows, connected_upper_row, track_names
 
@@ -32,6 +36,74 @@ class ScribbleWindowTests(unittest.TestCase):
                            banks_moved=2, bank_presses_sent=2, step_windows=self.rows[1:],
                            requested_step_windows=self.rows[1:])
         self.held = [[move["window_after"]] for move in self.moves + [self.double]]
+
+    def replay(self, names, *, drift=False, stall=False):
+        """Exercise the live driver with a simulated clock, surface and AX track resource."""
+        evidence = Mock()
+        evidence.have_tools.return_value = []
+        evidence.is_clean.return_value = True
+        driver, log = evidence.Driver.return_value, evidence.Evidence.return_value
+        log.write.return_value = {}
+        edge = dict(state="B", window_after=self.rows[0])
+        replies = iter([edge, edge, *self.moves, self.double, *self.moves[2:], edge])
+        now = 0.0
+        row, move, sample = self.rows[0], -2, 0
+
+        def advance(seconds):
+            nonlocal now
+            now += seconds
+
+        def tool(surface, action, params=None):
+            nonlocal row, move, sample
+            if action == "refresh_cache":
+                return self.refresh
+            self.assertEqual(action, "bank")
+            receipt = next(replies)
+            move += 1
+            sample, row = 0, receipt["window_after"]
+            return receipt
+
+        def resource(uri):
+            nonlocal sample
+            if uri == "logic://tracks":
+                data = [dict(track, name=name) for track, name in zip(self.tracks["data"], names)]
+                stamp = self.tracks["fetched_at"] if move < 0 else "2026-01-01T00:00:10.000Z"
+                return dict(self.tracks, data=data, fetched_at=stamp)
+            self.assertEqual(uri, "logic://mcu/state")
+            sample += 1
+            if stall and move == 1:
+                advance(2)
+            value = self.rows[1] if drift and move == 8 and sample == 4 else row
+            return dict(connection=dict(isConnected=True), display=dict(upperRow=value))
+
+        driver.tool.side_effect, driver.resource.side_effect = tool, resource
+        script = Path(__file__).with_name("live_862_bank_answers_from_the_redrawn_upper_row.py")
+        clock = Mock(monotonic=lambda: now, sleep=advance)
+        with patch.dict(sys.modules, evidence=evidence, time=clock), patch.dict(os.environ, LPM_EVIDENCE_ROOT="fake"), \
+                patch.object(sys, "argv", [str(script), "fixture", "head"]), patch.object(sys, "path", sys.path[:]), \
+                patch("builtins.print"), self.assertRaises(SystemExit) as exit_status:
+            runpy.run_path(str(script))
+        self.assertEqual(exit_status.exception.code, 0)
+        checks = {call.args[0]: call.args[1] for call in log.check.call_args_list}
+        return (checks["862/the-window-after-one-right-is-tracks-9-to-16"],
+                log.restored.call_args.args[1], log.note.call_args.args[1]["comparison"])
+
+    def test_bank_witness_requires_a_unique_complete_window(self):
+        self.assertEqual(self.replay(self.names), (True, True, "exact_three_window_round_trip"))
+        for names in [self.names[:12], self.names[:16] + self.names[8:16],
+                      self.names[:17] + [name + " long" for name in self.names[8:16]]]:
+            with self.subTest(count=len(names)):
+                self.assertFalse(self.replay(names)[0])
+
+    def test_held_lcd_must_agree_with_the_claimed_strips(self):
+        self.moves[0]["window_after"] = self.rows[2]
+        self.assertFalse(self.replay(self.names)[0])
+
+    def test_restoration_must_hold_after_the_first_matching_sample(self):
+        self.assertFalse(self.replay(self.names, drift=True)[1])
+
+    def test_one_blocked_poll_cannot_establish_a_stable_window(self):
+        self.assertEqual(self.replay(self.names, stall=True)[2], "unstable_window")
 
     def test_final_window_cannot_hide_a_skipped_intermediate_bank(self):
         for key, bad in [("step_windows", [self.rows[2]] * 2),
