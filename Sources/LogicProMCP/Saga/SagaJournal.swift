@@ -769,6 +769,16 @@ enum SagaWire {
         if let digest = plan.canonicalDigest { extras["digest"] = digest }
         if let disposition = finalDisposition(plan: plan, outcome: outcome) {
             extras["final_disposition"] = disposition.rawValue
+            if !plan.steps.isEmpty, plan.steps.allSatisfy({ $0.operationID == .tracksRename }) {
+                extras["rename_progress"] = plan.steps.enumerated().map { index, step -> [String: Any] in
+                    let record = outcome.journal.first { $0.stepIndex == index }
+                    return [
+                        "step_index": index,
+                        "target_ref": step.targetRef?.rawValue as Any? ?? NSNull(),
+                        "status": renameStatus(record),
+                    ]
+                }
+            }
         }
         if CompressorParameterSaga.containsPluginSteps(plan) || SelectedEQParameterSaga.contains(plan) {
             extras["plan_hash"] = SagaJournal.planHash(plan)
@@ -840,6 +850,24 @@ enum SagaWire {
             isError = true
         }
         return SagaJournal.StoredOutcome(body: body, isError: isError)
+    }
+
+    /// The journal can stop before visiting the rest of a retained rename plan.
+    /// Do not synthesize execution results or treat an attempted inverse as recovery.
+    private static func renameStatus(_ record: CompensationJournalRecord?) -> String {
+        guard let record else { return "not_run" }
+        switch record.compensationEvidence?.disposition {
+        case .verified: return "recovered"
+        case .failed, .uncertain: return "residual"
+        case .notNeeded, nil: break
+        }
+        if record.verificationEvidence?.disposition == .applied { return "done" }
+        if record.writeBoundaryCrossed && record.verificationEvidence?.disposition != .notApplied {
+            return "residual"
+        }
+        // A successful before-read can be followed by cancellation before dispatch.
+        if record.beforeState != nil && record.executionResult == nil { return "not_run" }
+        return "failed"
     }
 
     /// Derive only from terminal Saga evidence already retained in this body.

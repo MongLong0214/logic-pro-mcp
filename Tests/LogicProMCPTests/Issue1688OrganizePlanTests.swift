@@ -458,6 +458,78 @@ struct Issue1688OrganizePlanTests {
         })
     }
 
+    private actor RenameExecutor: SagaStepExecutor {
+        let scenario: String
+        var names: [TargetReference: Value] = [:]
+        var calls = 0
+
+        init(_ scenario: String) { self.scenario = scenario }
+
+        func readState(_ step: SagaStep) async -> ObservedState? {
+            guard let ref = step.targetRef else { return nil }
+            if scenario == "unreadable", calls == 1, names[ref] == nil { return nil }
+            return ObservedState(value: names[ref] ?? .string("Duplicate"), evidence: "fixture")
+        }
+
+        func run(_ step: SagaStep) async -> StepResult {
+            calls += 1
+            if calls == 2, scenario == "refuse" || scenario == "external" {
+                if scenario == "external", let first = names.keys.first { names[first] = .string("External") }
+                return StepResult(state: .stateC, writeBoundaryCrossed: false, detail: "refused")
+            }
+            if let ref = step.targetRef { names[ref] = step.params["name"] }
+            return StepResult(state: .stateA, writeBoundaryCrossed: true, detail: "applied")
+        }
+    }
+
+    @Test(arguments: ["complete", "refuse", "cancel", "external", "unreadable"])
+    func confirmedRenameProgressCoversTheEntirePreview(_ scenario: String) async throws {
+        let s = try await Self.labelledInspection(count: 4)
+        let overrides: [Value] = s.refs.enumerated().map { index, ref in
+            .object(["target_ref": .string(ref), "name": .string("Kick \(index)")])
+        }
+        let approval = try await FeatureFlags.withAdr002TargetRefForTests(true) {
+            try await FeatureFlags.withAdr004MutationSagaForTests(true) {
+                let result = await ProjectDispatcher.handle(command: "organize_plan", params: [
+                    "snapshot_id": .string(s.snapshot), "rename_only": .bool(true), "overrides": .array(overrides)
+                ], router: ChannelRouter(), cache: s.cache, targetRegistry: s.registry)
+                let preview = try #require(sharedJSONObject(sharedToolText(result)))
+                let id = try #require(preview["plan_id"] as? String)
+                let digest = try #require(preview["digest"] as? String)
+                return try #require(await ApprovedSessionRepair.retained(id: id, digest: digest,
+                    key: "rename-progress", cache: s.cache, registry: s.registry, journal: SagaJournal()))
+            }
+        }
+        let plan = approval.plan
+        let saga = MutationSaga(targetRegistry: s.registry, enabled: true, approvedSessionRepair: approval,
+                                routeAvailable: { _ in true })
+        let executor = RenameExecutor(scenario)
+        let outcome = await saga.execute(plan, executor: executor, cancellationRequested: {
+            guard scenario == "cancel" else { return false }
+            return await executor.calls == 1
+        })
+        let stored = SagaWire.storedOutcome(plan: plan, outcome: outcome)
+        let body = try #require(sharedJSONObject(stored.body))
+        let rows = try #require(body["rename_progress"] as? [[String: Any]])
+        #expect(rows.compactMap { $0["step_index"] as? Int } == [0, 1, 2, 3])
+        #expect(rows.compactMap { $0["target_ref"] as? String } == plan.steps.compactMap { $0.targetRef?.rawValue })
+        let expected = switch scenario {
+        case "complete": ["done", "done", "done", "done"]
+        case "cancel": ["recovered", "not_run", "not_run", "not_run"]
+        case "external": ["residual", "failed", "not_run", "not_run"]
+        default: ["recovered", "failed", "not_run", "not_run"]
+        }
+        #expect(rows.compactMap { $0["status"] as? String } == expected)
+        let replay = try #require(sharedJSONObject(SagaWire.duplicateOutcome(stored).body))
+        let repeated = try #require(replay["rename_progress"] as? [[String: Any]])
+        #expect(repeated.compactMap { $0["status"] as? String } == expected)
+        var raw = plan
+        raw.canonicalPlanID = nil
+        raw.canonicalDigest = nil
+        let generic = try #require(sharedJSONObject(SagaWire.storedOutcome(plan: raw, outcome: outcome).body))
+        #expect(generic["rename_progress"] == nil)
+    }
+
     @Test func renameOnlyRetainsExactlyTheCanonicalPreview() async throws {
         let s = try await Self.labelledInspection()
         let ref = try #require(s.refs.first)
