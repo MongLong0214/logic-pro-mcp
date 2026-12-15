@@ -1243,11 +1243,15 @@ echo REACHED_THE_END_OF_THE_TAIL
                     self.assertFalse(handoff.update(lambda sha: [newer], lambda *_: self.fail("hid newer result")))
 
     def test_drop_can_only_retry_a_confirmed_deferred_source(self):
+        from unittest.mock import patch
         from native_deferral import NativeDeferral, source_candidate
         handoff = NativeDeferral(41, "a" * 40, 123, 2, 65, "c" * 40)
         def step(name, conclusion="success"):
             return dict(name=name, conclusion=conclusion)
-        jobs = {name: step(name) for name in ("canon-locales", "linux-listing", "release-build", "product-validation")}
+        jobs = {name: step(name) for name in (
+            "canon-locales", "linux-listing", "release-build", "test-build",
+            "test-shards (0)", "test-shards (1)", "product-validation",
+        )}
         jobs["change-scope"] = dict(conclusion="success", steps=[step("Native candidate " + handoff.candidate)])
         jobs["native-logic-e2e"] = dict(conclusion="failure", steps=[
             step("Require successful exact-artifact native Logic qualification", "failure"),
@@ -1290,7 +1294,20 @@ echo REACHED_THE_END_OF_THE_TAIL
                 mixed = {**jobs, job: {**jobs[job], key: 1}}
                 self.assertFalse(handoff.only_deferred(mixed))
         for name in jobs:
-            self.assertFalse(handoff.only_deferred({k: v for k, v in jobs.items() if k != name}))
+            with self.subTest(missing=name):
+                self.assertFalse(handoff.only_deferred({k: v for k, v in jobs.items() if k != name}))
+        # A successful row from a different matrix cannot complete this run.
+        extra = dict(jobs["test-shards (1)"], name="test-shards (2)")
+        self.assertFalse(handoff.only_deferred({**jobs, extra["name"]: extra}))
+        matrix = "\n  test-shards:\n      matrix:\n        shard: "
+        with patch.object(pathlib.Path, "read_text", return_value=matrix + "[0,1,2,3]"):
+            self.assertFalse(handoff.only_deferred(jobs))
+            fourth = dict(extra, name="test-shards (3)")
+            self.assertTrue(handoff.only_deferred({**jobs, extra["name"]: extra, fourth["name"]: fourth}))
+        with patch.object(pathlib.Path, "read_text", return_value=matrix + "[0]"):
+            self.assertFalse(handoff.only_deferred(jobs))
+        with patch.object(pathlib.Path, "read_text", side_effect=OSError):
+            self.assertFalse(handoff.only_deferred(jobs))
         self.assertFalse(handoff.only_deferred({**jobs, "other": step("other", "failure")}))
         jobs["native-logic-e2e"]["steps"][-1]["conclusion"] = "skipped"
         self.assertFalse(handoff.only_deferred(jobs))

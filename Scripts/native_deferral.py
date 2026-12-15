@@ -2,6 +2,8 @@
 
 from dataclasses import dataclass
 import re
+from pathlib import Path
+import runpy
 
 
 def source_candidate(jobs):
@@ -95,8 +97,20 @@ class NativeDeferral:
 
     def only_deferred(self, jobs):
         """A failed-only retry on withdrawal must have no other failing or unfinished work."""
-        native = jobs.get("native-logic-e2e", {})
-        build = jobs.get("build", {})
+        # Use the same protected workflow and matrix parser as the native
+        # proof. A partial jobs response can hide an unrelated test failure.
+        scripts = Path(__file__).resolve().parent
+        try:
+            proof = runpy.run_path(str(scripts / "ci_native_proof.py"))
+            workflow = (scripts.parent / ".github/workflows/ci.yml").read_text(encoding="utf-8")
+            shards = proof["protected_shards"](workflow)
+        except (OSError, ValueError):
+            return False
+        if set(jobs) != proof["PRODUCERS"] | set(proof["CONSUMERS"]) | shards:
+            return False
+
+        native = jobs["native-logic-e2e"]
+        build = jobs["build"]
         qualification = "Require successful exact-artifact native Logic qualification"
         validation = "Product validation must pass"
 
@@ -116,8 +130,6 @@ class NativeDeferral:
                 return False
         return (source_candidate(jobs) == self.candidate
                 and all(job.get("run_attempt") == self.attempt for job in (native, build))
-                and all(jobs.get(name, {}).get("conclusion") == "success"
-                        for name in ("canon-locales", "linux-listing", "release-build", "product-validation"))
                 and {k for k, v in jobs.items() if v["conclusion"] != "success"} == {"native-logic-e2e", "build"}
                 and native["conclusion"] == build["conclusion"] == "failure"
                 and verdicts(native) == [(qualification, "failure"),
