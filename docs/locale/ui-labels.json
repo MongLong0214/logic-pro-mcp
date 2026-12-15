@@ -9,16 +9,16 @@
  "coverage_values": ["measured", "derived", "identifier", "unmeasured", "retired"],
  "currency_classes": ["current", "superseded", "unknown_version", "unverified", "derived", "unmeasured", "retired"],
  "currency": {
-  "en-US": {"current": 169, "superseded": 12, "unknown_version": 0, "unverified": 0, "derived": 102, "unmeasured": 1, "retired": 1, "not_measured_on_current": 115},
-  "ko-KR": {"current": 177, "superseded": 7, "unknown_version": 0, "unverified": 0, "derived": 99, "unmeasured": 1, "retired": 1, "not_measured_on_current": 107},
-  "ja-JP": {"current": 163, "superseded": 2, "unknown_version": 0, "unverified": 0, "derived": 116, "unmeasured": 3, "retired": 1, "not_measured_on_current": 121},
-  "de-DE": {"current": 158, "superseded": 3, "unknown_version": 0, "unverified": 0, "derived": 120, "unmeasured": 3, "retired": 1, "not_measured_on_current": 126},
-  "es-ES": {"current": 161, "superseded": 2, "unknown_version": 0, "unverified": 0, "derived": 117, "unmeasured": 4, "retired": 1, "not_measured_on_current": 123},
-  "fr-FR": {"current": 155, "superseded": 1, "unknown_version": 0, "unverified": 0, "derived": 124, "unmeasured": 4, "retired": 1, "not_measured_on_current": 129},
-  "it-IT": {"current": 151, "superseded": 1, "unknown_version": 0, "unverified": 0, "derived": 121, "unmeasured": 11, "retired": 1, "not_measured_on_current": 133},
-  "pt-BR": {"current": 129, "superseded": 0, "unknown_version": 0, "unverified": 0, "derived": 144, "unmeasured": 11, "retired": 1, "not_measured_on_current": 155},
-  "zh-CN": {"current": 166, "superseded": 2, "unknown_version": 0, "unverified": 0, "derived": 111, "unmeasured": 5, "retired": 1, "not_measured_on_current": 118},
-  "zh-TW": {"current": 150, "superseded": 2, "unknown_version": 0, "unverified": 0, "derived": 117, "unmeasured": 15, "retired": 1, "not_measured_on_current": 134}
+  "en-US": {"current": 169, "superseded": 12, "unknown_version": 0, "unverified": 0, "derived": 105, "unmeasured": 1, "retired": 1, "not_measured_on_current": 118},
+  "ko-KR": {"current": 177, "superseded": 7, "unknown_version": 0, "unverified": 0, "derived": 102, "unmeasured": 1, "retired": 1, "not_measured_on_current": 110},
+  "ja-JP": {"current": 163, "superseded": 2, "unknown_version": 0, "unverified": 0, "derived": 119, "unmeasured": 3, "retired": 1, "not_measured_on_current": 124},
+  "de-DE": {"current": 158, "superseded": 3, "unknown_version": 0, "unverified": 0, "derived": 123, "unmeasured": 3, "retired": 1, "not_measured_on_current": 129},
+  "es-ES": {"current": 161, "superseded": 2, "unknown_version": 0, "unverified": 0, "derived": 120, "unmeasured": 4, "retired": 1, "not_measured_on_current": 126},
+  "fr-FR": {"current": 155, "superseded": 1, "unknown_version": 0, "unverified": 0, "derived": 127, "unmeasured": 4, "retired": 1, "not_measured_on_current": 132},
+  "it-IT": {"current": 151, "superseded": 1, "unknown_version": 0, "unverified": 0, "derived": 124, "unmeasured": 11, "retired": 1, "not_measured_on_current": 136},
+  "pt-BR": {"current": 129, "superseded": 0, "unknown_version": 0, "unverified": 0, "derived": 147, "unmeasured": 11, "retired": 1, "not_measured_on_current": 158},
+  "zh-CN": {"current": 166, "superseded": 2, "unknown_version": 0, "unverified": 0, "derived": 114, "unmeasured": 5, "retired": 1, "not_measured_on_current": 121},
+  "zh-TW": {"current": 150, "superseded": 2, "unknown_version": 0, "unverified": 0, "derived": 120, "unmeasured": 15, "retired": 1, "not_measured_on_current": 137}
  },
  "labels": {
   "allMIDITracksAsMIDIFileMenuItem": {
@@ -2001,6 +2001,30 @@
    "match": "exact",
    "coverage": {"en-US": "derived", "ko-KR": "derived", "ja-JP": "derived", "de-DE": "derived", "es-ES": "derived", "fr-FR": "derived", "it-IT": "derived", "pt-BR": "derived", "zh-CN": "derived", "zh-TW": "derived"},
    "coverage_derived": {"en-US": "strings:en:ships_up_to_case:Redo", "ko-KR": "strings:ko:ships_up_to_case:실행 복귀", "ja-JP": "strings:ja:ships_up_to_case:やり直す", "de-DE": "niblabels:de:ships_up_to_case:Wiederholen", "es-ES": "strings:es:ships_up_to_case:Rehacer", "fr-FR": "strings:fr:ships_up_to_case:Rétablir", "it-IT": "strings:it:ships_up_to_case:Ripristina", "pt-BR": "strings:pt:ships_up_to_case:Refazer", "zh-CN": "strings:zh_CN:ships_up_to_case:重做", "zh-TW": "strings:zh_TW:ships_up_to_case:重做"}
+  },
+  "midiCommandRegionEnd": {
+   "canonical": "Set Region/Event/Marquee End to Playhead Position",
+   "variants": ["리전/이벤트/마키 끝점을 재생헤드 위치로 설정", "リージョン/イベント/マーキーの終了位置を再生ヘッドの位置に設定", "Region/Event/Marquee-Ende auf Abspielposition setzen", "Establecer el final de pasaje/evento/marquesina en la posición del cursor de reproducción", "Régler la fin de la région/l’évènement/la sélection sur la tête de lecture", "Imposta fine regione/evento/selezione a cornice sulla posizione della testina di riproduzione", "Definir Fim da Região/Evento/Marquee na Posição do Cursor de Reprodução", "将片段/事件/选取框末端设定到播放头位置", "將區段/事件/跑馬燈結尾設為播放磁頭位置"],
+   "rationale": "Localized search text for the fixed MIDI Key Commands check. A matching label cannot identify the source port.",
+   "match": "exact",
+   "coverage": {"en-US": "derived", "ko-KR": "derived", "ja-JP": "derived", "de-DE": "derived", "es-ES": "derived", "fr-FR": "derived", "it-IT": "derived", "pt-BR": "derived", "zh-CN": "derived", "zh-TW": "derived"},
+   "coverage_derived": {"en-US": "strings:en:ships_up_to_case:Set Region/Event/Marquee End to Playhead Position", "ko-KR": "strings:ko:ships_up_to_case:리전/이벤트/마키 끝점을 재생헤드 위치로 설정", "ja-JP": "strings:ja:ships_up_to_case:リージョン/イベント/マーキーの終了位置を再生ヘッドの位置に設定", "de-DE": "strings:de:ships_up_to_case:Region/Event/Marquee-Ende auf Abspielposition setzen", "es-ES": "strings:es:ships_up_to_case:Establecer el final de pasaje/evento/marquesina en la posición del cursor de reproducción", "fr-FR": "strings:fr:ships_up_to_case:Régler la fin de la région/l’évènement/la sélection sur la tête de lecture", "it-IT": "strings:it:ships_up_to_case:Imposta fine regione/evento/selezione a cornice sulla posizione della testina di riproduzione", "pt-BR": "strings:pt:ships_up_to_case:Definir Fim da Região/Evento/Marquee na Posição do Cursor de Reprodução", "zh-CN": "strings:zh_CN:ships_up_to_case:将片段/事件/选取框末端设定到播放头位置", "zh-TW": "strings:zh_TW:ships_up_to_case:將區段/事件/跑馬燈結尾設為播放磁頭位置"}
+  },
+  "midiCommandRegionLoop": {
+   "canonical": "Loop Regions/Cells/Folders On/Off",
+   "variants": ["루프 리전/셀/폴더 켬/끔", "リージョン/セル/フォルダをループ　オン/オフ", "„Loop für Regionen/Zellen/Ordner“ ein/aus", "Activar/desactivar loop de pasajes/celdas/carpetas", "Régions/Cellules/Dossiers de boucle activés/désactivés", "Attiva/disattiva loop regioni/celle/cartelle", "Ativar/Desativar Loop de Regiões/Células/Pastas", "循环片段/单元格/文件夹开/关", "開啟/關閉循環區段/輸入格/檔案夾"],
+   "rationale": "Localized search text for the fixed MIDI Key Commands check. A matching label cannot identify the source port.",
+   "match": "exact",
+   "coverage": {"en-US": "derived", "ko-KR": "derived", "ja-JP": "derived", "de-DE": "derived", "es-ES": "derived", "fr-FR": "derived", "it-IT": "derived", "pt-BR": "derived", "zh-CN": "derived", "zh-TW": "derived"},
+   "coverage_derived": {"en-US": "strings:en:ships_up_to_case:Loop Regions/Cells/Folders On/Off", "ko-KR": "strings:ko:ships_up_to_case:루프 리전/셀/폴더 켬/끔", "ja-JP": "strings:ja:ships_up_to_case:リージョン/セル/フォルダをループ　オン/オフ", "de-DE": "strings:de:ships_up_to_case:„Loop für Regionen/Zellen/Ordner“ ein/aus", "es-ES": "strings:es:ships_up_to_case:Activar/desactivar loop de pasajes/celdas/carpetas", "fr-FR": "strings:fr:ships_up_to_case:Régions/Cellules/Dossiers de boucle activés/désactivés", "it-IT": "strings:it:ships_up_to_case:Attiva/disattiva loop regioni/celle/cartelle", "pt-BR": "strings:pt:ships_up_to_case:Ativar/Desativar Loop de Regiões/Células/Pastas", "zh-CN": "strings:zh_CN:ships_up_to_case:循环片段/单元格/文件夹开/关", "zh-TW": "strings:zh_TW:ships_up_to_case:開啟/關閉循環區段/輸入格/檔案夾"}
+  },
+  "midiCommandRegionStart": {
+   "canonical": "Set Region/Event/Marquee Start to Playhead Position",
+   "variants": ["리전/이벤트/마키 시작점을 재생헤드 위치로 설정", "リージョン/イベント/マーキーの開始位置を再生ヘッドの位置に設定", "Region/Event/Marquee-Start auf Abspielposition setzen", "Establecer el inicio de pasaje/evento/marquesina en la posición del cursor de reproducción", "Régler le début de la région/l’évènement/la sélection sur la tête de lecture", "Imposta inizio regione/evento/selezione a cornice sulla posizione della testina di riproduzione", "Definir Início da Região/Evento/Marquee na Posição do Cursor de Reprodução", "将片段/事件/选取框开头设定到播放头位置", "將區段/事件/跑馬燈起點設為播放磁頭位置"],
+   "rationale": "Localized search text for the fixed MIDI Key Commands check. A matching label cannot identify the source port.",
+   "match": "exact",
+   "coverage": {"en-US": "derived", "ko-KR": "derived", "ja-JP": "derived", "de-DE": "derived", "es-ES": "derived", "fr-FR": "derived", "it-IT": "derived", "pt-BR": "derived", "zh-CN": "derived", "zh-TW": "derived"},
+   "coverage_derived": {"en-US": "strings:en:ships_up_to_case:Set Region/Event/Marquee Start to Playhead Position", "ko-KR": "strings:ko:ships_up_to_case:리전/이벤트/마키 시작점을 재생헤드 위치로 설정", "ja-JP": "strings:ja:ships_up_to_case:リージョン/イベント/マーキーの開始位置を再生ヘッドの位置に設定", "de-DE": "strings:de:ships_up_to_case:Region/Event/Marquee-Start auf Abspielposition setzen", "es-ES": "strings:es:ships_up_to_case:Establecer el inicio de pasaje/evento/marquesina en la posición del cursor de reproducción", "fr-FR": "strings:fr:ships_up_to_case:Régler le début de la région/l’évènement/la sélection sur la tête de lecture", "it-IT": "strings:it:ships_up_to_case:Imposta inizio regione/evento/selezione a cornice sulla posizione della testina di riproduzione", "pt-BR": "strings:pt:ships_up_to_case:Definir Início da Região/Evento/Marquee na Posição do Cursor de Reprodução", "zh-CN": "strings:zh_CN:ships_up_to_case:将片段/事件/选取框开头设定到播放头位置", "zh-TW": "strings:zh_TW:ships_up_to_case:將區段/事件/跑馬燈起點設為播放磁頭位置"}
   },
   "midiCommandSelectAll": {
    "canonical": "Select All",

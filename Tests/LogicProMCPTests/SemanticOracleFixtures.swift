@@ -180,7 +180,8 @@ enum SemanticOracleFixtures {
             "operation": "logic_plugins.get_host_parameter_manifest",
             "target_ref": "ins_00000000-0000-0000-0000-000000000306",
             "target_fingerprint": "0:4:Bass|insert=6|plugin=Raum",
-            "target_identity": ["track_index": 0, "insert": 6, "plugin_id": "Raum"],
+            "target_identity": ["track_index": 0, "insert": 6, "plugin_id": "Raum",
+                                "acquired_mixer_strip_index": 2, "strip_binding_source": "ax_unique_track_and_strip_name"],
             "provider": "controls_view_ax",
             "plugin_name": "Raum",
             "build_fingerprint": "raum-build-unverified",
@@ -233,7 +234,8 @@ enum SemanticOracleFixtures {
             ])),
             .init(.wellFormedButWrong, response(["refused_row_count": 0])),
             .init(.wellFormedButWrong, response([
-                "target_identity": ["track_index": 0, "insert": 6, "plugin_id": "Other"],
+                "target_identity": ["track_index": 0, "insert": 6, "plugin_id": "Other",
+                                    "acquired_mixer_strip_index": 2, "strip_binding_source": "ax_unique_track_and_strip_name"],
                 "target_fingerprint": "0:4:Bass|insert=6|plugin=Other",
             ])),
             .init(.wellFormedButWrong, response([

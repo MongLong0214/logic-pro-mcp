@@ -1157,6 +1157,67 @@ struct SemanticOracleMutationTests {
         }
     }
 
+    @Test(arguments: ["Supercharg", "Supercharge"])
+    func manifestKeepsTheAcquiredStripAndTheLiteralSlot(_ slot: String) throws {
+        let id = OperationID.pluginsGetHostParameterManifest
+        let oracle = try #require(SemanticOracleTable.byOperationID[id])
+        let fixture = try #require(SemanticOracleFixtures.byOperationID[id])
+        var response = try #require(JSONSerialization.jsonObject(with: fixture.responseData) as? [String: Any])
+        var identity = try #require(response["target_identity"] as? [String: Any])
+        var evidence = try #require(response["identity_evidence"] as? [String: Any])
+        identity["plugin_id"] = slot
+        evidence["plugin_name"] = "Supercharger"
+        evidence["window_title"] = "Bass"
+        evidence["direct_static_text_values"] = ["Supercharger", "Bass"]
+        response["identity_evidence"] = evidence
+        response["plugin_name"] = "Supercharger"
+        response["opener_action_attempted"] = false
+        response["plugin_view_restore_attempted"] = false
+        response["target_fingerprint"] = "0:4:Bass|insert=6|plugin=\(slot)"
+        response["target_identity"] = identity
+        func accepts(_ object: [String: Any]) throws -> Bool {
+            let data = try JSONSerialization.data(withJSONObject: object)
+            return try #require(oracle.evaluate(responseData: data, readbackData: fixture.readbackData))
+        }
+        #expect(try accepts(response))
+        for bad: Any? in [nil, true, -1, 1.5, "2"] as [Any?] {
+            var changed = identity
+            changed["acquired_mixer_strip_index"] = bad
+            var mutant = response
+            mutant["target_identity"] = changed
+            #expect(try !accepts(mutant))
+        }
+        for field in ["opener_action_attempted", "plugin_view_restore_attempted"] {
+            var missing = response
+            missing.removeValue(forKey: field)
+            #expect(try !accepts(missing))
+        }
+        var wrongTrack = evidence
+        wrongTrack["window_title"] = "Drums"
+        wrongTrack["direct_static_text_values"] = ["Supercharger", "Drums"]
+        var mutant = response
+        mutant["identity_evidence"] = wrongTrack
+        #expect(try !accepts(mutant))
+        let rows = try #require(response["row_observations"] as? [[String: Any]])
+        mutant = response
+        mutant["row_observations"] = [try #require(rows.first)]
+        mutant["row_observation_count"] = 1
+        mutant["parameters"] = [Any]()
+        mutant["parameter_count"] = 0
+        #expect(try !accepts(mutant))
+
+        evidence["plugin_name"] = slot
+        evidence["direct_static_text_values"] = [slot, "Bass"]
+        identity["strip_binding_source"] = "current_bank"
+        for change: [String: Any] in [
+            ["target_identity": identity], ["opener_action_attempted": true],
+            ["plugin_view_restore_attempted": true], ["plugin_name": slot, "identity_evidence": evidence],
+            ["target_fingerprint": "0:4:Bass|insert=6|plugin=Supercharger"],
+        ] {
+            #expect(try !accepts(response.merging(change) { _, new in new }))
+        }
+    }
+
     @Test func hostParameterManifestOracleAcceptsRefusalOnlyRowsAndRepeatedControlRoles() throws {
         let operationID = OperationID.pluginsGetHostParameterManifest
         let oracle = try #require(SemanticOracleTable.byOperationID[operationID])

@@ -46,7 +46,9 @@ struct Issue966ApprovedRoutingDiffTests {
         )
     }
 
-    private func nodes(output: RoutingOutputClassification = .bus) -> [RoutingNode] {
+    private func nodes(output: RoutingOutputClassification = .bus,
+                       firstOutput: RoutingOutputClassification? = .noOutput,
+                       backupOutput: RoutingOutputClassification? = .noOutput) -> [RoutingNode] {
         [
             RoutingNode(id: "source_opaque", kind: .track, displayName: "Same", busNumber: nil,
                         targetRef: source, outputClassification: output),
@@ -54,8 +56,10 @@ struct Issue966ApprovedRoutingDiffTests {
                         targetRef: other, outputClassification: .bus),
             RoutingNode(id: "destination_opaque", kind: .bus, displayName: "Same", busNumber: 3, targetRef: nil),
             RoutingNode(id: "previous_opaque", kind: .bus, displayName: "Same", busNumber: 4, targetRef: nil),
-            RoutingNode(id: "receiver_one", kind: .aux, displayName: "Same", busNumber: nil, targetRef: nil),
-            RoutingNode(id: "receiver_two", kind: .aux, displayName: "Same", busNumber: nil, targetRef: nil),
+            RoutingNode(id: "receiver_one", kind: .aux, displayName: "Same", busNumber: nil, targetRef: nil,
+                        outputClassification: firstOutput),
+            RoutingNode(id: "receiver_two", kind: .aux, displayName: "Same", busNumber: nil, targetRef: nil,
+                        outputClassification: backupOutput),
         ]
     }
 
@@ -240,7 +244,9 @@ struct Issue966ApprovedRoutingDiffTests {
     /// Two independently described receivers, not labels joined to infer a route. The bypassed,
     /// zero-level send remains a structural edge, not a claim of audible signal or native coverage.
     private func protectedGraph(backupReachesSink: Bool = true) -> RoutingGraph {
-        let ns = nodes() + [RoutingNode(id: "sink_opaque", kind: .output, displayName: "Same", busNumber: nil, targetRef: nil)]
+        let ns = nodes(firstOutput: nil, backupOutput: backupReachesSink ? nil : .noOutput) + [
+            RoutingNode(id: "sink_opaque", kind: .output, displayName: "Same", busNumber: nil, targetRef: nil)
+        ]
         var es = [edge(.mainOutput, "source_opaque", "previous_opaque"),
                   edge(.mainOutput, "other_opaque", "previous_opaque"),
                   edge(.inputAssignment, "previous_opaque", "receiver_one"),
@@ -322,6 +328,28 @@ struct Issue966ApprovedRoutingDiffTests {
         #expect(!executable)
     }
 
+    @Test(arguments: [false, true])
+    func outputPrefixDistinguishesMissingReturnFromPlannedRemoval(_ remove: Bool) throws {
+        var candidates = nodes()
+        var assignments = edges()
+        if remove {
+            assignments.append(edge(.inputAssignment, "previous_opaque", "source_opaque"))
+        } else {
+            candidates.removeAll { $0.id == "receiver_one" }
+            candidates.append(RoutingNode(id: "receiver_one", kind: .aux, displayName: "Same",
+                busNumber: nil, targetRef: nil, outputClassification: .bus))
+        }
+        let body = try plan(graph(nodes: candidates, edges: assignments), noOutput: remove)
+        let delta = try proposal(body)
+        #expect(delta["status"]?.stringValue == "proposed")
+        let reasons = try #require(body["reasons"]?.arrayValue)
+        #expect(reasons.contains(.string("routing_prefix_cycle_unverified")) == !remove)
+        let step = try #require(body["steps"]?.arrayValue?.first?.objectValue)
+        let blocked = try #require(step["blocked_reasons"]?.arrayValue)
+        #expect(blocked.contains(.string("routing_prefix_cycle_unverified")) == !remove)
+        #expect(body["steps"] == body["preview"])
+    }
+
     @Test func deliberateDisconnectionWithoutProtectionDoesNotInventMusicalIntent() throws {
         let body = try plan(protectedGraph(), noOutput: true, policyExtras: ["sends": .array([.object([
             "target": .string("approved"), "physical_slot": .int(5), "remove": .bool(true)])])])
@@ -353,7 +381,9 @@ struct Issue966ApprovedRoutingDiffTests {
             "target": .string("approved"), "sink_node_id": .string("source_opaque")])])
         case "source_not_track": ns[0] = RoutingNode(id: "source_opaque", kind: .aux,
             displayName: "Same", busNumber: nil, targetRef: source)
-        case "baseline_disconnected": es.removeAll { $0.destination == "sink_opaque" }
+        case "baseline_disconnected":
+            es.removeAll { $0.destination == "sink_opaque" }
+            ns = nodes() + ns.filter { $0.id == "sink_opaque" }
         default: break
         }
         let partial = RoutingDomainCoverage(state: .partial, reasons: ["not measured"])
@@ -527,7 +557,7 @@ struct Issue966ApprovedRoutingDiffTests {
         }
         let sink = RoutingNode(id: "sink_opaque", kind: .output, displayName: "Same",
                                busNumber: nil, targetRef: nil)
-        let candidateNodes = nodes() + additionalTracks + [sink]
+        let candidateNodes = nodes(firstOutput: nil) + additionalTracks + [sink]
         let candidateEdges = [
             edge(.mainOutput, "source_opaque", "previous_opaque"),
             edge(.mainOutput, "other_opaque", "previous_opaque"),
