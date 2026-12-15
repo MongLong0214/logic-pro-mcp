@@ -761,19 +761,31 @@ enum EventListReadbackCollector {
             // tab could only be found on an English Logic; everywhere else the collector threw
             // `eventTabNotFound` before reading anything. Measured 2026-08-29 on a Korean Logic:
             // the four list tabs describe themselves `이벤트`, `마커`, `템포`, `조표 및 박자표`.
-            guard AXLocalePolicy.eventListTab.matches(
-                AXHelpers.getDescription(tab, runtime: runtime) ?? "", mode: .exactStrict)
-            else { return false }
+            let description: Result<AnyObject?, AXHelpers.AXStatusError> =
+                AXHelpers.getAttributeResult(tab, kAXDescriptionAttribute, runtime: runtime)
+            let descriptionKnown: Bool
+            switch description {
+            case .success(let value as String):
+                guard AXLocalePolicy.eventListTab.matches(value, mode: .exactStrict) else { return false }
+                descriptionKnown = true
+            case .success(nil): return false
+            case .failure(let error) where error.isDefinitiveAbsence: return false
+            default: descriptionKnown = false
+            }
 
-            // A failed title read cannot distinguish the untitled tab from a named radio button.
+            // A named radio cannot be the Event tab. An untitled sibling
+            // with an unreadable description still competes for that role.
             let title: Result<AnyObject?, AXHelpers.AXStatusError> =
                 AXHelpers.getAttributeResult(tab, kAXTitleAttribute, runtime: runtime)
             switch title {
-            case .success(nil): return true
-            case .success(let value as String): return value.isEmpty
-            case .failure(let error) where error.isDefinitiveAbsence: return true
+            case .success(nil): break
+            case .success(let value as String):
+                if !value.isEmpty { return false }
+            case .failure(let error) where error.isDefinitiveAbsence: break
             default: throw EventListReadbackCollectorError.eventTabStateUnavailable
             }
+            guard descriptionKnown else { throw EventListReadbackCollectorError.eventTabStateUnavailable }
+            return true
         }
         guard tabs.count == 1, let tab = tabs.first else {
             if tabs.isEmpty {

@@ -726,6 +726,36 @@ import Testing
         #expect(probe.writes == 0)
     }
 
+    @Test(arguments: ["timeout", "malformed", "absent", "named", "duplicate"])
+    func competingEventTabRequiresReadableIdentity(fault: String) throws {
+        let f = try Self.arrangeFixture(hollow: true)
+        let b = f.builder
+        let other = b.element(5030)
+        b.setRole(other, kAXRadioButtonRole as String)
+        b.setAttribute(other, kAXTitleAttribute as String, fault == "named" ? "Other" : "")
+        if fault == "duplicate" { b.setAttribute(other, kAXDescriptionAttribute as String, "Event") }
+        b.setChildren(b.element(5015), [f.eventTab, other])
+        let probe = Probe()
+        let runtime = Self.materializingRuntime(f, probe: probe, attributeValueResultHandler: { element, key in
+            guard element == other, key == kAXDescriptionAttribute as String, fault != "duplicate" else { return nil }
+            if fault == "malformed" { return .success(NSNumber(value: 1)) }
+            let status: AXError = fault == "absent" ? .noValue : .cannotComplete
+            return .failure(.init(raw: status.rawValue))
+        })
+        let attempt = EventListReadbackCollector.observeHarvestedNoteTable(runtime: runtime)
+        if fault == "absent" || fault == "named" {
+            let observation = try attempt.result.get()
+            #expect(observation.rows.count == 2)
+            #expect(probe.writes == 2)
+            return
+        }
+        let expected: EventListReadbackCollectorError = fault == "duplicate"
+            ? .eventTabAmbiguous(count: 2) : .eventTabStateUnavailable
+        #expect(throws: expected) { _ = try attempt.result.get() }
+        #expect(!attempt.rowSelectionWriteAttempted)
+        #expect(probe.writes == 0)
+    }
+
     @Test func unrelatedProjectCannotSupplyTheOnlyEventTable() throws {
         let f = try Self.arrangeFixture()
         let b = f.builder
