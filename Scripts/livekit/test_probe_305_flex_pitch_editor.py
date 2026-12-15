@@ -353,6 +353,29 @@ class EditorTests(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "Changing editor"):
             self.capture()
 
+    def test_other_region_on_the_same_lane_must_be_unselected(self):
+        for lane in ("lane", "detail"):
+            for phase in ("opening", "closing", "stable"):
+                for flag in (True, None, 0, False):
+                    with self.subTest(lane=lane, phase=phase, flag=flag):
+                        self.ax = Fixture(self.ax.project)
+                        self.ax.nodes[lane].append("other")
+                        original = self.ax.value
+
+                        def read(item, key):
+                            if (item, key) == ("other", "AXSelected"):
+                                closing = self.ax.reads["mode", "AXEnabled"] == self.ax.pass_number
+                                active = phase == "stable" or closing == (phase == "closing")
+                                return {"status": 0, "value": flag if active else False}
+                            return original(item, key)
+
+                        self.ax.value = read
+                        if flag is False:
+                            self.capture()
+                        else:
+                            with self.assertRaisesRegex(RuntimeError, "selection"):
+                                self.capture()
+
     def test_duplicate_selected_editor_regions(self):
         self.ax.nodes["detail"].append("twin")
         with self.assertRaises(RuntimeError):

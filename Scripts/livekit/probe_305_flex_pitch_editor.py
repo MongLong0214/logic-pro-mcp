@@ -186,6 +186,15 @@ def observe(ax, project, region_name):
         path, clip, editor_position = region(tree)
         require(has_position(source_position) and source_position == editor_position,
                 "Missing or conflicting region positions")
+        # A different region name does not rule out a multi-selection.
+        # Check direct region siblings on both sides of the control reads.
+        def check_siblings():
+            for lane, target in ((source_lane, source), (tree[path[:-1]], clip)):
+                for child in lane.children:
+                    if not ax.same(child, target.item) and role(child) == "AXLayoutItem":
+                        require(value(child, "AXSelected") is False, "Ambiguous region selection")
+
+        check_siblings()
         popups = ((n.item, value(n.item, "AXValue")) for n in tree.values() if n.role == "AXPopUpButton")
         mode, mode_value = only(((e, v) for e, v in popups if v == "Flex Pitch"), "Flex Pitch mode")
         show = only((n.item for n in tree.values() if n.role == "AXCheckBox"
@@ -215,6 +224,7 @@ def observe(ax, project, region_name):
             require(members and ax.same(members[0], first_item)
                     and not any(ax.same(child, first_item) for child in members[1:]),
                     "Changing editor observation on track one")
+        check_siblings()
         final_selection = children_result(ax.elements(rail.item, "AXSelectedChildren"))
         require(final_selection and len(final_selection) == 1 and ax.same(final_selection[0], selected[0])
                 and value(source.item, "AXSelected") is True and value(clip.item, "AXSelected") is True,
