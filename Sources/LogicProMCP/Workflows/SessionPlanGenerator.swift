@@ -715,7 +715,7 @@ enum SessionPlanGenerator {
         case "pad", "synth":
             spec = ("Alchemy", "logic://stock-instruments/logic.stock.instrument.alchemy", "software_instrument", [])
         default:
-            spec = ("Software Instrument", nil, "software_instrument", ["Role has no specific catalog-backed instrument suggestion."])
+            spec = (AXLocalePolicy.mixerSoftwareInstrument.canonical, nil, "software_instrument", ["Role has no specific catalog-backed instrument suggestion."])
         }
 
         return SessionTrackPlan(
