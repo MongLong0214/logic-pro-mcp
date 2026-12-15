@@ -613,12 +613,12 @@ class World:
 class LandTests(unittest.TestCase):
     def test_attempt_five_reuses_only_a_verified_pass_before_logic_setup(self):
         import ci_native_proof as proof
-        from test_ci_native_proof import IMAGE, fixture, write
+        from test_ci_native_proof import IMAGE, fixture, successful, write
         for change in ("same", "merge", "digest", "image", "failure", "other run"):
             with self.subTest(change=change), tempfile.TemporaryDirectory() as tmp:
                 world = World(self, [(0, "live")])
                 world.ci.update(run_attempt=5, id=8 if change == "other run" else 7)
-                data = fixture("m" * 40, world.head, world.main, "0" * 64)
+                data = successful(fixture("m" * 40, world.head, world.main, "0" * 64))
                 data["run"]["run_attempt"] = 5
                 if change == "digest":
                     data["artifact"]["digest"] = "sha256:" + "1" * 64
@@ -710,11 +710,26 @@ class LandTests(unittest.TestCase):
         self.assertEqual((len(world.native_calls), world.merges()), (3, []))
         self.assertIn("three times", caught.exception.detail)
 
-    def test_a_run_that_already_succeeded_is_reused_without_calling_native(self):
-        world = World(self, [], ci_status="completed", ci_conclusion="success")
-        world.detail = lambda w: {"status": "completed", "conclusion": "success", "jobs": []}
-        status, _ = P.land(ctx(), 7)
-        self.assertEqual((status, world.native_calls, len(world.merges())), ("done", [], 1))
+    def test_completed_retry_requires_read_only_verification_and_matching_tree(self):
+        for code, tree in ((0, "tree"), (76, "tree"), (0, "other")):
+            with self.subTest(code=code, tree=tree):
+                world = World(self, [], ci_status="completed", ci_conclusion="success")
+                world.ci["run_attempt"] = 5
+                world.tree_of_merge = tree
+                world.detail = lambda w: {"status": "completed", "conclusion": "success", "jobs": [
+                    {"name": "native-logic-e2e", "status": "completed", "conclusion": "success"}]}
+                with mock.patch.object(P, "run_native", return_value=(code, "")) as verify:
+                    if code or tree != "tree":
+                        with self.assertRaises(P.Stop) as caught:
+                            P.land(ctx(), 7)
+                        self.assertIn("receipt verification" if code else "merged-tree-differs", caught.exception.detail)
+                    else:
+                        self.assertEqual(P.land(ctx(), 7)[0], "done")
+                    verify.assert_called_once()
+                    self.assertEqual(verify.call_args.args[1:3], ("m" * 40, 9))
+                    self.assertEqual(verify.call_args.kwargs, {"verify_attempt": 5})
+                    P.prepare_logic.assert_not_called()
+                    self.assertEqual(len(world.merges()), int(code == 0))
 
     def test_main_moving_in_the_merge_race_is_reported_not_called_done(self):
         world = World(self, [(0, "ok")])
@@ -730,11 +745,12 @@ class LandTests(unittest.TestCase):
             P.land(ctx(), 7)
         self.assertIn("merged-tree-differs", caught.exception.detail)
 
-    def test_a_run_that_finishes_during_the_wait_is_reused_without_calling_native(self):
+    def test_a_run_that_finishes_during_the_wait_requires_verification(self):
         world = World(self, [])
         world.detail = lambda w: {"status": "completed", "conclusion": "success", "jobs": []}
-        status, _ = P.land(ctx(), 7)
-        self.assertEqual((status, world.native_calls), ("done", []))
+        with mock.patch.object(P, "run_native", return_value=(0, "")) as verify:
+            self.assertEqual(P.land(ctx(), 7)[0], "done")
+            self.assertEqual(verify.call_args.kwargs, {"verify_attempt": 1})
 
     def test_a_run_exempt_from_native_by_affirmative_evidence_does_not_call_the_wrapper(self):
         world = World(self, [])

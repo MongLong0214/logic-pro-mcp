@@ -63,7 +63,7 @@ def protected_shards(workflow):
     return {f"test-shards ({n})" for n in shards}
 
 
-def check_cancellations(pages, run_id, attempt, head, shards):
+def attempt_jobs(pages, run_id, attempt, head):
     rows = [job for page in pages for job in page["jobs"]]
     require(all(page["total_count"] == len(rows) for page in pages), "incomplete job history")
     jobs = {}
@@ -74,6 +74,11 @@ def check_cancellations(pages, run_id, attempt, head, shards):
         require(job["run_id"] == run_id and job["head_sha"] == head and job["status"] == "completed"
                 and name not in jobs, "ambiguous job identity")
         jobs[name] = job
+    return jobs
+
+
+def check_cancellations(pages, run_id, attempt, head, shards):
+    jobs = attempt_jobs(pages, run_id, attempt, head)
     require(set(jobs) == PRODUCERS | set(CONSUMERS) | shards, "incomplete or unexpected test matrix")
     require(all(jobs[name]["conclusion"] == "success" for name in PRODUCERS), "producer did not succeed")
     require(all(jobs[name]["conclusion"] == "success" or unassigned(jobs[name]) for name in shards),
@@ -223,17 +228,42 @@ def check(work, sha, run_id, attempt, image, shards=None):
     def read(name):
         return json.loads((work / (name + ".json")).read_text(encoding="utf-8"))
 
-    chain, start = pass_chain(work, run_id, attempt)
+    run, combined, artifact = (read(name) for name in ("run", "combined", "artifact"))
+    require(run["id"] == run_id and run["run_attempt"] == attempt, "wrong run or attempt")
+    completed = run["status"] == "completed"
+    require(run["conclusion"] == ("success" if completed else None), "unsuccessful current attempt")
+    chain, start = pass_chain(work, run_id, attempt + int(completed))
     prior, original = chain[-1]
+    pages = read("jobs")
     if shards is not None:
-        require(prior == attempt - 1, "cancellation retry must follow the live attempt")
-    run, previous, combined, artifact = (read(name) for name in ("run", "previous", "combined", "artifact"))
-    require(prior >= 1 and previous["id"] == run_id == run["id"] and previous["run_attempt"] == prior
-            and run["run_attempt"] == attempt and previous["event"] == "pull_request"
-            and previous["repository"]["full_name"] == REPO and previous["path"] == ".github/workflows/ci.yml"
-            and previous["head_sha"] == run["head_sha"] and previous["status"] == "completed"
-            and previous["conclusion"] in {"success", "failure", "cancelled", "timed_out"}
-            and (shards is None or previous["conclusion"] == "failure"), "unrelated prior attempt")
+        require(not completed and prior == attempt - 1, "cancellation retry must follow the live attempt")
+        check_cancellations(pages, run_id, prior, run["head_sha"], shards)
+    else:
+        workflow = Path(__file__).resolve().parents[1] / ".github/workflows/ci.yml"
+        required = protected_shards(workflow.read_text(encoding="utf-8")) | {"native-logic-e2e"}
+        if completed and chain[0][0] != attempt:
+            # A carried receipt cannot override a failed job on the completed retry.
+            current = attempt_jobs(pages, run_id, attempt, run["head_sha"])
+            require(all(current[name]["conclusion"] == "success" for name in required & current.keys()),
+                    "failed native job on completed retry")
+    # Walk backwards so each attempt must have ended before its successor began.
+    boundary = timestamp(run["run_started_at"])
+    for number, status in chain:
+        previous = read(f"attempt-{number}")
+        require(previous["id"] == run_id and previous["run_attempt"] == number
+                and previous["event"] == "pull_request" and previous["repository"]["full_name"] == REPO
+                and previous["path"] == ".github/workflows/ci.yml" and previous["head_sha"] == run["head_sha"]
+                and previous["status"] == "completed"
+                and previous["conclusion"] == ("failure" if shards is not None else "success"),
+                "unrelated or unsuccessful receipt attempt")
+        if shards is None:
+            jobs = attempt_jobs(pages, run_id, number, run["head_sha"])
+            require(required <= jobs.keys() and all(jobs[name]["conclusion"] == "success" for name in required),
+                    "native consumer or shards did not succeed")
+        began, ended = timestamp(previous["run_started_at"]), timestamp(previous["updated_at"])
+        require(began <= timestamp(status["created_at"]) < ended, "PASS outside its attempt")
+        require(began == boundary if number == attempt else ended <= boundary, "attempt window mismatch")
+        boundary = began
     require(combined["sha"] == sha and combined["repository"]["full_name"] == REPO,
             "combined status does not identify this merge")
     statuses = [row for row in combined["statuses"] if row["context"].casefold() == CONTEXT]
@@ -251,11 +281,8 @@ def check(work, sha, run_id, attempt, image, shards=None):
     pending = f"Native RUN a={prior} id={artifact['id']} i={binding(sha, target, receipt, image)}"
     require(trusted(start, target, "pending", pending) and start["id"] < original["id"],
             "no prior qualification on this installation")
-    require(timestamp(previous["run_started_at"]) <= timestamp(start["created_at"])
-            <= timestamp(original["created_at"]) < timestamp(previous["updated_at"])
-            <= timestamp(run["run_started_at"]), "native evidence was outside the prior attempt")
-    if shards is not None:
-        check_cancellations(read("jobs"), run_id, prior, run["head_sha"], shards)
+    require(boundary <= timestamp(start["created_at"]) <= timestamp(original["created_at"]),
+            "native start was outside the live attempt")
     logic = read("manifest")["logic"]
     require(image[:3] == ["com.apple.logic10", logic["version"], logic["build"]],
             "installed app differs from the qualified Logic release")
@@ -271,9 +298,9 @@ if __name__ == "__main__":
                     "unexpected status acknowledgement")
         elif sys.argv[1] == "carry":
             verify_carry(Path(sys.argv[2]), *map(int, sys.argv[3:6]), live=sys.argv[6:] == ["0"])
-        elif sys.argv[1] == "origin":
+        elif sys.argv[1] == "attempts":
             chain, _ = pass_chain(Path(sys.argv[2]), int(sys.argv[3]), int(sys.argv[4]))
-            print(chain[-1][0])
+            print(*(number for number, _ in chain))
         elif sys.argv[1] == "check":
             workflow = Path(__file__).resolve().parents[1] / ".github/workflows/ci.yml"
             check(Path(sys.argv[2]), sys.argv[3], int(sys.argv[4]), int(sys.argv[5]), installation()[1],

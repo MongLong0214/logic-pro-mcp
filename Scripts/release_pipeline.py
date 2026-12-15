@@ -790,11 +790,13 @@ def classify_native(output):
     return None
 
 
-def run_native(ctx, merge_sha, run_id, trusted, candidate, *, reuse_attempt=None):
+def run_native(ctx, merge_sha, run_id, trusted, candidate, *, reuse_attempt=None, verify_attempt=None):
     """(exit code, output) of one native qualification through ci-native-qualify.sh."""
     token = gh(["auth", "token"]).stdout.strip()
     args = ["bash", "Scripts/ci-native-qualify.sh", merge_sha, str(run_id), candidate]
-    if reuse_attempt is not None:
+    if verify_attempt is not None:
+        args.append(f"--verify-pass={verify_attempt}")
+    elif reuse_attempt is not None:
         args.append(f"--reuse-pass={reuse_attempt}")
     done = run(args,
                cwd=trusted, check=False, stdin=token + "\n")
@@ -907,16 +909,23 @@ def land(ctx, pr):
             if now["status"] == "completed":
                 if now.get("conclusion") != "success":
                     raise Stop("failed", f"run {ci['id']} ended {now.get('conclusion')} before native")
-                return "reuse"  # finished, native evidence included
+                return "exempt" if native_state(now) == "exempt" else "verify"
             state = native_state(now)
             return None if state == "unknown" else state
         need = poll("whether the run needs native", decision)
-        if need != "required":
+        if need == "exempt":
             base = main_head(ctx)  # nothing for the wrapper to qualify
         else:
             merged = merge_ref_for(ctx, pr, head)
             base = git(["rev-parse", f"{merged}^1"], str(ctx.root)).stdout.strip()
-            native(ctx, ci["id"], merged, ci.get("run_attempt", 1))
+            if need == "verify":
+                with worktree(ctx, "trusted-main", "origin/main") as trusted, worktree(ctx, "candidate", merged) as candidate:
+                    code, _ = run_native(ctx, merged, ci["id"], trusted, candidate,
+                                         verify_attempt=ci.get("run_attempt", 1))
+                    if code:
+                        raise Stop("failed", f"completed run {ci['id']} failed native receipt verification ({code})")
+            else:
+                native(ctx, ci["id"], merged, ci.get("run_attempt", 1))
         pending, bad = poll("all checks of the head", lambda: (lambda p, b: (p, b) if not p else None)(*checks_state(pr_view(pr))))
         if bad:
             raise Stop("failed", f"checks not green: {','.join(bad)}"[:160])

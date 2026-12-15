@@ -17,6 +17,7 @@ readonly API_SOCKET_TIMEOUT_SECONDS=120
 readonly API_CALL_DEADLINE_SECONDS=600
 
 reuse_only=0
+readonly_verify=0
 expected_attempt=""
 policy=cancel
 if [ "$#" -eq 4 ] && [[ "$4" =~ ^--reuse-pass=([1-9][0-9]*)$ ]]; then
@@ -24,10 +25,16 @@ if [ "$#" -eq 4 ] && [[ "$4" =~ ^--reuse-pass=([1-9][0-9]*)$ ]]; then
   policy=pass
   reuse_only=1
 fi
+if [ "$#" -eq 4 ] && [[ "$4" =~ ^--verify-pass=([1-9][0-9]*)$ ]]; then
+  expected_attempt="${BASH_REMATCH[1]}"
+  policy=pass
+  reuse_only=1
+  readonly_verify=1
+fi
 if [ "$#" -eq 4 ] && [ "$4" = --reuse-only ]; then reuse_only=1; fi
 if { [ "$#" -ne 3 ] && [ "$reuse_only" != 1 ]; } || ! [[ "$SHA" =~ ^[0-9a-f]{40}$ ]] || ! [[ "$RUN_ID" =~ ^[1-9][0-9]*$ ]] \
     || [ ! -d "$CANDIDATE_ROOT" ]; then
-  echo "Usage: $0 EXACT_CANDIDATE_SHA CI_RUN_ID /path/to/clean-candidate-worktree [--reuse-only|--reuse-pass=ATTEMPT]" >&2
+  echo "Usage: $0 EXACT_CANDIDATE_SHA CI_RUN_ID /path/to/clean-candidate-worktree [--reuse-only|--reuse-pass=ATTEMPT|--verify-pass=ATTEMPT]" >&2
   exit 1
 fi
 command -v python3 >/dev/null
@@ -481,7 +488,13 @@ test "${#receipt}" -le 140
 # A failed-only retry can carry an identical runtime forward. Only protected main
 # can reissue a trusted result. Exit 76 asks the train to perform a full live run.
 verify_prior_success() {
-  [ "$artifact_attempt" -lt "$run_attempt" ] || return 76
+  local limit="$run_attempt" prior attempts
+  if [ "$policy" = pass ] && python3 -I -c 'import json,sys; sys.exit(json.load(open(sys.argv[1]))["status"] != "completed")' "$work/run.json"; then
+    limit=$((run_attempt + 1))
+    readonly_verify=1
+  else
+    [ "$readonly_verify" = 0 ] && [ "$artifact_attempt" -lt "$run_attempt" ] || return 76
+  fi
   [ "$(git -C "$CANDIDATE_ROOT" rev-parse "$SHA^1")" = "$trusted_sha" ] || return 76
   local workflow=.github/workflows/ci.yml protected
   protected="$(git rev-parse "HEAD:$workflow")" || return 76
@@ -489,9 +502,10 @@ verify_prior_success() {
   git -C "$CANDIDATE_ROOT" show "$SHA:docs/canon/MANIFEST.json" > "$work/manifest.json" || return 76
   trusted_api GET "repos/$REPO/commits/$SHA/status?per_page=100" > "$work/combined.json" || return 76
   read_native_statuses "" || return 79
-  local prior
-  prior="$(proof origin "$work" "$RUN_ID" "$run_attempt")" || return 76
-  trusted_api GET "repos/$REPO/actions/runs/$RUN_ID/attempts/$prior" > "$work/previous.json" || return 76
+  attempts="$(proof attempts "$work" "$RUN_ID" "$limit")" || return 76
+  for prior in $attempts; do
+    trusted_api GET "repos/$REPO/actions/runs/$RUN_ID/attempts/$prior" > "$work/attempt-$prior.json" || return 76
+  done
   proof check "$work" "$SHA" "$RUN_ID" "$run_attempt" "$policy" || return 76
 }
 if [ "$reuse_only" = 1 ]; then
@@ -587,7 +601,14 @@ cmp -s "$work/artifact.json" "$work/artifact-success.json"
 if [ "$reuse_only" = 1 ]; then verify_prior_success; fi
 # A completed green retry may have carried its successful native job too.
 # Its receipt is read-only. Never publish to a finished attempt.
-if [ "$policy" = pass ] && python3 -I -c 'import json,sys; sys.exit(json.load(open(sys.argv[1]))["conclusion"] != "success")' "$work/run.json"; then
+if [ "$policy" = pass ] && [ "$readonly_verify" = 1 ]; then
+  trusted_api GET "repos/$REPO/actions/runs/$RUN_ID" > "$work/latest.json"
+  python3 -I - "$work/run.json" "$work/latest.json" <<'PY'
+import json, sys
+before, after = (json.load(open(path)) for path in sys.argv[1:])
+if any(before[k] != after[k] for k in ("id", "run_attempt", "head_sha", "status", "conclusion", "run_started_at")):
+    raise SystemExit("completed run changed during verification")
+PY
   echo "Verified carried native success on a completed run."
   exit 0
 fi
