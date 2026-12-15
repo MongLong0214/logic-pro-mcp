@@ -176,6 +176,34 @@ struct Issue1688RecreatedStripIdentityTests {
         #expect(result.effects.reason != nil)
     }
 
+    @Test(arguments: [0, 1, 2])
+    func mixerFallbackStopsBeforeProbingStackMembers(disclosure: Int) async throws {
+        let f = try Self.railFocusedFixture(trackCount: 4)
+        f.fault = "no_op"
+        let triangle = f.builder.element(1_995_150)
+        f.builder.setRole(triangle, kAXDisclosureTriangleRole as String)
+        f.builder.setAttribute(triangle, kAXValueAttribute as String, NSNumber(value: disclosure))
+        f.builder.setChildren(triangle, [])
+        f.builder.setChildren(f.headers[1], [triangle])
+        f.builder.setAttributeSettable(f.mixer, kAXSelectedChildrenAttribute as String, true)
+        f.mixerSelection = { candidate in
+            guard let slot = f.strips.firstIndex(where: { CFEqual($0, candidate) }) else { return false }
+            let index = [1, 0, 2, 3][slot]
+            for (i, header) in f.headers.enumerated() {
+                f.builder.setAttribute(header, kAXSelectedAttribute as String, i == index)
+            }
+            f.builder.setAttribute(f.mixer, kAXSelectedChildrenAttribute as String, [candidate])
+            return true
+        }
+        let result = try await Self.associate(f)
+        let count = disclosure == 0 ? 4 : 2
+        #expect(f.mixerSelectionWrites.count == count)
+        #expect(result.pairs == count)
+        #expect(result.headerSelection == [true, false, false, false])
+        #expect(result.mixerSelection.count == 1 && CFEqual(result.mixerSelection[0], f.strips[1]))
+        #expect(result.effects.restoration == "restored")
+    }
+
     @Test func mixerFallbackRenewsTheChosenStripAndItsInverse() async throws {
         let f = try Self.railFocusedFixture(trackCount: 2)
         f.fault = "no_op"
