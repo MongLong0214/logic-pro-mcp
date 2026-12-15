@@ -2289,6 +2289,32 @@ struct Issue967OwnedAuxLifecycleTests {
         }
     }
 
+    @Test(arguments: [kAXFocusedUIElementAttribute, kAXFocusedWindowAttribute, kAXMainWindowAttribute])
+    func allocationReadCannotRedirectCreatedAuxSelection(attribute: String) async throws {
+        let preview = namespace([])
+        guard case .allocate(let allocation) = Namespace.decision(for: 3, expected: preview.binding, snapshot: preview)
+        else { Issue.record("Expected allocation"); return }
+        let f = Fixture()
+        f.modelLatentCreationUntilOwnedRefresh()
+        try await owned(f) {
+            let document = try #require(try AXLogicProElements.projectPickerDocumentRead(f.window, runtime: f.runtime).get())
+            let request = OwnedAuxLifecycle.Destination(intent: .create(allocation)) {
+                if f.selectionSettableObserved {
+                    f.b.setAttribute(f.app, attribute, f.b.element(967_499))
+                }
+                return (document, preview)
+            }
+            let context = try f.context(nativeControls: true, destination: request)
+            let result = await context.create()
+            #expect(f.selectionSettableObserved)
+            #expect(f.selectionSets == 0)
+            #expect(result.status == .pending && result.inverse == nil)
+            let retained = try #require(result.created)
+            #expect(CFEqual(retained, f.created))
+            #expect(f.createPresses == 1 && f.deletePresses == 0)
+        }
+    }
+
     @Test func newlyOccupiedBusStopsInitializationBeforeFocusOrInputChanges() async throws {
         try await checkOccupiedBusDuringInitialization(duringFocus: false)
     }

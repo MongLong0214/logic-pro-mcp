@@ -753,7 +753,9 @@ enum OwnedAuxLifecycle {
                     runtime: runtime.ax) == true,
                   preserved(), let bookend = census(), same(current, bookend),
                   selectionIsEmpty(), mixerIsFocused(), actionContextCurrent(),
-                  allocationCurrent(), selectionIsEmpty(), actionContextCurrent() else { return false }
+                  // The namespace read can outlast Mixer focus while the selection stays empty.
+                  allocationCurrent(), mixerIsFocused(), let app = AXLogicProElements.appRoot(runtime: runtime),
+                  ownsActionWindow(app), selectionIsEmpty(), actionContextCurrent() else { return false }
             createdSelectionIssued = true
             uiEffects.navigationPerformed = true; uiEffects.restoration = "not_restored"
             uiEffects.attempted.append("created_aux_selection")
