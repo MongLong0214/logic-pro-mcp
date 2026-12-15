@@ -49,6 +49,72 @@ struct Issue1688AssociationDeadlineTests {
         }
     }
 
+    @Test func anExpiredDeadlineCannotBeRevivedBeforeItsTimerFires() {
+        let expired = ContinuousClock.now.advanced(by: .seconds(-1))
+        let context = OperationTraceContext(deadline: expired, deadlineCap: expired.advanced(by: .seconds(90)))
+        #expect(context.extendDeadlineOnce(to: expired.advanced(by: .seconds(30))) == .refused)
+        #expect(context.deadline == expired)
+        #expect(context.extendDeadlineOnce(to: expired) == .refused)
+    }
+
+    @Test(arguments: ["gate", "cancelled", "expired"])
+    func refusalDoesNotReadAfterAcquisitionEnds(loss: String) throws {
+        let f = try Issue965HeldSelectionAssociationTests.Fixture(fourTracks: true)
+        defer { try? FileManager.default.removeItem(at: f.bundle) }
+        let gate = LogicMutationGate()
+        let claim = try #require(gate.tryAcquire(operation: "logic_project.inspect_session"))
+        let owned = OperationTraceContext(mutationGateAcquired: true, ownsGate: { gate.stillOwns(claim) })
+        try OperationTraceContext.$current.withValue(owned) {
+            defer { if gate.stillOwns(claim) { gate.release(claim) } }
+            let held = try #require(AccessibilityChannel.HeldSelectionAssociation(window: f.window,
+                logic: f.logic(), expectedProject: nil, requiresProjectReference: false))
+            let lock = NSLock()
+            nonisolated(unsafe) var reads = [String]()
+            f.routingRead = { _, key in lock.withLock { reads.append(key) } }
+            #expect(held.permitsRead())
+            #expect(lock.withLock { !reads.isEmpty })
+            lock.withLock { reads.removeAll() }
+            if loss == "gate" { gate.release(claim) }
+            let ended = OperationTraceContext(mutationGateAcquired: true, ownsGate: { gate.stillOwns(claim) },
+                deadline: loss == "expired" ? .now : nil, cancellationRequested: { loss == "cancelled" })
+            OperationTraceContext.$current.withValue(ended) {
+                #expect(!held.permitsRead())
+            }
+            let afterLoss = lock.withLock { reads }
+            #expect(afterLoss.isEmpty)
+        }
+    }
+
+    @Test func diagnosticSamplingStopsWhenTheFirstHeaderReadLosesTheGate() async throws {
+        let f = try Issue965HeldSelectionAssociationTests.Fixture(fourTracks: true)
+        defer { try? FileManager.default.removeItem(at: f.bundle) }
+        let gate = LogicMutationGate()
+        let claim = try #require(gate.tryAcquire(operation: "logic_project.inspect_session"))
+        defer { if gate.stillOwns(claim) { gate.release(claim) } }
+        let now = ContinuousClock.now
+        let context = OperationTraceContext(mutationGateAcquired: true, ownsGate: { gate.stillOwns(claim) },
+                                            deadline: now.advanced(by: .seconds(30)))
+        try await OperationTraceContext.$current.withValue(context) {
+            let held = try #require(AccessibilityChannel.HeldSelectionAssociation(window: f.window,
+                logic: f.logic(), expectedProject: nil, requiresProjectReference: false))
+            let lock = NSLock()
+            nonisolated(unsafe) var samples = [String]()
+            let pairs = await held.observe(referenceIsCurrent: { true }, stoppingWhen: { false },
+                allHeldHeaders: true, populationReadDuration: .seconds(20), collectionNow: {
+                    // The reserve exceeds the fixed deadline. Only diagnostics remain.
+                    f.routingRead = { _, key in
+                        lock.withLock { samples.append(key) }
+                        if gate.stillOwns(claim) { gate.release(claim) }
+                    }
+                    return now
+                })
+            #expect(pairs.isEmpty)
+            let attributes = lock.withLock { samples }
+            #expect(attributes == [kAXSelectedAttribute as String])
+            #expect(f.selections.isEmpty)
+        }
+    }
+
     @Test func serverRearmsTheFreshInspectionTimer() async {
         let result = await LogicProServer.runWithDeadline(tool: "logic_project", command: "inspect_session",
             deadlineOverride: 0.25, mutationGate: LogicMutationGate()) {
