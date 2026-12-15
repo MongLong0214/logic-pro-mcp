@@ -25,6 +25,7 @@ from pathlib import Path
 import os
 import re
 import sys
+import unicodedata
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SOURCE = os.path.join(REPO, "Sources", "LogicProMCP", "Accessibility", "AXLocalePolicy.swift")
@@ -53,11 +54,37 @@ _AMBIGUOUS = {
     "viewMenuBar",
 }
 _MENU = r"AXLocalePolicy\.(?:\w+(?:MenuItem|MenuLabel|MenuBar)|" + "|".join(sorted(_AMBIGUOUS)) + ")"
-_UNSCOPED = re.compile(
+_DIRECT = re.compile(
     rf"\blabelPath\s*:\s*\[\s*{_MENU}\s*,?\s*\]"
-    rf"|\b{_MENU}\.matches\s*\("
-    rf"|\b(?:findDescendant|findMenuItem|menuItem)\s*\([^()]*?\b{_MENU}\b[^()]*?\)"
+    rf"|\bAXLocalePolicy\.(?:{'|'.join(sorted(_AMBIGUOUS))})"
+    r"\s*\.\s*(?:matches|containsNormalized|containsExact)\s*\("
 )
+_LOOKUP = re.compile(r"\b(?:findDescendant|findMenuItem|menuItem)\s*\(")
+_SCOPE = re.compile(r"(?:^|,)\s*(?:under|role|inMenuBar|parentPath)\s*:\s*(?!\s|nil\b|\[\s*\])")
+_MENU_REF = re.compile(rf"\b{_MENU}\b")
+
+
+def lookup_arguments(code, start):
+    """Hide nested arguments so their role cannot qualify the outer lookup."""
+    depth = 0
+    result = []
+    for index in range(start, len(code)):
+        char = code[index]
+        if char == ')' and not depth:
+            break
+        if not depth:
+            result.append(char)
+        if char == '(':
+            depth += 1
+        elif char == ')':
+            depth -= 1
+    return ''.join(result)
+
+
+def normalized(value):
+    return unicodedata.normalize("NFC", value).replace("\u00a0", " ").strip()
+
+
 _STRING = re.compile(r'"((?:[^"\\]|\\.)*)"|//.*')
 _ESCAPE = re.compile(r"\\u\{([0-9a-fA-F]{1,8})\}")
 
@@ -83,32 +110,38 @@ def source_problems(source, labels):
                 break
             if not value:
                 continue
-            value = _ESCAPE.sub(lambda m: chr(int(m[1], 16)), value)
+            try:
+                value = _ESCAPE.sub(lambda m: chr(int(m[1], 16)), value)
+            except ValueError:
+                problems.append(f"{number}: invalid Unicode escape")
+                continue
             localized = "\u00a0" in value or any(c.isalpha() and not c.isascii() for c in value)
+            value = normalized(value)
             duplicate = value in labels and (
                 (len(value) > 3 and (" " in value or not value.islower()))
                 or _UI_CONTEXT.search(line[:token.start()]))
             if localized or duplicate:
                 problems.append(f"{number}: UI literal {value!r} belongs in AXLocalePolicy")
-        lines.append(line)
+        lines.append(_STRING.sub('""', line))
     code = "\n".join(lines)
-    for match in _UNSCOPED.finditer(code):
-        call = match.group()
-        if ".matches(" in call and call.split(".")[1] not in _AMBIGUOUS:
+    for match in _DIRECT.finditer(code):
+        number = code.count("\n", 0, match.start()) + 1
+        problems.append(f"{number}: menu lookup needs an owning path or AX role: {match.group()}")
+    for match in _LOOKUP.finditer(code):
+        args = lookup_arguments(code, match.end())
+        if not _MENU_REF.search(args) or _SCOPE.search(args):
             continue
-        if re.search(r"\b(?:under|role|inMenuBar|parentPath)\s*:", call):
-            continue
-        if re.search(r"labelPath\s*:\s*\[[^]]+,\s*\w", call):
+        if re.search(r"labelPath\s*:\s*\[[^]]+,\s*\w", args):
             continue
         number = code.count("\n", 0, match.start()) + 1
-        problems.append(f"{number}: menu lookup needs an owning path or AX role: {call.strip()}")
+        problems.append(f"{number}: menu lookup needs an owning path or AX role: {match.group()}{args})")
     return problems
 
 
 def check_sources():
     root = Path(REPO) / "Sources"
     with open(Path(REPO) / "docs/locale/ui-labels.json", encoding="utf-8") as handle:
-        labels = {s for label in json.load(handle)["labels"].values()
+        labels = {normalized(s) for label in json.load(handle)["labels"].values()
                   for s in (label["canonical"], *label["variants"])}
     policy = root / "LogicProMCP/Accessibility"
     problems = []

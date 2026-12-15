@@ -28,6 +28,24 @@ class PolicyCoverage(unittest.TestCase):
         '''
         self.assertEqual(guard.source_problems(source, {"Mute"}), [])
 
+    def test_normalized_labels_and_escaped_characters(self):
+        for literal in ('" Mute "', '"Cafe\\u{301}"', '"\\u{110000}"'):
+            with self.subTest(literal=literal):
+                self.assertTrue(guard.source_problems('let text = ' + literal, {"Mute", "Café"}))
+
+    def test_only_the_lookup_own_arguments_can_qualify_it(self):
+        for call in (
+            'findDescendant(of: root(), matching: AXLocalePolicy.moveMenuItem)',
+            'findMenuItem(of: node(role: .button), matching: AXLocalePolicy.goToMenuItem)',
+            'menuItem(under: nil, matching: AXLocalePolicy.moveMenuItem)',
+            'findMenuItem(note: "role: button", matching: AXLocalePolicy.moveMenuItem)',
+            'AXLocalePolicy.goToMenuItem.containsNormalized(title)',
+        ):
+            with self.subTest(call=call):
+                self.assertTrue(guard.source_problems(call, set()))
+        scoped = 'findMenuItem(of: root(), role: roleFor(item), matching: AXLocalePolicy.moveMenuItem)'
+        self.assertEqual(guard.source_problems(scoped, set()), [])
+
     def test_unscoped_menu_lookups(self):
         for source in (
             'menuItem(labelPath: [AXLocalePolicy.goToMenuItem])',
