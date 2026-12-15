@@ -552,9 +552,10 @@ enum EventListReadbackCollector {
         var readable: [Int] = []
         var rows: [Int: RawEventRow] = [:]
         var unreadable: [Int: String] = [:]
+        var fields = AXHelpers.ElementIdentitySet()
         for (index, element) in rowElements.enumerated() {
             do {
-                rows[index] = try readRow(element, index: index, headers: headers, runtime: runtime.ax)
+                rows[index] = try readRow(element, index: index, headers: headers, fields: &fields, runtime: runtime.ax)
                 readable.append(index)
             } catch {
                 // The reason is kept per row rather than collapsed to a count: "this row is off
@@ -1213,7 +1214,7 @@ enum EventListReadbackCollector {
         var retriedRead = false
 
         while true {
-            let window = readVirtualWindow(rows, headers: headers, runtime: runtime)
+            let window = try readVirtualWindow(rows, headers: headers, runtime: runtime)
             windows.append(window)
             observedKeys.formUnion(window.rows.map(\.key))
             if observedKeys.count == rows.count { return windows }
@@ -1273,14 +1274,21 @@ enum EventListReadbackCollector {
         _ rows: [AXUIElement],
         headers: HeaderBinding,
         runtime: AXHelpers.Runtime
-    ) -> VirtualWindowObservation {
-        let observations = rows.indices.compactMap { index -> VirtualWindowRow? in
-            guard let row = try? readRow(
-                rows[index],
-                index: index,
-                headers: headers,
-                runtime: runtime
-            ), isPopulated(row, headers: headers) else { return nil }
+    ) throws -> VirtualWindowObservation {
+        // Virtualization can recycle controls between windows. Within one
+        // window every cell and value must represent just one field.
+        var fields = AXHelpers.ElementIdentitySet()
+        let observations = try rows.indices.compactMap { index -> VirtualWindowRow? in
+            let row: RawEventRow
+            do {
+                row = try readRow(rows[index], index: index, headers: headers, fields: &fields, runtime: runtime)
+            } catch EventListReadbackCollectorError.rowCellCountMismatch,
+                    EventListReadbackCollectorError.cellChildCountMismatch {
+                // Missing cells can materialize on selection. Shared controls
+                // invalidate this window and must never authorize paging.
+                return nil
+            }
+            guard isPopulated(row, headers: headers) else { return nil }
             return VirtualWindowRow(key: RowKey(index: index), row: row)
         }
         return VirtualWindowObservation(totalRows: rows.count, rows: observations)
@@ -1291,8 +1299,9 @@ enum EventListReadbackCollector {
         headers: HeaderBinding,
         runtime: AXHelpers.Runtime
     ) throws -> [RawEventRow] {
-        try rows.enumerated().map { index, row in
-            try readRow(row, index: index, headers: headers, runtime: runtime)
+        var fields = AXHelpers.ElementIdentitySet()
+        return try rows.enumerated().map { index, row in
+            try readRow(row, index: index, headers: headers, fields: &fields, runtime: runtime)
         }
     }
 
@@ -1300,6 +1309,7 @@ enum EventListReadbackCollector {
         _ row: AXUIElement,
         index: Int,
         headers: HeaderBinding,
+        fields: inout AXHelpers.ElementIdentitySet,
         runtime: AXHelpers.Runtime
     ) throws -> RawEventRow {
         let cells = AXHelpers.getChildren(row, runtime: runtime)
@@ -1313,8 +1323,20 @@ enum EventListReadbackCollector {
 
         var result: RawEventRow = [:]
         for (columnIndex, cell) in cells.enumerated() {
+            guard fields.insert(cell) else { throw EventListReadbackCollectorError.contextChanged }
             let title = expectedHeaderTitles[columnIndex]
-            let children = AXHelpers.getChildren(cell, runtime: runtime)
+            let isFlag = flagColumnTitles.contains(title)
+            let children: [AXUIElement]
+            if isFlag {
+                // An AX timeout must not look like a successful empty flag read.
+                switch AXHelpers.childrenResult(cell, runtime: runtime) {
+                case .success(let items): children = items
+                case .failure(let error) where error.isDefinitiveAbsence: children = []
+                case .failure: throw EventListReadbackCollectorError.contextChanged
+                }
+            } else {
+                children = AXHelpers.getChildren(cell, runtime: runtime)
+            }
             // #293: L and M are the Lock and Mute FLAGS, and an unset flag is an EMPTY cell — measured
             // live on a three-note region, every row reads cell child counts [0, 0, 1, 1, 1, 1, 1, 1].
             // Requiring exactly one child everywhere therefore threw
@@ -1328,7 +1350,7 @@ enum EventListReadbackCollector {
             // Deliberately narrow: only the two flag columns may be empty. A missing child in a DATA
             // column is still a mismatch, because there the absence would be a datum that failed to
             // read rather than a state.
-            if flagColumnTitles.contains(title), children.isEmpty {
+            if isFlag, children.isEmpty {
                 result[headers.orderedIDs[columnIndex]] = RawCell()
                 continue
             }
@@ -1339,11 +1361,12 @@ enum EventListReadbackCollector {
                     actual: children.count
                 )
             }
-            result[headers.orderedIDs[columnIndex]] = rawCell(
-                title: title,
-                child: child,
-                runtime: runtime
-            )
+            guard fields.insert(child) else { throw EventListReadbackCollectorError.contextChanged }
+            let value = rawCell(title: title, child: child, runtime: runtime)
+            if isFlag, (value.valueDescription ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                throw EventListReadbackCollectorError.contextChanged
+            }
+            result[headers.orderedIDs[columnIndex]] = value
         }
         return result
     }

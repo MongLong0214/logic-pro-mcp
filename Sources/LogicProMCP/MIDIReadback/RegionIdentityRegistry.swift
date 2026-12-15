@@ -308,8 +308,10 @@ struct SelectedMIDIRegion {
         window: AXUIElement, content: AXUIElement, runtime: AXLogicProElements.Runtime
     ) -> Self? {
         let ax = runtime.ax
-        guard let document: String = AXHelpers.getAttribute(window, kAXDocumentAttribute, runtime: ax),
-              let url = URL(string: document), url.isFileURL, !url.path.isEmpty,
+        guard case .success(let document?) = AXLogicProElements.projectPickerDocumentRead(window, runtime: runtime),
+              let url = URL(string: document), url.isFileURL,
+              url.host == nil || url.host == "" || url.host == "localhost",
+              url.path.hasPrefix("/"), url.path != "/",
               inventory.coversWholePopulation, inventory.nonRegionCount == 0,
               inventory.layoutItemCount == inventory.regions.count,
               headers.count == inventory.trackHeaderCount, headers.indices.contains(region.trackIndex),

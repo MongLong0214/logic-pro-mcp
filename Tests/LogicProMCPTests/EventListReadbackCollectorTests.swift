@@ -1185,6 +1185,28 @@ import Testing
         #expect(fixture.builder.setCalls.isEmpty)
     }
 
+    @Test(arguments: ["file:Fixture.logicx", "file://remote.invalid/Fixture.logicx", "file:///", "unreadable"])
+    func invalidProjectDocumentCannotAuthorizeEventSelection(document: String) throws {
+        for hollow in [false, true] {
+            let f = try Self.arrangeFixture(hollow: hollow)
+            let b = f.builder
+            let window = try #require(AXLogicProElements.mainWindow(runtime: b.makeLogicRuntime(appElement: f.app)))
+            if document != "unreadable" {
+                b.setAttribute(window, kAXDocumentAttribute as String, document)
+            }
+            let runtime = b.makeLogicRuntime(appElement: f.app, attributeValueResultHandler: { element, key in
+                guard document == "unreadable", element == window, key == kAXDocumentAttribute as String else {
+                    return nil
+                }
+                return .failure(.init(raw: AXError.cannotComplete.rawValue))
+            }, setAttributeHandler: nil, performActionHandler: nil)
+            #expect(throws: SelectedRegionEventListReader.Refusal.regionBindingUnavailable) {
+                _ = try SelectedRegionEventListReader.readProduction(runtime: runtime)
+            }
+            #expect(b.setCalls.isEmpty)
+        }
+    }
+
     @Test(arguments: [false, true])
     func productionReaderRejectsForeignOrAmbiguousOwnerBeforeSelectionWrite(hollow: Bool) throws {
         for fault in ["header", "aggregate", "path", "duplicate", "notMIDI"] {
@@ -1692,6 +1714,75 @@ import Testing
         #expect(throws: EventListReadbackCollectorError.contextChanged) { try Self.collect(f, runtime: runtime) }
         #expect(b.setCalls.isEmpty)
         #expect(actions.actions.isEmpty)
+    }
+
+    @Test(arguments: [0, 1])
+    func unreadableFlagsCannotLookUnset(column: Int) throws {
+        for missingDescription in [false, true] {
+            let f = Self.fixture()
+            let b = f.builder
+            b.setAttribute(f.eventTab, kAXValueAttribute as String, 1)
+            let cell = AXHelpers.getChildren(f.rows[1], runtime: b.makeAXRuntime())[column]
+            if missingDescription { b.setChildren(cell, [b.element(6060)]) }
+            let runtime = b.makeLogicRuntime(appElement: f.app, childrenResultHandler: { element in
+                guard !missingDescription, element == cell else { return nil }
+                return .failure(.init(raw: AXError.cannotComplete.rawValue))
+            }, setAttributeHandler: nil, performActionHandler: { _, _ in true })
+            let attempt = EventListReadbackCollector.observeHarvestedNoteTable(runtime: runtime)
+            #expect(throws: EventListReadbackCollectorError.contextChanged) { try attempt.result.get() }
+            #expect(throws: EventListReadbackCollectorError.contextChanged) { try Self.collect(f, runtime: runtime) }
+            #expect(b.setCalls.isEmpty)
+        }
+    }
+
+    @Test(arguments: ["flags", "timing", "channel", "peerCell", "peerValue"])
+    func sharedEventFieldsRefuseBeforeMaterialization(fault: String) throws {
+        let f = Self.fixture(rowCount: 2)
+        let b = f.builder
+        b.setAttribute(f.eventTab, kAXValueAttribute as String, 1)
+        let ax = b.makeAXRuntime()
+        let first = AXHelpers.getChildren(f.rows[0], runtime: ax)
+        var second = AXHelpers.getChildren(f.rows[1], runtime: ax)
+        switch fault {
+        case "flags": second[1] = second[0]
+        case "timing": b.setChildren(second[7], AXHelpers.getChildren(second[2], runtime: ax))
+        case "channel": b.setChildren(second[5], AXHelpers.getChildren(second[4], runtime: ax))
+        case "peerCell": second[6] = first[6]
+        default: b.setChildren(second[5], AXHelpers.getChildren(first[5], runtime: ax))
+        }
+        b.setChildren(f.rows[1], second)
+        let runtime = b.makeLogicRuntime(appElement: f.app, setAttributeHandler: { _, _, _ in true },
+            performActionHandler: { _, _ in true })
+        let attempt = EventListReadbackCollector.observeHarvestedNoteTable(runtime: runtime)
+        #expect(throws: EventListReadbackCollectorError.contextChanged) { try attempt.result.get() }
+        #expect(!attempt.rowSelectionWriteAttempted)
+        #expect(throws: EventListReadbackCollectorError.contextChanged) { try Self.collect(f, runtime: runtime) }
+        #expect(b.setCalls.isEmpty)
+    }
+
+    @Test func sharedFieldAfterSelectionStopsPagingAndRestoresOriginalRow() throws {
+        let f = Self.fixture(rowCount: 3, hollowRows: [1, 2])
+        let b = f.builder
+        b.setAttribute(f.eventTab, kAXValueAttribute as String, 1)
+        let cells = AXHelpers.getChildren(f.rows[1], runtime: b.makeAXRuntime())
+        let counter = SelectionCounter()
+        let runtime = b.makeLogicRuntime(appElement: f.app, setAttributeHandler: { element, key, value in
+            guard element == f.table, key == kAXSelectedRowsAttribute as String,
+                  let selected = (value as? [AXUIElement])?.first,
+                  let index = f.rows.firstIndex(of: selected) else { return false }
+            counter.selectedIndices.append(index)
+            b.setAttribute(element, key, value)
+            if index == 1 {
+                b.setAttribute(f.rowFields[1].position, kAXDescriptionAttribute as String, "1 1 1 1")
+                b.setAttribute(f.rowFields[1].value, kAXValueDescriptionAttribute as String, "100")
+                b.setChildren(cells[5], [f.rowFields[0].number])
+            }
+            return true
+        }, performActionHandler: { _, _ in true })
+        let attempt = EventListReadbackCollector.observeHarvestedNoteTable(runtime: runtime)
+        #expect(throws: EventListReadbackCollectorError.contextChanged) { try attempt.result.get() }
+        #expect(counter.selectedIndices == [1, 0])
+        #expect(attempt.rowSelectionRestored)
     }
 
     @Test(arguments: ["missing", "duplicate", "gap", "boolean", "fraction"])
