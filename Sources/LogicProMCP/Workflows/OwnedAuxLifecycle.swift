@@ -1045,7 +1045,7 @@ enum OwnedAuxLifecycle {
                 let strips = current.compactMap { footprint($0) }
                 guard strips.count == current.count, let parent = parent(options), menus(options)?.isEmpty == true,
                       case .success(let children) = AXHelpers.childrenResult(options, runtime: runtime.ax),
-                      actionContextCurrent() else { return trackReceipt(.rejectedBeforeWrite) }
+                      allocationCurrent(), actionContextCurrent() else { return trackReceipt(.rejectedBeforeWrite) }
                 ownedMenu = nil
                 _ = AXHelpers.performAction(options, kAXPressAction, runtime: runtime.ax)
                 guard retainOpenedMenu(options, parent: parent, beforeNodes: outside + strips.flatMap({ $0 }), beforeControlChildren: children),
@@ -1064,7 +1064,7 @@ enum OwnedAuxLifecycle {
                       let decidingMenu = ownedMenuExclusion(), decidingMenu.count == 1,
                       permitted(), preserved(), matches(proof.footprint, footprint(strip)),
                       let finalCensus = census(), same(current, finalCensus),
-                      headerSelection(headers, selectedLast: true), selectedOnly(strip), actionContextCurrent() else {
+                      headerSelection(headers, selectedLast: true), selectedOnly(strip), allocationCurrent(), actionContextCurrent() else {
                     _ = closeOwnedMenu(); return trackReceipt(.rejectedBeforeWrite, "track_append_dispatch_refused")
                 }
                 trackBaseline = .init(headers: headers, radios: radios, outside: outside, strips: strips, rail: rail)
