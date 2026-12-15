@@ -481,7 +481,7 @@ class RequiredVerificationWorkflow(unittest.TestCase):
         canon = step_script(workflow, "canon-locales",
                             "Verify pinned Apple corpus, citations and every declared locale")
         fan_in = step_script(workflow, "build", "Product validation must pass")
-        source = read("Sources/LogicProMCP/Accessibility/AXLogicProElements+Menu.swift")
+        source = read("Sources/LogicProMCP/Accessibility/AXLocalePolicy.swift")
         mutations = {
             "wrong_translation": ('"Ablage", "Bearbeiten", "Spur"',
                                   '"Datei", "Bearbeiten", "Spur"'),

@@ -8,6 +8,22 @@ import Foundation
 /// no stable non-localized AX handle, and keep State A gated by independent
 /// readback on write paths.
 enum AXLocalePolicy {
+    /// File, Edit and Track menu-bar titles from Logic.framework's three #mti rows.
+    /// The locale detection guard checks every title against the pinned bundle.
+    /// Locale detection alone does not qualify a language for a write.
+    static let topLevelMenuTitlesByLocale: [(locale: String, titles: Set<String>)] = [
+        ("en-US", ["File", "Edit", "Track"]),                       // en.lproj
+        ("ko-KR", ["파일", "편집", "트랙"]),                            // ko.lproj
+        ("ja-JP", ["ファイル", "編集", "トラック"]),                       // ja.lproj
+        ("de-DE", ["Ablage", "Bearbeiten", "Spur"]),                // de.lproj
+        ("es-ES", ["Archivo", "Edición", "Pista"]),                 // es.lproj
+        ("fr-FR", ["Fichier", "Édition", "Piste"]),                 // fr.lproj
+        ("it-IT", ["File", "Modifica", "Traccia"]),                 // it.lproj
+        ("pt-BR", ["Arquivo", "Editar", "Pista"]),                  // pt.lproj
+        ("zh-CN", ["文件", "编辑", "轨道"]),                            // zh_CN.lproj
+        ("zh-TW", ["檔案", "編輯", "音軌"]),                            // zh_TW.lproj
+    ]
+
     /// The Logic release `docs/locale/ui-labels.json` is judged against, declared HERE and nowhere else.
     ///
     /// Every measurement in the ledger names the version and build of the Logic it was read on, taken
