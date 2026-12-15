@@ -1277,6 +1277,35 @@ struct Issue967OwnedAuxLifecycleTests {
         }
     }
 
+    @Test(arguments: [false, true])
+    func redrawFocusRecoveryRequiresTheFirstCandidate(replaced: Bool) async throws {
+        try await owned {
+            let f = Fixture(); f.modelWholePeerRetirement()
+            f.focusOnCreation = f.original[0]
+            let context = try f.context(nativeControls: true)
+            let first = await context.create()
+            #expect(first.status == .pending && first.inverse == nil)
+            if replaced {
+                let other = f.b.element(967_360)
+                f.b.setRole(other, kAXLayoutItemRole as String)
+                f.b.setChildren(other, f.b.makeAXRuntime().children(f.created))
+                f.replacementCreated = other
+            }
+            let focused = f.replacementCreated ?? f.created
+            f.selected = [focused]
+            f.b.setAttribute(f.app, kAXFocusedUIElementAttribute, focused)
+            let retry = await context.create()
+            if replaced {
+                #expect(retry.status == .residual)
+                #expect(retry.inverse == nil)
+                #expect(await context.create().inverse == nil)
+            } else {
+                #expect(retry.status == .created && retry.inverse != nil)
+            }
+            #expect(f.selectionSets == 0 && f.createPresses == 1 && f.deletePresses == 0)
+        }
+    }
+
     @Test func wholePeerRedrawWithRetiredFocusHardRefusesAgentFocusWrite() async throws {
         try await owned {
             let f = Fixture(); f.modelWholePeerRetirement()

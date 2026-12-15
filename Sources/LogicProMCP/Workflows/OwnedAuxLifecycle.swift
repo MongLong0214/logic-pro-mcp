@@ -235,6 +235,7 @@ enum OwnedAuxLifecycle {
         private var held: Receipt?
         private var observedCreated: AXUIElement?
         private var ambiguousCreation = false
+        private var pendingRedraw: (strips: [AXUIElement], index: Int)?
         private var createdSelectionPending = false
         private var createdSelectionIssued = false
         private var topologyRefreshAttempted = false
@@ -396,6 +397,9 @@ enum OwnedAuxLifecycle {
             // Include intermediate reads during redraw and selection. Once two
             // strips appear, a later disappearance cannot identify our click.
             if issued, held == nil, census.strips.count > bindings.count + 1 {
+                ambiguousCreation = true
+            }
+            if let pendingRedraw, !same(pendingRedraw.strips, census.strips) {
                 ambiguousCreation = true
             }
             return census.strips
@@ -658,8 +662,15 @@ enum OwnedAuxLifecycle {
                       zip(before, peerTrees).allSatisfy({ sameValues($0, $1) }) else { continue }
                 candidates.append(index)
             }
-            guard candidates.count == 1, let index = candidates.first,
-                  let bookend = census(), same(current, bookend),
+            guard candidates.count == 1, let index = candidates.first else { return false }
+            // Pin the unique addition before focus or a later read can fail.
+            // This only rules out replacements. It grants no selection or inverse.
+            if let pendingRedraw, pendingRedraw.index != index {
+                ambiguousCreation = true
+                return false
+            }
+            pendingRedraw = (current, index)
+            guard let bookend = census(), same(current, bookend),
                   zip(current, trees).allSatisfy({ matches($1, footprint($0)) }),
                   matches(outsideMixer, footprint(bindings[0].window,
                     excluding: [bindings[0].mixer, options, edit])) else { return false }
@@ -674,6 +685,7 @@ enum OwnedAuxLifecycle {
             preservationPeers = current.enumerated().filter { $0.offset != index }.map(\.element)
             self.before = trees.enumerated().filter { $0.offset != index }.map(\.element)
             observedCreated = candidate
+            pendingRedraw = nil
             createdSelectionPending = needsSelection
             return true
         }
@@ -1470,7 +1482,7 @@ enum OwnedAuxLifecycle {
             for _ in 0..<samples {
                 do { try await waitForNextSample() } catch { return receipt(.pending, strip: observedCreated) }
                 guard var current = census() else { return receipt(.pending, strip: observedCreated, diagnostic: "source_unavailable") }
-                if !originalsInOrder(current), await refreshLatentCreation(current) {
+                if !ambiguousCreation, !originalsInOrder(current), await refreshLatentCreation(current) {
                     guard let refreshed = census() else { return receipt(.pending, diagnostic: "created_population_refresh_unverified") }
                     current = refreshed
                 }
