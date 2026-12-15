@@ -357,6 +357,13 @@ enum SemanticOracleTable {
             "semantic oracle pending — a bounded native insert-then-remove round trip exists "
             + "(#1618), but no audited qualification write-and-restore recipe or independent "
             + "readback oracle exists",
+        .editReadChords:
+            "semantic oracle pending — the Chord Track read shows the hidden Chord Track for the read "
+            + "and hides it again (#1588); no logic:// resource publishes chords independently",
+        .editWriteChord:
+            "semantic oracle pending — a bounded native write-and-readback on fixture copies exists "
+            + "(#1588), but no audited qualification write-and-restore recipe or independent "
+            + "readback oracle exists",
         .editRenameRegion:
             "semantic oracle pending — a bounded native rename-and-restore round trip exists "
             + "(#1588), but no audited qualification write-and-restore recipe or independent "

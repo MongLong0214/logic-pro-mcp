@@ -1557,6 +1557,141 @@ enum AXLocalePolicy {
         alsoDerivedFrom: ["logic-canon://quickhelp/QuickHelp/en/KCE_390_ToggTrackRec#Title"]
     )
 
+    // MARK: Chord Track (#1588)
+
+    static let chordTrackGlobalTracksMenuItem = LabelSet(
+        canonical: "Global Tracks",
+        variants: ["글로벌 트랙", "グローバルトラック", "Globale Spuren", "Pistas globales", "Pistes globales", "Tracce globali", "Pistas Globais", "全局轨道", "通用音軌"],
+        rationale: "Track > Global Tracks submenu title that holds the Chord Track toggle (#1588). ko read 2026-12-15 on Logic 13.0 (7801). Values are Apple's row in all ten locales.",
+        derivedFrom: "logic-canon://strings/Contents%2FFrameworks%2FLogic.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/en/Global%20Tracks#value"
+    )
+
+    static let chordTrackMenuItem = LabelSet(
+        canonical: "Chord Track",
+        variants: ["코드 트랙", "コードトラック", "Akkordspur", "Pista de acordes", "Piste d’accords", "Traccia Accordo", "Pista de Acordes", "和弦轨道", "和弦音軌"],
+        rationale: "Track > Global Tracks > Chord Track menu item; its AXMenuItemMarkChar says whether the Chord Track is shown (#1588). ko read 2026-12-15 on Logic 13.0 (7801). Values are Apple's row in all ten locales.",
+        derivedFrom: "logic-canon://strings/Contents%2FFrameworks%2FLogic.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/en/Chord%20Track#value"
+    )
+
+    static let chordTrackLane = LabelSet(
+        canonical: "Chord Track",
+        variants: ["코드 트랙", "コードトラック", "Akkordspur", "Pista de acordes", "Piste d’accords", "traccia Accordo", "Pista de Acordes", "和弦轨道", "和弦音軌"],
+        rationale: "AXDescription of the Chord Track lane (AXLayoutArea) that holds the chord groups (#1588). ko read 2026-12-15 on Logic 13.0 (7801). Values are Apple's row in all ten locales.",
+        derivedFrom: "logic-canon://strings/Contents%2FFrameworks%2FLogic.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/en/Chord%20Track%23acc#value"
+    )
+
+    static let chordTrackCreateChordButton = LabelSet(
+        canonical: "Create Chord",
+        variants: ["코드 생성", "コードを作成", "Akkord erstellen", "Crear acorde", "Créer un accord", "Crea accordo", "Criar Acorde", "创建和弦", "製作和弦"],
+        rationale: "Chord Track header button that inserts a chord group at the playhead (#1588). ko read 2026-12-15 on Logic 13.0 (7801). Values are Apple's row in all ten locales.",
+        derivedFrom: "logic-canon://strings/Contents%2FFrameworks%2FLogic.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/en/Create%20Chord#value"
+    )
+
+    static let chordTrackChordContainer = LabelSet(
+        canonical: "chord container",
+        variants: ["코드 컨테이너", "コードコンテナ", "Akkordcontainer", "contenedor de acordes", "conteneur d’accords", "contenitore accordi", "contêiner de acordes", "和弦容器"],
+        rationale: "AXDescription of the AXLayoutArea inside a chord group that holds its chord items (#1588). ko read 2026-12-15 on Logic 13.0 (7801). Values are Apple's row in all ten locales.",
+        derivedFrom: "logic-canon://strings/Contents%2FFrameworks%2FLogic.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/en/chord%20container#value"
+    )
+
+    static let chordTrackNoChordMenuItem = LabelSet(
+        canonical: "No Chord",
+        variants: ["코드 없음", "コードなし", "Kein Akkord", "Sin acorde", "Aucun accord", "Nessun accordo", "Sem Acorde", "无和弦", "沒有和弦"],
+        rationale: "Last item of the chord editor's root-note menu; witnesses that the open menu is the root menu (#1588). ko read 2026-12-15 on Logic 13.0 (7801). Values are Apple's row in all ten locales.",
+        derivedFrom: "logic-canon://strings/Contents%2FFrameworks%2FLogic.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/en/No%20Chord#value"
+    )
+
+    static let chordTrackChordGroupFormat = LabelSet(
+        canonical: "chord group %@",
+        variants: ["코드 그룹 %@", "コードグループ %@", "Akkordgruppe %@", "grupo de acordes %@", "groupe d’accords %@", "gruppo di accordi %@", "和弦组“%@”", "和弦群組 %@"],
+        rationale: "Template of a chord group's AXDescription; `%@` is the chord name Logic reads back, e.g. `코드 그룹 d major/f sharp` (#1588). ko read 2026-12-15 on Logic 13.0 (7801). Values are Apple's row in all ten locales.",
+        derivedFrom: "logic-canon://strings/Contents%2FFrameworks%2FLogic.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/en/chord%20group%20%25%40#value"
+    )
+
+    static let chordEditorRootNote = LabelSet(
+        canonical: "Root Note",
+        variants: ["근음", "ルートノート", "Grundton", "Tónica", "Note fondamentale", "Nota fondamentale", "Fundamental", "根音符", "根音"],
+        rationale: "Head of the chord editor's root-note button description, `<label>, <note>` (#1588). ko read 2026-12-15 on Logic 13.0 (7801). Values are Apple's row in all ten locales.",
+        derivedFrom: "logic-canon://strings/Contents%2FFrameworks%2FMAApplication.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/en/Root%20Note#value"
+    )
+
+    static let chordEditorBassNote = LabelSet(
+        canonical: "Bass Note",
+        variants: ["베이스 음", "ベースノート", "Bassnote", "Nota grave", "Note de basse", "Nota basso", "Baixo", "低音音符", "貝斯音符"],
+        rationale: "Head of the chord editor's bass-note button description, `<label>, <note>` (#1588). ko read 2026-12-15 on Logic 13.0 (7801). Values are Apple's row in all ten locales.",
+        derivedFrom: "logic-canon://strings/Contents%2FFrameworks%2FMAApplication.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/en/Bass%20Note#value"
+    )
+
+    static let chordEditorBassNone = LabelSet(
+        canonical: "None",
+        variants: ["없음", "なし", "Keine", "Ninguno", "Non", "Nessuno", "Nenhum", "无", "無"],
+        rationale: "First item of the chord editor's bass-note menu, no bass note; witnesses that the open menu is the bass menu (#1588). ko read 2026-12-15 on Logic 13.0 (7801). Values are Apple's row in all ten locales.",
+        derivedFrom: "logic-canon://strings/Contents%2FFrameworks%2FMAApplication.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/en/None#value"
+    )
+
+    static let chordEditorChordTypes = LabelSet(
+        canonical: "Chord Types",
+        variants: ["코드 유형", "コードタイプ", "Akkordtypen", "Tipos de acorde", "Types d’accord", "Tipi di accordi", "和弦类型", "和弦類型"],
+        rationale: "AXDescription of the chord editor's chord-type toggle grid (#1588). ko read 2026-12-15 on Logic 13.0 (7801). Values are Apple's row in all ten locales.",
+        derivedFrom: "logic-canon://strings/Contents%2FFrameworks%2FMAApplication.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/en/Chord%20Types#value"
+    )
+
+    static let chordEditorExtensions = LabelSet(
+        canonical: "Extensions",
+        variants: ["확장", "テンション", "Erweiterungen", "Extensiones", "Estensioni", "Extensões", "延伸", "延伸功能"],
+        rationale: "AXDescription of the chord editor's extension toggle grid (#1588). ko read 2026-12-15 on Logic 13.0 (7801). Values are Apple's row in all ten locales.",
+        derivedFrom: "logic-canon://strings/Contents%2FFrameworks%2FMAApplication.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/en/Extensions#value"
+    )
+
+    static let chordQualityMajor = LabelSet(
+        canonical: "Major",
+        variants: ["메이저", "メジャー", "Dur", "Mayor", "Majeure", "Maggiore", "Maior", "大调", "大調"],
+        rationale: "Chord editor chord-type toggle; Logic appends a trailing space to the description (#1588). ko read 2026-12-15 on Logic 13.0 (7801). Values are Apple's row in all ten locales.",
+        derivedFrom: "logic-canon://strings/Contents%2FFrameworks%2FMAApplication.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/en/Major#value"
+    )
+
+    static let chordQualityMinor = LabelSet(
+        canonical: "Minor",
+        variants: ["마이너", "マイナー", "Moll", "Menor", "Mineure", "Minore", "小调", "小調"],
+        rationale: "Chord editor chord-type toggle; Logic appends a trailing space to the description (#1588). ko read 2026-12-15 on Logic 13.0 (7801). Values are Apple's row in all ten locales.",
+        derivedFrom: "logic-canon://strings/Contents%2FFrameworks%2FMAApplication.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/en/Minor#value"
+    )
+
+    static let chordQualitySus2 = LabelSet(
+        canonical: "Sus 2",
+        variants: ["서스테인 2", "Vorhalt 2", "Sos 2", "sus2", "延音 2"],
+        rationale: "Chord editor chord-type toggle; Logic appends a trailing space to the description (#1588). ko read 2026-12-15 on Logic 13.0 (7801). Values are Apple's row in all ten locales.",
+        derivedFrom: "logic-canon://strings/Contents%2FFrameworks%2FMAApplication.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/en/Sus%202#value"
+    )
+
+    static let chordQualitySus4 = LabelSet(
+        canonical: "Sus 4",
+        variants: ["서스테인 4", "Vorhalt 4", "Sos 4", "sus4", "延音 4"],
+        rationale: "Chord editor chord-type toggle; Logic appends a trailing space to the description (#1588). ko read 2026-12-15 on Logic 13.0 (7801). Values are Apple's row in all ten locales.",
+        derivedFrom: "logic-canon://strings/Contents%2FFrameworks%2FMAApplication.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/en/Sus%204#value"
+    )
+
+    static let chordQualityAugmented = LabelSet(
+        canonical: "Augmented",
+        variants: ["증", "オーギュメント", "Übermäßig", "Aumentado", "Augmenté", "Aumentato", "增", "擴增"],
+        rationale: "Chord editor chord-type toggle; Logic appends a trailing space to the description (#1588). ko read 2026-12-15 on Logic 13.0 (7801). Values are Apple's row in all ten locales.",
+        derivedFrom: "logic-canon://strings/Contents%2FFrameworks%2FMAApplication.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/en/Augmented#value"
+    )
+
+    static let chordQualityDiminished = LabelSet(
+        canonical: "Diminished",
+        variants: ["감", "ディミニッシュ", "Vermindert", "Disminuido", "Diminué", "Diminuita", "Diminuto", "减", "減少"],
+        rationale: "Chord editor chord-type toggle; Logic appends a trailing space to the description (#1588). ko read 2026-12-15 on Logic 13.0 (7801). Values are Apple's row in all ten locales.",
+        derivedFrom: "logic-canon://strings/Contents%2FFrameworks%2FMAApplication.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/en/Diminished#value"
+    )
+
+    static let chordExtensionMajor7 = LabelSet(
+        canonical: "major 7",
+        variants: ["메이저 7", "メジャー7", "Dur 7", "mayor 7", "majeure 7", "settima maggiore", "7ª maior", "大调 7", "大調 7"],
+        rationale: "Chord editor extension toggle, the only extension whose label is a word rather than a symbol (#1588). ko read 2026-12-15 on Logic 13.0 (7801). Values are Apple's row in all ten locales.",
+        derivedFrom: "logic-canon://strings/Contents%2FFrameworks%2FMAApplication.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/en/major%207#value"
+    )
+
     static let midiCommandUndo = LabelSet(
         canonical: "Undo",
         variants: ["실행 취소", "取り消す", "Widerrufen", "Deshacer", "Annuler", "Annulla", "Desfazer", "撤销", "還原"],
@@ -3986,6 +4121,25 @@ enum AXLocalePolicy {
     /// a shape instead of verbatim. That is the safe direction and it is why this list being a copy
     /// is tolerable at all; the unsafe direction is not reachable from a missing entry.
     static let allLabelSets: [LabelSet] = [
+        chordTrackGlobalTracksMenuItem,
+        chordTrackMenuItem,
+        chordTrackLane,
+        chordTrackCreateChordButton,
+        chordTrackChordContainer,
+        chordTrackNoChordMenuItem,
+        chordTrackChordGroupFormat,
+        chordEditorRootNote,
+        chordEditorBassNote,
+        chordEditorBassNone,
+        chordEditorChordTypes,
+        chordEditorExtensions,
+        chordQualityMajor,
+        chordQualityMinor,
+        chordQualitySus2,
+        chordQualitySus4,
+        chordQualityAugmented,
+        chordQualityDiminished,
+        chordExtensionMajor7,
         keyCommandsWindowTitle,
         recordArmKeyCommandName,
         midiCommandUndo,
