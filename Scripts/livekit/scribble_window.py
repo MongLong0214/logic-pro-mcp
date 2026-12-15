@@ -65,6 +65,7 @@ def verified_redraw(move, expected, *, probe_matches=None):
         return False
     counts = {"banks_requested": len(expected), "banks_moved": len(expected), "bank_presses_sent": len(trace)}
     if (move.get("operation") != "mixer.bank" or move.get("channel") != "MCU"
+            or move.get("mcu_connected") is not True
             or move.get("verified") is not True or move.get("verify_source") != "mcu_lcd_upper_row"
             or move.get("bank_probe_unresolved") is not False
             or any(type(move.get(key)) is not int or move[key] != count for key, count in counts.items())

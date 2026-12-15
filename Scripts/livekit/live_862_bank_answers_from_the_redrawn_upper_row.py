@@ -217,6 +217,7 @@ def unchanged_left_edge(receipt):
     writes = receipt.get("upper_row_writes_observed")
     counts = {"banks_requested": 1, "bank_presses_sent": 1, "banks_moved": 0, "bank_steps_disambiguated": 0}
     return (receipt.get("operation") == "mixer.bank" and receipt.get("channel") == "MCU"
+            and receipt.get("mcu_connected") is True
             and receipt.get("direction") == "left" and receipt.get("state") == "B"
             and receipt.get("reason") == "noop_unobservable" and receipt.get("verified") is False
             and receipt.get("verify_source") == "mcu_lcd_upper_row"
@@ -294,7 +295,10 @@ ev.check("862/the-window-holds-still-after-the-reply",
 offsets = matching_offsets(right1["strips"], names, held[0])
 if offsets != [8]:
     stop_walk("right-from-bank-0", "window_mismatch", started=True)
-right2, held_right2 = checked_move("right-again", "right", held[0])
+# A probe that moved forward and returned already exposed the next row.
+# Two different redraws can both abbreviate the same eight AX names.
+probed = [right1["step_windows"][1]] if right1["bank_steps_disambiguated"] else None
+right2, held_right2 = checked_move("right-again", "right", held[0], expected=probed)
 # A count-two replay can reproduce a wrong second window. Check the AX
 # names independently before accepting that row as the return origin.
 second_offsets = matching_offsets(right2["strips"], names, held_right2[0])

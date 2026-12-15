@@ -26,7 +26,7 @@ class ScribbleWindowTests(unittest.TestCase):
             row = self.rows[end]
             self.moves.append(dict(state="A", direction="right" if end > start else "left",
                                    window_before=self.rows[start], window_after=row,
-                                   operation="mixer.bank", channel="MCU", verified=True,
+                                   operation="mixer.bank", channel="MCU", verified=True, mcu_connected=True,
                                    verify_source="mcu_lcd_upper_row", banks_requested=1, banks_moved=1,
                                    bank_presses_sent=1, bank_steps_disambiguated=0, bank_probe_unresolved=False,
                                    upper_row_writes_observed=2, step_windows=[row],
@@ -48,7 +48,7 @@ class ScribbleWindowTests(unittest.TestCase):
         driver, log = evidence.Driver.return_value, evidence.Evidence.return_value
         log.write.return_value = {}
         edge = dict(state="B", reason="noop_unobservable", direction="left", verified=False,
-                    operation="mixer.bank", channel="MCU", verify_source="mcu_lcd_upper_row",
+                    operation="mixer.bank", channel="MCU", mcu_connected=True, verify_source="mcu_lcd_upper_row",
                     window_before=self.rows[0], window_after=self.rows[0], bank_presses_sent=1,
                     banks_requested=1, banks_moved=0, bank_steps_disambiguated=0, upper_row_writes_observed=1,
                     step_windows=[self.rows[0]], requested_step_windows=[self.rows[0]], bank_probe_unresolved=False)
@@ -370,6 +370,21 @@ class ScribbleWindowTests(unittest.TestCase):
         return dict(move, step_windows=trace, bank_presses_sent=len(trace),
                     upper_row_writes_observed=len(trace), bank_steps_disambiguated=1)
 
+    def test_connected_polls_do_not_repair_a_disconnected_bank_reply(self):
+        for press, receipt in enumerate([*self.moves, self.double, *self.returns], start=3):
+            for flag in (False, None, 1, "true"):
+                with self.subTest(press=press, flag=flag), patch.dict(receipt, mcu_connected=flag):
+                    self.assertEqual(self.result(), "window_mismatch")
+                    self.assertEqual(self.replay(self.names), (False, False, "window_mismatch"))
+                    self.assertEqual(self.presses, press)
+
+    def test_next_right_press_must_repeat_the_probed_window(self):
+        middle, end = self.rows[1:]
+        abbreviated = end.replace("AX00", "AX0").replace(" ", "  ")
+        self.moves[0] = self.with_probe(self.moves[0], [middle, abbreviated, middle])
+        self.assertEqual(self.replay(self.names), (False, False, "window_mismatch"))
+        self.assertEqual(self.presses, 4)
+
     def test_first_probe_needs_the_next_independent_window(self):
         start, middle, end = self.rows
         original = self.moves[0]
@@ -469,7 +484,7 @@ class ScribbleWindowTests(unittest.TestCase):
         self.replay(self.names)
         self.assertTrue(self.edge_verified)
         for presses, key in enumerate(("first_edge", "second_edge"), start=1):
-            for fault in [dict(reason="echo_timeout", upper_row_writes_observed=0),
+            for fault in [dict(mcu_connected=False), dict(reason="echo_timeout", upper_row_writes_observed=0),
                           dict(bank_steps_disambiguated=1), dict(bank_steps_disambiguated=False),
                           dict(window_before=self.rows[1]), dict(bank_probe_unresolved=True),
                           dict(requested_step_windows=[]), dict(bank_presses_sent=2)]:
@@ -480,9 +495,9 @@ class ScribbleWindowTests(unittest.TestCase):
                     self.assertEqual(result, (False, False, "starting_edge_unverified"))
 
     def test_restoration_requires_a_fresh_left_edge_and_unchanged_final_observations(self):
-        for change in [dict(reason="echo_timeout"), dict(direction="right"), dict(window_before=self.rows[1]),
-                       dict(upper_row_writes_observed=0), dict(bank_presses_sent=True), dict(banks_moved=1),
-                       dict(bank_probe_unresolved=True), dict(bank_steps_disambiguated=1),
+        for change in [dict(mcu_connected=False), dict(reason="echo_timeout"), dict(direction="right"),
+                       dict(window_before=self.rows[1]), dict(upper_row_writes_observed=0),
+                       dict(bank_presses_sent=True), dict(banks_moved=1), dict(bank_probe_unresolved=True), dict(bank_steps_disambiguated=1),
                        dict(step_windows=[self.rows[1]])]:
             with self.subTest(change=change):
                 self.assertEqual(self.replay(self.names, last_edge=change)[1:], (False, "restoration_unverified"))
