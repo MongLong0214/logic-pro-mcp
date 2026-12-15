@@ -784,18 +784,30 @@ enum EventListReadbackCollector {
         return tab
     }
 
-    /// Whether a table's header is one of the two schemas this pane shows.
-    ///
-    /// Identity, not position: the note level's eight columns or the region level's six. A table that
-    /// carries neither is some other pane's, however close it sits in the tree.
-    private static func headerBinds(_ table: AXUIElement, runtime: AXHelpers.Runtime) -> Bool {
-        guard let header: AXUIElement = AXHelpers.getAttribute(
-            table, kAXHeaderAttribute, runtime: runtime
-        ) else { return false }
-        let titles = AXHelpers.getChildren(header, runtime: runtime)
-            .filter { (AXHelpers.getAttribute($0, kAXSubroleAttribute, runtime: runtime) as String?) == "AXSortButton" }
-            .compactMap { AXHelpers.getTitle($0, runtime: runtime) }
-        guard !titles.isEmpty else { return false }
+    /// A sibling can be excluded by a different schema, but a transport failure
+    /// leaves its identity unresolved. Keep that distinction until selection.
+    private static func headerBinds(_ table: AXUIElement, runtime: AXHelpers.Runtime) throws -> Bool {
+        let read: Result<AnyObject?, AXHelpers.AXStatusError> =
+            AXHelpers.getAttributeResult(table, kAXHeaderAttribute, runtime: runtime)
+        if case .failure(let error) = read, error.isDefinitiveAbsence { return false }
+        guard let raw = try read.get() else { return false }
+        guard CFGetTypeID(raw) == AXUIElementGetTypeID() else {
+            throw EventListReadbackCollectorError.headerUnavailable
+        }
+        let header = unsafeDowncast(raw, to: AXUIElement.self)
+        let buttons = try AXHelpers.childrenResult(header, runtime: runtime).get()
+        guard buttons.count == expectedHeaderColumns.count || buttons.count == regionLevelHeaderColumns.count
+        else { return false }
+        var titles: [String] = []
+        for button in buttons {
+            let subrole: String? = try AXHelpers.getAttributeResult(button, kAXSubroleAttribute, runtime: runtime).get()
+            let title: String? = try AXHelpers.getAttributeResult(button, kAXTitleAttribute, runtime: runtime).get()
+            guard let subrole, let title else {
+                throw EventListReadbackCollectorError.headerSortButtonsUnavailable
+            }
+            guard subrole == "AXSortButton" else { return false }
+            titles.append(title)
+        }
         return titlesMatch(titles, expectedHeaderColumns)
             || titlesMatch(titles, regionLevelHeaderColumns)
     }
@@ -848,7 +860,12 @@ enum EventListReadbackCollector {
             of: pane, role: kAXTableRole as String, maxDepth: 12, runtime: runtime
         )
         guard !tables.isEmpty else { throw EventListReadbackCollectorError.eventTableNotFound }
-        let matching = tables.filter { headerBinds($0, runtime: runtime) }
+        let matching: [AXUIElement]
+        do {
+            matching = tables.count == 1 ? tables : try tables.filter { try headerBinds($0, runtime: runtime) }
+        } catch {
+            throw EventListReadbackCollectorError.eventTableAmbiguous(count: tables.count)
+        }
         // A sole malformed table reaches readHeaders for its specific schema error.
         let candidates = matching.isEmpty ? tables : matching
         guard candidates.count == 1, let table = candidates.first else {

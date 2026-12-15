@@ -407,6 +407,50 @@ import Testing
         #expect(seen.rawRegionPath == "Region 1")
     }
 
+    @Test(arguments: ["header", "children", "subrole", "title", "readable", "absent", "malformed"])
+    func unreadableSiblingCannotProveUniqueEventTable(fault: String) throws {
+        let f = Self.fixture(decoyHeaderTitles: Self.headerTitles, hollowRows: [1])
+        let b = f.builder
+        b.setAttribute(f.eventTab, kAXValueAttribute as String, 1)
+        let ax = b.makeAXRuntime()
+        let sibling = try #require(ax.children(b.element(3)).first {
+            $0 != f.table && AXHelpers.getRole($0, runtime: ax) == kAXTableRole as String
+        })
+        let header: AXUIElement = try #require(AXHelpers.getAttribute(sibling, kAXHeaderAttribute, runtime: ax))
+        let button = try #require(ax.children(header).first)
+        // The lossy children accessor returns an empty array on transport failure.
+        if fault == "children" { b.setChildren(header, []) }
+        @Sendable func fails(_ element: AXUIElement, _ key: String) -> Bool {
+            (fault == "header" && element == sibling && key == kAXHeaderAttribute as String)
+                || (fault == "subrole" && element == button && key == kAXSubroleAttribute as String)
+                || (fault == "title" && element == button && key == kAXTitleAttribute as String)
+        }
+        let probe = Probe()
+        let runtime = Self.materializingRuntime(f, probe: probe, attributeValueHandler: { element, key in
+            fails(element, key) ? .some(nil) : nil
+        }, attributeValueResultHandler: { element, key in
+            if element == sibling, key == kAXHeaderAttribute as String {
+                if fault == "absent" { return .failure(.init(raw: AXError.attributeUnsupported.rawValue)) }
+                if fault == "malformed" { return .success(NSNumber(value: 1)) }
+            }
+            return fails(element, key) ? .failure(.init(raw: AXError.cannotComplete.rawValue)) : nil
+        }, childrenResultHandler: { element in
+            fault == "children" && element == header ? .failure(.init(raw: AXError.cannotComplete.rawValue)) : nil
+        })
+        let attempt = EventListReadbackCollector.observeHarvestedNoteTable(runtime: runtime)
+        if fault == "absent" {
+            let observation = try attempt.result.get()
+            #expect(observation.rows.count == 2)
+            #expect(probe.writes == 2)
+            return
+        }
+        #expect(throws: EventListReadbackCollectorError.eventTableAmbiguous(count: 2)) {
+            _ = try attempt.result.get()
+        }
+        #expect(!attempt.rowSelectionWriteAttempted)
+        #expect(probe.writes == 0)
+    }
+
     @Test func midiSlidersDoNotCoerceBooleansOrRoundFractionalText() throws {
         let f = Self.fixture()
         let runtime = f.builder.makeLogicRuntime(appElement: f.app)
