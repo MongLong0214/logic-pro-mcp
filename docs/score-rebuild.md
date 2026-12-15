@@ -72,7 +72,9 @@ can use its track name to identify the instrument. Competing files for
 one stem or missing MIDI for an audible stem stop that song. For an
 incomplete export or an empty MIDI folder, the `missing_midi_part`
 receipt lists all uncovered audible stems in `missingMidi` and quiet
-stems without notes in `belowThresholdWithoutMidi`. Supply the missing
+stems without notes in `belowThresholdWithoutMidi`. A per-part file
+that parses but contains no playable notes leaves its stem uncovered.
+Malformed MIDI still stops the song, even for a quiet stem. Supply the missing
 parts and rerun the same batch to resume.
 
 The command rechecks the MIDI folder before launching Logic and at completion.

@@ -193,11 +193,12 @@ def lanes(source, *, per_part=False):
     if per_part and VOCAL.search(label(source.path)):
         return {}
     tracks = _tracks(source)
-    require(tracks, "empty_midi")
-    # Check track-level exclusions before discarding channel names.
+    # A parsed, note-free part leaves its stem uncovered. The binder reports
+    # every missing active part and records quiet skips in the same pass.
     if per_part:
         rows = sorted(n for name, notes in tracks if not VOCAL.search(name) for n in notes)
         return {label(source.path): rows} if rows else {}
+    require(tracks, "empty_midi")
     if len(tracks) == 1:
         name, notes = tracks[0]
         filename = label(source.path)

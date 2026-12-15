@@ -243,6 +243,43 @@ class BatchTests(unittest.TestCase):
             self.assertEqual(record["missingMidi"], expected)
             self.assertEqual(record["belowThresholdWithoutMidi"], ["Strings"])
 
+    def test_note_free_parts_use_stem_levels_but_broken_files_still_fail(self):
+        import mido
+        import numpy as np
+        import soundfile as sf
+        from .score_rebuild import inventory, refine, storage
+
+        stems = self.root / "Stems"
+        parts = self.root / "Parts"
+        stems.mkdir()
+        parts.mkdir()
+        for name, level in [("Mix", .2), ("Bass", .1), ("FX", .01), ("Strings", .0002)]:
+            sf.write((self.root if name == "Mix" else stems) / (name + ".wav"),
+                     np.full(8000, level), 8000, subtype="FLOAT")
+        source = inventory.collect(self.root / "Mix.wav", stems)
+        doc = mido.MidiFile()
+        doc.save(parts / "FX.mid")
+        lane = doc.add_track("Strings")
+        doc.save(parts / "Strings.mid")
+        with self.assertRaisesRegex(storage.Refuse, "^missing_midi_part$") as failure:
+            refine.bind(source, parts)
+        self.assertEqual(failure.exception.missing, ["Bass", "FX"])
+        self.assertEqual(failure.exception.skipped, ["Strings"])
+
+        lane.append(mido.Message("note_on", note=40))
+        lane.append(mido.Message("note_off", note=40, time=120))
+        for name in ("Bass", "FX"):
+            lane.name = name
+            doc.save(parts / (name + ".mid"))
+        bound = refine.bind(source, parts)
+        self.assertEqual(bound.skipped, ("Strings",))
+        inventory.verify(bound)
+        (parts / "Strings.mid").write_bytes(b"MThd")
+        with self.assertRaisesRegex(storage.Refuse, "input_changed"):
+            inventory.verify(bound)
+        with self.assertRaisesRegex(storage.Refuse, "invalid_midi"):
+            refine.bind(source, parts)
+
     def test_rebalance_uses_only_measured_active_tracks(self):
         from types import SimpleNamespace as Obj
         from .score_rebuild import unattended
