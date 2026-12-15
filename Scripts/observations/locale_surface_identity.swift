@@ -359,11 +359,12 @@ func dismissal<Handle>(
 /// Repeat the full resolution after checking the surface and foreground process.
 /// Only the last, independently verified handle reaches the action.
 func pressDismissal<Handle>(
-    resolve: () -> (Handle, String)?, stillMatched: () -> Bool,
+    resolve: () -> (Handle, String)?, stillMatched: () -> Bool, stillPresent: () -> Bool,
     same: (Handle, Handle) -> Bool, press: (Handle) -> Bool
 ) -> String? {
     guard let (button, method) = resolve(), stillMatched(),
-          let (last, how) = resolve(), how == method, same(button, last), press(last) else { return nil }
+          let (last, how) = resolve(), how == method, same(button, last),
+          stillPresent(), press(last) else { return nil }
     return how
 }
 
@@ -375,7 +376,7 @@ func navigate<Handle>(
     surfaces: @escaping () -> [Surface<Handle>]?,
     open: () -> Bool?,
     read: @escaping (Surface<Handle>) -> [Row]?,
-    close: (Surface<Handle>, () -> Bool) -> String?,
+    close: (Surface<Handle>, () -> Bool, () -> Bool) -> String?,
     wait: (Double) -> Void
 ) -> NavigationResult {
     var result = NavigationResult()
@@ -413,16 +414,20 @@ func navigate<Handle>(
         result.error = "Unexpected surface or missing controls. Stopped without closing anything"
         return result
     }
-    func stillMatched() -> Bool {
-        guard let now = surfaces(), let check = singleNew(now) else { return false }
-        guard same(candidate.element, check.element), candidate.root == check.root,
-              let current = read(check), current.first == check.root else { return false }
-        // A sheet can appear while the controls are being read. The original
-        // project and this exact surface must still be the only pair.
-        guard identity.accepts(current), let after = surfaces(), let retained = singleNew(after) else { return false }
-        return same(candidate.element, retained.element) && candidate.root == retained.root
+    func retainedSurface() -> Surface<Handle>? {
+        guard let now = surfaces(), let check = singleNew(now),
+              same(candidate.element, check.element), candidate.root == check.root else { return nil }
+        return check
     }
-    guard stillMatched(), let action = close(candidate, stillMatched) else {
+    // Another sheet can appear during either the control traversal or the
+    // final button lookup. Repeat only the window census after each.
+    func stillPresent() -> Bool { retainedSurface() != nil }
+    func stillMatched() -> Bool {
+        guard let check = retainedSurface(), let current = read(check),
+              current.first == check.root, identity.accepts(current) else { return false }
+        return stillPresent()
+    }
+    guard stillMatched(), let action = close(candidate, stillMatched, stillPresent) else {
         result.error = "Cannot safely close the identified surface"
         return result
     }

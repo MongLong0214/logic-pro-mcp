@@ -180,7 +180,7 @@ func ownedButton(_ button: AXUIElement, on root: AXUIElement) -> Bool {
 }
 
 func closeSurface(_ target: AXSurface, stillMatched: () -> Bool,
-                  permitted: (AXUIElement) -> Bool) -> String? {
+                  stillPresent: () -> Bool, permitted: (AXUIElement) -> Bool) -> String? {
     let root = target.element
     func resolve() -> (AXUIElement, String)? {
         dismissal(identifier: target.root.identifier, same: { CFEqual($0, $1) },
@@ -195,7 +195,7 @@ func closeSurface(_ target: AXSurface, stillMatched: () -> Bool,
         guard stillMatched() else { return false }
         identity.confirm(app)
         return app.isActive && LogicProbeIdentity.isFixture(project)
-    }, same: { CFEqual($0, $1) }, press: { button in
+    }, stillPresent: stillPresent, same: { CFEqual($0, $1) }, press: { button in
         app.isActive && AXUIElementPerformAction(button, kAXPressAction as CFString) == .success
     }) else { return nil }
     return "\(method)(\(target.root.role))"
@@ -294,8 +294,8 @@ let result = navigate(expecting: spec.identity, same: { CFEqual($0, $1) },
 }, read: { surface in
     readSurface(surface, depth: spec.depth, role: role, children: children,
                 identifier: traversalIdentifier, attr: attr, actions: &actions)
-}, close: { surface, recheck in
-    closeSurface(surface, stillMatched: recheck) { button in
+}, close: { surface, recheck, stillPresent in
+    closeSurface(surface, stillMatched: recheck, stillPresent: stillPresent) { button in
         actions.permits(button, same: { CFEqual($0, $1) })
     }
 }, wait: Thread.sleep(forTimeInterval:))
