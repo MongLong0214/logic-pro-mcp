@@ -134,9 +134,9 @@ class ListTests(unittest.TestCase):
         project.mkdir()
         self.ax = DedicatedList(project)
 
-    def capture(self, path=None):
+    def capture(self, path=None, **options):
         with patch.object(probe.cb, "cfstring", return_value=1):
-            return probe.observe(self.ax, path or self.ax.project)
+            return probe.observe(self.ax, path or self.ax.project, **options)
 
     def test_full_name_and_project_alias_are_accepted(self):
         self.ax.name = "Sam’s Keys"
@@ -246,6 +246,42 @@ class ListTests(unittest.TestCase):
         self.ax.bad_flag = True
         with self.assertRaises(RuntimeError):
             self.capture()
+
+    def test_unknown_flags_are_explicit_and_opt_in(self):
+        original = self.ax.elements
+
+        def elements(item, key):
+            if item in ("r0c0", "r3c1") and key == "AXChildren":
+                return {"status": -25200, "elements": None}
+            return original(item, key)
+
+        self.ax.elements = elements
+        with self.assertRaises(RuntimeError):
+            self.capture()
+        result = self.capture(allow_unknown_flags=True)
+        self.assertTrue(result["partial"])
+        self.assertEqual(result["first"], result["second"])
+        rows = result["first"]["events"]
+        self.assertEqual(rows[0]["lock"], {"unknown": True, "status": -25200})
+        self.assertEqual(rows[3]["mute"], rows[0]["lock"])
+        self.assertIsNone(rows[0]["mute"])
+        self.assertEqual([e["raw"] for e in rows], [90] * 4)
+
+    def test_partial_mode_still_rejects_drift_and_other_read_failures(self):
+        for cell, status, passes in [("r0c0", -25200, (1,)), ("r1c1", -25204, (1, 2)),
+                                     ("r2c6", -25200, (1, 2)), ("r0c0", 0, (1, 2))]:
+            with self.subTest(cell=cell, status=status, passes=passes):
+                self.ax = DedicatedList(self.ax.project)
+                original = self.ax.elements
+
+                def elements(item, key):
+                    if item == cell and key == "AXChildren" and self.ax.epoch in passes:
+                        return {"status": status, "elements": None}
+                    return original(item, key)
+
+                self.ax.elements = elements
+                with self.assertRaises(RuntimeError):
+                    self.capture(allow_unknown_flags=True)
 
     def test_duplicate_header_handle_does_not_establish_track_four(self):
         self.ax.same = lambda a, b: a == b or {a, b} == {"h1", "h2"}

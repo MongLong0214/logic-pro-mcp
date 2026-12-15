@@ -4,7 +4,10 @@
 On the four-track fixture, select the fourth track and show its Volume lane
 in Read mode. Open the dedicated list using the assigned key command.
 This observer does not open windows, edit points or change track selection.
+Use --allow-unknown-flags only to diagnose the six data columns. A partial
+result cannot establish whether the events are locked or muted.
 """
+import argparse
 import ctypes
 import json
 import os
@@ -61,7 +64,7 @@ def slider(role, raw, display):
     return int(raw)
 
 
-def observe(ax, project):
+def observe(ax, project, *, allow_unknown_flags=False):
     def value(e, key):
         answer = ax.value(e, key)
         require(answer["status"] in (cb.AX_SUCCESS, *cb.AX_ANSWERS), f"Unreadable {key}")
@@ -145,7 +148,12 @@ def observe(ax, project):
         return only(names, "track name field")
 
     def flag(cell):
-        items = children(cell)
+        answer = ax.elements(cell, "AXChildren")
+        # On the dedicated list even a separate child-count query can
+        # return kAXErrorFailure. Unknown must remain distinct from empty.
+        if allow_unknown_flags and answer["status"] == -25200 and answer["elements"] is None:
+            return {"unknown": True, "status": answer["status"]}
+        items = array(answer)
         if not items:
             return None
         item = only(items, "event flag")
@@ -234,17 +242,25 @@ def observe(ax, project):
     require([row["position"] for row in first["events"]] == expected
             and all((row["channel"], row["number"], row["raw"]) == (1, 7, 90) for row in first["events"]),
             "Expected the four original Volume events")
-    return {"first": first, "second": second}
+    result = {"first": first, "second": second}
+    if allow_unknown_flags:
+        result["partial"] = any((row[field] or {}).get("unknown", False)
+                                for row in first["events"] for field in ("lock", "mute"))
+    return result
 
 
 if __name__ == "__main__":
     from AppKit import NSRunningApplication
 
-    project = pathlib.Path(sys.argv[1]).resolve(strict=True)
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("project", type=pathlib.Path)
+    parser.add_argument("--allow-unknown-flags", action="store_true")
+    args = parser.parse_args()
+    project = args.project.resolve(strict=True)
     require(project.is_dir() and project.suffix == ".logicx", "Expected a saved project copy")
     app = only(NSRunningApplication.runningApplicationsWithBundleIdentifier_("com.apple.logic10"), "Logic")
     client = cb.AX(app.processIdentifier())
     try:
-        print(json.dumps(observe(client, project), ensure_ascii=False))
+        print(json.dumps(observe(client, project, allow_unknown_flags=args.allow_unknown_flags), ensure_ascii=False))
     finally:
         client.close()
