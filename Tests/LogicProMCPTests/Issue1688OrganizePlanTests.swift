@@ -62,6 +62,28 @@ struct Issue1688OrganizePlanTests {
         #expect(steps.compactMap { $0["member_refs"] as? [String] } == [["trk_1", "trk_2"]])
     }
 
+    @Test func compoundInstrumentNamesKeepIndependentEvidence() throws {
+        for (name, group) in [("Double_Bass02.wav", SessionOrganizePlanner.Group.orchestral),
+                              ("BASS DRUM2", .drums), ("Bass Guitar", .bass),
+                              ("Bass Clarinet", .orchestral)] {
+            let result = SessionOrganizePlanner.classify(name: name, type: .audio)
+            #expect(result.group == group)
+            #expect(result.signal == .nameKeyword)
+        }
+        for name in ["Double Bass Bass", "Bass Drum Piano", "Bass / Guitar", "Bass Guitar ドラム",
+                     "Bass Drum Bass Guitar", "Double Bass Drum"] {
+            #expect(SessionOrganizePlanner.classify(name: name, type: .audio).signal == .none)
+        }
+        let plan = SessionOrganizePlanner.plan(snapshotID: "s", projectRef: nil,
+            inputs: [input(0, "Bass Drum"), input(1, "Kick"), input(2, "Double Bass"), input(3, "Cello")],
+            overrides: [], stackKind: .folder)
+        let steps = try #require(plan["steps"] as? [[String: Any]])
+        #expect(steps.compactMap { $0["color"] as? String } == ["yellow", "yellow", "brown", "brown"])
+        #expect(steps.compactMap { $0["member_refs"] as? [String] } ==
+                [["trk_0", "trk_1"], ["trk_2", "trk_3"]])
+        #expect(!steps.contains { $0["kind"] as? String == "move" })
+    }
+
     @Test("French drum names require adjacent words and preserve competing instrument evidence")
     func frenchDrumPhrases() throws {
         for name in ["Grosse", "Grosse2", "Grosse prise caisse", "Caisse", "Claire", "Caisse claire Piano"] {
@@ -560,8 +582,10 @@ struct Issue1688OrganizePlanTests {
         let s = try await Self.labelledInspection(count: trackCount)
         try #require(s.refs.count == trackCount)
         // The deadline applies to changed names, even on a larger rail.
-        let targets = s.refs.suffix(count)
-        let overrides: [Value] = targets.enumerated().map { index, ref in
+        // Spread partial changes across the rail and supply them backwards.
+        // Execution and recovery must still follow the physical preview order.
+        let targets = (0..<count).map { s.refs[$0 * (trackCount - 1) / max(1, count - 1)] }
+        let overrides: [Value] = targets.enumerated().reversed().map { index, ref in
             .object(["target_ref": .string(ref), "name": .string("Kick \(index)")])
         }
         let result = await FeatureFlags.withAdr002TargetRefForTests(true) {
@@ -637,6 +661,35 @@ struct Issue1688OrganizePlanTests {
         #expect(compiled.compactMap { $0.params["name"]?.stringValue } == steps.compactMap {
             ($0["after"] as? [String: Any])?["name"] as? String
         })
+
+        let interrupt = trackCount > count
+        let executor = RenameExecutor("complete")
+        let outcome = await saga.execute(retained.plan, executor: executor, cancellationRequested: {
+            guard interrupt else { return false }
+            return await executor.calls == 8
+        })
+        let stored = SagaWire.storedOutcome(plan: retained.plan, outcome: outcome)
+        let expectedStatuses = interrupt
+            ? Array(repeating: "recovered", count: 8) + Array(repeating: "not_run", count: count - 8)
+            : Array(repeating: "done", count: count)
+        for receipt in [stored.body, SagaWire.duplicateOutcome(stored).body] {
+            let body = try #require(sharedJSONObject(receipt))
+            let rows = try #require(body["rename_progress"] as? [[String: Any]])
+            #expect(rows.compactMap { $0["target_ref"] as? String } == targets)
+            #expect(rows.compactMap { $0["status"] as? String } == expectedStatuses)
+        }
+        let names = await executor.names
+        if interrupt {
+            #expect(Set(names.keys.map(\.rawValue)) == Set(targets.prefix(8)))
+            #expect(names.values.allSatisfy { $0.stringValue == "Duplicate" })
+            #expect(await executor.calls == 16)
+        } else {
+            #expect(await executor.calls == count)
+            for (index, step) in compiled.enumerated() {
+                let ref = try #require(step.targetRef)
+                #expect(names[ref]?.stringValue == "Kick \(index)")
+            }
+        }
     }
 
     private actor RenameExecutor: SagaStepExecutor {

@@ -133,22 +133,38 @@ enum SessionOrganizePlanner {
             return .init(group: .other, signal: .none)
         }
         let lowered = cleaned.lowercased()
-        let tokens = lowered.split(whereSeparator: { !$0.isLetter && !$0.isNumber }).map(String.init)
+        let tokens = lowered.split(whereSeparator: { !$0.isLetter && !$0.isNumber })
         // A token such as "kick2" still names a kick: compare with trailing digits removed too.
         let wordsInOrder = tokens.map { token -> String in
             let stem = String(token.reversed().drop(while: { $0.isNumber }).reversed())
-            return stem.isEmpty ? token : stem
+            return stem.isEmpty ? String(token) : stem
         }
-        let stems = Set(wordsInOrder).union(tokens)
-        // A cross-group conflict is ambiguous regardless of keyword order or script.
-        // Multiple names for the same group still corroborate one classification.
+        // Consume only the words in a compound name. A separate occurrence
+        // of the same word can still contradict it, as in "Double Bass Bass".
         var matches = Set<Group>()
-        // "Grosse" also modifies unrelated instruments. Only the complete
-        // drum phrases contribute a match, alongside any competing keywords.
-        for (first, second) in zip(wordsInOrder, wordsInOrder.dropFirst()) {
-            if (first == "grosse" && second == "caisse") || (first == "caisse" && second == "claire") {
+        var compoundWords = Set<Int>()
+        for i in tokens.indices.dropLast() {
+            let first = tokens[i], second = wordsInOrder[i + 1]
+            // Keep the existing hyphenated French drum names. A separator
+            // such as "/" between bass and guitar can list two instruments.
+            if (wordsInOrder[i] == "grosse" && second == "caisse") || (wordsInOrder[i] == "caisse" && second == "claire") {
                 matches.insert(.drums)
+                continue
             }
+            guard lowered[first.endIndex..<tokens[i + 1].startIndex] == " " else { continue }
+            switch (first, second) {
+            case ("double", "bass"), ("bass", "clarinet"): matches.insert(.orchestral)
+            case ("bass", "drum"): matches.insert(.drums)
+            case ("bass", "guitar"): matches.insert(.bass)
+            default: continue
+            }
+            compoundWords.insert(i)
+            compoundWords.insert(i + 1)
+        }
+        var stems = Set<String>()
+        for i in tokens.indices where !compoundWords.contains(i) {
+            stems.insert(String(tokens[i]))
+            stems.insert(wordsInOrder[i])
         }
         for (group, words) in tokenKeywords where !words.isDisjoint(with: stems) {
             matches.insert(group)
