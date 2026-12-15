@@ -128,3 +128,48 @@ class SelectionTests(unittest.TestCase):
             pin_controls(root,False)
             with self.assertRaises(ValueError):
                 pin_controls(root,True)
+
+    def test_resume_keeps_same_take_after_interruption(self):
+        from types import SimpleNamespace
+        from unittest.mock import patch
+        import numpy as np
+        from stock_eval import validate
+        with tempfile.TemporaryDirectory() as folder:
+            args = SimpleNamespace(out=Path(folder),native=None,fx=None,peaq=False)
+            line = dict(role='bass',rows=[[0,960,48,90]])
+            score = dict(clock=dict(meter=4,tempi=[500000]*3,starts=[0,2,4,6]))
+            panel = SimpleNamespace(items=[dict(hash='a')],bars=lambda role:[portion(line,score,0)],
+                                    samples=lambda *args:[np.zeros(44100)])
+            fit = dict(lag=0,gain=0,params=[0,0,0])
+            rank = dict(first=0,baseline=0,allRows={0:fit})
+            row = dict(d0=1.,mean=1.,quiet=False,passed=False,tolerance=False)
+            def run():
+                return validate(args,panel,score,line,np.zeros(132300),rank,{})
+            first = [np.full(44100,.25,dtype='<f4')]*3
+            with patch('stock_eval.optimize',return_value=(fit,[])), \
+                 patch('stock_eval.render',return_value=first) as renderer, \
+                 patch('stock_eval.checks',side_effect=[[row]*3,[row]*3,InterruptedError()]):
+                with self.assertRaises(InterruptedError):
+                    run()
+                renderer.assert_called_once()
+            with patch('stock_eval.optimize',return_value=(fit,[])), \
+                 patch('stock_eval.render',side_effect=AssertionError('rendered a new take')), \
+                 patch('stock_eval.checks',return_value=[row]*3):
+                run()
+            for mode in ['baseline','dry','optimized']:
+                np.testing.assert_array_equal(np.load(args.out/f'bass-{mode}.npy'),np.concatenate(first))
+
+    def test_changed_take_rejected_even_at_same_size(self):
+        from types import SimpleNamespace
+        from unittest.mock import patch
+        import numpy as np
+        from stock_eval import validation_take
+        with tempfile.TemporaryDirectory() as folder:
+            args = SimpleNamespace(out=Path(folder))
+            def load():
+                return validation_take(args,dict(hash='preset'),[dict(frames=4)],{},'bass',1)
+            with patch('stock_eval.render',return_value=[np.ones(4)]):
+                load()
+            (args.out/'bass-1-take.pcm').write_bytes(bytes(16))
+            with self.assertRaisesRegex(ValueError,'changed input'):
+                load()

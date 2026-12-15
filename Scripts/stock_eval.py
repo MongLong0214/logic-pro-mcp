@@ -1,5 +1,6 @@
 """Compare stock candidates after freezing calibration. Keep hold-out audio out of search."""
 import hashlib
+import io
 import itertools
 import multiprocessing as mp
 from concurrent.futures import ProcessPoolExecutor
@@ -11,7 +12,7 @@ import numpy as np
 from scipy.stats import spearmanr
 import soundfile as sf
 
-from rank_stock import write, sha
+from rank_stock import publish, write, sha
 from stock_trials import (Panel, read, fit, scores, recurrence, note_spans, audio, cuts, level,
                           render, effects, portion, index_samples)
 from stock_distance import decision, residual, inspect_bar, shift, lufs, align, calibration
@@ -179,6 +180,22 @@ def summary(rows, held, base):
                 fraction=sum(r['passed'] for r in rows)/len(rows), bars=len(rows))
 
 
+def validation_take(args, item, trials, index, role, preset):
+    """Retain the same sampler performance for dry and processed comparisons."""
+    path = args.out/f'{role}-{preset}-take.pcm'
+    if path.exists():
+        data = path.read_bytes()
+    else:
+        bars = render(args,item,trials,index)
+        data = np.concatenate(bars).astype('<f4',copy=False).tobytes()
+        publish(path,data)
+    sizes = [t['frames'] for t in trials]
+    if len(data) != 4*sum(sizes):
+        raise ValueError('invalid validation take size')
+    write(path.with_suffix('.json'),dict(preset=item['hash'],frames=sizes,sha=sha(data)))
+    return np.split(np.frombuffer(data,dtype='<f4'),np.cumsum(sizes)[:-1])
+
+
 def validate(args, panel, score, line, stem, ranking, index):
     role = line['role']
     search = panel.bars(role)
@@ -209,7 +226,7 @@ def validate(args, panel, score, line, stem, ranking, index):
         write(args.out/f'{role}-native.json',rows['native'])
     for name,i in settings.items():
         if i not in renders:
-            renders[i] = render(args,panel.items[i],allbars,index)
+            renders[i] = validation_take(args,panel.items[i],allbars,index,role,i)
         params = fitted[name]
         raw = effects(args.fx,renders[i],params.get('params',(0,0,0)))
         candidate = [shift(y.astype(float),params['lag'])*10**(params['gain']/20) for y in raw]
@@ -218,7 +235,9 @@ def validate(args, panel, score, line, stem, ranking, index):
             start = round(t['start']*22050)
             dst = track[start:start+len(y)]
             dst[:] = y[:len(dst)]
-        np.save(args.out/f'{role}-{name}.npy',track)
+        encoded = io.BytesIO()
+        np.save(encoded,track,allow_pickle=False)
+        publish(args.out/f'{role}-{name}.npy',encoded.getvalue())
         rows[name] = checks(list(zip(targets,candidate)),notes,args.peaq)
         write(args.out/f'{role}-{name}.json',rows[name])
     default = rows.get('native',rows['baseline'])

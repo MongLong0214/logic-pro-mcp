@@ -20,12 +20,23 @@ def sha(data):
     return hashlib.sha256(data).hexdigest()
 
 
-def write(p, obj):
-    data = json.dumps(obj, sort_keys=True, ensure_ascii=False, allow_nan=False).encode()
-    if p.exists() and p.read_bytes() != data:
-        raise ValueError(f"changed input or result: {p.name}")
+def publish(p, data):
+    """Expose only complete files, without replacing an earlier observation."""
     if not p.exists():
-        p.write_bytes(data)
+        with tempfile.NamedTemporaryFile(dir=p.parent) as tmp:
+            tmp.write(data)
+            tmp.flush()
+            try:
+                os.link(tmp.name, p)
+                return
+            except FileExistsError:
+                pass
+    if p.read_bytes() != data:
+        raise ValueError(f"changed input or result: {p.name}")
+
+
+def write(p, obj):
+    publish(p, json.dumps(obj, sort_keys=True, ensure_ascii=False, allow_nan=False).encode())
 
 
 def family(path):
