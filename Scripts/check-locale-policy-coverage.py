@@ -75,7 +75,7 @@ _DIRECT = re.compile(
     rf"|\bAXLocalePolicy\s*\.\s*(?:{'|'.join(_MENU_TITLES)})"
     r"\s*\.\s*(?:containsAny|labels\s*\.\s*(?:contains|(?:first|last)(?:Index)?|filter))\s*[({]"
 )
-_LOOKUP = re.compile(r"\b(?:findDescendant|findMenuItem|menuItem(?:Read)?)\s*\(")
+_LOOKUP = re.compile(r"\b(SemanticSelector|matches|findDescendant|findMenuItem|menuItem(?:Read)?)\s*\(")
 # A role or path must qualify the lookup itself. Fields inside a metadata
 # dictionary or closure never count, even when their names happen to match.
 _MEMBER = r"(?!nil\b|none\b|false\b)[^\W\d]\w*(?:\s*\.\s*(?!none\b)\w+)*"
@@ -103,6 +103,22 @@ def lookup_arguments(code, start):
         elif char in ')]}':
             depth -= 1
     yield code[start:].strip()
+
+
+def lookup_is_scoped(call, args):
+    # The ancestor of a selector and the selected element can have different roles.
+    # Require the role on the element whose localized label is being matched.
+    if call == "SemanticSelector":
+        if any(re.search(r"AXLocalePolicy\s*\.\s*slider(?:Pan|Volume)Hint\b", arg) for arg in args):
+            return any(re.fullmatch(r"requiredRole\s*:\s*kAXSliderRole\s+as\s+String", arg) for arg in args)
+    if call == "matches":
+        for arg in args:
+            label = re.fullmatch(r"labels\s*:\s*AXLocalePolicy\s*\.\s*(\w+)", arg)
+            if label and label[1] in ("applicationMenuBarItem", "controlSurfacesMenuItem",
+                                      "controlSurfaceSetupMenuItem", "controlSurfaceSettingsMenuItem"):
+                role = "kAXMenuBarItemRole" if label[1] == "applicationMenuBarItem" else "kAXMenuItemRole"
+                return any(re.fullmatch(rf"role\s*:\s*{role}\s+as\s+String", value) for value in args)
+    return any(rule.fullmatch(arg) for arg in args for rule in (_SCOPE, _PATH, _PARENT_PATH))
 
 
 def normalized(value):
@@ -254,7 +270,7 @@ def source_problems(source, labels):
             args = list(lookup_arguments(code, match.end()))
             if not any(_MENU_REF.search(arg) for arg in args):
                 continue
-            if any(rule.fullmatch(arg) for arg in args for rule in (_SCOPE, _PATH, _PARENT_PATH)):
+            if lookup_is_scoped(match[1], args):
                 continue
             number = source.count("\n", 0, start) + code.count("\n", 0, match.start()) + 1
             problems.append(f"{number}: menu lookup needs an owning path or AX role: {match.group()}{', '.join(args)})")
