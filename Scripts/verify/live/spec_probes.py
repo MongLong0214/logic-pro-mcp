@@ -349,7 +349,7 @@ def _product_routing(body: dict, rows: dict) -> dict:
     if not isinstance(strips, list) or not strips:
         raise Unreadable("routing_slots: logic://mixer has no strip array")
     inputs, outputs, send_counts, occupied = [], [], [], []
-    occupied_states = {"occupied_unknown_destination", "occupied_known_destination"}
+    states_allowed = {"observed_empty", "occupied_unknown_destination", "occupied_known_destination"}
     for index, strip in enumerate(strips):
         if (not isinstance(strip, dict) or type(strip.get("trackIndex")) is not int
                 or strip["trackIndex"] != index):
@@ -361,11 +361,18 @@ def _product_routing(body: dict, rows: dict) -> dict:
         for ordinal, slot in enumerate(slots):
             if (not isinstance(slot, dict) or type(slot.get("ordinal")) is not int
                     or slot["ordinal"] != ordinal or not isinstance(slot.get("state"), str)
-                    or slot.get("state") not in occupied_states | {"observed_empty"}):
+                    or slot.get("state") not in states_allowed):
                 raise Unreadable(f"routing_slots: logic://mixer strip {index} has an unreadable send slot")
+            # A raw AX poll has no checked menu witness. A display can accompany occupancy
+            # without establishing an endpoint, even when the graph contains no Send edge.
+            if (slot["state"] == "occupied_known_destination"
+                    or slot.get("checked_destination") is not None
+                    or slot.get("destination_source") is not None):
+                raise Unreadable(
+                    f"routing_slots: strip {index} Send {ordinal} claims a destination witness")
             states.append(slot["state"])
         send_counts.append(len(slots))
-        if any(state in occupied_states for state in states):
+        if "occupied_unknown_destination" in states:
             occupied.append(index)
         input_label = strip.get("input")
         input_observation = strip.get("input_observation")

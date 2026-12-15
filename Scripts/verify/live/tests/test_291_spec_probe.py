@@ -171,6 +171,20 @@ class RoutingSpecProbeTests(PinnedRoutingRowsTestCase):
             with self.assertRaisesRegex(spec_probes.Unreadable, "topology"):
                 spec_probes.routing_slots(ctx)
 
+    def test_raw_mixer_cannot_upgrade_occupancy_to_a_destination(self):
+        session = MixerSession([], product_run=routing_run(occupied={1}))
+        body = json.loads(session.read(spec_probes.MIXER_STATE, 1))
+        slot = body["strips"][1]["send_slots"][0]
+        slot["destination_display"] = "Bus 17"
+        self.assertEqual(spec_probes._product_routing(body, APPLE_ROWS)["occupied_strips"], [1])
+        for claim in ({"state": "occupied_known_destination"},
+                      {"checked_destination": "bus:17"},
+                      {"destination_source": "checked_menu"},
+                      {"state": "observed_empty", "checked_destination": "bus:17"}):
+            with self.subTest(claim=claim), mock.patch.dict(slot, claim):
+                with self.assertRaisesRegex(spec_probes.Unreadable, "destination witness"):
+                    spec_probes._product_routing(body, APPLE_ROWS)
+
     def test_product_requires_integer_strip_and_send_positions(self):
         for key in ("trackIndex", "ordinal"):
             for value in (False, 0.0):
