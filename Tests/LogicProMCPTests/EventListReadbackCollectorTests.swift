@@ -852,25 +852,34 @@ import Testing
     }
 
     @Test(arguments: [false, true])
-    func competingWorkspaceOrVirtualizedPopulationCannotMintAnOwner(hollow: Bool) throws {
-        for id in [5013, 5014, 5020] {
+    func competingWorkspaceCannotMintAnOwner(hollow: Bool) throws {
+        let f = try Self.arrangeFixture(hollow: hollow)
+        let b = f.builder
+        let extra = b.element(5020)
+        b.setNamedContainer(extra, role: kAXGroupRole, description: "Tracks contents",
+                            x: 10, y: 200, width: 80, height: 40)
+        let window = b.element(2)
+        b.setChildren(window, b.makeAXRuntime().children(window) + [extra])
+        let runtime = b.makeLogicRuntime(appElement: f.app)
+        #expect(throws: SelectedRegionEventListReader.Refusal.selectionUnreadable) {
+            _ = try SelectedRegionEventListReader.readProduction(runtime: runtime)
+        }
+        #expect(b.setCalls.isEmpty)
+    }
+
+    @Test(arguments: [false, true])
+    func enabledOrMalformedScrollbarsCannotMintAnOwner(hollow: Bool) throws {
+        let faults: [(Int, String, Any)] = [
+            (5013, kAXEnabledAttribute, true), (5014, kAXEnabledAttribute, true),
+            (5013, kAXEnabledAttribute, 0), (5014, kAXEnabledAttribute, 0),
+            (5013, kAXValueAttribute, false), (5014, kAXValueAttribute, true),
+        ]
+        for (id, key, value) in faults {
             let f = try Self.arrangeFixture(hollow: hollow)
             let b = f.builder
-            if id == 5020 {
-                let extra = b.element(id)
-                b.setNamedContainer(extra, role: kAXGroupRole, description: "Tracks contents",
-                                    x: 10, y: 200, width: 80, height: 40)
-                let window = b.element(2)
-                b.setChildren(window, b.makeAXRuntime().children(window) + [extra])
-            } else {
-                b.setAttribute(b.element(id), kAXEnabledAttribute as String, true)
-            }
+            b.setAttribute(b.element(id), key, value)
             let runtime = b.makeLogicRuntime(appElement: f.app)
-            if id == 5020 {
-                #expect(throws: SelectedRegionEventListReader.Refusal.selectionUnreadable) {
-                    _ = try SelectedRegionEventListReader.readProduction(runtime: runtime)
-                }
-            } else if hollow {
+            if hollow {
                 let failure = try #require(throws: SelectedRegionEventListReader.ReadAttemptFailure.self) {
                     _ = try SelectedRegionEventListReader.readProduction(runtime: runtime)
                 }
@@ -1386,7 +1395,7 @@ import Testing
 
     /// MIDI-302-03: "no region selected" is a claim about the whole population, so it needs the
     /// same hidden-track and single-page proof as an owner.
-    @Test(arguments: ["hiddenTracks", "scrollable"])
+    @Test(arguments: ["hiddenTracks", "scrollable", "numericEnabled", "booleanPosition"])
     func emptySelectionNeedsTheWholePopulation(gap: String) throws {
         let f = try Self.arrangeFixture()
         let b = f.builder
@@ -1396,9 +1405,11 @@ import Testing
         #expect(throws: SelectedRegionEventListReader.Refusal.noRegionSelected) {
             _ = try SelectedRegionEventListReader.readProduction(runtime: runtime)
         }
-        if gap == "hiddenTracks" {
-            b.setAttribute(b.element(5010), kAXValueAttribute as String, 0)
-        } else {
+        switch gap {
+        case "hiddenTracks": b.setAttribute(b.element(5010), kAXValueAttribute as String, 0)
+        case "numericEnabled": b.setAttribute(b.element(5013), kAXEnabledAttribute as String, 0)
+        case "booleanPosition": b.setAttribute(b.element(5014), kAXValueAttribute as String, false)
+        default:
             b.setAttribute(b.element(5013), kAXEnabledAttribute as String, true)
         }
         #expect(throws: SelectedRegionEventListReader.Refusal.selectionScopeIncomplete) {

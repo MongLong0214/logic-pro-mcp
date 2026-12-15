@@ -257,7 +257,7 @@ struct SelectedMIDIRegion {
         }
         func disabled(_ bar: AXUIElement) -> Bool {
             guard let enabled: NSNumber = AXHelpers.getAttribute(bar, kAXEnabledAttribute, runtime: ax) else { return false }
-            return enabled == 0
+            return CFGetTypeID(enabled) == CFBooleanGetTypeID() && !enabled.boolValue
         }
         guard let rail = AXLogicProElements.uniqueTrackHeaderRail(in: window, runtime: runtime),
               case .success(let rows) = AXHelpers.childrenResult(rail, runtime: ax),
@@ -284,7 +284,7 @@ struct SelectedMIDIRegion {
                   let orientation: String = AXHelpers.getAttribute(bar, kAXOrientationAttribute, runtime: ax),
                   axes.insert(orientation).inserted, disabled(bar),
                   let value: NSNumber = AXHelpers.getAttribute(bar, kAXValueAttribute, runtime: ax),
-                  value == 0 || value == 1,
+                  CFGetTypeID(value) == CFNumberGetTypeID(), value == 0 || value == 1,
                   // The deciding state again after the value read; the lists are renewed later.
                   disabled(bar) else { return false }
         }
