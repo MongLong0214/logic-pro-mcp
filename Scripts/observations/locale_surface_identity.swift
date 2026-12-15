@@ -235,7 +235,7 @@ func invokeMenu<Handle>(
     pick: Bool, resolve: () -> [Handle]?, same: (Handle, Handle) -> Bool,
     popups: () -> Set<Int>?, submenu: (Handle) -> Handle?,
     press: (Handle) -> Bool, dismiss: (Handle) -> Bool,
-    choose: (Handle, Bool) -> Bool, wait: () -> Void
+    readyToChoose: () -> Bool, choose: (Handle, Bool) -> Bool, wait: () -> Void
 ) -> Bool? {
     guard popups()?.isEmpty == true else { return nil }
     guard let chain = resolve(), let leaf = chain.last, !pick || chain.count == 3 else { return false }
@@ -274,7 +274,12 @@ func invokeMenu<Handle>(
             guard let current = resolve(), current.elementsEqual(chain, by: same) else { return restore() }
         }
     }
-    guard popups() == Set(owned.map(\.number)), choose(leaf, pick) else { return restore() }
+    // Readiness can outlive the original path. Repeat the same selector and
+    // shortcut checks for direct presses as well as picks in open menus.
+    let expected = Set(owned.map(\.number))
+    guard popups() == expected, readyToChoose(),
+          let current = resolve(), current.elementsEqual(chain, by: same),
+          popups() == expected, choose(leaf, pick) else { return restore() }
     for _ in 0..<12 {
         wait()
         guard let now = popups() else { return nil }

@@ -230,7 +230,7 @@ struct LocaleProbeTests {
                 trace.append("dismiss \(n)")
                 if fault != "failed cancel" { active.remove(n) }
                 return true
-            }, choose: { n, pick in
+            }, readyToChoose: { true }, choose: { n, pick in
                 guard fault != "unavailable" else { return false }
                 trace.append(pick ? "pick \(n)" : "press \(n)")
                 if fault == "none" { active.removeAll() }
@@ -247,6 +247,25 @@ struct LocaleProbeTests {
             case "stuck pick": precondition(picked == false && active.isEmpty && trace.suffix(2) == ["dismiss 2", "dismiss 1"])
             case "failed cancel": precondition(picked == nil && trace.last == "dismiss 2")
             default: precondition(picked == nil && !trace.contains(where: { $0.hasPrefix("dismiss") }))
+            }
+        }
+        for pick in [false, true] {
+            for replacement: [Int]? in [nil, [1, 2, 4], [1, 4, 3]] {
+                var active = Set<Int>()
+                var resolved = false, changed = false, chosen = false
+                var dismissed = [Int]()
+                let result = invokeMenu(pick: pick, resolve: {
+                    resolved = true
+                    return changed ? replacement : [1, 2, 3]
+                }, same: ==, popups: {
+                    // The command changes after path resolution, while checking the popup set.
+                    if resolved && active.count == (pick ? 2 : 0) { changed = true }
+                    return active
+                }, submenu: { $0 }, press: { active.insert($0); return true },
+                dismiss: { dismissed.append($0); active.remove($0); return true },
+                readyToChoose: { true }, choose: { _, _ in chosen = true; return true }, wait: {})
+                precondition(changed && !chosen && result == false)
+                precondition(dismissed == (pick ? [2, 1] : []) && active.isEmpty)
             }
         }
         func button(_ id: String?, cancel: Int? = nil, close: Int? = nil, owned: Bool = true,

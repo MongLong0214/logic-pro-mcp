@@ -242,7 +242,7 @@ func openCommand(_ command: Spec.Open) -> Bool? {
         ready() && AXUIElementPerformAction(item, kAXPressAction as CFString) == .success
     }, dismiss: { menu in
         ready() && AXUIElementPerformAction(menu, kAXCancelAction as CFString) == .success
-    }, choose: { leaf, pick in
+    }, readyToChoose: ready, choose: { leaf, pick in
         guard role(leaf) == "AXMenuItem", let contents = children(leaf), contents.isEmpty,
               attr(leaf, kAXEnabledAttribute as String) as? Bool == true, ready() else { return false }
         let action = pick ? "AXPick" : kAXPressAction as String
