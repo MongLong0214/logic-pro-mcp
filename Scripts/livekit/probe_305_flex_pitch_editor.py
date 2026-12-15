@@ -96,6 +96,8 @@ def observe(ax, project, region_name):
                 raise RuntimeError(f"Unreadable {kind} children at depth {depth}, "
                                    f"status {result['status']}, arrange={arrange}") from error
             attributes = () if arrange else tuple(attribute_names(ax, item))
+            if children is not None:
+                children = tuple(children)
             entries[path] = Node(item, kind, result["status"], children, attributes)
             if children is not None:
                 for index, child in enumerate(children):
@@ -147,6 +149,10 @@ def observe(ax, project, region_name):
         require(all(isinstance(name, str) and name.strip() for name in labels)
                 and labels.count(label) == 1, "Ambiguous track")
 
+        def audio_position(item):
+            position, marker, _ = (value(item, "AXHelp") or "").partition("오디오 리전")
+            return position.rstrip(" ,") if marker else None
+
         def region(entries, scope=None):
             candidates = []
             lane_labels = {}
@@ -164,18 +170,17 @@ def observe(ax, project, region_name):
                     continue
                 if value(node.item, "AXDescription") != region_name or value(node.item, "AXSelected") is not True:
                     continue
-                help_text = value(node.item, "AXHelp") or ""
-                position, marker, _ = help_text.partition("오디오 리전")
-                if not marker:
+                position = audio_position(node.item)
+                if position is None:
                     continue
                 status, parent = ax.copy(node.item, "AXParent")
                 require(status == 0 and parent and ax.same(parent, lane.item), "Region parent changed")
-                candidates.append((path, node, position.rstrip(" ,")))
+                candidates.append((path, node, position))
             return only(candidates, "selected audio region")
 
         source_path, source, source_position = region(tracks, contents)
         require(source_path[-2] == 0, "Unexpected source lane for track one")
-        source_lane = tracks[source_path[:-1]].item
+        source_lane = tracks[source_path[:-1]]
         path, clip, editor_position = region(tree)
         require(has_position(source_position) and source_position == editor_position,
                 "Missing or conflicting region positions")
@@ -190,13 +195,19 @@ def observe(ax, project, region_name):
         # without replacing either window or either region.
         # Detached regions can retain AXSelected. Check both sides of
         # each relationship after the control reads using the original lane.
-        for node, lane in ((source, source_lane), (clip, tree[path[:-1]].item)):
+        for node, lane in ((source, source_lane), (clip, tree[path[:-1]])):
             status, parent = ax.copy(node.item, "AXParent")
-            members = children_result(ax.elements(lane, "AXChildren"))
-            require(status == 0 and parent and ax.same(parent, lane) and members
-                    and sum(ax.same(node.item, child) for child in members) == 1,
+            members = children_result(ax.elements(lane.item, "AXChildren"))
+            require(status == 0 and parent and ax.same(parent, lane.item) and members
+                    and sum(ax.same(node.item, child) for child in members) == 1
+                    and len(members) == len(lane.children)
+                    and all(ax.same(a, b) for a, b in zip(members, lane.children)),
                     "Region attachment changed during editor observation")
-        for group, first_item in ((rail.item, selected[0]), (tracks[contents].item, source_lane)):
+            require(value(lane.item, "AXDescription") == label
+                    and value(node.item, "AXDescription") == region_name
+                    and audio_position(node.item) == source_position,
+                    "Region identity changed during editor observation")
+        for group, first_item in ((rail.item, selected[0]), (tracks[contents].item, source_lane.item)):
             members = children_result(ax.elements(group, "AXChildren"))
             require(members and ax.same(members[0], first_item)
                     and not any(ax.same(child, first_item) for child in members[1:]),
@@ -208,7 +219,7 @@ def observe(ax, project, region_name):
         current = check_windows()
         require(ax.same(arrange, current[0]) and ax.same(editor, current[1]), "Context changed")
         context = [arrange, editor, rail.item, tracks[contents].item, selected[0],
-                   source_lane, source.item, clip.item, mode, show]
+                   source_lane.item, source.item, clip.item, mode, show]
         readings = (label, source_position, path, show_value, mode_value)
         return context, readings, tree
 

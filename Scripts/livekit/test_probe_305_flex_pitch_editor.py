@@ -147,6 +147,30 @@ class EditorTests(unittest.TestCase):
                 with self.assertRaisesRegex(RuntimeError, "Changing editor"):
                     self.capture()
 
+    def test_late_region_changes_cannot_reuse_the_original_selection(self):
+        for region, lane in (("source", "lane"), ("clip", "detail")):
+            for change in ("twin", "position", "name", "lane"):
+                with self.subTest(region=region, change=change):
+                    self.ax = Fixture(self.ax.project)
+                    original = self.ax.value
+
+                    def read(item, key):
+                        result = original(item, key)
+                        if self.ax.reads["mode", "AXEnabled"] == 2:
+                            if change == "twin" and (item, key) == ("mode", "AXEnabled"):
+                                self.ax.nodes[lane].append("twin")
+                            if change == "position" and (item, key) == (region, "AXHelp"):
+                                result["value"] = result["value"].replace("12", "11")
+                            if change == "name" and (item, key) == (region, "AXDescription"):
+                                result["value"] = "Other"
+                            if change == "lane" and (item, key) == (lane, "AXDescription"):
+                                result["value"] = "track-two"
+                        return result
+
+                    self.ax.value = read
+                    with self.assertRaises(RuntimeError):
+                        self.capture()
+
     def test_stale_selection_cannot_hide_a_detached_region(self):
         for region, lane in (("source", "lane"), ("clip", "detail")):
             for drift in ("parent", "children", "duplicate"):
