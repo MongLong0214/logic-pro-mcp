@@ -160,6 +160,28 @@ class RoutingSpecProbeTests(PinnedRoutingRowsTestCase):
         self.assertEqual(got["outputs"][0], {"kind": "stereo_output"})
         self.assertEqual(got["inputs"][1], {"kind": "physical", "ports": [1]})
 
+    def test_probe_compares_each_send_on_the_same_strip(self):
+        independent = routing_run(occupied={1}, send_counts=[1, 2] + [1] * 19)
+        product = routing_run(occupied={1}, send_counts=[1, 2] + [1] * 19)
+        ctx = {"life": Sidecars(), "lproj": "en", "session": MixerSession([], product_run=product)}
+        with mock.patch.object(spec_probes.live_probes, "run", return_value=independent):
+            self.assertEqual(json.loads(spec_probes.routing_slots(ctx))["occupied_strips"], [1])
+            product["observation"]["strips"][1]["sends"].reverse()
+            ctx["session"] = MixerSession([], product_run=product)
+            with self.assertRaisesRegex(spec_probes.Unreadable, "topology"):
+                spec_probes.routing_slots(ctx)
+
+    def test_product_requires_integer_strip_and_send_positions(self):
+        for key in ("trackIndex", "ordinal"):
+            for value in (False, 0.0):
+                with self.subTest(key=key, value=value):
+                    body = json.loads(MixerSession([]).read(spec_probes.MIXER_STATE, 1))
+                    strip = body["strips"][0]
+                    target = strip if key == "trackIndex" else strip["send_slots"][0]
+                    target[key] = value
+                    with self.assertRaises(spec_probes.Unreadable):
+                        spec_probes._product_routing(body, APPLE_ROWS)
+
     def test_probe_refuses_an_incomplete_mixer_walk(self):
         with self.assertRaisesRegex(spec_probes.Unreadable, "read failure"):
             spec_probes.routing_slots_of(routing_run(failures=1), APPLE_ROWS)
