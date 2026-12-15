@@ -1433,9 +1433,10 @@ struct QualificationRunnerTests {
                 let result = QualificationTransport.validatedMixerReadProbeParams(
                     from: try JSONSerialization.data(withJSONObject: inspection)
                 )
-                #expect((result != nil) == admissible, "Coverage reasons: \(String(describing: reasons))")
                 if admissible {
-                    #expect(result?.count == rows.count)
+                    #expect(result?.count == rows.count, "Coverage reasons: \(String(describing: reasons))")
+                } else {
+                    #expect(result == nil, "Coverage reasons: \(String(describing: reasons))")
                 }
             }
         }
