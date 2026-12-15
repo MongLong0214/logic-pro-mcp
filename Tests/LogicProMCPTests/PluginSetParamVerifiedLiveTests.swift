@@ -1834,7 +1834,7 @@ private func stockEditorRequest() -> [String: String] {
     #expect(fixture.axActions.value.isEmpty)
 }
 
-@Test(arguments: ["manifest", "threshold", "limiter_on", "duplicate"])
+@Test(arguments: ["manifest", "threshold", "limiter_on", "duplicate", "controls_read"])
 func testIssue862CallerEditorIsNeverOwnedByAnOpenerThatOnlyRaisedIt(_ route: String) async throws {
     // Replay an appearance at each census up to the first slot press. The caller
     // retains ownership regardless of whether the opener tries a raise.
@@ -1843,7 +1843,7 @@ func testIssue862CallerEditorIsNeverOwnedByAnOpenerThatOnlyRaisedIt(_ route: Str
             pluginWindowPresent: false, openWindowOnSlotPress: true,
             pluginSlotNamesByTrack: route == "duplicate" ? [0: [0: "Compressor", 6: "Compressor"]] : [:],
             controlsViewRowLabel: "Limiter On",
-            controlsViewInitiallySelected: route == "manifest" || route == "limiter_on", viewSettleDelay: 0
+            controlsViewInitiallySelected: ["manifest", "limiter_on", "controls_read"].contains(route), viewSettleDelay: 0
         )
         let builder = fixture.builder
         builder.setAttribute(builder.element(1001), kAXDocumentAttribute as String,
@@ -1872,6 +1872,10 @@ func testIssue862CallerEditorIsNeverOwnedByAnOpenerThatOnlyRaisedIt(_ route: Str
             result = await AccessibilityChannel.defaultGetHostParameterManifest(
                 params: stockEditorRequest(), runtime: runtime
             )
+        } else if route == "controls_read" {
+            result = await AccessibilityChannel.defaultGetParamVerified(
+                params: parameterReadParams("limiter_on"), runtime: runtime)
+            #expect(fixture.controlsCheckboxPressCount.value == 0)
         } else {
             result = await AccessibilityChannel.defaultSetParamVerified(
                 params: route == "limiter_on" ? controlsBooleanParams() : thresholdParams(),
@@ -6386,7 +6390,8 @@ func testIssue299CompressorCircuitUncertainCurrentValueRemainsUnknown(_ kind: St
 // 2026-12-12 en: a Controls read that lost target custody returned
 // window_identity_unresolved with its own editor still open; the next reads
 // then bound that stale editor. The read closes only the editor it opened.
-@Test func testControlsReadClosesItsOwnEditorWhenTargetIdentityIsLost() async throws {
+@Test(arguments: ["project", "target", "editor"])
+func testControlsReadIdentifiesLostBindingAndOnlyClosesItsOwnEditor(_ changed: String) async throws {
     let fixture = LiveFixture(
         pluginWindowPresent: false,
         openWindowOnSlotPress: true,
@@ -6402,21 +6407,81 @@ func testIssue299CompressorCircuitUncertainCurrentValueRemainsUnknown(_ kind: St
     b.setChildren(b.element(100_905), [b.element(100_907), popup])
     let runtime = parameterReadRuntime(fixture, attributeRead: { element, attribute in
         if CFEqual(element, popup), attribute == kAXValueAttribute as String {
-            // The insert changes identity while the read samples the row.
-            b.setAttribute(b.element(1306), kAXDescriptionAttribute as String, "Noise Gate")
+            switch changed {
+            case "project":
+                b.setAttribute(b.element(1001), kAXDocumentAttribute as String, "file:///tmp/other.logicx/")
+            case "target":
+                b.setAttribute(b.element(1306), kAXDescriptionAttribute as String, "Noise Gate")
+            default:
+                b.setAttribute(b.element(1004), kAXTitleAttribute as String, "Other track")
+            }
         }
         return nil
     })
     let result = await AccessibilityChannel.defaultGetParamVerified(
         params: parameterReadParams("circuit_type"), runtime: runtime)
     let object = try #require(sharedJSONObject(result.message))
+    #expect(object["read_context_failure"] as? String == "after_controls_read")
+    #expect(object["read_context_check"] as? String == changed)
+    #expect(object["observed_display"] == nil)
     #expect(object["state"] as? String == "C", "\(object)")
-    #expect(object["error"] as? String == "window_identity_unresolved")
+    let expectedError = changed == "project" ? "project_identity_mismatch" : "window_identity_unresolved"
+    #expect(object["error"] as? String == expectedError)
+    #expect(!(try #require(object["write_attempted"] as? Bool)))
     #expect(object["observed_raw"] == nil)
-    #expect(try #require(object["editor_closed"] as? Bool), "\(object)")
-    #expect(fixture.pluginCloseControlPressCount.value == 1)
+    let shouldClose = changed != "editor"
+    let closed = try #require(object["editor_closed"] as? Bool)
     let remaining = try #require(b.attributeValue(fixture.app, kAXWindowsAttribute as String) as? [AXUIElement])
-    #expect(!remaining.contains { CFEqual($0, b.element(1004)) })
+    let stillOpen = remaining.contains { CFEqual($0, b.element(1004)) }
+    if shouldClose {
+        #expect(closed)
+        #expect(!stillOpen)
+        #expect(fixture.pluginCloseControlPressCount.value == 1)
+    } else {
+        #expect(!closed)
+        #expect(stillOpen)
+        #expect(fixture.pluginCloseControlPressCount.value == 0)
+    }
+}
+
+@Test func testControlsReadKeepsTheFirstTableFailure() async throws {
+    let fixture = compressorCircuitReadFixture(controls: true)
+    let rows = MutableBox(0)
+    let table = fixture.builder.element(100_903)
+    let runtime = parameterReadRuntime(fixture, attributeRead: { element, attribute in
+        guard CFEqual(element, table), attribute == kAXRowsAttribute as String else { return nil }
+        rows.value += 1
+        guard rows.value == 1 else { return nil }
+        return .failure(.init(raw: AXError.cannotComplete.rawValue))
+    })
+    let result = await AccessibilityChannel.defaultGetParamVerified(
+        params: parameterReadParams("circuit_type"), runtime: runtime)
+    let object = try #require(sharedJSONObject(result.message))
+    #expect(object["state"] as? String == "B")
+    #expect(object["parameter_read_status"] as? String == "unreadable")
+    #expect(rows.value == 1)
+    #expect(object["observed_raw"] == nil)
+    #expect(fixture.controlsViewMenuPressCount.value == 0)
+}
+
+@Test func testControlsReadRejectsEditorWithAnUnrelatedUnreadableTable() async throws {
+    let fixture = LiveFixture(controlsViewRowLabel: "Circuit Type", viewMenuPressChangesStructure: false)
+    let b = fixture.builder
+    b.setAttribute(b.element(1001), kAXDocumentAttribute as String, URL(fileURLWithPath: expectedPath).absoluteString)
+    let window = b.element(1004), table = b.element(100_903)
+    b.setChildren(window, b.makeAXRuntime().children(window) + [table])
+    let runtime = parameterReadRuntime(fixture, attributeRead: { element, attribute in
+        guard CFEqual(element, table), attribute == kAXRowsAttribute as String else { return nil }
+        return .failure(.init(raw: AXError.cannotComplete.rawValue))
+    })
+    let result = await AccessibilityChannel.defaultGetParamVerified(
+        params: parameterReadParams("circuit_type"), runtime: runtime)
+    let object = try #require(sharedJSONObject(result.message))
+    #expect(fixture.controlsViewMenuPressCount.value == 1)
+    #expect(object["state"] as? String == "C")
+    #expect(object["error"] as? String == "plugin_view_not_confirmed")
+    #expect(object["parameter_read_status"] == nil)
+    #expect(object["observed_raw"] == nil)
 }
 
 @Test func testControlsReadWithUnreadableTableIsStateBWithoutValue() async throws {
@@ -6460,6 +6525,36 @@ func testIssue299CompressorCircuitUncertainCurrentValueRemainsUnknown(_ kind: St
     #expect(object["parameter_read_status"] as? String == "rowLabelAmbiguous")
     #expect(object["observed_raw"] == nil)
     #expect(object["observed_display"] == nil)
+}
+
+@Test(arguments: [true, false])
+func testControlsReadCleansUpAnOwnedEditorWhenSlotChangesDuringFrontness(_ front: Bool) async throws {
+    let fixture = LiveFixture(pluginWindowPresent: false, openWindowOnSlotPress: true,
+        controlsViewRowLabel: "Circuit Type", controlsViewInitiallySelected: true, viewSettleDelay: 0)
+    let b = fixture.builder
+    let editor = b.element(1004)
+    b.setAttribute(b.element(1001), kAXDocumentAttribute as String, URL(fileURLWithPath: expectedPath).absoluteString)
+    let changed = MutableBox(false)
+    let runtime = parameterReadRuntime(fixture, attributeRead: { element, attribute in
+        guard CFEqual(element, editor), fixture.targetOpenControlPressCount.value > 0 else { return nil }
+        if attribute == kAXMainAttribute as String {
+            changed.value = true
+            b.setAttribute(b.element(1306), kAXDescriptionAttribute as String, "Noise Gate")
+            return .success(NSNumber(value: front))
+        }
+        if attribute == kAXFocusedAttribute as String { return .success(NSNumber(value: false)) }
+        return nil
+    }, legacyAttributeRead: true)
+    let result = await AccessibilityChannel.defaultGetParamVerified(
+        params: parameterReadParams("circuit_type"), runtime: runtime)
+    let object = try #require(sharedJSONObject(result.message))
+    #expect(changed.value)
+    #expect(object["state"] as? String == "C")
+    #expect(object["observed_raw"] == nil)
+    #expect(fixture.targetOpenControlPressCount.value == 1)
+    #expect(fixture.pluginCloseControlPressCount.value == 1)
+    let remaining = try #require(b.attributeValue(fixture.app, kAXWindowsAttribute as String) as? [AXUIElement])
+    #expect(!remaining.contains { CFEqual($0, editor) })
 }
 
 // A same-title editor that first appears after the read's project or slot
@@ -8635,6 +8730,7 @@ func testIssue1396ReadOnlyBooleanMetadataNeverAuthorizesAWrite(_ param: String) 
     })
     let result = await AccessibilityChannel.defaultGetParamVerified(params: parameterReadParams(), runtime: runtime)
     let object = try #require(sharedJSONObject(result.message))
+    #expect(object["read_context_failure"] as? String == "final_project")
     #expect(object["state"] as? String == "C")
     #expect(object["error"] as? String == "project_identity_mismatch")
     #expect(object["observed_raw"] == nil)
@@ -8789,6 +8885,7 @@ func testIssue955PublicReadRejectsInvalidInputsBeforeTargetLookup(_ key: String)
     })
     let result = await AccessibilityChannel.defaultGetParamVerified(params: parameterReadParams("limiter_on"), runtime: runtime)
     let object = try #require(sharedJSONObject(result.message))
+    #expect(object["read_context_failure"] as? String == "view_project")
     #expect(object["state"] as? String == "C")
     #expect(object["observed_raw"] == nil)
     #expect(fixture.controlsViewMenuPressCount.value == 0)
@@ -9017,6 +9114,8 @@ func testIssue955ReadAcquisitionStopsWhenRankingEndsCustody(_ param: String, _ c
     let result = await AccessibilityChannel.defaultGetParamVerified(params: parameterReadParams(param), runtime: runtime)
     let object = try #require(sharedJSONObject(result.message))
     #expect(ended.value)
+    let expected = changed == "project" ? "acquisition_project" : "acquisition_target"
+    #expect(object["read_context_failure"] as? String == expected)
     #expect(object["state"] as? String == "C")
     #expect(fixture.targetOpenControlPressCount.value == 0)
     #expect(fixture.axActions.value.isEmpty)

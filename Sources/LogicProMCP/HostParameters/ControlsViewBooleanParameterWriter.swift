@@ -182,6 +182,7 @@ enum ControlsViewBooleanParameterWriter {
         case viewSwitcherAmbiguous
         case unmeasuredLocale
         case entryViewNotConfirmed
+        case entryRowsUnreadable
         case viewEvidenceReadFailed(ViewEvidenceReadFailure)
         case viewMenuDidNotAppearBeforeDeadline
         case viewMenuReadFailed(AXHelpers.AXStatusError)
@@ -200,6 +201,8 @@ enum ControlsViewBooleanParameterWriter {
                 return "more than one AXMenuButton matched the measured View AXDescription"
             case .unmeasuredLocale:
                 return "the plugin-window View AXDescription is not measured for this locale; no view name was guessed"
+            case .entryRowsUnreadable:
+                return "the single table in the bound window did not expose readable rows"
             case .entryViewNotConfirmed:
                 return "the bound plugin window exposed neither a described native-editor AXSlider, an absent AXTable, nor one Controls-view AXTable with a label-and-sibling-control row; its entry view was not confirmed"
             case let .viewEvidenceReadFailed(error):
@@ -254,7 +257,7 @@ enum ControlsViewBooleanParameterWriter {
                 return ["plugin_view_switch_phase": "switcher_ambiguous"]
             case .unmeasuredLocale:
                 return ["plugin_view_switch_phase": "switcher_locale_unmeasured"]
-            case .entryViewNotConfirmed:
+            case .entryViewNotConfirmed, .entryRowsUnreadable:
                 return ["plugin_view_switch_phase": "entry_view_not_confirmed"]
             case let .viewEvidenceReadFailed(error):
                 var diagnostics: [String: Any] = ["plugin_view_switch_phase": "view_evidence_read_failed"]
@@ -483,27 +486,27 @@ enum ControlsViewBooleanParameterWriter {
         // out (only an owned, post-selection transition is re-observed); both
         // refuse at once, and a view is never guessed.
         let entryDeadline = Date().addingTimeInterval(max(0, confirmationTimeout))
-        var entryStructureSettling = false
+        var entryStructure = ControlsTableEvidence.unconfirmed
         var entryObservation = observedView(
             in: window,
             windowRefresher: effectiveWindowRefresher,
             headerBoundUndescribedView: headerBoundUndescribedView,
-            structureSettling: { entryStructureSettling = $0 },
+            observeTable: { entryStructure = $0 },
             runtime: runtime
         )
-        while case .success(.none) = entryObservation, entryStructureSettling {
+        while case .success(.none) = entryObservation, entryStructure == .settling {
             let remaining = entryDeadline.timeIntervalSinceNow
             guard remaining > 0 else { break }
             guard allowingChanges() else {
                 return .refused(.contextOwnershipEnded, restoration: nil)
             }
             Thread.sleep(forTimeInterval: min(viewConfirmationPollInterval, remaining))
-            entryStructureSettling = false
+            entryStructure = .unconfirmed
             entryObservation = observedView(
                 in: window,
                 windowRefresher: effectiveWindowRefresher,
                 headerBoundUndescribedView: headerBoundUndescribedView,
-                structureSettling: { entryStructureSettling = $0 },
+                observeTable: { entryStructure = $0 },
                 runtime: runtime
             )
         }
@@ -511,6 +514,9 @@ enum ControlsViewBooleanParameterWriter {
         case let .success(.some(observed)):
             entryView = observed
         case .success(.none):
+            if entryStructure == .rowsUnreadable, headerBoundUndescribedView != nil {
+                return .refused(.entryRowsUnreadable, restoration: nil)
+            }
             return .refused(.entryViewNotConfirmed, restoration: nil)
         case let .failure(error):
             return .refused(.viewEvidenceReadFailed(error), restoration: nil)
@@ -634,7 +640,7 @@ enum ControlsViewBooleanParameterWriter {
         windowRefresher: @escaping () -> AXUIElement?,
         headerBoundUndescribedView: ((PluginWindowView) -> Bool)? = nil,
         observingWindow: ((AXUIElement) -> Void)? = nil,
-        structureSettling: ((Bool) -> Void)? = nil,
+        observeTable: ((ControlsTableEvidence) -> Void)? = nil,
         runtime: AXHelpers.Runtime
     ) -> Result<PluginWindowView?, ViewEvidenceReadFailure> {
         var attempts = 0
@@ -644,7 +650,7 @@ enum ControlsViewBooleanParameterWriter {
             observingWindow?(currentWindow)
             let observation = observedViewOnce(
                 in: currentWindow, headerBoundUndescribedView: headerBoundUndescribedView,
-                structureSettling: structureSettling, runtime: runtime)
+                observeTable: observeTable, runtime: runtime)
             switch observation {
             case .success:
                 return observation
@@ -660,14 +666,12 @@ enum ControlsViewBooleanParameterWriter {
         }
     }
 
-    /// `structureSettling` is told, for an unconfirmed (`.success(nil)`) answer
-    /// only, whether it came from a table structure read in full that is not yet
-    /// Controls-shaped (true) or from anything else (never called): a failed
-    /// read or a transition observed through the header-bound witness.
+    /// Preserve the first table failure. Reopening the row locator could turn
+    /// a transient read failure into a different observation.
     private static func observedViewOnce(
         in window: AXUIElement,
         headerBoundUndescribedView: ((PluginWindowView) -> Bool)? = nil,
-        structureSettling: ((Bool) -> Void)? = nil,
+        observeTable: ((ControlsTableEvidence) -> Void)? = nil,
         runtime: AXHelpers.Runtime
     ) -> Result<PluginWindowView?, ViewEvidenceReadFailure> {
         switch describedNativeEditorSliderEvidence(in: window, runtime: runtime) {
@@ -675,11 +679,11 @@ enum ControlsViewBooleanParameterWriter {
             return .success(.editor)
         case let .readFailed(error):
             if case .sliderDescription = error, let witness = headerBoundUndescribedView {
-                switch controlsViewStateIsBound(in: window, runtime: runtime) {
+                switch controlsTableEvidence(in: window, runtime: runtime) {
                 case .noTable:
                     let before = witness(.editor)
                     if before {
-                        let afterStructure = controlsViewStateIsBound(in: window, runtime: runtime)
+                        let afterStructure = controlsTableEvidence(in: window, runtime: runtime)
                         if case .noTable = afterStructure, witness(.editor) { return .success(.editor) }
                         // A proven structural change during our view selection
                         // is not a failed attribute read. Wait for a stable view.
@@ -706,7 +710,7 @@ enum ControlsViewBooleanParameterWriter {
                     } else {
                         noteUnconfirmedBoundView("controls row_witness=false")
                     }
-                case .unconfirmed:
+                case .unconfirmed, .rowsUnreadable, .settling:
                     let shape = viewStructureObservation(in: window, waitedMilliseconds: 0, runtime: runtime)
                     noteUnconfirmedBoundView("unconfirmed tables=\(shape.tableCount) rows=\(shape.rowCount)")
                 }
@@ -716,13 +720,13 @@ enum ControlsViewBooleanParameterWriter {
             break
         }
         let table = controlsTableEvidence(in: window, runtime: runtime)
-        switch table.evidence {
+        switch table {
         case .controls:
             return .success(.controls)
         case .noTable:
             return .success(.editor)
-        case .unconfirmed:
-            structureSettling?(table.readInFull)
+        case .unconfirmed, .rowsUnreadable, .settling:
+            observeTable?(table)
             return .success(nil)
         }
     }
@@ -1241,38 +1245,33 @@ enum ControlsViewBooleanParameterWriter {
         )
     }
 
-    private enum ControlsTableEvidence {
+    private enum ControlsTableEvidence: Equatable {
+        case rowsUnreadable
+        case settling
         case controls
         case noTable
         case unconfirmed
     }
 
-    private static func controlsViewStateIsBound(
-        in window: AXUIElement,
-        runtime: AXHelpers.Runtime
-    ) -> ControlsTableEvidence {
-        controlsTableEvidence(in: window, runtime: runtime).evidence
-    }
-
     private static func controlsTableEvidence(
         in window: AXUIElement,
         runtime: AXHelpers.Runtime
-    ) -> (evidence: ControlsTableEvidence, readInFull: Bool) {
+    ) -> ControlsTableEvidence {
         let tables: [AXUIElement]
         switch AXLogicProElements.pluginEditorCensus(in: window, role: kAXTableRole, runtime: runtime) {
         case let .success(census):
             tables = census.matches
         case .failure:
-            return (.unconfirmed, false)
+            return .unconfirmed
         }
-        if tables.isEmpty { return (.noTable, true) }
-        guard tables.count == 1, let table = tables.first else { return (.unconfirmed, false) }
+        if tables.isEmpty { return .noTable }
+        guard tables.count == 1, let table = tables.first else { return .unconfirmed }
         let rows: [AXUIElement]
         switch controlsRows(in: table, runtime: runtime) {
         case let .success(observed):
             rows = observed
         case .failure:
-            return (.unconfirmed, false)
+            return .rowsUnreadable
         }
         // Heading and section rows have no interactive control in the live
         // table. A Controls view is bound by the presence of at least one
@@ -1284,14 +1283,14 @@ enum ControlsViewBooleanParameterWriter {
         for row in rows {
             switch rowCarriesParameterPair(row, runtime: runtime) {
             case .success(true):
-                return (.controls, true)
+                return .controls
             case .success(false):
                 continue
             case .failure:
                 everyRowRead = false
             }
         }
-        return (.unconfirmed, everyRowRead)
+        return everyRowRead ? .settling : .rowsUnreadable
     }
 
     /// One AX control can have only one physical owner. Seed the census
