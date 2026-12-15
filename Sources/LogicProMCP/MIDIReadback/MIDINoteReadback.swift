@@ -11,6 +11,18 @@ enum MIDIReadbackProvenance: String, Codable, Equatable, Sendable {
 struct MIDIRegionReference: Codable, Hashable, Sendable {
     let targetRef: TargetReference
     let regionIndex: Int?
+
+    // Target tokens are opaque. Unicode normalization must not alias two
+    // distinct tokens when matching a request or looking it up in a set.
+    static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.regionIndex == rhs.regionIndex
+            && lhs.targetRef.rawValue.utf8.elementsEqual(rhs.targetRef.rawValue.utf8)
+    }
+
+    func hash(into hasher: inout Hasher) {
+        hasher.combine(regionIndex)
+        for byte in targetRef.rawValue.utf8 { hasher.combine(byte) }
+    }
 }
 
 struct ReadbackContext: Sendable {
@@ -111,7 +123,7 @@ struct MIDIRegionNoteSnapshot: Codable, Equatable, Sendable {
     /// proof can be re-paired with neither foreign notes nor a foreign envelope.
     var complete: Bool {
         guard case let .complete(proof) = noteCompleteness else { return false }
-        return proof.contentBinding == midiSnapshotCompletenessBinding(
+        let binding = midiSnapshotCompletenessBinding(
             regionReference: regionReference,
             projectEpoch: projectEpoch,
             provenance: provenance,
@@ -119,6 +131,7 @@ struct MIDIRegionNoteSnapshot: Codable, Equatable, Sendable {
             notes: notes,
             ppq: ppq
         )
+        return proof.contentBinding.utf8.elementsEqual(binding.utf8)
     }
     var partialReason: String? { noteCompleteness.partialReason.map { String(describing: $0) } }
 

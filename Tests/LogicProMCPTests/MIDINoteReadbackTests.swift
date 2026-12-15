@@ -165,6 +165,28 @@ import Testing
         #expect(!reNoted.complete)
     }
 
+    @Test func opaqueRegionBindingsRequireTheOriginalBytes() {
+        // Reordered combining marks compare equal as text and have equal byte counts.
+        let first = TargetReference(rawValue: "rgn_q\u{301}\u{327}")
+        let second = TargetReference(rawValue: "rgn_q\u{327}\u{301}")
+        #expect(first.rawValue == second.rawValue)
+        #expect(first.rawValue.utf8.count == second.rawValue.utf8.count)
+        let original = MIDIRegionReference(targetRef: first, regionIndex: 0)
+        let other = MIDIRegionReference(targetRef: second, regionIndex: 0)
+        #expect(Set([original, other]).count == 2)
+
+        let snapshot = MIDIRegionNoteSnapshot.makeCompleteForTesting(
+            regionReference: original, projectEpoch: 1, ppq: 480, notes: [makeNote(pitch: 60)]
+        )
+        let transplanted = MIDIRegionNoteSnapshot(
+            regionReference: other, projectEpoch: 1, noteCompleteness: snapshot.noteCompleteness,
+            provenance: .eventListAX, ppq: 480, notes: snapshot.notes, tempoMap: [], timeSignatures: []
+        )
+        #expect(snapshot.complete)
+        #expect(!transplanted.complete)
+        #expect(diffRegions(before: snapshot, after: transplanted) == nil)
+    }
+
     @Test func envelopeTransplantIsNotComplete() {
         // A completeness proof also seals the snapshot IDENTITY it certifies, so a
         // genuine proof transplanted onto a foreign envelope (different region,
