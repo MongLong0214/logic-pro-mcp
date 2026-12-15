@@ -231,6 +231,30 @@ import Testing
         #expect(snap.noteCompleteness.partialReason == .unboundIdentity)
     }
 
+    @Test(arguments: [false, true])
+    func regionBindingRequiresConsistentOrdinalAndExactName(empty: Bool) {
+        func read(index: Int?, ordinal: Int, observedName: String = "Café") -> MIDIRegionNoteSnapshot {
+            let request = MIDIRegionReference(targetRef: Self.region.targetRef, regionIndex: index)
+            let resolved = ResolvedRegionIdentity(name: "Café", ordinal: ordinal, startTick: 0)
+            let observed = ResolvedRegionIdentity(name: observedName, ordinal: ordinal, startTick: 0)
+            let key = RowKey(index: 0)
+            return assessReadback(Self.evidence(
+                requestedRegion: request,
+                resolved: RegionIdentityRegistrySeam.mint(boundRegion: request, identity: resolved),
+                observed: .proven(observed),
+                countText: empty ? "0 Events" : "1 Event",
+                keys: empty ? [] : [key], passA: empty ? [:] : [key: Self.noteRow()]
+            ))
+        }
+
+        #expect(read(index: 2, ordinal: 2).complete)
+        #expect(read(index: nil, ordinal: 2).complete)
+        #expect(read(index: 1, ordinal: 2).noteCompleteness.partialReason == .unboundIdentity)
+        #expect(read(index: nil, ordinal: -1).noteCompleteness.partialReason == .unboundIdentity)
+        let renamed = read(index: 2, ordinal: 2, observedName: "Cafe\u{301}")
+        #expect(renamed.noteCompleteness.partialReason == .wrongRegion)
+    }
+
     @Test func resolvedIdentityCannotSupplyAnAssumedTickOrigin() {
         let identity = ResolvedRegionIdentity(name: "R1", ordinal: 0, startTick: nil)
         let proof = RegionIdentityRegistrySeam.mint(boundRegion: Self.region, identity: identity)

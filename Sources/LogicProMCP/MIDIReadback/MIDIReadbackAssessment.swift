@@ -136,11 +136,16 @@ private func evaluate(_ e: EventListReadbackEvidence) -> AssessmentOutcome {
 
     // Region identity: the proof must bind the SAME query, then its resolved
     // identity must field-match the independently observed identity.
-    guard e.resolvedIdentity.boundRegion == e.requestedRegion else {
+    let resolved = e.resolvedIdentity.identity
+    guard e.resolvedIdentity.boundRegion == e.requestedRegion,
+          resolved.ordinal >= 0,
+          e.requestedRegion.regionIndex == nil || e.requestedRegion.regionIndex == resolved.ordinal else {
         return .incomplete(.unboundIdentity)
     }
     guard let observed = e.observedRegion.identity,
-          observed == e.resolvedIdentity.identity else {
+          observed.ordinal == resolved.ordinal, observed.startTick == resolved.startTick,
+          // Match the collector's exact path check even for canonically equivalent names.
+          observed.name.utf8.elementsEqual(resolved.name.utf8) else {
         return .incomplete(.wrongRegion)
     }
 
