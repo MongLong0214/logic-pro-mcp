@@ -60,6 +60,22 @@ enum EventListReadbackCollector {
         var lastConfirmed: AXUIElement?
         var lostAuthority = false
 
+        init(original: [AXUIElement], population: [AXUIElement], isCurrent: @escaping () -> Bool,
+             permitsMaterialization: Bool = true) {
+            self.original = original
+            self.population = population
+            self.isCurrent = isCurrent
+            self.permitsMaterialization = permitsMaterialization
+
+            // Harvest keys are row indices. Two indices pointing at one AX row
+            // would count the same event twice on both passes. Compare handles,
+            // never note content: distinct events may have identical values.
+            var rows = AXHelpers.ElementIdentitySet()
+            var selected = AXHelpers.ElementIdentitySet()
+            lostAuthority = !population.allSatisfy { rows.insert($0) }
+                || !original.allSatisfy { rows.contains($0) && selected.insert($0) }
+        }
+
         mutating func contextHolds() -> Bool {
             guard !lostAuthority, isCurrent() else {
                 lostAuthority = true
@@ -74,7 +90,6 @@ enum EventListReadbackCollector {
             guard !lostAuthority,
                   let rows: [AXUIElement] = AXHelpers.getAttribute(table, "AXRows", runtime: runtime),
                   rowSelectionsMatch(rows, population),
-                  original.allSatisfy({ selected in rows.filter { CFEqual(selected, $0) }.count == 1 }),
                   let selection: [AXUIElement] = AXHelpers.getAttribute(table, kAXSelectedRowsAttribute, runtime: runtime),
                   rowSelectionsMatch(selection, (requested ?? lastConfirmed).map { [$0] } ?? original)
             else {

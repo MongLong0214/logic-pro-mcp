@@ -1554,6 +1554,30 @@ import Testing
         }
     }
 
+    @Test(arguments: [true, false])
+    func repeatedRowHandlesRefuseBeforeEitherCollectorActs(inPopulation: Bool) throws {
+        let f = Self.fixture(rowCount: 3)
+        let b = f.builder
+        b.setAttribute(f.eventTab, kAXValueAttribute as String, 1)
+        if inPopulation {
+            // Keep the original selection unique. Only unselected rows alias.
+            b.setAttribute(f.table, "AXRows", [f.rows[0], f.rows[1], f.rows[1]])
+        } else {
+            b.setAttribute(f.table, kAXSelectedRowsAttribute as String, [f.rows[0], f.rows[0]])
+        }
+        let actions = MenuActionCounter()
+        let runtime = b.makeLogicRuntime(appElement: f.app, setAttributeHandler: { _, _, _ in true },
+            performActionHandler: { _, action in actions.actions.append(action); return true })
+        let attempt = EventListReadbackCollector.observeHarvestedNoteTable(runtime: runtime)
+        #expect(throws: EventListReadbackCollectorError.contextChanged) { try attempt.result.get() }
+        #expect(!attempt.rowSelectionWriteAttempted)
+        // A rejected baseline cannot certify a restoration.
+        #expect(!attempt.rowSelectionRestored)
+        #expect(throws: EventListReadbackCollectorError.contextChanged) { try Self.collect(f, runtime: runtime) }
+        #expect(b.setCalls.isEmpty)
+        #expect(actions.actions.isEmpty)
+    }
+
     @Test func publicPartialObserverDoesNotWriteWhenEveryRowIsAlreadyMaterialized() throws {
         let fixture = Self.fixture(rowCount: 3)
         let counter = SelectionCounter()
