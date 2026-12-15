@@ -2018,6 +2018,7 @@ enum StockPluginCatalog {
         ("sidechain_filter_state", "State", false),
         ("sidechain_filter_mode", "Mode", false),
         ("sidechain_filter_frequency", "Frequency", true),
+        ("sidechain_filter_q", "Q", true),
     ].map { key, label, slider in
         StockPluginParameterMetadata(
             id: key, displayName: "Side Chain Filter \(label)", unit: slider ? "raw_ax_value" : "string",

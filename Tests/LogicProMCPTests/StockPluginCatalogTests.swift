@@ -507,6 +507,7 @@ struct StockPluginCatalogTests {
     @Test("Compressor scalar rows expose only Controls display reads", arguments: [
         ("mix", "Mix"), ("input_gain", "Input Gain"), ("output_gain", "Output Gain"),
         ("limiter_threshold", "Limiter Threshold"), ("sidechain_filter_frequency", "Frequency"),
+        ("sidechain_filter_q", "Q"),
     ])
     func compressorMixReadOnly(key: String, label: String) throws {
         let id = "logic.stock.effect.compressor"

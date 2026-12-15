@@ -978,7 +978,7 @@ struct OperationRegistryTests {
         #expect(text.contains("target_ref"))
         #expect(text.contains("param"))
         #expect(text.contains(
-            "Compressor ratio, knee, attack, release, makeup, mix, limiter_threshold, input_gain, output_gain, and sidechain_filter_frequency are read-only: raw_ax_value plus verbatim observed_display; "
+            "Compressor ratio, knee, attack, release, makeup, mix, limiter_threshold, input_gain, output_gain, sidechain_filter_frequency, and sidechain_filter_q are read-only: raw_ax_value plus verbatim observed_display; "
                 + "none grants a write method."
         ))
         #expect(text.contains(
@@ -986,7 +986,7 @@ struct OperationRegistryTests {
         ))
         let pluginDescription = PluginsDispatcher.tool.description ?? ""
         #expect(pluginDescription.contains(
-            "Compressor ratio, knee, attack, release, makeup, mix, limiter_threshold, input_gain, output_gain, and sidechain_filter_frequency are read-only: raw_ax_value plus verbatim observed_display; "
+            "Compressor ratio, knee, attack, release, makeup, mix, limiter_threshold, input_gain, output_gain, sidechain_filter_frequency, and sidechain_filter_q are read-only: raw_ax_value plus verbatim observed_display; "
                 + "none grants a write method."
         ))
         #expect(pluginDescription.contains(

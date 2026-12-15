@@ -6094,12 +6094,13 @@ func testIssue299CompressorCircuitReadsCurrentValueWithoutOpeningOrWriting(_ con
     ("sidechain_filter_state", "State:", "Off"),
     ("sidechain_filter_mode", "Mode:", "LP"),
     ("sidechain_filter_frequency", "Frequency:", "125 Hz"),
+    ("sidechain_filter_q", "Q:", "0.71"),
 ], [false, true])
 func testIssue299FilterRequiresItsSectionAndNeverWrites(
     _ row: (String, String, String), _ controls: Bool
 ) async throws {
     let (key, label, display) = row
-    let scalar = key == "sidechain_filter_frequency"
+    let scalar = key == "sidechain_filter_frequency" || key == "sidechain_filter_q"
     let fixture = scalar
         ? controlsScalarReadFixture(label: label, raw: 31, display: display, controls: controls)
         : controlsPopupReadFixture(label: label, value: display, controls: controls)
