@@ -2723,6 +2723,13 @@ enum AXLocalePolicy {
         rationale: "Mixer-own instrument type-filter checkbox description.",
         derivedFrom: "logic-canon://strings/Contents%2FFrameworks%2FLogic.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/en/Inst#value"
     )
+    static let mixerSoftwareInstrument = LabelSet(
+        canonical: "Software Instrument",
+        variants: ["Software-Instrument", "ソフトウェア音源", "软件乐器", "Instrumento software",
+                   "Strumento software", "소프트웨어 악기", "軟體樂器", "Instrument logiciel", "Instrumento de Software"],
+        rationale: "Long instrument kind preceding a strip number in the Mixer.",
+        derivedFrom: "logic-canon://strings/Contents%2FFrameworks%2FMAMixer.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/en/Software%20Instrument#value"
+    )
     /// #1688: the AX description Logic gives a channel strip's Type and Number Label. It is
     /// localized (ko reads 레이블), so it is Apple's MAMixer `label` row, never an English literal.
     static let mixerStripTypeNumberLabel = LabelSet(
@@ -4166,7 +4173,7 @@ enum AXLocalePolicy {
         mixerNamedElement,
         controlBarMixerToggle, mixerCreateAuxiliaryChannelStrip, mixerAppendTracksForSelectedStrips, mixerChannelModeControl, mixerGainReductionMeterControl,
         mixerPresentationSingle, mixerPresentationTracks, mixerPresentationAll, mixerScrollToMenuItem, mixerScrollToOutputsMenuItem,
-        mixerTypeFilterAudio, mixerTypeFilterInstrument, mixerStripTypeNumberLabel, mixerTypeFilterAux, mixerTypeFilterBus,
+        mixerTypeFilterAudio, mixerTypeFilterInstrument, mixerSoftwareInstrument, mixerStripTypeNumberLabel, mixerTypeFilterAux, mixerTypeFilterBus,
         mixerTypeFilterInput, mixerTypeFilterOutput, mixerTypeFilterMasterVCA, mixerTypeFilterMIDI,
         sliderSendHint,
         sliderZoomHint,

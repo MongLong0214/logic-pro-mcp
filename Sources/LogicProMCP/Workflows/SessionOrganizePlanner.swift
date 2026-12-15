@@ -100,7 +100,7 @@ enum SessionOrganizePlanner {
         guard !kind.isEmpty, kind.trimmingCharacters(in: .whitespacesAndNewlines).utf8.elementsEqual(kind.utf8)
         else { return nil }
         if AXLocalePolicy.trackTypeAudio.matches(kind) { return .audio }
-        if AXLocalePolicy.mixerTypeFilterInstrument.matches(kind) || kind == "Software Instrument" {
+        if AXLocalePolicy.mixerTypeFilterInstrument.matches(kind) || AXLocalePolicy.mixerSoftwareInstrument.matches(kind) {
             return .softwareInstrument
         }
         if AXLocalePolicy.trackTypeDrummer.matches(kind) { return .drummer }

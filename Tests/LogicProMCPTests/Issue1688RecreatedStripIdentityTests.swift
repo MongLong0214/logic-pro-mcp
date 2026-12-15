@@ -176,6 +176,24 @@ struct Issue1688RecreatedStripIdentityTests {
         #expect(result.effects.reason != nil)
     }
 
+    @Test(arguments: [1, 2])
+    func firstMixerFallbackPreservesSelectedStack(disclosure: Int) async throws {
+        let f = try Self.railFocusedFixture(trackCount: 4)
+        f.fault = "no_op"
+        let triangle = f.builder.element(1_995_151)
+        f.builder.setRole(triangle, kAXDisclosureTriangleRole as String)
+        f.builder.setAttribute(triangle, kAXValueAttribute as String, NSNumber(value: disclosure))
+        f.builder.setChildren(triangle, [])
+        f.builder.setChildren(f.headers[0], [triangle])
+        f.builder.setAttributeSettable(f.mixer, kAXSelectedChildrenAttribute as String, true)
+        f.mixerSelection = { _ in false }
+        let result = try await Self.associate(f)
+        #expect(f.mixerSelectionWrites.isEmpty)
+        #expect(result.pairs == 0)
+        #expect(result.headerSelection == [true, false, false, false])
+        #expect(result.mixerSelection.count == 1 && CFEqual(result.mixerSelection[0], f.strips[1]))
+    }
+
     @Test(arguments: [0, 1, 2])
     func mixerFallbackStopsBeforeProbingStackMembers(disclosure: Int) async throws {
         let f = try Self.railFocusedFixture(trackCount: 4)

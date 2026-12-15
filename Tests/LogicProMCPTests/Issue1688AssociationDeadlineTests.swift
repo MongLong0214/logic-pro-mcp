@@ -49,6 +49,19 @@ struct Issue1688AssociationDeadlineTests {
         }
     }
 
+    @Test func serverRearmsTheFreshInspectionTimer() async {
+        let result = await LogicProServer.runWithDeadline(tool: "logic_project", command: "inspect_session",
+            deadlineOverride: 0.25, mutationGate: LogicMutationGate()) {
+            guard let context = OperationTraceContext.current, let original = context.deadline,
+                  case .extended = context.extendDeadlineOnce(to: original.advanced(by: .seconds(5))) else {
+                return toolTextResult("extension refused")
+            }
+            try? await Task.sleep(until: original.advanced(by: .milliseconds(150)), clock: .continuous)
+            return toolTextResult("inspection completed")
+        }
+        #expect(sharedToolText(result) == "inspection completed")
+    }
+
     /// 60 tracks at the measured T, and 100 tracks at T scaled by track count.
     @Test(arguments: [(60, 26.3), (100, 26.3 * 100 / 60)])
     func theAssociationFitsAMeasuredDeadlineTheFixedOneRefused(tracks: Int, t: Double) async throws {
