@@ -160,6 +160,20 @@ class AdapterTests(unittest.TestCase):
         self.assertEqual(self.fx.ax.set.call_count, 9)
         self.fx.ax.set.assert_called_with("mixer", "AXSelectedChildren", [12])
 
+    def test_group_selection_must_match_mixer_before_replacing_it(self):
+        fx = self.fx
+        with patch.object(probe, "blocking_modal", return_value=None), patch.object(probe.time, "sleep"):
+            self.select_rows(0, 1)
+            self.values["mixer", "AXSelectedChildren"] = [11, 10]
+            self.assertEqual(fx.selection(), (0, 1))
+            for strips in (None, [], [10], [10, 10], [10, 12], [10, 11, 14]):
+                with self.subTest(strips=strips):
+                    self.select_rows(0, 1)
+                    self.values["mixer", "AXSelectedChildren"] = strips
+                    with self.assertRaisesRegex(ProbeError, "Mixer selection"):
+                        fx.select(2, expected=(0, 1))
+                    fx.ax.set.assert_not_called()
+
     def test_menu_replacement_during_enablement_prevents_press(self):
         fx = self.fx
         for parent, original in (("bar", "edit"), ("tracks-menu", "same")):

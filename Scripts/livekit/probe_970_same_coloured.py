@@ -162,10 +162,13 @@ class Fixture:
         flags = [self.ax.value(row, "AXSelected") for row in self.rows]
         require(all(f in (True, False) for f in flags), "unreadable selection")
         selected = tuple(i for i, flag in enumerate(flags) if flag)
-        if len(selected) == 1:
-            actual = self.ax.value(self.mixer, "AXSelectedChildren")
-            require(actual is not None and list(actual) == [self.strips[selected[0]]],
-                    "Mixer selection disagrees with the selected track")
+        # The setter replaces the Mixer selection, including after a group read.
+        # Native selection order need not follow track order.
+        actual = self.ax.value(self.mixer, "AXSelectedChildren")
+        require(actual is not None, "unreadable Mixer selection")
+        strips = list(actual)
+        require(len(strips) == len(selected) and all(strips.count(self.strips[i]) == 1 for i in selected),
+                "Mixer selection disagrees with the selected tracks")
         return selected
 
     def select(self, index, *, expected):
