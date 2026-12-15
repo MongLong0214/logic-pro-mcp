@@ -79,9 +79,13 @@ def mcu_state(d):
     }
 
 
-def bank(d, label, params):
+def bank(d, label, params, *, observe=False):
     body = d.tool("logic_mixer", "bank", params) or {}
     ev.note(f"862/{label}", body)
+    if observe:
+        rows = row_changes_after(d)
+        ev.note(f"862/{label}/observed-rows", rows)
+        return body, rows
     time.sleep(0.5)
     return body
 
@@ -186,8 +190,7 @@ for _ in range(6):
     if body.get("state") != "A":
         break
 edge_left = bank(d, "left-at-bank-0", {"direction": "left"})
-right1 = bank(d, "right-from-bank-0", {"direction": "right"})
-held = row_changes_after(d)
+right1, held = bank(d, "right-from-bank-0", {"direction": "right"}, observe=True)
 ev.check("862/the-window-holds-still-after-the-reply",
          right1.get("state") == "A" and len(held) == 1 and held[0] == right1.get("window_after"),
          "after one bank right from bank 0 answered State A, the upper row reads the reply's window_after "
@@ -196,10 +199,10 @@ ev.check("862/the-window-holds-still-after-the-reply",
           "rows_seen_in_order": held[:12], "distinct_changes": len(held) - 1},
          "send the bank press without its release in MCUChannel's press helper: Logic then holds "
          "both bank buttons and the row flips between two windows")
-right2 = bank(d, "right-again", {"direction": "right"})
-left1 = bank(d, "left-back", {"direction": "left"})
-left0 = bank(d, "left-to-bank-0", {"direction": "left"})
-count2 = bank(d, "right-count-2", {"direction": "right", "count": 2})
+right2, held_right2 = bank(d, "right-again", {"direction": "right"}, observe=True)
+left1, held_left1 = bank(d, "left-back", {"direction": "left"}, observe=True)
+left0, held_left0 = bank(d, "left-to-bank-0", {"direction": "left"}, observe=True)
+count2, held_count2 = bank(d, "right-count-2", {"direction": "right", "count": 2}, observe=True)
 
 replies = {"left-at-bank-0": edge_left, "right-from-bank-0": right1, "right-again": right2,
            "left-back": left1, "left-to-bank-0": left0, "right-count-2": count2}
@@ -298,7 +301,9 @@ ev.restored("862/window-back-at-bank-0",
 # Optional fixture: 24 or more unique six-character ASCII alphanumeric track names.
 # Compare the actual outward and return moves. This cannot prove follow-selection behavior.
 ev.note("862/exact-scribble-windows", {
-    "comparison": compare_windows(census, [right1, right2, left1, left0], track_names(d)),
+    "comparison": compare_windows(
+        census, [right1, right2, left1, left0, count2], track_names(d),
+        [held, held_right2, held_left1, held_left0, held_count2]),
     "track_count": len(names),
 })
 

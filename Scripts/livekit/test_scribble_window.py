@@ -19,8 +19,32 @@ class ScribbleWindowTests(unittest.TestCase):
                                    upper_row_writes_observed=2, step_windows=[row],
                                    requested_step_windows=[row], strips=row.split()))
 
+        self.double = dict(self.moves[1], window_before=self.rows[0], banks_requested=2,
+                           banks_moved=2, bank_presses_sent=2, step_windows=self.rows[1:],
+                           requested_step_windows=self.rows[1:])
+        self.held = [[move["window_after"]] for move in self.moves + [self.double]]
+
+    def test_final_window_cannot_hide_a_skipped_intermediate_bank(self):
+        for key, bad in [("step_windows", [self.rows[2]] * 2),
+                         ("requested_step_windows", self.rows[::-1][:2]),
+                         ("banks_moved", 1), ("bank_presses_sent", 3),
+                         ("upper_row_writes_observed", 1), ("window_before", self.rows[1])]:
+            with self.subTest(key=key):
+                original = self.double[key]
+                self.double[key] = bad
+                self.assertEqual(self.result(), "window_mismatch")
+                self.double[key] = original
+
+    def test_each_reply_must_hold_until_the_next_move(self):
+        for index, rows in enumerate(self.held):
+            for bad in [[], [None], rows + ["drift"] + rows]:
+                with self.subTest(index=index, observations=bad):
+                    self.held[index] = bad
+                    self.assertEqual(self.result(), "unstable_window")
+                    self.held[index] = rows
+
     def result(self, **after):
-        return compare_windows(self.census, self.moves, {**self.census, **after})
+        return compare_windows(self.census, self.moves + [self.double], {**self.census, **after}, self.held)
 
     def test_round_trip_is_only_a_comparison(self):
         self.assertEqual(self.result(), "exact_three_window_round_trip")
@@ -61,6 +85,8 @@ class ScribbleWindowTests(unittest.TestCase):
                 move[key] = bad
                 self.assertEqual(self.result(), "window_mismatch")
                 move[key] = saved
+        self.held.pop()
+        self.assertEqual(self.result(), "unstable_window")
         self.moves.pop()
         self.assertEqual(self.result(), "window_mismatch")
 
