@@ -51,7 +51,7 @@ def track_names(driver):
             "ids": [row["id"] for row in rows], "names": [row["name"] for row in rows]}
 
 
-def verified_redraw(move, expected, *, allow_probes=False):
+def verified_redraw(move, expected, *, probe_matches=None):
     """Match the requested path and account for every additional press in the LCD trace."""
     trace = move.get("step_windows")
     probes = move.get("bank_steps_disambiguated")
@@ -66,7 +66,7 @@ def verified_redraw(move, expected, *, allow_probes=False):
             or type(writes) is not int or writes < len(trace) or type(probes) is not int
             or move.get("requested_step_windows") != expected):
         return False
-    if not allow_probes or move.get("direction") != "right":
+    if probe_matches is None or move.get("direction") != "right":
         return probes == 0 and trace == expected
     if not all(isinstance(row, str) and len(row) == 56 and row.strip() for row in trace):
         return False
@@ -80,9 +80,16 @@ def verified_redraw(move, expected, *, allow_probes=False):
             if pos >= len(trace) or trace[pos] != row:
                 continue
             next_cursors.add((pos + 1, count))
-            if index == len(expected) - 1 and trace[pos + 1:] == [row]:
+            if pos + 1 >= len(trace):
+                continue
+            probe = trace[pos + 1]
+            if index + 1 < len(expected) and probe != expected[index + 1]:
+                continue
+            if not probe_matches(row, probe):
+                continue
+            if probe == row and index == len(expected) - 1:
                 next_cursors.add((pos + 2, count))
-            if pos + 2 < len(trace) and trace[pos + 1] != row and trace[pos + 2] == row:
+            elif probe != row and pos + 2 < len(trace) and trace[pos + 2] == row:
                 next_cursors.add((pos + 3, count + 1))
         cursors = next_cursors
     return (len(trace), probes) in cursors

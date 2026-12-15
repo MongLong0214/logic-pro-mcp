@@ -331,6 +331,62 @@ class ScribbleWindowTests(unittest.TestCase):
         self.assertEqual(self.presses, 10)
         self.assertNotEqual(self.exit_code, 0)
 
+    @staticmethod
+    def with_probe(move, trace):
+        return dict(move, step_windows=trace, bank_presses_sent=len(trace),
+                    upper_row_writes_observed=len(trace), bank_steps_disambiguated=1)
+
+    def test_first_probe_needs_the_next_independent_window(self):
+        start, middle, end = self.rows
+        original = self.moves[0]
+        for probe in (start, "Z" * 56, "".join(name + " " for name in self.names[17:25])):
+            with self.subTest(probe=probe):
+                self.moves[0] = self.with_probe(original, [middle, probe, middle])
+                self.assertEqual(self.replay(self.names), (False, False, "window_mismatch"))
+                self.assertEqual(self.presses, 3)
+        self.moves[0] = self.with_probe(original, [middle, end, middle])
+        self.assertEqual(self.replay(self.names), (True, True, "window_mismatch"))
+        self.assertTrue(self.count_verified)
+
+    def test_ambiguous_probe_stops_before_the_next_single_press(self):
+        middle = self.rows[1]
+        self.moves[0] = self.with_probe(self.moves[0], [middle, "REPEAT " * 8, middle])
+        self.assertEqual(self.replay(self.names[:16] + ["REPEAT"] * 9)[2], "window_mismatch")
+        self.assertEqual(self.presses, 3)
+
+    def test_probe_cannot_report_the_edge_before_the_third_window(self):
+        middle = self.rows[1]
+        self.moves[0].update(step_windows=[middle, middle], bank_presses_sent=2)
+        self.assertEqual(self.replay(self.names), (False, False, "window_mismatch"))
+        self.assertEqual(self.presses, 3)
+
+    def test_second_probe_cannot_move_backwards_or_leave_the_census(self):
+        start, middle, end = self.rows
+        original = self.moves[1]
+        for probe in (start, middle, "Z" * 56):
+            with self.subTest(probe=probe):
+                self.moves[1] = self.with_probe(original, [end, probe, end])
+                self.assertEqual(self.replay(self.names), (False, False, "window_mismatch"))
+                self.assertEqual(self.presses, 4)
+        shifted = "".join(name + " " for name in self.names[17:25])
+        self.moves[1] = self.with_probe(original, [end, shifted, end])
+        self.assertEqual(self.replay(self.names), (True, True, "window_mismatch"))
+        self.assertTrue(self.count_verified)
+
+    def test_count_probe_must_repeat_the_next_requested_window(self):
+        start, middle, end = self.rows
+        # The abbreviated probe still matches tracks 17-24, but its redraw
+        # disagrees with the next requested step in the very same receipt.
+        abbreviated = end.replace("AX00", "AX0").replace(" ", "  ")
+        for probes, trace in [(1, [middle, start, middle, end]),
+                              (1, [middle, abbreviated, middle, end]),
+                              (2, [middle, end, middle, end, middle, end])]:
+            with self.subTest(trace=trace):
+                self.double = self.with_probe(self.double, trace)
+                self.double["bank_steps_disambiguated"] = probes
+                self.assertEqual(self.replay(self.names), (False, False, "window_mismatch"))
+                self.assertEqual(self.presses, 7)
+
     def test_count_claim_distinguishes_settlement_from_an_extra_step(self):
         middle, end = self.rows[1:]
         self.double.update(bank_steps_disambiguated=1, bank_presses_sent=5, upper_row_writes_observed=5,

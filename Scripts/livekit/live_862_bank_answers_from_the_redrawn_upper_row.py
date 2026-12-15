@@ -236,6 +236,25 @@ def confirm_starting_edge(label):
     return receipt
 
 
+def right_probe_matches(row, probe):
+    """A probe goes one bank farther, then returns unless already at the edge."""
+    def offsets(window):
+        cells = [window[i:i+7].rstrip(" ") for i in range(0, 56, 7)]
+        return matching_offsets(cells, names, window)
+
+    origin = offsets(row)
+    if origin == [8]:
+        # The fixture must expose at least three complete windows.
+        return offsets(probe) == [16]
+    if origin != [16]:
+        return False
+    if probe == row:
+        return True
+    # A final bank may shift fewer than eight slots.
+    matches = offsets(probe)
+    return len(matches) == 1 and 16 < matches[0] <= 24
+
+
 def checked_move(label, direction, previous, *, expected=None):
     """Do not continue from a receipt that contradicts the last held display."""
     count = len(expected) if expected is not None else 1
@@ -251,7 +270,7 @@ def checked_move(label, direction, previous, *, expected=None):
             or (expected is not None and steps != expected)
             or not all(isinstance(row, str) and len(row) == 56 and row.strip() for row in steps)
             or len(set([previous, *steps])) != count + 1 or steps[-1] != end
-            or not verified_redraw(move, steps, allow_probes=True)
+            or not verified_redraw(move, steps, probe_matches=right_probe_matches)
             or move.get("strips") != [end[i:i+7].rstrip(" ") for i in range(0, 56, 7)]):
         stop_walk(label, "window_mismatch", started=True)
     sample_tracks(label, end)
@@ -340,7 +359,7 @@ def same_requested_walk(observation):
     for move, initial, steps in [(first, start, [middle]), (second, middle, [end]), (double, start, [middle, end])]:
         if (move.get("state") != "A" or move.get("direction") != "right"
                 or move.get("window_before") != initial or move.get("window_after") != steps[-1]
-                or not verified_redraw(move, steps, allow_probes=True)):
+                or not verified_redraw(move, steps, probe_matches=right_probe_matches)):
             return False
     return True
 
