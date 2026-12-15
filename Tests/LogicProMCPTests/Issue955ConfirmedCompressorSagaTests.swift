@@ -214,6 +214,22 @@ struct Issue955ConfirmedCompressorSagaTests {
             "Partial failure receipt: \(HonestContract.jsonString(result))")
         #expect(actual.0 == (fault == "second" ? 60 : 39))
         #expect(!actual.1)
+        let rows = try #require(result["parameters"] as? [[String: Any]])
+        let recovery = try #require(rows[0]["compensation"] as? [String: Any])
+        #expect(rows[0]["status"] as? String == "applied")
+        #expect(JSONInspector.number(of: rows[0]["observed_after"]) == 38)
+        #expect(recovery["disposition"] as? String == (fault == "second" ? "verified" : "uncertain"))
+        let attempted = try #require(recovery["write_attempted"] as? Bool)
+        if fault == "second" {
+            #expect(attempted)
+        } else {
+            #expect(!attempted)
+        }
+        #expect(JSONInspector.number(of: recovery["observed_raw"]) == actual.0)
+        let duplicate = try await run(f, params: confirmed(f))
+        let replay = try #require(duplicate["parameters"] as? [[String: Any]])
+        #expect(NSDictionary(dictionary: rows[0]).isEqual(to: replay[0]))
+        #expect(await f.channel.snapshot().2 == actual.2)
     }
 
     @Test func timedOutOwnedReaderCannotReleaseItsLeaseOrStartAnotherStep() async throws {
@@ -273,6 +289,12 @@ struct Issue955ConfirmedCompressorSagaTests {
         #expect(rows.count == 2)
         #expect(rows.map { $0["status"] as? String } == ["unknown", "unknown"])
         #expect(rows[1]["observed_after"] is NSNull)
+        let started = try rows.map { try #require($0["step_started"] as? Bool) }
+        #expect(started == [true, false])
+        let recovery = try #require(rows[0]["compensation"] as? [String: Any])
+        #expect(recovery["disposition"] as? String == "uncertain")
+        #expect(recovery["observed_raw"] is NSNull)
+        #expect(rows[1]["compensation"] == nil)
     }
 
     @Test(arguments: ["cancelled", "gate", "project_epoch"])

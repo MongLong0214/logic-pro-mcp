@@ -787,7 +787,17 @@ enum SagaWire {
                     "approved_before": step.params["expected_before"].map(foundationValue) ?? NSNull(),
                     "observed_before": record?.beforeState.map { foundationValue($0.value) } ?? NSNull(),
                     "observed_after": record?.verificationEvidence?.readback.map { foundationValue($0.value) } ?? NSNull(),
+                    "step_started": record != nil,
                     "status": status, "write_attempted": record?.writeBoundaryCrossed ?? false]
+                // Keep the forward readback intact. A reconciliation read can observe
+                // a newer edit and refuse the inverse without crossing a write boundary.
+                if let compensation = record?.compensationEvidence {
+                    row["compensation"] = [
+                        "disposition": compensation.disposition.rawValue,
+                        "write_attempted": compensation.executionResult?.writeBoundaryCrossed ?? false,
+                        "observed_raw": compensation.readback.map { foundationValue($0.value) } ?? NSNull(),
+                    ] as [String: Any]
+                }
                 if selectedEQ {
                     row["requested_unit"] = step.params["unit"]?.stringValue as Any? ?? NSNull()
                     row["recommendation"] = step.params["recommendation"].map(foundationValue) ?? NSNull()

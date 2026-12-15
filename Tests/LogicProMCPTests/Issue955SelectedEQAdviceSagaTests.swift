@@ -154,6 +154,17 @@ struct Issue955SelectedEQAdviceSagaTests {
         let f = await fixture(fault)
         let result = try await run(f, params: confirmed(f))
         let after = await f.surface.snapshot()
+        let rows = try #require(result["parameters"] as? [[String: Any]])
+        let recovery = try #require(rows[0]["compensation"] as? [String: Any])
+        #expect(JSONInspector.number(of: rows[0]["observed_after"]) == 600)
+        #expect(JSONInspector.number(of: recovery["observed_raw"]) == (fault == "second" ? 525 : 601))
+        let attempted = try #require(recovery["write_attempted"] as? Bool)
+        if fault == "second" {
+            #expect(attempted)
+        } else {
+            #expect(!attempted)
+        }
+        #expect(recovery["disposition"] as? String == (fault == "second" ? "verified" : "uncertain"))
         if fault == "second" {
             #expect(after.2.count == 2)
             #expect(after.2.last?.0 == "frequency")
