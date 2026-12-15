@@ -261,21 +261,27 @@ def probe(lang, project, scenario, out):
             current = only((m for m in children(current) if value(m, "AXTitle") == title), title)
         return current
 
+    def confirm_lane(converted=False):
+        # A selected region can remain on track four while another header becomes active.
+        complete(read_lane(converted=converted), "lane")
+        current = children(rail)
+        require(len(current) == len(headers) and all(ax.same(a, b) for a, b in zip(current, headers))
+                and ax.same(ax.copy(header, "AXParent")[1], rail)
+                and ax.same(only(children(rail, "AXSelectedChildren"), "selected track"), header),
+                "Automation track changed")
+
     def press(*trail):
         guard()
         item = menu(*trail)
+        require(value(item, "AXEnabled"), "Menu action unavailable")
+        # Enablement is another host read. Renew the target after that read
+        # and before dispatching either of the data-changing commands.
         if len(trail) > 1 and trail[0] == mix and trail[-1] != labels["Show Automation"]:
-            # A selected region can remain on track four while another header
-            # becomes active. Prove both targets after resolving the command.
-            complete(read_lane(), "lane")
-            current = children(rail)
-            require(len(current) == len(headers) and all(ax.same(a, b) for a, b in zip(current, headers))
-                    and ax.same(ax.copy(header, "AXParent")[1], rail)
-                    and ax.same(only(children(rail, "AXSelectedChildren"), "selected track"), header),
-                    "Automation track changed")
+            confirm_lane()
             require(ax.same(menu(*trail), item), "Automation command changed")
+            require(value(item, "AXEnabled"), "Menu action unavailable")
         focused()
-        require(value(item, "AXEnabled") and ax.perform(item, "AXPress") == 0, "Menu action unavailable")
+        require(ax.perform(item, "AXPress") == 0, "Menu action unavailable")
         time.sleep(1)
 
     def undo(operation=None):
@@ -479,6 +485,11 @@ def probe(lang, project, scenario, out):
         complete(out["first"], "first Event List read")
         complete(out["second"], "second Event List read")
         require(out["first"] == out["second"] and owned(event_window), "Changing event rows")
+        # A detached table can continue serving its old rows after a target change.
+        confirm_lane(converted=scenario == "convert")
+        current = only((t for t in walk(event_window) if role(t) == "AXTable"), "Event List table")
+        require(ax.same(current, table), "Event List table changed")
+        focused()
         out["stable"] = True
     finally:
         ax.close()

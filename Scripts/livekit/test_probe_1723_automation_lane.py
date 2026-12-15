@@ -438,6 +438,73 @@ class ProbeTests(unittest.TestCase):
         self.assertNotIn("second", self.output)
         self.assertNotIn("stable", self.output)
 
+    def test_enablement_read_cannot_authorize_creation_after_target_drift(self):
+        for change in ("track", "region", "mode", "project", "sheet"):
+            with self.subTest(change=change):
+                ax = self.fresh()
+                enabled = False
+
+                def read(item, key):
+                    nonlocal enabled
+                    if (item, key) == ("make_points", "AXEnabled"):
+                        enabled = True
+                        if change == "project":
+                            ax.foreign = True
+                        if change == "sheet":
+                            ax.tree["main_window"].append("sheet_child")
+                    if enabled and change == "mode" and (item, key) == ("mode_box", "AXValue"):
+                        return {"status": 0, "value": "Touch"}
+                    if enabled and change == "region" and (item, key) == ("clip", "AXSelected"):
+                        return {"status": 0, "value": False}
+
+                def children(item, key, previous):
+                    if enabled and change == "track" and (item, key) == ("rail", "AXSelectedChildren"):
+                        return {"status": 0, "elements": ["h3"]}
+
+                ax.read_hook = read
+                ax.child_hook = children
+                with self.assertRaises(RuntimeError):
+                    self.run_probe("create")
+                self.assertTrue(enabled)
+                self.assertNotIn("make_points", ax.actions)
+
+    def test_creation_disabled_during_target_check_is_not_dispatched(self):
+        enabled_reads = 0
+
+        def read(item, key):
+            nonlocal enabled_reads
+            if (item, key) == ("make_points", "AXEnabled"):
+                enabled_reads += 1
+                return {"status": 0, "value": enabled_reads == 1}
+
+        self.ax.read_hook = read
+        with self.assertRaisesRegex(RuntimeError, "Menu action unavailable"):
+            self.run_probe("create")
+        self.assertNotIn("make_points", self.ax.actions)
+
+    def test_last_event_field_cannot_hide_lost_table_or_selection(self):
+        for change in ("table", "selection", "mode"):
+            with self.subTest(change=change):
+                ax = self.fresh()
+                changed = False
+
+                def read(item, key):
+                    nonlocal changed
+                    if ax.event_read == 2 and item == 27:
+                        changed = True
+                        if change == "table":
+                            ax.tree["list_window"] = []
+                    if changed and change == "selection" and (item, key) == ("clip", "AXSelected"):
+                        return {"status": 0, "value": False}
+                    if changed and change == "mode" and (item, key) == ("mode_box", "AXValue"):
+                        return {"status": 0, "value": "Touch"}
+
+                ax.read_hook = read
+                with self.assertRaises(RuntimeError):
+                    self.run_probe()
+                self.assertTrue(changed)
+                self.assertNotIn("stable", self.output)
+
     def test_menu_lookup_cannot_authorize_creation_after_target_drift(self):
         for change in ("selection", "order", "mode", "command"):
             with self.subTest(change=change):
