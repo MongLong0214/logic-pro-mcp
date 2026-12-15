@@ -9,6 +9,8 @@ import plistlib
 import re
 import subprocess
 import time
+import tempfile
+from stock_library import index_samples, resolve
 
 import numpy as np
 from stock_meter import RATE
@@ -29,7 +31,7 @@ def write(p, obj):
 def family(path):
     text = str(path).lower()
     for name, pattern in [
-        ('woodwinds', r'flute|clarinet|sax|oboe|bassoon|piccolo|woodwind[s]?/[^/]*$'),
+        ('woodwinds', r'flute|clarinet|sax|oboe|bassoon|piccolo|(?<!brass & )woodwinds?/[^/]*$'),
         ('brass', r'trumpet|trombone|horn|tuba|brass'),
         ('percussion', r'/percussion/|tambourine|cowbell|shaker|conga|bongo|taiko|mallet'),
         ('drums', r'drum|kitpiece|ultrabeat'),
@@ -105,6 +107,7 @@ def capture(args):
           patches=catalog))
     print(len(trials), Counter(p['family'] for p in catalog), flush=True)
     size = sum(t['frames'] for t in trials)
+    samples = index_samples(args.library)
     for take in ('first', 'second'):
         dest = out/take
         dest.mkdir(exist_ok=True)
@@ -114,10 +117,20 @@ def capture(args):
                 continue
             if sha(Path(item['path']).read_bytes()) != item['hash']:
                 raise ValueError("instrument changed")
-            raw, status, seconds = launch(args.renderer, item['path'], out/'panel.json', size)
+            fixed = resolve(Path(item['path']).read_bytes(), samples)
+            with tempfile.TemporaryDirectory(dir=out) as scratch:
+                path = Path(item['path'])
+                if fixed:
+                    path = Path(scratch)/path.name
+                    path.write_bytes(fixed)
+                raw, status, seconds = launch(args.renderer, path, out/'panel.json', size)
+                if fixed and raw is None:
+                    raw, status, retry = launch(args.renderer, item['path'], out/'panel.json', size)
+                    seconds += retry
+                    fixed = None
             if raw is not None:
                 file.with_suffix('.pcm').write_bytes(raw)
-            write(file, dict(status=status, seconds=seconds, sha=sha(raw) if raw else None))
+            write(file, dict(status=status, resolved=sha(fixed) if fixed else None, seconds=seconds, sha=sha(raw) if raw else None))
             if i % 25 == 0:
                 print(take, i, status, round(seconds, 3), flush=True)
 
