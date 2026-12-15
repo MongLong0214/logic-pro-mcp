@@ -1124,9 +1124,12 @@ struct Issue968ExactTrackNameAdapterTests {
         if success { #expect(f.menuEditorValueWrites == ["Strings"]) }
         if pending {
             #expect(f.events.last == "cancel_editor")
-            #expect(body["write_attempted"] as? Bool == true)
-            #expect(body["return_sent"] as? Bool == false)
-            #expect(body["cancel_acknowledged"] as? Bool == f.cancelEditorAcknowledged)
+            let attempted = try #require(body["write_attempted"] as? Bool)
+            let sent = try #require(body["return_sent"] as? Bool)
+            let acknowledged = try #require(body["cancel_acknowledged"] as? Bool)
+            #expect(attempted)
+            #expect(!sent)
+            #expect(acknowledged == f.cancelEditorAcknowledged)
         }
         if fault == "previewOnly" || success {
             let events = f.events
@@ -1136,7 +1139,8 @@ struct Issue968ExactTrackNameAdapterTests {
             for request in [scalar, exact] {
                 let retry = try #require(sharedJSONObject(f.execute(request).message))
                 #expect(retry["state"] as? String == (success ? "A" : "C"))
-                #expect(retry["write_attempted"] as? Bool == false)
+                let attempted = try #require(retry["write_attempted"] as? Bool)
+                #expect(!attempted)
             }
             #expect(f.events == events)
             #expect(f.menuEditorValueWrites == ["Strings"])
