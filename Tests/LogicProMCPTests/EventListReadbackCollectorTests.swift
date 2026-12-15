@@ -418,7 +418,8 @@ import Testing
         }
     }
 
-    @Test func hollowRowsAreCompletedBySelectingFirstUnpopulatedRow() throws {
+    @Test(arguments: [false, true])
+    func hollowRowsAreCompletedBySelectingFirstUnpopulatedRow(delayed: Bool) throws {
         let fixture = Self.fixture(rowCount: 3, hollowRows: [1, 2])
         let counter = SelectionCounter()
         let builder = fixture.builder
@@ -426,8 +427,15 @@ import Testing
         let rows = fixture.rows
         let fields = fixture.rowFields
         let eventTab = fixture.eventTab
+        let probe = Probe()
         let runtime = builder.makeLogicRuntime(
             appElement: fixture.app,
+            attributeValueHandler: { element, key in
+                guard delayed, counter.writes == 1, CFEqual(element, fields[1].position),
+                      key == kAXDescriptionAttribute as String, probe.reads == 0 else { return nil }
+                probe.reads += 1
+                return .some("" as NSString)
+            },
             setAttributeHandler: { element, attribute, value in
                 if element == table, attribute == (kAXSelectedRowsAttribute as String) {
                     counter.writes += 1
@@ -463,8 +471,8 @@ import Testing
         let evidence = try Self.collect(fixture, runtime: runtime)
         #expect(evidence.harvest.orderedRowKeys.count == 3)
         #expect(evidence.harvest.passA.count == 3)
-        #expect(counter.writes >= 2) // one materialization selection plus restoration
-        #expect(counter.selectedIndices.first == 1)
+        #expect(probe.reads == (delayed ? 1 : 0))
+        #expect(counter.selectedIndices == [1, 0])
     }
 
     @Test func publicPartialObserverHarvestsVirtualizedWindowsAcrossTwoIndependentPasses() throws {
@@ -2091,13 +2099,15 @@ import Testing
     }
 
     @Test func materializationExhaustionIsIncomplete() throws {
-        let fixture = Self.fixture(rowCount: 65, hollowRows: Set(0..<65))
+        let fixture = Self.fixture(rowCount: 65, hollowRows: Set(1..<65))
+        let counter = SelectionCounter()
         let builder = fixture.builder
         let table = fixture.table
         let eventTab = fixture.eventTab
         let runtime = builder.makeLogicRuntime(
             appElement: fixture.app,
             setAttributeHandler: { element, attribute, value in
+                if element == table, attribute == kAXSelectedRowsAttribute as String { counter.writes += 1 }
                 builder.setAttribute(element, attribute, value)
                 return true
             },
@@ -2108,10 +2118,12 @@ import Testing
                 return true
             }
         )
-        #expect(throws: EventListReadbackCollectorError.harvestIncomplete(populated: 0, total: 65, passes: 64)) {
+        #expect(throws: EventListReadbackCollectorError.harvestIncomplete(populated: 1, total: 65, passes: 1)) {
             try Self.collect(fixture, runtime: runtime)
         }
-        #expect(builder.attributeValue(table, kAXSelectedRowsAttribute as String) != nil)
+        #expect(counter.writes == 2) // one selection and its inverse
+        let restored = try #require(builder.attributeValue(table, kAXSelectedRowsAttribute as String) as? [AXUIElement])
+        #expect(restored == [fixture.rows[0]])
     }
 
     @Test func timeDisplayIsRefused() throws {

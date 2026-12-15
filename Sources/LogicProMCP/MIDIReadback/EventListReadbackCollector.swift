@@ -1125,6 +1125,8 @@ enum EventListReadbackCollector {
         var windows: [VirtualWindowObservation] = []
         var observedKeys: Set<RowKey> = []
         var selections = 0
+        var lastRequested: Int?
+        var retriedRead = false
 
         while true {
             let window = readVirtualWindow(rows, headers: headers, runtime: runtime)
@@ -1132,13 +1134,6 @@ enum EventListReadbackCollector {
             observedKeys.formUnion(window.rows.map(\.key))
             if observedKeys.count == rows.count { return windows }
 
-            guard selections < maximumMaterializationPasses else {
-                throw EventListReadbackCollectorError.harvestIncomplete(
-                    populated: observedKeys.count,
-                    total: rows.count,
-                    passes: selections
-                )
-            }
             guard let nextIndex = rows.indices.first(where: {
                 !observedKeys.contains(RowKey(index: $0))
             }) else {
@@ -1150,6 +1145,24 @@ enum EventListReadbackCollector {
             }
             guard telemetry.contextHolds(), telemetry.ownsSelection(in: table, runtime: runtime) else {
                 throw EventListReadbackCollectorError.contextChanged
+            }
+            // Selection can be acknowledged before the row's cells arrive.
+            // Allow one more observation, but never reselect a stalled row.
+            if lastRequested == nextIndex {
+                guard !retriedRead else {
+                    throw EventListReadbackCollectorError.harvestIncomplete(
+                        populated: observedKeys.count, total: rows.count, passes: selections
+                    )
+                }
+                retriedRead = true
+                continue
+            }
+            guard selections < maximumMaterializationPasses else {
+                throw EventListReadbackCollectorError.harvestIncomplete(
+                    populated: observedKeys.count,
+                    total: rows.count,
+                    passes: selections
+                )
             }
             guard telemetry.permitsMaterialization, rowSelectionForwardWritePermitted() else {
                 throw EventListReadbackCollectorError.rowSelectionFailed(index: nextIndex)
@@ -1166,6 +1179,8 @@ enum EventListReadbackCollector {
             guard telemetry.ownsSelection(in: table, runtime: runtime, confirming: rows[nextIndex]) else {
                 throw EventListReadbackCollectorError.contextChanged
             }
+            lastRequested = nextIndex
+            retriedRead = false
             selections += 1
         }
     }
