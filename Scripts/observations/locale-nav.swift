@@ -122,8 +122,7 @@ func menuPath(_ command: Spec.Open) -> [AXUIElement]? {
           let chain = resolveMenuPath(command.path, bar: bar, children: menuChildren, role: role, title: menuTitle),
           let leaf = chain.last else { return nil }
     let selector = str(leaf, kAXIdentifierAttribute as String)
-    guard selector != "makeKeyAndOrderFront:", selector != "_openRecentDocument:",
-          command.identifier == nil || selector == command.identifier else { return nil }
+    guard matchesMenuSelector(selector, expected: command.identifier) else { return nil }
     if command.kind == "menu-path" { return chain }
     guard command.kind == "menu-shortcut", let char = command.char, let mods = command.mods else { return nil }
     var found = false
@@ -244,7 +243,9 @@ func openCommand(_ command: Spec.Open) -> Bool? {
         app.isActive && AXUIElementPerformAction(menu, kAXCancelAction as CFString) == .success
     }, readyToAct: ready, choose: { leaf, pick in
         guard role(leaf) == "AXMenuItem", let contents = children(leaf), contents.isEmpty,
-              attr(leaf, kAXEnabledAttribute as String) as? Bool == true, app.isActive else { return false }
+              attr(leaf, kAXEnabledAttribute as String) as? Bool == true,
+              matchesMenuSelector(str(leaf, kAXIdentifierAttribute as String), expected: command.identifier),
+              app.isActive else { return false }
         let action = pick ? "AXPick" : kAXPressAction as String
         return AXUIElementPerformAction(leaf, action as CFString) == .success
     }, wait: { Thread.sleep(forTimeInterval: 0.05) })

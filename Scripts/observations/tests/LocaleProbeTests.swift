@@ -212,6 +212,14 @@ struct LocaleProbeTests {
                 return [1: "File", 3: "Bounce", 5: "Project/Section…", 9: "Window"][node]
             })
         }
+        precondition(matchesMenuSelector(nil, expected: nil))
+        precondition(matchesMenuSelector("globalMenuItemCall:", expected: "globalMenuItemCall:"))
+        precondition(!matchesMenuSelector("showWindow:", expected: nil))
+        precondition(!matchesMenuSelector(nil, expected: "globalMenuItemCall:"))
+        precondition(!matchesMenuSelector("showWindow:", expected: "globalMenuItemCall:"))
+        for blocked in ["makeKeyAndOrderFront:", "_openRecentDocument:"] {
+            precondition(!matchesMenuSelector(blocked, expected: blocked))
+        }
         precondition(resolve("four untitled siblings") == [1, 3, 5])
         for fault in ["duplicate parent", "duplicate leaf", "unreadable target"] {
             precondition(resolve(fault) == nil)

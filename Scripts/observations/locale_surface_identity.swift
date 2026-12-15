@@ -197,6 +197,11 @@ struct NavigationResult: Encodable {
     var census: [Row] = []
 }
 
+func matchesMenuSelector(_ selector: String?, expected: String?) -> Bool {
+    selector != "makeKeyAndOrderFront:" && selector != "_openRecentDocument:"
+        && selector == expected
+}
+
 /// Follow the exact path from this launch's census. A separator has no title.
 /// Never descend into a different menu to resolve a sibling's command.
 func resolveMenuPath<Handle>(
