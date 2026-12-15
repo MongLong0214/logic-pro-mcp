@@ -2043,7 +2043,28 @@ import Testing
         #expect(actionCounter.actions.isEmpty)
     }
 
-    @Test(arguments: ["1000 Events", "1000개의 이벤트", "2 Events", "0개의 이벤트"])
+    @Test(arguments: [true, false])
+    func rowIndexMustStillMatchBetweenPasses(legacy: Bool) {
+        let f = Self.fixture()
+        let b = f.builder
+        b.setAttribute(f.eventTab, kAXValueAttribute as String, 1)
+        let probe = Probe()
+        let runtime = b.makeLogicRuntime(appElement: f.app, attributeValueHandler: { element, key in
+            if key == kAXValueAttribute as String && element == f.rowFields[1].number {
+                probe.reads += 1
+                b.setAttribute(f.rows[0], "AXIndex", probe.reads == 1 ? 1 : 0)
+            }
+            return nil
+        }, setAttributeHandler: nil, performActionHandler: { _, _ in true })
+        if legacy {
+            #expect(throws: EventListReadbackCollectorError.contextChanged) { try Self.collect(f, runtime: runtime) }
+        } else {
+            let attempt = EventListReadbackCollector.observeHarvestedNoteTable(runtime: runtime)
+            #expect(throws: EventListReadbackCollectorError.contextChanged) { try attempt.result.get() }
+        }
+    }
+
+    @Test(arguments: ["1,000 Events", " 1,000개의 이벤트", "1000 Events", "1000개의 이벤트", "2 Events", "0개의 이벤트"])
     func stableButContradictoryEventCountRefusesBeforeSelection(display: String) {
         let f = Self.fixture(rowCount: 3, hollowRows: [2])
         let b = f.builder

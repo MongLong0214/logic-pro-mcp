@@ -329,13 +329,18 @@ enum EventListReadbackCollector {
 
     // A stable AXRows prefix can still omit events. A single leading number
     // can contradict the population even when the localized unit is attached.
-    // Grouped or multi-number displays remain uninterpreted. Agreement never
+    // Only accept regular three-digit comma groups. Agreement never
     // proves what the count includes or that traversal reached the end.
     private static func countContradictsRows(_ text: String, total: Int) -> Bool {
-        let digits = text.prefix { $0.isASCII && $0.isNumber }
-        guard let count = Int(digits),
-              !text[digits.endIndex...].contains(where: \.isNumber) else { return false }
-        return count != total
+        let trimmed = text.drop(while: { $0.isWhitespace })
+        let token = trimmed.prefix { ($0.isASCII && $0.isNumber) || $0 == "," }
+        guard !token.isEmpty, !trimmed.dropFirst(token.count).contains(where: \.isNumber) else { return false }
+        let groups = token.split(separator: ",", omittingEmptySubsequences: false)
+        if groups.count > 1 {
+            guard (1...3).contains(groups[0].count),
+                  groups.dropFirst().allSatisfy({ $0.count == 3 }) else { return false }
+        }
+        return Int(groups.joined()) != total
     }
 
     private struct HarvestContext {
@@ -1179,7 +1184,11 @@ enum EventListReadbackCollector {
             runtime: runtime,
             telemetry: &telemetry
         )
-        guard telemetry.contextHolds() else { throw EventListReadbackCollectorError.contextChanged }
+        // A second pass can put a reused row back at its original index.
+        // Check the row keys and selection while the first pass still stands.
+        guard telemetry.contextHolds(), telemetry.ownsSelection(in: table, runtime: runtime) else {
+            throw EventListReadbackCollectorError.contextChanged
+        }
         let passB = try harvestVirtualWindowPass(
             rows: rows,
             table: table,
