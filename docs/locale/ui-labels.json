@@ -9,8 +9,8 @@
  "coverage_values": ["measured", "derived", "identifier", "unmeasured", "retired"],
  "currency_classes": ["current", "superseded", "unknown_version", "unverified", "derived", "unmeasured", "retired"],
  "currency": {
-  "en-US": {"current": 165, "superseded": 11, "unknown_version": 0, "unverified": 0, "derived": 109, "unmeasured": 1, "retired": 1, "not_measured_on_current": 121},
-  "ko-KR": {"current": 177, "superseded": 7, "unknown_version": 0, "unverified": 0, "derived": 101, "unmeasured": 1, "retired": 1, "not_measured_on_current": 109},
+  "en-US": {"current": 168, "superseded": 11, "unknown_version": 0, "unverified": 0, "derived": 106, "unmeasured": 1, "retired": 1, "not_measured_on_current": 118},
+  "ko-KR": {"current": 180, "superseded": 7, "unknown_version": 0, "unverified": 0, "derived": 98, "unmeasured": 1, "retired": 1, "not_measured_on_current": 106},
   "ja-JP": {"current": 160, "superseded": 1, "unknown_version": 0, "unverified": 0, "derived": 123, "unmeasured": 2, "retired": 1, "not_measured_on_current": 126},
   "de-DE": {"current": 158, "superseded": 3, "unknown_version": 0, "unverified": 0, "derived": 123, "unmeasured": 2, "retired": 1, "not_measured_on_current": 128},
   "es-ES": {"current": 161, "superseded": 2, "unknown_version": 0, "unverified": 0, "derived": 121, "unmeasured": 2, "retired": 1, "not_measured_on_current": 125},
@@ -3274,19 +3274,41 @@
    "canonical": "Controls",
    "variants": ["컨트롤", "コントロール", "Regler", "Controles", "Commandes", "Controlli", "控制"],
    "rationale": "Measured live on 2026-09-02 in Compressor's scoped View menu; use to select Controls only.",
+   "provenance": {
+    "컨트롤": {"attribute": "title", "date": "2026-12-16", "host": "Logic Pro 13.0 (7801) on macOS 26.3 (25D125)", "locale": "ko-KR", "logic_build": "7801", "logic_version": "13.0", "match": "exact", "observed": "컨트롤", "record": "2026-12-16-ko-KR-scoped-menu-reads", "record_sha256": "ad4d95dd278e1698c4780d38a153564a73c849b22d21dbd075d1a56abcd868dd", "role": "AXMenuItem"}
+   },
+   "roles": ["AXMenuItem"],
+   "evidence_scope": {"attribute": "title", "surfaces": ["plugin.window"], "path_contains": "/AXMenuButton/AXMenu/", "reason": "Read the child menu of the plug-in View button. Commands with the same title in the application menu cannot establish this choice."},
    "match": "exact",
-   "coverage": {"en-US": "derived", "ko-KR": "derived", "ja-JP": "derived", "de-DE": "derived", "es-ES": "derived", "fr-FR": "derived", "it-IT": "derived", "pt-BR": "derived", "zh-CN": "derived", "zh-TW": "derived"},
-   "coverage_derived": {"en-US": "nibstrings:en:ships_up_to_case:Controls", "ko-KR": "strings:ko:ships_up_to_case:컨트롤", "ja-JP": "strings:ja:ships_up_to_case:Controls", "de-DE": "strings:de:ships_up_to_case:Regler", "es-ES": "strings:es:ships_up_to_case:Controles", "fr-FR": "strings:fr:ships_up_to_case:Commandes", "it-IT": "strings:it:ships_up_to_case:Controlli", "pt-BR": "strings:pt:ships_up_to_case:Controles", "zh-CN": "strings:zh_CN:ships_up_to_case:控制", "zh-TW": "strings:zh_TW:ships_up_to_case:控制"}
+   "coverage": {"en-US": "measured", "ko-KR": "measured", "ja-JP": "derived", "de-DE": "derived", "es-ES": "derived", "fr-FR": "derived", "it-IT": "derived", "pt-BR": "derived", "zh-CN": "derived", "zh-TW": "derived"},
+   "coverage_records": {"en-US": "2026-12-16-en-US-scoped-menu-reads"},
+   "coverage_roles": {"en-US": "AXMenuItem"},
+   "coverage_attributes": {"en-US": "title"},
+   "coverage_logic_version": {"en-US": "13.0"},
+   "coverage_logic_build": {"en-US": "7801"},
+   "coverage_record_sha256": {"en-US": "dc3b95032003c6d04dab30f5848519c90f8991ce2a597febb05c0f68207ea53e"},
+   "coverage_derived": {"ja-JP": "strings:ja:ships_up_to_case:Controls", "de-DE": "strings:de:ships_up_to_case:Regler", "es-ES": "strings:es:ships_up_to_case:Controles", "fr-FR": "strings:fr:ships_up_to_case:Commandes", "it-IT": "strings:it:ships_up_to_case:Controlli", "pt-BR": "strings:pt:ships_up_to_case:Controles", "zh-CN": "strings:zh_CN:ships_up_to_case:控制", "zh-TW": "strings:zh_TW:ships_up_to_case:控制"},
+   "coverage_currency": {"en-US": "current", "ko-KR": "current"}
   },
   "pluginWindowEditorViewMenuItem": {
    "canonical": "Editor",
    "variants": ["편집기", "エディタ", "Éditeur", "编辑器", "編輯器"],
    "rationale": "Measured live on 2026-09-02 in Compressor's scoped View menu; paired evidence for Controls/컨트롤.",
+   "provenance": {
+    "편집기": {"attribute": "title", "date": "2026-12-16", "host": "Logic Pro 13.0 (7801) on macOS 26.3 (25D125)", "locale": "ko-KR", "logic_build": "7801", "logic_version": "13.0", "match": "exact", "observed": "편집기", "record": "2026-12-16-ko-KR-scoped-menu-reads", "record_sha256": "ad4d95dd278e1698c4780d38a153564a73c849b22d21dbd075d1a56abcd868dd", "role": "AXMenuItem"}
+   },
    "roles": ["AXMenuItem"],
-   "evidence_scope": {"path_contains": "AXWindow[", "reason": "This is the Editor entry in a plug-in window's OWN View menu, measured in Compressor on 2026-09-02. The application's View menu carries `Editor` / `편집기` on the same role, and the ko-KR and en-US menus censuses both match it there. Same limit as markerListDeleteMenuItem: the fragment refuses the menu bar, not every other window — Logic titles a plug-in window by its track, so there is no stable locale-independent fragment that names the plug-in window itself."},
+   "evidence_scope": {"attribute": "title", "surfaces": ["plugin.window"], "path_contains": "/AXMenuButton/AXMenu/", "reason": "Read the child menu of the plug-in View button. Commands with the same title in the application menu cannot establish this choice."},
    "match": "exact",
-   "coverage": {"en-US": "derived", "ko-KR": "derived", "ja-JP": "derived", "de-DE": "derived", "es-ES": "derived", "fr-FR": "derived", "it-IT": "derived", "pt-BR": "derived", "zh-CN": "derived", "zh-TW": "derived"},
-   "coverage_derived": {"en-US": "strings:en:ships_up_to_case:Editor", "ko-KR": "strings:ko:ships_up_to_case:편집기", "ja-JP": "strings:ja:ships_up_to_case:エディタ", "de-DE": "strings:de:ships_up_to_case:Editor", "es-ES": "strings:es:ships_up_to_case:Editor", "fr-FR": "strings:fr:ships_up_to_case:Éditeur", "it-IT": "strings:it:ships_up_to_case:Editor", "pt-BR": "strings:pt:ships_up_to_case:Editor", "zh-CN": "strings:zh_CN:ships_up_to_case:编辑器", "zh-TW": "strings:zh_TW:ships_up_to_case:編輯器"}
+   "coverage": {"en-US": "measured", "ko-KR": "measured", "ja-JP": "derived", "de-DE": "derived", "es-ES": "derived", "fr-FR": "derived", "it-IT": "derived", "pt-BR": "derived", "zh-CN": "derived", "zh-TW": "derived"},
+   "coverage_records": {"en-US": "2026-12-16-en-US-scoped-menu-reads"},
+   "coverage_roles": {"en-US": "AXMenuItem"},
+   "coverage_attributes": {"en-US": "title"},
+   "coverage_logic_version": {"en-US": "13.0"},
+   "coverage_logic_build": {"en-US": "7801"},
+   "coverage_record_sha256": {"en-US": "dc3b95032003c6d04dab30f5848519c90f8991ce2a597febb05c0f68207ea53e"},
+   "coverage_derived": {"ja-JP": "strings:ja:ships_up_to_case:エディタ", "de-DE": "strings:de:ships_up_to_case:Editor", "es-ES": "strings:es:ships_up_to_case:Editor", "fr-FR": "strings:fr:ships_up_to_case:Éditeur", "it-IT": "strings:it:ships_up_to_case:Editor", "pt-BR": "strings:pt:ships_up_to_case:Editor", "zh-CN": "strings:zh_CN:ships_up_to_case:编辑器", "zh-TW": "strings:zh_TW:ships_up_to_case:編輯器"},
+   "coverage_currency": {"en-US": "current", "ko-KR": "current"}
   },
   "pluginWindowSmartControlsControl": {
    "canonical": "smart controls",
@@ -3314,11 +3336,21 @@
    "canonical": "View",
    "variants": ["보기", "表示", "Ansicht", "Visualización", "affichage", "Vista", "visualização", "显示", "顯示方式"],
    "rationale": "Identifies the plug-in window's Controls/editor AXMenuButton by AXDescription; AXTitle is not a view readback (measured live 2026-09-02 in Compressor, View/보기). The description is the value of MAToolKit's `view` row: read live on 2026-09-29 as affichage (fr), visualização (pt) and 보기 (ko).",
+   "provenance": {
+    "보기": {"attribute": "description", "date": "2026-12-16", "host": "Logic Pro 13.0 (7801) on macOS 26.3 (25D125)", "locale": "ko-KR", "logic_build": "7801", "logic_version": "13.0", "match": "exact", "observed": "보기", "record": "2026-12-16-ko-KR-scoped-menu-reads", "record_sha256": "ad4d95dd278e1698c4780d38a153564a73c849b22d21dbd075d1a56abcd868dd", "role": "AXMenuButton"}
+   },
    "roles": ["AXMenuButton"],
    "evidence_scope": {"attribute": "description", "surfaces": ["plugin.window"], "reason": "The plug-in view switcher reads the menu button description. The application View menu title comes from a separate row and differs in French and Portuguese."},
    "match": "exact",
-   "coverage": {"en-US": "derived", "ko-KR": "derived", "ja-JP": "derived", "de-DE": "derived", "es-ES": "derived", "fr-FR": "derived", "it-IT": "derived", "pt-BR": "derived", "zh-CN": "derived", "zh-TW": "derived"},
-   "coverage_derived": {"en-US": "niblabels:en:ships_up_to_case:View", "ko-KR": "niblabels:ko:ships_up_to_case:보기", "ja-JP": "niblabels:ja:ships_up_to_case:表示", "de-DE": "strings:de:ships_up_to_case:Ansicht", "es-ES": "niblabels:es:ships_up_to_case:Visualización", "fr-FR": "strings:fr:ships_up_to_case:affichage", "it-IT": "niblabels:it:ships_up_to_case:Vista", "pt-BR": "strings:pt:ships_up_to_case:visualização", "zh-CN": "niblabels:zh_CN:ships_up_to_case:显示", "zh-TW": "niblabels:zh_TW:ships_up_to_case:顯示方式"}
+   "coverage": {"en-US": "measured", "ko-KR": "measured", "ja-JP": "derived", "de-DE": "derived", "es-ES": "derived", "fr-FR": "derived", "it-IT": "derived", "pt-BR": "derived", "zh-CN": "derived", "zh-TW": "derived"},
+   "coverage_records": {"en-US": "2026-12-16-en-US-scoped-menu-reads"},
+   "coverage_roles": {"en-US": "AXMenuButton"},
+   "coverage_attributes": {"en-US": "description"},
+   "coverage_logic_version": {"en-US": "13.0"},
+   "coverage_logic_build": {"en-US": "7801"},
+   "coverage_record_sha256": {"en-US": "dc3b95032003c6d04dab30f5848519c90f8991ce2a597febb05c0f68207ea53e"},
+   "coverage_derived": {"ja-JP": "niblabels:ja:ships_up_to_case:表示", "de-DE": "strings:de:ships_up_to_case:Ansicht", "es-ES": "niblabels:es:ships_up_to_case:Visualización", "fr-FR": "strings:fr:ships_up_to_case:affichage", "it-IT": "niblabels:it:ships_up_to_case:Vista", "pt-BR": "strings:pt:ships_up_to_case:visualização", "zh-CN": "niblabels:zh_CN:ships_up_to_case:显示", "zh-TW": "niblabels:zh_TW:ships_up_to_case:顯示方式"},
+   "coverage_currency": {"en-US": "current", "ko-KR": "current"}
   },
   "projectChooserCommitButton": {
    "canonical": "Choose",

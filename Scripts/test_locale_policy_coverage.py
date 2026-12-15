@@ -15,6 +15,67 @@ spec.loader.exec_module(proposer)
 
 
 class PolicyCoverage(unittest.TestCase):
+    def test_scoped_menu_reads_in_compressor_and_mixer(self):
+        root = pathlib.Path(guard.REPO) / "docs"
+        labels = root / "locale/ui-labels.json"
+        policy = json.loads(labels.read_text())["labels"]
+        for locale in ("ko-KR", "en-US"):
+            with self.subTest(locale=locale):
+                record = f"2026-12-16-{locale}-scoped-menu-reads"
+                evidence = json.loads((root / "observations/evidence" / f"{record}.json").read_text())
+                self.assertEqual(evidence["host"]["locale"], locale)
+                paths = evidence["application"]
+                self.assertEqual(set(paths), {
+                    "newProjectMenuItem", "exportMenuItem", "importMenuItem", "editMenuBar",
+                    "navigateMenuBar", "trackMenuBar", "viewMenuBar", "goToMenuItem", "moveMenuItem",
+                    "deleteTrackMenuItem", "controlSurfaceSetupMenuItem", "controlSurfaceSettingsMenuItem",
+                    *(f"sortTracksBy{key}MenuItem" for key in (
+                        "AudioChannel", "CreationDate", "InstrumentName", "MIDIChannel", "OutputChannel")),
+                })
+                for key, reading in paths.items():
+                    self.assertEqual(reading["path"][-1], key)
+                    shared = locale == "ko-KR" and key in (
+                        "controlSurfaceSetupMenuItem", "controlSurfaceSettingsMenuItem")
+                    expected = [1] * len(reading["path"])
+                    if shared:
+                        expected[-1] = 2
+                    self.assertEqual(reading["counts"], expected, key)
+                    self.assertEqual(reading["unique"], not shared, key)
+                mixer = evidence["mixer"]
+                self.assertEqual(mixer["mixerScrollToOutputsMenuItem"]["counts"], [1, 1])
+                for key in ("sliderVolumeHint", "sliderPanHint"):
+                    self.assertEqual(len(mixer[key]["indices"]), 1)
+                self.assertNotEqual(mixer["sliderVolumeHint"]["indices"], mixer["sliderPanHint"]["indices"])
+                no_input, = mixer["noInputMenuLabel"]["matches"]
+                entry = policy["noInputMenuLabel"]
+                self.assertIn(no_input, [entry["canonical"], *entry["variants"]])
+
+                rows = evidence["census"]
+                button, = [r for r in rows if r["role"] == "AXMenuButton"]
+                for item in rows:
+                    if item["role"] == "AXMenuItem":
+                        self.assertEqual(item["path"], button["path"] + "/AXMenu/AXMenuItem")
+                self.assertTrue(evidence["editor_closed"] and evidence["view_restored"])
+                self.assertTrue(evidence["view_menus"])
+                for menu in evidence["view_menus"]:
+                    for item in rows:
+                        if item["role"] == "AXMenuItem":
+                            self.assertEqual(menu.count(item["title"]), 1)
+                samples = rows + [dict(r, surface="arrange.menus") for r in rows]
+                samples.extend(dict(r, path="AXWindow[Compressor]/AXMenu/AXMenuItem")
+                               for r in rows if r["role"] == "AXMenuItem")
+                hits = proposer.proposals_for(dict(evidence, census=samples), labels)[2]
+                for name in ("pluginWindowViewSwitcher", "pluginWindowControlsViewMenuItem",
+                             "pluginWindowEditorViewMenuItem"):
+                    self.assertEqual(len(hits.get(name, [])), 1, name)
+                    hit = hits[name][0]
+                    self.assertEqual(hit["surface"], "plugin.window")
+                    entry = policy[name]
+                    self.assertEqual(entry.get("coverage_currency", {}).get(locale), "current", name)
+                    cited = (entry.get("coverage_records", {}).get(locale)
+                             or entry["provenance"][hit["string"]]["record"])
+                    self.assertEqual(cited, record)
+
     def test_mixer_name_matches_the_owner_of_both_modes_and_strips(self):
         root = pathlib.Path(guard.REPO) / "docs"
         labels = root / "locale/ui-labels.json"
