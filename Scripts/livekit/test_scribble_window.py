@@ -191,6 +191,16 @@ class ScribbleWindowTests(unittest.TestCase):
         self.assertEqual(self.presses, 1)
         self.assertNotEqual(self.exit_code, 0)
 
+    def test_early_edge_cannot_confirm_a_jump_from_another_window(self):
+        early = dict(state="B", reason="noop_unobservable", verified=False, banks_moved=0,
+                     window_before=self.rows[0], window_after=self.rows[0],
+                     step_windows=[self.rows[0]], requested_step_windows=[self.rows[0]])
+        for index in (0, 1):
+            with self.subTest(index=index):
+                result = self.replay(self.names, return_fault=(index, early))
+                self.assertFalse(result[1])
+                self.assertEqual(self.presses, 8 + index)
+
     def test_final_edge_cannot_hide_a_bad_return_move(self):
         for index in (0, 1):
             with self.subTest(index=index, fault="lcd"):
@@ -200,7 +210,9 @@ class ScribbleWindowTests(unittest.TestCase):
                 with self.subTest(index=index, change=change):
                     result = self.replay(self.names, return_fault=(index, change))
                     self.assertEqual(result[2], "window_mismatch")
-                    self.assertEqual(self.presses, 10)
+                    self.assertEqual(self.presses, 8 + index)
+                    self.assertNotEqual(self.exit_code, 0)
+                    self.assertFalse(result[1])
 
     def test_invalid_starting_census_cannot_authorize_the_walk(self):
         for fault in ["replay", "epoch"]:
@@ -226,9 +238,17 @@ class ScribbleWindowTests(unittest.TestCase):
                 with self.subTest(index=index, key=key):
                     original = receipt[key]
                     receipt[key] = bad
-                    self.replay(self.names)
+                    result = self.replay(self.names)
                     receipt[key] = original
-                    self.assertFalse(self.count_verified)
+                    self.assertEqual(result[2], "window_mismatch")
+                    self.assertEqual(self.presses, [3, 4, 7][index])
+                    self.assertNotEqual(self.exit_code, 0)
+
+    def test_consistent_count_receipt_still_needs_the_same_intermediate_window(self):
+        other_path = ["Z" * 56, self.rows[2]]
+        self.double.update(step_windows=other_path, requested_step_windows=other_path)
+        self.assertEqual(self.replay(self.names)[2], "window_mismatch")
+        self.assertFalse(self.count_verified)
 
     def test_count_claim_distinguishes_settlement_from_an_extra_step(self):
         middle, end = self.rows[1:]
@@ -237,8 +257,21 @@ class ScribbleWindowTests(unittest.TestCase):
         self.replay(self.names)
         self.assertTrue(self.count_verified)
         self.double["step_windows"] = [middle, end, end, middle, end]
-        self.replay(self.names)
-        self.assertFalse(self.count_verified)
+        self.assertEqual(self.replay(self.names)[2], "window_mismatch")
+        self.assertEqual(self.presses, 7)
+
+    def test_single_press_requires_continuity_before_more_presses(self):
+        for index, move in enumerate(self.moves):
+            for change in [dict(direction="left" if index < 2 else "right"), dict(state="C"),
+                           dict(window_before="Y" * 56), dict(strips=["bad"] * 8),
+                           dict(requested_step_windows=[]), dict(bank_presses_sent=True)]:
+                with self.subTest(index=index, change=change):
+                    self.moves[index] = dict(move, **change)
+                    result = self.replay(self.names)
+                    self.moves[index] = move
+                    self.assertEqual(self.presses, index + 3)
+                    self.assertEqual(result, (False, False, "window_mismatch"))
+                    self.assertNotEqual(self.exit_code, 0)
 
     def test_held_lcd_must_agree_with_the_claimed_strips(self):
         self.moves[0]["window_after"] = self.rows[2]

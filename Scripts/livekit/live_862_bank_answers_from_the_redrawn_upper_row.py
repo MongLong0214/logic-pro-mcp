@@ -258,11 +258,33 @@ def confirm_starting_edge(label):
     return receipt
 
 
+def checked_move(label, direction, previous, count=1, *, restoring=False):
+    """Do not continue from a receipt that contradicts the last held display."""
+    params = {"direction": direction}
+    if count != 1:
+        params["count"] = count
+    move, rows = bank(d, label, params, observe=True)
+    if restoring and move.get("state") != "A":
+        # The final left-edge receipt is checked separately. No more presses.
+        return move, rows
+    steps = move.get("requested_step_windows")
+    end = move.get("window_after")
+    if (move.get("state") != "A" or move.get("direction") != direction
+            or move.get("window_before") != previous
+            or not isinstance(steps, list) or len(steps) != count
+            or not all(isinstance(row, str) and len(row) == 56 and row.strip() for row in steps)
+            or len(set([previous, *steps])) != count + 1 or steps[-1] != end
+            or not verified_redraw(move, steps, allow_probes=True)
+            or move.get("strips") != [end[i:i+7].rstrip(" ") for i in range(0, 56, 7)]):
+        stop_walk(label, "window_mismatch", started=True)
+    sample_tracks(label, end)
+    return move, rows
+
+
 first_left = confirm_starting_edge("walk-left-0")
 walk = [first_left.get("state")]
 edge_left = confirm_starting_edge("left-at-bank-0")
-right1, held = bank(d, "right-from-bank-0", {"direction": "right"}, observe=True)
-sample_tracks("right1", right1.get("window_after"))
+right1, held = checked_move("right-from-bank-0", "right", initial)
 ev.check("862/the-window-holds-still-after-the-reply",
          right1.get("state") == "A" and len(held) == 1 and held[0] == right1.get("window_after"),
          "after one bank right from bank 0 answered State A, the upper row reads the reply's window_after "
@@ -271,14 +293,10 @@ ev.check("862/the-window-holds-still-after-the-reply",
           "rows_seen_in_order": held[:12], "distinct_changes": len(held) - 1},
          "send the bank press without its release in MCUChannel's press helper: Logic then holds "
          "both bank buttons and the row flips between two windows")
-right2, held_right2 = bank(d, "right-again", {"direction": "right"}, observe=True)
-sample_tracks("right2", right2.get("window_after"))
-left1, held_left1 = bank(d, "left-back", {"direction": "left"}, observe=True)
-sample_tracks("left1", left1.get("window_after"))
-left0, held_left0 = bank(d, "left-to-bank-0", {"direction": "left"}, observe=True)
-sample_tracks("left0", left0.get("window_after"))
-count2, held_count2 = bank(d, "right-count-2", {"direction": "right", "count": 2}, observe=True)
-sample_tracks("count2", count2.get("window_after"))
+right2, held_right2 = checked_move("right-again", "right", held[0])
+left1, held_left1 = checked_move("left-back", "left", held_right2[0])
+left0, held_left0 = checked_move("left-to-bank-0", "left", held_left1[0])
+count2, held_count2 = checked_move("right-count-2", "right", held_left0[0], count=2)
 
 replies = {"left-at-bank-0": edge_left, "right-from-bank-0": right1, "right-again": right2,
            "left-back": left1, "left-to-bank-0": left0, "right-count-2": count2}
@@ -355,19 +373,19 @@ ev.falsifiable(
 back, return_moves, return_rows = [], [], []
 for _ in range(6):
     label = f"restore-left-{len(back)}"
-    body, final_rows = bank(d, label, {"direction": "left"}, observe=True)
+    previous = return_rows[-1][0] if return_rows else held_count2[0]
+    body, final_rows = checked_move(label, "left", previous, restoring=True)
     back.append(body.get("state"))
     if body.get("state") != "A":
         break
     return_moves.append(body)
     return_rows.append(final_rows)
-    sample_tracks(label, body.get("window_after"))
 # An ignored press can also be State B. Require an actual identical redraw,
 # and sample again after AX refresh in case selection has re-banked the surface.
 final_census = sample_tracks("restored", initial)
 after_refresh = row_changes_after(d)
 stable = stable_census(census, final_census)
-restored = (unchanged_left_edge(body) and final_rows == after_refresh == [initial]
+restored = (previous == initial and unchanged_left_edge(body) and final_rows == after_refresh == [initial]
             and stable)
 ev.restored("862/window-back-at-bank-0", restored,
             json.dumps({"states": back, "initial": initial, "final_rows": final_rows, "after_refresh": after_refresh}))
