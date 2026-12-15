@@ -1568,9 +1568,14 @@ enum OwnedAuxLifecycle {
                       matches(proof.footprint, footprint(strip)), focusedOn(strip, allowing: edit),
                       permitted(), let decidingMenu = ownedMenuExclusion(), decidingMenu.count == 1,
                       actionContextCurrent(), selectedOnly(strip), actionContextCurrent(),
+                      // The menu can survive a changed command during preservation or selection reads.
+                      // Require the original unique enabled leaf, then recheck its menu and sole target.
+                      let finalDelete = leaf(edit, creator: false), CFEqual(finalDelete, delete),
+                      let finalMenu = ownedMenuExclusion(), same(finalMenu, decidingMenu),
+                      selectedOnly(strip), actionContextCurrent(),
                       (try? SessionPopulationObservation.requireOwnedAcquisition()) != nil else { return menuRefusal(.residual, strip: strip) }
                 deleteIssued = true
-                _ = AXHelpers.performAction(delete, kAXPressAction, runtime: runtime.ax)
+                _ = AXHelpers.performAction(finalDelete, kAXPressAction, runtime: runtime.ax)
             }
             for _ in 0..<samples {
                 do { try await waitForNextSample() } catch { return receipt(.residual, strip: strip) }

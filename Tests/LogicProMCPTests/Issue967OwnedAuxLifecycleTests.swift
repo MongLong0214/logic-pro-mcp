@@ -175,6 +175,8 @@ struct Issue967OwnedAuxLifecycleTests {
         var selectionReadAtSet = 0
         var selectionReadAtEdit = 0
         var selectionReadAtDelete = 0
+        var lateDeleteChange: String?
+        var changedDelete = false
         var scopeLossAtSelectionRead: Int?
         var scopeLossKind = "project"
         var scopeLossInjected = false
@@ -683,6 +685,20 @@ struct Issue967OwnedAuxLifecycleTests {
             noteRead()
             if CFEqual(element, mixer), attribute == kAXSelectedChildrenAttribute {
                 selectionReads += 1
+                if editOpen, let lateDeleteChange, !changedDelete {
+                    changedDelete = true
+                    switch lateDeleteChange {
+                    case "disabled": b.setAttribute(delete, kAXEnabledAttribute, false)
+                    case "retitled": b.setAttribute(delete, kAXIdentifierAttribute, "other:")
+                    default:
+                        let other = b.element(967_493)
+                        b.setRole(other, kAXMenuItemRole as String)
+                        b.setAttribute(other, kAXIdentifierAttribute, "delete:")
+                        b.setAttribute(other, kAXEnabledAttribute, true)
+                        b.setChildren(other, [])
+                        b.setChildren(editMenu, lateDeleteChange == "replaced" ? [other] : [delete, other])
+                    }
+                }
                 if selectionReads == scopeLossAtSelectionRead, !scopeLossInjected {
                     scopeLossInjected = true
                     let observed = selected as CFArray
@@ -2400,6 +2416,21 @@ struct Issue967OwnedAuxLifecycleTests {
             f.b.setAttribute(try #require(f.extraMenuItem), kAXEnabledAttribute, 0)
             #expect(await context.remove(proof).status == .removed)
             #expect(f.deletePresses == 1)
+        }
+    }
+
+    @Test(arguments: ["disabled", "retitled", "replaced", "duplicate"])
+    func deleteLeafMustSurviveSelectionRead(change: String) async throws {
+        try await owned {
+            let f = Fixture(); let context = try f.context(nativeControls: true)
+            let proof = try #require(await context.create().inverse)
+            f.selected = [f.created]
+            f.b.setAttribute(f.app, kAXFocusedUIElementAttribute, f.created)
+            f.lateDeleteChange = change
+            let result = await context.remove(proof)
+            #expect(f.changedDelete)
+            #expect(result.status == .residual)
+            #expect(f.deletePresses == 0)
         }
     }
 
