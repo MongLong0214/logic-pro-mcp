@@ -37,7 +37,7 @@ class ScribbleWindowTests(unittest.TestCase):
                            requested_step_windows=self.rows[1:])
         self.held = [[move["window_after"]] for move in self.moves + [self.double]]
 
-    def replay(self, names, *, drift=False, stall=False):
+    def replay(self, names, *, drift=False, stall=False, changed_selection=False):
         """Exercise the live driver with a simulated clock, surface and AX track resource."""
         evidence = Mock()
         evidence.have_tools.return_value = []
@@ -67,6 +67,8 @@ class ScribbleWindowTests(unittest.TestCase):
             nonlocal sample
             if uri == "logic://tracks":
                 data = [dict(track, name=name) for track, name in zip(self.tracks["data"], names)]
+                if changed_selection and move >= 0:
+                    data[0]["isSelected"], data[1]["isSelected"] = False, True
                 stamp = self.tracks["fetched_at"] if move < 0 else "2026-01-01T00:00:10.000Z"
                 return dict(self.tracks, data=data, fetched_at=stamp)
             self.assertEqual(uri, "logic://mcu/state")
@@ -85,7 +87,10 @@ class ScribbleWindowTests(unittest.TestCase):
             runpy.run_path(str(script))
         self.assertEqual(exit_status.exception.code, 0)
         checks = {call.args[0]: call.args[1] for call in log.check.call_args_list}
-        return (checks["862/the-window-after-one-right-is-tracks-9-to-16"],
+        _, predicate, reading, counterexample, *_ = log.falsifiable.call_args.args
+        self.assertFalse(predicate(counterexample))
+        self.count_verified = predicate(reading)
+        return (checks.get("862/the-window-after-one-right-is-tracks-9-to-16", False),
                 log.restored.call_args.args[1], log.note.call_args.args[1]["comparison"])
 
     def test_bank_witness_requires_a_unique_complete_window(self):
@@ -94,6 +99,35 @@ class ScribbleWindowTests(unittest.TestCase):
                       self.names[:17] + [name + " long" for name in self.names[8:16]]]:
             with self.subTest(count=len(names)):
                 self.assertFalse(self.replay(names)[0])
+
+    def test_independent_match_requires_unchanged_selection(self):
+        self.assertFalse(self.replay(self.names, changed_selection=True)[0])
+
+    def test_count_claim_requires_both_ordered_redraws_from_the_same_start(self):
+        self.replay(self.names)
+        self.assertTrue(self.count_verified)
+        for index, receipt in enumerate([*self.moves[:2], self.double]):
+            for key, bad in [("direction", "left"), ("state", "B"), ("window_before", self.rows[2]),
+                             ("banks_moved", True), ("requested_step_windows", [self.rows[2]] * 2),
+                             ("step_windows", [self.rows[2]] * 2), ("verified", 1),
+                             ("bank_probe_unresolved", True), ("bank_presses_sent", 0),
+                             ("upper_row_writes_observed", 0), ("bank_steps_disambiguated", 1)]:
+                with self.subTest(index=index, key=key):
+                    original = receipt[key]
+                    receipt[key] = bad
+                    self.replay(self.names)
+                    receipt[key] = original
+                    self.assertFalse(self.count_verified)
+
+    def test_count_claim_distinguishes_settlement_from_an_extra_step(self):
+        middle, end = self.rows[1:]
+        self.double.update(bank_steps_disambiguated=1, bank_presses_sent=5, upper_row_writes_observed=5,
+                           step_windows=[middle, end, middle, end, end])
+        self.replay(self.names)
+        self.assertTrue(self.count_verified)
+        self.double["step_windows"] = [middle, end, end, middle, end]
+        self.replay(self.names)
+        self.assertFalse(self.count_verified)
 
     def test_held_lcd_must_agree_with_the_claimed_strips(self):
         self.moves[0]["window_after"] = self.rows[2]

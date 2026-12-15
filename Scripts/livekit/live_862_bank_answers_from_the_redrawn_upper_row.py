@@ -44,7 +44,7 @@ import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import evidence as E  # noqa: E402
-from scribble_window import compare_windows, connected_upper_row, track_names  # noqa: E402
+from scribble_window import compare_windows, connected_upper_row, stable_census, track_names, verified_redraw  # noqa: E402
 
 
 COVERS = [
@@ -248,39 +248,33 @@ ev.falsifiable(
 
 # Count 2 from bank 0 must land where two single presses from bank 0 landed. Measured 2026-09-27 on
 # a48a5cb5: two presses sent back to back moved Logic one bank, and the reply still said State A.
-two_presses = {
-    "count2_state": count2.get("state"),
-    "count2_banks_moved": count2.get("banks_moved"),
-    "count2_window_after": count2.get("window_after"),
-    "window_two_single_presses_reached": right2.get("window_after"),
-    "window_one_press_reached": right1.get("window_after"),
-}
+def same_requested_walk(observation):
+    first, second, double = observation["moves"]
+    start, middle, end = first.get("window_before"), first.get("window_after"), second.get("window_after")
+    if not all(isinstance(row, str) and len(row) == 56 and row.strip() for row in (start, middle, end)):
+        return False
+    if len({start, middle, end}) != 3 or observation["held"] != [[middle], [end], [end]]:
+        return False
+    # Probe rows may appear in step_windows. Compare the caller-requested redraws only.
+    for move, initial, steps in [(first, start, [middle]), (second, middle, [end]), (double, start, [middle, end])]:
+        if (move.get("state") != "A" or move.get("direction") != "right"
+                or move.get("window_before") != initial or move.get("window_after") != steps[-1]
+                or not verified_redraw(move, steps, allow_probes=True)):
+            return False
+    return True
+
+
+two_presses = {"moves": [right1, right2, count2], "held": [held, held_right2, held_count2]}
+skipped = {**count2, "requested_step_windows": [right2.get("window_after")] * 2}
 ev.falsifiable(
     "862/count-2-lands-where-two-single-presses-land",
-    lambda o: (o["count2_state"] == "A"
-               and o["count2_window_after"] == o["window_two_single_presses_reached"]
-               and o["count2_window_after"] != o["window_one_press_reached"]),
+    same_requested_walk,
     two_presses,
-    {**two_presses, "count2_window_after": two_presses["window_one_press_reached"]},
-    "count 2 from bank 0 answers State A only with the window two separate single presses from bank 0 "
-    "reached, not the window one press reached. THE COUNTEREXAMPLE is the a48a5cb5 reading: State A "
-    "with the one-press window",
+    {**two_presses, "moves": [right1, right2, skipped]},
+    "count 2 starts on the same row and repeats both ordered redraws of two single right presses. "
+    "THE COUNTEREXAMPLE repeats the final window in place of the first redraw",
     mutation="send all count presses back to back and poll once, as a48a5cb5 did",
 )
-
-# The independent witness: Logic's own track list through Accessibility, not the LCD path.
-if right1.get("state") == "A" and len(names) > 8:
-    lcd = right1.get("strips") or []
-    offsets = matching_offsets(lcd, names, right1.get("window_after"))
-    ev.check("862/the-window-after-one-right-is-tracks-9-to-16",
-             census["fresh"] and census["ids"] == list(range(len(names)))
-             and offsets == [8] and held == [right1.get("window_after")],
-             "all eight held LCD cells abbreviate tracks 9-16 and no other complete exposed window",
-             {"lcd": lcd, "tracks_9_16": names[8:16], "matching_offsets": offsets},
-             "return a different bank with abbreviated names that match more than one window")
-else:
-    ev.note("862/independent-witness-not-exercisable", {
-        "right1_state": right1.get("state"), "track_count": len(names)})
 
 # Put the window back at bank 0, bounded.
 back = []
@@ -298,9 +292,23 @@ ev.restored("862/window-back-at-bank-0",
             and isinstance(bank0_row, str) and bool(bank0_row.strip()) and final_rows == [bank0_row],
             json.dumps({"states": back, "bank0_row": bank0_row, "final_rows": final_rows}))
 
+final_census = track_names(d)
+# The independent witness: Logic's own track list through Accessibility, not the LCD path.
+if right1.get("state") == "A" and len(names) > 8:
+    lcd = right1.get("strips") or []
+    offsets = matching_offsets(lcd, names, right1.get("window_after"))
+    stable = stable_census(census, final_census)
+    ev.check("862/the-window-after-one-right-is-tracks-9-to-16",
+             stable and offsets == [8] and held == [right1.get("window_after")],
+             "all eight held LCD cells abbreviate tracks 9-16 and no other complete exposed window",
+             {"stable_census": stable, "lcd": lcd, "tracks_9_16": names[8:16], "matching_offsets": offsets},
+             "return a different bank with abbreviated names that match more than one window")
+else:
+    ev.note("862/independent-witness-not-exercisable", {
+        "right1_state": right1.get("state"), "track_count": len(names)})
+
 # Optional fixture: 24 or more unique six-character ASCII alphanumeric track names.
 # Compare the actual outward and return moves. This cannot prove follow-selection behavior.
-final_census = track_names(d)
 ev.note("862/exact-scribble-windows", {
     "fresh": final_census["fresh"], "fetched_at": final_census["fetched_at"],
     "comparison": compare_windows(

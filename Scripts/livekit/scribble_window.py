@@ -58,29 +58,59 @@ def _snapshot_time(census):
         return None
 
 
-def _direct_redraw(move, expected):
-    # These disjoint eight-name windows need one press per step and no ambiguity probe.
-    steps = len(expected)
-    counts = {"banks_requested": steps, "banks_moved": steps, "bank_presses_sent": steps,
-              "bank_steps_disambiguated": 0}
+def verified_redraw(move, expected, *, allow_probes=False):
+    """Match the requested path and account for every additional press in the LCD trace."""
+    trace = move.get("step_windows")
+    probes = move.get("bank_steps_disambiguated")
     writes = move.get("upper_row_writes_observed")
-    return (move.get("operation") == "mixer.bank" and move.get("channel") == "MCU"
-            and move.get("verified") is True and move.get("verify_source") == "mcu_lcd_upper_row"
-            and move.get("bank_probe_unresolved") is False
-            and all(type(move.get(key)) is int and move[key] == count for key, count in counts.items())
-            and type(writes) is int and writes >= steps
-            and move.get("step_windows") == expected and move.get("requested_step_windows") == expected)
+    if not isinstance(trace, list) or not expected or len(trace) > 3 * len(expected):
+        return False
+    counts = {"banks_requested": len(expected), "banks_moved": len(expected), "bank_presses_sent": len(trace)}
+    if (move.get("operation") != "mixer.bank" or move.get("channel") != "MCU"
+            or move.get("verified") is not True or move.get("verify_source") != "mcu_lcd_upper_row"
+            or move.get("bank_probe_unresolved") is not False
+            or any(type(move.get(key)) is not int or move[key] != count for key, count in counts.items())
+            or type(writes) is not int or writes < len(trace) or type(probes) is not int
+            or move.get("requested_step_windows") != expected):
+        return False
+    if not allow_probes or move.get("direction") != "right":
+        return probes == 0 and trace == expected
+    if not all(isinstance(row, str) and len(row) == 56 and row.strip() for row in trace):
+        return False
+
+    # A right step can probe one row farther and return. Only the final step
+    # may settle by redrawing the same row at the edge of the mixer.
+    cursors = {(0, 0)}
+    for index, row in enumerate(expected):
+        next_cursors = set()
+        for pos, count in cursors:
+            if pos >= len(trace) or trace[pos] != row:
+                continue
+            next_cursors.add((pos + 1, count))
+            if index == len(expected) - 1 and trace[pos + 1:] == [row]:
+                next_cursors.add((pos + 2, count))
+            if pos + 2 < len(trace) and trace[pos + 1] != row and trace[pos + 2] == row:
+                next_cursors.add((pos + 3, count + 1))
+        cursors = next_cursors
+    return (len(trace), probes) in cursors
+
+
+def stable_census(before, after):
+    """Require two fresh, ordered observations of the same tracks and selection."""
+    names = before["names"]
+    first, last = _snapshot_time(before), _snapshot_time(after)
+    ids = list(range(len(names)))
+    return (first is not None and last is not None and last > first
+            and before.get("project_epoch") == after.get("project_epoch")
+            and bool(before.get("identity")) and before["identity"] == after.get("identity")
+            and all(c.get("fresh") is True and c.get("readable") is True and c.get("source") == "ax_live"
+                    and c.get("ids") == ids and c.get("names") == names for c in (before, after)))
 
 
 def compare_windows(before, moves, after, held):
     """Require all 24 exact names on both legs, without trusting bank bookkeeping."""
     names = before["names"]
-    first, last = _snapshot_time(before), _snapshot_time(after)
-    ids = list(range(len(names)))
-    if (not first or not last or last <= first or before.get("project_epoch") != after.get("project_epoch")
-            or not before.get("identity") or before["identity"] != after.get("identity")
-            or any(c.get("fresh") is not True or c.get("readable") is not True or c.get("source") != "ax_live"
-                   or c.get("ids") != ids or c.get("names") != names for c in (before, after))):
+    if not stable_census(before, after):
         return "unstable_census"
     if len(names) < 24 or not all(isinstance(name, str) and name for name in names):
         return "unsupported_fixture"
@@ -100,7 +130,7 @@ def compare_windows(before, moves, after, held):
         start, end = path[0], path[-1]
         if (move.get("state") != "A" or move.get("direction") != ("right" if end > start else "left")
                 or move.get("window_before") != windows[start] or move.get("window_after") != windows[end]
-                or not _direct_redraw(move, [windows[i] for i in path[1:]])
+                or not verified_redraw(move, [windows[i] for i in path[1:]])
                 or move.get("strips") != names[end * 8:end * 8 + 8]):
             return "window_mismatch"
         if observed != [windows[end]]:
