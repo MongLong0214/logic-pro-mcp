@@ -226,6 +226,7 @@ enum ControlsViewParameterEnumerator {
             ))
             rowSignatures.append(RowSignature(
                 label: label,
+                ambiguousLabels: rowRead.labels.count > 1 ? rowRead.labels : nil,
                 controlRoles: observedRoleStrings,
                 refusalState: classification.signatureState
             ))
@@ -941,6 +942,9 @@ enum ControlsViewParameterEnumerator {
 
     private struct RowSignature: Encodable {
         let label: String?
+        // No single label can identify an ambiguous row. Keep its ordered
+        // evidence in the signature without changing ordinary row encodings.
+        let ambiguousLabels: [String]?
         let controlRoles: [String]
         let refusalState: String
     }

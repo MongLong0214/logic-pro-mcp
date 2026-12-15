@@ -562,6 +562,25 @@ struct ControlsViewParameterEnumeratorTests {
         #expect(!claimsExactWriteReadback)
     }
 
+    @Test func ambiguousLabelsRetainTheirOrderAndMultiplicityInBothFingerprints() throws {
+        let variants = [["Left"], ["Right"], ["Left", "Left"], ["Left", "Right"], ["Right", "Left"]]
+        var signatures = Set<String>()
+        var manifests = Set<String>()
+        for labels in variants {
+            let fixture = makeControlsFixture(additionalLabels: [7: labels])
+            let result = try #require(ControlsViewParameterEnumerator.enumerate(
+                in: fixture.window, buildFingerprint: "fixture", runtime: fixture.runtime
+            ))
+            #expect(result.rowObservations[7].classification == .refusedAmbiguousLabel)
+            #expect(result.rowObservations[7].observedLabel == nil)
+            #expect(!result.manifest.parameters.contains { $0.index == 7 })
+            signatures.insert(result.manifest.uiSignatureFingerprint)
+            manifests.insert(result.manifest.manifestFingerprint)
+        }
+        #expect(signatures.count == variants.count)
+        #expect(manifests.count == variants.count)
+    }
+
     @Test func controlRolesChangeTheUISignatureFingerprintWithoutChangingRefusalState() throws {
         let originalFixture = makeControlsFixture()
         var changedRows = measuredRows
@@ -1026,6 +1045,7 @@ private func makeControlsFixture(
     duplicateControlSourceIndex: Int? = nil,
     cellBinding: CellBinding = .paired,
     pluginTextPlacement: PluginTextPlacement = .direct,
+    additionalLabels: [Int: [String]] = [:],
     unreadableLabelIndexes: Set<Int> = [],
     unreadableWindowTitle: Bool = false,
     unreadableControlValueIndexes: Set<Int> = [],
@@ -1114,6 +1134,12 @@ private func makeControlsFixture(
             }
             builder.setRole(cell, kAXCellRole as String)
             var cellChildren = [label] + controls
+            for (offset, text) in (additionalLabels[rowIndex] ?? []).enumerated() {
+                let extra = builder.element(base + 15 + offset)
+                builder.setRole(extra, kAXStaticTextRole as String)
+                builder.setAttribute(extra, kAXValueAttribute as String, text)
+                cellChildren.append(extra)
+            }
             if depthBoundaryIndex == rowIndex {
                 let groups = (0..<4).map { builder.element(base + 7 + $0) }
                 let hiddenControl = builder.element(base + 11)
