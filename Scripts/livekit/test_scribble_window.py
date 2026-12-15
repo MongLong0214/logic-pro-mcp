@@ -153,7 +153,7 @@ class ScribbleWindowTests(unittest.TestCase):
 
     def test_bank_witness_requires_a_unique_complete_window(self):
         self.assertEqual(self.replay(self.names), (True, True, "exact_three_window_round_trip"))
-        for names in [self.names[:12], self.names[:16] + self.names[8:16],
+        for names in [self.names[:16] + self.names[8:16],
                       self.names[:17] + [name + " long" for name in self.names[8:16]]]:
             with self.subTest(count=len(names)):
                 self.assertFalse(self.replay(names)[0])
@@ -261,11 +261,37 @@ class ScribbleWindowTests(unittest.TestCase):
                 self.assertEqual(self.presses, 7)
                 self.assertNotEqual(self.exit_code, 0)
 
+    def test_incomplete_three_window_census_cannot_start_the_walk(self):
+        for count in (12, 16, 23):
+            with self.subTest(count=count):
+                self.replay(self.names[:count])
+                self.assertEqual(self.presses, 0)
+        self.assertEqual(self.replay(self.names[:24]), (True, True, "exact_three_window_round_trip"))
+
     def test_first_right_requires_a_unique_independent_witness_before_continuing(self):
-        for names in (self.names[:12], self.names[:16] + self.names[8:16]):
-            with self.subTest(count=len(names)):
-                self.assertEqual(self.replay(names)[2], "window_mismatch")
-                self.assertEqual(self.presses, 3)
+        self.assertEqual(self.replay(self.names[:16] + self.names[8:16])[2], "window_mismatch")
+        self.assertEqual(self.presses, 3)
+
+    def test_second_right_requires_a_unique_match_at_offset_sixteen(self):
+        repeated = self.names[:16] + ["REPEAT"] * 9
+        for names, cells in [(self.names, self.names[17:25]), (self.names, ["UNSEEN"] * 8),
+                             (repeated, repeated[16:24])]:
+            with self.subTest(cells=cells):
+                row = "".join(cell + " " for cell in cells)
+                self.moves[1].update(window_after=row, strips=cells,
+                                     requested_step_windows=[row], step_windows=[row])
+                # Even a later return and count-two receipt can repeat the same wrong row.
+                self.moves[2]["window_before"] = self.returns[0]["window_before"] = row
+                path = [self.rows[1], row]
+                self.double.update(window_after=row, strips=cells, step_windows=path, requested_step_windows=path)
+                result = self.replay(names)
+                self.assertEqual(self.presses, 4)
+                self.assertEqual(result[2], "window_mismatch")
+                self.assertNotEqual(self.exit_code, 0)
+
+    def test_second_right_accepts_unique_abbreviations_without_claiming_exact_names(self):
+        names = self.names[:16] + [name + " long" for name in self.names[16:]]
+        self.assertEqual(self.replay(names), (True, True, "unsupported_fixture"))
 
     def test_second_right_cannot_revisit_the_starting_window(self):
         row = self.rows[0]

@@ -24,7 +24,9 @@ is not State A. Both are properties of the REPLY, so the reading is the replies 
 The independent witness is the track list Logic answers through Accessibility, which is not the
 path the bank decision reads: after a move from bank 0 to bank 1, the eight LCD names must be
 abbreviations of tracks 9-16 (the first letter, then letters of the name in order). The check
-rejects matches at any other offset in the exposed list. It cannot establish physical strip identity.
+requires a unique match at tracks 17-24 after the second right press as well. Fewer than 24 exposed
+tracks cannot witness both moves, so the walk refuses before pressing. Matching abbreviations
+cannot establish physical strip identity.
 
 Start with a configured surface on the first eight tracks. The initial row must uniquely match that exposed window before the walk.
 It samples AX track references and selection at bank zero, after each measured move and after
@@ -205,7 +207,7 @@ def sample_tracks(label, expected_row, *, started=True):
 
 # Walking left from an arbitrary starting bank would lose the original window.
 cells = [initial[i:i+7].rstrip(" ") for i in range(0, 56, 7)]
-if (census_time(census) is None
+if (census_time(census) is None or len(names) < 24
         or matching_offsets(cells, names, initial) != [0] or row_changes_after(d) != [initial]):
     stop_walk("entry", "starting_window_unresolved", started=False)
 sample_tracks("after-entry-watch", initial, started=False)
@@ -274,7 +276,11 @@ offsets = matching_offsets(right1["strips"], names, held[0])
 if offsets != [8]:
     stop_walk("right-from-bank-0", "window_mismatch", started=True)
 right2, held_right2 = checked_move("right-again", "right", held[0])
-if held_right2 == [initial]:
+# A count-two replay can reproduce a wrong second window. Check the AX
+# names independently before accepting that row as the return origin.
+second_offsets = matching_offsets(right2["strips"], names, held_right2[0])
+ev.note("862/right-again/matching-offsets", {"offsets": second_offsets})
+if held_right2 == [initial] or second_offsets != [16]:
     stop_walk("right-again", "window_mismatch", started=True)
 left1, held_left1 = checked_move("left-back", "left", held_right2[0], expected=held)
 left0, held_left0 = checked_move("left-to-bank-0", "left", held_left1[0], expected=[initial])
@@ -381,7 +387,7 @@ ev.check("862/the-window-after-one-right-is-tracks-9-to-16",
          {"stable_census": stable, "lcd": right1["strips"], "tracks_9_16": names[8:16], "matching_offsets": offsets},
          "return a different bank with abbreviated names that match more than one window")
 
-# Optional fixture: 24 or more unique six-character ASCII alphanumeric track names.
+# The optional exact comparison also requires unique six-character ASCII alphanumeric names.
 # Compare the actual outward and return moves. This cannot prove follow-selection behavior.
 if not stable:
     comparison = "unstable_census"
