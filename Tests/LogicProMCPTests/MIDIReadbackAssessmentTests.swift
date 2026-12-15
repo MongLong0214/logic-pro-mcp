@@ -585,6 +585,29 @@ import Testing
     @Test func fractionalLengthRejected() {
         expectRowParseFail(Self.noteRow(length: [0, 1.5, 0, 0]), "fractional length segment")
     }
+    @Test func displayedTimingKeepsExactIntegerFieldsThroughAssessment() {
+        let large: Int64 = 9_007_199_254_740_993
+        var row = Self.noteRow()
+        row[Self.posCol] = RawCell(valueDescription: nil, displayedGroup: [1, 0, 0, large])
+        row[Self.lenCol] = RawCell(valueDescription: nil, displayedGroup: [0, 0, 0, large])
+        let rows = [RowKey(index: 0): row]
+        let snap = assessReadback(Self.evidence(passA: rows))
+        #expect(snap.complete)
+        #expect(snap.notes.first?.startTicks == large + 1)
+        #expect(snap.notes.first?.durationTicks == large)
+        #expect(assessReadback(Self.evidence(passA: rows, timing: .unproven))
+            .noteCompleteness.partialReason == .timingUnproven)
+    }
+
+    @Test func displayedTimingRejectsOverflowAndAmbiguousCalibration() {
+        var row = Self.noteRow()
+        row[Self.lenCol] = RawCell(valueDescription: nil, displayedGroup: [0, Int64.max, 1, 0])
+        expectRowParseFail(row, "displayed length sum overflow")
+        row[Self.lenCol] = RawCell(valueDescription: nil, displayedGroup: [1, 0, 0, 9_007_199_254_740_993])
+        let snap = assessReadback(Self.evidence(passA: [RowKey(index: 0): row]))
+        #expect(snap.noteCompleteness.partialReason == .columnUnresolved)
+    }
+
     @Test func tickSumOverflowRejected() {
         expectRowParseFail(Self.noteRow(position: [9.0e18, 9.0e18, 0, 0]), "tick-sum overflow")
     }

@@ -330,7 +330,13 @@ private func columnsUniquelyResolve(
     }
     let pitchResolved = uniqueColumn { $0.sliderValue == calibration.pitch }
     let velResolved = uniqueColumn { $0.valueDescription.flatMap(Double.init) == calibration.velocity }
-    let startResolved = uniqueColumn { ($0.groupSliderValues?.first).map { $0 == calibration.startTickValue } ?? false }
+    let startResolved = uniqueColumn { cell in
+        // A later field may have no exact Double representation.
+        if let first = cell.displayedGroup?.first {
+            return Int64(exactly: calibration.startTickValue) == first
+        }
+        return cell.groupSliderValues?.first == calibration.startTickValue
+    }
     return pitchResolved == pitchCol && velResolved == velCol && startResolved == posCol
 }
 
@@ -345,7 +351,7 @@ private func parseNote(
 ) -> MIDINoteEvent? {
     // Cell-shape XOR: a cell carries EXACTLY the numeric shape its role family
     // uses — scalar roles (pitch/velocity/channel) a `sliderValue` and NO group;
-    // group roles (position/length) a `groupSliderValues` and NO scalar. A cell
+    // group roles (position/length) a timing group and NO scalar. A cell
     // exposing both shapes is structurally ambiguous; rejecting it stops a
     // dual-populated cell from satisfying a swapped role with the wrong value
     // (channel and length are not calibration-pinned, so without this a
@@ -375,10 +381,10 @@ private func parseNote(
 
     guard let posCol = roles[.position], let posCell = row[posCol],
           posCell.sliderValue == nil,
-          let start = bbtToTicks(posCell.groupSliderValues) else { return nil }
+          let start = bbtToTicks(posCell) else { return nil }
     guard let lenCol = roles[.length], let lenCell = row[lenCol],
           lenCell.sliderValue == nil,
-          let duration = bbtToTicks(lenCell.groupSliderValues) else { return nil }
+          let duration = bbtToTicks(lenCell) else { return nil }
 
     // Region-relative start; overflow-safe subtraction.
     let (relativeStart, overflow) = start.subtractingReportingOverflow(regionStartTick)
@@ -404,28 +410,23 @@ private func exactIntInRange(_ raw: Double, _ range: ClosedRange<Int>) -> Int? {
     return range.contains(value) ? value : nil
 }
 
-/// Placeholder BBT→tick conversion for this pure core. Only reachable when
-/// `TimingEvidence` is proven, which cannot happen in a release build (the
-/// validated conversion body lands later). Treats the four slider values as raw
-/// tick contributions; each must be a finite exact integer and the total must
-/// fit Int64 (no trap/overflow) — the real display-format-aware conversion is
-/// deferred until then.
-private func bbtToTicks(_ group: [Double]?) -> Int64? {
-    guard let group, group.count == 4 else { return nil }
-    // 2^53 is the largest integer every Double represents exactly; beyond it a
-    // Double "integer" has lost precision, so reject per value (and bound the
-    // total well within Int64 so the conversion cannot trap).
-    let exactIntegerLimit = 9_007_199_254_740_992.0  // 2^53
-    // Accumulate in Int64, not Double: each value is a finite exact integer within
-    // ±2^53 (so Int64(value) is exact), and the running sum uses overflow-checked
-    // Int64 addition — a Double sum would silently lose the low bits above 2^53
-    // (e.g. 2^53 + 1 == 2^53 in Double).
+/// The proven test fixture treats four fields as tick contributions. Live
+/// display conversion still requires independent timing evidence.
+private func bbtToTicks(_ cell: RawCell) -> Int64? {
+    let fields: [Int64]
+    if let displayed = cell.displayedGroup {
+        fields = displayed
+    } else {
+        // Legacy floating-point observations cannot establish precision
+        // beyond 2^53. Never round a fractional contribution.
+        guard let values = cell.groupSliderValues, values.count == 4,
+              values.allSatisfy({ abs($0) <= 9_007_199_254_740_992 }) else { return nil }
+        fields = values.compactMap { Int64(exactly: $0) }
+    }
+    guard fields.count == 4 else { return nil }
     var total: Int64 = 0
-    for value in group {
-        guard value.isFinite, value == value.rounded(), abs(value) <= exactIntegerLimit else {
-            return nil
-        }
-        let (next, overflow) = total.addingReportingOverflow(Int64(value))
+    for field in fields {
+        let (next, overflow) = total.addingReportingOverflow(field)
         guard !overflow else { return nil }
         total = next
     }
