@@ -725,6 +725,57 @@ import Testing
         #expect(b.setCalls.isEmpty)
     }
 
+    @Test(arguments: ["offscreen", "visible", "unknown", "foreign", "timeout"])
+    func onlyIdentifiedVirtualEventCellsAreOutsideTheHeaderCensus(mode: String) throws {
+        let f = try Self.arrangeFixture(hollow: true)
+        let b = f.builder
+        let row = f.rows[1]
+        let cell = AXHelpers.getChildren(row, runtime: b.makeAXRuntime())[2]
+        b.setRole(row, kAXRowRole as String)
+        b.setRole(cell, kAXCellRole as String)
+        b.setChildren(f.table, [row])
+        if mode != "unknown" {
+            let visible = mode == "foreign" ? [b.element(5099)] : mode == "visible" ? f.rows : [f.rows[0]]
+            b.setAttribute(f.table, "AXVisibleRows", visible)
+        }
+        let probe = Probe()
+        let runtime = Self.materializingRuntime(f, probe: probe, childrenResultHandler: { element in
+            guard CFEqual(element, cell), probe.writes == 0 else { return nil }
+            return .failure(.init(raw: (mode == "timeout" ? AXError.cannotComplete : .failure).rawValue))
+        })
+        let window = try #require(AXLogicProElements.mainWindow(runtime: runtime))
+        if case .read = AXLogicProElements.allTrackHeadersVerifiedRead(in: window, runtime: runtime) {
+            Issue.record("Ordinary track queries must retain the cell failure")
+        }
+        if mode == "offscreen" {
+            let result = try SelectedRegionEventListReader.readProduction(runtime: runtime)
+            #expect(result.rawRows.count == 2)
+            #expect(result.rowSelectionRestored)
+            #expect(probe.writes == 2)
+        } else {
+            #expect(throws: SelectedRegionEventListReader.Refusal.selectionScopeIncomplete) {
+                _ = try SelectedRegionEventListReader.readProduction(runtime: runtime)
+            }
+            #expect(probe.writes == 0)
+        }
+    }
+
+    @Test(arguments: ["changed", "unchanged", "unknown"])
+    func restoringSelectionDoesNotProveVisibleRowsWereRestored(expected: String) throws {
+        let f = try Self.arrangeFixture(hollow: true)
+        let probe = Probe()
+        let runtime = Self.materializingRuntime(f, probe: probe, attributeValueHandler: { element, key in
+            guard CFEqual(element, f.table), key == "AXVisibleRows" else { return nil }
+            if probe.writes == 0 { return .some([f.rows[0]] as NSArray) }
+            if expected == "unknown" { return .some(nil) }
+            return .some([f.rows[expected == "changed" ? 1 : 0]] as NSArray)
+        })
+        let result = try SelectedRegionEventListReader.readProduction(runtime: runtime)
+        let body = try #require(sharedJSONObject(SelectedRegionEventListReader.responseJSON(result)))
+        #expect(result.rowSelectionRestored)
+        #expect(body["visible_rows_after_read"] as? String == expected)
+    }
+
     @Test func childlessStructuralGroupDiffersFromUnreadableWorkspace() throws {
         let f = try Self.arrangeFixture()
         let b = f.builder

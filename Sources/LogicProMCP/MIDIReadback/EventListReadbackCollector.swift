@@ -39,6 +39,10 @@ enum EventListReadbackCollector {
         let rawRegionPath: String
     }
 
+    enum VisibleRowsAfterRead: String, Sendable {
+        case changed, unchanged, unknown
+    }
+
     /// The public partial observer may move the Event List row selection only to materialize
     /// virtualized rows. Keep the observation result and the write/restore facts together so a
     /// failure cannot erase evidence that the probe actuated the table before refusing.
@@ -46,6 +50,7 @@ enum EventListReadbackCollector {
         let result: Result<ProbeObservation, Error>
         let rowSelectionWriteAttempted: Bool
         let rowSelectionRestored: Bool
+        var visibleRowsAfterRead: VisibleRowsAfterRead = .unknown
     }
 
     /// Row-selection authority of one attempt. Restoration is owed only for this attempt's own
@@ -260,6 +265,9 @@ enum EventListReadbackCollector {
                 && rowSelectionsMatch(fresh.rows, baseline.rows)
         }
 
+        // Restoring AXSelectedRows can leave the table at a different page.
+        // Compare row membership only, without claiming a pixel scroll offset.
+        let initialVisible = visibleRows(of: table, in: baseline.rows, runtime: runtime.ax)
         var telemetry = RowSelectionTelemetry(original: originalRows, population: baseline.rows,
                                               isCurrent: stillCurrent,
                                               permitsMaterialization: target?.permitsMaterialization ?? true)
@@ -301,6 +309,12 @@ enum EventListReadbackCollector {
                 rowSelectionRestored: false
             )
         }
+        let visibility: VisibleRowsAfterRead
+        if let initialVisible, let finalVisible = visibleRows(of: table, in: baseline.rows, runtime: runtime.ax) {
+            visibility = rowSelectionsMatch(initialVisible.rows, finalVisible.rows) ? .unchanged : .changed
+        } else {
+            visibility = .unknown
+        }
         // Selection unchanged before and after. A primary failure stays the reported one.
         let preserved = telemetry.contextHolds() && telemetry.ownsSelection(in: table, runtime: runtime.ax)
         let outcome: Result<ProbeObservation, Error> = preserved
@@ -308,7 +322,8 @@ enum EventListReadbackCollector {
         return PartialProbeAttempt(
             result: outcome,
             rowSelectionWriteAttempted: telemetry.writeAttempted,
-            rowSelectionRestored: preserved
+            rowSelectionRestored: preserved,
+            visibleRowsAfterRead: preserved ? visibility : .unknown
         )
     }
 
@@ -861,6 +876,33 @@ enum EventListReadbackCollector {
     private static func titlesMatch(_ titles: [String?], _ columns: [AXLocalePolicy.LabelSet]) -> Bool {
         guard titles.count == columns.count else { return false }
         return zip(titles, columns).allSatisfy { title, column in column.matches(title) }
+    }
+
+    private static func visibleRows(
+        of table: AXUIElement, in rows: [AXUIElement], runtime: AXHelpers.Runtime
+    ) -> (rows: [AXUIElement], members: AXHelpers.ElementIdentitySet)? {
+        guard let visible: [AXUIElement] = AXHelpers.getAttribute(table, "AXVisibleRows", runtime: runtime),
+              !visible.isEmpty, visible.count <= rows.count else { return nil }
+        var all = AXHelpers.ElementIdentitySet()
+        var shown = AXHelpers.ElementIdentitySet()
+        guard rows.allSatisfy({ all.insert($0) }),
+              visible.allSatisfy({ all.contains($0) && shown.insert($0) }) else { return nil }
+        return (visible, shown)
+    }
+
+    /// The Arrange rail walk also crosses Event List cells. Only an active
+    /// note table with an explicit visible subset can identify virtual rows.
+    static func offscreenRows(in window: AXUIElement, runtime: AXHelpers.Runtime) -> AXHelpers.ElementIdentitySet? {
+        guard let tab = try? findEventTab(in: window, runtime: runtime),
+              (try? checkedState(of: tab, runtime: runtime)) == true,
+              let table = try? findEventPaneAndTable(for: tab, in: window, runtime: runtime).table,
+              let rows: [AXUIElement] = AXHelpers.getAttribute(table, "AXRows", runtime: runtime),
+              let visible = visibleRows(of: table, in: rows, runtime: runtime),
+              visible.rows.count < rows.count,
+              (try? readHeaders(of: table, runtime: runtime)) != nil else { return nil }
+        var offscreen = AXHelpers.ElementIdentitySet()
+        for row in rows where !visible.members.contains(row) { offscreen.insert(row) }
+        return offscreen
     }
 
     private static func findEventPaneAndTable(

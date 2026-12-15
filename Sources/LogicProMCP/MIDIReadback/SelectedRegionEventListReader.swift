@@ -35,6 +35,7 @@ enum SelectedRegionEventListReader {
         let writeAttempted: Bool
         let rowSelectionWriteAttempted: Bool
         let rowSelectionRestored: Bool
+        let visibleRowsAfterRead: EventListReadbackCollector.VisibleRowsAfterRead
 
         init(
             selectedRegionObservation: RegionIdentity,
@@ -47,7 +48,8 @@ enum SelectedRegionEventListReader {
             partialReason: PartialReason,
             writeAttempted: Bool,
             rowSelectionWriteAttempted: Bool? = nil,
-            rowSelectionRestored: Bool? = nil
+            rowSelectionRestored: Bool? = nil,
+            visibleRowsAfterRead: EventListReadbackCollector.VisibleRowsAfterRead = .unknown
         ) {
             self.selectedRegionObservation = selectedRegionObservation
             self.rawRows = rawRows
@@ -60,6 +62,7 @@ enum SelectedRegionEventListReader {
             self.writeAttempted = writeAttempted
             self.rowSelectionWriteAttempted = rowSelectionWriteAttempted ?? writeAttempted
             self.rowSelectionRestored = rowSelectionRestored ?? !writeAttempted
+            self.visibleRowsAfterRead = visibleRowsAfterRead
         }
     }
 
@@ -203,7 +206,8 @@ enum SelectedRegionEventListReader {
             partialReason: .identityTimingAndTraversalUnproven,
             writeAttempted: attempt.rowSelectionWriteAttempted,
             rowSelectionWriteAttempted: attempt.rowSelectionWriteAttempted,
-            rowSelectionRestored: attempt.rowSelectionRestored
+            rowSelectionRestored: attempt.rowSelectionRestored,
+            visibleRowsAfterRead: attempt.visibleRowsAfterRead
         )
     }
 
@@ -244,6 +248,7 @@ enum SelectedRegionEventListReader {
             "write_attempted": result.writeAttempted,
             "row_selection_write_attempted": result.rowSelectionWriteAttempted,
             "row_selection_restored": result.rowSelectionRestored,
+            "visible_rows_after_read": result.visibleRowsAfterRead.rawValue,
         ]
         if let binding = result.binding {
             response["scope"] = "selected_region_event_list_observation"
@@ -295,6 +300,7 @@ enum SelectedRegionEventListReader {
             "write_attempted": attemptFailure?.rowSelectionWriteAttempted ?? false,
             "row_selection_write_attempted": attemptFailure?.rowSelectionWriteAttempted ?? false,
             "row_selection_restored": attemptFailure?.rowSelectionRestored ?? false,
+            "visible_rows_after_read": "unknown",
         ])
     }
 }
