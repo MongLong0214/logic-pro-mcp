@@ -1722,7 +1722,8 @@ import Testing
 
     @Test(arguments: [0, 1])
     func unreadableFlagsCannotLookUnset(column: Int) throws {
-        for missingDescription in [false, true] {
+        for fault in ["description", "timeout", "unsupported", "noValue"] {
+            let missingDescription = fault == "description"
             let f = Self.fixture()
             let b = f.builder
             b.setAttribute(f.eventTab, kAXValueAttribute as String, 1)
@@ -1730,13 +1731,55 @@ import Testing
             if missingDescription { b.setChildren(cell, [b.element(6060)]) }
             let runtime = b.makeLogicRuntime(appElement: f.app, childrenResultHandler: { element in
                 guard !missingDescription, element == cell else { return nil }
-                return .failure(.init(raw: AXError.cannotComplete.rawValue))
+                let error: AXError = fault == "unsupported" ? .attributeUnsupported :
+                    (fault == "noValue" ? .noValue : .cannotComplete)
+                return .failure(.init(raw: error.rawValue))
             }, setAttributeHandler: nil, performActionHandler: { _, _ in true })
             let attempt = EventListReadbackCollector.observeHarvestedNoteTable(runtime: runtime)
             #expect(throws: EventListReadbackCollectorError.contextChanged) { try attempt.result.get() }
             #expect(throws: EventListReadbackCollectorError.contextChanged) { try Self.collect(f, runtime: runtime) }
             #expect(b.setCalls.isEmpty)
         }
+    }
+
+    @Test(arguments: [AXError.failure, .attributeUnsupported, .cannotComplete])
+    func unreadableVisibleDataCellCannotAuthorizePaging(status: AXError) {
+        let f = Self.fixture(rowCount: 2)
+        let b = f.builder
+        b.setAttribute(f.eventTab, kAXValueAttribute as String, 1)
+        b.setAttribute(f.table, "AXVisibleRows", f.rows)
+        let cell = AXHelpers.getChildren(f.rows[1], runtime: b.makeAXRuntime())[2]
+        let runtime = b.makeLogicRuntime(appElement: f.app, childrenResultHandler: { element in
+            element == cell ? .failure(.init(raw: status.rawValue)) : nil
+        }, setAttributeHandler: nil, performActionHandler: { _, _ in true })
+        let attempt = EventListReadbackCollector.observeHarvestedNoteTable(runtime: runtime)
+        #expect(throws: EventListReadbackCollectorError.contextChanged) { try attempt.result.get() }
+        #expect(!attempt.rowSelectionWriteAttempted)
+        #expect(b.setCalls.isEmpty)
+    }
+
+    @Test(arguments: ["extraCell", "extraChild", "missingThenShared", "shortThenShared"])
+    func malformedRowsNeverAuthorizeSelection(fault: String) {
+        let f = Self.fixture(rowCount: 2)
+        let b = f.builder
+        b.setAttribute(f.eventTab, kAXValueAttribute as String, 1)
+        let ax = b.makeAXRuntime()
+        var cells = AXHelpers.getChildren(f.rows[1], runtime: ax)
+        switch fault {
+        case "extraCell": cells.append(b.element(6001))
+        case "extraChild": b.setChildren(cells[4], [b.element(6002), b.element(6003)])
+        default:
+            if fault == "missingThenShared" { b.setChildren(cells[2], []) }
+            else { cells.removeLast() }
+            cells[6] = cells[5]
+        }
+        b.setChildren(f.rows[1], cells)
+        let runtime = b.makeLogicRuntime(appElement: f.app, setAttributeHandler: { _, _, _ in true },
+            performActionHandler: { _, _ in true })
+        let attempt = EventListReadbackCollector.observeHarvestedNoteTable(runtime: runtime)
+        #expect(throws: EventListReadbackCollectorError.self) { try attempt.result.get() }
+        #expect(!attempt.rowSelectionWriteAttempted)
+        #expect(b.setCalls.isEmpty)
     }
 
     @Test(arguments: ["flags", "timing", "channel", "peerCell", "peerValue"])
@@ -2418,6 +2461,31 @@ import Testing
         }
     }
 
+    @Test(arguments: [true, false])
+    func driftDuringSecondPassPreventsViewMenu(indexDrift: Bool) {
+        let f = Self.fixture(viewMenuInitiallyOpen: false)
+        let b = f.builder
+        b.setAttribute(f.eventTab, kAXValueAttribute as String, 1)
+        let probe = Probe()
+        let counter = MenuActionCounter()
+        let runtime = b.makeLogicRuntime(appElement: f.app, attributeValueHandler: { element, key in
+            if key == kAXValueAttribute as String && element == f.rowFields[1].number {
+                probe.reads += 1
+                if probe.reads == 2 {
+                    if indexDrift { b.setAttribute(f.rows[0], "AXIndex", 1) }
+                    else { b.setAttribute(f.table, kAXSelectedRowsAttribute as String, [f.rows[1]]) }
+                }
+            }
+            return nil
+        }, setAttributeHandler: nil, performActionHandler: { element, action in
+            if CFEqual(element, f.viewButton) { counter.actions.append(action) }
+            return false
+        })
+        #expect(throws: EventListReadbackCollectorError.contextChanged) { try Self.collect(f, runtime: runtime) }
+        #expect(probe.reads == 2)
+        #expect(counter.actions.isEmpty)
+    }
+
     @Test func aViewMenuOpenedByTheCollectorIsCancelledAfterSuccess() throws {
         let fixture = Self.fixture(viewMenuInitiallyOpen: false)
         let (runtime, counter) = Self.ownedViewMenuRuntime(fixture)
@@ -2638,21 +2706,26 @@ import Testing
         }
     }
 
-    @Test func oneChangingCheckboxCannotSupplyTwoRequiredFilters() {
+    @Test func oneChangingCheckboxCannotSupplyTwoRequiredFilters() throws {
         let f = Self.fixture(omittedFilterTitle: "Controller")
         let b = f.builder
         b.setAttribute(f.eventTab, kAXValueAttribute as String, 1)
+        let ax = b.makeAXRuntime()
+        let pane: AXUIElement = try #require(AXHelpers.getAttribute(f.table, kAXParentAttribute, runtime: ax))
+        let controls = AXHelpers.getChildren(pane, runtime: ax)
+        let notes = try #require(controls.first { AXHelpers.getTitle($0, runtime: ax) == "Notes" })
+        b.setChildren(pane, controls + [notes])
         let probe = Probe()
         let runtime = b.makeLogicRuntime(appElement: f.app, attributeValueHandler: { element, key in
-            guard key == kAXTitleAttribute as String,
-                  b.attributeValue(element, key) as? String == "Notes" else { return nil }
+            guard key == kAXTitleAttribute as String, CFEqual(element, notes) else { return nil }
             probe.reads += 1
-            return probe.reads % Self.filterControls.count == 4 ? .some("Controller" as NSString) : nil
+            return .some((probe.reads.isMultiple(of: 2) ? "Controller" : "Notes") as NSString)
         }, setAttributeHandler: nil, performActionHandler: { _, _ in true })
         let attempt = EventListReadbackCollector.observeHarvestedNoteTable(runtime: runtime)
         #expect(throws: EventListReadbackCollectorError.filterEvidenceIncomplete(title: "Controller")) {
             try attempt.result.get()
         }
+        #expect(probe.reads >= 2)
         #expect(b.setCalls.isEmpty)
     }
 

@@ -731,7 +731,9 @@ enum EventListReadbackCollector {
                 runtime: runtime.ax,
                 telemetry: &rowSelectionTelemetry
             )
-            guard rowSelectionTelemetry.contextHolds() else { throw EventListReadbackCollectorError.contextChanged }
+            guard rowSelectionTelemetry.contextHolds(),
+                  rowSelectionTelemetry.ownsSelection(in: paneAndTable.table, runtime: runtime.ax)
+            else { throw EventListReadbackCollectorError.contextChanged }
             try refuseTimeDisplayIfNeeded(
                 pane: paneAndTable.pane,
                 runtime: runtime,
@@ -1221,7 +1223,7 @@ enum EventListReadbackCollector {
         var retriedRead = false
 
         while true {
-            let window = try readVirtualWindow(rows, headers: headers, runtime: runtime)
+            let window = try readVirtualWindow(rows, table: table, headers: headers, runtime: runtime)
             windows.append(window)
             observedKeys.formUnion(window.rows.map(\.key))
             if observedKeys.count == rows.count { return windows }
@@ -1279,18 +1281,25 @@ enum EventListReadbackCollector {
 
     private static func readVirtualWindow(
         _ rows: [AXUIElement],
+        table: AXUIElement,
         headers: HeaderBinding,
         runtime: AXHelpers.Runtime
     ) throws -> VirtualWindowObservation {
         // Virtualization can recycle controls between windows. Within one
         // window every cell and value must represent just one field.
         var fields = AXHelpers.ElementIdentitySet()
+        // Only the measured offscreen data-cell failure can signal
+        // virtualization. Resolve the visible subset once, on demand.
+        lazy var visible = visibleRows(of: table, in: rows, runtime: runtime)
         let observations = try rows.indices.compactMap { index -> VirtualWindowRow? in
             let row: RawEventRow
             do {
-                row = try readRow(rows[index], index: index, headers: headers, fields: &fields, runtime: runtime)
-            } catch EventListReadbackCollectorError.rowCellCountMismatch,
-                    EventListReadbackCollectorError.cellChildCountMismatch {
+                row = try readRow(rows[index], index: index, headers: headers, fields: &fields, runtime: runtime) {
+                    visible?.members.contains(rows[index]) == false
+                }
+            } catch let EventListReadbackCollectorError.rowCellCountMismatch(_, expected, actual) where actual < expected {
+                return nil
+            } catch EventListReadbackCollectorError.cellChildCountMismatch(_, _, 0) {
                 // Missing cells can materialize on selection. Shared controls
                 // invalidate this window and must never authorize paging.
                 return nil
@@ -1317,32 +1326,32 @@ enum EventListReadbackCollector {
         index: Int,
         headers: HeaderBinding,
         fields: inout AXHelpers.ElementIdentitySet,
-        runtime: AXHelpers.Runtime
+        runtime: AXHelpers.Runtime,
+        isOffscreen: () -> Bool = { false }
     ) throws -> RawEventRow {
-        let cells = AXHelpers.getChildren(row, runtime: runtime)
-        guard cells.count == headers.orderedIDs.count else {
-            throw EventListReadbackCollectorError.rowCellCountMismatch(
-                row: index,
-                expected: headers.orderedIDs.count,
-                actual: cells.count
-            )
+        guard case .success(let cells) = AXHelpers.childrenResult(row, runtime: runtime) else {
+            throw EventListReadbackCollectorError.contextChanged
+        }
+        let expected = headers.orderedIDs.count
+        guard cells.count <= expected else {
+            throw EventListReadbackCollectorError.rowCellCountMismatch(row: index, expected: expected, actual: cells.count)
         }
 
+        // Inspect every present field before treating a gap as virtualization.
+        // An early gap must not mask a later alias or a multi-value cell.
+        var missingColumn: String?
         var result: RawEventRow = [:]
         for (columnIndex, cell) in cells.enumerated() {
             guard fields.insert(cell) else { throw EventListReadbackCollectorError.contextChanged }
             let title = expectedHeaderTitles[columnIndex]
             let isFlag = flagColumnTitles.contains(title)
             let children: [AXUIElement]
-            if isFlag {
-                // An AX timeout must not look like a successful empty flag read.
-                switch AXHelpers.childrenResult(cell, runtime: runtime) {
-                case .success(let items): children = items
-                case .failure(let error) where error.isDefinitiveAbsence: children = []
-                case .failure: throw EventListReadbackCollectorError.contextChanged
-                }
-            } else {
-                children = AXHelpers.getChildren(cell, runtime: runtime)
+            switch AXHelpers.childrenResult(cell, runtime: runtime) {
+            case .success(let items): children = items
+            case .failure(let error) where !isFlag && error.raw == AXError.failure.rawValue && isOffscreen():
+                missingColumn = missingColumn ?? title
+                continue
+            case .failure: throw EventListReadbackCollectorError.contextChanged
             }
             // #293: L and M are the Lock and Mute FLAGS, and an unset flag is an EMPTY cell — measured
             // live on a three-note region, every row reads cell child counts [0, 0, 1, 1, 1, 1, 1, 1].
@@ -1361,6 +1370,10 @@ enum EventListReadbackCollector {
                 result[headers.orderedIDs[columnIndex]] = RawCell()
                 continue
             }
+            if children.isEmpty {
+                missingColumn = missingColumn ?? title
+                continue
+            }
             guard children.count == 1, let child = children.first else {
                 throw EventListReadbackCollectorError.cellChildCountMismatch(
                     row: index,
@@ -1374,6 +1387,12 @@ enum EventListReadbackCollector {
                 throw EventListReadbackCollectorError.contextChanged
             }
             result[headers.orderedIDs[columnIndex]] = value
+        }
+        guard cells.count == expected else {
+            throw EventListReadbackCollectorError.rowCellCountMismatch(row: index, expected: expected, actual: cells.count)
+        }
+        if let missingColumn {
+            throw EventListReadbackCollectorError.cellChildCountMismatch(row: index, column: missingColumn, actual: 0)
         }
         return result
     }
