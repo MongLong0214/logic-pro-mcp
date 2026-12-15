@@ -37,17 +37,23 @@ class ScribbleWindowTests(unittest.TestCase):
                            requested_step_windows=self.rows[1:])
         self.held = [[move["window_after"]] for move in self.moves + [self.double]]
 
-    def replay(self, names, *, drift=False, stall=False, changed_selection=False, transient=None):
+    def replay(self, names, *, drift=False, stall=False, changed_selection=False, transient=None,
+               initial=None, first_edge=None, last_edge=None, after_refresh=False):
         """Exercise the live driver with a simulated clock, surface and AX track resource."""
         evidence = Mock()
         evidence.have_tools.return_value = []
         evidence.is_clean.return_value = True
         driver, log = evidence.Driver.return_value, evidence.Evidence.return_value
         log.write.return_value = {}
-        edge = dict(state="B", window_after=self.rows[0])
-        replies = iter([edge, edge, *self.moves, self.double, *self.moves[2:], edge])
+        edge = dict(state="B", reason="noop_unobservable", direction="left", verified=False,
+                    operation="mixer.bank", channel="MCU", verify_source="mcu_lcd_upper_row",
+                    window_before=self.rows[0], window_after=self.rows[0], bank_presses_sent=1,
+                    banks_requested=1, banks_moved=0, upper_row_writes_observed=1,
+                    step_windows=[self.rows[0]], requested_step_windows=[self.rows[0]], bank_probe_unresolved=False)
+        self.presses = 0
+        replies = iter([{**edge, **(first_edge or {})}, edge, *self.moves, self.double, *self.moves[2:], {**edge, **(last_edge or {})}])
         now = 0.0
-        row, move, sample = self.rows[0], -2, 0
+        row, move, sample = initial or self.rows[0], -2, 0
         last_stamp = None
 
         def advance(seconds):
@@ -59,6 +65,7 @@ class ScribbleWindowTests(unittest.TestCase):
             if action == "refresh_cache":
                 return self.refresh
             self.assertEqual(action, "bank")
+            self.presses += 1
             receipt = next(replies)
             move += 1
             sample, row = 0, receipt["window_after"]
@@ -81,6 +88,8 @@ class ScribbleWindowTests(unittest.TestCase):
             if stall and move == 1:
                 advance(2)
             value = self.rows[1] if drift and move == 8 and sample == 4 else row
+            if after_refresh and last_stamp == "2026-01-01T00:00:12.000Z":
+                value = self.rows[1]
             return dict(connection=dict(isConnected=True), display=dict(upperRow=value))
 
         driver.tool.side_effect, driver.resource.side_effect = tool, resource
@@ -90,8 +99,15 @@ class ScribbleWindowTests(unittest.TestCase):
                 patch.object(sys, "argv", [str(script), "fixture", "head"]), patch.object(sys, "path", sys.path[:]), \
                 patch("builtins.print"), self.assertRaises(SystemExit) as exit_status:
             runpy.run_path(str(script))
+        if not self.presses:
+            self.assertNotEqual(exit_status.exception.code, 0)
+            driver.close.assert_called_once()
+            log.write.assert_called_once()
+            return
         self.assertEqual(exit_status.exception.code, 0)
         checks = {call.args[0]: call.args[1] for call in log.check.call_args_list}
+        _, edge_check, edge_reading, *_ = log.falsifiable.call_args_list[0].args
+        self.edge_verified = edge_check(edge_reading)
         _, predicate, reading, counterexample, *_ = log.falsifiable.call_args.args
         self.assertFalse(predicate(counterexample))
         self.count_verified = predicate(reading)
@@ -150,6 +166,33 @@ class ScribbleWindowTests(unittest.TestCase):
     def test_held_lcd_must_agree_with_the_claimed_strips(self):
         self.moves[0]["window_after"] = self.rows[2]
         self.assertFalse(self.replay(self.names)[0])
+
+    def test_unidentified_or_nonzero_start_sends_no_bank_presses(self):
+        for initial in (self.rows[1], "X" * 56, "short"):
+            with self.subTest(initial=initial):
+                self.replay(self.names, initial=initial)
+                self.assertEqual(self.presses, 0)
+        self.replay(self.names[:17] + self.names[:8])
+        self.assertEqual(self.presses, 0)
+
+    def test_ignored_first_press_cannot_confirm_a_left_edge(self):
+        self.replay(self.names)
+        self.assertTrue(self.edge_verified)
+        result = self.replay(self.names, first_edge=dict(reason="echo_timeout", upper_row_writes_observed=0))
+        self.assertFalse(self.edge_verified)
+        self.assertEqual(result[2], "starting_edge_unverified")
+
+    def test_restoration_requires_a_fresh_left_edge_and_unchanged_final_observations(self):
+        for change in [dict(reason="echo_timeout"), dict(direction="right"), dict(window_before=self.rows[1]),
+                       dict(upper_row_writes_observed=0), dict(bank_presses_sent=True), dict(banks_moved=1),
+                       dict(bank_probe_unresolved=True), dict(step_windows=[self.rows[1]])]:
+            with self.subTest(change=change):
+                self.assertEqual(self.replay(self.names, last_edge=change)[1:], (False, "restoration_unverified"))
+        for fault in [dict(drift=True), dict(after_refresh=True), dict(transient=(8, "selection"))]:
+            with self.subTest(fault=fault):
+                _, restored, comparison = self.replay(self.names, **fault)
+                self.assertFalse(restored)
+                self.assertNotEqual(comparison, "exact_three_window_round_trip")
 
     def test_restoration_must_hold_after_the_first_matching_sample(self):
         self.assertFalse(self.replay(self.names, drift=True)[1])

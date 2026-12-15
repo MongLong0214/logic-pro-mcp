@@ -26,6 +26,7 @@ path the bank decision reads: after a move from bank 0 to bank 1, the eight LCD 
 abbreviations of tracks 9-16 (the first letter, then letters of the name in order). The check
 rejects matches at any other offset in the exposed list. It cannot establish physical strip identity.
 
+Start on the first eight tracks. The initial row must uniquely match that exposed window before the walk.
 It samples AX track references and selection at bank zero, after each measured move and after
 restoration. Changes between samples can still escape detection.
 
@@ -202,14 +203,36 @@ def sample_tracks(label):
     return current
 
 
-# Walk to bank 0 first, bounded: the run's comparisons are against a known starting window.
-walk = []
-for _ in range(6):
-    body = bank(d, f"walk-left-{len(walk)}", {"direction": "left"})
-    walk.append(body.get("state"))
-    if body.get("state") != "A":
-        break
+# Walking left from an arbitrary starting bank would lose the original window.
+# Recheck the connected display after the independent track refresh.
+initial = connected_upper_row(start)
+cells = [initial[i:i+7].rstrip(" ") for i in range(0, 56, 7)] if isinstance(initial, str) else []
+if (not census["fresh"] or not census["identity"] or census["ids"] != list(range(len(names)))
+        or matching_offsets(cells, names, initial) != [0] or row_changes_after(d) != [initial]):
+    ev.note("862/starting-window-unresolved", {"track_count": len(names), "walk_started": False})
+    d.close()
+    print(json.dumps(ev.write(), indent=1))
+    sys.exit(1)
+
+
+def unchanged_left_edge(receipt):
+    writes = receipt.get("upper_row_writes_observed")
+    counts = {"banks_requested": 1, "bank_presses_sent": 1, "banks_moved": 0}
+    return (receipt.get("operation") == "mixer.bank" and receipt.get("channel") == "MCU"
+            and receipt.get("direction") == "left" and receipt.get("state") == "B"
+            and receipt.get("reason") == "noop_unobservable" and receipt.get("verified") is False
+            and receipt.get("verify_source") == "mcu_lcd_upper_row"
+            and receipt.get("bank_probe_unresolved") is False
+            and all(type(receipt.get(k)) is int and receipt[k] == v for k, v in counts.items())
+            and type(writes) is int and writes > 0
+            and receipt.get("window_before") == receipt.get("window_after") == initial
+            and receipt.get("step_windows") == receipt.get("requested_step_windows") == [initial])
+
+
+first_left = bank(d, "walk-left-0", {"direction": "left"})
+walk = [first_left.get("state")]
 edge_left = bank(d, "left-at-bank-0", {"direction": "left"})
+starting_edge = unchanged_left_edge(first_left) and unchanged_left_edge(edge_left)
 sample_tracks("edge_left")
 right1, held = bank(d, "right-from-bank-0", {"direction": "right"}, observe=True)
 sample_tracks("right1")
@@ -250,6 +273,7 @@ reading = {
         k for k, v in replies.items()
         if v.get("state") == "A" and len(v.get("strips") or []) != 8),
     "edge_left_state": edge_left.get("state"),
+    "starting_edge_redrawn": starting_edge,
     "edge_left_reason": edge_left.get("reason"),
     "a_reply_count": sum(1 for v in replies.values() if v.get("state") == "A"),
 }
@@ -259,13 +283,13 @@ ev.falsifiable(
     lambda o: (o["a_reply_count"] >= 1
                and not o["a_replies_with_an_unchanged_window"]
                and not o["a_replies_without_eight_strips"]
-               and o["edge_left_state"] == "B"),
+               and o["edge_left_state"] == "B" and o["starting_edge_redrawn"]),
     reading,
     {**reading, "a_replies_with_an_unchanged_window": ["left-at-bank-0"],
      "edge_left_state": "A", "edge_left_reason": None},
     "at least one move was State A; every State A reply carries a window_after that differs from "
     "window_before and eight strip names; and the one press with no window to reach -- left at bank "
-    "0 -- is State B. THE COUNTEREXAMPLE is the press-is-success shape: left at bank 0 reported as "
+    "0 -- is State B with a fresh identical redraw. THE COUNTEREXAMPLE is the press-is-success shape: left at bank 0 reported as "
     "State A with its window unchanged, which is what a receipt built from the press would say",
     mutation="drop the `after.row != before.row` guard in MCUChannel.executeBank",
 )
@@ -307,17 +331,17 @@ for _ in range(6):
     back.append(body.get("state"))
     if body.get("state") != "A":
         break
-# Back at bank 0 means the row reads what it read at bank 0, not merely that the last press was refused:
-# a press Logic ignored is State B too.
-bank0_row = edge_left.get("window_after")
+# An ignored press can also be State B. Require an actual identical redraw,
+# and sample again after AX refresh in case selection has re-banked the surface.
 final_rows = row_changes_after(d)
-ev.restored("862/window-back-at-bank-0",
-            bool(back) and back[-1] == "B" and edge_left.get("state") == "B"
-            and isinstance(bank0_row, str) and bool(bank0_row.strip()) and final_rows == [bank0_row],
-            json.dumps({"states": back, "bank0_row": bank0_row, "final_rows": final_rows}))
-
 final_census = sample_tracks("restored")
+after_refresh = row_changes_after(d)
 stable = all(stability)
+restored = (unchanged_left_edge(body) and final_rows == after_refresh == [initial]
+            and stable_census(census, final_census))
+ev.restored("862/window-back-at-bank-0", restored,
+            json.dumps({"states": back, "initial": initial, "final_rows": final_rows, "after_refresh": after_refresh}))
+
 # The independent witness: Logic's own track list through Accessibility, not the LCD path.
 if right1.get("state") == "A" and len(names) > 8:
     lcd = right1.get("strips") or []
@@ -333,11 +357,19 @@ else:
 
 # Optional fixture: 24 or more unique six-character ASCII alphanumeric track names.
 # Compare the actual outward and return moves. This cannot prove follow-selection behavior.
+if not stable:
+    comparison = "unstable_census"
+elif not starting_edge:
+    comparison = "starting_edge_unverified"
+elif not restored:
+    comparison = "restoration_unverified"
+else:
+    comparison = compare_windows(
+        census, [right1, right2, left1, left0, count2], final_census,
+        [held, held_right2, held_left1, held_left0, held_count2])
 ev.note("862/exact-scribble-windows", {
     "fresh": final_census["fresh"], "fetched_at": final_census["fetched_at"],
-    "comparison": compare_windows(
-        census, [right1, right2, left1, left0, count2], final_census,
-        [held, held_right2, held_left1, held_left0, held_count2]) if stable else "unstable_census",
+    "comparison": comparison,
     "track_count": len(names),
 })
 
