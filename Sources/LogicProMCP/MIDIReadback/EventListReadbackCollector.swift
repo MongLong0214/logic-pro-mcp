@@ -658,7 +658,7 @@ enum EventListReadbackCollector {
             }
 
             // The pane and row handles can survive a region switch. Once the tab is
-            // active, require stable text before every selection, including cleanup.
+            // active, require stable text and filters before selection or cleanup.
             // Agreement alone does not establish ownership of the requested region.
             let paneIsCurrent = rowSelectionTelemetry.isCurrent
             rowSelectionTelemetry.isCurrent = {
@@ -668,8 +668,10 @@ enum EventListReadbackCollector {
                       ), path.utf8.elementsEqual(regionPath.utf8),
                       let count = try? readStaticText(
                           label: AXLocalePolicy.eventListItemCountHelp, in: paneAndTable.pane, runtime: runtime.ax
-                      ) else { return false }
-                return count == itemCount
+                      ), count == itemCount,
+                      let currentFilter = try? readFilters(in: paneAndTable.pane, runtime: runtime.ax)
+                else { return false }
+                return currentFilter.checkboxes.map(\.checked) == filter.checkboxes.map(\.checked)
             }
 
             let harvest = try harvestRows(

@@ -1936,6 +1936,30 @@ import Testing
         #expect(counter.writes == 0)
     }
 
+    @Test(arguments: [false, true])
+    func changedNoteFilterRevokesRowSelection(afterWrite: Bool) throws {
+        let f = Self.fixture(rowCount: 3, hollowRows: [1, 2])
+        let b = f.builder
+        b.setAttribute(f.eventTab, kAXValueAttribute as String, 1)
+        let probe = Probe()
+        let counter = SelectionCounter()
+        let runtime = b.makeLogicRuntime(appElement: f.app, attributeValueHandler: { element, key in
+            guard key == kAXValueAttribute as String,
+                  b.attributeValue(element, kAXTitleAttribute as String) as? String == "Notes" else { return nil }
+            probe.reads += 1
+            let changed = afterWrite ? counter.writes > 0 : probe.reads > 1
+            return changed ? .some(NSNumber(value: 0)) : nil
+        }, setAttributeHandler: { element, key, value in
+            counter.writes += 1
+            b.setAttribute(element, key, value)
+            return true
+        }, performActionHandler: { _, _ in true })
+        let expected: EventListReadbackCollectorError = afterWrite
+            ? .rowSelectionRestorationFailed(primary: .contextChanged) : .contextChanged
+        #expect(throws: expected) { try Self.collect(f, runtime: runtime) }
+        #expect(counter.writes == (afterWrite ? 1 : 0))
+    }
+
     @Test func regionSwitchAfterSelectionRevokesFurtherWritesIncludingCleanup() throws {
         let f = Self.fixture(rowCount: 3, hollowRows: [1, 2])
         let b = f.builder
