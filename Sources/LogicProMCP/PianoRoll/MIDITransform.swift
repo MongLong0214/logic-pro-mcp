@@ -64,7 +64,14 @@ func checkedTransform(
     case .scaleVelocity(let factor, let pivot):
         guard factor.isFinite else { return nil }
         return notes.map { note in
-            let scaled = Double(pivot) + (Double(note.velocity) - Double(pivot)) * factor
+            let original = Double(note.velocity)
+            let distance = original - Double(pivot)
+            // Near unity, factor - 1 is exact. Apply only the change to the
+            // original velocity so cancellation at a large pivot cannot erase it.
+            // Keep the established half-step rounding for MIDI pivots.
+            let scaled = !(0...127).contains(pivot) && (0.5...2).contains(factor)
+                ? original + distance * (factor - 1)
+                : Double(pivot) + distance * factor
             // A finite factor can still overflow the product or exceed Int's range.
             let velocity = UInt8(min(127, max(1, scaled.rounded())))
             return replacing(note, velocity: velocity)

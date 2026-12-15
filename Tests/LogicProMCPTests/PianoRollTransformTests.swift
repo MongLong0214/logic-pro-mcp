@@ -40,6 +40,24 @@ struct PianoRollTransformTests {
         )
     }
 
+    @Test func scalingNearUnityPreservesSmallChangesAtLargePivots() {
+        let notes = [note(pitch: 60, velocity: 73)]
+        for pivot in [Int.min, Int.max] {
+            #expect(checkedTransform(.scaleVelocity(factor: 1, pivot: pivot), to: notes, ppq: 480) == notes)
+        }
+        // The first representable step above one is 2^-52. With a pivot
+        // of 2^56 the displacement rounds to -16, preserving the odd velocity.
+        let scaled = checkedTransform(.scaleVelocity(factor: Double(1).nextUp, pivot: 1 << 56),
+                                      to: notes, ppq: 480)
+        #expect(scaled?.first?.velocity == 57)
+    }
+
+    @Test func scalingWithMidiPivotKeepsHalfStepRounding() {
+        let notes = [note(pitch: 60, velocity: 1)]
+        let scaled = checkedTransform(.scaleVelocity(factor: 0.54, pivot: 126), to: notes, ppq: 480)
+        #expect(scaled?.first?.velocity == 59)
+    }
+
     @Test func scaleVelocitySaturatesBeforeIntegerConversion() {
         let notes = [60, 64, 68].map { note(pitch: 60, velocity: UInt8($0)) }
         for factor in [1e20, Double.greatestFiniteMagnitude] {
