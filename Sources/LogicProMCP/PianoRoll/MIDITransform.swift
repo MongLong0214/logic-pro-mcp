@@ -79,6 +79,10 @@ func checkedTransform(
     case .quantize(let grid, let strength, let swing):
         return quantized(notes, grid: grid, strength: strength, swing: swing, ppq: ppq)
     case .humanize(let timingTicks, let velocity, let seed):
+        // The sampler converts a residue in 0...2*limit to Int64 before centering it.
+        // Reject ranges that would need a sign change or truncation.
+        let supported = 0...(Int.max / 2)
+        guard supported.contains(timingTicks), supported.contains(velocity) else { return nil }
         return notes.enumerated().map { index, note in
             let timing = symmetricOffset(
                 limit: timingTicks,
@@ -188,7 +192,7 @@ private func deterministicWord(seed: UInt64, index: Int, lane: UInt64) -> UInt64
 }
 
 private func symmetricOffset(limit: Int, random: UInt64) -> Int64 {
-    let magnitude = min(UInt64(limit.magnitude), UInt64(Int64.max / 2))
+    let magnitude = UInt64(limit)
     guard magnitude > 0 else { return 0 }
     return Int64(random % (magnitude * 2 + 1)) - Int64(magnitude)
 }

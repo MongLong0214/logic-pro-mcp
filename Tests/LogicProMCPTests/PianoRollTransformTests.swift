@@ -377,6 +377,27 @@ struct PianoRollTransformTests {
         }
     }
 
+    @Test func humanizePlanRequiresRepresentableSymmetricRanges() throws {
+        let before = snapshot(notes: [note(pitch: 60, start: 100, velocity: 64)])
+        func plan(_ timing: Int, _ velocity: Int) -> RegionTransformPlan? {
+            planTransform(
+                region: before.regionReference,
+                transform: .humanize(timingTicks: timing, velocity: velocity, seed: 42),
+                beforeSnapshot: before
+            )
+        }
+
+        let limit = Int.max / 2
+        for invalid in [Int.min, -1, limit + 1, Int.max] {
+            #expect(plan(invalid, 0) == nil)
+            #expect(plan(0, invalid) == nil)
+        }
+        let unchanged = try #require(plan(0, 0))
+        #expect(unchanged.predictedAfter == before.notes)
+        let boundary = try #require(plan(limit, limit))
+        #expect(boundary.selectedCount == 1)
+    }
+
     @Test func selectedOccurrenceOrderDoesNotChangeSeededPrediction() throws {
         let notes = [
             note(pitch: 60, start: 100, velocity: 30),
