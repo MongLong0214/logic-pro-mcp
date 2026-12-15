@@ -89,6 +89,22 @@ class SelectionTests(unittest.TestCase):
             self.assertTrue(result['familyChanged'])
             write(root/'rank.json',result)
 
+    def test_isolated_probe_requests_pacing_without_moving_the_note(self):
+        from unittest.mock import patch
+        import numpy as np
+        from stock_coverage import probe
+
+        pcm = np.zeros(22050, dtype='<f4')
+        pcm[16538] = 1
+        with patch('stock_coverage.render', return_value=[pcm]) as render:
+            self.assertFalse(probe(None, {}, 48, {})['sounds'])
+            trial, = render.call_args.args[2]
+            self.assertEqual(trial['events'], [[0, 48, 96], [16538, 48, 0]])
+            self.assertEqual(trial['frames'], 22050)
+            self.assertTrue(trial.get('isolatedKeyProbe'))
+            pcm[16537] = .01
+            self.assertTrue(probe(None, {}, 48, {})['sounds'])
+
     def test_key_probe_counts_repeated_notes_without_counting_extensions(self):
         from stock_coverage import summarize
         line = dict(role='bass',rows=[[0,1,48,93],[1,2,49,87],[2,3,49,90]])

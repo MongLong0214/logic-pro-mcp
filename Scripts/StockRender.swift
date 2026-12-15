@@ -5,6 +5,7 @@ import Foundation
 struct Trial: Decodable {
     let frames: Int
     let events: [[Int]]
+    let isolatedKeyProbe: Bool?
 }
 enum RenderError: Error { case invalid, incomplete }
 let args = CommandLine.arguments
@@ -26,6 +27,9 @@ func render(_ t: Trial) throws {
               let key = UInt8(exactly: e[1]), key < 128,
               let velocity = UInt8(exactly: e[2]), velocity < 128 else { throw RenderError.invalid }
         while position < e[0] {
+            // Fast offline pulls can yield silent isolated notes on sampled instruments.
+            // Pace only coverage probes, keeping their MIDI frame positions intact.
+            if t.isolatedKeyProbe == true { Thread.sleep(forTimeInterval: 0.003) }
             let count = min(512, e[0] - position)
             guard try engine.renderOffline(AVAudioFrameCount(count), to: buffer) == .success,
                   Int(buffer.frameLength) == count, let data = buffer.floatChannelData

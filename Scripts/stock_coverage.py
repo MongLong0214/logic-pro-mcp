@@ -6,7 +6,7 @@ from stock_trials import index_samples, read, render
 
 
 def probe(args, item, key, index):
-    trial = dict(frames=22050,events=[[0,key,96],[16538,key,0]])
+    trial = dict(frames=22050, events=[[0, key, 96], [16538, key, 0]], isolatedKeyProbe=True)
     try:
         x = render(args,item,[trial],index)[0]
     except ValueError as exc:
