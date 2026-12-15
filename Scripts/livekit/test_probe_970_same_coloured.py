@@ -51,6 +51,15 @@ class ProbeTests(unittest.TestCase):
                 measure(fx)
             self.assertEqual(fx.current, (2,))
 
+    def test_conflicting_pairs_stop_at_first_contradiction_and_restore(self):
+        for first, second in [((0, 1), (1, 2)), ((0, 2), (1, 2))]:
+            with self.subTest(first=first, second=second):
+                fx = Fixture((first, second, (2, 3), (2, 3)))
+                with self.assertRaises(ProbeError):
+                    measure(fx)
+                self.assertEqual(fx.presses, 2)
+                self.assertEqual(fx.current, (2,))
+
     def test_inert_selection_never_presses_menu(self):
         fx = Fixture()
         fx.select = lambda _, **kwargs: None

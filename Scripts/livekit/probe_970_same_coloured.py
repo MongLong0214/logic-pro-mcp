@@ -47,9 +47,10 @@ def measure(host):
             expected = group
             require(len(group) == 2 and seed in group and all(i in range(4) for i in group),
                     "expected the seed and one matching peer")
-            require(groups.setdefault(seed, group) == group, "selection changed across passes")
-        require(all(groups[peer] == group for group in groups.values() for peer in group),
-                "selection is not reciprocal")
+            # Both members must continue to identify the same pair. Stop before
+            # selecting another seed if either has already appeared elsewhere.
+            for peer in group:
+                require(groups.setdefault(peer, group) == group, "inconsistent colour groups")
         return sorted(set(groups.values()))
     finally:
         if expected != original:
