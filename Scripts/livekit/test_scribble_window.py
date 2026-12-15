@@ -40,7 +40,7 @@ class ScribbleWindowTests(unittest.TestCase):
 
     def replay(self, names, *, drift=False, stall=False, changed_selection=False, transient=None,
                initial=None, entry_state=None, first_edge=None, second_edge=None, last_edge=None,
-               after_refresh=False, return_fault=None):
+               after_refresh=False, return_fault=None, malformed_at=None):
         """Exercise the live driver with a simulated clock, surface and AX track resource."""
         evidence = Mock()
         evidence.have_tools.return_value = []
@@ -76,6 +76,8 @@ class ScribbleWindowTests(unittest.TestCase):
             self.assertNotEqual(action, "setup_control_surface", "a missing display must not authorize setup")
             self.assertEqual(action, "bank")
             self.presses += 1
+            if self.presses == malformed_at:
+                return ["invalid receipt"]
             receipt = next(replies)
             move += 1
             sample, row = 0, receipt["window_after"]
@@ -250,10 +252,58 @@ class ScribbleWindowTests(unittest.TestCase):
                     self.assertNotEqual(self.exit_code, 0)
 
     def test_consistent_count_receipt_still_needs_the_same_intermediate_window(self):
-        other_path = ["Z" * 56, self.rows[2]]
-        self.double.update(step_windows=other_path, requested_step_windows=other_path)
+        for path in (["Z" * 56, self.rows[2]], [self.rows[1], "WRONG2 " * 8]):
+            with self.subTest(path=path):
+                end = path[-1]
+                self.double.update(step_windows=path, requested_step_windows=path,
+                                   window_after=end, strips=end.split())
+                self.assertEqual(self.replay(self.names)[2], "window_mismatch")
+                self.assertEqual(self.presses, 7)
+                self.assertNotEqual(self.exit_code, 0)
+
+    def test_first_right_requires_a_unique_independent_witness_before_continuing(self):
+        for names in (self.names[:12], self.names[:16] + self.names[8:16]):
+            with self.subTest(count=len(names)):
+                self.assertEqual(self.replay(names)[2], "window_mismatch")
+                self.assertEqual(self.presses, 3)
+
+    def test_second_right_cannot_revisit_the_starting_window(self):
+        row = self.rows[0]
+        self.moves[1].update(window_after=row, strips=row.split(),
+                             requested_step_windows=[row], step_windows=[row])
         self.assertEqual(self.replay(self.names)[2], "window_mismatch")
-        self.assertFalse(self.count_verified)
+        self.assertEqual(self.presses, 4)
+
+    def test_wrong_held_return_window_stops_both_return_walks(self):
+        unexpected = "WRONG1 " * 8
+        change = dict(window_after=unexpected, strips=unexpected.split(),
+                      step_windows=[unexpected], requested_step_windows=[unexpected])
+        for index in (0, 1):
+            with self.subTest(leg="first", index=index):
+                original = self.moves[2 + index]
+                self.moves[2 + index] = dict(original, **change)
+                result = self.replay(self.names)
+                self.moves[2 + index] = original
+                self.assertEqual(result[2], "window_mismatch")
+                self.assertEqual(self.presses, 5 + index)
+            with self.subTest(leg="second", index=index):
+                result = self.replay(self.names, return_fault=(index, change))
+                self.assertEqual(result[2], "window_mismatch")
+                self.assertEqual(self.presses, 8 + index)
+
+    def test_malformed_reply_never_triggers_another_request(self):
+        for press in (1, 3, 7, 9, 10):
+            with self.subTest(press=press):
+                self.assertEqual(self.replay(self.names, malformed_at=press)[2], "window_mismatch")
+                self.assertEqual(self.presses, press)
+                self.assertNotEqual(self.exit_code, 0)
+
+    def test_changed_final_edge_is_not_a_request_to_keep_walking(self):
+        extra = dict(self.moves[0], direction="left")
+        result = self.replay(self.names, last_edge=extra)
+        self.assertFalse(result[1])
+        self.assertEqual(self.presses, 10)
+        self.assertNotEqual(self.exit_code, 0)
 
     def test_count_claim_distinguishes_settlement_from_an_extra_step(self):
         middle, end = self.rows[1:]

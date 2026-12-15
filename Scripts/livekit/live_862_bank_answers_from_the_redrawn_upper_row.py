@@ -103,7 +103,9 @@ def stop_walk(label, reason, *, started):
 
 
 def bank(d, label, params):
-    body = d.tool("logic_mixer", "bank", params) or {}
+    body = d.tool("logic_mixer", "bank", params)
+    if not isinstance(body, dict):
+        stop_walk(label, "window_mismatch", started=True)
     ev.note(f"862/{label}", body)
     rows = row_changes_after(d)
     ev.note(f"862/{label}/observed-rows", rows)
@@ -232,20 +234,19 @@ def confirm_starting_edge(label):
     return receipt
 
 
-def checked_move(label, direction, previous, count=1, *, restoring=False):
+def checked_move(label, direction, previous, *, expected=None):
     """Do not continue from a receipt that contradicts the last held display."""
+    count = len(expected) if expected is not None else 1
     params = {"direction": direction}
     if count != 1:
         params["count"] = count
     move, rows = bank(d, label, params)
-    if restoring and move.get("state") != "A":
-        # The final left-edge receipt is checked separately. No more presses.
-        return move, rows
     steps = move.get("requested_step_windows")
     end = move.get("window_after")
     if (move.get("state") != "A" or move.get("direction") != direction
             or move.get("window_before") != previous
             or not isinstance(steps, list) or len(steps) != count
+            or (expected is not None and steps != expected)
             or not all(isinstance(row, str) and len(row) == 56 and row.strip() for row in steps)
             or len(set([previous, *steps])) != count + 1 or steps[-1] != end
             or not verified_redraw(move, steps, allow_probes=True)
@@ -267,10 +268,17 @@ ev.check("862/the-window-holds-still-after-the-reply",
           "rows_seen_in_order": held[:12], "distinct_changes": len(held) - 1},
          "send the bank press without its release in MCUChannel's press helper: Logic then holds "
          "both bank buttons and the row flips between two windows")
+# A stable display can still name a different or ambiguous window. Check
+# the independent witness before moving again, not just in the final report.
+offsets = matching_offsets(right1["strips"], names, held[0])
+if offsets != [8]:
+    stop_walk("right-from-bank-0", "window_mismatch", started=True)
 right2, held_right2 = checked_move("right-again", "right", held[0])
-left1, held_left1 = checked_move("left-back", "left", held_right2[0])
-left0, held_left0 = checked_move("left-to-bank-0", "left", held_left1[0])
-count2, held_count2 = checked_move("right-count-2", "right", held_left0[0], count=2)
+if held_right2 == [initial]:
+    stop_walk("right-again", "window_mismatch", started=True)
+left1, held_left1 = checked_move("left-back", "left", held_right2[0], expected=held)
+left0, held_left0 = checked_move("left-to-bank-0", "left", held_left1[0], expected=[initial])
+count2, held_count2 = checked_move("right-count-2", "right", held_left0[0], expected=[held[0], held_right2[0]])
 
 replies = {"left-at-bank-0": edge_left, "right-from-bank-0": right1, "right-again": right2,
            "left-back": left1, "left-to-bank-0": left0, "right-count-2": count2}
@@ -343,17 +351,19 @@ ev.falsifiable(
     mutation="send all count presses back to back and poll once, as a48a5cb5 did",
 )
 
-# Put the window back at bank 0, bounded.
-back, return_moves, return_rows = [], [], []
-for _ in range(6):
-    label = f"restore-left-{len(back)}"
-    previous = return_rows[-1][0] if return_rows else held_count2[0]
-    body, final_rows = checked_move(label, "left", previous, restoring=True)
-    back.append(body.get("state"))
-    if body.get("state") != "A":
-        break
-    return_moves.append(body)
-    return_rows.append(final_rows)
+# Retrace exactly the two witnessed windows. An unexpected row removes
+# our basis for another request, even if it arrived with a verified reply.
+return_moves, return_rows = [], []
+previous = held_count2[0]
+for index, target in enumerate((held[0], initial)):
+    move, rows = checked_move(f"restore-left-{index}", "left", previous, expected=[target])
+    return_moves.append(move)
+    return_rows.append(rows)
+    previous = rows[0]
+body, final_rows = bank(d, "restore-left-2", {"direction": "left"})
+back = [move["state"] for move in return_moves] + [body.get("state")]
+if body.get("state") == "A":
+    stop_walk("restore-left-2", "window_mismatch", started=True)
 # An ignored press can also be State B. Require an actual identical redraw,
 # and sample again after AX refresh in case selection has re-banked the surface.
 final_census = sample_tracks("restored", initial)
@@ -365,17 +375,11 @@ ev.restored("862/window-back-at-bank-0", restored,
             json.dumps({"states": back, "initial": initial, "final_rows": final_rows, "after_refresh": after_refresh}))
 
 # The independent witness: Logic's own track list through Accessibility, not the LCD path.
-if right1.get("state") == "A" and len(names) > 8:
-    lcd = right1.get("strips") or []
-    offsets = matching_offsets(lcd, names, right1.get("window_after"))
-    ev.check("862/the-window-after-one-right-is-tracks-9-to-16",
-             stable and offsets == [8] and held == [right1.get("window_after")],
-             "all eight held LCD cells abbreviate tracks 9-16 and no other complete exposed window",
-             {"stable_census": stable, "lcd": lcd, "tracks_9_16": names[8:16], "matching_offsets": offsets},
-             "return a different bank with abbreviated names that match more than one window")
-else:
-    ev.note("862/independent-witness-not-exercisable", {
-        "right1_state": right1.get("state"), "track_count": len(names)})
+ev.check("862/the-window-after-one-right-is-tracks-9-to-16",
+         stable and offsets == [8] and held == [right1.get("window_after")],
+         "all eight held LCD cells abbreviate tracks 9-16 and no other complete exposed window",
+         {"stable_census": stable, "lcd": right1["strips"], "tracks_9_16": names[8:16], "matching_offsets": offsets},
+         "return a different bank with abbreviated names that match more than one window")
 
 # Optional fixture: 24 or more unique six-character ASCII alphanumeric track names.
 # Compare the actual outward and return moves. This cannot prove follow-selection behavior.
