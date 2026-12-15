@@ -97,10 +97,14 @@ def canonical_decimal(value, label):
 
 
 def sha256(path):
-    digest = hashlib.sha256()
     with Path(path).open("rb") as handle:
-        for block in iter(lambda: handle.read(1024 * 1024), b""):
-            digest.update(block)
+        return stream_sha256(handle)
+
+
+def stream_sha256(handle):
+    digest = hashlib.sha256()
+    for block in iter(lambda: handle.read(1024 * 1024), b""):
+        digest.update(block)
     return digest.hexdigest()
 
 
@@ -394,11 +398,16 @@ def verify_archive(data, loose_binary):
             binary = archive.extractfile(executable)
             require(binary is not None, "archive has no LogicProMCP payload")
             require(binary.read(len(loose_binary) + 1) == loose_binary, "archive executable differs from candidate bytes")
+            resources = {}
+            for member in members[1:]:
+                with archive.extractfile(member) as resource:
+                    resources[member.name] = stream_sha256(resource)
+            return resources
     except (OSError, EOFError, tarfile.TarError, zlib.error) as error:
         raise VerificationError(f"invalid release archive: {error}") from error
 
 
-def verify_bundle(data, loose_binary, version):
+def verify_bundle(data, loose_binary, version, resources):
     """Verify the exact installation paths and launch configuration emitted by build_mcpb."""
     try:
         with zipfile.ZipFile(io.BytesIO(data)) as bundle:
@@ -432,8 +441,10 @@ def verify_bundle(data, loose_binary, version):
             for item in files:
                 if item.filename not in ("manifest.json", entry):
                     with bundle.open(item) as resource:
-                        while resource.read(64 * 1024):
-                            pass
+                        digest = stream_sha256(resource)
+                        if item.filename.startswith("server/"):
+                            name = item.filename[len("server/"):]
+                            require(digest == resources[name], f"bundle resource differs from archive: {name}")
     except (OSError, EOFError, KeyError, ValueError, RuntimeError, zipfile.BadZipFile, zlib.error) as error:
         raise VerificationError(f"invalid Claude Desktop bundle: {error}") from error
 
@@ -459,10 +470,14 @@ def verify_payloads(files, digests, version, source_sha, *, legacy=False):
     for name, digest in inner.items():
         require(digests[name] == digest, f"inner manifest hash mismatch: {name}")
     loose_binary = files["LogicProMCP"]
-    for name in INNER_FILES[:2]:
-        verify_archive(files[name], loose_binary)
+    # Both archives and the bundle ship the same source files. Compare
+    # uncompressed bytes independently of container metadata and compression.
+    resources = verify_archive(files[INNER_FILES[0]], loose_binary)
+    other = verify_archive(files[INNER_FILES[1]], loose_binary)
+    for name, digest in resources.items():
+        require(other[name] == digest, f"release archives disagree on resource: {name}")
     if not legacy:
-        verify_bundle(files["LogicProMCP.mcpb"], loose_binary, version)
+        verify_bundle(files["LogicProMCP.mcpb"], loose_binary, version, resources)
 
 
 def command_public(args):

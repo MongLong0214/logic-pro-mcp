@@ -286,7 +286,7 @@ class CandidateVerifierTests(unittest.TestCase):
         return output.splitlines()
 
     def write_archive(self, path, binary=b"candidate-binary", unsafe=False, absolute=False,
-                      link=False, duplicate=False, mode=0o755):
+                      link=False, duplicate=False, mode=0o755, resources=None):
         with tarfile.open(path, "w:gz") as archive:
             for member in self.members():
                 name = member
@@ -298,7 +298,7 @@ class CandidateVerifierTests(unittest.TestCase):
                     info.linkname = "LogicProMCP"
                     archive.addfile(info)
                     continue
-                data = binary if member == "LogicProMCP" else f"fixture:{member}".encode()
+                data = binary if member == "LogicProMCP" else (resources or {}).get(member, f"fixture:{member}".encode())
                 info.size = len(data)
                 info.mode = mode if member == "LogicProMCP" else 0o644
                 archive.addfile(info, io.BytesIO(data))
@@ -328,7 +328,8 @@ class CandidateVerifierTests(unittest.TestCase):
                                              "version": version.lstrip("v"), "server": server}))
             add("server/LogicProMCP", binary, (0o120000 if change == "link" else 0o100000) | mode)
             for name in self.members()[1:]:
-                add("server/" + name, b"fixture")
+                changed = change == "resource" and name == "Scripts/logic_bounce.py"
+                add("server/" + name, b"changed" if changed else f"fixture:{name}".encode())
             if change == "alias":
                 add("server/./LogicProMCP", b"other-binary", 0o100755)
             if change == "case":
@@ -435,10 +436,25 @@ class CandidateVerifierTests(unittest.TestCase):
                     self.refresh(root)
                     self.assert_both_reject(root, "archive executable is not executable")
 
+    def test_pinned_packages_require_matching_helper_bytes(self):
+        for package in ("universal", "arm64", "bundle"):
+            with self.subTest(package=package):
+                root = self.make_package()
+                if package == "bundle":
+                    self.write_bundle(root / "LogicProMCP.mcpb", change="resource")
+                else:
+                    self.write_archive(root / f"LogicProMCP-macOS-{package}.tar.gz",
+                                       resources={"Scripts/logic_bounce.py": b"changed"})
+                self.refresh(root)
+                self.assert_both_reject(root, "Scripts/logic_bounce.py")
+
     def test_bundle_from_the_release_builder_passes_both_checks(self):
         import build_mcpb
 
         root = self.make_package()
+        resources = {name: (REPO / name).read_bytes() for name in self.members()[1:]}
+        for archive in root.glob("*.tar.gz"):
+            self.write_archive(archive, resources=resources)
         build_mcpb.build(root / "LogicProMCP", VERSION, root / "LogicProMCP.mcpb",
                          tools=[{"name": "fixture", "description": "fixture"}])
         self.refresh(root)
