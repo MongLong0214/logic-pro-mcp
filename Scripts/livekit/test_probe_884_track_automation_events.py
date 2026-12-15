@@ -242,6 +242,62 @@ class ListTests(unittest.TestCase):
         with self.assertRaises(RuntimeError):
             self.capture()
 
+    def test_populated_checkbox_requires_a_readable_binary_value(self):
+        self.ax.nodes["r0c1"] = ["mute_flag"]
+        for raw in (None, 2, "1", 0.5):
+            with self.subTest(raw=raw):
+                self.ax.values["mute_flag"] = raw
+                with self.assertRaises(RuntimeError):
+                    self.capture(allow_unknown_flags=True)
+        for raw in (0, 1, True, False):
+            with self.subTest(raw=raw):
+                self.ax.values["mute_flag"] = raw
+                self.assertEqual(self.capture()["first"]["events"][0]["mute"]["AXValue"], raw)
+
+    def test_diagnostic_mode_cannot_hide_an_unsupported_populated_flag(self):
+        self.ax.nodes["r0c1"] = ["mute_flag"]
+        self.ax.roles["mute_flag"] = "AXButton"
+        with self.assertRaisesRegex(RuntimeError, "Unreadable event checkbox"):
+            self.capture(allow_unknown_flags=True)
+        self.ax.roles["mute_flag"] = "AXCheckBox"
+        original = self.ax.value
+
+        def value(item, key):
+            if (item, key) == ("mute_flag", "AXValue"):
+                return {"status": -25212, "value": 1}
+            return original(item, key)
+
+        self.ax.value = value
+        with self.assertRaisesRegex(RuntimeError, "Unreadable event checkbox"):
+            self.capture(allow_unknown_flags=True)
+
+    def test_flags_cannot_share_a_cell_or_control(self):
+        for sibling in ("r0c0", "r3c1"):
+            for shared in ("cell", "control"):
+                with self.subTest(sibling=sibling, shared=shared):
+                    self.ax = DedicatedList(self.ax.project)
+                    if shared == "cell":
+                        self.ax.same = lambda a, b: a == b or {a, b} == {"r0c1", sibling}
+                    else:
+                        self.ax.nodes["r0c1"] = self.ax.nodes[sibling] = ["mute_flag"]
+                    with self.assertRaises(RuntimeError):
+                        self.capture()
+
+    def test_replaced_checkbox_with_equal_value_invalidates_readback(self):
+        self.ax.nodes["r0c1"] = ["mute_flag"]
+        self.ax.roles["replacement"] = "AXCheckBox"
+        self.ax.values["replacement"] = 1
+        original = self.ax.elements
+
+        def elements(item, key):
+            if item == "r3c1" and self.ax.epoch == 2:
+                self.ax.nodes["r0c1"] = ["replacement"]
+            return original(item, key)
+
+        self.ax.elements = elements
+        with self.assertRaises(RuntimeError):
+            self.capture()
+
     def test_unreadable_lock_is_not_an_empty_cell(self):
         self.ax.bad_flag = True
         with self.assertRaises(RuntimeError):

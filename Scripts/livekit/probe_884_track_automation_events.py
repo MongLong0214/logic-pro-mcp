@@ -152,15 +152,19 @@ def observe(ax, project, *, allow_unknown_flags=False):
         # On the dedicated list even a separate child-count query can
         # return kAXErrorFailure. Unknown must remain distinct from empty.
         if allow_unknown_flags and answer["status"] == -25200 and answer["elements"] is None:
-            return {"unknown": True, "status": answer["status"]}
+            return (cell,), {"unknown": True, "status": answer["status"]}
         items = array(answer)
         if not items:
-            return None
+            return (cell,), None
         item = only(items, "event flag")
-        state = {"AXRole": role(item)}
-        for key in ("AXTitle", "AXDescription", "AXValue", "AXValueDescription", "AXSelected"):
+        raw = ax.value(item, "AXValue")
+        require(role(item) == "AXCheckBox" and raw["status"] == cb.AX_SUCCESS
+                and type(raw["value"]) in (int, bool) and raw["value"] in (0, 1),
+                "Unreadable event checkbox")
+        state = {"AXRole": "AXCheckBox", "AXValue": raw["value"]}
+        for key in ("AXTitle", "AXDescription", "AXValueDescription", "AXSelected"):
             state[key] = value(item, key)
-        return state
+        return (cell, item), state
 
     def context():
         arrange, event = windows()
@@ -207,22 +211,27 @@ def observe(ax, project, *, allow_unknown_flags=False):
                 and value(info, "AXDescription") == parameter, "Unexpected event type")
         ch, num, raw = [slider(role(c), value(c, "AXValue"), value(c, "AXValueDescription"))
                         for c in (channel, number, level)]
-        return pos, level, {
-            "position": position(value(pos, "AXDescription")), "channel": ch, "number": num,
-            "raw": raw, "value_settable": settable(level), "lock": flag(cells[0]), "mute": flag(cells[1])
-        }
+        event = {"position": position(value(pos, "AXDescription")), "channel": ch, "number": num,
+                 "raw": raw, "value_settable": settable(level)}
+        lock, event["lock"] = flag(cells[0])
+        mute, event["mute"] = flag(cells[1])
+        return pos, level, lock + mute, event
 
     def read():
         handles, binding, rows = context()
         _, _, parameter, titles = binding
         data = []
         controls = []
+        flag_handles = []
         for index, row in enumerate(rows):
             require(not any(ax.same(row, prior) for prior in rows[:index]), "Invalid event row")
-            pos, level, event = point(row, parameter)
-            require(not any(ax.same(level, prior) for _, prior in controls), "Shared level control")
-            require(not any(ax.same(pos, prior) for prior, _ in controls), "Shared position control")
-            controls.append((pos, level))
+            pos, level, flags, event = point(row, parameter)
+            require(not any(ax.same(level, prior) for _, prior, _ in controls), "Shared level control")
+            require(not any(ax.same(pos, prior) for prior, _, _ in controls), "Shared position control")
+            for handle in flags:
+                require(not any(ax.same(handle, prior) for prior in flag_handles), "Shared event flag")
+                flag_handles.append(handle)
+            controls.append((pos, level, flags))
             data.append(event)
         return handles, binding, rows, controls, {
             "selected_header": 4, "path_matches_header": True, "headers": titles, "events": data
@@ -234,13 +243,15 @@ def observe(ax, project, *, allow_unknown_flags=False):
     before, binding, _, controls, first = read()
     after, repeated, rows, other_controls, second = read()
     require(same_handles(before, after) and binding == repeated and first == second
-            and all(same_handles(a, b) for a, b in zip(controls, other_controls)), "Changing automation list")
+            and all(same_handles(a[:2], b[:2]) and same_handles(a[2], b[2])
+                    for a, b in zip(controls, other_controls)), "Changing automation list")
     # Row identity alone cannot bind a level to a position. Recheck both
     # controls and their data after sampling the last event.
     _, _, parameter, _ = repeated
-    for row, (pos, level), event in zip(rows, other_controls, second["events"]):
-        current_pos, current_level, current_event = point(row, parameter)
+    for row, (pos, level, flags), event in zip(rows, other_controls, second["events"]):
+        current_pos, current_level, current_flags, current_event = point(row, parameter)
         require(ax.same(current_level, level), "Changing automation level")
+        require(same_handles(current_flags, flags), "Changing automation flags")
         require(ax.same(current_pos, pos) and current_event == event, "Changing automation point")
     # The second pass samples its owner before reading the rows. A switch
     # during those reads can otherwise leave two identical but stale snapshots.
