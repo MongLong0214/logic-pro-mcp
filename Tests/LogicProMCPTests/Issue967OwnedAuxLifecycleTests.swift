@@ -1563,6 +1563,25 @@ struct Issue967OwnedAuxLifecycleTests {
         }
     }
 
+    @Test func laterEditCannotResolveTwoIdenticalCreationCandidates() async throws {
+        try await owned {
+            let f = Fixture()
+            f.modelWholePeerRetirement()
+            f.makeOnePeerIdenticalToTheCreatedAux()
+            let context = try f.context(nativeControls: true)
+            let first = await context.create()
+            #expect(first.status == .residual)
+            #expect(first.inverse == nil)
+            // A later edit can distinguish two strips, but it cannot prove
+            // which one the original click created.
+            f.b.setAttribute(f.created, kAXTitleAttribute, "Edited strip")
+            let retry = await context.create()
+            #expect(retry.status == .residual)
+            #expect(retry.inverse == nil)
+            #expect(f.createPresses == 1 && f.deletePresses == 0)
+        }
+    }
+
     @Test func uniquelyObservedNewAuxIsRetainedBeforeItsConfigurationFails() async throws {
         try await owned {
             let f = Fixture(); f.modelWholePeerRetirement()

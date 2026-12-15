@@ -663,6 +663,9 @@ enum OwnedAuxLifecycle {
                       zip(before, peerTrees).allSatisfy({ sameValues($0, $1) }) else { continue }
                 candidates.append(index)
             }
+            // Two complete peer mappings are positive evidence of ambiguity.
+            // A later edit cannot establish which strip the click created.
+            if candidates.count > 1 { ambiguousCreation = true }
             guard candidates.count == 1, let index = candidates.first else { return false }
             // Pin the unique addition before focus or a later read can fail.
             // This only rules out replacements. It grants no selection or inverse.
@@ -1510,6 +1513,7 @@ enum OwnedAuxLifecycle {
                 }
                 if ambiguousCreation { return receipt(.residual, strip: observedCreated, diagnostic: "ambiguous_creation") }
                 if !originalsInOrder(current), !retainCreationAfterWholeRedraw(current) {
+                    if ambiguousCreation { return receipt(.residual, strip: observedCreated, diagnostic: "ambiguous_creation") }
                     return receipt(.pending, strip: observedCreated, diagnostic: "population_changed_after_creation")
                 }
                 let new = current.filter { element in !preservationPeers.contains(where: { CFEqual($0, element) }) }
