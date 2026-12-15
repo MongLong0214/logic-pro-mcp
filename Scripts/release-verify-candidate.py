@@ -379,7 +379,9 @@ def verify_archive(data, loose_binary):
                 require(not pure.is_absolute() and ".." not in pure.parts,
                         f"unsafe archive member: {member.name}")
                 require(member.isfile(), f"archive member is not a regular file: {member.name}")
-            binary = archive.extractfile("LogicProMCP")
+            executable = archive.getmember("LogicProMCP")
+            require(executable.mode & stat.S_IXUSR, "archive executable is not executable by its owner")
+            binary = archive.extractfile(executable)
             require(binary is not None, "archive has no LogicProMCP payload")
             require(binary.read(len(loose_binary) + 1) == loose_binary, "archive executable differs from candidate bytes")
     except (OSError, EOFError, tarfile.TarError, zlib.error) as error:

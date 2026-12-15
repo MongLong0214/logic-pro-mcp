@@ -285,7 +285,7 @@ class CandidateVerifierTests(unittest.TestCase):
         return output.splitlines()
 
     def write_archive(self, path, binary=b"candidate-binary", unsafe=False, absolute=False,
-                      link=False, duplicate=False):
+                      link=False, duplicate=False, mode=0o755):
         with tarfile.open(path, "w:gz") as archive:
             for member in self.members():
                 name = member
@@ -299,7 +299,7 @@ class CandidateVerifierTests(unittest.TestCase):
                     continue
                 data = binary if member == "LogicProMCP" else f"fixture:{member}".encode()
                 info.size = len(data)
-                info.mode = 0o755 if member == "LogicProMCP" else 0o644
+                info.mode = mode if member == "LogicProMCP" else 0o644
                 archive.addfile(info, io.BytesIO(data))
                 if duplicate and member == "LogicProMCP":
                     duplicate_info = tarfile.TarInfo(member)
@@ -388,6 +388,15 @@ class CandidateVerifierTests(unittest.TestCase):
             self.assert_rejected(self.package_args(root, sha256(outer)), reason)
         with self.subTest(command="public"):
             self.assert_rejected(self.public_args(root), reason)
+
+    def test_archive_binary_must_be_executable_by_the_extracting_owner(self):
+        for arch in ("universal", "arm64"):
+            for mode in (0o644, 0o655):
+                with self.subTest(arch=arch, mode=mode):
+                    root = self.make_package()
+                    self.write_archive(root / f"LogicProMCP-macOS-{arch}.tar.gz", mode=mode)
+                    self.refresh(root)
+                    self.assert_both_reject(root, "archive executable is not executable")
 
     def test_bundle_from_the_release_builder_passes_both_checks(self):
         import build_mcpb
