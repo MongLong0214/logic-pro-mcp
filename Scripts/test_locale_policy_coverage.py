@@ -122,6 +122,27 @@ class PolicyCoverage(unittest.TestCase):
                 self.assertTrue(guard.source_problems(source, {"Mute", "pan"}))
         self.assertEqual(guard.source_problems('/*\n "Mute"\n */', {"Mute"}), [])
 
+    def test_string_boundaries_preserve_following_code(self):
+        for literal in (
+            r'#"\"#', r'##"\"##', '"""\npart \\\nmore\n"""',
+            '#"""\npart \\#\nmore\n"""#',
+        ):
+            with self.subTest(literal=literal):
+                prefix = 'let text = ' + literal + '\n'
+                source = (prefix + 'findMenuItem(matching: AXLocalePolicy.moveMenuItem)\n'
+                          + 'let title = "Mute"')
+                failures = guard.source_problems(source, {"Mute"})
+                self.assertCountEqual([int(item.split(':')[0]) for item in failures],
+                                      [prefix.count('\n') + 1, prefix.count('\n') + 2])
+
+    def test_escapes_use_the_swift_string_delimiter(self):
+        for literal in (r'#"\#u{C124}"#', r'##"\##u{C124}"##', '"""\nMu\\\nte\n"""'):
+            with self.subTest(literal=literal):
+                self.assertTrue(guard.source_problems('let title = ' + literal, {"Mute"}))
+        for literal in (r'#"\u{C124}"#', r'##"\#u{C124}"##', r'"\\u{C124}"'):
+            with self.subTest(literal=literal):
+                self.assertEqual(guard.source_problems('let text = ' + literal, set()), [])
+
     def test_protocol_snapshot_is_one_string(self):
         listing = 'let listingJSON = #"""\n{"name": "Mixer"}\n"""#\n'
         self.assertEqual(guard.source_problems(listing, {"Mixer"}), [])
