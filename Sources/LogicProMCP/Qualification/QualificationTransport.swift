@@ -6939,13 +6939,25 @@ struct QualificationTransport: Sendable {
             for slot in slots {
                 guard let rawOrdinal = slot["ordinal"], let ordinal = JSONInspector.integer(of: rawOrdinal),
                       ordinal >= 0, ordinals.insert(ordinal).inserted,
-                      let state = slot["state"] as? String else { return nil }
-                guard [
-                    "observed_empty", "occupied_unknown_destination",
-                    "occupied_known_destination", "unreadable",
-                ].contains(state) else { return nil }
-                guard state == "occupied_unknown_destination"
-                        || state == "occupied_known_destination" else { continue }
+                      let rawState = slot["state"] as? String,
+                      let state = SendSlotState(rawValue: rawState) else { return nil }
+                // Validate the report before classifying a fixture gap. Only a checked
+                // occupied slot can carry an endpoint, and it never seeds the probe itself.
+                if state == .occupiedKnownDestination {
+                    guard slot["destination_source"] as? String == "ax_send_menu_checkmark",
+                          let token = slot["checked_destination"] as? String,
+                          let assignment = OutputAssignment(token: token),
+                          assignment != .noOutput, assignment.token == token else { return nil }
+                } else {
+                    guard slot["checked_destination"] == nil, slot["destination_source"] == nil else { return nil }
+                }
+                switch state {
+                case .observedEmpty, .unreadable:
+                    guard slot["bypassed"] == nil else { return nil }
+                    continue
+                case .occupiedUnknownDestination, .occupiedKnownDestination:
+                    break
+                }
                 let target: [String: Any] = ["target_ref": reference, "ordinal": ordinal]
                 if params[.mixerGetSendDestinationVerified] == nil {
                     params[.mixerGetSendDestinationVerified] = target

@@ -1413,8 +1413,28 @@ struct QualificationRunnerTests {
         ]
 
         let occupied: [String: Any] = ["ordinal": 0, "state": "occupied_unknown_destination", "bypassed": false]
+        let checked: [String: Any] = [
+            "ordinal": 1, "state": "occupied_known_destination",
+            "checked_destination": "bus:1", "destination_source": "ax_send_menu_checkmark",
+        ]
+        var valid = validButEmpty
+        valid["strips"] = [
+            "coverage": "partial",
+            "rows": [["mixer_strip_ref": "mix_checked", "send_slots": [checked]]],
+        ]
+        let checkedParams = QualificationTransport.validatedMixerReadProbeParams(
+            from: try JSONSerialization.data(withJSONObject: valid)
+        )
+        #expect(checkedParams?[.mixerGetSendDestinationVerified]?["ordinal"] as? Int == 1)
         let invalidSlots: [[[String: Any]]] = [
-            [["ordinal": true, "state": "occupied_known_destination"]],
+            [["ordinal": true, "state": "occupied_unknown_destination"]],
+            [["ordinal": 0, "state": "observed_empty", "bypassed": false]],
+            [occupied, ["ordinal": 1, "state": "unreadable", "bypassed": true]],
+            [["ordinal": 1, "state": "occupied_known_destination"]],
+            [checked.merging(["destination_source": "display"]) { _, new in new }],
+            [checked.merging(["checked_destination": "no_output"]) { _, new in new }],
+            [checked.merging(["checked_destination": "Bus 1"]) { _, new in new }],
+            [checked.merging(["state": "occupied_unknown_destination"]) { _, new in new }],
             [["ordinal": 1, "state": "occupied_unknown_destination", "bypassed": 0]],
             [occupied, ["ordinal": 0, "state": "observed_empty"]],
         ]
