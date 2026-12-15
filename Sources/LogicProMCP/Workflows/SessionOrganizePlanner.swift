@@ -40,6 +40,7 @@ enum SessionOrganizePlanner {
         let targetRef: String
         let group: Group?
         let name: String?
+        var color: String? = nil
     }
 
     /// Whole-token keywords for Latin-script names, substrings for CJK names.
@@ -213,10 +214,11 @@ enum SessionOrganizePlanner {
                 }
                 steps.append(step)
             }
-            if let color = groupColor[classification.group] {
+            if let color = override?.color ?? groupColor[classification.group] {
                 steps.append([
                     "kind": "color", "target_ref": ref, "group": classification.group.rawValue,
                     "color": color, "executable": false,
+                    "signal": override?.color == nil ? "group_color" : "override",
                     "reason": "track.set_color is not exposed: Logic 13 offers no verifiable color write or readback (#1686)",
                 ])
             }
@@ -309,14 +311,14 @@ enum SessionOrganizePlanner {
         return (policy, .object(object), approved)
     }
 
-    /// Parses `overrides: [{target_ref, group?, name?}]`. Returns nil on any malformed entry.
+    /// Parses `overrides: [{target_ref, group?, name?, color?}]`. Returns nil on any malformed entry.
     static func parseOverrides(_ value: Value?) -> [Override]? {
         guard let value else { return [] }
         guard case .array(let entries) = value, entries.count <= 256 else { return nil }
         var result: [Override] = []
         for entry in entries {
             guard case .object(let object) = entry,
-                  Set(object.keys).isSubset(of: ["target_ref", "group", "name"]),
+                  Set(object.keys).isSubset(of: ["target_ref", "group", "name", "color"]),
                   case .string(let ref)? = object["target_ref"], ref.hasPrefix("trk_") else { return nil }
             var group: Group?
             if let raw = object["group"] {
@@ -328,8 +330,14 @@ enum SessionOrganizePlanner {
                 guard case .string(let text) = raw, !text.trimmingCharacters(in: .whitespaces).isEmpty else { return nil }
                 name = text
             }
-            guard group != nil || name != nil, !result.contains(where: { $0.targetRef == ref }) else { return nil }
-            result.append(.init(targetRef: ref, group: group, name: name))
+            var color: String?
+            if let raw = object["color"] {
+                guard case .string(let text) = raw, groupColor.values.contains(text) else { return nil }
+                color = text
+            }
+            guard group != nil || name != nil || color != nil,
+                  !result.contains(where: { $0.targetRef == ref }) else { return nil }
+            result.append(.init(targetRef: ref, group: group, name: name, color: color))
         }
         return result
     }

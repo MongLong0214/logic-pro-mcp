@@ -562,6 +562,54 @@ struct Issue1688OrganizePlanTests {
         #expect(generic["rename_progress"] == nil)
     }
 
+    @Test func colorOverridesAreBoundToThePreviewOnly() async throws {
+        let s = try await Self.labelledInspection()
+        let ref = try #require(s.refs.first)
+        let entry: Value = .object(["target_ref": .string(ref), "name": .string("Kick"),
+                                    "color": .string("purple")])
+        let preview = try await Self.organize(s.snapshot, overrides: [entry], cache: s.cache, registry: s.registry)
+        let steps = try #require(preview["steps"] as? [[String: Any]])
+        let colors = steps.filter { $0["kind"] as? String == "color" && $0["target_ref"] as? String == ref }
+        #expect(colors.count == 1)
+        #expect(colors.first?["color"] as? String == "purple")
+        #expect(colors.first?["signal"] as? String == "override")
+        let executable = try #require(colors.first?["executable"] as? Bool)
+        #expect(!executable)
+        let result = await FeatureFlags.withAdr002TargetRefForTests(true) {
+            await FeatureFlags.withAdr004MutationSagaForTests(true) {
+                await ProjectDispatcher.handle(command: "organize_plan", params: [
+                    "snapshot_id": .string(s.snapshot), "rename_only": .bool(true), "overrides": .array([entry])
+                ], router: ChannelRouter(), cache: s.cache, targetRegistry: s.registry)
+            }
+        }
+        let refused = try #require(sharedJSONObject(sharedToolText(result)))
+        #expect(refused["plan_id"] == nil)
+        #expect(sharedToolText(result).contains("invalid_params"))
+        let attempted = try #require(refused["write_attempted"] as? Bool)
+        #expect(!attempted)
+    }
+
+    @Test func colorOnlyDoesNotReclassifyOrGrantEligibility() throws {
+        func entry(_ ref: String, _ color: Value) -> Value {
+            .object(["target_ref": .string(ref), "color": color])
+        }
+        for bad in [Value.int(3), .string(""), .string("Purple"), .string("unknown")] {
+            #expect(SessionOrganizePlanner.parseOverrides(.array([entry("trk_0", bad)])) == nil)
+        }
+        let overrides = try #require(SessionOrganizePlanner.parseOverrides(.array([
+            entry("trk_0", .string("red")), entry("trk_1", .string("green"))
+        ])))
+        let plan = SessionOrganizePlanner.plan(snapshotID: "s", projectRef: nil,
+            inputs: [input(0, "Audio 1"), input(1, "Output", .master)], overrides: overrides)
+        #expect(plan["unclassified_count"] as? Int == 1)
+        #expect(plan["unmatched_overrides"] as? [String] == ["trk_1"])
+        let steps = try #require(plan["steps"] as? [[String: Any]])
+        #expect(steps.count == 1)
+        #expect(steps.first?["target_ref"] as? String == "trk_0")
+        #expect(steps.first?["color"] as? String == "red")
+        #expect(steps.first?["group"] as? String == "other")
+    }
+
     @Test func renameOnlyRetainsExactlyTheCanonicalPreview() async throws {
         let s = try await Self.labelledInspection()
         let ref = try #require(s.refs.first)
