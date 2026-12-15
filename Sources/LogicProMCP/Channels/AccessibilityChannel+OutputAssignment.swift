@@ -1026,7 +1026,7 @@ extension AccessibilityChannel {
     }
 
     private static func sendModeCensus(in root: AXUIElement, runtime: AXHelpers.Runtime)
-        -> (state: SendModeState, rows: [SendMode: TitledMenuItem])? {
+        -> (state: SendModeState, rows: [SendMode: TitledMenuItem], checks: [String])? {
         guard let items = titledMenuItems(of: root, runtime: runtime),
               let checks = sendMenuNonRoutingChecks(in: root, runtime: runtime) else { return nil }
         func mode(_ title: String) -> SendMode? {
@@ -1059,9 +1059,18 @@ extension AccessibilityChannel {
         let independent = items.filter { ["Independent Pan", "독립 패닝"].contains($0.title) }
         guard rows.count == SendMode.allCases.count, selected.count == 1,
               independent.count == 1, !independent[0].hasSubmenu, let panned = mark(independent[0]) else { return nil }
+        // The raw checkmarks and the per-item reads must describe one selection.
+        guard rows.allSatisfy({ checks.contains($0.value.title) == ($0.key == selected[0]) }),
+              checks.contains(independent[0].title) == panned else { return nil }
         let known = Set(rows.values.map(\.title) + [independent[0].title])
         return (.init(mode: selected[0], independentPan: panned,
-            otherChecks: checks.filter { !known.contains($0) }), rows)
+            otherChecks: checks.filter { !known.contains($0) }), rows, checks)
+    }
+
+    static func sendModeSample(in root: AXUIElement, runtime: AXHelpers.Runtime)
+        -> (state: SendModeState, checks: [String])? {
+        guard let census = sendModeCensus(in: root, runtime: runtime) else { return nil }
+        return (census.state, census.checks)
     }
 
     static func currentSendMode(in root: AXUIElement, runtime: AXHelpers.Runtime) -> SendModeState? {

@@ -2082,10 +2082,14 @@ extension AccessibilityChannel {
         let secondInput = includingNonBusInputs && secondOwned ? currentInputMenuAssignment(in: root, runtime: runtime.ax) : nil
         let second = includingNonBusInputs ? secondInput?.busOutputAssignment : (secondOwned ? checkedChoice(observingBusNumbers: { secondBusNumbers = $0 }) : nil)
         let inputFactsAgree = firstInput != nil && secondInput == firstInput
-        let sendChecks = sendOrdinal == nil ? nil : sendMenuNonRoutingChecks(in: root, runtime: runtime.ax)
-        let firstMode = observingSendMode ? currentSendMode(in: root, runtime: runtime.ax) : nil
-        let secondMode = observingSendMode && menuOwned() ? currentSendMode(in: root, runtime: runtime.ax) : nil
-        let modeEvidence = firstMode != nil && firstMode == secondMode ? firstMode : nil
+        let rawChecks = sendOrdinal == nil ? nil : sendMenuNonRoutingChecks(in: root, runtime: runtime.ax)
+        let firstMode = observingSendMode ? sendModeSample(in: root, runtime: runtime.ax) : nil
+        let secondMode = observingSendMode && menuOwned() ? sendModeSample(in: root, runtime: runtime.ax) : nil
+        // Two later samples can agree after a change. Do not pair them with
+        // older checkmarks or authorize compensation from a mixed observation.
+        let consistent = [firstMode, secondMode].compactMap { $0 }.allSatisfy { $0.checks == rawChecks }
+        let sendChecks = consistent ? rawChecks : nil
+        let modeEvidence = consistent && firstMode?.state == secondMode?.state ? firstMode?.state : nil
         let dataOwned = menuOwned()
         if let initialRequest = sendReplacement, let sendOrdinal {
             var effective = initialRequest

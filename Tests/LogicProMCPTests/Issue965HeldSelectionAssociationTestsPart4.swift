@@ -853,6 +853,17 @@ extension Issue965HeldSelectionAssociationTests {
                                     f.routingLateScopeInjected = true
                                     return .failure(.init(raw: AXError.cannotComplete.rawValue))
                                 }
+                                // Change after the raw checkmarks but before the two typed samples.
+                                if f.routingModeInspectionReads == 2 {
+                                    if inspectSendWitness == "typed_mode_early_mode" {
+                                        f.routingLateScopeInjected = true
+                                        b.setAttribute(preFader, "AXMenuItemMarkChar", "")
+                                        b.setAttribute(mode, "AXMenuItemMarkChar", "✓")
+                                    } else if inspectSendWitness == "typed_mode_early_pan" {
+                                        f.routingLateScopeInjected = true
+                                        b.setAttribute(independentPan, "AXMenuItemMarkChar", "")
+                                    }
+                                }
                                 if inspectSendWitness == "typed_mode_disagree", f.routingModeInspectionReads == 4 {
                                     f.routingLateScopeInjected = true
                                     b.setAttribute(preFader, "AXMenuItemMarkChar", "")
@@ -2179,6 +2190,11 @@ extension Issue965HeldSelectionAssociationTests {
                         } else {
                             #expect(send["mode"] == nil && send["independent_pan"] == nil && send["mode_source"] == nil)
                             #expect(f.routingModeInspectionReads > 0)
+                            if inspectSendWitness?.hasPrefix("typed_mode_early_") == true {
+                                #expect(f.routingLateScopeInjected)
+                                #expect(send["checked_nonrouting_titles"] == nil && send["nonrouting_source"] == nil)
+                                #expect(send["checked_destination"] as? String == OutputAssignment.stereoOutput.token)
+                            }
                             if ["typed_mode_unreadable", "typed_mode_disagree", "typed_mode_changed_control"].contains(inspectSendWitness ?? "") {
                                 #expect(f.routingLateScopeInjected)
                             }
