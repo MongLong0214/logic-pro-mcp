@@ -11,7 +11,7 @@ WORKDIR /src
 COPY . .
 RUN printf '#define PACKAGE "gstpeaq"\n#define PACKAGE_VERSION "7397e49"\n#define PACKAGE_NAME PACKAGE\n#define PACKAGE_URL ""\n#define PACKAGE_BUGREPORT ""\n#define PACKAGE_STRING PACKAGE\n' > config.h && \
  gcc -I. -O2 -shared -fPIC -include config.h -o libgstpeaq.so gstpeaq.c gstpeaqplugin.c earmodel.c leveladapter.c modpatt.c fftearmodel.c fbearmodel.c movaccum.c movs.c nn.c $(pkg-config --cflags --libs gstreamer-1.0 gstreamer-base-1.0 gstreamer-fft-1.0) -lm && \
- gcc -I. -O2 -o /usr/local/bin/peaq peaq.c $(pkg-config --cflags --libs gstreamer-1.0)
+ gcc -I. -O2 -include config.h -o /usr/local/bin/peaq peaq.c $(pkg-config --cflags --libs gstreamer-1.0)
 ENV GST_PLUGIN_PATH=/src
 ENTRYPOINT ["peaq"]
 EOF

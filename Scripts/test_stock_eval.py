@@ -1,0 +1,53 @@
+from pathlib import Path
+import sys
+import tempfile
+import unittest
+
+sys.path.insert(0,str(Path(__file__).resolve().parent))
+from stock_calibrate import alternate, rank
+from stock_eval import freeze, summary
+from stock_trials import portion, note_spans, read
+from rank_stock import write
+
+
+class SelectionTests(unittest.TestCase):
+    def test_tied_dry_query_is_a_miss(self):
+        self.assertEqual(rank({1:{'d0':0.},2:{'d0':1e-10}},1,'d0'),2)
+
+    def test_transfer_preserves_percussion_keys(self):
+        trial = dict(events=[[100,36,100],[200,36,0]])
+        changed = alternate(trial,True)
+        self.assertEqual(changed['events'],[[90,36,77],[180,36,0]])
+        self.assertEqual(alternate(trial,False)['events'][0][1],38)
+
+    def test_training_outlier_cannot_affect_improvement(self):
+        def row(v):
+            return dict(d0=v,mean=v,quiet=False,passed=False,tolerance=False)
+        result = summary([row(999),row(2),row(2)],[1,2],[row(0),row(3),row(3)])
+        self.assertEqual(result['interval'],[1.,1.])
+        self.assertAlmostEqual(result['relative'],1/3)
+
+    def test_held_note_clips_to_bar(self):
+        score = dict(clock=dict(meter=4,tempi=[500000]*2,starts=[0,2,4]))
+        t = portion(dict(role='bass',rows=[[3800,4800,42,65]]),score,1)
+        self.assertEqual(note_spans(t),[(0,11025)])
+
+    def test_freeze_before_opening_reference(self):
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            folder = root/'identity'/'bass'
+            folder.mkdir(parents=True)
+            for name,wet in [('base',.8),('clap',.9),('mos',.7)]:
+                write(folder/(name+'.json'),dict(selected=list(range(20)),bank=list(range(22)),
+                      rates={name:dict(dry=dict(top1=.95),wet=dict(top1=wet))}))
+            freeze(root,['bass'])
+            self.assertEqual(read(root/'frozen.json')['bass']['primary'],'clap')
+
+    def test_two_window_controls(self):
+        import numpy as np
+        from stock_eval import spectral_windows
+        x = np.random.default_rng(0).normal(0,.02,(48000,2))
+        for gain in [0,3]:
+            result = spectral_windows(x,x*10**(gain/20),[0,.5,1])
+            self.assertEqual(result['upperBound'],2 if gain==0 else 0)
+            np.testing.assert_allclose(result['windows'],gain,atol=.001)
