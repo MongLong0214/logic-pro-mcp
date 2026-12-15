@@ -21,8 +21,8 @@ func diffRegions(
           let currentNotes = normalizePPQ(after.notes, from: after.ppq, to: comparisonPPQ) else {
         return nil
     }
-    let previous = canonicalize(previousNotes, ppq: comparisonPPQ)
-    let current = canonicalize(currentNotes, ppq: comparisonPPQ)
+    let previous = comparisonNotes(previousNotes, ppq: comparisonPPQ)
+    let current = comparisonNotes(currentNotes, ppq: comparisonPPQ)
 
     // ponytail: O(n²) preserves duplicate-note multiset semantics; index if qualified
     // providers make very large region diffs a measured hot path.

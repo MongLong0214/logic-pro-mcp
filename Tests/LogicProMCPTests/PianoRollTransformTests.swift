@@ -837,6 +837,21 @@ struct PianoRollTransformTests {
         #expect(verdict == .mismatch(unexpected: [event]))
     }
 
+    @Test func overlappingTailEditIsUnexpectedAfterTransform() throws {
+        let plan = try #require(makePlan())
+        let original = note(pitch: 60, start: 0, duration: 240)
+        let edited = note(pitch: 60, start: 0, duration: 180)
+        let later = note(pitch: 60, start: 120, duration: 120)
+        let observed = snapshot(
+            region: plan.regionRef, generation: plan.boundProjectEpoch + 1, notes: [edited, later]
+        )
+        let verdict = verifyTransform(
+            plan: plan, observedAfter: observed,
+            expected: independentExpected(region: plan.regionRef, notes: [original, later])
+        )
+        #expect(verdict == .mismatch(unexpected: [edited]))
+    }
+
     @Test func independentlySourcedCanonicalizedMatchReachesR1Refusal() throws {
         let plan = try #require(makePlan())
         let observedNotes = [

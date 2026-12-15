@@ -41,7 +41,7 @@ func verifyTransform(
           independent.notes.allSatisfy(hasValidComparisonTiming) else {
         return .stateBUnverified(reason: "invalid note timing")
     }
-    let actual = canonicalize(observedAfter.notes, ppq: observedAfter.ppq)
+    let actual = comparisonNotes(observedAfter.notes, ppq: observedAfter.ppq)
     guard let normalized = normalizePPQ(
         independent.notes,
         from: independent.ppq,
@@ -49,7 +49,7 @@ func verifyTransform(
     ) else {
         return .stateBUnverified(reason: "PPQ normalization overflow or fractional tick")
     }
-    let wanted = canonicalize(normalized, ppq: observedAfter.ppq)
+    let wanted = comparisonNotes(normalized, ppq: observedAfter.ppq)
     guard actual != wanted else {
         return .stateBUnverified(
             reason: "R1 grants no positive match; independent positive verification is R2 live-ingestion"

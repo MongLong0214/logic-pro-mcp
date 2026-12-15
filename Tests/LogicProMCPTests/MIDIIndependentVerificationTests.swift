@@ -94,6 +94,23 @@ private func e0TestFixture(
         #expect(removed == [observed])
     }
 
+    @Test func durationEditBeyondNextOnsetSurvivesComparison() throws {
+        let original = e0Note(60, dur: 240)
+        let edited = e0Note(60, dur: 180)
+        let later = e0Note(60, start: 120)
+        let observed = e0Observed(notes: [edited, later])
+        let before = e0Observed(notes: [original, later])
+        let delta = try #require(diffRegions(before: before, after: observed))
+        #expect(delta.added == [edited])
+        #expect(delta.removed == [original])
+        guard case .mismatch(let added, let removed) = verifyRegion(
+            observed: observed,
+            expected: e0TestFixture(ppq: 960, notes: [e0Note(60, dur: 480), e0Note(60, start: 240, dur: 240)])
+        ) else { Issue.record("An overlapping duration edit must produce a mismatch"); return }
+        #expect(added == [edited])
+        #expect(removed == [original])
+    }
+
     @Test func foreignNotesYieldMismatch() {
         // AC-5: a fixture carries its OWN independent notes; against different observed
         // notes the result is a structured mismatch (added = observed-only, removed =

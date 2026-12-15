@@ -3,10 +3,12 @@ private struct MIDIOverlapKey: Hashable {
     let channel: UInt8
 }
 
-func canonicalize(_ notes: [MIDINoteEvent], ppq: Int) -> [MIDINoteEvent] {
+/// Compare complete note spans. Trimming at the next onset can erase
+/// a duration edit when both versions overlap a later note.
+func comparisonNotes(_ notes: [MIDINoteEvent], ppq: Int) -> [MIDINoteEvent] {
     guard ppq > 0 else { return [] }
 
-    var canonical = notes
+    return notes
         .filter { $0.velocity > 0 && $0.durationTicks > 0 }
         .sorted { lhs, rhs in
             if lhs.startTicks != rhs.startTicks { return lhs.startTicks < rhs.startTicks }
@@ -15,6 +17,10 @@ func canonicalize(_ notes: [MIDINoteEvent], ppq: Int) -> [MIDINoteEvent] {
             if lhs.velocity != rhs.velocity { return lhs.velocity < rhs.velocity }
             return lhs.durationTicks < rhs.durationTicks
         }
+}
+
+func canonicalize(_ notes: [MIDINoteEvent], ppq: Int) -> [MIDINoteEvent] {
+    var canonical = comparisonNotes(notes, ppq: ppq)
 
     // Simultaneous occurrences share the next distinct onset. They do not
     // cut each other off, even when their entire payloads are identical.
