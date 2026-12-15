@@ -914,6 +914,23 @@ enum TempoMapAX {
         return children
     }
 
+    // Detached groups and cells can still answer queries. Follow the original
+    // row back to both fields before relying on a position or a tempo value.
+    private static func renewedPosition(
+        in inventory: Inventory, at index: Int, runtime: AXHelpers.Runtime
+    ) -> String? {
+        let field = inventory.tempoFields[index]
+        guard let cells = try? directChildren(
+            of: field.row, withRole: kAXCellRole as String,
+            site: "row \(index) AXCells", runtime: runtime
+        ), cells.count == 3, CFEqual(cells[1], field.cell),
+           let attached = try? group(in: field.cell, row: index, cellIndex: 1, runtime: runtime),
+           CFEqual(attached, field.group),
+           let position = try? group(in: cells[0], row: index, cellIndex: 0, runtime: runtime)
+        else { return nil }
+        return try? description(of: position, row: index, cell: 0, runtime: runtime)
+    }
+
     private static func converge(
         at index: Int,
         from initial: Event,
@@ -1041,6 +1058,7 @@ enum TempoMapAX {
             let control = segments[3]
             // Distinct groups can still expose the same actionable slider.
             // Verify the control itself on every forward and inverse step.
+            var renewedPeers: [UnrelatedEventWitness] = []
             for (peer, other) in fresh.tempoFields.enumerated() where peer != index {
                 guard case .success(let children) = AXHelpers.childrenResult(other.group, runtime: runtime.ax) else {
                     return .failure(.tempoControlUnavailable, receipt: receipt(finalObserved: current.tempo))
@@ -1051,24 +1069,26 @@ enum TempoMapAX {
                         receipt: receipt(finalObserved: current.tempo)
                     )
                 }
+                // A peer can move onto the target while the slider is being
+                // resolved, even when the table preserves every row handle.
+                guard let tempo = try? readTempo(other.group, row: peer, runtime: runtime.ax),
+                      let position = renewedPosition(in: fresh, at: peer, runtime: runtime.ax) else {
+                    return .failure(.tempoControlUnavailable, receipt: receipt(finalObserved: current.tempo))
+                }
+                renewedPeers.append(.init(index: peer, position: position, tempo: tempo))
+            }
+            guard renewedPeers == expectedUnrelatedEvents else {
+                return .failure(
+                    .unrelatedEventsChanged(expected: expectedUnrelatedEvents, observed: renewedPeers),
+                    receipt: receipt(finalObserved: current.tempo)
+                )
             }
             // Resolving the seven segments and checking peers spans multiple
             // AX reads. Renew the value and both child lists before dispatch.
             guard let tempo = try? readTempo(field.group, row: index, runtime: runtime.ax),
                   case .success(let renewed) = AXHelpers.childrenResult(field.group, runtime: runtime.ax),
                   renewed.elementsEqual(segments, by: { CFEqual($0, $1) }),
-                  let attached = try? group(in: field.cell, row: index, cellIndex: 1, runtime: runtime.ax),
-                  CFEqual(attached, field.group) else {
-                return .failure(.tempoControlUnavailable, receipt: receipt(finalObserved: current.tempo))
-            }
-            // A detached cell can still answer every slider query. Rebind the
-            // position through the same row before either a forward or inverse step.
-            guard let cells = try? directChildren(
-                of: field.row, withRole: kAXCellRole as String,
-                site: "row \(index) AXCells", runtime: runtime.ax
-            ), cells.count == 3, CFEqual(cells[1], field.cell),
-               let positionGroup = try? group(in: cells[0], row: index, cellIndex: 0, runtime: runtime.ax),
-               let position = try? description(of: positionGroup, row: index, cell: 0, runtime: runtime.ax) else {
+                  let position = renewedPosition(in: fresh, at: index, runtime: runtime.ax) else {
                 return .failure(.tempoControlUnavailable, receipt: receipt(finalObserved: current.tempo))
             }
             guard position == initial.position else {

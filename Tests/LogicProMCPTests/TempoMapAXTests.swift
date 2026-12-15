@@ -507,6 +507,33 @@ struct TempoMapAXTests {
         }
     }
 
+    @Test(arguments: [0, 2], ["peerPosition", "peerTempo"])
+    func peerDriftDuringSegmentReadStopsTheAction(afterActions: Int, fault: String) throws {
+        let fixture = TempoListFixture(
+            tempo: 118, reportedCountText: "2개의 이벤트",
+            steps: [.toward, .invalidSlider], peerTempo: 130
+        )
+        fixture.driftOnSegmentRead = (afterActions, fault)
+        let outcome = TempoMapAX.setExistingTempo(
+            at: 0, to: 120, in: fixture.window, localeIdentifier: "ko-KR",
+            clock: fixture.clock(), runtime: fixture.runtime()
+        )
+        #expect(fixture.unitActions.count == afterActions)
+        let result = try #require(refusal(from: outcome))
+        let drift = TempoMapAX.WriteFailure.unrelatedEventsChanged(
+            expected: [.init(index: 1, position: "2 1 1 1 ", tempo: 130)],
+            observed: [.init(index: 1, position: fault == "peerPosition" ? "1 1 1 1 " : "2 1 1 1 ",
+                             tempo: fault == "peerTempo" ? 137 : 130)]
+        )
+        if afterActions == 0 {
+            #expect(result.failure == drift)
+            #expect(result.forward.attempts == 0)
+        } else {
+            #expect(result.failure == .axWriteFailed)
+            #expect(result.rollback == .failed(failure: drift, writes: 0, finalObserved: 119))
+        }
+    }
+
     @Test(arguments: [0, 1, 2], [false, true])
     func sameWindowWithAnotherDocumentOrTableRevokesTempoActions(afterActions: Int, replaceTable: Bool) throws {
         let fixture = TempoListFixture(tempo: 118, steps: [.toward, .invalidSlider])
@@ -1906,7 +1933,13 @@ private final class TempoListFixture: @unchecked Sendable {
                    let unitsSlider, CFEqual(element, unitsSlider), attribute == kAXDescriptionAttribute as String,
                    let activeTempoGroup {
                     driftOnSegmentRead = nil
-                    if drift.fault == "position", let activeRow {
+                    if drift.fault == "peerPosition" || drift.fault == "peerTempo" {
+                        let ax = builder.makeAXRuntime()
+                        let peer = ax.children(table)[1]
+                        let position = drift.fault == "peerPosition"
+                        let group = ax.children(ax.children(peer)[position ? 0 : 1])[0]
+                        builder.setAttribute(group, kAXDescriptionAttribute as String, position ? "1 1 1 1 " : "137.0000")
+                    } else if drift.fault == "position", let activeRow {
                         let ax = builder.makeAXRuntime()
                         let position = ax.children(ax.children(activeRow)[0])[0]
                         builder.setAttribute(position, kAXDescriptionAttribute as String, "2 1 1 1 ")
