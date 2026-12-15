@@ -327,6 +327,13 @@ extension OperationRegistry {
                 "current_name": .enforced(.string, .string("MIDI Region")),
                 "name": .enforced(.string, .string("Verse")),
             ], required: [["track"], ["start_bar"], ["current_name"], ["name"]]),
+            "edit.write_chord": .init(params: [
+                "bar": .enforced(.integer, .int(5)), "root": .enforced(.string, .string("D")),
+                "quality": .enforced(.string, .string("major"), allowed: EditDispatcher.chordQualities),
+                "extensions": .enforced(.array, .array([.string("7")])),
+                "bass": .enforced(.string, .string("F#")),
+                "replace_existing": .enforced(.boolean, .bool(false)),
+            ], required: [["bar"], ["root"], ["quality"]]),
 
             // logic_midi
             "midi.send_note": .init(params: [
