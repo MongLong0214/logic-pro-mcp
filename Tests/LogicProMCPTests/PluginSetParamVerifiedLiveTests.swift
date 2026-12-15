@@ -6304,7 +6304,8 @@ func testIssue299CompressorCircuitUncertainCurrentValueRemainsUnknown(_ kind: St
 // 2026-12-12 en: a Controls read that lost target custody returned
 // window_identity_unresolved with its own editor still open; the next reads
 // then bound that stale editor. The read closes only the editor it opened.
-@Test func testControlsReadClosesItsOwnEditorWhenTargetIdentityIsLost() async throws {
+@Test(arguments: ["project", "target", "editor"])
+func testControlsReadIdentifiesLostBindingAndOnlyClosesItsOwnEditor(_ changed: String) async throws {
     let fixture = LiveFixture(
         pluginWindowPresent: false,
         openWindowOnSlotPress: true,
@@ -6320,8 +6321,14 @@ func testIssue299CompressorCircuitUncertainCurrentValueRemainsUnknown(_ kind: St
     b.setChildren(b.element(100_905), [b.element(100_907), popup])
     let runtime = parameterReadRuntime(fixture, attributeRead: { element, attribute in
         if CFEqual(element, popup), attribute == kAXValueAttribute as String {
-            // The insert changes identity while the read samples the row.
-            b.setAttribute(b.element(1306), kAXDescriptionAttribute as String, "Noise Gate")
+            switch changed {
+            case "project":
+                b.setAttribute(b.element(1001), kAXDocumentAttribute as String, "file:///tmp/other.logicx/")
+            case "target":
+                b.setAttribute(b.element(1306), kAXDescriptionAttribute as String, "Noise Gate")
+            default:
+                b.setAttribute(b.element(1004), kAXTitleAttribute as String, "Other track")
+            }
         }
         return nil
     })
@@ -6329,14 +6336,26 @@ func testIssue299CompressorCircuitUncertainCurrentValueRemainsUnknown(_ kind: St
         params: parameterReadParams("circuit_type"), runtime: runtime)
     let object = try #require(sharedJSONObject(result.message))
     #expect(object["read_context_failure"] as? String == "after_controls_read")
+    #expect(object["read_context_check"] as? String == changed)
     #expect(object["observed_display"] == nil)
     #expect(object["state"] as? String == "C", "\(object)")
-    #expect(object["error"] as? String == "window_identity_unresolved")
+    let expectedError = changed == "project" ? "project_identity_mismatch" : "window_identity_unresolved"
+    #expect(object["error"] as? String == expectedError)
+    #expect(!(try #require(object["write_attempted"] as? Bool)))
     #expect(object["observed_raw"] == nil)
-    #expect(try #require(object["editor_closed"] as? Bool), "\(object)")
-    #expect(fixture.pluginCloseControlPressCount.value == 1)
+    let shouldClose = changed != "editor"
+    let closed = try #require(object["editor_closed"] as? Bool)
     let remaining = try #require(b.attributeValue(fixture.app, kAXWindowsAttribute as String) as? [AXUIElement])
-    #expect(!remaining.contains { CFEqual($0, b.element(1004)) })
+    let stillOpen = remaining.contains { CFEqual($0, b.element(1004)) }
+    if shouldClose {
+        #expect(closed)
+        #expect(!stillOpen)
+        #expect(fixture.pluginCloseControlPressCount.value == 1)
+    } else {
+        #expect(!closed)
+        #expect(stillOpen)
+        #expect(fixture.pluginCloseControlPressCount.value == 0)
+    }
 }
 
 @Test func testControlsReadKeepsTheFirstTableFailure() async throws {

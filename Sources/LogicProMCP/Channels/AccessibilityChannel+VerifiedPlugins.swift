@@ -3011,11 +3011,13 @@ extension AccessibilityChannel {
         case finalTarget = "final_target"
     }
 
+    enum ReadContextCheck: String { case project, target, editor }
+
     /// Context loss invalidates the sampled value, not the observed cleanup history.
     /// Never let a later bookend turn a known view/editor side effect into silence.
     static func parameterReadContextFailure(
         _ result: ChannelResult, error: HonestContract.FailureError, operation: String,
-        failure: ReadContextFailure? = nil
+        failure: ReadContextFailure? = nil, check: ReadContextCheck? = nil
     ) -> ChannelResult {
         var extras: [String: Any] = [
             "operation": operation, "write_attempted": false, "parameter_read_status": "unknown",
@@ -3026,6 +3028,10 @@ extension AccessibilityChannel {
             if let raw = object["read_context_failure"] as? String,
                let first = ReadContextFailure(rawValue: raw) {
                 extras["read_context_failure"] = first.rawValue
+                if let value = object["read_context_check"] as? String,
+                   let priorCheck = ReadContextCheck(rawValue: value) {
+                    extras["read_context_check"] = priorCheck.rawValue
+                }
             }
             for (key, value) in object where key.hasPrefix("plugin_view_")
                 || key == "editor_close_observed" || key == "editor_close_attempted"
@@ -3037,6 +3043,7 @@ extension AccessibilityChannel {
         }
         if extras["read_context_failure"] == nil, let failure {
             extras["read_context_failure"] = failure.rawValue
+            extras["read_context_check"] = check?.rawValue
         }
         return .error(HonestContract.encodeV2StateC(error: error, extras: extras))
     }
@@ -3534,10 +3541,10 @@ extension AccessibilityChannel {
         // confirmed. Only these may be closed after custody later ends.
         var custodyConfirmedOwnedWindows: [AXUIElement] = []
         var restorePluginViewOnExit: (() -> ControlsViewBooleanParameterWriter.ViewRestoration)?
-        var firstReadFailure: ReadContextFailure?
+        var firstReadFailure: (phase: ReadContextFailure, check: ReadContextCheck?)?
         var readContextEnded: Bool { firstReadFailure != nil }
-        func endReadContext(_ failure: ReadContextFailure) {
-            if firstReadFailure == nil { firstReadFailure = failure }
+        func endReadContext(_ failure: ReadContextFailure, check: ReadContextCheck? = nil) {
+            if firstReadFailure == nil { firstReadFailure = (failure, check) }
         }
         var restorationWindowLost = false
         var writeEditorLost = false
@@ -4330,27 +4337,30 @@ extension AccessibilityChannel {
             return restoration
         }
         let resultAfterViewPreparation: ChannelResult = {
-        if case let .readManifest(buildFingerprint, contextIsCurrent) = access {
-            func currentInstance() -> Bool {
-                contextIsCurrent() && targetPluginIdentityIsStable(
-                    target: target,
-                    insert: insert,
-                    pluginID: pluginID,
-                    originalSlots: slots,
-                    matchingObservedPluginName: matchesTargetBoundObservedPluginName,
-                    runtime: runtime
-                ) && controlsViewAcquiredPluginWindowFailureStateC(
-                    acquiredWindow: window,
-                    operation: operation,
-                    identity: identity,
-                    pluginID: pluginID,
-                    trackName: trackName,
-                    matchingObservedPluginName: matchesTargetBoundObservedPluginName,
-                    runtime: runtime
-                ) == nil
+        // Preserve both the sample boundary and the first failed check. Repeating
+        // a check for diagnostics could observe a different project or editor.
+        func currentInstance(_ phase: ReadContextFailure, contextIsCurrent: () -> Bool) -> Bool {
+            guard contextIsCurrent() else {
+                endReadContext(phase, check: .project)
+                return false
             }
-            guard currentInstance() else {
-                endReadContext(.beforeManifest)
+            guard retainedTargetIsCurrent() else {
+                endReadContext(phase, check: .target)
+                return false
+            }
+            guard controlsViewAcquiredPluginWindowFailureStateC(
+                acquiredWindow: window, operation: operation, identity: identity,
+                pluginID: pluginID, trackName: trackName,
+                matchingObservedPluginName: matchesTargetBoundObservedPluginName,
+                runtime: runtime
+            ) == nil else {
+                endReadContext(phase, check: .editor)
+                return false
+            }
+            return true
+        }
+        if case let .readManifest(buildFingerprint, contextIsCurrent) = access {
+            guard currentInstance(.beforeManifest, contextIsCurrent: contextIsCurrent) else {
                 return .error(windowIdentityUnresolvedStateC(
                     operation,
                     identity,
@@ -4373,8 +4383,7 @@ extension AccessibilityChannel {
                     ]
                 ))
             }
-            guard currentInstance() else {
-                endReadContext(.afterManifest)
+            guard currentInstance(.afterManifest, contextIsCurrent: contextIsCurrent) else {
                 return .error(windowIdentityUnresolvedStateC(
                     operation,
                     identity,
@@ -4392,28 +4401,13 @@ extension AccessibilityChannel {
         }
         if let controlsReadKind, let controlsViewRowLabel,
            case let .read(rawUnit, contextIsCurrent) = access {
-            func currentInstance() -> Bool {
-                contextIsCurrent() && targetPluginIdentityIsStable(
-                    target: target, insert: insert, pluginID: pluginID,
-                    originalSlots: slots,
-                    matchingObservedPluginName: matchesTargetBoundObservedPluginName,
-                    runtime: runtime
-                ) && controlsViewAcquiredPluginWindowFailureStateC(
-                    acquiredWindow: window, operation: operation, identity: identity,
-                    pluginID: pluginID, trackName: trackName,
-                    matchingObservedPluginName: matchesTargetBoundObservedPluginName,
-                    runtime: runtime
-                ) == nil
-            }
-            guard currentInstance() else {
-                endReadContext(.beforeControlsRead)
+            guard currentInstance(.beforeControlsRead, contextIsCurrent: contextIsCurrent) else {
                 return .error(windowIdentityUnresolvedStateC(operation, identity,
                     "the acquired target/editor context ended before its Controls-view read"))
             }
             let observation = ControlsViewParameterReader.observe(kind: controlsReadKind,
                 label: controlsViewRowLabel, in: window, runtime: runtime.ax)
-            guard currentInstance() else {
-                endReadContext(.afterControlsRead)
+            guard currentInstance(.afterControlsRead, contextIsCurrent: contextIsCurrent) else {
                 return .error(windowIdentityUnresolvedStateC(operation, identity,
                     "the acquired target/editor context ended during its Controls-view read"))
             }
@@ -5112,7 +5106,8 @@ extension AccessibilityChannel {
         let finished = finishPluginViewSessionResult(resultAfterAcquisition)
         if access.isRead, let firstReadFailure {
             return parameterReadContextFailure(finished, error: .windowIdentityUnresolved,
-                                               operation: operation, failure: firstReadFailure)
+                                               operation: operation, failure: firstReadFailure.phase,
+                                               check: firstReadFailure.check)
         }
         if let contextIsCurrent = access.readContextIsCurrent {
             // Cleanup can yield after collection. Revalidate the occupied
