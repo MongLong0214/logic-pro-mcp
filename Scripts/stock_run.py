@@ -23,6 +23,8 @@ def main():
     p.add_argument('--native', type=Path, help='Directory of previous default isolated bounces')
     p.add_argument('--peaq', action='store_true')
     p.add_argument('--freeze-only', action='store_true')
+    p.add_argument('--played-notes', action='store_true',
+                   help='Also probe each played pitch and velocity after scoring')
     p.add_argument('--workers', type=int, default=4)
     args = p.parse_args()
     scripts = Path(__file__).resolve().parent

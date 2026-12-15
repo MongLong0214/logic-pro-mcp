@@ -114,6 +114,62 @@ class SelectionTests(unittest.TestCase):
         self.assertEqual(row['notesAtMissingKeys'],2)
         self.assertEqual(row['missing'],[49,50])
 
+    def test_played_windows_use_velocity_and_elapsed_time_across_tempo_changes(self):
+        from unittest.mock import patch
+        from types import SimpleNamespace
+        import numpy as np
+        from stock_coverage import audit
+        from stock_report import report
+
+        clock = dict(meter=4, starts=[0., 2., 6.], tempi=[500000, 1000000])
+        rows = [[0, 960, 48, 40], [2880, 4800, 48, 40], [6720, 7680, 48, 90]]
+        line = dict(role='bass', muted=False, rows=rows)
+
+        def play(args, item, trials, index):
+            trial, = trials
+            self.assertTrue(trial['isolatedKeyProbe'])
+            if trial['events'][0][2] == 90:
+                raise ValueError('timeout')
+            self.assertEqual(trial['events'], [[0, 48, 40], [33075, 48, 0]])
+            pcm = np.zeros(trial['frames'], dtype='<f4')
+            pcm[11025] = .5
+            return [pcm]
+
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            args = SimpleNamespace(out=root, score=root/'score.json', library=root, played_notes=False)
+            write(args.score, dict(score=dict(clock=clock, lines=[line])))
+            write(root/'catalog.json', dict(patches=[dict(id='Bass')]))
+            write(root/'bass-rank.json', dict(family=[0]))
+            with patch('stock_coverage.index_samples'), patch('stock_coverage.probe',
+                    return_value=dict(sounds=True, sha='x')), patch('stock_coverage.render', side_effect=play) as render:
+                audit(args)
+                render.assert_not_called()
+                args.played_notes = True
+                audit(args)
+                audit(args)
+                self.assertEqual(render.call_count, 2)
+            self.assertEqual(read(root/'bass-0-coverage.json')['dead'], [])
+            actual = read(root/'bass-0-played.json')
+            self.assertEqual(actual['silent'], [0])
+            self.assertEqual(actual['unmeasured'], [2])
+            self.assertEqual(actual['total'], 3)
+            (root/'identity').mkdir()
+            write(root/'result.json', dict(proven=False, parts={}, d11={}))
+            self.assertIn('| bass | 0 Bass | 2 | 3 | 1 | 1 |', list(report(root)))
+
+    def test_played_windows_do_not_classify_unrenderable_durations_as_silence(self):
+        from types import SimpleNamespace
+        from stock_coverage import audit_played
+        clock = dict(meter=4, starts=[0., 8., 16., 24.], tempi=[2000000] * 3)
+        rows = [[0, 11520, 60, 80], [100, 100, 60, 80]]
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            audit_played(SimpleNamespace(out=root), dict(role='keys', rows=rows), clock, 0, {}, {})
+            result = read(root/'keys-0-played.json')
+            self.assertEqual(result['silent'], [])
+            self.assertEqual(result['unmeasured'], [0, 1])
+
     def test_resume_checks_native_reference_before_reusing_scores(self):
         from types import SimpleNamespace
         from stock_eval import pin_references

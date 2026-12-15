@@ -82,6 +82,15 @@ def report(out):
         yield from table('Isolated keys at velocity 96',
             ['Part','Preset','Used keys','Missing used','Affected events','All events','Missing with extensions'],coverage)
         yield 'A failed isolated probe does not measure the velocity or duration of an actual event. A sounding note cannot certify the intended articulation.\n'
+    played = [read(path) for path in sorted(out.glob('*-played.json'))]
+    if played:
+        yield from table('Isolated notes at played velocities and durations',
+            ['Part', 'Preset', 'Pitch/velocity pairs', 'Events', 'Silent', 'Unmeasured'],
+            ([c['role'], label(c['id']), c['pairs'], c['total'], len(c['silent']), len(c['unmeasured'])]
+             for c in played))
+        yield ('Each pair shares one attack. Only samples before note-off count toward the −60 dBFS threshold. '
+               'Unmeasured events include failed renders and durations outside the renderer limits. '
+               'These raw probes do not verify playback in the arrangement.\n')
     if result['d11']:
         yield from table('Mix spectral upper bounds',['Mode','Possible bars','Short median dB','Long median dB'],
             ([name,f"{r['upperBound']}/{r['bars']}",*map(fmt,r['medians'])] if 'upperBound' in r
