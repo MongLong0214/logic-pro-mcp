@@ -61,9 +61,22 @@ a file named `04 베이스.mid` can match `Bass.wav`. Exact names take priority
 over unique instrument families. Channels within one named part and tracks
 with the same name in a combined file are merged. For a doubled key at
 the same onset the strongest attack and longest release are retained.
-Separate files competing for a stem and missing MIDI for an
-instrumental stem stop that song. The command excludes vocals and reports
-unmatched MIDI parts. It cannot verify or build patches for those parts.
+The command excludes vocals and backing chorus. Competing files for one
+stem or missing MIDI for an audible stem stop that song.
+
+A missing stem or one below −60 dBFS RMS puts the corresponding MIDI in
+editing mode. It receives timing and density cleanup and a playable guide
+instrument. The saved arrangement mutes these tracks. Isolated checks and
+the separate edit study play them. Standard MIDI files retain their notes
+and do not store Logic track mutes. A quiet stem without MIDI is listed in
+the run log and has no track.
+
+Active tracks target the RMS of their own stem after velocity fitting.
+Check the measured levels in the reopened audit before judging the mix.
+The mix WAV supplies timing only. The command freezes the unscaled
+sum of all non-vocal stems as a floating-point `Accompaniment.wav` at the
+mix sample rate outside the project. Its digest is in `summary.json`.
+This reference may exceed unity. Keep it out of the playback path.
 
 The reader converts the global tempo map to elapsed seconds before replacing
 the grid. It checks supplied notes against energy rises and pitched decays,
@@ -83,10 +96,15 @@ and only follows transients within 16 ms of the supplied attack.
 Small length variations are
 trimmed in units of 1/48 beat. Velocity targets use eight-unit steps,
 bounded by the original sample layer and the minimum audible level.
+If a kit needs more than 1.25 times its predicted RMS, the command moves
+the velocities into the upper half of the range and shifts layer boundaries
+with them. The selected samples stay the same. Peak reduction at a given
+sample position applies to every strike that uses that layer. The audit
+flags an active part more than 0.5 dB from its stem after reopening.
 
-To reduce sustained tails, the command limits keyboard, strings, synth and
-effects parts to five simultaneous notes. It allows an average of 15 string
-attacks and 18 synth or effects attacks per measure from the first attack
+To reduce sustained tails, the command limits keyboard, strings, synth,
+woodwind and effects parts to five simultaneous notes. It allows an average of 12 woodwind,
+15 string and 18 synth or effects attacks per measure from the first attack
 through the last release, counting at least one measure. A dense fill can
 use space left by quieter measures. Above that average the command keeps
 the boundaries and favors stronger notes across the occupied measures.

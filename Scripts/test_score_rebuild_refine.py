@@ -253,3 +253,99 @@ class RefineTests(unittest.TestCase):
         result = refine.regularize(clock, line)
         self.assertEqual(len(result.rows), 30)
         self.assertEqual((result.rows[0][2], result.rows[-1][2]), (48, 72))
+
+class StemLevelTests(unittest.TestCase):
+    def test_keep_quiet_and_missing_parts_but_report_silent_unused_stem(self):
+        import soundfile as sf
+        from .score_rebuild_synthetic import fixture
+
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d).resolve()
+            stems = root / "Stems"
+            stems.mkdir()
+            parts = root / "Parts"
+            parts.mkdir()
+            for name, level in [("Mix", .1), ("Woodwinds", .004), ("Strings", .0002), ("Brass", 0)]:
+                sf.write((root if name == "Mix" else stems) / (name + ".wav"),
+                         np.full(48000, level, dtype="f"), 24000, subtype="FLOAT")
+            for name in ("10 목관", "09 스트링", "11 효과음", "02 Chorus"):
+                (parts / (name + ".mid")).write_bytes(fixture("keyboard", 1))
+            song = refine.bind(inventory.collect(root / "Mix.wav", stems), parts)
+            inventory.verify(song)
+            self.assertEqual([p.role for p in song.parts], ["brass", "strings", "woodwinds", "effects"])
+            self.assertEqual([p.muted for p in song.parts], [True, True, False, True])
+            self.assertEqual(song.skipped, ("Brass",))
+            self.assertFalse(song.supplied[0])
+            self.assertTrue(all(song.supplied[1:]))
+            (parts / "10 목관.mid").unlink()
+            with self.assertRaisesRegex(storage.Refuse, "missing_midi_part"):
+                refine.bind(inventory.collect(root / "Mix.wav", stems), parts)
+
+    def test_edit_only_keeps_pitch_and_velocity_without_audible_reference(self):
+        rows = [Note(.1, .35, 62, 80), Note(.1, .35, 65, 72)]
+        self.assertEqual(refine.edit_only(rows, "strings", 1.)[0], rows)
+
+    def test_guide_is_playable_but_muted_only_in_saved_arrangement(self):
+        from .score_rebuild import arrange, beat, dynamics, render, unattended
+
+        score = arrange.make(beat.Clock.make([500000]), [
+            (0, "strings", "Strings", "", [Note(.1, .5, 60, 80)]),
+            (1, "woodwinds", "Woodwinds", "", [Note(.2, .4, 69, 88)]),
+        ], ())
+        from dataclasses import replace
+        guide = replace(score.lines[0], muted=True)
+        score = replace(score, lines=(guide, score.lines[1]))
+        self.assertEqual(unattended.project_mutes(score, "arrangement"),
+                         {"String Part": True, "Woodwind Melody": False})
+        self.assertFalse(any(unattended.project_mutes(score, "edits").values()))
+        zones = dynamics.editing_bank(guide)
+        self.assertTrue(np.all(dynamics.layout(zones) >= 0))
+        self.assertEqual(render.safety(score.clock, guide, zones)[1]["silentVoices"], 0)
+
+    def test_kit_curve_preserves_every_sample_choice(self):
+        from dataclasses import replace
+        from .score_rebuild import dynamics, runner
+
+        zone = dynamics.Zone(60, 0, 127, 0, 127, 0, None, np.full((100, 2), .1, "f"))
+        zones = [replace(zone, soft=a, hard=b) for a, b in [(0, 38), (39, 47), (48, 118), (119, 127)]]
+        before = dynamics.layout(zones)[0]
+        after = dynamics.layout(runner.kit_layers(zones))[0]
+        rows = [(0, 10, 60, velocity) for velocity in range(1, 128)]
+        for old, new in zip(rows, runner.compress_kit(rows, zones)):
+            self.assertEqual(before[60, old[3]], after[60, new[3]])
+
+    def test_level_fit_uses_original_duration_and_limits_shared_peaks(self):
+        from types import SimpleNamespace
+        from .score_rebuild import arrange, beat, dynamics, runner, voices
+
+        clock = beat.Clock.make([500000])
+        score = arrange.make(clock, [(0, "strings", "Strings", "", [
+            Note(.1, .3, 60, 80), Note(.5, .7, 60, 80)])], ())
+        line = score.lines[0]
+        zones = dynamics.editing_bank(line)
+        envelopes = [np.ones(len(z.wave), "f") for z in zones]
+        song = SimpleNamespace(parts=[SimpleNamespace(clip=SimpleNamespace(rms=.04))],
+                               mix=SimpleNamespace(seconds=1.))
+        pcm, _, _ = runner.fit_level(song, clock, line, zones, envelopes, 1.)
+        self.assertAlmostEqual(voices.rms(pcm[:voices.RATE]), .04, delta=.00012)
+        ratio = np.ones(len(pcm), "f")
+        ratio[round(.15 * voices.RATE)] = .5
+        runner.limit_layers(clock, line, zones, envelopes, ratio)
+        i = dynamics.layout(zones)[0, 60, 80]
+        self.assertAlmostEqual(envelopes[i][round(.05 * voices.RATE)], .5)
+        self.assertEqual(envelopes[i][0], 1.)
+
+    def test_accompaniment_includes_quiet_stems_without_vocals_or_normalization(self):
+        import soundfile as sf
+
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d).resolve()
+            stems = root / "Stems"
+            stems.mkdir()
+            for name, value in [("Mix", .3), ("Bass", .8), ("Guitar", .5), ("FX", .0004), ("Vocals", .7)]:
+                dest = root if name == "Mix" else stems
+                sf.write(dest / (name + ".wav"), np.full(8000, value), 8000, subtype="FLOAT")
+            song = inventory.collect(root / "Mix.wav", stems)
+            result = inventory.accompaniment(song)
+            self.assertEqual(result.shape, (8000, 2))
+            np.testing.assert_allclose(result, 1.3004, atol=1e-7)

@@ -24,6 +24,7 @@ def bind(song, source):
     require(0 < len(paths) <= 512, "missing_or_excess_midi")
     exports = tuple(inventory.File(p, digest(p)) for p in paths)
     selected, skipped = {}, []
+    parts = [replace(p, muted=p.clip is not None and p.clip.rms < .001) for p in song.parts]
     for export in exports:
         # A numbered file is one instrument even when each channel lives on
         # its own anonymous track. Only combined exports use track names.
@@ -44,8 +45,8 @@ def bind(song, source):
             if not matches and role != "instrument":
                 matches = [i for i, part in enumerate(song.parts) if part.role == role]
             if not matches:
-                skipped.append(clean)
-                continue
+                matches = [len(parts)]
+                parts.append(inventory.Part(clean, role, None, (), muted=True))
             require(len(matches) == 1 and matches[0] not in selected, "ambiguous_midi_part")
             require(rows, "empty_midi")
             # Several channels may double one strike. Preserve its strongest
@@ -57,15 +58,29 @@ def bind(song, source):
                 strikes[identity] = replace(note, velocity=max(old.velocity, note.velocity),
                                             stop=max(old.stop, note.stop))
             selected[matches[0]] = tuple(sorted(strikes.values()))
-    require(len(selected) == len(song.parts), "missing_midi_part")
+    for i, part in enumerate(parts):
+        if i not in selected:
+            require(part.muted, "missing_midi_part")
+            skipped.append(part.name)
+            selected[i] = ()
     identity = key([song.digest, "refine", separate, [(p.path.name, p.sha) for p in exports]])
     return replace(
         song,
+        parts=tuple(parts),
         supplied=tuple(selected[i] for i in range(len(selected))),
         exports=exports,
         skipped=tuple(skipped),
         digest=identity,
     )
+
+
+def edit_only(rows, role, duration):
+    if not rows:
+        return [], dict(reason="below_threshold_without_midi")
+    legal = [n for n in rows if arrange.legal(role, n.key) and n.velocity > 1]
+    notes = performance.tidy(legal, role, duration, voice_limit=5)
+    require(notes, "no_editable_notes")
+    return notes, dict(method="midi_only", supplied=len(rows), emitted=len(notes))
 
 
 def _attacks(x, rate, drum=False):
@@ -168,7 +183,7 @@ def repair(x, role, supplied):
         replace(n, velocity=round(0.75 * n.velocity + 0.25 * v.velocity))
         for (n, _), v in zip(proposals, observed)
     ]
-    limit = {"strings": 5, "synth": 5, "keyboard": 5, "effects": 5}.get(role)
+    limit = {"woodwinds": 5, "strings": 5, "synth": 5, "keyboard": 5, "effects": 5}.get(role)
     result = performance.tidy(adjusted, role, duration, voice_limit=limit)
     return result, dict(
         method="refine",
@@ -214,7 +229,7 @@ def regularize(clock, line):
     # busier than its surrounding phrase. Keep the boundaries so thinning
     # cannot shrink the span, then share the budget across occupied bars.
     rows = [row for group in groups.values() for row in group]
-    limit = {"strings": 15, "effects": 18, "synth": 18}.get(line.role)
+    limit = {"woodwinds": 12, "strings": 15, "effects": 18, "synth": 18}.get(line.role)
     if limit and rows:
         first = min(rows, key=lambda r: (r[0], -r[3]))
         last = max(rows, key=lambda r: (r[1], r[3]))

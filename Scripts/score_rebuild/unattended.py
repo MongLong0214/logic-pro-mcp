@@ -93,6 +93,10 @@ def outputs(root, score, kind):
     return {name: digest(root / name) for name in names}
 
 
+def project_mutes(score, kind):
+    return {line.region: kind == "arrangement" and line.muted for line in score.lines}
+
+
 def _work(s, folder, kind, score, path, hashes):
     from . import exchange, logic, locales
     from .storage import publish
@@ -122,6 +126,8 @@ def _work(s, folder, kind, score, path, hashes):
         locales.remove_empty(s)
         exchange.install(s)
         layout = locales.assemble(s)
+        baseline = project_mutes(score, kind)
+        s.set_mutes(baseline)
         s.save_as(path, True)
         require(s.path == path and s.doc(s.project()) == path, "saved_path_changed")
         before = s.export("saved")
@@ -133,7 +139,7 @@ def _work(s, folder, kind, score, path, hashes):
         with detached(folder):
             s.settings()
             s.reopen(path)
-            require(s.doc(s.project()) == path and not any(s.mute_state().values()), "unexpected_project")
+            require(s.doc(s.project()) == path and s.mute_state() == baseline, "unexpected_project")
             require(locales.verify_headers(s) == layout, "reopen_layout_changed")
             membership = locales.verify_members(s)
             for lane, title in s.titles.items():
@@ -142,6 +148,7 @@ def _work(s, folder, kind, score, path, hashes):
                 exchange.verify_strip(s, lane, title)
             after = s.export("reopened")
             require(before == after, "midi_changed")
+            require(s.mute_state() == baseline, "mix_mutes_changed")
             s.bounce("Mix")
             if kind == "arrangement":
                 for lane, title in s.titles.items():
@@ -152,7 +159,7 @@ def _work(s, folder, kind, score, path, hashes):
                     s.bounce(label)
                 s.set_mutes({name: True for name in s.titles})
                 s.bounce("Silence")
-                s.set_mutes({name: False for name in s.titles})
+                s.set_mutes(baseline)
             s.restore_output()
             s.close()
         final = proof.package(path, score, hashes)
@@ -160,7 +167,7 @@ def _work(s, folder, kind, score, path, hashes):
                 final["projectData"] == initial["projectData"], "saved_data_changed")
         logic.clear_host(s.ax)
         evidence = outputs(s.root, score, kind)
-        put_json(s.root / "host.json", dict(completed=True, initial=initial, final=final,
+        put_json(s.root / "host.json", dict(completed=True, mutes=baseline, initial=initial, final=final,
                                            export=after, evidence=evidence, headers=layout, groups=membership,
                                            reopenedWithBankDetached=True))
     finally:

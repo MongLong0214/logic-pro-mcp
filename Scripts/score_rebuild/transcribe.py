@@ -11,13 +11,15 @@ def _record(source, clock, lanes, details, markers):
     score = arrange.make(clock, lanes, markers)
     if source.supplied:
         from . import refine
-        score = replace(score, lines=tuple(refine.regularize(clock, line) for line in score.lines))
+        score = replace(score, lines=tuple(
+            replace(refine.regularize(clock, line), muted=source.parts[line.part].muted)
+            for line in score.lines))
         for line in score.lines:
             detail = details[line.part]
             detail["selection"]["densityRemoved"] = detail["n"] - len(line.rows)
             detail["n"] = detail["selection"]["emitted"] = len(line.rows)
     indices = {line.part for line in score.lines}
-    require(all(i in indices or part.clip.peak == 0 for i, part in enumerate(source.parts)),
+    require(all(i in indices or part.muted or part.clip.peak == 0 for i, part in enumerate(source.parts)),
             "untranscribed_instrument")
     for line in score.lines:
         require(line.part < len(source.parts) and line.role == source.parts[line.part].role,
@@ -50,7 +52,7 @@ def write(source, folder, fingerprint, emit=lambda *_: None):
     details, lanes = [], []
     for i, part in enumerate(source.parts):
         item = folder / ("source-%03d.json" % i)
-        expected = dict(**base, index=i, audio=part.clip.sha, midi=[v.sha for v in part.midi])
+        expected = dict(**base, index=i, audio=part.clip.sha if part.clip else None, midi=[v.sha for v in part.midi])
         if item.exists():
             stored = read_json(item)
             require(stored["source"] == expected and stored["check"] == key(stored["take"]),
@@ -60,27 +62,31 @@ def write(source, folder, fingerprint, emit=lambda *_: None):
             start = time.monotonic()
             if source.supplied:
                 from . import refine
-                music, decision = refine.repair(inventory.decode(part.clip, refine.RATE),
-                                                part.role, source.supplied[i])
+                if part.muted:
+                    music, decision = refine.edit_only(source.supplied[i], part.role, source.mix.seconds)
+                else:
+                    music, decision = refine.repair(inventory.decode(part.clip, refine.RATE),
+                                                    part.role, source.supplied[i])
             else:
                 engine = rhythm if part.role in UNPITCHED else polyphony
                 alternatives = [inventory.events(m) for m in part.midi]
                 music, decision = engine.transcribe(inventory.decode(part.clip, engine.RATE),
                                                     part.role, alternatives)
             # Abstain rather than invent a key or a long trigger for a non-tonal source.
-            require(music or part.clip.peak == 0, "no_supported_notes")
+            require(music or part.muted or part.clip.peak == 0, "no_supported_notes")
             result = dict(notes=[asdict(n) for n in music], decision=decision,
                           elapsed=time.monotonic() - start)
             put_json(item, dict(source=expected, check=key(result), take=result))
         events = [Note(**v) for v in result["notes"]]
         decision = result["decision"]
         require(not events or (events == sorted(events) and
-                max(n.stop for n in events) <= part.clip.seconds + 1 / 8000), "invalid_span")
+                max(n.stop for n in events) <= (part.clip or source.mix).seconds + 1 / 8000), "invalid_span")
         if events:
             parts = [("", events)] if source.supplied else performance.voices(events, part.role)
             for voice, body in parts:
                 lanes.append((i, part.role, part.name, voice, body))
-        row = dict(part=i, role=part.role, n=len(events), selection=decision, seconds=result["elapsed"])
+        row = dict(part=i, role=part.role, muted=part.muted,
+                   stemRms=part.clip.rms if part.clip else None, n=len(events), selection=decision, seconds=result["elapsed"])
         details.append(row)
         emit("transcription", row)
     score, measured = _record(source, clock, lanes, details, markers)

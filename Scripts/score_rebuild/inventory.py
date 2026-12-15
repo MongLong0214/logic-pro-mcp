@@ -15,7 +15,7 @@ import soundfile as sf
 from .notes import Note
 from .storage import check_dir, data, digest, display, key, reading, regular, require, Refuse
 
-VOCAL = re.compile(r"(?:^|[\W_])(?:vocal(?:s|ise)?|vox|voice(?:s)?|singing|rap|choir|"
+VOCAL = re.compile(r"(?:^|[\W_])(?:vocal(?:s|ise)?|vox|voice(?:s)?|singing|rap|choir|chorus|"
                    r"bgv|acapella|a\s*cappella|whispers?|보컬|목소리|코러스)(?:$|[\W_])", re.I)
 FAMILIES = (
     ("percussion", r"percussions?|percs?|shaker|maracas|tambourine|congas?|bongos?|handclaps?|퍼커션|타악기"),
@@ -23,8 +23,9 @@ FAMILIES = (
     ("bass", r"bass|contrabass|subbass|베이스"),
     ("guitar", r"guitar|gtr|fret|ukulele|banjo|mandolin|기타"),
     ("keyboard", r"keyboards?|keys|piano|organ|ep|rhodes|clav|harpsichord|건반|키보드|피아노"),
-    ("brass", r"brass|horns?|sax(?:ophone)?|trumpet|trombone|winds?|woodwinds?|flute|관악기"),
-    ("strings", r"strings?|violin|viola|fiddle|cello|harp|현악기"),
+    ("brass", r"brass|horns?|sax(?:ophone)?|trumpet|trombone|관악기|금관"),
+    ("woodwinds", r"winds?|woodwinds?|flute|clarinet|oboe|bassoon|목관|목관악기"),
+    ("strings", r"strings?|violin|viola|fiddle|cello|harp|스트링|현악기"),
     ("synth", r"synth(?:esizer)?s?|pads?|leads?|arps?|신스"),
     ("effects", r"effects?|sfx|fx|tape|echo(?:es)?|delay|ambience|noise|rain|reverb|효과음"),
 )
@@ -54,6 +55,7 @@ class File:
     rate: int = 0
     channels: int = 0
     peak: float = 0.
+    rms: float = 0.
 
     @property
     def seconds(self):
@@ -66,6 +68,7 @@ class Part:
     role: str
     clip: File
     midi: tuple
+    muted: bool = False
 
 
 @dataclass(frozen=True)
@@ -88,13 +91,15 @@ def audio(path):
         require(f.format in ("WAV", "WAVEX", "RF64") and f.channels in (1, 2)
                 and f.subtype in ("PCM_16", "PCM_24", "PCM_32", "FLOAT", "DOUBLE")
                 and 8000 <= f.samplerate <= 192000 and 0 < len(f), "unsupported_audio")
-        frames, peak = 0, 0.
+        frames, peak, energy = 0, 0., 0.
         for block in f.blocks(blocksize=65536, dtype="float64", always_2d=True):
             require(np.isfinite(block).all(), "invalid_pcm")
             frames += len(block)
+            energy += float(np.sum(block * block))
             peak = max(peak, float(np.max(np.abs(block))))
         require(frames == len(f) and peak <= 16, "invalid_pcm")
-        out = File(path, h, frames, f.samplerate, f.channels, peak)
+        out = File(path, h, frames, f.samplerate, f.channels, peak,
+                   math.sqrt(energy / (frames * f.channels)))
     require(h == digest(path), "input_changed")
     return out
 
@@ -235,10 +240,42 @@ def collect(mix, folder):
 
 
 def verify(source):
-    values = [p.clip for p in source.parts] + [f for p in source.parts for f in p.midi]
+    values = [p.clip for p in source.parts if p.clip is not None] + [f for p in source.parts for f in p.midi]
     values.extend(source.excluded)
     values.extend(source.unused)
     present = {v.path for v in values}
     require(present == set(_files(source.folder)) - {source.mix.path}, "input_changed")
     for v in [source.mix, *source.exports] + values:
         require(digest(v.path) == v.sha, "input_changed")
+
+
+def accompaniment(song):
+    """Sum every non-vocal stem, including sub-threshold recordings, without gain changes."""
+    rate, frames = song.mix.rate, song.mix.frames
+    require(frames <= 80_000_000, "recording_too_long")
+    total = np.zeros((frames, 2), dtype="<f8")
+    for part in song.parts:
+        clip = part.clip
+        if clip is None:
+            continue
+        if clip.rate == rate:
+            with reading(clip.path) as fp, sf.SoundFile(fp) as f:
+                offset = 0
+                for block in f.blocks(blocksize=65536, dtype="float64", always_2d=True):
+                    count = min(len(block), frames - offset)
+                    total[offset:offset + count] += block[:count]
+                    offset += count
+            require(digest(clip.path) == clip.sha, "input_changed")
+        else:
+            audio = decode(clip, rate)
+            total[:len(audio)] += audio[:frames]
+    return total
+
+
+def freeze_accompaniment(song, folder):
+    from scipy.io import wavfile
+    from .storage import publish
+
+    buffer = io.BytesIO()
+    wavfile.write(buffer, song.mix.rate, accompaniment(song))
+    return publish(folder / "Accompaniment.wav", buffer.getvalue())

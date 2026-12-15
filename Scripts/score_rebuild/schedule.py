@@ -80,6 +80,7 @@ def routing(score, receipt):
 
 def native(song, folder, score, refs):
     full, result = _host(folder, "arrangement")
+    require(result["mutes"] == unattended.project_mutes(score, "arrangement"), "arrangement_mutes")
     title = read_json(folder / "request.json")["project"]
     project = full / (title + ".logicx")
     assets = proof.expected(folder, score)
@@ -123,7 +124,9 @@ def process(pair, out, freeze, offline, emit):
     if len(pair) == 3:
         from . import refine
         song = refine.bind(song, pair[2])
-        emit("midi", dict(parts=len(song.supplied), unmatched=list(song.skipped)))
+        emit("midi", dict(parts=sum(map(bool, song.supplied)),
+                          belowThresholdWithoutMidi=list(song.skipped),
+                          missingStem=[p.name for p in song.parts if p.clip is None]))
     fingerprint = key(freeze)
     folder = private_dir(base / fingerprint / song.digest)
     request = dict(input=song.digest, revision=fingerprint,
