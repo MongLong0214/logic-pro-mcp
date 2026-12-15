@@ -10,7 +10,7 @@
 # test process must not contaminate the release binary's live ownership check.
 # A missing process or permission still stops before testing; no live success is
 # inferred. The general suite is not re-run here: hosted CI runs every test of the same
-# candidate (the union of every test-shards shard), and each test it reports as not run must be named
+# candidate (the union of all four test-build shards), and each test it reports as not run must be named
 # in Tests/not-run-on-hosted.json. This Mac is where those tests execute. The live ones are
 # selected from that file's `live` entries (each names its lane, release or debug), one fresh test
 # process per test, by exact anchored ID, and the `logic_host` ones run afterwards the same way

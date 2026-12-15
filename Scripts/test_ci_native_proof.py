@@ -4,6 +4,7 @@ import copy
 import hashlib
 import json
 import os
+import re
 import fcntl
 import plistlib
 import shutil
@@ -25,10 +26,9 @@ def at(minute):
 
 IMAGE = ["com.apple.logic10", "98.7", "65432", "plist-hash", 1, 2, 3]
 WORKFLOW = Path(__file__).resolve().parents[1] / ".github/workflows/ci.yml"
-SHARDS = proof.protected_shards(WORKFLOW.read_text())
 
 
-def fixture(sha, head, base, digest, shards=len(SHARDS)):
+def fixture(sha, head, base, digest):
     run = dict(id=7, event="pull_request", repository={"full_name": proof.REPO}, path=".github/workflows/ci.yml",
                head_sha=head, run_attempt=2, status="in_progress", conclusion=None, run_started_at=at(40),
                pull_requests=[dict(head={"sha": head}, base=dict(sha=base, ref="main",
@@ -43,10 +43,10 @@ def fixture(sha, head, base, digest, shards=len(SHARDS)):
     start = dict(status, state="pending", id=39, created_at=at(10), creator=creator,
                  description=f"Native RUN a=1 id=9 i={fingerprint}")
     jobs = []
-    for name in sorted(proof.PRODUCERS | set(proof.CONSUMERS) | {f"test-shards ({i})" for i in range(shards)}):
+    for name in sorted(proof.PRODUCERS | set(proof.CONSUMERS)):
         job = dict(run_id=7, run_attempt=1, head_sha=head, name=name, started_at=at(1), completed_at=at(8),
                    status="completed", conclusion="success", steps=[], runner_name="hosted", runner_id=57)
-        if name == "test-shards (1)":
+        if name == "test-build":
             job.update(conclusion="cancelled", labels=["macos-15"], runner_id=0, runner_name="")
         if name in proof.CONSUMERS:
             job.update(conclusion="failure", steps=[dict(name=proof.CONSUMERS[name], conclusion="failure")])
@@ -78,9 +78,9 @@ class NativeProof(unittest.TestCase):
         self.sha = "c" * 40
         self.data = fixture(self.sha, "a" * 40, "b" * 40, "0" * 64)
 
-    def check(self, data, image=IMAGE, expected=SHARDS):
+    def check(self, data, image=IMAGE, capacity_retry=True):
         write(self.root, data)
-        proof.check(self.root, self.sha, 7, 2, image, expected)
+        proof.check(self.root, self.sha, 7, 2, image, capacity_retry=capacity_retry)
 
     def test_observed_build_requires_one_process_mapping_the_same_executable(self):
         image = (Path("/test/app"), IMAGE)
@@ -119,54 +119,30 @@ class NativeProof(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.check(self.data)
 
-    def test_exact_protected_matrix(self):
-        for count in (2, 4):
-            data = fixture(self.sha, "a" * 40, "b" * 40, "0" * 64, count)
-            job = "\n  test-shards:\n      matrix:\n        shard: "
-            expected = proof.protected_shards(job + json.dumps(list(range(count))))
-            self.check(data, expected=expected)
-            with self.assertRaises(ValueError):
-                self.check(data, expected=proof.protected_shards(job + json.dumps(list(range(6 - count)))))
-        for workflow in ("", job + "[0]", job + "[0, 0]", job + "[0, 1]\n        exclude: []",
-                         job + "[0, 1]\n        shard: [0, 1]"):
-            with self.subTest(workflow=workflow), self.assertRaises(ValueError):
-                proof.protected_shards(workflow)
-
-    def test_source_smoke_does_not_reduce_the_protected_job_set(self):
-        workflow = WORKFLOW.read_text()
-        required = proof.protected_shards(workflow)
-        self.assertEqual(required, {"test-shards (0)", "test-shards (1)"})
-        self.check(self.data, expected=required)
-        # Neither a smoke verdict nor a lone shard with an otherwise valid
-        # integration receipt can satisfy the complete previous-attempt proof.
-        for dropped, renamed in ((True, False), (False, True), (True, True)):
+    def test_required_jobs_match_the_full_workflow(self):
+        jobs = set(re.findall(r"^  ([a-z][a-z0-9-]+):$", WORKFLOW.read_text().split("\njobs:\n")[1], re.M))
+        self.assertEqual(jobs, proof.PRODUCERS | set(proof.CONSUMERS))
+        for name in jobs:
             partial = copy.deepcopy(self.data)
             page, = partial["jobs"]
-            if dropped:
-                page["jobs"] = [job for job in page["jobs"] if job["name"] != "test-shards (1)"]
-                page["total_count"] = len(page["jobs"])
-            if renamed:
-                next(j for j in page["jobs"] if j["name"] == "build")["name"] = "source-smoke"
-            with self.assertRaisesRegex(ValueError, "incomplete or unexpected test matrix"):
-                self.check(partial, expected=required)
-        for old, new in (("gate=build", "gate=source-smoke"), ("[0,1]", "[0]"),
-                         ("[0,1]", "[1,0]"), ("[0,1]", "[0,1,2]"),
-                         ("steps.scope.outputs.shards", "steps.scope.outputs.other"),
-                         ("needs.change-scope.outputs.shards", "inputs.shards"),
-                         ("      matrix:", "      matrix:\n        shard: [0, 1]")):
-            with self.subTest(change=new), self.assertRaises(ValueError):
-                proof.protected_shards(workflow.replace(old, new))
+            page["jobs"] = [job for job in page["jobs"] if job["name"] != name]
+            page["total_count"] = len(page["jobs"])
+            with self.subTest(name=name), self.assertRaisesRegex(ValueError, "incomplete or unexpected"):
+                self.check(partial)
+        next(j for j in self.data["jobs"][0]["jobs"] if j["name"] == "build")["name"] = "source-smoke"
+        with self.assertRaises(ValueError):
+            self.check(self.data)
 
-    def test_only_unassigned_shards_or_the_unassigned_aggregate_are_reusable(self):
+    def test_only_unassigned_test_build_or_the_unassigned_aggregate_are_reusable(self):
         self.check(self.data)
         data = fixture(self.sha, "a" * 40, "b" * 40, "0" * 64)
         rows = data["jobs"][0]["jobs"]
         data["jobs"] = [dict(total_count=len(rows), jobs=part) for part in (rows[:6], rows[6:])]
         self.check(data)
         jobs = {j["name"]: j for j in rows}
-        jobs["test-shards (1)"].update(conclusion="success", runner_id=7, runner_name="hosted")
+        jobs["test-build"].update(conclusion="success", runner_id=7, runner_name="hosted")
         jobs["product-validation"].update(conclusion="cancelled", runner_name="", runner_id=0,
-                                           labels=["macos-15"], steps=[])
+                                           labels=["ubuntu-latest"], steps=[])
         self.check(data)
 
     def test_status_artifact_release_and_attempt_mismatches_require_a_new_run(self):
@@ -198,10 +174,10 @@ class NativeProof(unittest.TestCase):
 
     def test_no_reuse_for_a_real_failure_or_ambiguous_history(self):
         for name, change in (
-            ("test-shards (1)", {"runner_id": 4}), ("test-shards (1)", {"steps": [{"name": "started"}]}),
-            ("test-shards (1)", {"runner_name": "assigned"}), ("test-shards (1)", {"labels": ["linux"]}),
-            ("test-shards (1)", {"conclusion": "success"}), ("test-shards (0)", {"conclusion": "failure"}),
-            ("test-shards (1)", {"name": "test-shards (0)"}), ("test-build", {"status": "in_progress"}),
+            ("test-build", {"runner_id": 4}), ("test-build", {"steps": [{"name": "started"}]}),
+            ("test-build", {"runner_name": "assigned"}), ("test-build", {"labels": ["linux"]}),
+            ("test-build", {"conclusion": "success"}), ("test-build", {"conclusion": "failure"}),
+            ("test-build", {"name": "release-build"}), ("test-build", {"status": "in_progress"}),
             ("canon-locales", {"conclusion": "failure"}), ("release-build", {"conclusion": "skipped"}),
             ("product-validation", {"steps": [dict(name="Merge coverage", conclusion="failure")]}),
             ("native-logic-e2e", {"conclusion": "timed_out"}), ("build", {"head_sha": "other"}),
@@ -429,14 +405,14 @@ git() {
 
     def test_completed_capacity_recovery_rejects_real_failures_and_missing_retries(self):
         self.finish_recovery(self.data)
-        self.check(self.data, expected=None)
+        self.check(self.data, capacity_retry=False)
         for number, name, mutation in (
-                (1, "test-shards (1)", {"runner_id": 57}),
-                (1, "test-shards (0)", {"conclusion": "failure"}),
+                (1, "test-build", {"runner_id": 57}),
+                (1, "test-build", {"conclusion": "failure"}),
                 (1, "native-logic-e2e", {"steps": [{"name": "Real failure", "conclusion": "failure"}]}),
                 (2, "native-logic-e2e", {"conclusion": "failure"}),
-                (2, "test-shards (1)", {"conclusion": "failure"}),
-                (2, "test-shards (1)", None)):
+                (2, "test-build", {"conclusion": "failure"}),
+                (2, "test-build", None)):
             changed = copy.deepcopy(self.data)
             page = changed["jobs"][0]
             job = next(j for j in page["jobs"] if j["run_attempt"] == number and j["name"] == name)
@@ -446,14 +422,14 @@ git() {
                 page["jobs"].remove(job)
                 page["total_count"] -= 1
             with self.subTest(number=number, name=name, mutation=mutation), self.assertRaises(ValueError):
-                self.check(changed, expected=None)
+                self.check(changed, capacity_retry=False)
 
     def test_capacity_cancellation_alone_cannot_supply_a_pass(self):
         with self.assertRaises(ValueError):
-            self.check(self.data, expected=None)
+            self.check(self.data, capacity_retry=False)
         self.data["run"].update(status="completed", conclusion="success")
         with self.assertRaises(ValueError):
-            self.check(self.data, expected=None)
+            self.check(self.data, capacity_retry=False)
 
     def test_completed_capacity_recovery_requires_immediate_reissue(self):
         self.finish_recovery(self.data, attempt=3)
@@ -469,21 +445,21 @@ git() {
         page["jobs"].append(dict(consumer, run_attempt=2, conclusion="failure"))
         page["total_count"] += 1
         with self.assertRaises(ValueError):
-            self.check(data, expected=None)
+            self.check(data, capacity_retry=False)
 
     def test_only_successful_attempts_and_native_jobs_can_supply_a_pass(self):
         data = successful(self.data)
-        self.check(data, expected=None)
+        self.check(data, capacity_retry=False)
         for conclusion in ("failure", "cancelled", "timed_out"):
             changed = copy.deepcopy(data)
             changed["attempt-1"]["conclusion"] = conclusion
             with self.subTest(conclusion=conclusion), self.assertRaises(ValueError):
-                self.check(changed, expected=None)
-        for name in SHARDS | {"native-logic-e2e"}:
+                self.check(changed, capacity_retry=False)
+        for name in ("test-build", "product-validation", "native-logic-e2e"):
             changed = copy.deepcopy(data)
             next(j for j in changed["jobs"][0]["jobs"] if j["name"] == name)["conclusion"] = "failure"
             with self.subTest(job=name), self.assertRaises(ValueError):
-                self.check(changed, expected=None)
+                self.check(changed, capacity_retry=False)
 
     def chain_fixture(self):
         data = successful(self.data)
@@ -556,7 +532,7 @@ git() {
 
     def test_failed_only_live_retry_does_not_need_a_rebuilt_release(self):
         publisher = self.publisher()
-        for mode in ("native", "test-build", "too-early"):
+        for mode in ("native", "test-build", "running", "too-early"):
             with self.subTest(mode=mode):
                 page = copy.deepcopy(publisher.data["jobpage"])
                 rows = page["jobs"]
@@ -565,16 +541,17 @@ git() {
                               started_at=at(41), completed_at=None)
                 previous = {j["name"]: j for j in rows}
                 if mode == "native":
-                    for name in ("test-shards (1)", "product-validation"):
+                    for name in ("test-build", "product-validation"):
                         previous[name].update(status="completed", conclusion="success", steps=[], runner_id=57)
                     rows.append(dict(active, name="native-logic-e2e", steps=[
                         dict(name=proof.CONSUMERS["native-logic-e2e"], status="in_progress", conclusion=None)]))
                 else:
                     previous["test-build"].update(conclusion="failure")
-                    rows.append(dict(active, name="test-build", status="completed",
-                                     conclusion="success", completed_at=at(42)))
                     if mode == "test-build":
-                        rows.append(dict(active, name="test-shards (0)", started_at=at(43)))
+                        rows.append(dict(active, name="test-build", status="completed",
+                                         conclusion="success", completed_at=at(42)))
+                    else:
+                        rows.append(dict(active, name="test-build", runner_id=105 if mode == "running" else 0))
                 page["total_count"] = len(rows)
                 write(self.root, {"jobpage": page})
                 publisher.post.unlink(missing_ok=True)
@@ -601,9 +578,12 @@ git() {
         done = publisher.invoke()
         self.assertEqual(done.returncode, 76, done.stderr)
         self.assertFalse(publisher.post.exists())
-        # Missing release entries can be genuine. A started dependent on the retry
-        # confirms successful release production when no new producer ran.
-        current.update(name="test-shards (1)", runner_id=105)
+        # An aggregate can start on failure. Only success proves the release.
+        current.update(name="product-validation", runner_id=105)
+        write(self.root, {"jobpage": pages})
+        self.assertEqual(publisher.invoke().returncode, 76)
+        current.update(name="product-validation", runner_id=105, status="completed",
+                       conclusion="success", completed_at=at(42))
         write(self.root, {"jobpage": pages})
         done = publisher.invoke()
         self.assertEqual(done.returncode, 0, done.stderr)
