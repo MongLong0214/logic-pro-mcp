@@ -100,7 +100,8 @@ private func parseDispatcherObject(_ raw: String) -> [String: Any]? {
         command: "set_output",
         params: [:],
         router: router,
-        cache: cache
+        cache: cache,
+        verifiedGate: VerifiedOpGate()
     )
     // #202: deliberately not-exposed commands now report the distinct,
     // machine-classifiable `command_not_exposed` code (not the generic
@@ -162,15 +163,19 @@ private actor TrackArmEnvelopeChannel: Channel {
     nonisolated let id: ChannelID
     let unverifiedIndices: Set<Int>
     let failedIndices: Set<Int>
+    let lostSelection: Set<Int>
+    private(set) var attempts: [Int] = []
 
     init(
         id: ChannelID = .accessibility,
         unverifiedIndices: Set<Int> = [],
-        failedIndices: Set<Int> = []
+        failedIndices: Set<Int> = [],
+        lostSelection: Set<Int> = []
     ) {
         self.id = id
         self.unverifiedIndices = unverifiedIndices
         self.failedIndices = failedIndices
+        self.lostSelection = lostSelection
     }
 
     func start() async throws {}
@@ -188,6 +193,12 @@ private actor TrackArmEnvelopeChannel: Channel {
             "function": "recArm",
             "verification_source": "mock_ax_readback",
         ]
+        attempts.append(index)
+        if lostSelection.contains(index) {
+            return .success(HonestContract.encodeStateA(extras: extras.merging([
+                "observed": enabled, "selection_restored": false,
+            ]) { _, new in new }))
+        }
         if failedIndices.contains(index) {
             return .error("Mock failure: track.set_arm \(index)")
         }
@@ -295,7 +306,7 @@ private actor SequencedTransportReadbackChannel: Channel {
     func execute(operation: String, params: [String: String]) async -> ChannelResult {
         executedOps.append((operation, params))
         switch operation {
-        case "transport.toggle_metronome":
+        case "transport.toggle_metronome", "transport.toggle_cycle":
             return toggleResult
         case "transport.goto_position":
             return gotoPositionResult
@@ -1623,7 +1634,8 @@ func testTransportDispatcherStillnessRefusalsBeforeTheKeyAreStateC(
     let result = await MixerDispatcher.handle(
         command: "set_volume",
         params: ["track": .int(2), "value": .double(0.7)],
-        router: router, cache: cache
+        router: router, cache: cache,
+        verifiedGate: VerifiedOpGate()
     )
     #expect(!result.isError!)
 
@@ -1647,7 +1659,8 @@ func testTransportDispatcherStillnessRefusalsBeforeTheKeyAreStateC(
     let result = await MixerDispatcher.handle(
         command: "set_volume",
         params: ["value": .double(0.5)],
-        router: router, cache: StateCache()
+        router: router, cache: StateCache(),
+        verifiedGate: VerifiedOpGate()
     )
 
     #expect(result.isError!)
@@ -1664,7 +1677,8 @@ func testTransportDispatcherStillnessRefusalsBeforeTheKeyAreStateC(
     let result = await MixerDispatcher.handle(
         command: "set_volume",
         params: ["track": .int(-1), "value": .double(0.5)],
-        router: router, cache: StateCache()
+        router: router, cache: StateCache(),
+        verifiedGate: VerifiedOpGate()
     )
 
     #expect(result.isError!)
@@ -1680,7 +1694,8 @@ func testTransportDispatcherStillnessRefusalsBeforeTheKeyAreStateC(
     let result = await MixerDispatcher.handle(
         command: "set_pan",
         params: ["value": .double(0.0)],
-        router: router, cache: StateCache()
+        router: router, cache: StateCache(),
+        verifiedGate: VerifiedOpGate()
     )
 
     #expect(result.isError!)
@@ -1698,7 +1713,8 @@ func testTransportDispatcherStillnessRefusalsBeforeTheKeyAreStateC(
     let noTrack = await MixerDispatcher.handle(
         command: "set_plugin_param",
         params: ["insert": .int(0), "param": .int(0), "value": .double(0.5)],
-        router: router, cache: StateCache()
+        router: router, cache: StateCache(),
+        verifiedGate: VerifiedOpGate()
     )
     #expect(noTrack.isError!)
     #expect(dispatcherText(noTrack).contains("requires explicit 'track'"))
@@ -1707,7 +1723,8 @@ func testTransportDispatcherStillnessRefusalsBeforeTheKeyAreStateC(
     let noInsert = await MixerDispatcher.handle(
         command: "set_plugin_param",
         params: ["track": .int(0), "param": .int(0), "value": .double(0.5)],
-        router: router, cache: StateCache()
+        router: router, cache: StateCache(),
+        verifiedGate: VerifiedOpGate()
     )
     #expect(noInsert.isError!)
     #expect(dispatcherText(noInsert).contains("requires explicit 'insert'"))
@@ -1716,7 +1733,8 @@ func testTransportDispatcherStillnessRefusalsBeforeTheKeyAreStateC(
     let noParam = await MixerDispatcher.handle(
         command: "set_plugin_param",
         params: ["track": .int(0), "insert": .int(0), "value": .double(0.5)],
-        router: router, cache: StateCache()
+        router: router, cache: StateCache(),
+        verifiedGate: VerifiedOpGate()
     )
     #expect(noParam.isError!)
     #expect(dispatcherText(noParam).contains("requires explicit 'param'"))
@@ -1725,7 +1743,8 @@ func testTransportDispatcherStillnessRefusalsBeforeTheKeyAreStateC(
     let noValue = await MixerDispatcher.handle(
         command: "set_plugin_param",
         params: ["track": .int(0), "insert": .int(0), "param": .int(0)],
-        router: router, cache: StateCache()
+        router: router, cache: StateCache(),
+        verifiedGate: VerifiedOpGate()
     )
     #expect(noValue.isError!)
     // Phase 6 P1: message tightened to require a *numeric* value (strict parse
@@ -1747,7 +1766,8 @@ func testTransportDispatcherStillnessRefusalsBeforeTheKeyAreStateC(
     let result = await MixerDispatcher.handle(
         command: "set_plugin_param",
         params: ["track": .int(1), "insert": .int(0), "param": .int(3), "value": .double(0.5)],
-        router: router, cache: cache
+        router: router, cache: cache,
+        verifiedGate: VerifiedOpGate()
     )
     #expect(!result.isError!)
     let mcuOps = await mcu.executedOps
@@ -1761,7 +1781,8 @@ func testTransportDispatcherStillnessRefusalsBeforeTheKeyAreStateC(
         command: "set_plugin_param",
         params: ["track": .int(1), "insert": .int(2), "param": .int(3), "value": .double(0.5)],
         router: ChannelRouter(),
-        cache: StateCache()
+        cache: StateCache(),
+        verifiedGate: VerifiedOpGate()
     )
     #expect(invalidInsertResult.isError!)
     #expect(dispatcherText(invalidInsertResult).contains("insert: 0"))
@@ -1776,7 +1797,8 @@ func testTransportDispatcherStillnessRefusalsBeforeTheKeyAreStateC(
         command: "set_plugin_param",
         params: ["track": .int(1), "insert": .int(0), "param": .int(3), "value": .double(0.5)],
         router: router,
-        cache: StateCache()
+        cache: StateCache(),
+        verifiedGate: VerifiedOpGate()
     )
 
     #expect(selectionFailure.isError!)
@@ -1797,43 +1819,50 @@ func testTransportDispatcherStillnessRefusalsBeforeTheKeyAreStateC(
         command: "set_pan",
         params: ["index": .int(4), "pan": .double(-0.25)],
         router: router,
-        cache: cache
+        cache: cache,
+        verifiedGate: VerifiedOpGate()
     )
     let sendResult = await MixerDispatcher.handle(
         command: "set_send",
         params: ["track": .int(2), "send_index": .int(1), "level": .double(0.33)],
         router: router,
-        cache: cache
+        cache: cache,
+        verifiedGate: VerifiedOpGate()
     )
     let outputResult = await MixerDispatcher.handle(
         command: "set_output",
         params: ["track": .int(5), "output": .string("Bus 1")],
         router: router,
-        cache: cache
+        cache: cache,
+        verifiedGate: VerifiedOpGate()
     )
     let inputResult = await MixerDispatcher.handle(
         command: "set_input",
         params: ["index": .int(5), "input": .string("Input 3")],
         router: router,
-        cache: cache
+        cache: cache,
+        verifiedGate: VerifiedOpGate()
     )
     let masterResult = await MixerDispatcher.handle(
         command: "set_master_volume",
         params: ["volume": .double(0.82)],
         router: router,
-        cache: cache
+        cache: cache,
+        verifiedGate: VerifiedOpGate()
     )
     let eqResult = await MixerDispatcher.handle(
         command: "toggle_eq",
         params: ["track": .int(3)],
         router: router,
-        cache: cache
+        cache: cache,
+        verifiedGate: VerifiedOpGate()
     )
     let resetResult = await MixerDispatcher.handle(
         command: "reset_strip",
         params: ["index": .int(6)],
         router: router,
-        cache: cache
+        cache: cache,
+        verifiedGate: VerifiedOpGate()
     )
 
     #expect(!panResult.isError!)
@@ -1868,7 +1897,8 @@ func testTransportDispatcherStillnessRefusalsBeforeTheKeyAreStateC(
         command: "bank",
         params: ["direction": .string("up")],
         router: router,
-        cache: cache
+        cache: cache,
+        verifiedGate: VerifiedOpGate()
     )
     let badDirectionIsError = try #require(badDirection.isError as Bool?)
     #expect(badDirectionIsError)
@@ -1882,7 +1912,8 @@ func testTransportDispatcherStillnessRefusalsBeforeTheKeyAreStateC(
         command: "bank",
         params: ["direction": .string("left"), "count": .int(32)],
         router: router,
-        cache: cache
+        cache: cache,
+        verifiedGate: VerifiedOpGate()
     )
     let badCountIsError = try #require(badCount.isError as Bool?)
     #expect(badCountIsError)
@@ -1895,7 +1926,8 @@ func testTransportDispatcherStillnessRefusalsBeforeTheKeyAreStateC(
         command: "bank",
         params: ["direction": .string("right"), "count": .int(2)],
         router: router,
-        cache: cache
+        cache: cache,
+        verifiedGate: VerifiedOpGate()
     )
     let routedIsError = try #require(routed.isError as Bool?)
     #expect(!routedIsError, "\(dispatcherText(routed))")
@@ -1915,7 +1947,8 @@ func testTransportDispatcherStillnessRefusalsBeforeTheKeyAreStateC(
         command: "insert_plugin",
         params: ["track": .int(7), "slot": .int(2), "plugin_name": .string("Gain")],
         router: router,
-        cache: cache
+        cache: cache,
+        verifiedGate: VerifiedOpGate()
     )
 
     let resultIsError = result.isError ?? false
@@ -1957,7 +1990,8 @@ func testTransportDispatcherStillnessRefusalsBeforeTheKeyAreStateC(
             "confirmed": .bool(true),
         ],
         router: router,
-        cache: cache
+        cache: cache,
+        verifiedGate: VerifiedOpGate()
     )
 
     #expect(result.isError!)
@@ -1988,7 +2022,8 @@ func testTransportDispatcherStillnessRefusalsBeforeTheKeyAreStateC(
             "confirmed": .bool(true),
         ],
         router: router,
-        cache: cache
+        cache: cache,
+        verifiedGate: VerifiedOpGate()
     )
 
     let insertResultIsError = insertResult.isError ?? false
@@ -2011,7 +2046,8 @@ func testTransportDispatcherStillnessRefusalsBeforeTheKeyAreStateC(
         command: "bypass_plugin",
         params: ["track": .int(7), "slot": .int(2), "bypassed": .bool(false)],
         router: router,
-        cache: cache
+        cache: cache,
+        verifiedGate: VerifiedOpGate()
     )
 
     #expect(result.isError!)
@@ -2022,7 +2058,7 @@ func testTransportDispatcherStillnessRefusalsBeforeTheKeyAreStateC(
 @Test func testMixerDispatcherUnknown() async {
     let router = ChannelRouter()
     let cache = StateCache()
-    let result = await MixerDispatcher.handle(command: "nonexistent", params: [:], router: router, cache: cache)
+    let result = await MixerDispatcher.handle(command: "nonexistent", params: [:], router: router, cache: cache, verifiedGate: VerifiedOpGate())
     #expect(result.isError!)
 }
 
@@ -3244,6 +3280,26 @@ private func liveRows(_ rows: [(String?, Bool?)]) -> @Sendable () -> [AXLogicPro
     #expect(try #require(object["requested_enabled"] as? Bool))
     #expect(object["observed_enabled"] is NSNull)
     #expect(object["verification_source"] as? String == "mock_ax_readback")
+}
+
+@Test(arguments: [0, 1])
+func testArmOnlyNeverForwardsSuccessfulChannelAfterLostSelection(_ lost: Int) async throws {
+    let router = ChannelRouter()
+    let channel = TrackArmEnvelopeChannel(id: .mcu, lostSelection: [lost])
+    await router.register(channel)
+    let result = await TrackDispatcher.handle(
+        command: "arm_only", params: ["index": .int(1)], router: router, cache: StateCache(),
+        liveTrackArms: { [.init(name: "Peer", isArmed: true), .init(name: "Target", isArmed: false)] })
+    let body = try #require(parseDispatcherObject(dispatcherText(result)))
+    #expect(await channel.attempts == (lost == 0 ? [0] : [0, 1]))
+    #expect(body["state"] as? String == "C")
+    let failed = try #require(result.isError as Bool?)
+    #expect(failed)
+    let succeeded = try #require(body["success"] as? Bool)
+    #expect(!succeeded)
+    let evidence = try #require(body["channel_result"] as? [String: Any])
+    #expect(evidence["state"] as? String == "A")
+    #expect(evidence["track"] as? Int == lost)
 }
 
 @Test func testArmOnlyTreatsUnverifiedDisarmAsStateB() async throws {
@@ -5508,6 +5564,14 @@ private func windTransportJSON(isPlaying: Bool, isRecording: Bool, bar: Int, bea
     #expect(await wind.isActive())
 }
 
+/// Virtual time for the wind-stillness gap: `sleep` advances it, `now` reads it.
+final class WindTestClock: @unchecked Sendable {
+    private let lock = NSLock()
+    private var instant = ContinuousClock.now
+    var now: ContinuousClock.Instant { lock.withLock { instant } }
+    func advance(nanoseconds: UInt64) { lock.withLock { instant = instant.advanced(by: .nanoseconds(Int64(nanoseconds))) } }
+}
+
 /// Equal bar.beat readings over a gap shorter than a beat (10 BPM: 6 s) do not prove the playhead
 /// held: no second press, the wind stays pending, and the next stop writes again instead of
 /// answering "already stopped".
@@ -5522,11 +5586,16 @@ private func windTransportJSON(isPlaying: Bool, isRecording: Bool, bar: Int, bea
     let wind = TransportWindState()
     await wind.started()
 
+    // A virtual clock that advances by exactly what is slept: the 5 s gap (the cap) stays
+    // under the 6 s beat however long the host takes to wake the task.
+    let clock = WindTestClock()
     let first = await TransportDispatcher.handle(command: "stop", params: [:], router: router, cache: StateCache(),
-                                                 sleep: { try? await Task.sleep(nanoseconds: $0) }, windState: wind)
+                                                 sleep: { clock.advance(nanoseconds: $0) }, windState: wind,
+                                                 now: { clock.now })
     let firstJSON = try #require(try sharedParseJSON(dispatcherText(first)) as? [String: Any])
     #expect(firstJSON["state"] as? String == "B")
     #expect(firstJSON["stillness"] as? String == "unproven")
+    #expect(firstJSON["stillness_gap_ms"] as? Int == 5_000)
     #expect(await wind.isActive())
     #expect(await cgEvent.executedOps.isEmpty)
 
@@ -5555,4 +5624,72 @@ private func windTransportJSON(isPlaying: Bool, isRecording: Bool, bar: Int, bea
     let json = try #require(try sharedParseJSON(dispatcherText(result)) as? [String: Any])
     #expect(json["state"] as? String == "B")
     #expect(await wind.isActive())
+}
+
+@Test func issue1516CycleUsesMCUBeforeKeyboardAndRequiresObservedTransition() async throws {
+    for (before, after, reason) in [
+        (false, true, nil), (true, false, nil),
+        (true, true, "readback_mismatch"),
+        (nil, true, "readback_unavailable"), (true, nil, "readback_unavailable"),
+    ] as [(Bool?, Bool?, String?)] {
+        let router = ChannelRouter()
+        let ax = SequencedTransportReadbackChannel(
+            toggleResult: .error(HonestContract.encodeStateC(
+                error: .elementNotFound, hint: "Cycle press unavailable"
+            )),
+            transportStates: [
+                TransportState(observedCycleEnabled: before, lastUpdated: Date()),
+                TransportState(observedCycleEnabled: after, lastUpdated: Date()),
+            ]
+        )
+        let mcu = StaticResultChannel(id: .mcu, results: [
+            "transport.toggle_cycle": .success(HonestContract.encodeStateB(
+                reason: .readbackUnavailable,
+                extras: ["mcu_press_sent": true, "mcu_release_sent": true]
+            ))
+        ])
+        let keyboard = MockChannel(id: .cgEvent)
+        await router.register(ax)
+        await router.register(mcu)
+        await router.register(keyboard)
+        let result = await TransportDispatcher.handle(
+            command: "toggle_cycle", params: [:], router: router, cache: StateCache()
+        )
+        #expect(await mcu.executedOps.count == 1)
+        #expect(await keyboard.executedOps.isEmpty)
+        let body = try #require(parseDispatcherObject(dispatcherText(result)))
+        let verified = try #require(body["verified"] as? Bool)
+        let isError = try #require(result.isError)
+        if reason == nil {
+            #expect(verified)
+            #expect(!isError)
+        } else {
+            #expect(!verified)
+            #expect(isError)
+        }
+        #expect(body["reason"] as? String == reason)
+        #expect(body["verification_source"] as? String == "transport_state")
+    }
+}
+
+@Test(arguments: [false, true])
+func issue1516CycleKeyboardFallbackOnlyBeforeMCUPress(pressSent: Bool) async {
+    let router = ChannelRouter()
+    let mcu = MockChannel(id: .mcu, failWith: HonestContract.encodeStateC(
+        error: pressSent ? .portUnavailable : .axWriteFailed,
+        hint: "MCU send refused",
+        extras: ["mcu_press_sent": pressSent, "mcu_release_sent": false,
+                 "write_attempted": pressSent, "fallback_unsafe": pressSent]
+    ))
+    let keyboard = MockChannel(id: .cgEvent)
+    await router.register(mcu)
+    await router.register(keyboard)
+    let result = await router.route(operation: "transport.toggle_cycle")
+    #expect(await mcu.executedOps.count == 1)
+    #expect(await keyboard.executedOps.count == (pressSent ? 0 : 1))
+    if pressSent {
+        #expect(!result.isSuccess)
+    } else {
+        #expect(result.isSuccess)
+    }
 }

@@ -482,17 +482,6 @@ extension AccessibilityChannel {
                 ]
             ))
         }
-        guard let range = AXValueExtractors.extractSliderRange(slider, runtime: runtime.ax),
-              range.min.isFinite, range.max.isFinite, (range.max - range.min).isFinite, range.max > range.min else {
-            return .error(HonestContract.encodeStateC(
-                error: .readbackUnavailable,
-                hint: "\(label) slider for \(physical == nil ? "track" : "Mixer strip") \(position) exposes no AX range",
-                extras: [
-                    "operation": operation, positionKey: position, "requested": value,
-                    "target_identity": targetIdentity, "verify_source": "ax_slider",
-                ]
-            ))
-        }
 
         func controlIsCurrent() -> Bool {
             guard let physical else { return true }
@@ -507,7 +496,7 @@ extension AccessibilityChannel {
 
         // #973: retried like `readSlider` below (#685). This read decides State A versus State B
         // too, and one dropped read here reported an exact landing as `readback_unavailable`.
-        func readContract() -> Double? {
+        func readContract(range: AXValueExtractors.SliderRange) -> Double? {
             guard controlIsCurrent() else { return nil }
             var wait: UInt32 = 25_000
             for _ in 0..<4 {
@@ -524,7 +513,6 @@ extension AccessibilityChannel {
             }
             return nil
         }
-        let observedBefore = readContract()
 
         /// The public value of ONE raw reading under the range read in the same sample, by the same
         /// conversion `readContract` applies to a fresh read. The final verdict takes its raw and
@@ -627,6 +615,30 @@ extension AccessibilityChannel {
             return a.min == b.min && a.max == b.max
         }
 
+        // Derive the header fader's target, first direction and before value from
+        // one sample. Separate AX reads can straddle a scale change and send the
+        // first nudge away from the target. Never fill a partial batch with them.
+        let batchOpening = headerVolume && runtime.ax.attributeValuesResult != nil
+        let opening = batchOpening ? observeSlider() : nil
+        let startingRange = batchOpening ? opening?.range
+            : AXValueExtractors.extractSliderRange(slider, runtime: runtime.ax)
+        guard let range = startingRange, usable(range),
+              opening.map({ (range.min...range.max).contains($0.raw) }) ?? true else {
+            var details: [String: Any] = [
+                "operation": operation, positionKey: position, "requested": value,
+                "target_identity": targetIdentity, "verify_source": "ax_slider",
+            ]
+            if batchOpening { details["write_attempted"] = false }
+            return .error(HonestContract.encodeStateC(
+                error: .readbackUnavailable,
+                hint: batchOpening ? "Cannot read a consistent volume and range for track \(position)"
+                    : "\(label) slider for \(physical == nil ? "track" : "Mixer strip") \(position) exposes no AX range",
+                extras: details
+            ))
+        }
+        let observedBefore = opening.map { AXValueExtractors.logicMixerFaderValue(raw: $0.raw, range: range) }
+            ?? readContract(range: range)
+
         // Desired raw AX value for the requested contract value.
         let targetRaw: Double
         switch target {
@@ -668,7 +680,107 @@ extension AccessibilityChannel {
             return nil
         }
 
-        let startRaw = readSlider()
+        // MixerSettle can return its last sample after a failed confirmation.
+        // Require the final two observations to agree on the original
+        // scale. If still at the old position, wait the whole settle interval.
+        func confirmedPosition(after start: Double) -> Double? {
+            var previous: Double?
+            var repeated = false
+            var changed = false
+            let position = MixerSettle.read(after: start, sleep: sampleWait) {
+                guard case .sample(let sample) = observeSliderOnce(), sameScale(sample.range, range),
+                      (range.min...range.max).contains(sample.raw) else {
+                    repeated = false
+                    return nil
+                }
+                changed = changed || sample.raw != start
+                repeated = sample.raw == previous
+                previous = sample.raw
+                return sample.raw
+            }
+            // Returning to the old reading after seeing movement cannot
+            // establish that the fader stayed there throughout the check.
+            guard repeated, position != start || !changed else { return nil }
+            return position
+        }
+
+        let detentRawStep = 10
+        // #973: each AXValue write moves the header slider one raw unit toward
+        // the requested value. Keep one budget for all such writes, including
+        // any needed to resolve a disputed coarse movement.
+        let rawUnitRange = range.max - range.min > 2
+        var fineSteps = 0
+        var lastFineWriteFrom: Double?
+        var fineWriteReadMovingAway = false
+        let maxFineSteps = detentRawStep
+        func moveTowardTarget(from cur: Double, previousDetent: Double? = nil) -> Double? {
+            guard rawUnitRange, fineSteps < maxFineSteps else { return nil }
+            guard controlIsCurrent() else { return nil }
+            guard AXHelpers.setAttribute(
+                slider, kAXValueAttribute as String, NSNumber(value: targetRaw), runtime: runtime.ax
+            ) else { return nil }
+            fineSteps += 1
+            lastFineWriteFrom = cur
+            // Until the first absolute write settles, both pre-write positions
+            // count as unchanged. A replay of either must keep polling.
+            func readProgress() -> Double? {
+                MixerSettle.read(after: cur, sleep: sampleWait) {
+                    guard let value = readSlider() else { return nil }
+                    return value == previousDetent ? cur : value
+                }
+            }
+            var next = readProgress()
+            if next == cur || (next == nil && previousDetent != nil) {
+                // A missing read already spent the readSlider backoff. After
+                // either delay, settle the disputed step without reissuing it.
+                if next == cur { usleep(150_000) }
+                next = previousDetent == nil ? readSlider() : readProgress()
+            }
+            guard var position = next else { return nil }
+            if let previousDetent, abs(position - targetRaw) >= abs(cur - targetRaw) {
+                // No progress from the apparent landing. The nudge may have
+                // been ignored. Resume only from a confirmed original position
+                // or one fine step toward the target from there.
+                guard let live = confirmedPosition(after: previousDetent) else { return nil }
+                if live == previousDetent || live == previousDetent + (previousDetent < targetRaw ? 1 : -1) {
+                    lastFineWriteFrom = previousDetent
+                    return live
+                }
+                position = live
+            }
+            guard abs(position - targetRaw) < abs(cur - targetRaw) else {
+                fineWriteReadMovingAway = abs(position - targetRaw) > abs(cur - targetRaw)
+                return nil
+            }
+            return position
+        }
+
+        func settleNudge(after start: Double) -> Double? {
+            var result = MixerSettle.read(after: start, sleep: sampleWait, read: readSlider)
+            if result == start {
+                usleep(150_000)
+                result = readSlider() ?? (headerVolume ? nil : start)
+            }
+            guard headerVolume else { return result }
+            // An intermediate reading can look closer, yet acting from it
+            // can skip the nearer detent. Only a full or rail-clipped step
+            // toward the target can proceed without a fresh confirmation.
+            let delta = start < targetRaw ? Double(detentRawStep) : -Double(detentRawStep)
+            let expected = min(range.max, max(range.min, start + delta))
+            if let result, result != start, result == expected,
+               abs(result - targetRaw) <= abs(start - targetRaw) {
+                return result
+            }
+            // Keep polling while the same partial step is on display.
+            let pending = result == expected ? start : (result ?? start)
+            guard let live = confirmedPosition(after: pending) else { return nil }
+            if live == start { return result == start ? start : nil }
+            let advanced = start < targetRaw ? live > start : live < start
+            return advanced ? live : nil
+        }
+
+        var finishWithFineSteps = rawUnitRange
+        let startRaw = opening?.raw ?? readSlider()
         var current = startRaw
         var steps = 0
         var stagnant = 0
@@ -676,13 +788,18 @@ extension AccessibilityChannel {
         while let cur = current, steps < maxSteps {
             if abs(cur - targetRaw) < 0.5 { break }
             let goingUp = cur < targetRaw
+            // A clipped first nudge cannot be undone with the opposite
+            // action. If the opening position is closer than the rail,
+            // approach the target from there with the bounded fine phase.
+            let rail = goingUp ? range.max : range.min
+            if headerVolume, rawUnitRange, steps == 0, abs(rail - cur) < Double(detentRawStep),
+               abs(cur - targetRaw) < abs(rail - targetRaw) { break }
             guard controlIsCurrent() else { break }
             _ = AXHelpers.performAction(slider, goingUp ? kAXIncrementAction : kAXDecrementAction, runtime: runtime.ax)
             steps += 1
-            guard var next = MixerSettle.read(after: cur, sleep: sampleWait, read: readSlider) else { break }
-            if next == cur {
-                usleep(150_000)
-                next = readSlider() ?? next
+            guard var next = settleNudge(after: cur) else {
+                if headerVolume { finishWithFineSteps = false }
+                break
             }
             let crossed = (cur < targetRaw && next >= targetRaw) || (cur > targetRaw && next <= targetRaw)
             if crossed {
@@ -694,36 +811,31 @@ extension AccessibilityChannel {
                 }
                 break
             }
+            // A measured header detent can already be closer than the next
+            // one. Crossing and reversing risks leaving the fader farther away
+            // if the crossing read fails. Account for clipping at either rail.
+            let delta = goingUp ? Double(detentRawStep) : -Double(detentRawStep)
+            let following = min(range.max, max(range.min, next + delta))
+            if headerVolume, next == cur + delta, abs(next - targetRaw) >= 0.5,
+               abs(next - targetRaw) < abs(following - targetRaw) {
+                // An absolute write aims at the target from either position.
+                // Resume nudging only at the confirmed farther position or
+                // one fine step from there.
+                guard next.rounded() != targetRaw.rounded() else { break }
+                guard let moved = moveTowardTarget(from: next, previousDetent: cur) else {
+                    finishWithFineSteps = false
+                    break
+                }
+                guard moved == cur || moved == cur + (goingUp ? 1 : -1) else { break }
+                next = moved
+            }
             if next == cur { stagnant += 1; if stagnant >= 2 { break } } else { stagnant = 0 }
             current = next
         }
 
-        // #973: an AXValue write moved the header slider one raw unit toward the written value on
-        // Logic 12.3.1. The loop above leaves it within one detent (half, unless it reversed off a
-        // rail), so walk the rest one write at a time; on a normalized 0...1 slider a unit is all of it.
-        let rawUnitRange = range.max - range.min > 2
-        var fineSteps = 0
-        var lastFineWriteFrom: Double?
-        var fineWriteReadMovingAway = false
-        let detentRawStep = 10
-        let maxFineSteps = detentRawStep
-        while rawUnitRange, fineSteps < maxFineSteps, let cur = readSlider(), cur.rounded() != targetRaw.rounded() {
-            guard controlIsCurrent() else { break }
-            guard AXHelpers.setAttribute(
-                slider, kAXValueAttribute as String, NSNumber(value: targetRaw), runtime: runtime.ax
-            ) else { break }
-            fineSteps += 1
-            lastFineWriteFrom = cur
-            var next = MixerSettle.read(after: cur, sleep: sampleWait, read: readSlider)
-            if next == cur {
-                usleep(150_000)
-                next = readSlider()
-            }
-            guard let next else { break }
-            guard abs(next - targetRaw) < abs(cur - targetRaw) else {
-                fineWriteReadMovingAway = abs(next - targetRaw) > abs(cur - targetRaw)
-                break
-            }
+        while finishWithFineSteps, fineSteps < maxFineSteps,
+              let cur = readSlider(), cur.rounded() != targetRaw.rounded() {
+            guard moveTowardTarget(from: cur) != nil else { break }
         }
 
         // Retried too, and for the same reason. This read is what decides State A versus State B:

@@ -86,7 +86,7 @@ struct Issue965MixerPresentationWitnessTests {
     private func batchedCensusRuntime(
         _ fixture: Fixture, batches: Counter, singles: Counter, help: Counter,
         fault: String = "", stopped: StopRead? = nil, childReads: Counter? = nil,
-        noncandidateHelp: Counter? = nil
+        noncandidateHelp: Counter? = nil, beforeChildren: (@Sendable (AXUIElement) -> Void)? = nil
     ) -> AXLogicProElements.Runtime {
         let base = fixture.builder.makeAXRuntime(appElement: fixture.app)
         let attributes = [kAXRoleAttribute, kAXIdentifierAttribute, kAXDescriptionAttribute,
@@ -97,6 +97,7 @@ struct Issue965MixerPresentationWitnessTests {
             performAction: base.performAction, childCount: base.childCount,
             actionNames: base.actionNames, actionNamesResult: base.actionNamesResult,
             childrenResult: { element in
+                beforeChildren?(element)
                 _ = childReads?.next()
                 return base.childrenResult!(element)
             },
@@ -314,6 +315,93 @@ struct Issue965MixerPresentationWitnessTests {
         #expect(fixture.builder.setCalls.isEmpty && fixture.builder.actionCalls.isEmpty)
     }
 
+    @Test(arguments: [false, true], [false, true])
+    func aChangingLeafCannotTurnAnInspectorParentIntoAMixer(batched: Bool, handle: Bool) throws {
+        try changingLeafCannotQualifyItsParent(batched: batched, handle: handle)
+    }
+
+    /// Tracks-only inspection reads with Help suppressed. The parent's Inspector
+    /// context is then unknown, so only consistent strip evidence can qualify it.
+    @Test(arguments: [false, true], [false, true])
+    func aChangingLeafCannotTurnAnUnreadInspectorParentIntoAMixer(batched: Bool, handle: Bool) throws {
+        try AXHelpers.HelpReadGuard.$current.withValue(.init(allowHelpReads: false, stop: { false })) {
+            try changingLeafCannotQualifyItsParent(batched: batched, handle: handle)
+        }
+    }
+
+    /// A slider read as a control and then as a strip contradicts itself. Its parent
+    /// is withdrawn, while an independent, consistently read Mixer is still found.
+    @Test(arguments: [false, true], [false, true])
+    func aChangingSliderWithdrawsOnlyItsOwnParent(batched: Bool, helpReadable: Bool) throws {
+        let fixture = Fixture(), batches = Counter()
+        let slider = fixture.builder.element(966_140), indicator = fixture.builder.element(966_141)
+        let item = fixture.builder.element(966_142)
+        let mixer = fixture.builder.element(966_143), strip = fixture.builder.element(966_144)
+        fixture.builder.setAttribute(fixture.layout, kAXHelpAttribute as String, "Inspector")
+        fixture.builder.setRole(slider, kAXSliderRole as String)
+        fixture.builder.setRole(indicator, kAXValueIndicatorRole as String)
+        fixture.builder.setChildren(indicator, [])
+        fixture.builder.setChildren(slider, [indicator])
+        for element in [item, strip] {
+            fixture.builder.setRole(element, kAXLayoutItemRole as String)
+            fixture.builder.setChildren(element, [])
+        }
+        fixture.builder.setChildren(fixture.layout, [slider, item])
+        fixture.builder.setRole(mixer, "AXLayoutArea")
+        fixture.builder.setAttribute(mixer, kAXDescriptionAttribute as String, "Mixer")
+        fixture.builder.setChildren(mixer, [strip])
+        fixture.builder.setChildren(fixture.window, [fixture.layout, mixer])
+        // Reading the slider's leaf readout turns the slider itself into a strip.
+        let changeRole: @Sendable (AXUIElement) -> Void = { element in
+            if CFEqual(element, indicator) { fixture.builder.setRole(slider, kAXLayoutItemRole as String) }
+        }
+        let runtime = batched
+            ? batchedCensusRuntime(fixture, batches: batches, singles: Counter(), help: Counter(), beforeChildren: changeRole)
+            : fixture.builder.makeLogicRuntime(appElement: fixture.app, childrenResultHandler: { element in
+                changeRole(element)
+                return nil
+            }, setAttributeHandler: nil, performActionHandler: nil)
+        let result = try AXHelpers.HelpReadGuard.$current.withValue(.init(allowHelpReads: helpReadable, stop: { false })) {
+            try AXLogicProElements.mixerPopulationAreaLookup(in: fixture.window, runtime: runtime, requiresCompleteAbsence: true)
+        }
+        let binding = try #require(result.binding, "An independent, consistently read Mixer is still found")
+        #expect(CFEqual(binding.mixer, mixer), "Only the consistently read Mixer qualifies")
+        if batched { #expect(batches.count > 0) }
+        #expect(fixture.builder.setCalls.isEmpty && fixture.builder.actionCalls.isEmpty)
+    }
+
+    private func changingLeafCannotQualifyItsParent(batched: Bool, handle: Bool) throws {
+        let fixture = Fixture(), reads = Counter(), batches = Counter()
+        let child = fixture.builder.element(966_139)
+        fixture.builder.setAttribute(fixture.layout, kAXHelpAttribute as String, "Inspector")
+        fixture.builder.setChildren(fixture.window, [fixture.layout])
+        fixture.builder.setChildren(fixture.layout, [child])
+        fixture.builder.setRole(child, (handle ? kAXHandleRole : kAXButtonRole) as String)
+        fixture.builder.setChildren(child, [])
+        let changeRole: @Sendable (AXUIElement) -> Void = { element in
+            if CFEqual(element, child), reads.next() == 1 {
+                fixture.builder.setRole(child, kAXLayoutItemRole as String)
+            }
+        }
+        let runtime: AXLogicProElements.Runtime
+        if batched {
+            runtime = batchedCensusRuntime(fixture, batches: batches, singles: Counter(), help: Counter(),
+                                           beforeChildren: changeRole)
+        } else {
+            runtime = fixture.builder.makeLogicRuntime(appElement: fixture.app, childrenResultHandler: { element in
+                changeRole(element)
+                return nil
+            }, setAttributeHandler: nil, performActionHandler: nil)
+        }
+        let result = try AXLogicProElements.mixerPopulationAreaLookup(in: fixture.window,
+            runtime: runtime, requiresCompleteAbsence: true)
+        #expect(result.binding == nil)
+        if case .found = result.lookup { Issue.record("The Inspector is not a Mixer") }
+        #expect(reads.count > 0)
+        if batched { #expect(batches.count > 0) }
+        #expect(fixture.builder.setCalls.isEmpty && fixture.builder.actionCalls.isEmpty)
+    }
+
     @Test func aChangedControlLeafCannotHideAMixerUnderSkippedInspectorHelp() throws {
         let fixture = Fixture(), reads = Counter()
         let slider = fixture.builder.element(966_135)
@@ -432,7 +520,8 @@ struct Issue965MixerPresentationWitnessTests {
                                runtime: .init(hasVisibleWindow: { true }, projectFileReader: .unavailable,
                                               keyboardFocus: keyboardFocus)),
             dialogPresent: { false }, supportBundleExporter: nil, mutationGate: gate,
-            liveTrackNames: { [:] }, projectFileReader: .unavailable
+            liveTrackNames: { [:] }, projectFileReader: .unavailable,
+            verifiedGate: VerifiedOpGate()
         )
         let handler = try #require(OperationHandlerRegistry.handler(tool: "logic_project", command: "inspect_session"))
         let params: [String: Value] = ["domains": .array([.string("strips")])]

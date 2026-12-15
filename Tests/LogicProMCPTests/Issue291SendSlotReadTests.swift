@@ -765,7 +765,7 @@ struct Issue291AssignedSendAsDumpedTests {
             poller: StatePoller(axChannel: channel, cache: cache,
                 runtime: .init(hasVisibleWindow: { true }, projectFileReader: .unavailable, keyboardFocus: { .notTextEditing })),
             dialogPresent: { false }, supportBundleExporter: nil, mutationGate: gate,
-            liveTrackNames: { [:] }, projectFileReader: .unavailable)
+            liveTrackNames: { [:] }, projectFileReader: .unavailable, verifiedGate: VerifiedOpGate())
         let handler = try #require(OperationHandlerRegistry.handler(tool: "logic_project", command: "inspect_session"))
         let params: [String: Value] = ["domains": .array([.string("strips"), .string("routing")]), "allow_ui_navigation": .bool(false)]
         let result = await LogicProServer.runWithDeadline(tool: "logic_project", command: "inspect_session",
@@ -823,7 +823,7 @@ struct Issue291AssignedSendAsDumpedTests {
             poller: StatePoller(axChannel: fixture.channel(), cache: cache,
                 runtime: .init(hasVisibleWindow: { true }, projectFileReader: .unavailable, keyboardFocus: { .notTextEditing })),
             dialogPresent: { false }, supportBundleExporter: nil, mutationGate: gate,
-            liveTrackNames: { [:] }, projectFileReader: .unavailable)
+            liveTrackNames: { [:] }, projectFileReader: .unavailable, verifiedGate: VerifiedOpGate())
         let handler = try #require(OperationHandlerRegistry.handler(tool: "logic_project", command: "inspect_session"))
         let params: [String: Value] = ["domains": .array([.string("strips"), .string("routing")]), "allow_ui_navigation": .bool(false)]
         let result = await LogicProServer.runWithDeadline(tool: "logic_project", command: "inspect_session", commandParams: params, mutationGate: gate) {

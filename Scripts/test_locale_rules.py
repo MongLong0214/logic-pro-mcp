@@ -21,6 +21,7 @@ import sys
 import tempfile
 import types
 from pathlib import Path
+from unittest.mock import patch
 
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parent
@@ -76,6 +77,28 @@ CORE = ("tracks", "control_bar", "mixer", "event", "inspector", "header", "conte
 evidence_mod = load(HERE / "census_evidence.py", "rules_evidence")
 DECLARED = load(HERE / "locale_release.py", "rules_release").declared_logic(
     str(REPO / "Sources" / "LogicProMCP" / "Accessibility" / "AXLocalePolicy.swift"))
+
+
+# Older schema-2 archive rows were filed by substring, before the current area table.
+# Reproduce that filing for verification without using the obsolete rule on a new capture.
+with tempfile.TemporaryDirectory() as archive:
+    raw = dict(SLIDER, path="AXWindow[X]/AXGroup[Left Inspector]/AXSlider[Pan]", title="Pan")
+    host = dict(locale="en-US")
+    surface = "mixer.channel_strips"
+    ref = "evidence/2026-09-05-en-US-navigation-free.census.json"
+    path = Path(archive, ref)
+    path.parent.mkdir()
+    path.write_text(json.dumps(dict(host=host, census=[raw])))
+    historical = dict(id="2026-09-05-en-US-mixer-channel_strips-census", date="2026-09-05",
+                      schema=2, host=host, surface=surface, evidence=[ref],
+                      observations=records.observations(surface, [raw]))
+    case("a legacy record still resolves its own archived raw row",
+         records.generated_rows(historical, archive) == [raw])
+    case("legacy spelling rules stay out of current captures",
+         records.classify(raw, "en-US") != surface and
+         not records.generated_rows(dict(historical, schema=3), archive))
+    historical["observations"][0]["rows"] = True
+    case("a boolean is not a measured row count", not records.generated_rows(historical, archive))
 
 
 def newest_census_path(locale, obs_dir=OBS_DIR):
@@ -192,8 +215,8 @@ menu_only = dict(PUNCH, title="パン")
 case("derive_roles: the menus decide only when no window element carries the string whole",
      propose.derive_roles(entry, [menu_only]) == (["AXMenuItem"], "menus"))
 m = mutated(OBS / "locale-propose.py",
-            "if any(text.casefold().strip() in wanted for _attr, text in strings_of(row)):",
-            "if any(w in text.casefold() for w in wanted for _attr, text in strings_of(row)):",
+            "if any(text.casefold().strip() in wanted for _attr, text in strings_of(row, entry)):",
+            "if any(w in text.casefold() for w in wanted for _attr, text in strings_of(row, entry)):",
             "mut_derive_substring")
 case("MUTANT: derivation by substring takes the punch-in menu item as evidence",
      m.derive_roles(entry, [PUNCH]) is not None)
@@ -245,12 +268,40 @@ with tempfile.TemporaryDirectory() as tmp:
     roles_hit = {h["role"] for h in hits.get("sliderPanHint", [])}
     case("REGRESSION ...and only on its declared role", roles_hit == {"AXSlider"}, roles_hit)
     m = mutated(OBS / "locale-propose.py",
-                '        if allowed is None and entry.get("roles"):\n            allowed = set(entry["roles"])\n',
-                '', "mut_declared_roles_ignored")
+                '        allowed = allowed_roles(name, entry)\n        hits = []',
+                '        allowed = roles_for(name)\n        hits = []', "mut_declared_roles_ignored")
     _l, _h, bad_hits, _u = m.main(str(cpath), path3)
     case("MUTANT: ignoring declared roles reads the pan label off the Record menu again",
          "クイックパンチインを許可" in {h["observed"] for h in bad_hits.get("sliderPanHint", [])},
          sorted({h["observed"] for h in bad_hits.get("sliderPanHint", [])}))
+
+    # A name hint can include more roles than a containment label retained. The old proposer
+    # immediately re-added the discarded role, so every pass wrote the same invalid reading.
+    host = json.loads(cpath.read_text(encoding="utf-8"))["host"]
+    whole = dict(SLIDER, role="AXButton", description="Pan", path="AXWindow[X]/AXButton[Pan]")
+    other = dict(whole, role="AXCheckBox", description="パンチイン", path="AXWindow[X]/AXCheckBox[パンチイン]")
+    sample = {"host": host, "census": [whole, other]}
+    cpath.write_text(json.dumps(sample), encoding="utf-8")
+    for label in ("fixtureHelpKeyword", "fixtureButtonText"):
+        for canonical, variants in (("Pan", ["パン"]), ("パン", ["Pan"])):
+            entry = {"canonical": canonical, "variants": variants, "match": "contains",
+                     "roles": ["AXButton", "AXCheckBox"], "coverage": {"ja-JP": "unmeasured"}}
+            path = ledger(tmp, {label: entry})
+            old = propose.main(str(cpath), path)[2][label]
+            stale = [h for h in old if h["role"] == "AXCheckBox"]
+            case(f"{label} has a substring hit before role narrowing", len(stale) == 1, stale)
+            moved = propose.narrow_roles(path, sample, "ja-JP")
+            case(f"{label} narrows to the button carrying the whole label",
+                 moved[label]["now"] == ["AXButton"], moved)
+            allowed = propose.main(str(cpath), path)[2][label]
+            case(f"{label} name hints cannot restore an excluded role",
+                 [h["role"] for h in allowed] == ["AXButton"], allowed)
+            record = {"host": host, "date": "2001-01-01"}
+            with patch.object(propose._GUARD, "_record", return_value=record), \
+                    patch.object(propose._GUARD, "sighting_value", return_value=other["description"]):
+                counts = propose.apply(path, sample, {label: stale}, {h["surface"]: "record" for h in stale})
+            case(f"{label} rejects old proposals even when their source still exists", counts == (0, 0), counts)
+            case(f"{label} stays narrowed through the next pass", not propose.narrow_roles(path, sample, "ja-JP"))
 
 
 # ---------------------------------------------------------------------------------------------------
@@ -333,7 +384,7 @@ with tempfile.TemporaryDirectory() as tmp:
     case("declared roles accumulate", doc["roles"]["x"]["roles"] == ["AXButton"])
     holds_mod.record(tmp, "ja-JP", {})
     doc = json.loads(Path(tmp, "docs/locale/holds.json").read_text(encoding="utf-8"))
-    case("a locale with nothing held has no section", "ja-JP" not in doc["holds"])
+    case("a locale with nothing held keeps an explicit decision", doc["holds"].get("ja-JP") == {})
     try:
         holds_mod.record(tmp, "ja-JP", {"nonsense": {"a": 1}})
         bad = False
@@ -345,6 +396,86 @@ with tempfile.TemporaryDirectory() as tmp:
 # ---------------------------------------------------------------------------------------------------
 # 5. A SIGHTED DERIVED CELL BECOMES MEASURED
 # ---------------------------------------------------------------------------------------------------
+def overlapping_regenerations(root):
+    """Interleave two real --apply calls at the whole-ledger read. Only code generation is stubbed."""
+    import os
+    import select
+    import subprocess
+    from unittest.mock import patch
+    obs = root / "docs/observations"
+    (obs / "evidence").mkdir(parents=True)
+    (root / "Scripts").mkdir()
+    (root / "Scripts/locale_labels.py").write_text("""
+import json
+from pathlib import Path
+docs = Path(__file__).parent.parent / "docs"
+OBS_DIR, JSON_PATH = docs / "observations", docs / "locale/ui-labels.json"
+SUPPORTED_LOCALES = ("de-DE", "ja-JP")
+def declared_logic(_): return {"version": "98", "build": "123"}
+def load_json(): return json.loads(JSON_PATH.read_text(encoding="utf-8"))
+def render(doc): return json.dumps(doc)
+""", encoding="utf-8")
+    holds_mod.save(root, {"schema": 1, "holds": {}})
+    path = root / "docs/locale/ui-labels.json"
+    locales = ("de-DE", "ja-JP")
+    path.write_text(json.dumps({"labels": {"exampleMenuItem": {
+        "canonical": "Sample", "match": "exact", "roles": ["AXMenuItem"],
+        "coverage": {loc: "derived" for loc in locales}}}}), encoding="utf-8")
+    for loc in locales:
+        day = "2026-11-17"
+        rid = f"{day}-{loc}-arrange-menus-census"
+        host = dict(locale=loc, version="98", build="123", app="Logic Pro", os="fixture")
+        rel = f"evidence/{day}-{loc}-navigation-free.census.jsonl"
+        row = dict(surface="arrange.menus", role="AXMenuItem", title="Sample",
+                   path="AXMenuBar/AXMenuItem[Sample]")
+        (obs / rel).write_text(evidence_mod.dumps(dict(host=host, census=[row])), encoding="utf-8")
+        filed = dict(id=rid, host=host, schema=3, evidence=[rel], date=day, surface="arrange.menus",
+                     observations=records.observations("arrange.menus", [row]))
+        (obs / f"{rid}.json").write_text(json.dumps(filed), encoding="utf-8")
+    child = """
+import fcntl, runpy, sys
+lock = fcntl.flock
+def observe(fd, how):
+    try:
+        return lock(fd, how | fcntl.LOCK_NB)
+    except BlockingIOError:
+        print('waiting', flush=True)
+        return lock(fd, how)
+fcntl.flock = observe
+raise SystemExit(runpy.run_path(sys.argv[1])['run'](['ja-JP', '--apply'], repo=sys.argv[2]))
+"""
+    workers = []
+    def interleave(handle):
+        value = json.load(handle)
+        if Path(handle.name) == path and not workers:
+            worker = subprocess.Popen([sys.executable, "-B", "-I", "-c", child, str(OBS / "locale-regenerate.py"),
+                                       str(root)], stdout=subprocess.PIPE, text=True)
+            workers.append(worker)
+            if not select.select([worker.stdout], [], [], 20)[0]:
+                raise RuntimeError("second regeneration did not start")
+            # Without serialization we get the completed writer's buffered output.
+            if worker.stdout.readline().strip() != "waiting":
+                worker.wait(timeout=20)
+        return value
+    try:
+        with patch.dict(os.environ, LPM_OBSERVATIONS_DIR=str(obs)), patch.object(
+                regen, "json", types.SimpleNamespace(load=interleave, dumps=json.dumps)):
+            case("first regeneration succeeds", regen.run(["de-DE", "--apply"], repo=root) == 0)
+    finally:
+        for worker in workers:
+            output, _ = worker.communicate(timeout=20)
+            case("second regeneration succeeds", worker.returncode == 0, output)
+    entry = json.loads(path.read_text(encoding="utf-8"))["labels"]["exampleMenuItem"]
+    case("overlapping regeneration preserves both measured citations and both hold decisions",
+         len(workers) == 1 and entry["coverage"] == {loc: "measured" for loc in locales}
+         and set(entry.get("coverage_records", {})) == set(locales)
+         and set(holds_mod.load(root)["holds"]) == set(locales), entry)
+
+
+with tempfile.TemporaryDirectory() as repo:
+    overlapping_regenerations(Path(repo))
+
+
 def promoted(module):
     """Run `apply` on a copy of the real ledger in which one sighted label is `derived`; return its cell."""
     real = json.loads((REPO / "docs/locale/ui-labels.json").read_text(encoding="utf-8"))

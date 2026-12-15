@@ -140,12 +140,17 @@ Track objects do **not** carry a sample rate. Sample rate is a project/transport
 | `stop` | none | text / contract envelope | CGEvent -> Accessibility -> MCU -> CoreMIDI -> AppleScript |
 | `pause`, `rewind`, `fast_forward` | none | text / contract envelope | CGEvent alone. `rewind` and `fast_forward` move the playhead one bar and stop (Apple's Rewind and Forward keys); the MCU buttons and MMC wind on after the reply, so they are not routed (#1092) |
 | `rewind_continuous`, `fast_forward_continuous` | none | text / contract envelope | MCU Rewind / Forward buttons (MMC winding was measured to do nothing). Logic keeps winding after the reply until `stop`, which presses MCU Stop and verifies the playhead holds still (#1692). Send-only State B |
-| `toggle_cycle` | — | text | Accessibility → MIDIKeyCommands → CGEvent → MCU |
+| `toggle_cycle` | — | text | Accessibility → MIDIKeyCommands → MCU → CGEvent |
 | `toggle_count_in` | — | text / contract envelope | routed transport fallback chain |
 | `toggle_autopunch` | — | State A/B/C contract envelope | Accessibility |
 | `set_cycle_range` | `{ start, end }` | fails closed: current Logic builds expose no verifiable numeric cycle-locator automation path, so it returns State C (`not_implemented` / `readback_unavailable`) rather than claim an unverified success | Accessibility (attempted) |
 | `set_tempo` | `{ tempo: number }` (5–999, matches Logic's actual accepted range) | text | Accessibility |
 | `goto_position` | `{ bar: number }` or `{ position: string }` | text / contract envelope | Accessibility -> MIDIKeyCommands -> MMC |
+
+For `toggle_cycle`, the MCU fallback sends the Cycle button without activating Logic.
+It reports a verified toggle only when the Cycle checkbox changes between two live reads.
+If either observation is missing or the value stays the same, the result remains unverified.
+Once the MCU press goes out, the router skips the keyboard shortcut to avoid toggling twice.
 
 Read current state from `logic://transport/state` after any transport mutation.
 
@@ -221,6 +226,20 @@ An issued `mixer_strip_ref` (`mix_`) identifies an observed physical Mixer strip
 
 For `set_volume`, `set_pan` and `set_output_verified`, a physical `mix_` reference uses controls in that same strip and rechecks its observed document/window/Mixer membership before actuation. The same physical strip may move within a completely readable Mixer enumeration; replacement, removal or changed project/topology is not identity continuity. Do not combine a physical reference with a track/index selector. `trk_` and explicit legacy selectors retain their existing separate behavior; old track-shaped `mix_` bindings without a physical observation are not write authority. Native AX has no atomic compare-and-act guarantee, and an uncertain after-read must not be treated as verified success.
 
+#### Insert an effect on a send receiver
+
+1. Use `set_send_output_verified` to route an occupied send to the desired bus. For a fresh send, first create the Stereo Output send as described above and refresh the source reference. For an occupied send, supply its checked destination as `expected_current`, set `replace_existing` to true and request the bus destination. Set `allow_create_aux` to true only when a new receiver is needed. Continue only on verified State A.
+2. Use the returned `created_aux.strip_index` for a new receiver. For an existing receiver, confirm the intended strip with `get_input_bus_verified` and use its current physical Mixer ordinal. Refresh after topology changes.
+3. Call `insert_plugin` with the receiver ordinal as `track` and the bus number (1–256) as `expected_input_bus`. For example, if physical strip 4 receives Bus 1, use the following arguments.
+
+   ```json
+   {"command":"insert_plugin","track":4,"expected_input_bus":1,"plugin_name":"ChromaVerb","confirmed":true}
+   ```
+
+   The optional guard checks for a single receiver among the visible Mixer strips. An unreadable peer input prevents confirmation. Channel type and hidden strips remain outside this check. An unverified result after selection requires fresh inspection before any further action. On State A, check `observed_input_bus`, `observed_plugin_name`, `slot` and `preexisting_slots_unchanged`.
+
+4. Refresh the source reference and call `get_send_destination_verified` for the same send ordinal. Confirm that `current_destination` still names the requested bus. Use `set_send_level_verified` with the current level as `expected_current` and the desired `level_db`. Each operation has its own receipt. Removing an insert does not undo the send or delete its Aux.
+
 ### `logic_plugins`
 
 This is the stock-plugin inventory, parameter-read and verified apply-back surface.
@@ -241,11 +260,26 @@ Flow:
 
 When the same complete native `get_inventory` observation can also read the current project name and bundle path, it establishes the project binding and returns `project_ref` with its insert references, so an immediate `get_param_verified` does not have to wait for a cache poll or a preliminary resource read. If that project identity is unreadable, inventory may still report its slot observations but issues no usable references. The reader requires an insert reference, not a bare track index or track reference. Optional `track`, `insert`, and plugin aliases only corroborate that reference; contradictory selectors refuse. `value`, mutation `mode`, confirmation, and a caller-supplied project path are not read inputs.
 
-The supported read subset is the catalogued Channel EQ native-editor sliders and Compressor `threshold`, `ratio`, `knee`, `attack`, `release`, `makeup`, `circuit_type`, `auto_gain`, `distortion`, `limiter_on`, and `auto_release`. The result contains `observed_raw`, `raw_unit`, the host's verbatim `observed_display` when available, and separate parameter/display read statuses. Threshold's canonical raw unit is the legacy `normalized` **0..100 percentage scale**, not a 0..1 fraction or dB. EQ and the five Compressor scalars return `raw_ax_value`; ratio preserves Logic's verbatim display such as `2.1:1`, and attack preserves displays such as `15.0 ms`. Knee, release, and makeup likewise preserve the host display verbatim without interpreting it as a verified normalized, milliseconds, or decibels conversion. `circuit_type`, `auto_gain`, and `distortion` return the current non-empty AX string (for example the measured `Platinum Digital`, `-12 dB`, and `Off`) with unit `string`; they do not open a popup, infer a complete choice list, or authorize selection. The two Compressor switches return JSON Booleans with unit `boolean`. The five scalars and three popup values are read-only and authorize no write method. Ratio's AXSlider was measured non-actuating; actuation and raw-to-engineering conversion for the other four scalars remain unmeasured, and the three popup rows were measured not addressable by name. An optional unit must equal the canonical raw representation; no engineering-unit conversion is inferred. Unknown, unsupported, absent, malformed and unreadable observations are explicit refusals/statuses, never an invented zero.
+For Channel EQ, the reader supports the catalogued native-editor sliders. For Compressor, it supports `threshold`, `ratio`, `knee`, `attack`, `release`, `makeup`, `mix`, `circuit_type`, `auto_gain`, `distortion`, `limiter_on`, and `auto_release`. The result contains `observed_raw`, `raw_unit`, the host's verbatim `observed_display` when available, and separate parameter/display read statuses. Compressor threshold uses the legacy `normalized` **0..100 percentage scale**. A value of 1 means one percent. EQ and the six Compressor scalars return `raw_ax_value`. Ratio preserves Logic's verbatim display such as `2.1:1`, and attack preserves displays such as `15.0 ms`. Knee, release, makeup, and Mix also preserve the host display verbatim. Mix has no verified conversion from its opaque raw value to a percentage. `circuit_type`, `auto_gain`, and `distortion` return the current non-empty AX string (for example the measured `Platinum Digital`, `-12 dB`, and `Off`) with unit `string`. They do not open a popup, infer a complete choice list, or authorize selection. The two Compressor switches return JSON Booleans with unit `boolean`. The six scalars and three popup values are read-only. Ratio's AXSlider was measured non-actuating. Actuation and raw-to-engineering conversion for the other five scalars remain unmeasured, and the three popup rows could not be addressed by name. An optional unit must equal the canonical raw representation. No engineering-unit conversion is inferred. Unknown, unsupported, absent, malformed, and unreadable values receive an explicit status or refusal.
 
 Gain also exposes `gain` (`raw_ax_value` with the verbatim dB display), mono-instance `phase_invert`, and stereo-instance `phase_invert_left`, `phase_invert_right`, `swap_lr`, and `mono` (Boolean reads). Sample Delay exposes mono-instance `delay` and stereo-instance `left_delay`/`right_delay` in `samples`. These keys describe the actual plug-in instance, which can differ from the track's channel format. A key whose measured row is absent does not fall back to another format. Sample counts require the existing Unit selector to read Samples consistently; ms mode remains unknown and the reader never changes units. These read-only entries do not authorize parameter writes. Scalar reads refuse blocking or unreadable modal state before acquiring an editor and discard values if a modal appears during collection.
 
-Tape Delay exposes `note` (the current Note popup string, verbatim), `feedback`, `low_cut`, `high_cut`, `flutter_rate`, `flutter_intensity`, `dry` and `wet`; Overdrive exposes `drive`, `tone` and `output`. The sliders return `raw_ax_value` with the display Logic shows (for example `61 %`, `520 Hz`, `6.00 dB`). They are read from the plug-in's Controls view, and the editor is closed afterwards. Tape Delay `Delay Time` is not exposed yet. ChromaVerb, Space Designer and Stereo Delay still answer `unknown_parameter`. These reads do not authorize writes.
+Tape Delay exposes `note` (the current Note popup string, verbatim), `feedback`, `low_cut`, `high_cut`, `flutter_rate`, `flutter_intensity`, `dry` and `wet`; Overdrive exposes `drive`, `tone` and `output`. The sliders return `raw_ax_value` with the display Logic shows (for example `61 %`, `520 Hz`, `6.00 dB`). They are read from the plug-in's Controls view, and the editor is closed afterwards. Tape Delay `Delay Time` is not exposed yet. ChromaVerb exposes `room_type` (the current popup string), `predelay`, `decay_time`, `size`, `density`, `distance`, `dry` and `wet`. For timing, use `observed_display` to retain the units shown in Logic.
+
+Space Designer exposes `predelay`, `length`, `dry_output` and `wet_output`. The `load_ir` key reads the current Load IR popup text. It never opens a file or changes the selection.
+
+Stereo Delay exposes these read-only keys on the occupied insert.
+
+| Control | Left | Right |
+| --- | --- | --- |
+| Delay time | `delay_time_left` | `delay_time_right` |
+| Note | `note_left` | `note_right` |
+| Feedback | `feedback_left` | `feedback_right` |
+| Low cut | `low_cut_left` | `low_cut_right` |
+| High cut | `high_cut_left` | `high_cut_right` |
+| Mix | `mix_left` | `mix_right` |
+
+Use `crossfeed_left_to_right` and `crossfeed_right_to_left` for the two directions. The `beat_sync` key returns the checkbox state in `observed_raw`. Read the delay time from `observed_display` because the raw slider value uses a different scale. These reads do not authorize writes.
 
 The observation scope is one parameter of the **current referenced physical insert**, not a historical AU-object identity, an atomic whole-plugin snapshot, or all-parameter completeness. Project, slot, editor and control identity are checked around collection. Observed raw-value drift during display collection refuses with `parameter_read_status: unstable`; matching bookends cannot detect every intervening change. This audio-read-only operation shares the existing verified-operation serializer because editor acquisition can open windows, change focus or temporarily switch views. It does not select a track or write an audio parameter. It restores its observed entry view while ownership remains valid, closes only an editor it created, and reports unavailable restoration instead of acting through lost ownership. A confirmed view restoration is not a general focus-restoration guarantee. Ordinary inventory remains ungated. New-reader live qualification and the remaining snapshot/batch/application scope are tracked in #955.
 
@@ -300,7 +334,7 @@ Minimal `set_param_verified` shape:
 
 Common commands: `send_note`, `send_chord`, `send_cc`, `send_program_change`, `send_pitch_bend`, `send_aftertouch`, `send_sysex`, `play_sequence`, `import_file`, `list_ports`, `create_virtual_port`, `step_input`, `mmc_play`, `mmc_stop`, `mmc_record`, `mmc_locate`.
 
-`logic_tracks` `rename` accepts a name of at most 255 characters and 510 UTF-8 bytes: Logic 13 stores 255 Latin characters whole but cuts 255 Hangul or Han characters to 170, so a longer name is refused rather than cut (#1692). `goto_position`, `goto_bar` and `record_sequence` take bars 1–43201; Logic never moves the playhead past the project end, which it caps at 12 hours of project time (bar 43201 at 240 bpm in 4/4), and a request beyond it answers State B with the bar observed. `duplicate` on `logic_edit` takes `scope`: `selection` (the default and only value; `all_regions` is deferred). `send_chord` takes 1–128 notes. `send_note` and `send_chord` take `duration_ms` 0–30000 (default 500); 0 sends the note-off straight after the note-on. Every note-on a chord sent gets its note-off, also when a later send fails or the call is cancelled. `send_pitch_bend` takes exactly one of `value` (0–16383, centre 8192, unchanged) or `signed_value` (−8192–8191, centre 0); giving both is refused, so a number is never read in the other form (#1692). These are send-only: the reply says the bytes left the virtual source, not what Logic recorded or played.
+`logic_tracks` `rename` accepts up to 511 UTF-8 bytes. That fits 511 ASCII characters or 170 three-byte Hangul or Han characters plus one ASCII character. Longer names are refused before any write because Logic truncates them (#1692, #1831). `goto_position`, `goto_bar` and `record_sequence` take bars 1–43201; Logic never moves the playhead past the project end, which it caps at 12 hours of project time (bar 43201 at 240 bpm in 4/4), and a request beyond it answers State B with the bar observed. `send_chord` takes 1–128 notes. `send_note` and `send_chord` take `duration_ms` 0–30000 (default 500); 0 sends the note-off straight after the note-on. Every note-on a chord sent gets its note-off, also when a later send fails or the call is cancelled. `send_pitch_bend` takes exactly one of `value` (0–16383, centre 8192, unchanged) or `signed_value` (−8192–8191, centre 0); giving both is refused, so a number is never read in the other form (#1692). These are send-only: the reply says the bytes left the virtual source, not what Logic recorded or played.
 
 `export_track_midi` requires `{ project_ref, target_ref, path }`, where `path` is a new absolute `.mid` destination. `read_track_notes` requires `{ project_ref, target_ref }` and retains no caller file. Obtain current references from `logic_project.inspect_session` with `scope: "whole_project"` and `domains: ["tracks"]`; incomplete/hidden populations, duplicate names, stale bindings and unsupported MIDI layouts are refused. Neither command accepts selection, indices or `port` as a target.
 
@@ -339,6 +373,8 @@ Send-only success responses return an Honest Contract State B JSON envelope beca
 Selection-note reading (`read_selection_notes`) and `record_sequence verify_notes` remain deferred; `read_track_notes` observes a bound track through the exported artifact instead.
 
 ### `logic_edit`
+
+`duplicate` repeats the selected regions once by default (`scope: "selection"`). With `scope: "all_regions"` it selects every region in the focused Tracks area before repeating. Show hidden tracks, expand stacks and zoom out until all tracks and the full timeline fit in view. Keep room for the copies. If coverage or selection changes before Repeat, the command stops. Check `repeat_attempted` before retrying, since selection alone may have changed. State A requires each original region and one copy per source on its own track at the expected offset.
 
 Common commands: `undo`, `redo`, `cut`, `copy`, `paste`, `delete`, `select_all`, `split`, `join`, `quantize`, `bounce_in_place`, `normalize`, `duplicate`, `toggle_step_input`.
 
@@ -443,7 +479,9 @@ Consent-gated auto-setup for Logic's "Toggle Track Record Enable" key command �
 
 #### `setup_midi_key_commands` (check-only slice)
 
-`{ "consent": "true", "mode": "check" }` inspects the first fixed MIDI Key Command catalog row. Consent is checked before strict parameter validation, tracing, app activation, or UI inspection. The exact string values are required. Check mode opens and searches Logic's Key Commands window but never presses Learn, sends a CC, writes configuration, or promotes routing readiness. A matching label is returned as source-unverified because the visible assignment does not identify its MIDI input port. Missing, conflicting, ambiguous, provisional, unreadable, and unknown-command observations remain distinct State B outcomes; UI-drive or cleanup failures remain State C with their actual stage and cleanup state. This slice provides no apply mode and claims no native binding success.
+`{ "consent": "true", "mode": "check" }` inspects the fixed MIDI Key Command catalog in one owned window. Consent is checked before strict parameter validation, tracing, app activation, or UI inspection. The exact string values are required. Check mode opens and searches Logic's Key Commands window but never presses Learn, sends a CC, writes configuration, or promotes routing readiness. A matching label is returned as source-unverified because the visible assignment does not identify its MIDI input port. Missing, conflicting, ambiguous, provisional, unreadable, and unknown-command observations remain distinct State B outcomes; UI-drive or cleanup failures remain State C with their actual stage and cleanup state. This slice provides no apply mode and claims no native binding success.
+
+The check covers Metronome, Cycle, Undo, Redo, Cut, Copy, Paste, Select All, Split at Playhead, Join and Bounce Regions/Cells in Place. Each operation uses its own localized query and expected CC. `checked_operations` lists the completed rows in catalog order. `inspections` maps each operation to its observation. The legacy `inspection` field still describes Metronome. `bound_operations` stays empty. A failed search or unconfirmed window close stops the check without publishing a partial catalog.
 
 Operation tracing is on by default (set `LOGIC_MCP_ADR005_OPERATION_TRACE=0` to disable), so every **successful** mutating result (State A/B) carries a `trace_id`; State C failures do not (nothing was traced to completion). `list_recent_traces` returns bounded summaries from the in-process trace store and accepts optional `limit`.
 `get_trace` returns one stored trace by required `trace_id`.

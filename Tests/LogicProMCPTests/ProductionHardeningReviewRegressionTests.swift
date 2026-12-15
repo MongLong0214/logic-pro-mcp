@@ -48,7 +48,8 @@ struct ProductionHardeningReviewRegressionTests {
             command: "set_volume",
             params: ["track": .string("abc"), "index": .int(0), "value": .double(0.5)],
             router: invalidRouter,
-            cache: StateCache()
+            cache: StateCache(),
+            verifiedGate: VerifiedOpGate()
         )
 
         await expectInvalidParamsWithoutRouting(
@@ -65,7 +66,8 @@ struct ProductionHardeningReviewRegressionTests {
             command: "set_volume",
             params: ["track": .int(2), "index": .int(0), "value": .double(0.5)],
             router: conflictRouter,
-            cache: StateCache()
+            cache: StateCache(),
+            verifiedGate: VerifiedOpGate()
         )
 
         await expectInvalidParamsWithoutRouting(
@@ -90,7 +92,8 @@ struct ProductionHardeningReviewRegressionTests {
                 "confirmed": .string("yes"),
             ],
             router: insertRouter,
-            cache: StateCache()
+            cache: StateCache(),
+            verifiedGate: VerifiedOpGate()
         )
 
         await expectInvalidParamsWithoutRouting(
@@ -286,7 +289,8 @@ struct ProductionHardeningReviewRegressionTests {
                 "value": .string("0.5"),
             ],
             router: router,
-            cache: StateCache()
+            cache: StateCache(),
+            verifiedGate: VerifiedOpGate()
         )
 
         #expect(!(result.isError!), "numeric string value should remain compatible")

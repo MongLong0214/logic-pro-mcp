@@ -17,7 +17,7 @@ struct Issue202SurfaceConsistencyTests {
     }
 
     private func mixer(_ command: String) async -> CallTool.Result {
-        await MixerDispatcher.handle(command: command, params: [:], router: ChannelRouter(), cache: StateCache())
+        await MixerDispatcher.handle(command: command, params: [:], router: ChannelRouter(), cache: StateCache(), verifiedGate: VerifiedOpGate())
     }
 
     private func track(_ command: String) async -> CallTool.Result {

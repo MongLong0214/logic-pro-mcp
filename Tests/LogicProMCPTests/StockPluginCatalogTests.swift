@@ -504,6 +504,21 @@ struct StockPluginCatalogTests {
         #expect(threshold.readbackMethod == "ax_slider_axvalue")
     }
 
+    @Test("Compressor Mix exposes only a Controls display read")
+    func compressorMixReadOnly() throws {
+        let id = "logic.stock.effect.compressor"
+        let entry = try #require(StockPluginCatalog.entry(id: id))
+        let mix = try #require(entry.parameters.first { $0.id == "mix" })
+        #expect(mix.controlsViewRowLabel == "Mix")
+        #expect(mix.controlsViewControlRole == "AXSlider")
+        #expect(mix.unit == "raw_ax_value")
+        #expect(mix.readbackMethod == "ax_controls_view_slider_display")
+        #expect(mix.writeMethod == nil)
+        #expect(mix.valueRange == nil)
+        #expect(mix.controlsViewActuationState == .unmeasured)
+        #expect(VerifiedPluginCatalog.paramCapability(pluginID: id, paramKey: "mix") == .unsupported)
+    }
+
     @Test("Compressor RMS provenance matches the committed native receipt")
     func compressorRMSProvenanceUsesReceiptTimestamp() throws {
         let entry = try #require(StockPluginCatalog.entry(id: "logic.stock.effect.compressor"))

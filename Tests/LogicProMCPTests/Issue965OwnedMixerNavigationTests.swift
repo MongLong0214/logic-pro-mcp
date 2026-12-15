@@ -161,7 +161,7 @@ struct Issue965OwnedMixerNavigationTests {
                 runtime: .init(hasVisibleWindow: { true }, projectFileReader: .unavailable,
                                keyboardFocus: { .notTextEditing })),
             dialogPresent: { false }, supportBundleExporter: nil, mutationGate: gate,
-            liveTrackNames: { [:] }, projectFileReader: .unavailable)
+            liveTrackNames: { [:] }, projectFileReader: .unavailable, verifiedGate: VerifiedOpGate())
         let handler = try #require(OperationHandlerRegistry.handler(tool: "logic_project", command: "inspect_session"))
         var params: [String: Value] = ["domains": .array([.string("strips")]), "allow_ui_navigation": .bool(navigation)]
         if let projectRef { params["project_ref"] = .string(projectRef) }
@@ -210,12 +210,44 @@ struct Issue965OwnedMixerNavigationTests {
                 runtime: .init(hasVisibleWindow: { true }, projectFileReader: .unavailable,
                                keyboardFocus: { .notTextEditing })),
             dialogPresent: { false }, supportBundleExporter: nil, mutationGate: gate,
-            liveTrackNames: { [:] }, projectFileReader: .unavailable)
+            liveTrackNames: { [:] }, projectFileReader: .unavailable, verifiedGate: VerifiedOpGate())
         let handler = try #require(OperationHandlerRegistry.handler(tool: "logic_project", command: "inspect_session"))
         let params: [String: Value] = ["domains": .array([.string("strips")]), "allow_ui_navigation": .bool(true)]
         let result = await LogicProServer.runWithDeadline(tool: "logic_project", command: "inspect_session",
             commandParams: params, mutationGate: gate) { await handler(dependencies, params) }
         return try #require(sharedJSONObject(sharedToolText(result)))
+    }
+
+    @Test func temporaryInspectionPreservesTracksFocusAndClosesView() async throws {
+        let fixture = Issue969MixerVisibilitySetterTests.Fixture(showing: false)
+        let tracks = Issue969MixerVisibilitySetterTests.installTracksWithFocusMovingHelp(in: fixture)
+        fixture.builder.setAttributeSettable(tracks, kAXFocusedAttribute as String, true)
+        let body = try await inspectVisibilityFixture(fixture)
+        #expect(fixture.events == ["open_view", "show_mixer", "open_view", "hide_mixer"])
+        #expect(!fixture.showing)
+        let menuSelected = try #require(fixture.builder.attributeValue(fixture.view, kAXSelectedAttribute as String) as? Bool)
+        #expect(!menuSelected)
+        let focus = try #require(fixture.builder.attributeValue(fixture.app, kAXFocusedUIElementAttribute as String))
+        #expect(CFEqual(focus as AnyObject, tracks))
+        #expect((body["ui_effects"] as? [String: Any])?["restoration"] as? String == "restored")
+    }
+
+    @Test(arguments: ["tracks", "area"])
+    func aFailedReadInsideTheOpenMenuCannotLeaveViewOpen(failing: String) async throws {
+        let fixture = Issue969MixerVisibilitySetterTests.Fixture(showing: false)
+        let tracks = Issue969MixerVisibilitySetterTests.installTracksWithFocusMovingHelp(in: fixture)
+        fixture.builder.setAttributeSettable(tracks, kAXFocusedAttribute as String, true)
+        Issue969MixerVisibilitySetterTests.failIdentifierOnceViewOpens(
+            failing == "tracks" ? tracks : fixture.builder.element(969_501), in: fixture)
+        fixture.afterCancel = { fixture.builder.setAttribute(fixture.app, kAXFocusedUIElementAttribute as String, tracks) }
+        let body = try await inspectVisibilityFixture(fixture)
+        #expect(fixture.events == ["open_view", "cancel_view"], "Incomplete absence refuses Show; View still closes")
+        #expect(!fixture.showing)
+        let menuSelected = try #require(fixture.builder.attributeValue(fixture.view, kAXSelectedAttribute as String) as? Bool)
+        #expect(!menuSelected)
+        let focus = try #require(fixture.builder.attributeValue(fixture.app, kAXFocusedUIElementAttribute as String))
+        #expect(CFEqual(focus as AnyObject, tracks), "No read inside the menu moved focus to a region")
+        #expect((body["ui_effects"] as? [String: Any])?["restoration"] as? String == "restored")
     }
 
     @Test("temporary inspection refuses an unrestorable captured focus before opening the Mixer")
@@ -432,7 +464,7 @@ struct Issue965OwnedMixerNavigationTests {
             poller: StatePoller(axChannel: fixture.channel(observationMouse: mouse, observationHit: triangle), cache: cache,
                 runtime: .init(hasVisibleWindow: { true }, projectFileReader: .unavailable, keyboardFocus: { .notTextEditing })),
             dialogPresent: { false }, supportBundleExporter: nil, mutationGate: gate,
-            liveTrackNames: { [:] }, projectFileReader: .unavailable)
+            liveTrackNames: { [:] }, projectFileReader: .unavailable, verifiedGate: VerifiedOpGate())
         let handler = try #require(OperationHandlerRegistry.handler(tool: "logic_project", command: "inspect_session"))
         let params: [String: Value] = ["domains": .array([.string("tracks"), .string("strips")]), "allow_ui_navigation": .bool(true)]
         let result = await LogicProServer.runWithDeadline(tool: "logic_project", command: "inspect_session",
@@ -510,7 +542,7 @@ struct Issue965OwnedMixerNavigationTests {
             poller: StatePoller(axChannel: fixture.channel(observationMouse: mouse, observationHit: triangle), cache: cache,
                 runtime: .init(hasVisibleWindow: { true }, projectFileReader: .unavailable, keyboardFocus: { .notTextEditing })),
             dialogPresent: { false }, supportBundleExporter: nil, mutationGate: gate,
-            liveTrackNames: { [:] }, projectFileReader: .unavailable)
+            liveTrackNames: { [:] }, projectFileReader: .unavailable, verifiedGate: VerifiedOpGate())
         let handler = try #require(OperationHandlerRegistry.handler(tool: "logic_project", command: "inspect_session"))
         let params: [String: Value] = ["domains": .array([.string("tracks"), .string("strips")]), "allow_ui_navigation": .bool(navigation)]
         let result = await LogicProServer.runWithDeadline(tool: "logic_project", command: "inspect_session",

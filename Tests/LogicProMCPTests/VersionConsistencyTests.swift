@@ -124,20 +124,20 @@ private func formulaVersionViolations(
     }
     // The two states the release process passes through are accepted.
     #expect(formulaVersionViolations(
-        formulaVersion: "3.19.0", sourceVersion: "3.20.3",
+        formulaVersion: "3.19.0", sourceVersion: "3.21.0",
         registryVersion: "3.19.0", registryReleaseURL: release("3.19.0")).isEmpty)
     #expect(formulaVersionViolations(
-        formulaVersion: "3.20.3", sourceVersion: "3.20.3",
-        registryVersion: "3.20.3", registryReleaseURL: release("3.20.3")).isEmpty)
+        formulaVersion: "3.21.0", sourceVersion: "3.21.0",
+        registryVersion: "3.21.0", registryReleaseURL: release("3.21.0")).isEmpty)
     // Each mismatch is refused on its own.
     let counterexamples: [(formula: String, source: String, registry: String, url: String)] = [
-        ("3.21.0", "3.20.3", "3.21.0", release("3.21.0")),
-        ("3.20.4", "3.20.3", "3.20.4", release("3.20.4")),
-        ("4.0.0", "3.20.3", "4.0.0", release("4.0.0")),
-        ("3.18.0", "3.20.3", "3.19.0", release("3.19.0")),
-        ("3.19.0", "3.20.3", "3.20.0", release("3.20.0")),
-        ("3.19.0", "3.20.3", "3.19.0", release("3.18.0")),
-        ("3.19", "3.20.3", "3.19", release("3.19")),
+        ("3.22.0", "3.21.0", "3.22.0", release("3.22.0")),
+        ("3.21.1", "3.21.0", "3.21.1", release("3.21.1")),
+        ("4.0.0", "3.21.0", "4.0.0", release("4.0.0")),
+        ("3.18.0", "3.21.0", "3.19.0", release("3.19.0")),
+        ("3.19.0", "3.21.0", "3.20.0", release("3.20.0")),
+        ("3.19.0", "3.21.0", "3.19.0", release("3.18.0")),
+        ("3.19", "3.21.0", "3.19", release("3.19")),
         ("3.19.0", "3.20", "3.19.0", release("3.19.0")),
     ]
     for example in counterexamples {
@@ -263,8 +263,8 @@ private func workflowStep(_ workflow: String, named name: String) -> String? {
     let formulaVersionRange = try #require(Range(formulaVersionMatch.range(at: 1), in: formula))
     let formulaVersion = String(formula[formulaVersionRange])
 
-    #expect(sourceCandidateVersion == "3.20.3")
-    #expect(publishedVersion == "3.20.3")
+    #expect(sourceCandidateVersion == "3.21.0")
+    #expect(publishedVersion == "3.21.0")
     #expect(formulaVersion == publishedVersion)
 
     let requiredPublishedReferences = [
@@ -373,7 +373,7 @@ private func workflowStep(_ workflow: String, named name: String) -> String? {
     // v3.15.0 two releases later. The history now lives in CHANGELOG alone; the counts stay, and
     // are pinned here as the README's are.
     #expect(api.contains("exposes 10 tools, 19 static resources, and 12 resource templates"))
-    #expect(api.contains("| `toggle_cycle` | — | text | Accessibility → MIDIKeyCommands → CGEvent → MCU |"))
+    #expect(api.contains("| `toggle_cycle` | — | text | Accessibility → MIDIKeyCommands → MCU → CGEvent |"))
     #expect(api.contains("| `toggle_autopunch` | — | State A/B/C contract envelope | Accessibility |"))
     #expect(api.contains("| `set_tempo` | `{ tempo: number }` (5–999, matches Logic's actual accepted range) | text | Accessibility |"))
     #expect(api.contains("`set_automation`"))

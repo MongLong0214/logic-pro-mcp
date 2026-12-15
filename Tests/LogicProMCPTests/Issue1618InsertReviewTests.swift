@@ -24,6 +24,7 @@ struct Issue1618InsertReviewTests {
         private var nextID = 5000
         private var lastSlot: AXUIElement?
         private var rowElements: [AXUIElement] = []
+        let siblingNameReads = MutableBox(0)
 
         init(rows: [Row], host: (String, String)? = ("13.0", "7801"), secondStripNamed: String? = nil) {
             let app = b.element(900), window = b.element(901)
@@ -41,12 +42,21 @@ struct Issue1618InsertReviewTests {
             b.setAttribute(strip, kAXDescriptionAttribute as String, "Audio 1")
             if let secondStripNamed {
                 b.setAttribute(strip2, kAXDescriptionAttribute as String, secondStripNamed)
-                b.setChildren(strip2, [])
+                let siblingName = b.element(905)
+                b.setRole(siblingName, kAXTextFieldRole as String)
+                b.setAttribute(siblingName, kAXDescriptionAttribute as String, "Name")
+                b.setAttribute(siblingName, kAXValueAttribute as String, secondStripNamed)
+                b.setChildren(strip2, [siblingName])
                 strips.append(strip2)
             }
             b.setChildren(mixer, strips)
-            addPluginTrackAssociation(b, window: window, strip: strip)
-            let base = b.makeLogicRuntime(appElement: app)
+            addPluginTrackAssociation(b, window: window, strip: strip, name: "Audio 1")
+            b.setAttribute(app, kAXWindowsAttribute as String, [window])
+            let reads = siblingNameReads, siblingName = b.element(905)
+            let base = b.makeLogicRuntime(appElement: app, attributeValueHandler: { element, attribute in
+                if CFEqual(element, siblingName), attribute == kAXValueAttribute as String { reads.value += 1 }
+                return nil
+            }, setAttributeHandler: nil, performActionHandler: nil)
             runtime = AXLogicProElements.Runtime(
                 logicProPID: { 4242 }, ax: base.ax,
                 observeHost: { _ in host.map { .init(logicVersion: $0.0, logicBuild: $0.1) } })
@@ -77,7 +87,7 @@ struct Issue1618InsertReviewTests {
                 children.append(slot)
                 lastSlot = slot
             }
-            b.setChildren(strip, children)
+            b.setChildren(strip, [b.element(800_002)] + children)
             rowElements = children
         }
 
@@ -93,6 +103,16 @@ struct Issue1618InsertReviewTests {
             set(rows)
             if let last = lastSlot {
                 b.setAttribute(last, kAXPositionAttribute as String, axPoint(100, 400))
+            }
+        }
+
+        func input(_ label: String, peer: Bool = false, identified: Bool = true) {
+            let button = b.element(peer ? 992 : 991)
+            b.setButton(button, description: label, help: identified ? "Input slot" : nil, x: 100, y: 60, width: 58, height: 20)
+            if peer {
+                b.setChildren(strip2, [b.element(905), button])
+            } else {
+                b.setChildren(strip, [b.element(800_002), button] + rowElements)
             }
         }
 
@@ -133,6 +153,86 @@ struct Issue1618InsertReviewTests {
             selectPlugin: { _, _, _, _ in f.set(after); return .selected(.pressed(leaf: "Mono")) },
             rollback: { undos.count += 1; return undo }, readbackTimeoutMs: 50, beforePress: beforePress)
         return (try? JSONSerialization.jsonObject(with: Data(result.message.utf8))) as? [String: Any] ?? [:]
+    }
+
+    @Test func issue1618ReceiverChangesAtMenuLeaf() async throws {
+        let f = Fixture(rows: [.empty])
+        f.input("Bus 1")
+        let b = f.b, app = b.element(900)
+        let path = try #require(AccessibilityChannel.pluginInsertSpec(named: "ChromaVerb")?.menuPaths
+            .first { $0.count > 2 })
+        let category = try #require(AccessibilityChannel.pluginInsertSpec(named: "Compressor")?.menuPaths
+            .first { $0.count > 2 }?.first)
+        func item(_ id: Int, _ title: String) -> AXUIElement {
+            let element = b.element(id)
+            b.setRole(element, kAXMenuItemRole as String)
+            b.setAttribute(element, kAXTitleAttribute as String, title)
+            return element
+        }
+        var menu = b.element(8100)
+        b.setChildren(app, [b.element(901), menu])
+        for (index, title) in path.enumerated() {
+            let segment = item(8200 + index, title)
+            b.setRole(menu, kAXMenuRole as String)
+            b.setChildren(menu, index == 0
+                ? [segment, item(8300, category), item(8301, "Utility"), item(8302, "Audio Units")]
+                : [segment])
+            menu = b.element(8101 + index)
+            if index + 1 < path.count { b.setChildren(segment, [menu]) }
+        }
+        let leaf = b.element(8199 + path.count)
+        let base = b.makeLogicRuntime(appElement: app, attributeValueHandler: { element, key in
+            if CFEqual(element, leaf), key == kAXTitleAttribute as String { f.input("Bus 2") }
+            return nil
+        }, setAttributeHandler: nil, performActionHandler: nil)
+        let runtime = AXLogicProElements.Runtime(
+            logicProPID: { 4242 }, ax: base.ax, onScreenWindowList: { [] },
+            observeHost: f.runtime.observeHost)
+        let result = await AccessibilityChannel.defaultInsertPlugin(
+            params: ["track": "0", "plugin_name": "ChromaVerb", "expected_input_bus": "1"],
+            runtime: runtime, rollback: { false }, readbackTimeoutMs: 10)
+        let body = try #require(sharedJSONObject(result.message))
+        #expect(body["state"] as? String == "C")
+        #expect(body["menu_failure"] as? String == "receiver_unverified")
+        #expect(b.actionCalls.count == 1)
+    }
+
+    @Test(arguments: ["new", "reuse", "wrong", "duplicate", "missing", "unreadablePeer", "changed", "lost", "replacement"])
+    func issue1618Receiver(_ scenario: String) async throws {
+        let existing: [Row] = scenario == "reuse" ? [.occupied("Gain")] : []
+        let f = Fixture(rows: existing + [.empty], secondStripNamed: "Source")
+        let input = scenario == "reuse" ? "버스 1" : "Bus 1"
+        if scenario != "missing" { f.input(scenario == "wrong" ? "Bus 2" : input) }
+        if scenario == "unreadablePeer" { f.input("Bus 1", peer: true, identified: false) }
+        if scenario == "duplicate" { f.input("Bus 1", peer: true) }
+        let undos = Undos()
+        let result = await AccessibilityChannel.defaultInsertPlugin(
+            params: ["track": "0", "plugin_name": "ChromaVerb", "expected_input_bus": "1"],
+            runtime: f.runtime, selectPlugin: { _, _, _, _ in
+                f.set(existing + [.occupied("ChromaVerb")])
+                f.input(scenario == "lost" ? "Bus 2" : input)
+                if scenario == "replacement" { f.replaceTargetWithSecondStrip() }
+                return .selected(.pressed(leaf: "Stereo"))
+            }, rollback: { undos.count += 1; return true }, readbackTimeoutMs: 10,
+            beforePress: { if scenario == "changed" { f.input("Bus 2") } })
+        let body = try #require(sharedJSONObject(result.message))
+        #expect(undos.count == 0)
+        switch scenario {
+        case "new", "reuse":
+            #expect(body["state"] as? String == "A")
+            #expect(body["observed_input_bus"] as? Int == 1)
+            #expect(body["slot"] as? Int == existing.count)
+            #expect(body["observed_plugin_name"] as? String == "ChromaVerb")
+            #expect(try flag(body, "preexisting_slots_unchanged"))
+        case "lost", "replacement":
+            #expect(body["state"] as? String == "B")
+            #expect(body["inverse"] == nil)
+            #expect(!(try flag(body, "rollback_attempted")))
+        default:
+            #expect(body["state"] as? String == "C")
+            #expect(!(try flag(body, "write_attempted")))
+            #expect(f.b.actionCalls.isEmpty)
+        }
     }
 
     private func flag(_ json: [String: Any], _ key: String) throws -> Bool {
@@ -204,13 +304,22 @@ struct Issue1618InsertReviewTests {
     // the fixture already held one, so the Mixer read ["오디오 1", "오디오 2", "Deluxe Classic",
     // "Deluxe Classic", "Studio Grand", "Stereo Out", "Master"]. A same-named strip elsewhere does
     // not make the pressed strip a different one.
-    @Test func aSecondStripWithTheSameNameStillClosesTheEditor() async throws {
-        let f = Fixture(rows: [.occupied("Channel EQ"), .empty], secondStripNamed: "Audio 1")
+    @Test(arguments: [false, true])
+    func aSecondStripWithTheSameNamePreservesTheMountButRefusesEditorCleanup(_ collision: Bool) async throws {
+        let f = Fixture(rows: [.occupied("Channel EQ"), .empty], secondStripNamed: collision ? "Audio 1" : "Audio 2")
         let r = await run(f, plugin: "Gain", pressing: [.occupied("Channel EQ"), .occupied("Gain")])
         #expect(r["state"] as? String == "A")
-        // The cleanup ran (the fake has no window list, so it reports what it read, not a refusal).
-        #expect(r["post_insert_editor_cleanup_reason"] == nil)
-        #expect(r["post_insert_editor_cleanup_observed"] is Bool)
+        let inverse = try #require(r["inverse"] as? [String: Any])
+        #expect(inverse["command"] as? String == "remove_plugin")
+        #expect(f.siblingNameReads.value > 0)
+        #expect(AXPluginInstanceIdentity.stripName(f.strip, runtime: f.runtime.ax) == "Audio 1")
+        if !collision {
+            #expect(r["post_insert_editor_windows_opened"] as? Int == 0)
+            #expect(r["post_insert_editor_cleanup_reason"] == nil)
+            return
+        }
+        #expect(r["post_insert_editor_cleanup_reason"] as? String == "target_not_stable")
+        #expect(try !flag(r, "post_insert_editor_cleanup_observed"))
     }
 
     @Test func aDifferentStripWithTheSameNameAtTheOrdinalLeavesTheEditorOpen() async throws {

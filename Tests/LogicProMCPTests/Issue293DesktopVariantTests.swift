@@ -11,6 +11,7 @@ import Testing
 /// this project has never observed.
 @Suite("#293 readback evidence states its Logic variant")
 struct Issue293DesktopVariantTests {
+    #if FAULT_TEST_SEAM
     @Test("the variant is part of the evidence, and desktop and Creator Studio are distinguishable")
     func evidenceCarriesTheVariant() {
         let desktop = Issue293DesktopVariantTests.evidence(variant: .desktop)
@@ -28,6 +29,7 @@ struct Issue293DesktopVariantTests {
         #expect(unknown.variant == .unknown)
         #expect(unknown.variant != .desktop)
     }
+    #endif
 
     @Test("this machine's bundle identifier resolves to desktop")
     func thisHostIsDesktop() {
@@ -37,6 +39,7 @@ struct Issue293DesktopVariantTests {
         #expect(LogicProVariant.from(bundleID: "com.apple.logic10") == .desktop)
     }
 
+    #if FAULT_TEST_SEAM
     /// Reuses the shape the provider tests already build, so this suite tests the variant record and
     /// not my guess at the surrounding types.
     /// Built from the real declarations, not from a guess at them: `MIDIRegionReference` takes a
@@ -63,4 +66,5 @@ struct Issue293DesktopVariantTests {
             calibration: nil
         )
     }
+    #endif
 }

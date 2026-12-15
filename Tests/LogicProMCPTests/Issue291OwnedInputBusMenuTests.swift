@@ -406,7 +406,9 @@ struct Issue291OwnedInputBusMenuTests {
         f.onChildrenResultRead = { node in
             if state == "final_document", probe.freshPlayReads >= 5, CFEqual(node, f.strips[0]) {
                 probe.postFreshStripReads += 1
-                if probe.postFreshStripReads == 8 {
+                // #1606: the third strip census after the fresh stopped-transport proof. Mixer
+                // discovery no longer reads strip children, so only the owned checks count here.
+                if probe.postFreshStripReads == 3 {
                     probe.finalDriftInjected = true
                     f.b.setAttribute(f.window, kAXDocumentAttribute as String, "file:///foreign.logicx")
                 }
@@ -868,7 +870,7 @@ struct Issue291OwnedInputBusMenuTests {
                     poller: StatePoller(axChannel: channel, cache: cache, runtime: .init(hasVisibleWindow: { true },
                         projectFileReader: .unavailable, keyboardFocus: { .notTextEditing })),
                     dialogPresent: { false }, supportBundleExporter: nil, sagaJournal: journal,
-                    mutationGate: gate, liveTrackNames: { [:] }, projectFileReader: .unavailable)
+                    mutationGate: gate, liveTrackNames: { [:] }, projectFileReader: .unavailable, verifiedGate: VerifiedOpGate())
                 func call(_ command: String, _ params: [String: Value]) async throws -> [String: Any] {
                     let handler = try #require(OperationHandlerRegistry.handler(tool: "logic_project", command: command))
                     #expect(LogicProServer.strictParamValidationResult(tool: "logic_project", command: command, params: params) == nil)
@@ -1732,7 +1734,7 @@ struct Issue291OwnedInputBusMenuTests {
         #expect(f.mutations.isEmpty, "Issuing physical references must not navigate or write")
         let dependencies = HandlerDependencies(router: router, cache: cache, targetRegistry: registry, poller: poller,
             dialogPresent: { false }, supportBundleExporter: nil, mutationGate: LogicMutationGate(),
-            liveTrackNames: { [0: "A", 1: "B"] }, projectFileReader: .unavailable)
+            liveTrackNames: { [0: "A", 1: "B"] }, projectFileReader: .unavailable, verifiedGate: VerifiedOpGate())
         return (dependencies, try #require(source), track, projectRef, association)
     }
 

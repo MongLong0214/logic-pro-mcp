@@ -166,6 +166,30 @@ struct Issue965RenameByteProofTests {
         f.expectNoFallbackInput()
     }
 
+    @Test func scalarRenameWritesAndVerifiesTheEntireByteLimit() throws {
+        let name = String(repeating: "x", count: 511)
+        let f = RenameByteProofFixture(initial: String(name.prefix(255)), requested: name, nameAfterSet: name)
+        let result = f.rename(["index": "0", "name": name])
+        let body = try #require(sharedJSONObject(result.message))
+        #expect(body["state"] as? String == "A")
+        #expect(body["requested"] as? String == name)
+        #expect(body["observed"] as? String == name)
+        #expect(f.events == [kAXPressAction as String, "set_name", kAXConfirmAction as String])
+        f.expectNoFallbackInput()
+    }
+
+    @Test func scalarRenameRejectsOverflowWithoutTouchingTheField() throws {
+        let name = String(repeating: "가", count: 170) + "ab"
+        let f = RenameByteProofFixture(initial: "Before", requested: name, nameAfterSet: name)
+        let result = f.rename(["index": "0", "name": name])
+        let body = try #require(sharedJSONObject(result.message))
+        #expect(body["error"] as? String == "invalid_params")
+        let attempted = try #require(body["write_attempted"] as? Bool)
+        #expect(!attempted)
+        #expect(f.events.isEmpty)
+        f.expectNoFallbackInput()
+    }
+
     @Test func byteDistinctEquivalentRenameRequiresAnActualWriteAndExactReadback() throws {
         let f = RenameByteProofFixture(
             initial: Self.oldName, requested: Self.newName, nameAfterSet: Self.newName

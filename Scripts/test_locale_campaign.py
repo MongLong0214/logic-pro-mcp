@@ -39,7 +39,7 @@ def row(role, path, **strings):
 
 
 def census(rows, locale="ko-KR"):
-    return {"host": dict(HOST, locale=locale), "menu_bar": [], "census": rows}
+    return {"host": dict(HOST, locale=locale, process="vnode-v1:" + "a" * 64), "menu_bar": [], "census": rows}
 
 
 def labels(_match="exact", **sets):
@@ -58,6 +58,16 @@ def labels(_match="exact", **sets):
 
 def write(tmp, doc):
     p = Path(tmp) / "ui-labels.json"; p.write_text(json.dumps(doc, ensure_ascii=False), encoding="utf-8"); return str(p)
+
+
+def inline_record(directory, observation, suffix="fixture"):
+    """One hand-written observation. A generated ID also needs independently bound raw evidence."""
+    surface = observation["surface"]
+    rid = f"2026-09-05-ko-KR-{surface.replace('.', '-')}-{suffix}"
+    rec = {"id": rid, "date": "2026-09-05", "host": dict(HOST, locale="ko-KR"),
+           "surface": surface, "observations": [observation]}
+    (directory / f"{rid}.json").write_text(json.dumps(rec, ensure_ascii=False), encoding="utf-8")
+    return rid
 
 
 def main():
@@ -120,14 +130,14 @@ def main():
             ("trackSoloButton", "Solo", "솔로", "솔로 설정", "contains",
              "AXButton", "AXWindow/AXButton[솔로]")):
         obs = Path(tempfile.mkdtemp())
-        rid = "2026-09-05-ko-KR-arrange-menus-census"
-        json.dump({"id": rid, "date": "2026-09-05", "host": dict(HOST, locale="ko-KR"),
-                   "observations": [{"role": ax_role, "title": text}]},
-                  open(obs / f"{rid}.json", "w", encoding="utf-8"), ensure_ascii=False)
-        json.dump(census([row(ax_role, ax_path, title=text)]), open(cpath, "w"))
-        lp = write(tmp, labels(**{label_name: (canonical, [variant])}))
+        observed = row(ax_role, ax_path, title=text)
+        surface = observed["surface"]
+        rid = inline_record(obs, observed)
+        unbound = inline_record(obs, observed, "census")
+        json.dump(census([observed]), open(cpath, "w"))
+        source_labels = labels(**{label_name: (canonical, [variant])})
+        lp = write(tmp, source_labels)
         _, _, props, _ = propose.main(cpath, lp)
-        surface = "arrange.menus" if ax_path.startswith("AXMenuBar") else "arrange.window"
         # `apply` now reads the cited record — for its DATE, which a provenance block must match —
         # so it needs the same records directory the guard checks against. It used to stamp
         # `today`, which passed only while a campaign ran on the day its census was written; the
@@ -139,7 +149,11 @@ def main():
         saved_apply, guard.OBS = guard.OBS, str(obs)
         saved_prop, propose._GUARD.OBS = propose._GUARD.OBS, str(obs)
         try:
-            propose.apply(lp, json.load(open(cpath)), props, {surface: rid})
+            refused = propose.apply(lp, json.load(open(cpath)), props, {surface: unbound})
+            case(f"{label_name}: an unbound census cannot supply even a real inline observation",
+                 refused == (0, 0) and json.load(open(lp)) == labels(mode, **{label_name: (canonical, [variant])}),
+                 refused)
+            propose.apply(write(tmp, source_labels), json.load(open(cpath)), props, {surface: rid})
         finally:
             guard.OBS = saved_apply
             propose._GUARD.OBS = saved_prop
@@ -163,15 +177,9 @@ def main():
     #     `coverage_attributes` — caught only by running a real campaign and having the guard refuse
     #     the result. A path with no integration case is a path that gets found in production.
     obs = Path(tempfile.mkdtemp())
-    rid = "2026-09-05-ko-KR-arrange-window-census"
-    json.dump({"id": rid, "date": "2026-09-05", "host": dict(HOST, locale="ko-KR"),
-               # The record carries the SAME rows the census does. `apply` asks the guard
-               # whether the cited record contains the sighting before writing a block, so
-               # a fixture whose record and census disagree is refused — correctly, and it
-               # was never a realistic pair. Raised by review 2026-09-06.
-               "observations": [{"role": "AXButton", "title": "Solo"}]},
-              open(obs / f"{rid}.json", "w", encoding="utf-8"), ensure_ascii=False)
-    json.dump(census([row("AXButton", "AXWindow/AXButton[Solo]", title="Solo")]), open(cpath, "w"))
+    observed = row("AXButton", "AXWindow/AXButton[Solo]", title="Solo")
+    rid = inline_record(obs, observed)
+    json.dump(census([observed]), open(cpath, "w"))
     lp = write(tmp, labels(soloButton=("Solo", [])))
     _, _, props, _ = propose.main(cpath, lp)
     # `apply` resolves the cited record now — for its date, and to refuse a citation that names one
@@ -393,32 +401,35 @@ def main():
 
     # 8b. A generated record carries what check-canon-citations demands of a record joining the tree:
     # a citation (with its value) for each string Apple ships, and one absence proof for the rest.
-    # The strings come from the committed ko-KR census record so the cited value is one the pinned
-    # canon holds; the absent one is a string no corpus can hold.
-    # The newest one: a ko-KR campaign replaces the record under a new date (#1695 found the fixed name).
-    committed = json.load(open(sorted((HERE.parent / "docs" / "observations")
-                                      .glob("*-ko-KR-mixer-channel_strips-census.json"))[-1], encoding="utf-8"))
+    # Read the pinned ledger directly. A newer capture can supersede the
+    # unsuffixed file on the same day, and old records predate citations.
+    canon = records._load_canon()
+    shipped = next(text for (source, locale, text), (exact, _) in canon.load_presence_ledger().items()
+                   if locale == "ko" and exact == canon.SHIPS and not text.isascii() and text.isalpha()
+                   and (locale, canon.short_digest(text)) in canon.load_value_index(source))
     gspec_ = importlib.util.spec_from_file_location("canon_groups_for_test", HERE / "canon_groups.py")
     groups_ = importlib.util.module_from_spec(gspec_); gspec_.loader.exec_module(groups_)
-    shipped = groups_.expand(committed)[0]
     absent_text = "Spur-zzq 4711 Fixture Track"
-    json.dump(census([row("AXMenuItem", "AXMenuBar/AXMenuBarItem[a]/AXMenu/AXMenuItem[x]", title=shipped["value"]),
-                      row("AXMenuItem", "AXMenuBar/AXMenuBarItem[a]/AXMenu/AXMenuItem[y]", title=absent_text)]),
-              open(cpath, "w"))
+    observed = census([row("AXMenuItem", "AXMenuBar/AXMenuBarItem[a]/AXMenu/AXMenuItem[x]", title=shipped),
+                       row("AXMenuItem", "AXMenuBar/AXMenuBarItem[a]/AXMenu/AXMenuItem[y]", title=absent_text)])
+    observed["census"].append(dict(surface="arrange.window", role="AXWindow", path="AXWindow", identifier="project"))
     gspec = importlib.util.spec_from_file_location("canon_guard_for_records", HERE / "check-canon-citations.py")
     canon_guard = importlib.util.module_from_spec(gspec); gspec.loader.exec_module(canon_guard)
 
     def guard_failures(mutate=None):
         out_repo = tempfile.mkdtemp()
+        Path(out_repo, ".git").mkdir()
+        records._module("census_evidence").retain_live_menu(out_repo, observed)
+        Path(cpath).write_text(json.dumps(observed), encoding="utf-8")
         saved = records.canon_blocks
         if mutate:
             records.canon_blocks = mutate
         try:
-            rc = records.main(cpath, out_repo, True, "2026-11-17")
+            rc = records.main(cpath, out_repo, True)
         finally:
             records.canon_blocks = saved
         found = []
-        path = Path(out_repo) / "docs" / "observations" / "2026-11-17-ko-KR-arrange-menus-census.json"
+        path = Path(out_repo) / "docs" / "observations" / f"{observed['capture']['date']}-ko-KR-arrange-menus-census.json"
         if rc != 0 or not path.exists():
             return rc, ["record not written"], None
         canon_guard.check_record(str(path), found, set(), canon_guard.canon.load_manifest())
@@ -427,7 +438,7 @@ def main():
     rc, found, rec = guard_failures()
     case("a generated census record passes check-canon-citations", rc == 0 and not found, (rc, found[:3]))
     case("it cites the shipped string and proves the other absent",
-         rec and [c["value"] for c in groups_.expand(rec)] == [shipped["value"]]
+         rec and [c["value"] for c in groups_.expand(rec)] == [shipped]
          and rec["canon_absent"][0]["strings"] == [absent_text], rec and (rec.get("canon_groups"), rec.get("canon_absent")))
     # MUTANT: drop the citation emission. The record must then be refused, or the case above proves nothing.
     rc, found, _ = guard_failures(lambda strings, loc, canon: ({}, [], []))
@@ -577,12 +588,7 @@ def main():
     # The census row sits in a WINDOW, so its surface is `arrange.window` — mapping only
     # `arrange.menus` made `apply` skip this label before the line under test, and the case passed
     # while the mutation it exists to catch changed nothing.
-    json.dump({"id": "2026-09-05-ko-KR-arrange-window-census", "date": "2026-09-05",
-               "host": dict(HOST, locale="ko-KR"), "surface": "arrange.window",
-               "observations": [{"role": "AXButton", "title": "솔로",
-                                 "path": "AXWindow[Other]/AXButton[Solo]"}]},
-              open(obs_cp / "2026-09-05-ko-KR-arrange-window-census.json", "w", encoding="utf-8"),
-              ensure_ascii=False)
+    rid_cp = inline_record(obs_cp, json.load(open(cpath))["census"][0])
     doc_cp = labels(trackSoloButton=("솔로", []))
     doc_cp["labels"]["trackSoloButton"]["roles"] = ["AXButton"]
     doc_cp["labels"]["trackSoloButton"]["coverage_paths"] = {"ko-KR": "AXWindow[Target]"}
@@ -592,7 +598,7 @@ def main():
     try:
         assert props_cp.get("trackSoloButton"), "the fixture must propose, or apply never runs"
         _, n_cov_cp = propose.apply(lp_cp, json.load(open(cpath)), props_cp,
-                                    {"arrange.window": "2026-09-05-ko-KR-arrange-window-census"})
+                                    {"arrange.window": rid_cp})
     finally:
         propose._GUARD.OBS = saved_cp
     # A canonical that is ALSO listed as a variant takes the provenance branch, so the coverage
@@ -605,7 +611,7 @@ def main():
     saved_b, propose._GUARD.OBS = propose._GUARD.OBS, str(obs_cp)
     try:
         n_prov_both, _ = propose.apply(lp_both, json.load(open(cpath)), props_both,
-                                       {"arrange.window": "2026-09-05-ko-KR-arrange-window-census"})
+                                       {"arrange.window": rid_cp})
     finally:
         propose._GUARD.OBS = saved_b
     case("a canonical listed as a variant is not held to the coverage path",
@@ -642,6 +648,46 @@ def main():
     # `Export` would be paired with `挿入` and the reading would be confidently wrong.
     target3 = [mi(B + "AXMenuItem[A]", "バウンス"), mi(B + "AXGroup/AXMenuItem[X]", "挿入"),
                mi(B + "AXMenuItem[B]", "書き出す")]
+    # A second capture on the same build may be a different walk. Retain the
+    # main menu for alignment and never pair two panels opened by different steps.
+    holds = load("decision_inputs", "locale_holds.py")
+    evidence = records._module("census_evidence")
+    with tempfile.TemporaryDirectory() as folder:
+        root = Path(folder)
+        (root / "evidence").mkdir()
+        english = dict(HOST, locale="en-US", process="a" * 64)
+        release = {k: english[k] for k in ("version", "build")}
+
+        def reference(day, kind, reading):
+            surface = reading["surface"]
+            suffix = "-navigated" if kind == "navigation" else ""
+            rid = f"{day}-en-US-{surface.replace('.', '-')}{suffix}-census"
+            rel = f"evidence/{day}-en-US-{kind}.census.jsonl"
+            raw = dict(host=english, menu_bar=[], kind=kind, census=[reading])
+            record = dict(id=rid, date=day, schema=3, host=english, surface=surface, evidence=[rel],
+                          observations=records.observations(surface, [reading]))
+            (root / rel).write_text(evidence.dumps(raw))
+            (root / (rid + ".json")).write_text(json.dumps(record))
+
+        reference("2026-11-17", "navigation-free", base3[-1])
+        panel = row("AXButton", "AXWindow/AXButton", title="Export", surface="project.lifecycle", step="save_as")
+        reference("2026-11-18", "navigation", panel)
+        before = {}
+        walks = holds.references(root, "ja-JP", release, before)["en-US"]
+        case("menu and panel both reach role narrowing", {d["kind"] for d in walks} == {"navigation-free", "navigation"}, walks)
+        base = census([item for walk in walks for item in walk["census"]], "en-US")
+        target = census([dict(panel, step="import_midi_file", title="wrong"), target3[-1]], "ja-JP")
+        found, _, _, stats = align.candidates(base, target, labels(exportMenuItem=("Export", []))["labels"],
+                                              per_walk=True)
+        case("an English panel cannot hide or impersonate the matching English menu",
+             stats["pairs"] == 1 and found["exportMenuItem"]["target"] == "書き出す", (found, stats))
+        original = {file.name for file in root.glob("*-census.json")}
+        reference("2026-11-19", "navigation-free", dict(base3[-1], title="Replaced"))
+        after = {}
+        holds.references(root, "ja-JP", release, after, available=original)
+        case("an English retry invalidates a dependent decision", holds.decision_digest({}, "ja-JP", release, before)
+             != holds.decision_digest({}, "ja-JP", release, after), (before, after))
+
     props, amb, _cont, stats = pair(base3, target3, dict(exportMenuItem=("Export", [])))
     case("an inserted target row does not shift the pairing after it",
          (props.get("exportMenuItem") or {}).get("target") == "書き出す", (props, stats))
@@ -717,6 +763,24 @@ def main():
                        dict(bounceMenuItem=("Bounce", [])),
                        evidence_scope={"surfaces": ["arrange.menus"], "reason": "r"})
     case("a scoped candidate says so", props["bounceMenuItem"]["scoped"] is True, props)
+
+    # Both ends must identify the named control even if the structural paths align.
+    panel = dict(stemExportDismissButton=("Cancel", []))
+    scope = {"surfaces": ["project.export"], "path_contains": "AXButton{CancelButton}",
+             "attribute": "title", "reason": "The export panel's Cancel title"}
+    cancel = row("AXButton", "AXWindow/AXButton{CancelButton}", surface="project.export", title="Cancel")
+    translated = dict(cancel, title="キャンセル")
+    props, _, _, _ = pair([cancel], [dict(translated, surface="project.lifecycle")], panel, roles=["AXButton"],
+                          evidence_scope={"surfaces": ["project.export"], "reason": "Only within export"})
+    case("a surface-only scope also binds the translation", not props, props)
+    for reason, base_row, target_row, wanted in (
+            ("same panel and attribute", cancel, translated, True),
+            ("target from a different panel", cancel, dict(translated, surface="project.lifecycle"), False),
+            ("two descriptions instead of titles", dict(cancel, title=None, description="Cancel"),
+             dict(translated, title=None, description="キャンセル"), False)):
+        props, _, _, _ = pair([base_row], [target_row], panel, roles=["AXButton"], evidence_scope=scope)
+        case("alignment checks both observations: " + reason,
+             (props.get("stemExportDismissButton") or {}).get("target") == ("キャンセル" if wanted else None), props)
 
     if failures:
         for f in failures: print(f"FAIL {f}")

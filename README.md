@@ -4,7 +4,7 @@ A local [Model Context Protocol](https://modelcontextprotocol.io) server that le
 
 <p align="center">
   <a href="https://claude.com/contact-sales/claude-for-oss"><img src="https://img.shields.io/badge/Claude_for_Open_Source-Selected-D97757.svg?style=flat-square&logo=anthropic&logoColor=white" alt="Claude for Open Source — Selected" /></a>
-  <img src="https://img.shields.io/badge/published_stable-v3.20.3-blue.svg?style=flat-square" />
+  <img src="https://img.shields.io/badge/published_stable-v3.21.0-blue.svg?style=flat-square" />
 </p>
 
 <p align="center">
@@ -12,7 +12,7 @@ A local [Model Context Protocol](https://modelcontextprotocol.io) server that le
   <br /><sub>A real Claude Code session, live on Logic Pro 13.0 with v3.19.0, at 1.0x. Click for the <a href="docs/media/logic-pro-mcp-demo.mp4">2 min film with sound</a>.</sub>
 </p>
 
-[Install](#install) · [Register a client](#register-with-an-mcp-client) · [Permissions](#permissions) · [Tools](#tools-and-operations) · [Safety model](#safety-model) · [What changed in 3.20.3](#what-changed-in-3203) · [Demo](docs/media/logic-pro-mcp-demo.mp4)
+[Install](#install) · [Register a client](#register-with-an-mcp-client) · [Permissions](#permissions) · [Tools](#tools-and-operations) · [Safety model](#safety-model) · [What changed in 3.21.0](#what-changed-in-3210) · [Demo](docs/media/logic-pro-mcp-demo.mp4)
 
 > ### 🏆 Selected for Anthropic's [Claude for Open Source](https://claude.com/contact-sales/claude-for-oss) program
 > Logic Pro MCP has been **officially selected for Anthropic's Claude for Open Source program** — recognition from the makers of Claude that this project is open-source work worth supporting. This server is built with Claude, for Claude-powered agents — and is now officially supported by the program.
@@ -21,17 +21,17 @@ A local [Model Context Protocol](https://modelcontextprotocol.io) server that le
 
 | Item | Value |
 |------|-------|
-| Server version | 3.20.3 (`ServerConfig.serverVersion`) |
-| Release state | **Current published stable**: [`v3.20.3`](https://github.com/MongLong0214/logic-pro-mcp/releases/tag/v3.20.3) (Homebrew, MCP registry, GitHub) |
+| Server version | 3.21.0 (`ServerConfig.serverVersion`) |
+| Release state | **Current published stable**: [`v3.21.0`](https://github.com/MongLong0214/logic-pro-mcp/releases/tag/v3.21.0) (Homebrew, MCP registry, GitHub) |
 | Logic Pro | Desktop Logic Pro (`com.apple.logic10`). The current version is declared once, in `AXLocalePolicy.currentLogicVersion`, and `LogicProSupport.latestValidatedLogicVersion` is derived from it (Logic 13.0 build 7801 is what `docs/canon/MANIFEST.json` pins today); the supported floor is 12.0.1 (`minimumSupportedLogicVersion`), best effort. Apple Creator Studio's Logic Pro is recognized, not supported |
 | macOS | 14 or later (`Package.swift`: `.macOS(.v14)`) |
 | Architecture | Release package is universal (`arm64` and `x86_64`, `LogicProMCP-macOS-universal.tar.gz`) |
 | Source build | Swift 6 toolchain (`swift-tools-version: 6.0`) |
-| Surface | All 10 tools, 19 resources, 12 templates; 140 registered operations |
+| Surface | All 10 tools, 19 resources, 12 templates; 147 registered operations |
 | Read resources | 19 static resources: health, transport, Tempo List, tracks, mixer, markers, project info/audit/cleanup plan, MIDI ports, MCU state, library inventory, stock plugins and instruments, Session Players, workflow skills |
 | Resource templates | 12 templates: operation catalog, per-track, region, mixer strip, plug-in and instrument lookup/search, Session Player, session plan, workflow lookup/search |
 
-`v3.20.3` is the current published stable on Homebrew, the MCP registry and GitHub. The Formula and `server.json` name it, and the installer URLs below pin it. The 3.20.3 installer line is also in [docs/SETUP.md](docs/SETUP.md).
+`v3.21.0` is the current published stable on Homebrew, the MCP registry and GitHub. The Formula and `server.json` name it, and the installer URLs below pin it. The 3.21.0 installer line is also in [docs/SETUP.md](docs/SETUP.md).
 
 ## Install
 
@@ -47,14 +47,14 @@ The Formula pins the release tarball URL and its SHA256. Upgrade with `brew upda
 
 ### MCP registry
 
-`server.json` publishes this server's metadata as `io.github.MongLong0214/logic-pro-mcp`. The record names the published registry release (`v3.20.3`), the same release the Formula names. The record is metadata-only: it points at the Homebrew install above and the GitHub release, and does not install anything itself.
+`server.json` publishes this server's metadata as `io.github.MongLong0214/logic-pro-mcp`. The record names the published registry release (`v3.21.0`), the same release the Formula names. The record is metadata-only: it points at the Homebrew install above and the GitHub release, and does not install anything itself.
 
 ### Pinned shell installer
 
 The installer is fail-closed: it refuses to run without an explicit `LOGIC_PRO_MCP_SHA256` archive pin. It verifies the downloaded `LogicProMCP-macOS-universal.tar.gz` archive before extraction. Copy the pin from the LogicProMCP-macOS-universal.tar.gz SHA256SUMS entry of the release:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/MongLong0214/logic-pro-mcp/v3.20.3/Scripts/install.sh -o install.sh
+curl -fsSL https://raw.githubusercontent.com/MongLong0214/logic-pro-mcp/v3.21.0/Scripts/install.sh -o install.sh
 # inspect install.sh, then:
 LOGIC_PRO_MCP_SHA256=<paste the SHA256SUMS entry for the universal archive> bash install.sh
 ```
@@ -63,10 +63,24 @@ To accept fetching the checksum from the same release as the archive, opt in exp
 
 ```bash
 LOGIC_PRO_MCP_ALLOW_SAME_ORIGIN=1 \
-bash <(curl -fsSL https://raw.githubusercontent.com/MongLong0214/logic-pro-mcp/v3.20.3/Scripts/install.sh)
+bash <(curl -fsSL https://raw.githubusercontent.com/MongLong0214/logic-pro-mcp/v3.21.0/Scripts/install.sh)
 ```
 
 By default the installer also registers the server with Claude Code and fails if the `claude` CLI is missing; set `LOGIC_PRO_MCP_REGISTER_CLAUDE=0` to skip that. See [SECURITY.md](SECURITY.md#installer-trust-model) for the trust tiers.
+
+### Verify the downloaded release
+
+Use a trusted checkout that contains the release tag. Set `VERSION` to the release tag (including the `v`) and `TAG_OBJECT` to its full annotated tag object ID from an independent trusted source. The commit ID and an adjacent checksum cannot substitute for this pin.
+
+```bash
+work=$(mktemp -d)
+gh release download "$VERSION" --repo MongLong0214/logic-pro-mcp --dir "$work/assets"
+git --no-replace-objects cat-file tag "$TAG_OBJECT" > "$work/tag"
+python3 Scripts/release-verify-candidate.py public --version "$VERSION" \
+  --tag-object "$TAG_OBJECT" --tag-file "$work/tag" --directory "$work/assets"
+```
+
+The verifier reconstructs the ordered release manifest, checks its digest against the pinned tag and compares the executable inside each package with the standalone download. It runs no downloaded code. This verifies the published bytes. It does not authenticate the tag author or independently prove any live test result.
 
 ### Build from source
 
@@ -195,21 +209,21 @@ Ten tools, each taking `{command, params}`. The operation names come from `Opera
 | Tool | Operations | Area |
 |------|-----------:|------|
 | `logic_transport` | 15 | play, stop, record, pause, rewind, fast forward, continuous wind, cycle, metronome, count-in, autopunch, tempo, locate |
-| `logic_tracks` | 20 | create (audio, instrument, drummer, external MIDI), select, rename, delete, duplicate, mute, solo, arm, automation, instrument, `record_sequence`, library scan and path resolution |
-| `logic_mixer` | 16 | volume, pan, master volume, plug-in insert/parameter, verified output, input-bus and Send routing |
-| `logic_plugins` | 8 | verified inventory, host parameter manifest, verified parameter read/write, Channel EQ, parameter-change planning |
+| `logic_tracks` | 22 | create (audio, instrument, drummer, external MIDI), select, rename, delete, duplicate, mute, solo, arm, input monitoring, track stacks, sort, automation, instrument, `record_sequence`, library scan and path resolution |
+| `logic_mixer` | 17 | volume, pan, master volume, plug-in insert/remove/parameter, verified output, input-bus and Send routing |
+| `logic_plugins` | 9 | verified inventory, host parameter manifest, verified parameter read/write, insert bypass, Channel EQ, parameter-change planning |
 | `logic_midi` | 19 | notes, chords, CC, program change, pitch bend, aftertouch, SysEx, MMC, sequence playback, file import, track export, note reads, virtual ports |
-| `logic_edit` | 15 | undo, redo, cut, copy, paste, delete, select all, split, join, quantize, bounce in place, normalize, duplicate |
+| `logic_edit` | 16 | undo, redo, cut, copy, paste, delete, select all, split, join, quantize, bounce in place, normalize, duplicate, region rename |
 | `logic_navigate` | 9 | go to bar or marker, marker capture/create/rename/delete, zoom, view toggle |
 | `logic_project` | 19 | new, open, save, save as, close, launch, quit, regions, session inspection and repair, audit, cleanup, guarded export plan/run/resume |
 | `logic_audio` | 4 | read-only audio-file analysis, spectrum, EQ recommendation, spectrum comparison |
-| `logic_system` | 15 | health, permissions, cache refresh, traces, support bundle, help, Saga preflight/execute/status/cancel, key-command and control-surface setup |
+| `logic_system` | 17 | health, permissions, cache refresh, traces, support bundle, help, open-dialog read and answer, Saga preflight/execute/status/cancel, key-command and control-surface setup |
 
 Resources and templates are listed in [docs/API.md](docs/API.md) (all 10 tools, 19 resources, 12 templates, the Honest Contract and verified apply-back).
 
 ### What is live-qualified on Logic Pro 13.0
 
-The live gate credits an operation only if the real handler ran, an independent readback was compared, and (for a write) the restore was read back. On Logic Pro 13.0 (build 7801), 127 of the 144 operations are **not** qualified; nothing on that list is reported as qualified. The list, with the reason for each, is [docs/qualification/NOT_QUALIFIED_ON_LOGIC13.md](docs/qualification/NOT_QUALIFIED_ON_LOGIC13.md), generated from [docs/qualification/not-qualified-logic13.json](docs/qualification/not-qualified-logic13.json).
+The live gate credits an operation only if the real handler ran, an independent readback was compared, and (for a write) the restore was read back. On Logic Pro 13.0 (build 7801), 130 of the 147 operations are **not** qualified; nothing on that list is reported as qualified. The list, with the reason for each, is [docs/qualification/NOT_QUALIFIED_ON_LOGIC13.md](docs/qualification/NOT_QUALIFIED_ON_LOGIC13.md), generated from [docs/qualification/not-qualified-logic13.json](docs/qualification/not-qualified-logic13.json).
 
 The 17 operations not on the list are: transport play, stop, pause, tempo, cycle, metronome, count-in and `goto_position`; `navigate.goto_bar`; track rename, mute, solo and arm; mixer volume and pan; `midi.list_ports`; and `system.export_support_bundle`. Everything else is listed as not qualified, for reasons such as: the readback is fetched but never compared (read-only analysis and inspection), only a zero-write probe has run (project lifecycle, export, track creation, Saga execution, record), a recipe is refused because Logic 13 behaves differently (undo/redo, marker operations, track select, rewind/fast-forward), or setup needs an owner decision. `project.bounce` and `transport.set_cycle_range` are unsupported by contract. Evidence from earlier Logic versions does not carry over to 13.0.
 
@@ -229,7 +243,7 @@ Contract detail: [docs/API.md](docs/API.md) and [docs/COMMAND-PARAMETERS.md](doc
 
 The server tracks ten Logic UI languages: `en-US`, `ko-KR`, `ja-JP`, `de-DE`, `es-ES`, `fr-FR`, `it-IT`, `pt-BR`, `zh-CN`, `zh-TW`. UI-string matching lives in [docs/locale/ui-labels.json](docs/locale/ui-labels.json), the canon every locale-sensitive locator derives from. Each label records, per locale, whether it was `measured` from a live Logic window or `derived` from Apple's own string tables.
 
-Live measurement on Logic Pro 13.0 is in progress (PR #1590 adds the Logic version axis and `ko-KR`). Until it lands, the committed live evidence on 13.0 is bounded read-only `ko-KR` evidence, and the other locales currently rely on canon-derived labels: Apple's own string for that key, a strong signal but not a live observation. The roadmap ([docs/roadmap/README.md](docs/roadmap/README.md)) tracks per-feature locale campaigns.
+On Logic Pro 13.0, between 130 (`pt-BR`) and 178 (`ko-KR`) of the 284 labels are measured live in each locale; the rest are canon-derived labels: Apple's own string for that key, a strong signal but not a live observation. Track rename limits were measured in all ten locales (#1831). The roadmap ([docs/roadmap/README.md](docs/roadmap/README.md)) tracks per-feature locale campaigns.
 
 ## Troubleshooting
 
@@ -251,18 +265,46 @@ The package exposes the `LogicProMCP` target as the library product `LogicProMCP
 .product(name: "LogicProMCPKit", package: "logic-pro-mcp")
 ```
 
-<!-- release-notes:begin 3.20.3 -->
-## What changed in 3.20.3
+<!-- release-notes:begin 3.21.0 -->
+## What changed in 3.21.0
 
-Compared with v3.20.2. The full per-change list, with every stated limit, is in [CHANGELOG.md](CHANGELOG.md).
+Compared with v3.20.3. The full per-change list, with every stated limit, is in [CHANGELOG.md](CHANGELOG.md).
 
-3.20.3 stops the Control Bar census and the Mixer area search from walking table rows, which made `logic://transport/state` time out with Logic's Browser open (26.7 s before, 0.22–0.71 s after), names every census refusal, exits the server when its client goes away and makes key commands work under non-ASCII input sources such as 2-Set Korean; #1565 is not confirmed fixed for its reporter, whose Browser was closed, so their large subtree may be elsewhere.
+Verified on: Logic Pro 13.0 (build 7801), release qualification of the tagged build on one Mac. Not verified: Logic Pro 12.x (12.4 not run); Logic Pro in Apple Creator Studio.
 
-- `logic://transport/state` and tempo reads, and the background Mixer read, no longer stall on a large table in Logic's window (#1565).
-- `read_timing.ax_walks` names why a census pass stopped (`abort`: attribute, AX status or malformed shape, role, subrole, depth, step), and `LogicProMCP --probe-control-bar-census` runs each Control Bar census pass once, read-only, and prints where it stopped with the element's path.
-- `tracks.mute` and `tracks.solo` now work while an input source that is not ASCII-capable, such as 2-Set Korean, is selected.
-- When every channel fails, the reply's `hint` now comes from the channel that actually tried.
-- The server now exits when its client goes away (#1565).
+- Every tool now carries a title and behaviour annotations (read-only, destructive, idempotent) derived from the command registry (#1689).
+- `logic_tracks rename` accepts names through 511 UTF-8 bytes in all ten interface languages: 511 ASCII characters, or 170 three-byte Hangul or Han characters plus one ASCII character.
+- MIDI input contracts (#1692): `send_chord` takes 1–128 notes, `duration_ms` accepts 0, `send_pitch_bend` accepts `signed_value`, and every note-on a chord sent gets its note-off on failure or cancellation.
+- `logic_transport` adds `rewind_continuous` and `fast_forward_continuous`, ended by a verified `stop` (#1692).
+- `logic_edit duplicate` takes `scope`: `selection` (default) or `all_regions`, which first verifies that the whole arrangement is in view and then checks each copy (#1692).
+- `logic_edit rename_region` renames a region addressed by track and start bar, verified on the edited element (#1588).
+- Track stacks: read, create and flatten folder and summing stacks, with membership re-read after every write (#1687).
+- `logic_tracks set_input_monitoring` sets one track's input monitoring and verifies it from the track header, reporting any other track Logic changed (#1693).
+- `remove_plugin` empties one occupied Audio FX slot and is the verified inverse of `insert_plugin`.
+- `set_bypass_verified` bypasses one exact insert on one exact strip, verified by readback (#1694).
+- `get_param_verified` reads Tape Delay, Overdrive, ChromaVerb, Space Designer, Stereo Delay and Compressor Mix parameters from occupied inserts (#1430, #299).
+- `insert_plugin` resolves the channel configuration (Mono, Stereo, Mono->Stereo) through the locale label sets (#1708), closes editors on strips whose name is not unique (#1713), and Sample Delay inserts no longer roll back (#1417).
+- The Mixer reports each strip's pan mode: pan or balance, stereo pan, or binaural (#1571).
+- `logic_system dialog_state` and `dialog_respond` read and answer the exact open dialog.
+- The System Overload alert is named in all ten interface languages, and writes go ahead once it is dismissed (#1602).
+- Bounce to PCM takes an explicit format and checks it against the exported file header (#1695).
+- Metronome and Cycle toggles try the MCU control surface before a foreground key command and verify the observed toggle.
+- Routing writes refuse split bus or receiver identities, conflicting Aux inputs and stale Aux ownership before approving a send or reusing a bus (#291, #967).
+- `set_volume` is faster: header reads are batched and reused while unchanged, fader steps use the read taken after each step, and background polling yields to user operations (#1606).
+- Document reads no longer relaunch a Logic that was quit (#1705).
+- A Linux listing build serves the macOS server's exact tool catalog for directory inspection, with `glama.json` (#1690).
+- Downloaded release packages are verified against a pinned tag object (#816), and every signed release slice is checked against its designated requirement (#1655).
+- The offline bounce verifier checks complete render sets, note removal, part isolation, PCM integrity and restoration of the working copy (#1755).
+- The experimental [score rebuild command](docs/score-rebuild.md) prepares editable instrumental parts and Sampler banks from a local mix, aligned WAV stems and optional MIDI.
+- Reusable instrument models generate fresh 24-bit samples and a two-layer Sampler fixture from bounded parameters.
+- Offline package checks create separate Logic project revisions and verify asset hashes, strip identity, Sampler diagnostics and reopen evidence (#1754).
+- The offline score tools estimate a conductor map from aligned local audio and an existing Logic MIDI export.
+- A local WAV validator checks the full mix and instrument files before score alignment.
+- The Swift library adds [instrumental scoring](docs/score-measure.md) for a fixed mix, stems and bar map (#1750).
+- Claude Desktop is a supported client (#1655, #1596).
+- Release binaries are signed with the project's own code-signing certificate under the fixed identifier `com.monglong0214.logic-pro-mcp`, with the hardened runtime and the Apple Events entitlement, so the designated requirement is the same for every release and, for the `.mcpb` install, whose folder …
+- `LogicProMCP --request-permissions` shows the macOS prompts for Accessibility, event posting and Automation of Logic Pro and System Events, then prints the result.
+- An idle server with Logic Pro closed no longer spawns any process (#1683).
 <!-- release-notes:end -->
 
 ## Known limitations

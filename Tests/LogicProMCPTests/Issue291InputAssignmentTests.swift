@@ -328,7 +328,7 @@ struct Issue291InputAssignmentTests {
         let reference = try #require(target)
         let dependencies = HandlerDependencies(router: router, cache: cache, targetRegistry: registry, poller: poller,
             dialogPresent: { false }, supportBundleExporter: nil, mutationGate: LogicMutationGate(),
-            liveTrackNames: { [0: "A", 1: "B"] }, projectFileReader: .unavailable)
+            liveTrackNames: { [0: "A", 1: "B"] }, projectFileReader: .unavailable, verifiedGate: VerifiedOpGate())
         let params: [String: Value] = ["target_ref": .string(reference),
             "destination": .object(["kind": "bus", "number": .int(1)]),
             "expected_current": .object(["kind": "bus", "number": .int(256)]), "replace_existing": .bool(true)]

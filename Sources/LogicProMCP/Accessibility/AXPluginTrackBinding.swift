@@ -12,6 +12,7 @@ enum AXPluginTrackBinding {
         let trackIndex: Int
         let trackName: String
         let mixerStripIndex: Int
+        let ambiguousEditorTitle: Bool
         let window: AXUIElement
         let header: AXUIElement
         /// The acquired Mixer surface. A floating and embedded Mixer can expose different AX
@@ -62,6 +63,16 @@ enum AXPluginTrackBinding {
             onRefusal?("arrange_name_ambiguous"); return nil
         }
 
+        // A host that normalizes an editor title can make another track's
+        // window look byte-identical to ours. Use loose equality only to
+        // detect such collisions, never to select a strip.
+        let title = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        func collides(_ other: String) -> Bool {
+            !other.utf8.elementsEqual(name.utf8)
+                && other.trimmingCharacters(in: .whitespacesAndNewlines) == title
+        }
+        var ambiguousTitle = headerNames.contains(where: collides)
+
         // Reuse the existing noting seam so legacy role reads in stripEnumeration cannot turn
         // an AX failure into an absent sibling and thereby hide a duplicate target name.
         let failures = AXPluginInstanceIdentity.FailedReads()
@@ -82,9 +93,11 @@ enum AXPluginTrackBinding {
                 return nil
             }
             if stripName.utf8.elementsEqual(name.utf8) { matching.append((index, strip)) }
+            if collides(stripName) { ambiguousTitle = true }
         }
         guard matching.count == 1 else { onRefusal?("strip_name_not_unique"); return nil }
         return Binding(trackIndex: track, trackName: name, mixerStripIndex: matching[0].0,
+                       ambiguousEditorTitle: ambiguousTitle,
                        window: window, header: headers[track], mixer: mixer, strip: matching[0].1)
     }
 
@@ -134,9 +147,12 @@ enum AXPluginTrackBinding {
 
     /// Re-resolve uniquely at use time. The same strip may move, but a replacement at the old
     /// ordinal (even with the same name) is not the acquired target.
-    static func isStable(_ original: Binding, runtime: AXLogicProElements.Runtime) -> Bool {
+    static func isStable(
+        _ original: Binding, requiringEditorIdentity: Bool = false, runtime: AXLogicProElements.Runtime
+    ) -> Bool {
         guard let fresh = resolve(track: original.trackIndex, mixer: original.mixer, runtime: runtime),
               fresh.trackName.utf8.elementsEqual(original.trackName.utf8),
+              !requiringEditorIdentity || (!original.ambiguousEditorTitle && !fresh.ambiguousEditorTitle),
               CFEqual(fresh.window, original.window),
               CFEqual(fresh.header, original.header), CFEqual(fresh.strip, original.strip) else { return false }
         return true
@@ -181,18 +197,16 @@ enum AXPluginTrackBinding {
         timeoutMs: Int = 1_200, intervalMs: Int = 100
     ) async -> Bool {
         guard timeoutMs > 0, intervalMs > 0 else { return false }
-        let clock = ContinuousClock()
-        let deadline = clock.now.advanced(by: .milliseconds(timeoutMs))
-        while !Task.isCancelled, clock.now < deadline {
+        var settle = SettleBudget(timeoutMs: timeoutMs, intervalMs: intervalMs)
+        repeat {
+            guard !Task.isCancelled else { return false }
             if isStable(original, runtime: runtime) { return !Task.isCancelled }
-            let remaining = clock.now.duration(to: deadline)
-            guard remaining > .zero else { return false }
+            guard settle.another() else { return false }
             do {
-                try await Task.sleep(for: min(remaining, .milliseconds(intervalMs)))
+                try await Task.sleep(for: .milliseconds(intervalMs))
             } catch {
                 return false
             }
-        }
-        return false
+        } while true
     }
 }

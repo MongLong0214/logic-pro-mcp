@@ -122,6 +122,9 @@ enum ControlsViewParameterEnumerator {
     static func enumerate(
         in editorWindow: AXUIElement,
         buildFingerprint: String,
+        expectedWindowTitle: String? = nil,
+        exactPluginName: String? = nil,
+        expectedTable: AXUIElement? = nil,
         runtime: AXHelpers.Runtime = .production
     ) -> Result? {
         let trimmedBuildFingerprint = buildFingerprint.trimmingCharacters(
@@ -130,10 +133,11 @@ enum ControlsViewParameterEnumerator {
         guard !trimmedBuildFingerprint.isEmpty,
               role(of: editorWindow, runtime: runtime) == (kAXWindowRole as String),
               let identityEvidence = identityEvidence(
-                  for: editorWindow,
-                  runtime: runtime
+                  for: editorWindow, expectedWindowTitle: expectedWindowTitle,
+                  exactPluginName: exactPluginName, runtime: runtime
               ),
               let table = controlsTable(in: editorWindow, runtime: runtime),
+              expectedTable.map({ CFEqual(table, $0) }) ?? true,
               let rows = rows(in: table, runtime: runtime),
               controlsViewStateIsBound(rows: rows, runtime: runtime) else {
             return nil
@@ -145,7 +149,9 @@ enum ControlsViewParameterEnumerator {
         var observedRowStructures: [PhysicalRowStructure] = []
         var observedCells: [AXUIElement] = []
         var observedLabels: [AXUIElement] = []
-        var observedControls: [AXUIElement] = []
+        guard var ownership = ControlsViewBooleanParameterWriter.ControlOwnership(
+            in: editorWindow, runtime: runtime
+        ) else { return nil }
 
         for (rowIndex, row) in rows.enumerated() {
             // A failed AXValue read for a label has neither established an
@@ -172,12 +178,7 @@ enum ControlsViewParameterEnumerator {
                 observedLabels.append(label)
             }
             for control in rowRead.controls {
-                guard !observedControls.contains(where: {
-                    CFEqual($0, control.element)
-                }) else {
-                    return nil
-                }
-                observedControls.append(control.element)
+                guard ownership.record(control.element) else { return nil }
             }
 
             let classification: RowClassification
@@ -349,33 +350,9 @@ enum ControlsViewParameterEnumerator {
         in table: AXUIElement,
         runtime: AXHelpers.Runtime
     ) -> [AXUIElement]? {
-        let candidates: [AXUIElement]
-        switch AXHelpers.getAXUIElementArrayRead(
-            table,
-            kAXRowsAttribute as String,
-            runtime: runtime
-        ) {
-        case .success(.elements(let rows)):
-            candidates = rows
-        case .success(.absent):
-            // AXChildren is an alternate table representation only when every
-            // direct child proves to be an AXRow. It is never a general child
-            // fallback for an unrelated table.
-            switch AXHelpers.childrenResult(table, runtime: runtime) {
-            case .success(let children):
-                candidates = children
-            case .failure:
-                return nil
-            }
-        case .success(.malformed), .failure:
-            return nil
-        }
-        guard !candidates.isEmpty,
-              candidates.allSatisfy({
-                  role(of: $0, runtime: runtime) == (kAXRowRole as String)
-              }) else {
-            return nil
-        }
+        guard case let .success(candidates) = ControlsViewBooleanParameterWriter.controlsRows(
+            in: table, runtime: runtime
+        ), !candidates.isEmpty else { return nil }
         for (index, candidate) in candidates.enumerated() {
             guard !candidates[..<index].contains(where: {
                 CFEqual($0, candidate)
@@ -696,6 +673,8 @@ enum ControlsViewParameterEnumerator {
 
     private static func identityEvidence(
         for editorWindow: AXUIElement,
+        expectedWindowTitle: String?,
+        exactPluginName: String?,
         runtime: AXHelpers.Runtime
     ) -> IdentityEvidence? {
         // A missing, empty, malformed, or unreadable title cannot establish
@@ -707,7 +686,8 @@ enum ControlsViewParameterEnumerator {
             runtime: runtime
         )
         guard case .success(.some(let rawTitle)) = titleRead,
-              let windowTitle = trimmed(rawTitle as? String) else {
+              let title = rawTitle as? String, let trackLabel = trimmed(title),
+              expectedWindowTitle.map({ title.utf8.elementsEqual($0.utf8) }) ?? true else {
             return nil
         }
         guard case .success(let children) = AXHelpers.childrenResult(
@@ -730,18 +710,20 @@ enum ControlsViewParameterEnumerator {
                 runtime: runtime
             )
             guard case .success(.some(let rawValue)) = valueRead,
-                  let value = trimmed(rawValue as? String) else {
+                  let value = rawValue as? String, trimmed(value) != nil else {
                 return nil
             }
-            staticTextValues.append(value)
+            staticTextValues.append(exactPluginName == nil ? value.trimmingCharacters(in: .whitespacesAndNewlines) : value)
         }
         // A view-menu label such as "보기:" is direct header text but not the
         // plug-in display name. It is recognized structurally by its trailing
         // colon; the actual name is still read from a direct AXStaticText.
         let pluginCandidates = staticTextValues.filter { value in
-            value != windowTitle && !value.hasSuffix(":")
+            guard let label = trimmed(value) else { return false }
+            return label != trackLabel && !label.hasSuffix(":")
         }
-        guard pluginCandidates.count == 1, let pluginName = pluginCandidates.first else {
+        guard pluginCandidates.count == 1, let pluginName = pluginCandidates.first,
+              exactPluginName.map({ pluginName.utf8.elementsEqual($0.utf8) }) ?? true else {
             return nil
         }
 
@@ -768,7 +750,7 @@ enum ControlsViewParameterEnumerator {
         return IdentityEvidence(
             pluginName: pluginName,
             pluginNameSource: .directWindowStaticText,
-            windowTitle: windowTitle,
+            windowTitle: expectedWindowTitle ?? trackLabel,
             directStaticTextValues: staticTextValues,
             observedWindowAXIdentifier: observedWindowAXIdentifier,
             // The measured AX fields are display/header evidence only. Do not

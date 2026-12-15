@@ -107,7 +107,9 @@ def _record(record_id):
         return None
     path = os.path.join(OBS, f"{record_id}.json")
     try:
-        return json.load(open(path, encoding="utf-8"))
+        with open(path, encoding="utf-8") as stream:
+            doc = json.load(stream)
+        return doc if isinstance(doc, dict) and doc.get("id") == record_id else None
     except (OSError, ValueError):
         return None
 
@@ -131,7 +133,7 @@ def _records_module():
 # next person to look has to be able to tell "this was measured to be the wrong element" from "this
 # was narrowed by somebody guessing". Prose that only a comment carries is prose the tooling can
 # strip; this one is in the ledger with the constraint it explains.
-SCOPE_KEYS = ("surfaces", "path_contains", "reason")
+SCOPE_KEYS = ("surfaces", "path_contains", "attribute", "reason")
 CONSTRAINING_SCOPE_KEYS = ("surfaces", "path_contains")
 
 
@@ -234,6 +236,8 @@ def scope_problems(name, entry, surfaces):
     if "path_contains" in scope:
         out += _bad_path_field(f"{name}: `evidence_scope.path_contains` is a fragment that",
                                scope.get("path_contains"))
+    if "attribute" in scope and scope["attribute"] not in LABEL_ATTRS:
+        out.append(f"{name}: evidence_scope.attribute must name one of {LABEL_ATTRS}")
     if not out and not any(scope.get(k) for k in CONSTRAINING_SCOPE_KEYS):
         # A scope that permits everything is worse than none: it reads, in a diff and to the next
         # reader, as the retraction having been recorded.
@@ -299,7 +303,8 @@ _prefix = swift_prefix() - _containment
 _template = swift_template()
 # Which labels the product still reads, for auditing `retired`. Same derivation site as the
 # containment sets, because a rule with two implementations is a rule that drifts.
-_live_label_uses = _module().swift_label_uses()
+_ledger = _module()
+_live_label_uses = _ledger.swift_label_uses()
 
 
 def provenance_problems(name, entry):
@@ -367,6 +372,8 @@ def provenance_problems(name, entry):
         elif role not in declared:
             out.append(f"{name}: provenance for {variant!r} was read on a {role}, which is not one "
                        f"of this label's declared roles {declared}")
+        if scope.get("attribute", attribute) != attribute:
+            out.append(f"{name}: provenance for {variant!r} must use the scoped {scope['attribute']} attribute")
         if not role or attribute not in SIGHTING_ATTRS:
             out.append(f"{name}: provenance for {variant!r} must name the `role` and the `attribute` "
                        f"it was read from — a string with no element is not a sighting")
@@ -411,12 +418,13 @@ HYPOTHESIS_KEYS = {"expected", "expectation", "counterexample", "counter_example
 
 
 def _rows(rec):
-    """Every element-shaped reading in a record: its own observations, plus any evidence file.
+    """A generated record can cite only its own measured surface. Never walk a summary."""
+    rows = _ledger._campaign_records().generated_rows(rec, OBS)
+    if rows is not None:
+        yield from rows
+        return
 
-    A "row" is an object carrying a `role` and at least one of the AX attributes. Records written by
-    the census have thousands; a hand-written record has whatever its author put in `observations`.
-    Anything that is not row-shaped is not a sighting and is not searched — which is the point.
-    """
+    # Hand-written observations predate the census and can include nested readings.
     def walk(node):
         if isinstance(node, dict):
             if node.get("role") and any(k in node for k in SIGHTING_ATTRS):
@@ -440,7 +448,7 @@ def _rows(rec):
         if not path.startswith(root + os.sep):
             continue
         try:
-            yield from walk(_census_evidence().load(path))
+            yield from walk(_census_evidence().readings(path))
         except (OSError, ValueError):
             continue
 
@@ -746,6 +754,8 @@ def coverage_problems(name, entry, locales, values):
         if loc in (entry.get("coverage_paths") or {}):
             out += _bad_path_field(f"{name}: coverage_paths[{loc}] is a `path_contains` that",
                                    (entry.get("coverage_paths") or {}).get(loc))
+        locale_path = _path_fragments((entry.get("coverage_paths") or {}).get(loc))
+        fragments = locale_path + _path_fragments(scope.get("path_contains"))
         allowed_surfaces = scope.get("surfaces")
         if allowed_surfaces and rec.get("surface") not in allowed_surfaces:
             out.append(f"{name}: coverage_records[{loc}] names a record measured on surface "
@@ -834,14 +844,14 @@ def coverage_problems(name, entry, locales, values):
                 if isinstance(path, str) and where not in path:
                     return False
                 return not _row_definitely_outside(
-                    r, _path_fragments(scope.get("path_contains")), allowed_surfaces)
+                    r, fragments, allowed_surfaces)
 
             at_the_element = [r for r in _rows(rec) if _at_element(r)]
             # `seen` keeps the strict reading: the element has to have been FOUND, and a row that
             # cannot say where it is has not found anything.
             seen = [r for r in at_the_element
                     if isinstance(r.get("path"), str) and where in r["path"]
-                    and _row_in_scope(r, _path_fragments(scope.get("path_contains")),
+                    and _row_in_scope(r, fragments,
                                       allowed_surfaces)]
             # Compared the way `sighting` compares, or the two disagree about the same pair:
             # positive sightings strip before an exact test, so `" Create "` counted as a presence
@@ -855,6 +865,8 @@ def coverage_problems(name, entry, locales, values):
                 if scope.get("path_contains") or allowed_surfaces:
                     scoped_note = (f" within this label's `evidence_scope` "
                                    f"({scope.get('path_contains') or allowed_surfaces!r})")
+                if locale_path:
+                    scoped_note += f" within coverage_paths[{loc}] {locale_path!r}"
                 out.append(f"{name}: coverage[{loc}] claims measured ABSENCE citing "
                            f"{cites.get(loc)!r}, which contains no {role} whose path carries "
                            f"{where!r}{scoped_note} — absence is a reading of an element that was "
@@ -872,9 +884,10 @@ def coverage_problems(name, entry, locales, values):
                 out.append(f"{name}: coverage[{loc}] is 'measured' but names no readable attribute "
                            f"under coverage_attributes[{loc}] — one of {LABEL_ATTRS}. Which "
                            f"attribute carried the string is part of the reading, not a detail")
+            elif scope.get("attribute", attr) != attr:
+                out.append(f"{name}: coverage[{loc}] must use the scoped {scope['attribute']} attribute")
             elif not any(sighting(rec, t, role, attr, mode,
-                                  _path_fragments((entry.get("coverage_paths") or {}).get(loc))
-                                  + _path_fragments(scope.get("path_contains")),
+                                  fragments,
                                   allowed_surfaces)
                          for t in strings if t):
                 # `coverage_paths[locale]` is the coverage half of provenance's `path_contains`, and
@@ -883,8 +896,7 @@ def coverage_problems(name, entry, locales, values):
                 # and two of them were coverage rather than provenance — so fixing only the
                 # provenance half would have left the other one able to make the same mistake, in
                 # the same file, the next time somebody looked.
-                where = (_path_fragments((entry.get("coverage_paths") or {}).get(loc))
-                         + _path_fragments(scope.get("path_contains")))
+                where = fragments
                 out.append(f"{name}: coverage[{loc}] is 'measured' citing {cites.get(loc)!r}, which "
                            f"has no {role} whose {attr} carried any of this label's strings"
                            + (" at a path containing " + ", ".join(repr(f) for f in where)
@@ -895,9 +907,10 @@ def coverage_problems(name, entry, locales, values):
                 out.append(f"{name}: coverage[{loc}] is 'identifier' but names no AXIdentifier under "
                            f"coverage_identifiers[{loc}] — the claim is that an identifier was seen")
             elif not sighting(rec, ident, role, "identifier", "exact",
-                              _path_fragments(scope.get("path_contains")), allowed_surfaces):
+                              fragments, allowed_surfaces):
                 out.append(f"{name}: coverage[{loc}] is 'identifier' citing {cites.get(loc)!r}, "
                            f"which has no {role} whose identifier is {ident!r}"
+                           + (f" within coverage_paths[{loc}] {locale_path!r}" if locale_path else "")
                            + (" within this label's `evidence_scope`"
                               if scope.get("path_contains") or allowed_surfaces else ""))
     return out

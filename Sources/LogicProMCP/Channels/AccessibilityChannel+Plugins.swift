@@ -39,6 +39,9 @@ extension AccessibilityChannel {
         "Pitch Correction": ["PitchCor"],
         // #1417 — measured on Logic 13.0 (ko-KR): a Sample Delay slot reads back "SmpleDly".
         "Sample Delay": ["SmpleDly"],
+        // #1430: measured in the insert slots on a mono-to-stereo track.
+        "Space Designer": ["Space D"],
+        "Stereo Delay": ["St-Delay"],
     ]
 
     /// A stock Audio FX name to its menu paths, built from measured data (PluginInsertMenuCanon).
@@ -64,7 +67,7 @@ extension AccessibilityChannel {
     static func defaultInsertPlugin(
         params: [String: String],
         runtime: AXLogicProElements.Runtime = .production,
-        selectPlugin: (PluginInsertSpec, AXUIElement, String?, AXHelpers.Runtime) async -> MenuSelectionOutcome = selectLivePluginFromOpenMenu,
+        selectPlugin: ((PluginInsertSpec, AXUIElement, String?, AXHelpers.Runtime) async -> MenuSelectionOutcome)? = nil,
         rollback: () -> Bool = undoLastLogicAction,
         readbackTimeoutMs: Int = 2_000,
         beforePress: () -> Void = {}
@@ -74,6 +77,13 @@ extension AccessibilityChannel {
             return .error(HonestContract.encodeStateC(
                 error: .invalidParams,
                 hint: "insert_plugin requires explicit 'track' (Int >= 0)"
+            ))
+        }
+        let expectedBus = params["expected_input_bus"].flatMap(Int.init)
+        if params["expected_input_bus"] != nil, !(1...256).contains(expectedBus ?? 0) {
+            return .error(HonestContract.encodeStateC(
+                error: .invalidParams, hint: "expected_input_bus must be a bus number from 1 to 256",
+                extras: ["write_attempted": false]
             ))
         }
         // Optional: without one the plug-in goes into the first empty Audio FX slot.
@@ -107,9 +117,16 @@ extension AccessibilityChannel {
                 extras: ["requested_plugin_name": requestedPluginName]
             ))
         }
-        let mixerLookup = AXLogicProElements.mixerAreaLookup(runtime: runtime)
         guard let app = AXLogicProElements.appRoot(runtime: runtime),
-              mixerLookup.mixer != nil || mixerLookup.childrenUnread else {
+              let window = AXLogicProElements.mainWindow(runtime: runtime),
+              case let .success(document) = AXLogicProElements.projectPickerDocumentRead(window, runtime: runtime) else {
+            return .error(HonestContract.encodeStateC(
+                error: .elementNotFound, hint: "Cannot retain the Mixer document for insert_plugin",
+                extras: ["write_attempted": false]
+            ))
+        }
+        let mixerLookup = AXLogicProElements.mixerAreaLookup(in: window, runtime: runtime)
+        guard mixerLookup.mixer != nil || mixerLookup.childrenUnread else {
             return .error(HonestContract.encodeStateC(
                 error: .elementNotFound,
                 hint: "Cannot locate visible mixer for insert_plugin"
@@ -155,7 +172,7 @@ extension AccessibilityChannel {
             ))
         }
         let strip = strips[track]
-        guard var slots = AXLogicProElements.audioPluginInsertSlots(in: strip, runtime: runtime.ax) else {
+        guard var slots = verifiedInsertSlots(in: strip, runtime: runtime.ax) else {
             return .error(HonestContract.encodeStateC(
                 error: .elementNotFound,
                 hint: "refusing insert_plugin: the strip's children did not read, so its insert slots "
@@ -234,43 +251,113 @@ extension AccessibilityChannel {
                 ]
             ))
         }
-        let slotsBefore = slots.map { $0.name }
-        if let appendStub {
-            beforePress()
-            // Immediately before the press: the complete census and the candidate are read again.
-            // A full-size empty row that has appeared, a changed row, or a candidate that moved or
-            // was replaced means the target this insert was authorised against is gone.
-            let fresh = AXLogicProElements.audioPluginInsertSlots(in: strip, runtime: runtime.ax)
-            let freshChildren = AXLogicProElements.childrenIfRead(strip, runtime: runtime.ax)
-            let candidate = fresh.flatMap { f in freshChildren.flatMap {
-                AXLogicProElements.trailingAppendStub(after: f, children: $0, runtime: runtime.ax)
-            } }
-            guard let fresh, fresh.map(InsertSlotSnapshot.init) == baseline,
-                  let candidate, CFEqual(candidate.element, appendStub.element),
-                  AXHelpers.getPosition(candidate.element, runtime: runtime.ax)
-                      == AXHelpers.getPosition(appendStub.element, runtime: runtime.ax),
-                  AXHelpers.getSize(candidate.element, runtime: runtime.ax)
-                      == AXHelpers.getSize(appendStub.element, runtime: runtime.ax) else {
-                return .error(HonestContract.encodeStateC(
-                    error: .elementNotFound,
-                    hint: "refusing insert_plugin: the strip's insert rows changed between the read and the "
-                        + "press, so the trailing row is no longer the verified next slot",
-                    extras: ["track": track, "slot": slotIndex, "append_target_changed": true,
-                             "write_attempted": false]
-                ))
+        let stripNames = strips.map { AXHelpers.getDescription($0, runtime: runtime.ax) }
+        let editorNames = strips.map { AXPluginInstanceIdentity.stripName($0, runtime: runtime.ax) }
+
+        // A first insert can replace a strip, but cannot transfer the operation to
+        // another Mixer, Arrange window or document with the same channel names.
+        func ownsMixer() -> Bool {
+            guard let current = AXLogicProElements.mainWindow(runtime: runtime), CFEqual(current, window),
+                  let area = AXLogicProElements.mixerAreaLookup(in: current, runtime: runtime).mixer,
+                  CFEqual(area, mixer),
+                  case let .success(now) = AXLogicProElements.projectPickerDocumentRead(current, runtime: runtime)
+            else { return false }
+            return now == document
+        }
+        func currentStrips() -> [AXUIElement]? {
+            guard ownsMixer(), let census = AXLogicProElements.stripEnumeration(in: mixer, runtime: runtime.ax),
+                  census.unreadableChildren == 0, census.strips.indices.contains(track) else { return nil }
+            return census.strips
+        }
+        // A send can create a strip between inventory and insertion. Prove the
+        // bus on the retained receiver, not just its ordinal or display name.
+        func receiverIsCurrent() -> Bool {
+            guard let expectedBus else { return true }
+            guard let current = currentStrips(), CFEqual(current[track], strip) else { return false }
+            for (index, peer) in current.enumerated() where index != track {
+                let input = AXLogicProElements.inputSlotReading(in: peer, runtime: runtime.ax)
+                if input == .unreadable || busNumber(feeding: input) == expectedBus { return false }
             }
+            guard busNumber(feeding: AXLogicProElements.inputSlotReading(in: strip, runtime: runtime.ax)) == expectedBus,
+                  let final = currentStrips(), final.count == current.count else { return false }
+            return zip(current, final).allSatisfy { CFEqual($0, $1) }
+        }
+        func stableOrdinal() -> [AXUIElement]? {
+            guard stripNames[track] != nil, let current = currentStrips(),
+                  current.map({ AXHelpers.getDescription($0, runtime: runtime.ax) }) == stripNames else { return nil }
+            return current
+        }
+        var lostReceiver = false
+        func readChain() -> [InsertSlotSnapshot]? {
+            guard !lostReceiver, receiverIsCurrent() else {
+                lostReceiver = true
+                return nil
+            }
+            guard let current = currentStrips(), expectedBus == nil || CFEqual(current[track], strip),
+                  let rows = verifiedInsertSlots(in: current[track], runtime: runtime.ax),
+                  !rows.contains(where: { $0.readStatus == .unclassified }), ownsMixer() else { return nil }
+            return rows.map(InsertSlotSnapshot.init)
         }
 
-        // Logic 13 opens the new plug-in's editor window when an insert lands (measured, ko). Left
-        // open, it sits over the Mixer and the next insert's slot press opens no menu
-        // (`root_menu_not_found`). Close the editor this insert opened, by the same ownership proof
-        // insert_verified uses, and report what was read.
+        let appendFrame = appendStub.flatMap {
+            AXLogicProElements.elementFrame($0.element, runtime: runtime.ax)
+        }
         let preInsertWindows = insertEditorWindowBaseline(runtime: runtime)
-        let stripName = AXHelpers.getDescription(strip, runtime: runtime.ax)
-        let stripNames = strips.map { AXHelpers.getDescription($0, runtime: runtime.ax) }
+        beforePress()
+        func currentSlot() -> AXLogicProElements.PluginInsertSlot? {
+            guard let current = currentStrips(), CFEqual(current[track], strip),
+                  let fresh = verifiedInsertSlots(in: strip, runtime: runtime.ax),
+                  fresh.map(InsertSlotSnapshot.init) == baseline else { return nil }
+            if appendStub == nil { return fresh.indices.contains(slotIndex) ? fresh[slotIndex] : nil }
+            guard let appendFrame,
+                  let children = AXLogicProElements.childrenIfRead(strip, runtime: runtime.ax),
+                  let stub = AXLogicProElements.trailingAppendStub(after: fresh, children: children, runtime: runtime.ax),
+                  AXLogicProElements.elementFrame(stub.element, runtime: runtime.ax) == appendFrame else { return nil }
+            return stub
+        }
+        if let expectedBus, !receiverIsCurrent() {
+            return .error(HonestContract.encodeStateC(
+                error: .routingDependencyUnknown,
+                hint: "The selected strip is not the only confirmed receiver of the requested input bus.",
+                extras: ["track": track, "expected_input_bus": expectedBus, "write_attempted": false]
+            ))
+        }
+        guard let fresh = currentSlot(), fresh.isEmpty, CFEqual(fresh.element, targetSlot.element),
+              ownsMixer(), pluginOperationIsCurrent() else {
+            var details: [String: Any] = ["track": track, "slot": slotIndex, "write_attempted": false]
+            if appendStub != nil { details["append_target_changed"] = true }
+            return .error(HonestContract.encodeStateC(
+                error: .elementNotFound, hint: "The Mixer document or insert target changed before the slot press",
+                extras: details
+            ))
+        }
         _ = AXHelpers.performAction(targetSlot.element, kAXPressAction, runtime: runtime.ax)
         try? await Task.sleep(for: .milliseconds(250))
-        let selection = await selectPlugin(spec, app, configuration, runtime.ax)
+        guard ownsMixer(), pluginOperationIsCurrent() else {
+            return .error(HonestContract.encodeStateC(
+                error: .elementNotFound, hint: "Lost the Mixer document or operation before plug-in selection",
+                extras: ["track": track, "slot": slotIndex, "write_attempted": false]
+            ))
+        }
+        func maySelect() -> Bool {
+            guard expectedBus != nil else { return true }
+            guard !lostReceiver, receiverIsCurrent(), let slot = currentSlot(),
+                  slot.isEmpty, CFEqual(slot.element, targetSlot.element) else {
+                lostReceiver = true
+                return false
+            }
+            return pluginOperationIsCurrent()
+        }
+        let selection: MenuSelectionOutcome
+        if !maySelect() {
+            selection = .noPathWalked([])
+        } else if let selectPlugin {
+            selection = await selectPlugin(spec, app, configuration, runtime.ax)
+        } else {
+            selection = await selectLivePluginFromOpenMenu(
+                spec: spec, app: app, configuration: configuration, runtime: runtime.ax,
+                beforeSelection: maySelect)
+        }
         guard selection.succeeded else {
             // #1016 — the slot press opened a menu, and this refusal leaves it on screen unless it
             // is closed here. A blind Escape said nothing about whether it worked, and an open Logic
@@ -297,6 +384,14 @@ extension AccessibilityChannel {
                     + "Logic popup-menu state after this refusal; the operation terminated because an "
                     + "open menu can block Logic's AppleEvent handler."
             }
+            if lostReceiver, let expectedBus {
+                refusalExtras["expected_input_bus"] = expectedBus
+                refusalExtras["menu_failure"] = "receiver_unverified"
+                return .error(HonestContract.encodeStateC(
+                    error: .routingDependencyUnknown,
+                    hint: "The receiver or empty slot changed while its plug-in menu was open.",
+                    extras: refusalExtras))
+            }
             return .error(HonestContract.encodeStateC(
                 error: .axWriteFailed,
                 hint: menuSelectionHint(selection, spec: spec),
@@ -304,12 +399,15 @@ extension AccessibilityChannel {
             ))
         }
 
-        let observed = await pollPluginSlotName(
-            track: track,
-            slot: slotIndex,
-            runtime: runtime,
-            timeoutMs: readbackTimeoutMs
-        )
+        // The reported name and chain verdict must describe the same complete inventory.
+        let deadline = Date().addingTimeInterval(Double(readbackTimeoutMs) / 1000)
+        var afterSnapshot = readChain()
+        while afterSnapshot.flatMap({ $0.indices.contains(slotIndex) ? $0[slotIndex].name : nil }) == nil,
+              !lostReceiver, Date() < deadline, ownsMixer(), pluginOperationIsCurrent() {
+            try? await Task.sleep(for: .milliseconds(100))
+            afterSnapshot = readChain()
+        }
+        let observed = afterSnapshot.flatMap { $0.indices.contains(slotIndex) ? $0[slotIndex].name : nil }
         var extras: [String: Any] = [
             "track": track,
             "slot": slotIndex,
@@ -324,7 +422,6 @@ extension AccessibilityChannel {
         // The whole chain of this strip is read back, with each row's read status: inserting must not
         // have moved, replaced or hidden any plug-in that was already there. An unreadable row is not
         // an empty one, and an unreadable row cannot show it is unchanged.
-        let afterSnapshot = pluginSlotSnapshot(track: track, runtime: runtime)
         let outcome = classifyInsertChain(before: baseline, after: afterSnapshot, slot: slotIndex, spec: spec)
         extras["slots_before"] = slots.map { $0.name.map { $0 as Any } ?? NSNull() }
         extras["slots_after"] = afterSnapshot.map { $0.map { $0.name.map { $0 as Any } ?? NSNull() } } ?? NSNull()
@@ -333,27 +430,62 @@ extension AccessibilityChannel {
         case .unexpectedChange: extras["preexisting_slots_unchanged"] = false
         case .unreadable: extras["preexisting_slots_unchanged"] = NSNull()
         }
+        func unverifiedReceiver() -> ChannelResult {
+            extras.removeValue(forKey: "inverse")
+            extras["rollback_attempted"] = false
+            extras["rollback_not_attempted_reason"] = "receiver_unverified"
+            return .success(HonestContract.encodeStateB(reason: .readbackUnavailable, extras: extras))
+        }
+        if let expectedBus {
+            extras["expected_input_bus"] = expectedBus
+            guard !lostReceiver, receiverIsCurrent() else { return unverifiedReceiver() }
+        }
         if let observed, spec.matches(observed), outcome == .mounted {
             // Only now is the requested plug-in confirmed at the requested slot of the retained
             // strip, so only now may the editor it opened be closed. The editor is matched by the
             // REQUESTED plug-in's full name, never by what a slot read back, and only while this
             // ordinal still names the same strip in an unchanged Mixer strip list.
-            if stripStillTheTarget(track: track, name: stripName, names: stripNames, runtime: runtime) {
+            if stableOrdinal() != nil {
                 // #1618 — the call that undoes this insert, only while the ordinal still names the strip.
                 extras["inverse"] = [
                     "tool": "logic_mixer", "command": "remove_plugin",
                     "params": ["track": track, "slot": slotIndex, "plugin_name": spec.canonicalName,
                                "confirmed": true] as [String: Any],
                 ] as [String: Any]
+            }
+            // The ordinal may remain stable even when the editor title
+            // could identify a sibling. Only editor and focus actions need
+            // the extra uniqueness proof.
+            func stillOwnsEditor() -> Bool {
+                guard let stripName = editorNames[track],
+                      let current = stableOrdinal(),
+                      zip(current, editorNames).allSatisfy({ strip, original in
+                          guard let name = AXPluginInstanceIdentity.stripName(strip, runtime: runtime.ax) else { return false }
+                          return original?.utf8.elementsEqual(name.utf8) == true
+                      }),
+                      editorNames.filter({
+                          $0?.trimmingCharacters(in: .whitespacesAndNewlines) ==
+                              stripName.trimmingCharacters(in: .whitespacesAndNewlines)
+                      }).count == 1 else { return false }
+                let canonical = VerifiedPluginCatalog.pluginID(forObservedName: spec.canonicalName)
+                return insertEditorHasUniqueSlot(in: current[track], index: slotIndex, runtime: runtime.ax) { name in
+                    spec.matches(name) || (canonical != nil && VerifiedPluginCatalog.pluginID(forObservedName: name) == canonical)
+                } && ownsMixer() && pluginOperationIsCurrent()
+            }
+            if stillOwnsEditor() {
                 extras.merge(closeEditorsOpenedByInsert(
                     since: preInsertWindows, pluginID: spec.canonicalName,
-                    trackName: stripName, observedPluginName: spec.canonicalName,
-                    targetIsCurrent: { stripStillTheTarget(track: track, name: stripName, names: stripNames, runtime: runtime) },
+                    trackName: editorNames[track], observedPluginName: spec.canonicalName,
+                    targetIsCurrent: stillOwnsEditor,
                     runtime: runtime
                 )) { $1 }
             } else {
                 extras["post_insert_editor_cleanup_observed"] = false
                 extras["post_insert_editor_cleanup_reason"] = "target_not_stable"
+            }
+            if let expectedBus {
+                guard !lostReceiver, receiverIsCurrent() else { return unverifiedReceiver() }
+                extras["observed_input_bus"] = expectedBus
             }
             return .success(HonestContract.encodeStateA(extras: extras))
         }
@@ -365,7 +497,9 @@ extension AccessibilityChannel {
         // only when the undo reported success AND a complete snapshot equals the pre-insert chain.
         let undoReason: String? = {
             switch outcome {
-            case .wrongPluginAtTarget: return nil
+            case .wrongPluginAtTarget:
+                guard readChain() == afterSnapshot, pluginOperationIsCurrent() else { return "chain_unreadable" }
+                return nil
             case .unchanged: return "chain_unchanged"
             case .unexpectedChange: return "unexpected_chain_change"
             case .unreadable: return "chain_unreadable"
@@ -382,7 +516,7 @@ extension AccessibilityChannel {
             var snapshotAfterRollback: [InsertSlotSnapshot]?
             let deadline = Date().addingTimeInterval(Double(readbackTimeoutMs) / 1000.0)
             repeat {
-                snapshotAfterRollback = pluginSlotSnapshot(track: track, runtime: runtime)
+                snapshotAfterRollback = readChain()
                 if let snapshotAfterRollback, chainRestored(before: baseline, after: snapshotAfterRollback) {
                     restored = true
                     break
@@ -467,7 +601,7 @@ extension AccessibilityChannel {
         guard let mixer = AXLogicProElements.getMixerArea(runtime: runtime),
               let strips = AXLogicProElements.mixerChannelStrips(in: mixer, runtime: runtime.ax),
               track < strips.count,
-              let slots = AXLogicProElements.audioPluginInsertSlots(in: strips[track], runtime: runtime.ax),
+              let slots = verifiedInsertSlots(in: strips[track], runtime: runtime.ax),
               !slots.contains(where: { $0.readStatus == .unclassified })
         else { return nil }
         return slots.map(InsertSlotSnapshot.init)
@@ -505,29 +639,6 @@ extension AccessibilityChannel {
               let major = version.split(separator: ".").first.flatMap({ Int($0) }) else { return nil }
         if major < 13 { return .older }
         return version == "13.0" && build == trailingRowMeasuredBuild ? .measured : .unmeasured(build)
-    }
-
-    private static func pollPluginSlotName(
-        track: Int,
-        slot: Int,
-        runtime: AXLogicProElements.Runtime,
-        timeoutMs: Int
-    ) async -> String? {
-        let deadline = Date().addingTimeInterval(Double(timeoutMs) / 1000.0)
-        while Date() < deadline {
-            if let mixer = AXLogicProElements.getMixerArea(runtime: runtime) {
-                if let strips = AXLogicProElements.mixerChannelStrips(in: mixer, runtime: runtime.ax),
-                   track < strips.count,
-                   let slots = AXLogicProElements.audioPluginInsertSlots(in: strips[track], runtime: runtime.ax) {
-                    if slot < slots.count, slots[slot].readStatus == .occupiedReadable,
-                       let name = slots[slot].name {
-                        return name
-                    }
-                }
-            }
-            try? await Task.sleep(for: .milliseconds(100))
-        }
-        return nil
     }
 
     /// The configuration actually pressed, or "" when nothing was.
@@ -606,7 +717,8 @@ extension AccessibilityChannel {
         spec: PluginInsertSpec,
         app: AXUIElement,
         configuration: String?,
-        runtime: AXHelpers.Runtime
+        runtime: AXHelpers.Runtime,
+        beforeSelection: () -> Bool
     ) async -> MenuSelectionOutcome {
         guard let rootMenu = findAudioPluginRootMenu(in: app, runtime: runtime) else {
             return .rootMenuNotFound
@@ -614,7 +726,7 @@ extension AccessibilityChannel {
         var attempts: [MenuPathOutcome] = []
         for path in spec.menuPaths {
             let outcome = await pressMenuPath(
-                path, rootMenu: rootMenu, configuration: configuration, runtime: runtime
+                path, rootMenu: rootMenu, configuration: configuration, runtime: runtime, beforeSelection: beforeSelection
             )
             attempts.append(outcome)
             if case .pressed = outcome { return .selected(outcome) }
@@ -681,7 +793,8 @@ extension AccessibilityChannel {
         _ path: [String],
         rootMenu: AXUIElement,
         configuration: String?,
-        runtime: AXHelpers.Runtime
+        runtime: AXHelpers.Runtime,
+        beforeSelection: () -> Bool
     ) async -> MenuPathOutcome {
         guard !path.isEmpty else { return .segmentMissing("") }
         var menu = rootMenu
@@ -692,6 +805,7 @@ extension AccessibilityChannel {
             if AXHelpers.getChildren(item, runtime: runtime).first(where: {
                 (AXHelpers.getRole($0, runtime: runtime) ?? "") == (kAXMenuRole as String)
             }) == nil {
+                guard beforeSelection(), pluginOperationIsCurrent() else { return .pressRefused(leaf: segment) }
                 _ = AXHelpers.performAction(item, kAXPressAction, runtime: runtime)
                 try? await Task.sleep(for: .milliseconds(200))
             }
@@ -710,7 +824,7 @@ extension AccessibilityChannel {
               let leaf = menuItem(named: wanted, in: menu, runtime: runtime) else {
             return .leafMissing(wanted: preferred, offered: offered)
         }
-        return AXHelpers.performAction(leaf, kAXPressAction, runtime: runtime)
+        return beforeSelection() && pluginOperationIsCurrent() && AXHelpers.performAction(leaf, kAXPressAction, runtime: runtime)
             ? .pressed(leaf: wanted)
             : .pressRefused(leaf: wanted)
     }

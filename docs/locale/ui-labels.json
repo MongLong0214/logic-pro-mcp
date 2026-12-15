@@ -9,16 +9,16 @@
  "coverage_values": ["measured", "derived", "identifier", "unmeasured", "retired"],
  "currency_classes": ["current", "superseded", "unknown_version", "unverified", "derived", "unmeasured", "retired"],
  "currency": {
-  "en-US": {"current": 168, "superseded": 12, "unknown_version": 0, "unverified": 0, "derived": 91, "unmeasured": 1, "retired": 1, "not_measured_on_current": 104},
-  "ko-KR": {"current": 176, "superseded": 7, "unknown_version": 0, "unverified": 0, "derived": 88, "unmeasured": 1, "retired": 1, "not_measured_on_current": 96},
-  "ja-JP": {"current": 163, "superseded": 2, "unknown_version": 0, "unverified": 0, "derived": 104, "unmeasured": 3, "retired": 1, "not_measured_on_current": 109},
-  "de-DE": {"current": 157, "superseded": 3, "unknown_version": 0, "unverified": 0, "derived": 109, "unmeasured": 3, "retired": 1, "not_measured_on_current": 115},
-  "es-ES": {"current": 161, "superseded": 2, "unknown_version": 0, "unverified": 0, "derived": 105, "unmeasured": 4, "retired": 1, "not_measured_on_current": 111},
-  "fr-FR": {"current": 155, "superseded": 1, "unknown_version": 0, "unverified": 0, "derived": 112, "unmeasured": 4, "retired": 1, "not_measured_on_current": 117},
-  "it-IT": {"current": 151, "superseded": 1, "unknown_version": 0, "unverified": 0, "derived": 109, "unmeasured": 11, "retired": 1, "not_measured_on_current": 121},
-  "pt-BR": {"current": 129, "superseded": 0, "unknown_version": 0, "unverified": 0, "derived": 132, "unmeasured": 11, "retired": 1, "not_measured_on_current": 143},
-  "zh-CN": {"current": 166, "superseded": 2, "unknown_version": 0, "unverified": 0, "derived": 99, "unmeasured": 5, "retired": 1, "not_measured_on_current": 106},
-  "zh-TW": {"current": 150, "superseded": 2, "unknown_version": 0, "unverified": 0, "derived": 105, "unmeasured": 15, "retired": 1, "not_measured_on_current": 122}
+  "en-US": {"current": 169, "superseded": 12, "unknown_version": 0, "unverified": 0, "derived": 101, "unmeasured": 1, "retired": 1, "not_measured_on_current": 114},
+  "ko-KR": {"current": 177, "superseded": 7, "unknown_version": 0, "unverified": 0, "derived": 98, "unmeasured": 1, "retired": 1, "not_measured_on_current": 106},
+  "ja-JP": {"current": 163, "superseded": 2, "unknown_version": 0, "unverified": 0, "derived": 115, "unmeasured": 3, "retired": 1, "not_measured_on_current": 120},
+  "de-DE": {"current": 158, "superseded": 3, "unknown_version": 0, "unverified": 0, "derived": 119, "unmeasured": 3, "retired": 1, "not_measured_on_current": 125},
+  "es-ES": {"current": 161, "superseded": 2, "unknown_version": 0, "unverified": 0, "derived": 116, "unmeasured": 4, "retired": 1, "not_measured_on_current": 122},
+  "fr-FR": {"current": 155, "superseded": 1, "unknown_version": 0, "unverified": 0, "derived": 123, "unmeasured": 4, "retired": 1, "not_measured_on_current": 128},
+  "it-IT": {"current": 151, "superseded": 1, "unknown_version": 0, "unverified": 0, "derived": 120, "unmeasured": 11, "retired": 1, "not_measured_on_current": 132},
+  "pt-BR": {"current": 129, "superseded": 0, "unknown_version": 0, "unverified": 0, "derived": 143, "unmeasured": 11, "retired": 1, "not_measured_on_current": 154},
+  "zh-CN": {"current": 166, "superseded": 2, "unknown_version": 0, "unverified": 0, "derived": 110, "unmeasured": 5, "retired": 1, "not_measured_on_current": 117},
+  "zh-TW": {"current": 150, "superseded": 2, "unknown_version": 0, "unverified": 0, "derived": 116, "unmeasured": 15, "retired": 1, "not_measured_on_current": 133}
  },
  "labels": {
   "allMIDITracksAsMIDIFileMenuItem": {
@@ -1938,6 +1938,102 @@
    "coverage": {"en-US": "derived", "ko-KR": "derived", "ja-JP": "derived", "de-DE": "derived", "es-ES": "derived", "fr-FR": "derived", "it-IT": "derived", "pt-BR": "derived", "zh-CN": "derived", "zh-TW": "derived"},
    "coverage_derived": {"en-US": "niblabels:en:composed_value:Toggle Metronome Click", "ko-KR": "niblabels:ko:composed_value:Toggle Metronome Click", "ja-JP": "niblabels:ja:composed_value:Toggle Metronome Click", "de-DE": "niblabels:de:composed_value:Toggle Metronome Click", "es-ES": "niblabels:es:composed_value:Toggle Metronome Click", "fr-FR": "niblabels:fr:composed_value:Toggle Metronome Click", "it-IT": "niblabels:it:composed_value:Toggle Metronome Click", "pt-BR": "niblabels:pt:composed_value:Toggle Metronome Click", "zh-CN": "niblabels:zh_CN:composed_value:Toggle Metronome Click", "zh-TW": "niblabels:zh_TW:composed_value:Toggle Metronome Click"}
   },
+  "midiCommandBounceInPlace": {
+   "canonical": "Bounce Regions/Cells in Place",
+   "variants": ["리전/셀 바운스 후 대치", "リージョン/セルを所定の場所にバウンス", "Regionen/Zellen an gleicher Stelle bouncen", "Bounce de pasajes/celdas in situ", "Bounce des régions/cellules à leur place", "Esegui il bounce delle regioni/celle in posizione", "Renderiza as regiões/células in loco", "原位并轨片段/单元格", "在原處與區段/輸入格併軌", "Bounce Regions/Cells in Place…", "리전/셀 바운스 후 대치…", "Regionen/Zellen an gleicher Stelle bouncen …"],
+   "rationale": "Localized search text and measured dialog rows for Bounce in Place. A matching label cannot identify the source port.",
+   "provenance": {
+    "Bounce Regions/Cells in Place…": {"attribute": "value", "date": "2026-12-14", "host": "Logic Pro 13.0 (7801) on macOS 26.3 (25D125)", "locale": "en-US", "logic_build": "7801", "logic_version": "13.0", "match": "exact", "observed": "Bounce Regions/Cells in Place…", "record": "2026-12-14-en-US-bounce-command-row", "record_sha256": "5759e875c09445cdd6baa1d7f97873089a062875c57251b36d7610374b80d726", "role": "AXStaticText"},
+    "리전/셀 바운스 후 대치…": {"attribute": "value", "date": "2026-12-14", "host": "Logic Pro 13.0 (7801) on macOS 26.3 (25D125)", "locale": "ko-KR", "logic_build": "7801", "logic_version": "13.0", "match": "exact", "observed": "리전/셀 바운스 후 대치…", "record": "2026-12-14-ko-KR-bounce-command-row", "record_sha256": "0284949b91d1f0cbe5daebef009f96a5399e45d3911706e222e844b3616668c7", "role": "AXStaticText"},
+    "Regionen/Zellen an gleicher Stelle bouncen …": {"attribute": "value", "date": "2026-12-14", "host": "Logic Pro 13.0 (7801) on macOS 26.3 (25D125)", "locale": "de-DE", "logic_build": "7801", "logic_version": "13.0", "match": "exact", "observed": "Regionen/Zellen an gleicher Stelle bouncen …", "record": "2026-12-14-de-DE-bounce-command-row", "record_sha256": "a291b415e19114b29bbd7928ebc2c891f5eb4e42ba9f4a3c27a475e9e655e1f8", "role": "AXStaticText"}
+   },
+   "roles": ["AXStaticText"],
+   "evidence_scope": {"surfaces": ["system.preferences"], "attribute": "value", "reason": "Only the Key Commands outline row establishes the displayed text. The search field and toolbar omit the dialog punctuation.", "path_contains": "AXRow[0]/AXCell[0]/AXStaticText"},
+   "match": "exact",
+   "coverage": {"en-US": "measured", "ko-KR": "measured", "ja-JP": "derived", "de-DE": "measured", "es-ES": "derived", "fr-FR": "derived", "it-IT": "derived", "pt-BR": "derived", "zh-CN": "derived", "zh-TW": "derived"},
+   "coverage_derived": {"ja-JP": "strings:ja:ships_up_to_case:リージョン/セルを所定の場所にバウンス", "es-ES": "strings:es:ships_up_to_case:Bounce de pasajes/celdas in situ", "fr-FR": "strings:fr:ships_up_to_case:Bounce des régions/cellules à leur place", "it-IT": "strings:it:ships_up_to_case:Esegui il bounce delle regioni/celle in posizione", "pt-BR": "strings:pt:ships_up_to_case:Renderiza as regiões/células in loco", "zh-CN": "strings:zh_CN:ships_up_to_case:原位并轨片段/单元格", "zh-TW": "strings:zh_TW:ships_up_to_case:在原處與區段/輸入格併軌"},
+   "coverage_currency": {"en-US": "current", "ko-KR": "current", "de-DE": "current"}
+  },
+  "midiCommandCopy": {
+   "canonical": "Copy",
+   "variants": ["복사", "コピー", "Kopieren", "Copiar", "Copier", "Copia", "拷贝", "拷貝"],
+   "rationale": "Localized search text for the fixed MIDI Key Commands check. A matching label cannot identify the source port.",
+   "match": "exact",
+   "coverage": {"en-US": "derived", "ko-KR": "derived", "ja-JP": "derived", "de-DE": "derived", "es-ES": "derived", "fr-FR": "derived", "it-IT": "derived", "pt-BR": "derived", "zh-CN": "derived", "zh-TW": "derived"},
+   "coverage_derived": {"en-US": "strings:en:ships_up_to_case:Copy", "ko-KR": "strings:ko:ships_up_to_case:복사", "ja-JP": "strings:ja:ships_up_to_case:コピー", "de-DE": "strings:de:ships_up_to_case:Kopieren", "es-ES": "strings:es:ships_up_to_case:Copiar", "fr-FR": "strings:fr:ships_up_to_case:Copier", "it-IT": "strings:it:ships_up_to_case:Copia", "pt-BR": "strings:pt:ships_up_to_case:Copiar", "zh-CN": "strings:zh_CN:ships_up_to_case:拷贝", "zh-TW": "strings:zh_TW:ships_up_to_case:拷貝"}
+  },
+  "midiCommandCut": {
+   "canonical": "Cut",
+   "variants": ["오려두기", "カット", "Schneiden", "Cortar", "Couper", "Taglia", "剪切", "剪下"],
+   "rationale": "Localized search text for the fixed MIDI Key Commands check. A matching label cannot identify the source port.",
+   "match": "exact",
+   "coverage": {"en-US": "derived", "ko-KR": "derived", "ja-JP": "derived", "de-DE": "derived", "es-ES": "derived", "fr-FR": "derived", "it-IT": "derived", "pt-BR": "derived", "zh-CN": "derived", "zh-TW": "derived"},
+   "coverage_derived": {"en-US": "strings:en:ships_up_to_case:Cut", "ko-KR": "strings:ko:ships_up_to_case:오려두기", "ja-JP": "strings:ja:ships_up_to_case:カット", "de-DE": "strings:de:ships_up_to_case:Schneiden", "es-ES": "strings:es:ships_up_to_case:Cortar", "fr-FR": "strings:fr:ships_up_to_case:Couper", "it-IT": "strings:it:ships_up_to_case:Taglia", "pt-BR": "strings:pt:ships_up_to_case:Cortar", "zh-CN": "strings:zh_CN:ships_up_to_case:剪切", "zh-TW": "strings:zh_TW:ships_up_to_case:剪下"}
+  },
+  "midiCommandCycleMode": {
+   "canonical": "Cycle Mode",
+   "variants": ["사이클 모드", "サイクルモード", "Cycle-Modus", "Modo ciclo", "Mode Cycle", "Modalità ciclo", "Modo de Repetição", "循环模式", "循環模式"],
+   "rationale": "Localized search text for the fixed MIDI Key Commands check. A matching label cannot identify the source port.",
+   "match": "exact",
+   "coverage": {"en-US": "derived", "ko-KR": "derived", "ja-JP": "derived", "de-DE": "derived", "es-ES": "derived", "fr-FR": "derived", "it-IT": "derived", "pt-BR": "derived", "zh-CN": "derived", "zh-TW": "derived"},
+   "coverage_derived": {"en-US": "strings:en:ships_up_to_case:Cycle Mode", "ko-KR": "strings:ko:ships_up_to_case:사이클 모드", "ja-JP": "strings:ja:ships_up_to_case:サイクルモード", "de-DE": "strings:de:ships_up_to_case:Cycle-Modus", "es-ES": "strings:es:ships_up_to_case:Modo ciclo", "fr-FR": "strings:fr:ships_up_to_case:Mode Cycle", "it-IT": "strings:it:ships_up_to_case:Modalità ciclo", "pt-BR": "strings:pt:ships_up_to_case:Modo de Repetição", "zh-CN": "strings:zh_CN:ships_up_to_case:循环模式", "zh-TW": "strings:zh_TW:ships_up_to_case:循環模式"}
+  },
+  "midiCommandJoin": {
+   "canonical": "Join Regions/Notes",
+   "variants": ["리전/노트 결합", "リージョン/ノートを結合", "Regionen/Noten verbinden", "Unir pasajes/notas", "Joindre les régions/notes", "Unisci regioni/note", "Unir Regiões/Notas", "接合片段/音符", "結合區段/音符"],
+   "rationale": "Localized search text for the fixed MIDI Key Commands check. A matching label cannot identify the source port.",
+   "match": "exact",
+   "coverage": {"en-US": "derived", "ko-KR": "derived", "ja-JP": "derived", "de-DE": "derived", "es-ES": "derived", "fr-FR": "derived", "it-IT": "derived", "pt-BR": "derived", "zh-CN": "derived", "zh-TW": "derived"},
+   "coverage_derived": {"en-US": "strings:en:ships_up_to_case:Join Regions/Notes", "ko-KR": "strings:ko:ships_up_to_case:리전/노트 결합", "ja-JP": "strings:ja:ships_up_to_case:リージョン/ノートを結合", "de-DE": "strings:de:ships_up_to_case:Regionen/Noten verbinden", "es-ES": "strings:es:ships_up_to_case:Unir pasajes/notas", "fr-FR": "strings:fr:ships_up_to_case:Joindre les régions/notes", "it-IT": "strings:it:ships_up_to_case:Unisci regioni/note", "pt-BR": "strings:pt:ships_up_to_case:Unir Regiões/Notas", "zh-CN": "strings:zh_CN:ships_up_to_case:接合片段/音符", "zh-TW": "strings:zh_TW:ships_up_to_case:結合區段/音符"}
+  },
+  "midiCommandPaste": {
+   "canonical": "Paste",
+   "variants": ["붙여넣기", "ペースト", "Einsetzen", "Pegar", "Coller", "Incolla", "Colar", "粘贴", "貼上"],
+   "rationale": "Localized search text for the fixed MIDI Key Commands check. A matching label cannot identify the source port.",
+   "match": "exact",
+   "coverage": {"en-US": "derived", "ko-KR": "derived", "ja-JP": "derived", "de-DE": "derived", "es-ES": "derived", "fr-FR": "derived", "it-IT": "derived", "pt-BR": "derived", "zh-CN": "derived", "zh-TW": "derived"},
+   "coverage_derived": {"en-US": "strings:en:ships_up_to_case:Paste", "ko-KR": "strings:ko:ships_up_to_case:붙여넣기", "ja-JP": "strings:ja:ships_up_to_case:ペースト", "de-DE": "strings:de:ships_up_to_case:Einsetzen", "es-ES": "strings:es:ships_up_to_case:Pegar", "fr-FR": "strings:fr:ships_up_to_case:Coller", "it-IT": "strings:it:ships_up_to_case:Incolla", "pt-BR": "strings:pt:ships_up_to_case:Colar", "zh-CN": "strings:zh_CN:ships_up_to_case:粘贴", "zh-TW": "strings:zh_TW:ships_up_to_case:貼上"}
+  },
+  "midiCommandRedo": {
+   "canonical": "Redo",
+   "variants": ["실행 복귀", "やり直す", "Wiederholen", "Rehacer", "Rétablir", "Ripristina", "Refazer", "重做"],
+   "rationale": "Localized search text for the fixed MIDI Key Commands check. A matching label cannot identify the source port.",
+   "match": "exact",
+   "coverage": {"en-US": "derived", "ko-KR": "derived", "ja-JP": "derived", "de-DE": "derived", "es-ES": "derived", "fr-FR": "derived", "it-IT": "derived", "pt-BR": "derived", "zh-CN": "derived", "zh-TW": "derived"},
+   "coverage_derived": {"en-US": "strings:en:ships_up_to_case:Redo", "ko-KR": "strings:ko:ships_up_to_case:실행 복귀", "ja-JP": "strings:ja:ships_up_to_case:やり直す", "de-DE": "niblabels:de:ships_up_to_case:Wiederholen", "es-ES": "strings:es:ships_up_to_case:Rehacer", "fr-FR": "strings:fr:ships_up_to_case:Rétablir", "it-IT": "strings:it:ships_up_to_case:Ripristina", "pt-BR": "strings:pt:ships_up_to_case:Refazer", "zh-CN": "strings:zh_CN:ships_up_to_case:重做", "zh-TW": "strings:zh_TW:ships_up_to_case:重做"}
+  },
+  "midiCommandSelectAll": {
+   "canonical": "Select All",
+   "variants": ["전체 선택", "すべてを選択", "Alle auswählen", "Seleccionar todo", "Tout sélec.", "Seleziona tutto", "Selecionar Tudo", "全选", "全選"],
+   "rationale": "Localized search text for the fixed MIDI Key Commands check. A matching label cannot identify the source port.",
+   "match": "exact",
+   "coverage": {"en-US": "derived", "ko-KR": "derived", "ja-JP": "derived", "de-DE": "derived", "es-ES": "derived", "fr-FR": "derived", "it-IT": "derived", "pt-BR": "derived", "zh-CN": "derived", "zh-TW": "derived"},
+   "coverage_derived": {"en-US": "strings:en:ships_up_to_case:Select All", "ko-KR": "strings:ko:ships_up_to_case:전체 선택", "ja-JP": "strings:ja:ships_up_to_case:すべてを選択", "de-DE": "strings:de:ships_up_to_case:Alle auswählen", "es-ES": "strings:es:ships_up_to_case:Seleccionar todo", "fr-FR": "strings:fr:ships_up_to_case:Tout sélec.", "it-IT": "strings:it:ships_up_to_case:Seleziona tutto", "pt-BR": "strings:pt:ships_up_to_case:Selecionar Tudo", "zh-CN": "strings:zh_CN:ships_up_to_case:全选", "zh-TW": "strings:zh_TW:ships_up_to_case:全選"}
+  },
+  "midiCommandSplit": {
+   "canonical": "Split Regions/Events at Playhead Position",
+   "variants": ["재생헤드 위치에 있는 리전/이벤트 분할", "リージョン/イベントを再生ヘッド位置で分割", "Regionen/Events an Abspielposition teilen", "Dividir pasajes/eventos en la posición del cursor de reproducción", "Scinder les régions/évènements à la tête de lecture", "Suddividi regioni/eventi nella posizione della testina di riproduzione", "Dividir Regiões/Eventos na Posição do Cursor de Reprodução", "在播放头位置拆分片段/事件", "在播放磁頭位置分割區段/事件"],
+   "rationale": "Localized search text for the fixed MIDI Key Commands check. A matching label cannot identify the source port.",
+   "match": "exact",
+   "coverage": {"en-US": "derived", "ko-KR": "derived", "ja-JP": "derived", "de-DE": "derived", "es-ES": "derived", "fr-FR": "derived", "it-IT": "derived", "pt-BR": "derived", "zh-CN": "derived", "zh-TW": "derived"},
+   "coverage_derived": {"en-US": "strings:en:ships_up_to_case:Split Regions/Events at Playhead Position", "ko-KR": "strings:ko:ships_up_to_case:재생헤드 위치에 있는 리전/이벤트 분할", "ja-JP": "strings:ja:ships_up_to_case:リージョン/イベントを再生ヘッド位置で分割", "de-DE": "strings:de:ships_up_to_case:Regionen/Events an Abspielposition teilen", "es-ES": "strings:es:ships_up_to_case:Dividir pasajes/eventos en la posición del cursor de reproducción", "fr-FR": "strings:fr:ships_up_to_case:Scinder les régions/évènements à la tête de lecture", "it-IT": "strings:it:ships_up_to_case:Suddividi regioni/eventi nella posizione della testina di riproduzione", "pt-BR": "strings:pt:ships_up_to_case:Dividir Regiões/Eventos na Posição do Cursor de Reprodução", "zh-CN": "strings:zh_CN:ships_up_to_case:在播放头位置拆分片段/事件", "zh-TW": "strings:zh_TW:ships_up_to_case:在播放磁頭位置分割區段/事件"}
+  },
+  "midiCommandToggleFormat": {
+   "canonical": "Toggle %@",
+   "variants": ["토글 %@", "%@を切り替え", "%@ ein/aus", "Activar/desactivar %@", "Activer/Désactiver %@", "Attiva/disattiva %@", "Alternar %@", "开关%@", "切換 %@"],
+   "rationale": "Localized search text for the fixed MIDI Key Commands check. A matching label cannot identify the source port.",
+   "match": "exact",
+   "coverage": {"en-US": "derived", "ko-KR": "derived", "ja-JP": "derived", "de-DE": "derived", "es-ES": "derived", "fr-FR": "derived", "it-IT": "derived", "pt-BR": "derived", "zh-CN": "derived", "zh-TW": "derived"},
+   "coverage_derived": {"en-US": "strings:en:ships_up_to_case:Toggle %@", "ko-KR": "strings:ko:ships_up_to_case:토글 %@", "ja-JP": "strings:ja:ships_up_to_case:%@を切り替え", "de-DE": "strings:de:ships_up_to_case:%@ ein/aus", "es-ES": "strings:es:ships_up_to_case:Activar/desactivar %@", "fr-FR": "strings:fr:ships_up_to_case:Activer/Désactiver %@", "it-IT": "strings:it:ships_up_to_case:Attiva/disattiva %@", "pt-BR": "strings:pt:ships_up_to_case:Alternar %@", "zh-CN": "strings:zh_CN:ships_up_to_case:开关%@", "zh-TW": "strings:zh_TW:ships_up_to_case:切換 %@"}
+  },
+  "midiCommandUndo": {
+   "canonical": "Undo",
+   "variants": ["실행 취소", "取り消す", "Widerrufen", "Deshacer", "Annuler", "Annulla", "Desfazer", "撤销", "還原"],
+   "rationale": "Localized search text for the fixed MIDI Key Commands check. A matching label cannot identify the source port.",
+   "match": "exact",
+   "coverage": {"en-US": "derived", "ko-KR": "derived", "ja-JP": "derived", "de-DE": "derived", "es-ES": "derived", "fr-FR": "derived", "it-IT": "derived", "pt-BR": "derived", "zh-CN": "derived", "zh-TW": "derived"},
+   "coverage_derived": {"en-US": "strings:en:ships_up_to_case:Undo", "ko-KR": "strings:ko:ships_up_to_case:실행 취소", "ja-JP": "strings:ja:ships_up_to_case:取り消す", "de-DE": "strings:de:ships_up_to_case:Widerrufen", "es-ES": "strings:es:ships_up_to_case:Deshacer", "fr-FR": "niblabels:fr:ships_up_to_case:Annuler", "it-IT": "niblabels:it:ships_up_to_case:Annulla", "pt-BR": "strings:pt:ships_up_to_case:Desfazer", "zh-CN": "strings:zh_CN:ships_up_to_case:撤销", "zh-TW": "strings:zh_TW:ships_up_to_case:還原"}
+  },
   "midiEffectSlotHelpKeyword": {
    "canonical": "midi effect slot",
    "variants": ["MIDI 이펙트 슬롯", "MIDIエフェクトスロット", "MIDI-Effekt-Slot", "Ranura de efectos MIDI", "Slot d’effet MIDI", "MIDI 效果插槽"],
@@ -2762,6 +2858,7 @@
     "每個音軌一個檔案": {"attribute": "value", "date": "2026-12-12", "host": "Logic Pro 13.0 (7801) on macOS 26.3 (25D125)", "locale": "zh-TW", "logic_build": "7801", "logic_version": "13.0", "match": "exact", "observed": "每個音軌一個檔案", "record": "2026-12-12-zh-TW-project-export-navigated-census", "record_sha256": "9baa980a75a168ddec81dddb0a0552a32847f02adcd637a3f517d4a58de8a694", "role": "AXPopUpButton"}
    },
    "roles": ["AXPopUpButton"],
+   "evidence_scope": {"path_contains": "/AXPopUpButton{_NS:317}", "reason": "Read the value from the per-track export setting. A destination folder can have the same name.", "surfaces": ["project.export"]},
    "match": "exact",
    "coverage": {"en-US": "measured", "ko-KR": "measured", "ja-JP": "measured", "de-DE": "measured", "es-ES": "measured", "fr-FR": "measured", "it-IT": "measured", "pt-BR": "measured", "zh-CN": "measured", "zh-TW": "measured"},
    "coverage_records": {"en-US": "2026-12-12-en-US-project-export-navigated-census"},
@@ -3706,25 +3803,26 @@
    "variants": ["폴더", "フォルダ", "Ordner", "Carpeta", "Dossier", "Cartella", "Pasta", "文件夹", "檔案夾"],
    "rationale": "One of the two project-organisation radios that identify the Save As panel.",
    "provenance": {
-    "폴더": {"attribute": "title", "date": "2026-12-12", "host": "Logic Pro 13.0 (7801) on macOS 26.3 (25D125)", "locale": "ko-KR", "logic_build": "7801", "logic_version": "13.0", "match": "exact", "observed": "폴더", "record": "2026-12-12-ko-KR-arrange-menus-census", "record_sha256": "a8f8fe2259f513f108667e34e6488b451bebaccbec86397dd25a7bd8f63c7ec4", "role": "AXMenuItem"},
-    "フォルダ": {"attribute": "title", "date": "2026-12-12", "host": "Logic Pro 13.0 (7801) on macOS 26.3 (25D125)", "locale": "ja-JP", "logic_build": "7801", "logic_version": "13.0", "match": "exact", "observed": "フォルダ", "record": "2026-12-12-ja-JP-arrange-menus-census", "record_sha256": "33ef00397399a3a6f997095ad025ac677a63ed60015d96f5fd9dad029b96bed2", "role": "AXMenuItem"},
-    "Ordner": {"attribute": "title", "date": "2026-12-12", "host": "Logic Pro 13.0 (7801) on macOS 26.3 (25D125)", "locale": "de-DE", "logic_build": "7801", "logic_version": "13.0", "match": "exact", "observed": "Ordner", "record": "2026-12-12-de-DE-arrange-menus-census", "record_sha256": "7eabd84cd3fc026aafdb020743b6d4e98623b2a3f30f71a7b450018f0a0a2fbe", "role": "AXMenuItem"},
-    "Carpeta": {"attribute": "title", "date": "2026-12-12", "host": "Logic Pro 13.0 (7801) on macOS 26.3 (25D125)", "locale": "es-ES", "logic_build": "7801", "logic_version": "13.0", "match": "exact", "observed": "Carpeta", "record": "2026-12-12-es-ES-arrange-menus-census", "record_sha256": "07373a648ab908fa4359fbcb1822f7b798c0251075acab4c3fd3ab10c0fb1ebd", "role": "AXMenuItem"},
-    "Dossier": {"attribute": "title", "date": "2026-12-12", "host": "Logic Pro 13.0 (7801) on macOS 26.3 (25D125)", "locale": "fr-FR", "logic_build": "7801", "logic_version": "13.0", "match": "exact", "observed": "Dossier", "record": "2026-12-12-fr-FR-arrange-menus-census", "record_sha256": "95899244659bd8242d5d6df3cbd8e9349d23f78bf80039458ceceaa995928560", "role": "AXMenuItem"},
-    "Cartella": {"attribute": "title", "date": "2026-12-12", "host": "Logic Pro 13.0 (7801) on macOS 26.3 (25D125)", "locale": "it-IT", "logic_build": "7801", "logic_version": "13.0", "match": "exact", "observed": "Cartella", "record": "2026-12-12-it-IT-arrange-menus-census", "record_sha256": "8be4a64c6993be930876f03f4c89ec0e87f387dbcd7c3e756ffd38e4d9391f4f", "role": "AXMenuItem"},
-    "Pasta": {"attribute": "title", "date": "2026-12-12", "host": "Logic Pro 13.0 (7801) on macOS 26.3 (25D125)", "locale": "pt-BR", "logic_build": "7801", "logic_version": "13.0", "match": "exact", "observed": "Pasta", "record": "2026-12-12-pt-BR-arrange-menus-census", "record_sha256": "aae732123475ed358bef4ad4978c8d7a9317387239f994e93ed608ad497a5e52", "role": "AXMenuItem"},
-    "文件夹": {"attribute": "title", "date": "2026-12-12", "host": "Logic Pro 13.0 (7801) on macOS 26.3 (25D125)", "locale": "zh-CN", "logic_build": "7801", "logic_version": "13.0", "match": "exact", "observed": "文件夹", "record": "2026-12-12-zh-CN-arrange-menus-census", "record_sha256": "abfd346c91a124547dbe51e2ce9a2a45e09e7e94c51fe600c34f69edf1322806", "role": "AXMenuItem"},
-    "檔案夾": {"attribute": "title", "date": "2026-12-12", "host": "Logic Pro 13.0 (7801) on macOS 26.3 (25D125)", "locale": "zh-TW", "logic_build": "7801", "logic_version": "13.0", "match": "exact", "observed": "檔案夾", "record": "2026-12-12-zh-TW-arrange-menus-census", "record_sha256": "c3ae772bd6af5a72fc8bd16722ebb559cd24098def03baab9f800a0d347c9fe2", "role": "AXMenuItem"}
+    "폴더": {"attribute": "title", "date": "2026-12-12", "host": "Logic Pro 13.0 (7801) on macOS 26.3 (25D125)", "locale": "ko-KR", "logic_build": "7801", "logic_version": "13.0", "match": "exact", "observed": "폴더", "record": "2026-12-12-ko-KR-project-lifecycle-navigated-census", "record_sha256": "44646d898f0bd861d41c703cb99341c1eb4e9d02c1ee64379b8865d983caf222", "role": "AXRadioButton"},
+    "フォルダ": {"attribute": "title", "date": "2026-12-12", "host": "Logic Pro 13.0 (7801) on macOS 26.3 (25D125)", "locale": "ja-JP", "logic_build": "7801", "logic_version": "13.0", "match": "exact", "observed": "フォルダ", "record": "2026-12-12-ja-JP-project-lifecycle-navigated-census", "record_sha256": "f4fc07830fc87393d9d07cf4f31abb592e163fdcecf5f77b8baf72c35f4d180c", "role": "AXRadioButton"},
+    "Ordner": {"attribute": "title", "date": "2026-12-12", "host": "Logic Pro 13.0 (7801) on macOS 26.3 (25D125)", "locale": "de-DE", "logic_build": "7801", "logic_version": "13.0", "match": "exact", "observed": "Ordner", "record": "2026-12-12-de-DE-project-lifecycle-navigated-census", "record_sha256": "0e195014fdf5cde94e6f7c071e86169fdef94564e59df552b8e490df9b090853", "role": "AXRadioButton"},
+    "Carpeta": {"attribute": "title", "date": "2026-12-12", "host": "Logic Pro 13.0 (7801) on macOS 26.3 (25D125)", "locale": "es-ES", "logic_build": "7801", "logic_version": "13.0", "match": "exact", "observed": "Carpeta", "record": "2026-12-12-es-ES-project-lifecycle-navigated-census", "record_sha256": "1d986dfb29a2484c817f06bb5a27ccce75c8a2a8cfefc1bad227d7d6fc31b66e", "role": "AXRadioButton"},
+    "Dossier": {"attribute": "title", "date": "2026-12-12", "host": "Logic Pro 13.0 (7801) on macOS 26.3 (25D125)", "locale": "fr-FR", "logic_build": "7801", "logic_version": "13.0", "match": "exact", "observed": "Dossier", "record": "2026-12-12-fr-FR-project-lifecycle-navigated-census", "record_sha256": "6b6896ee0a256bf38386e84b575a6d8f5ea3ef8099abe82f32238d22858db05a", "role": "AXRadioButton"},
+    "Cartella": {"attribute": "title", "date": "2026-12-12", "host": "Logic Pro 13.0 (7801) on macOS 26.3 (25D125)", "locale": "it-IT", "logic_build": "7801", "logic_version": "13.0", "match": "exact", "observed": "Cartella", "record": "2026-12-12-it-IT-project-lifecycle-navigated-census", "record_sha256": "c002fef53014b05dadec018abd48bae14a5e4d3b3d1294d5aedb79d3f2b75051", "role": "AXRadioButton"},
+    "Pasta": {"attribute": "title", "date": "2026-12-12", "host": "Logic Pro 13.0 (7801) on macOS 26.3 (25D125)", "locale": "pt-BR", "logic_build": "7801", "logic_version": "13.0", "match": "exact", "observed": "Pasta", "record": "2026-12-12-pt-BR-project-lifecycle-navigated-census", "record_sha256": "d8e0c6e45cb2b38262479da0452e35a3b3d97946d6f6609d80eb0d38ae3bb941", "role": "AXRadioButton"},
+    "文件夹": {"attribute": "title", "date": "2026-12-12", "host": "Logic Pro 13.0 (7801) on macOS 26.3 (25D125)", "locale": "zh-CN", "logic_build": "7801", "logic_version": "13.0", "match": "exact", "observed": "文件夹", "record": "2026-12-12-zh-CN-project-lifecycle-navigated-census", "record_sha256": "7972b72adb701c19a32a797c7e7fc0cdd711bbac625661a62a07f71412d9a520", "role": "AXRadioButton"},
+    "檔案夾": {"attribute": "title", "date": "2026-12-12", "host": "Logic Pro 13.0 (7801) on macOS 26.3 (25D125)", "locale": "zh-TW", "logic_build": "7801", "logic_version": "13.0", "match": "exact", "observed": "檔案夾", "record": "2026-12-12-zh-TW-project-lifecycle-navigated-census", "record_sha256": "64b3a3d4763c5753c25966ef4f1b9e00b03bc8a0672973eebb96670958a5d3eb", "role": "AXRadioButton"}
    },
-   "roles": ["AXMenuItem"],
+   "roles": ["AXRadioButton"],
+   "evidence_scope": {"reason": "Only the Folder radio in Save As identifies the project organization option. A matching menu title cannot establish this control.", "surfaces": ["project.lifecycle"], "path_contains": "AXRadioButton{_NS:8}", "attribute": "title"},
    "match": "exact",
    "coverage": {"en-US": "measured", "ko-KR": "measured", "ja-JP": "measured", "de-DE": "measured", "es-ES": "measured", "fr-FR": "measured", "it-IT": "measured", "pt-BR": "measured", "zh-CN": "measured", "zh-TW": "measured"},
-   "coverage_records": {"en-US": "2026-12-12-en-US-arrange-menus-census"},
-   "coverage_roles": {"en-US": "AXMenuItem"},
+   "coverage_records": {"en-US": "2026-12-12-en-US-project-lifecycle-navigated-census"},
+   "coverage_roles": {"en-US": "AXRadioButton"},
    "coverage_attributes": {"en-US": "title"},
    "coverage_logic_version": {"en-US": "13.0"},
    "coverage_logic_build": {"en-US": "7801"},
-   "coverage_record_sha256": {"en-US": "40eebb526fd2656cb191627970efd58d183352c3398af000aebed18b41477549"},
+   "coverage_record_sha256": {"en-US": "9e896616ec0d5e8855adf614958fcbd65cdd20a0759341da1b8150f8992f370e"},
    "coverage_currency": {"en-US": "current", "ko-KR": "current", "ja-JP": "current", "de-DE": "current", "es-ES": "current", "fr-FR": "current", "it-IT": "current", "pt-BR": "current", "zh-CN": "current", "zh-TW": "current"}
   },
   "savePanelPackageRadio": {
@@ -4238,23 +4336,24 @@
    "variants": ["취소", "キャンセル", "Abbrechen", "Cancelar", "Annuler", "Annulla", "取消"],
    "rationale": "Measured from the live stem-export panel on 2026-09-01; the panel window title is the OS Open-panel string and is therefore not a usable signal.",
    "provenance": {
-    "취소": {"attribute": "title", "date": "2026-12-12", "host": "Logic Pro 13.0 (7801) on macOS 26.3 (25D125)", "locale": "ko-KR", "logic_build": "7801", "logic_version": "13.0", "match": "exact", "observed": "취소", "record": "2026-12-12-ko-KR-project-lifecycle-navigated-census", "record_sha256": "44646d898f0bd861d41c703cb99341c1eb4e9d02c1ee64379b8865d983caf222", "role": "AXButton"},
-    "キャンセル": {"attribute": "title", "date": "2026-12-12", "host": "Logic Pro 13.0 (7801) on macOS 26.3 (25D125)", "locale": "ja-JP", "logic_build": "7801", "logic_version": "13.0", "match": "exact", "observed": "キャンセル", "record": "2026-12-12-ja-JP-project-lifecycle-navigated-census", "record_sha256": "f4fc07830fc87393d9d07cf4f31abb592e163fdcecf5f77b8baf72c35f4d180c", "role": "AXButton"},
-    "Abbrechen": {"attribute": "title", "date": "2026-12-12", "host": "Logic Pro 13.0 (7801) on macOS 26.3 (25D125)", "locale": "de-DE", "logic_build": "7801", "logic_version": "13.0", "match": "exact", "observed": "Abbrechen", "record": "2026-12-12-de-DE-project-lifecycle-navigated-census", "record_sha256": "0e195014fdf5cde94e6f7c071e86169fdef94564e59df552b8e490df9b090853", "role": "AXButton"},
-    "Cancelar": {"attribute": "title", "date": "2026-12-12", "host": "Logic Pro 13.0 (7801) on macOS 26.3 (25D125)", "locale": "es-ES", "logic_build": "7801", "logic_version": "13.0", "match": "exact", "observed": "Cancelar", "record": "2026-12-12-es-ES-project-lifecycle-navigated-census", "record_sha256": "1d986dfb29a2484c817f06bb5a27ccce75c8a2a8cfefc1bad227d7d6fc31b66e", "role": "AXButton"},
-    "Annuler": {"attribute": "title", "date": "2026-12-12", "host": "Logic Pro 13.0 (7801) on macOS 26.3 (25D125)", "locale": "fr-FR", "logic_build": "7801", "logic_version": "13.0", "match": "exact", "observed": "Annuler", "record": "2026-12-12-fr-FR-project-lifecycle-navigated-census", "record_sha256": "6b6896ee0a256bf38386e84b575a6d8f5ea3ef8099abe82f32238d22858db05a", "role": "AXButton"},
-    "Annulla": {"attribute": "title", "date": "2026-12-12", "host": "Logic Pro 13.0 (7801) on macOS 26.3 (25D125)", "locale": "it-IT", "logic_build": "7801", "logic_version": "13.0", "match": "exact", "observed": "Annulla", "record": "2026-12-12-it-IT-project-lifecycle-navigated-census", "record_sha256": "c002fef53014b05dadec018abd48bae14a5e4d3b3d1294d5aedb79d3f2b75051", "role": "AXButton"},
-    "取消": {"attribute": "title", "date": "2026-12-12", "host": "Logic Pro 13.0 (7801) on macOS 26.3 (25D125)", "locale": "zh-CN", "logic_build": "7801", "logic_version": "13.0", "match": "exact", "observed": "取消", "record": "2026-12-12-zh-CN-project-lifecycle-navigated-census", "record_sha256": "7972b72adb701c19a32a797c7e7fc0cdd711bbac625661a62a07f71412d9a520", "role": "AXButton"}
+    "취소": {"attribute": "title", "date": "2026-12-12", "host": "Logic Pro 13.0 (7801) on macOS 26.3 (25D125)", "locale": "ko-KR", "logic_build": "7801", "logic_version": "13.0", "match": "exact", "observed": "취소", "record": "2026-12-12-ko-KR-project-export-navigated-census", "record_sha256": "e40e11f4db678de5138ca8ccd02bb6484f439ae7886165cd13c69cfe342ac74d", "role": "AXButton"},
+    "キャンセル": {"attribute": "title", "date": "2026-12-12", "host": "Logic Pro 13.0 (7801) on macOS 26.3 (25D125)", "locale": "ja-JP", "logic_build": "7801", "logic_version": "13.0", "match": "exact", "observed": "キャンセル", "record": "2026-12-12-ja-JP-project-export-navigated-census", "record_sha256": "afb7dd3efed065482bf599b4f7a677ee6e121189ecc45d4b8918df0ebc97c71e", "role": "AXButton"},
+    "Abbrechen": {"attribute": "title", "date": "2026-12-12", "host": "Logic Pro 13.0 (7801) on macOS 26.3 (25D125)", "locale": "de-DE", "logic_build": "7801", "logic_version": "13.0", "match": "exact", "observed": "Abbrechen", "record": "2026-12-12-de-DE-project-export-navigated-census", "record_sha256": "7044fc8fdba1131c791624e8d312bb7d2a06129a9444e172ad967f59cfde4c78", "role": "AXButton"},
+    "Cancelar": {"attribute": "title", "date": "2026-12-12", "host": "Logic Pro 13.0 (7801) on macOS 26.3 (25D125)", "locale": "es-ES", "logic_build": "7801", "logic_version": "13.0", "match": "exact", "observed": "Cancelar", "record": "2026-12-12-es-ES-project-export-navigated-census", "record_sha256": "cd0e45a5712700a8b22733a326c9ff0fd203d804dba272d23ec72fda2de7a1ae", "role": "AXButton"},
+    "Annuler": {"attribute": "title", "date": "2026-12-12", "host": "Logic Pro 13.0 (7801) on macOS 26.3 (25D125)", "locale": "fr-FR", "logic_build": "7801", "logic_version": "13.0", "match": "exact", "observed": "Annuler", "record": "2026-12-12-fr-FR-project-export-navigated-census", "record_sha256": "dbbcd908f5cf28befa699c843e38d228e6dfefc6f5bad6b6803e0265800e5731", "role": "AXButton"},
+    "Annulla": {"attribute": "title", "date": "2026-12-12", "host": "Logic Pro 13.0 (7801) on macOS 26.3 (25D125)", "locale": "it-IT", "logic_build": "7801", "logic_version": "13.0", "match": "exact", "observed": "Annulla", "record": "2026-12-12-it-IT-project-export-navigated-census", "record_sha256": "d86f5e26ba174a9773525797dc09afb03c14a6cf2a54787ee83889ef20683795", "role": "AXButton"},
+    "取消": {"attribute": "title", "date": "2026-12-12", "host": "Logic Pro 13.0 (7801) on macOS 26.3 (25D125)", "locale": "zh-CN", "logic_build": "7801", "logic_version": "13.0", "match": "exact", "observed": "取消", "record": "2026-12-12-zh-CN-project-export-navigated-census", "record_sha256": "8950f38929ea4d00a6ec2ebc427386e2b8dd8d1da0fb37436f0acf7c5850f8d6", "role": "AXButton"}
    },
    "roles": ["AXButton"],
+   "evidence_scope": {"reason": "The export panel's Cancel button must be observed on the export surface. Save and Import also have Cancel buttons.", "surfaces": ["project.export"], "path_contains": "AXButton{CancelButton}", "attribute": "title"},
    "match": "exact",
    "coverage": {"en-US": "measured", "ko-KR": "measured", "ja-JP": "measured", "de-DE": "measured", "es-ES": "measured", "fr-FR": "measured", "it-IT": "measured", "pt-BR": "derived", "zh-CN": "measured", "zh-TW": "derived"},
-   "coverage_records": {"en-US": "2026-12-12-en-US-project-lifecycle-navigated-census"},
+   "coverage_records": {"en-US": "2026-12-12-en-US-project-export-navigated-census"},
    "coverage_roles": {"en-US": "AXButton"},
    "coverage_attributes": {"en-US": "title"},
    "coverage_logic_version": {"en-US": "13.0"},
    "coverage_logic_build": {"en-US": "7801"},
-   "coverage_record_sha256": {"en-US": "9e896616ec0d5e8855adf614958fcbd65cdd20a0759341da1b8150f8992f370e"},
+   "coverage_record_sha256": {"en-US": "cc55aa136d75330d72b6390c2887839e3db70447fcdbac55df019b9dcbb3f95a"},
    "coverage_derived": {"pt-BR": "niblabels:pt:ships_up_to_case:Cancelar", "zh-TW": "niblabels:zh_TW:ships_up_to_case:取消"},
    "coverage_currency": {"en-US": "current", "ko-KR": "current", "ja-JP": "current", "de-DE": "current", "es-ES": "current", "fr-FR": "current", "it-IT": "current", "zh-CN": "current"}
   },

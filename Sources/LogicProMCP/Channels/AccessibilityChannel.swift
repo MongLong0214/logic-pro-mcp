@@ -18,6 +18,36 @@ actor AccessibilityChannel: Channel {
     // resolve_path lookup does not queue behind synchronous AX work on this
     // actor; see `execute`.
     private let libraryScans = LibraryScanCache()
+
+    /// #1606: routed operations waiting to enter this actor. Background polling reads it at its
+    /// existing stop points and yields, so a user operation never waits behind a whole walk.
+    final class WaitingOperations: @unchecked Sendable {
+        private let lock = NSLock()
+        private var count = 0
+        func enter() { lock.lock(); count += 1; lock.unlock() }
+        func leave() { lock.lock(); count -= 1; lock.unlock() }
+        var any: Bool { lock.lock(); defer { lock.unlock() }; return count > 0 }
+    }
+    private let waitingOperations = WaitingOperations()
+    nonisolated var hasWaitingOperation: Bool { waitingOperations.any }
+
+    /// #1606: the one door every non-private entry into this actor goes through. A caller other
+    /// than the background poller is counted from before it queues until it gets in, so a running
+    /// background walk sees it at its next stop point and yields.
+    nonisolated func admitted<T: Sendable>(
+        _ work: @Sendable (isolated AccessibilityChannel) async throws -> T
+    ) async rethrows -> T {
+        let counted = AXActorOccupancy.owner != AXActorOccupancy.backgroundPoller
+        if counted { waitingOperations.enter() }
+        return try await enterAdmitted(counted: counted, work)
+    }
+
+    private func enterAdmitted<T: Sendable>(
+        counted: Bool, _ work: @Sendable (isolated AccessibilityChannel) async throws -> T
+    ) async rethrows -> T {
+        if counted { waitingOperations.leave() }
+        return try await work(self)
+    }
     private var lastRoutedCategory: String? = nil
     private var lastRoutedPreset: String? = nil
 
@@ -118,6 +148,9 @@ actor AccessibilityChannel: Channel {
         let confirmNewTrackDialog: @Sendable () -> Void
         let canPostEvents: @Sendable () -> Bool
         let scanLibraryDisk: @Sendable () throws -> LibraryRoot
+        /// Replaces the live Library tree probe (AX reads, focus, clicks, settle
+        /// waits) for `library.scan_all {mode:ax}`; nil = production probe.
+        let libraryTreeProbe: (@Sendable (AXLogicProElements.Runtime) -> TreeProbe)?
         // v3.1.5 AppleScript-primary helpers (markersAppleScript /
         // projectInfoAppleScript / tracksAppleScript) removed in v3.1.8 —
         // see Issue #7. The dictionary terms they relied on (tracks /
@@ -164,6 +197,7 @@ actor AccessibilityChannel: Channel {
             scanLibraryDisk: @escaping @Sendable () throws -> LibraryRoot = {
                 try LibraryDiskScanner.scan()
             },
+            libraryTreeProbe: (@Sendable (AXLogicProElements.Runtime) -> TreeProbe)? = nil,
             logicRuntime: AXLogicProElements.Runtime = .production,
             observationMouseRuntime: AXMouseHelper.Runtime? = nil
         ) {
@@ -198,6 +232,7 @@ actor AccessibilityChannel: Channel {
             self.confirmNewTrackDialog = confirmNewTrackDialog
             self.canPostEvents = canPostEvents
             self.scanLibraryDisk = scanLibraryDisk
+            self.libraryTreeProbe = libraryTreeProbe
             self.logicRuntime = logicRuntime
             self.observationMouseRuntime = observationMouseRuntime
         }
@@ -221,6 +256,7 @@ actor AccessibilityChannel: Channel {
             scanLibraryDisk: @escaping @Sendable () throws -> LibraryRoot = {
                 try LibraryDiskScanner.scan()
             },
+            libraryTreeProbe: (@Sendable (AXLogicProElements.Runtime) -> TreeProbe)? = nil,
             runTempoFallback: @escaping @Sendable (String) -> Bool = { tempo in
                 AccessibilityChannel.runTempoFallbackScript(tempo: tempo)
             }
@@ -313,6 +349,7 @@ actor AccessibilityChannel: Channel {
                 confirmNewTrackDialog: confirmNewTrackDialog,
                 canPostEvents: canPostEvents,
                 scanLibraryDisk: scanLibraryDisk,
+                libraryTreeProbe: libraryTreeProbe,
                 logicRuntime: logicRuntime,
                 observationMouseRuntime: observationMouseRuntime
             )
@@ -328,13 +365,23 @@ actor AccessibilityChannel: Channel {
         self.runtime = runtime
     }
 
-    func readTrackStates() -> [TrackState]? {
+    nonisolated func readTrackStates() async -> [TrackState]? {
+        await admitted { $0.readTrackStatesAdmitted() }
+    }
+
+    private func readTrackStatesAdmitted() -> [TrackState]? {
         let token = occupancy.enter("track.read_track_states")
         defer { occupancy.exit(token) }
         return runtime.trackStates()
     }
 
-    func readMixerStates(stoppingWhen stop: @escaping @Sendable () -> Bool) -> (states: [ChannelStripState]?, yielded: Bool, provided: Bool) {
+    nonisolated func readMixerStates(
+        stoppingWhen stop: @escaping @Sendable () -> Bool
+    ) async -> (states: [ChannelStripState]?, yielded: Bool, provided: Bool) {
+        await admitted { $0.readMixerStatesAdmitted(stoppingWhen: stop) }
+    }
+
+    private func readMixerStatesAdmitted(stoppingWhen stop: @escaping @Sendable () -> Bool) -> (states: [ChannelStripState]?, yielded: Bool, provided: Bool) {
         guard let reader = runtime.mixerStates else { return (nil, false, false) }
         let token = occupancy.enter("mixer.read_mixer_states")
         defer { occupancy.exit(token) }
@@ -383,7 +430,26 @@ actor AccessibilityChannel: Channel {
 
     /// Request-owned, read-only population collection. The bound window and physical rows,
     /// not cache counts or equal display names, bracket each attempt.
-    func readFreshSessionPopulation(
+    nonisolated func readFreshSessionPopulation(
+        request: SessionPopulationObservation.Request,
+        fileReader: LogicProjectFileReader.Runtime,
+        navigationProject: TargetDescriptor? = nil,
+        navigationReferenceIsCurrent: @escaping @Sendable () async -> Bool = { true },
+        associationReadbackBoundary: @escaping @Sendable () async -> StateCache.CaptureBoundary? = { nil },
+        readFocusScope: OwnedTrackStackObservationNavigation.ReadFocusScope? = nil,
+        stoppingBeforeAXRead stopBeforeAXRead: (@Sendable () -> Bool)? = nil,
+        stoppingWhen stop: @escaping @Sendable () -> Bool
+    ) async throws -> SessionPopulationObservation.FreshPopulation {
+        try await admitted {
+            try await $0.readFreshSessionPopulationAdmitted(
+                request: request, fileReader: fileReader, navigationProject: navigationProject,
+                navigationReferenceIsCurrent: navigationReferenceIsCurrent,
+                associationReadbackBoundary: associationReadbackBoundary,
+                readFocusScope: readFocusScope, stoppingBeforeAXRead: stopBeforeAXRead, stoppingWhen: stop)
+        }
+    }
+
+    private func readFreshSessionPopulationAdmitted(
         request: SessionPopulationObservation.Request,
         fileReader: LogicProjectFileReader.Runtime,
         navigationProject: TargetDescriptor? = nil,
@@ -1378,6 +1444,108 @@ actor AccessibilityChannel: Channel {
         return states
     }
 
+    struct SinglePageEnd {
+        let rail: AXUIElement
+        let headerScroll: AXUIElement
+        let workspace: AXUIElement
+        let content: AXUIElement
+        let scrollbar: AXUIElement
+        let viewport: CGRect
+        let frames: [CGRect]
+        func matches(_ other: Self?) -> Bool {
+            guard let other else { return false }
+            return CFEqual(rail, other.rail) && CFEqual(headerScroll, other.headerScroll)
+                && CFEqual(workspace, other.workspace) && CFEqual(content, other.content)
+                && CFEqual(scrollbar, other.scrollbar) && viewport == other.viewport && frames == other.frames
+        }
+    }
+    // Independent end evidence for a fully shown, unvirtualized page.
+    static func singlePageEnd(
+        _ headers: [AXUIElement], in window: AXUIElement, runtime logic: AXLogicProElements.Runtime,
+        checking checkAXRead: () throws -> Void, permittingRead: () -> Bool
+    ) rethrows -> SinglePageEnd? {
+        guard !headers.isEmpty else { return nil }
+        guard let rail: AXUIElement = AXHelpers.getAttribute(headers[0], kAXParentAttribute as String, runtime: logic.ax),
+              let headerScroll: AXUIElement = AXHelpers.getAttribute(rail, kAXParentAttribute as String, runtime: logic.ax),
+              AXHelpers.getRole(headerScroll, runtime: logic.ax) == kAXScrollAreaRole as String,
+              let split: AXUIElement = AXHelpers.getAttribute(headerScroll, kAXParentAttribute as String, runtime: logic.ax),
+              AXHelpers.getRole(split, runtime: logic.ax) == kAXSplitGroupRole as String,
+              case .success(let siblings) = AXHelpers.childrenResult(split, runtime: logic.ax),
+              siblings.filter({ CFEqual($0, headerScroll) }).count == 1 else { return nil }
+        func frame(_ element: AXUIElement) -> CGRect? {
+            let geometry = AXHelpers.getNonHelpAttributes(element,
+                [kAXPositionAttribute, kAXSizeAttribute] as [String], runtime: logic.ax,
+                permittingRead: permittingRead)
+            guard case .success(.some(let p)) = geometry[0],
+                  case .success(.some(let s)) = geometry[1],
+                  let point = AXHelpers.point(fromRawAttribute: p), let size = AXHelpers.size(fromRawAttribute: s),
+                  point.x.isFinite, point.y.isFinite, size.width.isFinite, size.height.isFinite,
+                  size.width > 0, size.height > 0 else { return nil }
+            return CGRect(origin: point, size: size)
+        }
+        var candidates: [(AXUIElement, AXUIElement, [AXUIElement])] = []
+        for sibling in siblings where !CFEqual(sibling, headerScroll) {
+            try checkAXRead()
+            guard let role = AXHelpers.getRole(sibling, runtime: logic.ax) else { return nil }
+            guard role == kAXScrollAreaRole as String else { continue }
+            guard case .success(let children) = AXHelpers.childrenResult(sibling, runtime: logic.ax) else { return nil }
+            var contents: [AXUIElement] = []
+            for child in children {
+                guard let role = AXHelpers.getRole(child, runtime: logic.ax) else { return nil }
+                if role == kAXGroupRole as String,
+                   AXLocalePolicy.trackContentExplicit.matches(AXHelpers.getDescription(child, runtime: logic.ax)) {
+                    contents.append(child)
+                }
+            }
+            if contents.count == 1 { candidates.append((sibling, contents[0], children)) }
+        }
+        guard candidates.count == 1, let (workspace, content, children) = candidates.first,
+              let viewport = frame(headerScroll) else { return nil }
+        var vertical: [AXUIElement] = []
+        for child in children where AXHelpers.getRole(child, runtime: logic.ax) == kAXScrollBarRole as String {
+            guard let orientation: String = AXHelpers.getAttribute(child, kAXOrientationAttribute as String, runtime: logic.ax) else { return nil }
+            if orientation == kAXVerticalOrientationValue as String { vertical.append(child) }
+        }
+        guard vertical.count == 1, let scrollbar = vertical.first else { return nil }
+        var frames: [CGRect] = []
+        for header in headers {
+            try checkAXRead()
+            guard let current = frame(header), viewport.contains(current),
+                  frames.last.map({ $0.maxY <= current.minY }) ?? true else { return nil }
+            frames.append(current)
+        }
+        guard case .success(let currentRows) = AXHelpers.childrenResult(rail, runtime: logic.ax),
+              currentRows.count == headers.count && zip(currentRows, headers).allSatisfy({ CFEqual($0, $1) }),
+              case .success(let currentChildren) = AXHelpers.childrenResult(workspace, runtime: logic.ax),
+              currentChildren.count == children.count && zip(currentChildren, children).allSatisfy({ CFEqual($0, $1) }),
+              let owner: AXUIElement = AXHelpers.getAttribute(scrollbar, kAXWindowAttribute as String, runtime: logic.ax), CFEqual(owner, window),
+              let parent: AXUIElement = AXHelpers.getAttribute(scrollbar, kAXParentAttribute as String, runtime: logic.ax), CFEqual(parent, workspace),
+              case .success(.some(let enabled)) = AXHelpers.getAttributeResult(scrollbar, kAXEnabledAttribute as String,
+                runtime: logic.ax) as Result<NSNumber?, AXHelpers.AXStatusError>, enabled.doubleValue == 0,
+              case .success(.some(let value)) = AXHelpers.getAttributeResult(scrollbar, kAXValueAttribute as String,
+                runtime: logic.ax) as Result<NSNumber?, AXHelpers.AXStatusError>,
+              // Logic exposes either endpoint for a disabled, non-scrollable page.
+              // Interior/invalid values still cannot establish the independent end.
+              value.doubleValue == 0 || value.doubleValue == 1 else { return nil }
+        // Renew deciding metadata/geometry after the value read: an old
+        // scrollbar can still answer after its actual owner replaced it.
+        guard AXHelpers.getRole(scrollbar, runtime: logic.ax) == kAXScrollBarRole as String,
+              let orientationAfter: String = AXHelpers.getAttribute(scrollbar, kAXOrientationAttribute as String, runtime: logic.ax),
+              orientationAfter == kAXVerticalOrientationValue as String,
+              let ownerAfter: AXUIElement = AXHelpers.getAttribute(scrollbar, kAXWindowAttribute as String, runtime: logic.ax), CFEqual(ownerAfter, window),
+              let parentAfter: AXUIElement = AXHelpers.getAttribute(scrollbar, kAXParentAttribute as String, runtime: logic.ax), CFEqual(parentAfter, workspace),
+              frame(headerScroll) == viewport, zip(headers, frames).allSatisfy({ frame($0) == $1 }),
+              case .success(.some(let enabledAfter)) = AXHelpers.getAttributeResult(scrollbar, kAXEnabledAttribute as String,
+                runtime: logic.ax) as Result<NSNumber?, AXHelpers.AXStatusError>, enabledAfter.doubleValue == 0,
+              case .success(let decidingRows) = AXHelpers.childrenResult(rail, runtime: logic.ax),
+              decidingRows.count == headers.count && zip(decidingRows, headers).allSatisfy({ CFEqual($0, $1) }),
+              case .success(let decidingChildren) = AXHelpers.childrenResult(workspace, runtime: logic.ax),
+              decidingChildren.count == children.count && zip(decidingChildren, children).allSatisfy({ CFEqual($0, $1) })
+        else { return nil }
+        return .init(rail: rail, headerScroll: headerScroll, workspace: workspace, content: content,
+            scrollbar: scrollbar, viewport: viewport, frames: frames)
+    }
+
     private func readExposedSessionPopulation(
         request: SessionPopulationObservation.Request,
         fileReader: LogicProjectFileReader.Runtime,
@@ -1406,107 +1574,13 @@ actor AccessibilityChannel: Channel {
             exposure?.observeHiddenView(control: reading?.control, shown: reading?.shown)
             return reading
         }
-        struct SinglePageEnd {
-            let rail: AXUIElement
-            let headerScroll: AXUIElement
-            let workspace: AXUIElement
-            let content: AXUIElement
-            let scrollbar: AXUIElement
-            let viewport: CGRect
-            let frames: [CGRect]
-            func matches(_ other: Self?) -> Bool {
-                guard let other else { return false }
-                return CFEqual(rail, other.rail) && CFEqual(headerScroll, other.headerScroll)
-                    && CFEqual(workspace, other.workspace) && CFEqual(content, other.content)
-                    && CFEqual(scrollbar, other.scrollbar) && viewport == other.viewport && frames == other.frames
-            }
-        }
-        // No scrolling, Help or inferred membership. A matching saved count may
-        // use this independent end only for the fully shown, unvirtualized page.
         func readSinglePageEnd(_ headers: [AXUIElement]?, tracks: [TrackState]?,
                                hiddenView: HiddenView?, in window: AXUIElement) throws -> SinglePageEnd? {
             guard request.scope == .wholeProject, hiddenView?.shown == true,
                   let headers, !headers.isEmpty, let tracks, tracks.count == headers.count,
-                  tracks.allSatisfy({ $0.isStackHeader == false || ($0.isStackHeader == true && $0.stackCollapsed == false) }),
-                  let rail: AXUIElement = AXHelpers.getAttribute(headers[0], kAXParentAttribute as String, runtime: logic.ax),
-                  let headerScroll: AXUIElement = AXHelpers.getAttribute(rail, kAXParentAttribute as String, runtime: logic.ax),
-                  AXHelpers.getRole(headerScroll, runtime: logic.ax) == kAXScrollAreaRole as String,
-                  let split: AXUIElement = AXHelpers.getAttribute(headerScroll, kAXParentAttribute as String, runtime: logic.ax),
-                  AXHelpers.getRole(split, runtime: logic.ax) == kAXSplitGroupRole as String,
-                  case .success(let siblings) = AXHelpers.childrenResult(split, runtime: logic.ax),
-                  siblings.filter({ CFEqual($0, headerScroll) }).count == 1 else { return nil }
-            func frame(_ element: AXUIElement) -> CGRect? {
-                let geometry = AXHelpers.getNonHelpAttributes(element,
-                    [kAXPositionAttribute, kAXSizeAttribute] as [String], runtime: logic.ax,
-                    permittingRead: { (try? SessionPopulationObservation.requireOwnedAcquisition()) != nil })
-                guard case .success(.some(let p)) = geometry[0],
-                      case .success(.some(let s)) = geometry[1],
-                      let point = AXHelpers.point(fromRawAttribute: p), let size = AXHelpers.size(fromRawAttribute: s),
-                      point.x.isFinite, point.y.isFinite, size.width.isFinite, size.height.isFinite,
-                      size.width > 0, size.height > 0 else { return nil }
-                return CGRect(origin: point, size: size)
-            }
-            var candidates: [(AXUIElement, AXUIElement, [AXUIElement])] = []
-            for sibling in siblings where !CFEqual(sibling, headerScroll) {
-                try checkAXRead()
-                guard let role = AXHelpers.getRole(sibling, runtime: logic.ax) else { return nil }
-                guard role == kAXScrollAreaRole as String else { continue }
-                guard case .success(let children) = AXHelpers.childrenResult(sibling, runtime: logic.ax) else { return nil }
-                var contents: [AXUIElement] = []
-                for child in children {
-                    guard let role = AXHelpers.getRole(child, runtime: logic.ax) else { return nil }
-                    if role == kAXGroupRole as String,
-                       AXLocalePolicy.trackContentExplicit.matches(AXHelpers.getDescription(child, runtime: logic.ax)) {
-                        contents.append(child)
-                    }
-                }
-                if contents.count == 1 { candidates.append((sibling, contents[0], children)) }
-            }
-            guard candidates.count == 1, let (workspace, content, children) = candidates.first,
-                  let viewport = frame(headerScroll) else { return nil }
-            var vertical: [AXUIElement] = []
-            for child in children where AXHelpers.getRole(child, runtime: logic.ax) == kAXScrollBarRole as String {
-                guard let orientation: String = AXHelpers.getAttribute(child, kAXOrientationAttribute as String, runtime: logic.ax) else { return nil }
-                if orientation == kAXVerticalOrientationValue as String { vertical.append(child) }
-            }
-            guard vertical.count == 1, let scrollbar = vertical.first else { return nil }
-            var frames: [CGRect] = []
-            for header in headers {
-                try checkAXRead()
-                guard let current = frame(header), viewport.contains(current),
-                      frames.last.map({ $0.maxY <= current.minY }) ?? true else { return nil }
-                frames.append(current)
-            }
-            guard case .success(let currentRows) = AXHelpers.childrenResult(rail, runtime: logic.ax),
-                  currentRows.count == headers.count && zip(currentRows, headers).allSatisfy({ CFEqual($0, $1) }),
-                  case .success(let currentChildren) = AXHelpers.childrenResult(workspace, runtime: logic.ax),
-                  currentChildren.count == children.count && zip(currentChildren, children).allSatisfy({ CFEqual($0, $1) }),
-                  let owner: AXUIElement = AXHelpers.getAttribute(scrollbar, kAXWindowAttribute as String, runtime: logic.ax), CFEqual(owner, window),
-                  let parent: AXUIElement = AXHelpers.getAttribute(scrollbar, kAXParentAttribute as String, runtime: logic.ax), CFEqual(parent, workspace),
-                  case .success(.some(let enabled)) = AXHelpers.getAttributeResult(scrollbar, kAXEnabledAttribute as String,
-                    runtime: logic.ax) as Result<NSNumber?, AXHelpers.AXStatusError>, enabled.doubleValue == 0,
-                  case .success(.some(let value)) = AXHelpers.getAttributeResult(scrollbar, kAXValueAttribute as String,
-                    runtime: logic.ax) as Result<NSNumber?, AXHelpers.AXStatusError>,
-                  // Logic exposes either endpoint for a disabled, non-scrollable page.
-                  // Interior/invalid values still cannot establish the independent end.
-                  value.doubleValue == 0 || value.doubleValue == 1 else { return nil }
-            // Renew deciding metadata/geometry after the value read: an old
-            // scrollbar can still answer after its actual owner replaced it.
-            guard AXHelpers.getRole(scrollbar, runtime: logic.ax) == kAXScrollBarRole as String,
-                  let orientationAfter: String = AXHelpers.getAttribute(scrollbar, kAXOrientationAttribute as String, runtime: logic.ax),
-                  orientationAfter == kAXVerticalOrientationValue as String,
-                  let ownerAfter: AXUIElement = AXHelpers.getAttribute(scrollbar, kAXWindowAttribute as String, runtime: logic.ax), CFEqual(ownerAfter, window),
-                  let parentAfter: AXUIElement = AXHelpers.getAttribute(scrollbar, kAXParentAttribute as String, runtime: logic.ax), CFEqual(parentAfter, workspace),
-                  frame(headerScroll) == viewport, zip(headers, frames).allSatisfy({ frame($0) == $1 }),
-                  case .success(.some(let enabledAfter)) = AXHelpers.getAttributeResult(scrollbar, kAXEnabledAttribute as String,
-                    runtime: logic.ax) as Result<NSNumber?, AXHelpers.AXStatusError>, enabledAfter.doubleValue == 0,
-                  case .success(let decidingRows) = AXHelpers.childrenResult(rail, runtime: logic.ax),
-                  decidingRows.count == headers.count && zip(decidingRows, headers).allSatisfy({ CFEqual($0, $1) }),
-                  case .success(let decidingChildren) = AXHelpers.childrenResult(workspace, runtime: logic.ax),
-                  decidingChildren.count == children.count && zip(decidingChildren, children).allSatisfy({ CFEqual($0, $1) })
-            else { return nil }
-            return .init(rail: rail, headerScroll: headerScroll, workspace: workspace, content: content,
-                scrollbar: scrollbar, viewport: viewport, frames: frames)
+                  tracks.allSatisfy({ $0.isStackHeader == false || ($0.isStackHeader == true && $0.stackCollapsed == false) }) else { return nil }
+            return try Self.singlePageEnd(headers, in: window, runtime: logic, checking: checkAXRead,
+                permittingRead: { (try? SessionPopulationObservation.requireOwnedAcquisition()) != nil })
         }
         struct SelectedTrackRead {
             let rail: AXUIElement
@@ -1924,7 +1998,13 @@ actor AccessibilityChannel: Channel {
 
     /// #1079: `readTrackStates` for the background poll, which stops before the next header once
     /// `stop` answers true (`AccessibilityChannel.Runtime.trackStatesStopping`).
-    func readTrackStates(
+    nonisolated func readTrackStates(
+        stoppingWhen stop: @escaping @Sendable () -> Bool
+    ) async -> (states: [TrackState]?, yielded: Bool) {
+        await admitted { $0.readTrackStatesAdmitted(stoppingWhen: stop) }
+    }
+
+    private func readTrackStatesAdmitted(
         stoppingWhen stop: @escaping @Sendable () -> Bool
     ) -> (states: [TrackState]?, yielded: Bool) {
         let token = occupancy.enter("track.read_track_states")
@@ -1971,7 +2051,7 @@ actor AccessibilityChannel: Channel {
         // #1565: a timed read records this request for the actor by identity; the actor-side entry
         // records when that same request got in.
         let waitID = ReadTimeline.current?.beginWait(operation, on: occupancy)
-        return await executeIsolatedTimed(operation: operation, params: params, waitID: waitID)
+        return await admitted { await $0.executeIsolatedTimed(operation: operation, params: params, waitID: waitID) }
     }
 
     /// The actor entry every routed operation takes: records the holding (#1565) around the work.
@@ -2015,7 +2095,7 @@ actor AccessibilityChannel: Channel {
             guard let scope = AccessibilityChannel.DuplicateScope(rawValue: params["scope"] ?? "selection") else {
                 return .error(HonestContract.encodeStateC(
                     error: .invalidParams,
-                    hint: "edit.duplicate 'scope' must be selection"
+                    hint: "edit.duplicate 'scope' must be selection or all_regions"
                 ))
             }
             return await AccessibilityChannel.defaultDuplicateRegions(scope: scope, runtime: runtime.logicRuntime)
@@ -2569,7 +2649,7 @@ actor AccessibilityChannel: Channel {
             return nil
         }()
         let channel = self
-        let probe = Self.buildLiveTreeProbe(runtime: runtime)
+        let probe = self.runtime.libraryTreeProbe?(runtime) ?? Self.buildLiveTreeProbe(runtime: runtime)
 
         // 150ms settle is empirically sufficient on Apple Silicon; 500ms was
         // overly conservative and pushed full Library scans past the client
@@ -2661,7 +2741,7 @@ actor AccessibilityChannel: Channel {
         var axNodeCount = 0
         var axAvailable = false
         if LibraryAccessor.isLibraryPanelOpen(runtime: runtime) {
-            let probe = Self.buildLiveTreeProbe(runtime: runtime)
+            let probe = self.runtime.libraryTreeProbe?(runtime) ?? Self.buildLiveTreeProbe(runtime: runtime)
             if let axRoot = await LibraryAccessor.enumerateTree(
                 maxDepth: 12, settleDelayMs: 150, probe: probe
             ) {

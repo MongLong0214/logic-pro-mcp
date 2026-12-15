@@ -91,14 +91,27 @@ def aligned(base_rows, target_rows):
     return pairs, len(base_rows) - placed, len(target_rows) - placed
 
 
-def reading(row):
-    """The (attribute, string) this row displays, under the proposer's own attribute order."""
-    for attr, text in _PROPOSE.strings_of(row):
-        return attr, text
-    return None, None
+def reading(row, entry):
+    """Read the label's declared attribute on both sides, or the first usable attribute."""
+    return next(_PROPOSE.strings_of(row, entry), (None, None))
 
 
-def candidates(base_census, target_census, labels):
+def aligned_walks(base_rows, target_rows):
+    """Align only corresponding menu trees and navigation steps, even on shared surfaces."""
+    def groups(rows):
+        walks = {}
+        for row in rows:
+            walks.setdefault((row["surface"], row.get("step")), []).append(row)
+        return walks
+    base, target = groups(base_rows), groups(target_rows)
+    pairs = []
+    for key, rows in base.items():
+        if key in target:
+            pairs.extend(aligned(rows, target[key])[0])
+    return pairs, len(base_rows) - len(pairs), len(target_rows) - len(pairs)
+
+
+def candidates(base_census, target_census, labels, *, per_walk=False):
     """For each label, the target-locale string sitting where its canonical sits. And the refusals.
 
     Returns (proposals, ambiguous, containing, stats). A proposal is only made when every aligned
@@ -113,7 +126,8 @@ def candidates(base_census, target_census, labels):
     output against what each label says it addresses: 2 of the first 18 candidates were this, and
     `arrangeWindowTitleSuffix` would have taken a project name into the ledger with it.
     """
-    pairs, unplaced_base, unplaced_target = aligned(base_census["census"], target_census["census"])
+    align = aligned_walks if per_walk else aligned
+    pairs, unplaced_base, unplaced_target = align(base_census["census"], target_census["census"])
     usable = [(b, t) for b, t in pairs if SYSTEM_OWNED not in str(b.get("path") or "")]
     stats = {"pairs": len(pairs), "system_owned": len(pairs) - len(usable),
              "unplaced_base": unplaced_base, "unplaced_target": unplaced_target}
@@ -123,21 +137,17 @@ def candidates(base_census, target_census, labels):
         canonical = entry.get("canonical")
         if not canonical:
             continue
-        allowed = _PROPOSE.roles_for(name)
-        declared = entry.get("roles") or []
+        allowed = _PROPOSE.allowed_roles(name, entry)
         found = {}
         for b, t in usable:
-            # The same three gates the proposer applies, asked of the BASE row: the label's scope,
-            # its role shape, and the roles it declares. A label that may only be read in a window
-            # may not learn its translation from the menu bar either.
-            if not _PROPOSE.in_scope(entry, b):
+            # Structural alignment can pair identical controls in different panels.
+            # Both readings have to be admissible for this label independently.
+            if allowed is not None and (b["role"] not in allowed or t["role"] not in allowed):
                 continue
-            if allowed is not None and b["role"] not in allowed:
+            if not _PROPOSE.in_scope(entry, b) or not _PROPOSE.in_scope(entry, t):
                 continue
-            if declared and b["role"] not in declared:
-                continue
-            b_attr, b_text = reading(b)
-            t_attr, t_text = reading(t)
+            b_attr, b_text = reading(b, entry)
+            t_attr, t_text = reading(t, entry)
             if not b_text or not t_text or b_attr != t_attr:
                 continue
             # The ENTRY, so the mode comes from what the ledger declares rather than from a guess
@@ -185,7 +195,7 @@ def _read_census(path):
                                                  "census_evidence.py"))
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
-    return module.load(path)
+    return module.publishable(module.load(path))
 
 def _census(path):
     doc = _read_census(path)
