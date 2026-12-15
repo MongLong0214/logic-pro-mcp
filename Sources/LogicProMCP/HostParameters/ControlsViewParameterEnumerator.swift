@@ -238,12 +238,6 @@ enum ControlsViewParameterEnumerator {
             }
 
             let parameterName = colonStrippedParameterName(label)
-            guard !parameterName.isEmpty else {
-                // `classification(for:)` handles a blank direct label. This
-                // protects the colon-only spelling without turning it into a
-                // parameter after the fact.
-                continue
-            }
             parameters.append(GenericPluginParameter(
                 parameterRef: TargetReference(rawValue: "controls_view_row_\(rowIndex)"),
                 name: parameterName,
@@ -652,16 +646,21 @@ enum ControlsViewParameterEnumerator {
         }
     }
 
+    // Test the name the manifest would publish, keeping the original
+    // label on the row even when its trailing colon hides a placeholder.
+    private static func labelRefusal(_ label: String) -> RowClassification? {
+        switch colonStrippedParameterName(label) {
+        case "": return .refusedEmptyLabel
+        case "-": return .refusedPlaceholderLabel
+        default: return nil
+        }
+    }
+
     private static func classify(
         for label: String,
         control: ControlObservation
     ) -> RowClassification {
-        if label.isEmpty || colonStrippedParameterName(label).isEmpty {
-            return .refusedEmptyLabel
-        }
-        if label == "-" {
-            return .refusedPlaceholderLabel
-        }
+        if let refusal = labelRefusal(label) { return refusal }
         return .parameter(
             controlRole: control.role,
             valueIsReadable: control.valueIsReadable
@@ -672,12 +671,7 @@ enum ControlsViewParameterEnumerator {
         _ row: RowRead,
         label: String
     ) -> RowClassification {
-        if label.isEmpty || colonStrippedParameterName(label).isEmpty {
-            return .refusedEmptyLabel
-        }
-        if label == "-" {
-            return .refusedPlaceholderLabel
-        }
+        if let refusal = labelRefusal(label) { return refusal }
         if row.controls.isEmpty {
             return .refusedNoControl
         }

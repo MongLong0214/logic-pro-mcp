@@ -476,6 +476,28 @@ struct ControlsViewParameterEnumeratorTests {
         #expect(feedback.index == 4)
     }
 
+    @Test(arguments: ["-:", "- :", "  - :  "])
+    func decoratedPlaceholdersKeepTheirRowsWithoutBecomingParameters(label: String) throws {
+        var rows = measuredRows
+        rows[2].label = label
+        rows[3].label = label
+        rows[5].label = ":"
+        let fixture = makeControlsFixture(rows: rows, cellBinding: .separateLabelAndControl(rowIndex: 3))
+        let result = try #require(ControlsViewParameterEnumerator.enumerate(
+            in: fixture.window, buildFingerprint: "fixture", runtime: fixture.runtime
+        ))
+        #expect(result.rowObservations.count == rows.count)
+        for index in [2, 3] {
+            let row = result.rowObservations[index]
+            #expect(row.observedLabel == label.trimmingCharacters(in: .whitespacesAndNewlines))
+            #expect(row.controlRoles == ["AXSlider"])
+            #expect(row.classification == .refusedPlaceholderLabel)
+        }
+        #expect(result.rowObservations[5].classification == .refusedEmptyLabel)
+        #expect(!result.manifest.parameters.contains { $0.name.isEmpty || $0.name == "-" })
+        #expect(result.manifest.parameters.first { $0.name == "Feedback" }?.index == 4)
+    }
+
     @Test func checkboxPopupAndRadioRowsAreAddressableParametersWithTheirRoles() throws {
         var rows = measuredRows
         rows[0].controlRole = .radioButton
