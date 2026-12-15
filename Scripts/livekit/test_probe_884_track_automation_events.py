@@ -339,6 +339,22 @@ class ListTests(unittest.TestCase):
                 with self.assertRaises(RuntimeError):
                     self.capture(allow_unknown_flags=True)
 
+    def test_numeric_selection_cannot_prove_track_ownership(self):
+        original = self.ax.value
+        for header, number in (("h1", 0), ("h2", 0.0), ("h4", 1), ("h4", 1.0)):
+            for partial in (False, True):
+                with self.subTest(header=header, number=number, partial=partial):
+                    self.ax.epoch = 0
+
+                    def read(item, key):
+                        if self.ax.epoch == 2 and (item, key) == (header, "AXSelected"):
+                            return {"status": 0, "value": number}
+                        return original(item, key)
+
+                    with patch.object(self.ax, "value", side_effect=read):
+                        with self.assertRaisesRegex(RuntimeError, "Select track four"):
+                            self.capture(allow_unknown_flags=partial)
+
     def test_duplicate_header_handle_does_not_establish_track_four(self):
         self.ax.same = lambda a, b: a == b or {a, b} == {"h1", "h2"}
         with self.assertRaises(RuntimeError):

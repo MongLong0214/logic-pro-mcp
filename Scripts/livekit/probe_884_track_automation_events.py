@@ -176,8 +176,10 @@ def observe(ax, project, *, allow_unknown_flags=False):
                 "Repeated track header")
         names = [track_name(h) for h in headers]
         selected = only(children(rail, "AXSelectedChildren"), "selected header")
-        require(ax.same(selected, headers[3]) and [value(h, "AXSelected") for h in headers]
-                == [False, False, False, True], "Select track four")
+        # Numeric AX values can compare equal to Boolean selection flags.
+        require(ax.same(selected, headers[3])
+                and all(value(header, "AXSelected") is (index == 3) for index, header in enumerate(headers)),
+                "Select track four")
 
         def control(labels):
             element = only((c for c in children(selected) if value(c, "AXDescription") in labels), "lane control")
