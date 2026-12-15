@@ -1044,6 +1044,11 @@ struct ProductionSagaStepExecutor: SagaStepExecutor {
               let rawState = object["state"] as? String,
               let state = StepResultState(rawValue: rawState),
               validEnvelope(object, state: state),
+              // Only definitive pre-write refusals can omit the attempt flag.
+              // A matching later read cannot establish who changed the value.
+              !plugin || object["write_attempted"] != nil || (state == .stateC && !writeBoundaryCrossed(
+                  forStateCError: object["error"] as? String, object: object
+              )),
               !plugin || ["success", "verified", "write_attempted"].allSatisfy({
                   object[$0].map(JSONInspector.isBoolean) ?? true
               })

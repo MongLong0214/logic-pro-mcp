@@ -4901,6 +4901,7 @@ extension AccessibilityChannel {
                     "observed_display": observedDisplay ?? NSNull(),
                     "display_unit": responseDisplayUnit,
                     "tolerance": tolerance,
+                    "write_attempted": true,
                     "write_source": "ax_plugin_window",
                     "verify_source": "ax_plugin_window",
                 ]))
@@ -5011,6 +5012,7 @@ extension AccessibilityChannel {
                     "observed_display": final.display,
                     "display_unit": responseDisplayUnit,
                     "walk_steps": steps,
+                    "write_attempted": nudgeAttempted,
                     "write_source": "ax_plugin_window",
                     "verify_source": "ax_plugin_window",
                 ]

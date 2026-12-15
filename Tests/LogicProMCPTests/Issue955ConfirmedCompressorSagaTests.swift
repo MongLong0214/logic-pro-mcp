@@ -71,18 +71,24 @@ private actor CompressorSagaChannel: Channel {
             returnedNoOp = true
             return .success(HonestContract.encodeV2StateA(extras: ["write_attempted": false]))
         }
-        if param == "threshold", fault.hasPrefix("numeric_"), threshold == 60 {
+        if param == "threshold", (fault.hasPrefix("numeric_") || fault.hasPrefix("missing_")), threshold == 60 {
             threshold = 38 // A matching external change cannot authenticate the receipt.
             switch fault {
+            case "missing_failure":
+                return .error(HonestContract.encodeV2StateC(error: .axWriteFailed))
+            case "missing_pending":
+                return .success(HonestContract.encodeV2StateB(reason: .readbackUnavailable))
+            case "missing_success":
+                return .success(HonestContract.encodeV2StateA())
             case "numeric_failure":
                 return .error(HonestContract.encodeV2StateC(error: .axWriteFailed, extras: ["write_attempted": 0]))
             case "numeric_pending":
                 return .success(HonestContract.encodeV2StateB(reason: .readbackUnavailable,
                     extras: ["write_attempted": 0]))
             default:
-                return .success(HonestContract.encodeV2StateA(extras: [
-                    String(fault.dropFirst("numeric_".count)): 1
-                ]))
+                var extras: [String: Any] = ["write_attempted": true]
+                extras[String(fault.dropFirst("numeric_".count))] = 1
+                return .success(HonestContract.encodeV2StateA(extras: extras))
             }
         }
         if param == "threshold", fault == "external", threshold == 60 {
@@ -237,7 +243,7 @@ struct Issue955ConfirmedCompressorSagaTests {
     }
 
     @Test(arguments: ["numeric_failure", "numeric_pending", "numeric_success", "numeric_verified",
-                      "numeric_write_attempted"])
+                      "numeric_write_attempted", "missing_failure", "missing_pending", "missing_success"])
     func malformedFlagsCannotAuthorizeParameterRecovery(_ fault: String) async throws {
         let f = await fixture(fault)
         let result = try await run(f, params: confirmed(f))

@@ -1135,7 +1135,7 @@ private func namedEQBandParams(
 
 // MARK: - State A: full round-trip (before 51 → set 60 → after 60)
 
-@Test func testCompressorThresholdVerifiedWriteReachesStateA() async {
+@Test func testCompressorThresholdVerifiedWriteReachesStateA() async throws {
     let fixture = LiveFixture(beforeValue: 51)
     let obj = await runLive(fixture: fixture, params: thresholdParams(value: "60"))
 
@@ -1143,6 +1143,7 @@ private func namedEQBandParams(
     #expect((obj["verified"] as? Bool)!)
     #expect((obj["success"] as? Bool)!)
     #expect(obj["hc_schema"] as? Int == 2)
+    #expect(try #require(obj["write_attempted"] as? Bool))
     #expect(obj["requested_normalized"] as? Double == 60)
     #expect(obj["observed_normalized"] as? Double == 60)
     #expect(obj["observed_display"] as? String == "60 %")
@@ -4413,6 +4414,10 @@ func testSliderInverseReceiptUsesIndependentStateNotAttemptStatus(_ state: Strin
 
     #expect(firstEnvelope["state"] as? String == "A")
     #expect(secondEnvelope["state"] as? String == "A")
+    #expect(try #require(firstEnvelope["write_attempted"] as? Bool))
+    let repeated = try #require(secondEnvelope["write_attempted"] as? Bool)
+    #expect(!repeated)
+    #expect(fixture.sliderWriteCount.value == 3)
 }
 
 @Test func testOpenerReachesStateAWhenSlotPressReturnsFalseButWindowOpens() async {
