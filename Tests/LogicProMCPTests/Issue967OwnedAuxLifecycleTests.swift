@@ -2090,6 +2090,42 @@ struct Issue967OwnedAuxLifecycleTests {
         }
     }
 
+    @Test(arguments: ["before_hide", "after_hide", "before_selection"])
+    func allocationConflictStopsNewMixerNavigation(moment: String) async throws {
+        let preview = namespace([])
+        guard case .allocate(let allocation) = Namespace.decision(for: 3, expected: preview.binding, snapshot: preview)
+        else { Issue.record("Expected allocation"); return }
+        let occupied = namespace(["foreign"])
+        let f = Fixture()
+        f.modelLatentCreationUntilOwnedRefresh()
+        try await owned(f) {
+            let document = try #require(try AXLogicProElements.projectPickerDocumentRead(f.window, runtime: f.runtime).get())
+            let request = OwnedAuxLifecycle.Destination(intent: .create(allocation)) {
+                let conflict: Bool
+                switch moment {
+                case "before_hide": conflict = f.topologyButtonStates >= 2
+                case "after_hide": conflict = f.visibilityPresses > 0
+                default: conflict = f.selectionSettableObserved
+                }
+                return (document, conflict ? occupied : preview)
+            }
+            let context = try f.context(nativeControls: true, destination: request)
+            for _ in 0..<2 {
+                guard case .reconciliation(let result) = await context.resolveDestination() else {
+                    Issue.record("Expected reconciliation after the bus changed")
+                    return
+                }
+                #expect(result.inverse == nil)
+                if moment != "before_hide" { #expect(result.created != nil) }
+            }
+            #expect(f.topologyButtonStates >= 2)
+            #expect(f.visibilityPresses == (moment == "before_hide" ? 0 : 2))
+            #expect(f.mixerShowing)
+            #expect(f.selectionSets == 0)
+            #expect(f.createPresses == 1 && f.deletePresses == 0)
+        }
+    }
+
     @Test func newlyOccupiedBusStopsInitializationBeforeFocusOrInputChanges() async throws {
         try await checkOccupiedBusDuringInitialization(duringFocus: false)
     }

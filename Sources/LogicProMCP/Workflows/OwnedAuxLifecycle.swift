@@ -685,7 +685,11 @@ enum OwnedAuxLifecycle {
         }
 
         private func permitsTopologyRefreshActuation() -> Bool {
-            issued && !deleteIssued && observedCreated == nil && actionContextCurrent()
+            // Require the allocation until hide is issued. Once hidden, the
+            // owned show restores visibility even if the bus was taken.
+            issued && !deleteIssued && observedCreated == nil
+                && (topologyNavigation?.effects.navigationPerformed == true || allocationCurrent())
+                && actionContextCurrent()
         }
 
         private func refreshLatentCreation(_ current: [AXUIElement]) async -> Bool {
@@ -723,7 +727,7 @@ enum OwnedAuxLifecycle {
                     runtime: runtime.ax) == true,
                   preserved(), let bookend = census(), same(current, bookend),
                   selectionIsEmpty(), mixerIsFocused(), actionContextCurrent(),
-                  selectionIsEmpty(), actionContextCurrent() else { return false }
+                  allocationCurrent(), selectionIsEmpty(), actionContextCurrent() else { return false }
             createdSelectionIssued = true
             uiEffects.navigationPerformed = true; uiEffects.restoration = "not_restored"
             uiEffects.attempted.append("created_aux_selection")
