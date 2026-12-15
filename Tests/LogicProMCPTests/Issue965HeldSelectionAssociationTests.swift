@@ -908,6 +908,8 @@ struct Issue965HeldSelectionAssociationTests {
         var selectionKeepsPassiveWindowFocus = false
         /// #1688: Logic can keep keyboard focus on the Mixer's own group across a selection.
         var selectionKeepsPassiveMixerFocus = false
+        /// #1688: Logic re-creates a selected strip's AX element; the current element per index.
+        var recreatedStrips: [Int: AXUIElement] = [:]
         var mixerSelectionWrites: [AXUIElement] = []
         var mixerSelection: (@Sendable (AXUIElement) -> Bool)?
         var selectionCapabilityMutated = false
@@ -1443,9 +1445,9 @@ struct Issue965HeldSelectionAssociationTests {
                         builder.setAttribute(headers[1], kAXSelectedAttribute as String, true)
                     }
                     // The actual physical relationship is deliberately not positional.
-                    let selectedStrip = index == 0 ? routingReplacement ?? strips[1]
-                            : index == 1 ? routingOtherReplacement ?? strips[0]
-                                : index >= 4 ? strips[index]
+                    let selectedStrip = index == 0 ? routingReplacement ?? recreatedStrips[1] ?? strips[1]
+                            : index == 1 ? routingOtherReplacement ?? recreatedStrips[0] ?? strips[0]
+                                : index >= 4 ? recreatedStrips[index] ?? strips[index]
                                 : strips[index == 2 ? (thirdSharesOriginalStrip ? 1 : sharedThirdStrip ? 0 : 3) : 2]
                     builder.setAttribute(app, kAXFocusedUIElementAttribute as String, selectedStrip)
                     if selectionKeepsPassiveRailFocus {
