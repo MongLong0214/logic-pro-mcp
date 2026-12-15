@@ -45,6 +45,7 @@ private final class ExactNameFixture: @unchecked Sendable {
     var typedCodeUnits: [UInt16] = []
     var postedReturn = false
     var keepsEditorAfterReturn = false
+    var cancelEditorAcknowledged = true
     var onReturn: (@Sendable () -> Void)?
     var onTypedCodeUnit: (@Sendable () -> Void)?
     var typingPostReportsFailure = false
@@ -245,7 +246,7 @@ private final class ExactNameFixture: @unchecked Sendable {
                     }
                     if let menuFocusedEditor, CFEqual(element, menuFocusedEditor), action == kAXCancelAction as String {
                         events.append("cancel_editor")
-                        return true
+                        return cancelEditorAcknowledged
                     }
                     guard ([field] + additionalNameFields).contains(where: { CFEqual($0, element) }),
                           [kAXPressAction as String, kAXConfirmAction as String].contains(action) else {
@@ -1077,13 +1078,14 @@ struct Issue968ExactTrackNameAdapterTests {
     }
 
     @Test(arguments: ["appOnly", "acquired", "multiple", "memberDrift", "foreignWindow", "selectionDrift", "afterReturn",
-                      "preexisting", "foreignRail", "lostRail", "previewOnly"])
+                      "preexisting", "foreignRail", "lostRail", "previewOnly", "cancelFailed"])
     func stackParentRename(_ fault: String) throws {
         let (f, editor) = applicationEditorFixture()
         f.builder.setAttribute(f.app, kAXFocusedUIElementAttribute as String, fault == "preexisting" ? editor : f.rail)
         f.builder.setAttribute(f.header, kAXParentAttribute as String, f.rail)
         f.builder.setAttribute(editor, kAXParentAttribute as String, fault == "foreignRail" ? f.window : f.rail)
         f.keepsEditorAfterReturn = fault == "previewOnly"
+        f.cancelEditorAcknowledged = fault != "cancelFailed"
         let triangle = f.builder.element(968_315)
         f.builder.setAttribute(triangle, kAXRoleAttribute as String, kAXDisclosureTriangleRole as String)
         f.builder.setAttribute(triangle, kAXValueAttribute as String, 1)
@@ -1105,12 +1107,13 @@ struct Issue968ExactTrackNameAdapterTests {
                 f.builder.setAttribute(member, kAXSelectedAttribute as String, true)
             }
             if fault == "memberDrift" { f.builder.setAttribute(secondName, kAXDescriptionAttribute as String, "Viola") }
-            if fault == "selectionDrift" { f.builder.setAttribute(member, kAXSelectedAttribute as String, true) }
+            if fault == "selectionDrift" || fault == "cancelFailed" { f.builder.setAttribute(member, kAXSelectedAttribute as String, true) }
         }
         let result = f.execute(["index": "0", "name": "Strings"])
         let body = try #require(sharedJSONObject(result.message))
         let success = fault == "appOnly" || fault == "acquired"
-        let uncertain = ["previewOnly", "afterReturn", "lostRail"].contains(fault)
+        let pending = ["memberDrift", "selectionDrift", "cancelFailed"].contains(fault)
+        let uncertain = pending || ["previewOnly", "afterReturn", "lostRail"].contains(fault)
         if success || fault == "afterReturn" || fault == "previewOnly" {
             #expect(f.postedReturn)
         } else {
@@ -1119,7 +1122,25 @@ struct Issue968ExactTrackNameAdapterTests {
         #expect(f.typedCodeUnits.isEmpty)
         #expect(body["state"] as? String == (success ? "A" : uncertain ? "B" : "C"))
         if success { #expect(f.menuEditorValueWrites == ["Strings"]) }
-        if fault == "memberDrift" || fault == "selectionDrift" { #expect(f.events.last == "cancel_editor") }
+        if pending {
+            #expect(f.events.last == "cancel_editor")
+            #expect(body["write_attempted"] as? Bool == true)
+            #expect(body["return_sent"] as? Bool == false)
+            #expect(body["cancel_acknowledged"] as? Bool == f.cancelEditorAcknowledged)
+        }
+        if fault == "previewOnly" || success {
+            let events = f.events
+            let scalar = ["index": "0", "name": "Strings"]
+            let exact = ["index": "0", "name": "Strings", "expected_name": "Strings",
+                         "expected_project_path": "/tmp/ExactName.logicx"]
+            for request in [scalar, exact] {
+                let retry = try #require(sharedJSONObject(f.execute(request).message))
+                #expect(retry["state"] as? String == (success ? "A" : "C"))
+                #expect(retry["write_attempted"] as? Bool == false)
+            }
+            #expect(f.events == events)
+            #expect(f.menuEditorValueWrites == ["Strings"])
+        }
         if ["multiple", "foreignWindow", "preexisting", "foreignRail"].contains(fault) {
             #expect(f.menuEditorValueWrites.isEmpty)
         }

@@ -4288,16 +4288,6 @@ extension AccessibilityChannel {
             ))
         }
 
-        if let currentName = observedTrackName(), currentName.utf8.elementsEqual(name.utf8) {
-            return .success(HonestContract.encodeStateA(
-                extras: baseExtras.merging([
-                    "observed": currentName,
-                    "via": "no-op",
-                    "write_attempted": false,
-                ]) { _, new in new }
-            ))
-        }
-
         guard let renameHeader = AXLogicProElements.findTrackHeader(at: index, runtime: runtime) else {
             return .error(HonestContract.encodeStateC(
                 error: .elementNotFound,
@@ -4315,6 +4305,16 @@ extension AccessibilityChannel {
         if isParent {
             return exactRenameTrack(params: params, runtime: runtime, mouseRuntime: mouseRuntime,
                                     processRuntime: processRuntime, scalarParent: renameHeader)
+        }
+
+        if let currentName = observedTrackName(), currentName.utf8.elementsEqual(name.utf8) {
+            return .success(HonestContract.encodeStateA(
+                extras: baseExtras.merging([
+                    "observed": currentName,
+                    "via": "no-op",
+                    "write_attempted": false,
+                ]) { _, new in new }
+            ))
         }
 
         // #1097: Logic renames every selected track. With rows [0, 1] selected, renaming track 0
@@ -4550,6 +4550,10 @@ extension AccessibilityChannel {
             return refusal("Observed track name no longer matches the exact expected-before bytes")
         }
         if before.utf8.elementsEqual(desired.utf8) {
+            // An open stack editor can expose a preview as the header name.
+            guard !parent || readLogicKeyboardFocus(runtime: runtime).readsAsNoEditor else {
+                return refusal("Cannot confirm a stack name while editor dismissal is unverified")
+            }
             return .success(HonestContract.encodeStateA(extras: [
                 "before": before, "observed": before, "via": "no-op", "write_attempted": false,
             ]))
@@ -4785,9 +4789,12 @@ extension AccessibilityChannel {
                           CFEqual(finalFocus, editor) else { return nil }
                     // Only cancel the retained editor. Escape could hit a replacement focus.
                     let cancelled = AXHelpers.performAction(editor, kAXCancelAction, runtime: runtime.ax)
-                    return .error(HonestContract.encodeStateC(error: .readbackMismatch,
-                        hint: "Stack edit lost its verified selection or names. Return was withheld.",
-                        extras: ["write_attempted": true, "return_sent": false, "cancel_acknowledged": cancelled]))
+                    // An action acknowledgement alone cannot prove rollback.
+                    return .success(HonestContract.encodeStateB(reason: .readbackUnavailable, extras: [
+                        "hint": "Stack selection or names changed. Return was withheld and rollback is unverified.",
+                        "before": before, "write_attempted": true, "return_sent": false,
+                        "cancel_acknowledged": cancelled,
+                    ]))
                 }
                 if !editorIsHeld(allowOwnNamePreview: true) {
                     return refusePendingStackEdit() ?? committedSetterResult()
