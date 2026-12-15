@@ -6009,13 +6009,18 @@ func testIssue299AdditionalCompressorScalarsPreserveVerbatimDisplayWithoutWrites
     #expect(fixture.controlsCheckboxPressCount.value == 0)
 }
 
-@Test(arguments: ["rowLabelNotFound", "ambiguous_display", "inconsistent_raw_values"], [
+@Test(arguments: [
+    ("rowLabelNotFound", nil as Int?), ("ambiguous_display", nil),
+    ("inconsistent_raw_values", 299_601), ("inconsistent_raw_values", 299_602),
+    ("inconsistent_raw_values", 299_604),
+], [
     ("mix", "Mix", "Output Gain"), ("input_gain", "Input Gain", "Output Gain"),
     ("output_gain", "Output Gain", "Gain"), ("limiter_threshold", "Limiter Threshold", "Threshold"),
 ])
 func testIssue299CompressorScalarRequiresItsOwnUnambiguousRow(
-    _ status: String, _ row: (String, String, String)
+    _ fault: (String, Int?), _ row: (String, String, String)
 ) async throws {
+    let (status, element) = fault
     let (key, label, neighbor) = row
     let fixture = controlsScalarReadFixture(
         label: status == "rowLabelNotFound" ? neighbor : label,
@@ -6024,8 +6029,8 @@ func testIssue299CompressorScalarRequiresItsOwnUnambiguousRow(
     let builder = fixture.builder
     if status == "ambiguous_display" {
         builder.setAttribute(builder.element(299_602), kAXValueDescriptionAttribute as String, "73.0 %")
-    } else if status == "inconsistent_raw_values" {
-        builder.setAttribute(builder.element(299_604), kAXValueAttribute as String, 74.0)
+    } else if let element {
+        builder.setAttribute(builder.element(element), kAXValueAttribute as String, 74.0)
     }
     let result = await AccessibilityChannel.defaultGetParamVerified(
         params: parameterReadParams(key), runtime: parameterReadRuntime(fixture)
