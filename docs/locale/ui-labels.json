@@ -15,10 +15,10 @@
   "de-DE": {"current": 162, "superseded": 3, "unknown_version": 0, "unverified": 0, "derived": 119, "unmeasured": 2, "retired": 1, "not_measured_on_current": 124},
   "es-ES": {"current": 166, "superseded": 2, "unknown_version": 0, "unverified": 0, "derived": 116, "unmeasured": 2, "retired": 1, "not_measured_on_current": 120},
   "fr-FR": {"current": 159, "superseded": 1, "unknown_version": 0, "unverified": 0, "derived": 124, "unmeasured": 2, "retired": 1, "not_measured_on_current": 127},
-  "it-IT": {"current": 155, "superseded": 1, "unknown_version": 0, "unverified": 0, "derived": 120, "unmeasured": 10, "retired": 1, "not_measured_on_current": 131},
-  "pt-BR": {"current": 133, "superseded": 0, "unknown_version": 0, "unverified": 0, "derived": 144, "unmeasured": 9, "retired": 1, "not_measured_on_current": 153},
+  "it-IT": {"current": 156, "superseded": 1, "unknown_version": 0, "unverified": 0, "derived": 120, "unmeasured": 9, "retired": 1, "not_measured_on_current": 130},
+  "pt-BR": {"current": 134, "superseded": 0, "unknown_version": 0, "unverified": 0, "derived": 144, "unmeasured": 8, "retired": 1, "not_measured_on_current": 152},
   "zh-CN": {"current": 168, "superseded": 2, "unknown_version": 0, "unverified": 0, "derived": 114, "unmeasured": 2, "retired": 1, "not_measured_on_current": 118},
-  "zh-TW": {"current": 152, "superseded": 2, "unknown_version": 0, "unverified": 0, "derived": 120, "unmeasured": 12, "retired": 1, "not_measured_on_current": 134}
+  "zh-TW": {"current": 153, "superseded": 2, "unknown_version": 0, "unverified": 0, "derived": 120, "unmeasured": 11, "retired": 1, "not_measured_on_current": 133}
  },
  "labels": {
   "allMIDITracksAsMIDIFileMenuItem": {
@@ -112,9 +112,17 @@
    "canonical": "assign control",
    "variants": ["할당 컨트롤", "コントロールを割り当てる", "Steuerung zuweisen", "Asignar control", "Commande Assignation ", "分配控制"],
    "rationale": "Marks an external-MIDI strip's own controller-assignment help. INS_092_AssignControl Title supplies the measured English help and the shipped locale titles; the French trailing NBSP is normalized as in the existing QuickHelp corpus. Absence still requires a readable child list; no additional native locale qualification is claimed.",
-   "match": "exact",
-   "coverage": {"en-US": "derived", "ko-KR": "derived", "ja-JP": "derived", "de-DE": "derived", "es-ES": "derived", "fr-FR": "derived", "it-IT": "unmeasured", "pt-BR": "unmeasured", "zh-CN": "derived", "zh-TW": "unmeasured"},
-   "coverage_derived": {"en-US": "quickhelp:en:ships_up_to_case:assign control", "ko-KR": "quickhelp:ko:ships_up_to_case:할당 컨트롤", "ja-JP": "quickhelp:ja:ships_up_to_case:コントロールを割り当てる", "de-DE": "quickhelp:de:ships_up_to_case:Steuerung zuweisen", "es-ES": "quickhelp:es:ships_up_to_case:Asignar control", "fr-FR": "quickhelp:fr:ships_up_to_case:Commande Assignation ", "zh-CN": "quickhelp:zh_CN:ships_up_to_case:分配控制"}
+   "roles": ["AXButton", "AXSlider"],
+   "match": "contains",
+   "coverage": {"en-US": "derived", "ko-KR": "derived", "ja-JP": "derived", "de-DE": "derived", "es-ES": "derived", "fr-FR": "derived", "it-IT": "measured", "pt-BR": "measured", "zh-CN": "derived", "zh-TW": "measured"},
+   "coverage_records": {"it-IT": "2026-12-16-it-IT-external-midi-inspector", "pt-BR": "2026-12-16-pt-BR-external-midi-inspector", "zh-TW": "2026-12-16-zh-TW-external-midi-inspector"},
+   "coverage_roles": {"it-IT": "AXButton", "pt-BR": "AXButton", "zh-TW": "AXButton"},
+   "coverage_absent": {"it-IT": "AXWindow/AXGroup[7]/AXList[0]/AXGroup[2]/AXLayoutArea[0]/AXLayoutItem[0]", "pt-BR": "AXWindow/AXGroup[7]/AXList[0]/AXGroup[2]/AXLayoutArea[0]/AXLayoutItem[0]", "zh-TW": "AXWindow/AXGroup[7]/AXList[0]/AXGroup[2]/AXLayoutArea[0]/AXLayoutItem[0]"},
+   "coverage_logic_version": {"it-IT": "13.0", "pt-BR": "13.0", "zh-TW": "13.0"},
+   "coverage_logic_build": {"it-IT": "7801", "pt-BR": "7801", "zh-TW": "7801"},
+   "coverage_record_sha256": {"it-IT": "fcb2d1df8b7643689db3b7543ca9ac941bb8ca3e2d151abcefa3ddc7ab6f5856", "pt-BR": "577e99165b68724b65e427b59e075048b9c68f48656a4300ec9f086ae0f2ec68", "zh-TW": "0657e497e49afb4f65f62af18ba1299c236d254cc2102cf878440f164f34fe84"},
+   "coverage_derived": {"en-US": "quickhelp:en:ships_up_to_case:assign control", "ko-KR": "quickhelp:ko:ships_up_to_case:할당 컨트롤", "ja-JP": "quickhelp:ja:ships_up_to_case:コントロールを割り当てる", "de-DE": "quickhelp:de:ships_up_to_case:Steuerung zuweisen", "es-ES": "quickhelp:es:ships_up_to_case:Asignar control", "fr-FR": "quickhelp:fr:ships_up_to_case:Commande Assignation ", "zh-CN": "quickhelp:zh_CN:ships_up_to_case:分配控制"},
+   "coverage_currency": {"it-IT": "current", "pt-BR": "current", "zh-TW": "current"}
   },
   "audioPluginSlotLabel": {
    "canonical": "audio plug-in",
