@@ -97,8 +97,16 @@ class NativeDeferral:
         """A failed-only retry on withdrawal must have no other failing or unfinished work."""
         native = jobs.get("native-logic-e2e", {})
         build = jobs.get("build", {})
-        def failures(job):
-            return [s["name"] for s in job.get("steps", []) if s["conclusion"] not in ("success", "skipped")]
+        qualification = "Require successful exact-artifact native Logic qualification"
+        validation = "Product validation must pass"
+
+        def verdicts(job):
+            # Keep the ordered verdicts and every unexpected outcome. A cancelled
+            # or unfinished step cannot stand in for the expected failure.
+            return [(s["name"], s["conclusion"]) for s in job.get("steps", [])
+                    if s["name"] in (qualification, validation) or s["name"].startswith("Record native ")
+                    or s["conclusion"] not in ("success", "skipped")]
+
         # A failed-only rerun can carry successful producers. The failure
         # and the recorded handoff must both belong to this exact attempt.
         for job in jobs.values():
@@ -112,7 +120,6 @@ class NativeDeferral:
                         for name in ("canon-locales", "linux-listing", "release-build", "product-validation"))
                 and {k for k, v in jobs.items() if v["conclusion"] != "success"} == {"native-logic-e2e", "build"}
                 and native["conclusion"] == build["conclusion"] == "failure"
-                and failures(native) == ["Require successful exact-artifact native Logic qualification"]
-                and failures(build) == ["Product validation must pass"]
-                and any(s["name"] == f"Record native #{self.source} {self.outcome}" and s["conclusion"] == "success"
-                        for s in native["steps"]))
+                and verdicts(native) == [(qualification, "failure"),
+                                         (f"Record native #{self.source} {self.outcome}", "success")]
+                and verdicts(build) == [(validation, "failure")])

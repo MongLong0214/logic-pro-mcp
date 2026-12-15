@@ -1256,6 +1256,21 @@ echo REACHED_THE_END_OF_THE_TAIL
         for job in jobs.values():
             job.update(run_id=123, run_attempt=2)
         self.assertTrue(handoff.only_deferred(jobs))
+        native = jobs["native-logic-e2e"]
+        qualify, record = native["steps"]
+        build = jobs["build"]["steps"][0]
+        for name, verdict in (("native-logic-e2e", qualify), ("build", build)):
+            for conclusion in (None, "cancelled", "timed_out", "neutral"):
+                with self.subTest(name=name, conclusion=conclusion):
+                    steps = [dict(verdict, conclusion=conclusion)] + jobs[name]["steps"][1:]
+                    self.assertFalse(handoff.only_deferred({**jobs, name: dict(jobs[name], steps=steps)}))
+        for steps in ([record, qualify], [qualify, record, record],
+                      [qualify, record, step("Record native #41 deferred to integration #66 at " + "d" * 40)],
+                      [step(qualify["name"]), qualify, record]):
+            with self.subTest(steps=steps):
+                self.assertFalse(handoff.only_deferred({**jobs, "native-logic-e2e": dict(native, steps=steps)}))
+        ordinary = [step("Set up job"), qualify, step("Optional report", "skipped"), record, step("Complete job")]
+        self.assertTrue(handoff.only_deferred({**jobs, "native-logic-e2e": dict(native, steps=ordinary)}))
         # A failed-only rerun carries earlier successful jobs from this run only.
         for name, job in jobs.items():
             if job["conclusion"] == "success":
