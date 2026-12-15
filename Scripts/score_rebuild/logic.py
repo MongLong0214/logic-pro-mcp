@@ -1055,6 +1055,51 @@ class Session(UI):
         time.sleep(0.38)
         return d
 
+    def advance_end(self, w, group, bar):
+        """The segmented control takes a direction relative to its raw clock value."""
+        sliders = self.find(group, "Slider", depth=1)
+        ensure(len(sliders) == 4 and self.v(sliders[0], "Description") == "Segment 0",
+               "ambiguous end bar")
+        raw = self.v(sliders[0], "Value")
+        ensure(type(raw) in (int, float) and 0 < raw < 1e20, "invalid end position")
+        cf = self.ax.cf
+        factory = ctypes.CFUNCTYPE(ctypes.c_void_p, ctypes.c_void_p, ctypes.c_long, ctypes.c_void_p)(
+            ("CFNumberCreate", cf)
+        )
+        number = factory(None, 6, ctypes.byref(ctypes.c_double(2 * raw)))
+        ensure(number, "end bar parameter")
+        attr = axb.cfstring("AXValue")
+        try:
+            self.at(w)
+            ensure(self.v(group, "Value").split() == [str(bar), "1", "1", "1"]
+                   and self.v(sliders[0], "Value") == raw, "end position changed")
+            rc = self.ax.ax.AXUIElementSetAttributeValue(sliders[0], attr, number)
+            ensure(rc in (0, axb.AX_CANNOT_COMPLETE), "end bar write failed")
+        finally:
+            cf.CFRelease(attr)
+            cf.CFRelease(number)
+        time.sleep(.25)
+
+    def render_bounds(self, w, end):
+        def read_bounds():
+            groups, positions = [], []
+            for group in self.find(w, "Group", depth=1):
+                value = self.v(group, "Value")
+                if isinstance(value, str) and len(value.split()) == 4:
+                    groups.append(group)
+                    positions.append(value.split())
+            return groups, positions
+
+        groups, positions = read_bounds()
+        start = ["1"] * 4
+        # Logic may round the last partially occupied measure down.
+        if positions == [start, [str(end - 1), "1", "1", "1"]] and end > 2:
+            self.advance_end(w, groups[1], end - 1)
+            _, positions = read_bounds()
+        ensure(positions == [start, [str(end), "1", "1", "1"]],
+               f"expected 1 to {end} observed {positions}")
+        return positions
+
     def configure(self, w, mode):
         def e(role, key):
             return self.get(w, role, ident="_NS:" + key)
@@ -1073,16 +1118,8 @@ class Session(UI):
         )
         for k, x in {"911": 0, "731": 0, "739": 0, "277": 0, "30": 0, "44": 1}.items():
             ensure(self.v(e("CheckBox", k), "Value") == x, "bounce option " + k)
-        positions = []
-        for g in self.find(w, "Group", depth=1):
-            t = self.v(g, "Value")
-            if isinstance(t, str) and len(t.split()) == 4:
-                positions.append(t.split())
-        end = str(self.meta["clock"].get("bars", self.meta["clock"]["endtick"] // 3840) + 1)
-        ensure(
-            positions == [["1", "1", "1", "1"], [end, "1", "1", "1"]],
-            "expected 1 to " + end + " observed " + str(positions),
-        )
+        end = self.meta["clock"].get("bars", self.meta["clock"]["endtick"] // 3840) + 1
+        positions = self.render_bounds(w, end)
         required = {
             "773": "WAVE",
             "812": "24비트",

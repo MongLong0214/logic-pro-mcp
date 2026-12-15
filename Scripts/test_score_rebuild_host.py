@@ -90,6 +90,55 @@ class TestRoundTrip(unittest.TestCase):
         select.assert_called_once_with(session, ["Intro", "Ending"])
         session.menu.assert_called_once_with("탐색", "기타", "리전/마키의 선택 범위에 대한 마커 생성")
 
+    @unittest.skipUnless(sys.platform == "darwin", "macOS host adapter")
+    def test_render_range_advances_the_end_bar_only_with_exact_readback(self):
+        from unittest.mock import Mock
+        from Scripts.score_rebuild import logic
+
+        for start, end, observed, ok in [(1, 5, 5, True), (1, 4, 5, True), (1, 4, 4, False),
+                                         (1, 4, 6, False), (2, 4, 5, False), (1, 6, 5, False)]:
+            session = Mock()
+            session.find.return_value = ["start", "end"]
+            session.v.side_effect = [f"{start} 1 1 1", f"{end} 1 1 1", "1 1 1 1", f"{observed} 1 1 1"]
+            if ok:
+                result = logic.Session.render_bounds(session, "dialog", 5)
+                self.assertEqual(result, [["1"] * 4, ["5", "1", "1", "1"]])
+            else:
+                with self.assertRaises(RuntimeError):
+                    logic.Session.render_bounds(session, "dialog", 5)
+            if start == 1 and end == 4:
+                session.advance_end.assert_called_once_with("dialog", "end", 4)
+            else:
+                session.advance_end.assert_not_called()
+
+    @unittest.skipUnless(sys.platform == "darwin", "macOS host adapter")
+    def test_render_range_leaves_partial_and_ambiguous_positions_alone(self):
+        from unittest.mock import Mock
+        from Scripts.score_rebuild import logic
+
+        for positions in (["1 1 1 1", "4 1 1 2"], ["1 1 1 1", "4 1 1 1", "4 1 1 1"],
+                          ["4 1 1 1"], ["1 1 1 1", "3 1 1 1"]):
+            session = Mock()
+            session.find.return_value = list(range(len(positions)))
+            session.v.side_effect = positions
+            with self.assertRaisesRegex(RuntimeError, "expected 1 to 5"):
+                logic.Session.render_bounds(session, "dialog", 5)
+            session.advance_end.assert_not_called()
+
+    @unittest.skipUnless(sys.platform == "darwin", "macOS host adapter")
+    def test_render_end_requires_identifiable_segment_and_finite_position(self):
+        from unittest.mock import Mock
+        from Scripts.score_rebuild import logic
+
+        for count, description, raw in [(3, "Segment 0", 4.), (4, "Segment 1", 4.),
+                                        (4, "Segment 0", float("nan")), (4, "Segment 0", True)]:
+            session = Mock()
+            session.find.return_value = list(range(count))
+            session.v.side_effect = [description, raw]
+            with self.assertRaisesRegex(RuntimeError, "ambiguous end bar|invalid end position"):
+                logic.Session.advance_end(session, "dialog", "end", 4)
+            session.ax.ax.AXUIElementSetAttributeValue.assert_not_called()
+
     def test_import_avoids_channel_transposition_without_changing_delivery(self):
         from dataclasses import replace
         score = replace(self.score, lines=tuple(
