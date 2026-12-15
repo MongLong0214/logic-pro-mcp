@@ -1989,7 +1989,26 @@ enum StockPluginCatalog {
                 ]
             )
         ),
-    ]
+    ] + [
+        ("limiter_threshold", "Limiter Threshold"),
+        ("input_gain", "Input Gain"),
+        ("output_gain", "Output Gain"),
+    ].map { key, label in
+        StockPluginParameterMetadata(
+            id: key, displayName: label, unit: "raw_ax_value", valueRange: nil, writeMethod: nil,
+            readbackMethod: "ax_controls_view_slider_display", controlsViewRowLabel: label,
+            controlsViewControlRole: "AXSlider", controlsViewActuationState: .unmeasured,
+            availabilityState: .observed,
+            provenance: .observed(
+                method: "controls_view_ax_row_observation", observedAt: "2026-12-12T23:00:12Z",
+                logicVersion: nil, locale: "ko-KR",
+                evidence: [
+                    "Mono Platinum Digital Controls row \(label): two AXSliders in Korean and English",
+                    "Row identity only. No write, range or raw-to-display conversion measured.",
+                ]
+            )
+        )
+    }
 
     /// Curated stock catalog seeds. Display names double as probe keys for the
     /// factory settings folders, so they must match Logic's folder spelling

@@ -5963,6 +5963,9 @@ func testIssue299CompressorKneeReadsVerbatimDisplayWithoutAuthorizingAWrite(_ co
     ("release", "Release", 64.0, "250 ms"),
     ("makeup", "Make Up", 58.0, "+2.0 dB"),
     ("mix", "Mix", 52.0, "73.0 %"),
+    ("input_gain", "Input Gain", 33.0, "-6.5 dB"),
+    ("output_gain", "Output Gain", 47.0, "+1.0 dB"),
+    ("limiter_threshold", "Limiter Threshold", 59.0, "-2.0 dB"),
 ], [false, true])
 func testIssue299AdditionalCompressorScalarsPreserveVerbatimDisplayWithoutWrites(
     _ parameter: (String, String, Double, String),
@@ -6006,10 +6009,16 @@ func testIssue299AdditionalCompressorScalarsPreserveVerbatimDisplayWithoutWrites
     #expect(fixture.controlsCheckboxPressCount.value == 0)
 }
 
-@Test(arguments: ["rowLabelNotFound", "ambiguous_display", "inconsistent_raw_values"])
-func testIssue299CompressorMixRequiresItsOwnUnambiguousRow(_ status: String) async throws {
+@Test(arguments: ["rowLabelNotFound", "ambiguous_display", "inconsistent_raw_values"], [
+    ("mix", "Mix", "Output Gain"), ("input_gain", "Input Gain", "Output Gain"),
+    ("output_gain", "Output Gain", "Gain"), ("limiter_threshold", "Limiter Threshold", "Threshold"),
+])
+func testIssue299CompressorScalarRequiresItsOwnUnambiguousRow(
+    _ status: String, _ row: (String, String, String)
+) async throws {
+    let (key, label, neighbor) = row
     let fixture = controlsScalarReadFixture(
-        label: status == "rowLabelNotFound" ? "Output Gain" : "Mix",
+        label: status == "rowLabelNotFound" ? neighbor : label,
         raw: 73, display: "73.0 %", controls: false
     )
     let builder = fixture.builder
@@ -6019,7 +6028,7 @@ func testIssue299CompressorMixRequiresItsOwnUnambiguousRow(_ status: String) asy
         builder.setAttribute(builder.element(299_604), kAXValueAttribute as String, 74.0)
     }
     let result = await AccessibilityChannel.defaultGetParamVerified(
-        params: parameterReadParams("mix"), runtime: parameterReadRuntime(fixture)
+        params: parameterReadParams(key), runtime: parameterReadRuntime(fixture)
     )
     let object = try #require(sharedJSONObject(result.message))
     #expect(object["state"] as? String == "B")
