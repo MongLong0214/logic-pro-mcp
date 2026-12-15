@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 import copy
+import gzip
 import hashlib
 import importlib.util
 import io
@@ -388,6 +389,42 @@ class CandidateVerifierTests(unittest.TestCase):
             self.assert_rejected(self.package_args(root, sha256(outer)), reason)
         with self.subTest(command="public"):
             self.assert_rejected(self.public_args(root), reason)
+
+    def test_archive_end_markers_may_span_two_records(self):
+        verifier = load_verifier()
+        archive = self.temp / "aligned.tar.gz"
+        for blocks in range(1, tarfile.RECORDSIZE // tarfile.BLOCKSIZE + 1):
+            with self.subTest(blocks=blocks):
+                binary = b"x" * (blocks * tarfile.BLOCKSIZE)
+                self.write_archive(archive, binary=binary)
+                verifier.verify_archive(archive.read_bytes(), binary)
+
+    def test_pinned_archives_require_complete_streams_and_readable_resources(self):
+        for arch in ("universal", "arm64"):
+            for damage in ("truncated", "crc", "trailing"):
+                with self.subTest(arch=arch, damage=damage):
+                    root = self.make_package()
+                    archive = root / f"LogicProMCP-macOS-{arch}.tar.gz"
+                    data = bytearray(archive.read_bytes())
+                    if damage == "truncated":
+                        del data[-8:]
+                    elif damage == "crc":
+                        data[-8] ^= 1
+                    else:
+                        data.extend(gzip.compress(b"unexpected payload"))
+                    archive.write_bytes(data)
+                    self.refresh(root)
+                    self.assert_both_reject(root, "archive")
+
+        root = self.make_package()
+        bundle = root / "LogicProMCP.mcpb"
+        # The fixture stores resources uncompressed. Change one payload byte
+        # without updating the member CRC, then pin the resulting download.
+        data = bundle.read_bytes()
+        self.assertIn(b"fixture", data)
+        bundle.write_bytes(data.replace(b"fixture", b"fixturE", 1))
+        self.refresh(root)
+        self.assert_both_reject(root, "bundle")
 
     def test_archive_binary_must_be_executable_by_the_extracting_owner(self):
         for arch in ("universal", "arm64"):

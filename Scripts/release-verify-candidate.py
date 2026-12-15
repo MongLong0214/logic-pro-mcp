@@ -379,6 +379,16 @@ def verify_archive(data, loose_binary):
                 require(not pure.is_absolute() and ".." not in pure.parts,
                         f"unsafe archive member: {member.name}")
                 require(member.isfile(), f"archive member is not a regular file: {member.name}")
+            # The tar reader stops at the first zero block, before gzip checks
+            # its trailer. Read the bounded end padding through compressed EOF.
+            archive.fileobj.seek(archive.offset)
+            padding_size = 0
+            while chunk := archive.fileobj.read(64 * 1024):
+                padding_size += len(chunk)
+                require(archive.offset + padding_size <= PACKAGE_LIMIT and not chunk.strip(b"\0"),
+                        "invalid release archive end padding")
+            require(padding_size >= 2 * tarfile.BLOCKSIZE and padding_size % tarfile.BLOCKSIZE == 0,
+                    "incomplete release archive end padding")
             executable = archive.getmember("LogicProMCP")
             require(executable.mode & stat.S_IXUSR, "archive executable is not executable by its owner")
             binary = archive.extractfile(executable)
@@ -397,6 +407,9 @@ def verify_bundle(data, loose_binary, version):
             require(len(files) == len(names), "bundle contains duplicate members")
             require(all(item.orig_filename == item.filename and stat.S_ISREG(item.external_attr >> 16)
                         for item in files), "bundle must contain only regular files with exact names")
+            require(all(item.file_size <= MEMBER_LIMIT for item in files)
+                    and sum(item.file_size for item in files) <= PACKAGE_LIMIT,
+                    "bundle exceeds the package size limit")
             manifest = json.loads(bundle.read("manifest.json").decode("utf-8"), object_pairs_hook=strict_object)
             require(isinstance(manifest, dict), "bundle manifest must be an object")
             require(manifest.get("manifest_version") == "0.3" and manifest.get("name") == "logic-pro-mcp",
@@ -415,7 +428,13 @@ def verify_bundle(data, loose_binary, version):
             require((info.external_attr >> 16) & 0o111 == 0o111, "bundle executable is not executable")
             require(info.file_size == len(loose_binary) and bundle.read(info) == loose_binary,
                     "bundle executable differs from candidate bytes")
-    except (OSError, KeyError, ValueError, RuntimeError, zipfile.BadZipFile, zlib.error) as error:
+            # Reading the central directory alone does not check a resource's CRC.
+            for item in files:
+                if item.filename not in ("manifest.json", entry):
+                    with bundle.open(item) as resource:
+                        while resource.read(64 * 1024):
+                            pass
+    except (OSError, EOFError, KeyError, ValueError, RuntimeError, zipfile.BadZipFile, zlib.error) as error:
         raise VerificationError(f"invalid Claude Desktop bundle: {error}") from error
 
 
