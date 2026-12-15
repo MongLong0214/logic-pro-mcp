@@ -2067,8 +2067,15 @@ struct Issue967OwnedAuxLifecycleTests {
         }
     }
 
-    @Test(arguments: [false, true])
-    func newlyOccupiedBusStopsInitializationBeforeFurtherNavigation(duringFocus: Bool) async throws {
+    @Test func newlyOccupiedBusStopsInitializationBeforeFocusOrInputChanges() async throws {
+        try await checkOccupiedBusDuringInitialization(duringFocus: false)
+    }
+
+    @Test func busOccupiedWhileFocusSettlesStopsFurtherNavigation() async throws {
+        try await checkOccupiedBusDuringInitialization(duringFocus: true)
+    }
+
+    private func checkOccupiedBusDuringInitialization(duringFocus: Bool) async throws {
         let preview = namespace([])
         guard case .allocate(let allocation) = Namespace.decision(for: 3, expected: preview.binding, snapshot: preview)
         else { Issue.record("Expected allocation"); return }
