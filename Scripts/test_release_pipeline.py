@@ -611,6 +611,37 @@ class World:
 
 
 class LandTests(unittest.TestCase):
+    def test_attempt_five_reuses_only_a_verified_pass_before_logic_setup(self):
+        import ci_native_proof as proof
+        from test_ci_native_proof import IMAGE, fixture, write
+        for change in ("same", "merge", "digest", "image", "failure", "other run"):
+            with self.subTest(change=change), tempfile.TemporaryDirectory() as tmp:
+                world = World(self, [(0, "live")])
+                world.ci.update(run_attempt=5, id=8 if change == "other run" else 7)
+                data = fixture("m" * 40, world.head, world.main, "0" * 64)
+                data["run"]["run_attempt"] = 5
+                if change == "digest":
+                    data["artifact"]["digest"] = "sha256:" + "1" * 64
+                if change == "failure":
+                    data["statuses"][0]["state"] = data["combined"]["statuses"][0]["state"] = "failure"
+                if change == "merge":
+                    P.merge_ref_for.return_value = "n" * 40
+                write(Path(tmp), data)
+                def qualify(ctx_, merge, rid, trusted, candidate, *, reuse_attempt=None):
+                    if not reuse_attempt:
+                        return world.run_native(ctx_, merge, rid, trusted, candidate)
+                    self.assertEqual(reuse_attempt, 5)
+                    try:
+                        proof.check(Path(tmp), merge, rid, reuse_attempt,
+                                    IMAGE if change != "image" else [*IMAGE[:-1], 99])
+                    except ValueError as exc:
+                        return 76, str(exc)
+                    return 0, "reissued"
+                with mock.patch.object(P, "run_native", qualify):
+                    self.assertEqual(P.land(ctx(), 7)[0], "done")
+                self.assertEqual(len(world.native_calls), int(change != "same"))
+                self.assertEqual(P.prepare_logic.call_count, int(change != "same"))
+
     def test_land_stops_when_update_branch_fails(self):
         world = World(self, [], update_ok=False, has_main=False)
         with self.assertRaises(P.Stop) as caught:

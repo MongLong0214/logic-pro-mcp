@@ -790,10 +790,13 @@ def classify_native(output):
     return None
 
 
-def run_native(ctx, merge_sha, run_id, trusted, candidate):
+def run_native(ctx, merge_sha, run_id, trusted, candidate, *, reuse_attempt=None):
     """(exit code, output) of one native qualification through ci-native-qualify.sh."""
     token = gh(["auth", "token"]).stdout.strip()
-    done = run(["bash", "Scripts/ci-native-qualify.sh", merge_sha, str(run_id), candidate],
+    args = ["bash", "Scripts/ci-native-qualify.sh", merge_sha, str(run_id), candidate]
+    if reuse_attempt is not None:
+        args.append(f"--reuse-pass={reuse_attempt}")
+    done = run(args,
                cwd=trusted, check=False, stdin=token + "\n")
     (ctx.work / f"native-{run_id}.log").write_text(done.stdout + done.stderr, encoding="utf-8")
     return done.returncode, done.stdout + done.stderr
@@ -913,7 +916,7 @@ def land(ctx, pr):
         else:
             merged = merge_ref_for(ctx, pr, head)
             base = git(["rev-parse", f"{merged}^1"], str(ctx.root)).stdout.strip()
-            native(ctx, ci["id"], merged)
+            native(ctx, ci["id"], merged, ci.get("run_attempt", 1))
         pending, bad = poll("all checks of the head", lambda: (lambda p, b: (p, b) if not p else None)(*checks_state(pr_view(pr))))
         if bad:
             raise Stop("failed", f"checks not green: {','.join(bad)}"[:160])
@@ -937,9 +940,17 @@ def land(ctx, pr):
     raise Stop("failed", f"#{pr}: its head or main moved during qualification three times")
 
 
-def native(ctx, run_id, merged):
+def native(ctx, run_id, merged, run_attempt=1):
     """One native qualification of the merge ref, retried once and only for an environmental cause."""
     with worktree(ctx, "trusted-main", "origin/main") as trusted, worktree(ctx, "candidate", merged) as candidate:
+        # Protected main validates the original live receipt and reissues it for
+        # the hosted consumer before we acquire Logic or touch the user's UI.
+        if run_attempt > 1:
+            code, _ = run_native(ctx, merged, run_id, trusted, candidate, reuse_attempt=run_attempt)
+            if code == 0:
+                return
+            if code != 76:
+                raise Stop("failed", f"native reuse check exited {code}; inspect the attempt before retrying")
         with driving_logic(f"native {run_id}"):
             try:
                 for attempt in (1, 2):

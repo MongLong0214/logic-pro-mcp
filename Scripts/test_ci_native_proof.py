@@ -353,7 +353,7 @@ git() {
         def invoke(race="no", merge=sha, response="lost", reuse=True):
             args = ["/bin/bash", scripts / "ci-native-qualify.sh", merge, "7", candidate]
             if reuse:
-                args.append("--reuse-only")
+                args.append("--reuse-only" if reuse is True else reuse)
             return subprocess.run(args, cwd=candidate, env={"PATH": os.environ["PATH"],
                                   "HOME": str(self.root / "different-home"), "RESPONSE": response,
                                   "FIXTURE": str(self.root), "PYTHONPATH": str(candidate), "RACE": race},
@@ -362,6 +362,38 @@ git() {
         return SimpleNamespace(invoke=invoke, post=self.root / "post", settings=settings, data=data,
                                sha=sha, directory=directory, git=git, candidate=candidate, workflow=workflow,
                                base=base, digest=digest, target=target, message=message)
+
+    def test_reissue_for_a_retry_and_read_only_verification_after_success(self):
+        publisher = self.publisher()
+        data = publisher.data
+        next(j for j in data["jobpage"]["jobs"] if j["name"] == "test-shards (1)")["conclusion"] = "failure"
+        write(self.root, data)
+        done = publisher.invoke(reuse="--reuse-pass=2")
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertIn(publisher.message, publisher.post.read_text())
+        self.assertFalse((self.root / "live").exists())
+        publisher.post.unlink()
+        data["run"].update(status="completed", conclusion="success")
+        write(self.root, data)
+        done = publisher.invoke(reuse="--reuse-pass=2")
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertFalse(publisher.post.exists() or (self.root / "live").exists())
+
+    def test_multiple_reissues_require_the_original_live_start(self):
+        data = self.data
+        data["run"]["run_attempt"] = 5
+        for n in (2, 4):
+            row = data["statuses"][0]
+            updated = dict(row, id=40+n, target_url=row["target_url"].rsplit("/", 1)[0] + f"/{n}",
+                           description=f"Native PASS a={n} id=9 d=" + "0"*64, created_at=at(35+n))
+            data["statuses"].insert(0, updated)
+            data["combined"]["statuses"] = [updated]
+        write(self.root, data)
+        proof.check(self.root, self.sha, 7, 5, IMAGE)
+        data["statuses"][1]["state"] = "failure"
+        write(self.root, data)
+        with self.assertRaises(ValueError):
+            proof.check(self.root, self.sha, 7, 5, IMAGE)
 
     def test_only_the_pinned_installed_resources_can_be_reused(self):
         publisher = self.publisher()

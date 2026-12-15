@@ -1,4 +1,4 @@
-"""Check whether the immediately preceding attempt lost only unassigned macOS jobs.
+"""Verify native PASS provenance across attempts of the same CI run.
 
 The caller has already checked the active run, its ordered parents and the release artifact.
 This code runs from protected main and reads only data. Any uncertainty requires fresh qualification.
@@ -137,8 +137,8 @@ def verify_carry(work, run_id, attempt, origin, *, live=False):
                     and (live and name == "test-build" or timestamp(job["completed_at"]) < started),
                     "producer cannot be carried on this attempt")
     # A retry of just native and build has no new shard. Its running native
-    # consumer and a successful prior aggregate can authorize a fresh live run.
-    # They cannot authorize reuse of the previous native result.
+    # consumer and a successful prior aggregate establish artifact provenance.
+    # Reusing a PASS separately requires the original installation commitment.
     consumer = active.get("native-logic-e2e", {})
     if (live and consumer.get("status") == "in_progress" and consumer.get("runner_id")
             and timestamp(consumer["started_at"]) >= started
@@ -196,40 +196,66 @@ def trusted(row, target, state, description):
             and row["creator"].get("login") == "MongLong0214")
 
 
-def check(work, sha, run_id, attempt, image, shards):
+def pass_chain(work, run_id, attempt):
+    """Walk consecutive reissues back to the live PASS. Never skip a newer non-PASS."""
+    history = json.loads((work / "statuses.json").read_text(encoding="utf-8"))
+    artifact = json.loads((work / "artifact.json").read_text(encoding="utf-8"))
+    chain = []
+    for row in history:
+        if row["context"].casefold() != CONTEXT:
+            continue
+        if row["state"] != "success":
+            require(chain and row["state"] == "pending", "no live PASS before this retry")
+            return chain, row
+        match = re.fullmatch(r"Native PASS a=([1-9][0-9]*) id=(\d+) d=([0-9a-f]{64})", row["description"])
+        require(match and match[2] == str(artifact["id"]) and "sha256:" + match[3] == artifact["digest"],
+                "native PASS artifact changed")
+        prior = int(match[1])
+        target = f"https://github.com/{REPO}/actions/runs/{run_id}/attempts/{prior}"
+        require(prior < attempt and trusted(row, target, "success", row["description"])
+                and (not chain or row["id"] < chain[-1][1]["id"]), "untrusted or unordered native PASS")
+        chain.append((prior, row))
+        attempt = prior
+    raise ValueError("no trusted start for this success")
+
+
+def check(work, sha, run_id, attempt, image, shards=None):
     def read(name):
         return json.loads((work / (name + ".json")).read_text(encoding="utf-8"))
 
-    prior = attempt - 1
+    chain, start = pass_chain(work, run_id, attempt)
+    prior, original = chain[-1]
+    if shards is not None:
+        require(prior == attempt - 1, "cancellation retry must follow the live attempt")
     run, previous, combined, artifact = (read(name) for name in ("run", "previous", "combined", "artifact"))
     require(prior >= 1 and previous["id"] == run_id == run["id"] and previous["run_attempt"] == prior
             and run["run_attempt"] == attempt and previous["event"] == "pull_request"
             and previous["repository"]["full_name"] == REPO and previous["path"] == ".github/workflows/ci.yml"
             and previous["head_sha"] == run["head_sha"] and previous["status"] == "completed"
-            and previous["conclusion"] == "failure", "unrelated prior attempt")
+            and previous["conclusion"] in {"success", "failure", "cancelled", "timed_out"}
+            and (shards is None or previous["conclusion"] == "failure"), "unrelated prior attempt")
     require(combined["sha"] == sha and combined["repository"]["full_name"] == REPO,
             "combined status does not identify this merge")
     statuses = [row for row in combined["statuses"] if row["context"].casefold() == CONTEXT]
     require(len(statuses) == 1, "missing or ambiguous latest native status")
     # The combined response carries the commit SHA, while the full status carries
     # the creator. Bind both reads to the same latest status, including its numeric ID.
-    history = [s for s in read("statuses") if s["context"].casefold() == CONTEXT]
-    require(len(history) >= 2, "no trusted start for this success")
-    row, start = history[:2]
+    row = chain[0][1]
     require(row and type(row["id"]) is int and row["id"] > 0
             and all(row[k] == statuses[0][k] for k in ("id", "state", "description", "target_url", "created_at")),
             "native status changed or is missing from the full history")
     digest = artifact["digest"].split(":", 1)[1]
     target = f"https://github.com/{REPO}/actions/runs/{run_id}/attempts/{prior}"
     receipt = f"Native PASS a={prior} id={artifact['id']} d={digest}"
-    require(trusted(row, target, "success", receipt), "prior native success does not bind this release artifact")
+    require(trusted(original, target, "success", receipt), "prior native success does not bind this release artifact")
     pending = f"Native RUN a={prior} id={artifact['id']} i={binding(sha, target, receipt, image)}"
-    require(trusted(start, target, "pending", pending) and start["id"] < row["id"],
+    require(trusted(start, target, "pending", pending) and start["id"] < original["id"],
             "no prior qualification on this installation")
     require(timestamp(previous["run_started_at"]) <= timestamp(start["created_at"])
-            <= timestamp(row["created_at"]) < timestamp(previous["updated_at"])
+            <= timestamp(original["created_at"]) < timestamp(previous["updated_at"])
             <= timestamp(run["run_started_at"]), "native evidence was outside the prior attempt")
-    check_cancellations(read("jobs"), run_id, prior, run["head_sha"], shards)
+    if shards is not None:
+        check_cancellations(read("jobs"), run_id, prior, run["head_sha"], shards)
     logic = read("manifest")["logic"]
     require(image[:3] == ["com.apple.logic10", logic["version"], logic["build"]],
             "installed app differs from the qualified Logic release")
@@ -245,10 +271,13 @@ if __name__ == "__main__":
                     "unexpected status acknowledgement")
         elif sys.argv[1] == "carry":
             verify_carry(Path(sys.argv[2]), *map(int, sys.argv[3:6]), live=sys.argv[6:] == ["0"])
+        elif sys.argv[1] == "origin":
+            chain, _ = pass_chain(Path(sys.argv[2]), int(sys.argv[3]), int(sys.argv[4]))
+            print(chain[-1][0])
         elif sys.argv[1] == "check":
             workflow = Path(__file__).resolve().parents[1] / ".github/workflows/ci.yml"
             check(Path(sys.argv[2]), sys.argv[3], int(sys.argv[4]), int(sys.argv[5]), installation()[1],
-                  protected_shards(workflow.read_text(encoding="utf-8")))
+                  None if sys.argv[6:] == ["pass"] else protected_shards(workflow.read_text(encoding="utf-8")))
             verify_resources(json.loads((Path(sys.argv[2]) / "manifest.json").read_text(encoding="utf-8")))
         else:
             sys.exit("Unknown proof operation")

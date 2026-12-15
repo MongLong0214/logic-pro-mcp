@@ -17,10 +17,17 @@ readonly API_SOCKET_TIMEOUT_SECONDS=120
 readonly API_CALL_DEADLINE_SECONDS=600
 
 reuse_only=0
+expected_attempt=""
+policy=cancel
+if [ "$#" -eq 4 ] && [[ "$4" =~ ^--reuse-pass=([1-9][0-9]*)$ ]]; then
+  expected_attempt="${BASH_REMATCH[1]}"
+  policy=pass
+  reuse_only=1
+fi
 if [ "$#" -eq 4 ] && [ "$4" = --reuse-only ]; then reuse_only=1; fi
 if { [ "$#" -ne 3 ] && [ "$reuse_only" != 1 ]; } || ! [[ "$SHA" =~ ^[0-9a-f]{40}$ ]] || ! [[ "$RUN_ID" =~ ^[1-9][0-9]*$ ]] \
     || [ ! -d "$CANDIDATE_ROOT" ]; then
-  echo "Usage: $0 EXACT_CANDIDATE_SHA CI_RUN_ID /path/to/clean-candidate-worktree [--reuse-only]" >&2
+  echo "Usage: $0 EXACT_CANDIDATE_SHA CI_RUN_ID /path/to/clean-candidate-worktree [--reuse-only|--reuse-pass=ATTEMPT]" >&2
   exit 1
 fi
 command -v python3 >/dev/null
@@ -159,7 +166,7 @@ post_status() {
 }
 
 # GitHub lists statuses newest first. Stop when the target is known. For
-# reuse we instead need the two most recent native statuses across attempts.
+# reuse we instead need every consecutive PASS back to the live start.
 read_native_statuses() {
   local target="$1" page=1 suffix="" more
   while true; do
@@ -181,7 +188,7 @@ if len({row["id"] for row in history}) != len(history):
     sys.exit("overlapping status pages")
 native = [row for row in history if row["context"].casefold() == context]
 found = (any(row["context"] == context and row.get("target_url") == target for row in native)
-         if target else len(native) >= 2)
+         if target else any(row.get("state") != "success" for row in native))
 path.write_text(json.dumps(history), encoding="utf-8")
 print("more" if len(rows) == 100 and not found else "done")
 PY
@@ -264,7 +271,7 @@ if ended and sys.argv[8] == "final":
           "native qualification must be repeated against it."
           % (run.get("run_attempt"), run.get("status"), run.get("conclusion")), file=sys.stderr)
     raise SystemExit(75)
-if ended:
+if ended and not (sys.argv[8] == "verified" and run.get("conclusion") == "success"):
     raise SystemExit("native CI qualification requires an active non-cancelled run")
 run_attempt = run.get("run_attempt")
 if isinstance(run_attempt, bool) or not isinstance(run_attempt, int) or run_attempt < 1:
@@ -366,7 +373,9 @@ trusted_api GET "repos/$REPO/actions/runs/$RUN_ID" > "$work/run.json"
 cp "$work/run.json" "$work/run-raw.json"
 lookup_fork_pull_request "$work/run-raw.json"
 apply_fork_pull_request "$work/run.json"
-validate_run "$work/run.json" "$work/run-attempt.txt"
+phase=""
+if [ "$policy" = pass ]; then phase=verified; fi
+validate_run "$work/run.json" "$work/run-attempt.txt" "$expected_attempt" "$phase"
 
 trusted_api GET "repos/$REPO/actions/runs/$RUN_ID/artifacts?per_page=100" \
   > "$work/artifacts.json"
@@ -426,7 +435,9 @@ PY
 }
 validate_artifacts() {
   if [ "$2" -lt "$run_attempt" ]; then
-    if ! proof carry "$work" "$RUN_ID" "$run_attempt" "$2" "$reuse_only"; then
+    local strict="$reuse_only"
+    if [ "$policy" = pass ]; then strict=0; fi
+    if ! proof carry "$work" "$RUN_ID" "$run_attempt" "$2" "$strict"; then
       [ "$reuse_only" = 1 ] && return 76
       return 75
     fi
@@ -476,10 +487,12 @@ verify_prior_success() {
   protected="$(git rev-parse "HEAD:$workflow")" || return 76
   [ "$(git -C "$CANDIDATE_ROOT" rev-parse "$SHA:$workflow")" = "$protected" ] || return 76
   git -C "$CANDIDATE_ROOT" show "$SHA:docs/canon/MANIFEST.json" > "$work/manifest.json" || return 76
-  trusted_api GET "repos/$REPO/actions/runs/$RUN_ID/attempts/$((run_attempt - 1))" > "$work/previous.json" || return 76
   trusted_api GET "repos/$REPO/commits/$SHA/status?per_page=100" > "$work/combined.json" || return 76
   read_native_statuses "" || return 79
-  proof check "$work" "$SHA" "$RUN_ID" "$run_attempt" || return 76
+  local prior
+  prior="$(proof origin "$work" "$RUN_ID" "$run_attempt")" || return 76
+  trusted_api GET "repos/$REPO/actions/runs/$RUN_ID/attempts/$prior" > "$work/previous.json" || return 76
+  proof check "$work" "$SHA" "$RUN_ID" "$run_attempt" "$policy" || return 76
 }
 if [ "$reuse_only" = 1 ]; then
   verify_prior_success
@@ -572,6 +585,12 @@ test "$(select_artifact_attempt "$work/jobs.json")" = "$artifact_attempt"
 validate_artifacts "$work/artifacts-success.json" "$artifact_attempt" "$work/artifact-success.json"
 cmp -s "$work/artifact.json" "$work/artifact-success.json"
 if [ "$reuse_only" = 1 ]; then verify_prior_success; fi
+# A completed green retry may have carried its successful native job too.
+# Its receipt is read-only. Never publish to a finished attempt.
+if [ "$policy" = pass ] && python3 -I -c 'import json,sys; sys.exit(json.load(open(sys.argv[1]))["conclusion"] != "success")' "$work/run.json"; then
+  echo "Verified carried native success on a completed run."
+  exit 0
+fi
 # Liveness is judged LAST: after the final artifact, job and fork pull request calls and
 # immediately before the success POST, so a run cancelled while those calls were made is seen. The
 # fork identity is looked up first and applied to the final read without another call. What remains is the gap
@@ -613,7 +632,7 @@ fi
 trap - EXIT INT TERM
 rm -rf "$work"
 if [ "$reuse_only" = 1 ]; then
-  echo "Reused the prior exact-merge native success after an unassigned runner cancellation."
+  echo "Reused the prior exact-merge native success for this run."
 else
   echo "Native Logic qualification passed and exact-SHA status was published."
 fi
