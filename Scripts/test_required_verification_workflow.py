@@ -1152,6 +1152,7 @@ echo REACHED_THE_END_OF_THE_TAIL
             newer = dict(rows[0], state=state, target_url=handoff.target[:-1] + "3")
             rows.insert(0, newer)
             self.assertFalse(handoff.update(history, publish, withdraw=True, current_attempt=current))
+            self.assertFalse(handoff.update(history, publish))
             self.assertIs(rows.pop(0), newer)
         self.assertFalse(handoff.update(history, publish, withdraw=True, current_attempt=lambda n: (123, 3)))
         self.assertFalse(handoff.update(history, publish, withdraw=True, current_attempt=lambda n: (124, 2)))
@@ -1177,6 +1178,12 @@ echo REACHED_THE_END_OF_THE_TAIL
             with self.subTest(current=attempt):
                 self.assertFalse(handoff.update(lambda sha: [], lambda *_: self.fail("stale publication"),
                                                 current_attempt=lambda source: attempt))
+
+        for number in (3, 10):
+            for state in ("success", "failure"):
+                with self.subTest(number=number, state=state):
+                    newer = dict(handoff.status(False), target_url=handoff.target[:-1] + str(number), state=state)
+                    self.assertFalse(handoff.update(lambda sha: [newer], lambda *_: self.fail("hid newer result")))
 
     def test_drop_can_only_retry_a_confirmed_deferred_source(self):
         from native_deferral import NativeDeferral, source_candidate

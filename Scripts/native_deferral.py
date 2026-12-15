@@ -46,11 +46,20 @@ class NativeDeferral:
     def update(self, history, publish, *, withdraw=False, current_attempt=None):
         """The caller verifies integration membership and serializes writers. Never replace a real result."""
         def latest():
-            # A withdrawal must still own the *whole* commit context. Pending
-            # would otherwise hide a newer attempt's success or failure.
-            return next((row for row in history(self.candidate)
-                         if row["context"].casefold() == "logic-native-e2e"
-                         and (withdraw or row["target_url"] == self.target)), None)
+            # A retry may supersede an old result, but a stale admission
+            # must never cover a later attempt or replay an obsolete marker.
+            prefix = self.target.rsplit("/", 1)[0] + "/"
+            for row in history(self.candidate):
+                if row["context"].casefold() != "logic-native-e2e":
+                    continue
+                target = row.get("target_url") or ""
+                if withdraw or target == self.target:
+                    return row
+                if target.startswith(prefix):
+                    number = target[len(prefix):]
+                    if not re.fullmatch("[1-9][0-9]*", number) or int(number) >= self.attempt:
+                        return row
+            return None
 
         def matches(row, status):
             actor = (row or {}).get("creator") or {}
