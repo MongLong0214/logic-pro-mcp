@@ -1305,7 +1305,17 @@ struct QualificationRunnerTests {
         #expect(params["ordinal"] as? Int == 4)
     }
 
-    @Test func mixerReadProbeParamsAcceptRequestOwnedFreshInspectionRows() throws {
+    @Test(arguments: ["classified", "renamed", "prefer_classified", "duplicate", "blank", "unreadable"])
+    func mixerReadProbeParamsAcceptRequestOwnedFreshInspectionRows(_ variant: String) throws {
+        let output: [String: Any] = variant == "unreadable" ? ["state": "unreadable"] : [
+            "state": "observed_destination",
+            "destination": variant == "classified" ? "출력 3-4" : (variant == "blank" ? "  " : "Custom monitoring pair"),
+        ]
+        var rows: [[String: Any]] = [["mixer_strip_ref": "mix_fresh_output", "output_observation": output]]
+        if variant == "prefer_classified" || variant == "duplicate" {
+            rows.append(["mixer_strip_ref": variant == "duplicate" ? "mix_fresh_output" : "mix_typed",
+                         "output_observation": ["state": "observed_destination", "destination": "출력 3-4"]])
+        }
         let inspection: [String: Any] = [
             "schema": "logic_pro_mcp_session_population.v1",
             "read_only": true,
@@ -1315,12 +1325,7 @@ struct QualificationRunnerTests {
             "sources": ["strips": "ax_request_read"],
             "strips": [
                 "coverage": "partial",
-                "rows": [[
-                    "mixer_strip_ref": "mix_fresh_output",
-                    "output_observation": [
-                        "state": "observed_destination", "destination": "출력 3-4",
-                    ],
-                ]],
+                "rows": rows,
             ],
             "ui_effects": [
                 "navigation_performed": false,
@@ -1334,8 +1339,13 @@ struct QualificationRunnerTests {
             from: try JSONSerialization.data(withJSONObject: inspection)
         )
 
-        #expect(params[.mixerGetOutputVerified]?["target_ref"] as? String
-            == "mix_fresh_output")
+        switch variant {
+        case "duplicate", "blank", "unreadable": #expect(params.isEmpty)
+        default:
+            let probe = try #require(params[.mixerGetOutputVerified])
+            #expect(params.count == 1 && probe.count == 1)
+            #expect(probe["target_ref"] as? String == (variant == "prefer_classified" ? "mix_typed" : "mix_fresh_output"))
+        }
     }
 
     @Test func mixerReadProbeValidationDistinguishesAnEmptyFixtureFromUnsafeEvidence() throws {

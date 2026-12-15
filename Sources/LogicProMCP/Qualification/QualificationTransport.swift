@@ -6890,9 +6890,11 @@ struct QualificationTransport: Sendable {
             return nil
         }
         var params: [OperationID: [String: Any]] = [:]
+        var seen = Set<String>()
+        var fallbackOutput: String?
         for strip in strips {
             guard let reference = strip["mixer_strip_ref"] as? String,
-                  reference.hasPrefix("mix_"), reference.count > 4 else { return nil }
+                  reference.hasPrefix("mix_"), reference.count > 4, seen.insert(reference).inserted else { return nil }
 
             if let rawOutput = strip["output_observation"] {
                 guard let observation = rawOutput as? [String: Any],
@@ -6900,9 +6902,12 @@ struct QualificationTransport: Sendable {
                 switch state {
                 case "observed_destination":
                     guard let destination = observation["destination"] as? String else { return nil }
-                    if params[.mixerGetOutputVerified] == nil,
-                       OutputAssignment.observed(slotLabel: destination) != nil {
-                        params[.mixerGetOutputVerified] = ["target_ref": reference]
+                    if params[.mixerGetOutputVerified] == nil {
+                        if OutputAssignment.observed(slotLabel: destination) != nil {
+                            params[.mixerGetOutputVerified] = ["target_ref": reference]
+                        } else if fallbackOutput == nil, !destination.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                            fallbackOutput = reference
+                        }
                     }
                 case "no_slot", "unreadable":
                     guard observation["destination"] == nil
@@ -6951,6 +6956,11 @@ struct QualificationTransport: Sendable {
                     ]
                 }
             }
+        }
+        // An observed label can identify a readable slot without proving
+        // its route. Only the physical reference goes to the independent read.
+        if params[.mixerGetOutputVerified] == nil, let fallbackOutput {
+            params[.mixerGetOutputVerified] = ["target_ref": fallbackOutput]
         }
         return params
     }
