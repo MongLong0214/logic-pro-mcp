@@ -1,4 +1,5 @@
 """Compare stock candidates after freezing calibration. Keep hold-out audio out of search."""
+import hashlib
 import itertools
 import multiprocessing as mp
 from concurrent.futures import ProcessPoolExecutor
@@ -224,10 +225,45 @@ def validate(args, panel, score, line, stem, ranking, index):
     return {k:summary(v,held,default) for k,v in rows.items()}
 
 
+def pin_controls(out, peaq):
+    path = out/'control-options.json'
+    if not path.exists() and any(out.glob('*-controls.json')):
+        raise ValueError('unversioned controls require a fresh output directory')
+    write(path,dict(peaq=peaq))
+
+
+def pin_references(args,score):
+    """Validate the entire reference set before accepting any cached part."""
+    def digest(path):
+        with path.open('rb') as f:
+            return hashlib.file_digest(f,'sha256').hexdigest()
+
+    manifest = args.out/'references.json'
+    if not manifest.exists() and any(args.out.glob('*-result.json')):
+        raise ValueError('unversioned comparison requires a fresh output directory')
+    stems, native = {}, {}
+    for line in score['lines']:
+        if line['muted']:
+            continue
+        role = line['role']
+        if not role or Path(role).name != role or role in stems:
+            raise ValueError('invalid or duplicate active role')
+        stems[role] = digest(args.stems/(role.capitalize()+'.wav'))
+        if args.native:
+            path = (args.native/(line['name']+'.wav')).resolve()
+            if path.parent != args.native.resolve():
+                raise ValueError('invalid bounce name')
+            native[role] = digest(path)
+    write(manifest,dict(stems=stems,native=native,
+                        mix=digest(args.native/'Mix.wav') if args.native else None,
+                        accompaniment=digest(args.accompaniment) if args.accompaniment else None))
+
+
 def evaluate(args):
     panel = Panel(args.out)
     write(args.out/'exclusions.json',panel.excluded)
     frozen = freeze(args.out,panel.roles)
+    pin_controls(args.out,args.peaq)
     for role in panel.roles:
         target = args.out/f'{role}-controls.json'
         if not target.exists():
@@ -237,6 +273,7 @@ def evaluate(args):
     if sha(args.score.read_bytes()) != read(args.out/'catalog.json')['midi']:
         raise ValueError('score changed')
     score = read(args.score)['score']
+    pin_references(args,score)
     index = index_samples(args.library)
     result = {}
     for line in score['lines']:

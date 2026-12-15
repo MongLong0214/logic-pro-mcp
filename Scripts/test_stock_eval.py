@@ -97,3 +97,34 @@ class SelectionTests(unittest.TestCase):
         self.assertEqual(row['dead'],[49])
         self.assertEqual(row['notesAtMissingKeys'],2)
         self.assertEqual(row['missing'],[49,50])
+
+    def test_resume_checks_native_reference_before_reusing_scores(self):
+        from types import SimpleNamespace
+        from stock_eval import pin_references
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            native = root/'native'
+            native.mkdir()
+            args = SimpleNamespace(out=root, native=native, stems=root, accompaniment=root/'sum.wav')
+            score = dict(lines=[dict(name='Bass', role='bass', muted=False)])
+            for path in [root/'Bass.wav', args.accompaniment, native/'Mix.wav', native/'Bass.wav']:
+                path.write_bytes(b'original')
+            pin_references(args,score)
+            pin_references(args,score)
+            for path in [native/'Bass.wav', native/'Mix.wav', args.accompaniment, root/'Bass.wav']:
+                path.write_bytes(b'changed')
+                with self.assertRaises(ValueError):
+                    pin_references(args,score)
+                path.write_bytes(b'original')
+            args.native = None
+            with self.assertRaises(ValueError):
+                pin_references(args,score)
+
+    def test_freeze_only_controls_cannot_switch_peaq_on_resume(self):
+        from stock_eval import pin_controls
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            pin_controls(root,False)
+            pin_controls(root,False)
+            with self.assertRaises(ValueError):
+                pin_controls(root,True)
