@@ -74,6 +74,10 @@ def run(report_text, bins=1, profs=1, sources=1, header=HEADER,
             target = src / "implementation.inc"
             target.write_text("// swift\n")
             (src / linked).symlink_to(target.name)
+            external = root / "external"
+            external.mkdir()
+            (external / "Outside.swift").touch()
+            (src / "linked-directory").symlink_to(external, target_is_directory=True)
         if filenames:
             for name in filenames:
                 path = src / name
@@ -94,16 +98,22 @@ echo independent > "$5"
 """)
         profdata.chmod(0o755)
         (root / "map.json").write_text(json.dumps({"data": [{"files": files}]}))
+        if kind := env_overrides.get("STALE_PROFILE"):
+            files[0]["summary"][kind]["count"] -= 1
+            (root / "stale.json").write_text(json.dumps({"data": [{"files": files}]}))
         fake = root / "fake-llvm-cov"
         fake.write_text("""#!/usr/bin/env bash
 if [[ $1 == export ]]; then
     if [[ -n "$STALE_PROFILE" && $(cat "$5") != independent ]]; then
-        sed 's/"count": 200/"count": 199/g' map.json
+        cat stale.json
         exit
     fi
     cat map.json
     exit
 fi
+for arg in "$@"; do
+    [[ "$arg" != */linked-directory/Outside.swift ]] || exit 20
+done
 if [[ -n "$WANT_FILE" ]]; then
     printf '%s\\n' "$@" | grep -Fx -- "$WANT_FILE" >/dev/null || exit 18
 fi
@@ -149,11 +159,18 @@ def main():
     rc, out = run(mapped + total(), LPM_COVERAGE_BUILD_ROOT=original, CHECK_REMAP=original)
     check("single source keeps its producer path", rc == 0, out[:250])
 
-    for name, count in (("regions", "1000"), ("functions", "200"), ("lines", "5000")):
-        reduced = mapped.replace(" " + count + " ", f" {int(count) - 1} ")
-        rc, out = run(reduced + total(), LPM_COVERAGE_BUILD_ROOT=original, STALE_PROFILE=1)
-        check(f"stale profile drops {name} from a surviving file", rc == 1, out[:250])
-        reduced_total = total().replace(" " + count + " ", f" {int(count) - 1} ")
+    for name, count, missed in (("regions", 1000, 175), ("functions", 200, 20), ("lines", 5000, 600)):
+        def counters(n):
+            return f"{n} {missed} {100 * (n - missed) / n:.2f}%"
+
+        reduced = mapped.replace(counters(count), counters(count - 1))
+        reduced_total = total().replace(counters(count), counters(count - 1))
+        rc, out = run(reduced + reduced_total, LPM_COVERAGE_BUILD_ROOT=original, STALE_PROFILE=name)
+        check(f"stale profile drops {name} from a surviving file",
+              rc == 1 and f"Coverage {name} count differs from the instrumented binary" in out, out[:250])
+        inconsistent = mapped.replace(counters(count), f"{count} {missed} 69.00%")
+        rc, out = run(inconsistent + total(), LPM_COVERAGE_BUILD_ROOT=original)
+        check(f"file percentage disagrees with {name} counters", rc == 1 and "percentage disagrees" in out, out[:250])
         rc, out = run(mapped + reduced_total, LPM_COVERAGE_BUILD_ROOT=original)
         check(f"TOTAL drops {name} despite complete file rows", rc == 1, out[:250])
 

@@ -144,6 +144,16 @@ rows = [line.rsplit(None, width) for line in lines if line != total and line.str
 actual = {row[0]: row for row in rows}
 if len(rows) != len(actual) or sorted(actual) != sorted(expected):
     sys.exit(f"Expected {len(expected)} distinct product paths, measured {len(rows)}")
+# LLVM rounds percentages to hundredths. Accept either direction at a tie.
+def check_percentage(text, count, missed, kind, name):
+    if not count:
+        return
+    percent = Decimal(text.removesuffix("%"))
+    if not text.endswith("%") or not percent.is_finite() or abs(
+            percent * count - 100 * (count - missed)) > Decimal("0.005") * count:
+        sys.exit(f"Coverage {kind} percentage disagrees with the counters for {name}")
+
+
 totals = total.split()
 for column, kind in ((1, "regions"), (4, "functions"), (7, "lines")):
     count = missed = 0
@@ -154,18 +164,14 @@ for column, kind in ((1, "regions"), (4, "functions"), (7, "lines")):
         uncovered = int(actual[name][column + 1])
         if not 0 <= uncovered <= measured:
             sys.exit(f"Invalid missed {kind} count for {name}")
+        check_percentage(actual[name][column + 2], measured, uncovered, kind, name)
         missed += uncovered
         count += measured
     if int(totals[column]) != count:
         sys.exit(f"Coverage TOTAL {kind} count differs from the instrumented product files")
     if int(totals[column + 1]) != missed:
         sys.exit(f"Coverage TOTAL missed {kind} differs from the product rows")
-    # LLVM rounds the displayed percentage to hundredths. Allow either
-    # direction at an exact tie without changing the existing floor policy.
-    if count:
-        percent = Decimal(totals[column + 2].removesuffix("%"))
-        if abs(percent * count - 100 * (count - missed)) > Decimal("0.005") * count:
-            sys.exit(f"Coverage TOTAL {kind} percentage disagrees with the product rows")
+    check_percentage(totals[column + 2], count, missed, kind, "TOTAL")
 PY
   then
     echo "::error::Mapped coverage does not exclusively measure all product sources."
