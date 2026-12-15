@@ -150,12 +150,13 @@ extension AccessibilityChannel {
     /// every other strip to two empty Send rows. Pressing the last empty row creates the Send in that
     /// row and leaves every other strip unchanged, the same as the single-row case. Pressing the first
     /// row inserted a Send above and padded every strip to three rows. A strip with an occupied Send,
-    /// or with any row that did not read as empty, has no such row.
+    /// or with any row that did not read as empty, has no such row. Larger layouts are unverified
+    /// and cannot be reconciled by the two-row creation readback.
     static func soleEmptySend(in strip: AXUIElement, runtime: AXHelpers.Runtime)
         -> AXLogicProElements.EmptySendMenuControl? {
         var controls: [AXLogicProElements.EmptySendMenuControl] = []
         guard let slots = AXLogicProElements.sendSlotObservations(in: strip, runtime: runtime,
-            observingEmptySlot: { controls.append($0) }), !slots.isEmpty,
+            observingEmptySlot: { controls.append($0) }), (1...2).contains(slots.count),
               slots.allSatisfy({ $0.state == .observedEmpty }), controls.count == slots.count else { return nil }
         return controls[controls.count - 1]
     }

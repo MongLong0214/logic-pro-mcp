@@ -824,7 +824,7 @@ extension Issue965HeldSelectionAssociationTests {
         try await assertOccupiedSingleSendRenewal(freshEmpty: "observed")
     }
 
-    @Test(arguments: ["occupied", "wrong_target", "wrong_project", "expired_pair",
+    @Test(arguments: ["three_empty", "occupied", "wrong_target", "wrong_project", "expired_pair",
                       "unread_mark", "conflicting_route", "late_empty", "late_document", "late_play", "before_peer"])
     func registeredFreshEmptySendRefusesLostOrAmbiguousBefore(fault: String) async throws {
         try await assertOccupiedSingleSendRenewal(freshEmpty: fault)

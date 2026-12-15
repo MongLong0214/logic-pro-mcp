@@ -359,6 +359,9 @@ extension Issue965HeldSelectionAssociationTests {
             if freshEmpty != nil { b.setActionNames(originalSend[0], [kAXPressAction as String]) }
             // #1618: a padded all-empty source; Logic fills the last empty row.
             if freshEmpty == "padded_source" { b.setChildren(f.strips[1], originalChildren + [extraSend[0], originalSend[0]]) }
+            if freshEmpty == "three_empty" {
+                b.setChildren(f.strips[1], originalChildren + [extraSend[0], renewedSend[0], originalSend[0]])
+            }
             if freshEmpty == "occupied" { b.setChildren(f.strips[1], originalChildren + originalSend) }
             let peerChildren = b.makeAXRuntime().children(f.strips[0])
             if modePeerBoundary != nil || freshEmpty?.hasPrefix("peer_") == true || ["calibrate_late_target", "late_target"].contains(freshEmpty ?? "") {
@@ -547,6 +550,7 @@ extension Issue965HeldSelectionAssociationTests {
                     }
                     let source = f.routingReplacement ?? f.strips[1]
                     if freshEmpty != nil, action == kAXPressAction as String, CFEqual(element, originalSend[0]) {
+                        if freshEmpty == "three_empty" { f.routingWrongSourcePressed = true }
                         b.setChildren(f.mixer, [f.routingOtherReplacement ?? f.strips[0], source, root]); return true
                     }
                     if freshEmpty != nil, action == kAXPressAction as String, CFEqual(element, stereo) {
@@ -3145,7 +3149,10 @@ extension Issue965HeldSelectionAssociationTests {
                     }
                     let params = prepared
                     let slots = try #require(AXLogicProElements.sendSlotObservations(in: f.strips[1], runtime: f.logic().ax))
-                    if freshEmpty != "padded_source" && freshEmpty != "occupied" { #expect(slots.count == 1 && slots[0].state == .observedEmpty) }
+                    if freshEmpty != "occupied" {
+                        let count = freshEmpty == "three_empty" ? 3 : (freshEmpty == "padded_source" ? 2 : 1)
+                        #expect(slots.count == count && slots.allSatisfy { $0.state == .observedEmpty })
+                    }
                     #expect(f.routingRemovedSend == nil && f.routingDestinationPresses == 0)
                     if let creationSaga {
                         try await assertFreshCreationSaga(creationSaga, fixture: f, cache: cache, registry: registry,
@@ -3159,6 +3166,7 @@ extension Issue965HeldSelectionAssociationTests {
                          "calibrate_late_target", "late_target", "boolean_after"].contains(freshEmpty ?? "") {
                         #expect(body["state"] as? String == "C", "Actual refused fresh-empty source: \(sharedToolText(result))")
                         #expect(f.routingDestinationPresses == 0)
+                        if freshEmpty == "three_empty" { #expect(!f.routingWrongSourcePressed) }
                         if freshEmpty == "expired_pair" { try assertTerminalAssociationRefusal(body) }
                         if ["unread_mark", "late_empty", "late_document", "late_play", "before_peer"].contains(freshEmpty ?? "") { #expect(f.routingLateScopeInjected) }
                         return
