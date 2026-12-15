@@ -256,6 +256,32 @@ class PolicyCoverage(unittest.TestCase):
         ):
             self.assertEqual(guard.source_problems(call, set()), [])
 
+    def test_scope_must_be_a_complete_top_level_argument(self):
+        for argument in (
+            'under: enabled ? parent : nil',
+            'inMenuBar: enabled && false',
+            'role: String()',
+            'role: Optional(nil)',
+            'role: .some("")',
+            'metadata: [key: name, role: button, other: text]',
+            'metadata: [key: name, parentPath: [parent], other: text]',
+            'metadata: [key: name, labelPath: [parent, item], other: text]',
+            r'under: "\t\n"',
+            r'parentPath: ["\r"]',
+            r'under: #"\#t"#',
+        ):
+            with self.subTest(argument=argument):
+                call = f'findMenuItem({argument}, matching: AXLocalePolicy.goToMenuItem)'
+                self.assertTrue(guard.source_problems(call, set()))
+        for argument in (
+            'role: .menuItem', 'under: owner.menu', 'inMenuBar: true', 'under: 메뉴',
+            'role: roleFor(item, fallback: .menuItem)',
+            'parentPath: [owner, submenu]', r'under: #"\t"#',
+        ):
+            with self.subTest(argument=argument):
+                call = f'findMenuItem({argument}, matching: AXLocalePolicy.goToMenuItem)'
+                self.assertEqual(guard.source_problems(call, set()), [])
+
     def test_unscoped_menu_lookups(self):
         for source in (
             'menuItem(labelPath: [AXLocalePolicy.goToMenuItem])',

@@ -63,42 +63,33 @@ _DIRECT = re.compile(
     r"\s*\.\s*(?:containsAny|labels\s*\.\s*(?:contains|(?:first|last)(?:Index)?|filter))\s*[({]"
 )
 _LOOKUP = re.compile(r"\b(?:findDescendant|findMenuItem|menuItem(?:Read)?)\s*\(")
-_SCOPE = re.compile(
-    r'(?:^|,)\s*(?:under|role|inMenuBar|parentPath)\s*:\s*'
-    r'(?!\s|nil\b|false\b|(?:Optional\s*(?:<[^>]+>)?\s*)?\.\s*none\b|""|\[|\()')
-# Only count components of an intact path. A following filter or compactMap
-# can discard the parent even when the original array contains two labels.
-_MEMBER = r"(?!nil\b|none\b)\w+(?:\s*\.\s*(?!none\b)\w+)*"
-_PATH = re.compile(
-    rf"(?:^|,)\s*labelPath\s*:\s*\[\s*{_MEMBER}(?:\s*,\s*{_MEMBER})+\s*,?\s*\]\s*(?:,|$)")
+# A role or path must qualify the lookup itself. Fields inside a metadata
+# dictionary or closure never count, even when their names happen to match.
+_MEMBER = r"(?!nil\b|none\b|false\b)[^\W\d]\w*(?:\s*\.\s*(?!none\b)\w+)*"
 _PARENT = rf'(?:{_MEMBER}|"_")'  # inspect() masks nonempty string literals.
-_PARENT_PATH = re.compile(
-    rf"(?:^|,)\s*parentPath\s*:\s*\[\s*{_PARENT}(?:\s*,\s*{_PARENT})*\s*,?\s*\]\s*(?:,|$)")
+_SCOPE = re.compile(
+    rf'(?:under|role|inMenuBar|parentPath)\s*:\s*(?:{_PARENT}|\.\s*{_MEMBER}'
+    rf'|[a-z]\w*\s*\(\s*{_MEMBER}\s*(?:,[^()]*)?\))')
+_PATH = re.compile(rf"labelPath\s*:\s*\[\s*{_MEMBER}(?:\s*,\s*{_MEMBER})+\s*,?\s*\]")
+_PARENT_PATH = re.compile(rf"parentPath\s*:\s*\[\s*{_PARENT}(?:\s*,\s*{_PARENT})*\s*,?\s*\]")
 _MENU_REF = re.compile(rf"\b{_MENU}\b")
 
 
 def lookup_arguments(code, start):
-    """Hide nested arguments so their role cannot qualify the outer lookup."""
+    """Split a masked call at its own commas, retaining nested label references."""
     depth = 0
-    nested = start
-    result = []
     for index in range(start, len(code)):
         char = code[index]
-        if char == ')' and not depth:
-            break
-        if not depth:
-            result.append(char)
-        if char == '(':
-            if not depth:
-                nested = index + 1
+        if not depth and char in ',)':
+            yield code[start:index].strip()
+            if char == ')':
+                return
+            start = index + 1
+        elif char in '([{':
             depth += 1
-        elif char == ')':
+        elif char in ')]}':
             depth -= 1
-            if not depth:
-                # A wrapper can hide the label, but cannot supply the outer call's role.
-                result.extend(m.group() for m in _MENU_REF.finditer(code, nested, index))
-                result.append(')')
-    return ''.join(result)
+    yield code[start:].strip()
 
 
 def normalized(value):
@@ -180,9 +171,11 @@ def literal_value(value, hashes):
     if '\\' not in value:
         return value
     # Consume escaped backslashes in the same pass so a literal \u stays literal.
-    escape = re.compile(r'\\' + hashes + r'(?:u\{([0-9a-fA-F]{1,8})\}|\\|[ \t]*\r?\n)')
+    escape = re.compile(r'\\' + hashes + r'(?:u\{([0-9a-fA-F]{1,8})\}|\\|[tnr]|[ \t]*\r?\n)')
 
     def decode(match):
+        if match[0][-1] in "tnr":
+            return {"t": "\t", "n": "\n", "r": "\r"}[match[0][-1]]
         if match[1]:
             return chr(int(match[1], 16))
         return '' if match[0].endswith('\n') else '\\'
@@ -222,13 +215,13 @@ def source_problems(source, labels):
             number = source.count("\n", 0, start) + code.count("\n", 0, match.start()) + 1
             problems.append(f"{number}: menu lookup needs an owning path or AX role: {match.group()}")
         for match in _LOOKUP.finditer(code):
-            args = lookup_arguments(code, match.end())
-            if not _MENU_REF.search(args) or _SCOPE.search(args):
+            args = list(lookup_arguments(code, match.end()))
+            if not any(_MENU_REF.search(arg) for arg in args):
                 continue
-            if _PATH.search(args) or _PARENT_PATH.search(args):
+            if any(rule.fullmatch(arg) for arg in args for rule in (_SCOPE, _PATH, _PARENT_PATH)):
                 continue
             number = source.count("\n", 0, start) + code.count("\n", 0, match.start()) + 1
-            problems.append(f"{number}: menu lookup needs an owning path or AX role: {match.group()}{args})")
+            problems.append(f"{number}: menu lookup needs an owning path or AX role: {match.group()}{', '.join(args)})")
     return problems
 
 
