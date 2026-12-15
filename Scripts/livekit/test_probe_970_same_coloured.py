@@ -112,6 +112,8 @@ class AdapterTests(unittest.TestCase):
         fx.names = ["a", "b", "c", "d"]
         fx.ax = Mock()
         self.values = {
+            ("app", "AXMainWindow"): "window",
+            ("rail", "AXWindow"): "window", ("mixer", "AXWindow"): "window",
             ("app", "AXFocusedWindow"): "window", ("window", "AXModal"): False,
             ("window", "AXDocument"): fx.path.as_uri(),
             ("app", "AXFocusedUIElement"): "focus", ("focus", "AXRole"): "AXGroup",
@@ -354,6 +356,45 @@ class AdapterTests(unittest.TestCase):
                 self.select_rows(2)
                 self.fx.ax.reset_mock()
                 self.assert_selection_and_press_refused("incomplete sheet search")
+
+    def test_window_change_during_selection_read_prevents_input(self):
+        fx = self.fx
+        for key in (("app", "AXMainWindow"), ("rail", "AXWindow"), ("mixer", "AXWindow")):
+            for owner in (None, "other-window"):
+                for action in ("select", "press"):
+                    with self.subTest(key=key, owner=owner, action=action), patch.dict(self.values), \
+                            patch.object(probe, "blocking_modal", return_value=None), patch.object(probe.time, "sleep"):
+                        fx.ax.reset_mock()
+                        self.select_rows(2)
+
+                        def read(element, name):
+                            if (element, name) == ("mixer", "AXSelectedChildren"):
+                                self.values[key] = owner
+                            return self.values.get((element, name))
+
+                        fx.ax.value.side_effect = read
+                        with self.assertRaisesRegex(ProbeError, "window"):
+                            if action == "select":
+                                fx.select(0, expected=(2,))
+                            else:
+                                fx.same_coloured(2)
+                        fx.ax.set.assert_not_called()
+                        fx.ax.perform.assert_not_called()
+
+    def test_window_switch_during_final_read_cannot_certify_restoration(self):
+        fx = self.fx
+
+        def read(element, name):
+            if fx.ax.set.call_count == 9 and (element, name) == ("mixer", "AXSelectedChildren"):
+                self.values["app", "AXMainWindow"] = "other-window"
+            return self.values.get((element, name))
+
+        fx.ax.value.side_effect = read
+        with patch.object(probe, "blocking_modal", return_value=None), patch.object(probe.time, "sleep"):
+            with self.assertRaisesRegex(ProbeError, "window"):
+                measure(fx)
+        self.assertEqual(fx.ax.set.call_count, 9)
+        self.assertEqual(fx.ax.perform.call_count, 8)
 
     def test_focus_must_belong_to_the_fixture_before_input(self):
         fx = self.fx

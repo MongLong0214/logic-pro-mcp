@@ -105,7 +105,7 @@ class Fixture:
         v = self.ax.value
         modal = v(self.window, "AXModal") if self.window else None
         require(self.running.isActive() and self.window and v(self.app, "AXFocusedWindow") == self.window
-                and modal is not None and not modal,
+                and v(self.app, "AXMainWindow") == self.window and modal is not None and not modal,
                 "inactive, modal or changed window")
         document = urlsplit(v(self.window, "AXDocument") or "")
         require(document.scheme == FILE_SCHEME and not document.netloc
@@ -179,6 +179,10 @@ class Fixture:
         strips = list(actual)
         require(len(strips) == len(selected) and all(strips.count(self.strips[i]) == 1 for i in selected),
                 "Mixer selection disagrees with the selected tracks")
+        # Retained rows can still agree after their container changes windows.
+        require(all(self.ax.value(area, "AXWindow") == self.window for area in (self.rail, self.mixer))
+                and self.ax.value(self.app, "AXMainWindow") == self.window,
+                "missing or changed fixture window")
         return selected
 
     def select(self, index, *, expected):
