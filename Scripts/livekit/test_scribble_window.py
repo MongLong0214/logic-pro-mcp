@@ -13,6 +13,10 @@ class ScribbleWindowTests(unittest.TestCase):
             row = self.rows[end]
             self.moves.append(dict(state="A", direction="right" if end > start else "left",
                                    window_before=self.rows[start], window_after=row,
+                                   operation="mixer.bank", channel="MCU", verified=True,
+                                   verify_source="mcu_lcd_upper_row", banks_requested=1, banks_moved=1,
+                                   bank_presses_sent=1, bank_steps_disambiguated=0, bank_probe_unresolved=False,
+                                   upper_row_writes_observed=2, step_windows=[row],
                                    requested_step_windows=[row], strips=row.split()))
 
     def result(self, **after):
@@ -33,6 +37,21 @@ class ScribbleWindowTests(unittest.TestCase):
     def test_abbreviation_is_not_identity(self):
         self.names[4] = "Audio Track"
         self.assertEqual(self.result(), "unsupported_fixture")
+
+    def test_matching_names_do_not_hide_stale_or_unresolved_feedback(self):
+        move = self.moves[2]
+        for key, bad in [("operation", "other"), ("channel", "AX"), ("verified", 1),
+                         ("verify_source", "cache"), ("upper_row_writes_observed", 0),
+                         ("upper_row_writes_observed", True), ("bank_presses_sent", 2),
+                         ("banks_requested", True), ("banks_moved", 0), ("bank_steps_disambiguated", 1),
+                         ("bank_probe_unresolved", True), ("step_windows", [self.rows[0], self.rows[1]])]:
+            with self.subTest(key=key, value=bad):
+                self.moves[2] = move.copy()
+                del self.moves[2][key]
+                self.assertEqual(self.result(), "window_mismatch")
+                self.moves[2][key] = bad
+                self.assertEqual(self.result(), "window_mismatch")
+                self.moves[2] = move
 
     def test_every_move_needs_a_fresh_ordered_window(self):
         for move in self.moves:
