@@ -76,9 +76,9 @@ class Fixture:
     def value(self, item, key):
         self.reads[item, key] += 1
         roles = dict(arrange="AXWindow", edit_window="AXWindow", rail="AXGroup", contents="AXGroup",
-                     lane="AXLayoutArea", detail="AXLayoutArea", mode="AXPopUpButton",
+                     lane="AXLayoutArea", replacement="AXLayoutArea", detail="AXLayoutArea", mode="AXPopUpButton",
                      show="AXCheckBox", left="AXHandle", right="AXHandle")
-        names = dict(rail="트랙 헤더", contents="트랙 콘텐츠", h1="track-one", lane="track-one",
+        names = dict(rail="트랙 헤더", contents="트랙 콘텐츠", h1="track-one", lane="track-one", replacement="track-one",
                      detail="track-one", clip=self.name, source=self.name, strip=self.name, twin=self.name)
         start = 12 if item == "source" else self.start
         help_text = self.help_override or f"리전은 {start} 마디 에서 시작하여 13 마디 에서 끝납니다., 오디오 리전."
@@ -104,6 +104,31 @@ class EditorTests(unittest.TestCase):
         result = self.capture()["editor"]
         self.assertEqual(result["region_child_roles"], ["AXHandle", "AXHandle"])
         self.assertFalse(result["region_identity_proven"])
+
+    def test_same_label_replacement_source_lane_is_not_stable(self):
+        original = self.ax.elements
+
+        def read(item, key):
+            if item == "contents" and self.ax.pass_number == 1:
+                self.ax.nodes[item] = ["replacement"]
+                self.ax.nodes["replacement"] = self.ax.nodes.pop("lane")
+            return original(item, key)
+
+        self.ax.elements = read
+        with self.assertRaisesRegex(RuntimeError, "Changing editor"):
+            self.capture()
+
+    def test_unknown_sibling_label_cannot_establish_uniqueness(self):
+        original = self.ax.value
+
+        def read(item, key):
+            if (item, key) == ("h2", "AXDescription"):
+                return {"status": -25212, "value": None}
+            return original(item, key)
+
+        self.ax.value = read
+        with self.assertRaisesRegex(RuntimeError, "Ambiguous track"):
+            self.capture()
 
     def test_one_read_per_capture(self):
         self.capture()

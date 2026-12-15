@@ -132,7 +132,8 @@ def observe(ax, project, region_name):
         require(selected and len(selected) == 1 and ax.same(selected[0], headers[0]), "Wrong selected track")
         labels = [value(h, "AXDescription") for h in headers]
         label = labels[0]
-        require(label and labels.count(label) == 1, "Ambiguous track")
+        require(all(isinstance(name, str) and name.strip() for name in labels)
+                and labels.count(label) == 1, "Ambiguous track")
 
         def region(entries, scope=None):
             candidates = []
@@ -160,7 +161,8 @@ def observe(ax, project, region_name):
                 candidates.append((path, node, position.rstrip(" ,")))
             return only(candidates, "selected audio region")
 
-        _, source, source_position = region(tracks, contents)
+        source_path, source, source_position = region(tracks, contents)
+        source_lane = tracks[source_path[:-1]].item
         path, clip, editor_position = region(tree)
         require(has_position(source_position) and source_position == editor_position,
                 "Missing or conflicting region positions")
@@ -173,7 +175,8 @@ def observe(ax, project, region_name):
         require(clip.children is not None, "Unreadable editor region children")
         current = check_windows()
         require(ax.same(arrange, current[0]) and ax.same(editor, current[1]), "Context changed")
-        context = [arrange, editor, rail.item, tracks[contents].item, selected[0], source.item, clip.item, mode, show]
+        context = [arrange, editor, rail.item, tracks[contents].item, selected[0],
+                   source_lane, source.item, clip.item, mode, show]
         readings = (label, source_position, path, show_value, mode_value)
         return context, readings, tree
 
