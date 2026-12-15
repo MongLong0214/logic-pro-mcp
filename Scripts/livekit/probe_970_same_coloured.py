@@ -180,16 +180,16 @@ class Fixture:
         require(len(strips) == len(selected) and all(strips.count(self.strips[i]) == 1 for i in selected),
                 "Mixer selection disagrees with the selected tracks")
         # Retained rows can still agree after their container changes windows.
-        require(all(self.ax.value(area, "AXWindow") == self.window for area in (self.rail, self.mixer))
-                and self.ax.value(self.app, "AXMainWindow") == self.window,
+        require(all(self.ax.value(area, "AXWindow") == self.window for area in (self.rail, self.mixer)),
                 "missing or changed fixture window")
+        # The final restoration read must retain the same project and focus
+        # as the reads that authorize a setter or menu press.
+        self.check_window()
         return selected
 
     def select(self, index, *, expected):
         # The next seed and cleanup can replace only the selection just observed.
         require(self.selection() == expected, "selection changed before setter")
-        # Inventory and name reads can outlive the focused project.
-        self.check_window()
         require(self.ax.set(self.mixer, "AXSelectedChildren", [self.strips[index]]) == 0,
                 "selection setter failed")
         time.sleep(0.5)
@@ -220,7 +220,6 @@ class Fixture:
         require(self.ax.value(item, "AXRole") == "AXMenuItem"
                 and self.ax.value(item, "AXEnabled") is True, "Same-Colored not available")
         require(self.selection() == (seed,), "selection changed before press")
-        self.check_window()
         require(self.ax.perform(item, "AXPress") == 0, "Same-Colored not available")
         time.sleep(0.5)
 

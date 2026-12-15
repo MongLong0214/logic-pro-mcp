@@ -381,20 +381,33 @@ class AdapterTests(unittest.TestCase):
                         fx.ax.set.assert_not_called()
                         fx.ax.perform.assert_not_called()
 
-    def test_window_switch_during_final_read_cannot_certify_restoration(self):
+    def test_lost_fixture_during_final_read_cannot_certify_restoration(self):
         fx = self.fx
+        fx.check_layout = Mock()
+        for key, value in [
+            (("app", "AXMainWindow"), "other-window"),
+            (("app", "AXFocusedWindow"), "other-window"),
+            (("window", "AXDocument"), (fx.path / "Other.logicx").as_uri()),
+            (("window", "AXModal"), True),
+            (("focus", "AXWindow"), "other-window"),
+            (("focus", "AXRole"), "AXTextField"),
+        ]:
+            with self.subTest(key=key), patch.dict(self.values), patch.object(probe, "blocking_modal", return_value=None), \
+                    patch.object(probe.time, "sleep"):
+                fx.ax.reset_mock()
+                self.select_rows(2)
 
-        def read(element, name):
-            if fx.ax.set.call_count == 9 and (element, name) == ("mixer", "AXSelectedChildren"):
-                self.values["app", "AXMainWindow"] = "other-window"
-            return self.values.get((element, name))
+                def read(element, name):
+                    if fx.ax.set.call_count == 9 and (element, name) == ("mixer", "AXSelectedChildren"):
+                        self.values[key] = value
+                    return self.values.get((element, name))
 
-        fx.ax.value.side_effect = read
-        with patch.object(probe, "blocking_modal", return_value=None), patch.object(probe.time, "sleep"):
-            with self.assertRaisesRegex(ProbeError, "window"):
-                measure(fx)
-        self.assertEqual(fx.ax.set.call_count, 9)
-        self.assertEqual(fx.ax.perform.call_count, 8)
+                fx.ax.value.side_effect = read
+                with self.assertRaises(ProbeError):
+                    measure(fx)
+                self.assertEqual(self.values[key], value)
+                self.assertEqual(fx.ax.set.call_count, 9)
+                self.assertEqual(fx.ax.perform.call_count, 8)
 
     def test_focus_must_belong_to_the_fixture_before_input(self):
         fx = self.fx
@@ -440,7 +453,8 @@ class AdapterTests(unittest.TestCase):
             self.fx.ax.f["AXUIElementCopyAttributeValue"] = lambda *args: (-25204, None)
             self.assert_selection_and_press_refused("unreadable insertion point")
 
-    def test_mixer_selection_must_independently_confirm_header(self):
+    @patch.object(probe, "blocking_modal", return_value=None)
+    def test_mixer_selection_must_independently_confirm_header(self, _modal):
         fx = self.fx
         fx.check_binding = Mock()
         for i in fx.rows:
