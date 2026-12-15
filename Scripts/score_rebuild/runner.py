@@ -153,21 +153,32 @@ def scale_bank(zones, gain, envelopes):
     return result
 
 
-def balance_kit_layers(zones):
-    """Keep a soft hit within 2 dB of the weakest harder sample on that key."""
+def balance_layers(zones, *, kit):
+    """Bound the energy of a soft layer relative to harder takes on the same key."""
     weakest = {}
     result = list(zones)
     for i in sorted(range(len(zones)), key=lambda j: -zones[j].soft):
         zone = zones[i]
-        # Integrate over a common half-second including silence after short hits.
-        # Use a shared gain per layer so every performance retains its articulation.
-        wave = zone.wave[:voices.RATE // 2]
-        energy = math.sqrt(float(np.sum(np.square(wave, dtype=np.float64))))
+        # A sustained loop can reverse the apparent dynamics even when
+        # the harder sample has a louder attack. Compare at equal velocity.
+        frames = voices.RATE // 2
+        if kit:
+            wave = zone.wave[:frames]
+            windows = (frames,)
+        else:
+            wave = render.note(zone, zone.root, 127, frames, release=0)
+            windows = (voices.RATE * 3 // 10, frames)
         identity = zone.root, zone.cycle
-        minimum = min(weakest.get(identity, energy), energy)
-        weakest[identity] = minimum
-        if energy > 1.25 * minimum:
-            result[i] = replace(zone, wave=zone.wave * (1.25 * minimum / energy))
+        gain = 1.
+        for end in windows:
+            energy = math.sqrt(float(np.sum(np.square(wave[:end], dtype=np.float64))))
+            if energy == 0:
+                continue
+            key = identity, end
+            weakest[key] = min(weakest.get(key, energy), energy)
+            gain = min(gain, 1.25 * weakest[key] / energy)
+        if gain < 1.:
+            result[i] = replace(zone, wave=zone.wave * gain)
     return result
 
 
@@ -176,8 +187,7 @@ def fit_level(song, clock, line, zones, envelopes, gain):
     target = song.parts[line.part].clip.rms
     for _ in range(24):
         bank = scale_bank(zones, gain, envelopes)
-        if line.role in ("drums", "percussion"):
-            bank = balance_kit_layers(bank)
+        bank = balance_layers(bank, kit=line.role in ("drums", "percussion"))
         pcm, _ = render.play(clock, line, bank)
         current = voices.rms(pcm[:frames])
         require(current > 0, "silent_program")

@@ -366,6 +366,24 @@ class StemLevelTests(unittest.TestCase):
             self.assertEqual(result.shape, (8000, 2))
             np.testing.assert_allclose(result, 1.3004, atol=1e-7)
 
+    def test_sustained_layer_balance_measures_the_loop_and_keeps_the_hard_take(self):
+        from dataclasses import replace
+        from .score_rebuild import dynamics, render, runner, voices
+
+        soft = dynamics.Zone(60, 59, 61, 0, 63, 0, (200, 800), np.full((900, 2), .2, "f"))
+        hard = replace(soft, soft=64, hard=127, loop=None, wave=np.full((900, 2), .3, "f"))
+        other = replace(soft, cycle=1)
+        adjusted, loud, independent = runner.balance_layers([soft, hard, other], kit=False)
+        self.assertIs(loud, hard)
+        self.assertIs(independent, other)
+        self.assertEqual(adjusted.loop, soft.loop)
+        self.assertAlmostEqual(float(soft.wave[0, 0]), .2)
+        for frames in (voices.RATE * 3 // 10, voices.RATE // 2):
+            def strength(zone):
+                return np.linalg.norm(render.note(zone, 60, 100, frames, release=0))
+            self.assertGreater(strength(soft), 1.5 * strength(hard))
+            self.assertLessEqual(strength(adjusted), 1.251 * strength(hard))
+
     def test_drum_layers_bound_energy_loss_across_velocity_edits(self):
         from dataclasses import replace
         from .score_rebuild import dynamics, runner
@@ -375,7 +393,7 @@ class StemLevelTests(unittest.TestCase):
         other = replace(base, root=44, low=44, high=44)
         hard = replace(base, soft=64, hard=127, wave=np.full((160, 2), .4, "f"))
         banks = [hard, other, base]
-        result = runner.balance_kit_layers(banks)
+        result = runner.balance_layers(banks, kit=True)
         self.assertEqual(result, banks)
         self.assertIs(result[1], other)
         self.assertIs(result[0], hard)
