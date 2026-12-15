@@ -164,3 +164,45 @@ def prepare(data, index, folder):
             decoded[path] = wav
         pcm_reference(result, pos, decoded[path])
     return bytes(result), len(decoded)
+
+
+def short_program(data, index, folder):
+    """Retry legacy sampler lookups with two matching short names per sample."""
+    from pathlib import Path
+
+    positions = sample_records(data)
+    if not positions or not hasattr(index, 'references'):
+        return None
+    folder = folder.resolve()
+    if len(str(folder).encode()) >= 256:
+        return None
+    sources = {}
+    for pos in positions:
+        directory, name = [
+            data[pos + k : pos + k + 256].split(b'\0')[0].decode(errors='replace') for k in (164, 420)
+        ]
+        path = Path(directory) / name
+        if not name or Path(name).name != name or '..' in path.parts:
+            return None
+        matches = set(index.references(path))
+        if len(matches) != 1 or path not in matches:
+            return None
+        if path.suffix.lower() not in ('.aif', '.aiff', '.caf', '.wav', '.sd2', '.exs24'):
+            return None
+        sources[pos] = path
+
+    result = bytearray(data)
+    aliases = {}
+    for pos, source in sources.items():
+        if source not in aliases:
+            alias = folder / f's{len(aliases)}{source.suffix}'
+            alias.symlink_to(source)
+            aliases[source] = alias.name
+        name = aliases[source]
+        result[pos + 20 : pos + 84] = field(name, 64)
+        result[pos + 164 : pos + 420] = field(str(folder), 256)
+        result[pos + 420 : pos + 676] = field(name, 256)
+    program = folder / 'Short.exs'
+    with program.open('xb') as stream:
+        stream.write(result)
+    return program

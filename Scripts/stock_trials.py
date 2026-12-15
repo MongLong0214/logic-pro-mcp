@@ -60,8 +60,8 @@ def render(args, item, trials, index):
         if sha(data) != item['hash']:
             raise ValueError('changed preset')
         if item.get('pcm'):
-            from stock_expand import prepare
-            modified, _ = prepare(data, index, Path(scratch))
+            from stock_expand import prepare, short_program
+            modified, decoded = prepare(data, index, Path(scratch))
             fixed = modified if modified != data else None
         else:
             fixed = resolve(data, index)
@@ -74,8 +74,14 @@ def render(args, item, trials, index):
         for path in paths:
             raw, status, _ = launch(args.renderer, path, plan, size)
             if raw:
-                return np.split(np.frombuffer(raw, '<f4'), np.cumsum([t['frames'] for t in trials])[:-1])
-        raise ValueError(status)
+                break
+        if not raw and item.get('pcm') and not decoded and status == 'load_or_render_1':
+            retry = short_program(modified, index, Path(scratch))
+            if retry:
+                raw, status, _ = launch(args.renderer, retry, plan, size)
+        if not raw:
+            raise ValueError(status)
+        return np.split(np.frombuffer(raw, '<f4'), np.cumsum([t['frames'] for t in trials])[:-1])
 
 
 def effects(program, bars, parameters):

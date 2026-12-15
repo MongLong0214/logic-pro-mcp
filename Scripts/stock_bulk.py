@@ -13,7 +13,7 @@ from pathlib import Path
 
 import numpy as np
 from rank_stock import family, launch, panel, publish, sha, write
-from stock_expand import classify, prepare
+from stock_expand import classify, prepare, short_program
 from stock_library import key
 from stock_trials import level, read
 
@@ -232,12 +232,27 @@ def capture(args, items, index, trials):
             if modified != data:
                 path = folder / 'Instrument.exs'
                 path.write_bytes(modified)
+            aliased = records[0].exists() and read(records[0]).get('shortNames', False)
+            if aliased:
+                path = short_program(modified, index, folder)
+                if path is None:
+                    raise ValueError('short sample references changed')
             setup = time.monotonic() - start
             for j, file in enumerate(records):
                 if file.exists():
                     continue
                 raw, status, seconds = launch(args.renderer, path, args.out / 'panel.json', int(offsets[-1]))
+                if j == 0 and status == 'load_or_render_1' and not count:
+                    retry = short_program(modified, index, folder)
+                    if retry:
+                        aliased = True
+                        path = retry
+                        raw, status, elapsed = launch(
+                            args.renderer, path, args.out / 'panel.json', int(offsets[-1])
+                        )
+                        seconds += elapsed
                 record = {
+                    'shortNames': aliased,
                     'status': status,
                     'sha': sha(raw) if raw else None,
                     'seconds': seconds,
