@@ -38,6 +38,42 @@ struct TempoMapAXTests {
         }
     }
 
+    @Test(arguments: ["1,000 events", "1 000 events", "1 of 20", "1개 선택 / 20개", "1.5 events", "1 / ２"])
+    func ambiguousCountsCannotCertifyOneRowOrAuthorizeTempoActions(display: String) throws {
+        let fixture = TempoListFixture(tempo: 120, reportedCountText: display)
+        #expect(throws: TempoMapAX.ReadRefusal.invalidItemCount(display)) {
+            _ = try TempoMapAX.read(in: fixture.window, localeIdentifier: "ko-KR", runtime: fixture.runtime())
+        }
+        let outcome = TempoMapAX.setExistingTempo(
+            at: 0, to: 119, in: fixture.window, localeIdentifier: "ko-KR",
+            clock: fixture.clock(), runtime: fixture.runtime()
+        )
+        #expect(fixture.unitActions.isEmpty)
+        let result = try #require(refusal(from: outcome))
+        #expect(result.failure == .readFailed(.invalidItemCount(display)))
+        #expect(result.forward == .none)
+    }
+
+    @Test func ambiguousCountAfterDispatchCannotVerifyOrAuthorizeAnInverse() {
+        let display = "1 / 12"
+        let fixture = TempoListFixture(
+            tempo: 120,
+            witnessPairs: Array(repeating: .init(rowVisible: true, reportedCountText: "1 event"), count: 4)
+                + [.init(rowVisible: true, reportedCountText: display)]
+        )
+        let outcome = TempoMapAX.setExistingTempo(
+            at: 0, to: 118, in: fixture.window, localeIdentifier: "en-US",
+            clock: fixture.clock(), runtime: fixture.runtime()
+        )
+        #expect(fixture.unitActions == [kAXDecrementAction as String])
+        guard case let .unresolved(failure, receipt) = outcome else {
+            Issue.record("Losing the count after a step must leave its effect unresolved")
+            return
+        }
+        #expect(failure == .readFailed(.invalidItemCount(display)))
+        #expect(receipt.acceptedWrites == 1)
+    }
+
     @Test("a segmented tempo uses a freshly resolved units slider for each direction")
     func segmentedTempoRoundTrip() {
         let fixture = TempoListFixture(tempo: 120, reportedCountText: "2개의 이벤트", peerTempo: 115)

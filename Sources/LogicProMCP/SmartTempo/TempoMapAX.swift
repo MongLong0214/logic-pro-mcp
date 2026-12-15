@@ -103,7 +103,7 @@ enum TempoMapAX {
                     + " text is unavailable (searched "
                     + "\(AXLocalePolicy.tempoListNumberOfItemsLabel.labels.count) localized labels)."
             case let .invalidItemCount(value):
-                return "Tempo List item-count value '\(value)' has no leading count."
+                return "Tempo List item-count value '\(value)' does not identify a single count."
             case let .incompleteRead(reportedEventCount, observedRowCount):
                 return "Tempo List read is incomplete: item-count says \(reportedEventCount), table exposes \(observedRowCount) rows."
             case .eventContentChanged:
@@ -757,15 +757,17 @@ enum TempoMapAX {
         ) else {
             throw ReadRefusal.itemCountMissing
         }
-        guard let count = leadingASCIIInteger(in: value) else {
+        guard let count = singleItemCount(in: value) else {
             throw ReadRefusal.invalidItemCount(value)
         }
         return count
     }
 
-    private static func leadingASCIIInteger(in value: String) -> Int? {
+    private static func singleItemCount(in value: String) -> Int? {
         let digits = value.prefix { $0.isASCII && $0.isNumber }
-        guard !digits.isEmpty else { return nil }
+        // A unit may follow the digits without a space. A second numeric
+        // run could be a grouped count or a selection out of a larger total.
+        guard !digits.isEmpty, !value[digits.endIndex...].contains(where: \.isNumber) else { return nil }
         return Int(digits)
     }
 
