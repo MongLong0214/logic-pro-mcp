@@ -223,9 +223,6 @@
         "pluginMenuAudioUnitsManufacturerItem",
         "pluginMenuUtility",
         "pluginSlotNoPluginMenuItem",
-        "pluginWindowControlsViewMenuItem",
-        "pluginWindowEditorViewMenuItem",
-        "pluginWindowViewSwitcher",
         "projectChooserCommitButton",
         "projectChooserEmptyProjectLabel",
         "projectChooserWindowTitle",
@@ -857,9 +854,6 @@
         "pluginMenuAudioUnitsManufacturerItem",
         "pluginMenuUtility",
         "pluginSlotNoPluginMenuItem",
-        "pluginWindowControlsViewMenuItem",
-        "pluginWindowEditorViewMenuItem",
-        "pluginWindowViewSwitcher",
         "projectChooserCommitButton",
         "projectChooserEmptyProjectLabel",
         "projectChooserWindowTitle",
@@ -2119,10 +2113,9 @@
         "automationModeTrim",
         "mixerTypeFilterAudio",
         "mixerTypeFilterAux",
-        "mixerTypeFilterMIDI",
-        "pluginWindowViewSwitcher"
+        "mixerTypeFilterMIDI"
       ],
-      "reason": "The application menu title was credited to the plug-in view switcher. Its AXMenuButton description still needs a current plug-in window observation. Edit menu Trim also cannot establish a track header automation value. Arrange menu titles cannot verify Mixer filter checkbox descriptions. The current captures expose the filter group only in Korean and both Chinese locales."
+      "reason": "Edit menu Trim also cannot establish a track header automation value. Arrange menu titles cannot verify Mixer filter checkbox descriptions. The current captures expose the filter group only in Korean and both Chinese locales."
     },
     "cells_not_measured_on_current_version.es-ES": {
       "date": "2026-12-16",
@@ -2163,13 +2156,6 @@
         "pluginWindowViewSwitcher"
       ],
       "reason": "The application menu title was credited to the plug-in view switcher. Its AXMenuButton description still needs a current plug-in window observation. Arrange menu titles cannot verify Mixer filter checkbox descriptions. The current captures expose the filter group only in Korean and both Chinese locales."
-    },
-    "cells_not_measured_on_current_version.ko-KR": {
-      "date": "2026-12-16",
-      "members": [
-        "pluginWindowViewSwitcher"
-      ],
-      "reason": "The application menu title was credited to the plug-in view switcher. Its AXMenuButton description still needs a current plug-in window observation."
     },
     "cells_not_measured_on_current_version.pt-BR": {
       "date": "2026-12-16",
