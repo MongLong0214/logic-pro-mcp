@@ -246,9 +246,15 @@ enum SessionOrganizePlanner {
         }
         var current = Array(organizable.indices)
         if moveWithheld == nil {
-            for (to, wanted) in target.enumerated() {
-                guard let from = current.firstIndex(of: wanted), from != to else { continue }
-                current.insert(current.remove(at: from), at: to)
+            // Fixed tracks already have the right relative order. Place each movable
+            // track after its predecessor, even when that predecessor is still offset
+            // by tracks that will move later. Only movable tracks become step targets.
+            for (position, wanted) in target.enumerated() where !fixed.contains(wanted) {
+                let from = current.firstIndex(of: wanted)!
+                current.remove(at: from)
+                let to = position == 0 ? 0 : current.firstIndex(of: target[position - 1])! + 1
+                current.insert(wanted, at: to)
+                guard from != to else { continue }
                 steps.append([
                     "kind": "move", "target_ref": organizable[wanted].input.targetRef!,
                     "from_position": from, "to_position": to,

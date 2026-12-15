@@ -102,6 +102,7 @@ struct Issue1688OrganizePlanTests {
         var order = start
         for step in steps where step["kind"] as? String == "move" {
             let ref = step["target_ref"] as! String
+            #expect(step["from_position"] as? Int == order.firstIndex(of: ref))
             order.remove(at: order.firstIndex(of: ref)!)
             order.insert(ref, at: step["to_position"] as! Int)
         }
@@ -118,6 +119,22 @@ struct Issue1688OrganizePlanTests {
         // vocals, drums, bass, guitars fill positions 0,2,3,4; "Audio 14" keeps position 1.
         #expect(replay(start, steps) == ["trk_3", "trk_1", "trk_2", "trk_4", "trk_0"])
         #expect(plan["planned_order"] as? [String] == ["trk_3", "trk_1", "trk_2", "trk_4", "trk_0"])
+    }
+
+    @Test("A fixed track never becomes a move target, including an explicit other override")
+    func moveAroundFixedTracks() throws {
+        let names = ["Audio 1", "Guitar", "Bass", "Audio 4", "Piano", "Kick", "Vox", "Audio 8"]
+        let plan = SessionOrganizePlanner.plan(snapshotID: "s", projectRef: nil,
+            inputs: names.enumerated().map { input($0.offset, $0.element) },
+            overrides: [.init(targetRef: "trk_4", group: .other, name: nil)])
+        let steps = try #require(plan["steps"] as? [[String: Any]])
+        let moves = steps.filter { $0["kind"] as? String == "move" }
+        let refs = moves.compactMap { $0["target_ref"] as? String }
+        #expect(Set(refs).isDisjoint(with: ["trk_0", "trk_3", "trk_4", "trk_7"]))
+        #expect(Set(refs).count == moves.count)
+        let expected = [0, 6, 5, 3, 4, 2, 1, 7].map { "trk_\($0)" }
+        #expect(plan["planned_order"] as? [String] == expected)
+        #expect(replay(names.indices.map { "trk_\($0)" }, steps) == expected)
     }
 
     @Test("a stack header or unread stack state withholds every move")
