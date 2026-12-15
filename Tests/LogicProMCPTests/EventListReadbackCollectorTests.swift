@@ -1791,6 +1791,39 @@ import Testing
         #expect(attempt.rowSelectionRestored)
     }
 
+    @Test(arguments: ["Region Path", "Number of Items"], ["timeout", "malformed", "unsupported"])
+    func metadataTitleCannotMaskAnUnreadableValue(label: String, fault: String) throws {
+        let f = try Self.arrangeFixture(hollow: true)
+        let b = f.builder
+        let field = try #require(b.makeAXRuntime().children(b.element(3)).first {
+            b.attributeValue($0, kAXHelpAttribute as String) as? String == label
+        })
+        let title = try #require(b.attributeValue(field, kAXValueAttribute as String) as? String)
+        b.setAttribute(field, kAXTitleAttribute as String, title)
+        let probe = Probe()
+        let runtime = Self.materializingRuntime(f, probe: probe, attributeValueHandler: { element, key in
+            guard element == field, key == kAXValueAttribute as String else { return nil }
+            return .some(fault == "malformed" ? NSNumber(value: 2) : nil)
+        }, attributeValueResultHandler: { element, key in
+            guard element == field, key == kAXValueAttribute as String else { return nil }
+            if fault == "malformed" { return .success(NSNumber(value: 2)) }
+            let status: AXError = fault == "timeout" ? .cannotComplete : .attributeUnsupported
+            return .failure(.init(raw: status.rawValue))
+        })
+        if fault == "unsupported" {
+            let read = try SelectedRegionEventListReader.readProduction(runtime: runtime)
+            #expect(read.rawRegionPath == "Region 1")
+            #expect(read.rawItemCountText == "2 Events")
+            #expect(probe.writes == 2)
+        } else {
+            let failure = try #require(throws: SelectedRegionEventListReader.ReadAttemptFailure.self) {
+                _ = try SelectedRegionEventListReader.readProduction(runtime: runtime)
+            }
+            #expect(!failure.rowSelectionWriteAttempted)
+            #expect(probe.writes == 0)
+        }
+    }
+
     @Test func publicPartialObserverReportsUnreadableBaselineBeforeAnyWrite() {
         let fixture = Self.fixture(rowCount: 3, hollowRows: [1, 2])
         let counter = SelectionCounter()

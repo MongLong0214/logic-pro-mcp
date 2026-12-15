@@ -1045,8 +1045,18 @@ enum EventListReadbackCollector {
             maxDepth: 16,
             runtime: runtime
         ).filter { label.matches(AXHelpers.getHelp($0, runtime: runtime)) }
-        guard matches.count == 1, let text = matches.first,
-              let value = AXValueExtractors.extractTextValue(text, runtime: runtime)
+        // A title can remain readable after a failed value read. Only use
+        // it when the static text has no value attribute or reports no value.
+        func metadataValue(_ text: AXUIElement) -> String? {
+            let read: Result<AnyObject?, AXHelpers.AXStatusError> =
+                AXHelpers.getAttributeResult(text, kAXValueAttribute, runtime: runtime)
+            switch read {
+            case .success(let value?): return value as? String
+            case .failure(let error) where !error.isDefinitiveAbsence: return nil
+            default: return AXHelpers.getTitle(text, runtime: runtime)
+            }
+        }
+        guard matches.count == 1, let text = matches.first, let value = metadataValue(text)
         else {
             // Keyed on the LabelSet, not on an English string. `help == "Region Path"` decided
             // which error to raise, so once the comparison above stopped being English-only the
