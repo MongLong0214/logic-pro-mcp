@@ -96,28 +96,46 @@ def input_label(lproj, number=1):
 
 
 def _menu_items(pid):
-    """Every AXMenuItem under Logic's windows: (title, enabled, element) with an open AX session."""
+    """Return attached menu items and their live session. Retry partial menu reads."""
     ax = cfbridge.AX(pid)
     items, menus = [], 0
-    listed = ax.elements(ax.app, "AXWindows")
 
-    def walk(element, depth):
+    def walk(element, depth, in_menu=False):
         nonlocal menus
-        role, _ = cfbridge.text_of(ax.value(element, "AXRole"))
+        role, error = cfbridge.text_of(ax.value(element, "AXRole"))
+        if in_menu and (error is not None or not role):
+            raise RuntimeError("unreadable role inside the Send menu")
         if role == "AXMenu":
             menus += 1
-        if role == "AXMenuItem":
-            title, _ = cfbridge.text_of(ax.value(element, "AXTitle"))
-            items.append({"title": title, "enabled": ax.value(element, "AXEnabled")["value"],
-                          "element": element})
-        if depth >= MENU_WALK_DEPTH:
+            in_menu = True
+        if in_menu and role == "AXMenuItem":
+            title, error = cfbridge.text_of(ax.value(element, "AXTitle"))
+            if error is not None:
+                raise RuntimeError("unreadable Send menu title")
+            if title:
+                enabled = ax.value(element, "AXEnabled")
+                if enabled["status"] != cfbridge.AX_SUCCESS or type(enabled["value"]) is not bool:
+                    raise RuntimeError("unreadable Send menu availability")
+                items.append({"title": title, "enabled": enabled["value"], "element": element})
+        if not in_menu and depth >= MENU_WALK_DEPTH:
             return
-        for child in ax.elements(element, "AXChildren")["elements"] or []:
-            walk(child, depth + 1)
+        children = ax.elements(element, "AXChildren")
+        if in_menu and children["status"] not in cfbridge.AX_ANSWERS:
+            if children["status"] != cfbridge.AX_SUCCESS or children["elements"] is None:
+                raise RuntimeError("unreadable Send menu children")
+            if depth >= MENU_WALK_DEPTH and children["elements"]:
+                raise RuntimeError("incomplete Send menu at the walk depth limit")
+        for child in children["elements"] or []:
+            walk(child, depth + 1, in_menu)
 
-    for window in listed["elements"] or []:
-        walk(window, 0)
-    return ax, menus, items
+    try:
+        listed = ax.elements(ax.app, "AXWindows")
+        for window in listed["elements"] or []:
+            walk(window, 0)
+        return ax, menus, items
+    except Exception:
+        ax.close()
+        raise
 
 
 def select_send_bus(lproj, strip_index):

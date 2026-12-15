@@ -415,6 +415,42 @@ class RoutingSpecProbeTests(PinnedRoutingRowsTestCase):
         with self.assertRaisesRegex(spec_probes.Unreadable, "read failure"):
             spec_probes.routing_slots_of({"observation": probes.routing_slots_parse(raw)}, APPLE_ROWS)
 
+    def test_send_menu_requires_attached_items_and_complete_open_submenus(self):
+        controls = spec_probes.controls
+        for fault in ("clean", "children", "role", "title", "enabled", "depth", "raised"):
+            with self.subTest(fault=fault):
+                ax = mock.Mock(app="app")
+                tree = {"app": ["window"], "window": ["detached", "menu"],
+                        "menu": ["chosen", "branch"], "branch": ["other"]}
+                roles = {"window": "AXWindow", "menu": "AXMenu", "branch": "AXGroup"}
+
+                def elements(node, key):
+                    if node == "branch" and fault == "raised":
+                        raise RuntimeError("menu read interrupted")
+                    if node == "branch" and fault == "children":
+                        return {"status": -25204, "elements": None}
+                    return {"status": 0, "elements": tree.get(node, [])}
+
+                def value(node, key):
+                    if node == "other" and fault == key[2:].lower():
+                        return {"status": -25204, "value": None}
+                    return {"status": 0, "value": {"AXRole": roles.get(node, "AXMenuItem"),
+                                                   "AXTitle": "Bus 12", "AXEnabled": True}[key]}
+
+                ax.elements.side_effect = elements
+                ax.value.side_effect = value
+                with mock.patch.object(controls.cfbridge, "AX", return_value=ax), \
+                     mock.patch.object(controls, "MENU_WALK_DEPTH", 2 if fault == "depth" else 14):
+                    if fault == "clean":
+                        session, count, items = controls._menu_items(123)
+                        self.assertEqual(count, 1)
+                        self.assertEqual([item["element"] for item in items], ["chosen", "other"])
+                        session.close()
+                    else:
+                        with self.assertRaises(RuntimeError):
+                            controls._menu_items(123)
+                    ax.close.assert_called_once()
+
     def test_send_setup_requires_complete_walk_and_stable_empty_control(self):
         controls = spec_probes.controls
 
