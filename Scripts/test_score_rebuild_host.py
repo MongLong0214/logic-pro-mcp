@@ -90,6 +90,34 @@ class TestRoundTrip(unittest.TestCase):
         select.assert_called_once_with(session, ["Intro", "Ending"])
         session.menu.assert_called_once_with("탐색", "기타", "리전/마키의 선택 범위에 대한 마커 생성")
 
+    def test_import_avoids_channel_transposition_without_changing_delivery(self):
+        from dataclasses import replace
+        score = replace(self.score, lines=tuple(
+            replace(line, channel=2) if line.role == "keyboard" else line for line in self.score.lines))
+        for markers in (score.markers, ()):
+            content = midi.host_import(replace(score, markers=markers))
+            doc = mido.MidiFile(file=io.BytesIO(content))
+            self.assertEqual([{e.channel for e in track if e.type == "note_on"}
+                              for track in doc.tracks[1:3]], [{9}, {0}])
+        delivered = mido.MidiFile(file=io.BytesIO(midi.smf(score)))
+        self.assertEqual({e.channel for e in delivered.tracks[2] if e.type == "note_on"}, {2})
+
+    def test_export_restores_quiet_guides_on_success_and_failure(self):
+        from unittest.mock import Mock, call
+        from Scripts.score_rebuild import unattended
+        baseline = {"Keys": False, "Strings": True}
+        for fails in (True, False):
+            session = Mock()
+            session.mute_state.return_value = baseline
+            if fails:
+                session.export.side_effect = Refuse("performance_changed")
+                with self.assertRaises(Refuse):
+                    unattended.complete_export(session, "saved", baseline)
+            else:
+                unattended.complete_export(session, "reopened", baseline)
+            self.assertEqual(session.set_mutes.call_args_list,
+                             [call(dict.fromkeys(baseline, False)), call(baseline)])
+
     def test_marker_layout_is_disposable_and_cannot_pass_as_delivery(self):
         payload = midi.marker_import(self.score)
         doc = mido.MidiFile(file=io.BytesIO(payload))

@@ -98,6 +98,19 @@ def project_mutes(score, kind):
     return {line.region: kind != "edits" and line.muted for line in score.lines}
 
 
+def complete_export(session, label, baseline):
+    """Logic omits muted tracks from the all-tracks MIDI export."""
+    require(session.mute_state() == baseline, "unexpected_export_mutes")
+    if not any(baseline.values()):
+        return session.export(label)
+    try:
+        session.set_mutes(dict.fromkeys(baseline, False))
+        return session.export(label)
+    finally:
+        session.set_mutes(baseline)
+        require(session.mute_state() == baseline, "export_mutes_changed")
+
+
 def seek_level(target, move, minimum, maximum):
     """Bracket the requested dB value from unity using the strip's own readback."""
     require(-12 <= target <= 6 and abs(target) >= .5, "invalid_level_target")
@@ -184,9 +197,9 @@ def _work(s, folder, kind, score, path, hashes):
     s.src = folder / ("Arrangement.mid" if kind != "edits" else "Edit Study.mid")
     require(data(s.src) == midi.smf(score), "input_midi_changed")
     lanes = dict(s.titles)
+    s.src = s.root / "Import Layout.mid"
+    publish(s.src, midi.host_import(score))
     if score.markers:
-        s.src = s.root / "Section Layout.mid"
-        publish(s.src, midi.marker_import(score))
         lanes.update({label: None for _, label in score.markers})
     s.meta = dict(lanes=lanes, digest=digest(s.src),
                   clock=dict(tempi=score.clock.tempi, bars=len(score.clock.tempi),
@@ -204,7 +217,7 @@ def _work(s, folder, kind, score, path, hashes):
         s.set_mutes(baseline)
         s.save_as(path, True)
         require(s.path == path and s.doc(s.project()) == path, "saved_path_changed")
-        before = s.export("saved")
+        before = complete_export(s, "saved", baseline)
         s.restore_collection()
         s.close()
         initial = proof.package(path, score, hashes)
@@ -222,7 +235,7 @@ def _work(s, folder, kind, score, path, hashes):
                 s.focus(lane)
                 exchange.verify_strip(s, lane, title, reopened_levels)
             verify_levels(score, targets, saved_levels, reopened_levels)
-            after = s.export("reopened")
+            after = complete_export(s, "reopened", baseline)
             require(before == after, "midi_changed")
             require(s.mute_state() == baseline, "mix_mutes_changed")
             s.bounce("Mix")
