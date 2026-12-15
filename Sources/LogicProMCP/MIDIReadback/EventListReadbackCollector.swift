@@ -54,7 +54,7 @@ enum EventListReadbackCollector {
     private struct RowSelectionTelemetry {
         let original: [AXUIElement]
         let population: [AXUIElement]
-        let isCurrent: () -> Bool
+        var isCurrent: () -> Bool
         var permitsMaterialization = true
         var writeAttempted = false
         var lastConfirmed: AXUIElement?
@@ -655,6 +655,21 @@ enum EventListReadbackCollector {
             )
             guard !regionPath.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
                 throw EventListReadbackCollectorError.regionPathMissing
+            }
+
+            // The pane and row handles can survive a region switch. Once the tab is
+            // active, require stable text before every selection, including cleanup.
+            // Agreement alone does not establish ownership of the requested region.
+            let paneIsCurrent = rowSelectionTelemetry.isCurrent
+            rowSelectionTelemetry.isCurrent = {
+                guard paneIsCurrent(),
+                      let path = try? readStaticText(
+                          label: AXLocalePolicy.eventListRegionPathHelp, in: paneAndTable.pane, runtime: runtime.ax
+                      ), path.utf8.elementsEqual(regionPath.utf8),
+                      let count = try? readStaticText(
+                          label: AXLocalePolicy.eventListItemCountHelp, in: paneAndTable.pane, runtime: runtime.ax
+                      ) else { return false }
+                return count == itemCount
             }
 
             let harvest = try harvestRows(

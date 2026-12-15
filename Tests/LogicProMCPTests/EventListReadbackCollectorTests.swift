@@ -1916,6 +1916,46 @@ import Testing
         #expect(actionCounter.actions.isEmpty)
     }
 
+    @Test(arguments: ["Region Path", "Number of Items"])
+    func reusedTableRefusesBeforeSelectingRows(label: String) throws {
+        let f = Self.fixture(rowCount: 3, hollowRows: [1, 2])
+        let b = f.builder
+        b.setAttribute(f.eventTab, kAXValueAttribute as String, 1)
+        let probe = Probe()
+        let counter = SelectionCounter()
+        let runtime = b.makeLogicRuntime(appElement: f.app, attributeValueHandler: { element, key in
+            guard key == kAXValueAttribute as String,
+                  b.attributeValue(element, kAXHelpAttribute as String) as? String == label else { return nil }
+            probe.reads += 1
+            return probe.reads == 1 ? nil : .some("changed" as NSString)
+        }, setAttributeHandler: { _, _, _ in
+            counter.writes += 1
+            return false
+        }, performActionHandler: { _, _ in true })
+        #expect(throws: EventListReadbackCollectorError.contextChanged) { try Self.collect(f, runtime: runtime) }
+        #expect(counter.writes == 0)
+    }
+
+    @Test func regionSwitchAfterSelectionRevokesFurtherWritesIncludingCleanup() throws {
+        let f = Self.fixture(rowCount: 3, hollowRows: [1, 2])
+        let b = f.builder
+        b.setAttribute(f.eventTab, kAXValueAttribute as String, 1)
+        let counter = SelectionCounter()
+        let runtime = b.makeLogicRuntime(appElement: f.app, attributeValueHandler: { element, key in
+            guard counter.writes > 0, key == kAXValueAttribute as String,
+                  b.attributeValue(element, kAXHelpAttribute as String) as? String == "Region Path" else { return nil }
+            return .some("Other" as NSString)
+        }, setAttributeHandler: { element, key, value in
+            counter.writes += 1
+            b.setAttribute(element, key, value)
+            return true
+        }, performActionHandler: { _, _ in true })
+        #expect(throws: EventListReadbackCollectorError.rowSelectionRestorationFailed(primary: .contextChanged)) {
+            try Self.collect(f, runtime: runtime)
+        }
+        #expect(counter.writes == 1)
+    }
+
     @Test func successfulHarvestRefusesWhenOriginalRowSelectionCannotBeRestored() throws {
         let fixture = Self.fixture(rowCount: 3, hollowRows: [1, 2])
         let builder = fixture.builder
