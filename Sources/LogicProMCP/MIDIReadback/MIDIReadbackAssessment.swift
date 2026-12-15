@@ -386,9 +386,10 @@ private func parseNote(
           lenCell.sliderValue == nil,
           let duration = bbtToTicks(lenCell) else { return nil }
 
-    // Region-relative start; overflow-safe subtraction.
+    // Subtracting a positive region origin can hide an overflowing project end.
+    guard duration > 0, !start.addingReportingOverflow(duration).overflow else { return nil }
     let (relativeStart, overflow) = start.subtractingReportingOverflow(regionStartTick)
-    guard !overflow, relativeStart >= 0, duration > 0,
+    guard !overflow, relativeStart >= 0,
           !relativeStart.addingReportingOverflow(duration).overflow else { return nil }
 
     return MIDINoteEvent(

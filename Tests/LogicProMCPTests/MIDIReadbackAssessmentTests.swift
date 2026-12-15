@@ -612,6 +612,27 @@ import Testing
         expectRowParseFail(Self.noteRow(position: [9.0e18, 9.0e18, 0, 0]), "tick-sum overflow")
     }
 
+    @Test func regionOriginCannotHideAnOverflowingAbsoluteEnd() {
+        let origin = ResolvedRegionIdentity(name: "R1", ordinal: 0, startTick: Int64.max - 2)
+        let key = RowKey(index: 0)
+        for endOverflow in [false, true] {
+            var row = Self.noteRow()
+            let tail = endOverflow ? Int64.max - 1 : Int64.max - 2
+            row[Self.posCol] = RawCell(valueDescription: nil, displayedGroup: [1, 0, 0, tail])
+            let snap = assessReadback(Self.evidence(
+                resolved: RegionIdentityRegistrySeam.mint(boundRegion: Self.region, identity: origin),
+                observed: .proven(origin),
+                passA: [key: row]
+            ))
+            if endOverflow {
+                #expect(snap.noteCompleteness.partialReason == .rowParseFailed(key))
+            } else {
+                #expect(snap.complete)
+                #expect(snap.notes.first?.startTicks == 1)
+            }
+        }
+    }
+
     @Test func relativeNoteEndMustFitEvenWhenItsStartFits() {
         // The fixture starts at tick four and lasts one tick.
         for offset: Int64 in [5, 6] {
