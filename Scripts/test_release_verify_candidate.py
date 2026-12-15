@@ -58,11 +58,14 @@ class CandidateVerifierTests(unittest.TestCase):
             "path": ".github/workflows/release.yml", "head_branch": "main",
             "head_sha": SOURCE, "status": "completed", "conclusion": "success",
             "run_attempt": ATTEMPT,
-            "repository": {"full_name": "MongLong0214/logic-pro-mcp"},
+            "repository": {"id": 700, "full_name": "MongLong0214/logic-pro-mcp"},
+            "head_repository": {"id": 700},
         }
         artifacts = {"total_count": 1, "artifacts": [{
             "id": ARTIFACT_ID, "name": f"release-candidate-{RUN_ID}-{ATTEMPT}",
             "expired": False, "size_in_bytes": 4096, "digest": ARTIFACT_DIGEST,
+            "workflow_run": {"id": RUN_ID, "head_sha": SOURCE, "head_branch": "main",
+                             "repository_id": 700, "head_repository_id": 700},
         }]}
         jobs = {"total_count": 3, "jobs": [
             {"id": 1, "run_id": RUN_ID, "run_attempt": ATTEMPT, "head_sha": SOURCE,
@@ -136,6 +139,37 @@ class CandidateVerifierTests(unittest.TestCase):
             with self.subTest(index=index):
                 result = self.invoke(*self.run_args(*values))
                 self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    def test_run_binds_artifact_origin_and_distinct_attempt_jobs(self):
+        workflow, run, artifacts, jobs = self.valid_run()
+
+        def check(candidate, records, expected):
+            result = self.invoke(*self.run_args(workflow, run, candidate, records))
+            self.assertEqual(result.returncode, expected, result.stdout + result.stderr)
+
+        pages = [{"total_count": 3, "jobs": jobs["jobs"][:1]},
+                 {"total_count": 3, "jobs": jobs["jobs"][1:]}]
+        check(artifacts, pages, 0)
+        for field, value in (("id", RUN_ID + 1), ("head_sha", "b" * 40), ("head_branch", "other"),
+                             ("repository_id", 701), ("head_repository_id", 702)):
+            with self.subTest(origin=field):
+                changed = copy.deepcopy(artifacts)
+                changed["artifacts"][0]["workflow_run"][field] = value
+                check(changed, pages, 1)
+        for fault in ("missing_origin", "shared_artifact_id", "shared_job_id", "missing_attempt"):
+            with self.subTest(fault=fault):
+                changed = copy.deepcopy(artifacts)
+                records = copy.deepcopy(pages)
+                if fault == "missing_origin":
+                    del changed["artifacts"][0]["workflow_run"]
+                elif fault == "shared_artifact_id":
+                    changed["total_count"] = 2
+                    changed["artifacts"].append({**changed["artifacts"][0], "name": "another"})
+                elif fault == "shared_job_id":
+                    records[1]["jobs"][0]["id"] = records[0]["jobs"][0]["id"]
+                else:
+                    del records[1]["jobs"][0]["run_attempt"]
+                check(changed, records, 1)
 
     def valid_tag_text(self, manifest="b" * 64):
         return "\n\n".join([

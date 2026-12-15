@@ -128,6 +128,12 @@ def flatten_pages(document, list_key, label):
         values.extend(page_values)
     require(len(totals) == 1, f"{label} pages disagree on total_count")
     require(totals == {len(values)}, f"{label} pagination is incomplete or duplicated")
+    ids = set()
+    for record in values:
+        require(isinstance(record, dict), f"{label} entry must be an object")
+        identity = positive_decimal(record.get("id"), f"{label} id")
+        require(identity not in ids, f"duplicate {label} id across result pages")
+        ids.add(identity)
     return values
 
 
@@ -140,16 +146,22 @@ def command_run(args):
     workflow_id = positive_decimal(workflow.get("id"), "workflow id")
     require(workflow.get("path") == WORKFLOW_PATH, "workflow path mismatch")
     require(isinstance(run, dict), "run response must be an object")
-    require(run.get("id") == args.run_id, "run id mismatch")
+    require(positive_decimal(run.get("id"), "run id") == args.run_id, "run id mismatch")
     require(run.get("event") == "workflow_dispatch", "candidate run event mismatch")
-    require(run.get("workflow_id") == workflow_id, "candidate workflow id mismatch")
+    require(positive_decimal(run.get("workflow_id"), "run workflow id") == workflow_id, "candidate workflow id mismatch")
     require(run.get("path") == WORKFLOW_PATH, "candidate run workflow path mismatch")
     require(run.get("head_branch") == "main", "candidate branch is not main")
     require(run.get("head_sha") == args.source_sha, "candidate source SHA mismatch")
     require(run.get("status") == "completed", "candidate run is not completed")
     require(run.get("conclusion") == "success", "candidate run did not succeed")
-    require(run.get("repository", {}).get("full_name") == args.repository,
+    repository = run.get("repository")
+    head_repository = run.get("head_repository")
+    require(isinstance(repository, dict) and repository.get("full_name") == args.repository,
             "candidate repository mismatch")
+    repository_id = positive_decimal(repository.get("id"), "repository id")
+    require(isinstance(head_repository, dict)
+            and positive_decimal(head_repository.get("id"), "head repository id") == repository_id,
+            "candidate source repository mismatch")
     attempt = positive_decimal(run.get("run_attempt"), "run attempt")
     if args.expected_attempt is not None:
         require(attempt == args.expected_attempt, "candidate run attempt mismatch")
@@ -160,7 +172,14 @@ def command_run(args):
                        if isinstance(artifact, dict) and artifact.get("name") == name]
     require(len(exact_artifacts) == 1, "candidate run must contain exactly one exact-name artifact")
     artifact = exact_artifacts[0]
-    artifact_id = positive_decimal(artifact.get("id"), "artifact id")
+    artifact_id = artifact["id"]
+    origin = artifact.get("workflow_run")
+    require(isinstance(origin, dict)
+            and positive_decimal(origin.get("id"), "artifact run id") == args.run_id
+            and positive_decimal(origin.get("repository_id"), "artifact repository id") == repository_id
+            and positive_decimal(origin.get("head_repository_id"), "artifact source repository id") == repository_id
+            and origin.get("head_branch") == run["head_branch"]
+            and origin.get("head_sha") == args.source_sha, "candidate artifact origin mismatch")
     require(artifact.get("expired") is False, "candidate artifact is expired")
     require(positive_decimal(artifact.get("size_in_bytes"), "artifact size") > 0,
             "candidate artifact is empty")
@@ -178,13 +197,12 @@ def command_run(args):
             {job.get("name") for job in selected_jobs} == required_jobs,
             "candidate run is missing or duplicates a required package/install job")
     for job in selected_jobs:
-        positive_decimal(job.get("id"), f"job id for {job.get('name')}")
-        require(job.get("run_id") == args.run_id, f"candidate job run id mismatch: {job.get('name')}")
+        require(positive_decimal(job.get("run_id"), "job run id") == args.run_id,
+                f"candidate job run id mismatch: {job.get('name')}")
         require(job.get("head_sha") == args.source_sha,
                 f"candidate job source SHA mismatch: {job.get('name')}")
-        if "run_attempt" in job:
-            require(job.get("run_attempt") == attempt,
-                    f"candidate job attempt mismatch: {job.get('name')}")
+        require(positive_decimal(job.get("run_attempt"), "job attempt") == attempt,
+                f"candidate job attempt mismatch: {job.get('name')}")
         require(job.get("status") == "completed", f"candidate job is not completed: {job.get('name')}")
         require(job.get("conclusion") == "success", f"candidate job did not succeed: {job.get('name')}")
     print(json.dumps({
