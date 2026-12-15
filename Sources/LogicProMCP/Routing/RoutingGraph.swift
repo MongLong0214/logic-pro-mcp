@@ -239,6 +239,25 @@ struct RoutingGraph: Codable, Equatable, Sendable {
         return Set(references).count == references.count
     }
 
+    // Unknown continuation can hide a path, but cannot erase a path already witnessed.
+    fileprivate var unresolvedReturns: Set<String> {
+        let buses = Set(nodes.filter { $0.kind == .bus }.map(\.id))
+        let receivers = Set(edges.filter { $0.kind == .inputAssignment && buses.contains($0.source) }
+            .map(\.destination))
+        let outputs = Dictionary(uniqueKeysWithValues: edges.filter { $0.kind == .mainOutput }
+            .map { ($0.source, $0.destination) })
+        return Set(nodes.compactMap { node in
+            guard receivers.contains(node.id) else { return nil }
+            if let destination = outputs[node.id] {
+                return node.outputClassification == .bus && !buses.contains(destination) ? node.id : nil
+            }
+            switch node.outputClassification {
+            case .noOutput, .physicalOutput: return nil
+            case .bus, .unclassified, nil: return node.id
+            }
+        })
+    }
+
     var isConsistent: Bool {
         // Completeness is the coverage's to claim, and an edge is published only from a domain
         // that was read.
@@ -343,8 +362,8 @@ func routingPath(from sourceRef: TargetReference, to sinkNodeID: String, in grap
     }) else {
         return .unverified
     }
-    return routingNodeReachable(from: source.id, to: sinkNodeID,
-        adjacency: Dictionary(grouping: graph.edges, by: \.source)) ? .connected : .disconnected
+    return routingReachability(from: source.id, to: sinkNodeID,
+        adjacency: Dictionary(grouping: graph.edges, by: \.source), unresolved: graph.unresolvedReturns)
 }
 
 /// Whether newly connected endpoints introduce a directed cycle in the recorded graph.
@@ -357,11 +376,17 @@ func routingIntroducesCycle(before: RoutingGraph, after: RoutingGraph) -> Bool? 
           before.projectEpoch == after.projectEpoch, before.snapshotId == after.snapshotId else { return nil }
     let previous = Dictionary(grouping: before.edges, by: \.source)
     let adjacency = Dictionary(grouping: after.edges, by: \.source)
+    let unresolved = after.unresolvedReturns
+    var uncertain = false
     for edge in after.edges {
         guard !(previous[edge.source] ?? []).contains(where: { $0.destination == edge.destination }) else { continue }
-        if routingNodeReachable(from: edge.destination, to: edge.source, adjacency: adjacency) { return true }
+        switch routingReachability(from: edge.destination, to: edge.source, adjacency: adjacency, unresolved: unresolved) {
+        case .connected: return true
+        case .unverified: uncertain = true
+        case .disconnected: break
+        }
     }
-    return false
+    return uncertain ? nil : false
 }
 
 /// Test one proposed endpoint connection without inventing send scalar metadata.
@@ -374,17 +399,21 @@ func routingConnectionIntroducesCycle(from source: String, to destination: Strin
           graph.nodes.filter({ $0.id == destination }).count == 1 else { return nil }
     let adjacency = Dictionary(grouping: graph.edges, by: \.source)
     if (adjacency[source] ?? []).contains(where: { $0.destination == destination }) { return false }
-    return routingNodeReachable(from: destination, to: source, adjacency: adjacency)
+    switch routingReachability(from: destination, to: source, adjacency: adjacency, unresolved: graph.unresolvedReturns) {
+    case .connected: return true
+    case .unverified: return nil
+    case .disconnected: return false
+    }
 }
 
-private func routingNodeReachable(from source: String, to destination: String,
-                                  adjacency: [String: [RoutingEdge]]) -> Bool {
+private func routingReachability(from source: String, to destination: String,
+                                  adjacency: [String: [RoutingEdge]], unresolved: Set<String>) -> RoutingPathState {
     var pending = [source]
     var visited = Set<String>()
     while let node = pending.popLast() {
         guard visited.insert(node).inserted else { continue }
-        if node == destination { return true }
+        if node == destination { return .connected }
         pending.append(contentsOf: (adjacency[node] ?? []).map(\.destination))
     }
-    return false
+    return visited.isDisjoint(with: unresolved) ? .disconnected : .unverified
 }
