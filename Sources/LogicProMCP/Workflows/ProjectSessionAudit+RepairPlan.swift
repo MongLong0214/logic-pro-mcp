@@ -559,6 +559,9 @@ extension ProjectSessionAudit {
             }
             if originalOrder.count != sort.expectedOrder.count || Set(originalOrder) != Set(sort.expectedOrder) {
                 blocked.insert("sort_expected_order_not_capture_permutation")
+            } else if originalOrder != sort.expectedOrder && sort.criterion == sort.inverseCriterion {
+                // Repeating the forward sort cannot restore a different original order.
+                blocked.insert("sort_inverse_repeats_forward")
             }
             if case .issued(let reference)? = capture.projectIssuance {
                 if policy.projectRef != reference { blocked.insert("approved_project_reference_required") }
