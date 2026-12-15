@@ -9,6 +9,7 @@ import os
 from pathlib import Path, PurePosixPath
 import re
 import stat
+import struct
 import sys
 import tarfile
 import zipfile
@@ -449,6 +450,33 @@ def verify_bundle(data, loose_binary, version, resources):
         raise VerificationError(f"invalid Claude Desktop bundle: {error}") from error
 
 
+def verify_architectures(binary):
+    """Check the two advertised Mach-O executable headers, without running the file."""
+    # mach-o/fat.h stores the table in big endian. The two supported
+    # mach_header_64 records are little endian, regardless of table order.
+    require(len(binary) >= 8, "missing architecture table")
+    magic, count = struct.unpack_from(">II", binary)
+    require(magic in (0xcafebabe, 0xcafebabf) and count == 2, "expected two universal architectures")
+    entry = struct.Struct(">5I" if magic == 0xcafebabe else ">IIQQII")
+    table_end = 8 + count * entry.size
+    require(table_end <= len(binary), "truncated architecture table")
+    remaining = {(0x01000007, 3), (0x0100000c, 0)}  # x86_64 and arm64, generic subtypes
+    spans = []
+    for index in range(count):
+        cpu, subtype, offset, size, align = entry.unpack_from(binary, 8 + index * entry.size)[:5]
+        require((cpu, subtype) in remaining, "unexpected or duplicate architecture")
+        remaining.remove((cpu, subtype))
+        end = offset + size
+        require(table_end <= offset and size >= 32 and end <= len(binary)
+                and align < 32 and offset % (1 << align) == 0, "invalid architecture slice bounds")
+        require(all(end <= start or offset >= stop for start, stop in spans), "overlapping architecture slices")
+        spans.append((offset, end))
+        signature, kind, variant, filetype, commands, length = struct.unpack_from("<6I", binary, offset)
+        require(signature == 0xfeedfacf and (kind, variant) == (cpu, subtype) and filetype == 2,
+                "architecture does not match a 64-bit executable header")
+        require(commands > 0 and commands * 8 <= length <= size - 32, "invalid architecture load command bounds")
+
+
 def verify_payloads(files, digests, version, source_sha, *, legacy=False):
     try:
         metadata = json.loads(files["RELEASE-METADATA.json"].decode("utf-8"), object_pairs_hook=strict_object)
@@ -478,6 +506,7 @@ def verify_payloads(files, digests, version, source_sha, *, legacy=False):
         require(other[name] == digest, f"release archives disagree on resource: {name}")
     if not legacy:
         verify_bundle(files["LogicProMCP.mcpb"], loose_binary, version, resources)
+    verify_architectures(loose_binary)
 
 
 def command_public(args):

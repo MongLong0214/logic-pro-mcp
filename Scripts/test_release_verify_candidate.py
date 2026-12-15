@@ -7,6 +7,7 @@ import io
 import json
 from pathlib import Path
 import shutil
+import struct
 import subprocess
 import sys
 import tarfile
@@ -23,6 +24,24 @@ RUN_ID = 12345
 ATTEMPT = 2
 ARTIFACT_ID = 9001
 ARTIFACT_DIGEST = "sha256:" + "d" * 64
+
+
+def universal_fixture(wide=False, reverse=False):
+    """Only the universal and executable headers are under test. No runnable code."""
+    data = bytearray(256)
+    struct.pack_into(">II", data, 0, 0xcafebabf if wide else 0xcafebabe, 2)
+    rows = [(0x01000007, 3, 128), (0x0100000c, 0, 192)]
+    for index, (cpu, subtype, offset) in enumerate(rows[::-1] if reverse else rows):
+        if wide:
+            struct.pack_into(">IIQQII", data, 8 + index * 32, cpu, subtype, offset, 64, 6, 0)
+        else:
+            struct.pack_into(">5I", data, 8 + index * 20, cpu, subtype, offset, 64, 6)
+        struct.pack_into("<8I", data, offset, 0xfeedfacf, cpu, subtype, 2, 1, 24, 0, 0)
+        struct.pack_into("<II", data, offset + 32, 0x80000028, 24)
+    return bytes(data)
+
+
+CANDIDATE = universal_fixture()
 
 
 def sha256(path):
@@ -285,7 +304,7 @@ class CandidateVerifierTests(unittest.TestCase):
             ["bash", "Scripts/release-package.sh", "--list-members"], cwd=REPO, text=True)
         return output.splitlines()
 
-    def write_archive(self, path, binary=b"candidate-binary", unsafe=False, absolute=False,
+    def write_archive(self, path, binary=CANDIDATE, unsafe=False, absolute=False,
                       link=False, duplicate=False, mode=0o755, resources=None):
         with tarfile.open(path, "w:gz") as archive:
             for member in self.members():
@@ -308,7 +327,7 @@ class CandidateVerifierTests(unittest.TestCase):
                     duplicate_info.mode = 0o755
                     archive.addfile(duplicate_info, io.BytesIO(data))
 
-    def write_bundle(self, path, binary=b"candidate-binary", version=VERSION, mode=0o755, change=None):
+    def write_bundle(self, path, binary=CANDIDATE, version=VERSION, mode=0o755, change=None):
         server = {"type": "binary", "entry_point": "server/LogicProMCP",
                   "mcp_config": {"command": "${__dirname}/server/LogicProMCP", "args": [], "env": {}}}
         if change == "command":
@@ -335,15 +354,15 @@ class CandidateVerifierTests(unittest.TestCase):
             if change == "case":
                 add("server/logicpromcp", b"other-binary", 0o100755)
 
-    def make_package(self):
+    def make_package(self, binary=CANDIDATE):
         root = self.temp / "package"
         if root.exists(): shutil.rmtree(root)
         root.mkdir()
-        (root / "LogicProMCP").write_bytes(b"candidate-binary")
+        (root / "LogicProMCP").write_bytes(binary)
         (root / "LogicProMCP").chmod(0o755)
         for name in ["LogicProMCP-macOS-universal.tar.gz", "LogicProMCP-macOS-arm64.tar.gz"]:
-            self.write_archive(root / name)
-        self.write_bundle(root / "LogicProMCP.mcpb")
+            self.write_archive(root / name, binary=binary)
+        self.write_bundle(root / "LogicProMCP.mcpb", binary=binary)
         (root / "RELEASE-METADATA.json").write_text(json.dumps({
             "version": VERSION, "source_sha": SOURCE, "signing": "adhoc",
             "architectures": ["arm64", "x86_64"],
@@ -435,6 +454,36 @@ class CandidateVerifierTests(unittest.TestCase):
                     self.write_archive(root / f"LogicProMCP-macOS-{arch}.tar.gz", mode=mode)
                     self.refresh(root)
                     self.assert_both_reject(root, "archive executable is not executable")
+
+    def test_architecture_claims_require_matching_executable_slices(self):
+        # Every copy, checksum and tag agrees. Only the architecture evidence differs.
+        for case, offset, value in (
+            ("wrong container", 0, 0), ("wrong count", 4, 1),
+            ("unsupported cpu", 28, 7), ("overlap", 20, 80),
+            ("outside file", 36, 256), ("misaligned", 44, 7),
+            ("inside table", 16, 0), ("short header", 40, 31),
+            ("wrong magic", 192, 0), ("wrong cpu", 196, 0x01000007),
+            ("wrong subtype", 200, 2), ("library", 204, 6),
+            ("missing commands", 208, 0), ("commands beyond slice", 212, 40),
+        ):
+            with self.subTest(case=case):
+                data = bytearray(CANDIDATE)
+                struct.pack_into(">I" if offset < 128 else "<I", data, offset, value)
+                self.assert_both_reject(self.make_package(bytes(data)), "architecture")
+        duplicate = bytearray(CANDIDATE)
+        duplicate[28:36] = duplicate[8:16]
+        duplicate[192:] = duplicate[128:192]
+        for data in (CANDIDATE[:12], CANDIDATE[128:192], CANDIDATE[:-1], bytes(duplicate)):
+            with self.subTest(length=len(data)):
+                self.assert_both_reject(self.make_package(data), "architecture")
+
+    def test_universal_table_order_and_offset_width_do_not_change_architectures(self):
+        for wide in (True, False):
+            root = self.make_package(universal_fixture(wide=wide, reverse=True))
+            result = self.invoke(*self.package_args(root, sha256(root / "release-artifacts.sha256")))
+            self.assertEqual(result.returncode, 0, result.stderr)
+            result = self.invoke(*self.public_args(root))
+            self.assertEqual(result.returncode, 0, result.stderr)
 
     def test_pinned_packages_require_matching_helper_bytes(self):
         for package in ("universal", "arm64", "bundle"):
@@ -723,7 +772,7 @@ class CandidateVerifierTests(unittest.TestCase):
                     self.refresh(root); expected = sha256(root / "release-artifacts.sha256")
                 elif case.startswith("bundle-"):
                     self.write_bundle(root / "LogicProMCP.mcpb",
-                                      binary=b"substitute" if case == "bundle-substitute" else b"candidate-binary",
+                                      binary=b"substitute" if case == "bundle-substitute" else CANDIDATE,
                                       version="v3.18.0" if case == "bundle-version" else VERSION,
                                       mode=0o644 if case == "bundle-not-executable" else 0o755)
                     self.refresh(root); expected = sha256(root / "release-artifacts.sha256")
@@ -738,7 +787,7 @@ class CandidateVerifierTests(unittest.TestCase):
                 else:
                     archive = root / ("LogicProMCP-macOS-arm64.tar.gz" if case == "arm-substitute"
                                       else "LogicProMCP-macOS-universal.tar.gz")
-                    self.write_archive(archive, binary=b"substitute" if case == "substitute" else b"candidate-binary",
+                    self.write_archive(archive, binary=b"substitute" if case == "substitute" else CANDIDATE,
                                        unsafe=case == "unsafe", absolute=case == "absolute",
                                        link=case == "link", duplicate=case == "archive-duplicate")
                     if case == "arm-substitute":
