@@ -41,6 +41,16 @@ func applyTransform(
     to notes: [MIDINoteEvent],
     ppq: Int
 ) -> [MIDINoteEvent] {
+    checkedTransform(transform, to: notes, ppq: ppq) ?? notes
+}
+
+/// A plan must distinguish an unchanged selection from a prediction that
+/// could not be computed for every selected occurrence.
+func checkedTransform(
+    _ transform: MIDITransform,
+    to notes: [MIDINoteEvent],
+    ppq: Int
+) -> [MIDINoteEvent]? {
     switch transform {
     case .transpose(let semitones):
         return notes.map { note in
@@ -50,7 +60,7 @@ func applyTransform(
     case .setVelocity(let velocity):
         return notes.map { replacing($0, velocity: midiVelocity(velocity)) }
     case .scaleVelocity(let factor, let pivot):
-        guard factor.isFinite else { return notes }
+        guard factor.isFinite else { return nil }
         return notes.map { note in
             let scaled = Double(pivot) + (Double(note.velocity) - Double(pivot)) * factor
             // A finite factor can still overflow the product or exceed Int's range.
@@ -86,40 +96,47 @@ private func quantized(
     strength: Double,
     swing: Double,
     ppq: Int
-) -> [MIDINoteEvent] {
+) -> [MIDINoteEvent]? {
     let gridTicks = grid.ticks(ppq: ppq)
-    guard gridTicks > 0 else { return notes }
-    let appliedStrength = strength.isFinite ? min(max(strength, 0), 1) : 0
+    guard gridTicks > 0, strength.isFinite, swing.isFinite else { return nil }
+    let appliedStrength = min(max(strength, 0), 1)
     guard appliedStrength > 0 else { return notes }
-    let appliedSwing = swing.isFinite ? min(max(swing, -1), 1) : 0
+    let appliedSwing = min(max(swing, -1), 1)
 
-    return notes.map { note in
+    var result: [MIDINoteEvent] = []
+    result.reserveCapacity(notes.count)
+    for note in notes {
         let gridIndex = roundedQuotient(note.startTicks, divisor: gridTicks)
         let (baseTarget, baseOverflow) = gridIndex.multipliedReportingOverflow(by: gridTicks)
-        guard !baseOverflow else { return note }
+        guard !baseOverflow else { return nil }
 
         let swingOffset = gridIndex % 2 == 0
             ? 0
             : roundedInt64(Double(gridTicks) * appliedSwing / 2)
         let (swungTarget, swingOverflow) = baseTarget.addingReportingOverflow(swingOffset)
-        guard !swingOverflow else { return note }
+        guard !swingOverflow else { return nil }
 
-        if appliedStrength == 1 { return replacing(note, startTicks: swungTarget) }
+        if appliedStrength == 1 {
+            result.append(replacing(note, startTicks: swungTarget))
+            continue
+        }
 
         // Convert only the grid-relative displacement. Absolute ticks may exceed
         // Double's exact integer range even when the displacement is one tick.
         let (delta, overflow) = swungTarget.subtractingReportingOverflow(note.startTicks)
-        guard !overflow else { return note }
+        guard !overflow else { return nil }
         let shift = Double(delta) * appliedStrength
         // Half ticks round away from zero in the final position. When moving
         // toward zero that means rounding the displacement toward zero.
         let towardZero = swungTarget.magnitude < note.startTicks.magnitude
         let halfTick = abs(shift - shift.rounded()) == 0.5
         let step = shift.rounded(towardZero && halfTick ? .towardZero : .toNearestOrAwayFromZero)
-        guard let ticks = Int64(exactly: step) else { return note }
+        guard let ticks = Int64(exactly: step) else { return nil }
         let (start, startOverflow) = note.startTicks.addingReportingOverflow(ticks)
-        return startOverflow ? note : replacing(note, startTicks: start)
+        guard !startOverflow else { return nil }
+        result.append(replacing(note, startTicks: start))
     }
+    return result
 }
 
 private func roundedQuotient(_ value: Int64, divisor: Int64) -> Int64 {

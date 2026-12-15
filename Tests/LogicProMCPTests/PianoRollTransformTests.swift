@@ -186,6 +186,37 @@ struct PianoRollTransformTests {
         }
     }
 
+    @Test func planRejectsNonfiniteParametersInsteadOfPredictingFallbacks() {
+        let before = snapshot(notes: [note(pitch: 60, start: 350)])
+        for value in [Double.nan, .infinity, -.infinity] {
+            let requests: [MIDITransform] = [
+                .scaleVelocity(factor: value, pivot: 64),
+                .quantize(grid: .quarter, strength: value, swing: 0),
+                .quantize(grid: .quarter, strength: 1, swing: value),
+            ]
+            for request in requests {
+                let plan = planTransform(region: before.regionReference, transform: request, beforeSnapshot: before)
+                #expect(plan == nil)
+            }
+        }
+    }
+
+    @Test func quantizationCannotSilentlySkipAnOverflowingSelectedTarget() throws {
+        let before = snapshot(notes: [
+            note(pitch: 60, start: 350, duration: 1),
+            note(pitch: 62, start: Int64.max - 1, duration: 1),
+        ], ppq: 512)
+        // Only the second occurrence rounds up past the largest signed tick.
+        let request = MIDITransform.quantize(grid: .quarter, strength: 1, swing: 0)
+        let all = planTransform(region: before.regionReference, transform: request, beforeSnapshot: before)
+        #expect(all == nil)
+        let first = try #require(planTransform(
+            region: before.regionReference, selection: .occurrences([0]), transform: request, beforeSnapshot: before
+        ))
+        #expect(first.predictedAfter[0].startTicks == 512)
+        #expect(first.predictedAfter[1] == before.notes[1])
+    }
+
     @Test func predictedNoteEndOverflowCannotProducePlan() {
         let lastValidTick = Int64.max
         #expect(

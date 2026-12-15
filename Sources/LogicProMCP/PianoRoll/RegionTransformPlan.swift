@@ -61,11 +61,11 @@ func planTransform(
         noteCount: beforeSnapshot.notes.count
     ) else { return nil }
     let selectedNotes = selectedOccurrenceIndices.map { beforeSnapshot.notes[$0] }
-    let transformedNotes = applyTransform(
+    guard let transformedNotes = checkedTransform(
         transform,
         to: selectedNotes,
         ppq: beforeSnapshot.ppq
-    )
+    ) else { return nil }
     var predictedAfter = beforeSnapshot.notes
     for (index, note) in zip(selectedOccurrenceIndices, transformedNotes) {
         predictedAfter[index] = note
