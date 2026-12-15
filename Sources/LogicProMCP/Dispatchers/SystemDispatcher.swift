@@ -2650,8 +2650,8 @@ struct SystemDispatcher: OperationTraceDispatching {
                                                  — Read an unapproved Controls-view manifest; never write-qualified
                   get_param_verified -> { target_ref: String (occupied ins_ reference), param: String,
                                           unit?: String } — Read one qualified parameter without audio mutation
-                    Compressor ratio, knee, attack, release, makeup, mix, limiter_threshold, input_gain, and output_gain are read-only: raw_ax_value plus verbatim observed_display; none grants a write method.
-                    Compressor circuit_type, auto_gain, and distortion are read-only current strings; they do not open the popups or claim complete choice lists.
+                    Compressor ratio, knee, attack, release, makeup, mix, limiter_threshold, input_gain, output_gain, and sidechain_filter_frequency are read-only: raw_ax_value plus verbatim observed_display; none grants a write method.
+                    Compressor circuit_type, auto_gain, distortion, sidechain_filter_state, and sidechain_filter_mode are read-only current strings; they do not open the popups or claim complete choice lists.
                   set_param_verified -> { track: Int, insert: Int, plugin: String,
                                           param: String, value: Float, unit: String,
                                           mode: "duplicate_applyback",

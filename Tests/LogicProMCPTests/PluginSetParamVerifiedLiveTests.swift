@@ -6086,6 +6086,78 @@ func testIssue299CompressorCircuitReadsCurrentValueWithoutOpeningOrWriting(_ con
     #expect(fixture.controlsCheckboxPressCount.value == 0)
 }
 
+@Test(arguments: [
+    ("sidechain_filter_state", "State:", "Off"),
+    ("sidechain_filter_mode", "Mode:", "LP"),
+    ("sidechain_filter_frequency", "Frequency:", "125 Hz"),
+], [false, true])
+func testIssue299FilterRequiresItsSectionAndNeverWrites(
+    _ row: (String, String, String), _ controls: Bool
+) async throws {
+    let (key, label, display) = row
+    let scalar = key == "sidechain_filter_frequency"
+    let fixture = scalar
+        ? controlsScalarReadFixture(label: label, raw: 31, display: display, controls: controls)
+        : controlsPopupReadFixture(label: label, value: display, controls: controls)
+    let b = fixture.builder
+    let original = fixture.currentPluginViewTitle
+    for heading in ["Dynamics", "Side Chain Filter"] {
+        b.setAttribute(b.element(100_912), kAXValueAttribute as String, heading)
+        let read = await AccessibilityChannel.defaultGetParamVerified(
+            params: parameterReadParams(key), runtime: parameterReadRuntime(fixture))
+        let object = try #require(sharedJSONObject(read.message))
+        #expect(fixture.currentPluginViewTitle == original)
+        #expect(!(try #require(object["write_attempted"] as? Bool)))
+        if heading == "Dynamics" {
+            #expect(object["state"] as? String == "B")
+            #expect(object["observed_raw"] == nil)
+            #expect(object["observed_display"] == nil)
+        } else {
+            #expect(object["state"] as? String == "A")
+            #expect(object["observed_display"] as? String == display)
+            if scalar { #expect(object["observed_raw"] as? Double == 31) }
+            else { #expect(object["observed_raw"] as? String == display) }
+        }
+    }
+    let actions = fixture.axActions.value.count
+    var params = parameterReadParams(key)
+    params["unit"] = scalar ? "raw_ax_value" : "string"
+    params["value"] = "0"
+    params["mode"] = "duplicate_applyback"
+    let write = await AccessibilityChannel.defaultSetParamVerified(
+        params: params, runtime: parameterReadRuntime(fixture), frontDocumentPath: { expectedPath })
+    let refusal = try #require(sharedJSONObject(write.message))
+    #expect(refusal["state"] as? String == "C")
+    #expect(!(try #require(refusal["write_attempted"] as? Bool)))
+    #expect(fixture.axActions.value.count == actions)
+    expectNoScalarActions(fixture)
+    #expect(fixture.sliderWriteCount.value == 0)
+}
+
+@Test(arguments: ["Side Chain Filter", "Output Mix", ""])
+func testIssue299FilterRejectsDuplicateAndInterruptedSections(_ nextLabel: String) async throws {
+    let fixture = controlsPopupReadFixture(label: "Mode:", value: "LP", controls: true)
+    let b = fixture.builder
+    b.setAttribute(b.element(100_912), kAXValueAttribute as String, "Side Chain Filter")
+    let row = b.element(299_720), cell = b.element(299_721), label = b.element(299_722)
+    b.setRole(row, kAXRowRole as String)
+    b.setRole(cell, kAXCellRole as String)
+    b.setRole(label, kAXStaticTextRole as String)
+    b.setAttribute(label, kAXValueAttribute as String, nextLabel)
+    b.setChildren(cell, [label])
+    b.setChildren(row, [cell])
+    let rows = [b.element(100_910), row, b.element(100_904)]
+    b.setChildren(b.element(100_903), rows)
+    b.setAttribute(b.element(100_903), kAXRowsAttribute as String, rows)
+    let read = await AccessibilityChannel.defaultGetParamVerified(
+        params: parameterReadParams("sidechain_filter_mode"), runtime: parameterReadRuntime(fixture))
+    let object = try #require(sharedJSONObject(read.message))
+    #expect(object["state"] as? String == "B")
+    #expect(object["observed_raw"] == nil)
+    #expect(object["observed_display"] == nil)
+    expectNoScalarActions(fixture)
+}
+
 @Test(arguments: ["auto_gain", "distortion"], [false, true])
 func testIssue299AdditionalCompressorPopupsReadCurrentValueWithoutOpeningOrWriting(
     _ param: String,

@@ -1331,6 +1331,7 @@ enum ControlsViewBooleanParameterWriter {
     /// window can be distinguished by table structure alone.
     static func rowControls(
         label requestedLabel: String,
+        section: String? = nil,
         in window: AXUIElement,
         runtime: AXHelpers.Runtime = .production
     ) -> Result<[AXUIElement], LocatorFailure> {
@@ -1364,6 +1365,9 @@ enum ControlsViewBooleanParameterWriter {
         }
         var sawMissingLabel = false
         var sawAmbiguousLabel = false
+        let requiredSection = section.map(normalizedLabel)
+        var inSection = false
+        var sawSection = false
         for row in rows {
             let rowRole: String?
             switch roleResult(of: row, runtime: runtime) {
@@ -1404,14 +1408,30 @@ enum ControlsViewBooleanParameterWriter {
             // A stable value is still the wrong value if two rows point at
             // the same AX control. Include cells with no usable label in
             // this census and compare elements, not their text or values.
+            var hasControls = false
             for cell in cells {
                 let excludedLabel = matches ? label?.element : nil
                 switch candidateControls(beside: excludedLabel, in: cell, runtime: runtime) {
                 case let .success(controls):
+                    if !controls.isEmpty { hasControls = true }
                     for control in controls { ownership.record(control) }
                     if matches { matchingRows.append(controls) }
                 case let .failure(error):
                     return .failure(error == .malformedAttribute ? .rowStructureInvalid : .accessibilityReadFailed)
+                }
+            }
+            // Section headings have a label and no control. An unreadable
+            // boundary cannot extend the preceding section to a generic row.
+            if let requiredSection {
+                if matches && !inSection { return .failure(.rowLabelNotFound) }
+                if labels.contains(where: { $0.value == requiredSection }) {
+                    guard !sawSection, !hasControls, cells.count == 1, labels.count == 1 else {
+                        return .failure(.rowLabelAmbiguous)
+                    }
+                    sawSection = true
+                    inSection = true
+                } else if !hasControls || label == nil {
+                    inSection = false
                 }
             }
         }

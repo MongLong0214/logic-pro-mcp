@@ -2981,6 +2981,7 @@ extension AccessibilityChannel {
             pluginID: pluginID, paramKey: paramKey, paramAlias: suppliedParam,
             access: .read(unit: rawUnit, contextIsCurrent: contextIsCurrent),
             writeMethod: "", readsControlsCheckbox: controlsCheckbox, controlsReadKind: controlsReadKind,
+            controlsSection: metadata.controlsViewSectionLabel,
             runtime: runtime, entryLookup: entryLookup,
             pluginWindowOpener: pluginWindowOpener, pluginPopupMenuCleaner: popupCheck
         )
@@ -3258,6 +3259,7 @@ extension AccessibilityChannel {
         writeMethod: String,
         readsControlsCheckbox: Bool = false,
         controlsReadKind: ControlsViewParameterReader.Kind? = nil,
+        controlsSection: String? = nil,
         runtime: AXLogicProElements.Runtime,
         entryLookup: VerifiedPluginCatalog.EntryLookup,
         pluginWindowOpener: PluginWindowOpener?,
@@ -4369,7 +4371,7 @@ extension AccessibilityChannel {
                     "the acquired target/editor context ended before its Controls-view read"))
             }
             let observation = ControlsViewParameterReader.observe(kind: controlsReadKind,
-                label: controlsViewRowLabel, in: window, runtime: runtime.ax)
+                label: controlsViewRowLabel, section: controlsSection, in: window, runtime: runtime.ax)
             guard currentInstance() else {
                 readContextEnded = true
                 return .error(windowIdentityUnresolvedStateC(operation, identity,
