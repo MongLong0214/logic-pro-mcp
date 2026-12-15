@@ -603,20 +603,26 @@ enum ControlSurfaceSetup {
         return nil
     }
 
-    private static func openMenuItem(
+    static func openMenuItem(
         titled label: AXLocalePolicy.LabelSet,
         runtime: Runtime
     ) -> AXUIElement? {
         guard let app = appElement(runtime: runtime) else { return nil }
+        // An open menu can also contain static text with the command title.
+        // Do not let traversal order break ties between observed commands.
+        var candidate: AXUIElement?
         var frontier = [app]
         for _ in 0..<10 {
             var next: [AXUIElement] = []
             for e in frontier {
+                guard !stopped(runtime) else { return nil }
                 for c in AXHelpers.getChildren(e, runtime: runtime.ax) {
                     if AXHelpers.getRole(c, runtime: runtime.ax) == "AXMenu" {
                         for item in AXHelpers.getChildren(c, runtime: runtime.ax)
-                        where label.matches(AXHelpers.getTitle(item, runtime: runtime.ax)) {
-                            return item
+                        where AXHelpers.getRole(item, runtime: runtime.ax) == kAXMenuItemRole as String
+                            && label.matches(AXHelpers.getTitle(item, runtime: runtime.ax)) {
+                            guard candidate == nil else { return nil }
+                            candidate = item
                         }
                     }
                     next.append(c)
@@ -625,7 +631,7 @@ enum ControlSurfaceSetup {
             if next.isEmpty { break }
             frontier = next
         }
-        return nil
+        return stopped(runtime) ? nil : candidate
     }
 
     /// Close a window and READ BACK that it went. A close button that reports success while the
