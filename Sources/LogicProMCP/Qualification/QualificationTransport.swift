@@ -6880,6 +6880,21 @@ struct QualificationTransport: Sendable {
                 && reasons.contains(countOnly))
     }
 
+    // A legacy display alone cannot supply an endpoint. When both forms are
+    // present, they must describe the same AX read, even on non-target strips.
+    private static func consistentSlotFields(
+        _ strip: [String: Any], slot: String, label: String
+    ) -> Bool {
+        let observation = strip[slot + "_observation"] as? [String: Any]
+        if let status = strip[slot + "_status"] {
+            guard let value = status as? String,
+                  value == (observation?["state"] as? String ?? "not_read") else { return false }
+        }
+        guard let observation, let display = strip[slot] else { return true }
+        guard let text = display as? String, let observed = observation[label] as? String else { return false }
+        return text.utf8.elementsEqual(observed.utf8)
+    }
+
     /// Read-only Mixer probes must address the exact physical sources the current server issued.
     /// Names and Arrange indices cannot substitute for a `mix_` reference: Aux and output strips
     /// have no safe Arrange ordinal, and duplicate names are ordinary. The resource's typed slot
@@ -6926,7 +6941,9 @@ struct QualificationTransport: Sendable {
         var fallbackOutput: String?
         for strip in strips {
             guard let reference = strip["mixer_strip_ref"] as? String,
-                  reference.hasPrefix("mix_"), reference.count > 4, seen.insert(reference).inserted else { return nil }
+                  reference.hasPrefix("mix_"), reference.count > 4, seen.insert(reference).inserted,
+                  consistentSlotFields(strip, slot: "input", label: "source"),
+                  consistentSlotFields(strip, slot: "output", label: "destination") else { return nil }
 
             if let rawOutput = strip["output_observation"] {
                 guard let observation = rawOutput as? [String: Any],

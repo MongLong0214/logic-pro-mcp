@@ -1440,6 +1440,39 @@ struct QualificationRunnerTests {
                 }
             }
         }
+        // Status, display and typed observation come from the same slot read.
+        for (slot, state, key, label) in [("input", "observed_source", "source", "Bus 1"),
+                                         ("output", "observed_destination", "destination", "Stereo Out")] {
+            func inspect(_ fields: [String: Any]) throws -> [OperationID: [String: Any]]? {
+                var inspection = validButEmpty
+                var row = fields
+                row["mixer_strip_ref"] = "mix_current"
+                inspection["strips"] = [
+                    "coverage": "partial", "reasons": ["mixer_filters_unread"],
+                    "witnesses": ["count": 1], "rows": [row],
+                ]
+                return QualificationTransport.validatedMixerReadProbeParams(
+                    from: try JSONSerialization.data(withJSONObject: inspection))
+            }
+            let status = slot + "_status", observation = slot + "_observation"
+            let typed = ["state": state, key: label]
+            let matching = try inspect([slot: label, status: state, observation: typed])
+            #expect(matching?.count == 1)
+            let absent = try inspect([status: "no_slot", observation: ["state": "no_slot"]])
+            #expect(absent?.count == 0)
+            let invalid: [[String: Any]] = [
+                [status: "unreadable", observation: typed],
+                [status: state, observation: ["state": "no_slot"]],
+                [status: state],
+                [slot: "Bus 2", observation: typed],
+                [slot: label, observation: ["state": "unreadable"]],
+                [slot: 1, observation: typed],
+            ]
+            for fields in invalid {
+                let result = try inspect(fields)
+                #expect(result == nil, "Contradictory slot evidence: \(fields)")
+            }
+        }
         var unsafe = validButEmpty
         unsafe["read_only"] = false
         var unsafeReference = validButEmpty
