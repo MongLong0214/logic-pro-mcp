@@ -144,6 +144,24 @@ struct AXLocalePolicyTests {
         #expect(AXLocalePolicy.elementMatches(descriptionButton, AXLocalePolicy.cancelButton, runtime: runtime))
     }
 
+    @Test("Mixer Input and Output filters use their channel type descriptions")
+    func mixerFilterDescriptions() {
+        let builder = FakeAXRuntimeBuilder()
+        for (index, label) in ["Eingang", "Ausgang", "入力", "出力"].enumerated() {
+            let button = builder.element(40 + index)
+            builder.setAttribute(button, kAXRoleAttribute as String, kAXCheckBoxRole as String)
+            builder.setAttribute(button, kAXDescriptionAttribute as String, label)
+            let runtime = builder.makeAXRuntime()
+            let isInput = index.isMultiple(of: 2)
+            #expect(AXLocalePolicy.elementMatches(
+                button, AXLocalePolicy.mixerTypeFilterInput, runtime: runtime
+            ) == isInput)
+            #expect(AXLocalePolicy.elementMatches(
+                button, AXLocalePolicy.mixerTypeFilterOutput, runtime: runtime
+            ) != isInput)
+        }
+    }
+
     @Test("Traditional Chinese plug-in View uses its own Editor title")
     func pluginEditorUsesViewMenuTitle() {
         let builder = FakeAXRuntimeBuilder()

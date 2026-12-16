@@ -93,14 +93,6 @@
         "mixerScrollToMenuItem",
         "mixerScrollToOutputsMenuItem",
         "mixerTrackStackSwitch",
-        "mixerTypeFilterAudio",
-        "mixerTypeFilterAux",
-        "mixerTypeFilterBus",
-        "mixerTypeFilterInput",
-        "mixerTypeFilterInstrument",
-        "mixerTypeFilterMIDI",
-        "mixerTypeFilterMasterVCA",
-        "mixerTypeFilterOutput",
         "noInputMenuLabel",
         "noOutputLabel",
         "outputPopupBusSubmenuTitle",
@@ -238,14 +230,6 @@
         "mixerScrollToOutputsMenuItem",
         "mixerStripNameField",
         "mixerTrackStackSwitch",
-        "mixerTypeFilterAudio",
-        "mixerTypeFilterAux",
-        "mixerTypeFilterBus",
-        "mixerTypeFilterInput",
-        "mixerTypeFilterInstrument",
-        "mixerTypeFilterMIDI",
-        "mixerTypeFilterMasterVCA",
-        "mixerTypeFilterOutput",
         "noInputMenuLabel",
         "noOutputLabel",
         "outputPopupBusSubmenuTitle",
@@ -378,14 +362,6 @@
         "mixerScrollToMenuItem",
         "mixerScrollToOutputsMenuItem",
         "mixerTrackStackSwitch",
-        "mixerTypeFilterAudio",
-        "mixerTypeFilterAux",
-        "mixerTypeFilterBus",
-        "mixerTypeFilterInput",
-        "mixerTypeFilterInstrument",
-        "mixerTypeFilterMIDI",
-        "mixerTypeFilterMasterVCA",
-        "mixerTypeFilterOutput",
         "noInputMenuLabel",
         "noOutputLabel",
         "nonInsertButtonText",
@@ -523,14 +499,6 @@
         "mixerScrollToMenuItem",
         "mixerScrollToOutputsMenuItem",
         "mixerTrackStackSwitch",
-        "mixerTypeFilterAudio",
-        "mixerTypeFilterAux",
-        "mixerTypeFilterBus",
-        "mixerTypeFilterInput",
-        "mixerTypeFilterInstrument",
-        "mixerTypeFilterMIDI",
-        "mixerTypeFilterMasterVCA",
-        "mixerTypeFilterOutput",
         "noInputMenuLabel",
         "noOutputLabel",
         "outputPopupBusSubmenuTitle",
@@ -677,14 +645,6 @@
         "mixerScrollToMenuItem",
         "mixerScrollToOutputsMenuItem",
         "mixerTrackStackSwitch",
-        "mixerTypeFilterAudio",
-        "mixerTypeFilterAux",
-        "mixerTypeFilterBus",
-        "mixerTypeFilterInput",
-        "mixerTypeFilterInstrument",
-        "mixerTypeFilterMIDI",
-        "mixerTypeFilterMasterVCA",
-        "mixerTypeFilterOutput",
         "noInputMenuLabel",
         "noOutputLabel",
         "outputPopupBusSubmenuTitle",
@@ -820,14 +780,6 @@
         "mixerScrollToMenuItem",
         "mixerScrollToOutputsMenuItem",
         "mixerTrackStackSwitch",
-        "mixerTypeFilterAudio",
-        "mixerTypeFilterAux",
-        "mixerTypeFilterBus",
-        "mixerTypeFilterInput",
-        "mixerTypeFilterInstrument",
-        "mixerTypeFilterMIDI",
-        "mixerTypeFilterMasterVCA",
-        "mixerTypeFilterOutput",
         "noInputMenuLabel",
         "noOutputLabel",
         "nonInsertButtonText",
@@ -1109,14 +1061,6 @@
         "mixerScrollToOutputsMenuItem",
         "mixerStripNameField",
         "mixerTrackStackSwitch",
-        "mixerTypeFilterAudio",
-        "mixerTypeFilterAux",
-        "mixerTypeFilterBus",
-        "mixerTypeFilterInput",
-        "mixerTypeFilterInstrument",
-        "mixerTypeFilterMIDI",
-        "mixerTypeFilterMasterVCA",
-        "mixerTypeFilterOutput",
         "navigateMenuBar",
         "noInputMenuLabel",
         "noOutputLabel",
@@ -2269,70 +2213,12 @@
   },
   "note": "What the ledger does not know, as SETS of identities. A member may leave; a new member fails CI. Sets rather than counts because a count is defeated by a swap — add one undocumented variant, document a different one, and the total is unchanged while the ledger knows strictly less about a new string. The guard also compares against the MERGE BASE, so raising the file in the same commit as the regression does not help. Raising requires a dated reason under `raised`. ADR-019 D8. Live: observations-status.py --unproven",
   "raised": {
-    "cells_not_measured_on_current_version.de-DE": {
-      "date": "2026-12-16",
-      "members": [
-        "mixerTypeFilterAudio",
-        "mixerTypeFilterAux",
-        "mixerTypeFilterMIDI"
-      ],
-      "reason": "Arrange menu titles cannot verify Mixer filter checkbox descriptions. The current captures expose the filter group only in Korean and both Chinese locales."
-    },
     "cells_not_measured_on_current_version.en-US": {
       "date": "2026-12-16",
       "members": [
-        "automationModeTrim",
-        "mixerTypeFilterAudio",
-        "mixerTypeFilterAux",
-        "mixerTypeFilterMIDI"
+        "automationModeTrim"
       ],
-      "reason": "Edit menu Trim also cannot establish a track header automation value. Arrange menu titles cannot verify Mixer filter checkbox descriptions. The current captures expose the filter group only in Korean and both Chinese locales."
-    },
-    "cells_not_measured_on_current_version.es-ES": {
-      "date": "2026-12-16",
-      "members": [
-        "mixerTypeFilterAudio",
-        "mixerTypeFilterAux",
-        "mixerTypeFilterInstrument",
-        "mixerTypeFilterMIDI"
-      ],
-      "reason": "Arrange menu titles cannot verify Mixer filter checkbox descriptions. The current captures expose the filter group only in Korean and both Chinese locales."
-    },
-    "cells_not_measured_on_current_version.fr-FR": {
-      "date": "2026-12-16",
-      "members": [
-        "mixerTypeFilterAudio",
-        "mixerTypeFilterAux",
-        "mixerTypeFilterMIDI"
-      ],
-      "reason": "#1516 derives Loop and both region boundary queries from localized resources. The Key Commands rows have not been verified in the running interface. Arrange menu titles cannot verify Mixer filter checkbox descriptions. The current captures expose the filter group only in Korean and both Chinese locales."
-    },
-    "cells_not_measured_on_current_version.it-IT": {
-      "date": "2026-12-16",
-      "members": [
-        "mixerTypeFilterAudio",
-        "mixerTypeFilterAux",
-        "mixerTypeFilterMIDI"
-      ],
-      "reason": "Arrange menu titles cannot verify Mixer filter checkbox descriptions. The current captures expose the filter group only in Korean and both Chinese locales."
-    },
-    "cells_not_measured_on_current_version.ja-JP": {
-      "date": "2026-12-16",
-      "members": [
-        "mixerTypeFilterAudio",
-        "mixerTypeFilterAux",
-        "mixerTypeFilterMIDI"
-      ],
-      "reason": "Arrange menu titles cannot verify Mixer filter checkbox descriptions. The current captures expose the filter group only in Korean and both Chinese locales."
-    },
-    "cells_not_measured_on_current_version.pt-BR": {
-      "date": "2026-12-16",
-      "members": [
-        "mixerTypeFilterAudio",
-        "mixerTypeFilterAux",
-        "mixerTypeFilterMIDI"
-      ],
-      "reason": "#1516 derives Loop and both region boundary queries from localized resources. The Key Commands rows have not been verified in the running interface. Arrange menu titles cannot verify Mixer filter checkbox descriptions. The current captures expose the filter group only in Korean and both Chinese locales."
+      "reason": "Edit menu Trim also cannot establish a track header automation value."
     },
     "cells_not_measured_on_current_version.zh-CN": {
       "date": "2026-12-16",
