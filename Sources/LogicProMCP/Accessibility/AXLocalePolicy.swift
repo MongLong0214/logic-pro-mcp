@@ -8,6 +8,10 @@ import Foundation
 /// no stable non-localized AX handle, and keep State A gated by independent
 /// readback on write paths.
 enum AXLocalePolicy {
+    /// Control-Shift-E as recorded by Logic's Learn under the two-set Korean input source.
+    /// This is a diagnostic example, independent of the language of Logic's menus.
+    static let koreanTwoSetControlShiftE = "⌃⇧ㄷ"
+
     /// File, Edit and Track menu-bar titles from Logic.framework's three #mti rows.
     /// The locale detection guard checks every title against the pinned bundle.
     /// Locale detection alone does not qualify a language for a write.
