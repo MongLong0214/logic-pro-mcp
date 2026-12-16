@@ -55,7 +55,9 @@ func applyTransform(
 func checkedTransform(
     _ transform: MIDITransform,
     to notes: [MIDINoteEvent],
-    ppq: Int
+    ppq: Int,
+    onVelocityClamp: (Int) -> Void = { _ in },
+    onStartClamp: (Int) -> Void = { _ in }
 ) -> [MIDINoteEvent]? {
     switch transform {
     case .transpose(let semitones):
@@ -67,7 +69,7 @@ func checkedTransform(
         return notes.map { replacing($0, velocity: midiVelocity(velocity)) }
     case .scaleVelocity(let factor, let pivot):
         guard factor.isFinite else { return nil }
-        return notes.map { note in
+        return notes.enumerated().map { index, note in
             let original = Double(note.velocity)
             let distance = original - Double(pivot)
             // Near unity, factor - 1 is exact. Apply only the change to the
@@ -77,7 +79,9 @@ func checkedTransform(
                 ? original + distance * (factor - 1)
                 : Double(pivot) + distance * factor
             // A finite factor can still overflow the product or exceed Int's range.
-            let velocity = UInt8(min(127, max(1, scaled.rounded())))
+            let rounded = scaled.rounded()
+            let velocity = UInt8(min(127, max(1, rounded)))
+            if Double(velocity) != rounded { onVelocityClamp(index) }
             return replacing(note, velocity: velocity)
         }
     case .quantize(let grid, let strength, let swing):
@@ -98,11 +102,11 @@ func checkedTransform(
             )
             let (shiftedStart, overflow) = note.startTicks.addingReportingOverflow(timing)
             let start = overflow ? (timing < 0 ? 0 : Int64.max) : max(0, shiftedStart)
-            return replacing(
-                note,
-                startTicks: start,
-                velocity: midiVelocity(Int(note.velocity) + Int(velocityOffset))
-            )
+            let requested = Int(note.velocity) + Int(velocityOffset)
+            let applied = midiVelocity(requested)
+            if Int(applied) != requested { onVelocityClamp(index) }
+            if overflow || shiftedStart < 0 { onStartClamp(index) }
+            return replacing(note, startTicks: start, velocity: applied)
         }
     }
 }

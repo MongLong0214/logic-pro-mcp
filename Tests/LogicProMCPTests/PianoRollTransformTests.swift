@@ -568,6 +568,35 @@ struct PianoRollTransformTests {
         #expect(plan.warnings.isEmpty)
     }
 
+    @Test func scalingWarnsOnlyForClippedSelectedVelocities() throws {
+        let notes = [1, 32, 33, 64, 96, 127].enumerated().map { index, velocity in
+            note(pitch: UInt8(60 + index), velocity: UInt8(velocity))
+        }
+        let plan = try #require(planTransform(
+            region: region(), selection: .occurrences([5, 4, 2, 1]),
+            transform: .scaleVelocity(factor: 2, pivot: 65), beforeSnapshot: snapshot(notes: notes)
+        ))
+        #expect(plan.predictedAfter.map(\.velocity) == [1, 1, 1, 64, 127, 127])
+        #expect(plan.warnings == [.velocityClamped(occurrenceIndices: [1, 5])])
+    }
+
+    @Test func humanizeWarnsBySourceOccurrenceForBothLimits() throws {
+        let notes = [
+            note(pitch: 60, velocity: 127), note(pitch: 61, velocity: 126),
+            note(pitch: 62, velocity: 9), note(pitch: 63, velocity: 1)
+        ]
+        let plan = try #require(planTransform(
+            region: region(), selection: .occurrences([3, 1, 2]),
+            transform: .humanize(timingTicks: 10, velocity: 10, seed: 0), beforeSnapshot: snapshot(notes: notes)
+        ))
+        #expect(plan.predictedAfter.map(\.startTicks) == [0, 0, 6, 5])
+        #expect(plan.predictedAfter.map(\.velocity) == [127, 127, 1, 1])
+        #expect(plan.warnings == [
+            .velocityClamped(occurrenceIndices: [1, 3]),
+            .startClamped(occurrenceIndices: [1])
+        ])
+    }
+
     @Test func planWarningsIdentifyClampedTranspositions() throws {
         for (shift, edge, near, exact) in [(2, 127, 126, 125), (-2, 0, 1, 2)] {
             let notes = [edge, exact, near, edge].enumerated().map { index, pitch in

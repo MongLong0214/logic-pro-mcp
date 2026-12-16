@@ -17,6 +17,8 @@ struct MIDINoteTransformChange: Equatable, Sendable {
 enum RegionTransformPlanWarning: Equatable, Sendable {
     case emptySelection
     case noChangesPredicted
+    case velocityClamped(occurrenceIndices: [Int])
+    case startClamped(occurrenceIndices: [Int])
     case transposeClamped(occurrenceIndices: [Int])
     case quantizeClamped(appliedStrength: Double, appliedSwing: Double)
     case setVelocityClamped(requested: Int, applied: UInt8)
@@ -68,10 +70,15 @@ func planTransform(
         noteCount: beforeSnapshot.notes.count
     ) else { return nil }
     let selectedNotes = selectedOccurrenceIndices.map { beforeSnapshot.notes[$0] }
+    // The sampler indexes the selection. Warnings identify the original snapshot occurrences.
+    var clippedVelocities: [Int] = []
+    var clippedStarts: [Int] = []
     guard let transformedNotes = checkedTransform(
         transform,
         to: selectedNotes,
-        ppq: beforeSnapshot.ppq
+        ppq: beforeSnapshot.ppq,
+        onVelocityClamp: { clippedVelocities.append(selectedOccurrenceIndices[$0]) },
+        onStartClamp: { clippedStarts.append(selectedOccurrenceIndices[$0]) }
     ) else { return nil }
     var predictedAfter = beforeSnapshot.notes
     for (index, note) in zip(selectedOccurrenceIndices, transformedNotes) {
@@ -114,6 +121,12 @@ func planTransform(
        !(1...127).contains(requested),
        let applied = transformedNotes.first?.velocity {
         warnings.append(.setVelocityClamped(requested: requested, applied: applied))
+    }
+    if !clippedVelocities.isEmpty {
+        warnings.append(.velocityClamped(occurrenceIndices: clippedVelocities))
+    }
+    if !clippedStarts.isEmpty {
+        warnings.append(.startClamped(occurrenceIndices: clippedStarts))
     }
     if overlapCount > 0 {
         warnings.append(
