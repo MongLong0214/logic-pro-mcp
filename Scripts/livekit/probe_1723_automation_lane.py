@@ -348,13 +348,17 @@ def probe(lang, project, scenario, out):
     def lane_controls(converted):
         current, lane = selected(converted=converted)
         require(ax.same(region, current) and ax.same(owner, lane), "Region changed")
+        require(value(current, "AXDescription") == original_name
+                and value(lane, "AXDescription") == owner_title, "Region or track renamed")
         require(ax.same(find_header(owner_title), header), "Track header changed")
-        return [only((c for c in children(header) if value(c, "AXDescription") == labels[name]), name)
+        controls = children(header)
+        return [only((c for c in controls if value(c, "AXDescription") == labels[name]), name)
                 for name in ("Automation Parameter", "Automation Mode", "Automation Value")]
 
     def read_lane(converted=False):
         guard()
-        parameter, mode, button = lane_controls(converted)
+        controls = lane_controls(converted)
+        parameter, mode, button = controls
         attr = cb.cfstring("AXValue")
         flag = ctypes.c_ubyte()
         check = ax.ax.AXUIElementIsAttributeSettable
@@ -370,6 +374,9 @@ def probe(lang, project, scenario, out):
         level = c.attrs(button, ("AXValue", "AXValueDescription"), "Automation Value")
         c.expect(name == labels["Volume"] and isinstance(mode_value, str) and matches(mode_value, "automationModeRead")
                  and readable_volume(level), "Expected a readable Volume lane in Read mode")
+        # A detached control can keep returning its previous value.
+        renewed = lane_controls(converted)
+        require(all(ax.same(a, b) for a, b in zip(controls, renewed)), "Automation controls changed")
         return {"parameter": name, "mode": mode_value, "raw": level["AXValue"]["value"],
                 "display": level["AXValueDescription"]["value"], "settable": bool(flag.value), "gaps": c.gaps}
 

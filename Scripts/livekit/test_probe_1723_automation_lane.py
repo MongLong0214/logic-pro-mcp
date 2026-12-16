@@ -519,6 +519,36 @@ class ProbeTests(unittest.TestCase):
                 self.assertEqual(checks, trigger)
                 self.assertNotIn("make_points", ax.actions)
 
+    def test_final_volume_read_cannot_authorize_a_replaced_lane(self):
+        for change in ("parameter_box", "mode_box", "level_box", "clip", "fourth", "selection"):
+            with self.subTest(change=change):
+                ax = self.fresh()
+                checks = 0
+                changed = False
+
+                def read(item, key):
+                    nonlocal checks, changed
+                    if (item, key) == ("make_points", "AXEnabled"):
+                        checks += 1
+                    if not changed and checks == 2 and (item, key) == ("level_box", "AXValueDescription"):
+                        changed = True
+                        if change in ax.tree["h4"]:
+                            controls = ax.tree["h4"]
+                            controls[controls.index(change)] = "replacement"
+                    if changed and item == "replacement":
+                        # A new control can display the same label and value.
+                        return ax.value(change, key)
+                    if changed and item == change and key == "AXDescription" and change in ("clip", "fourth"):
+                        return {"status": 0, "value": "renamed"}
+                    if changed and change == "selection" and (item, key) == ("clip", "AXSelected"):
+                        return {"status": 0, "value": False}
+
+                ax.read_hook = read
+                with self.assertRaises(RuntimeError):
+                    self.run_probe("create")
+                self.assertTrue(changed)
+                self.assertNotIn("make_points", ax.actions)
+
     def test_malformed_volume_cannot_authorize_creation(self):
         faults = [("AXValue", v) for v in (False, None, "0", float("nan"), float("inf"))]
         faults += [("AXValueDescription", v) for v in ("  ", 1, True)]
