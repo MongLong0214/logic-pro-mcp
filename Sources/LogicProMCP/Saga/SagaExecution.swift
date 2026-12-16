@@ -1044,6 +1044,9 @@ struct ProductionSagaStepExecutor: SagaStepExecutor {
               let rawState = object["state"] as? String,
               let state = StepResultState(rawValue: rawState),
               validEnvelope(object, state: state),
+              // An error contradicts a successful or pending plug-in write.
+              // Its readback cannot authorize another step or an inverse.
+              !plugin || state == .stateC || object["error"] == nil,
               // Only definitive pre-write refusals can omit the attempt flag.
               // A matching later read cannot establish who changed the value.
               !plugin || object["write_attempted"] != nil || (state == .stateC && !writeBoundaryCrossed(
