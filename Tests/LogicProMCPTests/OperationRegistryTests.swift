@@ -708,6 +708,8 @@ struct OperationRegistryTests {
         // keep — the rest of this family cannot read back what they did.
         ("edit.move_to_playhead", "move_to_playhead", .defaultInstall, .readbackRequired),
         ("edit.rename_region", "rename_region", .defaultInstall, .readbackRequired),
+        ("edit.write_chord", "write_chord", .defaultInstall, .readbackRequired),
+        ("edit.read_chords", "read_chords", .defaultInstall, .readbackRequired),
     ]
 
     @Test("edit registry is exact, unique, and isolated")
@@ -979,7 +981,7 @@ struct OperationRegistryTests {
         #expect(text.contains("target_ref"))
         #expect(text.contains("param"))
         #expect(text.contains(
-            "Compressor ratio, knee, attack, release, makeup, and mix are read-only: raw_ax_value plus verbatim observed_display; "
+            "Compressor ratio, knee, attack, release, makeup, mix, limiter_threshold, input_gain, and output_gain are read-only: raw_ax_value plus verbatim observed_display; "
                 + "none grants a write method."
         ))
         #expect(text.contains(
@@ -987,7 +989,7 @@ struct OperationRegistryTests {
         ))
         let pluginDescription = PluginsDispatcher.tool.description ?? ""
         #expect(pluginDescription.contains(
-            "Compressor ratio, knee, attack, release, makeup, and mix are read-only: raw_ax_value plus verbatim observed_display; "
+            "Compressor ratio, knee, attack, release, makeup, mix, limiter_threshold, input_gain, and output_gain are read-only: raw_ax_value plus verbatim observed_display; "
                 + "none grants a write method."
         ))
         #expect(pluginDescription.contains(

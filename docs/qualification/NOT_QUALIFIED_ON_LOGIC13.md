@@ -7,7 +7,7 @@ An operation is listed here when the live gate does not EXERCISE it: the real ha
 an independent readback was compared, and (for a write) the restore was read back.
 Nothing listed here is reported as qualified.
 
-Listed operations: 131
+Listed operations: 133
 
 ## By reason
 
@@ -22,7 +22,7 @@ Listed operations: 131
 | `recipe_refused` | 9 |
 | `restore_not_verified` | 1 |
 | `semantic_validator_unavailable` | 10 |
-| `unknown_param_probe_only` | 78 |
+| `unknown_param_probe_only` | 80 |
 | `unsupported_by_contract` | 1 |
 
 ## Operations
@@ -91,10 +91,12 @@ Listed operations: 131
 | `edit.normalize` | `unknown_param_probe_only` | only the unknown-parameter zero-write probe ran; strict-param validation rejects it before the handler is looked up, so the handler never ran; needs a selected audio region and an installed key binding (recipe, DESIGN 6a) |
 | `edit.paste` | `unknown_param_probe_only` | only the unknown-parameter zero-write probe ran; strict-param validation rejects it before the handler is looked up, so the handler never ran; needs clipboard content and a playhead position (recipe, DESIGN 6a) |
 | `edit.quantize` | `unknown_param_probe_only` | only the unknown-parameter zero-write probe ran; strict-param validation rejects it before the handler is looked up, so the handler never ran; needs a selected MIDI region with off-grid notes; Event List positions are the readback (recipe, DESIGN 6a) |
+| `edit.read_chords` | `unknown_param_probe_only` | only the unknown-parameter zero-write probe ran; strict-param validation rejects it before the handler is looked up, so the handler never ran; needs a fixture with chords on the Chord Track and an independent readback (#1588) |
 | `edit.rename_region` | `unknown_param_probe_only` | only the unknown-parameter zero-write probe ran; strict-param validation rejects it before the handler is looked up, so the handler never ran; needs a fixture region rename + restore recipe with independent readback (#1588) |
 | `edit.select_all` | `unknown_param_probe_only` | only the unknown-parameter zero-write probe ran; strict-param validation rejects it before the handler is looked up, so the handler never ran; needs a known region census and a host count of selected regions (recipe, DESIGN 6a) |
 | `edit.split` | `unknown_param_probe_only` | only the unknown-parameter zero-write probe ran; strict-param validation rejects it before the handler is looked up, so the handler never ran; needs one selected region spanning the playhead (recipe, DESIGN 6a) |
 | `edit.toggle_step_input` | `unknown_param_probe_only` | only the unknown-parameter zero-write probe ran; strict-param validation rejects it before the handler is looked up, so the handler never ran; opens the Step Input window, so it needs the leftover-window invariant and a closed-window precondition (recipe, DESIGN 6a) |
+| `edit.write_chord` | `unknown_param_probe_only` | only the unknown-parameter zero-write probe ran; strict-param validation rejects it before the handler is looked up, so the handler never ran; needs a fixture chord write + delete recipe with independent Chord Track readback (#1588) |
 | `midi.create_virtual_port` | `unknown_param_probe_only` | only the unknown-parameter zero-write probe ran; strict-param validation rejects it before the handler is looked up, so the handler never ran; an independent CoreMIDI census exists in the test process but no recipe uses it (DESIGN 6a) |
 | `midi.export_track_midi` | `unknown_param_probe_only` | only the unknown-parameter zero-write probe ran; strict-param validation rejects it before the handler is looked up, so the handler never ran; needs the fixture SI track with an N-note region; the .mid must be parsed in the test process (DESIGN 6a) |
 | `midi.import_file` | `unknown_param_probe_only` | only the unknown-parameter zero-write probe ran; strict-param validation rejects it before the handler is looked up, so the handler never ran; needs a server-managed temp .mid, a selected SI track and playhead at bar 1 (DESIGN 6a) |

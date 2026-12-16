@@ -27,12 +27,14 @@ Each command's accepted parameters and the registry's policy words for it. "Clos
 | `normalize` | none | none | closed | mutating | none | none | none | never_automatic | requires_key_binding |
 | `paste` | none | none | closed | mutating | none | none | none | never_automatic | default_install |
 | `quantize` | `grid`: string (1/1, 1/2, 1/4, 1/8, 1/16, 1/32, 1/64, 1/4T, 1/8T, 1/16T), `value`: string (1/1, 1/2, 1/4, 1/8, 1/16, 1/32, 1/64, 1/4T, 1/8T, 1/16T) | `value` or `grid` | closed | mutating | none | none | none | never_automatic | default_install |
+| `read_chords` | none | none | closed | mutating | none | none | readback_required | never_automatic | default_install |
 | `redo` | none | none | closed | mutating | none | none | none | never_automatic | default_install |
 | `rename_region` | `current_name`: string, `name`: string, `start_bar`: integer, `track`: integer | `track`; `start_bar`; `current_name`; `name` | closed | mutating | none | none | readback_required | never_automatic | default_install |
 | `select_all` | none | none | closed | mutating | none | none | none | never_automatic | default_install |
 | `split` | none | none | closed | mutating | none | none | none | never_automatic | default_install |
 | `toggle_step_input` | none | none | closed | mutating | none | none | none | never_automatic | requires_key_binding |
 | `undo` | none | none | closed | mutating | none | none | none | never_automatic | default_install |
+| `write_chord` | `bar`: integer, `bass`: string, `extensions`: array, `quality`: string (major, minor, sus2, sus4, 5, augmented, diminished), `replace_existing`: boolean, `root`: string | `bar`; `root`; `quality` | closed | mutating | none | none | readback_required | never_automatic | default_install |
 
 ## `logic_midi`
 

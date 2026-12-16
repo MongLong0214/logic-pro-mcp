@@ -109,76 +109,76 @@
     "index/pluginsettings.values.tsv": "81c2945e23ef803ec6c80a4b3b1dab6f4d4d7f16554dc07956accb89e667190f",
     "index/quickhelp.tsv": "c7137fa138879937177d7a89744a05e3de1156887d4e51a931cafa9744e23782",
     "index/quickhelp.values.tsv": "45943193a34f7e45674cfee168c4d7f51b4cde5d5cc43ac11b86cdfe1408edb7",
-    "index/strings.tsv": "257dd18a432c97cb85340db1d2d390db5b5002e91bbe57390cc9e459f72b340e",
+    "index/strings.tsv": "4c8f2df5e7c5eb444187f7cb94355ab02a52b2c66f55b0d63d3148f56c5d2401",
     "index/strings.values.tsv": "fb1479b115b4a84b309fb0915d96ef5737a1f4a5ae62bb4d0fb14dc2d4c7f4b0",
     "index/stringsdict.tsv": "538081502dfdd84fb916e331a08b1682b64807cdbc2adbfe6faf9c70a983a511",
     "index/stringsdict.values.tsv": "81c2945e23ef803ec6c80a4b3b1dab6f4d4d7f16554dc07956accb89e667190f",
-    "ledger/casefold.tsv": "836d8ccac09dd26e78c7eca372ba40663e41e74f7346c799e1794be1a942559a",
-    "ledger/presence.tsv": "705e5add8414d8afe7835fbba5ddb8624ec8e5d793effdac0be94202c1a3a327"
+    "ledger/casefold.tsv": "b354919d6b6a73617aa7845c0d0bc9df51e96e96a2e0737cff5787276dd68521",
+    "ledger/presence.tsv": "9d50b9f20e00a940a2142349b1ca85b797804399d5252335952b8eae87e730a9"
   },
   "extractor_version": 3,
   "ledger_casefold_entries": {
     "madsp": {
-      "-": 19
+      "-": 21
     },
     "niblabels": {
-      "-": 45,
-      "de": 32,
-      "en": 38,
-      "es": 31,
-      "fr": 33,
-      "it": 33,
-      "ja": 38,
-      "ko": 43,
-      "pt": 33,
-      "zh_CN": 38,
-      "zh_TW": 36
+      "-": 52,
+      "de": 37,
+      "en": 46,
+      "es": 39,
+      "fr": 39,
+      "it": 40,
+      "ja": 46,
+      "ko": 51,
+      "pt": 41,
+      "zh_CN": 46,
+      "zh_TW": 44
     },
     "nibstrings": {
-      "en": 125
+      "en": 139
     },
     "quickhelp": {
-      "de": 66,
-      "en": 76,
-      "es": 70,
-      "fr": 13,
-      "ja": 79,
-      "ko": 85,
-      "zh_CN": 63
+      "de": 74,
+      "en": 86,
+      "es": 83,
+      "fr": 14,
+      "ja": 93,
+      "ko": 96,
+      "zh_CN": 74
     },
     "strings": {
       "-": 2,
-      "de": 259,
-      "en": 255,
-      "es": 266,
-      "fr": 250,
-      "it": 256,
-      "ja": 260,
-      "ko": 259,
-      "pt": 265,
-      "zh_CN": 250,
-      "zh_TW": 236
+      "de": 281,
+      "en": 276,
+      "es": 284,
+      "fr": 270,
+      "it": 277,
+      "ja": 280,
+      "ko": 279,
+      "pt": 284,
+      "zh_CN": 272,
+      "zh_TW": 257
     }
   },
   "ledger_presence_entries": {
     "madsp": {
-      "-": 27
+      "-": 28
     },
     "niblabels": {
-      "-": 96,
-      "de": 77,
-      "en": 83,
-      "es": 82,
-      "fr": 90,
-      "it": 84,
-      "ja": 107,
-      "ko": 107,
-      "pt": 85,
-      "zh_CN": 101,
-      "zh_TW": 95
+      "-": 99,
+      "de": 79,
+      "en": 85,
+      "es": 84,
+      "fr": 92,
+      "it": 86,
+      "ja": 109,
+      "ko": 109,
+      "pt": 87,
+      "zh_CN": 103,
+      "zh_TW": 97
     },
     "nibstrings": {
-      "en": 323
+      "en": 331
     },
     "plugin_names": {
       "-": 9
@@ -187,29 +187,29 @@
       "-": 7
     },
     "quickhelp": {
-      "de": 318,
-      "en": 332,
-      "es": 321,
-      "fr": 267,
-      "it": 332,
-      "ja": 374,
-      "ko": 376,
-      "pt": 333,
-      "zh_CN": 339,
-      "zh_TW": 332
+      "de": 319,
+      "en": 333,
+      "es": 324,
+      "fr": 268,
+      "it": 333,
+      "ja": 375,
+      "ko": 377,
+      "pt": 334,
+      "zh_CN": 340,
+      "zh_TW": 333
     },
     "strings": {
       "-": 3,
-      "de": 869,
-      "en": 844,
-      "es": 852,
-      "fr": 847,
-      "it": 847,
-      "ja": 847,
-      "ko": 869,
-      "pt": 873,
-      "zh_CN": 826,
-      "zh_TW": 833
+      "de": 889,
+      "en": 862,
+      "es": 868,
+      "fr": 865,
+      "it": 866,
+      "ja": 864,
+      "ko": 888,
+      "pt": 888,
+      "zh_CN": 845,
+      "zh_TW": 853
     }
   },
   "logic": {
@@ -845,7 +845,7 @@
         "zh_CN": 1.232489e-05,
         "zh_TW": 1.1653407e-05
       },
-      "cited_rows": 8520,
+      "cited_rows": 9090,
       "cited_values": 5030,
       "corpus_digest": "be163333a326c4ef3d9e1b4923e399cc1fcf01fd04652a26f3b849a6d8a7c641",
       "english_equal_rows_in_translated_units": {

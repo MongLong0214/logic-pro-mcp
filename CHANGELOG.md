@@ -8,7 +8,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) 
 
 ## [Unreleased]
 
-- No caller-facing changes have landed after the v3.21.0 source candidate.
+- `logic_edit write_chord` writes a chord (root, type, extensions, bass, e.g. D/F#) at a bar on the Chord Track and reads the chord name back; an existing chord at that bar is refused unless `replace_existing` is true. `logic_edit read_chords` lists the Chord Track's chords with their start bars (#1588).
 
 ---
 
