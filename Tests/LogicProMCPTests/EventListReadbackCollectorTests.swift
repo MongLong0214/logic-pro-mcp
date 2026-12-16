@@ -765,6 +765,25 @@ import Testing
     }
 
     @Test(arguments: ["changed", "unchanged", "unknown"])
+    func failedRestoreStillReportsVisibleRows(expected: String) throws {
+        let f = try Self.arrangeFixture(hollow: true)
+        let probe = Probe()
+        let runtime = Self.materializingRuntime(f, probe: probe, failRestore: true, attributeValueHandler: { element, key in
+            guard CFEqual(element, f.table), key == "AXVisibleRows" else { return nil }
+            if probe.writes < 2 { return .some([f.rows[0]] as NSArray) }
+            if expected == "unknown" { return .some(nil) }
+            return .some([f.rows[expected == "changed" ? 1 : 0]] as NSArray)
+        })
+        let failure = try #require(throws: SelectedRegionEventListReader.ReadAttemptFailure.self) {
+            _ = try SelectedRegionEventListReader.readProduction(runtime: runtime)
+        }
+        let body = try #require(sharedJSONObject(SelectedRegionEventListReader.refusalJSON(failure)))
+        #expect(!failure.rowSelectionRestored)
+        #expect(probe.writes == 2)
+        #expect(body["visible_rows_after_read"] as? String == expected)
+    }
+
+    @Test(arguments: ["changed", "unchanged", "unknown"])
     func restoringSelectionDoesNotProveVisibleRowsWereRestored(expected: String) throws {
         let f = try Self.arrangeFixture(hollow: true)
         let probe = Probe()
@@ -1264,7 +1283,7 @@ import Testing
     /// Our forward write materializes row 1. `violates` says whether that write would act on a
     /// state the read must have refused.
     private static func materializingRuntime(
-        _ f: Fixture, probe: Probe, violates: @escaping @Sendable () -> Bool = { false },
+        _ f: Fixture, probe: Probe, failRestore: Bool = false, violates: @escaping @Sendable () -> Bool = { false },
         attributeValueHandler: (@Sendable (AXUIElement, String) -> AnyObject??)? = nil,
         attributeValueResultHandler: (@Sendable (AXUIElement, String) -> Result<AnyObject?, AXHelpers.AXStatusError>?)? = nil,
         childrenResultHandler: (@Sendable (AXUIElement) -> Result<[AXUIElement], AXHelpers.AXStatusError>?)? = nil
@@ -1275,6 +1294,7 @@ import Testing
                                   childrenResultHandler: childrenResultHandler,
                                   setAttributeHandler: { element, key, value in
             probe.writes += 1
+            if failRestore && probe.writes == 2 { return false }
             if let rows = value as? [AXUIElement], rows.first.map({ !CFEqual($0, f.rows[0]) }) == true, violates() {
                 probe.violations += 1
             }
@@ -1720,11 +1740,37 @@ import Testing
         #expect(actions.actions.isEmpty)
     }
 
+    @Test(arguments: ["timeout", "unknown", "short", "wrongRole"])
+    func visibleFlagExceptionRequiresMeasuredCell(mode: String) throws {
+        let f = try Self.arrangeFixture()
+        let b = f.builder
+        let row = f.rows[0]
+        let cells = AXHelpers.getChildren(row, runtime: b.makeAXRuntime())
+        let flag = cells[1]
+        b.setChildren(f.table, f.rows)
+        b.setRole(row, kAXRowRole as String)
+        b.setRole(flag, mode == "wrongRole" ? kAXGroupRole as String : kAXCellRole as String)
+        if mode != "unknown" { b.setAttribute(f.table, "AXVisibleRows", f.rows) }
+        if mode == "short" { b.setChildren(row, Array(cells.dropLast())) }
+        let runtime = b.makeLogicRuntime(appElement: f.app, childrenResultHandler: { element in
+            guard CFEqual(element, flag) else { return nil }
+            return .failure(.init(raw: (mode == "timeout" ? AXError.cannotComplete : .failure).rawValue))
+        }, setAttributeHandler: nil, performActionHandler: { _, _ in true })
+        #expect(throws: SelectedRegionEventListReader.Refusal.selectionScopeIncomplete) {
+            _ = try SelectedRegionEventListReader.readProduction(runtime: runtime)
+        }
+        #expect(b.setCalls.isEmpty)
+    }
+
     @Test(arguments: [false, true])
     func nativeFlagFailureOnlyAllowsReadOnlyObservation(hollow: Bool) throws {
         let f = try Self.arrangeFixture(hollow: hollow)
         let b = f.builder
         let flags = f.rows.flatMap { AXHelpers.getChildren($0, runtime: b.makeAXRuntime()).prefix(2) }
+        b.setChildren(f.table, f.rows)
+        b.setAttribute(f.table, "AXVisibleRows", f.rows)
+        for row in f.rows { b.setRole(row, kAXRowRole as String) }
+        for cell in flags { b.setRole(cell, kAXCellRole as String) }
         let runtime = b.makeLogicRuntime(appElement: f.app, childrenResultHandler: { element in
             flags.contains(element) ? .failure(.init(raw: AXError.failure.rawValue)) : nil
         }, setAttributeHandler: nil, performActionHandler: { _, _ in true })

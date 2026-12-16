@@ -331,7 +331,7 @@ extension AccessibilityChannel {
     /// An owner-bound observation must enumerate the exact workspace its uniqueness check retained.
     static func enumerateRegionItems(
         in window: AXUIElement, content: AXUIElement, requiringCompleteTraversal: Bool,
-        requiringWholePage: Bool = false, offscreenEventRows: AXHelpers.ElementIdentitySet? = nil,
+        requiringWholePage: Bool = false, eventRows: EventListReadbackCollector.CensusRows? = nil,
         runtime: AXLogicProElements.Runtime
     ) -> Result<RegionEnumerationResult, RegionEnumerationError> {
         // #1728 review: a population claim reads the rail with the status-preserving reader bound
@@ -341,7 +341,7 @@ extension AccessibilityChannel {
         let headers: [AXUIElement]
         if requiringCompleteTraversal {
             if case .read(let rows) = AXLogicProElements.allTrackHeadersVerifiedRead(
-                in: window, runtime: runtime, offscreenEventRows: offscreenEventRows
+                in: window, runtime: runtime, eventRows: eventRows
             ) {
                 headers = rows
             } else {

@@ -78,9 +78,9 @@ struct SelectedMIDIRegion {
         guard case .found(let window) = AXLogicProElements.arrangeWindowVerifiedRead(runtime: runtime),
               let content = uniqueContent(window: window, runtime: ax)
         else { throw Reader.Refusal.selectionUnreadable }
-        let offscreen = EventListReadbackCollector.offscreenRows(in: window, runtime: ax)
+        let eventRows = EventListReadbackCollector.censusRows(in: window, runtime: ax)
         guard case .success(let inventory) = AccessibilityChannel.enumerateRegionItems(
-                in: window, content: content, requiringCompleteTraversal: true, offscreenEventRows: offscreen, runtime: runtime
+                in: window, content: content, requiringCompleteTraversal: true, eventRows: eventRows, runtime: runtime
               ),
               let selected = AccessibilityChannel.selectedRegionEntries(from: inventory, runtime: ax)
         else { throw Reader.Refusal.selectionUnreadable }
@@ -90,7 +90,7 @@ struct SelectedMIDIRegion {
         // The lane aggregate includes offscreen children that the visible inventory omits.
         guard selection.scopeComplete else { throw Reader.Refusal.selectionScopeIncomplete }
         guard case .read(let headers) = AXLogicProElements.allTrackHeadersVerifiedRead(
-                in: window, runtime: runtime, offscreenEventRows: offscreen),
+                in: window, runtime: runtime, eventRows: eventRows),
               case .success(let lanes) = AXHelpers.childrenResult(content, runtime: ax)
         else { throw Reader.Refusal.selectionUnreadable }
         var sampled = [SampledList(content, kAXChildrenAttribute, lanes)]
@@ -112,7 +112,7 @@ struct SelectedMIDIRegion {
             shown = hidden.shown
         }
         let onePage = singlePage(content: content, headers: headers, window: window, runtime: runtime,
-                                 offscreen: offscreen, sampled: &sampled)
+                                 eventRows: eventRows, sampled: &sampled)
         let aligned = try laneCoverage(lanes, rail: rail, inventory: inventory,
                                        selected: selected.map { $0.item }, sampled: &sampled, ax: ax)
         // Nothing is sampled after this point. A detached element can keep answering for its old
@@ -258,7 +258,7 @@ struct SelectedMIDIRegion {
     // or region sharing the displayed path. Scrollable views stay unbound.
     private static func singlePage(
         content: AXUIElement, headers: [AXUIElement], window: AXUIElement, runtime: AXLogicProElements.Runtime,
-        offscreen: AXHelpers.ElementIdentitySet?, sampled: inout [SampledList]
+        eventRows: EventListReadbackCollector.CensusRows?, sampled: inout [SampledList]
     ) -> Bool {
         let ax = runtime.ax
         func parent(_ element: AXUIElement) -> AXUIElement? {
@@ -268,7 +268,7 @@ struct SelectedMIDIRegion {
             guard let enabled: NSNumber = AXHelpers.getAttribute(bar, kAXEnabledAttribute, runtime: ax) else { return false }
             return enabled == 0
         }
-        guard let rail = AXLogicProElements.uniqueTrackHeaderRail(in: window, runtime: runtime, offscreenEventRows: offscreen),
+        guard let rail = AXLogicProElements.uniqueTrackHeaderRail(in: window, runtime: runtime, eventRows: eventRows),
               case .success(let rows) = AXHelpers.childrenResult(rail, runtime: ax),
               rows.count == headers.count, zip(rows, headers).allSatisfy({ CFEqual($0, $1) }),
               let left = parent(rail), let right = parent(content), !CFEqual(left, right),
