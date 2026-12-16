@@ -56,7 +56,7 @@ class PolicyCoverage(unittest.TestCase):
         root = pathlib.Path(guard.REPO) / "docs"
         labels = root / "locale/ui-labels.json"
         policy = json.loads(labels.read_text())["labels"]
-        for locale in ("de-DE", "fr-FR", "it-IT", "es-ES"):
+        for locale in ("de-DE", "fr-FR", "it-IT", "es-ES", "ja-JP", "pt-BR"):
             with self.subTest(locale=locale):
                 record = f"2026-12-16-{locale}-compressor-view"
                 evidence = json.loads((root / "observations/evidence" / f"{record}.json").read_text())

@@ -841,9 +841,6 @@
         "pluginMenuAudioUnitsManufacturerItem",
         "pluginMenuUtility",
         "pluginSlotNoPluginMenuItem",
-        "pluginWindowControlsViewMenuItem",
-        "pluginWindowEditorViewMenuItem",
-        "pluginWindowViewSwitcher",
         "projectChooserCommitButton",
         "projectChooserEmptyProjectLabel",
         "projectChooserWindowTitle",
@@ -1136,9 +1133,6 @@
         "pluginMenuUtility",
         "pluginSlotNoPluginMenuItem",
         "pluginSlotOpenControl",
-        "pluginWindowControlsViewMenuItem",
-        "pluginWindowEditorViewMenuItem",
-        "pluginWindowViewSwitcher",
         "projectChooserCommitButton",
         "projectChooserEmptyProjectLabel",
         "projectChooserWindowTitle",
@@ -2327,10 +2321,9 @@
       "members": [
         "mixerTypeFilterAudio",
         "mixerTypeFilterAux",
-        "mixerTypeFilterMIDI",
-        "pluginWindowViewSwitcher"
+        "mixerTypeFilterMIDI"
       ],
-      "reason": "The application menu title was credited to the plug-in view switcher. Its AXMenuButton description still needs a current plug-in window observation. Arrange menu titles cannot verify Mixer filter checkbox descriptions. The current captures expose the filter group only in Korean and both Chinese locales."
+      "reason": "Arrange menu titles cannot verify Mixer filter checkbox descriptions. The current captures expose the filter group only in Korean and both Chinese locales."
     },
     "cells_not_measured_on_current_version.pt-BR": {
       "date": "2026-12-16",
