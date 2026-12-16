@@ -234,6 +234,38 @@ class AdapterTests(unittest.TestCase):
                         fx.select(2, expected=(0, 1))
                     fx.ax.set.assert_not_called()
 
+    def test_repeated_mixer_or_filter_handle_cannot_authorize_input(self):
+        for parent, children in (("owner", ["mixer", "controls", "mixer"]),
+                                 ("filters", [40, 41, 42, 43, 44, 45, 46, 40])):
+            with self.subTest(parent=parent), patch.dict(self.children, {parent: children}), \
+                    patch.object(probe, "blocking_modal", return_value=None), patch.object(probe.time, "sleep"):
+                self.select_rows(2)
+                self.fx.ax.reset_mock()
+                self.assert_selection_and_press_refused("mixer owner|Mixer type filters")
+
+    def test_command_change_during_last_selection_read_blocks_press(self):
+        for attribute, value in (("AXTitle", "Other"), ("AXRole", "AXButton"), ("AXEnabled", False)):
+            with self.subTest(attribute=attribute), patch.dict(self.values), \
+                    patch.object(probe, "blocking_modal", return_value=None), patch.object(probe.time, "sleep"):
+                self.select_rows(2)
+                self.fx.ax.reset_mock()
+                reads = 0
+
+                def read(element, name):
+                    nonlocal reads
+                    if (element, name) == ("mixer", "AXSelectedChildren"):
+                        reads += 1
+                        if reads == 2:
+                            self.values["same", attribute] = value
+                    return self.values.get((element, name))
+
+                self.fx.ax.value.side_effect = read
+                with self.assertRaises(ProbeError):
+                    self.fx.same_coloured(2)
+                self.assertGreaterEqual(reads, 2)
+                self.fx.ax.perform.assert_not_called()
+                self.fx.ax.set.assert_not_called()
+
     def test_final_menu_lookup_cannot_change_the_seed_or_command(self):
         fx = self.fx
         for fault in ("selection", "disabled", "wrong_role", "unreadable"):

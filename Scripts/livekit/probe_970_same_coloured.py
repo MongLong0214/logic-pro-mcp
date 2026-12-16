@@ -166,7 +166,7 @@ class Fixture:
         v = self.ax.value
         owner = v(self.mixer, "AXParent")
         siblings = self.ax.children(owner) if owner else []
-        require(self.mixer in siblings, "missing mixer owner")
+        require(siblings.count(self.mixer) == 1, "missing or ambiguous mixer owner")
         modes, filters = [], []
         for sibling in siblings:
             if v(sibling, "AXRole") != "AXGroup":
@@ -185,7 +185,8 @@ class Fixture:
         require(len(modes) == 1 and [v(c, "AXValue") for c in modes[0]] == [0, 1, 0]
                 and all(matches(v(c, "AXDescription"), key) for c, key in zip(modes[0], labels)),
                 "need Mixer in Tracks view")
-        require(len(filters) == 1 and all(v(c, "AXValue") == 1 for c in filters[0]),
+        require(len(filters) == 1 and all(filters[0].count(c) == 1 and v(c, "AXValue") == 1
+                                          for c in filters[0]),
                 "need all Mixer type filters")
 
     def check_binding(self):
@@ -198,6 +199,9 @@ class Fixture:
 
     def selection(self):
         self.check_binding()
+        return self.read_selection()
+
+    def read_selection(self):
         flags = [self.ax.value(row, "AXSelected") for row in self.rows]
         require(all(f in (True, False) for f in flags), "unreadable selection")
         selected = tuple(i for i, flag in enumerate(flags) if flag)
@@ -244,11 +248,18 @@ class Fixture:
         item = path[-1]
         require(self.ax.value(item, "AXEnabled"), "Same-Colored not available")
         require(self.selection() == (seed,), "selection changed during menu lookup")
-        require(self.colour_menu_path() == path, "menu path changed before press")
-        # Matching titles and element identities can survive a menu refresh.
-        require(self.ax.value(item, "AXRole") == "AXMenuItem"
-                and self.ax.value(item, "AXEnabled") is True, "Same-Colored not available")
+
+        def check_command():
+            require(self.colour_menu_path() == path, "menu path changed before press")
+            require(self.ax.value(item, "AXRole") == "AXMenuItem"
+                    and self.ax.value(item, "AXEnabled") is True, "Same-Colored not available")
+
+        check_command()
         require(self.selection() == (seed,), "selection changed before press")
+        # The complete fixture scan can outlast the command. Recheck the path
+        # and then the seed on both surfaces without another inventory walk.
+        check_command()
+        require(self.read_selection() == (seed,), "selection changed before press")
         require(self.ax.perform(item, "AXPress") == 0, "Same-Colored not available")
         time.sleep(0.5)
 
