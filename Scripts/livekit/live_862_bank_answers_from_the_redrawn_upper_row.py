@@ -359,16 +359,27 @@ def same_requested_walk(observation):
         return False
     if len({start, middle, end}) != 3 or observation["held"] != [[middle], [end], [end]]:
         return False
-    # Probe rows may appear in step_windows. Compare the caller-requested redraws only.
+    # A single right press has at most one probe, immediately after its
+    # requested redraw. If the replay probes the same bank, compare the
+    # actual redraws too: different LCD rows can abbreviate the same names.
+    probes = {}
+
+    def matches(row, probe):
+        return probes.get(row, probe) == probe and right_probe_matches(row, probe)
+
     for move, initial, steps in [(first, start, [middle]), (second, middle, [end]), (double, start, [middle, end])]:
         if (move.get("state") != "A" or move.get("direction") != "right"
                 or move.get("window_before") != initial or move.get("window_after") != steps[-1]
-                or not verified_redraw(move, steps, probe_matches=right_probe_matches)):
+                or not verified_redraw(move, steps, probe_matches=matches)):
             return False
-    return True
+        if len(steps) == 1 and len(move["step_windows"]) > 1:
+            probes[steps[0]] = move["step_windows"][1]
+    return probes.get(middle, end) == end
 
 
 two_presses = {"moves": [right1, right2, count2], "held": [held, held_right2, held_count2]}
+if not same_requested_walk(two_presses):
+    stop_walk("right-count-2", "window_mismatch", started=True)
 skipped = {**count2, "requested_step_windows": [right2.get("window_after")] * 2}
 ev.falsifiable(
     "862/count-2-lands-where-two-single-presses-land",

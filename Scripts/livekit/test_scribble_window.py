@@ -436,6 +436,28 @@ class ScribbleWindowTests(unittest.TestCase):
                 self.assertEqual(self.replay(self.names), (False, False, "window_mismatch"))
                 self.assertEqual(self.presses, 7)
 
+    def test_repeated_probe_from_third_window_must_agree_before_return(self):
+        middle, end = self.rows[1:]
+        shifted = "".join(name + " " for name in self.names[17:25])
+        abbreviated = shifted.replace("AX00", "AX0").replace(" ", "  ")
+
+        def receipt(move, prefix, probe):
+            trace = prefix + ([end, end] if probe == end else [end, probe, end])
+            return dict(self.with_probe(move, trace), bank_steps_disambiguated=int(probe != end))
+
+        for single, double in [(end, shifted), (shifted, end), (shifted, abbreviated),
+                               (end, end), (shifted, shifted)]:
+            with self.subTest(single=single, double=double):
+                self.moves[1] = receipt(self.moves[1], [], single)
+                self.double = receipt(self.double, [middle], double)
+                result = self.replay(self.names)
+                if single == double:
+                    self.assertEqual(result[:2], (True, True))
+                    self.assertTrue(self.count_verified)
+                else:
+                    self.assertEqual(self.presses, 7)
+                    self.assertEqual(result, (False, False, "window_mismatch"))
+
     def test_count_claim_distinguishes_settlement_from_an_extra_step(self):
         middle, end = self.rows[1:]
         self.double.update(bank_steps_disambiguated=1, bank_presses_sent=5, upper_row_writes_observed=5,
