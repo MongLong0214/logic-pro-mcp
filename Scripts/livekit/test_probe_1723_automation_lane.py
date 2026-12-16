@@ -519,6 +519,28 @@ class ProbeTests(unittest.TestCase):
                 self.assertEqual(checks, trigger)
                 self.assertNotIn("make_points", ax.actions)
 
+    def test_visible_lane_description_must_stay_consistent(self):
+        for status, late in ((-25201, False), (-25204, False), (-25201, True)):
+            with self.subTest(status=status, late=late):
+                ax = self.fresh()
+                reads = 0
+
+                def read(item, key):
+                    nonlocal reads
+                    if "show_lanes" in ax.actions and (item, key) == ("fourth", "AXDescription"):
+                        reads += 1
+                        if not late or reads > 1:
+                            return {"status": status, "value": None}
+
+                ax.read_hook = read
+                if status == -25201 and not late:
+                    self.run_probe("create")
+                    self.assertIn("make_points", ax.actions)
+                else:
+                    with self.assertRaises(RuntimeError):
+                        self.run_probe("create")
+                    self.assertNotIn("make_points", ax.actions)
+
     def test_final_volume_read_cannot_authorize_a_replaced_lane(self):
         for change in ("parameter_box", "mode_box", "level_box", "clip", "fourth", "selection"):
             with self.subTest(change=change):

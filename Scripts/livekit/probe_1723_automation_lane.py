@@ -349,7 +349,7 @@ def probe(lang, project, scenario, out):
         current, lane = selected(converted=converted)
         require(ax.same(region, current) and ax.same(owner, lane), "Region changed")
         require(value(current, "AXDescription") == original_name
-                and value(lane, "AXDescription") == owner_title, "Region or track renamed")
+                and ax.value(lane, "AXDescription") == visible_description, "Region or track renamed")
         require(ax.same(find_header(owner_title), header), "Track header changed")
         controls = children(header)
         return [only((c for c in controls if value(c, "AXDescription") == labels[name]), name)
@@ -474,6 +474,12 @@ def probe(lang, project, scenario, out):
         require(len(headers) == len(children(rail)) == 4 and index == 3 and original_name, "Expected the four-track fixture")
         press(mix, labels["Show Automation"])
         region, owner = selected()
+        # Logic can reject AXDescription on the visible layout area.
+        # In that case the original header supplies the track name.
+        visible_description = ax.value(owner, "AXDescription")
+        require(visible_description == {"status": -25201, "value": None}
+                or (visible_description["status"] == cb.AX_SUCCESS
+                    and visible_description["value"] == owner_title), "Unexpected visible lane")
         require(ax.same(original, region) and value(region, "AXDescription") == original_name,
                 "Selected region changed while showing automation")
         out["same_region_element"] = True
