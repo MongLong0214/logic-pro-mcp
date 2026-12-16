@@ -1391,13 +1391,19 @@ enum ControlsViewBooleanParameterWriter {
             case .failure:
                 return .failure(.accessibilityReadFailed)
             }
-            if labels.count > 1, labels.contains(where: { normalizedLabel($0.value) == target }) {
-                return .failure(.rowLabelAmbiguous)
+            // rowLabels already removed one separator. A second one must
+            // never bind a control or hide a competing row for this target.
+            for label in labels {
+                if label.value == target {
+                    guard labels.count == 1 else { return .failure(.rowLabelAmbiguous) }
+                } else if label.value.hasSuffix(":"), normalizedLabel(label.value) == target {
+                    return .failure(.rowLabelAmbiguous)
+                }
             }
             let label = labels.count == 1 ? labels.first : nil
             sawMissingLabel = sawMissingLabel || labels.isEmpty
             sawAmbiguousLabel = sawAmbiguousLabel || labels.count > 1
-            let matches = label.map { normalizedLabel($0.value) == target } ?? false
+            let matches = label?.value == target
             if matches, cells.count != 1 { return .failure(.rowStructureInvalid) }
 
             // A stable value is still the wrong value if two rows point at

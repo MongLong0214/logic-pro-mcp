@@ -22,6 +22,46 @@ struct ControlsViewBooleanParameterWriterTests {
         #expect(resolved)
     }
 
+    @Test func repeatedSeparatorCannotBindTheCatalogCheckbox() {
+        for label in ["Limiter On::", "Limiter On : :"] {
+            let fixture = fixture(label: label, controlRoles: [kAXCheckBoxRole as String])
+            let result = ControlsViewBooleanParameterWriter.locate(
+                label: "Limiter On", in: fixture.window, runtime: fixture.runtime
+            )
+            guard case .refused = result else {
+                Issue.record("A repeated separator matched the catalog checkbox")
+                continue
+            }
+        }
+    }
+
+    @Test func malformedCompetitorStillBlocksAnOtherwiseUniqueCheckbox() {
+        let fixture = fixture(label: "Limiter On:", controlRoles: [kAXCheckBoxRole as String])
+        let builder = fixture.builder
+        let table = builder.element(101)
+        let row = builder.element(120)
+        let cell = builder.element(121)
+        let text = builder.element(122)
+        let checkbox = builder.element(123)
+        builder.setRole(row, kAXRowRole as String)
+        builder.setRole(cell, kAXCellRole as String)
+        builder.setRole(text, kAXStaticTextRole as String)
+        builder.setRole(checkbox, kAXCheckBoxRole as String)
+        builder.setAttribute(text, kAXValueAttribute as String, "Limiter On::")
+        builder.setChildren(cell, [text, checkbox])
+        builder.setChildren(row, [cell])
+        let rows = [builder.element(102), row]
+        builder.setChildren(table, rows)
+        builder.setAttribute(table, kAXRowsAttribute as String, rows)
+        let result = ControlsViewBooleanParameterWriter.locate(
+            label: "Limiter On", in: fixture.window, runtime: fixture.runtime
+        )
+        guard case .refused(.rowLabelAmbiguous) = result else {
+            Issue.record("A competing malformed row must keep the target ambiguous")
+            return
+        }
+    }
+
     @Test func rowWithTwoCandidateControlsRefusesWithoutTraversalOrder() {
         let fixture = fixture(
             label: "Limiter On",
