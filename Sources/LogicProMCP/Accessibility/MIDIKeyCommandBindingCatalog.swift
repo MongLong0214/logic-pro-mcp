@@ -206,7 +206,7 @@ struct MIDIKeyCommandBindingCatalog {
     static let entries: [Entry] = [
         Entry(
             operation: "transport.toggle_metronome",
-            commandName: "Toggle Metronome Click",
+            commandName: AXLocalePolicy.metronomeClickKeyCommandName.canonical,
             cc: 98,
             channel: 16,
             value: 127
@@ -260,30 +260,10 @@ struct MIDIKeyCommandBindingCatalog {
     static func searchQuery(for entry: Entry, locale: String?) -> String? {
         guard checkEntries.contains(entry), !entry.commandName.isEmpty else { return nil }
         let language = locale ?? "en-US"
-        if entries.contains(entry) { return metronomeSearchNames[language] }
+        if entries.contains(entry) { return AXLocalePolicy.metronomeSearchNames[language] }
         return (queries + regionQueries).first { $0.operation == entry.operation }?.names[language]
     }
 
-    private static let metronomeSearchNames: [String: String] = [
-        "en-US": "Toggle Metronome Click",
-        "ko-KR": "토글 메트로놈 클릭",
-        "ja-JP": "メトロノームクリックを切り替え",
-        "de-DE": "Metronom-Klick ein/aus",
-        "es-ES": "Activar/desactivar Sonido del metrónomo",
-        "fr-FR": "Activer/Désactiver Clic du métronome",
-        "it-IT": "Attiva/disattiva Clic metronomo",
-        "pt-BR": "Alternar Clique do metrônomo",
-        "zh-CN": "开关节拍器咔嗒声",
-        "zh-TW": "切換 節拍器卡嗒聲",
-        "de": "Metronom-Klick ein/aus",
-        "en": "Toggle Metronome Click",
-        "es": "Activar/desactivar Sonido del metrónomo",
-        "fr": "Activer/Désactiver Clic du métronome",
-        "it": "Attiva/disattiva Clic metronomo",
-        "ja": "メトロノームクリックを切り替え",
-        "ko": "토글 메트로놈 클릭",
-        "pt": "Alternar Clique do metrônomo",
-    ]
 
     static func disagreements(with mapping: [String: UInt8]) -> [String] {
         checkEntries.compactMap { entry in

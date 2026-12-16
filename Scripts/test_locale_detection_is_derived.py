@@ -14,6 +14,7 @@ import os
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(HERE)
@@ -38,6 +39,21 @@ def _source():
 class TheGuardReadsTheRealTable(unittest.TestCase):
     def test_the_committed_table_passes(self):
         self.assertEqual(guard.check(_source(), canon), [])
+
+    def test_new_or_missing_bundle_language_fails_even_with_unchanged_titles(self):
+        manifest = canon.load_manifest()
+        locales = manifest["sources"]["strings"]["locales"]
+        for changed in (locales + ["nl"], [x for x in locales if x != "zh_TW"], []):
+            with self.subTest(changed=changed), mock.patch.object(canon, "load_manifest", return_value=manifest):
+                manifest["sources"]["strings"]["locales"] = changed
+                self.assertTrue(any("lproj" in x for x in guard.check(_source(), canon)))
+
+    def test_missing_duplicate_or_unknown_supported_locale_is_refused(self):
+        locales = list(guard.LOCALE_OF)
+        for changed in (locales[:-1], locales + [locales[0]], locales + ["nl-NL"]):
+            with self.subTest(changed=changed), mock.patch.object(
+                    guard, "supported_locales", return_value=changed, create=True):
+                self.assertTrue(any("supported_locales" in x for x in guard.check(_source(), canon)))
 
     def test_it_parses_every_locale_logic_ships(self):
         table = guard.parse_table(_source())

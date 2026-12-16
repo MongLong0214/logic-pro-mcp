@@ -8,6 +8,26 @@ import Foundation
 /// no stable non-localized AX handle, and keep State A gated by independent
 /// readback on write paths.
 enum AXLocalePolicy {
+    /// Control-Shift-E as recorded by Logic's Learn under the two-set Korean input source.
+    /// This is a diagnostic example, independent of the language of Logic's menus.
+    static let koreanTwoSetControlShiftE = "⌃⇧ㄷ"
+
+    /// File, Edit and Track menu-bar titles from Logic.framework's three #mti rows.
+    /// The locale detection guard checks every title against the pinned bundle.
+    /// Locale detection alone does not qualify a language for a write.
+    static let topLevelMenuTitlesByLocale: [(locale: String, titles: Set<String>)] = [
+        ("en-US", ["File", "Edit", "Track"]),                       // en.lproj
+        ("ko-KR", ["파일", "편집", "트랙"]),                            // ko.lproj
+        ("ja-JP", ["ファイル", "編集", "トラック"]),                       // ja.lproj
+        ("de-DE", ["Ablage", "Bearbeiten", "Spur"]),                // de.lproj
+        ("es-ES", ["Archivo", "Edición", "Pista"]),                 // es.lproj
+        ("fr-FR", ["Fichier", "Édition", "Piste"]),                 // fr.lproj
+        ("it-IT", ["File", "Modifica", "Traccia"]),                 // it.lproj
+        ("pt-BR", ["Arquivo", "Editar", "Pista"]),                  // pt.lproj
+        ("zh-CN", ["文件", "编辑", "轨道"]),                            // zh_CN.lproj
+        ("zh-TW", ["檔案", "編輯", "音軌"]),                            // zh_TW.lproj
+    ]
+
     /// The Logic release `docs/locale/ui-labels.json` is judged against, declared HERE and nowhere else.
     ///
     /// Every measurement in the ledger names the version and build of the Logic it was read on, taken
@@ -553,8 +573,8 @@ enum AXLocalePolicy {
 
     static let newProjectMenuItem = LabelSet(
         canonical: "New",
-        variants: ["신규", "新規", "Neu", "Nuevo", "Nouveau", "Nuovo", "Novo", "新建", "新增"],
-        rationale: "Reveals the New Project chooser, or creates the project directly where Logic skips it. German read 2026-09-12 by aligning the en-US and de-DE navigation-free censuses of that day (#876): 1986 aligned pairs with 13 base and 2 target rows unplaced, and this label's string was read off a de-DE element whose AX role its own name requires."
+        variants: ["신규", "新規", "Neu", "Nuevo", "Nouveau", "Nuovo", "Novo", "新建", "新增", "Nueva"],
+        rationale: "The Spanish File menu title comes from the arrange menu census. Reveals the New Project chooser, or creates the project directly where Logic skips it. German read 2026-09-12 by aligning the en-US and de-DE navigation-free censuses of that day (#876): 1986 aligned pairs with 13 base and 2 target rows unplaced, and this label's string was read off a de-DE element whose AX role its own name requires."
             + " Extended on 2026-09-16 to every locale Logic ships by reading the row Apple keys this control, keyed `#mti` in Apple's own namespace; the strings this label already carried are each one of that row's own values, so nothing measured was dropped and nothing was typed. Checked offline by Scripts/check-labelsets-are-derived.py.",
         derivedFrom: "logic-canon://strings/Contents%2FFrameworks%2FLogic.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/en/New%23mti#value"
     )
@@ -929,8 +949,8 @@ enum AXLocalePolicy {
 
     static let sortTracksByMIDIChannelMenuItem = LabelSet(
         canonical: "MIDI 채널",
-        variants: ["MIDI Channel", "MIDI Channels", "MIDIチャンネル", "MIDI-Kanäle", "Canales MIDI", "Canaux MIDI", "Canali MIDI", "Canais de MIDI", "MIDI 通道", "MIDI 聲道"],
-        rationale: "Measured 2026-09-02 on Korean Logic Pro 12.3 as a Track > Sort Tracks By leaf; no other locale is measured."
+        variants: ["MIDI Channel", "MIDI Channels", "MIDIチャンネル", "MIDI-Kanäle", "Canales MIDI", "Canaux MIDI", "Canali MIDI", "Canais de MIDI", "MIDI 通道", "MIDI 聲道", "MIDI-Kanal", "Canal MIDI", "Canale MIDI", "Canal de MIDI"],
+        rationale: "Measured 2026-09-02 on Korean Logic Pro 12.3 as a Track > Sort Tracks By leaf. The arrange menu census also records singular sort titles in German, Spanish, French, Italian and Brazilian Portuguese."
             + " Extended on 2026-09-16 to every locale Logic ships by reading the row Apple keys this control, keyed `#mti` in Apple's own namespace; the strings this label already carried are each one of that row's own values, so nothing measured was dropped and nothing was typed. Checked offline by Scripts/check-labelsets-are-derived.py. The singular English sort leaf was independently read in the en-US arrange-menu censuses and reconfirmed live 2026-10-09; the plural derived value remains retained.",
         derivedFrom: "logic-canon://strings/Contents%2FFrameworks%2FLogic.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/en/MIDI%20Channels%23mti#value"
     )
@@ -953,8 +973,8 @@ enum AXLocalePolicy {
 
     static let sortTracksByInstrumentNameMenuItem = LabelSet(
         canonical: "악기 이름",
-        variants: ["Instrument Name", "Instrument Names", "音源名", "Instrumentennamen", "Nombres de instrumento", "Noms des instruments", "nomi strumenti", "Nomes dos Instrumentos", "乐器名称", "樂器名稱"],
-        rationale: "Measured 2026-09-02 on Korean Logic Pro 12.3 as a Track > Sort Tracks By leaf; no other locale is measured."
+        variants: ["Instrument Name", "Instrument Names", "音源名", "Instrumentennamen", "Nombres de instrumento", "Noms des instruments", "nomi strumenti", "Nomes dos Instrumentos", "乐器名称", "樂器名稱", "Instrumentname", "Nombre de instrumento", "Nom d’instrument", "Nome strumento", "Nome do instrumento"],
+        rationale: "Measured 2026-09-02 on Korean Logic Pro 12.3 as a Track > Sort Tracks By leaf. The arrange menu census also records singular sort titles in German, Spanish, French, Italian and Brazilian Portuguese."
             + " Extended on 2026-09-16 to every locale Logic ships by reading the row Apple keys this control, keyed `#acc` in Apple's own namespace; the strings this label already carried are each one of that row's own values, so nothing measured was dropped and nothing was typed. Checked offline by Scripts/check-labelsets-are-derived.py. The singular English sort leaf was independently read in the en-US arrange-menu censuses and reconfirmed live 2026-10-09; the plural derived value remains retained.",
         derivedFrom: "logic-canon://strings/Contents%2FFrameworks%2FLogic.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/en/Instrument%20Names%23acc#value"
     )
@@ -1947,8 +1967,8 @@ enum AXLocalePolicy {
 
     static let saveConfirmationButton = LabelSet(
         canonical: "Save",
-        variants: ["저장", "OK", "확인"],
-        rationale: "Retained scoped Save As commit-button family (exact match): Save/OK are alternatives on the structurally classified panel, and file existence verifies the result. Neither an unrelated Save/OK row among the corpus candidates nor the panel-window title establishes both button providers. No additional locale member or derivability claim is made."
+        variants: ["저장", "OK", "확인", "Sichern", "Guardar", "Enregistrer", "Salva", "Salvar", "保存", "儲存"],
+        rationale: "Exact commit-button titles read from the OKButton under the save-panel window in each project lifecycle census. Retain OK alternatives for compatibility. The caller requires a structurally classified panel and one matching button, then verifies the file."
     )
 
     /// The channel configurations a stock plug-in can be inserted as, in the order tried.
@@ -2542,10 +2562,17 @@ enum AXLocalePolicy {
     // --- Plugin Setting popup locator (read-only, `.contains`) ---
 
     static let settingPopupValue = LabelSet(
-        canonical: "Preset",
-        variants: ["프리셋", "Default", "기본"],
-        rationale: "Retained case-sensitive substrings of the plug-in AXPopUpButton VALUE, which can be an arbitrary preset name; read-only locator. A Setting control title or an unrelated Default/Preset row is not authority for those names. The four existing fragments remain compatibility, not a claim of localized preset-name completeness."
+        canonical: "Default Preset",
+        variants: ["기본 프리셋", "デフォルトプリセット", "Standard-Preset", "Preajuste por omisión", "Préréglage par défaut", "Preset di default", "Pré-ajuste Padrão", "默认预置", "預設組"],
+        rationale: "The Compressor header AXPopUpButton value in English and Korean matches the Default Preset row in Logic.framework. Use whole shipped values for the other languages. Arbitrary user preset names are outside this evidence.",
+        derivedFrom: "logic-canon://strings/Contents%2FFrameworks%2FLogic.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/en/Default%20Preset#value"
     )
+
+    static func matchesSettingPopupValue(_ value: String) -> Bool {
+        // Preserve only the original case-sensitive substring tolerances.
+        settingPopupValue.labels.contains(value)
+            || ["Preset", "프리셋", "Default", "기본"].contains { value.contains($0) }
+    }
 
     // MARK: - Read-only heuristic token bags (Phase 3, issue #60)
     //
@@ -2869,14 +2896,14 @@ enum AXLocalePolicy {
         derivedFrom: "logic-canon://strings/Contents%2FFrameworks%2FLogic.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/en/Bus#value"
     )
     static let mixerTypeFilterInput = LabelSet(
-        canonical: "Input", variants: ["입력", "Entrada", "Entrée", "Ingresso", "输入", "輸入"],
-        rationale: "Mixer-own input type-filter checkbox; the mix-specific Input row, not a channel-strip slot.",
-        derivedFrom: "logic-canon://strings/Contents%2FFrameworks%2FLogic.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/en/Input%23mix#value"
+        canonical: "Input", variants: ["입력", "入力", "Eingang", "Entrada", "Entrée", "Ingresso", "输入", "輸入"],
+        rationale: "Mixer Input filter checkbox description from the channel type selector.",
+        derivedFrom: "logic-canon://strings/Contents%2FFrameworks%2FMAMixer.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/en/Input#value"
     )
     static let mixerTypeFilterOutput = LabelSet(
-        canonical: "Output", variants: ["출력", "Salida", "Sortie", "Uscita", "Saída", "输出", "輸出"],
-        rationale: "Mixer-own output type-filter checkbox; the mix-specific Output row, not a channel-strip slot.",
-        derivedFrom: "logic-canon://strings/Contents%2FFrameworks%2FLogic.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/en/Output%23mix#value"
+        canonical: "Output", variants: ["출력", "出力", "Ausgang", "Salida", "Sortie", "Uscita", "Saída", "输出", "輸出"],
+        rationale: "Mixer Output filter checkbox description from the channel type selector.",
+        derivedFrom: "logic-canon://strings/Contents%2FFrameworks%2FMAMixer.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/en/Output#value"
     )
     static let mixerTypeFilterMasterVCA = LabelSet(
         canonical: "Master/VCA", variants: ["마스터/VCA", "マスター/VCA", "Maestro/VCA", "Maître/VCA", "主轨道/VCA", "主聲道/VCA"],
@@ -3066,10 +3093,9 @@ enum AXLocalePolicy {
     /// as a title readback.
     static let pluginWindowEditorViewMenuItem = LabelSet(
         canonical: "Editor",
-        variants: ["편집기", "エディタ", "Éditeur", "编辑器", "編輯器"],
-        rationale: "Measured live on 2026-09-02 in Compressor's scoped View menu; paired evidence for Controls/컨트롤."
-            + " Extended on 2026-09-16 to every locale Logic ships by reading the row Apple keys this control, keyed `#acc` in Apple's own namespace; the strings this label already carried are each one of that row's own values, so nothing measured was dropped and nothing was typed. Checked offline by Scripts/check-labelsets-are-derived.py.",
-        derivedFrom: "logic-canon://strings/Contents%2FFrameworks%2FLogic.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/en/Editor%23acc#value"
+        variants: ["편집기", "エディタ", "Éditeur", "编辑器", "編輯程式"],
+        rationale: "Restore Editor through the plug-in View menu. Its title differs from the generic accessibility label in Traditional Chinese.",
+        derivedFrom: "logic-canon://strings/Contents%2FFrameworks%2FMAToolKit.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/en/PluginWindow_Editor#value"
     )
 
     /// #405: the "Smart Controls" toggle in a Drummer track's docked Smart Controls
@@ -4507,4 +4533,58 @@ extension AXLocalePolicy {
         "1/8T": quantizeGridEighthTriplet,
         "1/16T": quantizeGridSixteenthTriplet,
     ]
+}
+
+extension AXLocalePolicy {
+    /// Only classify titles from the input popup. The checked root and
+    /// submenu relationship are verified by the routing reader.
+    enum InputMenu {
+        static func isNoInput(_ title: String) -> Bool {
+            noInputMenuLabel.matches(title, mode: .exact)
+        }
+    }
+
+    static func matchesMenuBarItem(
+        _ labels: LabelSet, role: String, title: @autoclosure () throws -> String
+    ) rethrows -> Bool {
+        guard role == kAXMenuBarItemRole as String else { return false }
+        return try labels.matches(title(), mode: .exact)
+    }
+
+    static let inputPrefix = mixerTypeFilterInput.canonical + " "
+    static let auxiliaryPrefix = mixerTypeFilterAux.canonical + " "
+    static let deletePrefix = markerListDeleteMenuItem.canonical + " "
+    static let tempoUnitSuffix = " bpm"
+    static let legacyMuteTitle = "M"
+    static let legacySoloTitle = "S"
+    static let pluginNoteTitle = "Note"
+
+    // Preserve exact menu spellings and singleton checks for routing writes.
+    static func isOnlyPostFader(_ checks: [String]?) -> Bool {
+        guard let checks else { return false }
+        return checks.count == 1 && postFaderTitles.contains(checks[0])
+    }
+
+    static let noSendTitles: Set<String> = ["No Send", "센드 없음"]
+    static let postPanTitles: Set<String> = ["Post Pan", "포스트 패닝"]
+    static let preFaderTitles: Set<String> = ["Pre Fader", "프리 페이더"]
+    static let postFaderTitles: Set<String> = ["Post Fader", "포스트 페이더"]
+    static let independentPanTitles: Set<String> = ["Independent Pan", "독립 패닝"]
+    // Use the same ordered compositions the command-name policy verifies.
+    // A language alone cannot choose between the two Chinese scripts.
+    static let metronomeSearchNames: [String: String] = {
+        let locales = ["en-US", "ko-KR", "ja-JP", "de-DE", "es-ES",
+                       "fr-FR", "it-IT", "pt-BR", "zh-CN", "zh-TW"]
+        let command = metronomeClickKeyCommandName
+        let titles = [command.canonical] + command.variants
+        guard titles.count == locales.count else { return [:] }
+        var names = [String: String]()
+        for (locale, title) in zip(locales, titles) {
+            names[locale] = title
+            if !locale.hasPrefix("zh-") {
+                names[String(locale.prefix(2))] = title
+            }
+        }
+        return names
+    }()
 }

@@ -1031,9 +1031,9 @@ extension AccessibilityChannel {
               let checks = sendMenuNonRoutingChecks(in: root, runtime: runtime) else { return nil }
         func mode(_ title: String) -> SendMode? {
             switch title {
-            case "Post Pan", "포스트 패닝": .postPan
-            case "Post Fader", "포스트 페이더": .postFader
-            case "Pre Fader", "프리 페이더": .preFader
+            case let value where AXLocalePolicy.postPanTitles.contains(value): .postPan
+            case let value where AXLocalePolicy.postFaderTitles.contains(value): .postFader
+            case let value where AXLocalePolicy.preFaderTitles.contains(value): .preFader
             default: nil
             }
         }
@@ -1056,7 +1056,7 @@ extension AccessibilityChannel {
             rows[kind] = item
             if checked { selected.append(kind) }
         }
-        let independent = items.filter { ["Independent Pan", "독립 패닝"].contains($0.title) }
+        let independent = items.filter { AXLocalePolicy.independentPanTitles.contains($0.title) }
         guard rows.count == SendMode.allCases.count, selected.count == 1,
               independent.count == 1, !independent[0].hasSubmenu, let panned = mark(independent[0]) else { return nil }
         let known = Set(rows.values.map(\.title) + [independent[0].title])
@@ -1112,7 +1112,7 @@ extension AccessibilityChannel {
     /// not an assignment reader: the public checked-input capability remains bus-only.
     static func hasCheckedNoInputMenu(in root: AXUIElement, runtime: AXHelpers.Runtime) -> Bool {
         guard let roots = titledMenuItems(of: root, runtime: runtime) else { return false }
-        let neutral = roots.filter { AXLocalePolicy.noInputMenuLabel.matches($0.title, mode: .exact) }
+        let neutral = roots.filter { AXLocalePolicy.InputMenu.isNoInput($0.title) }
         guard neutral.count == 1, let item = neutral.first, !item.hasSubmenu else { return false }
         func mark(_ element: AXUIElement) -> String? {
             let read: Result<AnyObject?, AXHelpers.AXStatusError> =

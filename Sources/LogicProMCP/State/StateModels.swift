@@ -267,7 +267,7 @@ struct StripTypeLabelObservation: Sendable, Codable, Equatable {
 
     /// Only the measured EN fixed Aux form is classified; other labels stay observations.
     var observesAux: Bool {
-        guard label.hasPrefix("Aux ") else { return false }
+        guard label.hasPrefix(AXLocalePolicy.auxiliaryPrefix) else { return false }
         let suffix = label.utf8.dropFirst(4)
         return suffix.first.map { (49...57).contains($0) } == true
             && suffix.allSatisfy { (48...57).contains($0) }
