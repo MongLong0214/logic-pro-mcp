@@ -969,14 +969,23 @@ class DriverTests(unittest.TestCase):
         job.recover_private_save.assert_not_called()
 
     def test_interrupted_first_save_resumes_only_the_bound_private_folder(self):
+        uri = "file:///fixture.logicx"
+        for windows in ([11, 22], [11, 22, 33]):
+            with self.subTest(windows=windows):
+                self.setUp()
+                self._resume_private_save(windows, uri)
+
+    def _resume_private_save(self, windows, uri):
         job = self.job
-        job.owned, job.document, job.existing = 22, None, []
+        job.owned, job.document, job.existing = 22, None, windows[2:]
+        job.initial_documents = [(33, uri)]
         job.pending_save = (11, 22, 44)
         job.active = Mock()
-        job.ax.elements.return_value = dict(status=0, elements=[11, 22])
+        job.ax.elements.return_value = dict(status=0, elements=windows)
         attrs = {(11, "Subrole"): "AXDialog", (11, "Modal"): 1, (11, "Identifier"): "save-panel",
                  (22, "Main"): 0, (22, "Title"): "무제 7 - 트랙", (44, "Value"): str(job.root),
-                 (55, "URL"): job.root.as_uri(), (44, "Focused"): 1}
+                 (55, "URL"): job.root.as_uri(), (44, "Focused"): 1,
+                 (33, "Main"): 0, (33, "Modal"): 0, (33, "Document"): uri}
         job.value = lambda w, k: attrs.get((w, k), {"Role": "AXWindow", "Subrole": "AXStandardWindow"}.get(k))
         job.one = lambda window, role, **kw: 44 if role == "TextField" else 55
         job.find = Mock(return_value=[])

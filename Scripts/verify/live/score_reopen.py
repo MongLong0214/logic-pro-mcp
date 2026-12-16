@@ -1162,8 +1162,9 @@ class Qualification(Host):
     def recover_private_save(self):
         """Resume only a verified first-save folder entry interrupted before Return."""
         panel, owner, field = self.pending_save
+        # modal_owner already admits only the unchanged fixture behind the project.
         self.modal_owner(panel)
-        check(len(self.inventory()) == 2 and self.ax.same(owner, self.owned)
+        check(self.ax.same(owner, self.owned)
               and self.untitled(owner) and self.value(panel, "Identifier") == "save-panel"
               and self.ax.same(field, self.one(panel, "TextField", ident="PathTextField"))
               and self.value(field, "Value").rstrip("/") == str(self.root)
