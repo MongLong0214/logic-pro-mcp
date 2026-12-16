@@ -191,7 +191,7 @@ enum RoutingGraphPublication {
                         if let ports = checkedInput?.ports {
                             let inputID = "input_physical_" + ports.map { String($0) }.joined(separator: "_")
                             nodesByID[inputID] = RoutingNode(id: inputID, kind: .input,
-                                displayName: "Input " + ports.map { String($0) }.joined(separator: "-"),
+                                displayName: AXLocalePolicy.inputPrefix + ports.map { String($0) }.joined(separator: "-"),
                                 busNumber: nil, targetRef: nil)
                             edges.append(RoutingEdge(kind: .inputAssignment, source: inputID,
                                 destination: reference.rawValue, send: nil, provenance: .axInputMenuCheckmark))

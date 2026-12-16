@@ -1223,7 +1223,7 @@ enum EventListReadbackCollector {
         runtime: AXHelpers.Runtime
     ) -> RawCell {
         switch title {
-        case "Position", "Length/Info":
+        case AXLocalePolicy.eventListColumnPosition.canonical, AXLocalePolicy.eventListColumnLengthInfo.canonical:
             let description = AXHelpers.getDescription(child, runtime: runtime)
             return RawCell(
                 valueDescription: description,

@@ -266,10 +266,10 @@ extension AXLogicProElements {
         // Preserve the ordinary reader's historical ID-first behavior. Request acquisition
         // uses the same candidate walk below with per-read cancellation checks instead.
         if let mixer = AXHelpers.findDescendant(
-            of: window, role: kAXGroupRole, identifier: "Mixer", runtime: runtime.ax
+            of: window, role: kAXGroupRole, identifier: AXLocalePolicy.controlBarMixerToggle.canonical, runtime: runtime.ax
         ) { return .found(mixer) }
         if let mixer = AXHelpers.findDescendant(
-            of: window, role: kAXScrollAreaRole, identifier: "Mixer", runtime: runtime.ax
+            of: window, role: kAXScrollAreaRole, identifier: AXLocalePolicy.controlBarMixerToggle.canonical, runtime: runtime.ax
         ) { return .found(mixer) }
         return (try? mixerPopulationAreaLookup(in: window, runtime: runtime))?.lookup ?? .childrenUnread
     }
@@ -709,7 +709,7 @@ extension AXLogicProElements {
             }
         } else { observedChildren = childrenIfRead(element, runtime: runtime) }
         if let observedChildren { observingExposure?.observeChildren(element: element, children: observedChildren) }
-        let canBeEmptyLegacyMixer = identifier == "Mixer"
+        let canBeEmptyLegacyMixer = identifier == AXLocalePolicy.controlBarMixerToggle.canonical
             && (role == (kAXGroupRole as String) || role == (kAXScrollAreaRole as String))
         // Help only excludes Inspector context; it cannot identify a Mixer. If it
         // is unavailable, conservatively census every descendant instead: that
@@ -807,7 +807,7 @@ extension AXLogicProElements {
             || AXLocalePolicy.mixerInspectorContext.containsAny(in: text)
         let isMixerContainer = leafConstraint == .none && !isInspector
             && hasMixerName && isMixerContainerRole(role)
-        let legacyRole = leafConstraint == .none && !isInspector && identifier == "Mixer"
+        let legacyRole = leafConstraint == .none && !isInspector && identifier == AXLocalePolicy.controlBarMixerToggle.canonical
             && (role == (kAXGroupRole as String) || role == (kAXScrollAreaRole as String)) ? role : nil
         // Performed Help retains its original post-Help deciding census. A
         // failed earlier read is not renewed by a later successful one.

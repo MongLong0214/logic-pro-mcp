@@ -170,12 +170,12 @@ extension AccessibilityChannel {
         // differently, and `issue255CountInMatchesLogic123ControlBarTitle` caught it.
         let controlBarMapping: [String: (labels: AXLocalePolicy.LabelSet,
                                          reportAs: String, desired: Bool?)] = [
-            "Cycle":      (AXLocalePolicy.transportCycleControl,     "Cycle",     nil),
+            AXLocalePolicy.cycleRangeLabel.canonical:      (AXLocalePolicy.transportCycleControl,     AXLocalePolicy.cycleRangeLabel.canonical,     nil),
             "Metronome":  (AXLocalePolicy.transportMetronomeControl, "Metronome", nil),
-            "CountIn":    (AXLocalePolicy.transportCountInControl,   "Count In",  nil),
+            "CountIn":    (AXLocalePolicy.transportCountInControl,   AXLocalePolicy.transportCountInControl.canonical,  nil),
             "Play":       (AXLocalePolicy.transportPlayControl,      "Play",      true),
             "Stop":       (AXLocalePolicy.transportPlayControl,      "Play",      false),
-            "Record":     (AXLocalePolicy.transportRecordControl,    "Record",    true),
+            AXLocalePolicy.transportRecordControl.canonical:     (AXLocalePolicy.transportRecordControl,    AXLocalePolicy.transportRecordControl.canonical,    true),
         ]
         // Stop semantics: clear Record too (else recording continues even after Play=false).
         // Avoids regression where stop() during recording leaves track in armed-record loop.
@@ -183,7 +183,7 @@ extension AccessibilityChannel {
         if name == "Stop" {
             let result = AccessibilityChannel.setControlBarCheckboxValue(
                 labels: AXLocalePolicy.transportRecordControl,
-                reportAs: "Record",
+                reportAs: AXLocalePolicy.transportRecordControl.canonical,
                 desired: false,
                 runtime: runtime,
                 mouseRuntime: mouseRuntime
@@ -2208,11 +2208,6 @@ extension AccessibilityChannel {
                 -- Locale selection is a read-only path-resolution step. It
                 -- deliberately performs no click, so an AX error cannot turn a
                 -- Korean attempt into a second English menu actuation.
-                -- #519: bar/item/leaf names are resolved from AXLocalePolicy's LabelSets
-                -- (canonical "Navigate"/"Go To"/"Position…", KO variants
-                -- "탐색"/"이동"/"위치…") instead of a hard-coded EN/KO literal pair — see
-                -- AppleScriptMenuResolution for why, and knownGoToPositionDialogTitle
-                -- above for the separate (already-tracked) dialog-title locale table.
                 try
                     \(navigateBarResolution)
                     \(goToItemResolution)
@@ -3575,7 +3570,7 @@ extension AccessibilityChannel {
                 hint: "Autopunch toggle terminated because a unique readable mode checkbox was not "
                     + "found directly in Logic Pro's Control Bar.",
                 extras: [
-                    "button": "Autopunch",
+                    "button": AXLocalePolicy.transportAutopunchControl.canonical,
                     "operation": "transport.toggle_autopunch",
                     "control_bar_present": controlBar != nil,
                     "control_bar_checkboxes": controlBar.map {
@@ -3600,7 +3595,7 @@ extension AccessibilityChannel {
                 error: .axWriteFailed,
                 hint: "AXPress failed on Control Bar Autopunch",
                 extras: [
-                    "button": "Autopunch",
+                    "button": AXLocalePolicy.transportAutopunchControl.canonical,
                     "operation": "transport.toggle_autopunch",
                     "action": "axpress",
                     "safe_to_retry": true
@@ -3618,7 +3613,7 @@ extension AccessibilityChannel {
         }
 
         var extras: [String: Any] = [
-            "button": "Autopunch",
+            "button": AXLocalePolicy.transportAutopunchControl.canonical,
             "control": AXLocalePolicy.transportAutopunchControl.canonical,
             "operation": "transport.toggle_autopunch",
             "action": "axpress",

@@ -1,0 +1,45 @@
+{
+  "host": {
+    "app": "Logic Pro",
+    "version": "13.0",
+    "build": "7801",
+    "locale": "en-US",
+    "os": "macOS 26.3 (25D125)"
+  },
+  "application": {
+    "newProjectMenuItem": {"path": ["fileMenuBar", "newProjectMenuItem"], "counts": [1, 1], "unique": true},
+    "exportMenuItem": {"path": ["fileMenuBar", "exportMenuItem"], "counts": [1, 1], "unique": true},
+    "importMenuItem": {"path": ["fileMenuBar", "importMenuItem"], "counts": [1, 1], "unique": true},
+    "editMenuBar": {"path": ["editMenuBar"], "counts": [1], "unique": true},
+    "sortTracksByAudioChannelMenuItem": {"path": ["trackMenuBar", "sortTracksByMenuItem", "sortTracksByAudioChannelMenuItem"], "counts": [1, 1, 1], "unique": true},
+    "navigateMenuBar": {"path": ["navigateMenuBar"], "counts": [1], "unique": true},
+    "trackMenuBar": {"path": ["trackMenuBar"], "counts": [1], "unique": true},
+    "viewMenuBar": {"path": ["viewMenuBar"], "counts": [1], "unique": true},
+    "goToMenuItem": {"path": ["navigateMenuBar", "goToMenuItem"], "counts": [1, 1], "unique": true},
+    "moveMenuItem": {"path": ["editMenuBar", "moveMenuItem"], "counts": [1, 1], "unique": true},
+    "deleteTrackMenuItem": {"path": ["trackMenuBar", "deleteTrackMenuItem"], "counts": [1, 1], "unique": true},
+    "controlSurfaceSetupMenuItem": {"path": ["applicationMenuBarItem", "controlSurfacesMenuItem", "controlSurfaceSetupMenuItem"], "counts": [1, 1, 1], "unique": true},
+    "controlSurfaceSettingsMenuItem": {"path": ["applicationMenuBarItem", "controlSurfacesMenuItem", "controlSurfaceSettingsMenuItem"], "counts": [1, 1, 1], "unique": true},
+    "sortTracksByCreationDateMenuItem": {"path": ["trackMenuBar", "sortTracksByMenuItem", "sortTracksByCreationDateMenuItem"], "counts": [1, 1, 1], "unique": true},
+    "sortTracksByInstrumentNameMenuItem": {"path": ["trackMenuBar", "sortTracksByMenuItem", "sortTracksByInstrumentNameMenuItem"], "counts": [1, 1, 1], "unique": true},
+    "sortTracksByMIDIChannelMenuItem": {"path": ["trackMenuBar", "sortTracksByMenuItem", "sortTracksByMIDIChannelMenuItem"], "counts": [1, 1, 1], "unique": true},
+    "sortTracksByOutputChannelMenuItem": {"path": ["trackMenuBar", "sortTracksByMenuItem", "sortTracksByOutputChannelMenuItem"], "counts": [1, 1, 1], "unique": true}
+  },
+  "mixer": {
+    "sliderVolumeHint": {"indices": [5], "unique": true},
+    "sliderPanHint": {"indices": [8], "unique": true},
+    "mixerScrollToOutputsMenuItem": {"status": 0, "counts": [1, 1]},
+    "noInputMenuLabel": {"matches": ["No Input"], "unique": true, "open_status": -25204, "cancel_status": 0}
+  },
+  "census": [
+    {"role": "AXMenuButton", "description": "view", "path": "AXWindow[Compressor]/AXMenuButton", "surface": "plugin.window"},
+    {"role": "AXMenuItem", "title": "Controls", "path": "AXWindow[Compressor]/AXMenuButton/AXMenu/AXMenuItem", "surface": "plugin.window"},
+    {"role": "AXMenuItem", "title": "Editor", "path": "AXWindow[Compressor]/AXMenuButton/AXMenu/AXMenuItem", "surface": "plugin.window"}
+  ],
+  "view_menus": [
+    ["Controls", "Editor", "", "50%", "75%", "100%", "125%", "150%", "175%", "200%", "", "100%"],
+    ["Controls", "Editor", ""]
+  ],
+  "editor_closed": true,
+  "view_restored": true
+}

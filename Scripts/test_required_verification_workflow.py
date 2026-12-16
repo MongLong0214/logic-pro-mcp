@@ -146,6 +146,7 @@ def workflow_problems(workflow):
         "Scripts/test_new_labelsets_name_a_row.py",
         "Scripts/test_release_verify_candidate.py",
         "Scripts/test_locale_detection_is_derived.py",
+        "Scripts/test_locale_policy_coverage.py",
     ):
         if command not in canon:
             problems.append(f"canon-locales does not run {command}")
@@ -475,7 +476,7 @@ class RequiredVerificationWorkflow(unittest.TestCase):
         canon = step_script(workflow, "canon-locales",
                             "Verify pinned Apple corpus, citations and every declared locale")
         fan_in = step_script(workflow, "build", "Product validation must pass")
-        source = read("Sources/LogicProMCP/Accessibility/AXLogicProElements+Menu.swift")
+        source = read("Sources/LogicProMCP/Accessibility/AXLocalePolicy.swift")
         mutations = {
             "wrong_translation": ('"Ablage", "Bearbeiten", "Spur"',
                                   '"Datei", "Bearbeiten", "Spur"'),
@@ -650,6 +651,9 @@ class RequiredVerificationWorkflow(unittest.TestCase):
             script = root / "Scripts/check-locale-policy-coverage.py"
             script.parent.mkdir()
             shutil.copy2(os.path.join(REPO, "Scripts/check-locale-policy-coverage.py"), script)
+            ledger = root / "docs/locale/ui-labels.json"
+            ledger.parent.mkdir(parents=True)
+            shutil.copy2(os.path.join(REPO, "docs/locale/ui-labels.json"), ledger)
             policy = root / "Sources/LogicProMCP/Accessibility/AXLocalePolicy.swift"
             policy.parent.mkdir(parents=True)
             policy.write_text(source)

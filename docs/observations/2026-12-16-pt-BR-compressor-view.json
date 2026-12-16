@@ -1,0 +1,46 @@
+{
+  "schema": 3,
+  "id": "2026-12-16-pt-BR-compressor-view",
+  "date": "2026-12-16",
+  "subject": "Localized Compressor View menu",
+  "question": "Which labels match at the intended menu depth and role?",
+  "verdict": "works",
+  "surface": "plugin.window",
+  "issues": [
+    904
+  ],
+  "host": {
+    "app": "Logic Pro",
+    "version": "13.0",
+    "build": "7801",
+    "locale": "pt-BR",
+    "os": "macOS 26.3 (25D125)"
+  },
+  "reverify": {
+    "kind": "script",
+    "command": "python3 Scripts/test_locale_policy_coverage.py PolicyCoverage.test_localized_compressor_view",
+    "expected": "The Compressor menu supplies one Controls and one Editor entry."
+  },
+  "depends": [
+    "Sources/LogicProMCP/Accessibility/AXLocalePolicy.swift:pluginWindowViewSwitcher",
+    "Sources/LogicProMCP/Accessibility/AXLocalePolicy.swift:pluginWindowControlsViewMenuItem",
+    "Sources/LogicProMCP/Accessibility/AXLocalePolicy.swift:pluginWindowEditorViewMenuItem"
+  ],
+  "method": "Verify the interface language on a disposable project. Observe the View button and child menu during a stock Compressor manifest read. Close without saving and restore the startup language.",
+  "observations": [
+    {"button_description": "visualização", "menu_titles": ["Controles", "Editor"]}
+  ],
+  "conclusion": "The Compressor View button and its child menu identify the switcher and both choices in this locale.",
+  "limits": [
+    "Compressor identifies the editor by its stock plug-in label. The window path substitutes that label for the project-specific track title."
+  ],
+  "supersedes": null,
+  "canon": [
+    {"ref": "logic-canon://strings/Contents%2FFrameworks%2FMAToolKit.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/pt/view#value", "value": "visualização", "used_for": "Observed pluginWindowViewSwitcher in the Compressor View menu", "binding": {"kind": "record", "field": "observations"}},
+    {"ref": "logic-canon://strings/Contents%2FFrameworks%2FMAToolKit.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/pt/PluginWindow_Controls#value", "value": "Controles", "used_for": "Observed pluginWindowControlsViewMenuItem in the Compressor View menu", "binding": {"kind": "record", "field": "observations"}},
+    {"ref": "logic-canon://strings/Contents%2FFrameworks%2FLogic.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/pt/Editor%23acc#value", "value": "Editor", "used_for": "Observed pluginWindowEditorViewMenuItem in the Compressor View menu", "binding": {"kind": "record", "field": "observations"}}
+  ],
+  "evidence": [
+    "evidence/2026-12-16-pt-BR-compressor-view.json"
+  ]
+}

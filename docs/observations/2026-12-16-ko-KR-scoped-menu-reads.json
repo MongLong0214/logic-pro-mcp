@@ -1,0 +1,47 @@
+{
+  "schema": 3,
+  "id": "2026-12-16-ko-KR-scoped-menu-reads",
+  "date": "2026-12-16",
+  "subject": "Scoped application, Mixer and Compressor View reads",
+  "question": "Which labels match at the intended menu depth and role?",
+  "verdict": "works",
+  "surface": "plugin.window",
+  "issues": [
+    904
+  ],
+  "host": {
+    "app": "Logic Pro",
+    "version": "13.0",
+    "build": "7801",
+    "locale": "ko-KR",
+    "os": "macOS 26.3 (25D125)"
+  },
+  "reverify": {
+    "kind": "script",
+    "command": "python3 Scripts/test_locale_policy_coverage.py PolicyCoverage.test_scoped_menu_reads_in_compressor_and_mixer",
+    "expected": "Replay both locales and retain duplicate Korean candidates. The Compressor menu supplies one Controls and one Editor entry."
+  },
+  "depends": [
+    "Sources/LogicProMCP/Accessibility/AXLocalePolicy.swift:pluginWindowViewSwitcher",
+    "Sources/LogicProMCP/Accessibility/AXLocalePolicy.swift:pluginWindowControlsViewMenuItem",
+    "Sources/LogicProMCP/Accessibility/AXLocalePolicy.swift:pluginWindowEditorViewMenuItem"
+  ],
+  "method": "On disposable projects, verify the interface language, count direct menu children by role and title, and inspect Mixer sliders, Scroll To and Input without selecting a command. Observe the View button and child menu during a stock Compressor manifest read. Close without saving and restore the startup language.",
+  "observations": [
+    {"button_description": "보기", "menu_titles": ["컨트롤", "편집기"], "application_paths": 17, "nonunique": ["controlSurfaceSetupMenuItem", "controlSurfaceSettingsMenuItem"], "outputs_counts": [1, 1], "input_matches": ["입력 없음"]}
+  ],
+  "conclusion": "The Compressor View button and its child menu identify the switcher and both choices in this locale.",
+  "limits": [
+    "Compressor identifies the editor by its stock plug-in label. The window path substitutes that label for the project-specific track title.",
+    "The application counts measure lookup candidates only. No ambiguous command was invoked. The Input menu was read despite a nonzero opening status."
+  ],
+  "supersedes": null,
+  "canon": [
+    {"ref": "logic-canon://strings/Contents%2FFrameworks%2FMAToolKit.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/ko/view#value", "value": "보기", "used_for": "Observed pluginWindowViewSwitcher in the Compressor View menu", "binding": {"kind": "record", "field": "observations"}},
+    {"ref": "logic-canon://strings/Contents%2FFrameworks%2FMAToolKit.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/ko/PluginWindow_Controls#value", "value": "컨트롤", "used_for": "Observed pluginWindowControlsViewMenuItem in the Compressor View menu", "binding": {"kind": "record", "field": "observations"}},
+    {"ref": "logic-canon://strings/Contents%2FFrameworks%2FLogic.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/ko/Editor%23acc#value", "value": "편집기", "used_for": "Observed pluginWindowEditorViewMenuItem in the Compressor View menu", "binding": {"kind": "record", "field": "observations"}}
+  ],
+  "evidence": [
+    "evidence/2026-12-16-ko-KR-scoped-menu-reads.json"
+  ]
+}
