@@ -122,8 +122,7 @@ func menuPath(_ command: Spec.Open) -> [AXUIElement]? {
           let chain = resolveMenuPath(command.path, bar: bar, children: menuChildren, role: role, title: menuTitle),
           let leaf = chain.last else { return nil }
     let selector = str(leaf, kAXIdentifierAttribute as String)
-    guard selector != "makeKeyAndOrderFront:", selector != "_openRecentDocument:",
-          command.identifier == nil || selector == command.identifier else { return nil }
+    guard matchesMenuSelector(selector, expected: command.identifier) else { return nil }
     if command.kind == "menu-path" { return chain }
     guard command.kind == "menu-shortcut", let char = command.char, let mods = command.mods else { return nil }
     var found = false
@@ -180,7 +179,7 @@ func ownedButton(_ button: AXUIElement, on root: AXUIElement) -> Bool {
 }
 
 func closeSurface(_ target: AXSurface, stillMatched: () -> Bool,
-                  permitted: (AXUIElement) -> Bool) -> String? {
+                  stillPresent: () -> Bool, permitted: (AXUIElement) -> Bool) -> String? {
     let root = target.element
     func resolve() -> (AXUIElement, String)? {
         dismissal(identifier: target.root.identifier, same: { CFEqual($0, $1) },
@@ -195,7 +194,7 @@ func closeSurface(_ target: AXSurface, stillMatched: () -> Bool,
         guard stillMatched() else { return false }
         identity.confirm(app)
         return app.isActive && LogicProbeIdentity.isFixture(project)
-    }, same: { CFEqual($0, $1) }, press: { button in
+    }, stillPresent: stillPresent, same: { CFEqual($0, $1) }, press: { button in
         app.isActive && AXUIElementPerformAction(button, kAXPressAction as CFString) == .success
     }) else { return nil }
     return "\(method)(\(target.root.role))"
@@ -239,12 +238,14 @@ func openCommand(_ command: Spec.Open) -> Bool? {
               role(menu) == "AXMenu" else { return nil }
         return menu
     }, press: { item in
-        ready() && AXUIElementPerformAction(item, kAXPressAction as CFString) == .success
+        app.isActive && AXUIElementPerformAction(item, kAXPressAction as CFString) == .success
     }, dismiss: { menu in
-        ready() && AXUIElementPerformAction(menu, kAXCancelAction as CFString) == .success
-    }, choose: { leaf, pick in
+        app.isActive && AXUIElementPerformAction(menu, kAXCancelAction as CFString) == .success
+    }, readyToAct: ready, choose: { leaf, pick in
         guard role(leaf) == "AXMenuItem", let contents = children(leaf), contents.isEmpty,
-              attr(leaf, kAXEnabledAttribute as String) as? Bool == true, ready() else { return false }
+              attr(leaf, kAXEnabledAttribute as String) as? Bool == true,
+              matchesMenuSelector(str(leaf, kAXIdentifierAttribute as String), expected: command.identifier),
+              app.isActive else { return false }
         let action = pick ? "AXPick" : kAXPressAction as String
         return AXUIElementPerformAction(leaf, action as CFString) == .success
     }, wait: { Thread.sleep(forTimeInterval: 0.05) })
@@ -294,8 +295,8 @@ let result = navigate(expecting: spec.identity, same: { CFEqual($0, $1) },
 }, read: { surface in
     readSurface(surface, depth: spec.depth, role: role, children: children,
                 identifier: traversalIdentifier, attr: attr, actions: &actions)
-}, close: { surface, recheck in
-    closeSurface(surface, stillMatched: recheck) { button in
+}, close: { surface, recheck, stillPresent in
+    closeSurface(surface, stillMatched: recheck, stillPresent: stillPresent) { button in
         actions.permits(button, same: { CFEqual($0, $1) })
     }
 }, wait: Thread.sleep(forTimeInterval:))
