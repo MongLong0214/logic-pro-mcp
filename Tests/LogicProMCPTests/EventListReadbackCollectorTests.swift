@@ -558,6 +558,32 @@ import Testing
         #expect(counter.selectedIndices == [1, 0])
     }
 
+    @Test(arguments: [false, true])
+    func observedDriftStopsFurtherRowSelections(secondPass: Bool) throws {
+        let f = Self.fixture(rowCount: 3, hollowRows: secondPass ? [] : [1, 2])
+        let b = f.builder
+        b.setAttribute(f.eventTab, kAXValueAttribute as String, 1)
+        let probe = Probe()
+        let runtime = Self.materializingRuntime(f, probe: probe, attributeValueHandler: { element, key in
+            guard key == kAXDescriptionAttribute as String else { return nil }
+            if element == f.rowFields[0].position {
+                probe.reads += 1
+                if probe.reads >= 2 { return .some("9 1 1 1" as NSString) }
+            }
+            if secondPass, probe.reads >= 2, probe.writes == 0, element == f.rowFields[1].position {
+                return .some("" as NSString)
+            }
+            return nil
+        })
+        let attempt = EventListReadbackCollector.observeHarvestedNoteTable(runtime: runtime)
+        let expected: EventListReadbackCollector.WindowStitchRefusal = secondPass
+            ? .passDrift(key: 0) : .overlapChanged(pass: 0, key: 0)
+        #expect(throws: expected) { try attempt.result.get() }
+        // Only the first materialization and its restoration are permitted.
+        #expect(probe.writes == (secondPass ? 0 : 2))
+        #expect(attempt.rowSelectionRestored)
+    }
+
     @Test(arguments: [96, 1_000])
     func publicPartialObserverHarvestsVirtualizedWindowsAcrossTwoIndependentPasses(total: Int) throws {
         let fixture = Self.fixture(rowCount: total, hollowRows: Set(32..<total))

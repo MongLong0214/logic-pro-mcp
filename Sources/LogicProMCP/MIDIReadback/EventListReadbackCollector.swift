@@ -1358,9 +1358,10 @@ enum EventListReadbackCollector {
             table: table,
             headers: headers,
             runtime: runtime,
-            telemetry: &telemetry
+            telemetry: &telemetry,
+            previous: passA.observed
         )
-        return try stitchVirtualWindows([passA, passB])
+        return try stitchVirtualWindows([passA.windows, passB.windows])
     }
 
     private static func harvestVirtualWindowPass(
@@ -1368,10 +1369,11 @@ enum EventListReadbackCollector {
         table: AXUIElement,
         headers: HeaderBinding,
         runtime: AXHelpers.Runtime,
-        telemetry: inout RowSelectionTelemetry
-    ) throws -> [VirtualWindowObservation] {
+        telemetry: inout RowSelectionTelemetry,
+        previous: [RowKey: RawEventRow]? = nil
+    ) throws -> (windows: [VirtualWindowObservation], observed: [RowKey: RawEventRow]) {
         var windows: [VirtualWindowObservation] = []
-        var observedKeys: Set<RowKey> = []
+        var observed: [RowKey: RawEventRow] = [:]
         var selections = 0
         var lastRequested: Int?
         var retriedRead = false
@@ -1380,15 +1382,24 @@ enum EventListReadbackCollector {
             let window = try readVirtualWindow(
                 rows, table: table, headers: headers, runtime: runtime, telemetry: &telemetry
             )
+            // Final stitching is too late to prevent another selection after a note edit.
+            for item in window.rows {
+                if let prior = observed[item.key], prior != item.row {
+                    throw WindowStitchRefusal.overlapChanged(pass: previous == nil ? 0 : 1, key: item.key.index)
+                }
+                if let previous, previous[item.key] != item.row {
+                    throw WindowStitchRefusal.passDrift(key: item.key.index)
+                }
+                observed[item.key] = item.row
+            }
             windows.append(window)
-            observedKeys.formUnion(window.rows.map(\.key))
-            if observedKeys.count == rows.count { return windows }
+            if observed.count == rows.count { return (windows, observed) }
 
             guard let nextIndex = rows.indices.first(where: {
-                !observedKeys.contains(RowKey(index: $0))
+                observed[RowKey(index: $0)] == nil
             }) else {
                 throw EventListReadbackCollectorError.harvestIncomplete(
-                    populated: observedKeys.count,
+                    populated: observed.count,
                     total: rows.count,
                     passes: selections
                 )
@@ -1401,7 +1412,7 @@ enum EventListReadbackCollector {
             if lastRequested == nextIndex {
                 guard !retriedRead else {
                     throw EventListReadbackCollectorError.harvestIncomplete(
-                        populated: observedKeys.count, total: rows.count, passes: selections
+                        populated: observed.count, total: rows.count, passes: selections
                     )
                 }
                 retriedRead = true
@@ -1409,7 +1420,7 @@ enum EventListReadbackCollector {
             }
             guard selections < maximumMaterializationPasses else {
                 throw EventListReadbackCollectorError.harvestIncomplete(
-                    populated: observedKeys.count,
+                    populated: observed.count,
                     total: rows.count,
                     passes: selections
                 )
