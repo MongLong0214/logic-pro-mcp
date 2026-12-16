@@ -181,19 +181,29 @@ def observe(ax, project, *, allow_unknown_flags=False):
                 and all(value(header, "AXSelected") is (index == 3) for index, header in enumerate(headers)),
                 "Select track four")
 
-        def control(labels):
-            element = only((c for c in children(selected) if value(c, "AXDescription") in labels), "lane control")
-            return value(element, "AXValue")
+        controls = children(selected)
 
-        parameter = control(("오토메이션 파라미터", "Automation Parameter"))
+        def control(labels):
+            return only((c for c in controls if value(c, "AXDescription") in labels), "lane control")
+
+        selector = control(("오토메이션 파라미터", "Automation Parameter"))
+        mode = control(("오토메이션 모드", "Automation Mode"))
+        parameter = value(selector, "AXValue")
         require(parameter in VOLUME_COLUMNS
-                and matches(control(("오토메이션 모드", "Automation Mode")), "automationModeRead"),
+                and matches(value(mode, "AXValue"), "automationModeRead"),
                 "Expected Volume in Read mode")
         elements = list(nodes(event))
         path = only((e for e in elements if role(e) == "AXStaticText"
                      and matches(value(e, "AXHelp"), "eventListRegionPathHelp")), "region path")
         path_text = value(path, "AXValue")
         owner(path_text, names, 3)
+        # Match the complete path, including names that contain a dash.
+        # A stale list can retain its path while the title names another track.
+        title = value(event, "AXTitle")
+        require(isinstance(title, str) and title.count("Track Automation Root Folder:") == 1
+                and (title == path_text or title.endswith((f" - {path_text} - Event List",
+                                                          f" - {path_text} - 이벤트 목록"))),
+                "Automation window and path disagree")
         table = only((e for e in elements if role(e) == "AXTable"), "event table")
         header = ax.copy(table, "AXHeader")[1]
         require(header, "Missing header")
@@ -202,7 +212,8 @@ def observe(ax, project, *, allow_unknown_flags=False):
         require(titles == ["L", "M", *expected], "Not an event-level list")
         rows = children(table, "AXRows")
         require(len(rows) == 4, "Expected four fixture rows")
-        return [arrange, event, rail, *headers, table, *rows], (names, path_text, parameter, titles), rows
+        handles = [arrange, event, rail, *headers, selector, mode, path, table, *rows]
+        return handles, (names, path_text, parameter, titles), rows
 
     def point(row, parameter):
         require(role(row) == "AXRow", "Invalid event row")

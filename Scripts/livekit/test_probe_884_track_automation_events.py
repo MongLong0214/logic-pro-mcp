@@ -360,6 +360,47 @@ class ListTests(unittest.TestCase):
         with self.assertRaises(RuntimeError):
             self.capture()
 
+    def test_window_title_must_identify_the_same_track_as_the_list_path(self):
+        for title, valid in (
+            ("Copy - Track Automation Root Folder:Keys - Event List", True),
+            ("Copy - Track Automation Root Folder:Keys - 이벤트 목록", True),
+            ("Copy - Track Automation Root Folder:Keys 2 - Event List", False),
+            ("Track Automation Root Folder:Bass", False),
+            ("Track Automation Root Folder:Bass - Track Automation Root Folder:Keys - Event List", False),
+        ):
+            with self.subTest(title=title):
+                original = self.ax.value
+
+                def read(item, key):
+                    if (item, key) == ("event_window", "AXTitle"):
+                        return {"status": 0, "value": title}
+                    return original(item, key)
+
+                with patch.object(self.ax, "value", side_effect=read):
+                    if valid:
+                        self.assertEqual(len(self.capture()["first"]["events"]), 4)
+                    else:
+                        with self.assertRaises(RuntimeError):
+                            self.capture()
+
+    def test_replaced_lane_controls_and_path_cannot_corroborate_identical_values(self):
+        for change in ("parameter_box", "mode_box", "event_path"):
+            for epoch in (1, 2):
+                with self.subTest(change=change, epoch=epoch):
+                    self.ax = DedicatedList(self.ax.project)
+                    elements, value = self.ax.elements, self.ax.value
+
+                    def children(item, key):
+                        answer = elements(item, key)
+                        if self.ax.epoch >= epoch and key == "AXChildren" and change in answer["elements"]:
+                            return dict(answer, elements=["replacement" if e == change else e for e in answer["elements"]])
+                        return answer
+
+                    self.ax.elements = children
+                    self.ax.value = lambda item, key: value(change if item == "replacement" else item, key)
+                    with self.assertRaises(RuntimeError):
+                        self.capture()
+
     def test_binding_loss_during_final_row_is_not_a_stable_capture(self):
         for change in ("project", "selection", "parameter", "path", "rows"):
             with self.subTest(change=change):
