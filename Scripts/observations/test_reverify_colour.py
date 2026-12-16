@@ -14,7 +14,7 @@ class ColourRecheck(unittest.TestCase):
         counts = {"elements visited": 1304, "project track headers": 19,
                   "child lists unreadable": 0,
                   "subtrees truncated": 0, "attribute reads failed": 0, "values mentioning colour": 0,
-                  "additional colour candidates": 0,
+                  "additional colour candidates": 0, "collection colour candidates": 0,
                   "palette window labels": 0, "attributes of CGColor type": 0}
         counts.update(changes)
         report = "".join(f"{key} {value}\n" for key, value in counts.items() if value is not None)
@@ -54,6 +54,14 @@ chmod +x "$2"
                         {"elements visited": "unknown"}, {"elements visited": 12}):
             with self.subTest(changes=changes):
                 result = self.run_sweep(**changes)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("REVERIFY INCONCLUSIVE", result.stdout)
+
+    def test_palette_exemption_does_not_cover_nested_colour_values(self):
+        for count in (None, 1):
+            with self.subTest(count=count):
+                result = self.run_sweep(**{"palette window labels": 2, "values mentioning colour": 2,
+                                          "collection colour candidates": count})
                 self.assertNotEqual(result.returncode, 0)
                 self.assertIn("REVERIFY INCONCLUSIVE", result.stdout)
 

@@ -34,12 +34,17 @@ if ! VISITED=$(count "elements visited") ||
    ! TEXT=$(count "values mentioning colour") ||
    ! PALETTE=$(count "palette window labels") ||
    ! EXTRA=$(count "additional colour candidates") ||
+   ! COLLECTIONS=$(count "collection colour candidates") ||
    ! CGCOLOR=$(count "attributes of CGColor type"); then
   echo "REVERIFY INCONCLUSIVE: missing or malformed sweep counts"
   exit 1
 fi
 if [ "$CGCOLOR" != 0 ]; then
   echo "REVERIFY FAIL: $CGCOLOR attribute(s) of CGColor type found"
+  exit 1
+fi
+if [ "$COLLECTIONS" != 0 ]; then
+  echo "REVERIFY INCONCLUSIVE: $COLLECTIONS collection(s) contain possible colour evidence"
   exit 1
 fi
 if [ "$EXTRA" != 0 ]; then

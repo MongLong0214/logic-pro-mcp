@@ -37,7 +37,7 @@ guard windowStatus == .success, let windows = rawWindows as? [AXUIElement] else 
 
 var visited = 0, unreadable = 0, colourValued = 0, axColorTyped = 0
 var additionalCandidates = 0, truncated = 0, failedReads = 0, paletteLabels = 0
-var projectHeaders = 0
+var projectHeaders = 0, collectionCandidates = 0
 
 // Use the same strict header descriptions as the selection probe.
 struct HeaderLabels: Decodable {
@@ -82,6 +82,42 @@ func hasColourCandidate(_ text: NSAttributedString) -> Bool {
     return found
 }
 
+// A collection is one attribute, even when several entries mention colour.
+// Inspect keys as well as values. Never follow element references here.
+// A bound stops an oversized or cyclic payload from certifying absence.
+func collectionMentionsColour(_ root: CFTypeRef) -> Bool {
+    enum Limit: Error { case exceeded }
+    var remaining = 4096
+    func inspect(_ value: CFTypeRef, depth: Int) throws -> Bool {
+        guard depth <= 16, remaining > 0 else { throw Limit.exceeded }
+        remaining -= 1
+        if let array = value as? NSArray {
+            guard array.count <= remaining else { throw Limit.exceeded }
+            for member in array {
+                if try inspect(member as CFTypeRef, depth: depth + 1) { return true }
+            }
+        } else if let map = value as? NSDictionary {
+            guard map.count <= remaining / 2 else { throw Limit.exceeded }
+            for (key, member) in map {
+                if try inspect(key as CFTypeRef, depth: depth + 1)
+                    || inspect(member as CFTypeRef, depth: depth + 1) { return true }
+            }
+        } else if CFGetTypeID(value) == CGColor.typeID || value is NSColor {
+            return true
+        } else if let text = value as? NSAttributedString {
+            return hasColourCandidate(text)
+        } else if let text = value as? String {
+            return mentionsColour(text)
+        }
+        return false
+    }
+    do { return try inspect(root, depth: 0) }
+    catch {
+        failedReads += 1
+        return false
+    }
+}
+
 func walk(_ e: AXUIElement, _ d: Int, inProject: Bool = false, underRail: Bool = false) {
     if d > 16 { truncated += 1; return }
     visited += 1
@@ -95,6 +131,9 @@ func walk(_ e: AXUIElement, _ d: Int, inProject: Bool = false, underRail: Bool =
         if n == kAXDocumentAttribute as String { hasDocument = true }
         // A real AXValue of colour type would be the strongest possible answer.
         let tid = CFGetTypeID(v)
+        if (tid == CFArrayGetTypeID() || tid == CFDictionaryGetTypeID()), collectionMentionsColour(v) {
+            collectionCandidates += 1
+        }
         if tid == CGColor.typeID { axColorTyped += 1 }
         if v is NSColor || (v as? NSAttributedString).map(hasColourCandidate) == true {
             additionalCandidates += 1
@@ -140,3 +179,4 @@ print("attribute reads failed  \(failedReads)")
 print("additional colour candidates \(additionalCandidates)")
 print("palette window labels   \(paletteLabels)")
 print("project track headers   \(projectHeaders)")
+print("collection colour candidates \(collectionCandidates)")
