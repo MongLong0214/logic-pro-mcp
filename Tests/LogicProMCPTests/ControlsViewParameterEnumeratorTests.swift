@@ -536,6 +536,25 @@ struct ControlsViewParameterEnumeratorTests {
         ))
     }
 
+    @Test(arguments: ["", "  \t\n", "\u{00a0}"])
+    func blankRawTextNeedsAnIndependentValueDescription(raw: String) throws {
+        for description in ["  ", "0.00 ms"] {
+            var rows = measuredRows
+            rows[1].value = raw
+            rows[1].valueDescription = description
+            let fixture = makeControlsFixture(rows: rows)
+            let result = try #require(ControlsViewParameterEnumerator.enumerate(
+                in: fixture.window, buildFingerprint: "fixture", runtime: fixture.runtime
+            ))
+            let row = result.rowObservations[1]
+            let parameter = try #require(result.manifest.parameters.first { $0.index == 1 })
+            let readable = description == "0.00 ms"
+            #expect(row.observedRawValue == .string(raw))
+            #expect(row.classification == .parameter(controlRole: .slider, valueIsReadable: readable))
+            #expect(parameter.valueKind == (readable ? .normalizedReadbackOnly : .unsupported))
+        }
+    }
+
     @Test func failedControlValueReadIsRecordedAsUnsupportedNotReadbackCapable() throws {
         let fixture = makeControlsFixture(unreadableControlValueIndexes: [1])
         let result = try #require(ControlsViewParameterEnumerator.enumerate(

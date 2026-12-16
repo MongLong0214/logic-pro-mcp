@@ -81,6 +81,14 @@ enum ControlsViewParameterEnumerator {
         case string(String)
         case unsignedInteger(UInt64)
 
+        // Preserve raw text verbatim even when it cannot establish a readback.
+        var isReadable: Bool {
+            if case .string(let text) = self {
+                return !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            }
+            return true
+        }
+
         var jsonValue: Any {
             switch self {
             case .boolean(let value):
@@ -582,7 +590,7 @@ enum ControlsViewParameterEnumerator {
             return ControlObservation(
                 element: descendant.element,
                 role: role,
-                valueIsReadable: observedRawValue != nil || description != nil,
+                valueIsReadable: observedRawValue?.isReadable == true || description != nil,
                 observedRawValue: observedRawValue,
                 valueDescription: description,
                 valueIsSettable: AXHelpers.isAttributeSettable(
