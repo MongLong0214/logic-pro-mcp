@@ -188,7 +188,7 @@ extension AccessibilityChannel {
         // a surviving source must still be that exact original CF/path.
         let renewal = await renewSourceThroughOriginalHeader(pair, original: original, runtime: runtime,
             selectedHeaderRequired: false,
-            sourceDisposition: originalCount == 1 ? .survivingOriginal : .retiredOriginal)
+            sourceDisposition: originalCount == 1 ? .survivingOriginal : .retiredOriginal, sendPopulation: population)
         extras["ui_effects"] = ["navigation_performed": renewal.effects.navigationPerformed,
             "attempted": renewal.effects.attempted, "changed": renewal.effects.changed,
             "restoration": renewal.effects.restoration, "reason": renewal.effects.reason as Any? ?? NSNull()]
@@ -247,7 +247,8 @@ extension AccessibilityChannel {
             return uncertain("Fresh creation lost unique original source custody.")
         }
         let renewal = await renewSourceThroughOriginalHeader(pair, original: original, runtime: runtime,
-            selectedHeaderRequired: false, sourceDisposition: surviving == 0 ? .retiredOriginal : .survivingOriginal)
+            selectedHeaderRequired: false, sourceDisposition: surviving == 0 ? .retiredOriginal : .survivingOriginal,
+            sendPopulation: population)
         extras["ui_effects"] = ["navigation_performed": renewal.effects.navigationPerformed,
             "attempted": renewal.effects.attempted, "changed": renewal.effects.changed,
             "restoration": renewal.effects.restoration, "reason": renewal.effects.reason as Any? ?? NSNull()]

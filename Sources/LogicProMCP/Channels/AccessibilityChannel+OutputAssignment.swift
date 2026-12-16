@@ -752,6 +752,7 @@ extension AccessibilityChannel {
         _ originalPair: HeldSelectionAssociation.Pair, original: AXMixerStripBinding.Binding,
         runtime: AXLogicProElements.Runtime, selectedHeaderRequired: Bool = true,
         sourceDisposition: OriginalHeaderSourceDisposition = .retiredOriginal,
+        sendPopulation: [AXUIElement]? = nil,
         restoringMixerGeometry: HeldSelectionAssociation.MixerViewportGeometry? = nil,
         addedStrips: Int = 0,
         observingReadFocus: @Sendable (HeldSelectionAssociation) -> Void = { _ in },
@@ -771,6 +772,7 @@ extension AccessibilityChannel {
                 originalPair, original: original, runtime: runtime,
                 selectedHeaderRequired: selectedHeaderRequired,
                 sourceDisposition: sourceDisposition,
+                sendPopulation: sendPopulation,
                 restoringMixerGeometry: restoringMixerGeometry,
                 addedStrips: addedStrips,
                 observingReadFocus: observingReadFocus,
@@ -801,6 +803,26 @@ extension AccessibilityChannel {
               observation.headers.filter({ CFEqual($0, originalPair.track.header) }).count == 1,
               !selectedHeaderRequired || CFEqual(observation.headers[observation.originalIndex], originalPair.track.header)
         else { return (nil, .init()) }
+        // A singleton Send operation can retain its source or replace just that strip.
+        // Use the physical difference only to order the Mixer challenge. The held
+        // header transition and restored selection still have to prove the pair.
+        var sendCandidate: AXUIElement?
+        if let before = sendPopulation {
+            let current = observation.strips
+            guard before.count == current.count,
+                  before.filter({ CFEqual($0, original.strip) }).count == 1,
+                  zip(before, current).allSatisfy({ CFEqual($0, original.strip) || CFEqual($0, $1) })
+            else { return (nil, .init()) }
+            if sourceDisposition == .survivingOriginal {
+                guard current.filter({ CFEqual($0, original.strip) }).count == 1 else { return (nil, .init()) }
+                sendCandidate = original.strip
+            } else {
+                guard sourceDisposition == .retiredOriginal,
+                      let replacement = zip(before, current).first(where: { !CFEqual($0, $1) })?.1,
+                      !before.contains(where: { CFEqual($0, replacement) }) else { return (nil, .init()) }
+                sendCandidate = replacement
+            }
+        }
         if addedStrips > 0, restoringMixerGeometry == nil {
             // No pre-press layout was captured: a post-press layout would only compare with itself.
             var effects = SessionPopulationObservation.UIEffects()
@@ -826,7 +848,7 @@ extension AccessibilityChannel {
             originalPair.track.currentIndex(in: observation) != nil
                 && (try? SessionPopulationObservation.requireOwnedAcquisition()) != nil
         }, stoppingWhen: { (try? SessionPopulationObservation.requireOwnedAcquisition()) == nil },
-            allHeldHeaders: true, prioritizingHeader: originalPair.track,
+            allHeldHeaders: true, prioritizingHeader: originalPair.track, prioritizingMixerStrip: sendCandidate,
             observingPeerHeaders: observingPeerHeaders, observingPeerStrips: observingPeerStrips)
         // With strips added, frames necessarily moved: the caller compares the layout once it has verified
         // which strip is new (`hasSameScrollPosition(as:insertedAt:)`), and this recovery would try to undo it.

@@ -1298,6 +1298,51 @@ extension Issue965HeldSelectionAssociationTests {
         }
     }
 
+    @Test(arguments: ["surviving", "retired", "wrong_header", "alias", "changed_peer"])
+    func sendRenewalChallengesThePhysicalSourceFirst(mode: String) async throws {
+        let f = try Fixture(withViewport: true, fourTracks: true)
+        configureTracksViewMixerOrder(f) { index in
+            if mode == "wrong_header", index == 2 { return 1 }
+            if mode == "alias", index == 3 { return 2 }
+            return index
+        }
+        let gate = LogicMutationGate()
+        let claim = try #require(gate.tryAcquire(operation: "logic_mixer.set_send_output_verified"))
+        defer { gate.release(claim) }
+        try await OperationTraceContext.$current.withValue(.init(mutationGateAcquired: true,
+            ownsGate: { gate.stillOwns(claim) })) {
+            let runtime = f.logic()
+            let initial = try #require(AccessibilityChannel.HeldSelectionAssociation(window: f.window,
+                logic: runtime, expectedProject: nil, requiresProjectReference: false))
+            var before = f.strips
+            if mode != "surviving" { before[2] = f.builder.element(1_965_4051) }
+            if mode == "changed_peer" { before[1] = f.builder.element(1_965_4052) }
+            let source = AccessibilityChannel.HeldSelectionAssociation.Pair(
+                track: .init(window: f.window, header: f.headers[2], document: initial.document,
+                    runtime: runtime, observedStackHeader: false, observedHeaders: initial.headers),
+                strip: .init(window: f.window, mixer: f.mixer, strip: before[2], document: initial.document))
+            let renewal = await AccessibilityChannel.renewSourceThroughOriginalHeader(source, original: source.strip,
+                runtime: runtime, selectedHeaderRequired: false,
+                sourceDisposition: mode == "surviving" ? .survivingOriginal : .retiredOriginal,
+                sendPopulation: before)
+            let writes = f.mixerSelectionWrites.map { write in f.strips.firstIndex { CFEqual($0, write) } ?? -1 }
+            if mode == "surviving" || mode == "retired" {
+                #expect(writes == [2, 1, 3, 0])
+                let renewed = try #require(renewal.source)
+                #expect(renewed.observedPairs.count == 4)
+                #expect(renewed.pair.track.matches(source.track) && CFEqual(renewed.pair.strip.strip, f.strips[2]))
+            } else {
+                #expect(renewal.source == nil)
+                if mode == "changed_peer" { #expect(writes.isEmpty) }
+                if mode == "wrong_header" { #expect(writes == [2, 0]) }
+                if mode == "alias" { #expect(writes == [2, 1, 3, 0]) }
+            }
+            #expect(selectedHeaders(f) == [true, false, false, false])
+            #expect(mixerSelectedChildIndex(f) == 0)
+            if !writes.isEmpty { #expect(renewal.effects.restoration == "restored") }
+        }
+    }
+
     @Test("Original-header renewal actually challenges its retained native source before optional peers")
     func sourceRenewalPrioritizesItsActualNativeHeader() async throws {
         let f = try Fixture(withViewport: true, fourTracks: true)

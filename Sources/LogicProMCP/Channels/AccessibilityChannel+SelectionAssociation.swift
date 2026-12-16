@@ -2667,6 +2667,7 @@ extension AccessibilityChannel {
                      allHeldHeaders: Bool = false,
                      narrowChallengeHeaders: [AXTrackBinding.Binding] = [],
                      prioritizingHeader: AXTrackBinding.Binding? = nil,
+                     prioritizingMixerStrip: AXUIElement? = nil,
                      observingPeerHeaders: [AXTrackBinding.Binding]? = nil,
                      observingPeerStrips: [AXMixerStripBinding.Binding]? = nil,
                      populationReadDuration: Duration = .zero,
@@ -2821,9 +2822,12 @@ extension AccessibilityChannel {
                 // before the action. Do not repeat that census here.
                 guard await referenceIsCurrent(), !stop() else { restored = false; break }
                 let precedingStrip = associationStrip
+                // Keep the full challenge set. A candidate for the prioritized header
+                // must never steer later peers or shorten the inverse proof.
+                let candidates = challenge == preferredIndex ? prioritizingMixerStrip.map { [$0] } : nil
                 let advanced = await select(challenge, referenceIsCurrent: referenceIsCurrent, stoppingWhen: stop,
                     requiresNonStackHeader: !allHeldHeaders,
-                    requestedMixerCandidates: requestedMixerCandidates)
+                    requestedMixerCandidates: candidates ?? requestedMixerCandidates)
                 let challengeStrip = associationStrip
                 if allHeldHeaders {
                     guard advanced else { selectionsVerified = false; break }
