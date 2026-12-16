@@ -10,6 +10,15 @@ enum SelectedRegionEventListReader {
         let startBar: Int
         let endBar: Int
         let kind: String
+
+        // Match the Event List path's byte-exact name check on every renewal.
+        // Swift String equality would hide a change in Unicode normalization.
+        static func == (lhs: Self, rhs: Self) -> Bool {
+            lhs.name.utf8.elementsEqual(rhs.name.utf8)
+                && lhs.trackIndex == rhs.trackIndex
+                && lhs.startBar == rhs.startBar && lhs.endBar == rhs.endBar
+                && lhs.kind == rhs.kind
+        }
     }
 
     struct SelectionObservation: Equatable, Sendable {
@@ -246,7 +255,7 @@ enum SelectedRegionEventListReader {
                 if let description = entry.value.valueDescription {
                     cell["value_description"] = description
                 }
-                if let values = entry.value.groupSliderValues {
+                if let values = entry.value.reportedGroupValues {
                     cell["group_slider_values"] = values
                 }
                 output[entry.key.id] = cell

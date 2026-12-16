@@ -765,8 +765,7 @@ extension AccessibilityChannel {
 
         private static func readViewport(_ rail: AXUIElement, ax: AXHelpers.Runtime,
                                          exposure: AXTrackBinding.Exposure? = nil) -> [Viewport]? {
-            guard case .success(let census) = AXHelpers.censusDescendantResult(of: rail, role: kAXScrollBarRole as String,
-                maxDepth: 32, runtime: ax, requiresCompleteTraversal: true,
+            guard case .success(let census) = AXLogicProElements.viewportScrollBarCensus(of: rail, runtime: ax,
                 observingRole: { exposure?.observeRole(element: $0, role: $1) },
                 observingChildren: { exposure?.observeChildren(element: $0, children: $1) }) else { return nil }
             var values: [Viewport] = []

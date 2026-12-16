@@ -107,7 +107,10 @@ enum EventListReadbackCollector {
                   let rows: [AXUIElement] = AXHelpers.getAttribute(table, "AXRows", runtime: runtime),
                   rowSelectionsMatch(rows, population),
                   let selection: [AXUIElement] = AXHelpers.getAttribute(table, kAXSelectedRowsAttribute, runtime: runtime),
-                  rowSelectionsMatch(selection, (requested ?? lastConfirmed).map { [$0] } ?? original)
+                  rowSelectionsMatch(selection, (requested ?? lastConfirmed).map { [$0] } ?? original),
+                  // Resolving the selection can outlive the row order used to choose its target.
+                  let currentRows: [AXUIElement] = AXHelpers.getAttribute(table, "AXRows", runtime: runtime),
+                  rowSelectionsMatch(currentRows, population)
             else {
                 // A later match may be the user's own selection. Never reacquire it for cleanup.
                 lostAuthority = true
@@ -900,7 +903,7 @@ enum EventListReadbackCollector {
         in mainWindow: AXUIElement,
         runtime: AXHelpers.Runtime
     ) throws -> AXUIElement {
-        let tabs = paneControls(
+        let tabs = try paneControls(
             of: mainWindow,
             role: kAXRadioButtonRole as String,
             maxDepth: 20,
@@ -910,9 +913,31 @@ enum EventListReadbackCollector {
             // tab could only be found on an English Logic; everywhere else the collector threw
             // `eventTabNotFound` before reading anything. Measured 2026-08-29 on a Korean Logic:
             // the four list tabs describe themselves `이벤트`, `마커`, `템포`, `조표 및 박자표`.
-            AXLocalePolicy.eventListTab.matches(
-                AXHelpers.getDescription(tab, runtime: runtime) ?? "", mode: .exactStrict)
-                && (AXHelpers.getTitle(tab, runtime: runtime) ?? "").isEmpty
+            let description: Result<AnyObject?, AXHelpers.AXStatusError> =
+                AXHelpers.getAttributeResult(tab, kAXDescriptionAttribute, runtime: runtime)
+            let descriptionKnown: Bool
+            switch description {
+            case .success(let value as String):
+                guard AXLocalePolicy.eventListTab.matches(value, mode: .exactStrict) else { return false }
+                descriptionKnown = true
+            case .success(nil): return false
+            case .failure(let error) where error.isDefinitiveAbsence: return false
+            default: descriptionKnown = false
+            }
+
+            // A named radio cannot be the Event tab. An untitled sibling
+            // with an unreadable description still competes for that role.
+            let title: Result<AnyObject?, AXHelpers.AXStatusError> =
+                AXHelpers.getAttributeResult(tab, kAXTitleAttribute, runtime: runtime)
+            switch title {
+            case .success(nil): break
+            case .success(let value as String):
+                if !value.isEmpty { return false }
+            case .failure(let error) where error.isDefinitiveAbsence: break
+            default: throw EventListReadbackCollectorError.eventTabStateUnavailable
+            }
+            guard descriptionKnown else { throw EventListReadbackCollectorError.eventTabStateUnavailable }
+            return true
         }
         guard tabs.count == 1, let tab = tabs.first else {
             if tabs.isEmpty {
@@ -923,18 +948,30 @@ enum EventListReadbackCollector {
         return tab
     }
 
-    /// Whether a table's header is one of the two schemas this pane shows.
-    ///
-    /// Identity, not position: the note level's eight columns or the region level's six. A table that
-    /// carries neither is some other pane's, however close it sits in the tree.
-    private static func headerBinds(_ table: AXUIElement, runtime: AXHelpers.Runtime) -> Bool {
-        guard let header: AXUIElement = AXHelpers.getAttribute(
-            table, kAXHeaderAttribute, runtime: runtime
-        ) else { return false }
-        let titles = AXHelpers.getChildren(header, runtime: runtime)
-            .filter { (AXHelpers.getAttribute($0, kAXSubroleAttribute, runtime: runtime) as String?) == "AXSortButton" }
-            .compactMap { AXHelpers.getTitle($0, runtime: runtime) }
-        guard !titles.isEmpty else { return false }
+    /// A sibling can be excluded by a different schema, but a transport failure
+    /// leaves its identity unresolved. Keep that distinction until selection.
+    private static func headerBinds(_ table: AXUIElement, runtime: AXHelpers.Runtime) throws -> Bool {
+        let read: Result<AnyObject?, AXHelpers.AXStatusError> =
+            AXHelpers.getAttributeResult(table, kAXHeaderAttribute, runtime: runtime)
+        if case .failure(let error) = read, error.isDefinitiveAbsence { return false }
+        guard let raw = try read.get() else { return false }
+        guard CFGetTypeID(raw) == AXUIElementGetTypeID() else {
+            throw EventListReadbackCollectorError.headerUnavailable
+        }
+        let header = unsafeDowncast(raw, to: AXUIElement.self)
+        let buttons = try AXHelpers.childrenResult(header, runtime: runtime).get()
+        guard buttons.count == expectedHeaderColumns.count || buttons.count == regionLevelHeaderColumns.count
+        else { return false }
+        var titles: [String] = []
+        for button in buttons {
+            let subrole: String? = try AXHelpers.getAttributeResult(button, kAXSubroleAttribute, runtime: runtime).get()
+            let title: String? = try AXHelpers.getAttributeResult(button, kAXTitleAttribute, runtime: runtime).get()
+            guard let subrole, let title else {
+                throw EventListReadbackCollectorError.headerSortButtonsUnavailable
+            }
+            guard subrole == "AXSortButton" else { return false }
+            titles.append(title)
+        }
         return titlesMatch(titles, expectedHeaderColumns)
             || titlesMatch(titles, regionLevelHeaderColumns)
     }
@@ -1003,15 +1040,34 @@ enum EventListReadbackCollector {
         var tabs = 0
         func visit(_ node: AXUIElement, depth: Int, inPane: Bool) throws {
             guard depth <= 20 else { throw EventListReadbackCollectorError.eventTableNotFound }
-            for child in AXHelpers.getChildren(node, runtime: runtime) {
+            // A missing subtree can hide another Event pane. Only a definitive
+            // absence of children establishes a leaf during this walk.
+            let children: [AXUIElement]
+            switch AXHelpers.childrenResult(node, runtime: runtime) {
+            case .success(let values): children = values
+            case .failure(let error) where error.isDefinitiveAbsence: return
+            case .failure: throw EventListReadbackCollectorError.eventTableNotFound
+            }
+            for child in children {
                 if CFEqual(child, eventTab) { tabs += 1 }
-                let role = AXHelpers.getRole(child, runtime: runtime)
-                guard let role, [kAXGroupRole, kAXScrollAreaRole, kAXSplitGroupRole, kAXRadioGroupRole,
-                                 kAXListRole, kAXTabGroupRole].contains(where: { $0 as String == role }) else { continue }
-                let isPane = role == kAXGroupRole as String && AXLocalePolicy.eventListTab.matches(
-                    AXHelpers.getDescription(child, runtime: runtime), mode: .exactStrict
-                )
-                if isPane && !inPane { panes.append(child) }
+                guard let role = AXHelpers.getRole(child, runtime: runtime) else {
+                    throw EventListReadbackCollectorError.eventTableNotFound
+                }
+                guard [kAXGroupRole, kAXScrollAreaRole, kAXSplitGroupRole, kAXRadioGroupRole,
+                       kAXListRole, kAXTabGroupRole].contains(where: { $0 as String == role }) else { continue }
+                var isPane = false
+                if !inPane, role == kAXGroupRole as String {
+                    let description: Result<AnyObject?, AXHelpers.AXStatusError> =
+                        AXHelpers.getAttributeResult(child, kAXDescriptionAttribute, runtime: runtime)
+                    switch description {
+                    case .success(let text as String):
+                        isPane = AXLocalePolicy.eventListTab.matches(text, mode: .exactStrict)
+                    case .success(nil): break
+                    case .failure(let error) where error.isDefinitiveAbsence: break
+                    default: throw EventListReadbackCollectorError.eventTableNotFound
+                    }
+                    if isPane { panes.append(child) }
+                }
                 try visit(child, depth: depth + 1, inPane: inPane || isPane)
             }
         }
@@ -1023,7 +1079,12 @@ enum EventListReadbackCollector {
             of: pane, role: kAXTableRole as String, maxDepth: 12, runtime: runtime
         )
         guard !tables.isEmpty else { throw EventListReadbackCollectorError.eventTableNotFound }
-        let matching = tables.filter { headerBinds($0, runtime: runtime) }
+        let matching: [AXUIElement]
+        do {
+            matching = tables.count == 1 ? tables : try tables.filter { try headerBinds($0, runtime: runtime) }
+        } catch {
+            throw EventListReadbackCollectorError.eventTableAmbiguous(count: tables.count)
+        }
         // A sole malformed table reaches readHeaders for its specific schema error.
         let candidates = matching.isEmpty ? tables : matching
         guard candidates.count == 1, let table = candidates.first else {
@@ -1233,23 +1294,37 @@ enum EventListReadbackCollector {
         in pane: AXUIElement,
         runtime: AXHelpers.Runtime
     ) throws -> String {
-        let matches = paneControls(
+        let missing: EventListReadbackCollectorError = label == AXLocalePolicy.eventListRegionPathHelp
+            ? .regionPathMissing : .itemCountMissing
+        // An unreadable sibling can hide a second path or count.
+        let matches = try paneControls(
             of: pane,
             role: kAXStaticTextRole as String,
             maxDepth: 16,
             runtime: runtime
-        ).filter { label.matches(AXHelpers.getHelp($0, runtime: runtime)) }
-        guard matches.count == 1, let text = matches.first,
-              let value = AXValueExtractors.extractTextValue(text, runtime: runtime)
-        else {
-            // Keyed on the LabelSet, not on an English string. `help == "Region Path"` decided
-            // which error to raise, so once the comparison above stopped being English-only the
-            // branch would have reported every failure as a missing item count.
-            if label == AXLocalePolicy.eventListRegionPathHelp {
-                throw EventListReadbackCollectorError.regionPathMissing
+        ).filter { text in
+            let help: Result<AnyObject?, AXHelpers.AXStatusError> =
+                AXHelpers.getAttributeResult(text, kAXHelpAttribute, runtime: runtime)
+            switch help {
+            case .success(let value as String): return label.matches(value)
+            case .success(nil): return false
+            case .failure(let error) where error.isDefinitiveAbsence: return false
+            default: throw missing
             }
-            throw EventListReadbackCollectorError.itemCountMissing
         }
+        // A title can remain readable after a failed value read. Only use
+        // it when the static text has no value attribute or reports no value.
+        func metadataValue(_ text: AXUIElement) -> String? {
+            let read: Result<AnyObject?, AXHelpers.AXStatusError> =
+                AXHelpers.getAttributeResult(text, kAXValueAttribute, runtime: runtime)
+            switch read {
+            case .success(let value?): return value as? String
+            case .failure(let error) where !error.isDefinitiveAbsence: return nil
+            default: return AXHelpers.getTitle(text, runtime: runtime)
+            }
+        }
+        guard matches.count == 1, let text = matches.first, let value = metadataValue(text)
+        else { throw missing }
         return value
     }
 
@@ -1495,6 +1570,18 @@ enum EventListReadbackCollector {
         return result
     }
 
+    // Boolean AX values bridge to NSNumber. Check the type before reading
+    // digits, and reject fractional text before Double can round it to a note.
+    private static func midiSliderValue(_ child: AXUIElement, runtime: AXHelpers.Runtime) -> Double? {
+        guard let raw = AXHelpers.getValue(child, runtime: runtime),
+              CFGetTypeID(raw) != CFBooleanGetTypeID(),
+              let text = (raw as? NSNumber)?.stringValue ?? (raw as? String) else { return nil }
+        let parts = text.split(separator: ".", omittingEmptySubsequences: false)
+        guard parts.count == 1 || (parts.count == 2 && !parts[1].isEmpty && parts[1].allSatisfy({ $0 == "0" })),
+              let integer = Int(parts[0]) else { return nil }
+        return Double(exactly: integer)
+    }
+
     private static func rawCell(
         title: String,
         child: AXUIElement,
@@ -1503,12 +1590,9 @@ enum EventListReadbackCollector {
         switch title {
         case "Position", "Length/Info":
             let description = AXHelpers.getDescription(child, runtime: runtime)
-            return RawCell(
-                valueDescription: description,
-                groupSliderValues: bbtValues(description)
-            )
+            return RawCell(valueDescription: description, displayedGroup: bbtValues(description))
         case "Ch", "Num":
-            return RawCell(sliderValue: AXValueExtractors.extractSliderValue(child, runtime: runtime))
+            return RawCell(sliderValue: midiSliderValue(child, runtime: runtime))
         case "Val":
             return RawCell(valueDescription: AXValueExtractors.extractValueDescription(child, runtime: runtime))
         default:
@@ -1533,17 +1617,19 @@ enum EventListReadbackCollector {
 
     /// Event-list BBT cells are exactly four ASCII integer groups separated by
     /// single spaces. Time display (`01:00:00:00.00`) cannot satisfy this.
-    private static func bbtValues(_ text: String?) -> [Double]? {
+    private static func bbtValues(_ text: String?) -> [Int64]? {
         guard let text else { return nil }
-        let groups = text.split(separator: " ", omittingEmptySubsequences: false)
+        // Position can include one trailing ASCII space. Keep the
+        // original description unchanged for comparison and reporting.
+        let fields = text.last == " " ? text.dropLast() : text[...]
+        let groups = fields.split(separator: " ", omittingEmptySubsequences: false)
         guard groups.count == 4,
               groups.allSatisfy({ !$0.isEmpty && $0.allSatisfy { $0.isASCII && $0.isNumber } })
         else {
             return nil
         }
-        let values = groups.compactMap { Double($0) }
-        guard values.count == 4, values.allSatisfy(\.isFinite) else { return nil }
-        return values
+        let values = groups.compactMap { Int64($0) }
+        return values.count == 4 ? values : nil
     }
 
     // MARK: - Display mode
@@ -1661,6 +1747,38 @@ enum EventListReadbackCollector {
         return paneViewMenus(under: acquisition.opener, runtime: runtime)?.isEmpty == true
     }
 
+    /// Only an observed absence means unchecked. A missing subtree or
+    /// unreadable sibling can hide a second matching menu item.
+    private static func timeDisplayMark(in menu: AXUIElement, runtime: AXHelpers.Runtime) -> Bool? {
+        guard case .success(let census) = AXHelpers.censusDescendantResult(
+            of: menu, role: kAXMenuItemRole as String, maxDepth: 8,
+            runtime: runtime, requiresCompleteTraversal: true
+        ) else { return nil }
+
+        var match: AXUIElement?
+        for item in census.matches {
+            guard case .success(let matches) = AXLocalePolicy.elementMatchesResult(
+                item, AXLocalePolicy.eventPositionAsTimeMenuItem, runtime: runtime
+            ) else { return nil }
+            if matches {
+                guard match == nil else { return nil }
+                match = item
+            }
+        }
+        guard let match else { return nil }
+        let read: Result<AnyObject?, AXHelpers.AXStatusError> = AXHelpers.getAttributeResult(
+            match, kAXMenuItemMarkCharAttribute as String, runtime: runtime
+        )
+        switch read {
+        case .success(nil): return false
+        case .success(let value?):
+            guard let mark = value as? String else { return nil }
+            return !mark.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        case .failure(let error) where error.isDefinitiveAbsence: return false
+        case .failure: return nil
+        }
+    }
+
     private static func refuseTimeDisplayIfNeeded(
         pane: AXUIElement,
         runtime: AXLogicProElements.Runtime,
@@ -1684,30 +1802,10 @@ enum EventListReadbackCollector {
                 primary: .displayModeUnavailable
             )
         }
-        let viewMenu = acquisition.menu
-        let menuItems = AXHelpers.findAllDescendants(
-            of: viewMenu,
-            role: kAXMenuItemRole as String,
-            maxDepth: 8,
-            runtime: runtime.ax
-        ).filter {
-            AXLocalePolicy.elementMatches(
-                $0, AXLocalePolicy.eventPositionAsTimeMenuItem, runtime: runtime.ax
-            )
-        }
         let primaryFailure: EventListReadbackCollectorError?
-        if menuItems.count != 1 || menuItems.first == nil {
-            primaryFailure = .displayModeUnavailable
-        } else {
-            let menuItem = menuItems[0]
-            let mark: String? = AXHelpers.getAttribute(
-                menuItem,
-                kAXMenuItemMarkCharAttribute,
-                runtime: runtime.ax
-            )
-            let markedAsTime = !(mark?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
+        if let markedAsTime = timeDisplayMark(in: acquisition.menu, runtime: runtime.ax) {
             let allPositionsAreBBT = rows.values.allSatisfy {
-                $0[positionColumn]?.groupSliderValues?.count == 4
+                $0[positionColumn]?.displayedGroup?.count == 4
             }
 
             switch (markedAsTime, allPositionsAreBBT) {
@@ -1721,6 +1819,8 @@ enum EventListReadbackCollector {
                     positionsAreBBT: allPositionsAreBBT
                 )
             }
+        } else {
+            primaryFailure = .displayModeUnavailable
         }
 
         if acquisition.openedByCollector,
