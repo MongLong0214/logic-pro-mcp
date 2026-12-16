@@ -321,10 +321,9 @@ enum TempoMapAX {
         }
         // Validate the actual unique structural candidate; never hide a foreign
         // or ambiguous candidate by filtering it into another project reading.
-        guard permittingWindow(window) else { throw ReadRefusal.tempoListWindowCustodyLost }
-        let snapshot = try inventory(in: window, runtime: runtime.ax).snapshot
-        guard permittingWindow(window) else { throw ReadRefusal.tempoListWindowCustodyLost }
-        return snapshot
+        return try inventory(in: window, runtime: runtime.ax, permittingRead: {
+            permittingWindow(window)
+        }).snapshot
     }
 
     /// Sets one existing event by row index and verifies the result.
@@ -556,6 +555,7 @@ enum TempoMapAX {
     // MARK: - Fresh inventory
 
     private struct Inventory {
+        let table: AXUIElement
         let snapshot: Snapshot
         /// Keep the row, cell and group together for one immediate action. A later
         /// observation must resolve all three again after a possible row render.
@@ -571,7 +571,8 @@ enum TempoMapAX {
         guard permittingRead() else { throw ReadRefusal.tempoListWindowCustodyLost }
         let first = try inventoryPass(in: window, runtime: runtime, expectedTable: expectedTable)
         guard permittingRead() else { throw ReadRefusal.tempoListWindowCustodyLost }
-        let second = try inventoryPass(in: window, runtime: runtime, expectedTable: expectedTable)
+        // Identical rows from a replacement table cannot corroborate the first pass.
+        let second = try inventoryPass(in: window, runtime: runtime, expectedTable: first.table)
         guard permittingRead() else { throw ReadRefusal.tempoListWindowCustodyLost }
         let firstWitness = InventoryWitness(
             reportedEventCount: first.snapshot.reportedEventCount,
@@ -664,6 +665,7 @@ enum TempoMapAX {
             )
         }
         return Inventory(
+            table: table,
             snapshot: Snapshot(reportedEventCount: count, events: events),
             tempoFields: tempoFields
         )

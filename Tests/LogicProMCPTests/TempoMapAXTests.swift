@@ -22,6 +22,20 @@ struct TempoMapAXTests {
         #expect(event.smpte == "01:00:00:00.00")
     }
 
+    @Test(arguments: [false, true])
+    func matchingTempoEventsRequireContinuousCustody(replaceTable: Bool) {
+        let fixture = TempoListFixture(tempo: 120)
+        fixture.replaceTableOnFirstCount = replaceTable
+
+        #expect(throws: TempoMapAX.ReadRefusal.tempoListWindowCustodyLost) {
+            _ = try TempoMapAX.readOpenTempoList(
+                runtime: fixture.runtime(), localeIdentifier: "ko-KR",
+                permittingWindow: { _ in replaceTable || fixture.countReads != 1 }
+            )
+        }
+        #expect(fixture.countReads == 1)
+    }
+
     @Test("the item-count witness rejects a shorter Tempo List row collection")
     func eventCountDisagreementRefusesIncompleteRead() {
         let fixture = TempoListFixture(tempo: 120, reportedCountText: "2개의 이벤트")
@@ -1865,6 +1879,8 @@ private final class TempoListFixture: @unchecked Sendable {
     var countAfterDispatch: String?
     var driftOnSegmentRead: (afterActions: Int, fault: String)?
     var switchAfterActions: Int?
+    var replaceTableOnFirstCount = false
+    private(set) var countReads = 0
     var replaceTable = false
 
     private func switchContext() {
@@ -2029,6 +2045,13 @@ private final class TempoListFixture: @unchecked Sendable {
         builder.makeLogicRuntime(
             appElement: app,
             attributeValueHandler: { [self] element, attribute in
+                if attribute == (kAXValueAttribute as String), CFEqual(element, countText) {
+                    countReads += 1
+                    if replaceTableOnFirstCount && countReads == 1 {
+                        replaceTable = true
+                        switchContext()
+                    }
+                }
                 if let tempoDisplay, tempoDisplayReads > 0, unitActions.count == tempoDisplay.afterActions,
                    let activeTempoGroup, CFEqual(element, activeTempoGroup),
                    attribute == kAXDescriptionAttribute as String {
