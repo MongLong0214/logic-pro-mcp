@@ -498,6 +498,26 @@ struct ControlsViewParameterEnumeratorTests {
         #expect(result.manifest.parameters.first { $0.name == "Feedback" }?.index == 4)
     }
 
+    @Test func fullWidthSeparatorCannotTurnAnEmptyOrPlaceholderLabelIntoAParameter() throws {
+        var rows = measuredRows
+        rows[2].label = "-："
+        rows[3].label = "- ："
+        rows[5].label = "："
+        rows[6].label = "Mix："
+        let fixture = makeControlsFixture(rows: rows, cellBinding: .separateLabelAndControl(rowIndex: 3))
+        let result = try #require(ControlsViewParameterEnumerator.enumerate(
+            in: fixture.window, buildFingerprint: "fixture", runtime: fixture.runtime
+        ))
+        for index in [2, 3] {
+            #expect(result.rowObservations[index].observedLabel == rows[index].label)
+            #expect(result.rowObservations[index].classification == .refusedPlaceholderLabel)
+        }
+        #expect(result.rowObservations[5].classification == .refusedEmptyLabel)
+        let parameters = result.manifest.parameters
+        #expect(!parameters.contains { [2, 3, 5].contains($0.index) })
+        #expect(parameters.first { $0.index == 6 }?.name == "Mix：")
+    }
+
     @Test func checkboxPopupAndRadioRowsAreAddressableParametersWithTheirRoles() throws {
         var rows = measuredRows
         rows[0].controlRole = .radioButton

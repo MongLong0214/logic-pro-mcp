@@ -663,10 +663,13 @@ enum ControlsViewParameterEnumerator {
         }
     }
 
-    // Test the name the manifest would publish, keeping the original
-    // label on the row even when its trailing colon hides a placeholder.
+    // Check both field separators for empty and placeholder labels. Keep
+    // full-width punctuation in real vendor names and in the raw row evidence.
     private static func labelRefusal(_ label: String) -> RowClassification? {
-        switch colonStrippedParameterName(label) {
+        let name = label.hasSuffix("\u{FF1A}")
+            ? String(label.dropLast()).trimmingCharacters(in: .whitespacesAndNewlines)
+            : colonStrippedParameterName(label)
+        switch name {
         case "": return .refusedEmptyLabel
         case "-": return .refusedPlaceholderLabel
         default: return nil
