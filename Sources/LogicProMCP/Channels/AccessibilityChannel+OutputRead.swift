@@ -444,11 +444,17 @@ extension AccessibilityChannel {
             guard let population = AXLogicProElements.mixerChannelStripsIfCompletelyRead(in: source.mixer, runtime: runtime.ax)?.strips else {
                 return .error(HonestContract.encodeStateC(error: .readbackUnavailable, hint: "Fresh creation requires a complete peer census.", extras: ["write_attempted": false]))
             }
-            let reads = population.map { AXLogicProElements.sendSlotObservations(in: $0, runtime: runtime.ax) }
-            guard reads.allSatisfy({ $0 != nil }) else {
-                return .error(HonestContract.encodeStateC(error: .readbackUnavailable, hint: "Fresh creation requires complete peer Send footprints.", extras: ["write_attempted": false]))
+            let peerSlots = population.compactMap { AXLogicProElements.sendSlotObservations(in: $0, runtime: runtime.ax) }
+            // Equal missing values cannot establish that an occupied peer stayed unchanged.
+            guard peerSlots.count == population.count, peerSlots.joined().allSatisfy({ slot in
+                slot.state == .observedEmpty || (slot.state == .occupiedUnknownDestination
+                    && slot.levelRaw?.isFinite == true && slot.bypassed != nil)
+            }) else {
+                return .error(HonestContract.encodeStateC(error: .readbackUnavailable,
+                    hint: "Fresh creation requires complete peer Send rows with readable occupied levels and bypass states.",
+                    extras: ["write_attempted": false]))
             }
-            creation = .init(empty: observed, population: population, peerSlots: reads.compactMap { $0 })
+            creation = .init(empty: observed, population: population, peerSlots: peerSlots)
         } else { creation = nil }
         return await getCheckedRoutingDestination(params: [:], sendOrdinal: ordinal,
             runtime: runtime, timing: timing, sendReplacement: .init(expected: expected,

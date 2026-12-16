@@ -364,6 +364,11 @@ extension Issue965HeldSelectionAssociationTests {
             }
             if freshEmpty == "occupied" { b.setChildren(f.strips[1], originalChildren + originalSend) }
             let peerChildren = b.makeAXRuntime().children(f.strips[0])
+            if ["occupied_peer", "missing_peer_level", "missing_peer_bypass"].contains(freshEmpty ?? "") {
+                b.setChildren(f.strips[0], peerChildren + extraSend)
+                if freshEmpty == "missing_peer_level" { b.setAttribute(extraSend[2], kAXValueAttribute as String, false) }
+                if freshEmpty == "missing_peer_bypass" { b.setAttribute(b.element(1_965_2662), kAXValueAttribute as String, 2) }
+            }
             if modePeerBoundary != nil || freshEmpty?.hasPrefix("peer_") == true || ["calibrate_late_target", "late_target"].contains(freshEmpty ?? "") {
                 b.setChildren(f.strips[0], peerChildren + [extraSend[0]])
             }
@@ -3246,7 +3251,7 @@ extension Issue965HeldSelectionAssociationTests {
                     }
                     if freshEmpty == "final_cancel" || freshEmpty == "final_gate_loss" { #expect(f.routingLevelCancelled) }
                     let body = try #require(sharedJSONObject(sharedToolText(result)))
-                    if !["observed", "leaf_popup_no_value", "padded_source", "peer_padding", "peer_occupied", "peer_padding_three", "peer_padding_lost", "after_source", "after_mode",
+                    if !["observed", "leaf_popup_no_value", "occupied_peer", "padded_source", "peer_padding", "peer_occupied", "peer_padding_three", "peer_padding_lost", "after_source", "after_mode",
                          "calibrate_late_target", "late_target", "boolean_after"].contains(freshEmpty ?? "") {
                         #expect(body["state"] as? String == "C", "Actual refused fresh-empty source: \(sharedToolText(result))")
                         #expect(f.routingDestinationPresses == 0)
