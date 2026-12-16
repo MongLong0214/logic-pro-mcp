@@ -176,7 +176,7 @@ enum TempoMapAX {
             case .axWriteFailed:
                 return "Tempo List control action failed before a new value could be observed."
             case let .readFailed(refusal):
-                return "Tempo List read failed after a write: \(refusal.description)"
+                return "Tempo List read failed: \(refusal.description)"
             case let .movedAway(previous, observed, target):
                 return "Tempo write moved away from \(target): \(previous) became \(observed)."
             case let .crossedTarget(previous, observed, target):
@@ -442,7 +442,7 @@ enum TempoMapAX {
 
         let forward = converge(
             at: index,
-            from: initial,
+            from: original,
             to: target,
             expectedUnrelatedEvents: unrelatedEvents,
             scope: scope,
@@ -944,7 +944,7 @@ enum TempoMapAX {
 
     private static func converge(
         at index: Int,
-        from initial: Event,
+        from baseline: Snapshot,
         to target: Double,
         expectedUnrelatedEvents: [UnrelatedEventWitness],
         scope: WriteWindow,
@@ -953,6 +953,7 @@ enum TempoMapAX {
         restoring original: Snapshot?,
         clock: Clock
     ) -> Convergence {
+        let initial = baseline.events[index]
         let observesCancellation = original == nil
         let runtime = scope.runtime
         guard let budget = attemptBudget(from: initial.tempo, to: target) else {
@@ -1045,6 +1046,11 @@ enum TempoMapAX {
                     ),
                     receipt: receipt(finalObserved: freshEvent.tempo)
                 )
+            }
+            // Derived timecodes can move after a tempo step. Before the first
+            // action of either walk, no step can explain a different map.
+            if attempts == 0, fresh.snapshot != baseline {
+                return .failure(.readFailed(.eventContentChanged), receipt: receipt(finalObserved: freshEvent.tempo))
             }
             current = freshEvent
             if current.tempo == target {
@@ -1370,11 +1376,12 @@ enum TempoMapAX {
         fallbackObserved: Double?
     ) -> RollbackOutcome {
         let initial = original.events[index]
+        let snapshot: Snapshot
         let current: Event
         let observedUnrelatedEvents: [UnrelatedEventWitness]
         do {
             let (inventory, ambiguity) = try scope.inventory(for: index)
-            let snapshot = inventory.snapshot
+            snapshot = inventory.snapshot
             guard snapshot.events.indices.contains(index) else {
                 return .failed(
                     failure: .eventIndexOutOfRange(index: index, count: snapshot.events.count),
@@ -1433,7 +1440,7 @@ enum TempoMapAX {
 
         switch converge(
             at: index,
-            from: current,
+            from: snapshot,
             to: initial.tempo,
             expectedUnrelatedEvents: expectedUnrelatedEvents,
             scope: scope,

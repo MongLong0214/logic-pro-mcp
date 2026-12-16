@@ -441,6 +441,47 @@ struct TempoMapAXTests {
         #expect(fixture.currentTempo == 117)
     }
 
+    @Test func timecodeChangeBeforeFirstTempoActionRefuses() throws {
+        let fixture = TempoListFixture(tempo: 118, reportedCountText: "2개의 이벤트", peerTempo: 115)
+        let base = fixture.clock()
+        let clock = TempoMapAX.Clock(now: {
+            fixture.shiftPeerTimecode()
+            return base.now()
+        }, sleep: base.sleep)
+        let outcome = TempoMapAX.setExistingTempo(
+            at: 0, to: 119, in: fixture.window, localeIdentifier: "ko-KR",
+            clock: clock, runtime: fixture.runtime()
+        )
+        #expect(fixture.unitActions.isEmpty)
+        #expect(outcome == .refused(
+            failure: .readFailed(.eventContentChanged),
+            forward: .init(attempts: 0, acceptedWrites: 0, finalObserved: 118),
+            rollback: .notNeeded(writes: 0, finalObserved: 118)
+        ))
+    }
+
+    @Test func timecodeChangeBeforeRollbackPreventsInverse() throws {
+        let fixture = TempoListFixture(
+            tempo: 118, reportedCountText: "2개의 이벤트", steps: [.toward, .invalidSlider, .toward], peerTempo: 115
+        )
+        let base = fixture.clock()
+        let clock = TempoMapAX.Clock(now: {
+            if fixture.unitActions.count == 2 { fixture.shiftPeerTimecode() }
+            return base.now()
+        }, sleep: base.sleep)
+        let result = try #require(refusal(from: TempoMapAX.setExistingTempo(
+            at: 0, to: 120, in: fixture.window, localeIdentifier: "ko-KR",
+            clock: clock, runtime: fixture.runtime()
+        )))
+        #expect(result.failure == .axWriteFailed)
+        #expect(result.forward == .init(attempts: 2, acceptedWrites: 1, finalObserved: 119))
+        #expect(result.rollback == .failed(
+            failure: .readFailed(.eventContentChanged), writes: 0, finalObserved: 119
+        ))
+        #expect(fixture.unitActions.count == 2)
+        #expect(fixture.currentTempo == 119)
+    }
+
     @Test("already-at-target is a distinguished zero-write success")
     func alreadyAtTargetDoesNotWrite() {
         let fixture = TempoListFixture(tempo: 120)
@@ -1805,6 +1846,12 @@ private final class TempoListFixture: @unchecked Sendable {
     var dropControlsAfterStep = false
     var shiftedPeerReadsAfterInverse: Int?
     var peerTimecodeDrift = false
+    func shiftPeerTimecode() {
+        if let peerTimecode {
+            builder.setAttribute(peerTimecode, kAXDescriptionAttribute as String, "01:00:03:00.00")
+        }
+    }
+
     private var peerTimecode: AXUIElement?
     private(set) var groupWrites = 0
     private let segments: [Int]
