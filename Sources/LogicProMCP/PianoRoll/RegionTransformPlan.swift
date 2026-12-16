@@ -201,6 +201,7 @@ enum PlanApplyRejection: Equatable, Sendable {
     case snapshotChanged
     case eventListReadbackRequired
     case noChanges
+    case tooManyChanges(count: Int, limit: Int)
     case ambiguousNote(occurrenceIndex: Int)
     case intermediateOverlap(occurrenceIndex: Int, pendingIndex: Int)
 }
@@ -235,6 +236,12 @@ func validateApply(
           currentSnapshot.conversionPipelineID == MIDIRegionNoteSnapshot.eventListConversionID
     else { return [.eventListReadbackRequired] }
     guard !plan.predictedChanges.isEmpty else { return [.noChanges] }
+
+    // Dry runs can describe larger regions. Only actual edits consume the budget.
+    let limit = 256
+    guard plan.predictedChanges.count <= limit else {
+        return [.tooManyChanges(count: plan.predictedChanges.count, limit: limit)]
+    }
 
     func unique(_ note: MIDINoteEvent, at index: Int, in notes: [MIDINoteEvent]) -> Bool {
         notes.firstIndex(of: note) == index && notes.lastIndex(of: note) == index

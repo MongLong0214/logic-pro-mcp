@@ -816,6 +816,25 @@ struct PianoRollTransformTests {
         )
     }
 
+    @Test func applyLimitCountsChangesInsteadOfSelectedNotes() throws {
+        for count in [255, 256, 257] {
+            let notes = (0..<257).map { index in
+                note(pitch: 60, start: Int64(index * 240), velocity: index < count ? 48 : 80)
+            }
+            let current = snapshot(notes: notes)
+            let plan = try #require(planTransform(
+                region: region(), transform: .setVelocity(80), beforeSnapshot: current
+            ))
+            #expect(plan.predictedChanges.count == count)
+            let rejections = validateApply(plan: plan, currentSnapshot: current)
+            if count > 256 {
+                #expect(rejections == [.tooManyChanges(count: 257, limit: 256)])
+            } else {
+                #expect(rejections.isEmpty)
+            }
+        }
+    }
+
     @Test func matchingNonEventListSnapshotsCannotAuthorizeAnEdit() throws {
         for source: MIDIReadbackProvenance in [.controlledSMFExport, .projectPackageParser, .playbackCapture, .none] {
             let current = MIDIRegionNoteSnapshot.makeCompleteForTesting(
