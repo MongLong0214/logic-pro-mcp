@@ -79,8 +79,8 @@ protocol TrackStackSurface {
     /// Visible track headers in order, or nil when the rail did not read whole.
     func rows() -> [TrackStackRow]?
     /// Press the Mixer's `Track Stack` switch of the stack whose main track is visible row `row`.
-    /// `restoring` closes a disclosure this request opened; it runs even after cancellation.
-    func toggleDisclosure(row: Int, restoring: Bool) -> Bool
+    /// Pass the original rail only to undo an owned toggle, even after cancellation.
+    func toggleDisclosure(row: Int, restoring original: [TrackStackRow]?) -> Bool
     /// Make exactly these visible rows the selection, through the Mixer.
     func select(rows: [Int]) -> Bool
     func pressCreateTrackStack() -> Bool
@@ -224,7 +224,7 @@ enum TrackStackEngine {
             stacks.append(.init(header: row.name, kind: nil, collapsed: row.collapsed, position: position, members: []))
             if row.collapsed == true {
                 // Expand, read what appeared (recursively), collapse back.
-                guard surface.toggleDisclosure(row: i, restoring: false) else {
+                guard surface.toggleDisclosure(row: i, restoring: nil) else {
                     throw unchangedOr(surface, rail: rail, row: i, .disclosureUnavailable(row: i))
                 }
                 var expanded: [TrackStackRow]?
@@ -249,7 +249,7 @@ enum TrackStackEngine {
                 i += 1
             } else {
                 // Collapse, count what disappeared, expand back; the members are visible here.
-                guard surface.toggleDisclosure(row: i, restoring: false) else {
+                guard surface.toggleDisclosure(row: i, restoring: nil) else {
                     throw unchangedOr(surface, rail: rail, row: i, .disclosureUnavailable(row: i))
                 }
                 var closed: [TrackStackRow]?
@@ -288,7 +288,7 @@ enum TrackStackEngine {
     }
 
     private static func restore(_ surface: TrackStackSurface, row: Int, to rail: [TrackStackRow]) throws {
-        guard surface.toggleDisclosure(row: row, restoring: true) else { throw Failure.disclosureNotRestored(row: row) }
+        guard surface.toggleDisclosure(row: row, restoring: rail) else { throw Failure.disclosureNotRestored(row: row) }
         let back = surface.wait(2) {
             guard let now = surface.rows(), now.count == rail.count else { return false }
             return zip(now, rail).allSatisfy { $0.sameRow($1) }
@@ -381,7 +381,7 @@ enum TrackStackEngine {
         if let refusal = refuseAmbiguousNames(names, in: before, action: action) { return refusal }
         let writes = performCreate(surface, kind: kind, rows: targets, action: action)
         if let failure = writes { return failure }
-        return verifyCreated(surface, kind: kind, memberNames: names, firstPosition: positions[0],
+        return verifyCreated(surface, kind: kind, memberNames: names, positions: positions,
                              before: before, action: action, extras: ["requested_indices": targets])
     }
 
@@ -416,7 +416,7 @@ enum TrackStackEngine {
     /// The created stack must sit where the first member was, be of `kind`, and have exactly
     /// `memberNames` as direct members, in order.
     private static func verifyCreated(
-        _ surface: TrackStackSurface, kind: TrackStackKind, memberNames: [String], firstPosition: Int,
+        _ surface: TrackStackSurface, kind: TrackStackKind, memberNames: [String], positions: [Int],
         before: TrackStackStructure, action: String, extras: [String: Any]
     ) -> ChannelResult {
         _ = surface.wait(3) { (surface.rows()?.contains { $0.isStackHeader == true } ?? false) }
@@ -425,6 +425,7 @@ enum TrackStackEngine {
         case .failure(let failure): return failureResult(failure, action: action, written: true, surface: surface)
         case .success(let s): after = s
         }
+        let firstPosition = positions[0]
         let created = after.stacks.first { $0.position == firstPosition }
         guard let node = created, after.entries.count == before.entries.count + 1 else {
             return stateC(.readbackMismatch, reason: "created_stack_not_found",
@@ -437,9 +438,31 @@ enum TrackStackEngine {
         body["stack"] = after.nodeJSON(node)
         body["requested_kind"] = kind.rawValue
         body["requested_members"] = memberNames
-        guard node.kind == kind, members == memberNames else {
+        let header = node.header.trimmingCharacters(in: .whitespacesAndNewlines)
+        // Entries are in preorder, including hidden descendants. Move each selected
+        // subtree intact under the new header while keeping all other rows in order.
+        var grouped = Set(positions)
+        for (index, entry) in before.entries.enumerated() {
+            if let parent = entry.parent, grouped.contains(parent) { grouped.insert(index) }
+        }
+        let indices = before.entries.indices
+        let order = Array(indices.prefix(firstPosition)) + indices.filter(grouped.contains)
+            + indices.dropFirst(firstPosition).filter { !grouped.contains($0) }
+        let survivors = after.entries.enumerated().filter { $0.offset != firstPosition }
+        let preserved = zip(survivors, order).allSatisfy { current, index in
+            let original = before.entries[index]
+            return current.element.row.name.utf8.elementsEqual(original.row.name.utf8)
+                && current.element.kind == original.kind
+                && current.element.depth == original.depth + (grouped.contains(index) ? 1 : 0)
+        }
+        guard !header.isEmpty, header != "0", node.kind == kind,
+              members.elementsEqual(memberNames, by: { $0.utf8.elementsEqual($1.utf8) }),
+              preserved, after.entries[firstPosition].depth == before.entries[firstPosition].depth,
+              let index = after.entries[firstPosition].visibleIndex,
+              let settled = surface.rows(), settled.indices.contains(index),
+              settled[index].isStackHeader == true, settled[index].name.utf8.elementsEqual(node.header.utf8) else {
             return stateC(.readbackMismatch, reason: "created_stack_mismatch",
-                          hint: "A stack was created but its kind or members do not read as requested.",
+                          hint: "A stack was created but its name, kind or preserved track names could not be verified.",
                           action: action, written: true, residual: after.json, extras: body)
         }
         body["tracks"] = after.json["tracks"]
@@ -511,7 +534,7 @@ enum TrackStackEngine {
         }
         if node.collapsed == true {
             // The members must be visible to compare their attributes before and after.
-            let pressed = surface.toggleDisclosure(row: index, restoring: false)
+            let pressed = surface.toggleDisclosure(row: index, restoring: nil)
             guard pressed, surface.wait(2, until: { (surface.rows()?.count ?? 0) > original.count }) else {
                 let changed = unchangedOr(surface, rail: original, row: index, .disclosureNoEffect(row: index)) != .disclosureNoEffect(row: index)
                 return stateC(.axWriteFailed, reason: "stack_disclosure_unavailable",
@@ -622,7 +645,7 @@ struct AXTrackStackSurface: TrackStackSurface {
                 AXValueExtractors.extractTrackState(from: header, index: index, runtime: ax,
                                                     readingTypeHelp: false, stoppingBeforeHelp: { false })
             }
-            guard let state else { return nil }
+            guard let state, state.liveIdentityBacked == true else { return nil }
             var row = TrackStackRow(name: state.name, isStackHeader: state.isStackHeader, collapsed: state.stackCollapsed,
                                     checkBoxes: boxes, sliders: sliders, selected: state.selectionReadback,
                                     muted: state.isMuted, soloed: state.isSoloed,
@@ -634,36 +657,76 @@ struct AXTrackStackSurface: TrackStackSurface {
         return out
     }
 
-    /// The main Mixer's strips, when strip i is visible header i's for every header (checked by name).
-    private func mixerStrips(matching rows: [TrackStackRow]) -> (mixer: AXUIElement, strips: [AXUIElement])? {
+    static func permitsStripNameMismatch(
+        rows: [TrackStackRow], index: Int, disclosure: Int, restoring original: [TrackStackRow]?,
+        onlySelectedStrip: () -> Bool
+    ) -> Bool {
+        guard rows.indices.contains(index), rows[index].isStackHeader == true else { return false }
+        // A renamed target still requires independent exclusive selection.
+        if disclosure == index {
+            return AccessibilityChannel.selectionStatesAreExclusive(rows.map(\.selected), index: index)
+                && onlySelectedStrip()
+        }
+        // A newly revealed stack may retain its old aux name. It is never
+        // pressed here. Only close the original outer stack, and only when
+        // removing the revealed interval reconstructs the entire prior rail.
+        guard let original, original.indices.contains(disclosure),
+              original[disclosure].isStackHeader == true, original[disclosure].collapsed == true,
+              rows.count > original.count, rows[disclosure].collapsed == false else { return false }
+        let added = rows.count - original.count
+        guard index > disclosure, index <= disclosure + added else { return false }
+        return original.indices.allSatisfy { position in
+            var current = rows[position > disclosure ? position + added : position]
+            if position == disclosure { current.collapsed = true }
+            return current.sameRow(original[position])
+        }
+    }
+
+    /// Selection always requires exact names. Disclosure can use additional identity evidence.
+    private func mixerStrips(
+        matching rows: [TrackStackRow], disclosure: Int? = nil, restoring original: [TrackStackRow]? = nil
+    ) -> (mixer: AXUIElement, strips: [AXUIElement])? {
         guard let window = window(),
               case .found(let mixer) = AXLogicProElements.mixerAreaLookup(in: window, runtime: runtime),
               let strips = AXLogicProElements.mixerChannelStripsIfCompletelyRead(in: mixer, runtime: ax)?.strips,
               strips.count >= rows.count else { return nil }
-        for (index, row) in rows.enumerated() where AXHelpers.getDescription(strips[index], runtime: ax) != row.name {
-            return nil
+        for (index, row) in rows.enumerated() {
+            guard let description = AXHelpers.getDescription(strips[index], runtime: ax), !description.isEmpty else { return nil }
+            if description.utf8.elementsEqual(row.name.utf8) { continue }
+            guard let disclosure, Self.permitsStripNameMismatch(
+                rows: rows, index: index, disclosure: disclosure, restoring: original,
+                onlySelectedStrip: {
+                    guard case .observed(let only) = AXMixerStripBinding.selectedChildRead(
+                        of: mixer, census: strips, runtime: ax) else { return false }
+                    return CFEqual(only, strips[index])
+                }) else { return nil }
         }
         return (mixer, strips)
     }
 
-    func toggleDisclosure(row: Int, restoring: Bool) -> Bool {
-        guard let rows = rows(), rows.indices.contains(row), let mixer = mixerStrips(matching: rows),
+    func toggleDisclosure(row: Int, restoring original: [TrackStackRow]?) -> Bool {
+        guard let rows = rows(), rows.indices.contains(row),
+              let mixer = mixerStrips(matching: rows, disclosure: row, restoring: original),
               case .success(let children) = AXHelpers.childrenResult(mixer.strips[row], runtime: ax) else { return false }
         let switches = children.filter {
             AXHelpers.getRole($0, runtime: ax) == (kAXButtonRole as String)
                 && AXLocalePolicy.mixerTrackStackSwitch.matches(AXHelpers.getDescription($0, runtime: ax))
         }
         guard switches.count == 1 else { return false }
-        if restoring { return AXHelpers.performAction(switches[0], kAXPressAction, runtime: ax) }
+        if original != nil { return AXHelpers.performAction(switches[0], kAXPressAction, runtime: ax) }
         return Self.actuate { AXHelpers.performAction(switches[0], kAXPressAction, runtime: ax) }
     }
 
     func select(rows wanted: [Int]) -> Bool {
+        select(rows: wanted, permittingWrite: { true })
+    }
+
+    func select(rows wanted: [Int], permittingWrite: () -> Bool) -> Bool {
         guard let rows = rows(), wanted.allSatisfy(rows.indices.contains), let mixer = mixerStrips(matching: rows),
               AXHelpers.isAttributeSettable(mixer.mixer, kAXSelectedChildrenAttribute, runtime: ax) == true else { return false }
         let target = Set(wanted)
         if rows.indices.allSatisfy({ (rows[$0].selected == true) == target.contains($0) }) { return true }
-        guard Self.actuate({ AXHelpers.setAttribute(mixer.mixer, kAXSelectedChildrenAttribute,
+        guard permittingWrite(), Self.actuate({ AXHelpers.setAttribute(mixer.mixer, kAXSelectedChildrenAttribute,
                                                     wanted.map { mixer.strips[$0] } as CFArray, runtime: ax) }) else { return false }
         return wait(1.5) {
             guard let now = self.rows(), now.count == rows.count else { return false }

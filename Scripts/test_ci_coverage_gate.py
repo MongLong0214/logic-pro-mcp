@@ -24,8 +24,9 @@ PROF_REL = "x86_64-apple-macosx/debug/codecov/default.profdata"
 
 #: llvm-cov's TOTAL columns: regions, missed, cover%, functions, missed, cover%, lines, missed,
 #: cover%. Field 4 is region cover, field 10 is line cover -- which is what the gate extracts.
-def total(region="82.50%", line="88.00%"):
-    return f"TOTAL 1000 175 {region} 200 20 90.00% 5000 600 {line}\n"
+def total(region="82.50%", line="88.00%", *, files=1):
+    return (f"TOTAL {1000 * files} {175 * files} {region} {200 * files} {20 * files} "
+            f"90.00% {5000 * files} {600 * files} {line}\n")
 
 
 def _tree(root, bins=1, profs=1, sources=1):
@@ -54,7 +55,7 @@ HEADER = ("Filename                    Regions    Missed Regions     Cover   Fun
 
 
 def run(report_text, bins=1, profs=1, sources=1, header=HEADER,
-        filenames=(), unmapped=(), extra_map=(), **env_overrides):
+        filenames=(), linked=None, split_build=False, unmapped=(), extra_map=(), **env_overrides):
     """Run the gate over a fixture tree and a fake `llvm-cov` that prints `report_text`.
 
     `header` defaults to the real one; a case testing the column names passes its own, and one
@@ -66,6 +67,17 @@ def run(report_text, bins=1, profs=1, sources=1, header=HEADER,
         build = root / "build"
         build.mkdir()
         src = _tree(build, bins=bins, profs=profs, sources=sources)
+        if split_build:
+            (build / "other" / "debug").mkdir(parents=True)
+            (build / "arch0/debug/codecov").rename(build / "other/debug/codecov")
+        if linked:
+            target = src / "implementation.inc"
+            target.write_text("// swift\n")
+            (src / linked).symlink_to(target.name)
+            external = root / "external"
+            external.mkdir()
+            (external / "Outside.swift").touch()
+            (src / "linked-directory").symlink_to(external, target_is_directory=True)
         if filenames:
             for name in filenames:
                 path = src / name
@@ -76,13 +88,32 @@ def run(report_text, bins=1, profs=1, sources=1, header=HEADER,
         files = [{"filename": f"{original}/build/src/{name}"} for name in paths if name not in unmapped]
         files.extend({"filename": name} for name in extra_map)
         files.append({"filename": f"{original}/Tests/Spec.swift"})
+        for entry in files:
+            entry["summary"] = {kind: {"count": count} for kind, count in
+                                (("regions", 1000), ("functions", 200), ("lines", 5000))}
+        profdata = root / "fake-llvm-profdata"
+        profdata.write_text("""#!/usr/bin/env bash
+[[ $1 == merge && $2 == -sparse && -f $3 && ! -s $3 && $4 == -o ]] || exit 19
+echo independent > "$5"
+""")
+        profdata.chmod(0o755)
         (root / "map.json").write_text(json.dumps({"data": [{"files": files}]}))
+        if kind := env_overrides.get("STALE_PROFILE"):
+            files[0]["summary"][kind]["count"] -= 1
+            (root / "stale.json").write_text(json.dumps({"data": [{"files": files}]}))
         fake = root / "fake-llvm-cov"
         fake.write_text("""#!/usr/bin/env bash
 if [[ $1 == export ]]; then
+    if [[ -n "$STALE_PROFILE" && $(cat "$5") != independent ]]; then
+        cat stale.json
+        exit
+    fi
     cat map.json
     exit
 fi
+for arg in "$@"; do
+    [[ "$arg" != */linked-directory/Outside.swift ]] || exit 20
+done
 if [[ -n "$WANT_FILE" ]]; then
     printf '%s\\n' "$@" | grep -Fx -- "$WANT_FILE" >/dev/null || exit 18
 fi
@@ -108,8 +139,11 @@ cat <<'REPORT'
 
 def main():
     failures = []
+    checks = 0
 
     def check(name, condition, detail):
+        nonlocal checks
+        checks += 1
         if not condition:
             failures.append(f"{name}: {detail}")
 
@@ -125,12 +159,46 @@ def main():
     rc, out = run(mapped + total(), LPM_COVERAGE_BUILD_ROOT=original, CHECK_REMAP=original)
     check("single source keeps its producer path", rc == 0, out[:250])
 
+    for name, count, missed in (("regions", 1000, 175), ("functions", 200, 20), ("lines", 5000, 600)):
+        def counters(n):
+            return f"{n} {missed} {100 * (n - missed) / n:.2f}%"
+
+        reduced = mapped.replace(counters(count), counters(count - 1))
+        reduced_total = total().replace(counters(count), counters(count - 1))
+        rc, out = run(reduced + reduced_total, LPM_COVERAGE_BUILD_ROOT=original, STALE_PROFILE=name)
+        check(f"stale profile drops {name} from a surviving file",
+              rc == 1 and f"Coverage {name} count differs from the instrumented binary" in out, out[:250])
+        inconsistent = mapped.replace(counters(count), f"{count} {missed} 69.00%")
+        rc, out = run(inconsistent + total(), LPM_COVERAGE_BUILD_ROOT=original)
+        check(f"file percentage disagrees with {name} counters", rc == 1 and "percentage disagrees" in out, out[:250])
+        rc, out = run(mapped + reduced_total, LPM_COVERAGE_BUILD_ROOT=original)
+        check(f"TOTAL drops {name} despite complete file rows", rc == 1, out[:250])
+
+    for name, actual, reported in (
+            ("regions", "175 82.50%", "174 82.60%"),
+            ("functions", "20 90.00%", "19 90.50%"),
+            ("lines", "600 88.00%", "599 88.02%")):
+        fewer = total().replace(actual, reported)
+        rc, out = run(mapped + fewer, LPM_COVERAGE_BUILD_ROOT=original)
+        check(f"TOTAL undercounts missed {name}", rc == 1, out[:250])
+
+    # Each report misses one floor even though its TOTAL percentages claim a pass.
+    for name, counters, below_floor in (
+            ("regions", " 175 82.50%", " 310 69.00%"),
+            ("lines", " 600 88.00%", " 1150 77.00%")):
+        measured = mapped.replace(counters, below_floor)
+        claimed = total().replace(counters.split()[0], below_floor.split()[0])
+        rc, out = run(measured + claimed, LPM_COVERAGE_BUILD_ROOT=original)
+        check(f"inflated TOTAL percentage hides below-floor {name}", rc == 1, out[:250])
+
     def row(name):
         return name + " " + total()[6:]
 
     two = row("File0.swift") + row("File1.swift")
     cold = "Low Coverage/Cold.swift"
+    link = "Linked Source.swift"
     for name, report, ok, inputs in (
+            ("linked Swift source keeps its path", two + row(link), True, {"linked": link, "WANT_FILE": link}),
             ("complete instrumented set", two, True, {}),
             ("missing product row", row("File0.swift"), False, {}),
             ("duplicate masks absent row", row("File0.swift") * 2, False, {}),
@@ -139,7 +207,8 @@ def main():
             ("partial product set", two, False, {"filenames": [cold]}),
             ("space in a measured path", two + row(cold), True, {"filenames": [cold], "WANT_FILE": cold}),
             ("ambiguous basename", two + row("Cold.swift"), False, {"filenames": [cold]})):
-        rc, out = run(report + total(), sources=2, LPM_COVERAGE_BUILD_ROOT=original, **inputs)
+        rc, out = run(report + total(files=report.count("\n")), sources=2,
+                      LPM_COVERAGE_BUILD_ROOT=original, **inputs)
         check(name, rc == (0 if ok else 1), out[:250])
     for path in ("", "relative", "/bad,root", "/a\n/b"):
         rc, out = run(mapped + total(), LPM_COVERAGE_BUILD_ROOT=path)
@@ -151,6 +220,14 @@ def main():
     rc, out = run(mapped + "Tests/Spec.swift " + total()[6:] + total(),
                   LPM_COVERAGE_BUILD_ROOT=original)
     check("one valid source cannot mask test coverage", rc == 1, out[:250])
+
+    # A lone stale profile in another architecture still satisfies both file counts.
+    for mode, text, env in (
+            ("local", good, {}),
+            ("mapped", mapped + total(), {"LPM_COVERAGE_BUILD_ROOT": original})):
+        rc, out = run(text, split_build=True, **env)
+        check(f"{mode} binary and profile from different builds",
+              rc == 1 and "same debug directory" in out, out[:250])
 
     # A05 -- the shape a stale cached profile takes once the fresh one is also there. The gate
     # cannot tell which is this run's, and picking is what it must not do.
@@ -272,7 +349,7 @@ def main():
         for failure in failures:
             print(f"FAIL {failure}")
         return 1
-    print("40 case(s) pass: the coverage gate refuses an ambiguous profile, an unreadable report, "
+    print(f"{checks} check(s) pass: the coverage gate refuses an ambiguous profile, an unreadable report, "
           "a shifted column and a missed floor")
     return 0
 

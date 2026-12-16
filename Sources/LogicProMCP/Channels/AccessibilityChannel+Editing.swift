@@ -218,6 +218,7 @@ extension AccessibilityChannel {
         runtime: AXLogicProElements.Runtime = .production
     ) async -> ChannelResult {
         let operation = redo ? "edit.redo" : "edit.undo"
+        let command = (redo ? AXLocalePolicy.midiCommandRedo : AXLocalePolicy.midiCommandUndo).canonical
         // The MENU BAR item is still found by name -- that title is stable and localized, and the
         // census tries each measured spelling. Only the ROW inside it needs the shortcut, because
         // only the row's title moves with the undo stack.
@@ -245,14 +246,14 @@ extension AccessibilityChannel {
         guard let before = await readEntry() else {
             return .error(HonestContract.encodeStateC(
                 error: .elementNotFound,
-                hint: "Logic's Edit menu did not offer a readable \(redo ? "Redo" : "Undo") entry",
+                hint: "Logic's Edit menu did not offer a readable \(command) entry",
                 extras: ["operation": operation, "write_attempted": false]
             ))
         }
         guard before.enabled else {
             return .error(HonestContract.encodeStateC(
                 error: .elementNotFound,
-                hint: "there is nothing to \(redo ? "redo" : "undo"): Logic's Edit menu entry is disabled",
+                hint: "there is nothing to \(command.lowercased()): Logic's Edit menu entry is disabled",
                 extras: [
                     "operation": operation,
                     "entry_before": before.title,
@@ -277,7 +278,7 @@ extension AccessibilityChannel {
             AXMouseHelper.pressEscape()
             return .error(HonestContract.encodeStateC(
                 error: .elementNotFound,
-                hint: "the \(redo ? "Redo" : "Undo") entry vanished between reading it and pressing it",
+                hint: "the \(command) entry vanished between reading it and pressing it",
                 extras: ["operation": operation, "write_attempted": false]
             ))
         }

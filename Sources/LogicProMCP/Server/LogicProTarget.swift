@@ -55,7 +55,7 @@ enum LogicProVariantPolicy {
 
     static func processName(forBundleID bundleID: String?) -> String {
         guard let bundleID else {
-            return records.first?.processName ?? "Logic Pro"
+            return records.first?.processName ?? AXLocalePolicy.applicationMenuBarItem.canonical
         }
         return record(forBundleID: bundleID)?.processName ?? bundleID
     }
@@ -200,7 +200,7 @@ enum LogicProVariantPolicy {
             LogicProVariantRecord(
                 name: "desktop",
                 bundleID: "com.apple.logic10",
-                processName: "Logic Pro",
+                processName: AXLocalePolicy.applicationMenuBarItem.canonical,
                 defaultInstallPath: "/Applications/Logic Pro.app"
             ),
             LogicProVariantRecord(

@@ -76,9 +76,11 @@ struct SelectedMIDIRegion {
     private static func observe(runtime: AXLogicProElements.Runtime) throws -> (Reader.SelectionObservation, Self?) {
         let ax = runtime.ax
         guard case .found(let window) = AXLogicProElements.arrangeWindowVerifiedRead(runtime: runtime),
-              let content = uniqueContent(window: window, runtime: ax),
-              case .success(let inventory) = AccessibilityChannel.enumerateRegionItems(
-                in: window, content: content, requiringCompleteTraversal: true, runtime: runtime
+              let content = uniqueContent(window: window, runtime: ax)
+        else { throw Reader.Refusal.selectionUnreadable }
+        let eventRows = EventListReadbackCollector.censusRows(in: window, runtime: ax)
+        guard case .success(let inventory) = AccessibilityChannel.enumerateRegionItems(
+                in: window, content: content, requiringCompleteTraversal: true, eventRows: eventRows, runtime: runtime
               ),
               let selected = AccessibilityChannel.selectedRegionEntries(from: inventory, runtime: ax)
         else { throw Reader.Refusal.selectionUnreadable }
@@ -87,7 +89,8 @@ struct SelectedMIDIRegion {
         )
         // The lane aggregate includes offscreen children that the visible inventory omits.
         guard selection.scopeComplete else { throw Reader.Refusal.selectionScopeIncomplete }
-        guard case .read(let headers) = AXLogicProElements.allTrackHeadersVerifiedRead(in: window, runtime: runtime),
+        guard case .read(let headers) = AXLogicProElements.allTrackHeadersVerifiedRead(
+                in: window, runtime: runtime, eventRows: eventRows),
               case .success(let lanes) = AXHelpers.childrenResult(content, runtime: ax)
         else { throw Reader.Refusal.selectionUnreadable }
         var sampled = [SampledList(content, kAXChildrenAttribute, lanes)]
@@ -110,7 +113,7 @@ struct SelectedMIDIRegion {
             shown = hidden.shown
         }
         let onePage = singlePage(content: content, headers: headers, window: window, runtime: runtime,
-                                 sampled: &sampled)
+                                 eventRows: eventRows, sampled: &sampled)
         let aligned = try laneCoverage(lanes, rail: rail, inventory: inventory,
                                        selected: selected.map { $0.item }, binding: binding,
                                        sampled: &sampled, ax: ax)
@@ -195,7 +198,9 @@ struct SelectedMIDIRegion {
             if attribute == kAXChildrenAttribute {
                 switch AXHelpers.childrenResult(element, runtime: ax) {
                 case .success(let values): current = values
-                case .failure(let error) where error.isDefinitiveAbsence: current = []
+                case .failure(let error) where error.raw == AXError.noValue.rawValue
+                    && list.isEmpty && AXHelpers.getChildCount(element, runtime: ax) == 0:
+                    current = []
                 case .failure: current = nil
                 }
             } else {
@@ -224,7 +229,11 @@ struct SelectedMIDIRegion {
             let children: [AXUIElement]
             switch AXHelpers.childrenResult(lane, runtime: ax) {
             case .success(let list): children = list
-            case .failure(let error) where error.raw == AXError.noValue.rawValue && selected.isEmpty: children = []
+            // An empty selection says nothing about unselected regions. A
+            // missing children value needs an independent count on both reads.
+            case .failure(let error) where error.raw == AXError.noValue.rawValue
+                && selected.isEmpty && AXHelpers.getChildCount(lane, runtime: ax) == 0:
+                children = []
             case .failure: throw Reader.Refusal.selectionUnreadable
             }
             // Flattening all lanes preserves global order even when a region crosses
@@ -265,7 +274,7 @@ struct SelectedMIDIRegion {
     // or region sharing the displayed path. Scrollable views stay unbound.
     private static func singlePage(
         content: AXUIElement, headers: [AXUIElement], window: AXUIElement, runtime: AXLogicProElements.Runtime,
-        sampled: inout [SampledList]
+        eventRows: EventListReadbackCollector.CensusRows?, sampled: inout [SampledList]
     ) -> Bool {
         let ax = runtime.ax
         func parent(_ element: AXUIElement) -> AXUIElement? {
@@ -275,7 +284,7 @@ struct SelectedMIDIRegion {
             guard let enabled: NSNumber = AXHelpers.getAttribute(bar, kAXEnabledAttribute, runtime: ax) else { return false }
             return CFGetTypeID(enabled) == CFBooleanGetTypeID() && !enabled.boolValue
         }
-        guard let rail = AXLogicProElements.uniqueTrackHeaderRail(in: window, runtime: runtime),
+        guard let rail = AXLogicProElements.uniqueTrackHeaderRail(in: window, runtime: runtime, eventRows: eventRows),
               case .success(let rows) = AXHelpers.childrenResult(rail, runtime: ax),
               rows.count == headers.count, zip(rows, headers).allSatisfy({ CFEqual($0, $1) }),
               let left = parent(rail), let right = parent(content), !CFEqual(left, right),
@@ -321,8 +330,10 @@ struct SelectedMIDIRegion {
         window: AXUIElement, content: AXUIElement, runtime: AXLogicProElements.Runtime
     ) -> (target: Self, children: [AXUIElement])? {
         let ax = runtime.ax
-        guard let document: String = AXHelpers.getAttribute(window, kAXDocumentAttribute, runtime: ax),
-              let url = URL(string: document), url.isFileURL, !url.path.isEmpty,
+        guard case .success(let document?) = AXLogicProElements.projectPickerDocumentRead(window, runtime: runtime),
+              let url = URL(string: document), url.isFileURL,
+              url.host == nil || url.host == "" || url.host == "localhost",
+              url.path.hasPrefix("/"), url.path != "/",
               inventory.coversWholePopulation, inventory.nonRegionCount == 0,
               inventory.layoutItemCount == inventory.regions.count,
               // A missing description shortens the rail and shifts later track indices.

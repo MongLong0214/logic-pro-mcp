@@ -264,13 +264,14 @@ private struct TrackSortAXFixture: @unchecked Sendable {
         builder.setAttribute(sortByName, kAXEnabledAttribute as String, drift != .disabledAtLookup)
         builder.setAttribute(sortByCreation, kAXTitleAttribute as String, TrackSortCriterion.creationDate.measuredLabel(for: "ko-KR")!)
         builder.setAttribute(sortByCreation, kAXEnabledAttribute as String, true)
+        for item in [file, edit, track] { builder.setRole(item, kAXMenuBarItemRole as String) }
+        for item in [sortBy, sortByName, sortByCreation] { builder.setRole(item, kAXMenuItemRole as String) }
         builder.setChildren(menuBar, [file, edit, track])
         builder.setChildren(track, [sortBy])
         builder.setChildren(sortBy, [sortByName, sortByCreation])
         if includingMixerView {
             builder.setAttribute(app, kAXFrontmostAttribute as String, true)
             builder.setRole(arrange, kAXWindowRole as String)
-            for item in [file, edit, track] { builder.setRole(item, kAXMenuBarItemRole as String) }
             builder.setRole(view, kAXMenuBarItemRole as String)
             builder.setAttribute(view, kAXTitleAttribute as String, "보기")
             builder.setAttribute(view, kAXSelectedAttribute as String, false)
@@ -568,6 +569,50 @@ enum OverlapCase { enum Phase: Sendable { case prePress, postPress } }
 
 @Suite("#448 verified track sort")
 struct Issue448TrackSortVerifiedTests {
+    @Test(arguments: ["direct", "wrapped", "duplicate", "wrongRole", "wrongParent", "duplicateBar", "unreadable"])
+    func verifiedMenuScope(shape: String) {
+        let fixture = TrackSortAXFixture(orderAfterPress: [0, 1, 2])
+        let builder = fixture.builder
+        let parent = builder.element(448_007), leaf = builder.element(448_009)
+        let other = builder.element(448_090), wrapper = builder.element(448_091)
+        let path = AXLocalePolicy.sortTracksMenuPath
+        let criterion = TrackSortCriterion.creationDate
+        builder.setRole(other, kAXMenuItemRole as String)
+        builder.setAttribute(other, kAXTitleAttribute as String, criterion.measuredLabel(for: "ko-KR")!)
+        switch shape {
+        case "duplicate":
+            builder.setChildren(parent, [leaf, other])
+        case "wrongRole":
+            builder.setRole(other, kAXStaticTextRole as String)
+            builder.setChildren(parent, [other, leaf])
+        case "wrapped", "wrongParent":
+            builder.setRole(wrapper, (shape == "wrapped" ? kAXMenuRole : kAXGroupRole) as String)
+            builder.setChildren(parent, [wrapper])
+            builder.setChildren(wrapper, [leaf])
+        case "duplicateBar":
+            builder.setRole(other, kAXMenuBarItemRole as String)
+            builder.setAttribute(other, kAXTitleAttribute as String, path.bar.canonical)
+            builder.setChildren(builder.element(448_003), [builder.element(448_006), other])
+        case "unreadable":
+            builder.setAttribute(other, kAXTitleAttribute as String, 1)
+            builder.setChildren(parent, [leaf, other])
+        default: break
+        }
+        let result = AXLogicProElements.menuItemRead(
+            labelPath: [path.bar, path.item, criterion.label], runtime: fixture.runtime
+        )
+        switch result {
+        case .found(let item):
+            #expect(["direct", "wrapped", "wrongRole"].contains(shape))
+            #expect(CFEqual(item, leaf))
+        case .absent:
+            #expect(shape == "wrongParent")
+        case .unreadable:
+            #expect(["duplicate", "duplicateBar", "unreadable"].contains(shape))
+        }
+        #expect(builder.actionCalls.isEmpty)
+    }
+
     @Test("missing sort confirmation terminates without a human continuation")
     func missingConfirmationIsTerminal() async throws {
         let registry = TargetRegistry()
@@ -742,8 +787,14 @@ struct Issue448TrackSortVerifiedTests {
         try await canonicalSort(cancelAfterSort: false, menuChange: mode)
     }
 
+    @Test(arguments: [false, true])
+    func repeatingNameSortCannotUndoAChangedOrder(alreadySorted: Bool) async throws {
+        try await canonicalSort(cancelAfterSort: false, composedMode: "forward",
+                                matchingMode: alreadySorted ? "clean" : nil, repeatSort: true)
+    }
+
     private func canonicalSort(cancelAfterSort: Bool, composedMode: String? = nil,
-                               matchingMode: String? = nil,
+                               matchingMode: String? = nil, repeatSort: Bool = false,
                                capturedSoloPresentation: Bool = false, menuChange: String? = nil) async throws {
         try await FeatureFlags.withAdr002TargetRefForTests(true) {
             try await FeatureFlags.withAdr004MutationSagaForTests(true) {
@@ -837,7 +888,7 @@ struct Issue448TrackSortVerifiedTests {
                     capturedEpoch: capture.projectEpoch, capturedPath: project.filePath, capture: capture, request: request))
                 var presentation: [String: Value] = ["sort": .object(["criterion": .string("track_name"),
                     "expected_order": .array((matchingMode == nil ? [order[1], order[0], order[2]] : order).map { .string($0.rawValue) }),
-                    "inverse_criterion": .string("creation_date")])]
+                    "inverse_criterion": .string(repeatSort ? "track_name" : "creation_date")])]
                 if composedMode != nil { presentation["mixer_visible"] = .bool(true) }
                 let raw: [String: Value] = ["schema": .string(ProjectSessionAudit.intentPolicySchema),
                     "project_ref": .string(projectRef.rawValue), "targets": .array([]),
@@ -848,6 +899,17 @@ struct Issue448TrackSortVerifiedTests {
                 let plan = try ProjectSessionAudit.buildCanonicalRepairPlan(policy: policy, policyValue: .object(raw),
                     names: [], capture: capture, request: request, snapshotCurrent: true)
                 let executable = try #require(sharedJSONObject(plan.json)?["executable"] as? Bool)
+                if repeatSort && matchingMode == nil {
+                    #expect(!executable)
+                    let reasons = try #require(sharedJSONObject(plan.json)?["reasons"] as? [String])
+                    #expect(reasons.contains("sort_inverse_repeats_forward"))
+                    #expect(await cache.retainRepairPlan(plan, snapshotID: capture.captureID))
+                    let approval = await ApprovedSessionRepair.retained(id: plan.id, digest: plan.digest,
+                        key: "repeated-sort", cache: cache, registry: registry, journal: journal)
+                    #expect(approval == nil)
+                    #expect(f.actionProbe.actionOrder.isEmpty)
+                    return
+                }
                 if composedMode == "unsupported_focus" {
                     #expect(!executable)
                     let reasons = try #require(sharedJSONObject(plan.json)?["reasons"] as? [String])

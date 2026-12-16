@@ -143,7 +143,7 @@ extension AccessibilityChannel {
         await restoreAssignedSendThroughRetainedEmpty(removed, runtime: runtime, timing: timing)
     }
 
-    static func isSendRemovalTitle(_ title: String) -> Bool { ["No Send", "센드 없음"].contains(title) }
+    static func isSendRemovalTitle(_ title: String) -> Bool { AXLocalePolicy.noSendTitles.contains(title) }
     /// The empty Send row Logic fills next on a strip with no occupied Send.
     ///
     /// #1618, measured on Logic 13.0 (7801), ko: once any strip in a project has a Send, Logic pads

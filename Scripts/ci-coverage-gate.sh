@@ -15,7 +15,7 @@
 #   LPM_COVERAGE_SOURCES     the directory whose .swift files are measured    (Sources/LogicProMCP)
 #   LPM_COVERAGE_BUILD_ROOT  checkout recorded by the producer               (same checkout)
 #   LPM_COVERAGE_REPORT      where the report is written                      (coverage-report.txt)
-#   LPM_LLVM_COV             the report command                              (xcrun llvm-cov)
+#   LPM_LLVM_COV             llvm-cov command with matching llvm-profdata    (xcrun llvm-cov)
 #   LPM_COVERAGE_MIN_REGION  hard floor, percent                             (70)
 #   LPM_COVERAGE_MIN_LINE    hard floor, percent                             (78)
 #   LPM_COVERAGE_TARGET      a notice, not a gate                            (90)
@@ -57,7 +57,15 @@ PROFDATA=$(cat "$WORK/profs.txt")
 echo "Test binary: $BIN"
 echo "Profdata:    $PROFDATA"
 
-find "$SOURCES" -type f -name '*.swift' -print0 | LC_ALL=C sort -z > "$WORK/sources.txt"
+# A stale profile can be the only one left in a different build tree.
+DEBUG_DIR=${BIN%/LogicProMCPPackageTests.xctest/Contents/MacOS/LogicProMCPPackageTests}
+if [[ "$PROFDATA" != "$DEBUG_DIR/codecov/default.profdata" ]]; then
+  echo "::error::The test binary and profile must share the same debug directory."
+  exit 1
+fi
+
+# Keep a linked source's checkout path without traversing linked directories.
+find "$SOURCES" -name '*.swift' \( -type f -o \( -type l -exec test -f {} \; \) \) -print0 | LC_ALL=C sort -z > "$WORK/sources.txt"
 if ! [ -s "$WORK/sources.txt" ]; then
   echo "::error::No .swift files under $SOURCES, so the report would measure nothing."
   exit 1
@@ -100,19 +108,25 @@ fi
 # identities from the unfiltered binary, including files with zero executions.
 # A Swift source that emitted no coverage regions is absent from this map.
 if [[ -n "${LPM_COVERAGE_BUILD_ROOT+x}" ]]; then
-  "${cov[@]}" export -summary-only "$BIN" -instr-profile "$PROFDATA" > "$WORK/map.json"
+  # A stale counter array can silently drop a function from both report and
+  # export. Read the binary with no execution counts for the expected totals.
+  : > "$WORK/empty.txt"
+  "${cov[@]/llvm-cov/llvm-profdata}" merge -sparse "$WORK/empty.txt" -o "$WORK/empty.profdata"
+  "${cov[@]}" export -summary-only "$BIN" -instr-profile "$WORK/empty.profdata" > "$WORK/map.json"
   if ! python3 - "$WORK/map.json" "$REPORT" "$root" "$SOURCES" <<'PY'
 import json
 import os
 import sys
+from decimal import Decimal
 from pathlib import Path
 
 summary, report, root, sources = sys.argv[1:]
 data, = json.loads(Path(summary).read_text())["data"]
 directory = Path(sources).resolve()
 marker = "/" + directory.relative_to(Path.cwd()).as_posix() + "/"
-names = [entry["filename"] for entry in data["files"]]
-expected = [name for name in names if marker in name and name.endswith(".swift")]
+product = [entry for entry in data["files"]
+           if marker in entry["filename"] and entry["filename"].endswith(".swift")]
+expected = [entry["filename"] for entry in product]
 prefix = root + marker
 if not expected or any(not name.startswith(prefix) or not (directory / name[len(prefix):]).is_file()
                        for name in expected):
@@ -126,9 +140,38 @@ if len(expected) > 1:
 lines = Path(report).read_text().splitlines()[1:]
 total, = (line for line in lines if line.split()[:1] == ["TOTAL"])
 width = len(total.split()) - 1
-actual = [line.rsplit(None, width)[0] for line in lines if line != total and line.strip("-")]
-if sorted(actual) != sorted(expected) or len(set(actual)) != len(expected):
-    sys.exit(f"Expected {len(expected)} distinct product paths, measured {len(actual)}")
+rows = [line.rsplit(None, width) for line in lines if line != total and line.strip("-")]
+actual = {row[0]: row for row in rows}
+if len(rows) != len(actual) or sorted(actual) != sorted(expected):
+    sys.exit(f"Expected {len(expected)} distinct product paths, measured {len(rows)}")
+# LLVM rounds percentages to hundredths. Accept either direction at a tie.
+def check_percentage(text, count, missed, kind, name):
+    if not count:
+        return
+    percent = Decimal(text.removesuffix("%"))
+    if not text.endswith("%") or not percent.is_finite() or abs(
+            percent * count - 100 * (count - missed)) > Decimal("0.005") * count:
+        sys.exit(f"Coverage {kind} percentage disagrees with the counters for {name}")
+
+
+totals = total.split()
+for column, kind in ((1, "regions"), (4, "functions"), (7, "lines")):
+    count = missed = 0
+    for name, entry in zip(expected, product):
+        measured = int(actual[name][column])
+        if measured != entry["summary"][kind]["count"]:
+            sys.exit(f"Coverage {kind} count differs from the instrumented binary for {name}")
+        uncovered = int(actual[name][column + 1])
+        if not 0 <= uncovered <= measured:
+            sys.exit(f"Invalid missed {kind} count for {name}")
+        check_percentage(actual[name][column + 2], measured, uncovered, kind, name)
+        missed += uncovered
+        count += measured
+    if int(totals[column]) != count:
+        sys.exit(f"Coverage TOTAL {kind} count differs from the instrumented product files")
+    if int(totals[column + 1]) != missed:
+        sys.exit(f"Coverage TOTAL missed {kind} differs from the product rows")
+    check_percentage(totals[column + 2], count, missed, kind, "TOTAL")
 PY
   then
     echo "::error::Mapped coverage does not exclusively measure all product sources."

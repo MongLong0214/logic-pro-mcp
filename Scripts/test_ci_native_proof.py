@@ -4,6 +4,7 @@ import copy
 import hashlib
 import json
 import os
+import re
 import fcntl
 import plistlib
 import shutil
@@ -25,10 +26,9 @@ def at(minute):
 
 IMAGE = ["com.apple.logic10", "98.7", "65432", "plist-hash", 1, 2, 3]
 WORKFLOW = Path(__file__).resolve().parents[1] / ".github/workflows/ci.yml"
-SHARDS = proof.protected_shards(WORKFLOW.read_text())
 
 
-def fixture(sha, head, base, digest, shards=len(SHARDS)):
+def fixture(sha, head, base, digest):
     run = dict(id=7, event="pull_request", repository={"full_name": proof.REPO}, path=".github/workflows/ci.yml",
                head_sha=head, run_attempt=2, status="in_progress", conclusion=None, run_started_at=at(40),
                pull_requests=[dict(head={"sha": head}, base=dict(sha=base, ref="main",
@@ -43,19 +43,26 @@ def fixture(sha, head, base, digest, shards=len(SHARDS)):
     start = dict(status, state="pending", id=39, created_at=at(10), creator=creator,
                  description=f"Native RUN a=1 id=9 i={fingerprint}")
     jobs = []
-    for name in sorted(proof.PRODUCERS | set(proof.CONSUMERS) | {f"test-shards ({i})" for i in range(shards)}):
+    for name in sorted(proof.PRODUCERS | set(proof.CONSUMERS)):
         job = dict(run_id=7, run_attempt=1, head_sha=head, name=name, started_at=at(1), completed_at=at(8),
                    status="completed", conclusion="success", steps=[], runner_name="hosted", runner_id=57)
-        if name == "test-shards (1)":
+        if name == "test-build":
             job.update(conclusion="cancelled", labels=["macos-15"], runner_id=0, runner_name="")
         if name in proof.CONSUMERS:
             job.update(conclusion="failure", steps=[dict(name=proof.CONSUMERS[name], conclusion="failure")])
         jobs.append(job)
     jobs.append(dict(next(j for j in jobs if j["name"] == "release-build"), run_attempt=2))
-    return dict(run=run, previous=previous, jobs=[dict(total_count=len(jobs), jobs=jobs)],
+    return dict({"attempt-1": previous}, run=run, jobs=[dict(total_count=len(jobs), jobs=jobs)],
                 artifact={"id": 9, "digest": "sha256:" + digest}, manifest={"logic": {"version": IMAGE[1], "build": IMAGE[2]}},
                 combined=dict(sha=sha, repository=run["repository"].copy(), statuses=[status]),
                 statuses=[dict(status, creator=creator), start])
+
+
+def successful(data):
+    data["attempt-1"]["conclusion"] = "success"
+    for job in data["jobs"][0]["jobs"]:
+        job.update(conclusion="success", steps=[], runner_id=57, runner_name="hosted")
+    return data
 
 
 def write(work, data):
@@ -71,9 +78,9 @@ class NativeProof(unittest.TestCase):
         self.sha = "c" * 40
         self.data = fixture(self.sha, "a" * 40, "b" * 40, "0" * 64)
 
-    def check(self, data, image=IMAGE, expected=SHARDS):
+    def check(self, data, image=IMAGE, capacity_retry=True):
         write(self.root, data)
-        proof.check(self.root, self.sha, 7, 2, image, expected)
+        proof.check(self.root, self.sha, 7, 2, image, capacity_retry=capacity_retry)
 
     def test_observed_build_requires_one_process_mapping_the_same_executable(self):
         image = (Path("/test/app"), IMAGE)
@@ -112,64 +119,40 @@ class NativeProof(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.check(self.data)
 
-    def test_exact_protected_matrix(self):
-        for count in (2, 4):
-            data = fixture(self.sha, "a" * 40, "b" * 40, "0" * 64, count)
-            job = "\n  test-shards:\n      matrix:\n        shard: "
-            expected = proof.protected_shards(job + json.dumps(list(range(count))))
-            self.check(data, expected=expected)
-            with self.assertRaises(ValueError):
-                self.check(data, expected=proof.protected_shards(job + json.dumps(list(range(6 - count)))))
-        for workflow in ("", job + "[0]", job + "[0, 0]", job + "[0, 1]\n        exclude: []",
-                         job + "[0, 1]\n        shard: [0, 1]"):
-            with self.subTest(workflow=workflow), self.assertRaises(ValueError):
-                proof.protected_shards(workflow)
-
-    def test_source_smoke_does_not_reduce_the_protected_job_set(self):
-        workflow = WORKFLOW.read_text()
-        required = proof.protected_shards(workflow)
-        self.assertEqual(required, {"test-shards (0)", "test-shards (1)"})
-        self.check(self.data, expected=required)
-        # Neither a smoke verdict nor a lone shard with an otherwise valid
-        # integration receipt can satisfy the complete previous-attempt proof.
-        for dropped, renamed in ((True, False), (False, True), (True, True)):
+    def test_required_jobs_match_the_full_workflow(self):
+        jobs = set(re.findall(r"^  ([a-z][a-z0-9-]+):$", WORKFLOW.read_text().split("\njobs:\n")[1], re.M))
+        self.assertEqual(jobs, proof.PRODUCERS | set(proof.CONSUMERS))
+        for name in jobs:
             partial = copy.deepcopy(self.data)
             page, = partial["jobs"]
-            if dropped:
-                page["jobs"] = [job for job in page["jobs"] if job["name"] != "test-shards (1)"]
-                page["total_count"] = len(page["jobs"])
-            if renamed:
-                next(j for j in page["jobs"] if j["name"] == "build")["name"] = "source-smoke"
-            with self.assertRaisesRegex(ValueError, "incomplete or unexpected test matrix"):
-                self.check(partial, expected=required)
-        for old, new in (("gate=build", "gate=source-smoke"), ("[0,1]", "[0]"),
-                         ("[0,1]", "[1,0]"), ("[0,1]", "[0,1,2]"),
-                         ("steps.scope.outputs.shards", "steps.scope.outputs.other"),
-                         ("needs.change-scope.outputs.shards", "inputs.shards"),
-                         ("      matrix:", "      matrix:\n        shard: [0, 1]")):
-            with self.subTest(change=new), self.assertRaises(ValueError):
-                proof.protected_shards(workflow.replace(old, new))
+            page["jobs"] = [job for job in page["jobs"] if job["name"] != name]
+            page["total_count"] = len(page["jobs"])
+            with self.subTest(name=name), self.assertRaisesRegex(ValueError, "incomplete or unexpected"):
+                self.check(partial)
+        next(j for j in self.data["jobs"][0]["jobs"] if j["name"] == "build")["name"] = "source-smoke"
+        with self.assertRaises(ValueError):
+            self.check(self.data)
 
-    def test_only_unassigned_shards_or_the_unassigned_aggregate_are_reusable(self):
+    def test_only_unassigned_test_build_or_the_unassigned_aggregate_are_reusable(self):
         self.check(self.data)
         data = fixture(self.sha, "a" * 40, "b" * 40, "0" * 64)
         rows = data["jobs"][0]["jobs"]
         data["jobs"] = [dict(total_count=len(rows), jobs=part) for part in (rows[:6], rows[6:])]
         self.check(data)
         jobs = {j["name"]: j for j in rows}
-        jobs["test-shards (1)"].update(conclusion="success", runner_id=7, runner_name="hosted")
+        jobs["test-build"].update(conclusion="success", runner_id=7, runner_name="hosted")
         jobs["product-validation"].update(conclusion="cancelled", runner_name="", runner_id=0,
-                                           labels=["macos-15"], steps=[])
+                                           labels=["ubuntu-latest"], steps=[])
         self.check(data)
 
     def test_status_artifact_release_and_attempt_mismatches_require_a_new_run(self):
         for path, value in (
             ("combined.sha", "e" * 40), ("combined.repository.full_name", "other/repo"),
-            ("previous.repository.full_name", "other/repo"),
-            ("previous.id", 99), ("previous.run_attempt", 0), ("previous.status", "queued"),
-            ("previous.head_sha", "d" * 40), ("previous.conclusion", "cancelled"),
-            ("previous.path", ".github/workflows/other.yml"), ("previous.updated_at", at(14)),
-            ("previous.updated_at", at(41)), ("previous.run_started_at", at(16)),
+            ("attempt-1.repository.full_name", "other/repo"),
+            ("attempt-1.id", 99), ("attempt-1.run_attempt", 0), ("attempt-1.status", "queued"),
+            ("attempt-1.head_sha", "d" * 40), ("attempt-1.conclusion", "cancelled"),
+            ("attempt-1.path", ".github/workflows/other.yml"), ("attempt-1.updated_at", at(14)),
+            ("attempt-1.updated_at", at(41)), ("attempt-1.run_started_at", at(16)),
             ("statuses.0.creator.id", 33), ("statuses.0.creator.login", "someone"),
             ("statuses.0.id", 999), ("statuses.0.state", "failure"), ("statuses.0.context", "other"),
             ("statuses.0.description", "Native PASS"), ("statuses.0.target_url", "wrong"),
@@ -191,10 +174,10 @@ class NativeProof(unittest.TestCase):
 
     def test_no_reuse_for_a_real_failure_or_ambiguous_history(self):
         for name, change in (
-            ("test-shards (1)", {"runner_id": 4}), ("test-shards (1)", {"steps": [{"name": "started"}]}),
-            ("test-shards (1)", {"runner_name": "assigned"}), ("test-shards (1)", {"labels": ["linux"]}),
-            ("test-shards (1)", {"conclusion": "success"}), ("test-shards (0)", {"conclusion": "failure"}),
-            ("test-shards (1)", {"name": "test-shards (0)"}), ("test-build", {"status": "in_progress"}),
+            ("test-build", {"runner_id": 4}), ("test-build", {"steps": [{"name": "started"}]}),
+            ("test-build", {"runner_name": "assigned"}), ("test-build", {"labels": ["linux"]}),
+            ("test-build", {"conclusion": "success"}), ("test-build", {"conclusion": "failure"}),
+            ("test-build", {"name": "release-build"}), ("test-build", {"status": "in_progress"}),
             ("canon-locales", {"conclusion": "failure"}), ("release-build", {"conclusion": "skipped"}),
             ("product-validation", {"steps": [dict(name="Merge coverage", conclusion="failure")]}),
             ("native-logic-e2e", {"conclusion": "timed_out"}), ("build", {"head_sha": "other"}),
@@ -261,8 +244,10 @@ PY
         touch "$FIXTURE/contended"
       fi
       reply=run ;;
-    "GET repos/$REPO/actions/runs/7/attempts/2") reply=run ;;
-    "GET repos/$REPO/actions/runs/7/attempts/1") reply=previous ;;
+    "GET repos/$REPO/actions/runs/7/attempts/"[23])
+      reply=attempt-${2##*/}
+      if [ ! -f "$FIXTURE/$reply.json" ]; then reply=run; fi ;;
+    "GET repos/$REPO/actions/runs/7/attempts/1") reply=attempt-1 ;;
     "GET repos/$REPO/actions/runs/7/jobs?"*) reply=jobpage ;;
     "GET repos/$REPO/actions/runs/7/artifacts?"*) reply=artifacts ;;
     "GET repos/$REPO/actions/artifacts/9/zip")
@@ -353,7 +338,7 @@ git() {
         def invoke(race="no", merge=sha, response="lost", reuse=True):
             args = ["/bin/bash", scripts / "ci-native-qualify.sh", merge, "7", candidate]
             if reuse:
-                args.append("--reuse-only")
+                args.append("--reuse-only" if reuse is True else reuse)
             return subprocess.run(args, cwd=candidate, env={"PATH": os.environ["PATH"],
                                   "HOME": str(self.root / "different-home"), "RESPONSE": response,
                                   "FIXTURE": str(self.root), "PYTHONPATH": str(candidate), "RACE": race},
@@ -362,6 +347,321 @@ git() {
         return SimpleNamespace(invoke=invoke, post=self.root / "post", settings=settings, data=data,
                                sha=sha, directory=directory, git=git, candidate=candidate, workflow=workflow,
                                base=base, digest=digest, target=target, message=message)
+
+    def test_reissue_for_a_retry_and_read_only_verification_after_success(self):
+        publisher = self.publisher()
+        data = publisher.data
+        successful(data)
+        write(self.root, data)
+        self.assertEqual(publisher.invoke(reuse="--verify-pass=2").returncode, 76)
+        self.assertFalse(publisher.post.exists())
+        done = publisher.invoke(reuse="--reuse-pass=2")
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertIn(publisher.message, publisher.post.read_text())
+        self.assertFalse((self.root / "live").exists())
+        publisher.post.unlink()
+        data["run"].update(status="completed", conclusion="success", updated_at=at(55))
+        write(self.root, data)
+        done = publisher.invoke(reuse="--verify-pass=2")
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertFalse(publisher.post.exists() or (self.root / "live").exists())
+
+        # Repeat with a receipt actually reissued on the completed attempt.
+        page = data["jobpage"]
+        page["jobs"].extend([dict(job, run_attempt=2) for job in page["jobs"]
+                             if job["run_attempt"] == 1 and job["name"] != "release-build"])
+        page["total_count"] = len(page["jobs"])
+        latest = dict(data["ack"], created_at=at(45))
+        data["statuses"].insert(0, latest)
+        data["combined"]["statuses"] = [latest]
+        write(self.root, data)
+        done = publisher.invoke(reuse="--verify-pass=2")
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertFalse(publisher.post.exists() or (self.root / "live").exists())
+
+    def finish_recovery(self, data, attempt=2):
+        data["run"].update(run_attempt=attempt, status="completed", conclusion="success", updated_at=at(55))
+        data[f"attempt-{attempt}"] = data["run"].copy()
+        page = data["jobs"][0]
+        retries = [dict(job, run_attempt=attempt, conclusion="success", steps=[], runner_id=57)
+                   for job in page["jobs"] if job["run_attempt"] == 1 and job["conclusion"] != "success"]
+        page["jobs"].extend(retries)
+        page["total_count"] = len(page["jobs"])
+        original = data["statuses"][0]
+        latest = dict(original, id=41, created_at=at(45),
+                      description=original["description"].replace("a=1 ", f"a={attempt} "),
+                      target_url=original["target_url"][:-1] + str(attempt))
+        data["statuses"].insert(0, latest)
+        data["combined"]["statuses"] = [latest]
+
+    def test_completed_capacity_recovery_verifies_read_only(self):
+        publisher = self.publisher()
+        done = publisher.invoke(response="full", reuse="--reuse-only")
+        self.assertEqual(done.returncode, 0, done.stderr)
+        publisher.post.unlink()
+        self.finish_recovery(publisher.data)
+        write(self.root, publisher.data)
+        done = publisher.invoke(reuse="--verify-pass=2")
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertFalse(publisher.post.exists() or (self.root / "live").exists())
+
+    def test_completed_capacity_recovery_rejects_real_failures_and_missing_retries(self):
+        self.finish_recovery(self.data)
+        self.check(self.data, capacity_retry=False)
+        for number, name, mutation in (
+                (1, "test-build", {"runner_id": 57}),
+                (1, "test-build", {"conclusion": "failure"}),
+                (1, "native-logic-e2e", {"steps": [{"name": "Real failure", "conclusion": "failure"}]}),
+                (2, "native-logic-e2e", {"conclusion": "failure"}),
+                (2, "test-build", {"conclusion": "failure"}),
+                (2, "test-build", None)):
+            changed = copy.deepcopy(self.data)
+            page = changed["jobs"][0]
+            job = next(j for j in page["jobs"] if j["run_attempt"] == number and j["name"] == name)
+            if mutation:
+                job.update(mutation)
+            else:
+                page["jobs"].remove(job)
+                page["total_count"] -= 1
+            with self.subTest(number=number, name=name, mutation=mutation), self.assertRaises(ValueError):
+                self.check(changed, capacity_retry=False)
+
+    def test_capacity_cancellation_alone_cannot_supply_a_pass(self):
+        with self.assertRaises(ValueError):
+            self.check(self.data, capacity_retry=False)
+        self.data["run"].update(status="completed", conclusion="success")
+        with self.assertRaises(ValueError):
+            self.check(self.data, capacity_retry=False)
+
+    def capacity_gap(self, data):
+        # Run 49562723752: two unassigned builds, only the first attempt posted.
+        data["run"].update(run_attempt=3)
+        data["attempt-2"] = dict(data["attempt-1"], run_attempt=2, run_started_at=at(36), updated_at=at(39))
+        page = data["jobs"][0]
+        original = [job for job in page["jobs"] if job["run_attempt"] == 1]
+        page["jobs"].extend(dict(job, run_attempt=2) for job in original if job["name"] != "release-build")
+        release = next(job for job in original if job["name"] == "release-build")
+        page["jobs"].append(dict(release, run_attempt=3))
+        page["total_count"] = len(page["jobs"])
+        return data
+
+    def test_capacity_gap_reissues_and_verifies_the_live_pass(self):
+        publisher = self.publisher()
+        data = self.capacity_gap(publisher.data)
+        ack = data["ack"]
+        ack.update(description=ack["description"].replace("a=2 ", "a=3 "),
+                   target_url=ack["target_url"][:-1] + "3")
+        write(self.root, data)
+        done = publisher.invoke(reuse="--reuse-pass=3", response="full")
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertIn(ack["description"], publisher.post.read_text())
+        publisher.post.unlink()
+        self.finish_recovery(data, attempt=3)
+        write(self.root, data)
+        done = publisher.invoke(reuse="--verify-pass=3")
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertFalse(publisher.post.exists() or (self.root / "live").exists())
+
+    def test_recovery_requires_the_newly_cancelled_build(self):
+        data = self.capacity_gap(self.data)
+        page = data["jobs"][0]
+        for job in page["jobs"]:
+            if job["run_attempt"] == 1 and job["name"] == "test-build":
+                job.update(conclusion="success", runner_id=57, runner_name="hosted")
+            if job["run_attempt"] == 1 and job["name"] == "product-validation":
+                job.update(conclusion="cancelled", labels=["ubuntu-latest"], steps=[], runner_id=0, runner_name="")
+        # The first attempt only lost the aggregate. The second lost test-build.
+        self.finish_recovery(data, attempt=3)
+        write(self.root, data)
+        with self.assertRaisesRegex(ValueError, "native consumer or shards"):
+            proof.check(self.root, self.sha, 7, 3, IMAGE)
+        retry = next(job for job in page["jobs"] if job["run_attempt"] == 3 and job["name"] == "product-validation")
+        page["jobs"].append(dict(retry, name="test-build"))
+        page["total_count"] += 1
+        write(self.root, data)
+        proof.check(self.root, self.sha, 7, 3, IMAGE)
+
+    def test_silent_attempt_metadata(self):
+        data = self.capacity_gap(self.data)
+        write(self.root, data)
+        proof.check(self.root, self.sha, 7, 3, IMAGE)
+        for mutation in (dict(id=8), dict(run_attempt=1), dict(head_sha="other"), dict(event="push"),
+                         dict(repository={"full_name": "other/repo"}), dict(path=".github/workflows/other.yml"),
+                         dict(status="in_progress"), dict(conclusion="cancelled"), dict(conclusion="timed_out"),
+                         dict(conclusion="success"), dict(run_started_at=at(34)), dict(updated_at=at(41)),
+                         dict(updated_at=at(35))):
+            write(self.root, {"attempt-2": dict(data["attempt-2"], **mutation)})
+            with self.subTest(mutation=mutation), self.assertRaises(ValueError):
+                proof.check(self.root, self.sha, 7, 3, IMAGE)
+
+    def test_successful_origin_gap_rejects_real_build_failure(self):
+        data = self.capacity_gap(self.data)
+        data["attempt-1"]["conclusion"] = "success"
+        for job in data["jobs"][0]["jobs"]:
+            if job["run_attempt"] == 1:
+                job.update(conclusion="success", steps=[], runner_id=57, runner_name="hosted")
+        self.assert_gap_failure_rejected(data, 2)
+
+    def assert_gap_failure_rejected(self, data, number):
+        def check():
+            write(self.root, data)
+            proof.check(self.root, self.sha, 7, data["run"]["run_attempt"], IMAGE)
+
+        check()
+        shard = next(job for job in data["jobs"][0]["jobs"]
+                     if job["run_attempt"] == number and job["name"] == "test-build")
+        shard["conclusion"] = "failure"
+        with self.assertRaisesRegex(ValueError, "test-build did not pass"):
+            check()
+
+    def test_multiple_receipt_gap_rejects_real_build_failure(self):
+        self.assert_gap_failure_rejected(self.chain_fixture(), 3)
+
+    def test_carried_receipt_requires_recovery_after_silent_failure(self):
+        data = self.chain_fixture()
+        data["statuses"].pop(0)
+        data["combined"]["statuses"] = data["statuses"][:1]
+        data["run"] = data["attempt-4"]
+        page = data["jobs"][0]
+        write(self.root, data)
+        proof.check(self.root, self.sha, 7, 4, IMAGE)
+        page["jobs"].remove(next(job for job in page["jobs"]
+                                 if job["run_attempt"] == 4 and job["name"] == "test-build"))
+        page["total_count"] -= 1
+        write(self.root, data)
+        with self.assertRaisesRegex(ValueError, "missing successful recovery"):
+            proof.check(self.root, self.sha, 7, 4, IMAGE)
+
+    def test_gap_native_failure_blocks_reuse(self):
+        data = self.capacity_gap(self.data)
+        write(self.root, data)
+        proof.check(self.root, self.sha, 7, 3, IMAGE)
+        original = data["statuses"][0]
+        for state in ("failure", "error"):
+            failed = dict(original, state=state, id=41, created_at=at(38), description="Native failed",
+                          target_url=original["target_url"][:-1] + "2")
+            data["combined"]["statuses"] = [failed]
+            write(self.root, dict(data, statuses=[failed, *data["statuses"]]))
+            with self.subTest(state=state), self.assertRaisesRegex(ValueError, "no live PASS"):
+                proof.check(self.root, self.sha, 7, 3, IMAGE)
+
+    def test_gap_native_failure_blocks_even_a_newer_reissue(self):
+        data = self.capacity_gap(self.data)
+        self.finish_recovery(data, attempt=3)
+        data["statuses"][0]["id"] = 42
+        write(self.root, data)
+        proof.check(self.root, self.sha, 7, 3, IMAGE)
+        for state in ("failure", "error"):
+            failed = dict(data["statuses"][1], state=state, id=41, created_at=at(38),
+                          target_url=data["statuses"][0]["target_url"][:-1] + "2")
+            write(self.root, dict(data, statuses=[data["statuses"][0], failed, *data["statuses"][1:]]))
+            with self.subTest(state=state), self.assertRaisesRegex(ValueError, "no live PASS"):
+                proof.check(self.root, self.sha, 7, 3, IMAGE)
+
+    def test_capacity_gap_requires_unchanged_conditions(self):
+        data = self.capacity_gap(self.data)
+        write(self.root, data)
+        proof.check(self.root, self.sha, 7, 3, IMAGE)
+        with self.assertRaisesRegex(ValueError, "no prior qualification"):
+            proof.check(self.root, self.sha, 7, 3, [*IMAGE[:-1], 99])
+        shard = next(job for job in data["jobs"][0]["jobs"]
+                     if job["run_attempt"] == 2 and job["name"] == "test-build")
+        shard["runner_id"] = 57
+        write(self.root, data)
+        with self.assertRaisesRegex(ValueError, "test-build did not pass"):
+            proof.check(self.root, self.sha, 7, 3, IMAGE)
+
+    def test_completed_capacity_recovery_requires_evidence_for_the_gap(self):
+        self.data["attempt-2"] = dict(self.data["attempt-1"], run_attempt=2, run_started_at=at(36), updated_at=at(39))
+        self.finish_recovery(self.data, attempt=3)
+        write(self.root, self.data)
+        with self.assertRaises(ValueError):
+            proof.check(self.root, self.sha, 7, 3, IMAGE)
+
+    def test_carried_receipt_cannot_hide_failed_current_consumer(self):
+        data = successful(self.data)
+        data["run"].update(status="completed", conclusion="success")
+        page = data["jobs"][0]
+        consumer = next(job for job in page["jobs"] if job["name"] == "native-logic-e2e")
+        page["jobs"].append(dict(consumer, run_attempt=2, conclusion="failure"))
+        page["total_count"] += 1
+        with self.assertRaises(ValueError):
+            self.check(data, capacity_retry=False)
+
+    def test_only_successful_attempts_and_native_jobs_can_supply_a_pass(self):
+        data = successful(self.data)
+        self.check(data, capacity_retry=False)
+        for conclusion in ("failure", "cancelled", "timed_out"):
+            changed = copy.deepcopy(data)
+            changed["attempt-1"]["conclusion"] = conclusion
+            with self.subTest(conclusion=conclusion), self.assertRaises(ValueError):
+                self.check(changed, capacity_retry=False)
+        for name in ("test-build", "product-validation", "native-logic-e2e"):
+            changed = copy.deepcopy(data)
+            next(j for j in changed["jobs"][0]["jobs"] if j["name"] == name)["conclusion"] = "failure"
+            with self.subTest(job=name), self.assertRaises(ValueError):
+                self.check(changed, capacity_retry=False)
+
+    def chain_fixture(self):
+        gap = [dict(job, run_attempt=3) for job in self.data["jobs"][0]["jobs"] if job["run_attempt"] == 1]
+        data = successful(self.data)
+        data["attempt-3"] = dict(data["attempt-1"], run_attempt=3, conclusion="failure",
+                                 run_started_at=at(43), updated_at=at(45))
+        data["run"].update(run_attempt=5, run_started_at=at(55))
+        page = data["jobs"][0]
+        original = [job for job in page["jobs"] if job["run_attempt"] == 1]
+        page["jobs"] = original + gap
+        for n, minute in ((2, 36), (4, 45)):
+            row = data["statuses"][0]
+            updated = dict(row, id=40+n, target_url=row["target_url"].rsplit("/", 1)[0] + f"/{n}",
+                           description=f"Native PASS a={n} id=9 d=" + "0"*64, created_at=at(minute+2))
+            data["statuses"].insert(0, updated)
+            data["combined"]["statuses"] = [updated]
+            data[f"attempt-{n}"] = dict(data["attempt-1"], run_attempt=n, run_started_at=at(minute),
+                                        updated_at=at(minute+7))
+            page["jobs"].extend(dict(job, run_attempt=n) for job in original)
+        page["total_count"] = len(page["jobs"])
+        return data
+
+    def test_intermediate_bindings(self):
+        data = self.chain_fixture()
+        write(self.root, data)
+        proof.check(self.root, self.sha, 7, 5, IMAGE)
+        for mutation in (dict(state="failure"), dict(creator=dict(data["statuses"][1]["creator"], id=1)),
+                         dict(creator=dict(data["statuses"][1]["creator"], login="someone")),
+                         dict(target_url="wrong"), dict(description="Native PASS a=2 id=9 d=" + "1"*64),
+                         dict(description="Native PASS a=2 id=8 d=" + "0"*64), dict(id=45),
+                         dict(created_at=at(35)), dict(created_at=at(43))):
+            changed = copy.deepcopy(data)
+            changed["statuses"][1].update(mutation)
+            write(self.root, changed)
+            with self.subTest(mutation=mutation), self.assertRaises(ValueError):
+                proof.check(self.root, self.sha, 7, 5, IMAGE)
+
+    def test_intermediate_attempt_identity(self):
+        data = self.chain_fixture()
+        for mutation in (dict(id=8), dict(run_attempt=3), dict(head_sha="other"), dict(status="queued"),
+                         dict(conclusion="failure"), dict(updated_at=at(46))):
+            changed = copy.deepcopy(data)
+            changed["attempt-2"].update(mutation)
+            write(self.root, changed)
+            with self.subTest(mutation=mutation), self.assertRaises(ValueError):
+                proof.check(self.root, self.sha, 7, 5, IMAGE)
+
+    def test_intermediate_attempt_order(self):
+        data = self.chain_fixture()
+        row = data["statuses"][1]
+        row.update(description=row["description"].replace("a=2", "a=6"), target_url=row["target_url"][:-1]+"6")
+        write(self.root, data)
+        with self.assertRaises(ValueError):
+            proof.pass_chain(self.root, 7, 5)
+
+    def test_missing_original_start(self):
+        data = self.chain_fixture()
+        data["statuses"].pop()
+        write(self.root, data)
+        with self.assertRaisesRegex(ValueError, "no trusted start"):
+            proof.pass_chain(self.root, 7, 5)
 
     def test_only_the_pinned_installed_resources_can_be_reused(self):
         publisher = self.publisher()
@@ -376,7 +676,7 @@ git() {
 
     def test_failed_only_live_retry_does_not_need_a_rebuilt_release(self):
         publisher = self.publisher()
-        for mode in ("native", "test-build", "too-early"):
+        for mode in ("native", "test-build", "running", "too-early"):
             with self.subTest(mode=mode):
                 page = copy.deepcopy(publisher.data["jobpage"])
                 rows = page["jobs"]
@@ -385,16 +685,17 @@ git() {
                               started_at=at(41), completed_at=None)
                 previous = {j["name"]: j for j in rows}
                 if mode == "native":
-                    for name in ("test-shards (1)", "product-validation"):
+                    for name in ("test-build", "product-validation"):
                         previous[name].update(status="completed", conclusion="success", steps=[], runner_id=57)
                     rows.append(dict(active, name="native-logic-e2e", steps=[
                         dict(name=proof.CONSUMERS["native-logic-e2e"], status="in_progress", conclusion=None)]))
                 else:
                     previous["test-build"].update(conclusion="failure")
-                    rows.append(dict(active, name="test-build", status="completed",
-                                     conclusion="success", completed_at=at(42)))
                     if mode == "test-build":
-                        rows.append(dict(active, name="test-shards (0)", started_at=at(43)))
+                        rows.append(dict(active, name="test-build", status="completed",
+                                         conclusion="success", completed_at=at(42)))
+                    else:
+                        rows.append(dict(active, name="test-build", runner_id=105 if mode == "running" else 0))
                 page["total_count"] = len(rows)
                 write(self.root, {"jobpage": page})
                 publisher.post.unlink(missing_ok=True)
@@ -421,9 +722,12 @@ git() {
         done = publisher.invoke()
         self.assertEqual(done.returncode, 76, done.stderr)
         self.assertFalse(publisher.post.exists())
-        # Missing release entries can be genuine. A started dependent on the retry
-        # confirms successful release production when no new producer ran.
-        current.update(name="test-shards (1)", runner_id=105)
+        # An aggregate can start on failure. Only success proves the release.
+        current.update(name="product-validation", runner_id=105)
+        write(self.root, {"jobpage": pages})
+        self.assertEqual(publisher.invoke().returncode, 76)
+        current.update(name="product-validation", runner_id=105, status="completed",
+                       conclusion="success", completed_at=at(42))
         write(self.root, {"jobpage": pages})
         done = publisher.invoke()
         self.assertEqual(done.returncode, 0, done.stderr)
@@ -501,7 +805,7 @@ git() {
             archive.writestr("LogicProMCP", '#!/bin/sh\ntouch "$FIXTURE/executed"\n')
         alternate_digest = hashlib.sha256((self.root / "runtime.zip").read_bytes()).hexdigest()
         alternate = fixture(other, changed, base, alternate_digest)
-        write(self.root, {"run": alternate["run"], "previous": alternate["previous"],
+        write(self.root, {"run": alternate["run"], "attempt-1": alternate["attempt-1"],
                           "jobpage": alternate["jobs"][0], "combined": alternate["combined"],
                           "statuses": alternate["statuses"],
                           "published": [dict(alternate["statuses"][0], target_url=target, id=41,

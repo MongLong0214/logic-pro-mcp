@@ -341,3 +341,31 @@ import Testing
     #expect(AXValueExtractors.extractTrackState(from: realGM, index: 1, runtime: runtime).type == .externalMIDI)
     #expect(AXValueExtractors.extractTrackState(from: namedAudio, index: 2, runtime: runtime).type == .unknown)
 }
+
+@Test func testAutomationVerificationRejectsCompoundModes() {
+    func read(_ description: String, title: String = "", value: String = "") -> AutomationMode? {
+        let builder = FakeAXRuntimeBuilder()
+        let header = builder.element(1)
+        let group = builder.element(2)
+        builder.setChildren(header, [group])
+        builder.setAttribute(group, kAXRoleAttribute as String, kAXGroupRole as String)
+        builder.setAttribute(group, kAXDescriptionAttribute as String, description)
+        builder.setAttribute(group, kAXTitleAttribute as String, title)
+        builder.setAttribute(group, kAXValueAttribute as String, value)
+        return AXValueExtractors.extractTrackAutomationModeIfReadable(
+            from: header, runtime: builder.makeAXRuntime()
+        )
+    }
+
+    #expect(read("Automation: T-Touch") == nil)
+    #expect(read("Automation", title: "T-Latch") == nil)
+    #expect(read("Automation", value: "T-Write") == nil)
+    #expect(read("Automation: Touch", value: "T-Touch") == nil)
+    #expect(read("Automation: Read", title: "T-Latch") == nil)
+    #expect(read("오토메이션: T-터치") == nil)
+    #expect(read("오토메이션", title: "T-래치") == nil)
+    #expect(read("오토메이션", value: "T-쓰기") == nil)
+    #expect(read("오토메이션: 터치") == .touch)
+    #expect(read("Automation: Touch", value: "Touch") == .touch)
+    #expect(read("Automation", value: "Non attiva") == .off)
+}

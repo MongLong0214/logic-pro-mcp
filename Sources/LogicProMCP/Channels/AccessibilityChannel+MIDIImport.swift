@@ -14,7 +14,7 @@ extension AccessibilityChannel {
     /// track named "MIDI Bass" must NOT trip this — only the literal Logic lane
     /// names ("GM Device", "External MIDI", "External Instrument") do.
     static let gmDeviceLaneTokens: [String] = [
-        "gm device", "general midi", "external midi", "external instrument"
+        AXLocalePolicy.trackTypeGMDevice.canonical, "general midi", "external midi", "external instrument"
     ]
 
     /// Pure classifier: given the track-header names observed AFTER an import and

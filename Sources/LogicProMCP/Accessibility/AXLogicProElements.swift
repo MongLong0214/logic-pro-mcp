@@ -1346,7 +1346,7 @@ enum AXLogicProElements {
             let value = (AXValueExtractors.extractTextValue(text, runtime: runtime) ?? "").lowercased()
             return AXLocalePolicy.tempoFieldLabel.containsAny(in: description)
                 || AXLocalePolicy.playheadPositionFieldLabel.containsAny(in: description)
-                || value.contains(" bpm")
+                || value.contains(AXLocalePolicy.tempoUnitSuffix)
                 || value.filter({ $0 == "." }).count >= 2
                 || value.contains(":")
         }
