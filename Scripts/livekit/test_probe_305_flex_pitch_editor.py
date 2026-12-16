@@ -291,6 +291,17 @@ class EditorTests(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "Ambiguous track"):
             self.capture()
 
+    def test_filtered_arrange_nodes_consume_the_traversal_budget(self):
+        # The fixture has nine Arrange nodes including the window. AXHandle
+        # children require a role read even though the census discards them.
+        self.ax.nodes["arrange"].extend(["left"] * (1500 - 9))
+        self.assertEqual(self.capture()["stable_observations"], 2)
+        self.ax.nodes["arrange"].append("right")
+        self.ax.reads.clear()
+        with self.assertRaisesRegex(RuntimeError, "Observation budget exceeded"):
+            self.capture()
+        self.assertEqual(self.ax.reads["right", "AXRole"], 0)
+
     def test_one_read_per_capture(self):
         self.capture()
         for key in (("clip", "AXChildren"), ("mode", "AXValue"), ("show", "AXValue")):

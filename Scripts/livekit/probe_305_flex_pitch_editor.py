@@ -81,10 +81,14 @@ def observe(ax, project, region_name):
 
     def census(root, arrange=False):
         entries = {}
+        visited = 0
 
         def visit(item, path):
+            nonlocal visited
             depth = len(path)
-            require(depth <= 24 and len(entries) < 1500, "Observation budget exceeded")
+            # Filtered Arrange nodes still cost a host read.
+            require(depth <= 24 and visited < 1500, "Observation budget exceeded")
+            visited += 1
             kind = role(item)
             if arrange and kind not in ("AXWindow", "AXGroup", "AXScrollArea", "AXSplitGroup",
                                         "AXList", "AXLayoutArea", "AXLayoutItem"):
