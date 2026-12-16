@@ -736,6 +736,21 @@ struct ControlsViewParameterEnumeratorTests {
         #expect(result == nil)
     }
 
+    @Test(arguments: [true, false])
+    func nestedRowsCannotSupplyAParentParameter(insideCell: Bool) {
+        for role in [kAXRowRole as String, kAXGroupRole as String] {
+            let fixture = makeControlsFixture(wrapper: (role, insideCell))
+            let result = ControlsViewParameterEnumerator.enumerate(
+                in: fixture.window, buildFingerprint: "fixture", runtime: fixture.runtime
+            )
+            if role == (kAXRowRole as String) {
+                #expect(result == nil)
+            } else {
+                #expect(result?.rowObservations[7].observedLabel == measuredRows[7].label)
+            }
+        }
+    }
+
     @Test func unreadableCellDescendantsRefuseInsteadOfClassifyingAPartialCell() {
         let fixture = makeControlsFixture(unreadableCellChildIndexes: [7])
         let result = ControlsViewParameterEnumerator.enumerate(
@@ -1095,6 +1110,7 @@ private func makeControlsFixture(
     duplicateLabelSourceIndex: Int? = nil,
     duplicateControlSourceIndex: Int? = nil,
     cellBinding: CellBinding = .paired,
+    wrapper: (role: String, insideCell: Bool)? = nil,
     pluginTextPlacement: PluginTextPlacement = .direct,
     additionalLabels: [Int: [String]] = [:],
     unreadableLabelIndexes: Set<Int> = [],
@@ -1229,6 +1245,12 @@ private func makeControlsFixture(
             }
             builder.setChildren(cell, emptyCellIndexes.contains(rowIndex) ? [] : cellChildren)
             builder.setChildren(row, [cell])
+            if rowIndex == 7, let wrapper {
+                let container = builder.element(base + 12)
+                builder.setRole(container, wrapper.role)
+                builder.setChildren(container, wrapper.insideCell ? cellChildren : [cell])
+                builder.setChildren(wrapper.insideCell ? cell : row, [container])
+            }
             primaryCellElements.append(cell)
         case .absent:
             builder.setChildren(row, [label] + controls)

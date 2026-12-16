@@ -355,6 +355,7 @@ enum ControlsViewParameterEnumerator {
         guard let scanned = descendants(
             of: editorWindow,
             maxDepth: 8,
+            allowRows: true,
             runtime: runtime
         ) else {
             return nil
@@ -825,6 +826,7 @@ enum ControlsViewParameterEnumerator {
     private static func descendants(
         of element: AXUIElement,
         maxDepth: Int,
+        allowRows: Bool = false,
         runtime: AXHelpers.Runtime
     ) -> [DescendantRead]? {
         var found: [DescendantRead] = []
@@ -834,6 +836,11 @@ enum ControlsViewParameterEnumerator {
             runtime: runtime,
             into: &found
         ) else {
+            return nil
+        }
+        // Only the editor scan spans rows. A nested row in a row or cell
+        // scan would give its controls the enclosing row's parameter index.
+        if !allowRows && found.contains(where: { $0.role == (kAXRowRole as String) }) {
             return nil
         }
         return found
