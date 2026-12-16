@@ -3072,6 +3072,16 @@ enum AXLocalePolicy {
         derivedFrom: "logic-canon://strings/Contents%2FFrameworks%2FMAToolKit.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/en/view#value"
     )
 
+    /// Direct View and Side Chain headings observed together in the Chinese
+    /// plug-in window. A trailing full-width colon alone can be part of a name.
+    static func isPluginHeaderPair(view: String, sideChain: String) -> Bool {
+        // MAToolKit PluginWindow_View and PluginWindow_SideChain include the separators.
+        switch (view, sideChain) {
+        case ("显示：", "侧链："), ("顯示方式：", "側鏈："): return true
+        default: return false
+        }
+    }
+
     /// The measured Controls item in the scoped plugin-window View menu.
     /// `Controls` and `컨트롤` were measured live on 2026-09-02. The other locales are
     /// the values of the MAToolKit row it names (#904), not readings, and the set is

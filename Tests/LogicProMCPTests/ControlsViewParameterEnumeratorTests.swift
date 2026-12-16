@@ -736,6 +736,37 @@ struct ControlsViewParameterEnumeratorTests {
         #expect(refusedUnreadableTitle)
     }
 
+    @Test func chineseFieldHeadingsAreNotPluginNames() throws {
+        for fields in [["显示：", "侧链："], ["顯示方式：", "側鏈："]] {
+            let fixture = makeControlsFixture(pluginName: "Compressor", headerFields: fields)
+            let result = try #require(ControlsViewParameterEnumerator.enumerate(
+                in: fixture.window, buildFingerprint: "fixture", runtime: fixture.runtime
+            ))
+            #expect(result.manifest.pluginName == "Compressor")
+            #expect(result.identityEvidence.directStaticTextValues == fields + ["Compressor", "Audio 1"])
+        }
+    }
+
+    @Test func fieldDecorationDoesNotRelaxExactVendorHeaderChecks() {
+        let fixture = makeControlsFixture(headerFields: ["显示：", "侧链："])
+        let result = ControlsViewParameterEnumerator.enumerate(
+            in: fixture.window, buildFingerprint: "fixture", exactPluginName: "Raum",
+            runtime: fixture.runtime
+        )
+        #expect(result == nil)
+    }
+
+    @Test func ambiguousFullWidthHeaderTextStillRefusesIdentity() {
+        for fields in [["显示："], ["显示：", "側鏈："], ["Other：", "侧链："],
+                       ["显示：", "Other："], ["显示：", "侧链：", "Other："]] {
+            let fixture = makeControlsFixture(pluginName: "Compressor", headerFields: fields)
+            let result = ControlsViewParameterEnumerator.enumerate(
+                in: fixture.window, buildFingerprint: "fixture", runtime: fixture.runtime
+            )
+            #expect(result == nil)
+        }
+    }
+
     @Test func pluginNameUsesDirectHeaderTextAndExcludesTheMeasuredTrackTitle() throws {
         let normalFixture = makeControlsFixture(pluginName: "Raum", trackName: "Compressor")
         let normal = try #require(ControlsViewParameterEnumerator.enumerate(
@@ -966,6 +997,7 @@ private struct DepthBoundaryReadFailure: @unchecked Sendable {
 private func makeControlsFixture(
     pluginName: String = "Raum",
     trackName: String = "Audio 1",
+    headerFields: [String] = [],
     windowTitle: String? = nil,
     rows: [RowFixture] = measuredRows,
     exposesRowsAttribute: Bool = true,
@@ -1153,7 +1185,13 @@ private func makeControlsFixture(
     builder.setRole(headerDecoration, kAXGroupRole as String)
     switch pluginTextPlacement {
     case .direct:
-        builder.setChildren(window, [pluginText, trackText, headerDecoration, table])
+        let fields = headerFields.enumerated().map { index, value in
+            let field = builder.element(90_020 + index)
+            builder.setRole(field, kAXStaticTextRole as String)
+            builder.setAttribute(field, kAXValueAttribute as String, value)
+            return field
+        }
+        builder.setChildren(window, fields + [pluginText, trackText, headerDecoration, table])
     case .nested:
         let pluginContainer = builder.element(90_012)
         builder.setRole(pluginContainer, kAXGroupRole as String)
