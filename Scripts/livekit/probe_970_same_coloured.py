@@ -169,14 +169,14 @@ class Fixture:
         require(siblings.count(self.mixer) == 1, "missing or ambiguous mixer owner")
         modes, filters = [], []
         for sibling in siblings:
-            if v(sibling, "AXRole") != "AXGroup":
+            if self.inventory_role(sibling) != "AXGroup":
                 continue
             for control in self.ax.children(sibling):
-                role = v(control, "AXRole")
+                role = self.inventory_role(control)
                 if role not in ("AXRadioGroup", "AXGroup"):
                     continue
                 children = self.ax.children(control)
-                roles = [v(child, "AXRole") for child in children]
+                roles = [self.inventory_role(child) for child in children]
                 if role == "AXRadioGroup" and roles == ["AXRadioButton"] * 3:
                     modes.append(children)
                 if role == "AXGroup" and roles == ["AXCheckBox"] * 8:

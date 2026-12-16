@@ -127,6 +127,7 @@ class AdapterTests(unittest.TestCase):
         fx.running.isActive.return_value = True
         fx.rail = "rail"
         self.values.update({
+            ("mixer", "AXRole"): "AXLayoutArea",
             ("mixer", "AXParent"): "owner", ("controls", "AXRole"): "AXGroup",
             ("mode", "AXRole"): "AXRadioGroup", ("filters", "AXRole"): "AXGroup",
             ("app", "AXMenuBar"): "bar", ("edit", "AXTitle"): "Edit",
@@ -233,6 +234,18 @@ class AdapterTests(unittest.TestCase):
                     with self.assertRaisesRegex(ProbeError, "Mixer selection"):
                         fx.select(2, expected=(0, 1))
                     fx.ax.set.assert_not_called()
+
+    def test_unreadable_mixer_control_cannot_hide_another_filter_group(self):
+        with patch.object(probe, "blocking_modal", return_value=None), patch.object(probe.time, "sleep"):
+            self.values["other", "AXRole"] = "AXGroup"
+            self.children["controls"].append("other")
+            self.children["other"] = list(range(40, 47))
+            for parent in ("owner", "controls", "other"):
+                with self.subTest(parent=parent), patch.dict(self.children, {
+                        parent: [*self.children[parent], "unknown"]}):
+                    self.select_rows(2)
+                    self.fx.ax.reset_mock()
+                    self.assert_selection_and_press_refused("unreadable role")
 
     def test_repeated_mixer_or_filter_handle_cannot_authorize_input(self):
         for parent, children in (("owner", ["mixer", "controls", "mixer"]),
