@@ -2305,6 +2305,23 @@ import Testing
         #expect(b.setCalls.isEmpty)
     }
 
+    @Test(arguments: [3, 4])
+    func visibleProbeRejectsSharedControlsAcrossVisibleRows(column: Int) throws {
+        let f = try Self.arrangeFixture()
+        let b = f.builder
+        b.setAttribute(f.table, "AXVisibleRows", f.rows)
+        let cells = f.rows.map { AXHelpers.getChildren($0, runtime: b.makeAXRuntime()) }
+        let shared = AXHelpers.getChildren(cells[0][column], runtime: b.makeAXRuntime())
+        try #require(shared.count == 1)
+        b.setChildren(cells[1][column], shared)
+        let runtime = b.makeLogicRuntime(appElement: f.app)
+        let expected: EventListReadbackCollectorError = column == 3 ? .statusControlReused : .contextChanged
+        #expect(throws: expected) {
+            _ = try EventListReadbackCollector.observeVisibleWindow(runtime: runtime)
+        }
+        #expect(b.setCalls.isEmpty)
+    }
+
     @Test func visibleProbeIgnoresRecycledOffscreenStatusAndKeepsMissingFlagsUnknown() throws {
         let f = try Self.arrangeFixture()
         let b = f.builder

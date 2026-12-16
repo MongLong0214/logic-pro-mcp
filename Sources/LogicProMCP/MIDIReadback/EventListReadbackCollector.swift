@@ -602,6 +602,10 @@ enum EventListReadbackCollector {
                     unavailableFlag: {} // Omit failed flags and report them separately in the probe.
                 )
                 readable.append(index)
+            } catch let error as EventListReadbackCollectorError
+                where error == .contextChanged || error == .statusControlReused {
+                // A shared field also invalidates the earlier row that claimed it.
+                throw error
             } catch {
                 // The reason is kept per row rather than collapsed to a count: "this row is off
                 // screen" and "this row is on screen and malformed" are different findings, and a
