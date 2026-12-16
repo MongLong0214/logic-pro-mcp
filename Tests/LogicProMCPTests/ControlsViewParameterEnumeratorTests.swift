@@ -737,7 +737,7 @@ struct ControlsViewParameterEnumeratorTests {
     }
 
     @Test func chineseFieldHeadingsAreNotPluginNames() throws {
-        for fields in [["显示：", "侧链："], ["顯示方式：", "側鏈："]] {
+        for fields in [["侧链："], ["側鏈："], ["显示：", "侧链："], ["顯示方式：", "側鏈："]] {
             let fixture = makeControlsFixture(pluginName: "Compressor", headerFields: fields)
             let result = try #require(ControlsViewParameterEnumerator.enumerate(
                 in: fixture.window, buildFingerprint: "fixture", runtime: fixture.runtime
@@ -748,12 +748,23 @@ struct ControlsViewParameterEnumeratorTests {
     }
 
     @Test func fieldDecorationDoesNotRelaxExactVendorHeaderChecks() {
-        let fixture = makeControlsFixture(headerFields: ["显示：", "侧链："])
-        let result = ControlsViewParameterEnumerator.enumerate(
-            in: fixture.window, buildFingerprint: "fixture", exactPluginName: "Raum",
-            runtime: fixture.runtime
-        )
-        #expect(result == nil)
+        for fields in [["侧链："], ["显示：", "侧链："]] {
+            let fixture = makeControlsFixture(pluginName: "Compressor", headerFields: fields)
+            let result = ControlsViewParameterEnumerator.enumerate(
+                in: fixture.window, buildFingerprint: "fixture", exactPluginName: "Compressor",
+                runtime: fixture.runtime
+            )
+            #expect(result == nil)
+        }
+    }
+
+    @Test func sideChainHeadingAloneCannotEstablishAnotherPluginName() {
+        for name in ["Raum", "Other", "Audio 1"] {
+            let fixture = makeControlsFixture(pluginName: name, headerFields: ["侧链："])
+            #expect(ControlsViewParameterEnumerator.enumerate(
+                in: fixture.window, buildFingerprint: "fixture", runtime: fixture.runtime
+            ) == nil)
+        }
     }
 
     @Test func ambiguousFullWidthHeaderTextStillRefusesIdentity() {

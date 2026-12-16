@@ -718,19 +718,22 @@ enum ControlsViewParameterEnumerator {
         // A view-menu label such as "보기:" is direct header text but not the
         // plug-in display name. It is recognized structurally by its trailing
         // colon; the actual name is still read from a direct AXStaticText.
-        // Chinese stock editors place two full-width field headings before
-        // the name and track. Keep the raw evidence and the exact-name
-        // vendor path intact. Unrelated titles must still compete for identity.
-        let hasFieldPair = exactPluginName == nil && staticTextValues.count == 4
+        // Ignore only the observed headings before Compressor and the track
+        // title. A full-width colon alone cannot disqualify a competing name.
+        let headingCount = staticTextValues.count - 2
+        let isCompressorHeader = exactPluginName == nil && (1...2).contains(headingCount)
             && staticTextValues.last == trackLabel
-            && AXLocalePolicy.isPluginHeaderPair(
-                view: staticTextValues[0], sideChain: staticTextValues[1]
+            && AXLocalePolicy.isCompressorHeader(
+                view: headingCount == 2 ? staticTextValues[0] : nil,
+                sideChain: staticTextValues[headingCount - 1]
             )
-        let pluginCandidates = staticTextValues.dropFirst(hasFieldPair ? 2 : 0).filter { value in
+            && staticTextValues[headingCount] == StockPluginCatalog.entry(id: "logic.stock.effect.compressor")?.displayName
+        let pluginCandidates = staticTextValues.dropFirst(isCompressorHeader ? headingCount : 0).filter { value in
             guard let label = trimmed(value) else { return false }
             return label != trackLabel && !label.hasSuffix(":")
         }
         guard pluginCandidates.count == 1, let pluginName = pluginCandidates.first,
+              exactPluginName != nil || !AXLocalePolicy.isCompressorHeader(view: nil, sideChain: pluginName),
               exactPluginName.map({ pluginName.utf8.elementsEqual($0.utf8) }) ?? true else {
             return nil
         }

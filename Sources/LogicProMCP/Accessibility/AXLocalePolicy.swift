@@ -3072,12 +3072,13 @@ enum AXLocalePolicy {
         derivedFrom: "logic-canon://strings/Contents%2FFrameworks%2FMAToolKit.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/en/view#value"
     )
 
-    /// Direct View and Side Chain headings observed together in the Chinese
-    /// plug-in window. A trailing full-width colon alone can be part of a name.
-    static func isPluginHeaderPair(view: String, sideChain: String) -> Bool {
-        // MAToolKit PluginWindow_View and PluginWindow_SideChain include the separators.
+    /// The Chinese Compressor header keeps Side Chain in Controls view but
+    /// only shows the View heading in the native editor. MAToolKit includes
+    /// the separators in PluginWindow_View and PluginWindow_SideChain.
+    static func isCompressorHeader(view: String?, sideChain: String) -> Bool {
         switch (view, sideChain) {
-        case ("显示：", "侧链："), ("顯示方式：", "側鏈："): return true
+        case (nil, "侧链："), (nil, "側鏈："), ("显示：", "侧链："), ("顯示方式：", "側鏈："):
+            return true
         default: return false
         }
     }
