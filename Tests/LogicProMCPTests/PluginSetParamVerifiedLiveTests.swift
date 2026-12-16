@@ -5835,9 +5835,11 @@ private func compressorDetectionReadFixture(
     return fixture
 }
 
-@Test(arguments: [false, true])
-func testIssue299CompressorRatioReadsActualDisplayWithoutAuthorizingAWrite(_ controls: Bool) async throws {
-    let fixture = controlsScalarReadFixture(label: "Ratio", raw: 42, display: "2.1:1", controls: controls)
+@Test(arguments: ["Ratio", "Ratio："], [false, true])
+func testIssue299CompressorRatioReadsActualDisplayWithoutAuthorizingAWrite(
+    _ label: String, _ controls: Bool
+) async throws {
+    let fixture = controlsScalarReadFixture(label: label, raw: 42, display: "2.1:1", controls: controls)
     let originalView = fixture.currentPluginViewTitle
     let result = await AccessibilityChannel.defaultGetParamVerified(
         params: parameterReadParams("ratio"),
@@ -5965,6 +5967,7 @@ func testIssue299CompressorKneeReadsVerbatimDisplayWithoutAuthorizingAWrite(_ co
 
 @Test(arguments: [
     ("release", "Release", 64.0, "250 ms"),
+    ("release", "Release：", 64.0, "250 ms"),
     ("makeup", "Make Up", 58.0, "+2.0 dB"),
     ("mix", "Mix", 52.0, "73.0 %"),
     ("input_gain", "Input Gain", 33.0, "-6.5 dB"),
@@ -6813,6 +6816,21 @@ private func noiseGateReadParams(_ param: String) -> [String: String] {
     params["plugin"] = "Noise Gate"
     params["expected_plugin_identity"] = "logic.stock.effect.noise_gate"
     return params
+}
+
+@Test func testIssue299CompressorSeparatorDoesNotQualifyNoiseGateRelease() async throws {
+    let fixture = noiseGateReadFixture("release", controls: true)
+    let builder = fixture.builder
+    builder.setAttribute(builder.element(100_907), kAXValueAttribute as String, "Release：")
+    let result = await AccessibilityChannel.defaultGetParamVerified(
+        params: noiseGateReadParams("release"), runtime: parameterReadRuntime(fixture)
+    )
+    let object = try #require(sharedJSONObject(result.message))
+    #expect(object["state"] as? String == "B")
+    #expect(object["observed_raw"] == nil)
+    #expect(object["observed_display"] == nil)
+    #expect(!(try #require(object["write_attempted"] as? Bool)))
+    #expect(fixture.sliderWriteCount.value == 0)
 }
 
 @Test(arguments: noiseGateReadCases.map { $0.0 }, [false, true])

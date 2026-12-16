@@ -1332,7 +1332,7 @@ enum ControlsViewBooleanParameterWriter {
         label requestedLabel: String,
         section: String? = nil,
         in window: AXUIElement,
-        forCheckboxRead: Bool = false,
+        forCompressorRead: Bool = false,
         runtime: AXHelpers.Runtime = .production
     ) -> Result<[AXUIElement], LocatorFailure> {
         let tables: [AXUIElement]
@@ -1404,7 +1404,7 @@ enum ControlsViewBooleanParameterWriter {
                 let name = normalizedLabel(raw)
                 if name == target {
                     guard labels.count == 1 else { return .failure(.rowLabelAmbiguous) }
-                    guard forCheckboxRead || requiredSection != nil || !raw.hasSuffix("\u{FF1A}") else {
+                    guard forCompressorRead || !raw.hasSuffix("\u{FF1A}") else {
                         return .failure(.rowLabelAmbiguous)
                     }
                     matches = true
@@ -1463,12 +1463,12 @@ enum ControlsViewBooleanParameterWriter {
     static func locate(
         label requestedLabel: String,
         in window: AXUIElement,
-        forCheckboxRead: Bool = false,
+        forCompressorRead: Bool = false,
         runtime: AXHelpers.Runtime = .production
     ) -> LocateResult {
         let controls: [AXUIElement]
         switch rowControls(
-            label: requestedLabel, in: window, forCheckboxRead: forCheckboxRead, runtime: runtime
+            label: requestedLabel, in: window, forCompressorRead: forCompressorRead, runtime: runtime
         ) {
         case let .success(observed): controls = observed
         case let .failure(error): return .refused(error)

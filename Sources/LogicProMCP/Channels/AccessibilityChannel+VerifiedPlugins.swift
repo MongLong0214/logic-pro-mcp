@@ -3305,6 +3305,7 @@ extension AccessibilityChannel {
         // Read metadata selects its plane without borrowing write qualification.
         let controlsViewCheckbox = access.isRead ? readsControlsCheckbox
             : writeMethod == "ax_controls_view_checkbox_press"
+        let compressorRead = access.isRead && pluginID == "logic.stock.effect.compressor"
         let usesControlsView = controlsViewCheckbox
             || (access.isRead && controlsReadKind != nil)
             || access.isManifestRead
@@ -4196,7 +4197,7 @@ extension AccessibilityChannel {
                 guard let controlsViewRowLabel,
                       case let .success(controls) = ControlsViewBooleanParameterWriter.rowControls(
                         label: controlsViewRowLabel, section: controlsSection, in: window,
-                        forCheckboxRead: access.isRead && controlsViewCheckbox, runtime: runtime.ax),
+                        forCompressorRead: compressorRead, runtime: runtime.ax),
                       !controls.isEmpty else { return false }
             }
             return viewChangesAllowed()
@@ -4410,7 +4411,8 @@ extension AccessibilityChannel {
                     "the acquired target/editor context ended before its Controls-view read"))
             }
             let observation = ControlsViewParameterReader.observe(kind: controlsReadKind,
-                label: controlsViewRowLabel, section: controlsSection, in: window, runtime: runtime.ax)
+                label: controlsViewRowLabel, section: controlsSection, in: window,
+                forCompressorRead: compressorRead, runtime: runtime.ax)
             guard currentInstance(.afterControlsRead, contextIsCurrent: contextIsCurrent) else {
                 return .error(windowIdentityUnresolvedStateC(operation, identity,
                     "the acquired target/editor context ended during its Controls-view read"))
@@ -4525,7 +4527,7 @@ extension AccessibilityChannel {
             if case let .read(rawUnit, contextIsCurrent) = access {
                 let checkbox: AXUIElement
                 switch ControlsViewBooleanParameterWriter.locate(
-                    label: controlsViewRowLabel, in: window, forCheckboxRead: true, runtime: runtime.ax
+                    label: controlsViewRowLabel, in: window, forCompressorRead: compressorRead, runtime: runtime.ax
                 ) {
                 case .found(.checkBox(let control)): checkbox = control
                 case .found, .refused:
@@ -4535,7 +4537,7 @@ extension AccessibilityChannel {
                 }
                 func sameCheckbox() -> Bool {
                     guard case .found(.checkBox(let current)) = ControlsViewBooleanParameterWriter.locate(
-                        label: controlsViewRowLabel, in: window, forCheckboxRead: true, runtime: runtime.ax
+                        label: controlsViewRowLabel, in: window, forCompressorRead: compressorRead, runtime: runtime.ax
                     ) else { return false }
                     return CFEqual(current, checkbox)
                 }

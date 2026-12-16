@@ -26,7 +26,7 @@ struct ControlsViewBooleanParameterWriterTests {
         for name in ["Limiter On", "Auto Release"] {
             let fixture = fixture(label: name + "：", controlRoles: [kAXCheckBoxRole as String])
             let read = ControlsViewBooleanParameterWriter.locate(
-                label: name, in: fixture.window, forCheckboxRead: true, runtime: fixture.runtime
+                label: name, in: fixture.window, forCompressorRead: true, runtime: fixture.runtime
             )
             guard case .found(.checkBox) = read else {
                 Issue.record("The measured checkbox label did not resolve")
@@ -46,7 +46,7 @@ struct ControlsViewBooleanParameterWriterTests {
         for label in ["Limiter On::", "Limiter On : :", "Limiter On：:", "Limiter On:：", "Limiter On：："] {
             let fixture = fixture(label: label, controlRoles: [kAXCheckBoxRole as String])
             let result = ControlsViewBooleanParameterWriter.locate(
-                label: "Limiter On", in: fixture.window, forCheckboxRead: true, runtime: fixture.runtime
+                label: "Limiter On", in: fixture.window, forCompressorRead: true, runtime: fixture.runtime
             )
             guard case .refused = result else {
                 Issue.record("A repeated separator matched the catalog checkbox")
@@ -133,7 +133,7 @@ struct ControlsViewBooleanParameterWriterTests {
         builder.setChildren(table, rows)
         builder.setAttribute(table, kAXRowsAttribute as String, rows)
         let result = ControlsViewBooleanParameterWriter.rowControls(
-            label: "Gain", section: "Side Chain Filter", in: f.window, runtime: f.runtime
+            label: "Gain", section: "Side Chain Filter", in: f.window, forCompressorRead: true, runtime: f.runtime
         )
         guard case .success(let controls) = result else {
             Issue.record("Expected the labelled section to resolve")
@@ -147,7 +147,7 @@ struct ControlsViewBooleanParameterWriterTests {
             if case .success = unscoped { Issue.record("Unscoped row must stay unavailable") }
         }
         let wrong = ControlsViewBooleanParameterWriter.rowControls(
-            label: "Gain", section: "Other", in: f.window, runtime: f.runtime
+            label: "Gain", section: "Other", in: f.window, forCompressorRead: true, runtime: f.runtime
         )
         guard case .failure(.rowLabelNotFound) = wrong else {
             Issue.record("Another section cannot authorize Gain")

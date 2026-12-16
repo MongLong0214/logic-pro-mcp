@@ -68,10 +68,13 @@ enum ControlsViewParameterReader {
     private struct ReadFailure: Error { let status: String }
 
     static func observe(kind: Kind, label: String, section: String? = nil, in window: AXUIElement,
+                        forCompressorRead: Bool = false,
                         runtime: AXHelpers.Runtime) -> Outcome {
         do {
-            let first = try sample(kind: kind, label: label, section: section, in: window, runtime: runtime)
-            let last = try sample(kind: kind, label: label, section: section, in: window, runtime: runtime)
+            let first = try sample(kind: kind, label: label, section: section, in: window,
+                                   forCompressorRead: forCompressorRead, runtime: runtime)
+            let last = try sample(kind: kind, label: label, section: section, in: window,
+                                   forCompressorRead: forCompressorRead, runtime: runtime)
             guard first.value == last.value, first.display == last.display,
                   first.controls.count == last.controls.count,
                   zip(first.controls, last.controls).allSatisfy({ CFEqual($0.0, $0.1) }) else {
@@ -113,9 +116,12 @@ enum ControlsViewParameterReader {
     }
 
     private static func sample(kind: Kind, label: String, section: String? = nil, in window: AXUIElement,
+                               forCompressorRead: Bool = false,
                                runtime: AXHelpers.Runtime) throws -> Snapshot {
         let controls: [AXUIElement]
-        switch ControlsViewBooleanParameterWriter.rowControls(label: label, section: section, in: window, runtime: runtime) {
+        switch ControlsViewBooleanParameterWriter.rowControls(
+            label: label, section: section, in: window, forCompressorRead: forCompressorRead, runtime: runtime
+        ) {
         case let .success(found): controls = found
         case let .failure(error): throw ReadFailure(status: error.rawValue)
         }
