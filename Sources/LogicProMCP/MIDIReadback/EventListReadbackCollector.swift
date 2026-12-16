@@ -261,9 +261,7 @@ enum EventListReadbackCollector {
                   let fresh = try? harvestContext(pane: pane, table: table, runtime: runtime.ax)
             else { return false }
             if let target, !target.matches(window: window, path: fresh.path, runtime: runtime) { return false }
-            return fresh.path.utf8.elementsEqual(baseline.path.utf8) && fresh.count == baseline.count
-                && fresh.titles == baseline.titles && fresh.filters == baseline.filters
-                && rowSelectionsMatch(fresh.rows, baseline.rows)
+            return baseline.matches(fresh)
         }
 
         // Restoring AXSelectedRows can leave the table at a different page.
@@ -353,6 +351,12 @@ enum EventListReadbackCollector {
         let headers: HeaderBinding
         let filters: [Bool]
         let rows: [AXUIElement]
+
+        func matches(_ other: HarvestContext) -> Bool {
+            path.utf8.elementsEqual(other.path.utf8) && count == other.count
+                && titles == other.titles && filters == other.filters
+                && EventListReadbackCollector.rowSelectionsMatch(rows, other.rows)
+        }
     }
 
     private static func harvestContext(
@@ -547,10 +551,17 @@ enum EventListReadbackCollector {
         let paneAndTable = try findEventPaneAndTable(
             for: eventTab, in: mainWindow, runtime: runtime.ax
         )
-        let headers = try readHeaders(of: paneAndTable.table, runtime: runtime.ax)
         let table = paneAndTable.table
-        guard let rowElements: [AXUIElement] = AXHelpers.getAttribute(table, "AXRows", runtime: runtime.ax)
-        else { throw EventListReadbackCollectorError.contextChanged }
+        let baseline: HarvestContext
+        do {
+            baseline = try harvestContext(pane: paneAndTable.pane, table: table, runtime: runtime.ax)
+        } catch EventListReadbackCollectorError.rowsUnavailable {
+            throw EventListReadbackCollectorError.contextChanged
+        }
+        let rowElements = baseline.rows
+        guard !countContradictsRows(baseline.count, total: rowElements.count) else {
+            throw EventListReadbackCollectorError.contextChanged
+        }
 
         // Offscreen cells can borrow a visible Status control. Only sample a
         // contiguous viewport whose row handles agree with the table ordinals.
@@ -584,7 +595,7 @@ enum EventListReadbackCollector {
             }
             do {
                 rows[index] = try readRow(
-                    element, index: index, headers: headers, fields: &fields, runtime: runtime.ax,
+                    element, index: index, headers: baseline.headers, fields: &fields, runtime: runtime.ax,
                     unavailableFlag: {} // Omit failed flags and report them separately in the probe.
                 )
                 readable.append(index)
@@ -595,20 +606,19 @@ enum EventListReadbackCollector {
                 unreadable[index] = "\(error)"
             }
         }
-        let liveHeaderTitles = sortButtonTitles(of: paneAndTable.table, runtime: runtime.ax)
-        // Renew the pane, the tab and the row list only after the last row sample.
+        // A reused table can keep its row handles while its region or filters change.
         guard paneMatches(window: mainWindow, tab: eventTab, pair: paneAndTable, runtime: runtime),
               try checkedState(of: eventTab, runtime: runtime.ax),
               try viewport() == visible,
-              let renewed: [AXUIElement] = AXHelpers.getAttribute(table, "AXRows", runtime: runtime.ax),
-              rowSelectionsMatch(renewed, rowElements)
+              let renewed = try? harvestContext(pane: paneAndTable.pane, table: table, runtime: runtime.ax),
+              baseline.matches(renewed)
         else { throw EventListReadbackCollectorError.contextChanged }
         return WindowObservation(
             totalRows: rowElements.count,
             readable: readable,
             rows: rows,
             unreadable: unreadable,
-            liveHeaderTitles: liveHeaderTitles
+            liveHeaderTitles: baseline.titles
         )
     }
 

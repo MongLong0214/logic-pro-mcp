@@ -1948,6 +1948,38 @@ import Testing
         #expect(b.setCalls.isEmpty)
     }
 
+    @Test(arguments: ["Region Path", "Number of Items", "header", "filter", "contradiction"])
+    func visibleProbeRejectsReusedTableAfterLastValue(fault: String) throws {
+        let f = try Self.arrangeFixture()
+        let b = f.builder
+        b.setAttribute(f.table, "AXVisibleRows", f.rows)
+        let probe = Probe()
+        let runtime = b.makeLogicRuntime(appElement: f.app, attributeValueHandler: { element, key in
+            if CFEqual(element, f.rowFields[1].value), key == kAXValueDescriptionAttribute as String {
+                probe.armed = true
+            }
+            let help = b.attributeValue(element, kAXHelpAttribute as String) as? String
+            if fault == "contradiction", key == kAXValueAttribute as String, help == "Number of Items" {
+                return .some("3 Events" as NSString)
+            }
+            guard probe.armed else { return nil }
+            let title = b.attributeValue(element, kAXTitleAttribute as String) as? String
+            if key == kAXValueAttribute as String, help == fault { return .some("changed" as NSString) }
+            if fault == "header", key == kAXTitleAttribute as String, title == "Val" {
+                return .some("값" as NSString)
+            }
+            if fault == "filter", key == kAXValueAttribute as String, title == "Notes" {
+                return .some(0 as NSNumber)
+            }
+            return nil
+        }, setAttributeHandler: nil, performActionHandler: nil)
+        #expect(throws: EventListReadbackCollectorError.contextChanged) {
+            _ = try EventListReadbackCollector.observeVisibleWindow(runtime: runtime)
+        }
+        if fault == "contradiction" { #expect(!probe.armed) } else { #expect(probe.armed) }
+        #expect(b.setCalls.isEmpty)
+    }
+
     @Test(arguments: [false, true])
     func sharedStatusRefusesBeforePagingWithSpecificReason(hollow: Bool) throws {
         let f = try Self.arrangeFixture(hollow: hollow)
