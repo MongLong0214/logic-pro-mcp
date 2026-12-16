@@ -112,7 +112,7 @@ private struct TrackSortAXFixture: @unchecked Sendable {
         case recordingDuringNames
         /// After every shape check of one census, before its closing document read.
         case stackAfterCensusShapes, stackAfterSettlingShapes, reorderAfterCensusShapes
-        case retitleAtPress, disableAtPress
+        case retitleAtPress, disableAtPress, retitleDuringApproval
         case competingRailAfterCensusShapes, recordingAtPress, renameWhileScrolling
     }
     enum StackAppearance: Sendable { case initial, menuValidation, afterPress }
@@ -389,6 +389,12 @@ private struct TrackSortAXFixture: @unchecked Sendable {
                 if CFEqual(element, extra), attribute == kAXRoleAttribute as String,
                    drift == .missingRole || drift == .missingRoleAfterPress {
                     return .failure(.init(raw: AXError.noValue.rawValue))
+                }
+                if drift == .retitleDuringApproval, probe.menuEnabledReads >= 2, !probe.driftInjected,
+                   CFEqual(element, builder.element(969_012)), attribute == kAXValueAttribute as String {
+                    probe.driftInjected = true
+                    builder.setAttribute(sortByName, kAXTitleAttribute as String,
+                        TrackSortCriterion.creationDate.measuredLabel(for: "ko-KR")!)
                 }
                 if CFEqual(element, sortByName), attribute == kAXEnabledAttribute as String {
                     probe.menuEnabledReads += 1
@@ -750,7 +756,7 @@ struct Issue448TrackSortVerifiedTests {
         try await canonicalSort(cancelAfterSort: false, composedMode: "forward", matchingMode: mode)
     }
 
-    @Test(arguments: ["recording", "recording_at_press", "stack"])
+    @Test(arguments: ["recording", "recording_at_press", "stack", "retitle_during_approval"])
     func approvedSortRefusesChangesDuringMenuPreparation(mode: String) async throws {
         try await canonicalSort(cancelAfterSort: false, menuChange: mode)
     }
@@ -772,7 +778,8 @@ struct Issue448TrackSortVerifiedTests {
                     namesAfterPress: ["Bass", "Kick", "Piano"],
                     expandedStack: menuChange == "stack" ? .menuValidation : nil,
                     drift: menuChange == "recording" ? .recordingDuringNames
-                        : menuChange == "recording_at_press" ? .recordingAtPress : nil,
+                        : menuChange == "recording_at_press" ? .recordingAtPress
+                        : menuChange == "retitle_during_approval" ? .retitleDuringApproval : nil,
                     includingMixerView: composedMode != nil)
                 let project = ProjectInfo(name: "SortFixture", filePath: "/tmp/SortFixture.logicx")
                 f.builder.setAttribute(f.arrangeWindow, kAXTitleAttribute as String, "SortFixture")

@@ -1629,8 +1629,12 @@ extension AccessibilityChannel {
                     return .menuReadFailed(stage: "track_census_renewal", status: "changed")
                 }
                 guard !Task.isCancelled else { return .cancelled }
-                // The rail walk can outlast the menu state. Require the same
-                // measured command on the held leaf after the walk.
+                let approval = ApprovedSessionRepair.current
+                if let approval, !approval.permitsSortLeaf() {
+                    return .menuReadFailed(stage: "approved_sort_scope", status: "unavailable")
+                }
+                // Both the rail walk and the approved transport read can outlast
+                // the menu state. Check the held command after both walks.
                 guard let title: String = AXHelpers.getAttribute(item, kAXTitleAttribute as String, runtime: runtime.ax),
                       title.utf8.elementsEqual(observedLabel.utf8) else {
                     return .menuReadFailed(stage: "AXMenuItem.AXTitle", status: "changed_or_unavailable")
@@ -1639,9 +1643,7 @@ extension AccessibilityChannel {
                 else { return .enabledStateUnavailable(observedLabel) }
                 guard enabled else { return .disabledMenuItem(observedLabel) }
                 guard !Task.isCancelled else { return .cancelled }
-                // Approval (scope, transport, recording) is the last read before
-                // the press, for both the forward and the inverse sort.
-                if let approval = ApprovedSessionRepair.current, !approval.permitsSortLeaf() {
+                if approval != nil, (try? SessionPopulationObservation.requireOwnedAcquisition()) == nil {
                     return .menuReadFailed(stage: "approved_sort_scope", status: "unavailable")
                 }
                 // The menu leaf does not expose a persistent "selected sort"
