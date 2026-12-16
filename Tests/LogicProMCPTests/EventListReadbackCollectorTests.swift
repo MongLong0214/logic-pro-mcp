@@ -313,15 +313,33 @@ import Testing
         _ fixture: Fixture,
         cancelSucceeds: Bool = true,
         delayedAppearanceReads: Int = 0,
-        closureReadFails: Bool = false
+        closureReadFails: Bool = false,
+        markFault: String? = nil
     ) -> (AXLogicProElements.Runtime, MenuActionCounter) {
         let builder = fixture.builder
         let eventTab = fixture.eventTab
         let viewButton = fixture.viewButton
         let viewMenu = fixture.viewMenu
         let counter = MenuActionCounter()
+        let sibling = builder.element(90123)
+        if markFault == "sibling" {
+            builder.setRole(sibling, kAXMenuItemRole as String)
+            builder.setChildren(viewMenu, builder.makeAXRuntime().children(viewMenu) + [sibling])
+        }
         let runtime = builder.makeLogicRuntime(
             appElement: fixture.app,
+            attributeValueResultHandler: { element, key in
+                if element == sibling, key == kAXTitleAttribute as String {
+                    return .failure(.init(raw: AXError.cannotComplete.rawValue))
+                }
+                guard key == kAXMenuItemMarkCharAttribute as String else { return nil }
+                switch markFault {
+                case "timeout": return .failure(.init(raw: AXError.cannotComplete.rawValue))
+                case "malformed": return .success(NSNumber(value: 1))
+                case "absent": return .failure(.init(raw: AXError.noValue.rawValue))
+                default: return nil
+                }
+            },
             childrenHandler: { element in
                 if counter.actions.contains(kAXCancelAction as String) { return nil }
                 guard element == viewButton,
@@ -388,6 +406,70 @@ import Testing
         #expect(seen.liveHeaderTitles == Self.headerTitles)
         #expect(seen.rawItemCountText == "2 Events")
         #expect(seen.rawRegionPath == "Region 1")
+    }
+
+    @Test(arguments: ["header", "children", "subrole", "title", "readable", "absent", "malformed"])
+    func unreadableSiblingCannotProveUniqueEventTable(fault: String) throws {
+        let f = Self.fixture(decoyHeaderTitles: Self.headerTitles, hollowRows: [1])
+        let b = f.builder
+        b.setAttribute(f.eventTab, kAXValueAttribute as String, 1)
+        let ax = b.makeAXRuntime()
+        let sibling = try #require(ax.children(b.element(3)).first {
+            $0 != f.table && AXHelpers.getRole($0, runtime: ax) == kAXTableRole as String
+        })
+        let header: AXUIElement = try #require(AXHelpers.getAttribute(sibling, kAXHeaderAttribute, runtime: ax))
+        let button = try #require(ax.children(header).first)
+        // The lossy children accessor returns an empty array on transport failure.
+        if fault == "children" { b.setChildren(header, []) }
+        @Sendable func fails(_ element: AXUIElement, _ key: String) -> Bool {
+            (fault == "header" && element == sibling && key == kAXHeaderAttribute as String)
+                || (fault == "subrole" && element == button && key == kAXSubroleAttribute as String)
+                || (fault == "title" && element == button && key == kAXTitleAttribute as String)
+        }
+        let probe = Probe()
+        let runtime = Self.materializingRuntime(f, probe: probe, attributeValueHandler: { element, key in
+            fails(element, key) ? .some(nil) : nil
+        }, attributeValueResultHandler: { element, key in
+            if element == sibling, key == kAXHeaderAttribute as String {
+                if fault == "absent" { return .failure(.init(raw: AXError.attributeUnsupported.rawValue)) }
+                if fault == "malformed" { return .success(NSNumber(value: 1)) }
+            }
+            return fails(element, key) ? .failure(.init(raw: AXError.cannotComplete.rawValue)) : nil
+        }, childrenResultHandler: { element in
+            fault == "children" && element == header ? .failure(.init(raw: AXError.cannotComplete.rawValue)) : nil
+        })
+        let attempt = EventListReadbackCollector.observeHarvestedNoteTable(runtime: runtime)
+        if fault == "absent" {
+            let observation = try attempt.result.get()
+            #expect(observation.rows.count == 2)
+            #expect(probe.writes == 2)
+            return
+        }
+        #expect(throws: EventListReadbackCollectorError.eventTableAmbiguous(count: 2)) {
+            _ = try attempt.result.get()
+        }
+        #expect(!attempt.rowSelectionWriteAttempted)
+        #expect(probe.writes == 0)
+    }
+
+    @Test func midiSlidersDoNotCoerceBooleansOrRoundFractionalText() throws {
+        let f = Self.fixture()
+        let runtime = f.builder.makeLogicRuntime(appElement: f.app)
+        f.builder.setAttribute(f.eventTab, kAXValueAttribute as String, 1)
+        let cells = AXHelpers.getChildren(f.rows[0], runtime: runtime.ax)
+        for (index, title) in [(4, "Ch"), (5, "Num")] {
+            let slider = try #require(AXHelpers.getChildren(cells[index], runtime: runtime.ax).first)
+            let inputs: [(Any, Double?)] = [
+                (true, nil), (false, nil), ("1.00000000000000001", nil),
+                ("1", 1), ("1.00", 1), (1.0, 1), (1, 1), (0, 0),
+            ]
+            for (input, expected) in inputs {
+                f.builder.setAttribute(slider, kAXValueAttribute as String, input)
+                let seen = try EventListReadbackCollector.observeNoteTable(runtime: runtime)
+                let cell = try #require(seen.rows[0][AXColumnID(id: title)])
+                #expect(cell.sliderValue == expected)
+            }
+        }
     }
 
     @Test func theProbeRefusesRatherThanSelectingTheEventTab() throws {
@@ -621,6 +703,77 @@ import Testing
         })
         b.setAttribute(b.element(5004), kAXDescriptionAttribute as String, name)
         b.setAttribute(text, kAXValueAttribute as String, name)
+    }
+
+    @Test(arguments: ["children", "role", "description", "malformed", "duplicate", "unnamed"])
+    func incompleteWindowWalkCannotEstablishUniqueEventPane(fault: String) throws {
+        let f = try Self.arrangeFixture(hollow: true)
+        let b = f.builder
+        let window = b.element(2), wrapper = b.element(5030), sibling = b.element(5031)
+        b.setRole(wrapper, kAXGroupRole as String)
+        b.setRole(sibling, kAXGroupRole as String)
+        b.setAttribute(sibling, kAXDescriptionAttribute as String, "Event")
+        b.setChildren(window, b.makeAXRuntime().children(window) + [wrapper])
+        // The lossy children accessor returns [] on a failed read.
+        b.setChildren(wrapper, fault == "children" ? [] : [sibling])
+        let probe = Probe()
+        @Sendable func affected(_ element: AXUIElement, _ key: String) -> Bool {
+            guard element == sibling else { return false }
+            if fault == "role" { return key == kAXRoleAttribute as String }
+            return fault != "duplicate" && key == kAXDescriptionAttribute as String
+        }
+        let runtime = Self.materializingRuntime(f, probe: probe, attributeValueHandler: { element, key in
+            affected(element, key) ? .some(nil) : nil
+        }, attributeValueResultHandler: { element, key in
+            guard affected(element, key) else { return nil }
+            if fault == "malformed" { return .success(NSNumber(value: 1)) }
+            let status: AXError = fault == "unnamed" ? .attributeUnsupported : .cannotComplete
+            return .failure(.init(raw: status.rawValue))
+        }, childrenResultHandler: { element in
+            fault == "children" && element == wrapper ? .failure(.init(raw: AXError.cannotComplete.rawValue)) : nil
+        })
+        let attempt = EventListReadbackCollector.observeHarvestedNoteTable(runtime: runtime)
+        if fault == "unnamed" {
+            let observation = try attempt.result.get()
+            #expect(observation.rows.count == 2)
+            #expect(probe.writes == 2)
+            return
+        }
+        #expect(throws: EventListReadbackCollectorError.eventTableNotFound) {
+            _ = try attempt.result.get()
+        }
+        #expect(!attempt.rowSelectionWriteAttempted)
+        #expect(probe.writes == 0)
+    }
+
+    @Test(arguments: ["timeout", "malformed", "absent", "named", "duplicate"])
+    func competingEventTabRequiresReadableIdentity(fault: String) throws {
+        let f = try Self.arrangeFixture(hollow: true)
+        let b = f.builder
+        let other = b.element(5030)
+        b.setRole(other, kAXRadioButtonRole as String)
+        b.setAttribute(other, kAXTitleAttribute as String, fault == "named" ? "Other" : "")
+        if fault == "duplicate" { b.setAttribute(other, kAXDescriptionAttribute as String, "Event") }
+        b.setChildren(b.element(5015), [f.eventTab, other])
+        let probe = Probe()
+        let runtime = Self.materializingRuntime(f, probe: probe, attributeValueResultHandler: { element, key in
+            guard element == other, key == kAXDescriptionAttribute as String, fault != "duplicate" else { return nil }
+            if fault == "malformed" { return .success(NSNumber(value: 1)) }
+            let status: AXError = fault == "absent" ? .noValue : .cannotComplete
+            return .failure(.init(raw: status.rawValue))
+        })
+        let attempt = EventListReadbackCollector.observeHarvestedNoteTable(runtime: runtime)
+        if fault == "absent" || fault == "named" {
+            let observation = try attempt.result.get()
+            #expect(observation.rows.count == 2)
+            #expect(probe.writes == 2)
+            return
+        }
+        let expected: EventListReadbackCollectorError = fault == "duplicate"
+            ? .eventTabAmbiguous(count: 2) : .eventTabStateUnavailable
+        #expect(throws: expected) { _ = try attempt.result.get() }
+        #expect(!attempt.rowSelectionWriteAttempted)
+        #expect(probe.writes == 0)
     }
 
     @Test func unrelatedProjectCannotSupplyTheOnlyEventTable() throws {
@@ -930,25 +1083,34 @@ import Testing
     }
 
     @Test(arguments: [false, true])
-    func competingWorkspaceOrVirtualizedPopulationCannotMintAnOwner(hollow: Bool) throws {
-        for id in [5013, 5014, 5020] {
+    func competingWorkspaceCannotMintAnOwner(hollow: Bool) throws {
+        let f = try Self.arrangeFixture(hollow: hollow)
+        let b = f.builder
+        let extra = b.element(5020)
+        b.setNamedContainer(extra, role: kAXGroupRole, description: "Tracks contents",
+                            x: 10, y: 200, width: 80, height: 40)
+        let window = b.element(2)
+        b.setChildren(window, b.makeAXRuntime().children(window) + [extra])
+        let runtime = b.makeLogicRuntime(appElement: f.app)
+        #expect(throws: SelectedRegionEventListReader.Refusal.selectionUnreadable) {
+            _ = try SelectedRegionEventListReader.readProduction(runtime: runtime)
+        }
+        #expect(b.setCalls.isEmpty)
+    }
+
+    @Test(arguments: [false, true])
+    func enabledOrMalformedScrollbarsCannotMintAnOwner(hollow: Bool) throws {
+        let faults: [(Int, String, Any)] = [
+            (5013, kAXEnabledAttribute, true), (5014, kAXEnabledAttribute, true),
+            (5013, kAXEnabledAttribute, 0), (5014, kAXEnabledAttribute, 0),
+            (5013, kAXValueAttribute, false), (5014, kAXValueAttribute, true),
+        ]
+        for (id, key, value) in faults {
             let f = try Self.arrangeFixture(hollow: hollow)
             let b = f.builder
-            if id == 5020 {
-                let extra = b.element(id)
-                b.setNamedContainer(extra, role: kAXGroupRole, description: "Tracks contents",
-                                    x: 10, y: 200, width: 80, height: 40)
-                let window = b.element(2)
-                b.setChildren(window, b.makeAXRuntime().children(window) + [extra])
-            } else {
-                b.setAttribute(b.element(id), kAXEnabledAttribute as String, true)
-            }
+            b.setAttribute(b.element(id), key, value)
             let runtime = b.makeLogicRuntime(appElement: f.app)
-            if id == 5020 {
-                #expect(throws: SelectedRegionEventListReader.Refusal.selectionUnreadable) {
-                    _ = try SelectedRegionEventListReader.readProduction(runtime: runtime)
-                }
-            } else if hollow {
+            if hollow {
                 let failure = try #require(throws: SelectedRegionEventListReader.ReadAttemptFailure.self) {
                     _ = try SelectedRegionEventListReader.readProduction(runtime: runtime)
                 }
@@ -964,6 +1126,64 @@ import Testing
                 #expect(!(try #require(body["row_selection_write_attempted"] as? Bool)))
             }
             #expect(b.setCalls.isEmpty)
+        }
+    }
+
+    private enum VisibilityChange: CaseIterable, Sendable {
+        case detachRail, detachLegend, detachSplit, hideTracks
+
+        func apply(to fixture: Fixture) {
+            let b = fixture.builder
+            // Detached controls still answer through their stale parent links.
+            switch self {
+            case .detachRail: b.setChildren(b.element(5005), [])
+            case .detachLegend: b.setChildren(b.element(5008), [])
+            case .detachSplit: b.setChildren(b.element(5007), [b.element(5006)])
+            case .hideTracks: b.setAttribute(b.element(5010), kAXValueAttribute as String, 0)
+            }
+        }
+    }
+
+    @Test(arguments: VisibilityChange.allCases)
+    private func changedTrackVisibilityCannotProveAnEmptySelection(change: VisibilityChange) throws {
+        let f = try Self.arrangeFixture()
+        let b = f.builder
+        b.setAttribute(b.element(5004), kAXSelectedAttribute as String, false)
+        b.setAttribute(b.element(5003), kAXSelectedChildrenAttribute as String, [AXUIElement]())
+        let probe = Probe()
+        let runtime = Self.materializingRuntime(f, probe: probe, attributeValueHandler: { element, key in
+            if CFEqual(element, b.element(5013)), key == kAXValueAttribute as String {
+                change.apply(to: f)
+                probe.armed = true
+            }
+            return nil
+        })
+        #expect(throws: SelectedRegionEventListReader.Refusal.selectionUnreadable) {
+            _ = try SelectedRegionEventListReader.readProduction(runtime: runtime)
+        }
+        #expect(probe.armed)
+        #expect(probe.writes == 0)
+    }
+
+    @Test(arguments: VisibilityChange.allCases)
+    private func changedTrackVisibilityCannotAuthorizeRowSelection(change: VisibilityChange) throws {
+        for sample in 1...8 {
+            let f = try Self.arrangeFixture(hollow: true)
+            let b = f.builder
+            let probe = Probe()
+            let runtime = Self.materializingRuntime(f, probe: probe, violates: { probe.armed },
+                                                    attributeValueHandler: { element, key in
+                guard CFEqual(element, b.element(5013)), key == kAXValueAttribute as String else { return nil }
+                probe.reads += 1
+                if probe.reads == sample {
+                    change.apply(to: f)
+                    probe.armed = true
+                }
+                return nil
+            })
+            let result = try? SelectedRegionEventListReader.readProduction(runtime: runtime)
+            #expect(probe.violations == 0)
+            if probe.armed { #expect(result == nil) }
         }
     }
 
@@ -988,6 +1208,29 @@ import Testing
             let body = try #require(sharedJSONObject(SelectedRegionEventListReader.responseJSON(result)))
             #expect(try #require(body["event_list_owner_proven"] as? Bool))
         }
+    }
+
+    @Test(arguments: [false, true])
+    func exactRegionNameMustSurviveRowSampling(hollow: Bool) throws {
+        let f = try Self.arrangeFixture(hollow: hollow)
+        let b = f.builder
+        try Self.rename(f, to: "Caf\u{e9}")
+        let probe = Probe()
+        let runtime = Self.materializingRuntime(f, probe: probe, attributeValueHandler: { element, key in
+            if CFEqual(element, f.rowFields[0].number), key == kAXValueAttribute as String {
+                // Only Arrange changes. The Event List still reports the opening name.
+                b.setAttribute(b.element(5004), kAXDescriptionAttribute as String, "Cafe\u{301}")
+                probe.armed = true
+            }
+            return nil
+        })
+        let failure = try #require(throws: SelectedRegionEventListReader.ReadAttemptFailure.self) {
+            _ = try SelectedRegionEventListReader.readProduction(runtime: runtime)
+        }
+        #expect(failure.refusal == .selectionChanged)
+        #expect(!failure.rowSelectionWriteAttempted)
+        #expect(probe.armed)
+        #expect(probe.writes == 0)
     }
 
     @Test func aChangedRowSelectionIsNeverOurCleanup() throws {
@@ -1166,6 +1409,57 @@ import Testing
         #expect(throws: (any Error).self) { _ = try read(.cannotComplete) }
         b.setAttribute(empty, kAXSelectedChildrenAttribute as String, [b.element(5004)])
         #expect(throws: (any Error).self) { _ = try read(.noValue) }
+    }
+
+    @Test(arguments: ["1 2 1 1 ", "1  2 1 1", "1 2 1 1  ", "1 2 1 1 x", "01:00:00:00.00"])
+    func positionKeepsOriginalDisplayAndAcceptsOnlyMeasuredPadding(position: String) throws {
+        let f = try Self.arrangeFixture()
+        f.builder.setAttribute(f.rowFields[0].position, kAXDescriptionAttribute as String, position)
+        let runtime = f.builder.makeLogicRuntime(appElement: f.app)
+        let result = try SelectedRegionEventListReader.readProduction(runtime: runtime)
+        let body = try #require(sharedJSONObject(SelectedRegionEventListReader.responseJSON(result)))
+        let rows = try #require(body["raw_rows"] as? [[String: [String: Any]]])
+        let cell = try #require(rows[0]["Position"])
+        #expect(cell["value_description"] as? String == position)
+        if position == "1 2 1 1 " {
+            #expect(cell["group_slider_values"] as? [Int] == [1, 2, 1, 1])
+        } else {
+            #expect(cell["group_slider_values"] == nil)
+        }
+        #expect(!(try #require(body["canonical_notes_complete"] as? Bool)))
+    }
+
+    @Test(arguments: ["9007199254740993", "9223372036854775807", "9223372036854775808"])
+    func displayedTimingNeverRoundsIntoAnotherInteger(digits: String) throws {
+        let f = try Self.arrangeFixture()
+        let b = f.builder
+        let runtime = b.makeLogicRuntime(appElement: f.app)
+        let cells = AXHelpers.getChildren(f.rows[0], runtime: runtime.ax)
+        let length = try #require(AXHelpers.getChildren(cells[7], runtime: runtime.ax).first)
+        let positionText = digits + " 1 1 1"
+        let lengthText = "0 1 0 " + digits
+        b.setAttribute(f.rowFields[0].position, kAXDescriptionAttribute as String, positionText)
+        b.setAttribute(length, kAXDescriptionAttribute as String, lengthText)
+        let result = try SelectedRegionEventListReader.readProduction(runtime: runtime)
+        let body = try #require(sharedJSONObject(SelectedRegionEventListReader.responseJSON(result)))
+        let rows = try #require(body["raw_rows"] as? [[String: [String: Any]]])
+        let probe = MainEntrypoint.eventListProbeCells(result.rawRows[0])
+        for (title, text, index) in [("Position", positionText, 0), ("Length/Info", lengthText, 3)] {
+            let cell = try #require(rows[0][title])
+            let diagnostic = try #require(probe[title] as? [String: Any])
+            #expect(cell["value_description"] as? String == text)
+            #expect(diagnostic["valueDescription"] as? String == text)
+            for values in [cell["group_slider_values"], diagnostic["groupSliderValues"]] {
+                if let exact = Int64(digits) {
+                    let numbers = try #require(values as? [NSNumber])
+                    #expect(numbers[index].stringValue == String(exact))
+                } else {
+                    #expect(values == nil)
+                }
+            }
+            #expect(result.rawRows[0][AXColumnID(id: title)]?.groupSliderValues == nil)
+        }
+        #expect(!(try #require(body["canonical_notes_complete"] as? Bool)))
     }
 
     @Test func productionReaderIssuesOnlyObservationScopedReferences() throws {
@@ -1413,6 +1707,88 @@ import Testing
         return (lane, region)
     }
 
+    @Test(arguments: [false, true])
+    func missingEarlierHeaderCannotShiftTheSelectedTrack(hollow: Bool) throws {
+        let f = try Self.arrangeFixture(hollow: hollow)
+        let b = f.builder
+        let (lane, region) = Self.addSecondLane(f)
+        b.setAttribute(b.element(5004), kAXSelectedAttribute as String, false)
+        b.setAttribute(b.element(5003), kAXSelectedChildrenAttribute as String, [AXUIElement]())
+        b.setAttribute(region, kAXSelectedAttribute as String, true)
+        b.setAttribute(lane, kAXSelectedChildrenAttribute as String, [region])
+        let path = try #require(b.makeAXRuntime().children(b.element(3)).first {
+            b.attributeValue($0, kAXHelpAttribute as String) as? String == "Region Path"
+        })
+        b.setAttribute(path, kAXValueAttribute as String, "Region 2")
+        let probe = Probe()
+        let runtime = Self.materializingRuntime(f, probe: probe, attributeValueHandler: { element, key in
+            if CFEqual(element, b.element(5001)), key == kAXDescriptionAttribute as String {
+                return .some(nil)
+            }
+            return nil
+        })
+        #expect(throws: SelectedRegionEventListReader.Refusal.regionBindingUnavailable) {
+            _ = try SelectedRegionEventListReader.readProduction(runtime: runtime)
+        }
+        #expect(probe.writes == 0)
+
+        let complete = try SelectedRegionEventListReader.readProduction(
+            runtime: Self.materializingRuntime(f, probe: probe))
+        #expect(complete.selectedRegionObservation.trackIndex == 1)
+        let body = try #require(sharedJSONObject(SelectedRegionEventListReader.responseJSON(complete)))
+        #expect(try #require(body["event_list_owner_proven"] as? Bool))
+        #expect(probe.writes == (hollow ? 2 : 0))
+    }
+
+    @Test(arguments: ["before", "after", "duplicate"])
+    func bindingRequiresTheSameLaneChildrenAsCoverage(change: String) throws {
+        let f = try Self.arrangeFixture(hollow: true)
+        let b = f.builder
+        let lane = b.element(5003), item = b.element(5004)
+        let other = Self.addSecondLane(f).region
+        let probe = Probe()
+        let runtime = Self.materializingRuntime(f, probe: probe, attributeValueHandler: { element, key in
+            if CFEqual(element, lane), key == kAXSelectedChildrenAttribute as String {
+                probe.reads += 1
+                probe.armed = probe.reads == 1
+            }
+            return nil
+        }, childrenResultHandler: { element in
+            guard probe.armed, CFEqual(element, lane) else { return nil }
+            probe.armed = false
+            switch change {
+            case "before": return .success([other, item])
+            case "after": return .success([item, other])
+            default: return .success([item, item])
+            }
+        })
+        #expect(throws: SelectedRegionEventListReader.Refusal.selectionUnreadable) {
+            _ = try SelectedRegionEventListReader.readProduction(runtime: runtime)
+        }
+        #expect(probe.writes == 0)
+    }
+
+    @Test(arguments: [true, false])
+    func numericRegionSelectionCannotAuthorizeMaterialization(selected: Bool) throws {
+        // Inventory and lane coverage read both regions. Binding also reads the selected item.
+        for sample in 1...(selected ? 3 : 2) {
+            let f = try Self.arrangeFixture(hollow: true)
+            let sibling = Self.addSecondLane(f).region
+            let item = selected ? f.builder.element(5004) : sibling
+            let probe = Probe()
+            let runtime = Self.materializingRuntime(f, probe: probe, attributeValueHandler: { element, key in
+                guard CFEqual(element, item), key == kAXSelectedAttribute as String else { return nil }
+                probe.reads += 1
+                return probe.reads == sample ? NSNumber(value: selected ? 1 : 0) : nil
+            })
+            let refusal: SelectedRegionEventListReader.Refusal = selected && sample == 2
+                ? .regionBindingUnavailable : .selectionUnreadable
+            #expect(throws: refusal) { _ = try SelectedRegionEventListReader.readProduction(runtime: runtime) }
+            #expect(probe.reads >= sample)
+            #expect(probe.writes == 0)
+        }
+    }
+
     /// MIDI-302-03: equal selection counts are not the same selection. The inventory sees A, the
     /// lane aggregate sees B, then A is reselected while B stays selected. Every read position is
     /// tried, so the swap lands in each observation, including the renewal right before a write.
@@ -1458,7 +1834,7 @@ import Testing
 
     /// MIDI-302-03: "no region selected" is a claim about the whole population, so it needs the
     /// same hidden-track and single-page proof as an owner.
-    @Test(arguments: ["hiddenTracks", "scrollable"])
+    @Test(arguments: ["hiddenTracks", "scrollable", "numericEnabled", "booleanPosition"])
     func emptySelectionNeedsTheWholePopulation(gap: String) throws {
         let f = try Self.arrangeFixture()
         let b = f.builder
@@ -1468,9 +1844,11 @@ import Testing
         #expect(throws: SelectedRegionEventListReader.Refusal.noRegionSelected) {
             _ = try SelectedRegionEventListReader.readProduction(runtime: runtime)
         }
-        if gap == "hiddenTracks" {
-            b.setAttribute(b.element(5010), kAXValueAttribute as String, 0)
-        } else {
+        switch gap {
+        case "hiddenTracks": b.setAttribute(b.element(5010), kAXValueAttribute as String, 0)
+        case "numericEnabled": b.setAttribute(b.element(5013), kAXEnabledAttribute as String, 0)
+        case "booleanPosition": b.setAttribute(b.element(5014), kAXValueAttribute as String, false)
+        default:
             b.setAttribute(b.element(5013), kAXEnabledAttribute as String, true)
         }
         #expect(throws: SelectedRegionEventListReader.Refusal.selectionScopeIncomplete) {
@@ -1991,6 +2369,94 @@ import Testing
         #expect(attempt.rowSelectionRestored)
     }
 
+    @Test(arguments: ["timeout", "malformed", "unsupported", "unrelated"])
+    func competingMetadataRequiresReadableHelp(fault: String) throws {
+        let f = try Self.arrangeFixture(hollow: true)
+        let b = f.builder
+        let pane = b.element(3), sibling = b.element(5030)
+        b.setRole(sibling, kAXStaticTextRole as String)
+        b.setChildren(pane, b.makeAXRuntime().children(pane) + [sibling])
+        let probe = Probe()
+        let runtime = Self.materializingRuntime(f, probe: probe, attributeValueResultHandler: { element, key in
+            guard element == sibling, key == kAXHelpAttribute as String else { return nil }
+            if fault == "unrelated" { return .success("Other" as NSString) }
+            if fault == "malformed" { return .success(NSNumber(value: 2)) }
+            let status: AXError = fault == "timeout" ? .cannotComplete : .attributeUnsupported
+            return .failure(.init(raw: status.rawValue))
+        })
+        let attempt = EventListReadbackCollector.observeHarvestedNoteTable(runtime: runtime)
+        if fault == "unsupported" || fault == "unrelated" {
+            let observation = try attempt.result.get()
+            #expect(observation.rows.count == 2)
+        } else {
+            #expect(throws: EventListReadbackCollectorError.regionPathMissing) {
+                _ = try attempt.result.get()
+            }
+            #expect(!attempt.rowSelectionWriteAttempted)
+            #expect(probe.writes == 0)
+        }
+    }
+
+    @Test(arguments: ["Region Path", "Number of Items"], ["timeout", "malformed", "unsupported"])
+    func metadataTitleCannotMaskAnUnreadableValue(label: String, fault: String) throws {
+        let f = try Self.arrangeFixture(hollow: true)
+        let b = f.builder
+        let field = try #require(b.makeAXRuntime().children(b.element(3)).first {
+            b.attributeValue($0, kAXHelpAttribute as String) as? String == label
+        })
+        let title = try #require(b.attributeValue(field, kAXValueAttribute as String) as? String)
+        b.setAttribute(field, kAXTitleAttribute as String, title)
+        let probe = Probe()
+        let runtime = Self.materializingRuntime(f, probe: probe, attributeValueHandler: { element, key in
+            guard element == field, key == kAXValueAttribute as String else { return nil }
+            return .some(fault == "malformed" ? NSNumber(value: 2) : nil)
+        }, attributeValueResultHandler: { element, key in
+            guard element == field, key == kAXValueAttribute as String else { return nil }
+            if fault == "malformed" { return .success(NSNumber(value: 2)) }
+            let status: AXError = fault == "timeout" ? .cannotComplete : .attributeUnsupported
+            return .failure(.init(raw: status.rawValue))
+        })
+        if fault == "unsupported" {
+            let read = try SelectedRegionEventListReader.readProduction(runtime: runtime)
+            #expect(read.rawRegionPath == "Region 1")
+            #expect(read.rawItemCountText == "2 Events")
+            #expect(probe.writes == 2)
+        } else {
+            let failure = try #require(throws: SelectedRegionEventListReader.ReadAttemptFailure.self) {
+                _ = try SelectedRegionEventListReader.readProduction(runtime: runtime)
+            }
+            #expect(!failure.rowSelectionWriteAttempted)
+            #expect(probe.writes == 0)
+        }
+    }
+
+    @Test(arguments: ["timeout", "malformed", "absent"])
+    func eventTabRequiresKnownTitleBeforeSelection(fault: String) throws {
+        let f = try Self.arrangeFixture(hollow: true)
+        let probe = Probe()
+        let runtime = Self.materializingRuntime(f, probe: probe, attributeValueHandler: { element, key in
+            guard element == f.eventTab, key == kAXTitleAttribute as String else { return nil }
+            return .some(fault == "malformed" ? NSNumber(value: 1) : nil)
+        }, attributeValueResultHandler: { element, key in
+            guard element == f.eventTab, key == kAXTitleAttribute as String else { return nil }
+            if fault == "malformed" { return .success(NSNumber(value: 1)) }
+            let status: AXError = fault == "timeout" ? .cannotComplete : .attributeUnsupported
+            return .failure(.init(raw: status.rawValue))
+        })
+        if fault == "absent" {
+            let read = try SelectedRegionEventListReader.readProduction(runtime: runtime)
+            #expect(read.rawRegionPath == "Region 1")
+            #expect(probe.writes == 2)
+        } else {
+            let failure = try #require(throws: SelectedRegionEventListReader.ReadAttemptFailure.self) {
+                _ = try SelectedRegionEventListReader.readProduction(runtime: runtime)
+            }
+            #expect(failure.refusal == .eventListObservationUnavailable)
+            #expect(!failure.rowSelectionWriteAttempted)
+            #expect(probe.writes == 0)
+        }
+    }
+
     @Test func publicPartialObserverReportsUnreadableBaselineBeforeAnyWrite() {
         let fixture = Self.fixture(rowCount: 3, hollowRows: [1, 2])
         let counter = SelectionCounter()
@@ -2051,6 +2517,41 @@ import Testing
         #expect(counter.writes == 0)
         #expect(!attempt.rowSelectionWriteAttempted)
         #expect(!attempt.rowSelectionRestored)
+    }
+
+    @Test(arguments: [false, true])
+    func rowOrderChangedDuringSelectionReadBlocksWrite(restoring: Bool) {
+        let f = Self.fixture(rowCount: 2, hollowRows: [1])
+        let b = f.builder
+        b.setAttribute(f.eventTab, kAXValueAttribute as String, 1)
+        let probe = Probe()
+        let runtime = Self.materializingRuntime(f, probe: probe, attributeValueHandler: { element, key in
+            // After materialization both passes read row zero. Wait for the
+            // second pass so a between-pass selection check cannot fire the fault.
+            if element == f.rowFields[0].number, key == kAXValueAttribute as String,
+               probe.writes == (restoring ? 1 : 0) {
+                probe.reads += 1
+                probe.armed = probe.reads == (restoring ? 2 : 1)
+            }
+            if probe.armed, element == f.table, key == kAXSelectedRowsAttribute as String {
+                b.setAttribute(f.table, "AXRows", Array(f.rows.reversed()))
+                probe.pending = true
+            }
+            return nil
+        })
+        let attempt = EventListReadbackCollector.observeHarvestedNoteTable(runtime: runtime)
+        #expect(probe.pending)
+        #expect(probe.writes == (restoring ? 1 : 0))
+        if restoring {
+            #expect(attempt.rowSelectionWriteAttempted)
+            #expect(!attempt.rowSelectionRestored)
+            #expect(throws: EventListReadbackCollectorError.rowSelectionRestorationFailed(primary: nil)) {
+                _ = try attempt.result.get()
+            }
+        } else {
+            #expect(!attempt.rowSelectionWriteAttempted)
+            #expect(throws: EventListReadbackCollectorError.contextChanged) { _ = try attempt.result.get() }
+        }
     }
 
     @Test func publicPartialObserverReportsRestorationReadbackFailure() {
@@ -2608,6 +3109,24 @@ import Testing
         }
         #expect(counter.actions == [kAXShowMenuAction as String, kAXCancelAction as String])
         #expect(AXHelpers.getChildren(fixture.viewButton, runtime: runtime.ax).isEmpty)
+    }
+
+    @Test(arguments: ["timeout", "malformed", "sibling"], [false, true])
+    func unreadableTimeMarkCannotConfirmBeatDisplay(fault: String, alreadyOpen: Bool) throws {
+        let fixture = Self.fixture(viewMenuInitiallyOpen: alreadyOpen)
+        let (runtime, counter) = Self.ownedViewMenuRuntime(fixture, markFault: fault)
+        #expect(throws: EventListReadbackCollectorError.displayModeUnavailable) {
+            try Self.collect(fixture, runtime: runtime)
+        }
+        let expected = alreadyOpen ? [] : [kAXShowMenuAction as String, kAXCancelAction as String]
+        #expect(counter.actions == expected)
+    }
+
+    @Test func absentTimeMarkStillPermitsBeatDisplay() throws {
+        let fixture = Self.fixture(viewMenuInitiallyOpen: false)
+        let (runtime, counter) = Self.ownedViewMenuRuntime(fixture, markFault: "absent")
+        _ = try Self.collect(fixture, runtime: runtime)
+        #expect(counter.actions == [kAXShowMenuAction as String, kAXCancelAction as String])
     }
 
     @Test func aMissingDisplayItemStillCancelsTheOwnedViewMenu() throws {
