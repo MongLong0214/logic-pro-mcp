@@ -980,19 +980,19 @@ struct OperationRegistryTests {
         #expect(text.contains("target_ref"))
         #expect(text.contains("param"))
         #expect(text.contains(
-            "Compressor ratio, knee, attack, release, makeup, mix, limiter_threshold, input_gain, and output_gain are read-only: raw_ax_value plus verbatim observed_display; "
+            "Compressor ratio, knee, attack, release, makeup, mix, limiter_threshold, input_gain, output_gain, sidechain_filter_frequency, sidechain_filter_q, and sidechain_filter_gain are read-only: raw_ax_value plus verbatim observed_display; "
                 + "none grants a write method."
         ))
         #expect(text.contains(
-            "Compressor circuit_type, auto_gain, and distortion are read-only current strings; they do not open the popups or claim complete choice lists."
+            "Compressor circuit_type, auto_gain, distortion, sidechain_filter_state, and sidechain_filter_mode are read-only current strings; they do not open the popups or claim complete choice lists."
         ))
         let pluginDescription = PluginsDispatcher.tool.description ?? ""
         #expect(pluginDescription.contains(
-            "Compressor ratio, knee, attack, release, makeup, mix, limiter_threshold, input_gain, and output_gain are read-only: raw_ax_value plus verbatim observed_display; "
+            "Compressor ratio, knee, attack, release, makeup, mix, limiter_threshold, input_gain, output_gain, sidechain_filter_frequency, sidechain_filter_q, and sidechain_filter_gain are read-only: raw_ax_value plus verbatim observed_display; "
                 + "none grants a write method."
         ))
         #expect(pluginDescription.contains(
-            "Compressor circuit_type, auto_gain, and distortion are read-only current strings; they neither open the popups nor grant write methods or complete choice lists."
+            "Compressor circuit_type, auto_gain, distortion, sidechain_filter_state, and sidechain_filter_mode are read-only current strings; they neither open the popups nor grant write methods or complete choice lists."
         ))
     }
 

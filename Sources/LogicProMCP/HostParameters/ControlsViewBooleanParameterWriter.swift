@@ -1330,6 +1330,7 @@ enum ControlsViewBooleanParameterWriter {
     /// window can be distinguished by table structure alone.
     static func rowControls(
         label requestedLabel: String,
+        section: String? = nil,
         in window: AXUIElement,
         forCheckboxRead: Bool = false,
         runtime: AXHelpers.Runtime = .production
@@ -1364,6 +1365,9 @@ enum ControlsViewBooleanParameterWriter {
         }
         var sawMissingLabel = false
         var sawAmbiguousLabel = false
+        let requiredSection = section.map { normalizedLabel($0, acceptFullWidth: false) }
+        var inSection = false
+        var sawSection = false
         for row in rows {
             let rowRole: String?
             switch roleResult(of: row, runtime: runtime) {
@@ -1416,14 +1420,30 @@ enum ControlsViewBooleanParameterWriter {
             // A stable value is still the wrong value if two rows point at
             // the same AX control. Include cells with no usable label in
             // this census and compare elements, not their text or values.
+            var hasControls = false
             for cell in cells {
                 let excludedLabel = matches ? label?.element : nil
                 switch candidateControls(beside: excludedLabel, in: cell, runtime: runtime) {
                 case let .success(controls):
+                    if !controls.isEmpty { hasControls = true }
                     for control in controls { ownership.record(control) }
                     if matches { matchingRows.append(controls) }
                 case let .failure(error):
                     return .failure(error == .malformedAttribute ? .rowStructureInvalid : .accessibilityReadFailed)
+                }
+            }
+            // Section headings have a label and no control. An unreadable
+            // boundary cannot extend the preceding section to a generic row.
+            if let requiredSection {
+                if matches && !inSection { return .failure(.rowLabelNotFound) }
+                if labels.contains(where: { normalizedLabel($0.value, acceptFullWidth: false) == requiredSection }) {
+                    guard !sawSection, !hasControls, cells.count == 1, labels.count == 1 else {
+                        return .failure(.rowLabelAmbiguous)
+                    }
+                    sawSection = true
+                    inSection = true
+                } else if !hasControls || label == nil {
+                    inSection = false
                 }
             }
         }
@@ -1709,6 +1729,14 @@ enum ControlsViewBooleanParameterWriter {
             siblings = observed
         case let .failure(error):
             return .failure(error)
+        }
+        // The cell can be reused between reading its label and looking for
+        // the control. A replacement label cannot identify the same parameter.
+        if let label {
+            let texts = siblings.filter { $0.role == (kAXStaticTextRole as String) }
+            guard texts.count == 1, let text = texts.first, CFEqual(text.element, label) else {
+                return .failure(.malformedAttribute)
+            }
         }
         var controls: [AXUIElement] = []
         for sibling in siblings {

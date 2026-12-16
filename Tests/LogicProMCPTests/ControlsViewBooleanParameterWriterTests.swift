@@ -82,6 +82,71 @@ struct ControlsViewBooleanParameterWriterTests {
         }
     }
 
+    @Test func replacedLabelCannotAuthorizeTheReplacementCheckbox() {
+        let f = fixture(label: "Limiter On:", controlRoles: [kAXCheckBoxRole as String])
+        let builder = f.builder
+        let replacement = builder.element(106)
+        builder.setRole(replacement, kAXStaticTextRole as String)
+        builder.setAttribute(replacement, kAXValueAttribute as String, "Auto Release:")
+        let runtime = builder.makeAXRuntime(attributeValueResultHandler: { element, attribute in
+            if CFEqual(element, builder.element(105)), attribute == (kAXValueAttribute as String) {
+                builder.setChildren(builder.element(103), [builder.element(106), builder.element(110)])
+            }
+            return nil
+        }, setAttributeHandler: nil, performActionHandler: nil)
+        let result = ControlsViewBooleanParameterWriter.locate(
+            label: "Limiter On", in: f.window, runtime: runtime
+        )
+        guard case .refused(.rowStructureInvalid) = result else {
+            Issue.record("A detached label must not bind the replacement row's checkbox")
+            return
+        }
+    }
+
+    @Test func aSecondTrailingColonDoesNotMatchTheRequestedLabel() {
+        let f = fixture(label: "Limiter On::", controlRoles: [kAXCheckBoxRole as String])
+        let result = ControlsViewBooleanParameterWriter.locate(
+            label: "Limiter On", in: f.window, runtime: f.runtime
+        )
+        guard case .refused(.rowLabelAmbiguous) = result else {
+            Issue.record("A malformed competitor must not authorize a control")
+            return
+        }
+    }
+
+    @Test func sectionMustMatchAfterReadingRawLabels() {
+        let f = fixture(label: "Gain:", controlRoles: [kAXSliderRole as String])
+        let builder = f.builder
+        let table = builder.element(101)
+        let heading = builder.element(120)
+        let cell = builder.element(121)
+        let text = builder.element(122)
+        builder.setRole(heading, kAXRowRole as String)
+        builder.setRole(cell, kAXCellRole as String)
+        builder.setRole(text, kAXStaticTextRole as String)
+        builder.setAttribute(text, kAXValueAttribute as String, "Side Chain Filter:")
+        builder.setChildren(cell, [text])
+        builder.setChildren(heading, [cell])
+        let rows = [heading, builder.element(102)]
+        builder.setChildren(table, rows)
+        builder.setAttribute(table, kAXRowsAttribute as String, rows)
+        let result = ControlsViewBooleanParameterWriter.rowControls(
+            label: "Gain", section: "Side Chain Filter", in: f.window, runtime: f.runtime
+        )
+        guard case .success(let controls) = result else {
+            Issue.record("Expected the labelled section to resolve")
+            return
+        }
+        #expect(controls.count == 1)
+        let wrong = ControlsViewBooleanParameterWriter.rowControls(
+            label: "Gain", section: "Other", in: f.window, runtime: f.runtime
+        )
+        guard case .failure(.rowLabelNotFound) = wrong else {
+            Issue.record("Another section cannot authorize Gain")
+            return
+        }
+    }
+
     @Test func rowWithTwoCandidateControlsRefusesWithoutTraversalOrder() {
         let fixture = fixture(
             label: "Limiter On",

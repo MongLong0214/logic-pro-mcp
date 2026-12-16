@@ -506,7 +506,8 @@ struct StockPluginCatalogTests {
 
     @Test("Compressor scalar rows expose only Controls display reads", arguments: [
         ("mix", "Mix"), ("input_gain", "Input Gain"), ("output_gain", "Output Gain"),
-        ("limiter_threshold", "Limiter Threshold"),
+        ("limiter_threshold", "Limiter Threshold"), ("sidechain_filter_frequency", "Frequency"),
+        ("sidechain_filter_q", "Q"),
     ])
     func compressorMixReadOnly(key: String, label: String) throws {
         let id = "logic.stock.effect.compressor"
@@ -520,6 +521,20 @@ struct StockPluginCatalogTests {
         #expect(parameter.valueRange == nil)
         #expect(parameter.controlsViewActuationState == .unmeasured)
         #expect(VerifiedPluginCatalog.paramCapability(pluginID: id, paramKey: key) == .unsupported)
+    }
+
+    @Test func compressorFilterGainIsASectionScopedSingleSlider() throws {
+        let id = "logic.stock.effect.compressor"
+        let entry = try #require(StockPluginCatalog.entry(id: id))
+        let gain = try #require(entry.parameters.first { $0.id == "sidechain_filter_gain" })
+        #expect(gain.controlsViewSectionLabel == "Side Chain Filter")
+        #expect(gain.controlsViewRowLabel == "Gain")
+        #expect(gain.readbackMethod == "ax_controls_view_single_slider_display")
+        #expect(gain.unit == "raw_ax_value")
+        #expect(gain.writeMethod == nil)
+        #expect(gain.valueRange == nil)
+        #expect(VerifiedPluginCatalog.paramCapability(pluginID: id, paramKey: gain.id) == .unsupported)
+        #expect(entry.parameters.first { $0.id == "gain" }?.controlsViewActuationState == .measuredNotActuable)
     }
 
     @Test("Compressor RMS provenance matches the committed native receipt")

@@ -209,6 +209,7 @@ struct StockPluginParameterMetadata: Codable, Sendable, Equatable {
     /// their control rather than on it. nil means this catalog item has no
     /// measured Controls-view row address.
     let controlsViewRowLabel: String?
+    let controlsViewSectionLabel: String?
     /// The observed Controls-view control role. This records an addressing
     /// fact even for roles that have deliberately not been qualified to write.
     let controlsViewControlRole: String?
@@ -238,6 +239,7 @@ struct StockPluginParameterMetadata: Codable, Sendable, Equatable {
         case tolerance
         case axDescription = "ax_description"
         case controlsViewRowLabel = "controls_view_row_label"
+        case controlsViewSectionLabel = "controls_view_section_label"
         case controlsViewControlRole = "controls_view_control_role"
         case controlsViewActuationState = "controls_view_actuation_state"
         case editorWindowAnchorAXDescription = "editor_window_anchor_ax_description"
@@ -260,6 +262,7 @@ struct StockPluginParameterMetadata: Codable, Sendable, Equatable {
         tolerance: Double? = nil,
         axDescription: String? = nil,
         controlsViewRowLabel: String? = nil,
+        controlsViewSectionLabel: String? = nil,
         controlsViewControlRole: String? = nil,
         controlsViewActuationState: ControlsViewActuationState? = nil,
         editorWindowAnchorAXDescription: String? = nil,
@@ -280,6 +283,7 @@ struct StockPluginParameterMetadata: Codable, Sendable, Equatable {
         self.tolerance = tolerance
         self.axDescription = axDescription
         self.controlsViewRowLabel = controlsViewRowLabel
+        self.controlsViewSectionLabel = controlsViewSectionLabel
         self.controlsViewControlRole = controlsViewControlRole
         self.controlsViewActuationState = controlsViewActuationState
         self.editorWindowAnchorAXDescription = editorWindowAnchorAXDescription
@@ -1737,6 +1741,23 @@ enum StockPluginCatalog {
                 ]
             )
         ),
+        // The unscoped Gain key above retains its original refusal. Only the
+        // single display-bearing slider inside Side Chain Filter is readable.
+        StockPluginParameterMetadata(
+            id: "sidechain_filter_gain", displayName: "Side Chain Filter Gain", unit: "raw_ax_value",
+            valueRange: nil, writeMethod: nil, readbackMethod: "ax_controls_view_single_slider_display",
+            controlsViewRowLabel: "Gain", controlsViewSectionLabel: "Side Chain Filter",
+            controlsViewControlRole: "AXSlider", controlsViewActuationState: .measuredNotActuable,
+            availabilityState: .observed,
+            provenance: .observed(
+                method: "controls_view_ax_row_observation", observedAt: "2026-12-15T07:06:22Z",
+                logicVersion: nil, locale: "ko-KR",
+                evidence: [
+                    "Platinum Digital Side Chain Filter Gain in Korean and English: one slider, raw 48, display 0.0 dB.",
+                    "Prior Gain actuation measurement controls-view-write-20260902-113017 remained at 48.",
+                ]
+            )
+        ),
         // Apple's parameter metadata pins the shipped name:
         // logic-canon://madsp/Compressor/-/2#name = "Ratio".
         // Ratio's Controls row has a display-bearing slider that can be sampled
@@ -2024,6 +2045,30 @@ enum StockPluginCatalog {
                 evidence: [
                     "Mono Platinum Digital Controls row \(label): two AXSliders in Korean and English",
                     "Row identity only. No write, range or raw-to-display conversion measured.",
+                ]
+            )
+        )
+    } + compressorFilterParameters
+
+    private static let compressorFilterParameters: [StockPluginParameterMetadata] = [
+        ("sidechain_filter_state", "State", false),
+        ("sidechain_filter_mode", "Mode", false),
+        ("sidechain_filter_frequency", "Frequency", true),
+        ("sidechain_filter_q", "Q", true),
+    ].map { key, label, slider in
+        StockPluginParameterMetadata(
+            id: key, displayName: "Side Chain Filter \(label)", unit: slider ? "raw_ax_value" : "string",
+            valueRange: nil, writeMethod: nil,
+            readbackMethod: slider ? "ax_controls_view_slider_display" : "ax_controls_view_popup_current_value",
+            controlsViewRowLabel: label, controlsViewSectionLabel: "Side Chain Filter",
+            controlsViewControlRole: slider ? "AXSlider" : "AXPopUpButton",
+            controlsViewActuationState: .unmeasured, availabilityState: .observed,
+            provenance: .observed(
+                method: "controls_view_ax_row_observation", observedAt: "2026-12-15T07:06:22Z",
+                logicVersion: nil, locale: "ko-KR",
+                evidence: [
+                    "Platinum Digital Controls, Side Chain Filter section, \(label) row in Korean and English",
+                    "Current value only. No write, range, choice list or conversion measured.",
                 ]
             )
         )
