@@ -55,7 +55,8 @@ struct ControlsViewBooleanParameterWriterTests {
         }
     }
 
-    @Test func malformedCompetitorStillBlocksAnOtherwiseUniqueCheckbox() {
+    @Test(arguments: ["Limiter On::", "Limiter On:::", "Limiter On： : ："])
+    func malformedCompetitorStillBlocksAnOtherwiseUniqueCheckbox(_ competing: String) {
         let fixture = fixture(label: "Limiter On:", controlRoles: [kAXCheckBoxRole as String])
         let builder = fixture.builder
         let table = builder.element(101)
@@ -67,7 +68,7 @@ struct ControlsViewBooleanParameterWriterTests {
         builder.setRole(cell, kAXCellRole as String)
         builder.setRole(text, kAXStaticTextRole as String)
         builder.setRole(checkbox, kAXCheckBoxRole as String)
-        builder.setAttribute(text, kAXValueAttribute as String, "Limiter On::")
+        builder.setAttribute(text, kAXValueAttribute as String, competing)
         builder.setChildren(cell, [text, checkbox])
         builder.setChildren(row, [cell])
         let rows = [builder.element(102), row]
@@ -114,8 +115,9 @@ struct ControlsViewBooleanParameterWriterTests {
         }
     }
 
-    @Test func sectionMustMatchAfterReadingRawLabels() {
-        let f = fixture(label: "Gain:", controlRoles: [kAXSliderRole as String])
+    @Test(arguments: ["Gain:", "Gain："])
+    func sectionMustMatchAfterReadingRawLabels(_ observed: String) {
+        let f = fixture(label: observed, controlRoles: [kAXSliderRole as String])
         let builder = f.builder
         let table = builder.element(101)
         let heading = builder.element(120)
@@ -138,6 +140,12 @@ struct ControlsViewBooleanParameterWriterTests {
             return
         }
         #expect(controls.count == 1)
+        if observed == "Gain：" {
+            let unscoped = ControlsViewBooleanParameterWriter.rowControls(
+                label: "Gain", in: f.window, runtime: f.runtime
+            )
+            if case .success = unscoped { Issue.record("Unscoped row must stay unavailable") }
+        }
         let wrong = ControlsViewBooleanParameterWriter.rowControls(
             label: "Gain", section: "Other", in: f.window, runtime: f.runtime
         )

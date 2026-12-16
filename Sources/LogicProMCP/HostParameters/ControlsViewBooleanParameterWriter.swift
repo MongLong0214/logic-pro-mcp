@@ -1404,11 +1404,11 @@ enum ControlsViewBooleanParameterWriter {
                 let name = normalizedLabel(raw)
                 if name == target {
                     guard labels.count == 1 else { return .failure(.rowLabelAmbiguous) }
-                    guard forCheckboxRead || !raw.hasSuffix("\u{FF1A}") else {
+                    guard forCheckboxRead || requiredSection != nil || !raw.hasSuffix("\u{FF1A}") else {
                         return .failure(.rowLabelAmbiguous)
                     }
                     matches = true
-                } else if normalizedLabel(name) == target {
+                } else if hasRepeatedSeparator(name, after: target) {
                     return .failure(.rowLabelAmbiguous)
                 }
             }
@@ -1982,6 +1982,14 @@ enum ControlsViewBooleanParameterWriter {
         "AXValueIndicator",
         "AXScrollBar",
     ]
+
+    /// One separator has already been removed. Any remaining suffix
+    /// made solely of separators and whitespace still competes for this row.
+    private static func hasRepeatedSeparator(_ name: String, after target: String) -> Bool {
+        guard name.hasPrefix(target) else { return false }
+        let suffix = name.dropFirst(target.count)
+        return !suffix.isEmpty && suffix.allSatisfy { $0 == ":" || $0 == "\u{FF1A}" || $0.isWhitespace }
+    }
 
     private static func normalizedLabel(_ value: String, acceptFullWidth: Bool = true) -> String {
         let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)

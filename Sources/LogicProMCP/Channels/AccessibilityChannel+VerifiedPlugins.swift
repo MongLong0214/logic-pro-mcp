@@ -4195,7 +4195,8 @@ extension AccessibilityChannel {
                 }
                 guard let controlsViewRowLabel,
                       case let .success(controls) = ControlsViewBooleanParameterWriter.rowControls(
-                        label: controlsViewRowLabel, in: window, runtime: runtime.ax),
+                        label: controlsViewRowLabel, section: controlsSection, in: window,
+                        forCheckboxRead: access.isRead && controlsViewCheckbox, runtime: runtime.ax),
                       !controls.isEmpty else { return false }
             }
             return viewChangesAllowed()
