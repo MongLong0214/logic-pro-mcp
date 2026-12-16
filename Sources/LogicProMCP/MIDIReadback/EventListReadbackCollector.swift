@@ -1412,7 +1412,13 @@ enum EventListReadbackCollector {
                     actual: children.count
                 )
             }
-            guard fields.insert(child) else { throw EventListReadbackCollectorError.contextChanged }
+            guard fields.insert(child) else {
+                // A stable table can expose one Status control for multiple rows.
+                if title == AXLocalePolicy.eventListColumnStatus.canonical {
+                    throw EventListReadbackCollectorError.statusControlReused
+                }
+                throw EventListReadbackCollectorError.contextChanged
+            }
             let value = rawCell(title: title, child: child, runtime: runtime)
             if isFlag, (value.valueDescription ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                 throw EventListReadbackCollectorError.contextChanged
@@ -1685,6 +1691,7 @@ enum EventListProbeRefusal: Error, Equatable, Sendable, CustomStringConvertible 
 enum EventListReadbackCollectorError: Error, Equatable, Sendable, CustomStringConvertible {
     case mainWindowUnavailable
     case contextChanged
+    case statusControlReused
     case eventTabNotFound
     case eventTabAmbiguous(count: Int)
     case eventTabStateUnavailable
@@ -1715,6 +1722,7 @@ enum EventListReadbackCollectorError: Error, Equatable, Sendable, CustomStringCo
     var description: String {
         switch self {
         case .mainWindowUnavailable: return "Logic Pro main window is unavailable."
+        case .statusControlReused: return "The Event List reused a Status control across fields."
         case .contextChanged: return "Event List context changed during collection."
         case .eventTabNotFound:
             // The labels the lookup ACTUALLY used, not a literal it stopped using. The message said

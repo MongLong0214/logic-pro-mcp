@@ -77,6 +77,7 @@ enum SelectedRegionEventListReader {
         case selectionChanged
         case regionBindingUnavailable
         case eventListContextChanged
+        case eventListStatusControlReused
         case noteEventsHidden
         case eventListFiltersIncomplete
         case eventListColumnsUnavailable
@@ -210,6 +211,8 @@ enum SelectedRegionEventListReader {
             throw failedHarvest(.eventListFiltersIncomplete)
         } catch EventListReadbackCollectorError.noteEventsHidden {
             throw failedHarvest(.noteEventsHidden)
+        } catch EventListReadbackCollectorError.statusControlReused {
+            throw failedHarvest(.eventListStatusControlReused)
         } catch EventListReadbackCollectorError.contextChanged {
             throw failedHarvest(.eventListContextChanged)
         } catch {
@@ -317,6 +320,8 @@ enum SelectedRegionEventListReader {
             reason = "event_list_filters_incomplete"
         case Refusal.noteEventsHidden:
             reason = "event_list_notes_hidden"
+        case Refusal.eventListStatusControlReused:
+            reason = "event_list_status_control_reused"
         case Refusal.eventListContextChanged:
             reason = "event_list_context_changed"
         case Refusal.eventRowsChanged:

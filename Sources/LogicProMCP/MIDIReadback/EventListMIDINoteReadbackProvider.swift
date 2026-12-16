@@ -91,7 +91,7 @@ enum EventListMIDINoteReadbackProviderError: Error, Equatable, Sendable {
         switch collectorError {
         case .mainWindowUnavailable:
             self = .mainWindowUnavailable
-        case .contextChanged:
+        case .contextChanged, .statusControlReused:
             self = .contextChanged
         case .eventTabNotFound:
             self = .eventTabNotFound

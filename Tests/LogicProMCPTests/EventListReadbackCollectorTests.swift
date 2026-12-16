@@ -1906,6 +1906,27 @@ import Testing
         #expect(b.setCalls.isEmpty)
     }
 
+    @Test(arguments: [false, true])
+    func sharedStatusRefusesBeforePagingWithSpecificReason(hollow: Bool) throws {
+        let f = try Self.arrangeFixture(hollow: hollow)
+        let probe = Probe()
+        let runtime = Self.materializingRuntime(f, probe: probe)
+        let cells = f.rows.map { AXHelpers.getChildren($0, runtime: runtime.ax) }
+        // Distinct cells expose one shared Status control, even offscreen.
+        let status = AXHelpers.getChildren(cells[0][3], runtime: runtime.ax)
+        try #require(status.count == 1)
+        f.builder.setChildren(cells[1][3], status)
+
+        let failure = try #require(throws: SelectedRegionEventListReader.ReadAttemptFailure.self) {
+            _ = try SelectedRegionEventListReader.readProduction(runtime: runtime)
+        }
+        let body = try #require(sharedJSONObject(SelectedRegionEventListReader.refusalJSON(failure)))
+        #expect(body["reason"] as? String == "event_list_status_control_reused")
+        #expect(body["state"] as? String == "C")
+        #expect(probe.writes == 0)
+        #expect(!failure.rowSelectionWriteAttempted)
+    }
+
     @Test func sharedFieldAfterSelectionStopsPagingAndRestoresOriginalRow() throws {
         let f = Self.fixture(rowCount: 3, hollowRows: [1, 2])
         let b = f.builder
