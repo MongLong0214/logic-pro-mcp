@@ -3436,8 +3436,8 @@
   },
   "pluginWindowEditorViewMenuItem": {
    "canonical": "Editor",
-   "variants": ["편집기", "エディタ", "Éditeur", "编辑器", "編輯器"],
-   "rationale": "Measured live on 2026-09-02 in Compressor's scoped View menu; paired evidence for Controls/컨트롤.",
+   "variants": ["편집기", "エディタ", "Éditeur", "编辑器", "編輯程式"],
+   "rationale": "Restore Editor through the plug-in View menu. Its title differs from the generic accessibility label in Traditional Chinese.",
    "provenance": {
     "편집기": {"attribute": "title", "date": "2026-12-16", "host": "Logic Pro 13.0 (7801) on macOS 26.3 (25D125)", "locale": "ko-KR", "logic_build": "7801", "logic_version": "13.0", "match": "exact", "observed": "편집기", "record": "2026-12-16-ko-KR-scoped-menu-reads", "record_sha256": "ad4d95dd278e1698c4780d38a153564a73c849b22d21dbd075d1a56abcd868dd", "role": "AXMenuItem"}
    },
@@ -3451,7 +3451,7 @@
    "coverage_logic_version": {"en-US": "13.0", "ja-JP": "13.0", "de-DE": "13.0", "es-ES": "13.0", "fr-FR": "13.0", "it-IT": "13.0", "pt-BR": "13.0"},
    "coverage_logic_build": {"en-US": "7801", "ja-JP": "7801", "de-DE": "7801", "es-ES": "7801", "fr-FR": "7801", "it-IT": "7801", "pt-BR": "7801"},
    "coverage_record_sha256": {"en-US": "dc3b95032003c6d04dab30f5848519c90f8991ce2a597febb05c0f68207ea53e", "ja-JP": "db3fe32f28f9b31a5baaf5ad021d7c74086862576b8358aa663b911316ef61e5", "de-DE": "761c1ce389234d2351f065e729cbe51f6e9e6a93492ccb1d31b9c07296d15914", "es-ES": "a1849a0f1af734f93233dc67e600ecaf5bae06286d8d9c3e27d0bd393d5a78cf", "fr-FR": "bd2ba36224b6350faa8ace4ca1de10981e87354b9180203afed822283984c04c", "it-IT": "38a0c74034304ba0af67905d9d5614399799faf387c9d2d2a3bbe2b81bba4658", "pt-BR": "bb5b46e27c063185175d452c881b2afd148671a6ae62da22bda70ddaff17efa4"},
-   "coverage_derived": {"zh-CN": "strings:zh_CN:ships_up_to_case:编辑器", "zh-TW": "strings:zh_TW:ships_up_to_case:編輯器"},
+   "coverage_derived": {"zh-CN": "strings:zh_CN:ships_up_to_case:编辑器", "zh-TW": "strings:zh_TW:ships_up_to_case:編輯程式"},
    "coverage_currency": {"en-US": "current", "ko-KR": "current", "ja-JP": "current", "de-DE": "current", "es-ES": "current", "fr-FR": "current", "it-IT": "current", "pt-BR": "current"}
   },
   "pluginWindowSmartControlsControl": {

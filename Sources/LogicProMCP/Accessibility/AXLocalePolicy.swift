@@ -3089,10 +3089,9 @@ enum AXLocalePolicy {
     /// as a title readback.
     static let pluginWindowEditorViewMenuItem = LabelSet(
         canonical: "Editor",
-        variants: ["편집기", "エディタ", "Éditeur", "编辑器", "編輯器"],
-        rationale: "Measured live on 2026-09-02 in Compressor's scoped View menu; paired evidence for Controls/컨트롤."
-            + " Extended on 2026-09-16 to every locale Logic ships by reading the row Apple keys this control, keyed `#acc` in Apple's own namespace; the strings this label already carried are each one of that row's own values, so nothing measured was dropped and nothing was typed. Checked offline by Scripts/check-labelsets-are-derived.py.",
-        derivedFrom: "logic-canon://strings/Contents%2FFrameworks%2FLogic.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/en/Editor%23acc#value"
+        variants: ["편집기", "エディタ", "Éditeur", "编辑器", "編輯程式"],
+        rationale: "Restore Editor through the plug-in View menu. Its title differs from the generic accessibility label in Traditional Chinese.",
+        derivedFrom: "logic-canon://strings/Contents%2FFrameworks%2FMAToolKit.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/en/PluginWindow_Editor#value"
     )
 
     /// #405: the "Smart Controls" toggle in a Drummer track's docked Smart Controls

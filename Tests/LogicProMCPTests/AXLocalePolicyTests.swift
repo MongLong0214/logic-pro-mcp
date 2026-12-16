@@ -144,6 +144,24 @@ struct AXLocalePolicyTests {
         #expect(AXLocalePolicy.elementMatches(descriptionButton, AXLocalePolicy.cancelButton, runtime: runtime))
     }
 
+    @Test("Traditional Chinese plug-in View uses its own Editor title")
+    func pluginEditorUsesViewMenuTitle() {
+        let builder = FakeAXRuntimeBuilder()
+        let menu = builder.element(30)
+        let controls = addPolicyMenuItem(builder, 31, title: "控制")
+        let editor = addPolicyMenuItem(builder, 32, title: "編輯程式")
+        let unrelated = addPolicyMenuItem(builder, 33, title: "編輯器")
+        builder.setChildren(menu, [controls, unrelated, editor])
+        let runtime = builder.makeAXRuntime()
+        let match = AXLocalePolicy.findMenuItem(
+            under: menu, matching: AXLocalePolicy.pluginWindowEditorViewMenuItem, runtime: runtime
+        )
+        #expect(match == editor)
+        #expect(!AXLocalePolicy.elementMatches(
+            unrelated, AXLocalePolicy.pluginWindowEditorViewMenuItem, runtime: runtime
+        ))
+    }
+
     @Test("a matching localized menu item wins over another item's failed label read")
     func matchingMenuItemWinsOverUnrelatedLabelReadFailure() {
         let builder = FakeAXRuntimeBuilder()
