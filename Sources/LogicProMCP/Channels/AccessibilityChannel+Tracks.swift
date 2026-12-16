@@ -1629,6 +1629,16 @@ extension AccessibilityChannel {
                     return .menuReadFailed(stage: "track_census_renewal", status: "changed")
                 }
                 guard !Task.isCancelled else { return .cancelled }
+                // The rail walk can outlast the menu state. Require the same
+                // measured command on the held leaf after the walk.
+                guard let title: String = AXHelpers.getAttribute(item, kAXTitleAttribute as String, runtime: runtime.ax),
+                      title.utf8.elementsEqual(observedLabel.utf8) else {
+                    return .menuReadFailed(stage: "AXMenuItem.AXTitle", status: "changed_or_unavailable")
+                }
+                guard let enabled: Bool = AXHelpers.getAttribute(item, kAXEnabledAttribute as String, runtime: runtime.ax)
+                else { return .enabledStateUnavailable(observedLabel) }
+                guard enabled else { return .disabledMenuItem(observedLabel) }
+                guard !Task.isCancelled else { return .cancelled }
                 // Approval (scope, transport, recording) is the last read before
                 // the press, for both the forward and the inverse sort.
                 if let approval = ApprovedSessionRepair.current, !approval.permitsSortLeaf() {

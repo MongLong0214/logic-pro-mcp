@@ -46,6 +46,7 @@ private final class TrackSortActionProbe: @unchecked Sendable {
     private var count = 0
     private(set) var poll = 0
     var menuRead = false
+    var menuEnabledReads = 0
     var driftInjected = false
     var lastShapeRead = false
     var censusEnds = 0
@@ -111,6 +112,7 @@ private struct TrackSortAXFixture: @unchecked Sendable {
         case recordingDuringNames
         /// After every shape check of one census, before its closing document read.
         case stackAfterCensusShapes, stackAfterSettlingShapes, reorderAfterCensusShapes
+        case retitleAtPress, disableAtPress
         case competingRailAfterCensusShapes, recordingAtPress, renameWhileScrolling
     }
     enum StackAppearance: Sendable { case initial, menuValidation, afterPress }
@@ -324,6 +326,16 @@ private struct TrackSortAXFixture: @unchecked Sendable {
                     let armed = probe.lastShapeRead
                     probe.lastShapeRead = false
                     if armed, probe.menuRead, probe.pressCount == 0 { probe.censusEnds += 1 }
+                    if armed, probe.menuEnabledReads == 2, !probe.driftInjected,
+                       drift == .retitleAtPress || drift == .disableAtPress {
+                        probe.driftInjected = true
+                        if drift == .retitleAtPress {
+                            builder.setAttribute(sortByName, kAXTitleAttribute as String,
+                                TrackSortCriterion.creationDate.measuredLabel(for: "ko-KR")!)
+                        } else {
+                            builder.setAttribute(sortByName, kAXEnabledAttribute as String, false)
+                        }
+                    }
                     if armed, drift == .recordingAtPress, probe.censusEnds == 2, !probe.driftInjected {
                         probe.driftInjected = true
                         builder.setAttribute(builder.element(969_012), kAXValueAttribute as String, 1)
@@ -379,6 +391,7 @@ private struct TrackSortAXFixture: @unchecked Sendable {
                     return .failure(.init(raw: AXError.noValue.rawValue))
                 }
                 if CFEqual(element, sortByName), attribute == kAXEnabledAttribute as String {
+                    probe.menuEnabledReads += 1
                     probe.menuRead = true
                     if drift == .competingRail {
                         let other = builder.element(969_053)
@@ -1334,6 +1347,7 @@ struct Issue448TrackSortVerifiedTests {
     }
 
     @Test(arguments: [TrackSortAXFixture.Drift.stackDuringNames, .retitle, .disable, .replace, .rename,
+                      .retitleAtPress, .disableAtPress,
                       .missingRole, .malformedRole, .stackDuringVisibility, .competingRail])
     private func sortRefusesDriftDuringValidation(drift: TrackSortAXFixture.Drift) throws {
         let f = TrackSortAXFixture(orderAfterPress: [1, 0, 2], drift: drift)
