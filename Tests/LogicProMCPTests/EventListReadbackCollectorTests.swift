@@ -1370,7 +1370,7 @@ import Testing
         }
     }
 
-    /// The strict and visible-window probes sample every row, then renew the row list. A row list
+    /// Both probes sample every row in this fully visible fixture, then renew the row list. A row list
     /// that changed during the last row read is a changed context, never an observation.
     @Test func strictProbesRenewTheRowListAfterTheLastRowRead() throws {
         for visible in [false, true] {
@@ -1378,6 +1378,7 @@ import Testing
                 let f = Self.fixture()
                 let b = f.builder
                 b.setAttribute(f.eventTab, kAXValueAttribute as String, 1)
+                b.setAttribute(f.table, "AXVisibleRows", f.rows)
                 let probe = Probe()
                 let runtime = b.makeLogicRuntime(appElement: f.app, attributeValueHandler: { element, key in
                     guard CFEqual(element, f.rowFields[1].number), key == kAXValueAttribute as String else { return nil }
@@ -1903,6 +1904,47 @@ import Testing
         #expect(throws: EventListReadbackCollectorError.contextChanged) { try attempt.result.get() }
         #expect(!attempt.rowSelectionWriteAttempted)
         #expect(throws: EventListReadbackCollectorError.contextChanged) { try Self.collect(f, runtime: runtime) }
+        #expect(b.setCalls.isEmpty)
+    }
+
+    @Test func visibleProbeIgnoresRecycledOffscreenStatusAndKeepsMissingFlagsUnknown() throws {
+        let f = try Self.arrangeFixture()
+        let b = f.builder
+        b.setAttribute(f.table, "AXVisibleRows", [f.rows[1]])
+        let cells = f.rows.map { AXHelpers.getChildren($0, runtime: b.makeAXRuntime()) }
+        b.setChildren(cells[0][3], AXHelpers.getChildren(cells[1][3], runtime: b.makeAXRuntime()))
+        let flags = Array(cells[1].prefix(2))
+        let runtime = b.makeLogicRuntime(appElement: f.app, childrenResultHandler: { element in
+            flags.contains(element) ? .failure(.init(raw: AXError.failure.rawValue)) : nil
+        }, setAttributeHandler: nil, performActionHandler: nil)
+        let seen = try EventListReadbackCollector.observeVisibleWindow(runtime: runtime)
+        #expect(seen.totalRows == 2)
+        #expect(seen.readable == [1])
+        #expect(seen.rows[1]?.count == 6)
+        #expect(seen.unreadable[0] != nil)
+        #expect(b.setCalls.isEmpty)
+    }
+
+    @Test(arguments: ["missing", "duplicate", "reversed", "changed"])
+    func visibleProbeRequiresStableOrderedRows(fault: String) throws {
+        let f = try Self.arrangeFixture()
+        let b = f.builder
+        b.setAttribute(f.table, "AXVisibleRows", f.rows)
+        switch fault {
+        case "missing": b.removeAttribute(f.table, "AXRows")
+        case "duplicate": b.setAttribute(f.table, "AXVisibleRows", [f.rows[0], f.rows[0]])
+        case "reversed": b.setAttribute(f.table, "AXVisibleRows", Array(f.rows.reversed()))
+        default: break
+        }
+        let runtime = b.makeLogicRuntime(appElement: f.app, attributeValueHandler: { element, key in
+            if fault == "changed", CFEqual(element, f.rowFields[1].number), key == kAXValueAttribute as String {
+                b.setAttribute(f.table, "AXVisibleRows", [f.rows[0]])
+            }
+            return nil
+        }, setAttributeHandler: nil, performActionHandler: nil)
+        #expect(throws: EventListReadbackCollectorError.contextChanged) {
+            _ = try EventListReadbackCollector.observeVisibleWindow(runtime: runtime)
+        }
         #expect(b.setCalls.isEmpty)
     }
 

@@ -548,17 +548,45 @@ enum EventListReadbackCollector {
             for: eventTab, in: mainWindow, runtime: runtime.ax
         )
         let headers = try readHeaders(of: paneAndTable.table, runtime: runtime.ax)
-        let rowElements: [AXUIElement] = AXHelpers.getAttribute(
-            paneAndTable.table, "AXRows", runtime: runtime.ax
-        ) ?? []
+        let table = paneAndTable.table
+        guard let rowElements: [AXUIElement] = AXHelpers.getAttribute(table, "AXRows", runtime: runtime.ax)
+        else { throw EventListReadbackCollectorError.contextChanged }
 
+        // Offscreen cells can borrow a visible Status control. Only sample a
+        // contiguous viewport whose row handles agree with the table ordinals.
+        func viewport() throws -> Range<Int> {
+            if rowElements.isEmpty {
+                guard let shown: [AXUIElement] = AXHelpers.getAttribute(table, "AXVisibleRows", runtime: runtime.ax),
+                      shown.isEmpty else { throw EventListReadbackCollectorError.contextChanged }
+                return 0..<0
+            }
+            guard let shown = visibleRows(of: table, in: rowElements, runtime: runtime.ax)?.rows,
+                  let first = shown.first,
+                  let start = rowElements.firstIndex(where: { CFEqual($0, first) }),
+                  shown.enumerated().allSatisfy({ offset, row in
+                      let index = start + offset
+                      guard rowElements.indices.contains(index), CFEqual(rowElements[index], row),
+                            let ordinal: NSNumber = AXHelpers.getAttribute(row, "AXIndex", runtime: runtime.ax),
+                            CFGetTypeID(ordinal) == CFNumberGetTypeID() else { return false }
+                      return Int(exactly: ordinal) == index
+                  }) else { throw EventListReadbackCollectorError.contextChanged }
+            return start..<(start + shown.count)
+        }
+        let visible = try viewport()
         var readable: [Int] = []
         var rows: [Int: RawEventRow] = [:]
         var unreadable: [Int: String] = [:]
         var fields = AXHelpers.ElementIdentitySet()
         for (index, element) in rowElements.enumerated() {
+            guard visible.contains(index) else {
+                unreadable[index] = "Outside the visible Event List rows."
+                continue
+            }
             do {
-                rows[index] = try readRow(element, index: index, headers: headers, fields: &fields, runtime: runtime.ax)
+                rows[index] = try readRow(
+                    element, index: index, headers: headers, fields: &fields, runtime: runtime.ax,
+                    unavailableFlag: {} // Omit failed flags and report them separately in the probe.
+                )
                 readable.append(index)
             } catch {
                 // The reason is kept per row rather than collapsed to a count: "this row is off
@@ -571,7 +599,9 @@ enum EventListReadbackCollector {
         // Renew the pane, the tab and the row list only after the last row sample.
         guard paneMatches(window: mainWindow, tab: eventTab, pair: paneAndTable, runtime: runtime),
               try checkedState(of: eventTab, runtime: runtime.ax),
-              rowList(of: paneAndTable.table, equals: rowElements, runtime: runtime.ax)
+              try viewport() == visible,
+              let renewed: [AXUIElement] = AXHelpers.getAttribute(table, "AXRows", runtime: runtime.ax),
+              rowSelectionsMatch(renewed, rowElements)
         else { throw EventListReadbackCollectorError.contextChanged }
         return WindowObservation(
             totalRows: rowElements.count,

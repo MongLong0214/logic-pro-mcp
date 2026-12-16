@@ -282,6 +282,11 @@ enum MainEntrypoint {
                     "total_rows": seen.totalRows,
                     "readable_rows": seen.readable.count,
                     "readable_indices": seen.readable,
+                    "unavailable_event_flags": seen.readable.compactMap { index -> [String: Any]? in
+                        let flags = [AXLocalePolicy.eventListColumnL.canonical, AXLocalePolicy.eventListColumnM.canonical]
+                        let missing = flags.filter { seen.rows[index]?[AXColumnID(id: $0)] == nil }
+                        return missing.isEmpty ? nil : ["row_index": index, "columns": missing]
+                    },
                     "unreadable": seen.unreadable.reduce(into: [String: String]()) { out, pair in
                         out["\(pair.key)"] = pair.value
                     },
