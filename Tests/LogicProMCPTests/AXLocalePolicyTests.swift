@@ -144,6 +144,42 @@ struct AXLocalePolicyTests {
         #expect(AXLocalePolicy.elementMatches(descriptionButton, AXLocalePolicy.cancelButton, runtime: runtime))
     }
 
+    @Test("Mixer Input and Output filters use their channel type descriptions")
+    func mixerFilterDescriptions() {
+        let builder = FakeAXRuntimeBuilder()
+        for (index, label) in ["Eingang", "Ausgang", "入力", "出力"].enumerated() {
+            let button = builder.element(40 + index)
+            builder.setAttribute(button, kAXRoleAttribute as String, kAXCheckBoxRole as String)
+            builder.setAttribute(button, kAXDescriptionAttribute as String, label)
+            let runtime = builder.makeAXRuntime()
+            let isInput = index.isMultiple(of: 2)
+            #expect(AXLocalePolicy.elementMatches(
+                button, AXLocalePolicy.mixerTypeFilterInput, runtime: runtime
+            ) == isInput)
+            #expect(AXLocalePolicy.elementMatches(
+                button, AXLocalePolicy.mixerTypeFilterOutput, runtime: runtime
+            ) != isInput)
+        }
+    }
+
+    @Test("Traditional Chinese plug-in View uses its own Editor title")
+    func pluginEditorUsesViewMenuTitle() {
+        let builder = FakeAXRuntimeBuilder()
+        let menu = builder.element(30)
+        let controls = addPolicyMenuItem(builder, 31, title: "控制")
+        let editor = addPolicyMenuItem(builder, 32, title: "編輯程式")
+        let unrelated = addPolicyMenuItem(builder, 33, title: "編輯器")
+        builder.setChildren(menu, [controls, unrelated, editor])
+        let runtime = builder.makeAXRuntime()
+        let match = AXLocalePolicy.findMenuItem(
+            under: menu, matching: AXLocalePolicy.pluginWindowEditorViewMenuItem, runtime: runtime
+        )
+        #expect(match == editor)
+        #expect(!AXLocalePolicy.elementMatches(
+            unrelated, AXLocalePolicy.pluginWindowEditorViewMenuItem, runtime: runtime
+        ))
+    }
+
     @Test("a matching localized menu item wins over another item's failed label read")
     func matchingMenuItemWinsOverUnrelatedLabelReadFailure() {
         let builder = FakeAXRuntimeBuilder()

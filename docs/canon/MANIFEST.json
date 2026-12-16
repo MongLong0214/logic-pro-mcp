@@ -109,12 +109,12 @@
     "index/pluginsettings.values.tsv": "81c2945e23ef803ec6c80a4b3b1dab6f4d4d7f16554dc07956accb89e667190f",
     "index/quickhelp.tsv": "c7137fa138879937177d7a89744a05e3de1156887d4e51a931cafa9744e23782",
     "index/quickhelp.values.tsv": "45943193a34f7e45674cfee168c4d7f51b4cde5d5cc43ac11b86cdfe1408edb7",
-    "index/strings.tsv": "39587f91054f7af230e5ca9fb67d1579b5a66471d08841fc99aa6597d30c6955",
+    "index/strings.tsv": "d0f62b1fce603dedc228a99d1894bdf071057c056f880776f26e8eb006ac28d5",
     "index/strings.values.tsv": "fb1479b115b4a84b309fb0915d96ef5737a1f4a5ae62bb4d0fb14dc2d4c7f4b0",
     "index/stringsdict.tsv": "538081502dfdd84fb916e331a08b1682b64807cdbc2adbfe6faf9c70a983a511",
     "index/stringsdict.values.tsv": "81c2945e23ef803ec6c80a4b3b1dab6f4d4d7f16554dc07956accb89e667190f",
-    "ledger/casefold.tsv": "a6ea0325b4625c0603c50126773023e2c85b8d010a2cbd4f1e71db4332dcecae",
-    "ledger/presence.tsv": "9c2dd756c7c09de8e2b95b494da476a53f9d40acd99be32ae933e7a9dc6bf7a8"
+    "ledger/casefold.tsv": "63b7e9fccd28a39facb6873433f214b72a1493932b616e5c29170aefc2be00b8",
+    "ledger/presence.tsv": "b4458e4706fe40dd280c258b385a6cafa77f6d90992c79cde5c1410bef371d9c"
   },
   "extractor_version": 3,
   "ledger_casefold_entries": {
@@ -209,7 +209,7 @@
       "ko": 878,
       "pt": 888,
       "zh_CN": 832,
-      "zh_TW": 839
+      "zh_TW": 840
     }
   },
   "logic": {
@@ -845,7 +845,7 @@
         "zh_CN": 1.232489e-05,
         "zh_TW": 1.1653407e-05
       },
-      "cited_rows": 9060,
+      "cited_rows": 9090,
       "cited_values": 5030,
       "corpus_digest": "be163333a326c4ef3d9e1b4923e399cc1fcf01fd04652a26f3b849a6d8a7c641",
       "english_equal_rows_in_translated_units": {

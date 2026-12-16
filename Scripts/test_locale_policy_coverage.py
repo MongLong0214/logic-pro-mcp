@@ -56,7 +56,7 @@ class PolicyCoverage(unittest.TestCase):
         root = pathlib.Path(guard.REPO) / "docs"
         labels = root / "locale/ui-labels.json"
         policy = json.loads(labels.read_text())["labels"]
-        for locale in ("de-DE", "fr-FR", "it-IT", "es-ES", "ja-JP", "pt-BR"):
+        for locale in ("de-DE", "fr-FR", "it-IT", "es-ES", "ja-JP", "pt-BR", "zh-CN", "zh-TW"):
             with self.subTest(locale=locale):
                 record = f"2026-12-16-{locale}-compressor-view"
                 evidence = json.loads((root / "observations/evidence" / f"{record}.json").read_text())
@@ -141,6 +141,21 @@ class PolicyCoverage(unittest.TestCase):
             rows = [r for r in census["census"] if r["role"] in ("AXRadioButton", "AXCheckBox")
                     and proposer._records().classify(r, locale) == "mixer.channel_strips"
                     and r.get("subrole") == "AXSegment" and r.get("description")]
+            original = f"2026-12-12-{locale}-mixer-channel_strips-census"
+            filters = original
+            if locale not in ("ko-KR", "zh-CN", "zh-TW"):
+                self.assertFalse(any(r["role"] == "AXCheckBox" for r in rows))
+                filters = f"2026-12-16-{locale}-mixer-filters"
+                evidence = json.loads((root / "observations/evidence" / f"{filters}.json").read_text())
+                self.assertEqual(evidence["host"]["locale"], locale)
+                self.assertTrue(evidence["size_restored"] and evidence["panels_restored"])
+                buttons = evidence["census"]
+                self.assertEqual(len(buttons), 8)
+                self.assertEqual(len({r["description"] for r in buttons}), 8)
+                self.assertEqual(len({r["path"].rsplit("/AXCheckBox[", 1)[0] for r in buttons}), 1)
+                self.assertTrue(all(r["role"] == "AXCheckBox" and r["subrole"] == "AXSegment"
+                                    and r["surface"] == "mixer.channel_strips" for r in buttons))
+                rows.extend(buttons)
             samples = list(rows)
             for r in rows:
                 samples.extend([dict(r, role="AXMenuItem", surface="arrange.menus"),
@@ -153,17 +168,16 @@ class PolicyCoverage(unittest.TestCase):
                 with self.subTest(locale=locale, label=name):
                     mode = name.startswith("mixerPresentation")
                     role = "AXRadioButton" if mode else "AXCheckBox"
-                    measured = mode or locale in ("ko-KR", "zh-CN", "zh-TW")
-                    expected = [("mixer.channel_strips", role, "description")] if measured else []
+                    expected = [("mixer.channel_strips", role, "description")]
                     self.assertEqual([(h["surface"], h["role"], h["attribute"])
                                       for h in hits.get(name, [])], expected)
                     records = [v["record"] for v in entry.get("provenance", {}).values()
                                if v["locale"] == locale]
                     if locale in entry.get("coverage_records", {}):
                         records.append(entry["coverage_records"][locale])
-                    self.assertEqual(records, [f"2026-12-12-{locale}-mixer-channel_strips-census"]
-                                     if measured else [])
-                    self.assertEqual(entry["coverage"][locale], "measured" if measured else "derived")
+                    self.assertEqual(records, [original if mode else filters])
+                    self.assertEqual(entry["coverage"][locale], "measured")
+                    self.assertEqual(entry["coverage_currency"][locale], "current")
 
     def test_control_bar_evidence_comes_from_the_mixer_toggle_containers(self):
         root = pathlib.Path(guard.REPO) / "docs"
