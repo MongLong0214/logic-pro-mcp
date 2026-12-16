@@ -62,6 +62,19 @@ struct Issue1688OrganizePlanTests {
         #expect(steps.compactMap { $0["member_refs"] as? [String] } == [["trk_1", "trk_2"]])
     }
 
+    @Test func leadingTrackNumbersKeepConflictingPartsOutOfStacks() throws {
+        let names = ["01Vox_Piano.wav", "02Kick2_Piano.aif", "03Gitarre鋼琴", "04Batería_Piano"]
+        let plan = SessionOrganizePlanner.plan(snapshotID: "s", projectRef: nil,
+            inputs: names.enumerated().map { input($0.offset, $0.element) }, overrides: [],
+            includeRenames: false, stackKind: .folder)
+        #expect(plan["unclassified_count"] as? Int == names.count)
+        #expect(try #require(plan["steps"] as? [[String: Any]]).isEmpty)
+        #expect(SessionOrganizePlanner.classify(name: "01Double_Bass.wav", type: .audio).group == .orchestral)
+        #expect(SessionOrganizePlanner.classify(name: "02Vox2.wav", type: .audio).group == .vocals)
+        #expect(SessionOrganizePlanner.classify(name: "01Bassoonist", type: .audio).signal == .none)
+        #expect(SessionOrganizePlanner.classify(name: "808", type: .audio).group == .bass)
+    }
+
     @Test func adjacentScriptsPreserveCompetingInstrumentNames() throws {
         let names = ["Piano보컬", "보컬Guitar2", "Voxドラム", "ギターVox", "钢琴Bass", "Bass鋼琴"]
         let plan = SessionOrganizePlanner.plan(snapshotID: "s", projectRef: nil,

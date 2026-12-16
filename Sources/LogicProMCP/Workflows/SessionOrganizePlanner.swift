@@ -94,10 +94,16 @@ enum SessionOrganizePlanner {
         if type == .drummer { return .init(group: .drums, signal: .trackType) }
         // Use the same stem before and after cleanup. In an imported default
         // name such as Audio_808.wav the number is a track ordinal.
-        let cleaned = cleanName(name)
+        var cleaned = cleanName(name)[...]
+        // Imported stems can start with a track number attached to the
+        // first word. Preserve numeric keywords and the actual rename text.
+        if let prefix = cleaned.prefixMatch(of: #/[0-9]+(?=\p{Latin})/#),
+           !AXLocalePolicy.TrackName.tokenKeywords.contains(where: { $0.1.contains(String(prefix.output)) }) {
+            cleaned = cleaned[prefix.range.upperBound...]
+        }
         // A take number or instrument can follow the default label. Remove
         // only the leading label so a later independent "808" still counts.
-        var evidence = cleaned[...]
+        var evidence = cleaned
         if let digit = cleaned.firstIndex(where: { $0.isNumber }) {
             let end = cleaned[digit...].prefix(while: { $0.isNumber }).endIndex
             if (end == cleaned.endIndex || !cleaned[end].isLetter),
