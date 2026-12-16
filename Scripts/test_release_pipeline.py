@@ -613,13 +613,24 @@ class World:
 class LandTests(unittest.TestCase):
     def test_attempt_five_reuses_only_a_verified_pass_before_logic_setup(self):
         import ci_native_proof as proof
-        from test_ci_native_proof import IMAGE, fixture, successful, write
-        for change in ("same", "merge", "digest", "image", "failure", "other run"):
+        from test_ci_native_proof import IMAGE, at, fixture, successful, write
+        for change in ("same", "merge", "digest", "image", "failure", "other run", "middle gap"):
             with self.subTest(change=change), tempfile.TemporaryDirectory() as tmp:
                 world = World(self, [(0, "live")])
                 world.ci.update(run_attempt=5, id=8 if change == "other run" else 7)
-                data = successful(fixture("m" * 40, world.head, world.main, "0" * 64))
-                data["run"]["run_attempt"] = 5
+                data = fixture("m" * 40, world.head, world.main, "0" * 64)
+                page = data["jobs"][0]
+                capacity = [job.copy() for job in page["jobs"] if job["run_attempt"] == 1]
+                successful(data)
+                data["run"].update(run_attempt=5, run_started_at=at(50))
+                page["jobs"] = [job for job in page["jobs"] if job["run_attempt"] == 1]
+                for number, minute in ((2, 36), (3, 40), (4, 44)):
+                    data[f"attempt-{number}"] = dict(data["attempt-1"], run_attempt=number, conclusion="failure",
+                                                     run_started_at=at(minute), updated_at=at(minute + 3))
+                    page["jobs"].extend(dict(job, run_attempt=number) for job in capacity)
+                page["total_count"] = len(page["jobs"])
+                if change == "middle gap":
+                    data["attempt-3"]["conclusion"] = "cancelled"
                 if change == "digest":
                     data["artifact"]["digest"] = "sha256:" + "1" * 64
                 if change == "failure":
