@@ -1331,6 +1331,7 @@ enum ControlsViewBooleanParameterWriter {
     static func rowControls(
         label requestedLabel: String,
         in window: AXUIElement,
+        forCheckboxRead: Bool = false,
         runtime: AXHelpers.Runtime = .production
     ) -> Result<[AXUIElement], LocatorFailure> {
         let tables: [AXUIElement]
@@ -1356,7 +1357,7 @@ enum ControlsViewBooleanParameterWriter {
             return .failure(.controlsViewTableNotFound)
         }
 
-        let target = normalizedLabel(requestedLabel)
+        let target = normalizedLabel(requestedLabel, acceptFullWidth: false)
         var matchingRows: [[AXUIElement]] = []
         guard var ownership = ControlOwnership(in: window, runtime: runtime) else {
             return .failure(.accessibilityReadFailed)
@@ -1391,19 +1392,25 @@ enum ControlsViewBooleanParameterWriter {
             case .failure:
                 return .failure(.accessibilityReadFailed)
             }
-            // rowLabels already removed one separator. A second one must
-            // never bind a control or hide a competing row for this target.
+            // Both Chinese Controls tables render a full-width separator.
+            // Count these rows for ambiguity even when writes cannot use them.
+            var matches = false
             for label in labels {
-                if label.value == target {
+                let raw = label.value
+                let name = normalizedLabel(raw)
+                if name == target {
                     guard labels.count == 1 else { return .failure(.rowLabelAmbiguous) }
-                } else if label.value.hasSuffix(":"), normalizedLabel(label.value) == target {
+                    guard forCheckboxRead || !raw.hasSuffix("\u{FF1A}") else {
+                        return .failure(.rowLabelAmbiguous)
+                    }
+                    matches = true
+                } else if normalizedLabel(name) == target {
                     return .failure(.rowLabelAmbiguous)
                 }
             }
             let label = labels.count == 1 ? labels.first : nil
             sawMissingLabel = sawMissingLabel || labels.isEmpty
             sawAmbiguousLabel = sawAmbiguousLabel || labels.count > 1
-            let matches = label?.value == target
             if matches, cells.count != 1 { return .failure(.rowStructureInvalid) }
 
             // A stable value is still the wrong value if two rows point at
@@ -1436,10 +1443,13 @@ enum ControlsViewBooleanParameterWriter {
     static func locate(
         label requestedLabel: String,
         in window: AXUIElement,
+        forCheckboxRead: Bool = false,
         runtime: AXHelpers.Runtime = .production
     ) -> LocateResult {
         let controls: [AXUIElement]
-        switch rowControls(label: requestedLabel, in: window, runtime: runtime) {
+        switch rowControls(
+            label: requestedLabel, in: window, forCheckboxRead: forCheckboxRead, runtime: runtime
+        ) {
         case let .success(observed): controls = observed
         case let .failure(error): return .refused(error)
         }
@@ -1679,9 +1689,9 @@ enum ControlsViewBooleanParameterWriter {
                 case let .failure(error):
                     return .failure(error)
                 }
-                let normalized = normalizedLabel(value ?? "")
-                if !normalized.isEmpty {
-                    labels.append(RowLabel(cell: cell, element: element, value: normalized))
+                let raw = (value ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+                if !raw.isEmpty && raw != ":" {
+                    labels.append(RowLabel(cell: cell, element: element, value: raw))
                 }
             }
         }
@@ -1945,9 +1955,10 @@ enum ControlsViewBooleanParameterWriter {
         "AXScrollBar",
     ]
 
-    private static func normalizedLabel(_ value: String) -> String {
+    private static func normalizedLabel(_ value: String, acceptFullWidth: Bool = true) -> String {
         let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
-        let withoutColon = trimmed.hasSuffix(":") ? String(trimmed.dropLast()) : trimmed
+        let hasSeparator = trimmed.hasSuffix(":") || (acceptFullWidth && trimmed.hasSuffix("\u{FF1A}"))
+        let withoutColon = hasSeparator ? String(trimmed.dropLast()) : trimmed
         return withoutColon.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
     }
 }

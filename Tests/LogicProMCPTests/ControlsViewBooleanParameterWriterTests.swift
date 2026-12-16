@@ -22,11 +22,31 @@ struct ControlsViewBooleanParameterWriterTests {
         #expect(resolved)
     }
 
+    @Test func fullWidthCheckboxSeparatorIsReadOnly() {
+        for name in ["Limiter On", "Auto Release"] {
+            let fixture = fixture(label: name + "：", controlRoles: [kAXCheckBoxRole as String])
+            let read = ControlsViewBooleanParameterWriter.locate(
+                label: name, in: fixture.window, forCheckboxRead: true, runtime: fixture.runtime
+            )
+            guard case .found(.checkBox) = read else {
+                Issue.record("The measured checkbox label did not resolve")
+                continue
+            }
+            let write = ControlsViewBooleanParameterWriter.locate(
+                label: name, in: fixture.window, runtime: fixture.runtime
+            )
+            guard case .refused = write else {
+                Issue.record("Read-only evidence must not enable a write")
+                continue
+            }
+        }
+    }
+
     @Test func repeatedSeparatorCannotBindTheCatalogCheckbox() {
-        for label in ["Limiter On::", "Limiter On : :"] {
+        for label in ["Limiter On::", "Limiter On : :", "Limiter On：:", "Limiter On:：", "Limiter On：："] {
             let fixture = fixture(label: label, controlRoles: [kAXCheckBoxRole as String])
             let result = ControlsViewBooleanParameterWriter.locate(
-                label: "Limiter On", in: fixture.window, runtime: fixture.runtime
+                label: "Limiter On", in: fixture.window, forCheckboxRead: true, runtime: fixture.runtime
             )
             guard case .refused = result else {
                 Issue.record("A repeated separator matched the catalog checkbox")

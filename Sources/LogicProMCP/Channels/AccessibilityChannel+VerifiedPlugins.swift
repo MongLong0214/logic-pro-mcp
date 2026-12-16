@@ -4521,7 +4521,9 @@ extension AccessibilityChannel {
             }
             if case let .read(rawUnit, contextIsCurrent) = access {
                 let checkbox: AXUIElement
-                switch ControlsViewBooleanParameterWriter.locate(label: controlsViewRowLabel, in: window, runtime: runtime.ax) {
+                switch ControlsViewBooleanParameterWriter.locate(
+                    label: controlsViewRowLabel, in: window, forCheckboxRead: true, runtime: runtime.ax
+                ) {
                 case .found(.checkBox(let control)): checkbox = control
                 case .found, .refused:
                     return .error(HonestContract.encodeV2StateC(error: .paramControlNotFound,
@@ -4530,7 +4532,7 @@ extension AccessibilityChannel {
                 }
                 func sameCheckbox() -> Bool {
                     guard case .found(.checkBox(let current)) = ControlsViewBooleanParameterWriter.locate(
-                        label: controlsViewRowLabel, in: window, runtime: runtime.ax
+                        label: controlsViewRowLabel, in: window, forCheckboxRead: true, runtime: runtime.ax
                     ) else { return false }
                     return CFEqual(current, checkbox)
                 }
