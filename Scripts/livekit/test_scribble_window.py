@@ -90,6 +90,7 @@ class ScribbleWindowTests(unittest.TestCase):
                 if (changed_selection and move >= 0) or transient == (move, "selection"):
                     data[0]["isSelected"], data[1]["isSelected"] = False, True
                 track_reads += 1
+                during_final_watch = move == 8 and refreshed_at == move
                 refreshed_at = move
                 if transient == (move, "replace"):
                     data[0]["track_ref"] = "trk_00000000-0000-4000-8000-999999999999"
@@ -100,6 +101,11 @@ class ScribbleWindowTests(unittest.TestCase):
                 epoch = 2 if transient == (move, "project") else 1
                 if transient == (-2, "during_watch") and track_reads == 2:
                     epoch = 2
+                if during_final_watch:
+                    if transient == (8, "late_project"):
+                        epoch = 2
+                    if transient == (8, "late_selection"):
+                        data[0]["isSelected"], data[1]["isSelected"] = False, True
                 if transient == (move, "epoch"):
                     epoch = True
                 envelope = dict(self.tracks, data=data, fetched_at=stamp, project_epoch=epoch,
@@ -293,6 +299,23 @@ class ScribbleWindowTests(unittest.TestCase):
                                    window_after=end, strips=end.split())
                 self.assertEqual(self.replay(self.names)[2], "window_mismatch")
                 self.assertEqual(self.presses, 7)
+                self.assertNotEqual(self.exit_code, 0)
+
+    def test_unreadable_names_in_later_windows_prevent_the_first_press(self):
+        for index in (8, 15, 16, 23):
+            for blank in ("", " \t", "\u00a0"):
+                with self.subTest(index=index, blank=blank):
+                    names = self.names.copy()
+                    names[index] = blank
+                    self.replay(names)
+                    self.assertEqual(self.presses, 0)
+
+    def test_final_display_watch_must_end_on_the_same_project_and_selection(self):
+        for change in ("late_project", "late_selection"):
+            with self.subTest(change=change):
+                self.assertEqual(self.replay(self.names, transient=(8, change)),
+                                 (False, False, "unstable_census"))
+                self.assertEqual(self.presses, 10)
                 self.assertNotEqual(self.exit_code, 0)
 
     def test_incomplete_three_window_census_cannot_start_the_walk(self):

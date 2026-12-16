@@ -24,8 +24,8 @@ is not State A. Both are properties of the REPLY, so the reading is the replies 
 The independent witness is the track list Logic answers through Accessibility, which is not the
 path the bank decision reads: after a move from bank 0 to bank 1, the eight LCD names must be
 abbreviations of tracks 9-16 (the first letter, then letters of the name in order). The check
-requires a unique match at tracks 17-24 after the second right press as well. Fewer than 24 exposed
-tracks cannot witness both moves, so the walk refuses before pressing. Matching abbreviations
+requires a unique match at tracks 17-24 after the second right press as well. The first 24 exposed
+tracks all need nonblank names to witness both moves, so check them before pressing. Matching abbreviations
 cannot establish physical strip identity.
 
 Start with a configured surface on the first eight tracks. The initial row must uniquely match that exposed window before the walk.
@@ -207,7 +207,7 @@ def sample_tracks(label, expected_row, *, started=True):
 
 # Walking left from an arbitrary starting bank would lose the original window.
 cells = [initial[i:i+7].rstrip(" ") for i in range(0, 56, 7)]
-if (census_time(census) is None or len(names) < 24
+if (census_time(census) is None or len(names) < 24 or not all(name.strip() for name in names[:24])
         or matching_offsets(cells, names, initial) != [0] or row_changes_after(d) != [initial]):
     stop_walk("entry", "starting_window_unresolved", started=False)
 sample_tracks("after-entry-watch", initial, started=False)
@@ -406,8 +406,11 @@ if body.get("state") == "A":
     stop_walk("restore-left-2", "window_mismatch", started=True)
 # An ignored press can also be State B. Require an actual identical redraw,
 # and sample again after AX refresh in case selection has re-banked the surface.
-final_census = sample_tracks("restored", initial)
+sample_tracks("restored", initial)
 after_refresh = row_changes_after(d)
+# A selection change within the first bank can leave the LCD unchanged.
+# Bracket the last watch with fresh AX reads just as at entry.
+final_census = sample_tracks("after-restoration-watch", initial)
 stable = stable_census(census, final_census)
 restored = (previous == initial and unchanged_left_edge(body) and final_rows == after_refresh == [initial]
             and stable)
