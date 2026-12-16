@@ -1907,6 +1907,26 @@ import Testing
         #expect(b.setCalls.isEmpty)
     }
 
+    @Test func visibleProbeDoesNotWalkTableDataToFindPaneControls() throws {
+        let f = try Self.arrangeFixture()
+        let b = f.builder
+        // Use the normal Arrange title so the untitled-window fallback
+        // does not perform its own track-header search through the fixture.
+        let window = try #require(AXLogicProElements.mainWindow(runtime: b.makeLogicRuntime(appElement: f.app)))
+        b.setAttribute(window, kAXTitleAttribute as String, "Fixture - " + AXLocalePolicy.arrangeWindowTitleSuffix.canonical)
+        b.setAttribute(f.table, "AXVisibleRows", [f.rows[1]])
+        b.setChildren(f.table, f.rows)
+        let probe = Probe()
+        let runtime = b.makeLogicRuntime(appElement: f.app, childrenHandler: { element in
+            if CFEqual(element, f.rows[0]) { probe.reads += 1 }
+            return nil
+        }, setAttributeHandler: nil, performActionHandler: nil)
+        let seen = try EventListReadbackCollector.observeVisibleWindow(runtime: runtime)
+        #expect(seen.readable == [1])
+        #expect(probe.reads == 0)
+        #expect(b.setCalls.isEmpty)
+    }
+
     @Test func visibleProbeIgnoresRecycledOffscreenStatusAndKeepsMissingFlagsUnknown() throws {
         let f = try Self.arrangeFixture()
         let b = f.builder

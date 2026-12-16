@@ -875,11 +875,32 @@ enum EventListReadbackCollector {
         let valueID: AXColumnID
     }
 
+    // Tabs, filters, path and count belong to the pane. Table descendants
+    // are event data and may include thousands of virtualized rows. Collect
+    // every sibling table, but inspect its contents only via the row reader.
+    private static func paneControls(
+        of root: AXUIElement, role: String, maxDepth: Int, runtime: AXHelpers.Runtime
+    ) -> [AXUIElement] {
+        var matches: [AXUIElement] = []
+        func visit(_ element: AXUIElement, remaining: Int) {
+            guard remaining > 0 else { return }
+            for child in AXHelpers.getChildren(element, runtime: runtime) {
+                let childRole = AXHelpers.getRole(child, runtime: runtime)
+                if childRole == role { matches.append(child) }
+                if childRole != kAXTableRole as String {
+                    visit(child, remaining: remaining - 1)
+                }
+            }
+        }
+        visit(root, remaining: maxDepth)
+        return matches
+    }
+
     private static func findEventTab(
         in mainWindow: AXUIElement,
         runtime: AXHelpers.Runtime
     ) throws -> AXUIElement {
-        let tabs = AXHelpers.findAllDescendants(
+        let tabs = paneControls(
             of: mainWindow,
             role: kAXRadioButtonRole as String,
             maxDepth: 20,
@@ -998,7 +1019,7 @@ enum EventListReadbackCollector {
         guard tabs == 1, panes.count == 1, let pane = panes.first else {
             throw EventListReadbackCollectorError.eventTableNotFound
         }
-        let tables = AXHelpers.findAllDescendants(
+        let tables = paneControls(
             of: pane, role: kAXTableRole as String, maxDepth: 12, runtime: runtime
         )
         guard !tables.isEmpty else { throw EventListReadbackCollectorError.eventTableNotFound }
@@ -1177,7 +1198,7 @@ enum EventListReadbackCollector {
         in pane: AXUIElement,
         runtime: AXHelpers.Runtime
     ) throws -> FilterEvidence {
-        let controls = AXHelpers.findAllDescendants(
+        let controls = paneControls(
             of: pane,
             role: kAXCheckBoxRole as String,
             maxDepth: 16,
@@ -1212,7 +1233,7 @@ enum EventListReadbackCollector {
         in pane: AXUIElement,
         runtime: AXHelpers.Runtime
     ) throws -> String {
-        let matches = AXHelpers.findAllDescendants(
+        let matches = paneControls(
             of: pane,
             role: kAXStaticTextRole as String,
             maxDepth: 16,
@@ -1552,7 +1573,7 @@ enum EventListReadbackCollector {
         in pane: AXUIElement,
         runtime: AXHelpers.Runtime
     ) -> PaneViewMenuAcquisitionResult {
-        let buttons = AXHelpers.findAllDescendants(
+        let buttons = paneControls(
             of: pane, role: kAXMenuButtonRole as String, maxDepth: 8, runtime: runtime
         ).filter {
             AXLocalePolicy.elementMatches($0, AXLocalePolicy.viewMenuBar, runtime: runtime)
