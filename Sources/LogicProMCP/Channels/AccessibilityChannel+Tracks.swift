@@ -1476,15 +1476,13 @@ extension AccessibilityChannel {
         guard let measuredLabel = criterion.measuredLabel(for: locale) else {
             return refuse(.unmeasuredLocale(locale))
         }
+        let sortPath = [
+            AXLocalePolicy.sortTracksMenuPath.bar,
+            AXLocalePolicy.sortTracksMenuPath.item,
+            criterion.label,
+        ]
         let item: AXUIElement
-        switch AXLogicProElements.menuItemRead(
-            labelPath: [
-                AXLocalePolicy.sortTracksMenuPath.bar,
-                AXLocalePolicy.sortTracksMenuPath.item,
-                criterion.label,
-            ],
-            runtime: runtime
-        ) {
+        switch AXLogicProElements.menuItemRead(labelPath: sortPath, runtime: runtime) {
         case .found(let found):
             item = found
         case .absent:
@@ -1629,6 +1627,16 @@ extension AccessibilityChannel {
                     return .menuReadFailed(stage: "track_census_renewal", status: "changed")
                 }
                 guard !Task.isCancelled else { return .cancelled }
+                // A detached command can still report the expected title and enabled state.
+                // Resolve the path again without transferring authority to a replacement.
+                switch AXLogicProElements.menuItemRead(labelPath: sortPath, runtime: runtime) {
+                case .found(let current) where CFEqual(current, item):
+                    break
+                case .found, .absent:
+                    return .menuReadFailed(stage: "sort_menu_renewal", status: "changed")
+                case .unreadable(let stage, let status):
+                    return .menuReadFailed(stage: stage, status: status)
+                }
                 let approval = ApprovedSessionRepair.current
                 if let approval, !approval.permitsSortLeaf() {
                     return .menuReadFailed(stage: "approved_sort_scope", status: "unavailable")

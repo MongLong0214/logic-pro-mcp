@@ -112,7 +112,7 @@ private struct TrackSortAXFixture: @unchecked Sendable {
         case recordingDuringNames
         /// After every shape check of one census, before its closing document read.
         case stackAfterCensusShapes, stackAfterSettlingShapes, reorderAfterCensusShapes
-        case retitleAtPress, disableAtPress, retitleDuringApproval
+        case retitleAtPress, disableAtPress, replaceCommandAtPress, retitleDuringApproval
         case competingRailAfterCensusShapes, recordingAtPress, renameWhileScrolling
     }
     enum StackAppearance: Sendable { case initial, menuValidation, afterPress }
@@ -327,9 +327,14 @@ private struct TrackSortAXFixture: @unchecked Sendable {
                     probe.lastShapeRead = false
                     if armed, probe.menuRead, probe.pressCount == 0 { probe.censusEnds += 1 }
                     if armed, probe.menuEnabledReads == 2, !probe.driftInjected,
-                       drift == .retitleAtPress || drift == .disableAtPress {
+                       drift == .retitleAtPress || drift == .disableAtPress || drift == .replaceCommandAtPress {
                         probe.driftInjected = true
-                        if drift == .retitleAtPress {
+                        if drift == .replaceCommandAtPress {
+                            let replacement = builder.element(448_398)
+                            builder.setAttribute(replacement, kAXTitleAttribute as String, "트랙 이름")
+                            builder.setAttribute(replacement, kAXEnabledAttribute as String, true)
+                            builder.setChildren(sortBy, [replacement, sortByCreation])
+                        } else if drift == .retitleAtPress {
                             builder.setAttribute(sortByName, kAXTitleAttribute as String,
                                 TrackSortCriterion.creationDate.measuredLabel(for: "ko-KR")!)
                         } else {
@@ -1354,7 +1359,7 @@ struct Issue448TrackSortVerifiedTests {
     }
 
     @Test(arguments: [TrackSortAXFixture.Drift.stackDuringNames, .retitle, .disable, .replace, .rename,
-                      .retitleAtPress, .disableAtPress,
+                      .retitleAtPress, .disableAtPress, .replaceCommandAtPress,
                       .missingRole, .malformedRole, .stackDuringVisibility, .competingRail])
     private func sortRefusesDriftDuringValidation(drift: TrackSortAXFixture.Drift) throws {
         let f = TrackSortAXFixture(orderAfterPress: [1, 0, 2], drift: drift)
