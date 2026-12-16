@@ -73,6 +73,8 @@ private struct ScanPresetsFixture {
                 guard b.elementID(element) == popupKey else { return true }
                 if menuIsOpen {
                     b.setChildren(b.element(1), [b.element(4)])
+                    // setChildren also sets AXParent. Restore the popup link after publishing the menu.
+                    b.setAttribute(b.element(4), kAXParentAttribute as String, b.element(foreign ? 6 : 3))
                     if changeFocus { b.setAttribute(b.element(1), kAXFocusedWindowAttribute as String, b.element(5)) }
                 }
                 return false
