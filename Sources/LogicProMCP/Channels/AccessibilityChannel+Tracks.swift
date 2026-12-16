@@ -3948,8 +3948,8 @@ extension AccessibilityChannel {
         guard let id, !inputSourceDeliversLatinKeys(id) else { return "" }
         return " The active macOS input source is '\(id)', which composes characters: a synthetic "
             + "key carrying a letter reaches Logic as that source's character (Ctrl+Shift+E arrives "
-            + "under the Korean keyboard layout) and matches no key command. This invocation terminated "
-            + "without posting another key."
+            + "as \(AXLocalePolicy.koreanTwoSetControlShiftE) under 2-set Korean) and matches no key command. "
+            + "This invocation terminated without posting another key."
     }
 
     /// Fail-closed hint (read-back never flipped). Arm points the operator at
