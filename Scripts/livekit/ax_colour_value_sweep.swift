@@ -66,26 +66,10 @@ func mentionsColour(_ text: String) -> Bool {
     return needles.contains { lower.contains($0) }
 }
 
-// Count each value once, including colour on a later text run. Text styling
-// may come from the theme, so it cannot establish a track colour by itself.
-func hasColourCandidate(_ text: NSAttributedString) -> Bool {
-    if mentionsColour(text.string) { return true }
-    var found = false
-    text.enumerateAttributes(in: NSRange(location: 0, length: text.length)) { attributes, _, stop in
-        if attributes.contains(where: { key, value in
-            mentionsColour(key.rawValue) || value is NSColor || CFGetTypeID(value as CFTypeRef) == CGColor.typeID
-        }) {
-            found = true
-            stop.pointee = true
-        }
-    }
-    return found
-}
-
-// A collection is one attribute, even when several entries mention colour.
-// Inspect keys as well as values. Never follow element references here.
-// A bound stops an oversized or cyclic payload from certifying absence.
-func collectionMentionsColour(_ root: CFTypeRef) -> Bool {
+// A collection or styled string counts once, even when several entries
+// mention colour. Keep a single budget across runs and nested attributes.
+// Styling may come from the theme and cannot establish track colour.
+func hasColourCandidate(_ root: CFTypeRef) -> Bool {
     enum Limit: Error { case exceeded }
     var remaining = 4096
     func inspect(_ value: CFTypeRef, depth: Int) throws -> Bool {
@@ -104,8 +88,24 @@ func collectionMentionsColour(_ root: CFTypeRef) -> Bool {
             }
         } else if CFGetTypeID(value) == CGColor.typeID || value is NSColor {
             return true
+        } else if let shadow = value as? NSShadow {
+            return shadow.shadowColor != nil
         } else if let text = value as? NSAttributedString {
-            return hasColourCandidate(text)
+            if mentionsColour(text.string) { return true }
+            var offset = 0
+            while offset < text.length {
+                guard remaining > 0 else { throw Limit.exceeded }
+                remaining -= 1
+                var run = NSRange()
+                let attributes = text.attributes(at: offset, effectiveRange: &run)
+                guard run.length > 0, NSMaxRange(run) > offset,
+                      attributes.count <= remaining else { throw Limit.exceeded }
+                for (key, member) in attributes {
+                    if mentionsColour(key.rawValue) { return true }
+                    if try inspect(member as CFTypeRef, depth: depth + 1) { return true }
+                }
+                offset = NSMaxRange(run)
+            }
         } else if let text = value as? String {
             return mentionsColour(text)
         }
@@ -131,11 +131,11 @@ func walk(_ e: AXUIElement, _ d: Int, inProject: Bool = false, underRail: Bool =
         if n == kAXDocumentAttribute as String { hasDocument = true }
         // A real AXValue of colour type would be the strongest possible answer.
         let tid = CFGetTypeID(v)
-        if (tid == CFArrayGetTypeID() || tid == CFDictionaryGetTypeID()), collectionMentionsColour(v) {
+        if (tid == CFArrayGetTypeID() || tid == CFDictionaryGetTypeID()), hasColourCandidate(v) {
             collectionCandidates += 1
         }
         if tid == CGColor.typeID { axColorTyped += 1 }
-        if v is NSColor || (v as? NSAttributedString).map(hasColourCandidate) == true {
+        if (v is NSColor || v is NSShadow || v is NSAttributedString), hasColourCandidate(v) {
             additionalCandidates += 1
         }
         guard let str = v as? String, !str.isEmpty else { continue }

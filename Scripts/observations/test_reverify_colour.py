@@ -2,6 +2,7 @@
 import os
 from pathlib import Path
 import subprocess
+import sys
 import tempfile
 import unittest
 
@@ -64,6 +65,38 @@ chmod +x "$2"
                                           "collection colour candidates": count})
                 self.assertNotEqual(result.returncode, 0)
                 self.assertIn("REVERIFY INCONCLUSIVE", result.stdout)
+
+    @unittest.skipUnless(sys.platform == "darwin", "AppKit colour values require macOS")
+    def test_nested_text_styles_without_accessibility(self):
+        # Compile only the value reader. The live application lookup must never run here.
+        source = (SCRIPT.parents[1] / "livekit" / "ax_colour_value_sweep.swift").read_text()
+        reader = source[source.index("let needles ="):source.index("func walk(")]
+        fixture = """
+import AppKit
+var failedReads = 0
+""" + reader + """
+let shadow = NSShadow()
+shadow.shadowColor = NSColor.red
+let styled = NSMutableAttributedString(string: "ab")
+let last = NSRange(location: 1, length: 1)
+func probe(_ value: Any) {
+    styled.setAttributes([.init("AXStyle"): value], range: last)
+    print(hasColourCandidate(styled), failedReads)
+}
+probe(["plain", "body"])
+probe(shadow)
+probe(["body": [NSColor.green]])
+probe(["AXForegroundColor": 1])
+probe(Array(repeating: "plain", count: 5000))
+"""
+        with tempfile.TemporaryDirectory() as directory:
+            main = Path(directory) / "main.swift"
+            main.write_text(fixture)
+            binary = Path(directory) / "fixture"
+            subprocess.run(["swiftc", "-O", str(main), "-o", str(binary)], check=True)
+            result = subprocess.run([str(binary)], capture_output=True, text=True, check=True)
+            self.assertEqual(result.stdout.splitlines(),
+                             ["false 0", "true 0", "true 0", "true 0", "false 1"])
 
     def test_colour_type_still_disproves_absence(self):
         result = self.run_sweep(**{"attributes of CGColor type": 1})
