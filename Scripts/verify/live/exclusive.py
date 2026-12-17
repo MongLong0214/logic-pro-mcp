@@ -25,6 +25,7 @@ import contextlib
 import fcntl
 import json
 import os
+from pathlib import Path
 import re
 import socket
 import time
@@ -133,6 +134,8 @@ def _write_exclusive(path, body):
     fd = os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o644)
     try:
         os.write(fd, body)
+        stat = os.fstat(fd)
+        return [stat.st_dev, stat.st_ino]
     finally:
         os.close(fd)
 
@@ -200,8 +203,8 @@ def acquire(purpose, path=None, break_stale=True, alive=pid_alive, *, owner_pid=
     broken = None
     for attempt in (0, 1):
         try:
-            _write_exclusive(path, body)
-            return {"acquired": True, "path": path, "holder": holder, "broke_stale": broken,
+            identity = _write_exclusive(path, body)
+            return {"acquired": True, "identity": identity, "path": path, "holder": holder, "broke_stale": broken,
                     "attempts": attempt + 1}
         except FileExistsError:
             found = read_lock(path, alive=alive)
@@ -215,16 +218,21 @@ def acquire(purpose, path=None, break_stale=True, alive=pid_alive, *, owner_pid=
     return {"acquired": False, "path": path, "broke_stale": broken, "attempts": 2}
 
 
+def same_lock(taken, found):
+    return (taken.get("acquired") and taken.get("identity") is not None
+            and taken["identity"] == found.get("identity")
+            and taken.get("holder") and taken["holder"] == found.get("holder"))
+
+
 def release(taken):
     """Remove the lock only if it is still the one `taken` wrote; say what was there."""
     path = taken.get("path")
-    token = (taken.get("holder") or {}).get("token")
     if not taken.get("acquired") or not path:
         return {"released": False, "cause": "this handle never held the lock"}
     found = read_lock(path)
     if not found.get("exists"):
         return {"released": False, "cause": "the lock was already gone", "found": found}
-    if (found.get("holder") or {}).get("token") != token:
+    if not same_lock(taken, found):
         return {"released": False, "cause": "the lock now belongs to someone else", "found": found}
     pane = (found.get("holder") or {}).get("pane_pid")
     if pane is not None and pane_alive(pane) is not False:
@@ -318,9 +326,113 @@ def competing_now(own_pids=()):
     return obs.readable(competing(rows, own_pids), rows_seen=len(rows))
 
 
+def _parent_argv():
+    """Read only the direct parent's counted argument vector. Never log its contents."""
+    import ctypes
+    import sys
+    if sys.platform != "darwin":
+        return None
+    # Darwin KERN_PROCARGS2 starts with argc, executable and padding.
+    # Stop after argc strings. The data after them is not an argument.
+    pid = os.getppid()
+    mib = (ctypes.c_int * 3)(1, 49, pid)
+    capacity = os.sysconf("SC_ARG_MAX")
+    if not 0 < capacity <= 8 * 1024 * 1024:
+        return None
+    buffer = ctypes.create_string_buffer(capacity)
+    size = ctypes.c_size_t(capacity)
+    try:
+        libc = ctypes.CDLL(None)
+        if libc.sysctl(mib, 3, buffer, ctypes.byref(size), None, 0) or size.value <= 4:
+            return None
+        argc = ctypes.c_int.from_buffer(buffer).value
+        if not 1 <= argc <= 4096:
+            return None
+        pos = ctypes.sizeof(ctypes.c_int)
+        data = memoryview(buffer).cast("B")
+        while pos < size.value and data[pos]:
+            pos += 1
+        while pos < size.value and not data[pos]:
+            pos += 1
+        args = []
+        for _ in range(argc):
+            start = pos
+            while pos < size.value and data[pos]:
+                pos += 1
+            if pos >= size.value:
+                return None
+            args.append(os.fsdecode(bytes(data[start:pos])))
+            pos += 1
+        return args if os.getppid() == pid else None
+    finally:
+        ctypes.memset(buffer, 0, capacity)
+
+
+def _isolated_parent(rivals, selector):
+    if len(rivals) != 1:
+        return False
+    parent = rivals[0]
+    if parent["pid"] != os.getppid() or parent["kind"] != "test bundle":
+        return False
+    argv = _parent_argv()
+    if not argv or len(argv) != 11 or os.getppid() != parent["pid"]:
+        return False
+    # Match the entire counted vector from release-qualify.sh. Configuration
+    # files can append filters, and even an unfamiliar switch may select tests.
+    runner = Path(parent["comm"])
+    if not runner.is_absolute() or runner.name != "swiftpm-testing-helper":
+        return False
+    root = Path(__file__).resolve().parents[3] / ".build"
+    name = "LogicProMCPPackageTests"
+    binary = str((root / "debug" / (name + ".xctest") / "Contents/MacOS" / name).resolve())
+    directory = Path(argv[7]).parent.name
+    if not re.fullmatch(r"release\.[A-Za-z0-9]{6}", directory):
+        return False
+    output = str(root / "live-tests" / directory / "results.xml")
+    return argv == [
+        str(runner), "--test-bundle-path", binary, "--no-parallel", "--filter", selector,
+        "--xunit-output", output, binary, "--testing-library", "swift-testing",
+    ]
+
+
+def _pipeline_ancestor(found):
+    """Only an isolated test descended from the live pipeline may borrow its lock."""
+    holder = found.get("holder") or {}
+    if (found.get("pid_alive") is not True or "pane_pid" in holder
+            or not str(holder.get("purpose")).startswith(("release-pipeline native ",
+                                                          "release-pipeline qualify-and-tag "))):
+        return False
+    result = obs.run(["/bin/ps", "-axww", "-o", "pid=,ppid=,comm="], 5)
+    if result["returncode"] != 0:
+        return False
+    parents = {row["pid"]: row["ppid"] for row in parse_process_table(result["stdout"])}
+    pid = os.getppid()
+    while pid > 1 and pid in parents:
+        if pid == found["pid"]:
+            return True
+        pid = parents.pop(pid)
+    return False
+
+
+def still_exclusive(record, *, parent_test_filter=None):
+    """Recheck the original claim and competitor set before continuing live work."""
+    taken = record["lock"]
+    found = read_lock(taken["path"])
+    if not same_lock(taken, found) or (record.get("borrowed") and not _pipeline_ancestor(found)):
+        return False
+    rivals = competing_now()
+    if not rivals["readable"]:
+        return False
+    if parent_test_filter is None:
+        return not rivals["value"]
+    return (record.get("parent_test_pid") == os.getppid()
+            and _isolated_parent(rivals["value"], parent_test_filter))
+
+
 @contextlib.contextmanager
-def claim(purpose, timeout_s, record, interval_s=5.0, path=None, break_stale=True):
-    """Hold the live lane for the body of a `with`; always release.
+def claim(purpose, timeout_s, record, interval_s=5.0, path=None, break_stale=True,
+          *, parent_test_filter=None):
+    """Hold the live lane for the body of a `with`; release only locally acquired locks.
 
     `record` is a dict the caller keeps: `lock`, `competing` and `release` are written into it, so
     the evidence has them whether the body finished or raised. The body is entered only when the
@@ -328,9 +440,17 @@ def claim(purpose, timeout_s, record, interval_s=5.0, path=None, break_stale=Tru
     body is not run (the manager yields False). With no `path` and LPM_LIVE_LOCK unusable, it
     refuses the same way, having touched no file.
     """
+    borrowed = False
     try:
-        taken = wait_and_acquire(purpose, timeout_s, interval_s=interval_s, path=path,
-                                 break_stale=break_stale)
+        if parent_test_filter is not None:
+            found = read_lock(path)
+            borrowed = _pipeline_ancestor(found)
+        if borrowed:
+            taken = dict(acquired=True, path=found["path"], holder=found["holder"], identity=found["identity"])
+            record["borrowed"] = True
+        else:
+            taken = wait_and_acquire(purpose, timeout_s, interval_s=interval_s, path=path,
+                                     break_stale=break_stale)
     except LockPathUnset as exc:
         record["refused"] = str(exc)
         yield False
@@ -347,11 +467,26 @@ def claim(purpose, timeout_s, record, interval_s=5.0, path=None, break_stale=Tru
             record["refused"] = "the process table could not be read"
             yield False
             return
-        if rivals["value"]:
+        if parent_test_filter is not None:
+            # A single-test Swift parent can await its own live driver. It
+            # cannot authorize any other process, including a second bundle.
+            if not _isolated_parent(rivals["value"], parent_test_filter):
+                record["refused"] = "missing isolated parent test"
+                yield False
+                return
+            record["parent_test_pid"] = rivals["value"][0]["pid"]
+        if len(rivals["value"]) > int(parent_test_filter is not None):
             record["refused"] = "a LogicProMCP server or test bundle is running"
+            yield False
+            return
+        if borrowed and not same_lock(taken, read_lock(path)):
+            record["refused"] = "pipeline lock changed"
             yield False
             return
         yield True
     finally:
-        if taken.get("acquired"):
+        if borrowed:
+            found = read_lock(path)
+            record["retained"] = same_lock(taken, found) and _pipeline_ancestor(found)
+        elif taken.get("acquired"):
             record["release"] = release(taken)
