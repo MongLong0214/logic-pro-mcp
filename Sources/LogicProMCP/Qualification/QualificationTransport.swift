@@ -1021,7 +1021,7 @@ struct QualificationOperationResult: Equatable, Sendable {
             if isError != false {
                 return "operation request returned a refusal: "
                     + Self.unavailableDetail(
-                        error: error, hint: hint,
+                        error: error, hint: hint, reason: reason,
                         phase: refusalPhase, observed: refusalObservation)
             }
             if let reason = readbackFreshness.refusalReason {
@@ -1136,7 +1136,7 @@ struct QualificationOperationResult: Equatable, Sendable {
                 // So the detail now carries what the operation said. The generic sentence remains
                 // only for a refusal that named nothing, which is the one case where a category
                 // guess is all there is.
-                detail: Self.unavailableDetail(error: error, hint: hint)
+                detail: Self.unavailableDetail(error: error, hint: hint, reason: reason)
             )
         case .protocolSmoke:
             if let deferred = QualificationSemanticReadbackValidator.independentReadbackDeferral(
@@ -1162,21 +1162,29 @@ struct QualificationOperationResult: Equatable, Sendable {
     /// A refusal can also name where it stopped (`plugin_view_switch_phase`) and what it saw
     /// (`what_was_observed`) without naming a precondition. Those are quoted too: a failure that
     /// arrives as a bare code cannot be told from a rate defect, and an intermittent one is lost.
+    /// A typed `reason` code (`midi.read_selected_region_events` refuses with one and no hint) is
+    /// quoted the same way, so the refused precondition is named in the log.
     /// Quoting them changes only the text; it never moves a refusal out of `.failed`.
     static func unavailableDetail(
-        error: String?, hint: String?, phase: String? = nil, observed: String? = nil
+        error: String?, hint: String?, reason reasonCode: String? = nil,
+        phase: String? = nil, observed: String? = nil
     ) -> String {
         let code = error?.trimmingCharacters(in: .whitespacesAndNewlines)
         let reason = hint?.trimmingCharacters(in: .whitespacesAndNewlines)
         let phaseText = phase?.trimmingCharacters(in: .whitespacesAndNewlines)
         let observedText = observed?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let reasonText = reasonCode?.trimmingCharacters(in: .whitespacesAndNewlines)
         var named = ""
+        if let reasonText, !reasonText.isEmpty { named += " [reason `\(reasonText)`]" }
         if let phaseText, !phaseText.isEmpty { named += " [phase `\(phaseText)`]" }
         if let observedText, !observedText.isEmpty { named += " [observed: \(observedText)]" }
         switch (code?.isEmpty == false ? code : nil, reason?.isEmpty == false ? reason : nil) {
         case let (.some(code), .some(reason)):
             return "read-only operation refused with `\(code)`: \(reason)" + named
         case let (.some(code), .none):
+            if let reasonText, !reasonText.isEmpty {
+                return "read-only operation refused with `\(code)`" + named
+            }
             return "read-only operation refused with `\(code)` and named no precondition" + named
         case let (.none, .some(reason)):
             return "read-only operation did not return a successful typed response: \(reason)"

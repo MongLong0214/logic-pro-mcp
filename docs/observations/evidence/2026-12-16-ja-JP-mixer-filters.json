@@ -1,0 +1,28 @@
+{
+  "host": {
+    "app": "Logic Pro",
+    "version": "13.0",
+    "build": "7801",
+    "locale": "ja-JP",
+    "os": "macOS 26.3 (25D125)"
+  },
+  "census": [
+    {"role": "AXCheckBox", "subrole": "AXSegment", "description": "オーディオ", "path": "AXWindow/AXGroup[ミキサー]/AXGroup[ミキサー]/AXGroup/AXCheckBox[オーディオ]", "surface": "mixer.channel_strips"},
+    {"role": "AXCheckBox", "subrole": "AXSegment", "description": "Inst", "path": "AXWindow/AXGroup[ミキサー]/AXGroup[ミキサー]/AXGroup/AXCheckBox[Inst]", "surface": "mixer.channel_strips"},
+    {"role": "AXCheckBox", "subrole": "AXSegment", "description": "Aux", "path": "AXWindow/AXGroup[ミキサー]/AXGroup[ミキサー]/AXGroup/AXCheckBox[Aux]", "surface": "mixer.channel_strips"},
+    {"role": "AXCheckBox", "subrole": "AXSegment", "description": "バス", "path": "AXWindow/AXGroup[ミキサー]/AXGroup[ミキサー]/AXGroup/AXCheckBox[バス]", "surface": "mixer.channel_strips"},
+    {"role": "AXCheckBox", "subrole": "AXSegment", "description": "入力", "path": "AXWindow/AXGroup[ミキサー]/AXGroup[ミキサー]/AXGroup/AXCheckBox[入力]", "surface": "mixer.channel_strips"},
+    {"role": "AXCheckBox", "subrole": "AXSegment", "description": "出力", "path": "AXWindow/AXGroup[ミキサー]/AXGroup[ミキサー]/AXGroup/AXCheckBox[出力]", "surface": "mixer.channel_strips"},
+    {"role": "AXCheckBox", "subrole": "AXSegment", "description": "マスター/VCA", "path": "AXWindow/AXGroup[ミキサー]/AXGroup[ミキサー]/AXGroup/AXCheckBox[マスター/VCA]", "surface": "mixer.channel_strips"},
+    {"role": "AXCheckBox", "subrole": "AXSegment", "description": "MIDI", "path": "AXWindow/AXGroup[ミキサー]/AXGroup[ミキサー]/AXGroup/AXCheckBox[MIDI]", "surface": "mixer.channel_strips"}
+  ],
+  "mode_labels": [
+    "シングル",
+    "トラック",
+    "すべて"
+  ],
+  "initial_width": 1920,
+  "observed_width": 1920,
+  "size_restored": true,
+  "panels_restored": true
+}

@@ -61,7 +61,7 @@ SLOT_ROWS = {"output": "INS_014_OutputSlot", "input": "INS_012_InputSlot",
 # ---------------------------------------------------------------------------------------------
 
 def ax_walk(pid, max_depth, window_title=None, valued=lambda node: False,
-            attributes=("AXRole", "AXHelp", "AXDescription")):
+            attributes=("AXRole", "AXHelp", "AXDescription"), *, session=None, retained=None):
     """Every element under Logic's AXWindows to `max_depth`, pre-order, raw.
 
     Each node keeps its path (window index, then child indices), depth and the text attributes
@@ -73,7 +73,7 @@ def ax_walk(pid, max_depth, window_title=None, valued=lambda node: False,
     (`value`, or `value_error`).
     """
     try:
-        ax = cfbridge.AX(pid)
+        ax = session if session is not None else cfbridge.AX(pid)
     except Exception as exc:  # noqa: BLE001
         return obs.unreadable(f"AX session: {exc!r}", pid=pid)
     nodes, failures, frontier, windows_seen = [], [], [], []
@@ -96,6 +96,9 @@ def ax_walk(pid, max_depth, window_title=None, valued=lambda node: False,
                 else:
                     node["value"] = None
                     node["value_error"] = read["status"]
+            # Native references stay in the caller's live session, never in evidence.
+            if retained is not None:
+                retained[tuple(path)] = element
             nodes.append(node)
             kids = ax.elements(element, "AXChildren")
             if kids["elements"] is None:
@@ -120,7 +123,8 @@ def ax_walk(pid, max_depth, window_title=None, valued=lambda node: False,
                             pid=pid, windows=windows_seen, window_title=window_title,
                             max_depth=max_depth, messaging_timeout_status=ax.timeout_status)
     finally:
-        ax.close()
+        if session is None:
+            ax.close()
 
 
 def _single_logic_pid(pid):
@@ -270,7 +274,7 @@ def contains_any(text, members):
     return any(member and member.casefold() in folded for member in members or [])
 
 
-def routing_slots_command(args):
+def routing_slots_command(args, *, session=None, retained=None):
     lproj = args["lproj"]
     rows, labels = _labels(lproj, SLOT_ROWS, source="quickhelp", field="Title")
     if labels is None:
@@ -278,7 +282,7 @@ def routing_slots_command(args):
     pid = _single_logic_pid(args.get("pid"))
     if not pid["readable"]:
         return {"rows": rows, "walk": None, "pid": pid}
-    walk = ax_walk(pid["value"], MIXER_WALK_DEPTH)
+    walk = ax_walk(pid["value"], MIXER_WALK_DEPTH, session=session, retained=retained)
     return {"rows": rows, "labels": labels, "pid": pid["value"], "walk": walk}
 
 
@@ -359,11 +363,19 @@ def routing_slots_parse(raw):
                 "raw": raw}
     mixer = containers[0]
     prefix = mixer["path"]
-    failures = [f for f in tree["children_read_failures"]
+    # A depth cutoff can hide a Send just as a failed child read can. Other
+    # windows outside the chosen Mixer do not affect this strip inventory.
+    frontier = tree.get("frontier_truncations")
+    if not isinstance(frontier, list):
+        return {"readable": False, "cause": "unknown Mixer walk frontier", "raw": raw}
+    failures = [f for f in tree["children_read_failures"] + frontier
                 if f.get("path", [])[:len(prefix)] == prefix or not f.get("path")]
+    # A failed role read may have hidden an entire strip from by_parent.
+    errors = sum(len(node["read_errors"]) or int(not node["AXRole"])
+                 for node in nodes if node["path"][:len(prefix)] == prefix)
     return {"readable": True, "mixer_found": True, "mixer_path": prefix, "containers": summary,
             "strips": mixer["strips"],
-            "read_failures": len(failures) + sum(s["read_errors"] for s in mixer["strips"]),
+            "read_failures": len(failures) + errors,
             "raw": raw}
 
 

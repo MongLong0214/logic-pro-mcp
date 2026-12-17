@@ -18,7 +18,7 @@ enum InputAssignment: Equatable, Sendable {
         if let number = OutputAssignment.busNumber(ofMenuItemTitle: title, receiverArrow: "←") {
             return .bus(number)
         }
-        if AXLocalePolicy.noInputMenuLabel.matches(title, mode: .exact) { return .noInput }
+        if AXLocalePolicy.InputMenu.isNoInput(title) { return .noInput }
         let candidate = title.trimmingCharacters(in: .whitespacesAndNewlines)
         for prefix in AXLocalePolicy.unassignedInputSlotLabel.labels {
             guard let range = candidate.range(of: prefix, options: [.anchored, .caseInsensitive]) else { continue }

@@ -48,7 +48,7 @@ extension AccessibilityChannel {
     /// `♭5`, `♯5`, `6`, `7`, `♭9`, `9`, `♯9`, `11`, `♯11`, `♭13`, `13`).
     static let chordExtensionSymbols: [String: (toggle: String?, readback: String)] = [
         "b5": ("♭5", "flat 5"), "#5": ("♯5", "sharp 5"), "6": ("6", "6"), "7": ("7", "7"),
-        "maj7": (nil, "major 7"), "b9": ("♭9", "flat 9"), "9": ("9", "9"), "#9": ("♯9", "sharp 9"),
+        "maj7": (nil, AXLocalePolicy.chordExtensionMajor7.canonical), "b9": ("♭9", "flat 9"), "9": ("9", "9"), "#9": ("♯9", "sharp 9"),
         "11": ("11", "11"), "#11": ("♯11", "sharp 11"), "b13": ("♭13", "flat 13"), "13": ("13", "13"),
     ]
 

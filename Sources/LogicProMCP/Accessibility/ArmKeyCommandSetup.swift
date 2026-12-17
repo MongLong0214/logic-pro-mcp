@@ -68,8 +68,8 @@ enum ArmKeyCommandSetup {
     /// rather than mis-assigning", which was true and was also the whole story — the operation
     /// could not succeed on any localized Logic at all. Both strings are now measured labels in
     /// `AXLocalePolicy`, so a host whose language has been read can complete the setup.
-    static let commandName = "Toggle Track Record Enable"
-    static let learnCheckboxTitle = "Learn by Key Label"
+    static let commandName = AXLocalePolicy.recordArmKeyCommandName.canonical
+    static let learnCheckboxTitle = AXLocalePolicy.learnByKeyLabelCheckbox.canonical
 
     /// The command-name string to TYPE into the Key Commands search field on this host.
     ///

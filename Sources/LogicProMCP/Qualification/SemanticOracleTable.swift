@@ -2223,7 +2223,7 @@ enum SemanticOracleTable {
     static let tracksMute = SafeMutationOracle.oracle(
         .tracksMute,
         semantics: [
-            .valueEquals(key: "button", expected: .string("Mute")),
+            .valueEquals(key: "button", expected: .string(AXLocalePolicy.trackMuteButton.canonical)),
             .valueEquals(key: "verification_source", expected: .string("ax_value")),
             .enumMember(key: "action", allowed: trackToggleActions),
             // Echo-integrity (same-source desired), not a write-verification claim.
@@ -2237,7 +2237,7 @@ enum SemanticOracleTable {
     static let tracksSolo = SafeMutationOracle.oracle(
         .tracksSolo,
         semantics: [
-            .valueEquals(key: "button", expected: .string("Solo")),
+            .valueEquals(key: "button", expected: .string(AXLocalePolicy.trackSoloButton.canonical)),
             .valueEquals(key: "verification_source", expected: .string("ax_value")),
             .enumMember(key: "action", allowed: trackToggleActions),
             // Echo-integrity (same-source desired), not a write-verification claim.
@@ -2251,7 +2251,7 @@ enum SemanticOracleTable {
     static let tracksArm = SafeMutationOracle.oracle(
         .tracksArm,
         semantics: [
-            .valueEquals(key: "button", expected: .string("Record")),
+            .valueEquals(key: "button", expected: .string(AXLocalePolicy.trackRecordButton.canonical)),
             .valueEquals(key: "verification_source", expected: .string("ax_value")),
             .enumMember(key: "action", allowed: trackToggleActions),
             // Echo-integrity (same-source desired), not a write-verification claim.
@@ -2265,7 +2265,7 @@ enum SemanticOracleTable {
     static let tracksSetInputMonitoring = SafeMutationOracle.oracle(
         .tracksSetInputMonitoring,
         semantics: [
-            .valueEquals(key: "button", expected: .string("Input Monitoring")),
+            .valueEquals(key: "button", expected: .string(AXLocalePolicy.trackInputMonitoringButton.canonical)),
             .valueEquals(key: "verification_source", expected: .string("same_checkbox_reread")),
             // Press-only route: no key rung exists for this control.
             .enumMember(key: "action", allowed: ["press", "no-op"]),
@@ -2477,8 +2477,8 @@ enum SemanticOracleTable {
     static let transportToggleCycle = SafeMutationOracle.oracle(
         .transportToggleCycle,
         semantics: [
-            .valueEquals(key: "button", expected: .string("Cycle")),
-            .valueEquals(key: "control", expected: .string("Cycle")),
+            .valueEquals(key: "button", expected: .string(AXLocalePolicy.cycleRangeLabel.canonical)),
+            .valueEquals(key: "control", expected: .string(AXLocalePolicy.cycleRangeLabel.canonical)),
             .booleanFlipped(keyA: "observed", keyB: "previous"),
             .enumMember(key: "action", allowed: controlBarClickActions),
         ]
@@ -2490,8 +2490,8 @@ enum SemanticOracleTable {
     static let transportToggleCountIn = SafeMutationOracle.oracle(
         .transportToggleCountIn,
         semantics: [
-            .valueEquals(key: "button", expected: .string("Count In")),
-            .valueEquals(key: "control", expected: .string("Count In")),
+            .valueEquals(key: "button", expected: .string(AXLocalePolicy.transportCountInControl.canonical)),
+            .valueEquals(key: "control", expected: .string(AXLocalePolicy.transportCountInControl.canonical)),
             .booleanFlipped(keyA: "observed", keyB: "previous"),
             .enumMember(key: "action", allowed: controlBarClickActions),
         ]
@@ -2509,7 +2509,7 @@ enum SemanticOracleTable {
         .transportToggleAutopunch,
         semantics: [
             .valueEquals(key: "operation", expected: .string("transport.toggle_autopunch")),
-            .valueEquals(key: "button", expected: .string("Autopunch")),
+            .valueEquals(key: "button", expected: .string(AXLocalePolicy.transportAutopunchControl.canonical)),
             .valueEquals(key: "action", expected: .string("axpress")),
             .booleanFlipped(keyA: "observed", keyB: "previous"),
         ]
@@ -3069,7 +3069,7 @@ enum SemanticOracleTable {
     static let systemSetupArmKey = SafeMutationOracle.oracle(
         .systemSetupArmKey,
         semantics: [
-            .valueEquals(key: "command", expected: .string("Toggle Track Record Enable")),
+            .valueEquals(key: "command", expected: .string(AXLocalePolicy.recordArmKeyCommandName.canonical)),
             .typedField(key: "chord", type: .string),
             .typedField(key: "write_source", type: .string),
         ]

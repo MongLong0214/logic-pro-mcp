@@ -365,14 +365,14 @@ enum AXValueExtractors {
         // #1040: a toggle that was not found, or whose value would not read, stays nil. These ended
         // in `?? false`, which published "off" for a control nobody had read; `extractTrackStackState`
         // below refuses the same move for the stack arrow.
-        let muted = extractTrackButtonState(from: header, prefix: "Mute", runtime: runtime, observingExposure: observingExposure)
-        let soloed = extractTrackButtonState(from: header, prefix: "Solo", runtime: runtime, observingExposure: observingExposure)
+        let muted = extractTrackButtonState(from: header, prefix: AXLocalePolicy.trackMuteButton.canonical, runtime: runtime, observingExposure: observingExposure)
+        let soloed = extractTrackButtonState(from: header, prefix: AXLocalePolicy.trackSoloButton.canonical, runtime: runtime, observingExposure: observingExposure)
         // The arm is read from the control the arm write verifies against (#1020), not by keyword.
         let armed = AXLogicProElements.trackArmControl(in: header, ax: runtime, observingExposure: observingExposure)
             .flatMap { extractButtonState($0, runtime: runtime) }
         // Input Monitoring is read the way Mute and Solo are, through its own label set (#1040), and
         // is unread (nil) on the same terms.
-        let inputMonitoring = extractTrackButtonState(from: header, prefix: "Input Monitoring", runtime: runtime, observingExposure: observingExposure)
+        let inputMonitoring = extractTrackButtonState(from: header, prefix: AXLocalePolicy.trackInputMonitoringButton.canonical, runtime: runtime, observingExposure: observingExposure)
         let selected = extractSelectedState(header, runtime: runtime)
         let trackType: TrackType
         if readingTypeHelp {
@@ -565,7 +565,7 @@ enum AXValueExtractors {
             AXHelpers.getTitle(element, runtime: runtime),
             value,
         ].compactMap { $0?.lowercased() }
-        var observed: [AutomationMode] = []
+        var observed: AutomationMode?
         let modes: [(AutomationMode, AXLocalePolicy.LabelSet)] = [
             (.write, AXLocalePolicy.automationModeWrite),
             (.trim, AXLocalePolicy.automationModeTrim),
@@ -574,19 +574,21 @@ enum AXValueExtractors {
             (.read, AXLocalePolicy.automationModeRead),
             (.off, AXLocalePolicy.automationModeOff),
         ]
+        let separators = CharacterSet.alphanumerics.union(CharacterSet(charactersIn: "-")).inverted
         for field in fields {
-            let tokens = field.components(separatedBy: CharacterSet.alphanumerics.inverted)
-                .filter { !$0.isEmpty }
-            for (mode, labels) in modes where labels.labels.contains(where: { label in
-                tokens.contains { $0.caseInsensitiveCompare(label) == .orderedSame }
-            }) {
-                if !observed.contains(where: { $0 == mode }) {
-                    observed.append(mode)
+            for token in field.components(separatedBy: separators) where !token.isEmpty {
+                // A compound mode has no plain-mode equivalent. Even a second
+                // field naming its suffix cannot verify the plain mode.
+                let parts = token.split(separator: "-")
+                for (mode, labels) in modes where labels.labels.contains(where: { label in
+                    parts.contains { $0.caseInsensitiveCompare(label) == .orderedSame }
+                }) {
+                    guard parts.count == 1, observed == nil || observed == mode else { return nil }
+                    observed = mode
                 }
             }
         }
-        guard observed.count == 1 else { return nil }
-        return observed[0]
+        return observed
     }
 
     static func extractTrackAutomationMode(
@@ -952,9 +954,9 @@ enum AXValueExtractors {
         observingExposure: AXTrackBinding.Exposure? = nil
     ) -> Bool? {
         let localizedKeywords: [String: AXLocalePolicy.LabelSet] = [
-            "Mute": AXLocalePolicy.trackMuteButton,
-            "Solo": AXLocalePolicy.trackSoloButton,
-            "Input Monitoring": AXLocalePolicy.trackInputMonitoringButton,
+            AXLocalePolicy.trackMuteButton.canonical: AXLocalePolicy.trackMuteButton,
+            AXLocalePolicy.trackSoloButton.canonical: AXLocalePolicy.trackSoloButton,
+            AXLocalePolicy.trackInputMonitoringButton.canonical: AXLocalePolicy.trackInputMonitoringButton,
         ]
         let labels = localizedKeywords[prefix]
         var checkboxes: [AXUIElement] = []

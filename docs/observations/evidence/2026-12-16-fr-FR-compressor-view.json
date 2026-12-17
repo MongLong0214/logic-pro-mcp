@@ -1,0 +1,20 @@
+{
+  "host": {
+    "app": "Logic Pro",
+    "version": "13.0",
+    "build": "7801",
+    "locale": "fr-FR",
+    "os": "macOS 26.3 (25D125)"
+  },
+  "census": [
+    {"role": "AXMenuButton", "description": "affichage", "path": "AXWindow[Compressor]/AXMenuButton", "surface": "plugin.window"},
+    {"role": "AXMenuItem", "title": "Commandes", "path": "AXWindow[Compressor]/AXMenuButton/AXMenu/AXMenuItem", "surface": "plugin.window"},
+    {"role": "AXMenuItem", "title": "Éditeur", "path": "AXWindow[Compressor]/AXMenuButton/AXMenu/AXMenuItem", "surface": "plugin.window"}
+  ],
+  "view_menus": [
+    ["Commandes", "Éditeur", "", "50 %", "75 %", "100 %", "125 %", "150 %", "175 %", "200 %", "", "100 %"],
+    ["Commandes", "Éditeur", ""]
+  ],
+  "editor_closed": true,
+  "view_restored": true
+}

@@ -54,7 +54,7 @@ struct ResourceProvider {
             annotations: annotations(priority: 0.9)
         ),
         Resource(
-            name: "Tracks",
+            name: AXLocalePolicy.mixerPresentationTracks.canonical,
             uri: "logic://tracks",
             description: "All tracks: name, type, index, mute/solo/arm states",
             mimeType: "application/json",
@@ -68,7 +68,7 @@ struct ResourceProvider {
             annotations: annotations(priority: 0.75)
         ),
         Resource(
-            name: "Mixer",
+            name: AXLocalePolicy.controlBarMixerToggle.canonical,
             uri: "logic://mixer",
             description: "All channel strips: volume, pan, plugins, sends",
             mimeType: "application/json",

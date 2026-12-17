@@ -71,6 +71,7 @@ enum EventListMIDINoteReadbackProviderError: Error, Equatable, Sendable {
     case paneAtRegionLevel
     case headerMismatch(expected: String, actual: String?)
     case filterEvidenceIncomplete(title: String)
+    case noteEventsHidden
     case itemCountMissing
     case regionPathMissing
     case rowsUnavailable
@@ -112,6 +113,8 @@ enum EventListMIDINoteReadbackProviderError: Error, Equatable, Sendable {
             self = .paneAtRegionLevel
         case let .headerMismatch(expected, actual):
             self = .headerMismatch(expected: expected, actual: actual)
+        case .noteEventsHidden:
+            self = .noteEventsHidden
         case let .filterEvidenceIncomplete(title):
             self = .filterEvidenceIncomplete(title: title)
         case .itemCountMissing:

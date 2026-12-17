@@ -95,11 +95,6 @@
         "mixerSoftwareInstrument",
         "mixerStripTypeNumberLabel",
         "mixerTrackStackSwitch",
-        "mixerTypeFilterBus",
-        "mixerTypeFilterInput",
-        "mixerTypeFilterInstrument",
-        "mixerTypeFilterMasterVCA",
-        "mixerTypeFilterOutput",
         "noInputMenuLabel",
         "noOutputLabel",
         "outputPopupBusSubmenuTitle",
@@ -113,8 +108,6 @@
         "pluginMenuAudioUnitsManufacturerItem",
         "pluginMenuUtility",
         "pluginSlotNoPluginMenuItem",
-        "pluginWindowControlsViewMenuItem",
-        "pluginWindowEditorViewMenuItem",
         "projectChooserCommitButton",
         "projectChooserEmptyProjectLabel",
         "projectChooserWindowTitle",
@@ -123,7 +116,6 @@
         "recordArmKeyCommandName",
         "regionBarsSentence",
         "regionHelpKeyword",
-        "saveConfirmationButton",
         "sendLevelKnobHelpKeyword",
         "setLocatorsMenuItem",
         "settingPopupValue",
@@ -131,14 +123,11 @@
         "showMixerMenuItem",
         "sliderSendHint",
         "sliderVolumeHint",
-        "sortTracksByInstrumentNameMenuItem",
-        "sortTracksByMIDIChannelMenuItem",
         "stemExportProgressWindowTitle",
         "stepInputKeyboardWindowTitle",
         "stereoOutputLabel",
         "summingStackRadio",
         "systemOverloadAlertText",
-        "trackContentGeneric",
         "trackHiddenViewControl",
         "trackHideControl",
         "trackTypeBus",
@@ -159,6 +148,7 @@
         "automationModeLatch",
         "automationModeRead",
         "automationModeTouch",
+        "automationModeTrim",
         "automationModeWrite",
         "beatsDisplayModeItem",
         "bounceFileTypeCaf",
@@ -244,11 +234,6 @@
         "mixerStripNameField",
         "mixerStripTypeNumberLabel",
         "mixerTrackStackSwitch",
-        "mixerTypeFilterBus",
-        "mixerTypeFilterInput",
-        "mixerTypeFilterInstrument",
-        "mixerTypeFilterMasterVCA",
-        "mixerTypeFilterOutput",
         "noInputMenuLabel",
         "noOutputLabel",
         "outputPopupBusSubmenuTitle",
@@ -261,8 +246,6 @@
         "pluginMenuAudioUnitsManufacturerItem",
         "pluginMenuUtility",
         "pluginSlotNoPluginMenuItem",
-        "pluginWindowControlsViewMenuItem",
-        "pluginWindowEditorViewMenuItem",
         "projectChooserCommitButton",
         "projectChooserEmptyProjectLabel",
         "projectChooserWindowTitle",
@@ -282,7 +265,6 @@
         "stereoOutputLabel",
         "summingStackRadio",
         "systemOverloadAlertText",
-        "trackContentGeneric",
         "trackHiddenViewControl",
         "trackHideControl",
         "trackTypeBus",
@@ -386,11 +368,6 @@
         "mixerSoftwareInstrument",
         "mixerStripTypeNumberLabel",
         "mixerTrackStackSwitch",
-        "mixerTypeFilterBus",
-        "mixerTypeFilterInput",
-        "mixerTypeFilterMasterVCA",
-        "mixerTypeFilterOutput",
-        "newProjectMenuItem",
         "noInputMenuLabel",
         "noOutputLabel",
         "nonInsertButtonText",
@@ -404,8 +381,6 @@
         "pluginMenuAudioUnitsManufacturerItem",
         "pluginMenuUtility",
         "pluginSlotNoPluginMenuItem",
-        "pluginWindowControlsViewMenuItem",
-        "pluginWindowEditorViewMenuItem",
         "projectChooserCommitButton",
         "projectChooserEmptyProjectLabel",
         "projectChooserWindowTitle",
@@ -414,7 +389,6 @@
         "recordArmKeyCommandName",
         "regionBarsSentence",
         "regionHelpKeyword",
-        "saveConfirmationButton",
         "sendLevelKnobHelpKeyword",
         "sendOrIOControlLabel",
         "setLocatorsMenuItem",
@@ -422,13 +396,10 @@
         "showLibraryMenuItem",
         "showMixerMenuItem",
         "sliderSendHint",
-        "sortTracksByInstrumentNameMenuItem",
-        "sortTracksByMIDIChannelMenuItem",
         "stemExportProgressWindowTitle",
         "stepInputKeyboardWindowTitle",
         "summingStackRadio",
         "systemOverloadAlertText",
-        "trackContentGeneric",
         "trackHiddenViewControl",
         "trackHideControl",
         "trackTypeBus",
@@ -536,11 +507,6 @@
         "mixerSoftwareInstrument",
         "mixerStripTypeNumberLabel",
         "mixerTrackStackSwitch",
-        "mixerTypeFilterBus",
-        "mixerTypeFilterInput",
-        "mixerTypeFilterInstrument",
-        "mixerTypeFilterMasterVCA",
-        "mixerTypeFilterOutput",
         "noInputMenuLabel",
         "noOutputLabel",
         "outputPopupBusSubmenuTitle",
@@ -553,9 +519,6 @@
         "pluginMenuAudioUnitsManufacturerItem",
         "pluginMenuUtility",
         "pluginSlotNoPluginMenuItem",
-        "pluginWindowControlsViewMenuItem",
-        "pluginWindowEditorViewMenuItem",
-        "pluginWindowViewSwitcher",
         "projectChooserCommitButton",
         "projectChooserEmptyProjectLabel",
         "projectChooserWindowTitle",
@@ -564,7 +527,6 @@
         "recordArmKeyCommandName",
         "regionBarsSentence",
         "regionHelpKeyword",
-        "saveConfirmationButton",
         "sendLevelKnobHelpKeyword",
         "sendOrIOControlLabel",
         "setLocatorsMenuItem",
@@ -572,13 +534,10 @@
         "showLibraryMenuItem",
         "showMixerMenuItem",
         "sliderSendHint",
-        "sortTracksByInstrumentNameMenuItem",
-        "sortTracksByMIDIChannelMenuItem",
         "stemExportProgressWindowTitle",
         "stepInputKeyboardWindowTitle",
         "summingStackRadio",
         "systemOverloadAlertText",
-        "trackContentGeneric",
         "trackHiddenViewControl",
         "trackHideControl",
         "trackRecordButton",
@@ -696,11 +655,6 @@
         "mixerSoftwareInstrument",
         "mixerStripTypeNumberLabel",
         "mixerTrackStackSwitch",
-        "mixerTypeFilterBus",
-        "mixerTypeFilterInput",
-        "mixerTypeFilterInstrument",
-        "mixerTypeFilterMasterVCA",
-        "mixerTypeFilterOutput",
         "noInputMenuLabel",
         "noOutputLabel",
         "outputPopupBusSubmenuTitle",
@@ -714,8 +668,6 @@
         "pluginMenuAudioUnitsManufacturerItem",
         "pluginMenuUtility",
         "pluginSlotNoPluginMenuItem",
-        "pluginWindowControlsViewMenuItem",
-        "pluginWindowEditorViewMenuItem",
         "pluginWindowSmartControlsControl",
         "projectChooserCommitButton",
         "projectChooserEmptyProjectLabel",
@@ -724,7 +676,6 @@
         "quantizeModePopupValue",
         "recordArmKeyCommandName",
         "regionBarsSentence",
-        "saveConfirmationButton",
         "sendLevelKnobHelpKeyword",
         "sendOrIOControlLabel",
         "sendSlotHelpKeyword",
@@ -733,13 +684,10 @@
         "showLibraryMenuItem",
         "showMixerMenuItem",
         "sliderSendHint",
-        "sortTracksByInstrumentNameMenuItem",
-        "sortTracksByMIDIChannelMenuItem",
         "stemExportProgressWindowTitle",
         "stepInputKeyboardWindowTitle",
         "summingStackRadio",
         "systemOverloadAlertText",
-        "trackContentGeneric",
         "trackHiddenViewControl",
         "trackHideControl",
         "trackMuteButton",
@@ -844,11 +792,6 @@
         "mixerSoftwareInstrument",
         "mixerStripTypeNumberLabel",
         "mixerTrackStackSwitch",
-        "mixerTypeFilterBus",
-        "mixerTypeFilterInput",
-        "mixerTypeFilterInstrument",
-        "mixerTypeFilterMasterVCA",
-        "mixerTypeFilterOutput",
         "noInputMenuLabel",
         "noOutputLabel",
         "nonInsertButtonText",
@@ -862,8 +805,6 @@
         "pluginMenuAudioUnitsManufacturerItem",
         "pluginMenuUtility",
         "pluginSlotNoPluginMenuItem",
-        "pluginWindowControlsViewMenuItem",
-        "pluginWindowEditorViewMenuItem",
         "projectChooserCommitButton",
         "projectChooserEmptyProjectLabel",
         "projectChooserWindowTitle",
@@ -885,7 +826,6 @@
         "summingStackRadio",
         "systemOverloadAlertText",
         "tickSliderLabel",
-        "trackContentGeneric",
         "trackHiddenViewControl",
         "trackHideControl",
         "trackTypeBus",
@@ -998,8 +938,6 @@
         "pluginMenuAudioUnitsManufacturerItem",
         "pluginMenuUtility",
         "pluginSlotNoPluginMenuItem",
-        "pluginWindowControlsViewMenuItem",
-        "pluginWindowEditorViewMenuItem",
         "projectChooserCommitButton",
         "projectChooserEmptyProjectLabel",
         "projectChooserWindowTitle",
@@ -1020,7 +958,6 @@
         "stereoOutputLabel",
         "summingStackRadio",
         "systemOverloadAlertText",
-        "trackContentGeneric",
         "trackHiddenViewControl",
         "trackHideControl",
         "trackTypeExternalMIDI",
@@ -1134,18 +1071,12 @@
         "mixerCreateAuxiliaryChannelStrip",
         "mixerMenuHideDirection",
         "mixerMenuShowDirection",
-        "mixerPresentationTracks",
         "mixerScrollToMenuItem",
         "mixerScrollToOutputsMenuItem",
         "mixerSoftwareInstrument",
         "mixerStripNameField",
         "mixerStripTypeNumberLabel",
         "mixerTrackStackSwitch",
-        "mixerTypeFilterBus",
-        "mixerTypeFilterInput",
-        "mixerTypeFilterInstrument",
-        "mixerTypeFilterMasterVCA",
-        "mixerTypeFilterOutput",
         "navigateMenuBar",
         "noInputMenuLabel",
         "noOutputLabel",
@@ -1162,9 +1093,6 @@
         "pluginMenuUtility",
         "pluginSlotNoPluginMenuItem",
         "pluginSlotOpenControl",
-        "pluginWindowControlsViewMenuItem",
-        "pluginWindowEditorViewMenuItem",
-        "pluginWindowViewSwitcher",
         "projectChooserCommitButton",
         "projectChooserEmptyProjectLabel",
         "projectChooserWindowTitle",
@@ -1174,7 +1102,6 @@
         "quantizeModePopupValue",
         "recordArmKeyCommandName",
         "regionBarsSentence",
-        "saveConfirmationButton",
         "sendLevelKnobHelpKeyword",
         "sendOrIOControlLabel",
         "sendSlotHelpKeyword",
@@ -1183,8 +1110,6 @@
         "showLibraryMenuItem",
         "showMixerMenuItem",
         "sliderSendHint",
-        "sortTracksByInstrumentNameMenuItem",
-        "sortTracksByMIDIChannelMenuItem",
         "sortTracksByMenuItem",
         "stemExportCommitButton",
         "stemExportDismissButton",
@@ -1192,7 +1117,6 @@
         "stepInputKeyboardWindowTitle",
         "summingStackRadio",
         "systemOverloadAlertText",
-        "trackContentGeneric",
         "trackHiddenViewControl",
         "trackHideControl",
         "trackMenuBar",
@@ -1202,7 +1126,6 @@
         "trackTypeGMDevice",
         "trackTypeInstrument",
         "transportAutopunchControl",
-        "transportContainerMetadata",
         "transportRecordArmExclusion",
         "transportRewindControl",
         "transportStopControl",
@@ -1316,8 +1239,6 @@
         "pluginMenuAudioUnitsManufacturerItem",
         "pluginMenuUtility",
         "pluginSlotNoPluginMenuItem",
-        "pluginWindowControlsViewMenuItem",
-        "pluginWindowEditorViewMenuItem",
         "projectChooserCommitButton",
         "projectChooserEmptyProjectLabel",
         "projectChooserWindowTitle",
@@ -1325,7 +1246,6 @@
         "recordArmKeyCommandName",
         "regionBarsSentence",
         "regionHelpKeyword",
-        "saveConfirmationButton",
         "savePanelWindowTitle",
         "sendLevelKnobHelpKeyword",
         "sendOrIOControlLabel",
@@ -1342,7 +1262,6 @@
         "tempoFieldLabel",
         "tempoSliderContainsLabel",
         "tempoSliderLabel",
-        "trackContentGeneric",
         "trackHiddenViewControl",
         "trackHideControl",
         "trackTypeExternalMIDI",
@@ -1386,7 +1305,6 @@
         "chordTrackLane",
         "chordTrackMenuItem",
         "chordTrackNoChordMenuItem",
-        "controlBarMixerToggle",
         "controlSurfaceAddButton",
         "controlSurfaceInputPortLabel",
         "controlSurfaceInstallMenuItem",
@@ -1449,8 +1367,6 @@
         "mixerCreateAuxiliaryChannelStrip",
         "mixerMenuHideDirection",
         "mixerMenuShowDirection",
-        "mixerNamedElement",
-        "mixerPresentationAll",
         "mixerScrollToMenuItem",
         "mixerSoftwareInstrument",
         "mixerStripTypeNumberLabel",
@@ -1471,8 +1387,6 @@
         "pluginMenuUtility",
         "pluginSlotListControl",
         "pluginSlotNoPluginMenuItem",
-        "pluginWindowControlsViewMenuItem",
-        "pluginWindowEditorViewMenuItem",
         "projectChooserCommitButton",
         "projectChooserEmptyProjectLabel",
         "projectChooserWindowTitle",
@@ -1482,7 +1396,6 @@
         "recordArmKeyCommandName",
         "regionBarsSentence",
         "regionKindDrummer",
-        "saveConfirmationButton",
         "sendLevelKnobHelpKeyword",
         "sendOrIOControlLabel",
         "sendSlotHelpKeyword",
@@ -1498,7 +1411,6 @@
         "subdivisionSliderLabel",
         "summingStackRadio",
         "systemOverloadAlertText",
-        "trackContentGeneric",
         "trackHiddenViewControl",
         "trackHideControl",
         "trackRecordButton",
@@ -2250,7 +2162,6 @@
     "unmeasured_coverage": {
       "de-DE": [
         "automationModeTrim",
-        "trackContentGeneric",
         "transportRecordArmExclusion"
       ],
       "en-US": [
@@ -2258,15 +2169,11 @@
       ],
       "es-ES": [
         "automationModeTrim",
-        "settingPopupValue",
-        "trackContentGeneric",
         "transportRecordArmExclusion"
       ],
       "fr-FR": [
         "automationModeTrim",
-        "sendLevelKnobHelpKeyword",
-        "settingPopupValue",
-        "trackContentGeneric"
+        "sendLevelKnobHelpKeyword"
       ],
       "it-IT": [
         "assignControlHelpKeyword",
@@ -2278,12 +2185,10 @@
         "sendLevelKnobHelpKeyword",
         "sendSlotHelpKeyword",
         "sliderSendHint",
-        "trackContentGeneric",
         "transportRecordArmExclusion"
       ],
       "ja-JP": [
         "automationModeTrim",
-        "settingPopupValue",
         "transportRecordArmExclusion"
       ],
       "ko-KR": [
@@ -2298,15 +2203,10 @@
         "outputSlotHelpKeyword",
         "sendLevelKnobHelpKeyword",
         "sendSlotHelpKeyword",
-        "settingPopupValue",
-        "trackContentGeneric",
         "transportRecordArmExclusion"
       ],
       "zh-CN": [
         "automationModeTrim",
-        "saveConfirmationButton",
-        "settingPopupValue",
-        "trackContentGeneric",
         "transportRecordArmExclusion"
       ],
       "zh-TW": [
@@ -2317,13 +2217,10 @@
         "midiEffectSlotHelpKeyword",
         "nonInsertButtonText",
         "outputSlotHelpKeyword",
-        "saveConfirmationButton",
         "sendLevelKnobHelpKeyword",
         "sendOrIOControlLabel",
         "sendSlotHelpKeyword",
-        "settingPopupValue",
         "sliderSendHint",
-        "trackContentGeneric",
         "transportRecordArmExclusion"
       ]
     }
@@ -2331,84 +2228,85 @@
   "note": "What the ledger does not know, as SETS of identities. A member may leave; a new member fails CI. Sets rather than counts because a count is defeated by a swap — add one undocumented variant, document a different one, and the total is unchanged while the ledger knows strictly less about a new string. The guard also compares against the MERGE BASE, so raising the file in the same commit as the regression does not help. Raising requires a dated reason under `raised`. ADR-019 D8. Live: observations-status.py --unproven",
   "raised": {
     "cells_not_measured_on_current_version.de-DE": {
-      "date": "2026-12-15",
+      "date": "2026-12-16",
       "members": [
         "mixerSoftwareInstrument",
         "mixerStripTypeNumberLabel"
       ],
-      "reason": "#1688 derives the Mixer type label and long software instrument name from localized MAMixer rows. Independent live measurements remain pending."
+      "reason": "merge main into #1688: regenerated ledger carries main's current cells plus this branch's mixer strip labels"
     },
     "cells_not_measured_on_current_version.en-US": {
-      "date": "2026-12-15",
+      "date": "2026-12-16",
       "members": [
+        "automationModeTrim",
         "mixerSoftwareInstrument",
         "mixerStripTypeNumberLabel"
       ],
-      "reason": "#1688 derives the Mixer type label and long software instrument name from localized MAMixer rows. Independent live measurements remain pending."
+      "reason": "merge main into #1688: regenerated ledger carries main's current cells plus this branch's mixer strip labels"
     },
     "cells_not_measured_on_current_version.es-ES": {
-      "date": "2026-12-15",
+      "date": "2026-12-16",
       "members": [
         "mixerSoftwareInstrument",
         "mixerStripTypeNumberLabel"
       ],
-      "reason": "#1688 derives the Mixer type label and long software instrument name from localized MAMixer rows. Independent live measurements remain pending."
+      "reason": "merge main into #1688: regenerated ledger carries main's current cells plus this branch's mixer strip labels"
     },
     "cells_not_measured_on_current_version.fr-FR": {
-      "date": "2026-12-15",
+      "date": "2026-12-16",
       "members": [
         "mixerSoftwareInstrument",
         "mixerStripTypeNumberLabel"
       ],
-      "reason": "#1688 derives the Mixer type label and long software instrument name from localized MAMixer rows. Independent live measurements remain pending."
+      "reason": "merge main into #1688: regenerated ledger carries main's current cells plus this branch's mixer strip labels"
     },
     "cells_not_measured_on_current_version.it-IT": {
-      "date": "2026-12-15",
+      "date": "2026-12-16",
       "members": [
         "mixerSoftwareInstrument",
         "mixerStripTypeNumberLabel"
       ],
-      "reason": "#1688 derives the Mixer type label and long software instrument name from localized MAMixer rows. Independent live measurements remain pending."
+      "reason": "merge main into #1688: regenerated ledger carries main's current cells plus this branch's mixer strip labels"
     },
     "cells_not_measured_on_current_version.ja-JP": {
-      "date": "2026-12-15",
+      "date": "2026-12-16",
       "members": [
         "mixerSoftwareInstrument",
         "mixerStripTypeNumberLabel"
       ],
-      "reason": "#1688 derives the Mixer type label and long software instrument name from localized MAMixer rows. Independent live measurements remain pending."
+      "reason": "merge main into #1688: regenerated ledger carries main's current cells plus this branch's mixer strip labels"
     },
     "cells_not_measured_on_current_version.ko-KR": {
-      "date": "2026-12-15",
+      "date": "2026-12-16",
       "members": [
         "mixerSoftwareInstrument",
         "mixerStripTypeNumberLabel"
       ],
-      "reason": "#1688 derives the Mixer type label and long software instrument name from localized MAMixer rows. Independent live measurements remain pending."
+      "reason": "merge main into #1688: regenerated ledger carries main's current cells plus this branch's mixer strip labels"
     },
     "cells_not_measured_on_current_version.pt-BR": {
-      "date": "2026-12-15",
+      "date": "2026-12-16",
       "members": [
         "mixerSoftwareInstrument",
         "mixerStripTypeNumberLabel"
       ],
-      "reason": "#1688 derives the Mixer type label and long software instrument name from localized MAMixer rows. Independent live measurements remain pending."
+      "reason": "merge main into #1688: regenerated ledger carries main's current cells plus this branch's mixer strip labels"
     },
     "cells_not_measured_on_current_version.zh-CN": {
-      "date": "2026-12-15",
+      "date": "2026-12-16",
       "members": [
         "mixerSoftwareInstrument",
         "mixerStripTypeNumberLabel"
       ],
-      "reason": "#1688 derives the Mixer type label and long software instrument name from localized MAMixer rows. Independent live measurements remain pending."
+      "reason": "merge main into #1688: regenerated ledger carries main's current cells plus this branch's mixer strip labels"
     },
     "cells_not_measured_on_current_version.zh-TW": {
-      "date": "2026-12-15",
+      "date": "2026-12-16",
       "members": [
         "mixerSoftwareInstrument",
         "mixerStripTypeNumberLabel"
       ],
-      "reason": "#1688 derives the Mixer type label and long software instrument name from localized MAMixer rows. Independent live measurements remain pending."
+      "reason": "merge main into #1688: regenerated ledger carries main's current cells plus this branch's mixer strip labels"
     },
     "label_readings_from_a_superseded_build": {
       "date": "2026-11-17",

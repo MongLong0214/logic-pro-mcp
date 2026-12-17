@@ -386,7 +386,7 @@ final class SendRemovalSagaAdapter: @unchecked Sendable {
                     }
                     guard let before = Self.expectedBefore(self.forward), checked.assignment == before,
                           self.currentControl.map({ captured in checked.sendControl.map(captured.matches) == true }) ?? true,
-                          checked.sendNonRoutingChecks == ["Post Fader"] || checked.sendNonRoutingChecks == ["포스트 페이더"],
+                          AXLocalePolicy.isOnlyPostFader(checked.sendNonRoutingChecks),
                           let slots = AXLogicProElements.sendSlotObservations(in: physical.strip, runtime: runtime.ax),
                           slots.count == 2, slots.filter({ $0.state == .observedEmpty }).count == 1,
                           let occupied = slots.first(where: { $0.state == .occupiedUnknownDestination }),

@@ -42,36 +42,14 @@ enum SessionOrganizePlanner {
         let name: String?
     }
 
-    /// Whole-token keywords for Latin-script names, substrings for CJK names.
-    static let tokenKeywords: [(Group, Set<String>)] = [
-        (.vocals, ["vocal", "vocals", "vox", "voice", "bgv", "choir", "gesang", "stimme", "voz", "voix",
-                   "chant", "voce", "coro", "chorus"]),
-        (.drums, ["drum", "drums", "kick", "snare", "hihat", "hh", "tom", "toms", "overhead", "overheads",
-                  "perc", "percussion", "cymbal", "ride", "clap", "schlagzeug", "bateria", "batería",
-                  "batterie", "batteria", "caja", "grosse"]),
-        (.orchestral, ["strings", "string", "violin", "violins", "viola", "cello", "contrabass", "brass",
-                       "horn", "horns", "trumpet", "trombone", "flute", "oboe", "clarinet", "bassoon",
-                       "streicher", "cuerdas", "cordes", "archi", "cordas", "violine", "violon",
-                       "violino", "violín", "violoncelle"]),
-        (.bass, ["bass", "sub", "808", "bajo", "basse", "basso", "baixo"]),
-        (.guitars, ["guitar", "guitars", "gtr", "gitarre", "guitarra", "guitare", "chitarra"]),
-        (.keys, ["piano", "keys", "rhodes", "organ", "epiano", "wurli", "klavier", "orgel", "órgano",
-                 "organo", "orgue", "órgão", "teclado", "clavier", "pianoforte"]),
-        (.synths, ["synth", "synths", "pad", "pads", "lead", "arp", "pluck", "sintetizador",
-                   "synthé", "sintetizzatore"]),
-        (.fx, ["fx", "sfx", "riser", "impact", "sweep", "noise", "efecto", "effet", "effetto",
-               "efeito", "effekt"]),
-    ]
-    static let substringKeywords: [(Group, [String])] = [
-        (.vocals, ["ボーカル", "보컬", "人声", "人聲"]),
-        (.drums, ["ドラム", "드럼", "鼓"]),
-        (.orchestral, ["스트링", "弦乐", "弦樂", "バイオリン", "바이올린", "小提琴"]),
-        (.bass, ["ベース", "베이스", "贝斯", "貝斯", "低音"]),
-        (.guitars, ["ギター", "기타", "吉他"]),
-        (.keys, ["ピアノ", "피아노", "钢琴", "鋼琴", "オルガン", "오르간", "风琴", "風琴"]),
-        (.synths, ["シンセ", "신스", "合成器"]),
-        (.fx, ["効果音", "音效"]),
-    ]
+    /// Whole-token keywords for Latin-script names, substrings for CJK names. The words are track-name
+    /// vocabulary in the ten UI languages and live in `AXLocalePolicy` with every other localized literal.
+    static let tokenKeywords: [(Group, Set<String>)] = AXLocalePolicy.organizeTokenKeywords.compactMap { key, words in
+        Group(rawValue: key).map { ($0, words) }
+    }
+    static let substringKeywords: [(Group, [String])] = AXLocalePolicy.organizeSubstringKeywords.compactMap { key, words in
+        Group(rawValue: key).map { ($0, words) }
+    }
 
     static let strippedExtensions: Set<String> = ["wav", "aif", "aiff", "mp3", "caf", "flac", "m4a"]
 

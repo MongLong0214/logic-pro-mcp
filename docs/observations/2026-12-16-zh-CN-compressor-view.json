@@ -1,0 +1,47 @@
+{
+  "schema": 3,
+  "id": "2026-12-16-zh-CN-compressor-view",
+  "date": "2026-12-16",
+  "subject": "Localized Compressor View menu",
+  "question": "Which labels match at the intended menu depth and role?",
+  "verdict": "works",
+  "surface": "plugin.window",
+  "issues": [
+    904
+  ],
+  "host": {
+    "app": "Logic Pro",
+    "version": "13.0",
+    "build": "7801",
+    "locale": "zh-CN",
+    "os": "macOS 26.3 (25D125)"
+  },
+  "reverify": {
+    "kind": "script",
+    "command": "python3 Scripts/test_locale_policy_coverage.py PolicyCoverage.test_localized_compressor_view",
+    "expected": "The Compressor menu supplies one Controls and one Editor entry."
+  },
+  "depends": [
+    "Sources/LogicProMCP/Accessibility/AXLocalePolicy.swift:pluginWindowViewSwitcher",
+    "Sources/LogicProMCP/Accessibility/AXLocalePolicy.swift:pluginWindowControlsViewMenuItem",
+    "Sources/LogicProMCP/Accessibility/AXLocalePolicy.swift:pluginWindowEditorViewMenuItem"
+  ],
+  "method": "Verify the interface language on a disposable project. Observe the View button and child menu during a stock Compressor manifest read. Close without saving and restore the startup language.",
+  "observations": [
+    {"button_description": "显示", "menu_titles": ["控制", "编辑器"]}
+  ],
+  "conclusion": "The Compressor View button and its child menu identify the switcher and both choices in this locale.",
+  "limits": [
+    "Parameter enumeration returned readback_unavailable. The button and both menu entries were visible independently of the table.",
+    "Compressor identifies the editor by its stock plug-in label. The window path substitutes that label for the project-specific track title."
+  ],
+  "supersedes": null,
+  "canon": [
+    {"ref": "logic-canon://strings/Contents%2FFrameworks%2FMAToolKit.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/zh_CN/view#value", "value": "显示", "used_for": "Observed pluginWindowViewSwitcher in the Compressor View menu", "binding": {"kind": "record", "field": "observations"}},
+    {"ref": "logic-canon://strings/Contents%2FFrameworks%2FMAToolKit.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/zh_CN/PluginWindow_Controls#value", "value": "控制", "used_for": "Observed pluginWindowControlsViewMenuItem in the Compressor View menu", "binding": {"kind": "record", "field": "observations"}},
+    {"ref": "logic-canon://strings/Contents%2FFrameworks%2FMAToolKit.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/zh_CN/PluginWindow_Editor#value", "value": "编辑器", "used_for": "Observed pluginWindowEditorViewMenuItem in the Compressor View menu", "binding": {"kind": "record", "field": "observations"}}
+  ],
+  "evidence": [
+    "evidence/2026-12-16-zh-CN-compressor-view.json"
+  ]
+}

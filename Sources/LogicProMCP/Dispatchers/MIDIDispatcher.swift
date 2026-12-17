@@ -375,7 +375,7 @@ struct MIDIDispatcher: OperationTraceDispatching {
             return await finalizeTrace(result, traceID: traceID)
 
         default:
-            return Self.unhandledCommandResult(command, label: "MIDI")
+            return Self.unhandledCommandResult(command, label: AXLocalePolicy.mixerTypeFilterMIDI.canonical)
         }
     }
 
