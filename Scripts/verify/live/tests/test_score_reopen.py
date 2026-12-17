@@ -115,13 +115,14 @@ class DriverTests(unittest.TestCase):
 
     def test_replaced_or_unfocused_folder_field_never_confirms(self):
         job = self.job
-        job.press, job.modal_owner = Mock(), Mock()
+        job.press, job.modal_owner, job.hid_key = Mock(), Mock(), Mock()
         for field, focused in [(44, 1), (33, 0)]:
             job.one = Mock(return_value=field)
             job.value = lambda e, k: focused if k == "Focused" else str(job.root)
             with self.assertRaisesRegex(RuntimeError, "path field"):
                 job.confirm_path(11, 33, str(job.root))
         job.press.assert_not_called()
+        job.hid_key.assert_not_called()
 
     def test_patch_search_rechecks_lead_before_assignment(self):
         job = self.job
@@ -244,7 +245,7 @@ class DriverTests(unittest.TestCase):
             self.job.menu("select_all", window=50)
         self.job.press.assert_not_called()
 
-    def test_mute_presses_once_and_waits_for_both_readbacks(self):
+    def test_mute_clicks_once_and_waits_for_both_readbacks(self):
         job = self.job
         job.lanes = Mock(return_value={"bass": (1, 2)})
         job.tracks = Mock(return_value=50)
@@ -256,9 +257,8 @@ class DriverTests(unittest.TestCase):
         job.value = Mock(side_effect=[1, "Bass", 1, "Bass, 음소거"])
         with patch.object(live.time, "sleep"):
             job.mute("bass", True)
-        job.press.assert_called_once_with(3)
-        job.current.assert_called_once_with(50)
-        job.click.assert_not_called()
+        job.click.assert_called_once_with(50, 3)
+        job.press.assert_not_called()
         job.value.side_effect = [0, "Bass, 음소거"]
         with patch.object(live.time, "monotonic", side_effect=[0, 10]), self.assertRaises(TimeoutError):
             job.mute("bass", True)
@@ -990,6 +990,7 @@ class DriverTests(unittest.TestCase):
         job.one = lambda window, role, **kw: 44 if role == "TextField" else 55
         job.find = Mock(return_value=[])
         job.press, job.panel, job.close_project = Mock(), Mock(), Mock()
+        job.hid_key = Mock()
         job.saved = Mock(return_value=True)
         job.package_view = Mock(return_value=live.Window(22, "AXStandardWindow",
                                                           job.project.as_uri(), job.project))
@@ -999,11 +1000,12 @@ class DriverTests(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, "private_save"):
                 job.cleanup()
             job.press.assert_not_called()
+            job.hid_key.assert_not_called()
             job.panel.assert_not_called()
             job.close_project.assert_not_called()
         job.pending_save, attrs[44, "Value"] = (11, 22, 44), str(job.root)
         job.cleanup()
-        job.press.assert_called_once_with(44, "AXConfirm")
+        job.hid_key.assert_called_once_with(36)
         job.panel.assert_called_once_with(job.project, "저장", package=True)
         job.close_project.assert_called_once_with()
         self.assertIsNone(job.pending_save)
@@ -1065,6 +1067,41 @@ class DriverTests(unittest.TestCase):
         self.assertTrue(job.bounce_defaults)
         with self.assertRaisesRegex(RuntimeError, "unverified cleanup"):
             live.seal(self.root, {})
+
+    def test_failure_inside_file_panel_cancels_it_before_closing_the_project(self):
+        job = self.job
+        job.owned, job.policy, job.pending_panel = 22, "initial", 11
+        order = []
+        sheet_open = [True]
+        def find(root, role, name=None, ident=None, depth=10):
+            if ident == "GoToWindow":
+                return [66] if sheet_open[0] else []
+            return []
+        def press(target, action="AXPress"):
+            order.append(("press", target))
+        def key(code):
+            order.append(("key", code))
+            sheet_open[0] = False
+        job.find = find
+        job.one = lambda root, role, *a, ident=None, **kw: {"CancelButton": 88}[ident]
+        job.value = lambda w, k: "open-panel"
+        job.modal_owner, job.press, job.hid_key = Mock(), press, key
+        job.windows = Mock(side_effect=lambda: [22] if ("press", 88) in order else [11, 22])
+        job.close_project = Mock(side_effect=lambda: order.append("close"))
+        job.settings = Mock(side_effect=lambda **kw: order.append(("settings", kw)))
+        with patch.object(live.time, "sleep"):
+            job.cleanup()
+        self.assertEqual(order[:3], [("key", 53), ("press", 88), "close"])
+        self.assertIsNone(job.pending_panel)
+        self.assertEqual(json.loads((self.root / "cleanup.json").read_text())["residual"], [])
+
+        # A panel that is not this run's own stays open and blocks the receipt.
+        job.owned, job.pending_panel = 22, 11
+        job.modal_owner = Mock(side_effect=RuntimeError("modal owner changed"))
+        order.clear()
+        with self.assertRaisesRegex(RuntimeError, "file_panel"):
+            job.cleanup()
+        self.assertNotIn(("press", 88), order)
 
     def test_policy_readback_failure_blocks_receipt(self):
         job = self.job

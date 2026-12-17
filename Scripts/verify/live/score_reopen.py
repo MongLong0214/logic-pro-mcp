@@ -361,9 +361,10 @@ class Host:
         finally:
             self.ax.cf.CFRelease(desktop)
         self.current(w)
-        pid = self.host.processIdentifier()
+        # Logic ignores clicks posted to its pid on track-header controls.
+        # The hit tests above prove the element is topmost at this point.
         for event in events:
-            Quartz.CGEventPostToPid(pid, event)
+            Quartz.CGEventPost(Quartz.kCGHIDEventTap, event)
         time.sleep(0.35)
 
     def command_item(self, path, selector, position):
@@ -531,6 +532,10 @@ class Host:
     def destination(self, w, directory):
         where = self.one(w, "PopUpButton", ident="where popup")
         url = self.value(where, "URL")
+        if url is None:
+            # The open panel's location popup exposes only the folder name.
+            # Fixture folders have unique random names.
+            return self.value(where, "Value") == directory.name
         return isinstance(url, str) and url.startswith("file://") and document_path(url) == directory.resolve()
 
     def confirm_path(self, w, field, dest):
@@ -539,7 +544,18 @@ class Host:
               and self.value(field, "Value").rstrip("/") == dest and self.flag(field, "Focused"),
               "path field changed")
         self.modal_owner(w)
-        self.press(field, "AXConfirm")
+        self.hid_key(36)
+
+    def hid_key(self, code):
+        # The file panel's Go To sheet ignores AXConfirm, AXPress and keys
+        # posted to Logic's pid; it answers only the HID event stream (Return
+        # commits, Escape dismisses). Callers have just verified it in front.
+        events = [Quartz.CGEventCreateKeyboardEvent(None, code, down) for down in (True, False)]
+        check(all(event is not None for event in events), "key event")
+        self.active()
+        for event in events:
+            Quartz.CGEventPost(Quartz.kCGHIDEventTap, event)
+        time.sleep(0.12)
 
     def go_to_folder(self, w):
         self.modal_owner(w)
@@ -555,6 +571,7 @@ class Host:
     def panel(self, path, button, opening=False, package=False):
         ident = "open-panel" if opening else "save-panel"
         w = self.dialog(ident)
+        self.pending_panel = w
         self.modal_owner(w)
         time.sleep(0.35)
         if opening or not self.destination(w, path.parent):
@@ -597,6 +614,7 @@ class Host:
         check(self.destination(w, path.parent), "destination folder")
         self.press(ok)
         wait(lambda: all(not self.ax.same(w, other) for other in self.windows()), "panel closed")
+        self.pending_panel = None
         if not opening:
             wait(path.exists, "generated " + path.name, 120)
             check(not path.is_symlink() and path.resolve() == path, "output location")
@@ -619,6 +637,7 @@ class Qualification(Host):
         self.restores = 0
         self.pending_bounce = None
         self.pending_save = None
+        self.pending_panel = None
         self.validated = {}
         self.check_lane = check_lane
         super().__init__()
@@ -767,8 +786,11 @@ class Qualification(Host):
 
     def close_project(self, clean_only=False, *, recovering=False):
         w = self.tracks()
-        front = self.project_front()
-        check(front and self.ax.same(w, front), "only close the generated project")
+        # tracks() bound the front window to this run's own window and
+        # document, before or after the private save.
+        name = (unicodedata.normalize("NFC", document_path(self.document).stem)
+                if self.document else None)
+        check(name in (self.project.stem, None) or self.untitled(w), "only close the generated project")
         # Never carry changed defaults through the gap between projects.
         if self.bounce_defaults and not recovering:
             self.restore_output()
@@ -793,7 +815,7 @@ class Qualification(Host):
         if status is not True:
             check(not clean_only, "unexpected save prompt")
             texts = [self.value(t, "Value") or "" for t in self.find(status, "StaticText")]
-            check(any("‘" + self.project.stem + "’" in v and "저장" in v for v in texts),
+            check(any("‘" + (name or self.project.stem) + "’" in v and "저장" in v for v in texts),
                   "only discard the generated project")
             self.modal_owner(status)
             self.press(self.one(status, "Button", "저장하지 않음"))
@@ -841,8 +863,8 @@ class Qualification(Host):
         row, region = self.lanes()[lane]
         button = self.one(row, "CheckBox", korean("trackMuteButton"))
         if self.flag(button) != muted:
-            self.current(self.tracks())
-            self.press(button)
+            # Logic ignores AXPress on a track header's mute button.
+            self.click(self.tracks(), button)
 
         observed = {}
 
@@ -1179,6 +1201,21 @@ class Qualification(Host):
         wait(lambda: self.saved(self.owned), "saved state")
         self.pending_save = None
 
+    def recover_panel(self):
+        """Cancel this run's own file panel so its project can close."""
+        w = self.pending_panel
+        self.modal_owner(w)
+        check(self.value(w, "Identifier") in ("open-panel", "save-panel"), "file panel changed")
+        if self.find(w, "Sheet", ident="GoToWindow", depth=2):
+            self.modal_owner(w)
+            self.hid_key(53)
+            wait(lambda: not self.find(w, "Sheet", ident="GoToWindow", depth=2), "Go to Folder dismissed")
+        cancel = self.one(w, "Button", ident="CancelButton")
+        self.modal_owner(w)
+        self.press(cancel)
+        wait(lambda: all(not self.ax.same(w, other) for other in self.windows()), "file panel cancelled")
+        self.pending_panel = None
+
     def cleanup(self):
         # A competing test may have appeared during a panel operation. The
         # capture stays failed. Wait only for cleanup, using the original claim
@@ -1190,7 +1227,8 @@ class Qualification(Host):
                 return False
             return True
 
-        if self.pending_save or self.pending_bounce or self.owned or self.policy or self.open_pending:
+        if (self.pending_save or self.pending_panel or self.pending_bounce or self.owned
+                or self.policy or self.open_pending):
             wait(safe_to_restore, "exclusive access for cleanup", 30)
         residual = []
         failures = {}
@@ -1219,6 +1257,8 @@ class Qualification(Host):
 
         if self.pending_save is not None:
             attempt("private_save", self.recover_private_save)
+        elif self.pending_panel is not None:
+            attempt("file_panel", self.recover_panel)
         if self.pending_bounce is not None:
             attempt("bounce_dialog", self.recover_bounce)
         if self.open_pending:
