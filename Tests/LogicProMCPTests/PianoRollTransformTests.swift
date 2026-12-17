@@ -697,7 +697,7 @@ struct PianoRollTransformTests {
                 observedAfter: observed,
                 expected: independentExpected(region: plan.regionRef, notes: [expected, expected])
             ) == .mismatch(
-                unexpected: [unexpected]
+                unexpected: [unexpected], missing: [expected]
             )
         )
     }
@@ -725,6 +725,74 @@ struct PianoRollTransformTests {
         #expect(reason.contains("expected root shares the observed conversion pipeline"))
     }
 
+    @Test func invalidSourcesCannotJustifyTransformDifferences() throws {
+        let plan = try #require(makePlan())
+        let observed = snapshot(region: plan.regionRef, generation: plan.boundProjectEpoch + 1, notes: [])
+        for id in ["", observed.conversionPipelineID + " "] {
+            let expected = independentExpected(rootID: id, region: plan.regionRef, notes: plan.predictedAfter)
+            guard case .stateBUnverified(let reason) = verifyTransform(
+                plan: plan, observedAfter: observed, expected: expected
+            ) else { Issue.record("Invalid source identifier produced a transform mismatch"); continue }
+            #expect(reason.contains("expected root identifier"))
+        }
+        let unknown = MIDIRegionNoteSnapshot.makeCompleteForTesting(
+            regionReference: plan.regionRef, projectEpoch: plan.boundProjectEpoch + 1,
+            ppq: 480, notes: [], provenance: .none
+        )
+        guard case .stateBUnverified(let reason) = verifyTransform(
+            plan: plan, observedAfter: unknown,
+            expected: independentExpected(region: plan.regionRef, notes: plan.predictedAfter)
+        ) else { Issue.record("Missing observation provenance produced a transform mismatch"); return }
+        #expect(reason.contains("Event List"))
+    }
+
+    @Test func invalidChannelCannotJustifyATransformMismatch() throws {
+        let plan = try #require(makePlan())
+        let bad = note(pitch: 60, channel: 17)
+        for invalidObserved in [true, false] {
+            let observed = snapshot(
+                region: plan.regionRef, generation: plan.boundProjectEpoch + 1,
+                notes: invalidObserved ? [bad] : []
+            )
+            let expected = independentExpected(region: plan.regionRef, notes: invalidObserved ? [] : [bad])
+            guard case .stateBUnverified(let reason) = verifyTransform(
+                plan: plan, observedAfter: observed, expected: expected
+            ) else { Issue.record("Invalid channel must refuse comparison"); continue }
+            #expect(reason.contains("MIDI fields"))
+        }
+    }
+
+    @Test func invalidTimingOnEitherSideCannotJustifyATransformMismatch() throws {
+        let plan = try #require(makePlan())
+        let bad = note(pitch: 60, start: -1)
+        for invalidObserved in [true, false] {
+            let observed = snapshot(
+                region: plan.regionRef, generation: plan.boundProjectEpoch + 1,
+                notes: invalidObserved ? [bad] : []
+            )
+            let expected = independentExpected(region: plan.regionRef, notes: invalidObserved ? [] : [bad])
+            guard case .stateBUnverified(let reason) = verifyTransform(
+                plan: plan, observedAfter: observed, expected: expected
+            ) else { Issue.record("Invalid timing must refuse comparison"); continue }
+            #expect(reason.contains("invalid note timing"))
+        }
+    }
+
+    @Test func fractionalExpectedPositionCannotRoundIntoAnObservedMatch() throws {
+        let plan = try #require(makePlan())
+        let observed = snapshot(
+            region: plan.regionRef, generation: plan.boundProjectEpoch + 1,
+            notes: [note(pitch: 60, start: 1, duration: 120)]
+        )
+        let expected = independentExpected(
+            region: plan.regionRef, notes: [note(pitch: 60, start: 1, duration: 240)], ppq: 960
+        )
+        guard case .stateBUnverified(let reason) = verifyTransform(
+            plan: plan, observedAfter: observed, expected: expected
+        ) else { Issue.record("A half-tick offset must refuse comparison"); return }
+        #expect(reason.contains("fractional tick"))
+    }
+
     @Test func ppqSkewedBareSortedMatchIsRejected() throws {
         let plan = try #require(makePlan())
         let unscaled = note(pitch: 60, start: 120, duration: 120)
@@ -736,7 +804,7 @@ struct PianoRollTransformTests {
 
         // The two raw events are equal, so the former bare sorted comparison would
         // match. Their tick values differ after a 960→480 PPQ normalization.
-        guard case .mismatch(let unexpected) = verifyTransform(
+        guard case .mismatch(let unexpected, let missing) = verifyTransform(
             plan: plan,
             observedAfter: observed,
             expected: independentExpected(region: plan.regionRef, notes: [unscaled], ppq: 960)
@@ -745,6 +813,7 @@ struct PianoRollTransformTests {
             return
         }
         #expect(unexpected == [unscaled])
+        #expect(missing == [note(pitch: 60, start: 60, duration: 60)])
     }
 
     @Test func unprovenExpectedIsRejected() throws {
@@ -791,6 +860,50 @@ struct PianoRollTransformTests {
             return
         }
         #expect(reason.contains("expected proof content binding is invalid"))
+    }
+
+    @Test func transformMismatchDistinguishesMissingNotesAndMultiplicity() throws {
+        let plan = try #require(makePlan())
+        let observed = snapshot(region: plan.regionRef, generation: plan.boundProjectEpoch + 1, notes: [])
+        let first = note(pitch: 60)
+        let second = note(pitch: 62)
+        func compare(_ notes: [MIDINoteEvent]) -> TransformVerdict {
+            verifyTransform(
+                plan: plan, observedAfter: observed,
+                expected: independentExpected(region: plan.regionRef, notes: notes)
+            )
+        }
+        #expect(compare([first]) != compare([second]))
+        #expect(compare([first]) != compare([first, first]))
+        #expect(compare([first, first]) == .mismatch(unexpected: [], missing: [first, first]))
+    }
+
+    @Test func extraSimultaneousOccurrenceIsAnUnexpectedTransformNote() throws {
+        let plan = try #require(makePlan())
+        let event = note(pitch: 60, start: 120)
+        let observed = snapshot(
+            region: plan.regionRef, generation: plan.boundProjectEpoch + 1, notes: [event, event]
+        )
+        let verdict = verifyTransform(
+            plan: plan, observedAfter: observed,
+            expected: independentExpected(region: plan.regionRef, notes: [event])
+        )
+        #expect(verdict == .mismatch(unexpected: [event], missing: []))
+    }
+
+    @Test func overlappingTailEditIsUnexpectedAfterTransform() throws {
+        let plan = try #require(makePlan())
+        let original = note(pitch: 60, start: 0, duration: 240)
+        let edited = note(pitch: 60, start: 0, duration: 180)
+        let later = note(pitch: 60, start: 120, duration: 120)
+        let observed = snapshot(
+            region: plan.regionRef, generation: plan.boundProjectEpoch + 1, notes: [edited, later]
+        )
+        let verdict = verifyTransform(
+            plan: plan, observedAfter: observed,
+            expected: independentExpected(region: plan.regionRef, notes: [original, later])
+        )
+        #expect(verdict == .mismatch(unexpected: [edited], missing: [original]))
     }
 
     @Test func independentlySourcedCanonicalizedMatchReachesR1Refusal() throws {

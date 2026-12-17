@@ -76,7 +76,7 @@ _DIRECT = re.compile(
     rf"|\bAXLocalePolicy\s*\.\s*(?:{'|'.join(_MENU_TITLES)})"
     r"\s*\.\s*(?:containsAny|labels\s*\.\s*(?:contains|(?:first|last)(?:Index)?|filter))\s*[({]"
 )
-_LOOKUP = re.compile(r"\b(SemanticSelector|elementMatches|matches|findDescendant|findMenuItem|menuItem(?:Read)?)\s*\(")
+_LOOKUP = re.compile(r"\b(SemanticSelector|elementMatches(?:Result)?|matches|findDescendant|findMenuItem|menuItem(?:Read)?)\s*\(")
 # A role or path must qualify the lookup itself. Fields inside a metadata
 # dictionary or closure never count, even when their names happen to match.
 _MEMBER = r"(?!nil\b|none\b|false\b)[^\W\d]\w*(?:\s*\.\s*(?!none\b)\w+)*"
@@ -290,6 +290,24 @@ def source_problems(source, labels):
                 if role and args[0] == "$0" and re.search(
                         rf"AXHelpers\.findAllDescendants\(\s*of:\s*\w+,\s*role:\s*{role}\s+as\s+String,"
                         r"[^(){}]*\)\.filter\s*\{\s*AXLocalePolicy\.\s*$", code[:match.start()]):
+                    continue
+            elif match[1] == "elementMatchesResult":
+                # Same rule: $0 must be an element of a census filtered by the menu's AX role.
+                role = {"AXLocalePolicy.viewMenuBar": "kAXMenuButtonRole",
+                        "AXLocalePolicy.eventPositionAsTimeMenuItem": "kAXMenuItemRole"}.get(
+                            args[1] if len(args) > 1 else "")
+                loop = re.search(
+                    rf"for\s+{re.escape(args[0])}\s+in\s+(\w+)\.matches\s*\{{\s*"
+                    r"(?:guard\s+case\s+\.success\(let\s+\w+\)\s*=|switch)\s*AXLocalePolicy\.\s*$",
+                    code[:match.start()])
+                if role and loop and re.search(
+                        rf"case\s+\.success\(let\s+{loop[1]}\)\s*=\s*AXHelpers\.censusDescendantResult\("
+                        rf"\s*of:\s*\w+,\s*role:\s*{role}\s+as\s+String,", code[:loop.start()]):
+                    continue
+                # Or the element was already picked out of a role-filtered menu-item set.
+                if re.fullmatch(r"\w+", args[0]) and re.search(
+                        rf"\blet\s+{args[0]}\s*=\s*uniqueMenuTarget\([^(){{}}]*,\s*role:\s*kAXMenuItemRole\s+as\s+String,",
+                        code[:match.start()]):
                     continue
             elif lookup_is_scoped(match[1], args):
                 continue

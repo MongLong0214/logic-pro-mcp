@@ -52,7 +52,7 @@ enum MainEntrypoint {
                 "sliderValue": pair.value.sliderValue as Any,
                 "valueDescription": pair.value.valueDescription as Any,
             ]
-            if let groupSliderValues = pair.value.groupSliderValues {
+            if let groupSliderValues = pair.value.reportedGroupValues {
                 cell["groupSliderValues"] = groupSliderValues
             }
             out[pair.key.id] = cell

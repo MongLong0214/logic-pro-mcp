@@ -1,7 +1,8 @@
 enum TransformVerdict: Equatable, Sendable {
     case stateA
     case stateBUnverified(reason: String)
-    case mismatch(unexpected: [MIDINoteEvent])
+    /// Both lists use the observed PPQ and retain duplicate occurrences.
+    case mismatch(unexpected: [MIDINoteEvent], missing: [MIDINoteEvent])
 }
 
 func verifyTransform(
@@ -24,8 +25,8 @@ func verifyTransform(
     guard let independent = expected.independentPayload else {
         return .stateBUnverified(reason: "expected must carry a sealed independent provenance proof")
     }
-    guard independent.rootID != observedAfter.conversionPipelineID else {
-        return .stateBUnverified(reason: "expected root shares the observed conversion pipeline")
+    if let reason = observedAfter.comparisonSourceRefusal(expectedRootID: independent.rootID) {
+        return .stateBUnverified(reason: reason)
     }
     guard independent.region == observedAfter.regionReference else {
         return .stateBUnverified(reason: "expected proof is not bound to the observed region")
@@ -37,31 +38,31 @@ func verifyTransform(
         return .stateBUnverified(reason: "PPQ must be positive")
     }
 
-    let actual = canonicalize(observedAfter.notes, ppq: observedAfter.ppq)
+    guard observedAfter.notes.allSatisfy(hasValidMIDIFields),
+          independent.notes.allSatisfy(hasValidMIDIFields) else {
+        return .stateBUnverified(reason: "invalid MIDI fields")
+    }
+    guard observedAfter.notes.allSatisfy(hasValidComparisonTiming),
+          independent.notes.allSatisfy(hasValidComparisonTiming) else {
+        return .stateBUnverified(reason: "invalid note timing")
+    }
+    let actual = comparisonNotes(observedAfter.notes, ppq: observedAfter.ppq)
     guard let normalized = normalizePPQ(
         independent.notes,
         from: independent.ppq,
         to: observedAfter.ppq
     ) else {
-        return .stateBUnverified(reason: "PPQ normalization overflow")
+        return .stateBUnverified(reason: "PPQ normalization overflow or fractional tick")
     }
-    let wanted = canonicalize(normalized, ppq: observedAfter.ppq)
+    let wanted = comparisonNotes(normalized, ppq: observedAfter.ppq)
     guard actual != wanted else {
         return .stateBUnverified(
             reason: "R1 grants no positive match; independent positive verification is R2 live-ingestion"
         )
     }
 
-    var unmatched = wanted
-    var unexpected: [MIDINoteEvent] = []
-    for note in actual {
-        if let index = unmatched.firstIndex(of: note) {
-            unmatched.remove(at: index)
-        } else {
-            unexpected.append(note)
-        }
-    }
-    return .mismatch(unexpected: unexpected)
+    let delta = comparisonDelta(expected: wanted, actual: actual)
+    return .mismatch(unexpected: delta.added, missing: delta.removed)
 }
 
 func compensationNotes(plan: RegionTransformPlan) -> [MIDINoteEvent] {
