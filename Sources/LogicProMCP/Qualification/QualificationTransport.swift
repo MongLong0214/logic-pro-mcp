@@ -2200,9 +2200,8 @@ struct QualificationTransport: Sendable {
                         }
                         if responseFailure == nil, requestedMixerReads.contains(spec.id) {
                             let mixerInspectionID = nextID
-                            // This seed can navigate to establish physical track/strip association
-                            // custody, so it is deliberately one-shot. A second request after any
-                            // false refusal could repeat UI effects that the refusal failed to report.
+                            // Request a single passive census. Never retry a refusal that
+                            // could have omitted UI effects from its report.
                             nextID += 1
                             do {
                                 let inspection = try sessionInspectionSeedPayload(
@@ -6860,6 +6859,70 @@ struct QualificationTransport: Sendable {
     ]
     static let qualificationHostBuildFingerprint = "logic-pro-mcp-qualification-unverified"
 
+    /// Match the optional menu observations emitted by reportedSendSlots.
+    /// They are historical evidence, never parameters for a new read.
+    private static func validSendMenuEvidence(_ slot: [String: Any], state: SendSlotState) -> Bool {
+        if slot["checked_nonrouting_titles"] != nil || slot["nonrouting_source"] != nil {
+            guard state == .occupiedKnownDestination,
+                  let titles = slot["checked_nonrouting_titles"] as? [String], !titles.isEmpty,
+                  titles.allSatisfy(AccessibilityChannel.isNonRoutingSendTitle),
+                  slot["nonrouting_source"] as? String == "ax_send_menu_checkmark" else { return false }
+        }
+        if slot["mode"] != nil || slot["independent_pan"] != nil || slot["mode_source"] != nil {
+            guard state == .occupiedKnownDestination,
+                  let rawMode = slot["mode"] as? String, let mode = AccessibilityChannel.SendMode(rawValue: rawMode),
+                  let pan = slot["independent_pan"], JSONInspector.isBoolean(pan),
+                  slot["mode_source"] as? String == "ax_send_mode_menu_census" else { return false }
+            // When both reads survived, their checkmarks must describe one mode
+            // and the same Independent Pan setting. Other checks are unrelated.
+            if let titles = slot["checked_nonrouting_titles"] as? [String] {
+                typealias Mode = AccessibilityChannel.SendMode
+                guard titles.compactMap(Mode.fromMenuTitle) == [mode],
+                      titles.filter(Mode.isIndependentPanTitle).count == (pan as? Bool == true ? 1 : 0)
+                else { return false }
+            }
+        }
+        return true
+    }
+
+    /// A request-owned read can age out while references are issued. Only
+    /// presentation and population-end limitations leave individual rows usable.
+    private static func validMixerCoverage(_ section: [String: Any], witnesses: [String: Any]) -> Bool {
+        typealias Reason = SessionPopulationObservation.Reason
+        guard section["coverage"] as? String == "partial",
+              let reasons = section["reasons"] as? [String] else { return false }
+        let unread = [Reason.mixerFiltersUnread.rawValue]
+        guard let raw = witnesses["presentation"] else { return reasons == unread }
+        // The passive reader emits all filter keys, using null for an unread control.
+        guard let view = raw as? [String: Any], let mode = view["mode"],
+              mode is NSNull || ["all", "tracks", "single"].contains(mode as? String ?? ""),
+              let filters = view["type_filters"] as? [String: Any],
+              Set(filters.keys) == Set(SessionPopulationObservation.MixerPresentation().typeFilters.keys),
+              filters.values.allSatisfy({ $0 is NSNull || JSONInspector.isBoolean($0) }) else { return false }
+        guard let selected = mode as? String, let enabled = filters as? [String: Bool] else {
+            return reasons == unread
+        }
+        let countOnly = Reason.countIsTheOnlyEndWitness.rawValue
+        if selected == "all", enabled.values.allSatisfy({ $0 }) { return reasons == [countOnly] }
+        return reasons.count == 2 && reasons.contains(Reason.mixerPresentationFiltered.rawValue)
+            && reasons.contains(countOnly)
+    }
+
+    // A legacy display alone cannot supply an endpoint. When both forms are
+    // present, they must describe the same AX read, even on non-target strips.
+    private static func consistentSlotFields(
+        _ strip: [String: Any], slot: String, label: String
+    ) -> Bool {
+        let observation = strip[slot + "_observation"] as? [String: Any]
+        if let status = strip[slot + "_status"] {
+            guard let value = status as? String,
+                  value == (observation?["state"] as? String ?? "not_read") else { return false }
+        }
+        guard let observation, let display = strip[slot] else { return true }
+        guard let text = display as? String, let observed = observation[label] as? String else { return false }
+        return text.utf8.elementsEqual(observed.utf8)
+    }
+
     /// Read-only Mixer probes must address the exact physical sources the current server issued.
     /// Names and Arrange indices cannot substitute for a `mix_` reference: Aux and output strips
     /// have no safe Arrange ordinal, and duplicate names are ordinary. The resource's typed slot
@@ -6884,9 +6947,13 @@ struct QualificationTransport: Sendable {
               let sources = envelope["sources"] as? [String: Any],
               sources["strips"] as? String == "ax_request_read",
               let section = envelope["strips"] as? [String: Any],
-              let stripCoverage = section["coverage"] as? String,
-              ["complete", "partial"].contains(stripCoverage),
+              // Complete coverage requires a restored Select All census. This passive
+              // request cannot supply that evidence. Even partial rows must all arrive.
               let strips = section["rows"] as? [[String: Any]],
+              let witnesses = section["witnesses"] as? [String: Any],
+              validMixerCoverage(section, witnesses: witnesses),
+              let count = witnesses["count"], JSONInspector.integer(of: count) == strips.count,
+              witnesses["expected_count"] == nil, witnesses["population_end_source"] == nil,
               let effects = envelope["ui_effects"] as? [String: Any],
               let navigationPerformed = effects["navigation_performed"],
               JSONInspector.isBoolean(navigationPerformed),
@@ -6898,19 +6965,29 @@ struct QualificationTransport: Sendable {
             return nil
         }
         var params: [OperationID: [String: Any]] = [:]
-        for strip in strips {
-            guard let reference = strip["mixer_strip_ref"] as? String,
-                  reference.hasPrefix("mix_"), reference.count > 4 else { return nil }
+        var seen = Set<String>()
+        var fallbackOutput: String?
+        // The request reader enumerates every visible strip in order. Validate
+        // that order even for rows after the first usable physical reference.
+        for (index, strip) in strips.enumerated() {
+            guard let rawIndex = strip["strip_index"], JSONInspector.integer(of: rawIndex) == index,
+                  let reference = strip["mixer_strip_ref"] as? String,
+                  reference.hasPrefix("mix_"), reference.count > 4, seen.insert(reference).inserted,
+                  consistentSlotFields(strip, slot: "input", label: "source"),
+                  consistentSlotFields(strip, slot: "output", label: "destination") else { return nil }
 
             if let rawOutput = strip["output_observation"] {
                 guard let observation = rawOutput as? [String: Any],
                       let state = observation["state"] as? String else { return nil }
                 switch state {
                 case "observed_destination":
-                    guard let destination = observation["destination"] as? String else { return nil }
-                    if params[.mixerGetOutputVerified] == nil,
-                       OutputAssignment.observed(slotLabel: destination) != nil {
-                        params[.mixerGetOutputVerified] = ["target_ref": reference]
+                    guard let destination = observation["destination"] as? String, !destination.isEmpty else { return nil }
+                    if params[.mixerGetOutputVerified] == nil {
+                        if OutputAssignment.observed(slotLabel: destination) != nil {
+                            params[.mixerGetOutputVerified] = ["target_ref": reference]
+                        } else if fallbackOutput == nil, !destination.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                            fallbackOutput = reference
+                        }
                     }
                 case "no_slot", "unreadable":
                     guard observation["destination"] == nil
@@ -6924,7 +7001,7 @@ struct QualificationTransport: Sendable {
                       let state = observation["state"] as? String else { return nil }
                 switch state {
                 case "observed_source":
-                    guard let source = observation["source"] as? String else { return nil }
+                    guard let source = observation["source"] as? String, !source.isEmpty else { return nil }
                     if params[.mixerGetInputBusVerified] == nil,
                        InputAssignment.classifiedMenuTitle(source)?.busOutputAssignment != nil {
                         params[.mixerGetInputBusVerified] = ["target_ref": reference]
@@ -6938,27 +7015,52 @@ struct QualificationTransport: Sendable {
             }
             guard let rawSlots = strip["send_slots"] else { continue }
             guard let slots = rawSlots as? [[String: Any]] else { return nil }
-            for slot in slots {
-                guard let ordinal = slot["ordinal"] as? Int, ordinal >= 0,
-                      let state = slot["state"] as? String else { return nil }
-                guard [
-                    "observed_empty", "occupied_unknown_destination",
-                    "occupied_known_destination", "unreadable",
-                ].contains(state) else { return nil }
-                guard state == "occupied_unknown_destination"
-                        || state == "occupied_known_destination" else { continue }
-                if params[.mixerGetSendDestinationVerified] == nil {
-                    params[.mixerGetSendDestinationVerified] = [
-                        "target_ref": reference, "ordinal": ordinal,
-                    ]
+            // The reader appends every slot, including empty and unreadable entries.
+            // Partial strip coverage does not renumber or filter a strip's Send census.
+            for (position, slot) in slots.enumerated() {
+                guard let rawOrdinal = slot["ordinal"], let ordinal = JSONInspector.integer(of: rawOrdinal),
+                      ordinal == position,
+                      let rawState = slot["state"] as? String,
+                      let state = SendSlotState(rawValue: rawState),
+                      validSendMenuEvidence(slot, state: state) else { return nil }
+                // Validate the report before classifying a fixture gap. Only a checked
+                // occupied slot can carry an endpoint, and it never seeds the probe itself.
+                if state == .occupiedKnownDestination {
+                    guard slot["destination_source"] as? String == "ax_send_menu_checkmark",
+                          let token = slot["checked_destination"] as? String,
+                          let assignment = OutputAssignment(token: token),
+                          assignment != .noOutput, assignment.token == token else { return nil }
+                } else {
+                    guard slot["checked_destination"] == nil, slot["destination_source"] == nil else { return nil }
                 }
-                if let bypassed = slot["bypassed"], !(bypassed is Bool) { return nil }
-                if params[.mixerGetSendBypassVerified] == nil, slot["bypassed"] is Bool {
-                    params[.mixerGetSendBypassVerified] = [
-                        "target_ref": reference, "ordinal": ordinal,
-                    ]
+                switch state {
+                case .observedEmpty, .unreadable:
+                    guard slot["bypassed"] == nil, slot["destination_display"] == nil,
+                          slot["level_raw"] == nil, slot["level_description"] == nil else { return nil }
+                    continue
+                case .occupiedUnknownDestination, .occupiedKnownDestination:
+                    if let raw = slot["level_raw"], JSONInspector.number(of: raw)?.isFinite != true { return nil }
+                    if let label = slot["level_description"], !(label is String) { return nil }
+                    if let display = slot["destination_display"], !(display is String) { return nil }
+                }
+                let target: [String: Any] = ["target_ref": reference, "ordinal": ordinal]
+                if params[.mixerGetSendDestinationVerified] == nil {
+                    params[.mixerGetSendDestinationVerified] = target
+                }
+                guard let bypassed = slot["bypassed"] else { continue }
+                guard JSONInspector.isBoolean(bypassed) else { return nil }
+                if params[.mixerGetSendBypassVerified] == nil {
+                    // The assigned group exposes a checkbox. Prefer it over a legacy
+                    // occupancy-only slot, but leave menu verification to the reader.
+                    params[.mixerGetSendDestinationVerified] = target
+                    params[.mixerGetSendBypassVerified] = target
                 }
             }
+        }
+        // An observed label can identify a readable slot without proving
+        // its route. Only the physical reference goes to the independent read.
+        if params[.mixerGetOutputVerified] == nil, let fallbackOutput {
+            params[.mixerGetOutputVerified] = ["target_ref": fallbackOutput]
         }
         return params
     }
