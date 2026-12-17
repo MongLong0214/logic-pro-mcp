@@ -1069,9 +1069,9 @@ try:
     nav = (HERE.parent / "Scripts/observations/nav-census.py")
     src = nav.read_text(encoding="utf-8")
     old = 'ok, release = live_lock.take(f"nav-census {args.locale}")'
-    assert src.count(old) == 1 and src.count("return _drive(args, plan)") == 1
+    assert src.count(old) == 1 and src.count("return _run_navigation_plan(args, plan)") == 1
     (shadow / "Scripts/observations/nav-census.py").write_text(
-        src.replace(old, "ok, release = True, lambda: None").replace("return _drive(args, plan)", "return 99"), encoding="utf-8")
+        src.replace(old, "ok, release = True, lambda: None").replace("return _run_navigation_plan(args, plan)", "return 99"), encoding="utf-8")
     rc, out = tool(shadow, sys.executable, at(shadow, "nav-census.py"), "ja-JP", "--compare")
     case("MUTANT: nav-census.py without the lock goes on to drive Logic", rc == 99, (rc, out))
     lab = HERE.parent / "Scripts/observations/label-census.py"

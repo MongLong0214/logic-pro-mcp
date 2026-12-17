@@ -144,6 +144,42 @@ struct AXLocalePolicyTests {
         #expect(AXLocalePolicy.elementMatches(descriptionButton, AXLocalePolicy.cancelButton, runtime: runtime))
     }
 
+    @Test("Mixer Input and Output filters use their channel type descriptions")
+    func mixerFilterDescriptions() {
+        let builder = FakeAXRuntimeBuilder()
+        for (index, label) in ["Eingang", "Ausgang", "入力", "出力"].enumerated() {
+            let button = builder.element(40 + index)
+            builder.setAttribute(button, kAXRoleAttribute as String, kAXCheckBoxRole as String)
+            builder.setAttribute(button, kAXDescriptionAttribute as String, label)
+            let runtime = builder.makeAXRuntime()
+            let isInput = index.isMultiple(of: 2)
+            #expect(AXLocalePolicy.elementMatches(
+                button, AXLocalePolicy.mixerTypeFilterInput, runtime: runtime
+            ) == isInput)
+            #expect(AXLocalePolicy.elementMatches(
+                button, AXLocalePolicy.mixerTypeFilterOutput, runtime: runtime
+            ) != isInput)
+        }
+    }
+
+    @Test("Traditional Chinese plug-in View uses its own Editor title")
+    func pluginEditorUsesViewMenuTitle() {
+        let builder = FakeAXRuntimeBuilder()
+        let menu = builder.element(30)
+        let controls = addPolicyMenuItem(builder, 31, title: "控制")
+        let editor = addPolicyMenuItem(builder, 32, title: "編輯程式")
+        let unrelated = addPolicyMenuItem(builder, 33, title: "編輯器")
+        builder.setChildren(menu, [controls, unrelated, editor])
+        let runtime = builder.makeAXRuntime()
+        let match = AXLocalePolicy.findMenuItem(
+            under: menu, matching: AXLocalePolicy.pluginWindowEditorViewMenuItem, runtime: runtime
+        )
+        #expect(match == editor)
+        #expect(!AXLocalePolicy.elementMatches(
+            unrelated, AXLocalePolicy.pluginWindowEditorViewMenuItem, runtime: runtime
+        ))
+    }
+
     @Test("a matching localized menu item wins over another item's failed label read")
     func matchingMenuItemWinsOverUnrelatedLabelReadFailure() {
         let builder = FakeAXRuntimeBuilder()
@@ -753,18 +789,20 @@ struct AXLocalePolicyTests {
         #expect(!labels.contains("record enable"))
     }
 
-    /// The plugin Setting popup value label set is matched VERBATIM
-    /// (case-sensitive substring) at the call site. Pin EN+KO tokens and order.
-    @Test("setting popup value labels are verbatim and ordered")
+    @Test("default popup values match verbatim in every shipped language")
     func settingPopupValueLabels() {
-        let labels = AXLocalePolicy.settingPopupValue.labels
-        #expect(labels == ["Preset", "프리셋", "Default", "기본"])
-        #expect(labels.contains(where: { "#0 Preset 1".contains($0) }))
-        #expect(labels.contains(where: { "프리셋 없음".contains($0) }))
-        #expect(labels.contains(where: { "Default Setting".contains($0) }))
-        #expect(labels.contains(where: { "기본 설정".contains($0) }))
-        // Case-sensitive substring: lowercased English must not match.
-        #expect(!labels.contains(where: { "preset".contains($0) }))
+        let matches = AXLocalePolicy.matchesSettingPopupValue
+        let defaults = ["Default Preset", "기본 프리셋", "デフォルトプリセット", "Standard-Preset", "Preajuste por omisión", "Préréglage par défaut", "Preset di default", "Pré-ajuste Padrão", "默认预置", "預設組"]
+        #expect(Set(AXLocalePolicy.settingPopupValue.labels) == Set(defaults))
+        for value in defaults {
+            #expect(matches(value))
+        }
+        #expect(!matches("user / Préréglage par défaut"))
+        #expect(matches("#0 Preset 1"))
+        #expect(matches("프리셋 없음"))
+        #expect(matches("Default Setting"))
+        #expect(matches("기본 설정"))
+        #expect(!matches("preset"))
     }
 }
 

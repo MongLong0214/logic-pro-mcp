@@ -453,10 +453,10 @@ extension AccessibilityChannel {
             let bars = try AXHelpers.childrenResult(bar, runtime: runtime.ax).get()
             guard bars.count <= 64 else { return refused("Menu bar census exceeded its bound.") }
             let navigation = try bars.filter {
-                try string($0, kAXRoleAttribute as String) == kAXMenuBarItemRole as String
-                    && AXLocalePolicy.navigateMenuBar.matches(
-                        try string($0, kAXTitleAttribute as String), mode: .exact
-                    )
+                try AXLocalePolicy.matchesMenuBarItem(
+                    AXLocalePolicy.navigateMenuBar, role: string($0, kAXRoleAttribute as String),
+                    title: string($0, kAXTitleAttribute as String)
+                )
             }
             guard navigation.count == 1 else { return refused("Navigate menu was not unique.") }
             // Retain the existing lookup's exact leaf, then prove uniqueness in

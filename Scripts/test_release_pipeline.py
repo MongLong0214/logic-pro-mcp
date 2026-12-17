@@ -611,6 +611,48 @@ class World:
 
 
 class LandTests(unittest.TestCase):
+    def test_attempt_five_reuses_only_a_verified_pass_before_logic_setup(self):
+        import ci_native_proof as proof
+        from test_ci_native_proof import IMAGE, at, fixture, successful, write
+        for change in ("same", "merge", "digest", "image", "failure", "other run", "middle gap"):
+            with self.subTest(change=change), tempfile.TemporaryDirectory() as tmp:
+                world = World(self, [(0, "live")])
+                world.ci.update(run_attempt=5, id=8 if change == "other run" else 7)
+                data = fixture("m" * 40, world.head, world.main, "0" * 64)
+                page = data["jobs"][0]
+                capacity = [job.copy() for job in page["jobs"] if job["run_attempt"] == 1]
+                successful(data)
+                data["run"].update(run_attempt=5, run_started_at=at(50))
+                page["jobs"] = [job for job in page["jobs"] if job["run_attempt"] == 1]
+                for number, minute in ((2, 36), (3, 40), (4, 44)):
+                    data[f"attempt-{number}"] = dict(data["attempt-1"], run_attempt=number, conclusion="failure",
+                                                     run_started_at=at(minute), updated_at=at(minute + 3))
+                    page["jobs"].extend(dict(job, run_attempt=number) for job in capacity)
+                page["total_count"] = len(page["jobs"])
+                if change == "middle gap":
+                    data["attempt-3"]["conclusion"] = "cancelled"
+                if change == "digest":
+                    data["artifact"]["digest"] = "sha256:" + "1" * 64
+                if change == "failure":
+                    data["statuses"][0]["state"] = data["combined"]["statuses"][0]["state"] = "failure"
+                if change == "merge":
+                    P.merge_ref_for.return_value = "n" * 40
+                write(Path(tmp), data)
+                def qualify(ctx_, merge, rid, trusted, candidate, *, reuse_attempt=None):
+                    if not reuse_attempt:
+                        return world.run_native(ctx_, merge, rid, trusted, candidate)
+                    self.assertEqual(reuse_attempt, 5)
+                    try:
+                        proof.check(Path(tmp), merge, rid, reuse_attempt,
+                                    IMAGE if change != "image" else [*IMAGE[:-1], 99])
+                    except ValueError as exc:
+                        return 76, str(exc)
+                    return 0, "reissued"
+                with mock.patch.object(P, "run_native", qualify):
+                    self.assertEqual(P.land(ctx(), 7)[0], "done")
+                self.assertEqual(len(world.native_calls), int(change != "same"))
+                self.assertEqual(P.prepare_logic.call_count, int(change != "same"))
+
     def test_land_stops_when_update_branch_fails(self):
         world = World(self, [], update_ok=False, has_main=False)
         with self.assertRaises(P.Stop) as caught:
@@ -679,11 +721,26 @@ class LandTests(unittest.TestCase):
         self.assertEqual((len(world.native_calls), world.merges()), (3, []))
         self.assertIn("three times", caught.exception.detail)
 
-    def test_a_run_that_already_succeeded_is_reused_without_calling_native(self):
-        world = World(self, [], ci_status="completed", ci_conclusion="success")
-        world.detail = lambda w: {"status": "completed", "conclusion": "success", "jobs": []}
-        status, _ = P.land(ctx(), 7)
-        self.assertEqual((status, world.native_calls, len(world.merges())), ("done", [], 1))
+    def test_completed_retry_requires_read_only_verification_and_matching_tree(self):
+        for code, tree in ((0, "tree"), (76, "tree"), (0, "other")):
+            with self.subTest(code=code, tree=tree):
+                world = World(self, [], ci_status="completed", ci_conclusion="success")
+                world.ci["run_attempt"] = 5
+                world.tree_of_merge = tree
+                world.detail = lambda w: {"status": "completed", "conclusion": "success", "jobs": [
+                    {"name": "native-logic-e2e", "status": "completed", "conclusion": "success"}]}
+                with mock.patch.object(P, "run_native", return_value=(code, "")) as verify:
+                    if code or tree != "tree":
+                        with self.assertRaises(P.Stop) as caught:
+                            P.land(ctx(), 7)
+                        self.assertIn("receipt verification" if code else "merged-tree-differs", caught.exception.detail)
+                    else:
+                        self.assertEqual(P.land(ctx(), 7)[0], "done")
+                    verify.assert_called_once()
+                    self.assertEqual(verify.call_args.args[1:3], ("m" * 40, 9))
+                    self.assertEqual(verify.call_args.kwargs, {"verify_attempt": 5})
+                    P.prepare_logic.assert_not_called()
+                    self.assertEqual(len(world.merges()), int(code == 0))
 
     def test_main_moving_in_the_merge_race_is_reported_not_called_done(self):
         world = World(self, [(0, "ok")])
@@ -699,11 +756,32 @@ class LandTests(unittest.TestCase):
             P.land(ctx(), 7)
         self.assertIn("merged-tree-differs", caught.exception.detail)
 
-    def test_a_run_that_finishes_during_the_wait_is_reused_without_calling_native(self):
+    def test_a_run_that_finishes_during_the_wait_requires_verification(self):
         world = World(self, [])
         world.detail = lambda w: {"status": "completed", "conclusion": "success", "jobs": []}
-        status, _ = P.land(ctx(), 7)
-        self.assertEqual((status, world.native_calls), ("done", []))
+        with mock.patch.object(P, "run_native", return_value=(0, "")) as verify:
+            self.assertEqual(P.land(ctx(), 7)[0], "done")
+            self.assertEqual(verify.call_args.kwargs, {"verify_attempt": 1})
+
+    def test_completed_source_smoke_skips_native_verification(self):
+        for native in ([], [{"name": "native-logic-e2e", "status": "completed", "conclusion": "skipped"}]):
+            with self.subTest(native=native):
+                world = World(self, [], ci_status="completed", ci_conclusion="success")
+                world.detail = lambda w: {"status": "completed", "conclusion": "success", "jobs": native + [
+                    {"name": "source-smoke", "status": "completed", "conclusion": "success"}]}
+                with mock.patch.object(P, "run_native", return_value=(0, "")) as verify:
+                    self.assertEqual(P.land(ctx(), 7)[0], "done")
+                    verify.assert_not_called()
+
+    def test_whole_job_exemption_requires_successful_smoke_verdict(self):
+        skipped = {"name": "native-logic-e2e", "status": "completed", "conclusion": "skipped",
+                   "steps": [{"name": "Require successful exact-artifact", "conclusion": "skipped"}]}
+        for verdict in ({"name": "build", "conclusion": "success"},
+                        {"name": "source-smoke", "conclusion": "skipped"}):
+            for native in ([], [skipped]):
+                detail = {"status": "completed", "conclusion": "success", "jobs": native + [verdict]}
+                with self.subTest(detail=detail):
+                    self.assertNotEqual(P.native_state(detail), "exempt")
 
     def test_a_run_exempt_from_native_by_affirmative_evidence_does_not_call_the_wrapper(self):
         world = World(self, [])
@@ -1159,15 +1237,14 @@ class FixtureOwnershipTests(unittest.TestCase):
     def test_a_held_qualification_resumes_in_a_fresh_process(self):
         status, detail = self.qualify(cp(3, "", "HELD: review open"))
         self.assertEqual(status, "held", detail)
-        held = Path(self.front)  # the held run leaves its copy open and frontmost
+        held = Path(json.loads(P.fixture_record().read_text())["path"])
+        self.assertIsNone(self.front, "the held run closes its own copy before releasing Logic")
+        self.assertTrue(held.exists())
         mark = len(self.calls)
         status, detail = self.qualify()
         self.assertEqual(status, "done", detail)
-        closes = [c for c in self.calls[mark:] if c[0] == "osascript"]
-        self.assertEqual(len(closes), 1)
-        self.assertIn(f'"{held}"', closes[0][2])
         self.assertFalse(held.exists())
-        self.assertNotEqual(Path(self.front), held)
+        self.assertIsNone(self.front, "the finished run closes its copy too")
         self.assertEqual(self.calls[mark:].count(["fixture-focus"]), 1)
 
 
@@ -1659,6 +1736,70 @@ class DocsTests(unittest.TestCase):
         self.assertNotIn("not yet published", out)
         self.assertIn("`v1.3.0` is the current published stable. The Formula and `server.json` name it", out)
 
+
+
+class LandPrWaitTests(unittest.TestCase):
+    """land-pr on a pull request whose CI is already the full run must not wait for that run to end:
+    its native job waits for the status `land` posts."""
+
+    def run_land_pr(self, jobs, status="in_progress"):
+        detail = {"id": 7, "status": status, "jobs": jobs}
+        calls = []
+        with mock.patch.object(P, "pr_view", return_value={"state": "OPEN", "headRefOid": "a" * 40}), \
+             mock.patch.object(P, "gh", side_effect=lambda args, **k: calls.append(args) or ""), \
+             mock.patch.object(P, "newest_pr_run", return_value={"id": 7}), \
+             mock.patch.object(P, "run_detail", return_value=detail), \
+             mock.patch.object(P, "sleep"), \
+             mock.patch.object(P, "land", return_value=("landed", "ok")) as land:
+            P.land_pr(1869)
+        return calls, land
+
+    def test_full_run_in_progress_lands_without_waiting(self):
+        calls, land = self.run_land_pr([
+            {"name": "build", "status": "queued", "conclusion": None},
+            {"name": "native-logic-e2e", "status": "in_progress", "conclusion": None}])
+        land.assert_called_once()
+        self.assertFalse(any(args[:2] == ["run", "rerun"] for args in calls))
+
+    def test_rerun_attempt_without_source_smoke_lands_without_waiting(self):
+        calls, land = self.run_land_pr([
+            {"name": "test-build", "status": "completed", "conclusion": "success"},
+            {"name": "native-logic-e2e", "status": "in_progress", "conclusion": None}])
+        land.assert_called_once()
+        self.assertFalse(any(args[:2] == ["run", "rerun"] for args in calls))
+
+    def test_finished_smoke_run_is_rerun(self):
+        calls, land = self.run_land_pr([
+            {"name": "source-smoke", "status": "completed", "conclusion": "success"}], status="completed")
+        land.assert_called_once()
+        self.assertTrue(any(args[:2] == ["run", "rerun"] for args in calls))
+
+    def test_smoke_rerun_by_someone_else_mid_wait_does_not_deadlock(self):
+        smoke_running = {"id": 7, "status": "in_progress", "jobs": [
+            {"name": "linux-listing", "status": "completed", "conclusion": "success"},
+            {"name": "source-smoke", "status": "completed", "conclusion": "success"},
+            {"name": "release-build", "status": "in_progress", "conclusion": None}]}
+        rerun_full = {"id": 7, "status": "in_progress", "jobs": [
+            {"name": "build", "status": "queued", "conclusion": None},
+            {"name": "native-logic-e2e", "status": "in_progress", "conclusion": None}]}
+        calls = []
+        with mock.patch.object(P, "pr_view", return_value={"state": "OPEN", "headRefOid": "a" * 40}), \
+             mock.patch.object(P, "gh", side_effect=lambda args, **k: calls.append(args) or ""), \
+             mock.patch.object(P, "newest_pr_run", return_value={"id": 7}), \
+             mock.patch.object(P, "run_detail", side_effect=[smoke_running, rerun_full]), \
+             mock.patch.object(P, "sleep"), \
+             mock.patch.object(P, "land", return_value=("landed", "ok")) as land:
+            P.land_pr(1869)
+        land.assert_called_once()
+        self.assertFalse(any(args[:2] == ["run", "rerun"] for args in calls))
+
+    def test_full_attempt_completed_between_waits_is_not_rerun(self):
+        calls, land = self.run_land_pr([
+            {"name": "build", "status": "completed", "conclusion": "success"},
+            {"name": "source-smoke", "status": "completed", "conclusion": "success"},
+            {"name": "native-logic-e2e", "status": "completed", "conclusion": "success"}], status="completed")
+        land.assert_called_once()
+        self.assertFalse(any(args[:2] == ["run", "rerun"] for args in calls))
 
 if __name__ == "__main__":
     unittest.main()

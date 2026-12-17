@@ -1291,7 +1291,7 @@ enum StockPluginCatalog {
     private static let spaceDesignerParameters = controlsViewReads([
         ("load_ir", "Load IR", "Load IR:", "AXPopUpButton"),
         ("predelay", "Predelay", "Predelay:", "AXSlider"),
-        ("length", "Length", "Length:", "AXSlider"),
+        ("length", AXLocalePolicy.eventListColumnLength.canonical, "Length:", "AXSlider"),
         ("dry_output", "Dry Output", "Output Dry:", "AXSlider"),
         ("wet_output", "Wet Output", "Output Wet:", "AXSlider"),
     ], observedAt: "2026-12-14", evidence: "Space Designer Controls view on a mono-to-stereo insert under the Korean UI.")
@@ -1383,11 +1383,11 @@ enum StockPluginCatalog {
     //   value: Dry
     // logic-canon://madsp/Tape%20Delay/-/21#name
     //   value: Wet
-    // Delay Time is a single slider and is not read here:
+    // Delay Time uses the single-slider reader, as the Stereo Delay delay times do:
     // logic-canon://madsp/Tape%20Delay/-/23#name
     //   value: Delay Time
     private static let tapeDelayParameters = controlsViewReads([
-        ("note", "Note", "Note:", "AXPopUpButton"),
+        ("note", AXLocalePolicy.pluginNoteTitle, "Note:", "AXPopUpButton"),
         ("feedback", "Feedback", "Feedback:", "AXSlider"),
         ("low_cut", "Low Cut", "Low Cut:", "AXSlider"),
         ("high_cut", "High Cut", "High Cut:", "AXSlider"),
@@ -1395,7 +1395,26 @@ enum StockPluginCatalog {
         ("flutter_intensity", "Flutter Intensity", "Flutter Intensity:", "AXSlider"),
         ("dry", "Dry", "Dry:", "AXSlider"),
         ("wet", "Wet", "Wet:", "AXSlider"),
-    ], evidence: "Tape Delay Controls view: Note popup 1/4; slider rows carry a display slider, a raw slider and an indicator")
+    ], evidence: "Tape Delay Controls view: Note popup 1/4; slider rows carry a display slider, a raw slider and an indicator") + [
+        StockPluginParameterMetadata(
+            id: "delay_time", displayName: "Delay Time", unit: "raw_ax_value",
+            valueRange: nil, writeMethod: nil, readbackMethod: "ax_controls_view_single_slider_display",
+            controlsViewRowLabel: "Delay Time:", controlsViewControlRole: "AXSlider",
+            availabilityState: .observed,
+            provenance: .observed(method: "controls_view_read_only_observation",
+                observedAt: "2026-12-15", logicVersion: "\(AXLocalePolicy.currentLogicVersion) (\(AXLocalePolicy.currentLogicBuild))",
+                locale: "ko-KR", evidence: ["Tape Delay Controls view, Delay Time: one AXSlider"])),
+        // Tempo Sync is a one-hot radio pair, Free/Sync, read from its current selection only.
+        StockPluginParameterMetadata(
+            id: "tempo_sync", displayName: "Tempo Sync", unit: "boolean",
+            valueRange: nil, writeMethod: nil, readbackMethod: "ax_controls_view_radio_pair",
+            readbackOffTitle: "Free", readbackOnTitle: "Sync",
+            controlsViewRowLabel: "Tempo Sync:", controlsViewControlRole: "AXRadioButton",
+            availabilityState: .observed,
+            provenance: .observed(method: "controls_view_radio_pair_read_only_observation",
+                observedAt: "2026-12-15", logicVersion: "\(AXLocalePolicy.currentLogicVersion) (\(AXLocalePolicy.currentLogicBuild))",
+                locale: "ko-KR", evidence: ["Tape Delay Controls view, Tempo Sync: radio pair Free, Sync; AXValue 0/1"])),
+    ]
 
     // Overdrive row names:
     // logic-canon://madsp/Overdrive/-/1#name
@@ -1407,7 +1426,7 @@ enum StockPluginCatalog {
     private static let overdriveParameters = controlsViewReads([
         ("drive", "Drive", "Drive:", "AXSlider"),
         ("tone", "Tone", "Tone:", "AXSlider"),
-        ("output", "Output", "Output:", "AXSlider"),
+        ("output", AXLocalePolicy.mixerTypeFilterOutput.canonical, "Output:", "AXSlider"),
     ], evidence: "Overdrive Controls view: Drive, Tone, Output slider rows")
 
     // logic-canon://madsp/ChromaVerb/-/3#name
@@ -1458,7 +1477,7 @@ enum StockPluginCatalog {
         ("phase_invert_left", "Phase Invert Left", "Phase Left:", "Norm", "Inv"),
         ("phase_invert_right", "Phase Invert Right", "Phase Right:", "Norm", "Inv"),
         ("swap_lr", "Swap L/R", "Swap L/R:", "Norm", "Swap"),
-        ("mono", "Mono", "Make Mono:", "Stereo", "Mono"),
+        ("mono", AXLocalePolicy.pluginFormatMono.canonical, "Make Mono:", AXLocalePolicy.pluginFormatStereo.canonical, AXLocalePolicy.pluginFormatMono.canonical),
     ].map { id, name, row, off, on in
         StockPluginParameterMetadata(id: id, displayName: name, unit: "boolean",
             valueRange: nil, writeMethod: nil, readbackMethod: "ax_controls_view_radio_pair",
@@ -1989,7 +2008,26 @@ enum StockPluginCatalog {
                 ]
             )
         ),
-    ]
+    ] + [
+        ("limiter_threshold", "Limiter Threshold"),
+        ("input_gain", "Input Gain"),
+        ("output_gain", "Output Gain"),
+    ].map { key, label in
+        StockPluginParameterMetadata(
+            id: key, displayName: label, unit: "raw_ax_value", valueRange: nil, writeMethod: nil,
+            readbackMethod: "ax_controls_view_slider_display", controlsViewRowLabel: label,
+            controlsViewControlRole: "AXSlider", controlsViewActuationState: .unmeasured,
+            availabilityState: .observed,
+            provenance: .observed(
+                method: "controls_view_ax_row_observation", observedAt: "2026-12-12T23:00:12Z",
+                logicVersion: nil, locale: "ko-KR",
+                evidence: [
+                    "Mono Platinum Digital Controls row \(label): two AXSliders in Korean and English",
+                    "Row identity only. No write, range or raw-to-display conversion measured.",
+                ]
+            )
+        )
+    }
 
     /// Curated stock catalog seeds. Display names double as probe keys for the
     /// factory settings folders, so they must match Logic's folder spelling
@@ -2070,10 +2108,10 @@ enum StockPluginCatalog {
         fx("pitch_shifter", "Pitch Shifter", "Pitch"),
         fx("vocal_transformer", "Vocal Transformer", "Pitch"),
         // Utility
-        fx("gain", "Gain", "Utility", type: .utility, write: .insertOnly, parameters: gainParameters,
+        fx("gain", "Gain", AXLocalePolicy.pluginMenuUtility.canonical, type: .utility, write: .insertOnly, parameters: gainParameters,
            notes: ["insert path is a hint unless live Logic evidence upgrades this entry"]),
-        fx("io", "I/O", "Utility", type: .utility, notes: ["external hardware insert utility"]),
-        fx("test_oscillator", "Test Oscillator", "Utility", type: .utility),
+        fx("io", "I/O", AXLocalePolicy.pluginMenuUtility.canonical, type: .utility, notes: ["external hardware insert utility"]),
+        fx("test_oscillator", "Test Oscillator", AXLocalePolicy.pluginMenuUtility.canonical, type: .utility),
         // Metering
         fx("correlation_meter", "Correlation Meter", "Metering", type: .metering),
         fx("level_meter", "Level Meter", "Metering", type: .metering),
@@ -2104,8 +2142,8 @@ enum StockPluginCatalog {
         inst("es1", "ES1", "Synthesizer"),
         inst("es2", "ES2", "Synthesizer"),
         inst("evoc_20_polysynth", "EVOC 20 PolySynth", "Synthesizer"),
-        inst("external_instrument", "External Instrument", "Utility"),
-        inst("playback", "Playback", "Utility", notes: ["availability varies by Logic version"]),
+        inst("external_instrument", "External Instrument", AXLocalePolicy.pluginMenuUtility.canonical),
+        inst("playback", "Playback", AXLocalePolicy.pluginMenuUtility.canonical, notes: ["availability varies by Logic version"]),
         inst("quick_sampler", "Quick Sampler", "Sampler"),
         inst("retro_synth", "Retro Synth", "Synthesizer"),
         inst("sample_alchemy", "Sample Alchemy", "Sampler"),

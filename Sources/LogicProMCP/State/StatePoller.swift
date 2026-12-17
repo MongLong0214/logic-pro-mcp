@@ -1020,7 +1020,7 @@ actor StatePoller {
             tracksReady = PollOutcome(readable: true, applied: applied)
         } else {
             tracksReady = await poll(
-                operation: "track.get_tracks", label: "Track",
+                operation: "track.get_tracks", label: AXLocalePolicy.trackMenuBar.canonical,
                 section: .tracks,
                 axChannel: axChannel, cache: cache, as: [TrackState].self
             ) { cache, tracks, observed in
@@ -1102,7 +1102,7 @@ actor StatePoller {
             } else { mixerReady = PollOutcome(readable: false, applied: false) }
         } else {
             mixerReady = await poll(
-                operation: "mixer.get_state", label: "Mixer", section: .mixer,
+                operation: "mixer.get_state", label: AXLocalePolicy.controlBarMixerToggle.canonical, section: .mixer,
                 axChannel: axChannel, cache: cache, as: [ChannelStripState].self
             ) { cache, strips, observed in
                 await cache.updateChannelStrips(strips, ifCurrent: observed)

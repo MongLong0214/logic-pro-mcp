@@ -286,8 +286,7 @@ extension AccessibilityChannel {
             var sliders: [AXUIElement] = []
             var browsers: [AXUIElement] = []
             let census: AXHelpers.Census
-            switch AXHelpers.censusDescendantResult(of: window, role: kAXScrollBarRole as String,
-                maxDepth: 32, runtime: ax, requiresCompleteTraversal: true, batchingRoleAndChildren: true,
+            switch AXLogicProElements.viewportScrollBarCensus(of: window, runtime: ax,
                 permittingRead: { (try? SessionPopulationObservation.requireOwnedAcquisition()) != nil },
                 observingRole: { element, role in
                     if role == kAXSliderRole as String { sliders.append(element) }

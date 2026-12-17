@@ -349,21 +349,30 @@ def _product_routing(body: dict, rows: dict) -> dict:
     if not isinstance(strips, list) or not strips:
         raise Unreadable("routing_slots: logic://mixer has no strip array")
     inputs, outputs, send_counts, occupied = [], [], [], []
-    occupied_states = {"occupied_unknown_destination", "occupied_known_destination"}
+    states_allowed = {"observed_empty", "occupied_unknown_destination", "occupied_known_destination"}
     for index, strip in enumerate(strips):
-        if not isinstance(strip, dict) or strip.get("trackIndex") != index:
+        if (not isinstance(strip, dict) or type(strip.get("trackIndex")) is not int
+                or strip["trackIndex"] != index):
             raise Unreadable(f"routing_slots: logic://mixer strip {index} has no matching trackIndex")
         slots = strip.get("send_slots")
         if not isinstance(slots, list):
             raise Unreadable(f"routing_slots: logic://mixer strip {index} has no send_slots array")
         states = []
         for ordinal, slot in enumerate(slots):
-            if (not isinstance(slot, dict) or slot.get("ordinal") != ordinal
-                    or slot.get("state") not in occupied_states | {"observed_empty"}):
+            if (not isinstance(slot, dict) or type(slot.get("ordinal")) is not int
+                    or slot["ordinal"] != ordinal or not isinstance(slot.get("state"), str)
+                    or slot.get("state") not in states_allowed):
                 raise Unreadable(f"routing_slots: logic://mixer strip {index} has an unreadable send slot")
+            # A raw AX poll has no checked menu witness. A display can accompany occupancy
+            # without establishing an endpoint, even when the graph contains no Send edge.
+            if (slot["state"] == "occupied_known_destination"
+                    or slot.get("checked_destination") is not None
+                    or slot.get("destination_source") is not None):
+                raise Unreadable(
+                    f"routing_slots: strip {index} Send {ordinal} claims a destination witness")
             states.append(slot["state"])
         send_counts.append(len(slots))
-        if any(state in occupied_states for state in states):
+        if "occupied_unknown_destination" in states:
             occupied.append(index)
         input_label = strip.get("input")
         input_observation = strip.get("input_observation")
@@ -452,7 +461,13 @@ def routing_slots(ctx: dict) -> str:
     if before_fetched is not None and after_fetched <= before_fetched:
         raise Unreadable("routing_slots: refresh_cache did not advance the Mixer fetched_at timestamp "
                          f"(before sha256 {before_sha}, after sha256 {mixer_sha})")
-    if product_routing != independent:
+    # The compact fixture fingerprint records only strip totals. Compare the validated
+    # ordered slots too, before discarding their positions from the probe result.
+    ax_slots = [[slot["occupied"] for slot in strip["sends"]]
+                for strip in run["observation"]["strips"]]
+    product_slots = [[slot["state"] != "observed_empty" for slot in strip["send_slots"]]
+                     for strip in product_body["strips"]]
+    if product_routing != independent or product_slots != ax_slots:
         raise Unreadable("routing_slots: fresh product Mixer topology differs from the independent "
                          f"AX walk (logic://mixer sha256 {mixer_sha})")
     if send_edges:

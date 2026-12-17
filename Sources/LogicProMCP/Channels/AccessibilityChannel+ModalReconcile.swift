@@ -957,7 +957,7 @@ extension AccessibilityChannel {
         // unrecognized KO sheet remains fail-closed; no keyboard fallback is sent.
         let deleteButton = labeled.first {
             AXLocalePolicy.deleteTracksPrimaryButton.matches($0.label, mode: .exact)
-                || $0.label.hasPrefix("Delete ")
+                || $0.label.hasPrefix(AXLocalePolicy.deletePrefix)
         }
         // Fail-closed default: an unreadable enabled state is treated as ENABLED
         // so a normal cancelable sheet is never mistaken for the mandatory one
