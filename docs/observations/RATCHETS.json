@@ -2228,85 +2228,84 @@
   "note": "What the ledger does not know, as SETS of identities. A member may leave; a new member fails CI. Sets rather than counts because a count is defeated by a swap — add one undocumented variant, document a different one, and the total is unchanged while the ledger knows strictly less about a new string. The guard also compares against the MERGE BASE, so raising the file in the same commit as the regression does not help. Raising requires a dated reason under `raised`. ADR-019 D8. Live: observations-status.py --unproven",
   "raised": {
     "cells_not_measured_on_current_version.de-DE": {
-      "date": "2026-12-16",
+      "date": "2026-12-18",
       "members": [
         "mixerSoftwareInstrument",
         "mixerStripTypeNumberLabel"
       ],
-      "reason": "merge main into #1688: regenerated ledger carries main's current cells plus this branch's mixer strip labels"
+      "reason": "merge main into #1688 after canon rebuild: mixer strip labels not yet measured on the current Logic"
     },
     "cells_not_measured_on_current_version.en-US": {
-      "date": "2026-12-16",
+      "date": "2026-12-18",
       "members": [
-        "automationModeTrim",
         "mixerSoftwareInstrument",
         "mixerStripTypeNumberLabel"
       ],
-      "reason": "merge main into #1688: regenerated ledger carries main's current cells plus this branch's mixer strip labels"
+      "reason": "merge main into #1688 after canon rebuild: mixer strip labels not yet measured on the current Logic"
     },
     "cells_not_measured_on_current_version.es-ES": {
-      "date": "2026-12-16",
+      "date": "2026-12-18",
       "members": [
         "mixerSoftwareInstrument",
         "mixerStripTypeNumberLabel"
       ],
-      "reason": "merge main into #1688: regenerated ledger carries main's current cells plus this branch's mixer strip labels"
+      "reason": "merge main into #1688 after canon rebuild: mixer strip labels not yet measured on the current Logic"
     },
     "cells_not_measured_on_current_version.fr-FR": {
-      "date": "2026-12-16",
+      "date": "2026-12-18",
       "members": [
         "mixerSoftwareInstrument",
         "mixerStripTypeNumberLabel"
       ],
-      "reason": "merge main into #1688: regenerated ledger carries main's current cells plus this branch's mixer strip labels"
+      "reason": "merge main into #1688 after canon rebuild: mixer strip labels not yet measured on the current Logic"
     },
     "cells_not_measured_on_current_version.it-IT": {
-      "date": "2026-12-16",
+      "date": "2026-12-18",
       "members": [
         "mixerSoftwareInstrument",
         "mixerStripTypeNumberLabel"
       ],
-      "reason": "merge main into #1688: regenerated ledger carries main's current cells plus this branch's mixer strip labels"
+      "reason": "merge main into #1688 after canon rebuild: mixer strip labels not yet measured on the current Logic"
     },
     "cells_not_measured_on_current_version.ja-JP": {
-      "date": "2026-12-16",
+      "date": "2026-12-18",
       "members": [
         "mixerSoftwareInstrument",
         "mixerStripTypeNumberLabel"
       ],
-      "reason": "merge main into #1688: regenerated ledger carries main's current cells plus this branch's mixer strip labels"
+      "reason": "merge main into #1688 after canon rebuild: mixer strip labels not yet measured on the current Logic"
     },
     "cells_not_measured_on_current_version.ko-KR": {
-      "date": "2026-12-16",
+      "date": "2026-12-18",
       "members": [
         "mixerSoftwareInstrument",
         "mixerStripTypeNumberLabel"
       ],
-      "reason": "merge main into #1688: regenerated ledger carries main's current cells plus this branch's mixer strip labels"
+      "reason": "merge main into #1688 after canon rebuild: mixer strip labels not yet measured on the current Logic"
     },
     "cells_not_measured_on_current_version.pt-BR": {
-      "date": "2026-12-16",
+      "date": "2026-12-18",
       "members": [
         "mixerSoftwareInstrument",
         "mixerStripTypeNumberLabel"
       ],
-      "reason": "merge main into #1688: regenerated ledger carries main's current cells plus this branch's mixer strip labels"
+      "reason": "merge main into #1688 after canon rebuild: mixer strip labels not yet measured on the current Logic"
     },
     "cells_not_measured_on_current_version.zh-CN": {
-      "date": "2026-12-16",
+      "date": "2026-12-18",
       "members": [
         "mixerSoftwareInstrument",
         "mixerStripTypeNumberLabel"
       ],
-      "reason": "merge main into #1688: regenerated ledger carries main's current cells plus this branch's mixer strip labels"
+      "reason": "merge main into #1688 after canon rebuild: mixer strip labels not yet measured on the current Logic"
     },
     "cells_not_measured_on_current_version.zh-TW": {
-      "date": "2026-12-16",
+      "date": "2026-12-18",
       "members": [
         "mixerSoftwareInstrument",
         "mixerStripTypeNumberLabel"
       ],
-      "reason": "merge main into #1688: regenerated ledger carries main's current cells plus this branch's mixer strip labels"
+      "reason": "merge main into #1688 after canon rebuild: mixer strip labels not yet measured on the current Logic"
     },
     "label_readings_from_a_superseded_build": {
       "date": "2026-11-17",

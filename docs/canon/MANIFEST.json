@@ -113,7 +113,7 @@
     "index/strings.values.tsv": "fb1479b115b4a84b309fb0915d96ef5737a1f4a5ae62bb4d0fb14dc2d4c7f4b0",
     "index/stringsdict.tsv": "538081502dfdd84fb916e331a08b1682b64807cdbc2adbfe6faf9c70a983a511",
     "index/stringsdict.values.tsv": "81c2945e23ef803ec6c80a4b3b1dab6f4d4d7f16554dc07956accb89e667190f",
-    "ledger/casefold.tsv": "1b94eee0c7e75c325c15685d854e3176596963fcaa80e4d4df58507827835e00",
+    "ledger/casefold.tsv": "965211578d6ae5655c6e2529b728117c871bc54034a918b4a4684f2e4ef1f83d",
     "ledger/presence.tsv": "593d7490730b056db854120e6675598c4ab31a7baafec3bd36a6985531484b7c"
   },
   "extractor_version": 3,
@@ -122,42 +122,42 @@
       "-": 21
     },
     "niblabels": {
-      "-": 51,
-      "de": 37,
-      "en": 45,
+      "-": 52,
+      "de": 38,
+      "en": 46,
       "es": 39,
-      "fr": 39,
+      "fr": 40,
       "it": 40,
       "ja": 46,
-      "ko": 51,
-      "pt": 41,
+      "ko": 50,
+      "pt": 42,
       "zh_CN": 46,
-      "zh_TW": 44
+      "zh_TW": 45
     },
     "nibstrings": {
-      "en": 138
+      "en": 139
     },
     "quickhelp": {
-      "de": 74,
+      "de": 75,
       "en": 86,
-      "es": 82,
+      "es": 84,
       "fr": 14,
       "ja": 93,
-      "ko": 96,
+      "ko": 95,
       "zh_CN": 74
     },
     "strings": {
       "-": 2,
-      "de": 281,
-      "en": 273,
-      "es": 284,
-      "fr": 271,
-      "it": 276,
-      "ja": 279,
-      "ko": 276,
-      "pt": 285,
-      "zh_CN": 271,
-      "zh_TW": 256
+      "de": 283,
+      "en": 275,
+      "es": 287,
+      "fr": 273,
+      "it": 278,
+      "ja": 281,
+      "ko": 278,
+      "pt": 287,
+      "zh_CN": 273,
+      "zh_TW": 258
     }
   },
   "ledger_presence_entries": {
@@ -845,7 +845,7 @@
         "zh_CN": 1.232489e-05,
         "zh_TW": 1.1653407e-05
       },
-      "cited_rows": 9090,
+      "cited_rows": 9150,
       "cited_values": 5030,
       "corpus_digest": "be163333a326c4ef3d9e1b4923e399cc1fcf01fd04652a26f3b849a6d8a7c641",
       "english_equal_rows_in_translated_units": {
