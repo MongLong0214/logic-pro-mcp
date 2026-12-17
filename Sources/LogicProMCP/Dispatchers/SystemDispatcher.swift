@@ -41,7 +41,7 @@ struct SystemDispatcher: OperationTraceDispatching {
         ), isError: true)
     }
 
-    /// Consent-first refusal for `setup_midi_key_commands`. The public check still
+    /// Consent-first refusal for `setup_midi_key_commands`. Even a check
     /// opens and searches Logic's Key Commands window, so it requires explicit
     /// authorization before validation, tracing, activation, or inspection.
     static func setupMIDIKeyCommandsConsentRequiredResult(
@@ -50,8 +50,8 @@ struct SystemDispatcher: OperationTraceDispatching {
         guard params["consent"]?.stringValue == "true" else {
             return toolTextResult(HonestContract.encodeStateC(
                 error: .consentRequired,
-                hint: "Checking the MCP MIDI Key Command setup opens and searches Logic's Key Commands "
-                    + "window. No Logic window was opened or inspected because this request has no "
+                hint: "MIDI Key Command setup opens Logic and apply can persist a metronome assignment. "
+                    + "No Logic window was opened or inspected because this request has no "
                     + "accepted setup authorization. The request terminated.",
                 extras: ["stage": "consent", "write_source": "none",
                          "write_attempted": false, "configuration_write_attempted": false,
@@ -61,6 +61,45 @@ struct SystemDispatcher: OperationTraceDispatching {
             ), isError: true)
         }
         return nil
+    }
+
+    private static func learnResult(
+        _ result: MIDIKeyCommandSetup.LearnResult, entry: MIDIKeyCommandBindingCatalog.Entry
+    ) -> CallTool.Result {
+        var extras: [String: Any] = [
+            "operation": OperationID.systemSetupMIDIKeyCommands.rawValue, "mode": "apply",
+            "target_operation": entry.operation, "bound_operations": [String](),
+        ]
+        let stage: String
+        let cleaned: Bool
+        let wrote: Bool
+        switch result {
+        case .learnedAndObserved(let proof) where proof.entry == entry:
+            extras["source_unverified_operations"] = [entry.operation]
+            extras["configuration_write_attempted"] = true
+            extras["write_attempted"] = true
+            extras["cleanup_confirmed"] = true
+            return toolTextResult(HonestContract.encodeStateB(reason: .readbackUnavailable, extras: extras))
+        case .learnedAndObserved:
+            (stage, cleaned, wrote) = ("learn_wrong_entry", false, true)
+        case .failed(let failure, let cleanup, let attempted):
+            (stage, cleaned, wrote) = (failure, cleanup, attempted)
+        case .conflict(let cleanup, let attempted):
+            (stage, cleaned, wrote) = ("binding_conflict", cleanup, attempted)
+            extras["conflicting_operations"] = [entry.operation]
+        }
+        extras["stage"] = stage
+        extras["configuration_write_attempted"] = wrote
+        extras["write_attempted"] = wrote
+        extras["cleanup_confirmed"] = cleaned
+        extras["terminal"] = true
+        extras["terminal_scope"] = "mcp_request_only"
+        extras["safe_to_retry"] = false
+        extras["human_intervention_required"] = !cleaned
+        return toolTextResult(HonestContract.encodeStateC(
+            error: wrote ? .axWriteFailed : .readbackUnavailable,
+            hint: "Metronome setup stopped. Inspect the assignment before retrying.", extras: extras
+        ), isError: true)
     }
 
     /// #884 — the control-surface consent gate. Separate from the arm-key gate because it names a
@@ -405,9 +444,9 @@ struct SystemDispatcher: OperationTraceDispatching {
             saga_status/saga_cancel -> { idempotency_key: String }; \
             setup_arm_key -> { consent: "true" } (one-time consent-gated Key Commands GUI \
             drive that assigns the coordinate-free record-arm chord; no mouse); \
-            setup_midi_key_commands -> { consent: "true", mode: "check" } (consented \
-            check of the fixed MIDI Key Command catalog; this slice does not press Learn, \
-            write configuration, or certify the assignment source); \
+            setup_midi_key_commands -> { consent: "true", mode: "check" | "apply" } (check inspects only. \
+            Apply can persist a missing metronome binding by sending CC 98 on channel 16. \
+            Neither mode certifies the assignment source or enables routing). \
             setup_control_surface -> { consent: "true" } (one-time consent-gated install of the \
             Mackie Control surface plus binding of both its MIDI ports to this server's port, \
             which is what makes MCU operations take effect; no mouse). \
@@ -506,6 +545,23 @@ struct SystemDispatcher: OperationTraceDispatching {
                     ownsGate: ownsGate
                 )
             )
+        },
+        midiCommandMapping: [String: UInt8] = MIDIKeyCommandsChannel.mappingTable,
+        midiKeyCommandApply: @Sendable (ChannelRouter, MIDIKeyCommandBindingCatalog.Entry) async
+            -> MIDIKeyCommandSetup.LearnResult = { router, entry in
+            let context = OperationTraceContext.current
+            let ownsGate: @Sendable () -> Bool = { context?.ownsGate() ?? false }
+            guard ownsGate(), !Task.isCancelled, let channel = await router.learnChannel() else {
+                return .failed(stage: "keycmd_unavailable", cleanupConfirmed: true, writeAttempted: false)
+            }
+            return await MIDIKeyCommandCheckSession.learn(
+                entry: entry, runtime: .production(ownsGate: ownsGate)
+            ) { bytes, stillArmed in
+                try await channel.sendLearnValue(bytes, entry: entry, stillArmed: stillArmed) {
+                    let current = await router.ownsLearnChannel(channel)
+                    return current && ownsGate()
+                }
+            }
         },
         midiKeyCommandSetup: @escaping @Sendable (
             Bool, MIDIKeyCommandSetup.Mode
@@ -821,10 +877,25 @@ struct SystemDispatcher: OperationTraceDispatching {
 
         case "setup_midi_key_commands":
             if let refusal = Self.setupMIDIKeyCommandsConsentRequiredResult(params) { return refusal }
-            guard params["mode"]?.stringValue == MIDIKeyCommandSetup.Mode.check.rawValue else {
-                return toolInvalidParamsResult("mode must be \"check\"")
+            guard let mode = params["mode"]?.stringValue.flatMap(MIDIKeyCommandSetup.Mode.init(rawValue:)) else {
+                return toolInvalidParamsResult("mode must be check or apply")
             }
             let traceID = await startTraceIfEnabled(command: command)
+            if mode == .apply {
+                guard let entry = MIDIKeyCommandBindingCatalog.entries.first(where: {
+                    $0.operation == "transport.toggle_metronome"
+                }) else {
+                    return await finalizeTrace(toolInvalidParamsResult("Missing metronome catalog entry"), traceID: traceID)
+                }
+                guard MIDIKeyCommandSetup.catalogMatches(midiCommandMapping) else {
+                    let refusal = Self.learnResult(
+                        .failed(stage: "catalog_mapping", cleanupConfirmed: true, writeAttempted: false), entry: entry
+                    )
+                    return await finalizeTrace(refusal, traceID: traceID)
+                }
+                let result = await midiKeyCommandApply(router, entry)
+                return await finalizeTrace(Self.learnResult(result, entry: entry), traceID: traceID)
+            }
             let setupOutcome = await midiKeyCommandSetup(true, .check)
             let setupResult: CallTool.Result
             switch setupOutcome {

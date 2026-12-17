@@ -10,6 +10,14 @@ protocol KeyCmdTransportProtocol: Actor {
     func prepare() async throws
     func send(_ bytes: [UInt8]) async throws
     func readiness() async -> KeyCmdTransportReadiness
+    func sendPreparedLearn(_ bytes: [UInt8], stillArmed: @Sendable () -> Bool) throws
+}
+
+extension KeyCmdTransportProtocol {
+    // A transport without a synchronous guarded send cannot participate in Learn.
+    func sendPreparedLearn(_ bytes: [UInt8], stillArmed: @Sendable () -> Bool) throws {
+        throw CancellationError()
+    }
 }
 
 /// MIDI Key Commands channel: triggers Logic Pro key commands via MIDI CC on Channel 16.
@@ -120,6 +128,22 @@ actor MIDIKeyCommandsChannel: KeyCmdCCChannel, OperationReadinessProviding {
             "MIDIKeyCommands channel started (\(Self.mappingTable.count) commands mapped) — \(readiness.detail)",
             subsystem: "keycmd"
         )
+    }
+
+    func sendLearnValue(
+        _ bytes: [UInt8], entry: MIDIKeyCommandBindingCatalog.Entry,
+        stillArmed: @Sendable () -> Bool,
+        authorized: @Sendable () async -> Bool
+    ) async throws {
+        guard entry.operation == "transport.toggle_metronome",
+              MIDIKeyCommandBindingCatalog.entries.contains(entry),
+              Self.mappingTable[entry.operation] == entry.cc,
+              bytes == [0xB0 | Self.midiChannel, entry.cc, 127],
+              !stopping, !Task.isCancelled else { throw CancellationError() }
+        verifiedExecutionsInFlight += 1
+        defer { finishVerifiedExecution() }
+        guard await authorized(), !stopping, !Task.isCancelled else { throw CancellationError() }
+        try await transport.sendPreparedLearn(bytes, stillArmed: stillArmed)
     }
 
     func stop() async {

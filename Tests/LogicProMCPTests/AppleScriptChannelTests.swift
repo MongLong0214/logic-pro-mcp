@@ -54,6 +54,7 @@ actor TransportActionRecorder {
 }
 
 actor DelayedOpenLandingProbe {
+    private let completion = AsyncStream<Void>.makeStream()
     private var landed = false
     private var releaseRequested = false
     private var releaseContinuation: CheckedContinuation<Void, Never>?
@@ -65,15 +66,17 @@ actor DelayedOpenLandingProbe {
             }
         }
         landed = true
+        completion.continuation.finish()
     }
 
-    func release() {
+    func releaseAndWait() async {
         if let releaseContinuation {
             self.releaseContinuation = nil
             releaseContinuation.resume()
         } else {
             releaseRequested = true
         }
+        for await _ in completion.stream {}
     }
 
     func hasLanded() -> Bool {
@@ -413,11 +416,7 @@ private func requireTerminalPathUnavailableReceipt(
     let landedBeforeReply = await landing.hasLanded()
     #expect(!landedBeforeReply)
 
-    await landing.release()
-    for _ in 0..<100 {
-        if await landing.hasLanded() { break }
-        await Task.yield()
-    }
+    await landing.releaseAndWait()
     let landedAfterReply = await landing.hasLanded()
     #expect(landedAfterReply)
 }
