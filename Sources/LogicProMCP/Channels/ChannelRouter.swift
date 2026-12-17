@@ -191,6 +191,22 @@ actor ChannelRouter {
         )
     }
 
+    /// Acquire the actual KeyCmd source before touching Learn. There is no fallback
+    /// to the general MIDI port or to another channel if this instance goes away.
+    func learnChannel() async -> MIDIKeyCommandsChannel? {
+        guard !stopping else { return nil }
+        await startDeferredMIDIGroupIfNeeded()
+        guard !stopping, midiGroupStartFailures[.midiKeyCommands] == nil,
+              let channel = channels[.midiKeyCommands] as? MIDIKeyCommandsChannel,
+              await channel.transport.readiness().available,
+              !stopping, isCurrentChannel(channel, id: .midiKeyCommands) else { return nil }
+        return channel
+    }
+
+    func ownsLearnChannel(_ channel: MIDIKeyCommandsChannel) -> Bool {
+        !stopping && isCurrentChannel(channel, id: .midiKeyCommands)
+    }
+
     private func startDeferredMIDIGroupIfNeeded() async {
         guard midiGroupDeferred else { return }
         let start: (id: UUID, task: Task<Void, Never>)
