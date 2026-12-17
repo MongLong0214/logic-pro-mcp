@@ -93,6 +93,15 @@ case("an ellipsis spelt three dots is the same title", nav.fold("Save As...") ==
 spec, why = nav.open_spec({"id": "s", "surface": "x", "identity": EXPECTED, "open": [{"label": "nope"}, {"label": "saveAsMenuItem", "shortcut": {"char": "N", "mods": 2}}]}, CENSUS, LABELS)
 case("the next strategy resolves to an exact menu item",
      spec and spec["open"]["kind"] == "menu-shortcut" and spec["open"]["path"] == ROWS[0]["path"], (spec, why))
+for strategy in [{"label": "saveAsMenuItem"}, {"label": "saveAsMenuItem", "shortcut": {"char": "N", "mods": 2}}]:
+    step = {"id": "s", "surface": "x", "identity": EXPECTED, "open": [strategy]}
+    selected, why = nav.open_spec(step, CENSUS, LABELS)
+    case("the resolved command retains the measured selector " + str(strategy),
+         selected and selected["open"].get("identifier") == ROWS[0]["identifier"], (selected, why))
+    duplicate = dict(CENSUS, census=ROWS + [dict(ROWS[0], identifier="anotherAction:")])
+    specific = dict(step, open=[dict(strategy, identifier=ROWS[0]["identifier"])])
+    case("a competing selector at the same path blocks selection " + str(strategy),
+         nav.open_spec(specific, duplicate, LABELS)[0] is None)
 ambiguous = dict(CENSUS, census=ROWS + [dict(ROWS[0], path="another command")])
 case("a duplicate shortcut is never pressed", nav.open_spec(
     {"id": "duplicate", "surface": "x", "identity": EXPECTED, "open": [{"label": "saveAsMenuItem", "shortcut": {"char": "n", "mods": 2}}]},
