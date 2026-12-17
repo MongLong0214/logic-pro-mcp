@@ -548,7 +548,6 @@
       ],
       "it-IT": [
         "arrangeWindowTitleSuffix",
-        "assignControlHelpKeyword",
         "automationModeLatch",
         "automationModeOff",
         "automationModeRead",
@@ -956,7 +955,6 @@
       ],
       "pt-BR": [
         "arrangeWindowTitleSuffix",
-        "assignControlHelpKeyword",
         "automationModeLatch",
         "automationModeRead",
         "automationModeTouch",
@@ -1256,7 +1254,6 @@
         "undoPluginInsertMenuItem"
       ],
       "zh-TW": [
-        "assignControlHelpKeyword",
         "automationModeLatch",
         "automationModeRead",
         "automationModeTouch",
@@ -2156,7 +2153,6 @@
         "sendLevelKnobHelpKeyword"
       ],
       "it-IT": [
-        "assignControlHelpKeyword",
         "automationModeTrim",
         "inputSlotHelpKeyword",
         "inspectorChannelStripHelpPrefix",
@@ -2175,7 +2171,6 @@
         "automationModeTrim"
       ],
       "pt-BR": [
-        "assignControlHelpKeyword",
         "automationModeTrim",
         "inputSlotHelpKeyword",
         "inspectorChannelStripHelpPrefix",
@@ -2190,7 +2185,6 @@
         "transportRecordArmExclusion"
       ],
       "zh-TW": [
-        "assignControlHelpKeyword",
         "automationModeTrim",
         "inputSlotHelpKeyword",
         "inspectorChannelStripHelpPrefix",
