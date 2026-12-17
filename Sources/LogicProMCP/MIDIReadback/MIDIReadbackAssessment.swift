@@ -136,11 +136,16 @@ private func evaluate(_ e: EventListReadbackEvidence) -> AssessmentOutcome {
 
     // Region identity: the proof must bind the SAME query, then its resolved
     // identity must field-match the independently observed identity.
-    guard e.resolvedIdentity.boundRegion == e.requestedRegion else {
+    let resolved = e.resolvedIdentity.identity
+    guard e.resolvedIdentity.boundRegion == e.requestedRegion,
+          resolved.ordinal >= 0,
+          e.requestedRegion.regionIndex == nil || e.requestedRegion.regionIndex == resolved.ordinal else {
         return .incomplete(.unboundIdentity)
     }
     guard let observed = e.observedRegion.identity,
-          observed == e.resolvedIdentity.identity else {
+          observed.ordinal == resolved.ordinal, observed.startTick == resolved.startTick,
+          // Match the collector's exact path check even for canonically equivalent names.
+          observed.name.utf8.elementsEqual(resolved.name.utf8) else {
         return .incomplete(.wrongRegion)
     }
 
@@ -180,6 +185,12 @@ private func evaluate(_ e: EventListReadbackEvidence) -> AssessmentOutcome {
         return .incomplete(.harvestNotExhaustive)
     }
 
+    // Empty snapshots can drive a diff against a populated region, so
+    // both sides must establish their timing basis before comparison.
+    guard let conversion = e.timing.conversion(for: e.ppq) else {
+        return .incomplete(.timingUnproven)
+    }
+
     // --- Branch: notes-bearing vs proven-empty ---
     if e.harvest.passA.isEmpty {
         // Proven-empty branch: full column identity (so the columns are proven
@@ -201,15 +212,12 @@ private func evaluate(_ e: EventListReadbackEvidence) -> AssessmentOutcome {
     // The calibration triple must be mutually distinct so each value can pin a
     // different column; equal values would let one column satisfy two roles.
     guard calibration.pitch != calibration.velocity,
-          calibration.pitch != calibration.startTickValue,
-          calibration.velocity != calibration.startTickValue else {
+          Int64(exactly: calibration.pitch) != calibration.startTickValue,
+          Int64(exactly: calibration.velocity) != calibration.startTickValue else {
         return .incomplete(.calibrationNotDistinct)
     }
     guard columnsUniquelyResolve(roles: roles, calibration: calibration, harvest: e.harvest) else {
         return .incomplete(.columnUnresolved)
-    }
-    guard e.timing.isProven else {
-        return .incomplete(.timingUnproven)
     }
 
     // Parse every row; any failure fails the whole scan.
@@ -218,7 +226,7 @@ private func evaluate(_ e: EventListReadbackEvidence) -> AssessmentOutcome {
         guard let row = e.harvest.passA[key] else {
             return .incomplete(.harvestNotContiguous)
         }
-        switch parseNote(row: row, roles: roles, regionStartTick: origin) {
+        switch parseNote(row: row, roles: roles, regionStartTick: origin, conversion: conversion) {
         case let .some(note):
             parsed.append(note)
         case .none:
@@ -327,7 +335,11 @@ private func columnsUniquelyResolve(
     }
     let pitchResolved = uniqueColumn { $0.sliderValue == calibration.pitch }
     let velResolved = uniqueColumn { $0.valueDescription.flatMap(Double.init) == calibration.velocity }
-    let startResolved = uniqueColumn { ($0.groupSliderValues?.first).map { $0 == calibration.startTickValue } ?? false }
+    let startResolved = uniqueColumn { cell in
+        let first = cell.displayedGroup?.first
+            ?? cell.groupSliderValues?.first.flatMap { Int64(exactly: $0) }
+        return first == calibration.startTickValue
+    }
     return pitchResolved == pitchCol && velResolved == velCol && startResolved == posCol
 }
 
@@ -338,11 +350,12 @@ private func columnsUniquelyResolve(
 private func parseNote(
     row: RawEventRow,
     roles: [ColumnRole: AXColumnID],
-    regionStartTick: Int64
+    regionStartTick: Int64,
+    conversion: EventTimeConversion
 ) -> MIDINoteEvent? {
     // Cell-shape XOR: a cell carries EXACTLY the numeric shape its role family
     // uses — scalar roles (pitch/velocity/channel) a `sliderValue` and NO group;
-    // group roles (position/length) a `groupSliderValues` and NO scalar. A cell
+    // group roles (position/length) a timing group and NO scalar. A cell
     // exposing both shapes is structurally ambiguous; rejecting it stops a
     // dual-populated cell from satisfying a swapped role with the wrong value
     // (channel and length are not calibration-pinned, so without this a
@@ -357,9 +370,10 @@ private func parseNote(
           let pitchRaw = pitchCell.sliderValue,
           let pitchInt = exactIntInRange(pitchRaw, 0...127) else { return nil }
 
-    // Velocity comes from the value-description string (strict integer parse).
+    // A displayed timing group is still a group when it cannot be bridged
+    // exactly to Double. Its description alone cannot establish velocity.
     guard let velCol = roles[.velocity], let velCell = row[velCol],
-          velCell.groupSliderValues == nil,
+          velCell.displayedGroup == nil, velCell.groupSliderValues == nil,
           let velString = velCell.valueDescription,
           let velInt = Int(velString), (1...127).contains(velInt) else { return nil }
 
@@ -371,14 +385,16 @@ private func parseNote(
 
     guard let posCol = roles[.position], let posCell = row[posCol],
           posCell.sliderValue == nil,
-          let start = bbtToTicks(posCell.groupSliderValues) else { return nil }
+          let start = conversion.ticks(posCell, position: true) else { return nil }
     guard let lenCol = roles[.length], let lenCell = row[lenCol],
           lenCell.sliderValue == nil,
-          let duration = bbtToTicks(lenCell.groupSliderValues) else { return nil }
+          let duration = conversion.ticks(lenCell, position: false) else { return nil }
 
-    // Region-relative start; overflow-safe subtraction.
+    // Subtracting a positive region origin can hide an overflowing project end.
+    guard duration > 0, !start.addingReportingOverflow(duration).overflow else { return nil }
     let (relativeStart, overflow) = start.subtractingReportingOverflow(regionStartTick)
-    guard !overflow, relativeStart >= 0, duration > 0 else { return nil }
+    guard !overflow, relativeStart >= 0,
+          !relativeStart.addingReportingOverflow(duration).overflow else { return nil }
 
     return MIDINoteEvent(
         pitch: UInt8(pitchInt),
@@ -399,28 +415,44 @@ private func exactIntInRange(_ raw: Double, _ range: ClosedRange<Int>) -> Int? {
     return range.contains(value) ? value : nil
 }
 
-/// Placeholder BBT→tick conversion for this pure core. Only reachable when
-/// `TimingEvidence` is proven, which cannot happen in a release build (the
-/// validated conversion body lands later). Treats the four slider values as raw
-/// tick contributions; each must be a finite exact integer and the total must
-/// fit Int64 (no trap/overflow) — the real display-format-aware conversion is
-/// deferred until then.
-private func bbtToTicks(_ group: [Double]?) -> Int64? {
-    guard let group, group.count == 4 else { return nil }
-    // 2^53 is the largest integer every Double represents exactly; beyond it a
-    // Double "integer" has lost precision, so reject per value (and bound the
-    // total well within Int64 so the conversion cannot trap).
-    let exactIntegerLimit = 9_007_199_254_740_992.0  // 2^53
-    // Accumulate in Int64, not Double: each value is a finite exact integer within
-    // ±2^53 (so Int64(value) is exact), and the running sum uses overflow-checked
-    // Int64 addition — a Double sum would silently lose the low bits above 2^53
-    // (e.g. 2^53 + 1 == 2^53 in Double).
-    var total: Int64 = 0
-    for value in group {
-        guard value.isFinite, value == value.rounded(), abs(value) <= exactIntegerLimit else {
-            return nil
+private extension EventTimeConversion {
+    func ticks(_ cell: RawCell, position: Bool) -> Int64? {
+        switch self {
+        case let .fixedMeter(beats, divisions, ticks):
+            // Positions start at 1 1 1 1. Lengths count elapsed units from zero.
+            guard let fields = cell.displayedGroup, fields.count == 4 else { return nil }
+            let base: Int64 = position ? 1 : 0
+            guard fields.allSatisfy({ $0 >= base }) else { return nil }
+            var total = fields[0] - base
+            for (field, radix) in zip(fields.dropFirst(), [beats, divisions, ticks]) {
+                let digit = field - base
+                let (scaled, overflow) = total.multipliedReportingOverflow(by: radix)
+                let (sum, carry) = scaled.addingReportingOverflow(digit)
+                guard digit < radix, !overflow, !carry else { return nil }
+                total = sum
+            }
+            return total
+        case .tickContributions:
+            return syntheticTicks(cell)
         }
-        let (next, overflow) = total.addingReportingOverflow(Int64(value))
+    }
+}
+
+private func syntheticTicks(_ cell: RawCell) -> Int64? {
+    let fields: [Int64]
+    if let displayed = cell.displayedGroup {
+        fields = displayed
+    } else {
+        // Legacy floating-point observations cannot establish precision
+        // beyond 2^53. Never round a fractional contribution.
+        guard let values = cell.groupSliderValues, values.count == 4,
+              values.allSatisfy({ abs($0) <= 9_007_199_254_740_992 }) else { return nil }
+        fields = values.compactMap { Int64(exactly: $0) }
+    }
+    guard fields.count == 4 else { return nil }
+    var total: Int64 = 0
+    for field in fields {
+        let (next, overflow) = total.addingReportingOverflow(field)
         guard !overflow else { return nil }
         total = next
     }
@@ -428,18 +460,23 @@ private func bbtToTicks(_ group: [Double]?) -> Int64? {
 }
 
 private func parseCount(_ text: String) -> Int? {
-    // The count token must be pure ASCII digits, cleanly delimited (end of string
-    // or whitespace). Grouping separators and any other non-digit content are
-    // rejected (fail-closed) so a malformed token like "1,,0", "10,", "1,00", or
-    // "12abc" can never be coerced into a value that spuriously matches a count.
-    guard let first = text.first, first.isNumber else { return nil }
-    let leading = text.prefix { $0.isNumber }
-    let rest = text[leading.endIndex...]
-    guard rest.isEmpty || (rest.first?.isWhitespace ?? false) else { return nil }
-    // Reject any further digits after the leading run: a space/NBSP-grouped value
-    // like "1 234" must not be truncated to its leading group.
-    guard !rest.contains(where: { $0.isNumber }) else { return nil }
-    return Int(leading)
+    // The independent count can include comma grouping or an attached
+    // counter word. As in the marker list, the count witness establishes
+    // the unit. Parse only the number and reject any competing digits.
+    let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+    let token = trimmed.prefix { ($0.isASCII && $0.isNumber) || $0 == "," }
+    let rest = trimmed[token.endIndex...]
+    let counter = rest.prefix { !$0.isASCII && $0.isLetter }
+    let suffix = rest[counter.endIndex...]
+    guard !token.isEmpty,
+          suffix.isEmpty || suffix.first?.isWhitespace == true,
+          !rest.contains(where: \.isNumber) else { return nil }
+
+    let groups = token.split(separator: ",", omittingEmptySubsequences: false)
+    guard groups.count > 1 else { return Int(token) }
+    guard (1...3).contains(groups[0].count), groups[0].first != "0",
+          groups.dropFirst().allSatisfy({ $0.count == 3 }) else { return nil }
+    return Int(groups.joined())
 }
 
 private extension ColumnBinding {
