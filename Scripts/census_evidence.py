@@ -534,8 +534,15 @@ def open_spec(step, census, labels, menu_titles=None):
             command = {"kind": "menu-shortcut", "path": path, "char": shortcut["char"], "mods": shortcut["mods"]}
         else:
             command = {"kind": "menu-path", "path": path}
-        if "identifier" in strategy:
-            command["identifier"] = strategy["identifier"]
+        # Bind the observed leaf even when a label or shortcut located it.
+        # An identifier filter must not hide a competing item at the same path.
+        leaves = [row for row in menu_rows(census) if row["path"] == path]
+        if len(leaves) != 1:
+            reasons.append("menu path does not identify one command")
+            continue
+        selector = leaves[0].get("identifier")
+        if selector is not None:
+            command["identifier"] = selector
         if strategy.get("pick"):
             command["pick"] = True
         return {**spec, "open": command}, ""

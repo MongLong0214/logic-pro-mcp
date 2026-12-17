@@ -15,6 +15,11 @@ struct LocaleProbeTests {
         actionTests()
         menuInventoryTests()
         childReadTests()
+        precondition(LogicProbeIdentity.windowReadFailure(.apiDisabled) == "Accessibility access is disabled for the probe")
+        // A timeout or malformed success must not send the caller looking for a permission change.
+        for status in [AXError.cannotComplete, .failure, .success] {
+            precondition(LogicProbeIdentity.windowReadFailure(status) == "Cannot inspect the open project")
+        }
         embeddedMenuContentTests()
         try surfaceTests()
         traversalIdentifiers()
@@ -159,6 +164,12 @@ struct LocaleProbeTests {
         let project = URL(fileURLWithPath: "/tmp/Our Fixture.logicx", isDirectory: true)
         precondition(LogicProbeIdentity.matchesFixture(project.absoluteString, expected: project))
         precondition(LogicProbeIdentity.matchesFixture(project.path, expected: project))
+        let local = "file://localhost/tmp/Our%20Fixture.logicx"
+        precondition(LogicProbeIdentity.matchesFixture(local, expected: project))
+        for authority in ["guest@localhost", "localhost:1234", "guest@"] {
+            let document = "file://\(authority)/tmp/Our%20Fixture.logicx"
+            precondition(!LogicProbeIdentity.matchesFixture(document, expected: project))
+        }
         for wrong in [nil, "", "/tmp/Their Fixture.logicx", "file://other/tmp/Our%20Fixture.logicx",
                       project.path + ".old", project.absoluteString + "?other"] {
             precondition(!LogicProbeIdentity.matchesFixture(wrong, expected: project))
@@ -201,12 +212,21 @@ struct LocaleProbeTests {
                 return [1: "File", 3: "Bounce", 5: "Project/Section…", 9: "Window"][node]
             })
         }
+        precondition(matchesMenuSelector(nil, expected: nil))
+        precondition(matchesMenuSelector("globalMenuItemCall:", expected: "globalMenuItemCall:"))
+        precondition(!matchesMenuSelector("showWindow:", expected: nil))
+        precondition(!matchesMenuSelector(nil, expected: "globalMenuItemCall:"))
+        precondition(!matchesMenuSelector("showWindow:", expected: "globalMenuItemCall:"))
+        for blocked in ["makeKeyAndOrderFront:", "_openRecentDocument:"] {
+            precondition(!matchesMenuSelector(blocked, expected: blocked))
+        }
         precondition(resolve("four untitled siblings") == [1, 3, 5])
         for fault in ["duplicate parent", "duplicate leaf", "unreadable target"] {
             precondition(resolve(fault) == nil)
         }
         for fault in ["none", "changed", "unavailable", "press", "already open", "unreadable",
-                      "no transition", "foreign popup", "stuck pick", "failed cancel", "replaced menu"] {
+                      "no transition", "foreign popup", "stuck pick", "failed cancel", "replaced menu",
+                      "replaced parent", "replaced before pick", "replaced before cleanup"] {
             var trace = [String]()
             var active: Set<Int> = fault == "already open" ? [7] : []
             let picked = invokeMenu(pick: fault != "press", resolve: {
@@ -214,7 +234,11 @@ struct LocaleProbeTests {
             }, same: ==, popups: {
                 fault == "unreadable" ? nil : active
             }, submenu: { n in
-                (fault == "replaced menu" && active.contains(n)) ? 9 : n
+                if fault == "replaced menu" && active.contains(n) { return 9 }
+                if fault == "replaced parent" && active.count == 2 && n == 1 { return 9 }
+                if fault == "replaced before pick" && trace.last == "ready" && n == 2 { return 9 }
+                if fault == "replaced before cleanup" && trace.last == "pick 3" && n == 1 { return 9 }
+                return n
             }, press: { n in
                 trace.append("open \(n)")
                 if fault != "no transition" { active.insert(n) }
@@ -223,6 +247,9 @@ struct LocaleProbeTests {
             }, dismiss: { n in
                 trace.append("dismiss \(n)")
                 if fault != "failed cancel" { active.remove(n) }
+                return true
+            }, readyToAct: {
+                if fault == "replaced before pick" && trace.last == "open 2" { trace.append("ready") }
                 return true
             }, choose: { n, pick in
                 guard fault != "unavailable" else { return false }
@@ -240,9 +267,78 @@ struct LocaleProbeTests {
             case "foreign popup": precondition(picked == nil && trace == ["open 1"])
             case "stuck pick": precondition(picked == false && active.isEmpty && trace.suffix(2) == ["dismiss 2", "dismiss 1"])
             case "failed cancel": precondition(picked == nil && trace.last == "dismiss 2")
-            default: precondition(picked == nil && !trace.contains(where: { $0.hasPrefix("dismiss") }))
+            case "replaced menu": precondition(picked == nil && trace == ["open 1"], "\(trace)")
+            case "replaced parent": precondition(picked == nil && trace == ["open 1", "open 2"])
+            case "replaced before pick": precondition(picked == nil && trace == ["open 1", "open 2", "ready"])
+            default: precondition(picked == nil && trace == ["open 1", "open 2", "pick 3"])
             }
         }
+        for pick in [false, true] {
+            for replacement: [Int]? in [nil, [1, 2, 4], [1, 4, 3]] {
+                var active = Set<Int>()
+                var resolved = false, changed = false, chosen = false
+                var dismissed = [Int]()
+                let result = invokeMenu(pick: pick, resolve: {
+                    resolved = true
+                    return changed ? replacement : [1, 2, 3]
+                }, same: ==, popups: {
+                    // The command changes after path resolution, while checking the popup set.
+                    if resolved && active.count == (pick ? 2 : 0) { changed = true }
+                    return active
+                }, submenu: { $0 }, press: { active.insert($0); return true },
+                dismiss: { dismissed.append($0); active.remove($0); return true },
+                readyToAct: { true }, choose: { _, _ in chosen = true; return true }, wait: {})
+                precondition(changed && !chosen && result == false)
+                precondition(dismissed == (pick ? [2, 1] : []) && active.isEmpty)
+            }
+        }
+        // Foreground inspection can take long enough for the parent menu to change.
+        var staleActions = [String]()
+        for stage in ["open", "cleanup"] {
+            var active = Set<Int>(), replaced = false, attempted = false
+            let result = invokeMenu(pick: true, resolve: { [1, 2, 3] }, same: ==,
+                popups: { active }, submenu: { replaced && $0 == 1 ? 9 : $0 },
+                press: { item in
+                    if stage == "open" && item == 2 { staleActions.append(stage) }
+                    active.insert(item)
+                    return true
+                }, dismiss: { item in
+                    if stage == "cleanup" { staleActions.append(stage) }
+                    active.remove(item)
+                    return true
+                }, readyToAct: {
+                    if (stage == "open" && active == [1]) || (stage == "cleanup" && attempted) {
+                        replaced = true
+                    }
+                    return true
+                }, choose: { _, _ in attempted = true; return false }, wait: {})
+            if !replaced || result != nil { staleActions.append("missed " + stage) }
+        }
+        precondition(staleActions.isEmpty, "Stale menu actions: \(staleActions)")
+        // Only a shrinking prefix of the original menus can be settling after a pick.
+        // An intervening popup cannot become ours by disappearing or reusing a number.
+        var unsafeTransitions = [String]()
+        for (name, frames) in [
+            ("foreign", [[1, 2, 7], []]), ("orphan", [[2], []]),
+            ("reopened", [[1], [1, 2], []]), ("replaced", [[1, 2], []]),
+            ("ordered", [[1, 2], [1], []]), ("together", [[]]),
+        ] {
+            var active = Set<Int>(), selected = false, dismissed = false, frame = 0
+            let result = invokeMenu(pick: true, resolve: { [1, 2, 3] }, same: ==,
+                popups: { active }, submenu: { item in
+                    selected && name == "replaced" && item == 1 ? 9 : item
+                }, press: { active.insert($0); return true },
+                dismiss: { _ in dismissed = true; return true }, readyToAct: { true },
+                choose: { _, _ in selected = true; return true }, wait: {
+                    if selected && frame < frames.count {
+                        active = Set(frames[frame])
+                        frame += 1
+                    }
+                })
+            let valid = name == "ordered" || name == "together"
+            if !selected || dismissed || result != (valid ? true : nil) { unsafeTransitions.append(name) }
+        }
+        precondition(unsafeTransitions.isEmpty, "Unexpected menu transitions: \(unsafeTransitions)")
         func button(_ id: String?, cancel: Int? = nil, close: Int? = nil, owned: Bool = true,
                     commit: Int? = nil) -> Int? {
             dismissal(identifier: id, same: ==, cancel: { cancel }, named: { 2 }, close: { close },
@@ -266,7 +362,7 @@ struct LocaleProbeTests {
                 let how = pressDismissal(resolve: resolve, stillMatched: {
                     checked = true
                     return true
-                }, same: ==, press: { button in
+                }, stillPresent: { true }, same: ==, press: { button in
                     presses.append(button)
                     return true
                 })
@@ -312,18 +408,18 @@ struct LocaleProbeTests {
         func run(_ during: [Surface<Int>], before: [Surface<Int>] = [main], after: [Surface<Int>] = [main],
                  descendants: [Row] = [field, cancel], recheck: [Surface<Int>]? = nil, last: [Surface<Int>]? = nil,
                  changeControls: Bool = false, opened: Bool = true, closed: [Int] = [], accepted: Bool = false) {
-            var snapshots = [before, during, recheck ?? during, last ?? during, after]
+            var snapshots = [before, during, recheck ?? during, during, last ?? during, during]
             var actions: [Int] = []
             var presses = 0, reads = 0
             let result = navigate(expecting: expected, same: ==, surfaces: {
-                snapshots.isEmpty ? after : snapshots.removeFirst()
+                actions.isEmpty ? (snapshots.isEmpty ? during : snapshots.removeFirst()) : after
             }, open: {
                 presses += 1
                 return true
             }, read: { target in
                 reads += 1
                 return [target.root] + (changeControls && reads == 3 ? [] : descendants)
-            }, close: { window, valid in
+            }, close: { window, valid, _ in
                 guard valid() else { return nil }
                 actions.append(window.element)
                 return "CancelButton(AXWindow)"
@@ -390,8 +486,8 @@ struct LocaleProbeTests {
          "cancel":{"role":"AXButton","identifier":"_NS:315"}}
         """
         let identity = try JSONDecoder().decode(SurfaceIdentity.self, from: Data(json.utf8))
-        func window(_ handle: Int, _ subrole: String, _ id: String?) -> Surface<Int> {
-            Surface(element: handle, root: Row(surface: "project.export", path: "AXWindow", role: "AXWindow",
+        func window(_ handle: Int, _ subrole: String, _ id: String?, role: String = "AXWindow") -> Surface<Int> {
+            Surface(element: handle, root: Row(surface: "project.export", path: role, role: role,
                 subrole: subrole, title: nil, description: nil, help: nil, value: nil, identifier: id, enabled: nil))
         }
         let project = window(-1, "AXStandardWindow", nil)
@@ -408,9 +504,9 @@ struct LocaleProbeTests {
 
         enum ReadFailure: Equatable { case role(Int), children(Int) }
         func run(_ expected: SurfaceIdentity, unreadable: Int, from first: Int = 1,
-                 failure: ReadFailure? = nil, accepted: Bool) {
+                 failure: ReadFailure? = nil, sheetDuringResolve: Bool = false, accepted: Bool) {
             var evidence = DismissalEvidence<Int>(expected)
-            var visible = false, reads = 0
+            var visible = false, reads = 0, resolutions = 0
             var pressed = [Int]()
             var failedRead: ReadFailure?
             func role(_ node: Int) -> String {
@@ -455,20 +551,29 @@ struct LocaleProbeTests {
                 return rows
             }
             func resolve() -> (Int, String)? {
-                dismissal(identifier: dialog.root.identifier, same: ==, cancel: { 3 }, named: { nil },
+                resolutions += 1
+                return dismissal(identifier: dialog.root.identifier, same: ==, cancel: { 3 }, named: { nil },
                           close: { nil }, matchesDefault: { $0 == 4 }, owned: { $0 == 3 },
                           permitted: { evidence.permits($0, same: ==) })
             }
-            func close(_ target: Surface<Int>, _ recheck: () -> Bool) -> String? {
+            func close(_ target: Surface<Int>, _ recheck: () -> Bool, _ present: () -> Bool) -> String? {
                 precondition(target.element == dialog.element)
-                return pressDismissal(resolve: resolve, stillMatched: recheck, same: ==, press: { button in
+                return pressDismissal(resolve: resolve, stillMatched: recheck, stillPresent: present,
+                                      same: ==, press: { button in
                     pressed.append(button)
                     visible = false
                     return true
                 })
             }
-            let result = navigate(expecting: expected, same: ==, surfaces: { visible ? [dialog, project] : [project] },
-                                  open: { visible = true; return true }, read: read, close: close, wait: { _ in })
+            let result = navigate(expecting: expected, same: ==, surfaces: {
+                guard visible else { return [project] }
+                if sheetDuringResolve && resolutions == 2 {
+                    return [dialog, project, window(99, "", nil, role: "AXSheet")]
+                }
+                return [dialog, project]
+            }, open: { visible = true; return true }, read: read, close: close, wait: { _ in })
+            precondition(!sheetDuringResolve || (resolutions == 2 && pressed.isEmpty),
+                         "Unexpected sheet during final Cancel resolution")
             precondition(reads >= first && result.opened == accepted && result.restored == accepted)
             precondition(pressed == (accepted ? [3] : []) && visible != accepted)
             if accepted {
@@ -481,6 +586,7 @@ struct LocaleProbeTests {
             }
         }
         run(identity, unreadable: 20, accepted: true)
+        run(identity, unreadable: 20, sheetDuringResolve: true, accepted: false)
         run(identity, unreadable: 5, accepted: true)
         run(identity, unreadable: 5, failure: .children(5), accepted: false)
         // Fail on a sibling after all the witnesses. Dropping that subtree would
@@ -511,17 +617,25 @@ struct LocaleProbeTests {
                 enabled: true, fixtureDocument: document)
         }
         let main = Surface(element: 1, root: row("AXWindow", "fixture", subrole: "AXStandardWindow"))
-        func check(_ json: String, _ rows: [Row], accepts: Bool = false) throws {
+        func check(_ json: String, _ rows: [Row], accepts: Bool = false, lateSheet: Bool = false) throws {
             let expected = try JSONDecoder().decode(SurfaceIdentity.self, from: Data(json.utf8))
             let candidate = Surface(element: 2, root: rows[0])
             var appeared = false, dismissals = 0
+            var closing = false, sheetVisible = false
             let result = navigate(expecting: expected, same: ==, surfaces: {
-                appeared && dismissals == 0 ? [main, candidate] : [main]
-            }, open: { appeared = true; return true }, read: { _ in rows }, close: { _, valid in
+                guard appeared && dismissals == 0 else { return [main] }
+                if sheetVisible { return [main, candidate, Surface(element: 3, root: row("AXSheet", "Unexpected"))] }
+                return [main, candidate]
+            }, open: { appeared = true; return true }, read: { _ in
+                if closing && lateSheet { sheetVisible = true }
+                return rows
+            }, close: { _, valid, _ in
+                closing = true
                 guard valid() else { return nil }
                 dismissals += 1
                 return "AXCancelButton(AXWindow)"
             }, wait: { _ in })
+            precondition(!lateSheet || (sheetVisible && dismissals == 0), "Sheet appeared during final control read")
             precondition(dismissals == (accepts ? 1 : 0) && result.census == (accepts ? rows : []))
             precondition(result.opened == accepts && result.restored == accepts)
         }
@@ -568,6 +682,7 @@ struct LocaleProbeTests {
         let options = ["_NS:317", "other1", "other2", "other3", "other4"].map { row("AXPopUpButton", "", $0) }
         try check(export, shared)
         try check(export, shared + options, accepts: true)
+        try check(export, shared + options, lateSheet: true)
         try check(export, shared + options.dropFirst() + [row("AXPopUpButton", "", "unknown")])
         let keyboard = """
         {"role":"AXWindow","subrole":"AXDialog","title_suffix":"Keyboard","control":{"role":"AXCheckBox","identifier":"toggle"}}
