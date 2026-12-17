@@ -2051,6 +2051,29 @@ struct Issue967OwnedAuxLifecycleTests {
         }
     }
 
+    @Test(arguments: [false, true])
+    func occupiedBusStopsTrackAppend(duringMenu: Bool) async throws {
+        let preview = namespace([])
+        guard case .allocate(let allocation) = Namespace.decision(for: 3, expected: preview.binding, snapshot: preview)
+        else { Issue.record("Expected allocation"); return }
+        let occupied = namespace(["foreign"])
+        let f = Fixture()
+        f.modelTrackAppend()
+        try await owned(f) {
+            let document = try #require(try AXLogicProElements.projectPickerDocumentRead(f.window, runtime: f.runtime).get())
+            let request = OwnedAuxLifecycle.Destination(intent: .create(allocation)) {
+                (document, (duringMenu ? f.trackAppendHitReads > 0 : f.createPresses > 0) ? occupied : preview)
+            }
+            let context = try f.context(destination: request)
+            let proof = try #require(await context.create().inverse)
+            #expect(await context.appendArrangeTrack(for: proof).status == .rejectedBeforeWrite)
+            #expect(f.optionPresses == (duringMenu ? 2 : 1))
+            #expect(!f.optionOpen)
+            #expect(f.trackAppendPresses == 0 && !f.trackAppended)
+            #expect(f.createPresses == 1 && f.deletePresses == 0)
+        }
+    }
+
     @Test func newlyOccupiedBusStopsInitializationBeforeFocusOrInputChanges() async throws {
         let preview = namespace([])
         guard case .allocate(let allocation) = Namespace.decision(for: 3, expected: preview.binding, snapshot: preview)

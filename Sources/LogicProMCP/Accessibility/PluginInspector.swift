@@ -491,46 +491,32 @@ public enum PluginInspector {
 
     // MARK: - Live AX helpers (T0 v0.6 empirical findings)
 
-    /// Find the focused plugin window in Logic Pro's AX tree.
-    /// Heuristic: any window whose title doesn't contain ".logicx" AND has an
-    /// `AXPopUpButton` whose `value` contains "Preset"/"프리셋"/"Default" (the Setting dropdown).
-    // Internal (was public): only in-module callers + @testable tests use these;
-    // an internal default `runtime` value cannot back a public signature.
-    static func findFocusedPluginWindowAX(
+    /// Preset names are user content. A matching substring in another window
+    /// cannot establish which editor the caller is inspecting.
+    static func focusedSettingPopup(
         in app: AXUIElement,
-        runtime: AXHelpers.Runtime = .production
-    ) -> AXUIElement? {
-        let windows: [AXUIElement] = AXHelpers.getAttribute(app, kAXWindowsAttribute as String, runtime: runtime) ?? []
-        for w in windows {
-            let title = AXHelpers.getTitle(w, runtime: runtime) ?? ""
-            if title.contains(".logicx") { continue }
-            if findSettingPopupAX(in: w, runtime: runtime) != nil { return w }
-        }
-        return nil
-    }
+        runtime: AXHelpers.Runtime
+    ) -> (window: AXUIElement, popup: AXUIElement)? {
+        guard let window: AXUIElement = AXHelpers.getAttribute(app, kAXFocusedWindowAttribute, runtime: runtime),
+              let windows: [AXUIElement] = AXHelpers.getAttribute(app, kAXWindowsAttribute, runtime: runtime),
+              windows.filter({ CFEqual($0, window) }).count == 1,
+              AXHelpers.getRole(window, runtime: runtime) == kAXWindowRole as String,
+              let title = AXHelpers.getTitle(window, runtime: runtime),
+              !title.contains(".logicx") else { return nil }
 
-    /// Walk window children for the Setting `AXPopUpButton` (T0 v0.6: NOT AXMenuButton).
-    /// Match by value containing "Preset"/"프리셋"/"Default".
-    static func findSettingPopupAX(
-        in element: AXUIElement,
-        depth: Int = 0,
-        max: Int = 8,
-        runtime: AXHelpers.Runtime = .production
-    ) -> AXUIElement? {
-        if depth > max { return nil }
-        let role = AXHelpers.getRole(element, runtime: runtime) ?? ""
-        if role == (kAXPopUpButtonRole as String) {
-            let v = (AXHelpers.getValue(element, runtime: runtime) as? String) ?? ""
-            // Verbatim (case-sensitive) substring match preserves the historical
-            // locator; only the EN/KO Setting-dropdown tokens move into policy.
-            if AXLocalePolicy.settingPopupValue.labels.contains(where: { v.contains($0) }) {
-                return element
-            }
-        }
-        for c in AXHelpers.getChildren(element, runtime: runtime) {
-            if let f = findSettingPopupAX(in: c, depth: depth + 1, max: max, runtime: runtime) { return f }
-        }
-        return nil
+        guard case .success(let popups) = AXHelpers.censusDescendantResult(
+            of: window, role: kAXPopUpButtonRole as String, maxDepth: 8,
+            runtime: runtime, requiresCompleteTraversal: true
+        ) else { return nil }
+        // A bank selector can have a default-preset value while Setting
+        // displays a user name. Never use the value to choose between popups.
+        guard popups.matches.count == 1, let match = popups.matches.first,
+              AXHelpers.getChildren(window, runtime: runtime).contains(where: { CFEqual($0, match) }),
+              let value = AXHelpers.getValue(match, runtime: runtime) as? String,
+              AXLocalePolicy.matchesSettingPopupValue(value),
+              let current: AXUIElement = AXHelpers.getAttribute(app, kAXFocusedWindowAttribute, runtime: runtime),
+              CFEqual(current, window) else { return nil }
+        return (window, match)
     }
 
     /// Read center-point of an AX element for CGEvent click. Delegates to the
@@ -546,40 +532,40 @@ public enum PluginInspector {
         return CGPoint(x: p.x + s.width / 2, y: p.y + s.height / 2)
     }
 
-    /// Find the currently-open Setting AXMenu in Logic's AX tree (it appears as
-    /// a top-level AXMenu after the popup is opened via CGEvent click).
-    static func findOpenSettingMenuAX(
-        in app: AXUIElement,
-        minChildren: Int = 5,
-        runtime: AXHelpers.Runtime = .production
-    ) -> AXUIElement? {
-        return findMenuRecursive(in: app, minChildren: minChildren, depth: 0, max: 5, runtime: runtime)
-    }
-
-    private static func findMenuRecursive(
-        in element: AXUIElement,
-        minChildren: Int,
-        depth: Int,
-        max: Int,
-        runtime: AXHelpers.Runtime
-    ) -> AXUIElement? {
-        if depth > max { return nil }
-        if AXHelpers.getRole(element, runtime: runtime) == (kAXMenuRole as String) {
-            if AXHelpers.getChildren(element, runtime: runtime).count >= minChildren { return element }
+    /// A menu can be exposed through the popup or at application level.
+    /// A detached menu needs an explicit parent link back to this popup.
+    static func settingMenus(
+        in app: AXUIElement, popup: AXUIElement, runtime: AXHelpers.Runtime
+    ) -> [AXUIElement]? {
+        var menus: [AXUIElement] = []
+        for owner in [popup, app] {
+            let children: [AXUIElement]
+            switch AXHelpers.childrenResult(owner, runtime: runtime) {
+            case .success(let nodes): children = nodes
+            case .failure(let error) where error.isDefinitiveAbsence: continue
+            case .failure: return nil
+            }
+            for child in children {
+                guard let role = AXHelpers.getRole(child, runtime: runtime) else { return nil }
+                guard role == kAXMenuRole as String else { continue }
+                if menus.contains(where: { CFEqual($0, child) }) { continue }
+                if CFEqual(owner, app) {
+                    guard let parent: AXUIElement = AXHelpers.getAttribute(child, kAXParentAttribute, runtime: runtime),
+                          CFEqual(parent, popup) else { return nil }
+                }
+                menus.append(child)
+            }
         }
-        for c in AXHelpers.getChildren(element, runtime: runtime) {
-            if let f = findMenuRecursive(in: c, minChildren: minChildren, depth: depth + 1, max: max, runtime: runtime) { return f }
-        }
-        return nil
+        return menus
     }
 
     /// Build a live `PluginPresetProbe` driven by a real AXMenu element. Used by
     /// the `plugin.scan_presets` handler in `AccessibilityChannel`.
     /// - Important: T0 v0.6 — this probe does NOT use CGEvent for menu navigation;
-    ///   only AXPress on AXMenuItem (which is reliable). The CGEvent click that
-    ///   opened the popup is the caller's responsibility.
+    ///   only AXPress on AXMenuItem while the original popup still owns the menu.
     static func liveMenuProbe(
         rootMenu: AXUIElement,
+        ownsMenu: @escaping @Sendable () -> Bool,
         settleMs: Int = 250,
         runtime: AXHelpers.Runtime = .production
     ) -> PluginPresetProbe {
@@ -589,7 +575,9 @@ public enum PluginInspector {
 
         let menuItemsAt: @Sendable ([String]) async -> [PluginMenuItemInfo]? = { path in
             // Find the menu node at the given path (root if empty)
-            guard let node = await navigateMenu(from: rootBox.element, path: path, settleMs: settleMs, runtime: runtime) else {
+            guard ownsMenu(), let node = await navigateMenu(
+                from: rootBox.element, path: path, settleMs: settleMs, runtime: runtime, ownsMenu: ownsMenu
+            ), ownsMenu() else {
                 return nil
             }
             // Read children; for each AXMenuItem, classify as folder/leaf/separator/action
@@ -613,7 +601,9 @@ public enum PluginInspector {
         }
 
         let pressMenuItem: @Sendable ([String]) async -> Bool = { path in
-            guard let node = await navigateMenu(from: rootBox.element, path: path, settleMs: settleMs, runtime: runtime) else {
+            guard ownsMenu(), let node = await navigateMenu(
+                from: rootBox.element, path: path, settleMs: settleMs, runtime: runtime, ownsMenu: ownsMenu
+            ), ownsMenu() else {
                 return false
             }
             return AXHelpers.performAction(node, kAXPressAction as String, runtime: runtime)
@@ -622,7 +612,7 @@ public enum PluginInspector {
         return PluginPresetProbe(
             menuItemsAt: menuItemsAt,
             pressMenuItem: pressMenuItem,
-            focusOK: { true },          // assume OK during scan; mutation guard handles drift
+            focusOK: { ownsMenu() },
             mutationSinceLastCheck: { false }, // single-scan pass; no detector here (T6 production adds)
             sleep: { ms in
                 try? await Task.sleep(nanoseconds: UInt64(ms) * 1_000_000)
@@ -637,7 +627,8 @@ public enum PluginInspector {
         from root: AXUIElement,
         path: [String],
         settleMs: Int,
-        runtime: AXHelpers.Runtime
+        runtime: AXHelpers.Runtime,
+        ownsMenu: @Sendable () -> Bool
     ) async -> AXUIElement? {
         var cursor = root
         for seg in path {
@@ -657,6 +648,7 @@ public enum PluginInspector {
                 chosen = matches[0].element
             }
             // Press to expand submenu (AXPress lazy-populate)
+            guard ownsMenu() else { return nil }
             _ = AXHelpers.performAction(chosen, kAXPressAction as String, runtime: runtime)
             try? await Task.sleep(nanoseconds: UInt64(settleMs) * 1_000_000)
             // Submenu appears as AXMenu child of pressed item

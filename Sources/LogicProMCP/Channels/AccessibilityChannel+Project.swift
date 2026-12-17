@@ -572,7 +572,7 @@ extension AccessibilityChannel {
         var extras: [String: Any] = [
             "operation": "project.new",
             "method": "accessibility",
-            "selection": "Empty Project",
+            "selection": AXLocalePolicy.projectChooserEmptyProjectLabel.canonical,
             "phase": "created_project_window_pending",
             "mandatory_track_created": mandatoryTrackCreated,
             "observation_budget_ms": observationBudgetMs,
@@ -637,7 +637,7 @@ extension AccessibilityChannel {
         }
         return await observeProjectCreationOutcome(
             runtime: runtime,
-            selection: "Empty Project",
+            selection: AXLocalePolicy.projectChooserEmptyProjectLabel.canonical,
             observationAttempts: observationAttempts,
             observationDelayNanoseconds: observationDelayNanoseconds
         )

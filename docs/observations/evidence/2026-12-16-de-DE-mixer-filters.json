@@ -1,0 +1,28 @@
+{
+  "host": {
+    "app": "Logic Pro",
+    "version": "13.0",
+    "build": "7801",
+    "locale": "de-DE",
+    "os": "macOS 26.3 (25D125)"
+  },
+  "census": [
+    {"role": "AXCheckBox", "subrole": "AXSegment", "description": "Audio", "path": "AXWindow/AXGroup[Mixer]/AXGroup[Mixer]/AXGroup/AXCheckBox[Audio]", "surface": "mixer.channel_strips"},
+    {"role": "AXCheckBox", "subrole": "AXSegment", "description": "Inst.", "path": "AXWindow/AXGroup[Mixer]/AXGroup[Mixer]/AXGroup/AXCheckBox[Inst.]", "surface": "mixer.channel_strips"},
+    {"role": "AXCheckBox", "subrole": "AXSegment", "description": "Aux", "path": "AXWindow/AXGroup[Mixer]/AXGroup[Mixer]/AXGroup/AXCheckBox[Aux]", "surface": "mixer.channel_strips"},
+    {"role": "AXCheckBox", "subrole": "AXSegment", "description": "Bus", "path": "AXWindow/AXGroup[Mixer]/AXGroup[Mixer]/AXGroup/AXCheckBox[Bus]", "surface": "mixer.channel_strips"},
+    {"role": "AXCheckBox", "subrole": "AXSegment", "description": "Eingang", "path": "AXWindow/AXGroup[Mixer]/AXGroup[Mixer]/AXGroup/AXCheckBox[Eingang]", "surface": "mixer.channel_strips"},
+    {"role": "AXCheckBox", "subrole": "AXSegment", "description": "Ausgang", "path": "AXWindow/AXGroup[Mixer]/AXGroup[Mixer]/AXGroup/AXCheckBox[Ausgang]", "surface": "mixer.channel_strips"},
+    {"role": "AXCheckBox", "subrole": "AXSegment", "description": "Master/VCA", "path": "AXWindow/AXGroup[Mixer]/AXGroup[Mixer]/AXGroup/AXCheckBox[Master/VCA]", "surface": "mixer.channel_strips"},
+    {"role": "AXCheckBox", "subrole": "AXSegment", "description": "MIDI", "path": "AXWindow/AXGroup[Mixer]/AXGroup[Mixer]/AXGroup/AXCheckBox[MIDI]", "surface": "mixer.channel_strips"}
+  ],
+  "mode_labels": [
+    "Einzeln",
+    "Spuren",
+    "Alle"
+  ],
+  "initial_width": 1920,
+  "observed_width": 1920,
+  "size_restored": true,
+  "panels_restored": true
+}

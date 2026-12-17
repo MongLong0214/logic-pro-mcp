@@ -1,0 +1,56 @@
+{
+  "schema": 3,
+  "id": "2026-12-16-es-ES-mixer-filters",
+  "date": "2026-12-16",
+  "subject": "Mixer channel type filters",
+  "question": "Which eight descriptions appear together on the Mixer filter checkboxes?",
+  "verdict": "works",
+  "surface": "mixer.channel_strips",
+  "issues": [
+    904
+  ],
+  "host": {
+    "app": "Logic Pro",
+    "version": "13.0",
+    "build": "7801",
+    "locale": "es-ES",
+    "os": "macOS 26.3 (25D125)"
+  },
+  "reverify": {
+    "kind": "script",
+    "command": "python3 Scripts/test_locale_policy_coverage.py PolicyCoverage.test_mixer_presentation_uses_radio_and_filter_descriptions",
+    "expected": "Each channel type matches one checkbox description in the Mixer toolbar."
+  },
+  "depends": [
+    "Sources/LogicProMCP/Accessibility/AXLocalePolicy.swift:mixerTypeFilterAudio",
+    "Sources/LogicProMCP/Accessibility/AXLocalePolicy.swift:mixerTypeFilterAux",
+    "Sources/LogicProMCP/Accessibility/AXLocalePolicy.swift:mixerTypeFilterBus",
+    "Sources/LogicProMCP/Accessibility/AXLocalePolicy.swift:mixerTypeFilterInput",
+    "Sources/LogicProMCP/Accessibility/AXLocalePolicy.swift:mixerTypeFilterInstrument",
+    "Sources/LogicProMCP/Accessibility/AXLocalePolicy.swift:mixerTypeFilterMIDI",
+    "Sources/LogicProMCP/Accessibility/AXLocalePolicy.swift:mixerTypeFilterMasterVCA",
+    "Sources/LogicProMCP/Accessibility/AXLocalePolicy.swift:mixerTypeFilterOutput"
+  ],
+  "method": "Verify the interface language and the focused project window on a disposable copy. Locate the Mixer toolbar by its parent description and mode selector. Temporarily hide visible side panels until the filter group appears. Read the eight segments together and restore the original panel states before closing unsaved.",
+  "observations": [
+    {"descriptions": ["Audio", "Inst", "Aux", "Bus", "Entrada", "Salida", "Maestro/VCA", "MIDI"], "modes": ["Sencillo", "Pistas", "Todo"]}
+  ],
+  "conclusion": "The toolbar exposes all eight localized channel types as checkbox descriptions.",
+  "limits": [
+    "The evidence covers the visible filter group. No filter was changed and the collapsed menu was not opened."
+  ],
+  "supersedes": null,
+  "canon": [
+    {"ref": "logic-canon://strings/Contents%2FFrameworks%2FLogic.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/es/Audio#value", "value": "Audio", "used_for": "Mixer checkbox description for mixerTypeFilterAudio", "binding": {"kind": "record", "field": "observations"}},
+    {"ref": "logic-canon://strings/Contents%2FFrameworks%2FLogic.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/es/Aux#value", "value": "Aux", "used_for": "Mixer checkbox description for mixerTypeFilterAux", "binding": {"kind": "record", "field": "observations"}},
+    {"ref": "logic-canon://strings/Contents%2FFrameworks%2FLogic.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/es/Bus#value", "value": "Bus", "used_for": "Mixer checkbox description for mixerTypeFilterBus", "binding": {"kind": "record", "field": "observations"}},
+    {"ref": "logic-canon://strings/Contents%2FFrameworks%2FMAMixer.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/es/Input#value", "value": "Entrada", "used_for": "Mixer checkbox description for mixerTypeFilterInput", "binding": {"kind": "record", "field": "observations"}},
+    {"ref": "logic-canon://strings/Contents%2FFrameworks%2FLogic.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/es/Inst#value", "value": "Inst", "used_for": "Mixer checkbox description for mixerTypeFilterInstrument", "binding": {"kind": "record", "field": "observations"}},
+    {"ref": "logic-canon://strings/Contents%2FFrameworks%2FLogic.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/es/MIDI#value", "value": "MIDI", "used_for": "Mixer checkbox description for mixerTypeFilterMIDI", "binding": {"kind": "record", "field": "observations"}},
+    {"ref": "logic-canon://strings/Contents%2FFrameworks%2FLogic.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/es/Master%2FVCA#value", "value": "Maestro/VCA", "used_for": "Mixer checkbox description for mixerTypeFilterMasterVCA", "binding": {"kind": "record", "field": "observations"}},
+    {"ref": "logic-canon://strings/Contents%2FFrameworks%2FMAMixer.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/es/Output#value", "value": "Salida", "used_for": "Mixer checkbox description for mixerTypeFilterOutput", "binding": {"kind": "record", "field": "observations"}}
+  ],
+  "evidence": [
+    "evidence/2026-12-16-es-ES-mixer-filters.json"
+  ]
+}

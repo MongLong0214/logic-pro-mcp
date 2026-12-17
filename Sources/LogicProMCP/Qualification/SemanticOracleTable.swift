@@ -357,6 +357,13 @@ enum SemanticOracleTable {
             "semantic oracle pending — a bounded native insert-then-remove round trip exists "
             + "(#1618), but no audited qualification write-and-restore recipe or independent "
             + "readback oracle exists",
+        .editReadChords:
+            "semantic oracle pending — the Chord Track read shows the hidden Chord Track for the read "
+            + "and hides it again (#1588); no logic:// resource publishes chords independently",
+        .editWriteChord:
+            "semantic oracle pending — a bounded native write-and-readback on fixture copies exists "
+            + "(#1588), but no audited qualification write-and-restore recipe or independent "
+            + "readback oracle exists",
         .editRenameRegion:
             "semantic oracle pending — a bounded native rename-and-restore round trip exists "
             + "(#1588), but no audited qualification write-and-restore recipe or independent "
@@ -994,11 +1001,25 @@ enum SemanticOracleTable {
             let withoutColon = trimmed.hasSuffix(":") ? String(trimmed.dropLast()) : trimmed
             return withoutColon.trimmingCharacters(in: .whitespacesAndNewlines)
         }
+        // A shortened slot remains literal in the insert fingerprint. Only the
+        // passive reader can bind that measured spelling to a full editor name.
+        func matchesPlugin(_ slot: String, _ name: String, receipt: [String: Any]) -> Bool {
+            if let stockID = VerifiedPluginCatalog.pluginID(forObservedName: name) {
+                return slot == stockID
+            }
+            let expected = AccessibilityChannel.passiveManifestDisplayName(for: slot)
+            guard expected.utf8.elementsEqual(name.utf8) else { return false }
+            if slot.utf8.elementsEqual(expected.utf8) { return true }
+            return (receipt["parameters"] as? [[String: Any]])?.isEmpty == false
+                && exactBool(receipt["opener_action_attempted"], false)
+                && exactBool(receipt["plugin_view_restore_attempted"], false)
+        }
         func targetFingerprintMatchesIdentity(
             _ fingerprint: String,
             trackIndex: Int,
             insert: Int,
-            pluginID: String
+            pluginID: String,
+            identity: [String: Any]
         ) -> Bool {
             let bytes = Array(fingerprint.utf8)
             let trackPrefix = Array("\(trackIndex):".utf8)
@@ -1016,6 +1037,10 @@ enum SemanticOracleTable {
             guard nameStart <= bytes.count,
                   nameLength <= bytes.count - nameStart else { return false }
             let suffixStart = nameStart + nameLength
+            if AccessibilityChannel.passiveManifestDisplayName(for: pluginID) != pluginID {
+                guard let title = identity["window_title"] as? String,
+                      bytes[nameStart..<suffixStart].elementsEqual(title.utf8) else { return false }
+            }
             let expectedSuffix = Array("|insert=\(insert)|plugin=\(pluginID)".utf8)
             return bytes[suffixStart...].elementsEqual(expectedSuffix)
         }
@@ -1038,15 +1063,12 @@ enum SemanticOracleTable {
               let targetIdentity = object["target_identity"] as? [String: Any],
               let targetTrackIndex = exactNonnegativeInt(targetIdentity["track_index"]),
               let targetInsert = exactNonnegativeInt(targetIdentity["insert"]),
-              let targetPluginID = nonEmptyString(targetIdentity["plugin_id"]),
-              let pluginName = nonEmptyString(object["plugin_name"]),
-              targetPluginID == (VerifiedPluginCatalog.pluginID(forObservedName: pluginName) ?? pluginName),
-              targetFingerprintMatchesIdentity(
-                targetFingerprint,
-                trackIndex: targetTrackIndex,
-                insert: targetInsert,
-                pluginID: targetPluginID
-              ),
+              exactNonnegativeInt(targetIdentity["acquired_mixer_strip_index"]) != nil,
+              targetIdentity["strip_binding_source"] as? String == "ax_unique_track_and_strip_name",
+              let targetPluginID = targetIdentity["plugin_id"] as? String,
+              nonEmptyString(targetPluginID) == targetPluginID,
+              let pluginName = object["plugin_name"] as? String, nonEmptyString(pluginName) == pluginName,
+              matchesPlugin(targetPluginID, pluginName, receipt: object),
               nonEmptyString(object["build_fingerprint"]) != nil,
               nonEmptyString(object["ui_signature_fingerprint"]) != nil,
               nonEmptyString(object["manifest_fingerprint"]) != nil,
@@ -1056,6 +1078,8 @@ enum SemanticOracleTable {
               exactNonnegativeInt(object["row_observation_count"]) == rows.count,
               let declaredRefusedCount = exactNonnegativeInt(object["refused_row_count"]),
               let identity = object["identity_evidence"] as? [String: Any],
+              targetFingerprintMatchesIdentity(targetFingerprint, trackIndex: targetTrackIndex,
+                  insert: targetInsert, pluginID: targetPluginID, identity: identity),
               identity["plugin_name"] as? String == pluginName,
               identity["plugin_name_source"] as? String == "directWindowStaticText",
               nonEmptyString(identity["window_title"]) != nil,
@@ -2184,7 +2208,7 @@ enum SemanticOracleTable {
     static let tracksMute = SafeMutationOracle.oracle(
         .tracksMute,
         semantics: [
-            .valueEquals(key: "button", expected: .string("Mute")),
+            .valueEquals(key: "button", expected: .string(AXLocalePolicy.trackMuteButton.canonical)),
             .valueEquals(key: "verification_source", expected: .string("ax_value")),
             .enumMember(key: "action", allowed: trackToggleActions),
             // Echo-integrity (same-source desired), not a write-verification claim.
@@ -2198,7 +2222,7 @@ enum SemanticOracleTable {
     static let tracksSolo = SafeMutationOracle.oracle(
         .tracksSolo,
         semantics: [
-            .valueEquals(key: "button", expected: .string("Solo")),
+            .valueEquals(key: "button", expected: .string(AXLocalePolicy.trackSoloButton.canonical)),
             .valueEquals(key: "verification_source", expected: .string("ax_value")),
             .enumMember(key: "action", allowed: trackToggleActions),
             // Echo-integrity (same-source desired), not a write-verification claim.
@@ -2212,7 +2236,7 @@ enum SemanticOracleTable {
     static let tracksArm = SafeMutationOracle.oracle(
         .tracksArm,
         semantics: [
-            .valueEquals(key: "button", expected: .string("Record")),
+            .valueEquals(key: "button", expected: .string(AXLocalePolicy.trackRecordButton.canonical)),
             .valueEquals(key: "verification_source", expected: .string("ax_value")),
             .enumMember(key: "action", allowed: trackToggleActions),
             // Echo-integrity (same-source desired), not a write-verification claim.
@@ -2226,7 +2250,7 @@ enum SemanticOracleTable {
     static let tracksSetInputMonitoring = SafeMutationOracle.oracle(
         .tracksSetInputMonitoring,
         semantics: [
-            .valueEquals(key: "button", expected: .string("Input Monitoring")),
+            .valueEquals(key: "button", expected: .string(AXLocalePolicy.trackInputMonitoringButton.canonical)),
             .valueEquals(key: "verification_source", expected: .string("same_checkbox_reread")),
             // Press-only route: no key rung exists for this control.
             .enumMember(key: "action", allowed: ["press", "no-op"]),
@@ -2438,8 +2462,8 @@ enum SemanticOracleTable {
     static let transportToggleCycle = SafeMutationOracle.oracle(
         .transportToggleCycle,
         semantics: [
-            .valueEquals(key: "button", expected: .string("Cycle")),
-            .valueEquals(key: "control", expected: .string("Cycle")),
+            .valueEquals(key: "button", expected: .string(AXLocalePolicy.cycleRangeLabel.canonical)),
+            .valueEquals(key: "control", expected: .string(AXLocalePolicy.cycleRangeLabel.canonical)),
             .booleanFlipped(keyA: "observed", keyB: "previous"),
             .enumMember(key: "action", allowed: controlBarClickActions),
         ]
@@ -2451,8 +2475,8 @@ enum SemanticOracleTable {
     static let transportToggleCountIn = SafeMutationOracle.oracle(
         .transportToggleCountIn,
         semantics: [
-            .valueEquals(key: "button", expected: .string("Count In")),
-            .valueEquals(key: "control", expected: .string("Count In")),
+            .valueEquals(key: "button", expected: .string(AXLocalePolicy.transportCountInControl.canonical)),
+            .valueEquals(key: "control", expected: .string(AXLocalePolicy.transportCountInControl.canonical)),
             .booleanFlipped(keyA: "observed", keyB: "previous"),
             .enumMember(key: "action", allowed: controlBarClickActions),
         ]
@@ -2470,7 +2494,7 @@ enum SemanticOracleTable {
         .transportToggleAutopunch,
         semantics: [
             .valueEquals(key: "operation", expected: .string("transport.toggle_autopunch")),
-            .valueEquals(key: "button", expected: .string("Autopunch")),
+            .valueEquals(key: "button", expected: .string(AXLocalePolicy.transportAutopunchControl.canonical)),
             .valueEquals(key: "action", expected: .string("axpress")),
             .booleanFlipped(keyA: "observed", keyB: "previous"),
         ]
@@ -3030,7 +3054,7 @@ enum SemanticOracleTable {
     static let systemSetupArmKey = SafeMutationOracle.oracle(
         .systemSetupArmKey,
         semantics: [
-            .valueEquals(key: "command", expected: .string("Toggle Track Record Enable")),
+            .valueEquals(key: "command", expected: .string(AXLocalePolicy.recordArmKeyCommandName.canonical)),
             .typedField(key: "chord", type: .string),
             .typedField(key: "write_source", type: .string),
         ]

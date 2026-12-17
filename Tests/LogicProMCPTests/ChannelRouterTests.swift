@@ -1215,6 +1215,7 @@ private func verifiedReadbackMismatchEnvelope() -> String {
     let suffix = AccessibilityChannel.inputSourceHintSuffix("com.apple.inputmethod.Korean.2SetKorean")
     #expect(suffix.contains("com.apple.inputmethod.Korean.2SetKorean"))
     #expect(suffix.contains("⌃⇧ㄷ"))
+    #expect(suffix.contains("Ctrl+Shift+E arrives as ⌃⇧ㄷ under 2-set Korean"))
 }
 
 /// A Latin LAYOUT delivers the character its key carries, so there is nothing to explain and

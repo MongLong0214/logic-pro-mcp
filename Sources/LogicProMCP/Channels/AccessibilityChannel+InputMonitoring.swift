@@ -12,7 +12,7 @@ import Foundation
 /// turned it off on another audio track. Every other track is therefore read before and after, by
 /// header element, and the reply says which changed and which could not be compared.
 extension AccessibilityChannel {
-    static let inputMonitoringButtonName = "Input Monitoring"
+    static let inputMonitoringButtonName = AXLocalePolicy.trackInputMonitoringButton.canonical
 
     private struct PeerReading {
         let header: AXUIElement

@@ -15,6 +15,7 @@ whose set is a subset of another's, cannot be told apart by a set comparison, wh
 product matches. Measured on Logic 12.3 (6674): all ten are distinct and none contains another.
 """
 import importlib.util
+import json
 import os
 import re
 import sys
@@ -25,7 +26,7 @@ REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 #: unconditionally stays green; Scripts/mutation-sweep-guard-tests.py measured that for
 #: this guard on 2026-09-18.
 SWIFT = os.environ.get("LPM_POLICY_SWIFT") or os.path.join(REPO, "Sources", "LogicProMCP", "Accessibility",
-                     "AXLogicProElements+Menu.swift")
+                     "AXLocalePolicy.swift")
 
 #: The rows the three titles are read from, and the locale each column of the table belongs to.
 #: `#mti` is Apple's suffix for a menu title; `File#mti` rather than the other row whose English is
@@ -63,14 +64,30 @@ def parse_table(source: str):
             for locale, titles in _ROW.findall(match.group(1))]
 
 
+def supported_locales():
+    with open(os.path.join(REPO, "docs", "locale", "ui-labels.json"), encoding="utf-8") as handle:
+        return json.load(handle)["supported_locales"]
+
+
 def check(source: str, canon) -> list:
     failures = []
+    supported = supported_locales()
+    if not isinstance(supported, list) or sorted(supported) != sorted(LOCALE_OF):
+        failures.append(f"supported_locales must match the detection locales exactly: {supported!r}")
+    # The extractor uses '-' for resources outside a language directory.
+    locales = canon.load_manifest()["sources"]["strings"].get("locales", [])
+    shipped = sorted(code for code in locales if code != "-")
+    if shipped != sorted(LOCALE_OF.values()):
+        failures.append(f"canon .lproj languages {shipped} disagree with {sorted(LOCALE_OF.values())}")
+
     table = parse_table(source)
     if table is None:
         return [f"{os.path.relpath(SWIFT, REPO)}: `topLevelMenuTitlesByLocale` is not in the shape "
                 f"this guard reads. It is the only thing that decides Logic's UI language, so a "
                 f"shape nothing can check is worse than the three-locale table it replaced."]
 
+    if len(table) != len({locale for locale, _ in table}):
+        failures.append("duplicate locale in menu detection table")
     missing = sorted(set(LOCALE_OF) - {locale for locale, _ in table})
     if missing:
         failures.append(
