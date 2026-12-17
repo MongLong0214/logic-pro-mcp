@@ -254,6 +254,38 @@ private func waitForFeedbackEvents(
     #expect(names == ["Idempotent-Port"])
 }
 
+@Test(arguments: [true, false])
+func midiSetupRechecksArmedRowAfterAuthorization(changeSelection: Bool) async throws {
+    let recorder = PacketSinkRecorder()
+    let transport = ProductionKeyCmdTransport(
+        portManager: MockServerPortManager(),
+        packetSink: { endpoint, bytes in
+            recorder.record(endpoint: endpoint, bytes: bytes)
+            return noErr
+        }
+    )
+    let channel = MIDIKeyCommandsChannel(transport: transport)
+    try await channel.start()
+    let fixture = MIDILearnFixture()
+    let entry = try #require(MIDIKeyCommandBindingCatalog.entries.first)
+    let outcome = await fixture.run(
+        entry, channel: channel, changeSelectionDuringAuthorization: changeSelection
+    )
+    let packets = recorder.snapshot()
+    if changeSelection {
+        #expect(packets.isEmpty)
+        #expect(fixture.presses == 1)
+        #expect(outcome == .failed(stage: "learn_send", cleanupConfirmed: false, writeAttempted: true))
+    } else {
+        #expect(packets.count == 1)
+        #expect(packets.first?.1 == [0xBF, 98, 127])
+        guard case .learnedAndObserved = outcome else {
+            Issue.record("Expected an observed Learn assignment")
+            return
+        }
+    }
+}
+
 @Test func testProductionKeyCmdTransportSendPreparesPortAndEmitsBytes() async throws {
     let manager = MockServerPortManager()
     let recorder = PacketSinkRecorder()

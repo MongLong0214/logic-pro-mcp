@@ -127,7 +127,7 @@ Expected health after registration:
 
 ### MIDI Key Commands
 
-Logic 12.2+ does not reliably import the legacy `.plist`. The public check-only command can inspect
+Logic 12.2+ does not reliably import the legacy `.plist`. The check command can inspect
 the fixed transport and editing catalog through Logic's Key Commands window:
 
 ```
@@ -141,7 +141,19 @@ does not identify which MIDI port supplied it, so the command does not mark the 
 ready. Missing, conflicting, ambiguous, provisional, and unreadable rows remain separate outcomes.
 Close any existing Key Commands window before starting. The check opens its own window,
 searches each command in the current interface language and closes the window. Use
-`inspections` for the per-operation results. The command supports check mode only.
+`inspections` for the per-operation results.
+
+To assign only Toggle Metronome Click, first obtain permission to change Logic’s persistent MIDI configuration.
+Disconnect other MIDI controllers and check that channel 16, controller 98 is free. Keep Logic in front
+and avoid other input during Learn.
+
+```
+logic_system { "command": "setup_midi_key_commands", "params": { "consent": "true", "mode": "apply" } }
+```
+
+The server refuses an occupied row and never approves reassignment. A successful label check remains
+source-unverified and does not enable background execution. If setup stops, check the assignment and
+turn off Learn before retrying. Recording and playback are separate checks.
 
 The Key Commands channel in health and the keycmd/full doctor check
 (`channels.keycmd_reference.recorded_binding_count` in the check evidence) count historical
