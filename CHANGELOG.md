@@ -21,7 +21,6 @@ What you can now do:
 - Rebuild a song from stems in one command: stems to a scored Logic project (#1909). Song 1 passes A–C and D-v1.1 (held reduction 15.8%, 95% interval 12.7–18.5%); validation songs in progress (#1749 stays open).
 - Transport, track and mixer writes go through MCU/AppleScript before AX, so they need no click and no focus (#1906 phase 1, #1907).
 - MIDI edits are verified after reopening a synthetic Logic project (#1788).
-- Read and edit closed projects offline, verified by two Logic round trips (#1906 phase 3, #1910).
 
 Fixes:
 
