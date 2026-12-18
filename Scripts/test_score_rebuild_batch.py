@@ -13,6 +13,43 @@ class BatchTests(unittest.TestCase):
         self.addCleanup(temp.cleanup)
         self.root = Path(temp.name).resolve()
 
+    def test_mix_checks_only_active_solos_through_the_last_frame(self):
+        import numpy as np
+        import soundfile as sf
+        from types import SimpleNamespace as Obj
+
+        lines = [Obj(name=name, muted=name == "Guide") for name in ("Bass", "Keys", "Guide")]
+        bass = np.zeros((65537, 2))
+        bass[0, 0] = .25
+        keys = np.zeros_like(bass)
+        keys[-1, 1] = .125
+        guide = -keys / 2
+        for line, pcm in zip(lines, (bass, keys, guide)):
+            sf.write(self.root / (line.name + ".wav"), pcm, 44100, subtype="PCM_24")
+        for label, pcm, expected in [
+                ("rounding", bass + keys + 2 ** -23, []),
+                ("missing", bass, ["nonadditive_output"]),
+                ("leaked", bass + keys + guide, ["nonadditive_output"])]:
+            with self.subTest(label=label):
+                sf.write(self.root / "Mix.wav", pcm, 44100, subtype="PCM_24")
+                report = dict(failures=[])
+                batch.audit_mix(self.root, lines, report)
+                self.assertEqual(report["failures"], expected)
+                self.assertEqual(report["mixPeak"], pcm.max())
+                self.assertEqual(report["mixResidualPeak"], np.abs(pcm - bass - keys).max())
+
+    def test_mix_rejects_solo_clock_mismatch(self):
+        import numpy as np
+        import soundfile as sf
+        from types import SimpleNamespace as Obj
+        from .score_rebuild.storage import Refuse
+
+        sf.write(self.root / "Mix.wav", np.zeros((32, 2)), 44100, subtype="PCM_24")
+        for frames, rate in ((31, 44100), (33, 44100), (32, 48000)):
+            sf.write(self.root / "Keys.wav", np.zeros((frames, 2)), rate, subtype="PCM_24")
+            with self.assertRaisesRegex(Refuse, "inconsistent_render_clock"):
+                batch.audit_mix(self.root, [Obj(name="Keys", muted=False)], dict(failures=[]))
+
     def test_resume_rejects_foreign_clock_and_part_even_with_valid_checksums(self):
         from types import SimpleNamespace as Obj
         from .score_rebuild import transcribe, storage
@@ -172,3 +209,141 @@ class BatchTests(unittest.TestCase):
         for row in records:
             self.assertEqual(row["status"], "failed")
             self.assertGreater(row["processHighWaterBytes"], 0)
+
+    def test_incomplete_exports_report_all_uncovered_parts_and_continue(self):
+        import mido
+        import numpy as np
+        import soundfile as sf
+
+        stems = self.root / "Stems"
+        stems.mkdir()
+        mix = self.root / "Mix.wav"
+        for name, level in [("Mix", .2), ("Bass", .1), ("Drums", .1), ("Guitar", .004),
+                            ("Strings", .0002), ("Vocals", .1)]:
+            sf.write(mix if name == "Mix" else stems / (name + ".wav"),
+                     np.full(8000, level), 8000, subtype="FLOAT")
+        empty = self.root / "Empty"
+        empty.mkdir()
+        part = self.root / "Bass.mid"
+        doc = mido.MidiFile()
+        lane = doc.add_track("Bass")
+        lane.append(mido.Message("note_on", note=40))
+        lane.append(mido.Message("note_off", note=40, time=120))
+        doc.save(part)
+        out = self.root / "Runs"
+        rows = batch.run([(mix, stems, part), (mix, stems, empty)], out, True)
+        book, = (out / "Attempts").iterdir()
+        self.assertEqual(batch.read_json(book / "results.json"), rows)
+        self.assertEqual(len(rows), 2)
+        for i, expected in enumerate((["Drums", "Guitar"], ["Bass", "Drums", "Guitar"]), 1):
+            record = batch.read_json(book / ("%04d.json" % i))
+            self.assertEqual(record, rows[i - 1])
+            self.assertEqual(record["status"], "failed")
+            self.assertEqual(record["reason"], "missing_midi_part")
+            self.assertEqual(record["missingMidi"], expected)
+            self.assertEqual(record["belowThresholdWithoutMidi"], ["Strings"])
+
+    def test_note_free_parts_use_stem_levels_but_broken_files_still_fail(self):
+        import mido
+        import numpy as np
+        import soundfile as sf
+        from .score_rebuild import inventory, refine, storage
+
+        stems = self.root / "Stems"
+        parts = self.root / "Parts"
+        stems.mkdir()
+        parts.mkdir()
+        for name, level in [("Mix", .2), ("Bass", .1), ("FX", .01), ("Strings", .0002)]:
+            sf.write((self.root if name == "Mix" else stems) / (name + ".wav"),
+                     np.full(8000, level), 8000, subtype="FLOAT")
+        source = inventory.collect(self.root / "Mix.wav", stems)
+        doc = mido.MidiFile()
+        doc.save(parts / "FX.mid")
+        lane = doc.add_track("Strings")
+        doc.save(parts / "Strings.mid")
+        with self.assertRaisesRegex(storage.Refuse, "^missing_midi_part$") as failure:
+            refine.bind(source, parts)
+        self.assertEqual(failure.exception.missing, ["Bass", "FX"])
+        self.assertEqual(failure.exception.skipped, ["Strings"])
+
+        lane.append(mido.Message("note_on", note=40))
+        lane.append(mido.Message("note_off", note=40, time=120))
+        for name in ("Bass", "FX"):
+            lane.name = name
+            doc.save(parts / (name + ".mid"))
+        bound = refine.bind(source, parts)
+        self.assertEqual(bound.skipped, ("Strings",))
+        inventory.verify(bound)
+        (parts / "Strings.mid").write_bytes(b"MThd")
+        with self.assertRaisesRegex(storage.Refuse, "input_changed"):
+            inventory.verify(bound)
+        with self.assertRaisesRegex(storage.Refuse, "invalid_midi"):
+            refine.bind(source, parts)
+
+    def test_rebalance_uses_only_measured_active_tracks(self):
+        from types import SimpleNamespace as Obj
+        from .score_rebuild import unattended
+        score = Obj(lines=[Obj(region=k, muted=k == "Guide") for k in ("Keys", "Kit", "Bass", "Guide")])
+        rows = [dict(region=k.region, muted=k.muted, levelErrorDb=d)
+                for k, d in zip(score.lines, (-2.321, 1.6, .5, 40))]
+        report = dict(failures=["track_level_mismatch"], lines=rows)
+        self.assertEqual(batch.corrections(report), {"Keys": 2.32, "Kit": -1.6})
+        self.assertEqual(unattended.project_mutes(score, "balanced"),
+                         unattended.project_mutes(score, "arrangement"))
+        report["failures"].append("silent_note")
+        self.assertEqual(batch.corrections(report), {})
+        report["failures"].pop()
+        rows[0]["levelErrorDb"] = -20
+        self.assertEqual(batch.corrections(report), {})
+
+    def test_reopened_levels_include_muted_guides_and_match_actual_trim(self):
+        from types import SimpleNamespace as Obj
+        from .score_rebuild import unattended
+        score = Obj(lines=[Obj(region="Kit"), Obj(region="Guide")])
+        saved = {"Kit": [189, "+3.2 dB"], "Guide": [173, "0.0 dB"]}
+        targets = {"Kit": 3.1}
+        unattended.verify_levels(score, targets, saved, saved.copy())
+        for changed in ({"Kit": saved["Kit"]}, dict(saved, Kit=[188, "+3.2 dB"]),
+                        dict(saved, Kit=[189, "+3.1 dB"]), dict(saved, Guide=[171, "-0.2 dB"])):
+            with self.subTest(changed=changed), self.assertRaises(batch.Refuse):
+                unattended.verify_levels(score, targets, saved, changed)
+        for bad in (dict(saved, Guide=[171, "-0.2 dB"]), dict(saved, Kit=[173, "0.0 dB"])):
+            with self.assertRaises(batch.Refuse):
+                unattended.verify_levels(score, targets, bad, bad.copy())
+
+    def test_fader_uses_observed_db_and_stops_on_stale_readback(self):
+        from .score_rebuild import unattended, storage
+        for target in (-5.23, 3.14, .6):
+            writes = []
+            def move(raw):
+                writes.append(raw)
+                return raw, "%.1f dB" % ((raw - 173) * .2)
+            value = unattended.seek_level(target, move, 0, 190)
+            self.assertLessEqual(abs(float(value[1].split()[0]) - target), .15)
+            self.assertLessEqual(len(writes), 8)
+        with self.assertRaises(storage.Refuse):
+            unattended.seek_level(2., lambda raw: (173., "0.0 dB"), 0, 190)
+        with self.assertRaises(storage.Refuse):
+            unattended.seek_level(2., lambda raw: (raw, "-2.0 dB"), 0, 190)
+
+    def test_second_bounce_is_authoritative_even_when_still_out_of_tolerance(self):
+        from types import SimpleNamespace as Obj
+        from .score_rebuild import storage
+        initial = dict(failures=["track_level_mismatch"],
+                       lines=[dict(region="Kit", muted=False, levelErrorDb=-3.1)])
+        final = dict(failures=["track_level_mismatch"],
+                     lines=[dict(region="Kit", muted=False, levelErrorDb=-.8)])
+        with patch.object(batch, "arrangement", side_effect=[("first", initial), ("second", final)]) as run:
+            path, report = batch.level_pass(Obj(supplied=True), self.root, None, None, {})
+        self.assertEqual([call.args[-2:] for call in run.call_args_list],
+                         [("arrangement", {}), ("balanced", {"Kit": 3.1})])
+        self.assertEqual(storage.read_json(self.root / "initial-audit.json"), initial)
+        self.assertEqual(path, "second")
+        self.assertEqual(report["failures"], ["track_level_mismatch"])
+        self.assertEqual(report["correctionDb"], {"Kit": 3.1})
+
+    def test_exact_fifteen_hundredths_is_reachable_on_discrete_fader(self):
+        from .score_rebuild import unattended
+        def move(raw):
+            return raw, "%.1f dB" % ((raw - 173) * .25)
+        self.assertEqual(unattended.seek_level(-11.65, move, 0, 205), (127, "-11.5 dB"))

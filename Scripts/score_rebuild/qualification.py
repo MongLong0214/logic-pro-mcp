@@ -60,8 +60,8 @@ def vocabulary(score):
         reason = []
         if v["outside"] or v["gmRate"] not in (1., None):
             reason.append("out_of_range")
-        # The generated score has exactly two identical, widely spaced anchors.
-        if line.cc != ((0, 11, 127), (score.clock.end - 2, 11, 127)):
+        # Allow controller-free scores or the two fixed region anchors.
+        if line.cc and line.cc != ((0, 11, 127), (score.clock.end - 2, 11, 127)):
             reason.append("unexpected_control_automation")
         if line.role == "bass" or line.voice == "Lead":
             if v["maximum"] != 1:
@@ -84,8 +84,11 @@ def compare_source(score, parts, folder):
     for i, part in enumerate(parts):
         lines = [line for line in score.lines if line.part == i]
         if not lines:
-            require(part.clip.peak == 0, "untranscribed_instrument")
+            require(part.muted or part.clip.peak == 0, "untranscribed_instrument")
             observations.append(dict(part=i, silentSource=True))
+            continue
+        if part.clip is None:
+            observations.append(dict(part=i, missingReference=True, muted=part.muted))
             continue
         events = [(score.clock.seconds(a), k) for lane in lines for a, b, k, v in lane.rows]
         ref = reference.measure(part.clip, part.role, folder)
@@ -113,7 +116,21 @@ def score_card(source, score, folder, saved, reopened, renders):
         sample = audio(path)
         require(sample.channels == 2 and sample.sha not in clips, "duplicate_track_render")
         clips.add(sample.sha)
-        row.update(audibility(actual.clock, line, decode(sample, sample.rate), sample.rate))
+        pcm = decode(sample, sample.rate)
+        row.update(audibility(actual.clock, line, pcm, sample.rate))
+        if source.supplied:
+            part = source.parts[line.part]
+            require(part.muted == line.muted, "wrong_track_mute")
+            row["muted"] = line.muted
+            if not line.muted:
+                from .voices import rms
+                frames = round(source.mix.seconds * sample.rate)
+                require(len(pcm) >= frames, "short_track_render")
+                measured = rms(pcm[:frames])
+                error = 20 * math.log10(max(measured, 1e-12) / part.clip.rms)
+                row.update(stemRms=part.clip.rms, renderRms=measured, levelErrorDb=error)
+                if abs(error) > .5:
+                    failures.append("track_level_mismatch")
         row["render"] = sample.sha
         if row["silent"]:
             failures.append("silent_note")

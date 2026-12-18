@@ -32,7 +32,7 @@ Logic Pro 13.0 (build 7801) is the measured version. When the test host updates 
 | On hold | [#1788](https://github.com/MongLong0214/logic-pro-mcp/pull/1788) verifies MIDI edits after reopening a synthetic project. Select All times out after the reopen. |
 | On hold | [#1848](https://github.com/MongLong0214/logic-pro-mcp/pull/1848) guards metronome MIDI Learn with consent and exact row readback. |
 
-## Suno stems to editable MIDI
+## Refine exported MIDI against audio stems
 
 [#1749](https://github.com/MongLong0214/logic-pro-mcp/issues/1749) aims to preserve editable notes and verify the sound of every part after reopening.
 
