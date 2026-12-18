@@ -197,6 +197,11 @@ struct NavigationResult: Encodable {
     var census: [Row] = []
 }
 
+func matchesMenuSelector(_ selector: String?, expected: String?) -> Bool {
+    selector != "makeKeyAndOrderFront:" && selector != "_openRecentDocument:"
+        && selector == expected
+}
+
 /// Follow the exact path from this launch's census. A separator has no title.
 /// Never descend into a different menu to resolve a sibling's command.
 func resolveMenuPath<Handle>(
@@ -235,7 +240,7 @@ func invokeMenu<Handle>(
     pick: Bool, resolve: () -> [Handle]?, same: (Handle, Handle) -> Bool,
     popups: () -> Set<Int>?, submenu: (Handle) -> Handle?,
     press: (Handle) -> Bool, dismiss: (Handle) -> Bool,
-    choose: (Handle, Bool) -> Bool, wait: () -> Void
+    readyToAct: () -> Bool, choose: (Handle, Bool) -> Bool, wait: () -> Void
 ) -> Bool? {
     guard popups()?.isEmpty == true else { return nil }
     guard let chain = resolve(), let leaf = chain.last, !pick || chain.count == 3 else { return false }
@@ -250,13 +255,26 @@ func invokeMenu<Handle>(
         return initial
     }
 
+    // A popup number can survive replacement of the underlying AX menu.
+    // Keep the entire open chain bound before acting on any descendant.
+    func matchesPrefix(_ numbers: Set<Int>) -> Bool {
+        let prefix = owned.prefix(numbers.count)
+        guard Set(prefix.map(\.number)) == numbers else { return false }
+        for entry in prefix {
+            guard let current = submenu(entry.owner), same(entry.menu, current) else { return false }
+        }
+        return true
+    }
+
+    func ownsMenus(_ numbers: Set<Int>) -> Bool {
+        matchesPrefix(numbers) && popups() == numbers
+    }
+
     func restore() -> Bool? {
         guard var remaining = popups() else { return nil }
         while !remaining.isEmpty {
-            let prefix = owned.prefix(remaining.count)
-            guard Set(prefix.map(\.number)) == remaining, let last = prefix.last,
-                  let menu = submenu(last.owner), same(last.menu, menu),
-                  popups() == remaining, dismiss(menu),
+            guard readyToAct(), ownsMenus(remaining), let last = owned.prefix(remaining.count).last,
+                  dismiss(last.menu),
                   let next = settled(after: remaining), next.isStrictSubset(of: remaining) else { return nil }
             remaining = next
         }
@@ -266,19 +284,29 @@ func invokeMenu<Handle>(
     if pick {
         for ancestor in chain.dropLast() {
             let before = Set(owned.map(\.number))
-            guard let menu = submenu(ancestor), popups() == before, press(ancestor) else { return restore() }
+            guard readyToAct(), let current = resolve(), current.elementsEqual(chain, by: same),
+                  readyToAct(), let menu = submenu(ancestor), ownsMenus(before),
+                  press(ancestor) else { return restore() }
             guard let now = settled(after: before) else { return nil }
             guard now.count == before.count + 1, now.isSuperset(of: before),
                   let added = now.subtracting(before).first else { return restore() }
             owned.append((ancestor, menu, added))
-            guard let current = resolve(), current.elementsEqual(chain, by: same) else { return restore() }
         }
     }
-    guard popups() == Set(owned.map(\.number)), choose(leaf, pick) else { return restore() }
+    // Readiness can outlive the original path. Repeat the same selector and
+    // shortcut checks for direct presses as well as picks in open menus.
+    let expected = Set(owned.map(\.number))
+    guard popups() == expected, readyToAct(),
+          let current = resolve(), current.elementsEqual(chain, by: same),
+          readyToAct(), ownsMenus(expected), choose(leaf, pick) else { return restore() }
     for _ in 0..<12 {
         wait()
         guard let now = popups() else { return nil }
         if now.isEmpty { return true }
+        // Menus can close together or from the leaf up. Once a popup disappears,
+        // never reclaim its number, even if a later cleanup sees it again.
+        guard matchesPrefix(now) else { return nil }
+        owned.removeLast(owned.count - now.count)
     }
     return restore()
 }
@@ -336,11 +364,12 @@ func dismissal<Handle>(
 /// Repeat the full resolution after checking the surface and foreground process.
 /// Only the last, independently verified handle reaches the action.
 func pressDismissal<Handle>(
-    resolve: () -> (Handle, String)?, stillMatched: () -> Bool,
+    resolve: () -> (Handle, String)?, stillMatched: () -> Bool, stillPresent: () -> Bool,
     same: (Handle, Handle) -> Bool, press: (Handle) -> Bool
 ) -> String? {
     guard let (button, method) = resolve(), stillMatched(),
-          let (last, how) = resolve(), how == method, same(button, last), press(last) else { return nil }
+          let (last, how) = resolve(), how == method, same(button, last),
+          stillPresent(), press(last) else { return nil }
     return how
 }
 
@@ -352,7 +381,7 @@ func navigate<Handle>(
     surfaces: @escaping () -> [Surface<Handle>]?,
     open: () -> Bool?,
     read: @escaping (Surface<Handle>) -> [Row]?,
-    close: (Surface<Handle>, () -> Bool) -> String?,
+    close: (Surface<Handle>, () -> Bool, () -> Bool) -> String?,
     wait: (Double) -> Void
 ) -> NavigationResult {
     var result = NavigationResult()
@@ -390,13 +419,20 @@ func navigate<Handle>(
         result.error = "Unexpected surface or missing controls. Stopped without closing anything"
         return result
     }
-    func stillMatched() -> Bool {
-        guard let now = surfaces(), let check = singleNew(now) else { return false }
-        guard same(candidate.element, check.element), candidate.root == check.root,
-              let current = read(check), current.first == check.root else { return false }
-        return identity.accepts(current)
+    func retainedSurface() -> Surface<Handle>? {
+        guard let now = surfaces(), let check = singleNew(now),
+              same(candidate.element, check.element), candidate.root == check.root else { return nil }
+        return check
     }
-    guard stillMatched(), let action = close(candidate, stillMatched) else {
+    // Another sheet can appear during either the control traversal or the
+    // final button lookup. Repeat only the window census after each.
+    func stillPresent() -> Bool { retainedSurface() != nil }
+    func stillMatched() -> Bool {
+        guard let check = retainedSurface(), let current = read(check),
+              current.first == check.root, identity.accepts(current) else { return false }
+        return stillPresent()
+    }
+    guard stillMatched(), let action = close(candidate, stillMatched, stillPresent) else {
         result.error = "Cannot safely close the identified surface"
         return result
     }

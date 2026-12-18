@@ -2206,6 +2206,15 @@ actor ProductionKeyCmdTransport: KeyCmdTransportProtocol {
 
     func send(_ bytes: [UInt8]) async throws {
         try await prepare()
+        try emitPrepared(bytes)
+    }
+
+    func sendPreparedLearn(_ bytes: [UInt8], stillArmed: @Sendable () -> Bool) throws {
+        guard !Task.isCancelled, stillArmed(), !Task.isCancelled else { throw CancellationError() }
+        try emitPrepared(bytes)
+    }
+
+    private func emitPrepared(_ bytes: [UInt8]) throws {
         guard let source = port?.source else {
             throw NSError(domain: "LogicProMCP.ProductionKeyCmdTransport", code: 1, userInfo: [
                 NSLocalizedDescriptionKey: "Virtual MIDI port '\(portName)' is unavailable"

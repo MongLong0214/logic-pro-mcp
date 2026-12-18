@@ -1015,6 +1015,19 @@ extension AccessibilityChannel {
 
     enum SendMode: String, Sendable, CaseIterable {
         case postPan = "post_pan", postFader = "post_fader", preFader = "pre_fader"
+
+        static func fromMenuTitle(_ title: String) -> SendMode? {
+            switch title {
+            case let value where AXLocalePolicy.postPanTitles.contains(value): .postPan
+            case let value where AXLocalePolicy.postFaderTitles.contains(value): .postFader
+            case let value where AXLocalePolicy.preFaderTitles.contains(value): .preFader
+            default: nil
+            }
+        }
+
+        static func isIndependentPanTitle(_ title: String) -> Bool {
+            AXLocalePolicy.independentPanTitles.contains(title)
+        }
     }
 
     /// Values from a complete owned mode menu, not a typed resource projection
@@ -1051,7 +1064,7 @@ extension AccessibilityChannel {
         }
         var rows: [SendMode: TitledMenuItem] = [:], selected: [SendMode] = []
         for item in items {
-            guard let kind = mode(item.title) else { continue }
+            guard let kind = SendMode.fromMenuTitle(item.title) else { continue }
             guard !item.hasSubmenu, rows[kind] == nil, let checked = mark(item) else { return nil }
             rows[kind] = item
             if checked { selected.append(kind) }
@@ -1076,14 +1089,19 @@ extension AccessibilityChannel {
         return .item(item.element, path: [item.title])
     }
 
+    static func isNonRoutingSendTitle(_ title: String) -> Bool {
+        !title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            && OutputAssignment.observed(slotLabel: title) == nil
+            && !OutputAssignment.isBusMenuItemTitle(title)
+    }
+
     /// Complete raw non-routing root checkmarks, solely to detect collateral
     /// changes during an occupied-send replacement. No label supplies routing authority.
     static func sendMenuNonRoutingChecks(in root: AXUIElement, runtime: AXHelpers.Runtime) -> [String]? {
         guard let roots = titledMenuItems(of: root, runtime: runtime) else { return nil }
         var checked: [String] = []
         for item in roots where !item.hasSubmenu {
-            if OutputAssignment.observed(slotLabel: item.title) != nil
-                || OutputAssignment.isBusMenuItemTitle(item.title, receiverArrow: "→") { continue }
+            guard isNonRoutingSendTitle(item.title) else { continue }
             let result: Result<String?, AXHelpers.AXStatusError> = AXHelpers.getAttributeResult(item.element,
                 "AXMenuItemMarkChar", runtime: runtime)
             switch result {

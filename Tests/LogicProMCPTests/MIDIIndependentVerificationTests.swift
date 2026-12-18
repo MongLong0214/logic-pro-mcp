@@ -73,6 +73,28 @@ private func e0TestFixture(
         #expect(reason.contains("expected root shares the observed conversion pipeline"))
     }
 
+    @Test func malformedSourceIdentifiersCannotJustifyRegionDifferences() {
+        let observed = e0Observed(notes: [e0Note(60)])
+        for id in ["", " ", "\t" + observed.conversionPipelineID, observed.conversionPipelineID + "\n"] {
+            guard case .incompleteCannotVerify(let reason) = verifyRegion(
+                observed: observed, expected: e0TestFixture(rootID: id, notes: [e0Note(62)])
+            ) else { Issue.record("Invalid source identifier produced a region mismatch"); continue }
+            #expect(reason.contains("expected root identifier"))
+        }
+    }
+
+    @Test func exportCannotServeAsBothObservedAndExpectedSource() {
+        let exported = MIDIRegionNoteSnapshot.makeCompleteForTesting(
+            regionReference: e0RegionA, projectEpoch: 1, ppq: 480,
+            notes: [e0Note(60)], provenance: .controlledSMFExport
+        )
+        guard case .incompleteCannotVerify(let reason) = verifyRegion(
+            observed: exported,
+            expected: e0TestFixture(root: .controlledExport, rootID: "export.fixture", notes: [e0Note(62)])
+        ) else { Issue.record("A second export label cannot establish independent evidence"); return }
+        #expect(reason.contains("Event List"))
+    }
+
     @Test func wrongRegionBindingRejected() {
         // A fixture bound to region A cannot certify an observation of region B.
         let notes = [e0Note(60)]
@@ -81,6 +103,34 @@ private func e0TestFixture(
             expected: e0TestFixture(region: e0RegionA, notes: notes)
         ) else { Issue.record("region-identity mismatch must be rejected"); return }
         #expect(reason.contains("expected proof is not bound to the observed region"))
+    }
+
+    @Test func missingSimultaneousDuplicateIsAMismatchAfterPPQConversion() {
+        let expected = e0Note(60, dur: 240)
+        let observed = e0Note(60, dur: 120)
+        guard case .mismatch(let added, let removed) = verifyRegion(
+            observed: e0Observed(notes: [observed]),
+            expected: e0TestFixture(ppq: 960, notes: [expected, expected])
+        ) else { Issue.record("A missing occurrence must produce a mismatch"); return }
+        #expect(added.isEmpty)
+        #expect(removed == [observed])
+    }
+
+    @Test func durationEditBeyondNextOnsetSurvivesComparison() throws {
+        let original = e0Note(60, dur: 240)
+        let edited = e0Note(60, dur: 180)
+        let later = e0Note(60, start: 120)
+        let observed = e0Observed(notes: [edited, later])
+        let before = e0Observed(notes: [original, later])
+        let delta = try #require(diffRegions(before: before, after: observed))
+        #expect(delta.added == [edited])
+        #expect(delta.removed == [original])
+        guard case .mismatch(let added, let removed) = verifyRegion(
+            observed: observed,
+            expected: e0TestFixture(ppq: 960, notes: [e0Note(60, dur: 480), e0Note(60, start: 240, dur: 240)])
+        ) else { Issue.record("An overlapping duration edit must produce a mismatch"); return }
+        #expect(added == [edited])
+        #expect(removed == [original])
     }
 
     @Test func foreignNotesYieldMismatch() {
@@ -148,6 +198,42 @@ private func e0TestFixture(
             observed: e0Observed(notes: notes), expected: e0TestFixture(ppq: 0, notes: notes)
         ) else { Issue.record("non-positive fixture PPQ must be rejected"); return }
         #expect(reason.contains("PPQ must be positive"))
+    }
+
+    @Test func malformedNoteFieldsCannotProduceRegionDeltas() {
+        let empty = e0Observed(notes: [])
+        for bad in [e0Note(128), e0Note(60, vel: 128), e0Note(60, ch: 0), e0Note(60, ch: 17), e0Note(128, vel: 0)] {
+            let invalid = e0Observed(notes: [bad])
+            #expect(diffRegions(before: invalid, after: empty) == nil)
+            #expect(diffRegions(before: empty, after: invalid) == nil)
+            for invalidObserved in [true, false] {
+                guard case .incompleteCannotVerify(let reason) = verifyRegion(
+                    observed: invalidObserved ? invalid : empty,
+                    expected: e0TestFixture(notes: invalidObserved ? [] : [bad])
+                ) else { Issue.record("Malformed MIDI fields cannot justify a mismatch"); continue }
+                #expect(reason.contains("MIDI fields"))
+            }
+        }
+    }
+
+    @Test func invalidTimingOnEitherSideRefusesIndependentComparison() {
+        let good = e0Note(60)
+        let bad = e0Note(64, dur: 0)
+        for invalidObserved in [true, false] {
+            guard case .incompleteCannotVerify(let reason) = verifyRegion(
+                observed: e0Observed(notes: invalidObserved ? [good, bad] : [good]),
+                expected: e0TestFixture(notes: invalidObserved ? [good] : [good, bad])
+            ) else { Issue.record("An invalid note cannot justify a delta"); continue }
+            #expect(reason.contains("invalid note timing"))
+        }
+    }
+
+    @Test func subTickExpectedNoteCannotDisappearIntoAnEmptyComparison() {
+        guard case .incompleteCannotVerify(let reason) = verifyRegion(
+            observed: e0Observed(ppq: 480, notes: []),
+            expected: e0TestFixture(ppq: 1920, notes: [e0Note(60, dur: 1)])
+        ) else { Issue.record("An unrepresentable note must refuse comparison"); return }
+        #expect(reason.contains("fractional tick"))
     }
 
     @Test func ppqNormalizationOverflowRejected() {
