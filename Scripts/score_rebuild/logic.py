@@ -1494,7 +1494,9 @@ class Session(UI):
         self.output_committed = True
         self.depth = depth if mode == "render" else self.output["812"]
         self.panel(path, "바운스")
-        return self.read_render(name, before, start, mode, depth)
+        # Read with the depth Logic actually wrote: a restore bounce writes the original output depth (22:51: a
+        # float-size wait on a 24-bit reset file ran to its 740 s timeout, twice).
+        return self.read_render(name, before, start, mode, self.depth)
 
     def read_render(self, name, before, start, mode="render", depth="24비트"):
         import soundfile as sf

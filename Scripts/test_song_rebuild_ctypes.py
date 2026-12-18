@@ -190,5 +190,23 @@ class OutputJournal(unittest.TestCase):
             with self.assertRaises(storage.Refuse):
                 prefs.remember("output", {"812": "16비트", "295": "자동"}, want)
 
+
+
+class RestoreDepth(unittest.TestCase):
+    """22:51: a baseline op forced float depth on every bounce; the restore bounce wrote 24-bit and the float-size wait
+    timed out twice. read_render must get the depth Logic wrote."""
+
+    def test_restore_bounce_reads_the_output_depth(self):
+        seen = {}
+        ui = types.SimpleNamespace(
+            mute_state=lambda: {}, render_dialog=lambda: "w", configure=lambda w, mode, depth: None,
+            press=lambda e, w: None, get=lambda w, role, name: name, log=lambda *a: None, panel=lambda p, c: None,
+            output={"812": "24비트"}, root=__import__("pathlib").Path(__import__("tempfile").mkdtemp()).resolve(),
+            read_render=lambda name, before, start, mode, depth: seen.update(depth=depth))
+        with mock.patch.object(logic, 'check_lock'), mock.patch.object(logic, 'note'), \
+                mock.patch.object(logic, 'private', side_effect=lambda p: p):
+            logic.Session.bounce(ui, "reset-1", "restore", "32비트 부동소수")
+        self.assertEqual(seen["depth"], "24비트")
+
 if __name__ == '__main__':
     unittest.main()
