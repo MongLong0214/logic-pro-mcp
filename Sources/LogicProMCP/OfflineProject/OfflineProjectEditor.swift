@@ -50,6 +50,8 @@ enum OfflineProjectEditor {
         var liveTempo: @Sendable () async -> Double?
         var sleep: @Sendable (Double) async -> Void
         var openTimeout: Double = 60
+        /// Where the editor records the projects it created (see `defaultOwnershipLedger`).
+        var ownershipLedger: URL = OfflineProjectEditor.defaultOwnershipLedger
     }
 
     struct Outcome {
@@ -171,26 +173,70 @@ enum OfflineProjectEditor {
 
     // MARK: - Run
 
+    /// Projects this editor created, by canonical path: the only ones `owned: true` may edit in
+    /// place. A caller's word that it owns a path is not proof.
+    static let defaultOwnershipLedger = FileManager.default.homeDirectoryForCurrentUser
+        .appendingPathComponent("Library/Application Support/LogicProMCP/offline-owned-projects.txt")
+
+    static func canonical(_ url: URL) -> URL {
+        url.standardizedFileURL.resolvingSymlinksInPath()
+    }
+
+    static func ownedPaths(_ ledger: URL) -> Set<String> {
+        guard let text = try? String(contentsOf: ledger, encoding: .utf8) else { return [] }
+        return Set(text.split(separator: "\n").map(String.init))
+    }
+
+    static func recordOwned(_ path: URL, ledger: URL) {
+        let fm = FileManager.default
+        try? fm.createDirectory(at: ledger.deletingLastPathComponent(), withIntermediateDirectories: true)
+        let line = canonical(path).path + "\n"
+        if let h = try? FileHandle(forWritingTo: ledger) {
+            h.seekToEndOfFile(); h.write(Data(line.utf8)); try? h.close()
+        } else {
+            try? Data(line.utf8).write(to: ledger)
+        }
+    }
+
+    /// Put `backup` back at `target` with one atomic replace, checking each step.
+    static func restore(_ target: URL, from backup: URL) -> String? {
+        let fm = FileManager.default
+        let staged = backup.deletingLastPathComponent().appendingPathComponent(".lpm-restore-\(UUID().uuidString).logicx")
+        do {
+            try fm.copyItem(at: backup, to: staged)
+            _ = try fm.replaceItemAt(target, withItemAt: staged)
+            return nil
+        } catch {
+            try? fm.removeItem(at: staged)
+            return error.localizedDescription
+        }
+    }
+
     static func run(_ request: Request, session: Session, now: @Sendable () -> Date = Date.init) async -> Outcome {
+        let ownershipLedger = session.ownershipLedger
         func refuse(_ error: String, _ hint: String, _ extra: [String: Any] = [:]) -> Outcome {
             var j: [String: Any] = ["success": false, "verified": false, "state": "C", "error": error, "hint": hint, "write_attempted": false]
             for (k, v) in extra { j[k] = v }
             return Outcome(success: false, json: j)
         }
         let fm = FileManager.default
-        let source = URL(fileURLWithPath: request.source).standardizedFileURL
+        let source = canonical(URL(fileURLWithPath: request.source))
         guard request.source.hasPrefix("/"), source.pathExtension == "logicx", fm.fileExists(atPath: source.path) else {
             // A missing project is the world's state, not a malformed parameter.
             return refuse("element_not_found", "source must be an existing absolute .logicx path")
         }
         let target: URL
         if let d = request.destination {
-            target = URL(fileURLWithPath: d).standardizedFileURL
+            let raw = URL(fileURLWithPath: d).standardizedFileURL
+            target = canonical(raw.deletingLastPathComponent()).appendingPathComponent(raw.lastPathComponent)
             guard d.hasPrefix("/"), target.pathExtension == "logicx", !fm.fileExists(atPath: target.path),
-                  fm.fileExists(atPath: target.deletingLastPathComponent().path), target != source else {
+                  fm.fileExists(atPath: target.deletingLastPathComponent().path), target.path != source.path else {
                 return refuse("invalid_params", "destination must be a new absolute .logicx path in an existing folder; the tool creates it")
             }
         } else {
+            guard ownedPaths(ownershipLedger).contains(source.path) else {
+                return refuse("invalid_params", "owned: true edits only a project this editor created (a destination copy of an earlier offline_edit); give destination for any other project")
+            }
             target = source
         }
 
@@ -231,49 +277,84 @@ enum OfflineProjectEditor {
                 backup = b
             }
             try Data(edited.bytes).write(to: projectDataURL(target), options: .atomic)
+            if request.destination != nil { recordOwned(target, ledger: ownershipLedger) }
         } catch {
             return refuse("ax_write_failed", "writing the project failed: \(error.localizedDescription)")
         }
 
         var rounds: [[String: Any]] = []
         var failure: String?
+        var leftOpen = false
         for round in 1...2 where failure == nil {
             let r = await roundTrip(target: target, ops: request.operations, expected: expected, session: session)
             rounds.append(r.report.merging(["round": round]) { a, _ in a })
             failure = r.failure
+            leftOpen = r.stillOpen
         }
 
         var json: [String: Any] = [
             "path": target.path, "source": source.path, "write_attempted": true,
             "edits": request.operations.count, "rounds": rounds, "expected": expected,
-            "state_after": snapshot((try? load(target)) ?? edited),
         ]
         if let backup { json["backup"] = backup.path }
         if let failure {
-            if let backup {
+            var error = "readback_mismatch"
+            if leftOpen {
+                // Never replace a bundle under an open document: its next save would overwrite it.
+                error = "document_left_open"
+                json["document_left_open"] = true
+                json["restored_from_backup"] = false
+            } else if let backup {
                 // An owned project that failed verification goes back to what it was.
-                _ = try? fm.removeItem(at: target)
-                _ = try? fm.copyItem(at: backup, to: target)
-                json["restored_from_backup"] = true
+                if let why = restore(target, from: backup) {
+                    json["restored_from_backup"] = false
+                    json["restore_error"] = why
+                } else {
+                    json["restored_from_backup"] = true
+                }
             }
-            json.merge(["success": false, "verified": false, "state": "C", "error": "readback_mismatch", "hint": failure]) { _, b in b }
+            json["state_after"] = (try? load(target)).map(snapshot) ?? NSNull()
+            json.merge(["success": false, "verified": false, "state": "C", "error": error, "hint": failure]) { _, b in b }
             return Outcome(success: false, json: json)
         }
+        json["state_after"] = (try? load(target)).map(snapshot) ?? NSNull()
         json.merge(["success": true, "verified": true, "state": "A"]) { _, b in b }
         return Outcome(success: true, json: json)
     }
 
+    static func isOpen(_ target: URL, _ session: Session) async -> Bool? {
+        guard let docs = await session.openDocuments() else { return nil }
+        return docs.contains { canonical(URL(fileURLWithPath: $0)).path == canonical(target).path }
+    }
+
+    static func isFront(_ target: URL, _ session: Session) async -> Bool {
+        guard let f = await session.frontDocument() else { return false }
+        return canonical(URL(fileURLWithPath: f)).path == canonical(target).path
+    }
+
+    /// After a failure with the document possibly open: close it unsaved when it is ours and in
+    /// front, then prove it is no longer open. True when it is (or may be) still open.
+    static func abandon(_ target: URL, _ session: Session) async -> Bool {
+        if await isFront(target, session) { _ = await session.closeFront() }
+        return await isOpen(target, session) != false
+    }
+
     /// Open in Logic, read live, save, close, then read the file Logic wrote.
     static func roundTrip(target: URL, ops: [Operation], expected: [String: String],
-                          session: Session) async -> (report: [String: Any], failure: String?) {
+                          session: Session) async -> (report: [String: Any], failure: String?, stillOpen: Bool) {
         var report: [String: Any] = [:]
+        func fail(_ why: String) async -> (report: [String: Any], failure: String?, stillOpen: Bool) {
+            let open = await abandon(target, session)
+            report["document_left_open"] = open
+            return (report, why, open)
+        }
         let dataURL = (try? projectDataURL(target))
         let before = dataURL.flatMap { try? FileManager.default.attributesOfItem(atPath: $0.path)[.modificationDate] as? Date }
-        guard await session.open(target.path) else { return (report, "Logic did not accept the open request") }
+        guard await session.open(target.path) else { return await fail("Logic did not accept the open request") }
         var waited = 0.0
-        while await session.frontDocument() != target.path {
+        while !(await isFront(target, session)) {
             if waited >= session.openTimeout {
-                return (report, "the edited project did not become Logic's front document within \(Int(session.openTimeout)) s; it may still be open")
+                return await fail("the edited project did not become Logic's front document within \(Int(session.openTimeout)) s")
             }
             await session.sleep(1)
             waited += 1
@@ -283,26 +364,28 @@ enum OfflineProjectEditor {
             let live = await session.liveTempo()
             report["live_tempo"] = live as Any? ?? NSNull()
             guard let live, abs(live - want) < 0.01 else {
-                _ = await session.closeFront()
-                return (report, "Logic's tempo read \(live.map { "\($0)" } ?? "nothing") after opening, expected \(want)")
+                return await fail("Logic's tempo read \(live.map { "\($0)" } ?? "nothing") after opening, expected \(want)")
             }
         }
         // Save only while the front document is still ours.
-        guard await session.frontDocument() == target.path, await session.saveFront() else {
-            return (report, "Logic did not save the edited project")
+        guard await isFront(target, session), await session.saveFront() else {
+            return await fail("Logic did not save the edited project")
         }
-        guard await session.frontDocument() == target.path, await session.closeFront() else {
-            return (report, "Logic did not close the edited project; it is still open")
+        guard await isFront(target, session), await session.closeFront(), await isOpen(target, session) == false else {
+            return await fail("Logic did not close the edited project")
         }
         report["saved_and_closed"] = true
         let after = dataURL.flatMap { try? FileManager.default.attributesOfItem(atPath: $0.path)[.modificationDate] as? Date }
         guard let after, before.map({ after > $0 }) ?? true else {
-            return (report, "Logic's save did not rewrite the project file, so it proves nothing")
+            return (report, "Logic's save did not rewrite the project file, so it proves nothing", false)
         }
-        guard let resaved = try? load(target) else { return (report, "the file Logic saved could not be read") }
+        guard let resaved = try? load(target) else { return (report, "the file Logic saved could not be read", false) }
+        guard (try? resaved.requireSupportedFormat()) != nil else {
+            return (report, "Logic saved the project in file format \(resaved.fileFormat), not one these edits were measured on", false)
+        }
         let got = fieldValues(ops, in: resaved)
         report["readback"] = got
         let wrong = expected.keys.sorted().filter { got[$0] != expected[$0] }
-        return wrong.isEmpty ? (report, nil) : (report, "Logic's save changed \(wrong.joined(separator: ", "))")
+        return wrong.isEmpty ? (report, nil, false) : (report, "Logic's save changed \(wrong.joined(separator: ", "))", false)
     }
 }

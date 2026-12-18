@@ -173,21 +173,31 @@ struct Issue1906OfflineEditorTests {
         var tempo: Double?
         var log: [String] = []
         var resave: ([UInt8]) -> [UInt8] = { $0 }
+        var saveFails = false
+        var closeFails = false
+        var frontNeverArrives = false
+        let ledger = FileManager.default.temporaryDirectory.appendingPathComponent("lpm-1906-ledger-\(UUID().uuidString).txt")
 
         func session() -> OfflineProjectEditor.Session {
             .init(
-                openDocuments: { self.open },
+                openDocuments: { self.open + (self.front.map { [$0] } ?? []) },
                 open: { p in self.log.append("open"); self.front = p; return true },
-                frontDocument: { self.front },
+                frontDocument: { self.frontNeverArrives ? nil : self.front },
                 saveFront: {
                     self.log.append("save")
+                    if self.saveFails { return false }
                     guard let f = self.front, let url = try? OfflineProjectEditor.projectDataURL(URL(fileURLWithPath: f)),
                           let b = try? Data(contentsOf: url) else { return false }
                     return (try? Data(self.resave([UInt8](b))).write(to: url)) != nil
                 },
-                closeFront: { self.log.append("close"); self.front = nil; return true },
+                closeFront: {
+                    self.log.append("close")
+                    if self.closeFails { return false }
+                    self.front = nil
+                    return true
+                },
                 liveTempo: { self.tempo },
-                sleep: { _ in })
+                sleep: { _ in }, openTimeout: 2, ownershipLedger: self.ledger)
         }
     }
 
@@ -252,6 +262,7 @@ struct Issue1906OfflineEditorTests {
         let dir = try Self.tempDir()
         let src = try Self.makeProject(in: dir)
         let logic = FakeLogic()
+        OfflineProjectEditor.recordOwned(src, ledger: logic.ledger)
         logic.resave = { bytes in var d = try! LogicProjectData(bytes: bytes); try! d.setMute("Audio 2", false); return d.bytes }
         let out = await OfflineProjectEditor.run(request(src, nil, [.mute(channel: "Audio 2", on: true)]), session: logic.session())
         #expect(!out.success)
@@ -280,6 +291,115 @@ struct Issue1906OfflineEditorTests {
         let old = try Self.makeProject(in: dir, name: "Old", bytes: Self.projectBytes(format: 2512))
         out = await OfflineProjectEditor.run(request(old, dst, [.pan(channel: "Inst 1", value: 1)]), session: logic.session())
         #expect(!out.success && !FileManager.default.fileExists(atPath: dst.path) && logic.log.isEmpty)
+    }
+
+    private func ownedProject() throws -> (URL, FakeLogic) {
+        let dir = try Self.tempDir()
+        let src = try Self.makeProject(in: dir)
+        let logic = FakeLogic()
+        OfflineProjectEditor.recordOwned(src, ledger: logic.ledger)
+        return (src, logic)
+    }
+
+    @Test("save fails and the document cannot be closed: nothing is restored under an open document")
+    func noRestoreUnderOpenDocument() async throws {
+        let (src, logic) = try ownedProject()
+        logic.saveFails = true
+        logic.closeFails = true
+        let out = await OfflineProjectEditor.run(request(src, nil, [.pan(channel: "Inst 1", value: 5)]), session: logic.session())
+        #expect(!out.success)
+        #expect(out.json["error"] as? String == "document_left_open")
+        #expect(!(try #require(out.json["restored_from_backup"] as? Bool)))
+        // The edited bytes are still there: the bundle was not swapped under Logic.
+        #expect(try OfflineProjectEditor.load(src).channel("Inst 1").pan == 5)
+    }
+
+    @Test("save fails, the document closes unsaved and is proven closed, then the backup is restored")
+    func saveFailureClosesThenRestores() async throws {
+        let (src, logic) = try ownedProject()
+        logic.saveFails = true
+        let out = await OfflineProjectEditor.run(request(src, nil, [.pan(channel: "Inst 1", value: 5)]), session: logic.session())
+        #expect(!out.success)
+        #expect(logic.log == ["open", "save", "close"])
+        #expect(try #require(out.json["restored_from_backup"] as? Bool))
+        #expect(try OfflineProjectEditor.load(src).bytes == Self.projectBytes())
+        // state_after reports the restored project, not the edit.
+        let after = try #require(out.json["state_after"] as? [String: Any])
+        let channels = try #require(after["channels"] as? [[String: Any]])
+        #expect(channels.first { $0["channel"] as? String == "Inst 1" }?["pan"] as? Int == 0)
+    }
+
+    @Test("close fails after a good save: reported as left open, no restore")
+    func closeFailure() async throws {
+        let (src, logic) = try ownedProject()
+        logic.closeFails = true
+        let out = await OfflineProjectEditor.run(request(src, nil, [.pan(channel: "Inst 1", value: 5)]), session: logic.session())
+        #expect(out.json["error"] as? String == "document_left_open")
+        #expect(!(try #require(out.json["restored_from_backup"] as? Bool)))
+    }
+
+    @Test("the front document never arrives: the open document is closed before restoring")
+    func frontTimeout() async throws {
+        let (src, logic) = try ownedProject()
+        logic.frontNeverArrives = true
+        let out = await OfflineProjectEditor.run(request(src, nil, [.pan(channel: "Inst 1", value: 5)]), session: logic.session())
+        // It cannot be closed by front-document path, and it is listed open: no restore.
+        #expect(out.json["error"] as? String == "document_left_open")
+        #expect(try OfflineProjectEditor.load(src).channel("Inst 1").pan == 5)
+    }
+
+    @Test("a failed restore is reported as not restored")
+    func restoreFailureReported() throws {
+        let dir = try Self.tempDir()
+        let target = try Self.makeProject(in: dir)
+        let missingBackup = dir.appendingPathComponent("gone.logicx")
+        #expect(OfflineProjectEditor.restore(target, from: missingBackup) != nil)
+        #expect(FileManager.default.fileExists(atPath: target.path))
+    }
+
+    @Test("Logic re-saving in another file format fails verification")
+    func resavedFormatChecked() async throws {
+        let dir = try Self.tempDir()
+        let src = try Self.makeProject(in: dir)
+        let logic = FakeLogic()
+        logic.resave = { var b = $0; b[4] = 0xD0; b[5] = 0x09; return b }   // 2512
+        let out = await OfflineProjectEditor.run(request(src, dir.appendingPathComponent("E.logicx"),
+                                                         [.pan(channel: "Inst 1", value: 3)]), session: logic.session())
+        #expect(!out.success)
+        #expect(try #require(out.json["hint"] as? String).contains("file format"))
+    }
+
+    @Test("owned: true needs a project this editor created; its own copy qualifies")
+    func ownedNeedsProof() async throws {
+        let dir = try Self.tempDir()
+        let src = try Self.makeProject(in: dir)
+        let logic = FakeLogic()
+        var out = await OfflineProjectEditor.run(request(src, nil, [.pan(channel: "Inst 1", value: 3)]), session: logic.session())
+        #expect(!out.success && logic.log.isEmpty)
+        let copy = dir.appendingPathComponent("Mine.logicx")
+        out = await OfflineProjectEditor.run(request(src, copy, [.pan(channel: "Inst 1", value: 3)]), session: logic.session())
+        #expect(out.success)
+        out = await OfflineProjectEditor.run(request(copy, nil, [.pan(channel: "Inst 1", value: 4)]), session: logic.session())
+        #expect(out.success, "\(out.json)")
+    }
+
+    @Test("paths are compared after resolving symlinks")
+    func symlinkedPaths() async throws {
+        let dir = try Self.tempDir()
+        let src = try Self.makeProject(in: dir)
+        let link = dir.appendingPathComponent("link")
+        try FileManager.default.createSymbolicLink(at: link, withDestinationURL: dir)
+        let logic = FakeLogic()
+        // The same project through a symlinked folder is refused as its own destination.
+        let out = await OfflineProjectEditor.run(request(src, link.appendingPathComponent("P.logicx"),
+                                                         [.pan(channel: "Inst 1", value: 3)]), session: logic.session())
+        #expect(!out.success && logic.log.isEmpty)
+        // An owned project recorded under its real path is found through the link.
+        OfflineProjectEditor.recordOwned(src, ledger: logic.ledger)
+        let viaLink = await OfflineProjectEditor.run(
+            .init(source: link.appendingPathComponent("P.logicx").path, destination: nil, owned: true,
+                  operations: [.pan(channel: "Inst 1", value: 3)]), session: logic.session())
+        #expect(viaLink.success, "\(viaLink.json)")
     }
 
     @Test("parameters: destination or owned, and every edit's field is checked")

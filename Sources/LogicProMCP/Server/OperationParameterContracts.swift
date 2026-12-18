@@ -619,7 +619,7 @@ extension OperationRegistry {
                 "source": .unconstrained("an existing absolute .logicx path saved by the current Logic", sample: .string("/tmp/lpm-1906.logicx")),
                 "destination": .unconstrained("a new absolute .logicx path the tool creates; omit only with owned: true",
                                               sample: .string("/tmp/lpm-1906-edited.logicx")),
-                "owned": .unconstrained("true edits source in place after a backup beside it; checked by OfflineProjectEditor.parse",
+                "owned": .unconstrained("true edits source in place after a backup; only a project an earlier offline_edit created",
                                         sample: .bool(true)),
                 "edits": .enforced(.array, .array([.object(["field": .string("tempo"), "value": .int(120)])])),
             ], required: [["source"], ["edits"], ["confirmed"], ["destination", "owned"]]),
