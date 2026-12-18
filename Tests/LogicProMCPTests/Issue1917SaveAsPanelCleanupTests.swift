@@ -23,6 +23,16 @@ struct Issue1917SaveAsPanelCleanupTests {
         var axDelayMicros: UInt32 = 0
         /// Window-list reads that fail after Save is pressed, as Logic's did live while writing.
         var windowsUnreadableAfterSave = 0
+        /// AX reports the panel focused, but by the time the keystroke script looks, a document
+        /// window is in front (the check-to-keystroke gap).
+        var frontStolenBeforeKeystroke = false
+        /// Cancel presses the panel ignores before one closes it.
+        var cancelIgnoredPresses = 0
+        /// A project is already at the target path (the open document's own path).
+        var preexisting = false
+        var keystrokesDelivered: [String] = []
+        /// Off = Save closes the panel but writes nothing.
+        var saveWrites = true
         let savedPath: String
         var panelKids: [AXUIElement] = []
 
@@ -114,12 +124,24 @@ struct Issue1917SaveAsPanelCleanupTests {
                     guard action == kAXPressAction as String else { return true }
                     let id = b.elementID(element)
                     if id == b.elementID(b.element(4)) { setPanelOpen(true) }
-                    if id == b.elementID(b.element(22)) { lock.withLock { saved = true }; setPanelOpen(false) }
-                    if id == b.elementID(b.element(23)), cancelCloses { setPanelOpen(false) }
+                    if id == b.elementID(b.element(22)) { lock.withLock { if saveWrites { saved = true } }; setPanelOpen(false) }
+                    if id == b.elementID(b.element(23)), cancelCloses {
+                        let ignore: Bool = lock.withLock {
+                            guard cancelIgnoredPresses > 0 else { return false }
+                            cancelIgnoredPresses -= 1
+                            return true
+                        }
+                        if !ignore { setPanelOpen(false) }
+                    }
                     return true
                 },
                 executeAppleScript: { [self] script in
                     lock.withLock { scripts.append(script) }
+                    if script.contains("panelTitles") {
+                        // The script's own front-window check, as Logic would answer it.
+                        guard panelOpen, focusPanel, !frontStolenBeforeKeystroke else { return .success("withheld") }
+                        lock.withLock { keystrokesDelivered.append(script) }
+                    }
                     if script.contains("key code 53"), escapeCloses { setPanelOpen(false) }
                     if script.contains("keystroke \"/\""), goToFolderOpens, panelOpen {
                         setSheet(true)
@@ -135,7 +157,8 @@ struct Issue1917SaveAsPanelCleanupTests {
             )
         }
 
-        var escapesSent: Int { lock.withLock { scripts.filter { $0.contains("key code 53") }.count } }
+        /// Escapes that actually reached a key press, not ones the in-script check withheld.
+        var escapesSent: Int { lock.withLock { keystrokesDelivered.filter { $0.contains("key code 53") }.count } }
     }
 
     private func run(
@@ -153,7 +176,10 @@ struct Issue1917SaveAsPanelCleanupTests {
             sleepMicros: { _ in },
             driveBudget: drive,
             cleanupBudget: cleanup,
-            fileExists: { [fake] _ in fake.lock.withLock { fake.saved } }
+            fileExists: { [fake] _ in fake.lock.withLock { fake.saved || fake.preexisting } },
+            modificationDate: { [fake] _ in
+                fake.lock.withLock { fake.saved ? Date(timeIntervalSince1970: 2_000) : Date(timeIntervalSince1970: 1_000) }
+            }
         )
         let elapsed = ContinuousClock.now - start
         let seconds = Double(elapsed.components.seconds) + Double(elapsed.components.attoseconds) / 1e18
@@ -188,7 +214,7 @@ struct Issue1917SaveAsPanelCleanupTests {
         let fake = FakeLogic(savedPath: "/tmp/lpm-1917/out.logicx")
         fake.axDelayMicros = 30_000
         let (envelope, success, seconds) = try await run(
-            fake, path: "/tmp/lpm-1917/out.logicx", drive: .seconds(1), cleanup: .seconds(3)
+            fake, path: "/tmp/lpm-1917/out.logicx", drive: .seconds(3), cleanup: .seconds(3)
         )
 
         #expect(!success)
@@ -196,7 +222,7 @@ struct Issue1917SaveAsPanelCleanupTests {
         #expect(try #require(envelope["panel_closed_confirmed"] as? Bool))
         #expect(!fake.panelOpen)
         // Drive budget + cleanup budget + the unbudgeted confirming reads.
-        #expect(seconds < 1 + 3 + 2)
+        #expect(seconds < 3 + 3 + 0.3)
     }
 
     @Test("Escape is never sent while a document window, not the panel, has focus")
@@ -257,6 +283,85 @@ struct Issue1917SaveAsPanelCleanupTests {
         #expect(success)
         #expect(envelope["state"] as? String == "A")
         #expect(envelope["panels_after_dismissal"] as? Int == 0)
+    }
+
+    @Test("a calls-are-slow Logic (0.4 s per AX read) still ends inside drive + cleanup")
+    func verySlowReadsStayInsideTheTotal() async throws {
+        let fake = FakeLogic(savedPath: "/tmp/lpm-1917/out.logicx")
+        fake.axDelayMicros = 400_000
+        let (_, success, seconds) = try await run(
+            fake, path: "/tmp/lpm-1917/out.logicx", drive: .seconds(2), cleanup: .seconds(4)
+        )
+        #expect(!success)
+        #expect(seconds < 2 + 4 + 0.3)
+    }
+
+    @Test("Escape is not typed when the front window changed after the AX focus check")
+    func escapeIsRecheckedInsideTheScript() async throws {
+        let fake = FakeLogic(savedPath: "/tmp/lpm-1917/out.logicx")
+        fake.frontStolenBeforeKeystroke = true
+        fake.cancelCloses = false
+        let (envelope, success, _) = try await run(
+            fake, path: "/tmp/lpm-1917/out.logicx", drive: .seconds(1), cleanup: .seconds(3)
+        )
+        #expect(!success)
+        #expect(fake.escapesSent == 0)
+        #expect(fake.keystrokesDelivered.isEmpty)
+        #expect(try #require(envelope["escape_withheld"] as? Bool))
+        #expect(envelope["panels_after_dismissal"] as? Int == 1)
+    }
+
+    @Test("Go to Folder keystrokes are withheld when the panel is not in front")
+    func goToFolderKeystrokesAreGuarded() async throws {
+        let fake = FakeLogic(savedPath: "/tmp/lpm-1917/out.logicx")
+        fake.goToFolderOpens = true
+        fake.frontStolenBeforeKeystroke = true
+        fake.cancelCloses = true
+        let (envelope, success, _) = try await run(
+            fake, path: "/tmp/lpm-1917/out.logicx", drive: .seconds(5), cleanup: .seconds(3)
+        )
+        #expect(!success)
+        #expect(envelope["error"] as? String == "element_not_found")
+        #expect(fake.keystrokesDelivered.isEmpty)
+        #expect(!fake.panelOpen)
+    }
+
+    @Test("without focus on the panel, its Cancel is pressed every round until it closes")
+    func cancelIsRetriedEveryRound() async throws {
+        let fake = FakeLogic(savedPath: "/tmp/lpm-1917/out.logicx")
+        fake.focusPanel = false
+        fake.cancelCloses = true
+        fake.cancelIgnoredPresses = 2
+        let (envelope, _, _) = try await run(
+            fake, path: "/tmp/lpm-1917/out.logicx", drive: .seconds(1), cleanup: .seconds(4)
+        )
+        #expect(try #require(envelope["panel_closed_confirmed"] as? Bool))
+        #expect((envelope["cancel_presses"] as? Int ?? 0) >= 3)
+        #expect(!fake.panelOpen)
+    }
+
+    @Test("a project already at the path counts as saved only once it is newer")
+    func preexistingProjectMustBeRewritten() async throws {
+        let stale = FakeLogic(savedPath: "/tmp/lpm-1917/out.logicx")
+        stale.preexisting = true
+        stale.goToFolderOpens = true
+        // Save is pressed but writes nothing: the file stays as it was, and existence alone must
+        // not pass for a save.
+        stale.saveWrites = false
+        let (staleEnvelope, staleSuccess, _) = try await run(
+            stale, path: "/tmp/lpm-1917/out.logicx", drive: .seconds(20), cleanup: .seconds(3)
+        )
+        #expect(!staleSuccess)
+        #expect(staleEnvelope["error"] as? String == "ax_write_failed")
+
+        let fresh = FakeLogic(savedPath: "/tmp/lpm-1917/out.logicx")
+        fresh.preexisting = true
+        fresh.goToFolderOpens = true
+        let (freshEnvelope, freshSuccess, _) = try await run(
+            fresh, path: "/tmp/lpm-1917/out.logicx", drive: .seconds(20), cleanup: .seconds(3)
+        )
+        #expect(freshSuccess)
+        #expect(freshEnvelope["state"] as? String == "A")
     }
 
     @Test("project.open names a leftover modal panel instead of reporting 0 documents")

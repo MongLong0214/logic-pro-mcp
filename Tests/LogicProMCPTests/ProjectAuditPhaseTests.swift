@@ -21,7 +21,7 @@ import Testing
 // assertion.
 //
 private func captureAuditLines(during body: () async -> Void) async -> [String] {
-    await LogTestConfiguration.capture(level: .info) {
+    await LogTestConfiguration.capture(level: .info, onlyThisTask: true) {
         // We only care about [AUDIT] lines on the project subsystem.
         // Synchronous capture — no Task hop — so the line is recorded
         // before `Log.info(...)` returns. This eliminates the race where

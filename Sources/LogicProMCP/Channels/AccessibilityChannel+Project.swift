@@ -1078,11 +1078,24 @@ extension AccessibilityChannel {
         private var recorded: [[String: Any]] = []
         private(set) var currentStep = "start"
 
+        /// No new request starts after `budget - guardBand`, so the one already in flight (an AX
+        /// message waits at most 2.5 s; an AppleScript is capped at the time left) still ends
+        /// inside `budget`. The band is 3 s, or a quarter of a small budget.
         init(phase: String, budget: Duration) {
             self.phase = phase
             self.budget = budget
-            deadline = start + budget
+            let band = min(Duration.seconds(3), budget / 4)
+            deadline = start + budget - band
             last = start
+        }
+
+        /// Remaining time with `reserve` held back, e.g. for the confirming read after cleanup.
+        func remainingSeconds(holding reserve: Double) -> Double { max(0, remainingSeconds - reserve) }
+
+        /// The timeout for one AppleScript: what is left, capped; nil when too little is left to run.
+        func scriptTimeout(cap: Double) -> Double? {
+            let left = min(cap, remainingSeconds)
+            return left >= 0.3 ? left : nil
         }
 
         var expired: Bool { ContinuousClock.now >= deadline }
@@ -1132,12 +1145,12 @@ extension AccessibilityChannel {
     /// never the "nothing read" a spent budget answers with.
     static func closeSavePanels(
         runtime: AXLogicProElements.Runtime,
-        confirmRuntime: AXLogicProElements.Runtime,
         clock: SaveAsClock
     ) async -> PanelDismissal {
-        // One surface read per round: under a slow AX every read costs, and the budget is shared.
-        // Escape first — one focus read and one keystroke, the cheapest decisive action — then the
-        // panel's own Cancel in round two for a panel that ignored it, then Escape again.
+        // Everything here, the confirming read included, runs on `runtime`, which refuses requests
+        // once `clock` runs out, so the cleanup cannot outlive its budget. The actions stop early
+        // enough to leave `confirmReserve` for that read.
+        let confirmReserve = min(6, clock.remainingSeconds / 3)
         var before: Int?
         var delivered = true
         var cancelPresses = 0
@@ -1145,7 +1158,7 @@ extension AccessibilityChannel {
         var escapeWithheld = false
         var round = 0
         var actions = 0
-        while actions < 5, round < 20, !clock.expired {
+        while actions < 6, round < 20, clock.remainingSeconds(holding: confirmReserve) > 0 {
             round += 1
             // Measured live (#1917): right after Save is pressed Logic is busy writing the project,
             // and the window list read waits out the 2.5 s AX timeout. Unreadable is not "gone":
@@ -1158,43 +1171,41 @@ extension AccessibilityChannel {
             actions += 1
             if before == nil { before = panels.count }
             if panels.isEmpty { break }
-            if actions == 2 {
+            let focused = focusedWindowIsPanel(panels, runtime: runtime)
+            // The panel's own Cancel every round focus is elsewhere (Escape cannot be sent then),
+            // and every second round otherwise, for a panel that ignores Escape.
+            if !focused || actions % 2 == 0 {
+                var pressed = 0
                 for panel in panels {
                     let cancels = AXHelpers.findAllDescendants(
                         of: panel, role: kAXButtonRole as String, maxDepth: 12, runtime: runtime.ax
                     ).filter { AXLocalePolicy.elementMatches($0, AXLocalePolicy.cancelButton, runtime: runtime.ax) }
                     for cancel in cancels where AXHelpers.performAction(cancel, kAXPressAction, runtime: runtime.ax) {
-                        cancelPresses += 1
+                        pressed += 1
                     }
                 }
-                clock.mark("cancel_pressed", "presses=\(cancelPresses)")
-                if cancelPresses > 0 { await clock.pause(300_000_000); continue }
+                cancelPresses += pressed
+                clock.mark("cancel_pressed", "presses=\(pressed)")
+                if pressed > 0 || !focused {
+                    if !focused { escapeWithheld = true }
+                    await clock.pause(300_000_000)
+                    continue
+                }
             }
-            guard focusedWindowIsPanel(panels, runtime: runtime) else {
-                escapeWithheld = true
-                clock.mark("escape_withheld", "focused window is not a Save panel")
-                await clock.pause(300_000_000)
-                continue
-            }
-            let result = await runtime.executeAppleScriptWithTimeout("""
-            tell application "System Events"
-                tell \(LogicProTarget.appleScriptTarget().systemEventsProcessTarget)
-                    set frontmost to true
-                end tell
-                delay 0.2
-                key code 53
-            end tell
-            return "escaped"
-            """, max(0.5, min(5, clock.remainingSeconds)))
-            delivered = delivered && result.isSuccess
-            escapes += 1
+            let sent = await sendSavePanelKeystroke(
+                "key code 53", runtime: runtime, clock: clock, reserve: confirmReserve
+            )
+            if sent { escapes += 1 } else { escapeWithheld = true; delivered = false }
             await clock.pause(400_000_000)
-            clock.mark("escape_sent", "delivered=\(result.isSuccess)")
+            clock.mark(sent ? "escape_sent" : "escape_withheld")
         }
-        var after = panelShapedSurfaces(runtime: confirmRuntime)
+        // A read that the spent budget refused answers "nothing", which must not pass for "no
+        // panel": only a read that finished before the clock ran out counts.
+        var after: [AXUIElement]?
         while after == nil, !clock.expired {
-            await clock.pause(500_000_000)
-            after = panelShapedSurfaces(runtime: confirmRuntime)
+            let read = panelShapedSurfaces(runtime: runtime)
+            after = clock.expired ? nil : read
+            if after == nil { await clock.pause(500_000_000) }
         }
         clock.mark("panels_confirmed", "panels=\(after.map { String($0.count) } ?? "unread")")
         return PanelDismissal(
@@ -1205,6 +1216,51 @@ extension AccessibilityChannel {
             escapesSent: escapes,
             escapeWithheld: escapeWithheld
         )
+    }
+
+    /// One keystroke into the Save panel, guarded INSIDE the same System Events script (#1917
+    /// review): right before the key goes out, Logic's front window must be the Save panel (a
+    /// dialog with the panel's title) or host it as a sheet. Otherwise nothing is typed and the
+    /// script answers "withheld". Checking focus over AX first and typing later left a gap in
+    /// which another window could take the front.
+    static func savePanelKeystrokeScript(_ keys: String) -> String {
+        let titles = AXLocalePolicy.savePanelWindowTitle.labels
+            .map { "\"" + $0.replacingOccurrences(of: "\"", with: "") + "\"" }
+            .joined(separator: ", ")
+        return """
+        tell application "System Events"
+            tell \(LogicProTarget.appleScriptTarget().systemEventsProcessTarget)
+                set frontmost to true
+                delay 0.2
+                set panelTitles to {\(titles)}
+                set ok to false
+                try
+                    set w to window 1
+                    if (name of w) is in panelTitles and (value of attribute "AXSubrole" of w) is "AXDialog" then set ok to true
+                    if not ok then
+                        repeat with s in (sheets of w)
+                            if (name of s) is in panelTitles then set ok to true
+                        end repeat
+                    end if
+                end try
+                if not ok or frontmost is false then return "withheld"
+                \(keys)
+            end tell
+        end tell
+        return "sent"
+        """
+    }
+
+    /// Runs `savePanelKeystrokeScript` inside the clock's time; true only when the key went out.
+    static func sendSavePanelKeystroke(
+        _ keys: String, runtime: AXLogicProElements.Runtime, clock: SaveAsClock, reserve: Double = 0
+    ) async -> Bool {
+        guard let timeout = clock.scriptTimeout(cap: min(5, clock.remainingSeconds(holding: reserve))) else {
+            return false
+        }
+        let result = await runtime.executeAppleScriptWithTimeout(savePanelKeystrokeScript(keys), timeout)
+        return AppleScriptChannel.appleScriptResultText(from: result)?
+            .trimmingCharacters(in: .whitespacesAndNewlines) == "sent"
     }
 
     private static func focusedWindowIsPanel(
@@ -1407,12 +1463,10 @@ extension AccessibilityChannel {
         }
         for (keystroke, polls) in [("keystroke \"g\" using {command down, shift down}", 8), ("keystroke \"/\"", 15)] {
             guard !clock.expired else { return nil }
-            _ = await runtime.executeAppleScriptWithTimeout("""
-            tell application "System Events"
-                \(keystroke)
-            end tell
-            return "sent"
-            """, max(0.5, min(5, clock.remainingSeconds)))
+            guard await sendSavePanelKeystroke(keystroke, runtime: runtime, clock: clock) else {
+                clock.mark("keystroke_withheld", keystroke)
+                return nil
+            }
             for _ in 0..<polls where !clock.expired {
                 await clock.pause(200_000_000)
                 if let field = sheetField() { return field }
@@ -1421,13 +1475,8 @@ extension AccessibilityChannel {
         return nil
     }
 
-    private static func pressReturn(runtime: AXLogicProElements.Runtime, clock: SaveAsClock) async {
-        _ = await runtime.executeAppleScriptWithTimeout("""
-        tell application "System Events"
-            key code 36
-        end tell
-        return "sent"
-        """, max(0.5, min(5, clock.remainingSeconds)))
+    private static func pressReturn(runtime: AXLogicProElements.Runtime, clock: SaveAsClock) async -> Bool {
+        await sendSavePanelKeystroke("key code 36", runtime: runtime, clock: clock)
     }
 
     /// #1917: the server gives one call 303 s. A save_as — driving the panel AND closing it — must
@@ -1448,7 +1497,10 @@ extension AccessibilityChannel {
         sleepMicros: @Sendable (UInt32) -> Void = { usleep($0) },
         driveBudget: Duration = saveAsDriveBudget,
         cleanupBudget: Duration = saveAsCleanupBudget,
-        fileExists: @escaping @Sendable (String) -> Bool = { FileManager.default.fileExists(atPath: $0) }
+        fileExists: @escaping @Sendable (String) -> Bool = { FileManager.default.fileExists(atPath: $0) },
+        modificationDate: @escaping @Sendable (String) -> Date? = {
+            (try? FileManager.default.attributesOfItem(atPath: $0)[.modificationDate]) as? Date
+        }
     ) async -> ChannelResult {
         // Validate path before setting it into the AX dialog
         guard AppleScriptSafety.isValidProjectPath(path, requireExisting: false) else {
@@ -1501,7 +1553,7 @@ extension AccessibilityChannel {
         )
         clock.mark("menu_pressed", "ok=\(trigger.isSuccess)")
         guard trigger.isSuccess else {
-            let ownedKeyboard = ProcessUtils.logicOwnsTheKeyboard()
+            let ownedKeyboard = isFrontmost()
             return .error(HonestContract.encodeStateC(
                 error: .elementNotFound,
                 hint: "Could not open the Save As panel: \(trigger.message)",
@@ -1520,6 +1572,7 @@ extension AccessibilityChannel {
         // goes through the one cleanup below.
         var outcome = await driveSaveAsPanel(
             path: path, runtime: driveRuntime, clock: clock, fileExists: fileExists,
+            modificationDate: modificationDate, isFrontmost: isFrontmost,
             preparation: preparation.rawValue
         )
         if case .refused(_, let hint, var extras) = outcome, clock.expired || Task.isCancelled {
@@ -1542,7 +1595,7 @@ extension AccessibilityChannel {
         let cleanupClock = SaveAsClock(phase: "cleanup", budget: cleanupBudget)
         let cleanupRuntime = runtime.stopping(when: { [cleanupClock] in cleanupClock.expired })
         let dismissal = await Task {
-            await closeSavePanels(runtime: cleanupRuntime, confirmRuntime: runtime, clock: cleanupClock)
+            await closeSavePanels(runtime: cleanupRuntime, clock: cleanupClock)
         }.value
 
         var timing: [String: Any] = [
@@ -1572,11 +1625,16 @@ extension AccessibilityChannel {
                 ))
             }
             // State A needs the path read back from Logic itself, not only a file on disk.
-            let readback = AppleScriptChannel.parseCurrentDocumentPath(
-                from: await runtime.executeAppleScriptWithTimeout(
-                    AppleScriptChannel.currentDocumentPathScript(), 10
+            // Inside the cleanup budget, like everything after the drive: no time left means unread.
+            var readback: String?
+            if let timeout = cleanupClock.scriptTimeout(cap: 10) {
+                readback = AppleScriptChannel.parseCurrentDocumentPath(
+                    from: await runtime.executeAppleScriptWithTimeout(
+                        AppleScriptChannel.currentDocumentPathScript(), timeout
+                    )
                 )
-            )
+            }
+            cleanupClock.mark("path_read_back", "read=\(readback != nil)")
             timing["requested"] = path
             timing["observed"] = observed
             timing["via"] = via
@@ -1606,6 +1664,8 @@ extension AccessibilityChannel {
         runtime: AXLogicProElements.Runtime,
         clock: SaveAsClock,
         fileExists: @Sendable (String) -> Bool,
+        modificationDate: @Sendable (String) -> Date?,
+        isFrontmost: () -> Bool,
         preparation: String
     ) async -> SaveAsOutcome {
         // Creator Studio 12.3 exposes this panel as a top-level AXDialog rather
@@ -1629,7 +1689,7 @@ extension AccessibilityChannel {
             // opens NO panel at all (0 "Save" windows, 2/2), and with Logic frontmost it opens one
             // carrying 157 text fields (2/2). A refusal that omits which of those two worlds it was
             // in sends the next reader to the classifier when the panel was never there.
-            let ownedKeyboard = ProcessUtils.logicOwnsTheKeyboard()
+            let ownedKeyboard = isFrontmost()
             return .refused(
                 .elementNotFound,
                 "Save As panel was not recognised by the structural classifier. "
@@ -1675,7 +1735,14 @@ extension AccessibilityChannel {
                 ["directory": directory]
             )
         }
-        await pressReturn(runtime: runtime, clock: clock)
+        guard await pressReturn(runtime: runtime, clock: clock) else {
+            return .refused(
+                .axWriteFailed,
+                "Return was not sent to the Go to Folder sheet: the Save panel was not Logic's front "
+                    + "window when the key was due.",
+                ["directory": directory]
+            )
+        }
         clock.mark("directory_entered")
 
         // The sheet must be GONE before the filename field is resolved. `filenameFieldCandidates`
@@ -1730,6 +1797,12 @@ extension AccessibilityChannel {
         await clock.pause(300_000_000)
         clock.mark("filename_entered")
 
+        let modifiedBefore: [String: Date?] = Dictionary(uniqueKeysWithValues: [
+            path, path.hasSuffix(".logicx") ? path : path + ".logicx",
+        ].map { ($0, fileExists($0) ? modificationDate($0) : nil) }.reduce(into: [(String, Date?)]()) { acc, pair in
+            if !acc.contains(where: { $0.0 == pair.0 }) { acc.append(pair) }
+        })
+
         // Step 4: Find and click Save button
         let saveButtons = AXHelpers.findAllDescendants(
             of: saveDialog, role: kAXButtonRole as String, maxDepth: 12, runtime: runtime.ax
@@ -1747,23 +1820,32 @@ extension AccessibilityChannel {
         }
         clock.mark("save_pressed")
 
-        // Step 5: Verify file exists (up to 5s)
+        // Step 5: Verify the project was WRITTEN (up to 5s). A project already at the path —
+        // the open document's own path, say — exists before Save is pressed, so existence alone
+        // proves nothing there: it must also be newer than it was before the press.
         let pathWithExt = path.hasSuffix(".logicx") ? path : path + ".logicx"
+        func written(_ candidate: String) -> Bool {
+            guard fileExists(candidate) else { return false }
+            guard let earlier = modifiedBefore[candidate] ?? nil else { return true }
+            guard let now = modificationDate(candidate) else { return false }
+            return now > earlier
+        }
         for _ in 0..<25 where !clock.expired {
             await clock.pause(200_000_000)
-            if fileExists(path) {
+            if written(path) {
                 clock.mark("file_observed")
                 return .saved(observed: path, via: "save-dialog")
             }
         }
-        if fileExists(pathWithExt) {
+        if written(pathWithExt) {
             clock.mark("file_observed")
             return .saved(observed: pathWithExt, via: "save-dialog-with-ext")
         }
         clock.mark("file_missing")
         return .refused(
             .axWriteFailed,
-            "The Save panel was driven to completion but no project appeared at \(path) within 5s.",
+            "The Save panel was driven to completion but no project was written at \(path) within 5s "
+                + "(a project already there must be newer than before Save was pressed).",
             ["requested": path, "base_name": baseName, "directory": directory, "write_attempted": true]
         )
     }
