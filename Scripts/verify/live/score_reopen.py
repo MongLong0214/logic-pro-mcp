@@ -36,10 +36,27 @@ def check(ok, label):
 COMMANDS = json.loads(Path(__file__).with_name("score_commands.json").read_text(encoding="utf-8"))["commands"]
 
 
+class TransientRead(RuntimeError):
+    """Logic was too busy to answer an AX read, or the element was replaced."""
+
+
+# kAXErrorCannotComplete and kAXErrorInvalidUIElement.
+TRANSIENT_AX = (-25204, -25202)
+
+
 def wait(fn, label, timeout=10):
+    """Poll fn within the deadline. A transient AX read is only "not yet":
+    the next poll re-resolves from the window list. Outside wait() it
+    remains a failure, and the deadline still fails closed."""
     until = time.monotonic() + timeout
     while True:
-        result = fn()
+        try:
+            result = fn()
+        except TransientRead as error:
+            if time.monotonic() > until:
+                raise TimeoutError(f"{label} ({error})") from error
+            time.sleep(0.12)
+            continue
         if result:
             return result
         if time.monotonic() > until:
@@ -181,6 +198,8 @@ class Host:
                                  (item["status"] == cfbridge.AX_ATTRIBUTE_UNSUPPORTED
                                   and key in ("Frontmost", "Role", "Subrole"))):
             raise PendingWindowRead
+        if item["status"] in TRANSIENT_AX:
+            raise TransientRead(f"read {key} {item['status']}")
         check(item["status"] in (0, *cfbridge.AX_ANSWERS), f"read {key} {item['status']}")
         return clean(item["value"])
 
@@ -188,6 +207,8 @@ class Host:
         item = self.ax.elements(e, "AX" + name)
         if self.polling_new and item["status"] in (cfbridge.AX_CANNOT_COMPLETE, cfbridge.AX_ATTRIBUTE_UNSUPPORTED):
             raise PendingWindowRead
+        if item["status"] in TRANSIENT_AX:
+            raise TransientRead(f"list {name} {item['status']}")
         check(item["status"] in (0, *cfbridge.AX_ANSWERS), f"list {name} {item['status']}")
         return item["elements"] or []
 
@@ -226,6 +247,8 @@ class Host:
                 if self.polling_new and answer.get("status") in (
                         cfbridge.AX_CANNOT_COMPLETE, cfbridge.AX_ATTRIBUTE_UNSUPPORTED):
                     raise PendingWindowRead
+                if answer.get("status") in TRANSIENT_AX:
+                    raise TransientRead(f"list Windows {answer.get('status')}")
                 windows = answer.get("elements")
                 check(answer.get("status") == 0 and isinstance(windows, list), "window list")
                 views = []
@@ -241,6 +264,8 @@ class Host:
                 if self.polling_new:
                     raise
                 if attempt == 3:
+                    if isinstance(error, TransientRead):
+                        raise
                     raise RuntimeError("unreadable AXWindows inventory or document") from error
                 time.sleep(.15)
 
@@ -370,6 +395,8 @@ class Host:
     def command_item(self, path, selector, position):
         """Re-read the menu bar each time. Logic can replace it after closing a panel."""
         status, bar = self.ax.copy(self.ax.app, "AXMenuBar")
+        if status in TRANSIENT_AX:
+            raise TransientRead(f"read MenuBar {status}")
         check(status in (0, cfbridge.AX_NO_VALUE), "unreadable menu bar")
         if not bar:
             return None
@@ -407,6 +434,8 @@ class Host:
             nonlocal remaining
             listing = self.ax.elements(node, "AXChildren")
             status = listing["status"]
+            if status in TRANSIENT_AX:
+                raise TransientRead(f"list command tree {status}")
             if status in cfbridge.AX_ANSWERS and self.value(node, "Role") == "AXMenuItem":
                 return
             check(status == 0 and type(listing["elements"]) is list, "unreadable command tree")
@@ -428,6 +457,8 @@ class Host:
         check(self.ax.same(w, self.owned) and self.document == self.value(w, "Document"),
               "selection target changed")
         status, key = self.ax.copy(self.ax.app, "AXFocusedWindow")
+        if status in TRANSIENT_AX:
+            raise TransientRead(f"read FocusedWindow {status}")
         check(status in (0, cfbridge.AX_NO_VALUE), "unreadable key window")
         if not key or not self.ax.same(w, key) or not self.flag(w, "Main"):
             return False

@@ -88,6 +88,41 @@ class DriverTests(unittest.TestCase):
         fixture.ax = Mock()
         fixture.ax.same.side_effect = lambda a, b: a == b
 
+    def test_transient_ax_read_is_retried_inside_the_deadline_only(self):
+        job = self.job
+        job.check_lane, job.host = Mock(), Mock()
+        job.host.isTerminated.return_value = False
+        for code in (-25204, -25202):
+            # Busy once, then Logic answers: the wait passes on the real answer.
+            job.ax.value.reset_mock()
+            job.ax.value.side_effect = [dict(status=code, value=None), dict(status=0, value=True)]
+            with patch.object(live.time, "sleep"):
+                self.assertTrue(live.wait(lambda: job.active() or True, "front"))
+            self.assertEqual(job.ax.value.call_count, 2)
+            # Busy until the deadline: fail closed, never a pass.
+            job.ax.value.side_effect = None
+            job.ax.value.return_value = dict(status=code, value=None)
+            with patch.object(live.time, "sleep"), patch.object(
+                    live.time, "monotonic", side_effect=range(0, 1000, 4)), \
+                    self.assertRaisesRegex(TimeoutError, f"front .*{code}"):
+                live.wait(lambda: job.active() or True, "front")
+            # Outside a wait the same read is a failure, not a retry.
+            with self.assertRaises(live.TransientRead):
+                job.active()
+            job.ax.value.return_value = None
+        job.ax.value.side_effect = None
+        job.ax.value.return_value = dict(status=-25200, value=None)
+        with patch.object(live.time, "sleep"), self.assertRaisesRegex(RuntimeError, "read Frontmost -25200"):
+            live.wait(lambda: job.active() or True, "front")
+
+    def test_transient_window_list_is_retried_by_the_waiting_reader(self):
+        job = self.job
+        job.polling_new = False
+        answers = [dict(status=-25204, elements=None)] * 4 + [dict(status=0, elements=[])]
+        job.ax.elements.side_effect = answers
+        with patch.object(live.time, "sleep"):
+            self.assertEqual(live.wait(lambda: job.inventory() == [], "inventory"), True)
+
     def test_host_locale_requires_catalog_track_menu(self):
         job = self.job
         job.ax.copy.return_value = (0, 50)
