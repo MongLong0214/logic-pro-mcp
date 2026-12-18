@@ -60,14 +60,15 @@ stopped.
 
 **Fit.** Each part's search bars are 4 bars evenly spaced over the bars where its stem is audible (above −50 LUFS);
 every other bar is held out and only used for the D verdict. On search bars only, a high shelf of −6, 0 or +6 dB at
-3.2 kHz is chosen by the D-v1.1 bar error. A part with fewer than 8 audible bars is not fitted. Output ceiling: a
-Limiter at stem peak −2 dB when that is at least −10 dBFS.
+3.2 kHz is chosen by the D-v1.1 bar error. A part with fewer than 8 audible bars is not fitted. A part whose stem
+peaks at −8 dBFS or louder gets a Limiter that only catches peaks (Output −1 dB, Gain 0).
 
 **Live FX and levels.** The plan is applied with stock Logic plug-ins (Channel EQ, Limiter, Gain, Sampler Release),
 the project is saved, reopened, read back and bounced. Each part's bounce level is compared with its stem RMS. Up to
-8 attempts: `stage_level.py` moves every part toward −0.15 dB of its stem level and, if the predicted sum clips,
-lowers all output ceilings by one common dB amount (bisection). Once the mix is clean, the last step is an exact
-linear trim. Plug-in values always stay inside the ranges Logic accepts (Limiter Output −10…0 dB, Limiter Gain and
+8 attempts: `stage_level.py` sets levels only with the Gain plug-in after the Limiter, which is linear, so
+the next bounce is predicted exactly: every part goes to the highest common level in −0.45…−0.15 dB of its stem
+level whose summed peak stays at or below 0.995. If none fits, the common level is lowered until it does and the
+level check reports the miss. The Limiter is never driven harder to gain level. Plug-in values always stay inside the ranges Logic accepts (Limiter Output −10…0 dB, Limiter Gain and
 Gain ±20 dB, Channel EQ gain ±20 dB).
 
 ## Criteria

@@ -4,6 +4,7 @@ import sys,json,math
 from pathlib import Path
 import numpy as np, soundfile as sf
 from common import *
+CEIL=-1.0  # Limiter only catches peaks (ceiling near 0 dBFS, Gain 0); levels come from the post-limiter Gain trim (stage_level).
 folder,song_dir,render,out=map(Path,sys.argv[1:5]);BASE=Path(sys.argv[5]) if len(sys.argv)>5 else render
 song,score,sj,nb,parts=load(folder,song_dir)
 MIX=audio(song_dir/'Mix.wav')
@@ -25,7 +26,7 @@ for r,p in parts.items():
                 if best[0] is None or e<best[0]:best=(e,g,rt,w)
     stem_peak=float(np.abs(sf.read(str(p['stem']))[0]).max())
     ceil=round(20*math.log10(max(stem_peak,1e-9))-2,1)
-    plan[r]=dict(shelf=best[1],rt=best[2],wet=best[3],eq=0.0,ceil=ceil if ceil>=-10 else None,gain=(round(-ceil,1) if ceil>=-10 else None),searchError=best[0])
+    plan[r]=dict(shelf=best[1],rt=best[2],wet=best[3],eq=0.0,ceil=CEIL if ceil>=-10 else None,gain=(0.0 if ceil>=-10 else None),post=0.0,searchError=best[0])
     print(r,plan[r],'search',search,flush=True)
 out.mkdir(parents=True,exist_ok=True)
 (out/'plan-0.json').write_text(json.dumps(plan,indent=1))

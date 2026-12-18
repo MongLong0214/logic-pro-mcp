@@ -159,7 +159,7 @@ class Stages(unittest.TestCase):
         for q in plan.values():
             self.assertEqual((q['rt'], q['wet'], q['eq']), (0, 0, 0.0))
             if q['ceil'] is not None:
-                self.assertTrue(-10 <= q['ceil'] <= 0); self.assertEqual(q['gain'], round(-q['ceil'], 1))
+                self.assertEqual((q['ceil'], q['gain'], q['post']), (-1.0, 0.0, 0.0))  # peak-only Limiter
 
     def test_stage_score_reports_levels_and_d(self):
         self.fit(); run = self.attempt()
@@ -187,12 +187,12 @@ class Stages(unittest.TestCase):
             self.assertTrue(-.5 <= v <= -.1, (r, v))  # T in [-0.45,-0.15] dB, post trim rounded to 0.1 dB
             self.assertTrue(-20 <= plan[r]['post'] <= 20)
 
-    def test_stage_level_keeps_plug_in_values_inside_logic_ranges_when_the_mix_clips(self):
+    def test_stage_level_never_drives_the_limiter_when_the_mix_clips(self):
         plan, info = self.level(['mix_clipped'])
-        self.assertNotIn('mode', info)
+        self.assertEqual(info['mode'], 'trim'); self.assertLessEqual(info['exactPeak'], .995)
         for q in plan.values():
             if q['ceil'] is not None:
-                self.assertTrue(-10 <= q['ceil'] <= 0 and -20 <= q['gain'] <= 20, q)
+                self.assertEqual((q['ceil'], q['gain']), (-1.0, 0.0), q)
             self.assertTrue(-20 <= q['eq'] <= 20 and -20 <= q.get('post', 0) <= 20, q)
 
     def test_d11_keeps_only_scalar_fields(self):
