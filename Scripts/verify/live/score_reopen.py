@@ -510,6 +510,8 @@ class Host:
             if command and not self.flag(command, "Enabled") and not settled:
                 settled.append(True)
                 self.settle(command)
+                if name == "export_midi":
+                    self.probe("settled")
             if not command or not self.flag(command, "Enabled"):
                 reason = "selector missing" if not command else "selector disabled"
                 return None
@@ -568,6 +570,27 @@ class Host:
                 if time.monotonic() >= end:
                     break
                 time.sleep(0.1)
+
+    def probe(self, tag):
+        """Read-only: log 파일 > 내보내기, its all-MIDI item and 저장 Enabled
+        before the export press. Presses nothing; a read failure is logged,
+        not raised. Only the deadline still unwinds."""
+        top, parent, title = COMMANDS["export_midi"]["path"]
+        state = dict(tag=tag)
+        try:
+            status, bar = self.ax.copy(self.ax.app, "AXMenuBar")
+            check(status == 0 and bar, f"read MenuBar {status}")
+            file = self.one(self.one(bar, "MenuBarItem", top, depth=1), "Menu", depth=1)
+            export = self.one(file, "MenuItem", parent, depth=1)
+            state["export"] = self.value(export, "Enabled")
+            state["item"] = self.value(self.one(self.one(export, "Menu", depth=1), "MenuItem", title, depth=1),
+                                       "Enabled")
+            state["save"] = self.value(self.one(file, "MenuItem", "저장", depth=1), "Enabled")
+        except TimeoutError:
+            raise  # A termination or live deadline must unwind through cleanup.
+        except Exception as error:
+            state["error"] = repr(error)[:200]
+        print("export probe", json.dumps(state, ensure_ascii=False), flush=True)
 
     def popup(self, w, popup, value, *, bound=False):
         require_target = self.modal_owner if bound else self.current
@@ -921,7 +944,9 @@ class Qualification(Host):
 
     def export(self, change):
         path = self.root / (change + ".mid")
-        self.menu("export_midi", window=self.tracks())
+        window = self.tracks()
+        self.probe(change)
+        self.menu("export_midi", window=window)
         self.panel(path, "저장")
         time.sleep(0.3)
         notes = self.validate_midi(path, change, exported=True)

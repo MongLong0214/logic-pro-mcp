@@ -267,6 +267,51 @@ class DriverTests(unittest.TestCase):
         job.send_key_code.assert_not_called()
         job.press.assert_not_called()
 
+    def test_export_probe_reads_enabled_states_and_never_raises(self):
+        tree, attrs, leaf = self.command_fixture("export_midi")
+        attrs[23]["Enabled"] = True
+        attrs[leaf]["Enabled"] = False
+        attrs[40] = dict(Role="AXMenuItem", Title="저장", Enabled=True)
+        tree[22].append(40)
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            self.job.probe("first")
+            tree[22].remove(40)
+            self.job.probe("first")
+        lines = out.getvalue().splitlines()
+        self.assertEqual(json.loads(lines[0].removeprefix("export probe ")),
+                         dict(tag="first", export=True, item=False, save=True))
+        broken = json.loads(lines[1].removeprefix("export probe "))
+        self.assertEqual((broken["export"], broken["item"]), (True, False))
+        self.assertIn("count 0", broken["error"])
+        self.job.press.assert_not_called()
+        self.job.ax.copy.side_effect = TimeoutError("qualification deadline")
+        with contextlib.redirect_stdout(io.StringIO()), self.assertRaises(TimeoutError):
+            self.job.probe("first")
+
+    def test_export_probes_before_menu_and_after_settle(self):
+        _, attrs, leaf = self.command_fixture("export_midi")
+        attrs[leaf]["Enabled"] = 0
+        job = self.job
+        keys = []
+        job.editing = Mock(side_effect=[True])
+        job.flag = Mock(side_effect=lambda e, k="Value": bool(keys) if (e, k) == (leaf, "Enabled") else job.value(e, k))
+        job.send_key_code = Mock(side_effect=keys.append)
+        order = Mock()
+        job.probe = order.probe
+        order.attach_mock(job.press, "press")
+        with patch.object(live.time, "sleep"):
+            job.menu("export_midi", window=50)
+        call = unittest.mock.call
+        self.assertEqual(order.mock_calls, [call.probe("settled"), call.press(leaf)])
+        job.menu, job.panel = order.menu, Mock()
+        job.validate_midi = Mock(return_value=0)
+        job.validated["first.mid"] = "digest"
+        order.reset_mock()
+        with patch.object(live.time, "sleep"), contextlib.redirect_stdout(io.StringIO()):
+            job.export("first")
+        self.assertEqual(order.mock_calls, [call.probe("first"), call.menu("export_midi", window=50)])
+
     def test_command_selectors_and_complete_shared_paths(self):
         self.assertEqual(len(live.COMMANDS), 10)
         for name, spec in live.COMMANDS.items():
