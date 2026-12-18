@@ -41,6 +41,32 @@ class TestRoundTrip(unittest.TestCase):
             self.assertTrue(any(m.time == 0 and not m.is_meta for m in track) or
                             next(m for m in track if not m.is_meta).time == 0, track.name)
 
+    def test_edit_study_keys_are_ones_the_bank_voices(self):
+        from dataclasses import replace
+        from Scripts.score_rebuild import dynamics, probe
+        from Scripts.score_rebuild.voices import RATE, hz
+        rows = tuple((i * 480, i * 480 + 240, k, 90) for i, k in enumerate([38] * 5 + [50] * 3 + [54] * 2))
+        line = arrange.Line(0, "guitar", "guitar", "Guitar", "", "", 0, rows, ())
+        bank = dynamics.editing_bank(line)
+        self.assertIsNone(probe.choose(line, probe.voiced(bank)))
+        # A zone recorded without its fundamental (only the octave partial) cannot pass the study's pitch rule.
+        hollow = []
+        for z in bank:
+            if z.low <= 38 <= z.high:
+                t = np.arange(len(z.wave)) / RATE
+                tone = .2 * np.sin(2 * np.pi * 2 * hz(z.root) * t)
+                z = replace(z, wave=np.column_stack([tone, tone]).astype("f"))
+            hollow.append(z)
+        ok = probe.voiced(hollow)
+        self.assertFalse(ok(38))
+        pick = probe.choose(line, ok)
+        self.assertEqual(pick[0], 50)
+        self.assertTrue(all(ok(k) for k in (pick[0], pick[0] + 12, pick[1], pick[0] + 4)))
+        score = replace(self.score, lines=(line,))
+        _, plan = probe.design(score, picks={"Guitar": pick})
+        self.assertEqual(plan[0]["pitches"], [50, 62, pick[1], 54])
+        self.assertEqual(probe.design(score)[1][0]["pitches"][0], 38)
+
     def test_as_is_notes_reuse_the_banks_they_were_fitted_on(self):
         import os
         from unittest import mock

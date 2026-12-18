@@ -10,6 +10,7 @@ import numpy as np
 
 from . import conform, instruments, inventory, midi, probe, qualification, render, transcribe, voices
 from .dynamics import editing_bank, layout, multisample
+from .notes import UNPITCHED
 from .storage import Refuse, digest, key, private_dir, publish, put_json, read_json, require
 
 
@@ -298,7 +299,13 @@ def programs(song, score, folder, emit):
         if record["count"]:
             lifted[line.name] = record
     score = apply_lift(score, lifted)
-    exercise, plan = probe.design(score)
+    picks = {}
+    for line in score.lines:
+        if line.role not in UNPITCHED:
+            pick = probe.choose(line, probe.voiced(instruments.load(*program_files(root, line))[0]))
+            if pick:
+                picks[line.name] = pick
+    exercise, plan = probe.design(score, picks=picks)
     scratch = np.zeros((round(exercise.clock.starts[-1] * voices.RATE), 2), "f")
     profiles = []
     edit_lifted = {}
@@ -347,6 +354,7 @@ def programs(song, score, folder, emit):
         edits=probe.measure(scratch, voices.RATE, plan),
         lifted=lifted,
         editLifted=edit_lifted,
+        **({"editPicks": picks} if picks else {}),
     )
 
 
@@ -435,7 +443,7 @@ def prepare(song, folder, freeze, emit=lambda *_: None):
         dict(score=asdict(score), measurements=report, source=dict(input=song.digest, revision=key(freeze))),
     )
     edit_lifted = result["forecast"].get("editLifted", {})
-    edit, plan = probe.design(score, edit_lifted)
+    edit, plan = probe.design(score, edit_lifted, result["forecast"].get("editPicks"))
     for obj, label in ((score, "Arrangement"), (edit, "Edit Study")):
         publish(folder / (label + ".mid"), midi.smf(obj))
     put_json(folder / "edit.json", dict(plan=plan, score=asdict(edit), lifted=edit_lifted))
