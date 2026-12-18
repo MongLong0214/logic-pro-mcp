@@ -11,7 +11,7 @@ import unicodedata
 from urllib.parse import unquote, urlsplit
 
 import Quartz as Q
-from AppKit import NSWorkspace, NSApplicationActivateIgnoringOtherApps
+from AppKit import NSWorkspace, NSApplicationActivateIgnoringOtherApps, NSScreen
 from Scripts.verify.live import cfbridge as axb
 from .storage import digest as sha, data
 from . import midi
@@ -405,6 +405,36 @@ class UI:
         if self.fresh(w) and self.same(self.own, w) and self.v(w, "Main") and self.doc(w) == self.path:
             return w
 
+    def fit_window(self, w):
+        # 2026-12-18 (focus-diag-1749.json): a 1024x774 project window left the 9th track row 44 px below its
+        # bottom edge, where Logic ignores AXPress and clicks land on the desktop. Fill the main screen's
+        # visible frame (AX coordinates are top-left based) and read the size back.
+        screen = NSScreen.mainScreen()
+        full, vis = screen.frame(), screen.visibleFrame()
+        top = full.size.height - (vis.origin.y + vis.size.height)
+
+        class P(ctypes.Structure):
+            _fields_ = [("a", ctypes.c_double), ("b", ctypes.c_double)]
+
+        for key, kind, pair in (("Position", 1, (vis.origin.x, top)), ("Size", 2, (vis.size.width, vis.size.height))):
+            box = P(*pair)
+            value = self.ax.ax.AXValueCreate(kind, ctypes.cast(ctypes.byref(box), ctypes.c_void_p))
+            ensure(value, "window " + key)
+            attr = axb.cfstring("AX" + key)
+            try:
+                self.ax.ax.AXUIElementSetAttributeValue(w, attr, value)
+            finally:
+                self.ax.cf.CFRelease(attr)
+                self.ax.cf.CFRelease(value)
+            time.sleep(0.2)
+        size = self.v(w, "Size")
+        self.log("window fitted", dict(w=size["w"], h=size["h"], screen_h=vis.size.height))
+
+    def inside(self, w, e):
+        a, b = self.v(w, "Position"), self.v(w, "Size")
+        c, d = self.v(e, "Position"), self.v(e, "Size")
+        return a["x"] <= c["x"] and a["y"] <= c["y"] and c["x"] + d["w"] <= a["x"] + b["w"] and c["y"] + d["h"] <= a["y"] + b["h"]
+
     def project(self):
         self.active()
         w = self.in_project()
@@ -767,6 +797,7 @@ class UI:
 
         self.own = wait(saved, "package identity and saved state", 80)
         self.path = path
+        self.fit_window(self.own)
         self.project()
         self.log("saved", dict(project=path.name, collect=collect))
         note("saved", self.path.name)
@@ -816,6 +847,7 @@ class UI:
         self.own = w
         self.path = self.doc(w)
         self.created = True
+        self.fit_window(w)
         sheet = self.get(w, "Sheet", "새로운 트랙", depth=1)
 
         def midi():
@@ -884,6 +916,7 @@ class UI:
 
         self.own = wait(ready, "reopen", 65)
         self.path = path
+        self.fit_window(self.own)
         self.opening = None
         time.sleep(2)
         self.project()
@@ -1019,7 +1052,18 @@ class Session(UI):
         w = self.project()
         # AXPress first (no screen hit-test). Logic's focus radio can ignore AXPress (2026-12-18, Value stayed
         # 0), so fall back to the coordinate click, which raises Logic's window first, and read back again.
-        self.press(self.get(row, "RadioButton", "포커스 있음"), w)
+        radio = self.get(row, "RadioButton", "포커스 있음")
+        if not self.inside(w, radio):
+            self.fit_window(w)
+            row, reg = self.mapping()[lane]
+            radio = self.get(row, "RadioButton", "포커스 있음")
+            if not self.inside(w, radio):
+                self.ax.perform(row, "AXScrollToVisible")
+                time.sleep(0.3)
+                row, reg = self.mapping()[lane]
+                radio = self.get(row, "RadioButton", "포커스 있음")
+            ensure(self.inside(w, radio), "focus control outside the project window " + lane)
+        self.press(radio, w)
         for _ in range(6):  # the radio may update a beat after the press
             row, reg = self.mapping()[lane]
             if self.v(self.get(row, "RadioButton", "포커스 있음"), "Value") == 1:
