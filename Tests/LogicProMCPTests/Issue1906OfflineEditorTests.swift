@@ -316,16 +316,16 @@ struct Issue1906OfflineEditorTests {
             params: ["source": .string(src.path), "destination": .string(dir.appendingPathComponent("E.logicx").path),
                      "edits": .array([.object(["field": .string("pan"), "channel": .string("Inst 1"), "value": .int(3)])])],
             router: router, cache: cache, offlineSession: FakeLogic().session())
-        #expect(try #require(refused.isError))
+        #expect(try #require(refused.isError as Bool?))
         let read = await ProjectDispatcher.handle(command: "offline_read", params: ["path": .string(src.path)],
                                                   router: router, cache: cache)
-        #expect(!(read.isError ?? false))
+        #expect(!(try #require(read.isError as Bool?)))
         let ok = await ProjectDispatcher.handle(
             command: "offline_edit",
             params: ["source": .string(src.path), "destination": .string(dir.appendingPathComponent("E.logicx").path),
                      "confirmed": .bool(true),
                      "edits": .array([.object(["field": .string("pan"), "channel": .string("Inst 1"), "value": .int(3)])])],
             router: router, cache: cache, offlineSession: FakeLogic().session())
-        #expect(!(ok.isError ?? false))
+        #expect(!(try #require(ok.isError as Bool?)))
     }
 }
