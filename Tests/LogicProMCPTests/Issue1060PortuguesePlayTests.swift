@@ -123,7 +123,8 @@ struct Issue1060PortuguesePlayTests {
     func playPressesReproduz() async throws {
         let bar = Issue1060ControlBar(playing: false)
         let router = ChannelRouter()
-        let mcu = MockChannel(id: .mcu)
+        // #1906: play tries MCU before AX; it declines here so the AX rung is reached.
+        let mcu = MockChannel(id: .mcu, failWith: "declined")
         let midiKeyCommands = MockChannel(id: .midiKeyCommands)
         let cgEvent = MockChannel(id: .cgEvent)
         await router.register(AccessibilityChannel(runtime: .axBacked(
@@ -140,8 +141,7 @@ struct Issue1060PortuguesePlayTests {
 
         let playID = bar.builder.elementID(bar.play)
         #expect(bar.actions.performed == ["\(playID):\(kAXPressAction as String)"])
-        let later = await mcu.executedOps.count + midiKeyCommands.executedOps.count
-            + cgEvent.executedOps.count
+        let later = await midiKeyCommands.executedOps.count + cgEvent.executedOps.count
         #expect(later == 0, "the AX rung found Play, so nothing after it runs")
         #expect(result.isSuccess)
         let envelope = try #require(issue1060Object(result.message))

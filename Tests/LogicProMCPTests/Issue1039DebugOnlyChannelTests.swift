@@ -23,7 +23,9 @@ import Testing
     @Test(arguments: ["transport.record", "transport.toggle_cycle", "transport.toggle_metronome"])
     func aTransportChainKeepsCGEventAlone(_ operation: String) throws {
         let chain = try #require(Router.routingTable[operation])
-        #expect(chain.first == .accessibility)
+        // #1906: MCU is the first (focus-free) rung; Accessibility still precedes CGEvent.
+        #expect(chain.first == .mcu)
+        #expect(chain.contains(.accessibility))
         let kept = try Router.effectiveChain(chain, operation: operation, restriction: .only(.cgEvent)).get()
         #expect(kept == [.cgEvent])
     }

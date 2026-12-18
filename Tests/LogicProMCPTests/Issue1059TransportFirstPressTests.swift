@@ -155,12 +155,15 @@ struct Issue1059TransportFirstPressTests {
                                    readback: Issue1059Checkbox.Readback) async throws {
         let bar = Issue1059Bar(description: description, initial: false, readback: readback)
         let router = ChannelRouter()
-        let fallbacks = [
-            MockChannel(id: .appleScript), MockChannel(id: .mcu),
-            MockChannel(id: .coreMIDI), MockChannel(id: .cgEvent),
+        // #1906: appleScript and MCU now sit BEFORE Accessibility for play/record, so they
+        // decline (non-terminal) to let the ladder reach AX; only the rungs after it must stay
+        // untouched once AX's press was delivered.
+        let before = [
+            MockChannel(id: .appleScript, failWith: "declined"), MockChannel(id: .mcu, failWith: "declined"),
         ]
+        let fallbacks = [MockChannel(id: .coreMIDI), MockChannel(id: .cgEvent)]
         await router.register(issue1059Channel(bar))
-        for channel in fallbacks { await router.register(channel) }
+        for channel in before + fallbacks { await router.register(channel) }
 
         let result = await router.route(operation: operation, params: [:])
 
@@ -208,18 +211,17 @@ struct Issue1059TransportFirstPressTests {
     func stopRecordClearForbidsFallbackWhenStopControlIsMissing() async throws {
         let bar = Issue1059Bar(description: "녹음", initial: true, readback: .arrivesAfterWait)
         let router = ChannelRouter()
-        let cgEvent = MockChannel(id: .cgEvent, available: false)
-        let fallbacks = [
-            MockChannel(id: .mcu), MockChannel(id: .coreMIDI), MockChannel(id: .appleScript),
-        ]
+        // #1906: stop tries MCU then CGEvent before AX; both decline so AX is reached, and the
+        // rungs after it must stay untouched.
+        let fallbacks = [MockChannel(id: .coreMIDI), MockChannel(id: .appleScript)]
+        await router.register(MockChannel(id: .mcu, failWith: "declined"))
+        await router.register(MockChannel(id: .cgEvent, available: false))
         await router.register(issue1059Channel(bar))
-        await router.register(cgEvent)
         for channel in fallbacks { await router.register(channel) }
 
         let result = await router.route(operation: "transport.stop", params: [:])
 
         #expect(bar.checkbox.performed == [kAXPressAction as String])
-        #expect(await cgEvent.executedOps.isEmpty)
         for channel in fallbacks {
             #expect(await channel.executedOps.isEmpty)
         }
@@ -289,9 +291,14 @@ struct Issue1059TransportFirstPressTests {
             logicRuntime: logicRuntime,
             controlBarMouseRuntime: issue1059NoMouse
         ))
-        let later = MockChannel(id: .mcu)
+        // #1906: stop tries MCU then CGEvent before AX; they decline so AX is reached, and the
+        // rungs after it (coreMIDI, appleScript) must stay untouched.
+        let later = MockChannel(id: .coreMIDI)
         await router.register(accessibility)
+        await router.register(MockChannel(id: .mcu, failWith: "declined"))
+        await router.register(MockChannel(id: .cgEvent, failWith: "declined"))
         await router.register(later)
+        await router.register(MockChannel(id: .appleScript))
 
         let result = await router.route(operation: "transport.stop", params: [:])
 
