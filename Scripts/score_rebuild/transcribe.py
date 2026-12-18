@@ -55,7 +55,7 @@ def write(source, folder, fingerprint, emit=lambda *_: None):
         item = folder / ("source-%03d.json" % i)
         expected = dict(**base, index=i, audio=part.clip.sha if part.clip else None, midi=[v.sha for v in part.midi])
         if os.environ.get("LPM_MIDI_ASIS") == "1":
-            expected["asIs"] = True
+            expected["asIs"] = 2  # 2: notes pass through refine.as_is normalisation
         if item.exists():
             stored = read_json(item)
             require(stored["source"] == expected and stored["check"] == key(stored["take"]),
@@ -64,9 +64,11 @@ def write(source, folder, fingerprint, emit=lambda *_: None):
         else:
             start = time.monotonic()
             if source.supplied and os.environ.get("LPM_MIDI_ASIS") == "1":
-                # As-is input: an upstream stage already fitted the notes; keep every supplied note unchanged.
-                music = list(source.supplied[i])
-                decision = dict(method="as_is", supplied=len(music), emitted=len(music)) if music else dict(reason="below_threshold_without_midi")
+                # As-is input: an upstream stage already fitted the notes. Keep every
+                # note, applying only the trims the score format requires.
+                from . import refine
+                music, decision = refine.as_is(source.supplied[i], part.role, clock,
+                                               (part.clip or source.mix).seconds)
             elif source.supplied:
                 from . import refine
                 if part.muted:

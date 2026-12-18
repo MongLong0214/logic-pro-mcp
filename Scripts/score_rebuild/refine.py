@@ -96,6 +96,53 @@ def bind(song, source):
     )
 
 
+# Simultaneous notes a single score line can hold; arrange.make refuses more.
+VOICE_CAP = {"bass": 1, "guitar": 6}
+
+
+def as_is(rows, role, clock, duration):
+    """Keep every supplied note with its key, onset and velocity.
+
+    Only stops change, and only where the score cannot hold the note otherwise:
+    at the song end, at a same-key retrigger, and at a new onset beyond the
+    line's voice cap (bass 1, guitar 6). The earliest sounding note yields, as
+    a retrigger does in performance.tidy. Onsets and stops are still rounded to
+    score ticks by arrange.make. A note that cannot be kept losslessly refuses
+    the song with a specific reason.
+    """
+    if not rows:
+        return [], dict(reason="below_threshold_without_midi")
+    counts = Counter()
+    notes = []
+    cap = VOICE_CAP.get(role)
+
+    def trim(old, stop):
+        require(clock.tick(old.start) < clock.tick(stop), "as_is_note_too_short")
+        return replace(old, stop=stop)
+
+    for n in sorted(rows):
+        require(arrange.legal(role, n.key), "as_is_illegal_pitch")
+        require(n.start < duration, "as_is_onset_after_end")
+        if n.stop > duration:
+            n = trim(n, duration)
+            counts["trimmedAtEnd"] += 1
+        for j, old in enumerate(notes):
+            if old.key == n.key and old.stop > n.start:
+                notes[j] = trim(old, n.start)
+                counts["trimmedAtRetrigger"] += 1
+        while cap:
+            sounding = [j for j, old in enumerate(notes) if old.stop > n.start]
+            if len(sounding) < cap:
+                break
+            j = min(sounding, key=lambda j: notes[j].start)
+            notes[j] = trim(notes[j], n.start)
+            counts["trimmedAtVoiceCap"] += 1
+        notes.append(n)
+    for n in notes:
+        require(clock.tick(n.start) < clock.tick(n.stop), "as_is_note_too_short")
+    return notes, dict(method="as_is", supplied=len(rows), emitted=len(notes), normalised=dict(counts))
+
+
 def edit_only(rows, role, duration):
     if not rows:
         return [], dict(reason="below_threshold_without_midi")

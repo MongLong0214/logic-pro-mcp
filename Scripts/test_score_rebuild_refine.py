@@ -365,6 +365,8 @@ class StemLevelTests(unittest.TestCase):
             result = inventory.accompaniment(song)
             self.assertEqual(result.shape, (8000, 2))
             np.testing.assert_allclose(result, 1.3004, atol=1e-7)
+            inventory.freeze_accompaniment(song, root)
+            self.assertEqual(sf.info(root / "Accompaniment.wav").subtype, "FLOAT")
 
     def test_sustained_layer_balance_measures_the_loop_and_keeps_the_hard_take(self):
         from dataclasses import replace
@@ -555,6 +557,54 @@ class ExportInventoryTests(unittest.TestCase):
         inventory.verify(single)
         with self.assertRaisesRegex(storage.Refuse, "input_changed"):
             inventory.verify(folder)
+
+
+class AsIsTests(unittest.TestCase):
+    """LPM_MIDI_ASIS keeps keys, onsets and velocities; only stops are trimmed."""
+
+    def setUp(self):
+        from .score_rebuild import beat
+        self.clock = beat.Clock.make([500000] * 4)  # 8 s
+
+    def score(self, role, notes):
+        from .score_rebuild import arrange
+        return arrange.make(self.clock, [(0, role, role.title(), "", notes)], ())
+
+    def test_each_normalisation_is_counted_and_the_score_is_accepted(self):
+        cases = [
+            ("keyboard", [Note(1, 9, 60, 80)], [Note(1, 8, 60, 80)], "trimmedAtEnd"),
+            ("keyboard", [Note(1, 2.001, 60, 80), Note(2, 3, 60, 70)],
+             [Note(1, 2, 60, 80), Note(2, 3, 60, 70)], "trimmedAtRetrigger"),
+            ("bass", [Note(1, 2.5, 40, 80), Note(2, 3, 43, 70)],
+             [Note(1, 2, 40, 80), Note(2, 3, 43, 70)], "trimmedAtVoiceCap"),
+            ("guitar", [Note(1, 3, 40 + i, 80) for i in range(6)] + [Note(2, 3, 60, 80)],
+             [Note(1, 2, 40, 80)] + [Note(1, 3, 41 + i, 80) for i in range(5)] + [Note(2, 3, 60, 80)],
+             "trimmedAtVoiceCap"),
+        ]
+        for role, rows, expected, counter in cases:
+            with self.subTest(counter=counter, role=role):
+                with self.assertRaises(storage.Refuse):
+                    self.score(role, rows)
+                notes, decision = refine.as_is(rows, role, self.clock, 8.)
+                self.assertEqual(sorted(notes), sorted(expected))
+                self.assertEqual(decision["normalised"], {counter: 1})
+                self.assertEqual(decision["emitted"], len(rows))
+                self.score(role, notes)
+
+    def test_notes_that_cannot_be_kept_refuse_with_a_specific_reason(self):
+        for role, rows, reason in [
+            ("bass", [Note(1, 2, 100, 80)], "as_is_illegal_pitch"),
+            ("keyboard", [Note(8.5, 9, 60, 80)], "as_is_onset_after_end"),
+            ("bass", [Note(1, 2, 40, 80), Note(1, 2, 43, 80)], "as_is_note_too_short"),
+        ]:
+            with self.subTest(reason=reason):
+                with self.assertRaisesRegex(storage.Refuse, reason):
+                    refine.as_is(rows, role, self.clock, 8.)
+
+    def test_clean_input_is_unchanged(self):
+        rows = [Note(1, 2, 40, 80), Note(2, 3, 43, 70)]
+        self.assertEqual(refine.as_is(rows, "bass", self.clock, 8.),
+                         (rows, dict(method="as_is", supplied=2, emitted=2, normalised={})))
 
 
 class BassEvidenceTests(unittest.TestCase):

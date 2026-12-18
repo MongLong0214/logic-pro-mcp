@@ -323,5 +323,5 @@ def freeze_accompaniment(song, folder):
     from .storage import publish
 
     buffer = io.BytesIO()
-    wavfile.write(buffer, song.mix.rate, accompaniment(song))
+    wavfile.write(buffer, song.mix.rate, accompaniment(song).astype("<f4"))
     return publish(folder / "Accompaniment.wav", buffer.getvalue())
