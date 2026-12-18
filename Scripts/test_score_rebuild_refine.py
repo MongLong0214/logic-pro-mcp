@@ -125,7 +125,7 @@ class RefineTests(unittest.TestCase):
             ):
                 score, _ = transcribe.write(song, root / "Output", "revision")
             self.assertFalse(qualification.vocabulary(score)[1])
-            self.assertFalse(score.lines[0].cc)
+            self.assertEqual(score.lines[0].cc, ((0, 11, 127), (score.clock.end - 2, 11, 127)))
             self.assertEqual(score.lines[0].channel, 9)
             path = root / "Result.mid"
             events = inventory.events(inventory.File(path, storage.publish(path, midi.smf(score))))
@@ -179,7 +179,7 @@ class RefineTests(unittest.TestCase):
         line, = arrange.make(clock, [(0, "keyboard", "Keys", "", events)], ()).lines
         result = refine.regularize(clock, line)
         self.assertEqual(result.rows, ((240, 360, 60, 80), (360, 480, 60, 80), (530, 670, 63, 80)))
-        self.assertFalse(result.cc)
+        self.assertEqual(result.cc, line.cc)
 
     def test_dense_sustains_are_limited_by_instrument(self):
         from .score_rebuild import arrange, beat

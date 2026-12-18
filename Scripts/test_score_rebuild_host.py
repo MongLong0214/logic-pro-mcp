@@ -22,6 +22,25 @@ class TestRoundTrip(unittest.TestCase):
             (1, "drums", "Drums", "", self.drums)
         ], ((0, "Intro"), (7680, "Ending")))
 
+    def test_regularize_keeps_the_full_length_region_anchors(self):
+        from Scripts.score_rebuild import refine
+        anchors = ((0, 11, 127), (self.clock.end - 2, 11, 127))
+        for line in self.score.lines:
+            self.assertEqual(line.cc, anchors)
+            self.assertEqual(refine.regularize(self.clock, line).cc, anchors)
+
+    def test_host_import_starts_every_music_track_at_tick_zero(self):
+        from Scripts.score_rebuild import refine
+        from dataclasses import replace
+        score = replace(self.score, lines=tuple(refine.regularize(self.clock, l) for l in self.score.lines))
+        doc = mido.MidiFile(file=io.BytesIO(midi.host_import(score)))
+        regions = {l.region for l in score.lines}
+        music = [t for t in doc.tracks if any(m.type == "track_name" and m.name in regions for m in t)]
+        self.assertEqual(len(music), len(regions))
+        for track in music:
+            self.assertTrue(any(m.time == 0 and not m.is_meta for m in track) or
+                            next(m for m in track if not m.is_meta).time == 0, track.name)
+
     def test_load_patch_accepts_a_non_ascii_workspace(self):
         from Scripts.score_rebuild import instruments
         from Scripts.score_rebuild.dynamics import Zone
