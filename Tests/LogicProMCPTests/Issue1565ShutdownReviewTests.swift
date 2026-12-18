@@ -23,10 +23,12 @@ struct Issue1565ShutdownReviewTests {
         + "\n").utf8)
 
     /// Reads until `stop(collected)` or `polls` 200 ms polls pass, or EOF.
-    private static func read(_ fd: Int32, polls: Int = 150, until stop: (Data) -> Bool) -> Data {
+    private static func read(_ fd: Int32, polls: Int = 150, stall: (() -> Void)? = nil,
+                             until stop: (Data) -> Bool) -> Data {
         var collected = Data()
         var buffer = [UInt8](repeating: 0, count: 65536)
-        for _ in 0..<polls where !stop(collected) {
+        for poll_ in 0..<polls where !stop(collected) {
+            if poll_ == 50, let stall { stall() }
             var pfd = pollfd(fd: fd, events: Int16(POLLIN), revents: 0)
             guard poll(&pfd, 1, 200) > 0 else { continue }
             let n = Darwin.read(fd, &buffer, buffer.count)
@@ -34,6 +36,62 @@ struct Issue1565ShutdownReviewTests {
             collected.append(contentsOf: buffer[0..<n])
         }
         return collected
+    }
+
+
+    // DEBUG (init-stall capture, never merged): where a server that has not answered initialize
+    // in 10 s is blocked, and which descriptors it and this test process hold.
+    static let diagDir: String = {
+        let base = ProcessInfo.processInfo.environment["RUNNER_TEMP"].map { $0 + "/test-shard-results" }
+            ?? NSTemporaryDirectory()
+        let dir = base + "/stall-diag"
+        try? FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
+        return dir
+    }()
+
+    static func serverStderr(_ label: String) -> FileHandle {
+        let path = diagDir + "/\(label)-\(getpid())-\(UInt64(Date().timeIntervalSince1970 * 1000)).stderr"
+        FileManager.default.createFile(atPath: path, contents: nil)
+        return FileHandle(forWritingAtPath: path) ?? FileHandle.nullDevice
+    }
+
+    static func shell(_ command: String) -> String {
+        let p = Process()
+        p.executableURL = URL(fileURLWithPath: "/bin/sh")
+        p.arguments = ["-c", command + " 2>&1"]
+        let out = Pipe()
+        p.standardOutput = out
+        p.standardError = FileHandle.nullDevice
+        guard (try? p.run()) != nil else { return "could not run \(command)" }
+        let data = out.fileHandleForReading.readDataToEndOfFile()
+        p.waitUntilExit()
+        return String(decoding: data, as: UTF8.self)
+    }
+
+    static func diagnoseStall(_ label: String, pid: pid_t?, stderrFD: Int32? = nil) {
+        let me = getpid()
+        var report = "=== INIT STALL \(label) server=\(pid.map(String.init) ?? "?") test=\(me) at \(Date())\n"
+        if let pid {
+            let sampleFile = diagDir + "/sample-\(label)-\(pid).txt"
+            report += shell("ps -o pid,ppid,stat,wchan,etime,command -p \(pid); ps -o pid,ppid,stat,wchan,etime,command -g $(ps -o pgid= -p \(pid))")
+            report += "--- lsof server\n" + shell("lsof -nP -p \(pid)")
+            _ = shell("sample \(pid) 5 -file \(sampleFile)")
+            let sample = (try? String(contentsOfFile: sampleFile, encoding: .utf8)) ?? "no sample"
+            report += "--- sample\n" + sample
+        }
+        report += "--- lsof test process\n" + shell("lsof -nP -p \(me)")
+        report += "--- children of test\n" + shell("ps -axo pid,ppid,stat,etime,command | awk '$2==\(me)'")
+        if let stderrFD {
+            let flags = fcntl(stderrFD, F_GETFL)
+            _ = fcntl(stderrFD, F_SETFL, flags | O_NONBLOCK)
+            var buffer = [UInt8](repeating: 0, count: 65536)
+            let n = Darwin.read(stderrFD, &buffer, buffer.count)
+            _ = fcntl(stderrFD, F_SETFL, flags)
+            report += "--- server stderr so far\n" + (n > 0 ? String(decoding: buffer[0..<n], as: UTF8.self) : "(none, n=\(n))")
+        }
+        let path = diagDir + "/stall-\(label)-\(pid ?? 0)-\(me).txt"
+        try? report.write(toFile: path, atomically: true, encoding: .utf8)
+        print(report.split(separator: "\n", omittingEmptySubsequences: false).prefix(400).joined(separator: "\n"))
     }
 
     private static func hasResult(_ data: Data) -> Bool {
@@ -93,12 +151,13 @@ struct Issue1565ShutdownReviewTests {
         let stdin = Pipe(), stdout = Pipe()
         process.standardInput = stdin
         process.standardOutput = stdout
-        process.standardError = FileHandle.nullDevice
+        process.standardError = Self.serverStderr("batch")
         try process.run()
         defer { if process.isRunning { kill(process.processIdentifier, SIGKILL) } }
         let out = stdout.fileHandleForReading.fileDescriptor
         stdin.fileHandleForWriting.write(Self.initialize)
-        #expect(Self.hasResult(Self.read(out, until: Self.hasResult)), "no initialize reply")
+        let batchPID = process.processIdentifier
+        #expect(Self.hasResult(Self.read(out, stall: { Self.diagnoseStall("batch", pid: batchPID) }, until: Self.hasResult)), "no initialize reply")
 
         // `[]` first: the SDK answers it with an error that must not settle the batch's replies.
         if afterEmptyBatch { stdin.fileHandleForWriting.write(Data("[]\n".utf8)) }
@@ -130,10 +189,11 @@ struct Issue1565ShutdownReviewTests {
         let stdin = Pipe(), stdout = Pipe()
         process.standardInput = stdin
         process.standardOutput = stdout
-        process.standardError = FileHandle.nullDevice
+        process.standardError = serverStderr("launch")
         try process.run()
         stdin.fileHandleForWriting.write(initialize)
-        #expect(hasResult(read(stdout.fileHandleForReading.fileDescriptor, until: hasResult)), "no initialize reply")
+        let launchPID = process.processIdentifier
+        #expect(hasResult(read(stdout.fileHandleForReading.fileDescriptor, stall: { diagnoseStall("launch", pid: launchPID) }, until: hasResult)), "no initialize reply")
         return (process, stdin, stdout)
     }
 
@@ -212,7 +272,11 @@ struct Issue1565ShutdownReviewTests {
         }
         let out = stdout.fileHandleForReading.fileDescriptor
         stdin.fileHandleForWriting.write(Self.initialize)
-        let text = String(decoding: Self.read(out, until: Self.hasResult), as: UTF8.self)
+        let text = String(decoding: Self.read(out, stall: {
+            let shPID = process.processIdentifier
+            let child = Self.shell("pgrep -P \(shPID)").split(separator: "\n").first.flatMap { pid_t($0) }
+            Self.diagnoseStall("fullstderr-\(cause)", pid: cause == .parentDied ? child : shPID, stderrFD: stderr.read)
+        }, until: Self.hasResult), as: UTF8.self)
         #expect(text.contains(#""result""#), "no initialize reply")
         let serverPID: pid_t
         if cause == .parentDied {
@@ -249,7 +313,9 @@ struct Issue1565ShutdownReviewTests {
             try? stdin.fileHandleForWriting.close()
         }
         stdin.fileHandleForWriting.write(Self.initialize)
-        #expect(Self.hasResult(Self.read(stdout.fileHandleForReading.fileDescriptor, until: Self.hasResult)))
+        let closedPID = process.processIdentifier
+        #expect(Self.hasResult(Self.read(stdout.fileHandleForReading.fileDescriptor,
+            stall: { Self.diagnoseStall("closedstderr", pid: closedPID, stderrFD: stderr.read) }, until: Self.hasResult)))
         close(stderr.read)
         close(stderr.write)
         kill(process.processIdentifier, SIGHUP)
