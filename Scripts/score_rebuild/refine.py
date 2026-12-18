@@ -2,6 +2,7 @@
 
 from collections import Counter, defaultdict
 from dataclasses import replace
+import os
 from pathlib import Path
 import re
 
@@ -40,9 +41,9 @@ def bind(song, source):
     for export in exports:
         # A numbered file is one instrument even when each channel lives on
         # its own anonymous track. Only combined exports use track names.
-        lanes = inventory.lanes(export, per_part=separate)
+        lanes = inventory.lanes(export, per_part=separate, stems=frozenset(by_name))
         for name, rows in lanes.items():
-            if inventory.VOCAL.search(name):
+            if inventory.vocal(name):
                 continue
             clean = inventory.label(Path(name + ".mid"))
             pending.append((clean, rows, by_name.get(inventory.normalized(clean))))
@@ -82,7 +83,8 @@ def bind(song, source):
     if missing:
         raise MissingMidiParts(missing, skipped)
     require(paths, "missing_or_excess_midi")
-    identity = key([song.digest, "refine", separate, [(p.path.name, p.sha) for p in exports]])
+    identity = key([song.digest, "refine", separate, [(p.path.name, p.sha) for p in exports]]
+                   + (["as-is"] if os.environ.get("LPM_MIDI_ASIS") == "1" else []))
     return replace(
         song,
         parts=tuple(parts),
@@ -99,7 +101,9 @@ def edit_only(rows, role, duration):
         return [], dict(reason="below_threshold_without_midi")
     legal = [n for n in rows if arrange.legal(role, n.key) and n.velocity > 1]
     notes = performance.tidy(legal, role, duration, voice_limit=5)
-    require(notes, "no_editable_notes")
+    if not notes:
+        # A part without an audible stem is optional: abstain instead of refusing the song.
+        return [], dict(reason="no_editable_notes", supplied=len(rows))
     return notes, dict(method="midi_only", supplied=len(rows), emitted=len(notes))
 
 
@@ -116,7 +120,7 @@ def _attacks(x, rate, drum=False):
     a = np.concatenate(changes)
     # Compress slowly varying spectral colour without boosting the noise floor.
     ceiling = np.percentile(a, 98, axis=0)
-    a /= np.maximum(ceiling, ceiling.max() * 0.012) ** 0.55
+    a /= np.maximum(ceiling, max(ceiling.max() * 0.012, 1e-9)) ** 0.55
     rise = np.maximum(0.0, a - np.pad(a, ((3, 0), (0, 0)))[:-3])
     novelty = gaussian_filter1d(np.linalg.norm(rise, axis=1), 1.2)
     local = median_filter(novelty, size=39)

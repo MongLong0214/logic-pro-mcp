@@ -458,6 +458,37 @@ class ExportInventoryTests(unittest.TestCase):
             with self.assertRaisesRegex(storage.Refuse, "ambiguous_midi_part"):
                 refine.bind(song, path)
 
+    def test_chorus_qualified_instrument_stem_is_kept(self):
+        import soundfile as sf
+
+        for name in ("Chorus Guitar", "Chorus"):
+            sf.write(self.song.folder / (name + ".wav"), np.full(8000, .1, "f"), 8000)
+        song = inventory.collect(self.song.mix.path, self.song.folder)
+        self.assertEqual(sorted(part.name for part in song.parts), ["Bass", "Chorus Guitar"])
+        self.assertEqual([f.path.stem for f in song.excluded], ["Chorus"])
+
+    def test_single_track_named_after_a_stem_keeps_the_exact_match(self):
+        import soundfile as sf
+
+        stems = self.root / "Celesta Stems"
+        stems.mkdir()
+        sf.write(stems / "Celesta.wav", np.full(8000, .1, "f"), 8000)
+        song = inventory.collect(self.song.mix.path, stems)
+        path = self.write(self.root / "Keys.mid", [("Celesta", 72)])
+        result = refine.bind(song, path)
+        self.assertEqual([(part.name, part.muted) for part in result.parts], [("Celesta", False)])
+        self.assertEqual(result.supplied, ((Note(0, .25, 72, 85),),))
+
+    def test_muted_drums_without_kit_notes_abstain_instead_of_refusing(self):
+        notes, decision = refine.edit_only([Note(0, .25, 20, 90)], "drums", 4.)
+        self.assertEqual((notes, decision["reason"]), ([], "no_editable_notes"))
+
+    def test_near_silent_percussion_stem_has_finite_attacks(self):
+        x = np.zeros((10 * refine.RATE, 2), "f")
+        x[1000] = 1e-4
+        with np.errstate(divide="raise", invalid="raise"):
+            refine._attacks(x, refine.RATE, True)
+
     def test_combined_with_only_one_played_track_uses_its_name(self):
         path = self.write(self.root / "Combined.mid", [("04 Bass", 43)])
         self.assertEqual(refine.bind(self.song, path).supplied, ((Note(0, .25, 43, 85),),))

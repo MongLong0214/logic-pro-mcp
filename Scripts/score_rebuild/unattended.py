@@ -206,7 +206,9 @@ def _work(s, folder, kind, score, path, hashes):
                              endtick=score.clock.end, end=score.clock.starts[-1]))
     s.log("initial", dict(kind=kind, pid=s.pid, midi=s.meta["digest"]))
     try:
+        require(logic.front(s.pid), "Logic lost focus")
         s.settings()
+        require(logic.front(s.pid), "Logic lost focus")
         s.create(s.src)
         if score.markers:
             locales.markers(s)

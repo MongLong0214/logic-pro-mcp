@@ -17,6 +17,13 @@ def _text(value, width):
     return value.encode("ascii").ljust(width, b"\0")
 
 
+def _path(value, width):
+    # Sample folders are absolute and may contain any valid macOS name.
+    raw = value.encode("utf-8")
+    require(raw and len(raw) < width and b"\0" not in raw, "unsafe_sample_path")
+    return raw.ljust(width, b"\0")
+
+
 def _block(kind, n, title, body):
     return (struct.pack("<4I4s", 0x101 | (kind << 24), len(body), n, 64 if kind == 0 else 0, b"TBOS")
             + _text(title, 64) + body)
@@ -61,7 +68,7 @@ def _reference(i, name, frames, directory):
     struct.pack_into("<6I", b, 0, 44, frames, RATE, 24, 2, 2)
     struct.pack_into("<4sII", b, 28, b"EVAW", 44 + 6 * frames, 0)
     struct.pack_into("<I", b, 44, 16)
-    b[80:336], b[336:592] = _text(directory, 256), _text(name, 256)
+    b[80:336], b[336:592] = _path(directory, 256), _text(name, 256)
     return _block(3, i, name, b)
 
 

@@ -1256,3 +1256,19 @@ class Session(UI):
             self.output_committed = False
             self.log("output restored", True)
             note("output restored")
+
+
+def front(pid, attempts=10):
+    """Re-activate Logic if another app took the foreground (bounded ~5 s); False if it stays behind."""
+    from AppKit import NSRunningApplication, NSWorkspace
+    import time
+    for _ in range(attempts):
+        f = NSWorkspace.sharedWorkspace().frontmostApplication()
+        if f and f.processIdentifier() == pid:
+            return True
+        app = NSRunningApplication.runningApplicationWithProcessIdentifier_(pid)
+        if app is None:
+            return False
+        app.activateWithOptions_(0)
+        time.sleep(.5)
+    return False

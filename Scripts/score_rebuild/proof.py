@@ -53,7 +53,8 @@ def package(path, score, hashes):
             else:
                 with reading(f) as fp:
                     header = fp.read(16)
-                require(not rel.lower().startswith("media/") and f.suffix.lower() not in
+                preview = rel.startswith("Alternatives/") and f.name == "PreviewMovie.mp4"  # Logic's own save preview, not media
+                require(preview or not rel.lower().startswith("media/") and f.suffix.lower() not in
                         {".wav", ".wave", ".mp3", ".aif", ".aiff", ".caf", ".flac", ".mp4", ".mov",
                          ".m4a", ".ogg", ".aac", ".aifc", ".opus", ".alac", ".ac3", ".exs"}
                         and header[:4] not in (b"RIFF", b"RF64", b"BW64", b"FORM", b"fLaC", b"caff", b"OggS")

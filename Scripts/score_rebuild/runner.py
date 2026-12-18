@@ -2,6 +2,7 @@
 
 from dataclasses import asdict, replace
 import math
+import os
 from pathlib import Path
 
 import numpy as np
@@ -97,14 +98,15 @@ def dynamics(song, score, folder, emit):
             continue
         file = root / ("velocity-%03d.json" % i)
         token = key(dict(source=part.clip.sha if part.clip else None, clock=asdict(score.clock),
-                         lines=[asdict(v) for v in lines]))
+                         lines=[asdict(v) for v in lines], asIs=os.environ.get("LPM_MIDI_ASIS") == "1"))
         if not file.exists():
             if part.muted:
                 bundle = [(line, editing_bank(line)) for line in lines]
             else:
                 bundle = list(_part(song, score, i, lines))
                 target = inventory.decode(part.clip, voices.RATE)
-                bundle = render.expression(score.clock, target, bundle, tiers=bool(song.supplied))
+                if os.environ.get("LPM_MIDI_ASIS") != "1":  # as-is MIDI keeps its fitted velocities
+                    bundle = render.expression(score.clock, target, bundle, tiers=bool(song.supplied))
                 del target
             gains = {}
             for line, zones in bundle:
@@ -131,7 +133,7 @@ def dynamics(song, score, folder, emit):
                 )
                 rows.append((on, off, k, new))
             fitted = replace(line, rows=tuple(rows))
-            if song.supplied and not part.muted and line.role in ("drums", "percussion"):
+            if song.supplied and not part.muted and line.role in ("drums", "percussion") and os.environ.get("LPM_MIDI_ASIS") != "1":
                 audio, _ = render.play(score.clock, fitted, zones)
                 current = voices.rms(audio[:round(song.mix.seconds * voices.RATE)])
                 if part.clip.rms > 1.25 * current:

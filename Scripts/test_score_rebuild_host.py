@@ -22,6 +22,14 @@ class TestRoundTrip(unittest.TestCase):
             (1, "drums", "Drums", "", self.drums)
         ], ((0, "Intro"), (7680, "Ending")))
 
+    def test_load_patch_accepts_a_non_ascii_workspace(self):
+        from Scripts.score_rebuild import instruments
+        from Scripts.score_rebuild.dynamics import Zone
+        zone = Zone(60, 0, 127, 0, 127, 0, None, np.full((512, 2), .15, "f"))
+        directory = "/Users/isaac/작업/Draft/Import/Keys"
+        patch = instruments.encode("Keys", [zone], directory=directory)
+        self.assertEqual(patch.count(directory.encode()), 1)
+
     def test_load_patch_changes_only_sample_directory(self):
         from Scripts.score_rebuild import instruments
         from Scripts.score_rebuild.dynamics import Zone

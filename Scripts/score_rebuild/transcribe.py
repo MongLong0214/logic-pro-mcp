@@ -1,5 +1,6 @@
 """Build a score without reading the evaluation models, their predictions or a target score."""
 from dataclasses import asdict, replace
+import os
 import time
 
 from . import arrange, beat, inventory, meter, performance, polyphony, rhythm
@@ -9,7 +10,7 @@ from .storage import key, put_json, read_json, require
 
 def _record(source, clock, lanes, details, markers):
     score = arrange.make(clock, lanes, markers)
-    if source.supplied:
+    if source.supplied and os.environ.get("LPM_MIDI_ASIS") != "1":
         from . import refine
         score = replace(score, lines=tuple(
             replace(refine.regularize(clock, line), stack="", muted=source.parts[line.part].muted)
@@ -53,6 +54,8 @@ def write(source, folder, fingerprint, emit=lambda *_: None):
     for i, part in enumerate(source.parts):
         item = folder / ("source-%03d.json" % i)
         expected = dict(**base, index=i, audio=part.clip.sha if part.clip else None, midi=[v.sha for v in part.midi])
+        if os.environ.get("LPM_MIDI_ASIS") == "1":
+            expected["asIs"] = True
         if item.exists():
             stored = read_json(item)
             require(stored["source"] == expected and stored["check"] == key(stored["take"]),
@@ -60,7 +63,11 @@ def write(source, folder, fingerprint, emit=lambda *_: None):
             result = stored["take"]
         else:
             start = time.monotonic()
-            if source.supplied:
+            if source.supplied and os.environ.get("LPM_MIDI_ASIS") == "1":
+                # As-is input: an upstream stage already fitted the notes; keep every supplied note unchanged.
+                music = list(source.supplied[i])
+                decision = dict(method="as_is", supplied=len(music), emitted=len(music)) if music else dict(reason="below_threshold_without_midi")
+            elif source.supplied:
                 from . import refine
                 if part.muted:
                     music, decision = refine.edit_only(source.supplied[i], part.role, source.mix.seconds)

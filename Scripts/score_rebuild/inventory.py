@@ -20,8 +20,11 @@ from .storage import check_dir, data, digest, display, key, reading, regular, re
 # "rap" inside "Trap" cannot remove an instrumental stem.
 VOCAL = re.compile(
     r"(?:^|[\W_\d])(?:(?:lead|backing|background|main)?(?:vocals?|vox)|vocalise|"
-    r"voices?|singing|rap|choir|chorus|bgv|acapella|a\s*cappella|whispers?|"
-    r"(?:메인|리드|백|서브)?보컬|목소리|코러스)(?:$|[\W_\d])", re.I)
+    r"voices?|singing|rap|choir|bgv|acapella|a\s*cappella|whispers?|"
+    r"(?:메인|리드|백|서브)?보컬|목소리)(?:$|[\W_\d])", re.I)
+# "Chorus" is also an effect and a song section: it names a vocal part only
+# when no instrument family does ("Chorus Guitar" is a guitar).
+CHORUS = re.compile(r"(?:^|[\W_\d])(?:chorus|코러스)(?:$|[\W_\d])", re.I)
 FAMILIES = (
     ("percussion", r"percussions?|percs?|shaker|maracas|tambourine|congas?|bongos?|handclaps?|퍼커션|타악기"),
     ("drums", r"drums?|drumkit|kick|snare|tom|hi[ -]?hats?|hats?|cymbals?|kit|드럼"),
@@ -46,6 +49,10 @@ def family(name):
         if re.search(r"(?:^|[\W_])(?:" + keywords + r")(?:$|[\W_])", name, re.I):
             return role
     return "instrument"
+
+
+def vocal(name):
+    return bool(VOCAL.search(name) or (CHORUS.search(name) and family(name) == "instrument"))
 
 
 def normalized(text):
@@ -189,22 +196,24 @@ def export_paths(source):
                   if p.suffix.lower() in (".mid", ".midi") and not p.name.startswith("."))
 
 
-def lanes(source, *, per_part=False):
-    if per_part and VOCAL.search(label(source.path)):
+def lanes(source, *, per_part=False, stems=frozenset()):
+    """`stems` holds normalized stem names; a track named after one keeps that name."""
+    if per_part and vocal(label(source.path)):
         return {}
     tracks = _tracks(source)
     # A parsed, note-free part leaves its stem uncovered. The binder reports
     # every missing active part and records quiet skips in the same pass.
     if per_part:
-        rows = sorted(n for name, notes in tracks if not VOCAL.search(name) for n in notes)
+        rows = sorted(n for name, notes in tracks if not vocal(name) for n in notes)
         return {label(source.path): rows} if rows else {}
     require(tracks, "empty_midi")
     if len(tracks) == 1:
         name, notes = tracks[0]
         filename = label(source.path)
-        if VOCAL.search(name) or VOCAL.search(filename):
+        if vocal(name) or vocal(filename):
             return {}
-        if not name.strip() or (family(name) == "instrument" and family(filename) != "instrument"):
+        if not name.strip() or (normalized(name) not in stems
+                                and family(name) == "instrument" and family(filename) != "instrument"):
             name = filename
         return {name: notes}
     grouped = defaultdict(list)
@@ -255,7 +264,7 @@ def collect(mix, folder):
             continue
         name = label(p)
         require(not p.samefile(mix), "mix_alias")
-        if VOCAL.search(name):
+        if vocal(name):
             excluded.append(File(p, digest(p)))
         elif p.suffix.casefold() != ".wav":
             midi.append(File(p, digest(p)))
