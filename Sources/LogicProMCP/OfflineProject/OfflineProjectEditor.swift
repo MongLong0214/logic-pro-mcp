@@ -17,6 +17,8 @@ enum OfflineProjectEditor {
         case transpose(region: String, semitones: Int)
         case velocity(region: String, value: Int)
         case markerMove(marker: String, tick: Int)
+        case markerRename(marker: String, name: String)
+        case markerDelete(marker: String)
 
         func apply(to data: inout LogicProjectData) throws {
             switch self {
@@ -28,6 +30,8 @@ enum OfflineProjectEditor {
             case let .transpose(r, s): try data.transposeNotes(region: r, semitones: s)
             case let .velocity(r, v): try data.setNoteVelocity(region: r, velocity: v)
             case let .markerMove(m, t): try data.moveMarker(m, toTick: t)
+            case let .markerRename(m, n): try data.renameMarker(m, to: n)
+            case let .markerDelete(m): try data.deleteMarker(m)
             }
         }
     }
@@ -104,8 +108,10 @@ enum OfflineProjectEditor {
             case "transpose": return .transpose(region: try need(region, "region"), semitones: try integer())
             case "velocity": return .velocity(region: try need(region, "region"), value: try integer())
             case "marker_tick": return .markerMove(marker: try need(e["marker"] as? String, "marker"), tick: try integer())
+            case "marker_name": return .markerRename(marker: try need(e["marker"] as? String, "marker"), name: try need(e["value"] as? String, "a string value"))
+            case "marker_delete": return .markerDelete(marker: try need(e["marker"] as? String, "marker"))
             default:
-                throw fail("unsupported field \(field.isEmpty ? "(none)" : field); supported: fader_db, pan, mute, solo, tempo, transpose, velocity, marker_tick")
+                throw fail("unsupported field \(field.isEmpty ? "(none)" : field); supported: fader_db, pan, mute, solo, tempo, transpose, velocity, marker_tick, marker_name, marker_delete")
             }
         }
         return Request(source: source, destination: destination, owned: owned, operations: ops)
@@ -172,6 +178,8 @@ enum OfflineProjectEditor {
             case let .transpose(r, _), let .velocity(r, _):
                 out["notes:\(r)"] = (try? data.region(r)).map { $0.notes.map { "\($0.tick):\($0.pitch):\($0.velocity):\($0.length)" }.joined(separator: ",") } ?? "missing"
             case let .markerMove(m, _): out["marker_tick:\(m)"] = (try? data.marker(m)).map { "\($0.tick)" } ?? "missing"
+            case .markerRename, .markerDelete:
+                out["markers"] = data.markers().map { "\($0.tick):\($0.name)" }.joined(separator: ",")
             }
         }
         return out

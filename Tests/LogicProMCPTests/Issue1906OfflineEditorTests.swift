@@ -58,13 +58,14 @@ struct Issue1906OfflineEditorTests {
         } + end
     }
 
-    static let rtfName = Array("{\\rtf1\\ansi\\ansicpg1252\\cocoartf2822\n\\f0\\fs24 \\cf0 Chorus}".utf8)
+    static let rtfName = Array("{\\rtf1\\ansi\\ansicpg1252\\cocoartf2822\n\\pard\\f0\\fs24 \\cf0 Chorus}".utf8)
+    static let rtfEmpty = Array("{\\rtf1\\ansi\\ansicpg1252\\cocoartf2822\n{\\*\\expandedcolortbl;;}\n}".utf8)
 
     private static func markerTrack() -> [UInt8] {
         let arrangement = record("qeSM", [UInt8](repeating: 0, count: 64))
             + record("qSvE", line([0: 0x11], u32: [4: 38400]) + end)
         var marks: [UInt8] = []
-        for (tick, slot) in [(38400, 20), (76800, 24), (115200, 28)] {
+        for (tick, slot) in [(38400, 20), (76800, 24), (115200, 28), (153600, 32)] {
             let head: [UInt8] = line([0: 0x12], u32: [4: tick])
             let data: [UInt8] = line([7: 0x88], u32: [0: slot])
             let third: [UInt8] = line([7: 0x88])
@@ -75,9 +76,14 @@ struct Issue1906OfflineEditorTests {
         marks += end
         let markerSeq = record("qeSM", [UInt8](repeating: 0, count: 64)) + record("qSvE", marks)
         func text(_ slot: Int, _ name: [UInt8]) -> [UInt8] {
-            record("qSxT", slot: slot, [UInt8](repeating: 0, count: 98) + name + [0])
+            var head = [UInt8](repeating: 0, count: 98)
+            let size = 98 + name.count + 1
+            LogicProjectData.put32(&head, 0, size)
+            LogicProjectData.put32(&head, 20, size)
+            head[16] = 98
+            return record("qSxT", slot: slot, head + name + [0])
         }
-        return arrangement + markerSeq + text(20, Array("Intro".utf8)) + text(24, rtfName) + text(28, Array("Outro".utf8))
+        return arrangement + markerSeq + text(20, Array("Intro".utf8)) + text(24, rtfName) + text(28, Array("Outro".utf8)) + text(32, rtfEmpty)
     }
 
     static func projectBytes(format: Int = 2514, tempos: [Double] = [96], regions: [String] = ["Beat A", "Beat B"]) -> [UInt8] {
@@ -181,8 +187,8 @@ struct Issue1906OfflineEditorTests {
     @Test("reads markers (plain and Logic's RTF names) and the tempo map")
     func markersAndTempoMap() throws {
         let d = try LogicProjectData(bytes: Self.projectBytes(tempos: [96, 140]))
-        #expect(d.markers().map(\.name) == ["Intro", "Chorus", "Outro"])
-        #expect(d.markers().map(\.tick) == [38400, 76800, 115200])
+        #expect(d.markers().map(\.name) == ["Intro", "Chorus", "Outro", ""])
+        #expect(d.markers().map(\.tick) == [38400, 76800, 115200, 153600])
         #expect(d.tempoEvents().map(\.bpm) == [96, 140])
     }
 
@@ -192,9 +198,33 @@ struct Issue1906OfflineEditorTests {
         try d.moveMarker("Chorus", toTick: 80640)
         #expect(try d.marker("Chorus").tick == 80640)
         #expect(try d.marker("#3").name == "Outro")
-        #expect(throws: LogicProjectData.Failure.self) { try d.marker("#4") }
+        #expect(throws: LogicProjectData.Failure.self) { try d.marker("#5") }
         #expect(throws: LogicProjectData.Failure.self) { try d.moveMarker("Chorus", toTick: 200000) }
         #expect(throws: LogicProjectData.Failure.self) { try d.moveMarker("Nope", toTick: 40000) }
+    }
+
+    @Test("a marker is renamed inside Logic's RTF or plain record, and deleted with its name record")
+    func markerRenameDelete() throws {
+        var d = try LogicProjectData(bytes: Self.projectBytes())
+        let before = d.bytes.count
+        try d.renameMarker("Chorus", to: "Hook Two")
+        try d.renameMarker("#1", to: "Start")
+        #expect(d.markers().map(\.name) == ["Start", "Hook Two", "Outro", ""])
+        let rtf = try #require(d.textRecord(slot: 24))
+        let text = String(decoding: d.bytes[rtf.payload..<rtf.end], as: UTF8.self)
+        #expect(text.contains("\\cf0 Hook Two}"))   // Logic's RTF header kept
+        #expect(LogicProjectData.u32(d.bytes, rtf.payload) == rtf.payloadSize)        // size words follow
+        #expect(LogicProjectData.u32(d.bytes, rtf.payload + 20) == rtf.payloadSize)
+        #expect(d.bytes.count == before + 2)           // "Chorus" -> "Hook Two", "Intro" -> "Start"
+        // The unnamed marker takes the paragraph RTF Logic saved for another name record.
+        try d.renameMarker("#4", to: "Bridge")
+        let named = try #require(d.textRecord(slot: 32))
+        #expect(String(decoding: d.bytes[named.payload..<named.end], as: UTF8.self).contains("\\pard\\f0\\fs24 \\cf0 Bridge}"))
+        try d.deleteMarker("Outro")
+        #expect(d.markers().map(\.name) == ["Start", "Hook Two", "Bridge"])
+        #expect(d.textRecord(slot: 28) == nil)
+        _ = try LogicProjectData(bytes: d.bytes)       // the stream still walks to its end
+        #expect(throws: LogicProjectData.Failure.self) { try d.renameMarker("Start", to: "a{b") }
     }
 
     @Test("a damaged stream and another file format are refused")

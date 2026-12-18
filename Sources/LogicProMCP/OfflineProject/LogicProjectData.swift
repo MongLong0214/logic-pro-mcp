@@ -49,7 +49,7 @@ struct LogicProjectData: Equatable {
     }
 
     private(set) var bytes: [UInt8]
-    let records: [Record]
+    private(set) var records: [Record]
 
     init(bytes: [UInt8]) throws {
         guard bytes.count >= Self.bodyStart, Array(bytes[0..<4]) == Self.signature else {
@@ -388,6 +388,12 @@ struct LogicProjectData: Equatable {
         return start <= close ? start..<close : nil
     }
 
+    /// An RTF whose visible text follows a paragraph's control words (`\\pard … \\cf0 text}`).
+    static func hasParagraph(_ raw: [UInt8]) -> Bool {
+        raw.starts(with: Array("{\\rtf".utf8)) && String(decoding: raw, as: UTF8.self).contains("\\pard")
+            && rtfTextRange(raw).map { $0.lowerBound > 0 && raw[$0.lowerBound - 1] != UInt8(ascii: "}") } == true
+    }
+
     func markers() -> [Marker] {
         guard let track = markerTrack() else { return [] }
         return events(of: track).filter { $0.type == Markers.markerType && !$0.lines.isEmpty }.map { e in
@@ -422,6 +428,75 @@ struct LogicProjectData: Equatable {
             throw Failure.outOfRange("moving \(name) past another marker is not supported; it must stay between its neighbours")
         }
         Self.put32(&bytes, m.head + 4, tick)
+    }
+
+    /// The same project with one record's payload replaced: its size word and the file header's
+    /// total follow, nothing else moves. Used only to rewrite a record Logic itself saved.
+    func replacingPayload(of record: Record, with payload: [UInt8]) throws -> LogicProjectData {
+        var head = Array(bytes[record.start..<record.payload])
+        Self.put32(&head, 28, payload.count)
+        var out = Array(bytes[0..<record.start]) + head + payload + Array(bytes[record.end...])
+        Self.put32(&out, 0x10, out.count - Self.bodyStart)
+        return try LogicProjectData(bytes: out)
+    }
+
+    /// Renames a marker inside the name record Logic saved: in an RTF record only the visible text
+    /// is replaced, the RTF header Logic wrote is kept; a plain record keeps its bytes after the name.
+    mutating func renameMarker(_ which: String, to name: String) throws {
+        let m = try marker(which)
+        guard !name.isEmpty, name.unicodeScalars.allSatisfy({ $0.isASCII && $0.value >= 0x20 && !"{}\\".unicodeScalars.contains($0) }) else {
+            throw Failure.outOfRange("a marker name here is printable ASCII without braces or backslashes")
+        }
+        guard let r = textRecord(slot: m.textSlot) else { throw Failure.outOfRange("marker \(which) has no name record") }
+        var payload = Array(bytes[r.payload..<r.end])
+        let at = Markers.nameAt
+        guard at < payload.count else { throw Failure.outOfRange("marker \(which)'s name record is too short") }
+        let rawEnd = payload[at...].firstIndex(of: 0) ?? payload.count
+        let raw = Array(payload[at..<rawEnd])
+        let newRaw: [UInt8]
+        if raw.starts(with: Array("{\\rtf".utf8)) {
+            // An unnamed marker's RTF has no paragraph, and Logic 13 drops text put there (measured:
+            // its re-save kept the empty record). Use the RTF of a name record Logic saved with a
+            // paragraph instead (a donor in the same project), with only its visible text replaced.
+            let all = bytes
+            let donor = Self.hasParagraph(raw) ? raw : records
+                .filter { $0.tag == Markers.textTag && $0.payload + Markers.nameAt < $0.end }
+                .map { r in Array(all[(r.payload + Markers.nameAt)..<r.end].prefix { $0 != 0 }) }
+                .first { Self.hasParagraph($0) }
+            guard let donor, let range = Self.rtfTextRange(donor) else {
+                throw Failure.outOfRange("marker \(which) is unnamed and the project holds no Logic-saved named RTF record to pattern its name on; name one marker in Logic first")
+            }
+            newRaw = Array(donor[..<range.lowerBound]) + Array(name.utf8) + Array(donor[range.upperBound...])
+        } else {
+            newRaw = Array(name.utf8)
+        }
+        let oldSize = payload.count
+        payload.replaceSubrange(at..<rawEnd, with: newRaw)
+        // A name record repeats its own payload size at +0 and +20 (measured: Logic 13 re-saved a
+        // longer name cut at the old size when only the record header's size moved).
+        for word in [0, 20] where payload.count >= word + 4 && Self.u32(payload, word) == oldSize {
+            Self.put32(&payload, word, payload.count)
+        }
+        self = try replacingPayload(of: r, with: payload)
+    }
+
+    /// Deletes a marker as Logic's own delete does: its event lines leave the marker track and its
+    /// name record leaves the stream.
+    mutating func deleteMarker(_ which: String) throws {
+        let m = try marker(which)
+        guard let track = markerTrack(), let e = events(of: track).first(where: { $0.head == m.head }) else {
+            throw Failure.outOfRange("marker \(which) was not found on the marker track")
+        }
+        var payload = Array(bytes[track.payload..<track.end])
+        let from = e.head - track.payload, count = 16 * (1 + e.lines.count)
+        payload.removeSubrange(from..<(from + count))
+        var next = try replacingPayload(of: track, with: payload)
+        if let r = next.textRecord(slot: m.textSlot) {
+            var out = Array(next.bytes[0..<r.start]) + Array(next.bytes[r.end...])
+            Self.put32(&out, 0x10, out.count - Self.bodyStart)
+            next = try LogicProjectData(bytes: out)
+        }
+        self = next
     }
 
     // MARK: - Bytes
