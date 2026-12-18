@@ -1,0 +1,289 @@
+import Foundation
+import MCP
+
+/// #1688: the dry run of a one-call session organize (sort, name, color).
+///
+/// It reads a retained `inspect_session` capture and returns the exact plan: each rename, color
+/// and move with the `target_ref` it would act on. It writes nothing. Steps carry `executable`:
+/// rename runs through `logic_tracks rename` with that `target_ref`; color and move have no
+/// verified write in this build (`track.set_color` is not exposed, #1686; there is no arbitrary
+/// track move), so they are planned but marked not executable with the reason.
+///
+/// Classification uses the track type first (locale-independent), then name keywords in the ten
+/// UI languages, then explicit overrides bound by `target_ref`. A default name such as "Audio 14"
+/// matches no keyword and stays unclassified; the plan reports the unclassified ratio.
+enum SessionOrganizePlanner {
+    static let schema = "logic_pro_mcp_organize_plan.v1"
+
+    enum Group: String, CaseIterable, Sendable {
+        case vocals, drums, bass, guitars, keys, orchestral, synths, fx, other
+    }
+
+    /// Group color as a semantic name. Not a Logic palette index: no track color can be written
+    /// or read back on Logic 13 (#1686). Logic's own color command, which this plan does not drive:
+    /// logic-canon://strings/Contents%2FFrameworks%2FLogic.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/en/Assign%20Track%20Color%E2%80%A6#value
+    /// canonical: "Assign Track Color…"
+    static let groupColor: [Group: String] = [
+        .vocals: "red", .drums: "yellow", .bass: "purple", .guitars: "orange",
+        .keys: "green", .orchestral: "brown", .synths: "blue", .fx: "gray",
+    ]
+
+    struct Input: Sendable {
+        let trackIndex: Int
+        let name: String
+        let type: TrackType
+        let isStackHeader: Bool?
+        let targetRef: String?
+    }
+
+    struct Override: Sendable, Equatable {
+        let targetRef: String
+        let group: Group?
+        let name: String?
+    }
+
+    /// Whole-token keywords for Latin-script names, substrings for CJK names. The words are track-name
+    /// vocabulary in the ten UI languages and live in `AXLocalePolicy` with every other localized literal.
+    static let tokenKeywords: [(Group, Set<String>)] = AXLocalePolicy.organizeTokenKeywords.compactMap { key, words in
+        Group(rawValue: key).map { ($0, words) }
+    }
+    static let substringKeywords: [(Group, [String])] = AXLocalePolicy.organizeSubstringKeywords.compactMap { key, words in
+        Group(rawValue: key).map { ($0, words) }
+    }
+
+    static let strippedExtensions: Set<String> = ["wav", "aif", "aiff", "mp3", "caf", "flac", "m4a"]
+
+    enum Signal: String, Sendable { case trackType = "track_type", nameKeyword = "name_keyword", override, none }
+
+    struct Classification: Sendable, Equatable {
+        let group: Group
+        let signal: Signal
+    }
+
+    /// An exact fixed type-and-number label can identify a strip kind. The same
+    /// words in a user-editable name only tell us to ignore a default track number.
+    private static func numberedKind(_ label: String) -> TrackType? {
+        guard let space = label.lastIndex(of: " ") else { return nil }
+        let number = label[label.index(after: space)...].utf8
+        guard let first = number.first, (49...57).contains(first),
+              number.allSatisfy({ (48...57).contains($0) }) else { return nil }
+        let kind = String(label[..<space])
+        // A padded kind ("Aux  1", " Aux 1") is not the fixed label; the label sets compare trimmed.
+        guard !kind.isEmpty, kind.trimmingCharacters(in: .whitespacesAndNewlines).utf8.elementsEqual(kind.utf8)
+        else { return nil }
+        if AXLocalePolicy.trackTypeAudio.matches(kind) { return .audio }
+        if AXLocalePolicy.mixerTypeFilterInstrument.matches(kind) || AXLocalePolicy.mixerSoftwareInstrument.matches(kind) {
+            return .softwareInstrument
+        }
+        if AXLocalePolicy.trackTypeDrummer.matches(kind) { return .drummer }
+        if AXLocalePolicy.trackTypeAux.matches(kind) { return .aux }
+        if AXLocalePolicy.trackTypeBus.matches(kind) { return .bus }
+        if AXLocalePolicy.trackTypeMaster.matches(kind) { return .master }
+        return nil
+    }
+
+    /// Fresh header reads avoid focus-moving Help. Only accept the fixed label of
+    /// a uniquely associated physical strip in this same inspection. Never join
+    /// the two populations by ordinal, display name or editable strip name.
+    static func observedType(_ row: SessionPopulationObservation.TrackRow,
+                             in report: SessionPopulationObservation.Report) -> TrackType {
+        let header = TrackType(rawValue: row.type) ?? .unknown
+        guard let reference = row.trackRef, let pairs = report.associations.rows,
+              let pair = pairs.first(where: { $0.trackRef == reference }),
+              pairs.filter({ $0.mixerStripRef == pair.mixerStripRef }).count == 1 else { return header }
+        let strips = report.strips.rows.filter { $0.mixerStripRef == pair.mixerStripRef }
+        guard strips.count == 1, let label = strips.first?.observedTypeLabel else { return header }
+        guard let kind = numberedKind(label.label), header == .unknown || kind == header else { return .unknown }
+        return kind
+    }
+
+    static func classify(name: String, type: TrackType) -> Classification {
+        if type == .drummer { return .init(group: .drums, signal: .trackType) }
+        if numberedKind(name.trimmingCharacters(in: .whitespacesAndNewlines)) != nil {
+            return .init(group: .other, signal: .none)
+        }
+        let lowered = name.lowercased()
+        let tokens = Set(lowered.split(whereSeparator: { !$0.isLetter && !$0.isNumber }).map(String.init))
+        // A token such as "kick2" still names a kick: compare with trailing digits removed too.
+        let stems = Set(tokens.map { token -> String in
+            let stem = String(token.reversed().drop(while: { $0.isNumber }).reversed())
+            return stem.isEmpty ? token : stem
+        }).union(tokens)
+        for (group, words) in tokenKeywords where !words.isDisjoint(with: stems) {
+            return .init(group: group, signal: .nameKeyword)
+        }
+        for (group, words) in substringKeywords where words.contains(where: { lowered.contains($0) }) {
+            return .init(group: group, signal: .nameKeyword)
+        }
+        return .init(group: .other, signal: .none)
+    }
+
+    /// Strips an audio file extension, turns underscores into spaces and collapses whitespace.
+    static func cleanName(_ name: String) -> String {
+        var result = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let dot = result.lastIndex(of: "."),
+           strippedExtensions.contains(result[result.index(after: dot)...].lowercased()),
+           dot != result.startIndex {
+            result = String(result[..<dot])
+        }
+        result = result.replacingOccurrences(of: "_", with: " ")
+        return result.split(whereSeparator: { $0.isWhitespace }).joined(separator: " ")
+    }
+
+    /// Tracks the organize never touches: Master/Output, Aux, Bus and stack headers (existing
+    /// stacks are preserved). A track whose stack state is unread is excluded too.
+    static func excludedReason(_ input: Input) -> String? {
+        switch input.type {
+        case .master: return "master_or_output_preserved"
+        case .aux, .bus: return "aux_or_bus_preserved"
+        case .unknown: return "track_type_unverified"
+        case .audio, .softwareInstrument, .drummer, .externalMIDI: break
+        }
+        guard let stack = input.isStackHeader else { return "stack_state_unreadable" }
+        if stack { return "stack_header_preserved" }
+        if input.targetRef == nil { return "no_target_ref" }
+        return nil
+    }
+
+    static func plan(
+        snapshotID: String, projectRef: String?, inputs: [Input], overrides: [Override],
+        coverage: SessionPopulationObservation.Coverage = .complete, coverageReasons: [String] = []
+    ) -> [String: Any] {
+        let overrideByRef = Dictionary(overrides.map { ($0.targetRef, $0) }, uniquingKeysWith: { first, _ in first })
+        var trackRows: [[String: Any]] = []
+        var steps: [[String: Any]] = []
+        var organizable: [(input: Input, group: Group)] = []
+        var classifiedCount = 0
+        for input in inputs.sorted(by: { $0.trackIndex < $1.trackIndex }) {
+            if let reason = excludedReason(input) {
+                trackRows.append([
+                    "track_index": input.trackIndex, "track_ref": input.targetRef ?? NSNull(),
+                    "name": input.name, "excluded": reason,
+                ])
+                continue
+            }
+            let ref = input.targetRef!
+            let override = overrideByRef[ref]
+            var classification = classify(name: input.name, type: input.type)
+            if let group = override?.group { classification = .init(group: group, signal: .override) }
+            if classification.signal != .none { classifiedCount += 1 }
+            organizable.append((input, classification.group))
+            trackRows.append([
+                "track_index": input.trackIndex, "track_ref": ref, "name": input.name,
+                "type": input.type.rawValue, "group": classification.group.rawValue,
+                "signal": classification.signal.rawValue,
+            ])
+            let newName = override?.name ?? cleanName(input.name)
+            if !newName.isEmpty, !newName.utf8.elementsEqual(input.name.utf8) {
+                var step: [String: Any] = [
+                    "kind": "rename", "target_ref": ref, "from": input.name, "to": newName,
+                    "via": "logic_tracks rename {target_ref, name}",
+                    "signal": override?.name != nil ? "override" : "name_cleanup",
+                ]
+                // The same check the rename writer applies, so an executable step is one it accepts.
+                if TrackDispatcher.renameNameFailure(newName) == nil {
+                    step["executable"] = true
+                } else {
+                    step["executable"] = false
+                    step["reason"] = "the rename writer refuses this name (length, UTF-8 bytes or characters)"
+                }
+                steps.append(step)
+            }
+            if let color = groupColor[classification.group] {
+                steps.append([
+                    "kind": "color", "target_ref": ref, "group": classification.group.rawValue,
+                    "color": color, "executable": false,
+                    "reason": "track.set_color is not exposed: Logic 13 offers no verifiable color write or readback (#1686)",
+                ])
+            }
+        }
+        // Moves. Unclassified tracks and the "other" group keep their positions; classified
+        // tracks fill the remaining positions in group order (stable). Each move is computed
+        // against the order the previous move left, so replaying the steps in order by
+        // target_ref yields the planned order. A session with a stack header or a row whose
+        // stack state is unread gets no moves: stack membership cannot be shown preserved.
+        let order = Group.allCases
+        var moveWithheld: String?
+        if coverage != .complete {
+            moveWithheld = "incomplete_track_population"
+        } else if inputs.contains(where: { $0.isStackHeader != false }) {
+            moveWithheld = "stack_present_or_unread: moves are withheld so existing stack membership is preserved"
+        }
+        let fixed = Set(organizable.indices.filter { organizable[$0].group == .other })
+        let movable = organizable.indices.filter { !fixed.contains($0) }
+            .sorted { lhs, rhs in
+                let l = order.firstIndex(of: organizable[lhs].group)!, r = order.firstIndex(of: organizable[rhs].group)!
+                return l == r ? lhs < rhs : l < r
+            }
+        var target: [Int] = []
+        var next = movable.makeIterator()
+        for position in organizable.indices {
+            target.append(fixed.contains(position) ? position : next.next()!)
+        }
+        var current = Array(organizable.indices)
+        if moveWithheld == nil {
+            // Fixed tracks already have the right relative order. Place each movable
+            // track after its predecessor, even when that predecessor is still offset
+            // by tracks that will move later. Only movable tracks become step targets.
+            for (position, wanted) in target.enumerated() where !fixed.contains(wanted) {
+                let from = current.firstIndex(of: wanted)!
+                current.remove(at: from)
+                let to = position == 0 ? 0 : current.firstIndex(of: target[position - 1])! + 1
+                current.insert(wanted, at: to)
+                guard from != to else { continue }
+                steps.append([
+                    "kind": "move", "target_ref": organizable[wanted].input.targetRef!,
+                    "from_position": from, "to_position": to,
+                    "group": organizable[wanted].group.rawValue, "executable": false,
+                    "reason": "no verified arbitrary track move exists; positions count organizable tracks only and apply in step order",
+                ])
+            }
+        }
+        let total = organizable.count
+        return [
+            "schema": schema,
+            "execution_mode": "dry_run_only",
+            "write_attempted": false,
+            "snapshot_id": snapshotID,
+            "project_ref": projectRef ?? NSNull(),
+            "group_order": order.map(\.rawValue),
+            "moves_withheld": moveWithheld ?? NSNull(),
+            "track_coverage": coverage.rawValue,
+            "track_coverage_reasons": coverageReasons,
+            "planned_order": current.map { organizable[$0].input.targetRef! },
+            "organizable_count": total,
+            "unclassified_count": total - classifiedCount,
+            "unclassified_ratio": total == 0 ? 0.0 : Double(total - classifiedCount) / Double(total),
+            "tracks": trackRows,
+            "steps": steps,
+            "executable_step_count": steps.filter { $0["executable"] as? Bool == true }.count,
+            "unmatched_overrides": overrides.map(\.targetRef)
+                .filter { ref in !organizable.contains { $0.input.targetRef == ref } },
+        ]
+    }
+
+    /// Parses `overrides: [{target_ref, group?, name?}]`. Returns nil on any malformed entry.
+    static func parseOverrides(_ value: Value?) -> [Override]? {
+        guard let value else { return [] }
+        guard case .array(let entries) = value, entries.count <= 256 else { return nil }
+        var result: [Override] = []
+        for entry in entries {
+            guard case .object(let object) = entry,
+                  Set(object.keys).isSubset(of: ["target_ref", "group", "name"]),
+                  case .string(let ref)? = object["target_ref"], ref.hasPrefix("trk_") else { return nil }
+            var group: Group?
+            if let raw = object["group"] {
+                guard case .string(let text) = raw, let parsed = Group(rawValue: text) else { return nil }
+                group = parsed
+            }
+            var name: String?
+            if let raw = object["name"] {
+                guard case .string(let text) = raw, !text.trimmingCharacters(in: .whitespaces).isEmpty else { return nil }
+                name = text
+            }
+            guard group != nil || name != nil, !result.contains(where: { $0.targetRef == ref }) else { return nil }
+            result.append(.init(targetRef: ref, group: group, name: name))
+        }
+        return result
+    }
+}

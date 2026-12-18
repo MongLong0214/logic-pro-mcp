@@ -2885,6 +2885,21 @@ enum AXLocalePolicy {
         rationale: "Mixer-own instrument type-filter checkbox description.",
         derivedFrom: "logic-canon://strings/Contents%2FFrameworks%2FLogic.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/en/Inst#value"
     )
+    static let mixerSoftwareInstrument = LabelSet(
+        canonical: "Software Instrument",
+        variants: ["Software-Instrument", "ソフトウェア音源", "软件乐器", "Instrumento software",
+                   "Strumento software", "소프트웨어 악기", "軟體樂器", "Instrument logiciel", "Instrumento de Software"],
+        rationale: "Long instrument kind preceding a strip number in the Mixer.",
+        derivedFrom: "logic-canon://strings/Contents%2FFrameworks%2FMAMixer.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/en/Software%20Instrument#value"
+    )
+    /// #1688: the AX description Logic gives a channel strip's Type and Number Label. It is
+    /// localized (ko reads 레이블), so it is Apple's MAMixer `label` row, never an English literal.
+    static let mixerStripTypeNumberLabel = LabelSet(
+        canonical: "label",
+        variants: ["레이블", "ラベル", "Etikett", "etiqueta", "étiquette", "etichetta", "标签", "標籤"],
+        rationale: "Identifies a channel strip's Type and Number Label by its own AX description, read off Apple's MAMixer.framework Localizable.strings `label` row for every locale Logic ships; ko-KR 레이블 matches the live control on Logic 13.0 (7801). Without it no strip yields type evidence. Checked offline by Scripts/check-labelsets-are-derived.py.",
+        derivedFrom: "logic-canon://strings/Contents%2FFrameworks%2FMAMixer.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/en/label#value"
+    )
     static let mixerTypeFilterAux = LabelSet(
         canonical: "Aux", variants: ["Aux.", "辅助"],
         rationale: "Mixer-own auxiliary type-filter checkbox description.",
@@ -4338,7 +4353,7 @@ enum AXLocalePolicy {
         mixerNamedElement,
         controlBarMixerToggle, mixerCreateAuxiliaryChannelStrip, mixerAppendTracksForSelectedStrips, mixerChannelModeControl, mixerGainReductionMeterControl,
         mixerPresentationSingle, mixerPresentationTracks, mixerPresentationAll, mixerScrollToMenuItem, mixerScrollToOutputsMenuItem,
-        mixerTypeFilterAudio, mixerTypeFilterInstrument, mixerTypeFilterAux, mixerTypeFilterBus,
+        mixerTypeFilterAudio, mixerTypeFilterInstrument, mixerSoftwareInstrument, mixerStripTypeNumberLabel, mixerTypeFilterAux, mixerTypeFilterBus,
         mixerTypeFilterInput, mixerTypeFilterOutput, mixerTypeFilterMasterVCA, mixerTypeFilterMIDI,
         sliderSendHint,
         sliderZoomHint,
@@ -4587,4 +4602,37 @@ extension AXLocalePolicy {
         }
         return names
     }()
+}
+
+/// Track-name keywords the session organize plan classifies by (#1688), per group name.
+extension AXLocalePolicy {
+    static let organizeTokenKeywords: [(String, Set<String>)] = [
+        ("vocals", ["vocal", "vocals", "vox", "voice", "bgv", "choir", "gesang", "stimme", "voz", "voix",
+                   "chant", "voce", "coro", "chorus"]),
+        ("drums", ["drum", "drums", "kick", "snare", "hihat", "hh", "tom", "toms", "overhead", "overheads",
+                  "perc", "percussion", "cymbal", "ride", "clap", "schlagzeug", "bateria", "batería",
+                  "batterie", "batteria", "caja", "grosse"]),
+        ("orchestral", ["strings", "string", "violin", "violins", "viola", "cello", "contrabass", "brass",
+                       "horn", "horns", "trumpet", "trombone", "flute", "oboe", "clarinet", "bassoon",
+                       "streicher", "cuerdas", "cordes", "archi", "cordas", "violine", "violon",
+                       "violino", "violín", "violoncelle"]),
+        ("bass", ["bass", "sub", "808", "bajo", "basse", "basso", "baixo"]),
+        ("guitars", ["guitar", "guitars", "gtr", "gitarre", "guitarra", "guitare", "chitarra"]),
+        ("keys", ["piano", "keys", "rhodes", "organ", "epiano", "wurli", "klavier", "orgel", "órgano",
+                 "organo", "orgue", "órgão", "teclado", "clavier", "pianoforte"]),
+        ("synths", ["synth", "synths", "pad", "pads", "lead", "arp", "pluck", "sintetizador",
+                   "synthé", "sintetizzatore"]),
+        ("fx", ["fx", "sfx", "riser", "impact", "sweep", "noise", "efecto", "effet", "effetto",
+               "efeito", "effekt"]),
+    ]
+    static let organizeSubstringKeywords: [(String, [String])] = [
+        ("vocals", ["ボーカル", "보컬", "人声", "人聲"]),
+        ("drums", ["ドラム", "드럼", "鼓"]),
+        ("orchestral", ["스트링", "弦乐", "弦樂", "バイオリン", "바이올린", "小提琴"]),
+        ("bass", ["ベース", "베이스", "贝斯", "貝斯", "低音"]),
+        ("guitars", ["ギター", "기타", "吉他"]),
+        ("keys", ["ピアノ", "피아노", "钢琴", "鋼琴", "オルガン", "오르간", "风琴", "風琴"]),
+        ("synths", ["シンセ", "신스", "合成器"]),
+        ("fx", ["効果音", "音效"]),
+    ]
 }

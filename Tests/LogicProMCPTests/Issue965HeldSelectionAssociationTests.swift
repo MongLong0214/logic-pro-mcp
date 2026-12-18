@@ -906,6 +906,10 @@ struct Issue965HeldSelectionAssociationTests {
         var thirdRetainsPreviousFocus = false
         var selectionKeepsPassiveRailFocus = false
         var selectionKeepsPassiveWindowFocus = false
+        /// #1688: Logic can keep keyboard focus on the Mixer's own group across a selection.
+        var selectionKeepsPassiveMixerFocus = false
+        /// #1688: Logic re-creates a selected strip's AX element; the current element per index.
+        var recreatedStrips: [Int: AXUIElement] = [:]
         var mixerSelectionWrites: [AXUIElement] = []
         var mixerSelection: (@Sendable (AXUIElement) -> Bool)?
         var selectionCapabilityMutated = false
@@ -1004,17 +1008,28 @@ struct Issue965HeldSelectionAssociationTests {
             }
         }
 
-        init(withViewport: Bool = false, fourTracks: Bool = false) throws {
+        /// The strip name field for a strip index. The first ids keep their historical values;
+        /// a large session (#1688) uses a separate range so no id collides with other controls.
+        func nameFieldID(_ index: Int) -> Int { index < 4 ? 1_965_710 + index : 1_992_000 + index }
+
+        init(withViewport: Bool = false, fourTracks: Bool = false, trackCount: Int? = nil) throws {
             bundle = FileManager.default.temporaryDirectory.appendingPathComponent("965-selection-\(UUID().uuidString).logicx")
             try FileManager.default.createDirectory(at: bundle, withIntermediateDirectories: false)
             app = builder.element(1_965_700)
             window = builder.element(1_965_701)
             rail = builder.element(1_965_702)
             mixer = builder.element(1_965_703)
+            var extraHeaders: [AXUIElement] = [], extraStrips: [AXUIElement] = []
+            for index in 4..<max(4, trackCount ?? 0) {
+                extraHeaders.append(builder.element(1_990_000 + index))
+                extraStrips.append(builder.element(1_991_000 + index))
+            }
             headers = [builder.element(1_965_704), builder.element(1_965_705)]
-                + (fourTracks ? [builder.element(1_965_760), builder.element(1_965_761)] : [])
+                + (fourTracks || (trackCount ?? 0) > 2 ? [builder.element(1_965_760), builder.element(1_965_761)] : [])
+                + extraHeaders
             strips = [builder.element(1_965_706), builder.element(1_965_707)]
-                + (fourTracks ? [builder.element(1_965_770), builder.element(1_965_771)] : [])
+                + (fourTracks || (trackCount ?? 0) > 2 ? [builder.element(1_965_770), builder.element(1_965_771)] : [])
+                + extraStrips
             scroll = builder.element(1_965_708)
             builder.setRole(window, kAXWindowRole as String)
             builder.setAttribute(window, kAXTitleAttribute as String, "Selection fixture - Tracks")
@@ -1039,7 +1054,7 @@ struct Issue965HeldSelectionAssociationTests {
                 builder.setRole(strip, kAXLayoutItemRole as String)
                 builder.setAttribute(strip, kAXNumberOfCharactersAttribute as String, 0)
                 builder.setAttribute(strip, kAXInsertionPointLineNumberAttribute as String, 0)
-                let name = builder.element(1_965_710 + index)
+                let name = builder.element(nameFieldID(index))
                 builder.setRole(name, kAXTextFieldRole as String)
                 builder.setAttribute(name, kAXDescriptionAttribute as String, "Name")
                 builder.setAttribute(name, kAXValueAttribute as String, "Duplicate")
@@ -1201,7 +1216,7 @@ struct Issue965HeldSelectionAssociationTests {
                         if attribute == kAXHelpAttribute as String { sample.help += 1 }
                         if attribute == kAXValueAttribute as String {
                             if CFEqual(element, builder.element(1_965_722)) { sample.record += 1 }
-                            for index in strips.indices where CFEqual(element, builder.element(1_965_710 + index)) {
+                            for index in strips.indices where CFEqual(element, builder.element(nameFieldID(index))) {
                                 sample.names.insert(index)
                             }
                         }
@@ -1430,14 +1445,21 @@ struct Issue965HeldSelectionAssociationTests {
                         builder.setAttribute(headers[1], kAXSelectedAttribute as String, true)
                     }
                     // The actual physical relationship is deliberately not positional.
-                    let selectedStrip = index == 0 ? routingReplacement ?? strips[1]
-                            : index == 1 ? routingOtherReplacement ?? strips[0]
+                    let selectedStrip = index == 0 ? routingReplacement ?? recreatedStrips[1] ?? strips[1]
+                            : index == 1 ? routingOtherReplacement ?? recreatedStrips[0] ?? strips[0]
+                                : index >= 4 ? recreatedStrips[index] ?? strips[index]
                                 : strips[index == 2 ? (thirdSharesOriginalStrip ? 1 : sharedThirdStrip ? 0 : 3) : 2]
                     builder.setAttribute(app, kAXFocusedUIElementAttribute as String, selectedStrip)
                     if selectionKeepsPassiveRailFocus {
                         builder.setAttribute(mixer, kAXSelectedChildrenAttribute as String, [selectedStrip])
                         if let previousFocus, CFEqual(previousFocus as AnyObject, rail) {
                             builder.setAttribute(app, kAXFocusedUIElementAttribute as String, rail)
+                        }
+                    }
+                    if selectionKeepsPassiveMixerFocus {
+                        builder.setAttribute(mixer, kAXSelectedChildrenAttribute as String, [selectedStrip])
+                        if let previousFocus, CFEqual(previousFocus as AnyObject, mixer) {
+                            builder.setAttribute(app, kAXFocusedUIElementAttribute as String, mixer)
                         }
                     }
                     if selectionKeepsPassiveWindowFocus {

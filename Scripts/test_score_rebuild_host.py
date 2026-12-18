@@ -2,6 +2,7 @@
 import io
 from pathlib import Path
 import tempfile
+import sys
 import unittest
 
 import mido
@@ -20,6 +21,159 @@ class TestRoundTrip(unittest.TestCase):
             (0, "keyboard", "keyboard", "", self.keys),
             (1, "drums", "Drums", "", self.drums)
         ], ((0, "Intro"), (7680, "Ending")))
+
+    def test_load_patch_accepts_a_non_ascii_workspace(self):
+        from Scripts.score_rebuild import instruments
+        from Scripts.score_rebuild.dynamics import Zone
+        zone = Zone(60, 0, 127, 0, 127, 0, None, np.full((512, 2), .15, "f"))
+        directory = "/Users/isaac/작업/Draft/Import/Keys"
+        patch = instruments.encode("Keys", [zone], directory=directory)
+        self.assertEqual(patch.count(directory.encode()), 1)
+
+    def test_load_patch_changes_only_sample_directory(self):
+        from Scripts.score_rebuild import instruments
+        from Scripts.score_rebuild.dynamics import Zone
+        zone = Zone(60, 0, 127, 0, 127, 0, None, np.full((512, 2), .15, "f"))
+        portable = instruments.encode("Keys", [zone])
+        with tempfile.TemporaryDirectory() as d:
+            directory = str(Path(d).resolve())
+            local = instruments.encode("Keys", [zone], directory=directory)
+            self.assertEqual(local.count(directory.encode()), 1)
+            self.assertEqual(local.replace(directory.encode().ljust(256, b"\0"),
+                                           b".".ljust(256, b"\0")), portable)
+
+    @unittest.skipUnless(sys.platform == "darwin", "macOS host adapter")
+    def test_edited_after_save_only_matches_own_cleanup_draft(self):
+        from unittest.mock import Mock
+        from Scripts.score_rebuild import logic
+
+        with tempfile.TemporaryDirectory() as d:
+            session = Mock(root=Path(d).resolve(), created=True)
+            session.package = session.root / "Release.logicx"
+            draft = session.root / "Unfinished Arrangement.logicx"
+            self.assertFalse(logic.cleanup_package(session, draft))
+            draft.mkdir()
+            self.assertTrue(logic.cleanup_package(session, draft))
+            self.assertFalse(logic.cleanup_package(session, session.package))
+            session.package.mkdir()
+            self.assertFalse(logic.cleanup_package(session, draft))
+
+    def test_plain_tracks_require_exact_order_without_groups(self):
+        from dataclasses import replace
+        from Scripts.score_rebuild import locales, schedule
+
+        lines = tuple(replace(line, stack="") for line in self.score.lines)
+        score = replace(self.score, lines=lines)
+        receipt = dict(headers=[[line.name, False] for line in lines], groups={})
+        self.assertEqual(locales.sections(score), {})
+        self.assertEqual(schedule.routing(score, receipt), receipt)
+        with self.assertRaisesRegex(Refuse, "unverified_track_order"):
+            schedule.routing(score, dict(receipt, headers=receipt["headers"][::-1]))
+        with self.assertRaisesRegex(Refuse, "unverified_stack_membership"):
+            schedule.routing(score, dict(receipt, groups={"Bus": ["Keys"]}))
+
+    def test_focus_returns_to_music_before_removing_unused_tracks(self):
+        from unittest.mock import Mock, call, patch
+        from Scripts.score_rebuild import locales
+
+        session = Mock(titles={"Keys": "Piano"})
+        session.mapping.return_value = session.titles
+        session.rows.side_effect = [([1, 2], []), ([1], [])]
+        with patch.dict("sys.modules", {"Scripts.score_rebuild.logic": Mock()}), \
+                patch.object(locales, "draft"):
+            locales.remove_empty(session)
+        session.assert_has_calls([call.focus("Keys"), call.menu("트랙", "사용하지 않는 트랙 삭제")])
+
+    def test_marker_conversion_uses_region_marquee_command_before_deletion(self):
+        from unittest.mock import Mock, patch
+        from Scripts.score_rebuild import locales
+
+        session = Mock(score=self.score)
+        with patch.dict("sys.modules", {"Scripts.score_rebuild.logic": Mock()}), \
+                patch.object(locales, "draft"), patch.object(locales, "select") as select, \
+                patch.object(locales, "positions", return_value=[]), patch.object(locales.time, "sleep"):
+            with self.assertRaisesRegex(Refuse, "incomplete_marker_conversion"):
+                locales.markers(session)
+        session.focus.assert_called_once_with("Intro")
+        select.assert_called_once_with(session, ["Intro", "Ending"])
+        session.menu.assert_called_once_with("탐색", "기타", "리전/마키의 선택 범위에 대한 마커 생성")
+
+    @unittest.skipUnless(sys.platform == "darwin", "macOS host adapter")
+    def test_render_range_advances_the_end_bar_only_with_exact_readback(self):
+        from unittest.mock import Mock
+        from Scripts.score_rebuild import logic
+
+        for start, end, observed, ok in [(1, 5, 5, True), (1, 4, 5, True), (1, 4, 4, False),
+                                         (1, 4, 6, False), (2, 4, 5, False), (1, 6, 5, False)]:
+            session = Mock()
+            session.find.return_value = ["start", "end"]
+            session.v.side_effect = [f"{start} 1 1 1", f"{end} 1 1 1", "1 1 1 1", f"{observed} 1 1 1"]
+            if ok:
+                result = logic.Session.render_bounds(session, "dialog", 5)
+                self.assertEqual(result, [["1"] * 4, ["5", "1", "1", "1"]])
+            else:
+                with self.assertRaises(RuntimeError):
+                    logic.Session.render_bounds(session, "dialog", 5)
+            if start == 1 and end == 4:
+                session.advance_end.assert_called_once_with("dialog", "end", 4)
+            else:
+                session.advance_end.assert_not_called()
+
+    @unittest.skipUnless(sys.platform == "darwin", "macOS host adapter")
+    def test_render_range_leaves_partial_and_ambiguous_positions_alone(self):
+        from unittest.mock import Mock
+        from Scripts.score_rebuild import logic
+
+        for positions in (["1 1 1 1", "4 1 1 2"], ["1 1 1 1", "4 1 1 1", "4 1 1 1"],
+                          ["4 1 1 1"], ["1 1 1 1", "3 1 1 1"]):
+            session = Mock()
+            session.find.return_value = list(range(len(positions)))
+            session.v.side_effect = positions
+            with self.assertRaisesRegex(RuntimeError, "expected 1 to 5"):
+                logic.Session.render_bounds(session, "dialog", 5)
+            session.advance_end.assert_not_called()
+
+    @unittest.skipUnless(sys.platform == "darwin", "macOS host adapter")
+    def test_render_end_requires_identifiable_segment_and_finite_position(self):
+        from unittest.mock import Mock
+        from Scripts.score_rebuild import logic
+
+        for count, description, raw in [(3, "Segment 0", 4.), (4, "Segment 1", 4.),
+                                        (4, "Segment 0", float("nan")), (4, "Segment 0", True)]:
+            session = Mock()
+            session.find.return_value = list(range(count))
+            session.v.side_effect = [description, raw]
+            with self.assertRaisesRegex(RuntimeError, "ambiguous end bar|invalid end position"):
+                logic.Session.advance_end(session, "dialog", "end", 4)
+            session.ax.ax.AXUIElementSetAttributeValue.assert_not_called()
+
+    def test_import_avoids_channel_transposition_without_changing_delivery(self):
+        from dataclasses import replace
+        score = replace(self.score, lines=tuple(
+            replace(line, channel=2) if line.role == "keyboard" else line for line in self.score.lines))
+        for markers in (score.markers, ()):
+            content = midi.host_import(replace(score, markers=markers))
+            doc = mido.MidiFile(file=io.BytesIO(content))
+            self.assertEqual([{e.channel for e in track if e.type == "note_on"}
+                              for track in doc.tracks[1:3]], [{9}, {0}])
+        delivered = mido.MidiFile(file=io.BytesIO(midi.smf(score)))
+        self.assertEqual({e.channel for e in delivered.tracks[2] if e.type == "note_on"}, {2})
+
+    def test_export_restores_quiet_guides_on_success_and_failure(self):
+        from unittest.mock import Mock, call
+        from Scripts.score_rebuild import unattended
+        baseline = {"Keys": False, "Strings": True}
+        for fails in (True, False):
+            session = Mock()
+            session.mute_state.return_value = baseline
+            if fails:
+                session.export.side_effect = Refuse("performance_changed")
+                with self.assertRaises(Refuse):
+                    unattended.complete_export(session, "saved", baseline)
+            else:
+                unattended.complete_export(session, "reopened", baseline)
+            self.assertEqual(session.set_mutes.call_args_list,
+                             [call(dict.fromkeys(baseline, False)), call(baseline)])
 
     def test_marker_layout_is_disposable_and_cannot_pass_as_delivery(self):
         payload = midi.marker_import(self.score)
