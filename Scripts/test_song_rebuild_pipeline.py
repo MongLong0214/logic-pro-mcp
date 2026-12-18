@@ -318,6 +318,13 @@ class MasterBus(unittest.TestCase):
         post = pre.copy(); post[:441] *= 10 ** (-1 / 20)
         self.assertEqual(common.gr_stats(pre, post, 44100)['failures'], [])
 
+    def test_gr_stats_removes_a_constant_limiter_output_trim(self):
+        # Logic's Limiter Output Level -1 dB lowers every sample by 1 dB; that is gain, not gain reduction.
+        pre = np.full((44100, 2), .5); post = pre * 10 ** (-1 / 20); post[:441] *= 10 ** (-1.5 / 20)
+        self.assertEqual(common.gr_stats(pre, post, 44100)['failures'], ['master_gr'])
+        g = common.gr_stats(pre, post, 44100, trim_db=-1.)
+        self.assertAlmostEqual(g['maxDb'], 1.5); self.assertEqual((g['pctOver05'], g['failures']), (1., []))
+
 
 class LaneEnv(unittest.TestCase):
     def test_live_ops_carry_the_logic_run_label_check_owner_compares(self):
