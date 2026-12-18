@@ -406,9 +406,18 @@ class UI:
             return w
 
     def fit_window(self, w):
+        # Optimization only: reveal() keeps every control correct at any window size.
         # 2026-12-18 (focus-diag-1749.json): a 1024x774 project window left the 9th track row 44 px below its
         # bottom edge, where Logic ignores AXPress and clicks land on the desktop. Fill the main screen's
         # visible frame (AX coordinates are top-left based) and read the size back.
+        attr = axb.cfstring("AXSize")
+        try:
+            flag = ctypes.c_bool()
+            probe = self.ax.ax.AXUIElementIsAttributeSettable
+            probe.restype, probe.argtypes = ctypes.c_int, [ctypes.c_void_p, ctypes.c_void_p, ctypes.POINTER(ctypes.c_bool)]
+            self.log("window size settable", dict(rc=probe(w, attr, ctypes.byref(flag)), settable=flag.value))
+        finally:
+            self.ax.cf.CFRelease(attr)
         screen = NSScreen.mainScreen()
         full, vis = screen.frame(), screen.visibleFrame()
         top = full.size.height - (vis.origin.y + vis.size.height)
@@ -418,22 +427,22 @@ class UI:
 
         for key, kind, pair in (("Position", 1, (vis.origin.x, top)), ("Size", 2, (vis.size.width, vis.size.height))):
             box = P(*pair)
-            value = self.ax.ax.AXValueCreate(kind, ctypes.cast(ctypes.byref(box), ctypes.c_void_p))
+            # Without restype the CFTypeRef came back truncated to a C int and the write silently failed
+            # (2026-12-18 19:37: window stayed 1024x774 on a 1920x1050 screen).
+            make = self.ax.ax.AXValueCreate
+            make.restype, make.argtypes = ctypes.c_void_p, [ctypes.c_uint32, ctypes.c_void_p]
+            value = make(kind, ctypes.byref(box))
             ensure(value, "window " + key)
             attr = axb.cfstring("AX" + key)
             try:
-                self.ax.ax.AXUIElementSetAttributeValue(w, attr, value)
+                rc = self.ax.ax.AXUIElementSetAttributeValue(w, attr, value)
+                self.log("window " + key, dict(rc=rc, want=list(pair)))
             finally:
                 self.ax.cf.CFRelease(attr)
                 self.ax.cf.CFRelease(value)
             time.sleep(0.2)
         size = self.v(w, "Size")
         self.log("window fitted", dict(w=size["w"], h=size["h"], screen_h=vis.size.height))
-
-    def inside(self, w, e):
-        a, b = self.v(w, "Position"), self.v(w, "Size")
-        c, d = self.v(e, "Position"), self.v(e, "Size")
-        return a["x"] <= c["x"] and a["y"] <= c["y"] and c["x"] + d["w"] <= a["x"] + b["w"] and c["y"] + d["h"] <= a["y"] + b["h"]
 
     def project(self):
         self.active()
@@ -490,28 +499,159 @@ class UI:
             out.append(str(t)[:110])
         return out
 
+    # Visibility invariant (2026-12-18, focus-diag-1749.json: a row 44 px below a 1024x774 window ignored
+    # AXPress and a click hit the desktop). Every press, write and click goes through reveal(): the control
+    # must lie fully inside its window and every enclosing AXScrollArea, scrolled there if needed, or the
+    # action is refused with not_visible. Window size never matters. `e` may be a callable that re-resolves
+    # the control, because Logic can recreate AX elements when a view scrolls.
+    PASSIVE = {"AXMenu", "AXMenuBar", "AXMenuItem", "AXMenuBarItem"}  # positioned by the system, not clipped
+
+    def frame(self, e):
+        a, b = self.v(e, "Position"), self.v(e, "Size")
+        if not (isinstance(a, dict) and isinstance(b, dict)):
+            return None
+        return (a["x"], a["y"], a["x"] + b["w"], a["y"] + b["h"])
+
+    def lineage(self, e):
+        """Enclosing (element, role) pairs from the parent outwards, stopping at the first window."""
+        out, cur = [], e
+        for _ in range(60):
+            cur = self.el(cur, "Parent")
+            if not cur:
+                break
+            role = self.v(cur, "Role")
+            out.append((cur, role))
+            if role in ("AXWindow", "AXApplication"):
+                break
+        return out
+
+    def measure(self, resolve, w):
+        e = resolve()
+        chain = self.lineage(e)
+        roles = {r for _, r in chain} | {self.v(e, "Role")}
+        if roles & self.PASSIVE:
+            return e, chain, None, None, {}
+        frames = {"element": self.frame(e)}
+        wins = [x for x, r in chain if r == "AXWindow"] or ([w] if w else [])
+        frames["window"] = self.frame(wins[0]) if wins else None
+        clip = frames["window"]
+        for i, (x, r) in enumerate(c for c in chain if c[1] == "AXScrollArea"):
+            f = frames["scroll%d" % i] = self.frame(x)
+            clip = None if not (clip and f) else (max(clip[0], f[0]), max(clip[1], f[1]), min(clip[2], f[2]), min(clip[3], f[3]))
+        return e, chain, frames["element"], clip, frames
+
+    @staticmethod
+    def miss(rect, clip, axis):
+        """0 when rect fits clip on axis, +1 when it lies beyond the far edge, -1 before the near edge."""
+        lo, hi = (1, 3) if axis == "y" else (0, 2)
+        if rect[lo] < clip[lo] - 0.5:
+            return -1
+        if rect[hi] > clip[hi] + 0.5:
+            return 1
+        return 0
+
+    def shown(self, rect, clip):
+        return bool(rect and clip) and not self.miss(rect, clip, "x") and not self.miss(rect, clip, "y")
+
+    def scroll(self, resolve, w, idx, axis):
+        """Drive scroll area idx (innermost first) along axis until the control fits; False if it cannot."""
+        lo, hi, step = 0.0, 1.0, False
+        last = None
+        for _ in range(64):
+            e, chain, rect, clip, _ = self.measure(resolve, w)
+            if not (rect and clip):
+                return False
+            off = self.miss(rect, clip, axis)
+            if not off:
+                return True
+            areas = [x for x, r in chain if r == "AXScrollArea"]
+            if idx >= len(areas):
+                return False
+            bar = self.el(areas[idx], "VerticalScrollBar" if axis == "y" else "HorizontalScrollBar")
+            if not bar:
+                return False
+            cur = None if step else self.v(bar, "Value")
+            if isinstance(cur, (int, float)) and not isinstance(cur, bool):
+                lo, hi = (max(lo, cur), hi) if off > 0 else (lo, min(hi, cur))
+                nxt = (lo + hi) / 2
+                if abs(nxt - cur) < 1e-4:
+                    return False
+                if self.write(bar, "Value", float(nxt)) == 0:
+                    time.sleep(0.08)
+                    continue
+                step = True
+            if last == (rect, off):
+                return False  # the previous increment moved nothing
+            last = (rect, off)
+            if self.ax.perform(bar, "AXIncrement" if off > 0 else "AXDecrement") != 0:
+                return False
+            time.sleep(0.05)
+        return False
+
+    def reveal(self, e, w=None):
+        """Return the control re-resolved and fully visible, scrolling it into view if needed."""
+        resolve = e if callable(e) else (lambda: e)
+        e, chain, rect, clip, frames = self.measure(resolve, w)
+        if not frames or self.shown(rect, clip):
+            return e
+        for target in [e] + [x for x, r in chain[:2] if r not in ("AXScrollArea", "AXWindow")]:
+            if self.ax.perform(target, "AXScrollToVisible") == 0:
+                time.sleep(0.15)
+                e, chain, rect, clip, frames = self.measure(resolve, w)
+                if self.shown(rect, clip):
+                    return e
+        for _ in range(2):
+            for axis in ("y", "x"):
+                depth = sum(r == "AXScrollArea" for _, r in chain)
+                for idx in range(depth):
+                    if self.scroll(resolve, w, idx, axis):
+                        break
+            e, chain, rect, clip, frames = self.measure(resolve, w)
+            if self.shown(rect, clip):
+                return e
+        frames["clip"] = clip
+        note("not_visible", self.desc(e), frames)
+        raise RuntimeError("not_visible " + json.dumps(dict(control=self.desc(e), frames=frames), ensure_ascii=False))
+
+    def write(self, e, key, val):
+        """Raw AX attribute write (bool, string or number); returns the AX status."""
+        attr = axb.cfstring("AX" + key)
+        if isinstance(val, bool):
+            obj, owned = ctypes.c_void_p.in_dll(self.ax.cf, "kCFBoolean" + str(val)), False
+        elif isinstance(val, (int, float)):
+            make = ctypes.CFUNCTYPE(ctypes.c_void_p, ctypes.c_void_p, ctypes.c_long, ctypes.c_void_p)(
+                ("CFNumberCreate", self.ax.cf)
+            )
+            obj, owned = make(None, 6, ctypes.byref(ctypes.c_double(val))), True
+        else:
+            obj, owned = axb.cfstring(val), True
+        try:
+            return self.ax.ax.AXUIElementSetAttributeValue(e, attr, obj)
+        finally:
+            if owned:
+                self.ax.cf.CFRelease(obj)
+            self.ax.cf.CFRelease(attr)
+
     def press(self, e, w=None, act="AXPress"):
         if w:
             self.at(w)
         else:
             self.active()
+        e = self.reveal(e, w)
         rc = self.ax.perform(e, act)
         ensure(rc in (0, axb.AX_CANNOT_COMPLETE), "press status " + str(rc))
         time.sleep(0.14)
+        return e
 
     def set(self, e, val, w, key="Value"):
         self.at(w)
-        attr = axb.cfstring("AX" + key)
-        flag = isinstance(val, bool)
-        obj = ctypes.c_void_p.in_dll(self.ax.cf, "kCFBoolean" + str(val)) if flag else axb.cfstring(val)
-        try:
-            rc = self.ax.ax.AXUIElementSetAttributeValue(e, attr, obj)
-            ensure(rc == 0, f"write {key} {rc}")
-        finally:
-            if not flag:
-                self.ax.cf.CFRelease(obj)
-            self.ax.cf.CFRelease(attr)
+        e = self.reveal(e, w)
+        rc = self.write(e, key, val)
+        ensure(rc == 0, f"write {key} {rc}")
         time.sleep(0.17)
+        if isinstance(val, bool):
+            ensure(bool(self.v(e, key)) == val, f"readback {key}")
+        return e
 
     def raise_window(self, w):
         # Other apps' maximized windows (owner Chrome, Aside) sat above Logic on 2026-12-18; raise ours first.
@@ -523,6 +663,12 @@ class UI:
 
     def click(self, w, e):
         self.at(w)
+        e = self.reveal(e, w)
+        self.tap(w, e)
+        return e
+
+    def tap(self, w, e):
+        """Raw coordinate click on a control reveal() has already made visible."""
         a = self.v(e, "Position")
         b = self.v(e, "Size")
         pos = (int(a["x"] + b["w"] / 2), int(a["y"] + b["h"] / 2))
@@ -1048,34 +1194,24 @@ class Session(UI):
         return report
 
     def focus(self, lane):
-        row, reg = self.mapping()[lane]
         w = self.project()
-        # AXPress first (no screen hit-test). Logic's focus radio can ignore AXPress (2026-12-18, Value stayed
-        # 0), so fall back to the coordinate click, which raises Logic's window first, and read back again.
-        radio = self.get(row, "RadioButton", "포커스 있음")
-        if not self.inside(w, radio):
-            self.fit_window(w)
-            row, reg = self.mapping()[lane]
-            radio = self.get(row, "RadioButton", "포커스 있음")
-            if not self.inside(w, radio):
-                self.ax.perform(row, "AXScrollToVisible")
-                time.sleep(0.3)
-                row, reg = self.mapping()[lane]
-                radio = self.get(row, "RadioButton", "포커스 있음")
-            ensure(self.inside(w, radio), "focus control outside the project window " + lane)
+
+        def radio():
+            return self.get(self.mapping()[lane][0], "RadioButton", "포커스 있음")
+
+        # AXPress first; Logic's focus radio can ignore it (2026-12-18, Value stayed 0), so fall back to the
+        # coordinate click. Both go through reveal(), so the radio is on screen whatever the window size.
         self.press(radio, w)
         for _ in range(6):  # the radio may update a beat after the press
-            row, reg = self.mapping()[lane]
-            if self.v(self.get(row, "RadioButton", "포커스 있음"), "Value") == 1:
+            if self.v(radio(), "Value") == 1:
                 break
             time.sleep(0.15)
-        if self.v(self.get(row, "RadioButton", "포커스 있음"), "Value") != 1:
-            self.click(w, self.get(row, "RadioButton", "포커스 있음"))
-            row, reg = self.mapping()[lane]
-        ensure(self.v(self.get(row, "RadioButton", "포커스 있음"), "Value") == 1, "focus " + lane)
-        for name, (r, e) in self.mapping().items():
-            if bool(self.v(e, "Selected")) != (lane == name):
-                self.set(e, lane == name, w, "Selected")
+        if self.v(radio(), "Value") != 1:
+            self.click(w, radio)
+        ensure(self.v(radio(), "Value") == 1, "focus " + lane)
+        for name in self.mapping():
+            if bool(self.v(self.mapping()[name][1], "Selected")) != (lane == name):
+                self.set(lambda n=name: self.mapping()[n][1], lane == name, w, "Selected")
         ensure(
             all(bool(self.v(e, "Selected")) == (name == lane) for name, (r, e) in self.mapping().items()),
             "selection " + lane,
@@ -1098,9 +1234,10 @@ class Session(UI):
         for k, m in targets.items():
             if bool(m) == current[k]:
                 continue
-            row, reg = self.mapping()[k]
-            button = self.get(row, "CheckBox", "음소거")
-            ensure(bool(self.v(button, "Value")) == current[k], "concurrent mute")
+            def button(k=k):
+                return self.get(self.mapping()[k][0], "CheckBox", "음소거")
+
+            ensure(bool(self.v(button(), "Value")) == current[k], "concurrent mute")
             self.click(self.project(), button)
             current[k] = bool(m)
             ensure(self.mute_state() == current, "unexpected mute change " + k)
@@ -1112,13 +1249,13 @@ class Session(UI):
         cycle = self.get(group, "CheckBox", ident="controlBar/cycleButton")
         ensure(self.v(cycle, "Value") in (0, 1), "cycle state missing")
         if self.v(cycle, "Value"):
-            self.click(w, cycle)
+            cycle = self.click(w, cycle)
         ensure(self.v(cycle, "Value") == 0, "cycle active or missing")
         a = self.mapping()
         if not all(self.v(e, "Selected") for r, e in a.values()):
-            for r, e in a.values():
+            for name, (r, e) in a.items():
                 if not self.v(e, "Selected"):
-                    self.set(e, True, w, "Selected")
+                    self.set(lambda n=name: self.mapping()[n][1], True, w, "Selected")
         ensure(all(self.v(e, "Selected") for r, e in self.mapping().values()), "select all regions")
 
     def render_dialog(self):
@@ -1135,22 +1272,11 @@ class Session(UI):
                "ambiguous end bar")
         raw = self.v(sliders[0], "Value")
         ensure(type(raw) in (int, float) and 0 < raw < 1e20, "invalid end position")
-        cf = self.ax.cf
-        factory = ctypes.CFUNCTYPE(ctypes.c_void_p, ctypes.c_void_p, ctypes.c_long, ctypes.c_void_p)(
-            ("CFNumberCreate", cf)
-        )
-        number = factory(None, 6, ctypes.byref(ctypes.c_double(2 * raw)))
-        ensure(number, "end bar parameter")
-        attr = axb.cfstring("AXValue")
-        try:
-            self.at(w)
-            ensure(self.v(group, "Value").split() == [str(bar), "1", "1", "1"]
-                   and self.v(sliders[0], "Value") == raw, "end position changed")
-            rc = self.ax.ax.AXUIElementSetAttributeValue(sliders[0], attr, number)
-            ensure(rc in (0, axb.AX_CANNOT_COMPLETE), "end bar write failed")
-        finally:
-            cf.CFRelease(attr)
-            cf.CFRelease(number)
+        self.at(w)
+        ensure(self.v(group, "Value").split() == [str(bar), "1", "1", "1"]
+               and self.v(sliders[0], "Value") == raw, "end position changed")
+        rc = self.write(self.reveal(sliders[0], w), "Value", 2 * raw)
+        ensure(rc in (0, axb.AX_CANNOT_COMPLETE), "end bar write failed")
         time.sleep(.25)
 
     def render_bounds(self, w, end):

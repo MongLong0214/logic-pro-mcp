@@ -5,29 +5,8 @@ from Scripts.score_rebuild import logic
 
 
 class Stub(logic.Session):
-    def __init__(self, inside=True, fit_fixes=True):
+    def __init__(self):
         self.calls, self.value = [], 0
-        self._inside, self._fit_fixes = inside, fit_fixes
-
-    def inside(self, w, e):
-        return self._inside
-
-    def fit_window(self, w):
-        self.calls.append(("fit", w))
-        if self._fit_fixes:
-            self._inside = True
-
-    class _AX:
-        def __init__(self, ui):
-            self.ui = ui
-
-        def perform(self, e, act):
-            self.ui.calls.append(("perform", act))
-            return 0
-
-    @property
-    def ax(self):
-        return Stub._AX(self)
 
     def mapping(self):
         return {"Keys": ("row", "reg")}
@@ -41,12 +20,12 @@ class Stub(logic.Session):
     press_works = True
 
     def press(self, e, w=None, act="AXPress"):
-        self.calls.append(("press", e))
+        self.calls.append(("press", e() if callable(e) else e))
         if self.press_works:
             self.value = 1
 
     def click(self, w, e):
-        self.calls.append(("click", e))
+        self.calls.append(("click", e() if callable(e) else e))
         self.value = 1
 
     def v(self, e, key):
@@ -78,24 +57,6 @@ class TestFocusFallback(unittest.TestCase):
         radio = ("RadioButton", "포커스 있음")
         self.assertEqual([c for c in ui.calls if c[0] in ("press", "click")][:2], [("press", radio), ("click", radio)])
         self.assertEqual(ui.value, 1)
-
-
-class TestOffWindowRow(unittest.TestCase):
-    def test_row_below_window_fits_window_before_press(self):
-        ui = Stub(inside=False)
-        try:
-            ui.focus("Keys")
-        except Exception:
-            pass
-        kinds = [c[0] for c in ui.calls]
-        self.assertLess(kinds.index("fit"), kinds.index("press"))
-
-    def test_row_still_outside_scrolls_then_refuses(self):
-        ui = Stub(inside=False, fit_fixes=False)
-        with self.assertRaisesRegex(RuntimeError, "outside the project window"):
-            ui.focus("Keys")
-        self.assertIn(("perform", "AXScrollToVisible"), ui.calls)
-        self.assertNotIn("press", [c[0] for c in ui.calls])
 
 
 class TestPressSignature(unittest.TestCase):
