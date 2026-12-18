@@ -637,7 +637,20 @@ enum ControlSurfaceSetup {
     /// nil: no such window was open.
     static func closeSetupWindowIfOpen(runtime: Runtime) -> Bool? {
         guard let setup = window(titled: AXLocalePolicy.controlSurfaceSetupWindowTitle, runtime: runtime) else { return nil }
+        // Never a document window: the setup window carries no AXDocument and is a plain window.
+        guard isClosableSetupWindow(
+            document: AXHelpers.getAttribute(setup, kAXDocumentAttribute as String, runtime: runtime.ax) as String?,
+            role: AXHelpers.getAttribute(setup, kAXRoleAttribute as String, runtime: runtime.ax) as String?
+        ) else { return false }
         return closeWindowAndConfirm(setup, runtime: runtime)
+    }
+
+    static func setupWindowIsOpen(runtime: Runtime) -> Bool {
+        window(titled: AXLocalePolicy.controlSurfaceSetupWindowTitle, runtime: runtime) != nil
+    }
+
+    static func isClosableSetupWindow(document: String?, role: String?) -> Bool {
+        (document ?? "").isEmpty && role == kAXWindowRole as String
     }
 
     /// Close a window and READ BACK that it went. A close button that reports success while the

@@ -232,16 +232,19 @@ struct Issue1906OSCRaceTests {
         delays.trackNameMs = 100
         await fake.setDelays(delays)
         let result = await channel.execute(operation: "plugin.set_bypass_verified", params: ["slot": "0", "bypassed": "true"])
-        #expect(await !fake.isBypassed(track: 3, slot: 0), "Keys was bypassed instead of Vox: \(result.message)")
-        if result.isSuccess {
-            #expect(await fake.isBypassed(track: 2, slot: 0))
-            #expect(await fake.selectedTrack() == 2)
+        // The defect under review: Keys must never be bypassed in Vox's place.
+        #expect(await !fake.isBypassed(track: 3, slot: 0), "Keys was bypassed instead of Vox")
+        // Intended: Vox is found and bypassed. Today the walk refuses instead (handed over, see #1911).
+        let voxBypassed = await fake.isBypassed(track: 2, slot: 0)
+        withKnownIssue("selection walk refuses under 50/100 ms track#/name delays instead of finding Vox") {
+            #expect(result.isSuccess, "\(result.message)")
+            #expect(voxBypassed)
         }
     }
 
     @Test("MAJOR 3: an echo that lands during a later write is not that write's reading")
     func lateEchoIsNotCreditedToLaterWrite() async {
-        let fake = DelayedLogicSurface(tracks: ["Bass"], selected: 0, inserts: [["Channel EQ"]])
+        let fake = DelayedLogicSurface(tracks: ["Bass", "Keys"], selected: 0, inserts: [["Channel EQ"], ["Channel EQ"]])
         let channel = raceChannel(fake)
         // Prime the cache while delivery is quick.
         _ = await channel.execute(operation: "plugin.set_eq_band_verified", params: raceEQParams(track: 0, value: 632))
@@ -253,21 +256,20 @@ struct Issue1906OSCRaceTests {
         await fake.setDelays(delays)
         await fake.setStaleDisplay(target)
         let result = await channel.execute(operation: "plugin.set_eq_band_verified", params: raceEQParams(track: 0, value: Double(target)!))
-        let held = DelayedLogicSurface.hz(await fake.norm(of: 0))
-        if result.isSuccess {
-            #expect(held == target, "State A reported while Logic holds \(held) Hz, not \(target)")
-        }
+        // Expected: the late echo is caught at confirmation, so no success, and nothing else may act.
+        #expect(!result.isSuccess, "\(result.message)")
+        #expect((json(result)["error"] as? String) == "readback_unavailable")
     }
 
     @Test("MAJOR 3: a value automation moves after the write is a conflict, never success")
     func automationChangeIsConflict() async {
-        let fake = DelayedLogicSurface(tracks: ["Bass"], selected: 0, inserts: [["Channel EQ"]])
+        let fake = DelayedLogicSurface(tracks: ["Bass", "Keys"], selected: 0, inserts: [["Channel EQ"], ["Channel EQ"]])
         let channel = raceChannel(fake, echoTimeoutMs: 150)
         _ = await channel.execute(operation: "plugin.set_eq_band_verified", params: raceEQParams(track: 0, value: 632))
         await fake.setAutomation(0.9)
         let result = await channel.execute(operation: "plugin.set_eq_band_verified", params: raceEQParams(track: 0, value: 250))
-        let held = DelayedLogicSurface.hz(await fake.norm(of: 0))
-        #expect(!result.isSuccess || held == "250", "\(result.message)")
+        #expect(!result.isSuccess, "\(result.message)")
+        #expect((json(result)["error"] as? String) == "readback_unavailable")
     }
 
     @Test("MAJOR 2: a parameter name left over from the previous page is never written")
@@ -275,7 +277,7 @@ struct Issue1906OSCRaceTests {
         var delays = DelayedLogicSurface.Delays()
         delays.parameterNameMs = 110 // the new page's names land after the 80 ms wait
         // Page 1 shows "Threshold" in slot 2; page 2 shows "Ratio" there. Logic sits on page 2.
-        let fake = DelayedLogicSurface(tracks: ["Bass"], selected: 0, inserts: [["Compressor", "Gain"]],
+        let fake = DelayedLogicSurface(tracks: ["Bass", "Keys"], selected: 0, inserts: [["Compressor", "Gain"], ["Compressor", "Gain"]],
                                        parameterPages: [["Attack", "Threshold"], ["Knee", "Ratio"]])
         let channel = raceChannel(fake)
         _ = await fake.send("/3", []) // Logic's last push: page 1 names
@@ -284,14 +286,16 @@ struct Issue1906OSCRaceTests {
         try? await Task.sleep(nanoseconds: 150_000_000)
         await fake.setDelays(delays)
         let result = await channel.execute(operation: "plugin.set_param_verified", params: raceParamParams(value: 70))
-        #expect(await fake.parameter("Ratio") == nil, "Ratio was written as Threshold: \(result.message)")
+        // Expected: the page-1 names that land inside the latency bound are the ones read.
+        #expect(result.isSuccess, "\(result.message)")
+        #expect(await fake.parameter("Ratio") == nil, "Ratio was written as Threshold")
         let threshold = await fake.parameter("Threshold").map(DelayedLogicSurface.percent)
-        if result.isSuccess { #expect(threshold == "70") }
+        #expect(threshold == "70")
     }
 
     @Test("MAJOR 2: set_param finds the parameter on its page and writes it from Logic's echo")
     func parameterOnSecondPageIsWritten() async {
-        let fake = DelayedLogicSurface(tracks: ["Bass"], selected: 0, inserts: [["Compressor", "Gain"]],
+        let fake = DelayedLogicSurface(tracks: ["Bass", "Keys"], selected: 0, inserts: [["Compressor", "Gain"], ["Compressor", "Gain"]],
                                        parameterPages: [["Attack", "Knee"], ["Ratio", "Threshold"]])
         let result = await raceChannel(fake, echoTimeoutMs: 150)
             .execute(operation: "plugin.set_param_verified", params: raceParamParams(value: 70))
@@ -358,5 +362,61 @@ struct Issue1906OSCRaceTests {
         #expect(await channel.setUp(timeoutMs: 500) == .connected(messages: 1, setupWindowClosed: true))
         #expect(await channel.setUp(timeoutMs: 500) == .connected(messages: 1, setupWindowClosed: true))
         #expect(closes.calls == 2)
+    }
+
+    @Test("a matching but stale value is re-read with one nudge and return, never handed to Accessibility")
+    func staleMatchingValueIsReReadByNudge() async {
+        let fake = DelayedLogicSurface(tracks: ["Bass", "Keys"], selected: 0, inserts: [["Channel EQ"], ["Channel EQ"]])
+        let target = DelayedLogicSurface.hz(0.5)
+        // A fresh channel: Logic already sent this value to the surface earlier, so it is cached but not resent.
+        _ = await fake.send("/4", [])
+        try? await Task.sleep(nanoseconds: 50_000_000)
+        let before = await fake.sends("/4/lofrq").count
+        let result = await raceChannel(fake, echoTimeoutMs: 150)
+            .execute(operation: "plugin.set_eq_band_verified", params: raceEQParams(track: 0, value: Double(target)!))
+        let writes = await fake.sends("/4/lofrq").count - before
+        #expect(result.isSuccess, "\(result.message)")
+        #expect(writes == 2, "expected one nudge and one return, got \(writes) writes")
+        let held = DelayedLogicSurface.hz(await fake.norm(of: 0))
+        #expect(held == target)
+    }
+
+    @Test("the setup window is closed only when it is a plain window with no document, and only if setup opened it")
+    func setupWindowGuard() async {
+        #expect(ControlSurfaceSetup.isClosableSetupWindow(document: nil, role: "AXWindow"))
+        #expect(!ControlSurfaceSetup.isClosableSetupWindow(document: "file:///x.logicx", role: "AXWindow"))
+        #expect(!ControlSurfaceSetup.isClosableSetupWindow(document: nil, role: "AXSheet"))
+        actor Answering: OSCSurfaceLink {
+            var seq: UInt64 = 0
+            func start() async throws {}
+            func stop() async {}
+            func isConnected() async -> Bool { seq > 0 }
+            func send(_ address: String, _ arguments: [OSCArgument]) async -> Bool { seq += 1; return true }
+            func sequence() async -> UInt64 { seq }
+            func latest(_ address: String) async -> OSCEcho? { nil }
+        }
+        final class Closes: @unchecked Sendable { var calls = 0 }
+        let closes = Closes()
+        let host = OSCChannel.Host(enabled: { true }, trackNames: { nil }, boundStrip: { nil }, frontDocumentPath: { nil },
+                                   enable: {}, pageSettleMs: 0, echoTimeoutMs: 10, latencyBoundMs: 1,
+                                   closeSetupWindow: { closes.calls += 1; return true },
+                                   setupWindowOpen: { true })
+        let outcome = await OSCChannel(link: Answering(), host: host).setUp(timeoutMs: 500)
+        #expect(outcome == .connected(messages: 1, setupWindowClosed: nil))
+        #expect(closes.calls == 0, "a Setup window the user had open was closed")
+    }
+
+    @Test("an unknown port is looked up again on a later datagram, so a new Logic socket is learned")
+    func newLogicPortIsLearned() async {
+        final class Ports: @unchecked Sendable { var current: Set<UInt16> = [1111] }
+        let ports = Ports()
+        let surface = UDPOSCSurface(port: 9000, resolveLogicPorts: { _, _ in ports.current }, portRecheckInterval: 0)
+        surface.adoptHostIP("192.0.2.1")
+        let packet = OSCCodec.encode(OSCMessage(address: "/1/bar", arguments: [.string("5")]))
+        surface.ingest(packet, from: "192.0.2.1", port: 2222)
+        #expect(await surface.latest("/1/bar") == nil)
+        ports.current = [2222]   // Logic re-bound from a new port
+        surface.ingest(packet, from: "192.0.2.1", port: 2222)
+        #expect(await surface.latest("/1/bar")?.arguments == [.string("5")])
     }
 }

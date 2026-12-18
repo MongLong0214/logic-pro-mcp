@@ -237,7 +237,9 @@ struct Issue1906OSCSurfaceTests {
         let again = await channel.execute(operation: "plugin.set_bypass_verified", params: ["slot": "1", "bypassed": "true"])
         // Already bypassed: a no-op only from a state Logic sent during this call, else a refusal.
         // Either way, no second press.
-        #expect(again.isSuccess || envelope(again)["error"] as? String == "surface_not_applicable")
+        // The neighbour's slot differs, so the step back makes Logic resend it: a fresh no-op.
+        #expect(again.isSuccess, "\(again.message)")
+        #expect(envelope(again)["no_op"] as? Bool ?? false)
         #expect(await fake.controlSends().count == presses)
         #expect(await fake.isBypassed(track: 1, slot: 1))
     }

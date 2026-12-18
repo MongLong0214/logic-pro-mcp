@@ -61,6 +61,8 @@ actor OSCChannel: Channel {
         /// Closes Logic's Control Surface Setup window if it is open (it opens when a new surface
         /// connects). nil: none was open; false: it did not close.
         var closeSetupWindow: @Sendable () -> Bool? = { nil }
+        /// Whether Logic's Control Surface Setup window is open; one the user opened is left alone.
+        var setupWindowOpen: @Sendable () -> Bool = { false }
         /// Catalog facts for a plug-in parameter OSC can read back: display unit and tolerance.
         var parameterSpec: @Sendable (_ pluginID: String, _ paramKey: String) -> ParameterSpec? = OSCChannel.catalogParameterSpec
 
@@ -95,7 +97,8 @@ actor OSCChannel: Channel {
                 var runtime = ControlSurfaceSetup.Runtime.production()
                 runtime.sleep = { Thread.sleep(forTimeInterval: $0) }
                 return ControlSurfaceSetup.closeSetupWindowIfOpen(runtime: runtime)
-            }
+            },
+            setupWindowOpen: { ControlSurfaceSetup.setupWindowIsOpen(runtime: .production()) }
         )
     }
 
@@ -129,6 +132,8 @@ actor OSCChannel: Channel {
     /// Sequence number when the current operation started: a no-op is only read from after it.
     private var operationStart: UInt64 = 0
     private var closestReading: String?
+    /// Sequence mark of the last plug-in focus move in this operation (operation start if none).
+    private var focusMark: UInt64 = 0
     private var lastWriteAt = Date.distantPast
 
     init(link: any OSCSurfaceLink = UDPOSCSurface(), host: Host = .production) {
@@ -162,6 +167,7 @@ actor OSCChannel: Channel {
     func execute(operation: String, params: [String: String]) async -> ChannelResult {
         undo = []
         operationStart = await link.sequence()
+        focusMark = operationStart
         let result: ChannelResult
         switch operation {
         case "plugin.set_eq_band_verified": result = await setEQBand(params)
@@ -173,7 +179,14 @@ actor OSCChannel: Channel {
         // Anything but success hands Logic back as it was found: selection, plug-in focus and
         // parameter page. The report says whether that was proved.
         let restored = await walkBack()
-        return .error(Self.merging(["navigation_restored": restored], into: result.message))
+        guard restored else {
+            // Logic may be left on another track, plug-in or page: nothing else may act on it.
+            return .error(HonestContract.encodeStateC(error: .readbackUnavailable,
+                hint: "The surface's selection, plug-in focus or page could not be proved restored after: \(result.message)",
+                extras: ["operation": operation, "channel": ChannelID.osc.rawValue, "navigation_restored": false,
+                         "fallback_unsafe": true, "write_attempted": true]))
+        }
+        return .error(Self.merging(["navigation_restored": true], into: result.message))
     }
 
     // MARK: - Setup
@@ -193,6 +206,7 @@ actor OSCChannel: Channel {
         await startLink()
         guard started else { return .failed(startFailure ?? "OSC surface did not start") }
         let before = await link.sequence()
+        let setupWindowWasOpen = host.setupWindowOpen()
         let deadline = Date().addingTimeInterval(Double(timeoutMs) / 1_000)
         while Date() < deadline {
             // bank- is view-only, and a no-op at the first bank; a press is what raises the alert.
@@ -203,7 +217,9 @@ actor OSCChannel: Channel {
                     // Logic opens its Control Surface Setup window for a newly connected surface;
                     // the setup that caused it closes it.
                     await link.pause(milliseconds: host.latencyBoundMs)
-                    return .connected(messages: now - before, setupWindowClosed: host.closeSetupWindow())
+                    // Only a window this setup caused is closed; one the user had open stays.
+                    return .connected(messages: now - before,
+                                      setupWindowClosed: setupWindowWasOpen ? nil : host.closeSetupWindow())
                 }
                 await link.pause(milliseconds: 100)
             }
@@ -332,6 +348,7 @@ actor OSCChannel: Channel {
             var moved = 0
             for _ in 0..<Self.insertSlotCount {
                 guard let mark = await press(direction, onPage: 2, waitingFor: "/3/pluginname", readOnPage: 3) else { break }
+                focusMark = mark
                 moved += 1
                 undo.append((2, inverse, "/3/pluginname"))
                 if let name = await latestText("/3/pluginname"), await isFresh("/3/pluginname", since: mark),
@@ -341,6 +358,7 @@ actor OSCChannel: Channel {
             }
             for _ in 0..<moved {
                 let mark = await press(inverse, onPage: 2, waitingFor: "/3/pluginname", readOnPage: 3)
+                if let mark { focusMark = mark }
                 undo.removeLast()
                 if let mark, let name = await latestText("/3/pluginname"), await isFresh("/3/pluginname", since: mark),
                    Self.pluginID(forSurfaceName: name) == pluginID {
@@ -355,7 +373,8 @@ actor OSCChannel: Channel {
     /// messages Logic sent after the last page move, once that page has finished arriving.
     private func findParameterSlot(names: [String]) async -> Int? {
         let wanted = Set(names.map(Self.normalizedName))
-        var pageMark = operationStart
+        // Names are read only after the last focus move: the previous plug-in's names do not count.
+        var pageMark = focusMark
         for _ in 0..<Self.parameterPageLimit {
             guard let current = await latestNumber("/3/page#"), current > 1 else { break }
             guard let mark = await press("/3/page-", onPage: 3, waitingFor: "/3/page#", readOnPage: 3) else { return nil }
@@ -574,7 +593,8 @@ actor OSCChannel: Channel {
             "requested": target, "unit": unit, "tolerance": tolerance,
             "control_address": control, "display_address": display,
         ]
-        if within(startValue), await isFresh(display, since: operationStart) {
+        let startIsFresh = await isFresh(display, since: operationStart)
+        if within(startValue), startIsFresh {
             base["observed_display"] = startText
             base["observed_value"] = startValue
             base["no_op"] = true
@@ -626,7 +646,21 @@ actor OSCChannel: Channel {
                 return unconfirmed(operation, identity: identity,
                                    detail: "\(control) was moved to \(other) by something other than this write", extras: base)
             }
-            return await fail("Logic did not echo the value written to \(control)")
+            let last = await link.latest(control)
+            return await fail("Logic did not echo the value written to \(control) "
+                + "(last control report \(last?.arguments.first?.number.map { String($0) } ?? "none"), sequence \(last?.sequence ?? 0))")
+        }
+
+        if within(startValue), !startIsFresh {
+            // The cached value already matches but Logic did not send it during this call: nudge the
+            // control away and back so Logic reports it fresh, then decide from that report.
+            let away = startNorm + 0.01 <= 1 ? startNorm + 0.01 : startNorm - 0.01
+            guard await read(away) != nil else { return await abort(away) }
+            guard let back = await read(startNorm) else { return await abort(startNorm) }
+            if back.echoed, within(back.value) {
+                return await confirm(operation, identity, base, control: control, norm: startNorm, display: display,
+                                     text: back.text, value: back.value)
+            }
         }
 
         // Direction: the smallest step that changes the display.

@@ -73,6 +73,7 @@ final class UDPOSCSurface: OSCSurfaceLink, @unchecked Sendable {
     private var logicPorts: Set<UInt16> = []
     private var logicPortsCheckedAt: Date?
     private let resolveLogicPorts: @Sendable (_ ip: String, _ port: UInt16) -> Set<UInt16>
+    private let portRecheckInterval: TimeInterval
 
     /// Threat model (#1911 review): the echo cache is the evidence every State A rests on, so only
     /// Logic may write to it. Logic refuses a surface on loopback, so the socket must be on the LAN
@@ -81,9 +82,11 @@ final class UDPOSCSurface: OSCSurfaceLink, @unchecked Sendable {
     /// itself holds connected to this surface (read from the socket table). Another process cannot
     /// send from that port while Logic holds it. Loopback is never trusted.
     init(port: UInt16 = UDPOSCSurface.configuredPort,
-         resolveLogicPorts: @escaping @Sendable (_ ip: String, _ port: UInt16) -> Set<UInt16> = UDPOSCSurface.logicSourcePorts) {
+         resolveLogicPorts: @escaping @Sendable (_ ip: String, _ port: UInt16) -> Set<UInt16> = UDPOSCSurface.logicSourcePorts,
+         portRecheckInterval: TimeInterval = 1) {
         self.port = port
         self.resolveLogicPorts = resolveLogicPorts
+        self.portRecheckInterval = portRecheckInterval
     }
 
     static var configuredPort: UInt16 {
@@ -194,7 +197,9 @@ final class UDPOSCSurface: OSCSurfaceLink, @unchecked Sendable {
         guard let ip, host == ip else { return false }
         if known.contains(sourcePort) { return true }
         // An unknown port is looked up at most once a second, so a flood cannot spawn lsof.
-        if let checkedAt, Date().timeIntervalSince(checkedAt) < 1 { return false }
+        // After a miss, the next datagram once the interval has passed looks again, so a socket
+        // Logic opened later (a restart, a re-bind) is learned.
+        if let checkedAt, Date().timeIntervalSince(checkedAt) < portRecheckInterval { return false }
         let ports = resolveLogicPorts(ip, port)
         lock.withLock {
             logicPorts = ports
