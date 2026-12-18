@@ -126,14 +126,20 @@ def _scorer():
 _FLOORS = {}
 
 
-def silent(clip, mix):
+def floor(mix):
+    """D-v1.1 masking floor per scorer frame and band: max(mix band - MASK_DB, FLOOR_DB)."""
     dv11, sd, st = _scorer()
     if mix.sha not in _FLOORS:
         _FLOORS[mix.sha] = np.maximum(sd.db(sd.bands(sd.power(st.audio(mix.path)), 40)) - dv11.MASK_DB, dv11.FLOOR_DB)
-    floor = _FLOORS[mix.sha]
+    return _FLOORS[mix.sha]
+
+
+def silent(clip, mix):
+    dv11, sd, st = _scorer()
+    floor_ = floor(mix)
     level = sd.db(sd.bands(sd.power(st.audio(clip.path)), 40))
-    k = min(len(level), len(floor))
-    return not bool((level[:k] >= floor[:k]).any())
+    k = min(len(level), len(floor_))
+    return not bool((level[:k] >= floor_[:k]).any())
 
 
 def audio(path):

@@ -13,6 +13,9 @@ fail and only as far as the band needs, in this order, re-checking after each st
              grid, so the finest passing grid is the smallest quantisation that makes the part look edited.
   durations  modal_pattern_share below p1: snap note lengths on the same grid ladder.
   duplicates dup_onsets (hard rule): same pitch and tick merged into one note (louder velocity, longer end).
+  range      out_of_range_share above p99: a note outside the family's pitch range moves one octave toward it only
+             when the stem's energy at the folded pitch's fundamental over the note's window is >= the energy at the
+             original pitch's fundamental (evidence-based octave fold; a transcription octave error, not a clamp).
 Families come from the part role (same map as the note-fit stage). Every edit is counted per line.
 """
 from collections import Counter
@@ -159,7 +162,38 @@ def _snap(rows, grid, onsets, count):
     return out
 
 
-def line(score, item):
+def harmonic_energy(spec, rate, hop, start, stop, key, count=4):
+    """Summed power of the first `count` harmonics of `key` over frames [start, stop) of a magnitude STFT."""
+    df = rate / (2 * (spec.shape[1] - 1))
+    f0 = 440 * 2 ** ((key - 69) / 12)
+    a, b = int(start * rate / hop), max(int(start * rate / hop) + 1, int(stop * rate / hop))
+    bins = [round(f0 * h / df) for h in range(1, count + 1) if round(f0 * h / df) < spec.shape[1]]
+    return float((spec[a:b][:, bins] ** 2).sum()) if bins else 0.
+
+
+def fold(score, rows, fam, stem, count):
+    if stem is None:
+        return rows
+    from scipy.signal import stft
+    lo, hi = _check()[1]["pitch_range"][fam]
+    rate, hop = 22050, 512
+    _, _, z = stft(stem, rate, nperseg=4096, noverlap=4096 - hop)
+    spec = abs(z).T
+    out = []
+    for a, b, k, v in rows:
+        if not lo <= k <= hi:
+            to = k - 12 if k > hi else k + 12
+            s0, s1 = score.clock.seconds(a), score.clock.seconds(b)
+            # Fundamentals only: a summed harmonic series always favours the lower octave, whose series contains
+            # every partial of the upper one, so it could not tell the two apart.
+            if harmonic_energy(spec, rate, hop, s0, s1, to, 1) >= harmonic_energy(spec, rate, hop, s0, s1, k, 1):
+                k = to
+                count["octave_folded"] += 1
+        out.append((a, b, k, v))
+    return out
+
+
+def line(score, item, stem=None):
     """Return (line, record). The line is the same object when it already passes."""
     fam, _, before = check(score, item)
     record = dict(name=item.name, role=item.role, family=fam, before=before, after=before, edits={})
@@ -188,6 +222,9 @@ def line(score, item):
         rows = trial
         count.update(c)
         now = fails(rows)
+    if _failing(now, ("out_of_range_share",)):
+        rows = _clean(fold(score, rows, fam, stem() if stem else None, count), count)
+        now = fails(rows)
     for metric, onsets in (("modal_ioi_share", True), ("modal_pattern_share", False)):
         if not any(f.startswith(metric + "=") and float(f.split("=")[1].split()[0]) < _band(fam, metric)["p1"]
                    for f in now):
@@ -204,11 +241,17 @@ def line(score, item):
     return replace(item, rows=tuple(sorted(rows))), record
 
 
-def conform(score):
-    """Return (score, report). Identity on every line that already passes A7."""
+def conform(score, song=None):
+    """Return (score, report). Identity on every line that already passes A7. `song` supplies stems for the fold."""
     lines, report = [], []
     for item in score.lines:
-        new, record = line(score, item)
+        clip = song.parts[item.part].clip if song is not None and item.part < len(song.parts) else None
+
+        def stem(clip=clip):
+            from .inventory import decode
+            return decode(clip, 22050).mean(axis=1) if clip is not None else None
+
+        new, record = line(score, item, stem)
         lines.append(new)
         report.append(record)
     if all(a is b for a, b in zip(lines, score.lines)):
