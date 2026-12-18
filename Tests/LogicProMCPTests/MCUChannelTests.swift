@@ -5,10 +5,66 @@ import Testing
 
 // MCUChannel tests use MockMCUTransport to avoid CoreMIDI dependency.
 
+/// AX readback that obeys the #1906 write contract: the first read of a track's fader (the
+/// pre-read) differs from the target, so the write proceeds; later reads (the post-read) return
+/// the target. `readSelectedTrack` likewise names another track first, then `selectedTrack`.
+final class WriteFollowingAXReadback: @unchecked Sendable {
+    private let lock = NSLock()
+    private var volumeReads: [Int: Int] = [:]
+    private var selectReads = 0
+    private let volumes: [Int: Double]
+    private let selectedTrack: Int?
+    private let post: PostRead
+
+    /// What the read after the send returns: the target, nil (AX cannot read), or a fixed value.
+    enum PostRead: Sendable { case target, unreadable, value(Double) }
+
+    init(volumes: [Int: Double] = [:], selectedTrack: Int? = nil, post: PostRead = .target) {
+        self.volumes = volumes
+        self.selectedTrack = selectedTrack
+        self.post = post
+    }
+
+    var readback: MCUChannel.AXReadback {
+        MCUChannel.AXReadback(
+            readVolume: { track in
+                guard let target = self.volumes[track] else { return nil }
+                let n = self.nextVolumeRead(track)
+                if n == 0 { return target < 0.5 ? target + 0.4 : target - 0.4 }
+                switch self.post {
+                case .target: return target
+                case .unreadable: return nil
+                case .value(let v): return v
+                }
+            },
+            readPan: { _ in nil },
+            readSelectedTrack: {
+                guard let target = self.selectedTrack else { return nil }
+                return self.nextSelectRead() == 1 ? target + 1000 : target
+            }
+        )
+    }
+
+    private func nextVolumeRead(_ track: Int) -> Int {
+        lock.withLock {
+            let n = volumeReads[track, default: 0]
+            volumeReads[track] = n + 1
+            return n
+        }
+    }
+
+    private func nextSelectRead() -> Int {
+        lock.withLock { selectReads += 1; return selectReads }
+    }
+}
+
 @Test func testMCUChannelExecuteSetVolume() async {
     let transport = MockMCUTransport()
     let cache = StateCache()
-    let channel = MCUChannel(transport: transport, cache: cache)
+    let channel = MCUChannel(
+        transport: transport, cache: cache,
+        axReadback: WriteFollowingAXReadback(volumes: [0: 0.7]).readback
+    )
 
     let result = await channel.execute(
         operation: "mixer.set_volume",
@@ -47,7 +103,9 @@ private func makeBankingChannel(
 }
 
 @Test func testMCUBankingAtomic() async {
-    let (channel, surface) = await makeBankingChannel(windows: 2)
+    let (channel, surface) = await makeBankingChannel(
+        windows: 2, axReadback: WriteFollowingAXReadback(volumes: [12: 0.5]).readback
+    )
 
     // Track 12 → needs banking (bank 1, strip 4)
     let result = await channel.execute(
@@ -68,7 +126,9 @@ private func makeBankingChannel(
 }
 
 @Test func testMCUBankingQueueDuringBank() async {
-    let (channel, _) = await makeBankingChannel(windows: 2)
+    let (channel, _) = await makeBankingChannel(
+        windows: 2, axReadback: WriteFollowingAXReadback(volumes: [12: 0.5, 0: 0.8]).readback
+    )
 
     // Fire two commands that need different banks concurrently
     async let r1 = channel.execute(operation: "mixer.set_volume", params: ["index": "12", "volume": "0.5"])
@@ -203,7 +263,7 @@ private func makeBankingChannel(
 
 @Test func testMCUChannelPanMasterAndStripButtonCommands() async {
     let transport = MockMCUTransport()
-    // #1020: solo and arm read the track before pressing and confirm after; select does not.
+    // #1020: solo and arm read the track before pressing and confirm after; select reads the selected track (#1906).
     let soloPress = MCUProtocol.encodeButton(.solo, strip: 3, on: true)
     let armPress = MCUProtocol.encodeButton(.recArm, strip: 4, on: true)
     let channel = MCUChannel(
@@ -212,6 +272,9 @@ private func makeBankingChannel(
         axReadback: MCUChannel.AXReadback(
             readVolume: { _ in nil },
             readPan: { _ in nil },
+            readSelectedTrack: {
+                await transport.sentBytes.contains(MCUProtocol.encodeButton(.select, strip: 5, on: true)) ? 5 : 0
+            },
             readSoloed: { _ in await transport.sentBytes.contains(soloPress) },
             readArmed: { _ in await transport.sentBytes.contains(armPress) }
         )
@@ -422,7 +485,9 @@ private func decodeMCUJSON(_ s: String) -> [String: Any] {
 
 @Test func testStripButtonReturnsHonestContractEnvelope() async {
     // Track 56 is bank 7: the walk steps seven verified banks out and seven back (#1020).
-    let (channel, _) = await makeBankingChannel(windows: 8)
+    let (channel, _) = await makeBankingChannel(
+        windows: 8, axReadback: WriteFollowingAXReadback(selectedTrack: 56).readback
+    )
 
     let result = await channel.execute(
         operation: "track.select",
@@ -431,11 +496,8 @@ private func decodeMCUJSON(_ s: String) -> [String: Any] {
     #expect(result.isSuccess)
     let obj = decodeMCUJSON(result.message)
     #expect((obj["success"] as? Bool)!, "envelope must carry success:true")
-    #expect(!((obj["verified"] as? Bool)!), "MCU button echo is LED-only — never State A")
-    #expect(
-        obj["reason"] as? String == "readback_unavailable",
-        "MCU button surface has no read-back — must use readback_unavailable"
-    )
+    #expect((obj["verified"] as? Bool)!, "State A only because the AX selected-track read named track 56")
+    #expect(obj["verification_source"] as? String == "ax_selected_track")
     #expect(obj["track"] as? Int == 56)
     #expect(obj["function"] as? String == "select")
     // track.select forces enabled:true regardless of the inbound flag (it's

@@ -10,10 +10,13 @@ private func decodeJSON(_ s: String) -> [String: Any] {
     (try? JSONSerialization.jsonObject(with: Data(s.utf8))) as? [String: Any] ?? [:]
 }
 
-@Test func testMCUSetVolumeReturnsStateAWhenEchoMatches() async {
+@Test func testMCUSetVolumeReturnsStateAWhenEchoAndAXReadbackMatch() async {
     let transport = MockMCUTransport()
     let cache = StateCache()
-    let channel = MCUChannel(transport: transport, cache: cache)
+    let channel = MCUChannel(
+        transport: transport, cache: cache,
+        axReadback: WriteFollowingAXReadback(volumes: [0: 0.7]).readback
+    )
 
     // Drive a matching pitch-bend echo after a short delay so the poll
     // loop inside executeSetVolume sees it. 0.7 * 16383 ≈ 11468 → LSB=0x4C, MSB=0x59.
@@ -46,17 +49,42 @@ private func decodeJSON(_ s: String) -> [String: Any] {
     let obj = decodeJSON(result.message)
     #expect((obj["success"] as? Bool)!)
     #expect((obj["verified"] as? Bool)!)
+    #expect(obj["verify_source"] as? String == "ax_readback", "echo alone is never State A (#1906); AX readback confirms")
     #expect(obj["track"] as? Int == 0)
     // `requested` is the target; `observed` should be within tolerance.
     #expect(obj["requested"] as? Double ?? 0 == target)
 }
 
-@Test func testMCUSetVolumeReturnsStateBEchoTimeoutWhenNoFeedback() async {
+@Test func testMCUSetVolumeEchoAloneIsNeverStateAWithoutAXReadback() async {
     let transport = MockMCUTransport()
     let cache = StateCache()
     let channel = MCUChannel(transport: transport, cache: cache)
 
-    // No feedback dispatched → poll window elapses → State B with
+    // A matching fader echo is available, but with no AX readback the write is refused up front.
+    let raw = UInt16(0.7 * 16383.0)
+    await channel.handleFeedback(.pitchBend(channel: 0, value: raw))
+    let result = await channel.execute(
+        operation: "mixer.set_volume",
+        params: ["index": "0", "volume": "0.7"]
+    )
+    #expect(!result.isSuccess)
+    let obj = decodeJSON(result.message)
+    #expect(obj["state"] as? String == "C")
+    #expect(obj["error"] as? String == "track_state_unreadable")
+    #expect(!((obj["write_attempted"] as? Bool)!))
+    let sent = await transport.sentBytes
+    #expect(sent.isEmpty, "nothing may be sent when the fader cannot be read")
+}
+
+@Test func testMCUSetVolumeReturnsStateBEchoTimeoutWhenNoFeedback() async {
+    let transport = MockMCUTransport()
+    let cache = StateCache()
+    let channel = MCUChannel(
+        transport: transport, cache: cache,
+        axReadback: WriteFollowingAXReadback(volumes: [0: 0.5], post: .unreadable).readback
+    )
+
+    // No feedback dispatched and the post-send AX read is nil → State B with
     // `echo_timeout_<ms>ms`.
     let result = await channel.execute(
         operation: "mixer.set_volume",
@@ -189,7 +217,10 @@ private func decodeJSON(_ s: String) -> [String: Any] {
     // parsed by MCUFeedbackParser. No feedback will be dispatched during the
     // next call — we are emulating a transport that has gone quiet.
     await cache.updateFader(strip: 0, volume: 0.5)
-    let channel = MCUChannel(transport: transport, cache: cache)
+    let channel = MCUChannel(
+        transport: transport, cache: cache,
+        axReadback: WriteFollowingAXReadback(volumes: [0: 0.5], post: .unreadable).readback
+    )
 
     // Small delay so the deadline evaluator above treats the seed as
     // "before send" (sendAt will be captured inside executeSetVolume).

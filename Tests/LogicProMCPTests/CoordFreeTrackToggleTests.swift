@@ -531,6 +531,9 @@ struct CoordFreeTrackToggleTests {
         let keys = KeyMouseRecorder()
         let router = ChannelRouter()
         let fallback = ToggleFallback()
+        // #1906: set_mute tries MCU first; it declines (non-terminal) so AX is reached, and the
+        // rung AFTER AX (cgEvent) is the one that must never replay the toggle.
+        await router.register(MockChannel(id: .mcu, failWith: "declined"))
         await router.register(selectingChannel(f, keys: keys, input: keyRuntime(keys, tis: tis)))
         await router.register(fallback)
         let result = await router.route(operation: "track.set_mute", params: ["index": "0", "enabled": "true"])
@@ -545,7 +548,7 @@ struct CoordFreeTrackToggleTests {
     }
 
     private actor ToggleFallback: Channel {
-        nonisolated let id: ChannelID = .mcu
+        nonisolated let id: ChannelID = .cgEvent
         private(set) var calls = 0
         func start() async throws {}
         func stop() async {}

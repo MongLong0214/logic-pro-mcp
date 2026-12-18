@@ -7,7 +7,10 @@ import Foundation
 @Test func testMCULoopbackFaderRoundTrip() async {
     let transport = MockMCUTransport()
     let cache = StateCache()
-    let channel = MCUChannel(transport: transport, cache: cache)
+    let channel = MCUChannel(
+        transport: transport, cache: cache,
+        axReadback: WriteFollowingAXReadback(volumes: [2: 0.75]).readback
+    )
     await cache.updateChannelStrips((0..<8).map { ChannelStripState(trackIndex: $0) })
 
     // Send set_volume → verify bytes sent
@@ -147,7 +150,10 @@ import Foundation
 @Test func testConcurrentMCUCommands() async {
     let transport = MockMCUTransport()
     let cache = StateCache()
-    let channel = MCUChannel(transport: transport, cache: cache)
+    let channel = MCUChannel(
+        transport: transport, cache: cache,
+        axReadback: WriteFollowingAXReadback(volumes: Dictionary(uniqueKeysWithValues: (0..<8).map { ($0, 0.5) })).readback
+    )
 
     // Fire 10 concurrent commands
     await withTaskGroup(of: ChannelResult.self) { group in
@@ -207,10 +213,11 @@ import Foundation
     await router.register(mcu)
     await router.register(keyCmd)
 
-    // Mixer write should fail closed because public volume writes now require
-    // AX strip-local verification.
+    // #1906 phase 1: set_volume goes to MCU first, so it no longer needs the AX
+    // channel up (the real MCU handler still requires an AX fader reading).
     let mixResult = await router.route(operation: "mixer.set_volume")
-    #expect(!mixResult.isSuccess)
+    #expect(mixResult.isSuccess)
+    #expect(await mcu.executedOps.map(\.0) == ["mixer.set_volume"])
 
     // Edit (KeyCmd) should work
     let editResult = await router.route(operation: "edit.undo")
