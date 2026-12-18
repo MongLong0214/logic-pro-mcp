@@ -18,6 +18,7 @@ LABELS = {
     "keyboard": ("Keys", "Keyboard Part", "Keys and Synths"),
     "synth": ("Synth", "Synth Part", "Keys and Synths"),
     "effects": ("FX", "Texture", "Effects"),
+    "woodwinds": ("Woodwinds", "Woodwind Melody", "Orchestra"),
     "brass": ("Brass", "Horn Part", "Orchestra"),
     "strings": ("Strings", "String Part", "Orchestra"),
     "instrument": ("Instrument", "Instrumental Part", "Ensemble")
@@ -49,6 +50,8 @@ class Line:
     channel: int
     rows: tuple
     cc: tuple
+    muted: bool = False
+    compressed: bool = False
 
 
 @dataclass(frozen=True)

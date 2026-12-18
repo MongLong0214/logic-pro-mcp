@@ -1,5 +1,6 @@
 """Run a single owned project, under the shared coordinator and live test lock."""
 import os
+import re
 from pathlib import Path
 import stat
 import subprocess
@@ -12,7 +13,7 @@ from .storage import (check_dir, data, digest, key, private_dir, put_json, read_
 
 def launch(folder, kind, attempt):
     """The parent waits for the coordinator, without holding the inner lease."""
-    require(kind in ("arrangement", "edits"), "bad_session")
+    require(kind in ("arrangement", "balanced", "edits"), "bad_session")
     command = os.environ.get("LPM_LOGIC_RUN")
     require(sys.platform == "darwin" and command and os.path.isabs(command)
             and os.access(command, os.X_OK), "shared_coordinator_required")
@@ -86,45 +87,139 @@ def stem_passes(score):
 
 def outputs(root, score, kind):
     names = ["saved.mid", "reopened.mid", "Mix.wav"]
-    if kind == "arrangement":
+    if kind != "edits":
         names += ["Silence.wav"] + [line.name + ".wav" for line in score.lines]
         names.extend(label + ".wav" for label in stem_passes(score))
     require(len(names) == len({name.casefold() for name in names}), "conflicting_output_names")
     return {name: digest(root / name) for name in names}
 
 
+def project_mutes(score, kind):
+    return {line.region: kind != "edits" and line.muted for line in score.lines}
+
+
+def complete_export(session, label, baseline):
+    """Logic omits muted tracks from the all-tracks MIDI export."""
+    require(session.mute_state() == baseline, "unexpected_export_mutes")
+    if not any(baseline.values()):
+        return session.export(label)
+    try:
+        session.set_mutes(dict.fromkeys(baseline, False))
+        return session.export(label)
+    finally:
+        session.set_mutes(baseline)
+        require(session.mute_state() == baseline, "export_mutes_changed")
+
+
+def seek_level(target, move, minimum, maximum):
+    """Bracket the requested dB value from unity using the strip's own readback."""
+    require(-12 <= target <= 6 and abs(target) >= .5, "invalid_level_target")
+    direction = 1 if target > 0 else -1
+    lower, upper = 0, None
+    limit = min(64, int(maximum - 173 if direction > 0 else 173 - minimum))
+    require(limit > 0, "invalid_level_range")
+    distance = min(4, limit)
+    for _ in range(10):
+        raw = 173 + direction * distance
+        actual, label = move(raw)
+        require(actual == raw and re.fullmatch(r"[+-]?\d+\.\d+ dB", label or ""),
+                "invalid_level_readback")
+        db = float(label.split()[0]) * direction
+        require(db > 0, "wrong_level_direction")
+        # Compare the displayed level and requested trim in hundredths of a dB.
+        if abs(round(db * 100) - round(abs(target) * 100)) <= 15:
+            return actual, label
+        if db < abs(target):
+            lower = distance
+        else:
+            upper = distance
+        if upper is None:
+            distance = min(distance * 2, limit)
+        else:
+            distance = (lower + upper) // 2
+        require(distance > lower, "level_unreachable")
+    require(False, "level_unreachable")
+
+
+def verify_levels(score, targets, saved, reopened):
+    """Compare raw positions and displayed dB, including tracks muted in the mix."""
+    lanes = {line.region for line in score.lines}
+    require(isinstance(saved, dict) and set(saved) == lanes and saved == reopened
+            and set(targets) <= lanes, "reopened_level_changed")
+    for lane, value in saved.items():
+        if lane not in targets:
+            require(value == [173., "0.0 dB"], "unexpected_channel_trim")
+            continue
+        require(isinstance(value, list) and len(value) == 2 and type(value[0]) in (float, int)
+                and isinstance(value[1], str) and re.fullmatch(r"[+-]?\d+\.\d+ dB", value[1]),
+                "invalid_level_readback")
+        target = targets[lane]
+        require((value[0] - 173) * target > 0
+                and abs(round(float(value[1].split()[0]) * 100) - round(target * 100)) <= 15,
+                "unexpected_channel_trim")
+
+
+def load_banks(folder, score, hashes):
+    """Use explicit sample paths only for import. Draft is inaccessible during reopen."""
+    from . import instruments, runner
+    from .storage import publish
+
+    bank = private_dir(folder / "Draft" / "Import")
+    result = {}
+    for line in score.lines:
+        source, evidence = runner.program_files(folder, line)
+        zones, record = instruments.load(source, evidence)
+        target = private_dir(bank / line.name)
+        bound = dict(hashes[line.region])
+        for sample in record["samples"]:
+            name = sample["name"]
+            require(publish(target / name, data(source / name)) == bound[name], "sample_changed")
+        payload = instruments.encode(line.name, zones, directory=str(target))
+        bound[record["patch"]] = publish(target / record["patch"], payload)
+        result[line.region] = bound
+    return bank, result
+
+
 def _work(s, folder, kind, score, path, hashes):
     from . import exchange, logic, locales
     from .storage import publish
+    targets = read_json(folder / "levels.json") if kind == "balanced" else {}
+    active = {line.region for line in score.lines if not line.muted}
+    require(type(targets) is dict and set(targets) <= active and bool(targets) == (kind == "balanced")
+            and all(type(v) in (int, float) and -12 <= v <= 6 and abs(v) >= .5
+                    for v in targets.values()), "invalid_level_plan")
     s.root = path.parent
     s.package = path
     s.created = False
-    s.instruments = folder / "Instruments"
+    s.instruments, s.hashes = load_banks(folder, score, hashes)
     s.titles = {line.region: line.name for line in score.lines}
     s.score = score
-    s.src = folder / ("Arrangement.mid" if kind == "arrangement" else "Edit Study.mid")
+    s.src = folder / ("Arrangement.mid" if kind != "edits" else "Edit Study.mid")
     require(data(s.src) == midi.smf(score), "input_midi_changed")
-    s.hashes = hashes
     lanes = dict(s.titles)
+    s.src = s.root / "Import Layout.mid"
+    publish(s.src, midi.host_import(score))
     if score.markers:
-        s.src = s.root / "Section Layout.mid"
-        publish(s.src, midi.marker_import(score))
         lanes.update({label: None for _, label in score.markers})
     s.meta = dict(lanes=lanes, digest=digest(s.src),
                   clock=dict(tempi=score.clock.tempi, bars=len(score.clock.tempi),
                              endtick=score.clock.end, end=score.clock.starts[-1]))
     s.log("initial", dict(kind=kind, pid=s.pid, midi=s.meta["digest"]))
     try:
+        require(logic.front(s.pid), "Logic lost focus")
         s.settings()
+        require(logic.front(s.pid), "Logic lost focus")
         s.create(s.src)
         if score.markers:
             locales.markers(s)
         locales.remove_empty(s)
-        exchange.install(s)
+        saved_levels = exchange.install(s, targets)
         layout = locales.assemble(s)
+        baseline = project_mutes(score, kind)
+        s.set_mutes(baseline)
         s.save_as(path, True)
         require(s.path == path and s.doc(s.project()) == path, "saved_path_changed")
-        before = s.export("saved")
+        before = complete_export(s, "saved", baseline)
         s.restore_collection()
         s.close()
         initial = proof.package(path, score, hashes)
@@ -133,17 +228,20 @@ def _work(s, folder, kind, score, path, hashes):
         with detached(folder):
             s.settings()
             s.reopen(path)
-            require(s.doc(s.project()) == path and not any(s.mute_state().values()), "unexpected_project")
+            require(s.doc(s.project()) == path and s.mute_state() == baseline, "unexpected_project")
             require(locales.verify_headers(s) == layout, "reopen_layout_changed")
             membership = locales.verify_members(s)
+            reopened_levels = {}
             for lane, title in s.titles.items():
                 exchange.browser(s, False)
                 s.focus(lane)
-                exchange.verify_strip(s, lane, title)
-            after = s.export("reopened")
+                exchange.verify_strip(s, lane, title, reopened_levels)
+            verify_levels(score, targets, saved_levels, reopened_levels)
+            after = complete_export(s, "reopened", baseline)
             require(before == after, "midi_changed")
+            require(s.mute_state() == baseline, "mix_mutes_changed")
             s.bounce("Mix")
-            if kind == "arrangement":
+            if kind != "edits":
                 for lane, title in s.titles.items():
                     s.set_mutes({name: name != lane for name in s.titles})
                     s.bounce(title)
@@ -152,7 +250,7 @@ def _work(s, folder, kind, score, path, hashes):
                     s.bounce(label)
                 s.set_mutes({name: True for name in s.titles})
                 s.bounce("Silence")
-                s.set_mutes({name: False for name in s.titles})
+                s.set_mutes(baseline)
             s.restore_output()
             s.close()
         final = proof.package(path, score, hashes)
@@ -160,7 +258,8 @@ def _work(s, folder, kind, score, path, hashes):
                 final["projectData"] == initial["projectData"], "saved_data_changed")
         logic.clear_host(s.ax)
         evidence = outputs(s.root, score, kind)
-        put_json(s.root / "host.json", dict(completed=True, initial=initial, final=final,
+        put_json(s.root / "host.json", dict(completed=True, targets=targets, mutes=baseline, initial=initial, final=final,
+                                           savedLevels=saved_levels, reopenedLevels=reopened_levels,
                                            export=after, evidence=evidence, headers=layout, groups=membership,
                                            reopenedWithBankDetached=True))
     finally:
@@ -187,7 +286,7 @@ def one_session(folder, kind, attempt, *, monitor=None):
     from AppKit import NSRunningApplication
     from . import logic
     from .runner import revision
-    require(kind in ("arrangement", "edits"), "bad_session")
+    require(kind in ("arrangement", "balanced", "edits"), "bad_session")
     base = private_dir(check_dir(folder))
     require(read_json(folder / "settings.json") == revision(), "settings_changed")
     score = read_score(folder)
