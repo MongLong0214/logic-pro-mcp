@@ -201,7 +201,9 @@ struct ServerRuntimePlan: @unchecked Sendable {
         do {
             try await startPorts()
         } catch {
-            readiness.fail("MIDI port start-up failed: \(error)")
+            let reason = "MIDI port start-up failed: \(error)"
+            Log.error(reason, subsystem: "server")
+            readiness.fail(reason)
             return
         }
         if readiness.isClosed { await stopPorts(); return }
@@ -1725,32 +1727,42 @@ actor LogicProServer {
         readiness: StartupReadiness,
         timeout: Double
     ) async -> CallTool.Result? {
+        guard let body = await startupNotReadyBody(subject: ["tool": tool], readiness: readiness, timeout: timeout) else {
+            return nil
+        }
+        return toolTextResult(body, isError: true)
+    }
+
+    /// The State C body shared by `tools/call` and `resources/read`, or nil once bring-up is ready.
+    static func startupNotReadyBody(
+        subject: [String: Any],
+        readiness: StartupReadiness,
+        timeout: Double
+    ) async -> String? {
         let outcome = readiness.current == .ready ? .ready : await readiness.wait(timeout: timeout)
         switch outcome {
         case .ready:
             return nil
         case .pending:
-            return toolStateCResult(
-                .channelsExhausted,
+            return HonestContract.encodeStateC(
+                error: .channelsExhausted,
                 hint: "The server is still bringing up its MIDI ports and channels after \(Int(timeout.rounded()))s; nothing was dispatched. Retry shortly.",
-                extras: [
-                    "tool": tool,
+                extras: subject.merging([
                     "startup_readiness": "timed_out",
                     "write_attempted": false,
                     "safe_to_retry": true,
-                ]
+                ]) { current, _ in current }
             )
         case .failed(let reason):
-            return toolStateCResult(
-                .channelsExhausted,
+            return HonestContract.encodeStateC(
+                error: .channelsExhausted,
                 hint: "Server start-up did not bring up its MIDI ports and channels: \(reason). Nothing was dispatched.",
-                extras: [
-                    "tool": tool,
+                extras: subject.merging([
                     "startup_readiness": "failed",
                     "startup_failure": reason,
                     "write_attempted": false,
                     "safe_to_retry": false,
-                ]
+                ]) { current, _ in current }
             )
         }
     }
@@ -1765,8 +1777,16 @@ actor LogicProServer {
             return await handlers.listResources(params)
         }
 
+        let readiness = startupReadiness
+        let readinessTimeout = startupReadinessTimeout
         await server.withMethodHandler(ReadResource.self) { params in
-            try await handlers.readResource(params)
+            // #1911: live state is not readable before bring-up; say so instead of an empty answer.
+            if let body = await Self.startupNotReadyBody(
+                subject: ["uri": params.uri], readiness: readiness, timeout: readinessTimeout
+            ) {
+                return .init(contents: [.text(body, uri: params.uri, mimeType: "application/json")])
+            }
+            return try await handlers.readResource(params)
         }
 
         await server.withMethodHandler(ListResourceTemplates.self) { params in

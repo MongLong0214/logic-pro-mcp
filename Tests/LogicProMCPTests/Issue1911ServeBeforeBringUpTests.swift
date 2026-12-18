@@ -17,6 +17,8 @@ struct Issue1911ServeBeforeBringUpTests {
     private static let listTools = frame(#"{"jsonrpc":"2.0","id":2,"method":"tools/list","params":{}}"#)
     private static let callTool = frame(#"{"jsonrpc":"2.0","id":3,"method":"tools/call","params":"#
         + #"{"name":"logic_system","arguments":{"command":"help"}}}"#)
+    private static let readResource = frame(#"{"jsonrpc":"2.0","id":4,"method":"resources/read","params":"#
+        + #"{"uri":"logic://transport/state"}}"#)
 
     private static func read(_ fd: Int32, polls: Int, until stop: (String) -> Bool) -> String {
         var collected = Data()
@@ -42,7 +44,7 @@ struct Issue1911ServeBeforeBringUpTests {
         var isSet: Bool { lock.lock(); defer { lock.unlock() }; return value }
     }
 
-    @Test("bring-up blocked 30 s: initialize and tools/list answer at once, a tool call is refused on timeout")
+    @Test("bring-up blocked 30 s: initialize and tools/list answer at once, a tool call and resource read are refused on timeout")
     func servesWhileBringUpBlocks() async throws {
         var input: [Int32] = [-1, -1], output: [Int32] = [-1, -1]
         #expect(pipe(&input) == 0)
@@ -91,6 +93,12 @@ struct Issue1911ServeBeforeBringUpTests {
         #expect(callReply.contains("channels_exhausted"), "tool call was not refused: \(callReply)")
         #expect(callReply.contains("timed_out"))
         #expect(!channelsStarted.isSet, "the fake bring-up should still be blocked in startPorts")
+
+        // resources/read waits on the same readiness and says why instead of an empty answer.
+        Self.send(input[1], Self.readResource)
+        let readReply = Self.read(output[0], polls: 15) { $0.contains(#""id":4"#) }
+        #expect(readReply.contains("channels_exhausted"), "resource read was not refused: \(readReply)")
+        #expect(readReply.contains("timed_out"))
 
         // Shutdown while bring-up is still blocked: stdin EOF ends the run within the grace.
         close(input[1])
