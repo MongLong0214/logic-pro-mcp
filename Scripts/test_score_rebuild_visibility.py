@@ -25,6 +25,7 @@ class N:
     def __init__(self, role, x, y, w, h, parent=None, name=None):
         self.role, self.x, self.y, self.w, self.h, self.parent, self.name = role, x, y, w, h, parent, name
         self.value, self.vbar, self.hbar, self.stv = None, None, None, False
+        self.children, self.orientation, self.refuse = [], None, False
         self.cw, self.ch = w, h
 
     def __repr__(self):
@@ -128,9 +129,14 @@ class Fake(logic.UI):
             return dict(x=x, y=y)
         if k == "Size":
             return dict(w=e.w, h=e.h)
-        if k == "Value":
+        if k in ("Value", "Selected"):
             return e.value
+        if k == "Orientation":
+            return e.orientation
         return e.name
+
+    def kids(self, e, k="Children"):
+        return e.children
 
     def el(self, e, k):
         return {"Parent": e.parent, "VerticalScrollBar": e.vbar, "HorizontalScrollBar": e.hbar}.get(k)
@@ -142,6 +148,8 @@ class Fake(logic.UI):
                 return -25200
             e.value = min(1.0, max(0.0, float(val)))
             self.tree.scrolled()
+            return 0
+        if e.refuse and not self.shown(*self.measure(lambda: e, self.tree.win)[2:4]):  # Logic ignores this write while the control is off screen
             return 0
         e.value = val
         return 0
@@ -221,7 +229,7 @@ class TestNested(unittest.TestCase):
         t = Tree(800, 600)
         outer = t.area(t.win, 0, 0, 800, 600, 800, 3000, hbar=False)
         inner = t.area(outer, 0, 2000, 800, 200, 4000, 200, vbar=False)
-        t.add("pan", inner, 3500, 50, role="AXSlider")
+        t.add("pan", inner, 3500, 50, role="AXSlider").refuse = True
         ui = Fake(t)
         ui.set(lambda: t.gen["pan"], 0.5, t.win)
         self.assertTrue(ui.visible(t.gen["pan"]))
@@ -266,10 +274,13 @@ class TestNotVisible(unittest.TestCase):
         ui = Fake(t)
         with self.assertRaisesRegex(RuntimeError, "not_visible.*element.*window"):
             act(ui)
-        self.assertEqual(ui.acted(), [])
+        # only the ungated AX write attempt (tier 1, ignored off screen); never a press or a click
+        self.assertEqual([c for c in ui.acted() if c[0] != "write"], [])
+        self.assertTrue(all(c[3].value is None for c in ui.acted()))
 
     def test_no_scroll_bar_no_scroll_to_visible(self):
         t, _ = tracks(1024, 774, settable=False)
+        t.gen["radio20"].refuse = True
         self.assert_refused(t, lambda ui: ui.click(t.win, t.gen["radio20"]))
         self.assert_refused(t, lambda ui: ui.press(t.gen["radio20"], t.win))
         self.assert_refused(t, lambda ui: ui.set(t.gen["radio20"], True, t.win, "Selected"))
@@ -336,3 +347,63 @@ class TestMenus(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestAxFirst(unittest.TestCase):
+    def test_off_window_section_selected_by_ax_write_without_scrolling(self):
+        t = Tree(1920, 1080)
+        t.add("Section 3", t.win, 2053, 1044, 576, 64, role="AXLayoutItem")  # live 19:46:15 frame
+        ui = Fake(t)
+        ui.set(lambda: t.gen["Section 3"], True, t.win, "Selected")
+        self.assertTrue(t.gen["Section 3"].value)
+        self.assertEqual([c[0] for c in ui.calls], ["write"])
+
+    def test_ignored_write_reveals_through_group_scroll_bar_child_then_writes(self):
+        t = Tree(1920, 1080)
+        group = N("AXGroup", 0, 30, 1920, 1050, t.win)
+        bar = Bar(group)
+        bar.orientation = "AXHorizontalOrientation"
+        group.children, group.cw = [bar], 6000
+        group.hbar = None
+        t.pos_bar = bar
+        sec = t.add("Section 3", group, 2053, 1014, 576, 64, role="AXLayoutItem")
+        sec.refuse = True
+        ui = Fake(t)
+        orig = Tree.pos
+
+        def pos(tree, n):  # the group scrolls through its child bar
+            if n.parent is group:
+                return n.x - bar.value * (group.cw - group.w), group.y + n.y
+            return orig(tree, n)
+
+        t.pos = pos.__get__(t)
+        ui.set(lambda: t.gen["Section 3"], True, t.win, "Selected")
+        self.assertTrue(sec.value)
+        self.assertGreater(bar.value, 0)
+
+    def section_without_bars(self, moves):
+        t = Tree(1920, 1080)
+        group = N("AXGroup", 0, 30, 1920, 1050, t.win)
+        t.add("Section 3", group, 2053, 1014, 576, 64, role="AXLayoutItem").refuse = True
+        ui = Fake(t)
+
+        def locate(e, w):  # playhead catch scrolls the arrangement so the section starts at x = 600
+            ui.calls.append(("locate", e))
+            if moves:
+                e.x = 600
+            return moves
+
+        ui.locate = locate
+        return t, ui
+
+    def test_no_scroll_bar_locate_scroll_brings_section_in(self):
+        t, ui = self.section_without_bars(True)
+        ui.set(lambda: t.gen["Section 3"], True, t.win, "Selected")
+        self.assertTrue(t.gen["Section 3"].value)
+        self.assertIn("locate", [c[0] for c in ui.calls])
+
+    def test_no_scroll_bar_and_locate_fails_is_not_visible(self):
+        t, ui = self.section_without_bars(False)
+        with self.assertRaisesRegex(RuntimeError, "not_visible"):
+            ui.set(lambda: t.gen["Section 3"], True, t.win, "Selected")
+        self.assertFalse(t.gen["Section 3"].value)

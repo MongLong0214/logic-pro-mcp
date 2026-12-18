@@ -504,6 +504,8 @@ class UI:
     # must lie fully inside its window and every enclosing AXScrollArea, scrolled there if needed, or the
     # action is refused with not_visible. Window size never matters. `e` may be a callable that re-resolves
     # the control, because Logic can recreate AX elements when a view scrolls.
+    locate = None  # optional (element, window) -> bool that brings a timeline item into view; tier 2b
+
     PASSIVE = {"AXMenu", "AXMenuBar", "AXMenuItem", "AXMenuBarItem"}  # positioned by the system, not clipped
 
     def frame(self, e):
@@ -511,6 +513,20 @@ class UI:
         if not (isinstance(a, dict) and isinstance(b, dict)):
             return None
         return (a["x"], a["y"], a["x"] + b["w"], a["y"] + b["h"])
+
+    def bars(self, x):
+        """(vertical, horizontal) scroll bars of x: AX attributes, else AXScrollBar children by orientation.
+        Logic's arrangement owns its bars without being an AXScrollArea (live 19:46:15, 'Section 3')."""
+        v, h = self.el(x, "VerticalScrollBar"), self.el(x, "HorizontalScrollBar")
+        if not (v or h) and self.v(x, "Role") not in ("AXWindow", "AXApplication"):
+            for c in self.kids(x):
+                if self.v(c, "Role") == "AXScrollBar":
+                    o = self.v(c, "Orientation")
+                    v, h = (c, h) if o == "AXVerticalOrientation" else (v, c) if o == "AXHorizontalOrientation" else (v, h)
+        return v, h
+
+    def scrollers(self, chain):
+        return [x for x, r in chain if r == "AXScrollArea" or (r != "AXWindow" and any(self.bars(x)))]
 
     def lineage(self, e):
         """Enclosing (element, role) pairs from the parent outwards, stopping at the first window."""
@@ -535,7 +551,7 @@ class UI:
         wins = [x for x, r in chain if r == "AXWindow"] or ([w] if w else [])
         frames["window"] = self.frame(wins[0]) if wins else None
         clip = frames["window"]
-        for i, (x, r) in enumerate(c for c in chain if c[1] == "AXScrollArea"):
+        for i, x in enumerate(self.scrollers(chain)):
             f = frames["scroll%d" % i] = self.frame(x)
             clip = None if not (clip and f) else (max(clip[0], f[0]), max(clip[1], f[1]), min(clip[2], f[2]), min(clip[3], f[3]))
         return e, chain, frames["element"], clip, frames
@@ -584,10 +600,10 @@ class UI:
             off = self.miss(rect, clip, axis)
             if not off:
                 return True
-            areas = [x for x, r in chain if r == "AXScrollArea"]
+            areas = self.scrollers(chain)
             if idx >= len(areas):
                 return False
-            bar = self.el(areas[idx], "VerticalScrollBar" if axis == "y" else "HorizontalScrollBar")
+            bar = self.bars(areas[idx])[0 if axis == "y" else 1]
             if not bar:
                 return False
             cur = None if step else self.v(bar, "Value")
@@ -622,13 +638,17 @@ class UI:
                     return e
         for _ in range(2):
             for axis in ("y", "x"):
-                depth = sum(r == "AXScrollArea" for _, r in chain)
+                depth = len(self.scrollers(chain))
                 for idx in range(depth):
                     if self.scroll(resolve, w, idx, axis):
                         break
             e, chain, rect, clip, frames = self.measure(resolve, w)
             if self.full(rect, clip):
                 return e
+        if not self.shown(rect, clip) and self.locate and self.locate(e, w):
+            # Timeline items with no scroll bar: move the playhead to the item so Logic's catch scrolls it in.
+            time.sleep(0.3)
+            e, chain, rect, clip, frames = self.measure(resolve, w)
         if self.shown(rect, clip):  # scrolled as far as it goes; the visible part is enough to act on
             return e
         frames["clip"] = clip
@@ -666,7 +686,13 @@ class UI:
         return e
 
     def set(self, e, val, w, key="Value"):
+        """AX write first with no visibility gate (off-window writes usually land); reveal and write again
+        only when the write or its readback fails (x-brain DEC 1749.reveal.v3)."""
         self.at(w)
+        first = e() if callable(e) else e
+        if self.write(first, key, val) == 0 and (bool(self.v(first, key)) == val if isinstance(val, bool) else self.v(first, key) == val):
+            time.sleep(0.17)
+            return first
         e = self.reveal(e, w)
         rc = self.write(e, key, val)
         ensure(rc == 0, f"write {key} {rc}")
