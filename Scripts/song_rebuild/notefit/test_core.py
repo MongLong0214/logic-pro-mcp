@@ -47,4 +47,12 @@ class T(unittest.TestCase):
         offs=[1.,3.,5.,7.]
         for o in offs:x[(t>=o-.5)&(t<o)]=1;x[(t>=o)&(t<o+1)]=10**(-(t[(t>=o)&(t<o+1)]-o)*60/.5/20)  # RT60 .5 s
         cap,n=release_cap(x,offs,[(0,10)],sr);self.assertEqual(n,4);self.assertAlmostEqual(cap,.5,delta=.08)
+    def test_fx_stem_is_scored_for_effects(self):
+        import tempfile
+        from pathlib import Path
+        from dv11 import stem_path
+        with tempfile.TemporaryDirectory() as d:
+            d=Path(d);(d/'FX.wav').write_bytes(b'');(d/'Bass.wav').write_bytes(b'')
+            self.assertEqual(stem_path(d,'effects'),d/'FX.wav');self.assertEqual(stem_path(d,'bass'),d/'Bass.wav')
+            (d/'Effects.wav').write_bytes(b'');self.assertEqual(stem_path(d,'effects'),d/'Effects.wav')
 if __name__=='__main__':unittest.main()

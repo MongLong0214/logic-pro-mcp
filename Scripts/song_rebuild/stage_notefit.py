@@ -18,7 +18,7 @@ from stock_meter import uncertainty
 from Scripts.score_rebuild.notes import UNPITCHED
 from Scripts.score_rebuild.dynamics import VELOCITY
 from notefit.core import *
-sys.path.insert(0,str(Path(__file__).resolve().parent));from dv11 import measure
+sys.path.insert(0,str(Path(__file__).resolve().parent));from dv11 import measure,stem_path
 SR_=22050
 CHECK=Path(__file__).resolve().parent/'norms/check_midi.py'
 FAMILY=dict(bass='bass',drums='drums',percussion='drums',guitar='guitar',keyboard='keys',synth='synth',woodwinds='lead',strings='strings',brass='lead',fx='synth')
@@ -111,7 +111,7 @@ def load_parts(folder,song_dir):
     score=unattended.read_score(folder);sj=json.loads((folder/'Score/performance.json').read_text())['score'];nb=len(sj['clock']['tempi'])
     parts={}
     for l,lj in zip(score.lines,sj['lines'],strict=True):
-        stem=song_dir/'stems'/(l.role.capitalize()+'.wav')
+        stem=stem_path(song_dir/'stems',l.role)
         if lj['muted'] or not stem.exists() or not lj['rows']:continue
         parts[l.role]=dict(name=lj['name'],line=lj,stem=stem)
     return score,sj,nb,parts

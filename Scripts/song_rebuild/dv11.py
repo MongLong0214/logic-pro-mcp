@@ -5,6 +5,14 @@ measure(stem_bar, render_bar, notes, mix_bar) -> dict(d0, mean). Requires stock_
 import numpy as np
 from stock_distance import level_features,bands,power,db,component
 MASK_DB=40.;FLOOR_DB=-80.
+# Stem file names per part role (first existing wins). Every non-vocal part is scored; a role whose stem is named
+# differently (e.g. 'effects' -> FX.wav) must not drop out of the score.
+STEM_ALIAS={'effects':('Effects','FX')}
+def stem_path(stems,role):
+    names=STEM_ALIAS.get(role,(role.capitalize(),))
+    for n in names:
+        if (stems/(n+'.wav')).exists():return stems/(n+'.wav')
+    return stems/(names[0]+'.wav')
 def clamp(stem,render,mix):
     f=np.maximum(db(bands(power(mix),40))-MASK_DB,FLOOR_DB)
     return (np.maximum(stem[0],f),stem[1]),(np.maximum(render[0],f),render[1])
