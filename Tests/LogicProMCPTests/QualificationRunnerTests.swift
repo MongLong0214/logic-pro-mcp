@@ -3882,7 +3882,7 @@ struct QualificationRunnerTests {
         #expect(marked == Set<OperationID>([.midiListPorts, .tracksListLibrary, .midiReadSelectedRegionEvents, .mixerGetOutputVerified, .mixerGetSendDestinationVerified,
             .mixerGetInputBusVerified, .mixerGetSendBypassVerified, .pluginsPlanParameterChanges,
             .pluginsGetHostParameterManifest, .pluginsGetParamVerified, .pluginsGetChannelEQStateVerified,
-            .systemDialogState, .projectOrganizePlan]))
+            .systemDialogState, .projectOrganizePlan, .projectOfflineRead]))
         let smokeOnly = marked.subtracting([.midiListPorts, .tracksListLibrary])
         let readOnlyIDs = Set(OperationRegistry.specs.filter { $0.mutability == .readOnly }.map(\.id.rawValue))
         let smokeOnlyIDs = Set(smokeOnly.map(\.rawValue))
@@ -6575,7 +6575,7 @@ struct QualificationRunnerTests {
         #expect(marked == Set<OperationID>([.midiListPorts, .tracksListLibrary, .midiReadSelectedRegionEvents, .mixerGetOutputVerified, .mixerGetSendDestinationVerified,
             .mixerGetInputBusVerified, .mixerGetSendBypassVerified, .pluginsPlanParameterChanges,
             .pluginsGetHostParameterManifest, .pluginsGetParamVerified, .pluginsGetChannelEQStateVerified,
-            .systemDialogState, .projectOrganizePlan]))
+            .systemDialogState, .projectOrganizePlan, .projectOfflineRead]))
         let smokeOnly = marked.subtracting([.midiListPorts, .tracksListLibrary])
         let smokeOnlyIDs = Set(smokeOnly.map(\.rawValue))
         let readOnlyIDs = Set(OperationRegistry.specs.filter { $0.mutability == .readOnly }.map(\.id.rawValue))
