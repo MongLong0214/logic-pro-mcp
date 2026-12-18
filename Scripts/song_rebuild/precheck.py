@@ -57,8 +57,15 @@ def main():
         try:man=snapshot.verify(folder/'Instruments.snapshot')
         except Exception as e:fail(str(e))
         if man['banks']!=bank_hashes(folder):fail('bank snapshot differs from live banks')
+    # Owner at the Mac (OWNER-PRESENT): wait while they use it (HID idle >= 120 s); logic-run retries the precheck without the lock.
+    import importlib.util as iu
+    sp=iu.spec_from_file_location('hid_idle',str(Path(os.environ['LOGIC_LOCK']).parent/'codex-astra/train-candidate/hid_idle.py'))  # coordinator's shared reader;hid=iu.module_from_spec(sp);sp.loader.exec_module(hid)
+    try:idle=hid.read()
+    except Exception as e:fail('hid idle unreadable '+str(e)[:60])
+    if idle<120:fail(f'owner active (HID idle {idle} s < 120)')
     r=exclusive.competing_now()
-    if not r.get('readable') or r.get('value'):fail('competing '+', '.join(f"{x.get('kind','?').replace(' ','_')} pid {x.get('pid')}" for x in r.get('value') or []) if r.get('readable') else 'ps unreadable')
+    import lane_wait
+    if not r.get('readable') or lane_wait.live(r):fail('competing '+', '.join(f"{x.get('kind','?').replace(' ','_')} pid {x.get('pid')}" for x in lane_wait.live(r)) if r.get('readable') else 'ps unreadable')
     # Windows/documents/foreground are not checked here: logic-run.sh cleans leftovers when it acquires the lock (owner grant 12-18).
     # READ-ONLY: report leftovers, never move them (cleanup runs inside the lock, own attempts only: front.py lease).
     if folder is not None:

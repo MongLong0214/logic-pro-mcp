@@ -37,7 +37,10 @@ def run(op,argv,folder=None,env=None):
     a=[*os.environ.get('LPM_HEAVY','').split(),os.environ['LPM_LOGIC_RUN'],LANE,'normal','--',*map(str,argv)]
     print('$',*a,flush=True)
     env=live_env(env);env['LOGIC_RUN_PRECHECK']=' '.join([sys.executable,'-B',str(Path(__file__).resolve().parent/'precheck.py'),*([str(folder)] if folder else []),*[str(x) for x in argv if str(x).endswith(('.py','.json'))]])
-    r=subprocess.run(a,env=env,stdout=subprocess.PIPE,stderr=subprocess.STDOUT,text=True);print(r.stdout,end='',flush=True)
+    fw=subprocess.Popen([sys.executable,'-B',str(Path(__file__).resolve().parent/'frontwatch.py'),str(LOG.parent/'frontwatch-1749.log'),op[:60]],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
+    try:r=subprocess.run(a,env=env,stdout=subprocess.PIPE,stderr=subprocess.STDOUT,text=True)
+    finally:fw.terminate()
+    print(r.stdout,end='',flush=True)
     if r.returncode==0:note('ok',op)
     else:
         m=[x for x in REFUSALS if x in r.stdout]
