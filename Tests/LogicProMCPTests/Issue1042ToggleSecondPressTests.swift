@@ -36,8 +36,8 @@ private struct Issue1042Ladder {
     func laterRungPresses() async -> Int {
         let midi = await midiKeyCommands.executedOps.count
         let cg = await cgEvent.executedOps.count
-        let mcuCount = await mcu.executedOps.count
-        return midi + cg + mcuCount
+        // MCU is tried BEFORE the AX rung now (#1906), so it is not a "later" rung.
+        return midi + cg
     }
 }
 
@@ -53,7 +53,7 @@ private func issue1042Ladder(logicRuntime: AXLogicProElements.Runtime) async -> 
         router: router,
         midiKeyCommands: MockChannel(id: .midiKeyCommands),
         cgEvent: MockChannel(id: .cgEvent),
-        mcu: MockChannel(id: .mcu)
+        mcu: MockChannel(id: .mcu, failWith: "declined")
     )
     await router.register(accessibility)
     await router.register(ladder.midiKeyCommands)
