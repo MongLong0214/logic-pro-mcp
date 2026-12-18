@@ -199,10 +199,10 @@ enum OfflineProjectEditor {
         var values: [String: String] = [:]
         var touched: Set<String> = []
         func channelKeys(_ label: String) { for k in state(scratch).keys where k.hasPrefix("ch:\(label)#") { touched.insert(k) } }
-        func place(_ m: String) throws -> Int {
-            let mk = try scratch.marker(m)
-            return (scratch.markers().firstIndex(of: mk) ?? 0) + 1
-        }
+        // A marker is tracked by its name record's slot, which moves, renames and other deletes
+        // leave alone; its place in time order is taken from the state after every operation.
+        var markerTick: [Int: Int] = [:], markerName: [Int: String] = [:]
+        func slot(_ m: String) throws -> Int { try scratch.marker(m).textSlot }
         for op in ops {
             switch op {
             case let .fader(c, db): values["fader_word:\(c)"] = "\(try LogicProjectData.faderWord(decibels: db))"; channelKeys(c)
@@ -213,12 +213,23 @@ enum OfflineProjectEditor {
                 values["tempo"] = String(format: "%.4f", (bpm * LogicProjectData.Tempo.scale).rounded() / LogicProjectData.Tempo.scale)
                 touched.insert("tempo_map")
             case let .transpose(r, _), let .velocity(r, _): touched.insert("region:\(try scratch.region(r).slot)")
-            case let .markerMove(m, t): values["marker_tick:#\(try place(m))"] = "\(t)"; touched.insert("markers")
-            case let .markerRename(m, n): values["marker_name:#\(try place(m))"] = n; touched.insert("markers")
-            case .markerDelete: values["marker_count"] = "\(scratch.markers().count - 1)"; touched.insert("markers")
+            case let .markerMove(m, t): markerTick[try slot(m)] = t; touched.insert("markers")
+            case let .markerRename(m, n): markerName[try slot(m)] = n; touched.insert("markers")
+            case let .markerDelete(m):
+                let gone = try slot(m)
+                markerTick[gone] = nil; markerName[gone] = nil
+                values["marker_count"] = "\(scratch.markers().count - 1)"; touched.insert("markers")
             }
             try op.apply(to: &scratch)
         }
+        let final = scratch.markers()
+        for (slot, tick) in markerTick {
+            if let k = final.firstIndex(where: { $0.textSlot == slot }) { values["marker_tick:#\(k + 1)"] = "\(tick)" }
+        }
+        for (slot, name) in markerName {
+            if let k = final.firstIndex(where: { $0.textSlot == slot }) { values["marker_name:#\(k + 1)"] = name }
+        }
+        if values["marker_count"] != nil { values["marker_count"] = "\(final.count)" }
         return (values, touched)
     }
 
@@ -419,7 +430,7 @@ enum OfflineProjectEditor {
             } else {
                 let stamp = Int(now().timeIntervalSince1970)
                 let b = source.deletingLastPathComponent().appendingPathComponent(
-                    "\(source.deletingPathExtension().lastPathComponent).offline-backup-\(stamp).logicx")
+                    "\(source.deletingPathExtension().lastPathComponent).offline-backup-\(stamp)-\(UUID().uuidString.prefix(8)).logicx")
                 try fm.copyItem(at: source, to: b)
                 backup = b
             }

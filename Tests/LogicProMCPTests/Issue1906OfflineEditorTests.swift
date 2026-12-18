@@ -746,7 +746,46 @@ struct Issue1906OfflineEditorTests {
         try await Task.sleep(nanoseconds: 1_100_000_000)
         let out = await OfflineProjectEditor.run(request(src, nil, [.mute(channel: "Audio 2", on: true)]), session: logic.session())
         #expect(try #require(out.json["restored_from_backup"] as? Bool))
+        #expect(try #require(out.json["ownership_kept"] as? Bool))
         #expect(OfflineProjectEditor.isOwned(src, ledger: logic.ledger))
+        // A second owned edit of the restored project is accepted and verified.
+        logic.resave = { $0 }
+        let again = await OfflineProjectEditor.run(request(src, nil, [.mute(channel: "Audio 2", on: true)]), session: logic.session())
+        #expect(again.success, "\(again.json["hint"] ?? "")")
+    }
+
+    @Test("markers are tracked by record across a request: move then delete an earlier one, rename then delete")
+    func markerIdentityAcrossOps() async throws {
+        let dir = try Self.tempDir()
+        let src = try Self.makeProject(in: dir)
+        // Move Outro (#3), then delete Intro (#1): Outro becomes #2.
+        let a = await OfflineProjectEditor.run(request(src, dir.appendingPathComponent("A.logicx"), [
+            .markerMove(marker: "Outro", tick: 120000), .markerDelete(marker: "Intro"),
+        ]), session: FakeLogic().session())
+        #expect(a.success, "\(a.json["hint"] ?? "")")
+        // Rename Chorus, then delete Intro: the renamed marker is read at its new place.
+        let b = await OfflineProjectEditor.run(request(src, dir.appendingPathComponent("B.logicx"), [
+            .markerRename(marker: "Chorus", name: "Hook"), .markerDelete(marker: "Intro"),
+        ]), session: FakeLogic().session())
+        #expect(b.success, "\(b.json["hint"] ?? "")")
+        let want = try OfflineProjectEditor.requested([.markerMove(marker: "Outro", tick: 120000), .markerDelete(marker: "Intro")],
+                                                      from: try LogicProjectData(bytes: Self.projectBytes()))
+        #expect(want.values == ["marker_tick:#2": "120000", "marker_count": "3"])
+    }
+
+    @Test("an ASCII name starting with a digit after Logic's \\uc0 gets a delimiter")
+    func digitAfterUC0() throws {
+        let raw = Array("{\\rtf1\\ansi\\ansicpg949\\cocoartf2868\n\\pard\\pardirnatural\\partightenfactor0\n\n\\f0\\fs24 \\cf2 \\uc0\\u47560 \\u52964  ##}".utf8)
+        var head = [UInt8](repeating: 0, count: 98)
+        LogicProjectData.put32(&head, 0, 98 + raw.count + 1)
+        LogicProjectData.put32(&head, 20, 98 + raw.count + 1)
+        var d = try LogicProjectData(bytes: Self.projectBytes())
+        let r = try #require(d.textRecord(slot: 24))
+        d = try d.replacingPayload(of: r, with: head + raw + [0])
+        try d.renameMarker("#2", to: "2nd")
+        #expect(try d.marker("#2").name == "2nd")
+        let rec = try #require(d.textRecord(slot: 24))
+        #expect(String(decoding: d.bytes[rec.payload..<rec.end], as: UTF8.self).contains("\\uc0 2nd}"))
     }
 }
 

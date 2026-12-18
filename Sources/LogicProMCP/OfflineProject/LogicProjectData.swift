@@ -583,7 +583,14 @@ struct LogicProjectData: Equatable {
             guard let range = Self.rtfText(donor)?.range else {
                 throw Failure.outOfRange("marker \(which)'s name RTF holds formatting or a code page this editor does not rewrite; rename it in Logic")
             }
-            newRaw = Array(donor[..<range.lowerBound]) + encoded + Array(donor[range.upperBound...])
+            // Text right after a control word with no delimiter (`\\uc0\\u…`, measured on Logic's
+            // Korean default name) needs one, or "2nd" would join it as `\\uc02nd`.
+            var prefix = Array(donor[..<range.lowerBound])
+            if let bs = prefix.lastIndex(of: UInt8(ascii: "\\")), bs + 1 < prefix.count,
+               prefix[(bs + 1)...].allSatisfy({ (0x61...0x7A).contains($0) || (0x30...0x39).contains($0) || $0 == UInt8(ascii: "-") }) {
+                prefix.append(UInt8(ascii: " "))
+            }
+            newRaw = prefix + encoded + Array(donor[range.upperBound...])
         } else {
             newRaw = Array(name.utf8)
         }
