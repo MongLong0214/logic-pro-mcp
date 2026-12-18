@@ -107,6 +107,25 @@ def positions(s):
         require(s.same(project, s.project()), "project_changed")
 
 
+# Korean labels for Navigate > Other > "Create Markers from Region Selection". Logic 13 (measured
+# 2026-12-18, menu-diag-1749.json) shows the first; the second is the earlier label. Both are in
+# docs/canon/ledger/presence.tsv.
+MARKERS_FROM_SELECTION = ("리전 선택 범위에 대한 마커 생성", "리전/마키의 선택 범위에 대한 마커 생성")
+
+
+def menu_any(s, path, labels):
+    """Press the first of `labels` that exists under `path`; refuse if none does."""
+    last = None
+    for label in labels:
+        try:
+            return s.menu(*path, label)
+        except RuntimeError as exc:
+            if "observed 0" not in str(exc):
+                raise
+            last = exc
+    raise last
+
+
 def markers(s):
     from .logic import wait
 
@@ -116,7 +135,7 @@ def markers(s):
     # Closing the marker list can leave the command disabled until a track has focus.
     s.focus(labels[0])
     select(s, labels)
-    s.menu("탐색", "기타", "리전/마키의 선택 범위에 대한 마커 생성")
+    menu_any(s, ("탐색", "기타"), MARKERS_FROM_SELECTION)
     time.sleep(0.7)
     rows = positions(s)
     require(
