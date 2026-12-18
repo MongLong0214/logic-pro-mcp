@@ -50,6 +50,7 @@ def libs():
     sig = [
         (cf.CFGetTypeID, ul, (vp,)), (cf.CFRelease, None, (vp,)), (cf.CFRetain, vp, (vp,)),
         (cf.CFEqual, ctypes.c_bool, (vp, vp)),
+        (cf.CFURLGetTypeID, ul, ()), (cf.CFURLGetString, vp, (vp,)),
         (cf.CFStringGetTypeID, ul, ()), (cf.CFNumberGetTypeID, ul, ()),
         (cf.CFBooleanGetTypeID, ul, ()), (cf.CFArrayGetTypeID, ul, ()),
         (cf.CFDictionaryGetTypeID, ul, ()), (cf.CFNullGetTypeID, ul, ()),
@@ -104,6 +105,8 @@ def to_python(ref, depth=0):
         return None
     cf, _, ax = libs()
     kind = cf.CFGetTypeID(ref)
+    if kind == cf.CFURLGetTypeID():
+        return _string(cf.CFURLGetString(ref))
     if kind == cf.CFStringGetTypeID():
         return _string(ref)
     if kind == cf.CFBooleanGetTypeID():
