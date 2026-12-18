@@ -11,7 +11,7 @@ import unicodedata
 from urllib.parse import unquote, urlsplit
 
 import Quartz as Q
-from AppKit import NSWorkspace, NSApplicationActivateAllWindows, NSApplicationActivateIgnoringOtherApps, NSScreen
+from AppKit import NSWorkspace, NSApplicationActivateIgnoringOtherApps, NSScreen
 from Scripts.verify.live import cfbridge as axb
 from .storage import digest as sha, data
 from . import midi
@@ -755,7 +755,7 @@ class UI:
                 list(path) in [["Logic Pro", "설정", "일반…"], ["파일", "신규"]], "disallowed global action"
             )
         else:
-            self.key_window(self.project())
+            self.project()
         root = self.el(self.ax.app, "MenuBar")
         for i, title in enumerate(path):
             if i:
@@ -775,23 +775,20 @@ class UI:
         role = self.ax.value(focus, "AXRole")  # copy() keeps ownership of `focus`; do not release it here
         return role.get("status") != 0 or role.get("value") in ("AXTextField", "AXTextArea")
 
-    def key_window(self, w):
-        # 2026-12-18 (export-diag2-1749.json): after save_as the project window was Main but not Focused. With no
-        # key window Logic disables every 파일>내보내기 item; Return, Escape and 10 s of waiting changed nothing.
-        # Make the project window key again: raise it, write AXMain and AXFocused, then re-activate with all windows.
-        if self.v(w, "Focused"):
-            return
-        self.raise_window(w)
-        for key in ("Main", "Focused"):
-            self.write(w, key, True)
-        time.sleep(0.2)
-        if not self.v(w, "Focused"):
-            check_lock()
-            self.app.activateWithOptions_(NSApplicationActivateIgnoringOtherApps | NSApplicationActivateAllWindows)
-            wait(lambda: self.v(self.ax.app, "Frontmost"), "Logic foreground")
-            self.raise_window(w)
-            time.sleep(0.3)
-        (self.log if hasattr(self, "root") else note)("key window", dict(focused=self.v(w, "Focused"), main=self.v(w, "Main")))
+    def probe(self, tag):
+        """Read-only (2026-12-18 RCA): 파일>내보내기, its all-MIDI item and 저장 enabled states at a named step, so the
+        first step after which export turns off localizes the cause. Never raises."""
+        out = dict(tag=tag)
+        try:
+            bar = self.el(self.ax.app, "MenuBar")
+            file = self.get(self.get(bar, "MenuBarItem", "파일", depth=1), "Menu", depth=1)
+            export = self.get(file, "MenuItem", "내보내기", depth=1)
+            out["export"] = self.v(export, "Enabled")
+            out["item"] = self.v(self.get(self.get(export, "Menu", depth=1), "MenuItem", "모든 MIDI 트랙을 MIDI 파일로…", depth=1), "Enabled")
+            out["save"] = self.v(self.get(file, "MenuItem", "저장", depth=1), "Enabled")
+        except Exception as error:
+            out["error"] = repr(error)[:200]
+        (self.log if hasattr(self, "root") else note)("probe", out)
 
     def settle(self, item, timeout=3.0):
         # 2026-12-18 (export-diag-1749.json): after marker creation Logic left an inline rename field open,
@@ -1038,8 +1035,9 @@ class UI:
 
         self.own = wait(saved, "package identity and saved state", 80)
         self.path = path
-        self.fit_window(self.own)
+        self.probe("save_as saved")
         self.project()
+        self.probe("save_as project")
         self.log("saved", dict(project=path.name, collect=collect))
         note("saved", self.path.name)
 
@@ -1088,7 +1086,9 @@ class UI:
         self.own = w
         self.path = self.doc(w)
         self.created = True
+        self.probe("create before fit")
         self.fit_window(w)
+        self.probe("create after fit")
         sheet = self.get(w, "Sheet", "새로운 트랙", depth=1)
 
         def midi():

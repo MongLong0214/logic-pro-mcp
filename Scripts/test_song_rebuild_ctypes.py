@@ -118,45 +118,8 @@ class Bindings(unittest.TestCase):
 
 
 
-class KeyWindow(unittest.TestCase):
-    """export-diag2-1749.json: a Main but not Focused project window disables 파일>내보내기; key_window restores it."""
 
-    def fake(self, focused_after_write):
-        state = {"Focused": False, "Main": True}
-        calls = []
-        ui = types.SimpleNamespace(
-            v=lambda w, k: state.get(k),
-            raise_window=lambda w: calls.append("raise"),
-            write=lambda w, k, val: (calls.append("write " + k), state.update({k: focused_after_write} if k == "Focused" else {k: val}), 0)[2],
-            app=mock.Mock(),
-            ax=types.SimpleNamespace(app=None),
-        )
-        ui.app.activateWithOptions_.side_effect = lambda o: (calls.append("activate"), state.update(Focused=True))
-        return ui, state, calls
-
-    def run_key_window(self, ui):
-        with mock.patch.object(logic.time, 'sleep'), mock.patch.object(logic, 'check_lock'), \
-                mock.patch.object(logic, 'note'), mock.patch.object(logic, 'wait'):
-            logic.UI.key_window(ui, object())
-
-    def test_focused_window_is_left_alone(self):
-        ui, state, calls = self.fake(True)
-        state["Focused"] = True
-        self.run_key_window(ui)
-        self.assertEqual(calls, [])
-
-    def test_unfocused_window_is_raised_and_made_key(self):
-        ui, state, calls = self.fake(True)
-        self.run_key_window(ui)
-        self.assertEqual(calls, ["raise", "write Main", "write Focused"])
-        self.assertTrue(state["Focused"])
-
-    def test_refused_focus_write_falls_back_to_activation(self):
-        ui, state, calls = self.fake(False)
-        self.run_key_window(ui)
-        self.assertEqual(calls, ["raise", "write Main", "write Focused", "activate", "raise"])
-        self.assertTrue(state["Focused"])
-
+class Settle(unittest.TestCase):
     def test_settle_never_sends_escape(self):
         import inspect
         self.assertNotIn('"53"', inspect.getsource(logic.UI.settle))
