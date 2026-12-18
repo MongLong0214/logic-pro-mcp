@@ -409,7 +409,12 @@ class UI:
         if depth < 1:
             return
         for e in self.kids(w):
-            role = self.v(e, "Role")
+            try:
+                role = self.v(e, "Role")
+            except RuntimeError as z:
+                if "-25202" in str(z):  # the element vanished while Logic rebuilt its UI; skip it
+                    continue
+                raise
             yield e, role
             if role not in {
                 "AXMenu",

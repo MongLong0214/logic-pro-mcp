@@ -169,19 +169,26 @@ def choose_tracks(s, members):
     """Select contiguous headers via the named command for selected regions."""
     from .logic import one
 
-    select(s, members)
-    bar = s.el(s.ax.app, "MenuBar")
-    edit = s.get(bar, "MenuBarItem", "편집", depth=1)
-    root = s.get(edit, "Menu", depth=1)
-    permitted = {"선택한 리전/셀/폴더의 트랙 선택", "선택한 리전/폴더의 트랙 선택"}
-    choices = []
-    for item in s.kids(root):
-        if s.v(item, "Title") in permitted:
-            choices.append(item)
-        if s.v(item, "Title") in ("선택", "선택 항목"):
-            for menu in s.find(item, "Menu", depth=1):
-                choices.extend(e for e in s.kids(menu) if s.v(e, "Title") in permitted)
-    command = one([e for e in choices if s.v(e, "Enabled")], "track selection by region")
+    import time
+    for attempt in range(3):
+        # A slow Logic may not have enabled the menu command yet: re-select and re-read, bounded.
+        select(s, members)
+        bar = s.el(s.ax.app, "MenuBar")
+        edit = s.get(bar, "MenuBarItem", "편집", depth=1)
+        root = s.get(edit, "Menu", depth=1)
+        permitted = {"선택한 리전/셀/폴더의 트랙 선택", "선택한 리전/폴더의 트랙 선택"}
+        choices = []
+        for item in s.kids(root):
+            if s.v(item, "Title") in permitted:
+                choices.append(item)
+            if s.v(item, "Title") in ("선택", "선택 항목"):
+                for menu in s.find(item, "Menu", depth=1):
+                    choices.extend(e for e in s.kids(menu) if s.v(e, "Title") in permitted)
+        enabled = [e for e in choices if s.v(e, "Enabled")]
+        if len(enabled) == 1 or attempt == 2:
+            break
+        time.sleep(0.8)
+    command = one(enabled, "track selection by region")
     s.press(command, draft(s))
     actual = {k for k, (_, region) in s.mapping().items() if s.v(region, "Selected")}
     require(actual == set(members), "selection_changed")

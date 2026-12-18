@@ -1,6 +1,8 @@
 """Golden check: re-score the archived fixture (fixtures/golden) with dv11 + common.aggregate and require exact equality
 with the stored values in fixtures/golden/expected.json. Exit 1 on any difference. --write stores new values (only when
-the scorer is changed on purpose). Same flow as the D-v1.1 check run.py performs before every score."""
+the scorer is changed on purpose). Same flow as the D-v1.1 check run.py performs before every score.
+Exact float equality depends on the numeric stack, so values are stored per numpy/scipy version; a stack without
+stored values fails until --write records it (pin the scorer interpreter before a freeze)."""
 import json, sys
 from pathlib import Path
 from stock_trials import audio, cuts, portion, note_spans, fit, read
@@ -9,6 +11,11 @@ from dv11 import measure
 from common import aggregate, scorer_id
 
 G = Path(__file__).resolve().parent / 'fixtures/golden'
+def stack():
+    import numpy, scipy
+    return f'numpy {numpy.__version__} scipy {scipy.__version__}'
+
+
 FIELDS = ('median', 'p95', 'n', 'active', 'gain', 'interval', 'veto', 'family')
 
 
@@ -32,8 +39,15 @@ def rescore():
 def main(argv):
     got = rescore()
     if '--write' in argv:
-        (G / 'expected.json').write_text(json.dumps(dict(scorer=scorer_id(), values=got), indent=1)); return 0
-    ref = read(G / 'expected.json')['values']
+        old = read(G / 'expected.json') if (G / 'expected.json').exists() else {}
+        stacks = old.get('stacks', {}) if old.get('scorer') == scorer_id() else {}
+        stacks[stack()] = got
+        (G / 'expected.json').write_text(json.dumps(dict(scorer=scorer_id(), stacks=stacks), indent=1, sort_keys=True)); return 0
+    stored = read(G / 'expected.json')
+    ref = stored['stacks'].get(stack())
+    if ref is None or stored['scorer'] != scorer_id():
+        print(json.dumps(dict(scorer=scorer_id(), ok=False, mismatch=[f'no stored values for {stack()} and this scorer'])), flush=True)
+        return 1
     bad = [(k, f, got[k][f], ref[k][f]) for k in ref for f in FIELDS if json.dumps(got[k][f]) != json.dumps(ref[k][f])]
     print(json.dumps(dict(scorer=scorer_id(), ok=not bad, mismatch=[list(map(str, b)) for b in bad])), flush=True)
     return 0 if not bad else 1

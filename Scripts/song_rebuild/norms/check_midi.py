@@ -17,7 +17,7 @@ Hard rules (spec / fixed criteria)
 | rule                          | threshold                      | source |
 |-------------------------------|--------------------------------|--------|
 | drum notes in GM key map      | 100% of drum notes in 35..81   | GM1 percussion map (ch10, 47 keys 35..81); 27..34/82..87 are Roland GS extras |
-| controllers allowed           | CC1,7,10,11,64 + pitch bend    | DONE_CRITERIA A.5; CC numbers per MIDI 1.0 controller table |
+| controllers allowed           | CC1,7,10,11,64 + pitch bend    | editable-MIDI rule: only these controllers; CC numbers per MIDI 1.0 controller table |
 | bank/sample select (CC0/32)   | <= 2 events per part (1 bank set) | MIDI 1.0 CC table: CC0/32 = bank select MSB/LSB, sent before a program change |
 | zero-length notes             | 0                              | note = note-on/note-off pair; 0 ticks = no sound (A.3) |
 | velocity-1 or lower notes     | 0                              | A.3 no silent notes (vel 0 = note-off by MIDI 1.0 convention) |

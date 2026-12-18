@@ -11,13 +11,17 @@ from . import midi, probe, proof
 from .storage import (check_dir, data, digest, key, private_dir, put_json, read_json, require)
 
 
+# Coordinator lane name passed to LPM_LOGIC_RUN; the song rebuild pipeline runs in its own lane.
+LANE = os.environ.get("LPM_LOGIC_LANE", "score-rebuild")
+
+
 def launch(folder, kind, attempt):
     """The parent waits for the coordinator, without holding the inner lease."""
     require(kind in ("arrangement", "balanced", "edits"), "bad_session")
     command = os.environ.get("LPM_LOGIC_RUN")
     require(sys.platform == "darwin" and command and os.path.isabs(command)
             and os.access(command, os.X_OK), "shared_coordinator_required")
-    proc = subprocess.run([command, "score-rebuild", "normal", "--", sys.executable, "-B", "-m",
+    proc = subprocess.run([command, LANE, "normal", "--", sys.executable, "-B", "-m",
                            "Scripts.score_rebuild.unattended", str(folder), kind, attempt], check=False)
     require(proc.returncode != 77, "system_events_unavailable")
     require(proc.returncode == 0, "native_session_incomplete")
@@ -28,7 +32,7 @@ def check_owner():
     lock = os.environ.get("LOGIC_LOCK")
     require(lock and os.path.isabs(lock), "shared_lock_required")
     fields = data(Path(lock + ".owner"), 4096).decode("utf-8").split()
-    require(fields[:3] == [str(os.getppid()), "score-rebuild", "normal"], "coordinator_changed")
+    require(fields[:3] == [str(os.getppid()), LANE, "normal"], "coordinator_changed")
     require(read_json(Path(exclusive.lock_path()))["pid"] == os.getpid(), "live_lock_lost")
 
 

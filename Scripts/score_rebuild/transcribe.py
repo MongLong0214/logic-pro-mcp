@@ -10,11 +10,14 @@ from .storage import key, put_json, read_json, require
 
 def _record(source, clock, lanes, details, markers):
     score = arrange.make(clock, lanes, markers)
-    if source.supplied and os.environ.get("LPM_MIDI_ASIS") != "1":
+    as_is = os.environ.get("LPM_MIDI_ASIS") == "1"
+    if source.supplied:
+        # As-is input keeps its notes but gets the same project shape as refined input: no stacks, silent parts muted.
         from . import refine
         score = replace(score, lines=tuple(
-            replace(refine.regularize(clock, line), stack="", muted=source.parts[line.part].muted)
+            replace(line if as_is else refine.regularize(clock, line), stack="", muted=source.parts[line.part].muted)
             for line in score.lines))
+    if source.supplied and not as_is:
         for line in score.lines:
             detail = details[line.part]
             detail["selection"]["densityRemoved"] = detail["n"] - len(line.rows)

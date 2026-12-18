@@ -96,9 +96,21 @@ def _events(clock, lines, length):
     events = defaultdict(list)
     intervals = []
     for line in lines:
+        kit = line.role in UNPITCHED
+        following = {}
+        if kit:
+            # A struck kit piece rings until it is struck again (or 2 s); keep the whole hit, not the MIDI note-off.
+            last = {}
+            for j, (a, b, k, v) in sorted(enumerate(line.rows), key=lambda z: -z[1][0]):
+                following[j] = last.get(k)
+                last[k] = a
         for j, (a, b, k, v) in enumerate(line.rows):
             start = max(0, round(clock.seconds(a) * RATE))
             end = min(length, round(clock.seconds(b) * RATE))
+            if kit:
+                nxt = following.get(j)
+                ring = round(clock.seconds(nxt) * RATE) if nxt is not None else length
+                end = max(end, min(length, ring, start + 2 * RATE))
             require(start + 128 < end, "unusable_note")
             length_note = min(end - start, LIMIT)
             budget += length_note * 8

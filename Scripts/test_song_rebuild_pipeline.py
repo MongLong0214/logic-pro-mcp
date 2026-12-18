@@ -74,7 +74,7 @@ class Golden(unittest.TestCase):
         self.assertEqual(out['scorer'], read(GOLD / 'expected.json')['scorer'])
 
     def test_stored_values_separate_a_close_render_from_a_far_one(self):
-        v = read(GOLD / 'expected.json')['values']
+        v = next(iter(read(GOLD / 'expected.json')['stacks'].values()))
         self.assertTrue(v['cand']['passes'])
         self.assertFalse(v['native']['passes'])
 
@@ -87,6 +87,20 @@ class Golden(unittest.TestCase):
         raw = dv11.measure(stem, 0 * stem, notes, mix, masked=False)
         self.assertLess(masked['mean'], raw['mean'])
         self.assertEqual(dv11.measure(mix, mix, notes, mix)['mean'], 0.0)
+
+
+@unittest.skipUnless(os.environ.get('LPM_GOLDEN_ARCHIVE'), 'set LPM_GOLDEN_ARCHIVE to a private archived run to re-score it')
+class ArchiveGolden(unittest.TestCase):
+    """Run before a freeze: the archive's own golden check (<archive>/Pipeline/golden.py, run from <archive>/Stock),
+    importing THIS repo's dv11, common and stock modules, must reproduce the archive's stored D-v1.1 values exactly."""
+
+    def test_repo_scorer_reproduces_the_archived_song(self):
+        a = Path(os.environ['LPM_GOLDEN_ARCHIVE']).resolve()
+        r = subprocess.run([sys.executable, '-B', str(a / 'Pipeline/golden.py')], cwd=a / 'Stock', capture_output=True, text=True,
+                           env=env(PYTHONPATH=os.pathsep.join((str(PIPE), PATH))))
+        self.assertEqual(r.returncode, 0, r.stdout[-2000:] + r.stderr[-2000:])
+        out = json.loads(r.stdout.strip().splitlines()[-1])
+        self.assertTrue(out['ok']); self.assertEqual(out['scorer'], common.scorer_id())
 
 
 class Common(unittest.TestCase):

@@ -7,6 +7,7 @@ with the repo layout and environment variables (see SUBS). Nothing else changes,
 
   --pipeline  the working Pipeline/ folder        --scorer  the folder holding dv11.py
   --norms     the folder holding norms.json and check_midi.py
+  --score-rebuild  optional working copy of Scripts/score_rebuild: diff only (the repo copy is authoritative)
 Without --write: prints one line per file (same | differs | missing-substitution) and a unified diff for each
 difference; exit 1 if anything differs. --write rewrites the repo copies. --hashes prints the source sha256s.
 A substitution whose pattern no longer matches the source is reported, never skipped silently: port that file by hand.
@@ -28,7 +29,7 @@ FILES = [
          "P=Path(__file__).resolve().parent;V=P.parents[1]\n"
          "PY=os.environ.get('LPM_PYTHON',sys.executable);SPY=os.environ.get('LPM_SCORER_PYTHON',PY)\n"
          "C=Path(os.environ['LPM_COORD_DIR'])\n" + HEAVY),
-        (r'PYTHONPATH=f"\{V\}:\{P\}:[^"]*",LPM_MODEL_DIR=str\(L/\'models\'\),', 'PYTHONPATH=f"{V}:{P}:{V}/Scripts",'),
+        (r'PYTHONPATH=f"\{V\}:\{P\}:[^"]*",LPM_MODEL_DIR=str\(L/\'models\'\),', 'PYTHONPATH=f"{V}:{P}:{V}/Scripts",LPM_LOGIC_LANE=\'lane-1749\','),
         (r"sh\('heavy',", 'sh(*HEAVY,'),
         (r"subprocess\.run\(\['heavy',SPY,'-B',str\(P/'golden\.py'\)\],cwd=P\.parent/'[^']*',",
          "subprocess.run([*HEAVY,SPY,'-B',str(P/'golden.py')],cwd=P,")]),
@@ -62,7 +63,8 @@ FILES = [
     ('pipeline', 'notefit/test_core.py', 'notefit/test_core.py', []),
     ('scorer', 'dv11.py', 'dv11.py', []),
     ('norms', 'norms.json', 'norms/norms.json', []),
-    ('norms', 'check_midi.py', 'norms/check_midi.py', []),
+    ('norms', 'check_midi.py', 'norms/check_midi.py', [
+        (r'\| [A-Z_]+ A\.5; CC numbers', '| editable-MIDI rule: only these controllers; CC numbers')]),
 ]
 # Written for the repo, not synced: golden.py (re-scores fixtures/golden), selfcheck.sh, sync.py, README in docs.
 # Left in the working copy on purpose: per-song diagnostics (notefit/rerank.py, notefit/golden.py, notefit/diag_mask.py,
@@ -81,6 +83,7 @@ def main(argv=None):
     a.add_argument('--pipeline', type=Path, required=True)
     a.add_argument('--scorer', type=Path, required=True)
     a.add_argument('--norms', type=Path, required=True)
+    a.add_argument('--score-rebuild', type=Path, help='a Scripts/score_rebuild copy to compare (report only)')
     a.add_argument('--write', action='store_true')
     a.add_argument('--hashes', action='store_true')
     args = a.parse_args(argv)
@@ -110,6 +113,17 @@ def main(argv=None):
             target.write_text(want)
             if src.endswith('.sh'):
                 target.chmod(0o755)
+    if args.score_rebuild:
+        # The repo's Scripts/score_rebuild is the source of truth: report how a working copy differs, never write.
+        repo = HERE.parent / 'score_rebuild'
+        for f in sorted({p.name for p in repo.glob('*.py')} | {p.name for p in args.score_rebuild.glob('*.py')}):
+            a, b = repo / f, args.score_rebuild / f
+            have = a.read_text() if a.exists() else ''
+            want = b.read_text() if b.exists() else ''
+            if have == want:
+                print('same', f'score_rebuild/{f}'); continue
+            bad += 1; print('differs', f'score_rebuild/{f}')
+            sys.stdout.writelines(difflib.unified_diff(have.splitlines(True), want.splitlines(True), f'repo/score_rebuild/{f}', f'source/{f}'))
     return 1 if bad and not args.write else 0
 
 

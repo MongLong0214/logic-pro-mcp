@@ -95,7 +95,10 @@ accompaniment. It is an upper bound and not part of PASS.
 ## Checks that run by themselves
 
 - `golden.py` re-scores the committed fixture in `fixtures/golden` and must reproduce `expected.json` exactly; run.py
-  runs it before every score, so a changed scorer stops the run.
+  runs it before every score, so a changed scorer stops the run. Last-bit float results depend on the numpy/scipy
+  build, so values are stored per stack; a scorer interpreter with an unrecorded stack fails until `golden.py --write`.
+- Before a freeze, `LPM_GOLDEN_ARCHIVE=<archived run> python -m unittest Scripts.test_song_rebuild_pipeline.ArchiveGolden`
+  runs the archive's own golden check against this repo's scorer (skipped when the variable is unset).
 - `precheck.py` runs before each live operation, before the lock is taken: the selfcheck stamp matches the code,
   plan values are inside Logic's ranges, the build's settings match the code revision, no competing server or test
   run, Logic is running with no other documents open.
@@ -104,7 +107,8 @@ accompaniment. It is an upper bound and not part of PASS.
 
 Live stages run through `$LPM_COORD_DIR/logic-run.sh <lane> <priority> -- <command…>`, a local wrapper that holds
 `logic.lock` while the command runs and writes `<pid> <lane> <priority>` to `logic.lock.owner`. The pipeline uses
-lane `lane-1749`. Refusals that are not failures (lane busy, host busy, user input) are retried every 120 s for up to
+lane `lane-1749` and passes it to the front end through `LPM_LOGIC_LANE` (the front end's default lane is
+`score-rebuild`). Refusals that are not failures (lane busy, host busy, user input) are retried every 120 s for up to
 2 hours.
 
 ## Maintenance
