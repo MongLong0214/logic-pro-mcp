@@ -34,7 +34,7 @@ def bind(song, source):
     require(len(paths) <= 512, "missing_or_excess_midi")
     exports = tuple(inventory.File(p, digest(p)) for p in paths)
     selected = {}
-    parts = [replace(p, muted=p.clip is not None and p.clip.rms < .001) for p in song.parts]
+    parts = [replace(p, muted=p.clip is not None and inventory.silent(p.clip, song.mix)) for p in song.parts]
     pending = []
     by_name = {inventory.normalized(part.name): i for i, part in enumerate(parts)}
     require(len(by_name) == len(parts), "ambiguous_stems")

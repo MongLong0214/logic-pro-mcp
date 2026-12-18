@@ -1105,7 +1105,7 @@ class Session(UI):
                f"expected 1 to {end} observed {positions}")
         return positions
 
-    def configure(self, w, mode):
+    def configure(self, w, mode, depth="24비트"):
         def e(role, key):
             return self.get(w, role, ident="_NS:" + key)
 
@@ -1127,7 +1127,7 @@ class Session(UI):
         positions = self.render_bounds(w, end)
         required = {
             "773": "WAVE",
-            "812": "24비트",
+            "812": depth,
             "837": "44.1kHz",
             "894": "인터리브",
             "746": "없음",
@@ -1151,12 +1151,14 @@ class Session(UI):
             self.log("bounce before", actual)
         want = required if mode == "render" else self.output
         for k, val in want.items():
-            ensure(actual[k] in (self.output[k], required[k]), "output changed " + k)
+            ensure(actual[k] in (self.output[k], required[k], *(DEPTHS if k == "812" else ())), "output changed " + k)
             self.popup(w, e("PopUpButton", k), val)
         ensure(all(self.v(e("PopUpButton", k), "Value") == val for k, val in want.items()), "PCM contract")
         self.log("format", dict(options=want, region=positions))
 
-    def bounce(self, name, mode="render"):
+    def bounce(self, name, mode="render", depth="24비트"):
+        """depth: "24비트" (PCM_24) or "32비트 부동소수" (FLOAT, for bounces that may exceed full scale)."""
+        ensure(depth in DEPTHS, "bit depth " + depth)
         check_lock()
         path = private(self.root / (name + ".wav"))
         ensure(not path.exists(), "occupied render")
@@ -1165,7 +1167,7 @@ class Session(UI):
         start = time.time()
         w = self.render_dialog()
         try:
-            self.configure(w, mode)
+            self.configure(w, mode, depth)
         except BaseException:
             self.press(self.get(w, "Button", "취소"), w)
             wait(self.in_project, "bounce dialog closed")
@@ -1173,17 +1175,18 @@ class Session(UI):
         self.press(self.get(w, "Button", "확인"), w)
         self.log("request", dict(name=name, mutes=before, mode=mode))
         self.output_committed = True
+        self.depth = depth if mode == "render" else self.output["812"]
         self.panel(path, "바운스")
-        return self.read_render(name, before, start, mode)
+        return self.read_render(name, before, start, mode, depth)
 
-    def read_render(self, name, before, start, mode="render"):
+    def read_render(self, name, before, start, mode="render", depth="24비트"):
         import soundfile as sf
         import numpy as np
 
         path = private(self.root / (name + ".wav"))
         expected = round(self.meta["clock"]["end"] * 44100)
         wait(
-            lambda: path.stat().st_size >= max(30, (expected - 100) * 6),
+            lambda: path.stat().st_size >= max(30, (expected - 100) * DEPTHS[depth][1]),
             "writing PCM",
             max(150, self.meta["clock"]["end"] * 3),
             0.45,
@@ -1231,14 +1234,14 @@ class Session(UI):
             m.channels == 2
             and m.format.startswith("WAV")
             and m.samplerate == 44100
-            and m.subtype.startswith("PCM_")
+            and (m.subtype.startswith("PCM_") or m.subtype == "FLOAT")
             and path.stat().st_size == size,
             "format mismatch",
         )
         if mode == "render":
             ensure(
                 abs(m.frames - expected) <= max(7, len(self.meta["clock"]["tempi"]) * 2)
-                and m.subtype == "PCM_24",
+                and m.subtype == DEPTHS[depth][0],
                 "unverified frames",
             )
             ensure(before == self.mute_state(), "mutes changed")
@@ -1248,6 +1251,7 @@ class Session(UI):
         if self.output:
             if getattr(self, "output_committed", False) and (
                 self.output["295"] != "오프라인" or self.output["710"] != "끔"
+                or getattr(self, "depth", "24비트") != self.output["812"]
             ):
                 self.bounce("reset-" + str(time.time_ns()), "restore")
             w = self.render_dialog()
@@ -1261,6 +1265,10 @@ class Session(UI):
             self.output_committed = False
             self.log("output restored", True)
             note("output restored")
+
+
+# Bounce bit-depth popup value (Logic 13 Bounce.strings 23 / 300763) -> (soundfile subtype, bytes per stereo frame).
+DEPTHS = {"24비트": ("PCM_24", 6), "32비트 부동소수": ("FLOAT", 8)}
 
 
 def front(pid, attempts=10):

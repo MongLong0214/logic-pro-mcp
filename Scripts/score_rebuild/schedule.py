@@ -94,8 +94,10 @@ def corrections(report):
     return changes
 
 
-def audit_mix(folder, lines, report):
-    """Compare the reopened stereo output with the sum of its active post-fader solos."""
+def audit_mix(folder, lines, report, headroom=True):
+    """Compare the reopened stereo output with the sum of its active post-fader solos.
+    All files are 24-bit PCM, or all 32-bit float (pre-master bounces, which may exceed full scale: headroom=False,
+    the post-master mix is checked separately)."""
     import numpy as np
     import soundfile as sf
     from .storage import reading
@@ -110,7 +112,7 @@ def audit_mix(folder, lines, report):
         require(solos and mix.frames > 0 and all(
             f.format.startswith("WAV") and f.channels == 2 and f.frames == mix.frames
             and f.samplerate == mix.samplerate == 44100
-            and f.subtype == "PCM_24" for f in [mix, *solos]), "inconsistent_render_clock")
+            and f.subtype == mix.subtype in ("PCM_24", "FLOAT") for f in [mix, *solos]), "inconsistent_render_clock")
         peak = residual = 0.
         for offset in range(0, mix.frames, 65536):
             count = min(65536, mix.frames - offset)
@@ -123,7 +125,7 @@ def audit_mix(folder, lines, report):
                 block -= samples
             residual = max(residual, float(np.max(np.abs(block))))
     report.update(mixPeak=peak, mixResidualPeak=residual)
-    if peak >= .99999:
+    if headroom and peak >= .99999:
         report["failures"].append("mix_headroom")
     # Allow one quantization step per independently rounded PCM stream.
     if residual > (1 + len(solos)) * 2 ** -23:

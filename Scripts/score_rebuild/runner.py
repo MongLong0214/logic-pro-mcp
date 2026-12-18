@@ -1,5 +1,6 @@
 """Create and verify reusable local instruments and a separate edit exercise."""
 
+from collections import defaultdict
 from dataclasses import asdict, replace
 import math
 import os
@@ -7,7 +8,7 @@ from pathlib import Path
 
 import numpy as np
 
-from . import instruments, inventory, midi, probe, qualification, render, transcribe, voices
+from . import conform, instruments, inventory, midi, probe, qualification, render, transcribe, voices
 from .dynamics import editing_bank, layout, multisample
 from .storage import Refuse, digest, key, private_dir, publish, put_json, read_json, require
 
@@ -271,6 +272,16 @@ def programs(song, score, folder, emit):
         require(peak > 0, "silent_mix")
         scale = min(1.0, 0.89 / peak)
     mix = np.zeros((size, 2), "f")
+    lifted = {}
+    for line in score.lines:
+        if song.supplied:
+            zones = fitted.get(line.name) or instruments.load(*program_files(root, line))[0]
+        else:
+            zones = [replace(z, wave=(z.wave * float(scale)).astype("f")) for z in instruments.load(*program_files(root, line))[0]]
+        new, record = lift(score.clock, line, zones)
+        if record["count"]:
+            lifted[line.name] = record
+    score = apply_lift(score, lifted)
     exercise, plan = probe.design(score)
     scratch = np.zeros((round(exercise.clock.starts[-1] * voices.RATE), 2), "f")
     profiles = []
@@ -313,7 +324,51 @@ def programs(song, score, folder, emit):
         programs=profiles,
         forecastPeak=voices.amplitude(mix),
         edits=probe.measure(scratch, voices.RATE, plan),
+        lifted=lifted,
     )
+
+
+# A3 (owner criterion): every note must peak above -60 dBFS in its own render. When the level fit leaves a note
+# under that floor, only that note's velocity is raised, just past the floor (+0.5 dB margin), never deleted.
+A3_FLOOR = 0.001
+A3_TARGET = A3_FLOOR * 10 ** (0.5 / 20)
+
+
+def lift(clock, line, zones):
+    mapping = layout(zones)
+    counters = defaultdict(int)
+    rows, changed, gains = list(line.rows), [], []
+    for i, (a, b, k, v) in enumerate(line.rows):
+        cycle = counters[k] % len(mapping)
+        counters[k] += 1
+        frames = round(clock.seconds(b) * voices.RATE) - round(clock.seconds(a) * voices.RATE)
+
+        def peak(vel):
+            return voices.amplitude(render.note(zones[int(mapping[cycle, k, vel])], k, vel, frames)[:frames])
+
+        before = peak(v)
+        if before > A3_FLOOR:
+            continue
+        w = v
+        while w < 127 and peak(w) < A3_TARGET:
+            w += 1
+        rows[i] = (a, b, k, w)
+        changed.append([i, w])
+        gains.append(round(20 * math.log10(max(peak(w), 1e-12) / max(before, 1e-12)), 2))
+    return replace(line, rows=tuple(rows)), dict(count=len(changed), rows=changed, dB=gains)
+
+
+def apply_lift(score, lifted):
+    if not lifted:
+        return score
+    lines = []
+    for line in score.lines:
+        rows = list(line.rows)
+        for i, w in lifted.get(line.name, {}).get("rows", []):
+            a, b, k, _ = rows[i]
+            rows[i] = (a, b, k, w)
+        lines.append(replace(line, rows=tuple(rows)))
+    return replace(score, lines=tuple(lines))
 
 
 def prepare(song, folder, freeze, emit=lambda *_: None):
@@ -322,12 +377,7 @@ def prepare(song, folder, freeze, emit=lambda *_: None):
     put_json(folder / "settings.json", freeze)
     target = inventory.freeze_accompaniment(song, folder) if song.supplied else None
     original, report = transcribe.write(song, folder / "Transcription", key(freeze), emit)
-    score = dynamics(song, original, folder, emit)
-    report = dict(report, performance=key(asdict(score)), accompaniment=target)
-    put_json(
-        folder / "Score" / "performance.json",
-        dict(score=asdict(score), measurements=report, source=dict(input=song.digest, revision=key(freeze))),
-    )
+    score, a7 = conform.conform(dynamics(song, original, folder, emit))
     lines, reasons = qualification.vocabulary(score)
     require(not reasons, "invalid_draft")
     evidence = folder / "preview.json"
@@ -350,6 +400,18 @@ def prepare(song, folder, freeze, emit=lambda *_: None):
         forecast = programs(song, score, folder, emit)
         result = dict(checksum=key(forecast), forecast=forecast)
         put_json(evidence, result)
+    lifted = result["forecast"].get("lifted", {})
+    score = apply_lift(score, lifted)
+    for record in a7:
+        record["a3Lift"] = lifted.get(record["name"], dict(count=0, rows=[], dB=[]))
+        if record["before"] or record["a3Lift"]["count"]:
+            emit("a7", record)
+    put_json(folder / "a7.json", a7)
+    report = dict(report, performance=key(asdict(score)), accompaniment=target)
+    put_json(
+        folder / "Score" / "performance.json",
+        dict(score=asdict(score), measurements=report, source=dict(input=song.digest, revision=key(freeze))),
+    )
     edit, plan = probe.design(score)
     for obj, label in ((score, "Arrangement"), (edit, "Edit Study")):
         publish(folder / (label + ".mid"), midi.smf(obj))

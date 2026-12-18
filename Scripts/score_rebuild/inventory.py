@@ -1,6 +1,6 @@
 """Discover instruments from filenames, without song templates or known-take hashes."""
 from collections import defaultdict, deque
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 import io
 import math
 from pathlib import Path
@@ -68,6 +68,7 @@ class File:
     channels: int = 0
     peak: float = 0.
     rms: float = 0.
+    span: int = 0  # frames (at this file's rate) to pad/trim to on decode; 0 keeps the file's own length
 
     @property
     def seconds(self):
@@ -98,6 +99,43 @@ class Song:
     export_folder: Optional[Path] = None
 
 
+# Stems exported from the same session can end a few ms apart from the mix (export tail rounding, encoder
+# padding). 50 ms is below one 16th note at 300 BPM (50 ms) and far below any musical event, so such a stem is
+# the same recording: decode() zero-pads or trims it to the mix length. Anything longer is a different take.
+LENGTH_TOLERANCE = 0.050
+
+
+# Silent-part rule (A8), shared with the frozen scorer: a part is silent iff no frame of any D-v1.1 band of its
+# stem reaches the D-v1.1 masking floor max(mix band - MASK_DB, FLOOR_DB). D clamps every cell to that floor, so a
+# part below it everywhere cannot change D (muting it is free); a part above it anywhere is scored and must be
+# rebuilt. Band definition, loader and floor come from Scripts/song_rebuild/dv11.py and Scripts/stock_distance.py.
+def _scorer():
+    import importlib.util, sys
+    scripts = Path(__file__).resolve().parents[1]
+    if str(scripts) not in sys.path:
+        sys.path.append(str(scripts))
+    if "dv11" not in sys.modules:
+        spec = importlib.util.spec_from_file_location("dv11", scripts / "song_rebuild" / "dv11.py")
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        sys.modules["dv11"] = module
+    import stock_distance, stock_trials
+    return sys.modules["dv11"], stock_distance, stock_trials
+
+
+_FLOORS = {}
+
+
+def silent(clip, mix):
+    dv11, sd, st = _scorer()
+    if mix.sha not in _FLOORS:
+        _FLOORS[mix.sha] = np.maximum(sd.db(sd.bands(sd.power(st.audio(mix.path)), 40)) - dv11.MASK_DB, dv11.FLOOR_DB)
+    floor = _FLOORS[mix.sha]
+    level = sd.db(sd.bands(sd.power(st.audio(clip.path)), 40))
+    k = min(len(level), len(floor))
+    return not bool((level[:k] >= floor[:k]).any())
+
+
 def audio(path):
     h = digest(path)
     with reading(path) as fp, sf.SoundFile(fp) as f:
@@ -125,10 +163,14 @@ def decode(source, rate):
         require(f.frames * f.channels <= 160_000_000, "recording_too_long")
         x = f.read(dtype="float32", always_2d=True)
     require(digest(source.path) == source.sha and np.isfinite(x).all(), "input_changed")
+    frames = source.frames
+    if source.span:
+        frames = source.span
+        x = np.pad(x[:frames], ((0, max(0, frames - len(x))), (0, 0)))
     if rate != source.rate:
         g = math.gcd(rate, source.rate)
         x = resample_poly(x, rate // g, source.rate // g, window=("kaiser", 9.), axis=0)
-        x = x[:round(source.frames * rate / source.rate)]
+        x = x[:round(frames * rate / source.rate)]
     if source.channels == 1:
         x = np.repeat(x, 2, axis=1)
     return x
@@ -272,8 +314,10 @@ def collect(mix, folder):
             require(normalized(name) not in names, "ambiguous_stems")
             names.add(normalized(name))
             take = audio(p)
-            require(abs(take.seconds - master.seconds) <= 1 / min(take.rate, master.rate),
-                    "duration_mismatch")
+            gap = abs(take.seconds - master.seconds)
+            require(gap <= max(1 / min(take.rate, master.rate), LENGTH_TOLERANCE), "duration_mismatch")
+            if gap > 1 / min(take.rate, master.rate):
+                take = replace(take, span=round(master.seconds * take.rate))
             samples.append(take)
     require(samples and any(t.peak > .001 for t in samples), "no_instrumental_audio")
     routed, unused = _bind(samples, midi)

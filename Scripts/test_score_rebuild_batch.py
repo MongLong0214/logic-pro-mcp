@@ -38,6 +38,31 @@ class BatchTests(unittest.TestCase):
                 self.assertEqual(report["mixPeak"], pcm.max())
                 self.assertEqual(report["mixResidualPeak"], np.abs(pcm - bass - keys).max())
 
+    def test_float_pre_master_mix_may_exceed_full_scale_but_must_stay_additive(self):
+        import numpy as np
+        import soundfile as sf
+        from types import SimpleNamespace as Obj
+        from .score_rebuild.storage import Refuse
+
+        lines = [Obj(name=name, muted=False) for name in ("Bass", "Keys")]
+        bass = np.full((64, 2), .75)
+        for line in lines:
+            sf.write(self.root / (line.name + ".wav"), bass, 44100, subtype="FLOAT")
+        sf.write(self.root / "Mix.wav", bass * 2, 44100, subtype="FLOAT")
+        report = dict(failures=[])
+        batch.audit_mix(self.root, lines, report, headroom=False)
+        self.assertEqual((report["failures"], report["mixPeak"]), ([], 1.5))
+        report = dict(failures=[])
+        batch.audit_mix(self.root, lines, report)
+        self.assertEqual(report["failures"], ["mix_headroom"])
+        sf.write(self.root / "Keys.wav", bass, 44100, subtype="PCM_24")
+        with self.assertRaisesRegex(Refuse, "inconsistent_render_clock"):
+            batch.audit_mix(self.root, lines, dict(failures=[]), headroom=False)
+
+    def test_bounce_depths_name_the_logic_popup_values_and_file_formats(self):
+        from .score_rebuild import logic
+        self.assertEqual(logic.DEPTHS, {"24비트": ("PCM_24", 6), "32비트 부동소수": ("FLOAT", 8)})
+
     def test_mix_rejects_solo_clock_mismatch(self):
         import numpy as np
         import soundfile as sf

@@ -11,7 +11,7 @@ for part in song.parts:
     k=inventory.normalized(part.name)
     if k in have:
         shutil.copyfile(have[k],out/(part.name+'.mid'));print(part.name,part.role,'assisted',flush=True);continue
-    if part.clip is None or part.clip.rms<.001:
+    if part.clip is None or inventory.silent(part.clip,song.mix):
         print(part.name,part.role,'silent: no MIDI (muted by refine)',flush=True);continue
     eng=rhythm if part.role in UNPITCHED else polyphony
     notes,_=eng.transcribe(inventory.decode(part.clip,eng.RATE),part.role,[])
