@@ -298,3 +298,6 @@ vocabulary.
 ```sh
 python3 -B -m unittest discover -s Scripts -t . -p 'test_score_rebuild*.py'
 ```
+
+To rebuild a whole song into a scored Logic project in one command, see
+[song-rebuild-pipeline.md](song-rebuild-pipeline.md).

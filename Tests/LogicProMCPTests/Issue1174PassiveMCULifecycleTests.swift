@@ -158,7 +158,8 @@ private actor PassiveMCUProbe: Channel {
     await router.register(mcu)
     await router.register(ax)
     _ = await router.startAll()
-    let axWrite = await router.route(operation: "mixer.set_volume", params: ["index": "0", "volume": "0.7"])
+    // mixer.set_pan is AX-only; mixer.set_volume now tries MCU first (#1906).
+    let axWrite = await router.route(operation: "mixer.set_pan", params: ["index": "0", "pan": "0.2"])
     #expect(axWrite.isSuccess)
     #expect(await mcu.starts == 0)
     let first = await router.route(operation: "mixer.bank", params: ["direction": "right"])

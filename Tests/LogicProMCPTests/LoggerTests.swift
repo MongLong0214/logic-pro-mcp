@@ -134,15 +134,27 @@ enum LogTestConfiguration {
     static func capture(
         format: Log.Format? = nil,
         level: Log.Level? = nil,
+        onlyThisTask: Bool = false,
         during body: () async -> Void
     ) async -> [String] {
         await waitForSemaphore()
         defer { semaphore.signal() }
         let box = install(format: format, level: level)
         defer { restore(box.previous) }
-        await body()
-        return box.capture.snapshot()
+        guard onlyThisTask else {
+            await body()
+            return box.capture.snapshot()
+        }
+        // The sink is process-wide, so tests running in parallel log into it too. Log lines are
+        // emitted synchronously on the logging task, so a task-local token keeps only this body's.
+        let token = UUID()
+        let capture = box.capture
+        Log.output = { msg in if captureToken == token { capture.append(msg) } }
+        await $captureToken.withValue(token) { await body() }
+        return capture.snapshot()
     }
+
+    @TaskLocal static var captureToken: UUID?
 
     private struct PreviousConfiguration {
         let output: @Sendable (String) -> Void

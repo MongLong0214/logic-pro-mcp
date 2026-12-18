@@ -11,13 +11,17 @@ from . import midi, probe, proof
 from .storage import (check_dir, data, digest, key, private_dir, put_json, read_json, require)
 
 
+# Coordinator lane name passed to LPM_LOGIC_RUN; the song rebuild pipeline runs in its own lane.
+LANE = os.environ.get("LPM_LOGIC_LANE", "score-rebuild")
+
+
 def launch(folder, kind, attempt):
     """The parent waits for the coordinator, without holding the inner lease."""
     require(kind in ("arrangement", "balanced", "edits"), "bad_session")
     command = os.environ.get("LPM_LOGIC_RUN")
     require(sys.platform == "darwin" and command and os.path.isabs(command)
             and os.access(command, os.X_OK), "shared_coordinator_required")
-    proc = subprocess.run([command, "score-rebuild", "normal", "--", sys.executable, "-B", "-m",
+    proc = subprocess.run([command, LANE, "normal", "--", sys.executable, "-B", "-m",
                            "Scripts.score_rebuild.unattended", str(folder), kind, attempt], check=False)
     require(proc.returncode != 77, "system_events_unavailable")
     require(proc.returncode == 0, "native_session_incomplete")
@@ -28,7 +32,7 @@ def check_owner():
     lock = os.environ.get("LOGIC_LOCK")
     require(lock and os.path.isabs(lock), "shared_lock_required")
     fields = data(Path(lock + ".owner"), 4096).decode("utf-8").split()
-    require(fields[:3] == [str(os.getppid()), "score-rebuild", "normal"], "coordinator_changed")
+    require(fields[:3] == [str(os.getppid()), LANE, "normal"], "coordinator_changed")
     require(read_json(Path(exclusive.lock_path()))["pid"] == os.getpid(), "live_lock_lost")
 
 
@@ -212,11 +216,16 @@ def _work(s, folder, kind, score, path, hashes):
         s.create(s.src)
         if score.markers:
             locales.markers(s)
+            s.probe("after markers")
         locales.remove_empty(s)
+        s.probe("after remove_empty")
         saved_levels = exchange.install(s, targets)
+        s.probe("after exchange.install")
         layout = locales.assemble(s)
+        s.probe("after assemble")
         baseline = project_mutes(score, kind)
         s.set_mutes(baseline)
+        s.probe("after set_mutes")
         s.save_as(path, True)
         require(s.path == path and s.doc(s.project()) == path, "saved_path_changed")
         before = complete_export(s, "saved", baseline)
@@ -294,7 +303,7 @@ def one_session(folder, kind, attempt, *, monitor=None):
     from .storage import display
     require(display(title, 110) == title and title.endswith(" - Instrumental Rebuild v01"), "invalid_name")
     if kind == "edits":
-        score, _ = probe.design(score)
+        score, _ = probe.design(score, read_json(folder / "edit.json").get("lifted"))
         title = "Instrument Editing Study"
     hashes = proof.expected(folder, score)
     env = {}
