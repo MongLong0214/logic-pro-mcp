@@ -1017,8 +1017,13 @@ class Session(UI):
     def focus(self, lane):
         row, reg = self.mapping()[lane]
         w = self.project()
+        # AXPress first (no screen hit-test). Logic's focus radio can ignore AXPress (2026-12-18, Value stayed
+        # 0), so fall back to the coordinate click, which raises Logic's window first, and read back again.
         self.press(self.get(row, "RadioButton", "포커스 있음"), w)
         row, reg = self.mapping()[lane]
+        if self.v(self.get(row, "RadioButton", "포커스 있음"), "Value") != 1:
+            self.click(w, self.get(row, "RadioButton", "포커스 있음"))
+            row, reg = self.mapping()[lane]
         ensure(self.v(self.get(row, "RadioButton", "포커스 있음"), "Value") == 1, "focus " + lane)
         for name, (r, e) in self.mapping().items():
             if bool(self.v(e, "Selected")) != (lane == name):

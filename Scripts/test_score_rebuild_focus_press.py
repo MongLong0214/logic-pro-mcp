@@ -17,12 +17,16 @@ class Stub(logic.Session):
     def get(self, root, role, title):
         return (role, title)
 
+    press_works = True
+
     def press(self, e, w=None, act="AXPress"):
         self.calls.append(("press", e))
-        self.value = 1
+        if self.press_works:
+            self.value = 1
 
     def click(self, w, e):
         self.calls.append(("click", e))
+        self.value = 1
 
     def v(self, e, key):
         return self.value if key == "Value" else False
@@ -40,6 +44,19 @@ class TestFocusPress(unittest.TestCase):
             pass
         self.assertIn(("press", ("RadioButton", "포커스 있음")), ui.calls)
         self.assertNotIn(("click", ("RadioButton", "포커스 있음")), ui.calls)
+
+
+class TestFocusFallback(unittest.TestCase):
+    def test_click_fallback_when_press_does_not_toggle(self):
+        ui = Stub()
+        ui.press_works = False
+        try:
+            ui.focus("Keys")
+        except Exception:
+            pass
+        radio = ("RadioButton", "포커스 있음")
+        self.assertEqual([c for c in ui.calls if c[0] in ("press", "click")][:2], [("press", radio), ("click", radio)])
+        self.assertEqual(ui.value, 1)
 
 
 class TestPressSignature(unittest.TestCase):
