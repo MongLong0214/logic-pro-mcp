@@ -79,10 +79,21 @@ extension AccessibilityChannel {
         let railPath: [AXUIElement]
         let headers: [AXUIElement]
         let mixer: AXUIElement
-        let strips: [AXUIElement]
+        private(set) var strips: [AXUIElement]
         let path: [AXUIElement]
         let originalIndex: Int
         let originalFocus: AXUIElement
+        // A passive rail can keep focus while Logic replaces the newly selected strip.
+        // Capture the census before navigation, never from a post-write replacement.
+        private var settlingSelection = false
+        private var stripIdentities: [MemberIdentity?] = []
+
+        private func captureIdentitiesBeforeFirstWrite() {
+            guard let originalRailFocus, railPath.contains(where: { CFEqual($0, originalRailFocus) }),
+                  stripIdentities.isEmpty else { return }
+            stripIdentities = strips.map { MemberIdentity.strip($0, ax: logic.ax) }
+        }
+
         let transport: AXLogicProElements.ObservedTransportActivity
         let transportPaths: [[AXUIElement]]
         let viewport: [ViewportControl]
@@ -98,10 +109,115 @@ extension AccessibilityChannel {
         private let originalRailFocus: AXUIElement?
         private let originalHeaderFocus: OwnedTrackStackObservationNavigation.ReadFocusScope.PassiveHeaderReadFocus?
         private let retainedTrackBindings: [AXTrackBinding.Binding]?
-        private var lost = false
+        private var lost = false {
+            didSet { if lost, !oldValue { logRefusal("association_custody_lost") } }
+        }
         private var preparedPopulationFocusRestorationPending = false
         private var preparedPopulationFocusIsActive = false
-        private(set) var effects = SessionPopulationObservation.UIEffects()
+        private(set) var effects = SessionPopulationObservation.UIEffects() {
+            didSet {
+                if let reason = effects.reason, oldValue.reason == nil { logRefusal(reason) }
+            }
+        }
+        /// #1688: the association step now running and the rail's selected-header count when it
+        /// began, for the refusal diagnostic below.
+        private var diagnosticStep = "entry"
+        private var diagnosticSelectionBefore: Int?
+
+        private struct MemberIdentity: Equatable {
+            let role: String
+            let name: [UInt8]
+            let frame: CGRect
+
+            static func strip(_ element: AXUIElement, ax: AXHelpers.Runtime) -> MemberIdentity? {
+                guard let role = AXHelpers.getRole(element, runtime: ax),
+                      let frame = frame(element, ax: ax), !frame.isEmpty, !frame.isInfinite,
+                      frame.origin.x.isFinite, frame.origin.y.isFinite,
+                      frame.width.isFinite, frame.height.isFinite,
+                      case .success(.some(let name)) = AXPluginInstanceIdentity.stripNameResult(element, runtime: ax),
+                      !name.isEmpty else { return nil }
+                return .init(role: role, name: Array(name.utf8), frame: frame)
+            }
+
+            private static func frame(_ element: AXUIElement, ax: AXHelpers.Runtime) -> CGRect? {
+                guard let origin = AXHelpers.getPosition(element, runtime: ax),
+                      let size = AXHelpers.getSize(element, runtime: ax) else { return nil }
+                return CGRect(origin: origin, size: size)
+            }
+        }
+
+        private var retiredStrips: [(element: AXUIElement, index: Int)] = []
+
+        private func renewed(_ element: AXUIElement) -> AXUIElement {
+            guard let prior = retiredStrips.first(where: { CFEqual($0.element, element) }) else { return element }
+            return strips[prior.index]
+        }
+
+        // Admit only one changed handle, and only when the independent selected-child
+        // read identifies that exact replacement. Header custody remains strict.
+        private func adoptSelectedStrip(_ current: [AXUIElement]) {
+            guard settlingSelection, current.count == strips.count, stripIdentities.count == strips.count,
+                  let i = strips.indices.first(where: { !CFEqual(strips[$0], current[$0]) }),
+                  strips.indices.allSatisfy({ $0 == i || CFEqual(strips[$0], current[$0]) }),
+                  !current.contains(where: { CFEqual($0, strips[i]) }),
+                  !strips.contains(where: { CFEqual($0, current[i]) }),
+                  !retiredStrips.contains(where: { $0.index != i && CFEqual($0.element, current[i]) }),
+                  let expected = stripIdentities[i], MemberIdentity.strip(current[i], ax: logic.ax) == expected,
+                  case .observed(let child) = AXMixerStripBinding.selectedChildRead(of: mixer,
+                    census: current, runtime: logic.ax, permittingRead: {
+                        (try? SessionPopulationObservation.requireOwnedAcquisition()) != nil
+                    }), CFEqual(child, current[i]) else { return }
+            settlingSelection = false
+            retiredStrips.append((strips[i], i))
+            strips = current
+            expectedFocus = renewed(expectedFocus)
+            originalSelectedChild = originalSelectedChild.map(renewed)
+            expectedSelectedChild = expectedSelectedChild.map(renewed)
+            mixerSelectionByHeader = mixerSelectionByHeader.mapValues(renewed)
+        }
+
+        private func beginDiagnosticStep(_ step: String) {
+            diagnosticStep = step
+            diagnosticSelectionBefore = diagnosticSelectionCount()
+        }
+
+        // Diagnostics are optional, even during restoration. A previous AX read
+        // may have outlasted the acquisition, so renew before each sample.
+        private var maySampleDiagnostics: Bool {
+            !lost && (try? SessionPopulationObservation.requireOwnedAcquisition()) != nil
+        }
+
+        private func diagnosticSelectionCount() -> Int? {
+            var count = 0
+            for header in headers {
+                guard maySampleDiagnostics,
+                      let selected = AXValueExtractors.extractSelectedState(header, runtime: logic.ax) else { return nil }
+                if selected { count += 1 }
+            }
+            return count
+        }
+
+        /// #1688: one structured line per refusal or failed verification on the association
+        /// path, through the server log (stderr), never stdout. It carries only the reason code,
+        /// the step, the observed selected-header counts and the focused element's AX role
+        /// constant: no Logic UI text and no track names.
+        static func refusalDiagnosticLine(reason: String, step: String, selectionBefore: Int?,
+                                          selectionAfter: Int?, focusRole: String?) -> String {
+            "association_refusal reason=\(reason) step=\(step)"
+                + " selection_before=\(selectionBefore.map(String.init) ?? "unread")"
+                + " selection_after=\(selectionAfter.map(String.init) ?? "unread")"
+                + " focus_role=\(focusRole ?? "unread")"
+        }
+
+        private func logRefusal(_ reason: String) {
+            // The held focus, not a fresh application focus read: a diagnostic must not sample
+            // (and so take part in) a focus transition the refusal has just declined to wait for.
+            Log.info(Self.refusalDiagnosticLine(reason: reason, step: diagnosticStep,
+                selectionBefore: diagnosticSelectionBefore,
+                selectionAfter: diagnosticStep == "entry" ? nil : diagnosticSelectionCount(),
+                focusRole: maySampleDiagnostics ? AXHelpers.getRole(expectedFocus, runtime: logic.ax) : nil),
+                subsystem: "ax")
+        }
 
         var hasPreparedPopulationFocusToRestore: Bool {
             preparedPopulationFocusRestorationPending
@@ -225,6 +341,11 @@ extension AccessibilityChannel {
                 checking: { try SessionPopulationObservation.requireOwnedAcquisition() }))?.lookup else { return nil }
             return mixer
         }
+
+        /// #1688: the association's own share of an extended deadline, after the two
+        /// rechecks. It is the short transport tier (25 s): the measured 35-track association
+        /// completed inside it, and the per-challenge collection end still stops early.
+        static let associationAllowance: Duration = .seconds(DeadlineClass.short.seconds)
 
         private static func exclusiveIndex(_ headers: [AXUIElement], ax: AXHelpers.Runtime) -> Int? {
             let values = headers.map { AXValueExtractors.extractSelectedState($0, runtime: ax) }
@@ -481,6 +602,7 @@ extension AccessibilityChannel {
                         Log.info("Held Mixer census refused: unreadable_roles=\(current.unreadableChildren), expected_count=\(strips.count), observed_count=\(current.strips.count)", subsystem: "ax")
                         return false
                     }
+                    if !Self.same(strips, current.strips) { adoptSelectedStrip(current.strips) }
                     guard Self.same(strips, current.strips) else {
                         let missing = strips.indices.filter { index in
                             !current.strips.contains { CFEqual(strips[index], $0) }
@@ -2006,12 +2128,14 @@ extension AccessibilityChannel {
                             stoppingWhen stop: @Sendable () -> Bool,
                             requiresNonStackHeader: Bool = false,
                             requestedMixerCandidates: [AXUIElement] = []) async -> Bool {
+            beginDiagnosticStep(index == originalIndex ? "inverse_rail_write" : "rail_write")
             if !railSelectionProvenNoEffect {
                 guard AXHelpers.isAttributeSettable(rail, kAXSelectedChildrenAttribute as String,
                     runtime: logic.ax) == true else { return false }
             }
-            guard !lost, !stop(), (try? SessionPopulationObservation.requireOwnedAcquisition()) != nil,
-                  let beforeViewport = await selectionEntryViewport(
+            guard !lost, !stop(), (try? SessionPopulationObservation.requireOwnedAcquisition()) != nil else { return false }
+            captureIdentitiesBeforeFirstWrite()
+            guard let beforeViewport = await selectionEntryViewport(
                     referenceIsCurrent: referenceIsCurrent, stoppingWhen: stop),
                   Self.sameViewport(beforeViewport, expectedViewport),
                   permitsRead(), !stop(),
@@ -2041,8 +2165,12 @@ extension AccessibilityChannel {
             // scoped ownership AFTER them, with no further AX read before write.
             effects.navigationPerformed = true; effects.restoration = "not_restored"
             if !effects.attempted.contains("track_selection") { effects.attempted.append("track_selection") }
-            let precedingFocus = expectedFocus
-            let precedingSelectedChild = expectedSelectedChild
+            // Logic may re-create the preceding strip during this write; compare its live element.
+            let heldPrecedingFocus = expectedFocus, heldPrecedingSelectedChild = expectedSelectedChild
+            var precedingFocus: AXUIElement { renewed(heldPrecedingFocus) }
+            var precedingSelectedChild: AXUIElement? { heldPrecedingSelectedChild.map(renewed) }
+            settlingSelection = true
+            defer { settlingSelection = false }
             let accepted = AXHelpers.setAttribute(rail, kAXSelectedChildrenAttribute as String, [headers[index]] as CFArray, runtime: logic.ax)
             for attempt in 0...Self.selectionSettlementDelays.count {
                 guard owned() else { return false }
@@ -2147,9 +2275,15 @@ extension AccessibilityChannel {
                 }
             }
             guard accepted, !lost else { return false }
+            settlingSelection = false
             railSelectionProvenNoEffect = true
             return await selectThroughHeldMixer(index, referenceIsCurrent: referenceIsCurrent,
                 stoppingWhen: stop, requestedCandidates: requestedMixerCandidates)
+        }
+
+        private func canExploreFromSelectedHeader() -> Bool {
+            let stack = AXValueExtractors.extractTrackStackState(from: headers[expectedIndex], runtime: logic.ax)
+            return stack.isStackHeader == false || stack.collapsed == true
         }
 
         /// Logic 13 can acknowledge the exact rail setter without moving its
@@ -2159,7 +2293,11 @@ extension AccessibilityChannel {
                                             referenceIsCurrent: @Sendable () async -> Bool,
                                             stoppingWhen stop: @Sendable () -> Bool,
                                             requestedCandidates: [AXUIElement]) async -> Bool {
-            guard let precedingChild = expectedSelectedChild,
+            beginDiagnosticStep(index == originalIndex ? "inverse_mixer_fallback" : "mixer_fallback")
+            // The very first rail write may have been a no-op on an expanded
+            // parent. Returning to the original selection is never exploration.
+            guard index == originalIndex || canExploreFromSelectedHeader(),
+                  let precedingChild = expectedSelectedChild,
                   AXHelpers.isAttributeSettable(mixer, kAXSelectedChildrenAttribute as String,
                     runtime: logic.ax) == true else { return false }
             var candidates: [AXUIElement] = []
@@ -2178,7 +2316,8 @@ extension AccessibilityChannel {
             let claimed = mixerSelectionByHeader.filter { $0.key != index }.map(\.value)
             strips.filter({ strip in !claimed.contains(where: { CFEqual($0, strip) }) }).forEach(appendUnique)
             strips.forEach(appendUnique)
-            guard let candidate = candidates.first else { return false }
+            guard let heldCandidate = candidates.first else { return false }
+            var candidate: AXUIElement { renewed(heldCandidate) }
             // Preserve both existing callback bookends, but run the former
             // action-boundary callback before the final native custody proof.
             guard !stop(), await referenceIsCurrent(),
@@ -2194,6 +2333,8 @@ extension AccessibilityChannel {
             // no stale capability or callback observation can cross this write.
             effects.navigationPerformed = true; effects.restoration = "not_restored"
             if !effects.attempted.contains("mixer_selection") { effects.attempted.append("mixer_selection") }
+            settlingSelection = true
+            defer { settlingSelection = false }
             let accepted = AXHelpers.setAttribute(mixer, kAXSelectedChildrenAttribute as String,
                 [candidate] as CFArray, runtime: logic.ax)
             for attempt in 0...Self.selectionSettlementDelays.count {
@@ -2299,6 +2440,7 @@ extension AccessibilityChannel {
         /// A newer viewport, replacement control/path or scope loss ends cleanup authority.
         private func restoreViewport(referenceIsCurrent: @Sendable () async -> Bool,
                                      stoppingWhen stop: @Sendable () -> Bool) async -> Bool {
+            beginDiagnosticStep("viewport_restore")
             guard let current = await selectionEntryViewport(
                 referenceIsCurrent: referenceIsCurrent, stoppingWhen: stop),
                 Self.sameViewport(current, expectedViewport) else { return false }
@@ -2338,6 +2480,7 @@ extension AccessibilityChannel {
         private func restoreOriginalFocus(referenceIsCurrent: @Sendable () async -> Bool,
                                           stoppingWhen stop: @Sendable () -> Bool,
                                           fenceUnobservedPreparation: Bool = false) async -> Bool {
+            beginDiagnosticStep("focus_restore")
             guard expectedIndex == originalIndex,
                   fenceUnobservedPreparation || !CFEqual(expectedFocus, originalFocus),
                   !stop(), await referenceIsCurrent() else { return false }
@@ -2740,7 +2883,7 @@ extension AccessibilityChannel {
             case .unverified:
                 effects.reason = "association_selection_unverified"; return []
             }
-            let originalAssociationStrip = originalSelectedChild ?? originalFocus
+            var originalAssociationStrip: AXUIElement { originalSelectedChild ?? originalFocus }
             // The retained source must not fall behind optional peer discovery
             // when the existing collection reserve ends. Priority changes only
             // order: every challenge retains full census and inverse custody.
@@ -2750,14 +2893,26 @@ extension AccessibilityChannel {
             // and final fresh population still need that same deadline. This is
             // not an extension or a guarantee that a busy host will restore.
             let collectionEnd: ContinuousClock.Instant?
-            if allHeldHeaders, let deadline = OperationTraceContext.current?.deadline {
+            if allHeldHeaders, let context = OperationTraceContext.current, var deadline = context.deadline {
                 let start = collectionNow()
-                let remaining = start.duration(to: deadline)
                 // Use the initial fresh population's observed cost, not just a
                 // fraction of the deadline. With insufficient recheck time,
                 // preserve the initial snapshot without starting UI navigation.
                 let reserve = max(.zero, populationReadDuration) * 2
-                guard remaining > reserve else { return [] }
+                // #1688: the work ahead is proportional to the read just measured (T): two
+                // rechecks of T plus the association itself. Ask once for exactly that, i.e.
+                // read start + T x (1 + 2 rechecks) + allowance, since now = read start + T.
+                // The context caps it; past the cap the deadline stays and the guard refuses.
+                if populationReadDuration > .zero {
+                    _ = context.extendDeadlineOnce(to: start.advanced(by: reserve + Self.associationAllowance))
+                    deadline = context.deadline ?? deadline
+                }
+                let remaining = start.duration(to: deadline)
+                guard remaining > reserve else {
+                    beginDiagnosticStep("deadline_budget")
+                    logRefusal("association_deadline_insufficient")
+                    return []
+                }
                 // An actual measured reserve already bounds the available
                 // work. Keep the conservative fraction only without a sample;
                 // do not truncate otherwise qualified original-header pairs.
@@ -2820,6 +2975,10 @@ extension AccessibilityChannel {
                 // ownership after its deciding viewport reads and immediately
                 // before the action. Do not repeat that census here.
                 guard await referenceIsCurrent(), !stop() else { restored = false; break }
+                // A Mixer probe into an expanded stack can scroll the rail while
+                // leaving both selections on the parent. End optional discovery
+                // before that probe so the original inverse still owns the viewport.
+                if allHeldHeaders, railSelectionProvenNoEffect, !canExploreFromSelectedHeader() { break }
                 let precedingStrip = associationStrip
                 let advanced = await select(challenge, referenceIsCurrent: referenceIsCurrent, stoppingWhen: stop,
                     requiresNonStackHeader: !allHeldHeaders,
@@ -2827,12 +2986,12 @@ extension AccessibilityChannel {
                 let challengeStrip = associationStrip
                 if allHeldHeaders {
                     guard advanced else { selectionsVerified = false; break }
-                    if !CFEqual(challengeStrip, precedingStrip) {
+                    if !CFEqual(challengeStrip, renewed(precedingStrip)) {
                         // The exclusive header and a changed Mixer relationship
                         // are renewed together under full held census
                         // custody. Intermediate proofs need no inverse action.
                         observed.append((challenge, challengeStrip))
-                    } else if !CFEqual(precedingStrip, originalAssociationStrip) {
+                    } else if !CFEqual(renewed(precedingStrip), originalAssociationStrip) {
                         // An unchanged relationship is not alias evidence. Challenge that
                         // header again from the original strip; if it still does
                         // not change strip, leave just this association unknown.
@@ -2914,7 +3073,7 @@ extension AccessibilityChannel {
                     let headerWasOriginal = expectedIndex == originalIndex
                     let returned = await select(originalIndex, referenceIsCurrent: referenceIsCurrent, stoppingWhen: stop)
                     if returned, !headerWasOriginal, CFEqual(associationStrip, originalAssociationStrip),
-                       !CFEqual(precedingStrip, originalAssociationStrip) { originalPairVerified = true }
+                       !CFEqual(renewed(precedingStrip), originalAssociationStrip) { originalPairVerified = true }
                     restored = returned && observationFocusIsRestored() && selectedChildRestored()
                 } else { restored = false }
                 if !restored, !lost, expectedIndex == originalIndex {
@@ -2971,7 +3130,7 @@ extension AccessibilityChannel {
                 Pair(track: retainedTrackBindings?[index]
                         ?? .init(window: window, header: headers[index], document: document, runtime: logic,
                             observedHeaders: publicationHeaders),
-                     strip: .init(window: window, mixer: mixer, strip: strip, document: document),
+                     strip: .init(window: window, mixer: mixer, strip: renewed(strip), document: document),
                      source: originalSelectedChild == nil ? "held_exclusive_selection_focus" : "held_exclusive_selection_selected_child")
             }
             // Constructing a binding reads its native header shape. Renew this

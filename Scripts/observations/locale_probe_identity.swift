@@ -46,6 +46,7 @@ struct LogicProbeIdentity: Equatable {
             actual = URL(fileURLWithPath: document, isDirectory: true)
         } else {
             guard let url = URL(string: document), url.isFileURL, url.query == nil, url.fragment == nil,
+                  url.user == nil, url.password == nil, url.port == nil,
                   ["", "localhost"].contains(url.host ?? "") else { return false }
             actual = url
         }
@@ -157,10 +158,18 @@ struct LogicProbeIdentity: Equatable {
         return FileManager.default.fileExists(atPath: expected.path, isDirectory: &isDirectory) && isDirectory.boolValue
     }
 
+    static func windowReadFailure(_ status: AXError) -> String {
+        status == .apiDisabled
+            ? "Accessibility access is disabled for the probe"
+            : "Cannot inspect the open project"
+    }
+
     static func fixtureWindow(in app: AXUIElement) -> AXUIElement {
         var raw: CFTypeRef?
-        guard AXUIElementCopyAttributeValue(app, kAXWindowsAttribute as CFString, &raw) == .success,
-              let windows = raw as? [AXUIElement] else { refuse("Cannot inspect the open project") }
+        let status = AXUIElementCopyAttributeValue(app, kAXWindowsAttribute as CFString, &raw)
+        guard status == .success, let windows = raw as? [AXUIElement] else {
+            refuse(windowReadFailure(status))
+        }
         let projects = windows.filter(isFixture)
         guard projects.count == 1, let window = projects.first else {
             refuse("Expected the configured fixture document")

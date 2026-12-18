@@ -331,7 +331,8 @@ extension AccessibilityChannel {
     /// An owner-bound observation must enumerate the exact workspace its uniqueness check retained.
     static func enumerateRegionItems(
         in window: AXUIElement, content: AXUIElement, requiringCompleteTraversal: Bool,
-        requiringWholePage: Bool = false, runtime: AXLogicProElements.Runtime
+        requiringWholePage: Bool = false, eventRows: EventListReadbackCollector.CensusRows? = nil,
+        runtime: AXLogicProElements.Runtime
     ) -> Result<RegionEnumerationResult, RegionEnumerationError> {
         // #1728 review: a population claim reads the rail with the status-preserving reader bound
         // to this window. The best-effort reader drops a row whose role read failed (a collapsed
@@ -339,7 +340,9 @@ extension AccessibilityChannel {
         var railIncomplete = false
         let headers: [AXUIElement]
         if requiringCompleteTraversal {
-            if case .read(let rows) = AXLogicProElements.allTrackHeadersVerifiedRead(in: window, runtime: runtime) {
+            if case .read(let rows) = AXLogicProElements.allTrackHeadersVerifiedRead(
+                in: window, runtime: runtime, eventRows: eventRows
+            ) {
                 headers = rows
             } else {
                 railIncomplete = true
@@ -526,6 +529,15 @@ extension AccessibilityChannel {
         }
     }
 
+    // NSNumber also bridges numeric zero and one to Bool. Only an AX Boolean proves selection.
+    static func regionSelectionFlag(_ item: AXUIElement, runtime: AXHelpers.Runtime) -> Bool? {
+        let read: Result<NSNumber?, AXHelpers.AXStatusError> = AXHelpers.getAttributeResult(
+            item, kAXSelectedAttribute, runtime: runtime
+        )
+        guard case .success(.some(let flag)) = read, CFGetTypeID(flag) == CFBooleanGetTypeID() else { return nil }
+        return flag.boolValue
+    }
+
     /// The selected regions with the exact elements whose `AXSelected` read said so, from one read.
     static func selectedRegionEntries(
         from result: RegionEnumerationResult,
@@ -533,25 +545,17 @@ extension AccessibilityChannel {
     ) -> [(item: AXUIElement, identity: SelectedRegionEventListReader.RegionIdentity)]? {
         var selected: [(item: AXUIElement, identity: SelectedRegionEventListReader.RegionIdentity)] = []
         for entry in result.regions {
-            let read: Result<NSNumber?, AXHelpers.AXStatusError> = AXHelpers.getAttributeResult(
-                entry.item, kAXSelectedAttribute, runtime: runtime
-            )
-            switch read {
-            case .success(.some(let flag)) where flag == 1:
-                selected.append((entry.item, .init(
-                    name: entry.info.name,
-                    trackIndex: entry.info.trackIndex,
-                    startBar: entry.info.startBar,
-                    endBar: entry.info.endBar,
-                    // The editable display name remains useful for inventory search,
-                    // but cannot supply the type of a selected MIDI target.
-                    kind: classifyRegionKind(name: "", help: entry.info.rawHelp ?? "")
-                )))
-            case .success(.some(let flag)) where flag == 0:
-                continue
-            default:
-                return nil
-            }
+            guard let flag = regionSelectionFlag(entry.item, runtime: runtime) else { return nil }
+            guard flag else { continue }
+            selected.append((entry.item, .init(
+                name: entry.info.name,
+                trackIndex: entry.info.trackIndex,
+                startBar: entry.info.startBar,
+                endBar: entry.info.endBar,
+                // The editable display name remains useful for inventory search,
+                // but cannot supply the type of a selected MIDI target.
+                kind: classifyRegionKind(name: "", help: entry.info.rawHelp ?? "")
+            )))
         }
         return selected
     }

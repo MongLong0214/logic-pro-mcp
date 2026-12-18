@@ -102,7 +102,7 @@ struct QualificationLiveGateVerdictTests {
         }
         let verdicts = QualificationLiveGateVerdict.verdicts(
             results: results, requested: OperationRegistry.specs, fixture: nil)
-        #expect(OperationRegistry.specs.count == 147)
+        #expect(OperationRegistry.specs.count == 150)
         #expect(verdicts.count == OperationRegistry.specs.count)
         #expect(Set(verdicts.map(\.operationID)).count == verdicts.count)
         #expect(Set(verdicts.map(\.operationID)) == Set(OperationRegistry.specs.map(\.id.rawValue)))
@@ -246,6 +246,16 @@ struct QualificationLiveGateVerdictTests {
         let evaluation = QualificationLiveGateVerdict.evaluate(
             spec: Self.spec(.systemHealth), result: result, fixture: nil)
         #expect(evaluation.verdict == .notQualified(.readbackNotIndependent))
+    }
+
+    @Test func organizeShapeNeverReceivesIndependentCredit() throws {
+        let id = OperationID.projectOrganizePlan
+        let result = Self.read(id)
+        #expect(result.status == .protocolSmoke)
+        let evaluation = QualificationLiveGateVerdict.evaluate(spec: Self.spec(id), result: result, fixture: nil)
+        #expect(evaluation.verdict == .notQualified(.semanticValidatorUnavailable))
+        let list = try QualificationNotQualifiedListFile.load()
+        #expect(list.entries.first { $0.operation == id.rawValue }?.reason == "semantic_validator_unavailable")
     }
 
     @Test func protocolSmokeAndValidatorUnavailableNeverCountAsExercised() throws {

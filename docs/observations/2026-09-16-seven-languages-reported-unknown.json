@@ -35,7 +35,7 @@
       "used_for": "the File menu title, and the row the whole table is built from. TWO rows have the English `File`; this one says `Ablage` in German and `StrTabBtnLabel|||File` says `Datei`. The German this product measured off a running Logic in #876 is `Ablage`, so the live reading and Apple's own key namespace pick the same row without consulting each other",
       "binding": {
         "kind": "code",
-        "path": "Sources/LogicProMCP/Accessibility/AXLogicProElements+Menu.swift"
+        "path": "Sources/LogicProMCP/Accessibility/AXLocalePolicy.swift"
       }
     },
     {
@@ -44,7 +44,7 @@
       "used_for": "the Edit menu title, second of the three the locale table compares",
       "binding": {
         "kind": "code",
-        "path": "Sources/LogicProMCP/Accessibility/AXLogicProElements+Menu.swift"
+        "path": "Sources/LogicProMCP/Accessibility/AXLocalePolicy.swift"
       }
     },
     {
@@ -53,7 +53,7 @@
       "used_for": "the Track menu title. Resolving by VALUE alone had picked a ControllerAssignments dialog label whose ten values happen to agree; the answer was right and the row meant something else, which `used_for` could not have defended",
       "binding": {
         "kind": "code",
-        "path": "Sources/LogicProMCP/Accessibility/AXLogicProElements+Menu.swift"
+        "path": "Sources/LogicProMCP/Accessibility/AXLocalePolicy.swift"
       }
     }
   ],

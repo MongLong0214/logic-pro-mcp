@@ -1069,9 +1069,9 @@ try:
     nav = (HERE.parent / "Scripts/observations/nav-census.py")
     src = nav.read_text(encoding="utf-8")
     old = 'ok, release = live_lock.take(f"nav-census {args.locale}")'
-    assert src.count(old) == 1 and src.count("return _drive(args, plan)") == 1
+    assert src.count(old) == 1 and src.count("return _run_navigation_plan(args, plan)") == 1
     (shadow / "Scripts/observations/nav-census.py").write_text(
-        src.replace(old, "ok, release = True, lambda: None").replace("return _drive(args, plan)", "return 99"), encoding="utf-8")
+        src.replace(old, "ok, release = True, lambda: None").replace("return _run_navigation_plan(args, plan)", "return 99"), encoding="utf-8")
     rc, out = tool(shadow, sys.executable, at(shadow, "nav-census.py"), "ja-JP", "--compare")
     case("MUTANT: nav-census.py without the lock goes on to drive Logic", rc == 99, (rc, out))
     lab = HERE.parent / "Scripts/observations/label-census.py"
@@ -1232,8 +1232,11 @@ case("the script's last line is the PASS line and it exits 0", rc == 0 and out[-
 # The final line is the unattended caller's only diagnostic. Never pass through arbitrary probe output.
 probe = "REFUSED: census failed (2) -- is Logic Pro running? "
 children = "Cannot read the accessibility children"
+disabled = "Accessibility access is disabled for the probe"
 for step, code, message, expected in (
         ("census", 2, probe + children, children),
+        ("census", 2, probe + disabled, disabled),
+        ("census", 2, probe + disabled + " PrivateProject", None),
         ("census", 2, probe + "Cannot establish the menu inventory", "Cannot establish the menu inventory"),
         ("census", 2, probe + children + " PrivateProject", None),
         ("census", 2, probe + children + "\nPrivateProject", None),

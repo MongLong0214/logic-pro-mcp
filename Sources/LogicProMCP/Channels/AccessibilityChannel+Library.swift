@@ -106,8 +106,7 @@ extension AccessibilityChannel {
         guard let appRoot = AXLogicProElements.appRoot(runtime: runtime) else {
             return .error("Logic Pro is not running")
         }
-        // 2. Find focused plugin window (heuristic: has AXPopUpButton with "Preset"/"기본" value)
-        guard let pluginWin = PluginInspector.findFocusedPluginWindowAX(in: appRoot, runtime: runtime.ax) else {
+        guard let target = PluginInspector.focusedSettingPopup(in: appRoot, runtime: runtime.ax) else {
             return .error(HonestContract.encodeStateC(
                 error: .pluginWindowUnavailable,
                 hint: pluginWindowUnavailableHint,
@@ -123,18 +122,26 @@ extension AccessibilityChannel {
                 ]
             ))
         }
-        // 3. Locate Setting popup
-        guard let popup = PluginInspector.findSettingPopupAX(in: pluginWin, runtime: runtime.ax) else {
-            return .error("Setting popup not found in plugin window")
-        }
         // 4. Open the menu — AX-only ladder (ADR-001: no CGEvent last-resort).
         //    AXShowMenu is the canonical popup action per NSAccessibility; AXPress
         //    is the secondary. T0 verdict (v0.6) said raw AXPress was unreliable,
         //    so AXShowMenu leads; if neither surfaces the AXMenu within the settle
         //    window the scan fails closed rather than reaching a coordinate click.
+        let app = AXUIElementSendable(appRoot)
+        let window = AXUIElementSendable(target.window)
+        let popup = AXUIElementSendable(target.popup)
+        let ax = runtime.ax
+        @Sendable func currentMenus() -> [AXUIElement]? {
+            guard let current = PluginInspector.focusedSettingPopup(in: app.element, runtime: ax),
+                  CFEqual(current.window, window.element), CFEqual(current.popup, popup.element) else { return nil }
+            return PluginInspector.settingMenus(in: app.element, popup: popup.element, runtime: ax)
+        }
         var menu: AXUIElement?
         let axOpenActions = [kAXShowMenuAction, kAXPressAction]
         for action in axOpenActions {
+            guard currentMenus()?.isEmpty == true else {
+                return .error("The focused plug-in or its Setting popup changed before the menu opened.")
+            }
             // Fire the action but IGNORE its return code, then poll the AX tree
             // for the actually-open AXMenu. On real Logic 12.3 the Setting
             // AXPopUpButton returns a NON-ZERO AX status even when the action
@@ -143,9 +150,12 @@ extension AccessibilityChannel {
             // performAction return therefore fails closed on a menu that is in
             // fact open. Honest-contract: trust the OBSERVED state, not the
             // unreliable return code — fire, settle, then observe.
-            _ = AXHelpers.performAction(popup, action, runtime: runtime.ax)
+            _ = AXHelpers.performAction(target.popup, action, runtime: runtime.ax)
             try? await Task.sleep(nanoseconds: 350_000_000)
-            if let found = PluginInspector.findOpenSettingMenuAX(in: appRoot, runtime: runtime.ax) {
+            guard let observed = currentMenus(), observed.count <= 1 else {
+                return .error("Setting menu ownership changed while opening.")
+            }
+            if let found = observed.first {
                 menu = found
                 break
             }
@@ -159,15 +169,26 @@ extension AccessibilityChannel {
             return .error("Setting menu did not appear after AXShowMenu/AXPress (or already dismissed)")
         }
         // 6. Build live probe + walk
-        let probe = PluginInspector.liveMenuProbe(rootMenu: menu, settleMs: settleMs, runtime: runtime.ax)
+        let rootMenu = AXUIElementSendable(menu)
+        @Sendable func ownsMenu() -> Bool {
+            guard let menus = currentMenus(), menus.count == 1, let only = menus.first else { return false }
+            return CFEqual(only, rootMenu.element)
+        }
+        defer {
+            if ownsMenu() { _ = AXHelpers.performAction(menu, kAXCancelAction as String, runtime: ax) }
+        }
+        guard AXHelpers.getChildren(menu, runtime: ax).count >= 5 else {
+            return .error("Setting menu did not expose enough entries.")
+        }
+        let probe = PluginInspector.liveMenuProbe(
+            rootMenu: menu, ownsMenu: ownsMenu, settleMs: settleMs, runtime: ax)
         let scanStart = Date()
         do {
             let (root, cycleCount) = try await PluginInspector.enumerateMenuTree(
                 probe: probe, maxDepth: maxPluginMenuDepth, settleMs: settleMs
             )
             let durationMs = Int(Date().timeIntervalSince(scanStart) * 1000)
-            // 7. Dismiss menu
-            _ = AXUIElementPerformAction(menu, kAXCancelAction as CFString)
+            guard ownsMenu() else { throw PluginError.focusLost }
             // 8. Compute counts
             let counts = AccessibilityChannel.countNodes(root)
             // 9. Build minimal cache (no persistence in this minimal handler)
@@ -196,7 +217,6 @@ extension AccessibilityChannel {
             }
             return .success(s)
         } catch PluginError.menuMutated {
-            _ = AXUIElementPerformAction(menu, kAXCancelAction as CFString)
             return .error("Plugin menu mutated mid-scan; aborted")
         } catch PluginError.focusLost {
             return .error("Logic Pro lost focus mid-scan")

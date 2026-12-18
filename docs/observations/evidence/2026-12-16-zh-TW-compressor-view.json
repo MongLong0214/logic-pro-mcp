@@ -1,0 +1,21 @@
+{
+  "host": {
+    "app": "Logic Pro",
+    "version": "13.0",
+    "build": "7801",
+    "locale": "zh-TW",
+    "os": "macOS 26.3 (25D125)"
+  },
+  "census": [
+    {"role": "AXMenuButton", "description": "顯示方式", "path": "AXWindow[Compressor]/AXMenuButton", "surface": "plugin.window"},
+    {"role": "AXMenuItem", "title": "控制", "path": "AXWindow[Compressor]/AXMenuButton/AXMenu/AXMenuItem", "surface": "plugin.window"},
+    {"role": "AXMenuItem", "title": "編輯程式", "path": "AXWindow[Compressor]/AXMenuButton/AXMenu/AXMenuItem", "surface": "plugin.window"}
+  ],
+  "parameter_read_state": "C",
+  "view_menus": [
+    ["控制", "編輯程式", "", "50%", "75%", "100%", "125%", "150%", "175%", "200%", "", "100%"],
+    ["控制", "編輯程式", ""]
+  ],
+  "editor_closed": true,
+  "view_restored": true
+}

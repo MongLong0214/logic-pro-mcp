@@ -73,6 +73,11 @@
       "detail": "only the unknown-parameter zero-write probe ran; strict-param validation rejects it before the handler is looked up, so the handler never ran; needs a selected MIDI region with off-grid notes; Event List positions are the readback (recipe, DESIGN 6a)"
     },
     {
+      "operation": "edit.read_chords",
+      "reason": "unknown_param_probe_only",
+      "detail": "only the unknown-parameter zero-write probe ran; strict-param validation rejects it before the handler is looked up, so the handler never ran; needs a fixture with chords on the Chord Track and an independent readback (#1588)"
+    },
+    {
       "operation": "edit.redo",
       "reason": "recipe_refused",
       "detail": "Logic 13 re-mints the track_ref of a track whose rename is undone, and redo is staged by undoing a rename first (measured on the selected track in the live gate: phase_b.stage_undo_readback: track identity changed), so the cycle cannot prove it undid its own edit on the same track and withholds the history step"
@@ -101,6 +106,11 @@
       "operation": "edit.undo",
       "reason": "recipe_refused",
       "detail": "Logic 13 re-mints the track_ref of a track whose rename is undone (measured: row 0 trk_2B6A... before, trk_EF72... after undo, the name reads the original again), so the cycle cannot prove it undid its own edit on the same track and withholds the inverse (phase_b.readback: track identity changed)"
+    },
+    {
+      "operation": "edit.write_chord",
+      "reason": "unknown_param_probe_only",
+      "detail": "only the unknown-parameter zero-write probe ran; strict-param validation rejects it before the handler is looked up, so the handler never ran; needs a fixture chord write + delete recipe with independent Chord Track readback (#1588)"
     },
     {
       "operation": "midi.create_virtual_port",
@@ -426,6 +436,11 @@
       "operation": "project.open",
       "reason": "unknown_param_probe_only",
       "detail": "only the unknown-parameter zero-write probe ran; strict-param validation rejects it before the handler is looked up, so the handler never ran; needs a fixture project file and a host window census (DESIGN 6a)"
+    },
+    {
+      "operation": "project.organize_plan",
+      "reason": "semantic_validator_unavailable",
+      "detail": "the response shape supports protocol smoke testing only. The track population, active references and replayed move order need independent verification (#1688)."
     },
     {
       "operation": "project.plan_session_repair",

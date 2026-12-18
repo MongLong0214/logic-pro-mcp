@@ -18,7 +18,7 @@ import Foundation
 enum PluginInsertMenuCanon {
     static let measuredRootCategories: Set<String> = [
         "Amps and Pedals", "Delay", "Distortion", "Dynamics", "EQ", "Filter", "Imaging",
-        "Metering", "Modulation", "Multi Effects", "Pitch", "Reverb", "Specialized", "Utility",
+        "Metering", "Modulation", "Multi Effects", "Pitch", "Reverb", "Specialized", AXLocalePolicy.pluginMenuUtility.canonical,
     ]
 
     static let measuredPluginNames: Set<String> = [

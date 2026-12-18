@@ -1,0 +1,244 @@
+@preconcurrency import ApplicationServices
+import Foundation
+import Testing
+@testable import LogicProMCP
+
+/// #1688 live L1Org35bInner (ko-KR, 35 tracks, focus on the Tracks rail): selecting
+/// header 4 made Logic re-create the AX element of Mixer strip 4. The count stayed 40, but the
+/// held census compared element identity, declared the population moved, lost custody and never
+/// put the user's selection back. A strip is the same strip when its stable identity (role,
+/// name field, frame in the Mixer) at the same index is unchanged; anything else still refuses.
+@Suite("Issue1688 re-created strip identity", .serialized)
+struct Issue1688RecreatedStripIdentityTests {
+    typealias Fixture = Issue965HeldSelectionAssociationTests.Fixture
+    private static let trackCount = 6
+
+    private struct Outcome {
+        let pairs: Int
+        let effects: SessionPopulationObservation.UIEffects
+        let headerSelection: [Bool?]
+        let mixerSelection: [AXUIElement]
+        let focus: AXUIElement?
+    }
+
+    private static func railFocusedFixture(trackCount: Int = trackCount) throws -> Fixture {
+        let f = try Fixture(trackCount: trackCount)
+        for (index, strip) in f.strips.enumerated() {
+            f.builder.setFrame(strip, x: CGFloat(index) * 100, y: 50, width: 100, height: 300)
+        }
+        f.selectionKeepsPassiveRailFocus = true
+        f.builder.setAttribute(f.app, kAXFocusedUIElementAttribute as String, f.rail)
+        f.builder.setAttribute(f.mixer, kAXSelectedChildrenAttribute as String, [f.strips[1]])
+        f.builder.setAttributeSettable(f.rail, kAXValueAttribute as String, false)
+        let rail = f.rail
+        f.routingReadResult = { element, attribute in
+            if CFEqual(element, rail), [kAXValueAttribute, kAXSelectedTextAttribute,
+                kAXNumberOfCharactersAttribute, kAXInsertionPointLineNumberAttribute]
+                .map({ $0 as String }).contains(attribute) {
+                return .failure(.init(raw: AXError.noValue.rawValue))
+            }
+            return nil
+        }
+        return f
+    }
+
+    /// Logic's re-creation: a new element (and new name field) takes strip `index`'s place at
+    /// the same frame; the old element no longer exposes its name.
+    private static func recreate(_ f: Fixture, strip index: Int, id: Int, name: String) {
+        let old = f.recreatedStrips[index] ?? f.strips[index]
+        let fresh = f.builder.element(id), field = f.builder.element(id + 1)
+        f.builder.setRole(fresh, kAXLayoutItemRole as String)
+        f.builder.setAttribute(fresh, kAXNumberOfCharactersAttribute as String, 0)
+        f.builder.setAttribute(fresh, kAXInsertionPointLineNumberAttribute as String, 0)
+        f.builder.setRole(field, kAXTextFieldRole as String)
+        f.builder.setAttribute(field, kAXDescriptionAttribute as String, "Name")
+        f.builder.setAttribute(field, kAXValueAttribute as String, name)
+        f.builder.setChildren(fresh, [field])
+        f.builder.setFrame(fresh, x: CGFloat(index) * 100, y: 50, width: 100, height: 300)
+        f.builder.setChildren(old, [])
+        var children = f.builder.makeAXRuntime().children(f.mixer)
+        children[index] = fresh
+        f.builder.setChildren(f.mixer, children)
+        f.recreatedStrips[index] = fresh
+    }
+
+    private static func associate(_ f: Fixture) async throws -> Outcome {
+        let gate = LogicMutationGate()
+        let claim = try #require(gate.tryAcquire(operation: "logic_project.inspect_session"))
+        defer { gate.release(claim) }
+        let context = OperationTraceContext(mutationGateAcquired: true, ownsGate: { gate.stillOwns(claim) })
+        let (pairs, effects) = try await OperationTraceContext.$current.withValue(context) {
+            let association = try #require(AccessibilityChannel.HeldSelectionAssociation(window: f.window,
+                logic: f.logic(), expectedProject: nil, requiresProjectReference: false,
+                allowsSelectedChildRailEntry: true))
+            let pairs = await association.observe(referenceIsCurrent: { true }, stoppingWhen: { false },
+                                                  allHeldHeaders: true)
+            return (pairs.count, association.effects)
+        }
+        let selected = f.builder.attributeValue(f.mixer, kAXSelectedChildrenAttribute as String) as? [AXUIElement] ?? []
+        let focus = f.builder.attributeValue(f.app, kAXFocusedUIElementAttribute as String)
+        return Outcome(pairs: pairs, effects: effects,
+            headerSelection: f.headers.map { f.builder.attributeValue($0, kAXSelectedAttribute as String) as? Bool },
+            mixerSelection: selected, focus: focus.map { $0 as! AXUIElement })
+    }
+
+    private static var originalHeaderSelection: [Bool?] {
+        [true] + Array(repeating: false, count: trackCount - 1)
+    }
+
+    /// The live defect: selecting strip 4 replaces its element with the same name and frame.
+    /// The association completes and the user's selection is put back.
+    @Test func aStripRecreatedWithTheSameIdentityKeepsCustodyAndRestores() async throws {
+        let f = try Self.railFocusedFixture()
+        let name = f.builder.attributeValue(f.builder.element(f.nameFieldID(4)), kAXValueAttribute as String) as? String
+        f.routingSelection = { index in
+            if index == 4, f.recreatedStrips[4] == nil {
+                Self.recreate(f, strip: 4, id: 1_994_000, name: name ?? "")
+            }
+        }
+        let outcome = try await Self.associate(f)
+        #expect(f.recreatedStrips[4] != nil, "the replacement happened")
+        #expect(outcome.pairs == Self.trackCount, "\(outcome.effects)")
+        #expect(outcome.effects.reason == nil)
+        #expect(outcome.effects.restoration == "restored")
+        #expect(outcome.headerSelection == Self.originalHeaderSelection)
+        #expect(outcome.mixerSelection.count == 1 && CFEqual(outcome.mixerSelection[0], f.strips[1]))
+        let focus = try #require(outcome.focus)
+        #expect(CFEqual(focus, f.rail))
+    }
+
+    /// A different track at index 4 (same count, same frame, another name) is a moved
+    /// population and still refuses.
+    @Test func aDifferentTrackIdentityAtTheSameIndexStillRefuses() async throws {
+        let f = try Self.railFocusedFixture()
+        f.routingSelection = { index in
+            if index == 4, f.recreatedStrips[4] == nil {
+                Self.recreate(f, strip: 4, id: 1_994_000, name: "Another Track")
+            }
+        }
+        let outcome = try await Self.associate(f)
+        #expect(f.recreatedStrips[4] != nil, "the replacement happened")
+        #expect(outcome.pairs == 0)
+        #expect(outcome.effects.reason != nil)
+        #expect(outcome.effects.restoration != "restored" || outcome.headerSelection == Self.originalHeaderSelection,
+                "restored is reported only with the original selection read back")
+    }
+
+    /// The inverse write itself makes Logic re-create the originally selected strip. The
+    /// restored selection is proven only by re-resolving that strip by its stable identity.
+    @Test func restorationIsVerifiedThroughTheReResolvedOriginalStrip() async throws {
+        let f = try Self.railFocusedFixture()
+        let name = f.builder.attributeValue(f.builder.element(f.nameFieldID(1)), kAXValueAttribute as String) as? String
+        f.routingSelection = { index in
+            if index == 0, f.selections.count > 1, f.recreatedStrips[1] == nil {
+                Self.recreate(f, strip: 1, id: 1_994_100, name: name ?? "")
+            }
+        }
+        let outcome = try await Self.associate(f)
+        let fresh = try #require(f.recreatedStrips[1], "the inverse re-created the original strip")
+        #expect(outcome.effects.reason == nil, "\(outcome.effects)")
+        #expect(outcome.effects.restoration == "restored")
+        #expect(outcome.headerSelection == Self.originalHeaderSelection)
+        #expect(outcome.mixerSelection.count == 1 && CFEqual(outcome.mixerSelection[0], fresh))
+        let focus = try #require(outcome.focus)
+        #expect(CFEqual(focus, f.rail))
+    }
+
+    @Test func anUnselectedReplacementWithMatchingNameAndFrameStillRefuses() async throws {
+        let f = try Self.railFocusedFixture()
+        f.routingSelection = { index in
+            if index == 4, f.recreatedStrips[5] == nil {
+                Self.recreate(f, strip: 5, id: 1_994_200, name: "Duplicate")
+            }
+        }
+        let result = try await Self.associate(f)
+        #expect(f.recreatedStrips[5] != nil)
+        #expect(result.pairs == 0)
+        #expect(result.effects.reason != nil)
+    }
+
+    @Test(arguments: ["frame", "second", "role"])
+    func selectedReplacementRejectsOtherChanges(_ change: String) async throws {
+        let f = try Self.railFocusedFixture()
+        f.routingSelection = { index in
+            guard index == 4, f.recreatedStrips[4] == nil else { return }
+            Self.recreate(f, strip: 4, id: 1_994_300, name: "Duplicate")
+            guard let fresh = f.recreatedStrips[4] else { return }
+            switch change {
+            case "frame": f.builder.setFrame(fresh, x: 401, y: 50, width: 100, height: 300)
+            case "role": f.builder.setRole(fresh, kAXGroupRole as String)
+            default: Self.recreate(f, strip: 5, id: 1_994_400, name: "Duplicate")
+            }
+        }
+        let result = try await Self.associate(f)
+        #expect(f.recreatedStrips[4] != nil)
+        #expect(result.pairs == 0)
+        #expect(result.effects.reason != nil)
+    }
+
+    @Test(arguments: [1, 2])
+    func firstMixerFallbackPreservesSelectedStack(disclosure: Int) async throws {
+        let f = try Self.railFocusedFixture(trackCount: 4)
+        f.fault = "no_op"
+        let triangle = f.builder.element(1_995_151)
+        f.builder.setRole(triangle, kAXDisclosureTriangleRole as String)
+        f.builder.setAttribute(triangle, kAXValueAttribute as String, NSNumber(value: disclosure))
+        f.builder.setChildren(triangle, [])
+        f.builder.setChildren(f.headers[0], [triangle])
+        f.builder.setAttributeSettable(f.mixer, kAXSelectedChildrenAttribute as String, true)
+        f.mixerSelection = { _ in false }
+        let result = try await Self.associate(f)
+        #expect(f.mixerSelectionWrites.isEmpty)
+        #expect(result.pairs == 0)
+        #expect(result.headerSelection == [true, false, false, false])
+        #expect(result.mixerSelection.count == 1 && CFEqual(result.mixerSelection[0], f.strips[1]))
+    }
+
+    @Test(arguments: [0, 1, 2])
+    func mixerFallbackStopsBeforeProbingStackMembers(disclosure: Int) async throws {
+        let f = try Self.railFocusedFixture(trackCount: 4)
+        f.fault = "no_op"
+        let triangle = f.builder.element(1_995_150)
+        f.builder.setRole(triangle, kAXDisclosureTriangleRole as String)
+        f.builder.setAttribute(triangle, kAXValueAttribute as String, NSNumber(value: disclosure))
+        f.builder.setChildren(triangle, [])
+        f.builder.setChildren(f.headers[1], [triangle])
+        f.builder.setAttributeSettable(f.mixer, kAXSelectedChildrenAttribute as String, true)
+        f.mixerSelection = { candidate in
+            guard let slot = f.strips.firstIndex(where: { CFEqual($0, candidate) }) else { return false }
+            let index = [1, 0, 2, 3][slot]
+            for (i, header) in f.headers.enumerated() {
+                f.builder.setAttribute(header, kAXSelectedAttribute as String, i == index)
+            }
+            f.builder.setAttribute(f.mixer, kAXSelectedChildrenAttribute as String, [candidate])
+            return true
+        }
+        let result = try await Self.associate(f)
+        let count = disclosure == 0 ? 4 : 2
+        #expect(f.mixerSelectionWrites.count == count)
+        #expect(result.pairs == count)
+        #expect(result.headerSelection == [true, false, false, false])
+        #expect(result.mixerSelection.count == 1 && CFEqual(result.mixerSelection[0], f.strips[1]))
+        #expect(result.effects.restoration == "restored")
+    }
+
+    @Test func mixerFallbackRenewsTheChosenStripAndItsInverse() async throws {
+        let f = try Self.railFocusedFixture(trackCount: 2)
+        f.fault = "no_op"
+        f.builder.setAttributeSettable(f.mixer, kAXSelectedChildrenAttribute as String, true)
+        f.mixerSelection = { candidate in
+            guard let slot = f.strips.firstIndex(where: { CFEqual($0, candidate) }) else { return false }
+            Self.recreate(f, strip: slot, id: 1_995_000 + slot * 2, name: "Duplicate")
+            for (i, header) in f.headers.enumerated() {
+                f.builder.setAttribute(header, kAXSelectedAttribute as String, i == 1 - slot)
+            }
+            f.builder.setAttribute(f.mixer, kAXSelectedChildrenAttribute as String, [f.recreatedStrips[slot]!])
+            return true
+        }
+        let result = try await Self.associate(f)
+        #expect(result.pairs == 2, "\(result.effects)")
+        #expect(result.headerSelection == [true, false])
+        #expect(result.effects.restoration == "restored")
+        #expect(f.mixerSelectionWrites.count == 2)
+    }
+}

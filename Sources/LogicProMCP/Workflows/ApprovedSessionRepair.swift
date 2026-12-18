@@ -541,7 +541,7 @@ final class ApprovedSessionRepair: @unchecked Sendable {
               desired.map({ reading.assignment == $0 || supportsCapturedSendDirection(before: reading.assignment, after: $0)
                 || capturedBusChange })
                 ?? (intent.isRemoval && reading.assignment == .stereoOutput),
-              reading.sendNonRoutingChecks == ["Post Fader"] || reading.sendNonRoutingChecks == ["포스트 페이더"],
+              AXLocalePolicy.isOnlyPostFader(reading.sendNonRoutingChecks),
               let control = reading.sendControl, control.ordinal == ordinal,
               let slots = source.channelStrips[row].sendSlots, slots.count == 2,
               slots.filter({ $0.state == .observedEmpty }).count == 1,
@@ -1376,7 +1376,7 @@ final class ApprovedSessionRepair: @unchecked Sendable {
               let prior = outputPair, source.original.matches(prior.strip),
               source.originalTrack.matches(prior.track), source.pair.track.matches(task.pair.track),
               removed.checkedDestination == task.before,
-              removed.nonRoutingChecks == ["Post Fader"] || removed.nonRoutingChecks == ["포스트 페이더"],
+              AXLocalePolicy.isOnlyPostFader(removed.nonRoutingChecks),
               task.footprint.contains(removed.before), removed.before.ordinal == task.ordinal,
               source.permits(runtime: source.pair.track.runtime),
               removed.permits(runtime: source.pair.track.runtime) else { return false }
@@ -1772,7 +1772,7 @@ final class ApprovedSessionRepair: @unchecked Sendable {
                     // in its own popup at this exact renewed native control.
                     stage = "deciding_send_before_state"
                     guard before.footprint == slots,
-                          before.nonRoutingChecks == ["Post Fader"] || before.nonRoutingChecks == ["포스트 페이더"],
+                          AXLocalePolicy.isOnlyPostFader(before.nonRoutingChecks),
                           sourceCurrent() else { return nil }
                     finalControl = current
                 } else {
@@ -1786,7 +1786,7 @@ final class ApprovedSessionRepair: @unchecked Sendable {
                     }
                     stage = "renewed_checked_send"
                     guard read.assignment == expected, read.sendControl?.matches(current) == true,
-                          read.sendNonRoutingChecks == ["Post Fader"] || read.sendNonRoutingChecks == ["포스트 페이더"],
+                          AXLocalePolicy.isOnlyPostFader(read.sendNonRoutingChecks),
                           let final = AXLogicProElements.assignedSendMenuControl(in: pair.strip.strip,
                             ordinal: task.ordinal, runtime: runtime.ax), current.matches(final),
                           AXLogicProElements.sendSlotObservations(in: pair.strip.strip, runtime: runtime.ax) == slots,
@@ -1832,7 +1832,7 @@ final class ApprovedSessionRepair: @unchecked Sendable {
         }
         guard read.result.isSuccess, read.assignment == task.before,
               read.sendControl?.matches(current) == true,
-              read.sendNonRoutingChecks == ["Post Fader"] || read.sendNonRoutingChecks == ["포스트 페이더"],
+              AXLocalePolicy.isOnlyPostFader(read.sendNonRoutingChecks),
               let final = AXLogicProElements.assignedSendMenuControl(in: pair.strip.strip,
                 ordinal: task.ordinal, runtime: pair.track.runtime.ax), current.matches(final),
               AXLogicProElements.sendSlotObservations(in: pair.strip.strip,
@@ -3906,7 +3906,7 @@ final class ApprovedSessionRepair: @unchecked Sendable {
               receipt["popup_menu_state"] as? String == "closed",
               receipt["focus_restoration"] as? String == "restored",
               read.assignment == task.before, read.sendControl?.matches(task.control) == true,
-              read.sendNonRoutingChecks == ["Post Fader"] || read.sendNonRoutingChecks == ["포스트 페이더"],
+              AXLocalePolicy.isOnlyPostFader(read.sendNonRoutingChecks),
               await current() else { return refused(read) }
         let outcome = SagaOutcome(idempotencyKey: plan.idempotencyKey, state: .completed, complete: true,
             journal: [], stateHistory: [.validated, .running, .completed], preflightIssues: [])

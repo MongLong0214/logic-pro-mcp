@@ -8,6 +8,7 @@ import Testing
         var activated = 0
         var optionKPosts = 0
         var typed: [String] = []
+        var postedUnits = 0
         var closePresses = 0
         var searchWrites = 0
         var ownsGate = true
@@ -26,6 +27,8 @@ import Testing
         windowInitiallyOpen: Bool = false,
         uiLocale: String? = "en-US",
         frontmost: Bool = true,
+        loseFocusDuringTyping: Bool = false,
+        armedLearn: Bool = false,
         closeSucceeds: Bool = true,
         loseOwnershipAfterTyping: Bool = false,
         titleReadFails: Bool = false,
@@ -171,11 +174,43 @@ import Testing
                 )
                 return true
             },
-            typeText: { text in
+            typeText: { text, permitsKey in
+                for _ in text.utf16 {
+                    guard permitsKey() else { return false }
+                    probe.postedUnits += 1
+                    if loseFocusDuringTyping {
+                        builder.setAttribute(search, kAXFocusedAttribute as String, false)
+                    }
+                }
                 probe.typed.append(text)
                 if echoQuery { builder.setAttribute(command, kAXValueAttribute as String, text + rowSuffix) }
                 builder.setAttribute(search, kAXValueAttribute as String, text)
-                builder.setChildren(window, [search, header, command, assignment])
+                if armedLearn {
+                    let outline = builder.element(20), row = builder.element(21), learn = builder.element(22)
+                    let nameCell = builder.element(23), valueCell = builder.element(24), group = builder.element(25)
+                    builder.setRole(outline, kAXOutlineRole as String)
+                    builder.setRole(row, kAXRowRole as String)
+                    builder.setRole(group, kAXGroupRole as String)
+                    builder.setRole(header, kAXButtonRole as String)
+                    builder.setAttribute(header, kAXSubroleAttribute as String, "AXSortButton")
+                    builder.setAttribute(header, kAXTitleAttribute as String, "Control Surface")
+                    builder.setRole(command, kAXStaticTextRole as String)
+                    builder.setRole(learn, kAXCheckBoxRole as String)
+                    builder.setAttribute(learn, kAXTitleAttribute as String, "Learn New Assignment")
+                    builder.setAttribute(learn, kAXEnabledAttribute as String, true)
+                    builder.setAttribute(learn, kAXValueAttribute as String, 1)
+                    builder.setAttribute(outline, kAXSelectedRowsAttribute as String, [row])
+                    builder.setRole(nameCell, kAXCellRole as String)
+                    builder.setRole(valueCell, kAXCellRole as String)
+                    builder.setChildren(nameCell, [command])
+                    builder.setChildren(valueCell, [assignment])
+                    builder.setChildren(row, [nameCell, valueCell])
+                    builder.setChildren(group, [header])
+                    builder.setChildren(outline, [row, group])
+                    builder.setChildren(window, [search, outline, learn])
+                } else {
+                    builder.setChildren(window, [search, header, command, assignment])
+                }
                 if loseOwnershipAfterTyping { probe.ownsGate = false }
                 return true
             },
@@ -385,15 +420,34 @@ import Testing
         #expect(fixture.probe.closePresses == 0)
     }
 
-    @Test func missingPositiveFocusProofPostsNoQueryAndClosesOwnedWindow() throws {
-        let fixture = fixture(frontmost: false)
+    @Test func failedActivationCannotPostOptionK() async throws {
+        let f = fixture(frontmost: false)
         let entry = try #require(MIDIKeyCommandBindingCatalog.entries.first)
+        let result = await MIDIKeyCommandCheckSession.learn(entry: entry, runtime: f.runtime) { _, _ in
+            Issue.record("Unexpected MIDI send")
+        }
+        #expect(result == .failed(stage: "open_key_commands", cleanupConfirmed: true, writeAttempted: false))
+        #expect(f.probe.optionKPosts == 0)
+        #expect(f.probe.typed.isEmpty)
+        #expect(f.probe.closePresses == 0)
+    }
 
-        let outcome = MIDIKeyCommandCheckSession.inspect(entries: [entry], runtime: fixture.runtime)
+    @Test func losingSearchFocusStopsTheNextKey() throws {
+        let f = fixture(loseFocusDuringTyping: true)
+        let entry = try #require(MIDIKeyCommandBindingCatalog.entries.first)
+        let outcome = MIDIKeyCommandCheckSession.inspect(entries: [entry], runtime: f.runtime)
+        #expect(outcome == .failed(stage: "search_type", cleanupConfirmed: true))
+        #expect(f.probe.postedUnits == 1)
+    }
 
-        #expect(outcome == .failed(stage: "search_focus", cleanupConfirmed: true))
-        #expect(fixture.probe.typed.isEmpty)
-        #expect(fixture.probe.closePresses == 1)
+    @Test func alreadyArmedLearnLeavesTheWindowOpen() async throws {
+        let f = fixture(armedLearn: true, matchingAssignment: "")
+        let entry = try #require(MIDIKeyCommandBindingCatalog.entries.first)
+        let outcome = await MIDIKeyCommandCheckSession.learn(entry: entry, runtime: f.runtime) { _, _ in
+            Issue.record("Unexpected MIDI send")
+        }
+        #expect(outcome == .failed(stage: "learn_unavailable", cleanupConfirmed: false, writeAttempted: false))
+        #expect(f.probe.closePresses == 0)
     }
 
     @Test func failedCloseCannotPublishAnInspection() throws {
