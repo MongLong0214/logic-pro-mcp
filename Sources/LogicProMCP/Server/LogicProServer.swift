@@ -369,7 +369,7 @@ actor LogicProServer {
     private let portManager: MIDIPortManager
     private let manualValidationStore: ManualValidationStore
 
-    // Channel instances (8 channels — PRD §4.1, plus the #1906 OSC surface)
+    // Channel instances (8 channels, the OSC surface included)
     private let coreMIDIChannel: CoreMIDIChannel
     private let mcuChannel: MCUChannel
     private let keyCommandsChannel: MIDIKeyCommandsChannel
