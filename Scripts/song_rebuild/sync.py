@@ -46,6 +46,7 @@ FILES = [
     ('pipeline', 'snapshot.py', 'snapshot.py', []),
     ('pipeline', 'ownercheck.py', 'ownercheck.py', []),
     ('pipeline', 'frontwatch.py', 'frontwatch.py', []),
+    ('pipeline', 'diag_at.py', 'diag_at.py', []),
     ('pipeline', 'templates_live.py', 'templates_live.py', []),
     ('pipeline', 'live_op.py', 'live_op.py', [
         (r"LOG=Path\.home\(\)/'[^']*/logic-run\.log'", "LOG=Path(os.environ.get('LPM_COORD_DIR','.'))/'logic-run.log'"),

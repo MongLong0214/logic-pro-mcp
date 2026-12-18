@@ -53,9 +53,9 @@ for i in range(8):
           r=type('R',(),dict(returncode=rc,stdout=outp))
           if rc==99:time.sleep(60);continue
           if r.returncode==0:break
-          busy=('attempt ' not in r.stdout) or any(x in r.stdout for x in ('live_lane_busy','host_busy','idle deadline','input resumed','pre-existing window','system foreground unavailable'))
-          focus='Logic lost focus' in r.stdout and 'original verified, copy closed True' in r.stdout and not focus_retried
-          if not(busy or focus):raise SystemExit(f'live_fx failed rc={r.returncode}')
+          # One live try (CTO 12-18 STOP): only a refusal before any attempt started (no 'attempt ' line) waits and re-queues.
+          if 'attempt ' in r.stdout:raise SystemExit(f'live_fx failed rc={r.returncode}')
+          busy=True;focus=False
           focus_retried=focus_retried or focus
           print('host busy, retry in 120 s',flush=True);time.sleep(120)
       else:raise SystemExit('host busy for 2 h')

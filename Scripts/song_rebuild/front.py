@@ -5,16 +5,15 @@ from Scripts.score_rebuild import unattended,logic
 from Scripts.score_rebuild.storage import require
 def launch(folder,kind,attempt):
     import lane_wait
-    for i in range(60):
-        if os.environ.get('LPM_FAKE_HOST')!='1':lane_wait.wait()
-        import live_op
-        rc,_=live_op.run(f'front {kind} {Path(folder).name[:12]}',[sys.executable,'-B',str(Path(__file__).resolve()),'lease',str(folder),kind,attempt],folder)
-        if rc==0:return
-        time.sleep(60)
-    require(False,'native_session_incomplete')
+    # ONE try (CTO 12-18 STOP: no automatic live retries); a failure ends the run and is diagnosed before any rerun.
+    if os.environ.get('LPM_FAKE_HOST')!='1':lane_wait.wait()
+    import live_op
+    rc,_=live_op.run(f'front {kind} {Path(folder).name[:12]}',[sys.executable,'-B',str(Path(__file__).resolve()),'lease',str(folder),kind,attempt],folder)
+    require(rc==0,'native_session_incomplete')
 unattended.launch=launch
 if __name__=='__main__':
     if sys.argv[1]=='lease':
+        import diag_at;diag_at.install()  # diagnostics only: log windows on 'no longer the owned foreground window'
         # LPM_FAKE_HOST=1 (wrapper dry run): same path, but the session module is fake_session and no lock is held.
         FAKE=os.environ.get('LPM_FAKE_HOST')=='1'
         lock=Path(os.environ.get('LOGIC_LOCK','/nonexistent')+'.owner');start=time.monotonic()
