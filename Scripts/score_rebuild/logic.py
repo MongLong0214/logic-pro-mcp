@@ -761,8 +761,38 @@ class UI:
             if i:
                 root = self.get(root, "Menu", depth=1)
             root = self.get(root, "MenuItem" if i else "MenuBarItem", title, depth=1)
-        ensure(self.v(root, "Enabled"), "disabled " + path[-1])
+        if not self.v(root, "Enabled"):
+            self.settle(root)
+        ensure(self.v(root, "Enabled"), "menu_disabled " + path[-1])
         self.press(root, None if global_action else self.project())
+
+    def editing(self):
+        # True when Logic's keyboard focus is an inline text editor (or unreadable, as an open rename field reads).
+        answer = self.ax.value(self.ax.app, "AXFocusedUIElement")
+        if answer.get("status") or not answer.get("value"):
+            return True
+        role = self.ax.value(answer["value"], "AXRole")
+        return role.get("status") != 0 or role.get("value") in ("AXTextField", "AXTextArea")
+
+    def settle(self, item, timeout=3.0):
+        # 2026-12-18 (export-diag-1749.json): after marker creation Logic left an inline rename field open,
+        # which disables every project-level File command while Save stays enabled. Commit it with Return,
+        # cancel with Escape only if still editing, then wait for the menu item to enable.
+        for code in ("36", "53"):
+            if not self.editing():
+                break
+            ensure(keyboard_id() == "com.apple.keylayout.ABC", "ABC input source required")
+            automate(
+                'tell application "System Events" to tell process "Logic Pro"\n'
+                f' if unix id is not {self.pid} then error "process lost"\n'
+                ' if not frontmost then error "focus lost"\n'
+                f" key code {code}\nend tell"
+            )
+            end = time.time() + timeout
+            while time.time() < end:
+                if self.v(item, "Enabled"):
+                    return
+                time.sleep(0.1)
 
     def popup(self, w, e, val):
         if self.v(e, "Value") == val:
