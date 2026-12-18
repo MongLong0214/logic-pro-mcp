@@ -7,7 +7,10 @@ import Testing
 
 /// AX readback that obeys the #1906 write contract: the first read of a track's fader (the
 /// pre-read) differs from the target, so the write proceeds; later reads (the post-read) return
-/// the target. `readSelectedTrack` likewise names another track first, then `selectedTrack`.
+/// the target. With `sent` set, the selected track follows the MCU bytes the channel sent, as
+/// Logic's does: it starts at `originalSelection`, bank presses move the window, and a Select
+/// press on strip s selects `bank * 8 + s + stripOffset` (a non-zero offset is a stale bank).
+/// Without `sent`, `readSelectedTrack` names another track first, then `selectedTrack`.
 final class WriteFollowingAXReadback: @unchecked Sendable {
     private let lock = NSLock()
     private var volumeReads: [Int: Int] = [:]
@@ -15,14 +18,31 @@ final class WriteFollowingAXReadback: @unchecked Sendable {
     private let volumes: [Int: Double]
     private let selectedTrack: Int?
     private let post: PostRead
+    private let originalSelection: Int
+    private let stripOffset: Int
+    private var sentStorage: (@Sendable () async -> [[UInt8]])?
+    /// AX selections, each applied after the first `at` sent messages; Logic shows that track's window.
+    private var forced: [(at: Int, track: Int)] = []
 
     /// What the read after the send returns: the target, nil (AX cannot read), or a fixed value.
     enum PostRead: Sendable { case target, unreadable, value(Double) }
 
-    init(volumes: [Int: Double] = [:], selectedTrack: Int? = nil, post: PostRead = .target) {
+    init(
+        volumes: [Int: Double] = [:], selectedTrack: Int? = nil, post: PostRead = .target,
+        originalSelection: Int = 5, stripOffset: Int = 0,
+        sent: (@Sendable () async -> [[UInt8]])? = nil
+    ) {
         self.volumes = volumes
         self.selectedTrack = selectedTrack
         self.post = post
+        self.originalSelection = originalSelection
+        self.stripOffset = stripOffset
+        self.sentStorage = sent
+    }
+
+    var sent: (@Sendable () async -> [[UInt8]])? {
+        get { lock.withLock { sentStorage } }
+        set { lock.withLock { sentStorage = newValue } }
     }
 
     var readback: MCUChannel.AXReadback {
@@ -39,10 +59,39 @@ final class WriteFollowingAXReadback: @unchecked Sendable {
             },
             readPan: { _ in nil },
             readSelectedTrack: {
+                if let sent = self.sent { return self.replaySelection(await sent()) }
                 guard let target = self.selectedTrack else { return nil }
                 return self.nextSelectRead() == 1 ? target + 1000 : target
+            },
+            selectTrack: self.sent == nil ? nil : { @Sendable (track: Int) async -> Bool in
+                guard let sent = self.sent else { return false }
+                let count = await sent().count
+                self.lock.withLock { self.forced.append((at: count, track: track)) }
+                return true
             }
         )
+    }
+
+    private func replaySelection(_ bytes: [[UInt8]]) -> Int {
+        var bank = 0
+        var selected = originalSelection
+        let forced = lock.withLock { self.forced }
+        for (index, message) in bytes.enumerated() {
+            for force in forced where force.at == index { selected = force.track; bank = force.track / 8 }
+            guard message.count == 3, message[0] == 0x90, message[2] > 0 else { continue }
+            switch message[1] {
+            case MCUProtocol.ButtonFunction.bankRight.rawValue: bank += 1
+            case MCUProtocol.ButtonFunction.bankLeft.rawValue: bank = max(0, bank - 1)
+            case 0x18...0x1F:
+                let strip = Int(message[1]) - 0x18
+                // A press that lands back on the original strip is the restore, not a probe.
+                let landed = bank * 8 + strip
+                selected = landed == originalSelection ? landed : landed + stripOffset
+            default: break
+            }
+        }
+        for force in forced where force.at >= bytes.count { selected = force.track; bank = force.track / 8 }
+        return selected
     }
 
     private func nextVolumeRead(_ track: Int) -> Int {
@@ -63,7 +112,7 @@ final class WriteFollowingAXReadback: @unchecked Sendable {
     let cache = StateCache()
     let channel = MCUChannel(
         transport: transport, cache: cache,
-        axReadback: WriteFollowingAXReadback(volumes: [0: 0.7]).readback
+        axReadback: WriteFollowingAXReadback(volumes: [0: 0.7], sent: { await transport.sentBytes }).readback
     )
 
     let result = await channel.execute(
@@ -75,7 +124,7 @@ final class WriteFollowingAXReadback: @unchecked Sendable {
     // Verify PitchBend was sent
     let sent = await transport.sentBytes
     #expect(!sent.isEmpty)
-    #expect(sent[0][0] == 0xE0) // PitchBend ch0
+    #expect(sent.contains { $0.first == 0xE0 }) // PitchBend ch0 (after the #1906 Select probe)
 }
 
 /// Windows of eight distinct six-character names each, for `LCDBankSurface`'s bank model: every
@@ -90,12 +139,15 @@ private func distinctBankWindows(_ count: Int) -> [String] {
 /// A channel on a surface that banks the way Logic 12.3 does, with the upper row already drawn.
 private func makeBankingChannel(
     windows: Int,
-    axReadback: MCUChannel.AXReadback? = nil
+    axReadback: MCUChannel.AXReadback? = nil,
+    following: WriteFollowingAXReadback? = nil
 ) async -> (channel: MCUChannel, surface: LCDBankSurface) {
     let rows = distinctBankWindows(windows)
     let surface = LCDBankSurface(response: .windows(rows))
+    following?.sent = { await surface.sentBytes }
     let channel = MCUChannel(
-        transport: surface, cache: StateCache(), axReadback: axReadback, sleep: CountingSleeper().closure
+        transport: surface, cache: StateCache(), axReadback: following?.readback ?? axReadback,
+        sleep: CountingSleeper().closure
     )
     await surface.attach(channel: channel)
     await surface.seedUpperRow(rows[0])
@@ -104,7 +156,7 @@ private func makeBankingChannel(
 
 @Test func testMCUBankingAtomic() async {
     let (channel, surface) = await makeBankingChannel(
-        windows: 2, axReadback: WriteFollowingAXReadback(volumes: [12: 0.5]).readback
+        windows: 2, following: WriteFollowingAXReadback(volumes: [12: 0.5])
     )
 
     // Track 12 → needs banking (bank 1, strip 4)
@@ -114,20 +166,24 @@ private func makeBankingChannel(
     )
     #expect(result.isSuccess)
 
-    // Verify banking sequence: bankRight → fader → bankLeft (restore)
+    // Verify banking sequence: bankRight → Select probe on strip 4 (#1906 strip binding) →
+    // fader → bankLeft (restore), then the original selection (track 5) is selected again.
     let sent = await surface.sentBytes
-    #expect(sent == [
+    #expect(Array(sent.prefix(7)) == [
         MCUProtocol.encodeButton(.bankRight, on: true),
         MCUProtocol.encodeButton(.bankRight, on: false),
+        MCUProtocol.encodeButton(.select, strip: 4, on: true),
+        MCUProtocol.encodeButton(.select, strip: 4, on: false),
         MCUProtocol.encodeFader(track: 4, value: 0.5),
         MCUProtocol.encodeButton(.bankLeft, on: true),
         MCUProtocol.encodeButton(.bankLeft, on: false),
     ])
+    #expect(sent.contains(MCUProtocol.encodeButton(.select, strip: 5, on: true)))
 }
 
 @Test func testMCUBankingQueueDuringBank() async {
     let (channel, _) = await makeBankingChannel(
-        windows: 2, axReadback: WriteFollowingAXReadback(volumes: [12: 0.5, 0: 0.8]).readback
+        windows: 2, following: WriteFollowingAXReadback(volumes: [12: 0.5, 0: 0.8])
     )
 
     // Fire two commands that need different banks concurrently

@@ -9,7 +9,7 @@ import Foundation
     let cache = StateCache()
     let channel = MCUChannel(
         transport: transport, cache: cache,
-        axReadback: WriteFollowingAXReadback(volumes: [2: 0.75]).readback
+        axReadback: WriteFollowingAXReadback(volumes: [2: 0.75], sent: { await transport.sentBytes }).readback
     )
     await cache.updateChannelStrips((0..<8).map { ChannelStripState(trackIndex: $0) })
 
@@ -19,7 +19,8 @@ import Foundation
 
     let sent = await transport.sentBytes
     #expect(!sent.isEmpty)
-    #expect(sent[0][0] == 0xE2) // PitchBend ch2
+    // #1906: a Select probe binds the strip first, so the fader is not the first message.
+    #expect(sent.contains { $0.first == 0xE2 }) // PitchBend ch2
 
     // Simulate feedback from Logic Pro
     let feedbackValue: UInt16 = UInt16(0.75 * 16383)
@@ -152,7 +153,7 @@ import Foundation
     let cache = StateCache()
     let channel = MCUChannel(
         transport: transport, cache: cache,
-        axReadback: WriteFollowingAXReadback(volumes: Dictionary(uniqueKeysWithValues: (0..<8).map { ($0, 0.5) })).readback
+        axReadback: WriteFollowingAXReadback(volumes: Dictionary(uniqueKeysWithValues: (0..<8).map { ($0, 0.5) }), sent: { await transport.sentBytes }).readback
     )
 
     // Fire 10 concurrent commands
@@ -161,7 +162,9 @@ import Foundation
             group.addTask {
                 await channel.execute(
                     operation: "mixer.set_volume",
-                    params: ["index": String(i % 8), "volume": "0.\(i)"]
+                    // Track 5 is the helper's original selection, which a Select probe cannot
+                    // prove (#1906), so the targets skip it.
+                    params: ["index": String([0, 1, 2, 3, 4, 6, 7][i % 7]), "volume": "0.\(i)"]
                 )
             }
         }

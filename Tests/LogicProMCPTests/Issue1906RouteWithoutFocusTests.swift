@@ -65,13 +65,20 @@ func issue1906RouteOrder(operation: String, expected: [ChannelID]) {
     #expect(await accessibility.executedOps.isEmpty)
 }
 
-// MARK: - MCU handler: readback still required
+// MARK: - MCU handler: readback and strip binding still required
 
-private actor VolumeTrack {
-    var value: Double?
-    init(_ value: Double?) { self.value = value }
-    func set(_ v: Double?) { value = v }
+private func bindingChannel(
+    _ helper: WriteFollowingAXReadback
+) -> (MCUChannel, MockMCUTransport) {
+    let transport = MockMCUTransport()
+    helper.sent = { await transport.sentBytes }
+    let channel = MCUChannel(
+        transport: transport, cache: StateCache(), axReadback: helper.readback, sleep: { _ in }
+    )
+    return (channel, transport)
 }
+
+private func faderSent(_ bytes: [[UInt8]]) -> Bool { bytes.contains { ($0.first ?? 0) & 0xF0 == 0xE0 } }
 
 @Test func issue1906MCUVolumeWithoutAXReadingSendsNothingAndRefusesNonTerminally() async throws {
     let transport = MockMCUTransport()
@@ -85,51 +92,92 @@ private actor VolumeTrack {
     #expect(await transport.sentBytes.isEmpty)
 }
 
+@Test func issue1906MCUVolumeIsStateAOnlyAfterBindingAndTargetReadback() async throws {
+    let (channel, transport) = bindingChannel(WriteFollowingAXReadback(volumes: [2: 0.5]))
+
+    let result = await channel.execute(operation: "mixer.set_volume", params: ["index": "2", "volume": "0.5"])
+    let obj = decode(result.message)
+    #expect(result.isSuccess)
+    #expect(try #require(obj["verified"] as? Bool))
+    #expect(obj["verify_source"] as? String == "ax_readback")
+    #expect(try #require(obj["selection_probe_attempted"] as? Bool))
+    #expect(try #require(obj["selection_restored"] as? Bool))
+    let sent = await transport.sentBytes
+    let probe = try #require(sent.firstIndex(of: MCUProtocol.encodeButton(.select, strip: 2, on: true)))
+    let fader = try #require(sent.firstIndex { ($0.first ?? 0) & 0xF0 == 0xE0 })
+    #expect(probe < fader)
+}
+
 @Test func issue1906MCUVolumeEchoAloneIsNotStateA() async throws {
-    // The AX fader reads before the write but never shows the new value: the echo, even if
-    // it came, cannot say which track moved.
-    let track = VolumeTrack(0.2)
-    let readback = MCUChannel.AXReadback(
-        readVolume: { _ in await track.value },
-        readPan: { _ in nil }
-    )
-    let transport = MockMCUTransport()
-    let channel = MCUChannel(transport: transport, cache: StateCache(), axReadback: readback)
-    let echo = Task.detached(priority: .high) {
-        while !Task.isCancelled {
-            await channel.handleFeedback(.pitchBend(channel: 0, value: UInt16(0.5 * 16383.0)))
-            try? await Task.sleep(nanoseconds: 8_000_000)
-        }
-    }
-    defer { echo.cancel() }
+    // The fader moved somewhere, but the target track's AX fader never shows the value.
+    let (channel, _) = bindingChannel(WriteFollowingAXReadback(volumes: [0: 0.5], post: .value(0.2)))
 
     let result = await channel.execute(operation: "mixer.set_volume", params: ["index": "0", "volume": "0.5"])
-    echo.cancel()
     let obj = decode(result.message)
     #expect(!(try #require(obj["verified"] as? Bool)))
     #expect(try #require(obj["write_attempted"] as? Bool))
     #expect(obj["verify_source"] as? String == "ax_readback")
 }
 
-@Test func issue1906MCUVolumeIsStateAOnTargetTrackAXReadback() async throws {
-    let track = VolumeTrack(0.2)
+@Test func issue1906MCUVolumeOnAWrongStripSendsNoFaderAndFallsThrough() async throws {
+    // Stale bank: the Select probe on strip 2 selects track 3, so strip 2 is not track 2.
+    let (channel, transport) = bindingChannel(
+        WriteFollowingAXReadback(volumes: [2: 0.5], stripOffset: 1)
+    )
+
+    let result = await channel.execute(operation: "mixer.set_volume", params: ["index": "2", "volume": "0.5"])
+    #expect(!result.isSuccess)
+    let obj = decode(result.message)
+    #expect(obj["error"] as? String == "bank_walk_unverified")
+    #expect(!(try #require(obj["write_attempted"] as? Bool)))
+    #expect(obj["observed_selected_track"] as? Int == 3)
+    #expect(try #require(obj["selection_restored"] as? Bool))
+    #expect(!faderSent(await transport.sentBytes))
+
+    // The bank is now untrusted: the next strip write refuses before sending anything.
+    let before = await transport.sentBytes.count
+    let again = await channel.execute(operation: "mixer.set_volume", params: ["index": "2", "volume": "0.5"])
+    #expect(!again.isSuccess)
+    #expect(await transport.sentBytes.count == before)
+}
+
+@Test func issue1906RouterSetsVolumeThroughAXAfterAWrongStripRefusal() async throws {
+    let router = ChannelRouter()
+    let (mcu, _) = bindingChannel(WriteFollowingAXReadback(volumes: [2: 0.5], stripOffset: 1))
+    await mcu.handleFeedback(.noteOn(channel: 0, note: 0x5E, velocity: 0x7F))
+    let accessibility = MockChannel(id: .accessibility)
+    await router.register(mcu)
+    await router.register(accessibility)
+
+    let result = await router.route(operation: "mixer.set_volume", params: ["index": "2", "volume": "0.5"])
+    #expect(result.isSuccess)
+    #expect(await accessibility.executedOps.map(\.0) == ["mixer.set_volume"])
+}
+
+@Test func issue1906MCUVolumeReadbackIsPolled() async throws {
+    // The AX fader lags: the first three post-reads still show the old value.
+    let reads = Counter()
     let transport = MockMCUTransport()
+    let helper = WriteFollowingAXReadback(sent: { await transport.sentBytes })
+    let base = helper.readback
     let readback = MCUChannel.AXReadback(
         readVolume: { _ in
-            // Logic moved the fader once the MCU bytes went out.
-            if await !transport.sentBytes.isEmpty { await track.set(0.5) }
-            return await track.value
+            let n = await reads.next()
+            return n <= 4 ? 0.1 : 0.5   // read 1 is the pre-read
         },
-        readPan: { _ in nil }
+        readPan: { _ in nil },
+        readSelectedTrack: base.readSelectedTrack
     )
-    let channel = MCUChannel(transport: transport, cache: StateCache(), axReadback: readback)
+    let channel = MCUChannel(transport: transport, cache: StateCache(), axReadback: readback, sleep: { _ in })
 
     let result = await channel.execute(operation: "mixer.set_volume", params: ["index": "0", "volume": "0.5"])
-    let obj = decode(result.message)
-    #expect(result.isSuccess)
-    #expect(try #require(obj["verified"] as? Bool))
-    #expect(obj["verify_source"] as? String == "ax_readback")
-    #expect(obj["observed_ax_before"] as? Double == 0.2)
+    #expect(try #require(decode(result.message)["verified"] as? Bool))
+    #expect(await reads.value >= 5)
+}
+
+private actor Counter {
+    var value = 0
+    func next() -> Int { value += 1; return value }
 }
 
 @Test func issue1906MCUVolumeAlreadyAtTargetSendsNothing() async throws {
@@ -155,27 +203,25 @@ private actor VolumeTrack {
     #expect(await transport.sentBytes.isEmpty)
 }
 
-@Test func issue1906MCUSelectUnconfirmedIsStateB() async throws {
-    let transport = MockMCUTransport()
-    let readback = MCUChannel.AXReadback(
-        readVolume: { _ in nil }, readPan: { _ in nil }, readSelectedTrack: { 0 }
-    )
-    let channel = MCUChannel(transport: transport, cache: StateCache(), axReadback: readback, sleep: { _ in })
+@Test func issue1906MCUSelectOnAWrongTrackRestoresAndFallsThrough() async throws {
+    let (channel, transport) = bindingChannel(WriteFollowingAXReadback(stripOffset: 1))
 
     let result = await channel.execute(operation: "track.select", params: ["index": "2"])
+    #expect(!result.isSuccess)
     let obj = decode(result.message)
-    #expect(!(try #require(obj["verified"] as? Bool)))
-    #expect(try #require(obj["write_attempted"] as? Bool))
-    #expect(obj["observed"] as? Int == 0)
+    #expect(obj["error"] as? String == "bank_walk_unverified")
+    #expect(obj["observed_selected_track"] as? Int == 3)
+    #expect(try #require(obj["selection_restored"] as? Bool))
+
+    // Bank untrusted: a further strip write sends nothing.
+    let before = await transport.sentBytes.count
+    let again = await channel.execute(operation: "track.select", params: ["index": "2"])
+    #expect(!again.isSuccess)
+    #expect(await transport.sentBytes.count == before)
 }
 
 @Test func issue1906MCUSelectConfirmedIsStateA() async throws {
-    let transport = MockMCUTransport()
-    let readback = MCUChannel.AXReadback(
-        readVolume: { _ in nil }, readPan: { _ in nil },
-        readSelectedTrack: { await transport.sentBytes.isEmpty ? 0 : 2 }
-    )
-    let channel = MCUChannel(transport: transport, cache: StateCache(), axReadback: readback)
+    let (channel, _) = bindingChannel(WriteFollowingAXReadback())
 
     let result = await channel.execute(operation: "track.select", params: ["index": "2"])
     let obj = decode(result.message)

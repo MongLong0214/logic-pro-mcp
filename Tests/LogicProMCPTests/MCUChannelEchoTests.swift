@@ -15,7 +15,7 @@ private func decodeJSON(_ s: String) -> [String: Any] {
     let cache = StateCache()
     let channel = MCUChannel(
         transport: transport, cache: cache,
-        axReadback: WriteFollowingAXReadback(volumes: [0: 0.7]).readback
+        axReadback: WriteFollowingAXReadback(volumes: [0: 0.7], sent: { await transport.sentBytes }).readback
     )
 
     // Drive a matching pitch-bend echo after a short delay so the poll
@@ -81,7 +81,7 @@ private func decodeJSON(_ s: String) -> [String: Any] {
     let cache = StateCache()
     let channel = MCUChannel(
         transport: transport, cache: cache,
-        axReadback: WriteFollowingAXReadback(volumes: [0: 0.5], post: .unreadable).readback
+        axReadback: WriteFollowingAXReadback(volumes: [0: 0.5], post: .unreadable, sent: { await transport.sentBytes }).readback
     )
 
     // No feedback dispatched and the post-send AX read is nil → State B with
@@ -219,7 +219,7 @@ private func decodeJSON(_ s: String) -> [String: Any] {
     await cache.updateFader(strip: 0, volume: 0.5)
     let channel = MCUChannel(
         transport: transport, cache: cache,
-        axReadback: WriteFollowingAXReadback(volumes: [0: 0.5], post: .unreadable).readback
+        axReadback: WriteFollowingAXReadback(volumes: [0: 0.5], post: .unreadable, sent: { await transport.sentBytes }).readback
     )
 
     // Small delay so the deadline evaluator above treats the seed as

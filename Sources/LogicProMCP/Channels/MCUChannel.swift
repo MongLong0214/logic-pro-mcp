@@ -745,7 +745,12 @@ actor MCUChannel: Channel {
             return .success(HonestContract.encodeStateA(extras: extras))
         }
 
-        return await withBanking(targetTrack: track, operation: operation) { strip in
+        // Strip identity (#1906 review 1): an AX fader reading proves the target track exists, not
+        // that MCU strip `track % 8` is that track. Bind the strip first with the #1020 Select
+        // probe; a probe that does not select the target sends no fader, restores the selection,
+        // marks the bank untrusted and refuses non-terminally so AX sets the volume.
+        if let refusal = Self.bankTargetOutOfRange(track) { return refusal }
+        return await withProbedStripWrite(track: track, operation: operation) { strip in
             // v3.1.0 (Ralph-2 / C1) — stamp the send moment *before* the
             // write so pollFaderEcho can reject stale cache values that
             // pre-date this call. Without the stamp, an identical-value
@@ -774,7 +779,15 @@ actor MCUChannel: Channel {
             extras["observed_ax_before"] = before
             // The echo says a strip moved; only the target track's own AX fader says it was this
             // track's (#1906). Echo alone is never State A.
-            if let observedAX = await readVolume(track) {
+            var observedAXRead: Double?
+            for attempt in 0..<Self.stripButtonReadbackPollBudget {
+                observedAXRead = await readVolume(track)
+                if let read = observedAXRead, abs(read - value) <= Self.volumeReadbackTolerance { break }
+                if attempt < Self.stripButtonReadbackPollBudget - 1 {
+                    await self.sleep(.milliseconds(Self.stripButtonReadbackPollMilliseconds))
+                }
+            }
+            if let observedAX = observedAXRead {
                 extras["observed"] = observedAX
                 extras["observed_ax"] = observedAX
                 extras["verify_source"] = "ax_readback"
@@ -1000,26 +1013,97 @@ actor MCUChannel: Channel {
                 extras["write_attempted"] = false
                 return .success(HonestContract.encodeStateA(extras: extras))
             }
-            return await self.bankedStripWrite(targetTrack: track, operation: operation) { strip in
+            // A Select press that lands on another track proves the bank is stale (#1906 review
+            // 1): restore the selection, mark the bank untrusted and refuse non-terminally so the
+            // Accessibility rung selects the requested track.
+            var mismatch: (strip: Int, observed: Int?)?
+            let result = await self.bankedStripWrite(targetTrack: track, operation: operation) { strip in
                 await self.pressButton(.select, strip: strip)
                 extras["write_attempted"] = true
-                var observed: Int?
-                for attempt in 0..<Self.stripButtonReadbackPollBudget {
-                    observed = await self.axReadback?.readSelectedTrack()
-                    if observed == track { break }
-                    if attempt < Self.stripButtonReadbackPollBudget - 1 {
-                        await self.sleep(.milliseconds(Self.stripButtonReadbackPollMilliseconds))
-                    }
+                guard await self.pollSelectedTrack(track) else {
+                    mismatch = (strip, await self.axReadback?.readSelectedTrack())
+                    // Replaced by the refusal below once the walk home is done.
+                    return .success(HonestContract.encodeStateA(extras: ["write_attempted": false]))
                 }
-                extras["observed"] = observed.map { $0 as Any } ?? NSNull()
-                guard observed == track else {
-                    return .success(HonestContract.encodeStateB(
-                        reason: observed == nil ? .readbackUnavailable : .readbackMismatch,
-                        extras: extras
-                    ))
-                }
+                extras["observed"] = track
                 return .success(HonestContract.encodeStateA(extras: extras))
             }
+            guard let mismatch else { return result }
+            let restored = await self.restoreStripProbeSelection(
+                originalTrack: before, operation: operation, bankWasBound: false
+            )
+            self.bankPositionUntrusted = true
+            return await self.stripBindingRefusal(
+                operation: operation, track: track, strip: mismatch.strip,
+                selectionProbeAttempted: true, observedSelectedTrack: mismatch.observed,
+                selectionBefore: before, selectionRestored: restored,
+                reason: "the MCU Select press on strip \(mismatch.strip) selected track "
+                    + "\(mismatch.observed.map { String($0) } ?? "unreadable") rather than \(track); the bank "
+                    + "position is stale"
+            )
+        }
+    }
+
+    /// Runs `write` on the MCU strip for `track` only after the #1020 Select probe proved that strip
+    /// is `track`, all under one bank lock. Unproven: nothing is written, the selection is
+    /// restored, the bank is marked untrusted on a wrong-track probe, and the refusal is
+    /// non-terminal so the router walks on (#1906 review 1).
+    private func withProbedStripWrite(
+        track: Int,
+        operation: String,
+        write: @escaping (Int) async -> ChannelResult
+    ) async -> ChannelResult {
+        await withBankExclusion {
+            guard let original = await self.axReadback?.readSelectedTrack() else {
+                return await self.stripBindingRefusal(
+                    operation: operation, track: track, strip: track % 8,
+                    selectionProbeAttempted: false, observedSelectedTrack: nil,
+                    reason: "the selected track could not be read, so the MCU strip could not be bound "
+                        + "to track \(track) and restored safely"
+                )
+            }
+            guard original != track else {
+                return await self.stripBindingRefusal(
+                    operation: operation, track: track, strip: track % 8,
+                    selectionProbeAttempted: false, observedSelectedTrack: original,
+                    selectionBefore: original, selectionRestored: true,
+                    reason: "track \(track) was already selected, so a Select probe could not prove "
+                        + "which MCU strip is that track"
+                )
+            }
+            var mismatch: (strip: Int, observed: Int?)?
+            var probeObserved: Int?
+            let result = await self.bankedStripWrite(targetTrack: track, operation: operation) { strip in
+                await self.pressButton(.select, strip: strip)
+                guard await self.pollSelectedTrack(track) else {
+                    mismatch = (strip, await self.axReadback?.readSelectedTrack())
+                    return .success(HonestContract.encodeStateA(extras: ["write_attempted": false]))
+                }
+                probeObserved = track
+                return await write(strip)
+            }
+            let restored = await self.restoreStripProbeSelection(
+                originalTrack: original, operation: operation,
+                bankWasBound: mismatch == nil && result.isSuccess
+            )
+            if let mismatch {
+                self.bankPositionUntrusted = true
+                return await self.stripBindingRefusal(
+                    operation: operation, track: track, strip: mismatch.strip,
+                    selectionProbeAttempted: true, observedSelectedTrack: mismatch.observed,
+                    selectionBefore: original, selectionRestored: restored,
+                    reason: "the MCU Select probe on strip \(mismatch.strip) selected track "
+                        + "\(mismatch.observed.map { String($0) } ?? "unreadable") rather than \(track); "
+                        + "the bank position is stale"
+                )
+            }
+            guard case .success(let message) = result else { return result }
+            return .success(HonestContract.addExtras([
+                "selection_probe_attempted": true,
+                "selection_before": original,
+                "selection_probe_observed": probeObserved.map { $0 as Any } ?? NSNull(),
+                "selection_restored": restored,
+            ], into: message))
         }
     }
 
