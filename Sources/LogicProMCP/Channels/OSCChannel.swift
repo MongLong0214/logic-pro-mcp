@@ -125,6 +125,9 @@ actor OSCChannel: Channel {
     private let host: Host
     private var started = false
     private var startFailure: String?
+    /// Bringing the link up spawns ps, ipconfig and dns-sd; it runs beside the server's startup
+    /// so `initialize` is never held behind it. Everything that needs the link awaits it.
+    private var linkStart: Task<Void, Never>?
     private var page: Int?
     /// Inverse presses of every selection / focus / parameter-page move this operation made,
     /// in order, so a refusal can walk Logic back to where it was.
@@ -147,16 +150,18 @@ actor OSCChannel: Channel {
 
     func start() async throws {
         guard host.enabled() else { return }
-        await startLink()
+        _ = beginLinkStart()
     }
 
     func stop() async {
+        await linkStart?.value
         guard started else { return }
         await link.stop()
         started = false
     }
 
     func healthCheck() async -> ChannelHealth {
+        await linkStart?.value
         guard started else {
             return .unavailable(startFailure ?? "OSC surface not set up (logic_system setup_control_surface surface=osc)")
         }
@@ -237,6 +242,18 @@ actor OSCChannel: Channel {
     }
 
     private func startLink() async {
+        await beginLinkStart().value
+    }
+
+    private func beginLinkStart() -> Task<Void, Never> {
+        if let pending = linkStart { return pending }
+        let task = Task { await self.bringUpLink() }
+        linkStart = task
+        return task
+    }
+
+    private func bringUpLink() async {
+        defer { linkStart = nil }
         guard !started else { return }
         do {
             try await link.start()
