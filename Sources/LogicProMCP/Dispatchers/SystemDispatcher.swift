@@ -116,10 +116,17 @@ struct SystemDispatcher: OperationTraceDispatching {
             ), isError: true)
         }
         switch await osc.setUp() {
-        case .connected(let messages):
+        case .connected(let messages, let setupWindowClosed):
+            guard setupWindowClosed != false else {
+                return toolTextResult(HonestContract.encodeStateB(reason: .readbackUnavailable, extras: [
+                    "surface": "osc", "messages_from_logic": messages, "setup_window_closed": false,
+                    "hint": "Logic connected the surface but its Control Surface Setup window did not close.",
+                ]))
+            }
             return toolTextResult(HonestContract.encodeStateA(extras: [
                 "surface": "osc", "service_name": UDPOSCSurface.serviceName,
                 "messages_from_logic": messages, "verify_source": "osc_feedback",
+                "setup_window_closed": setupWindowClosed.map { $0 as Any } ?? NSNull(),
             ]))
         case .waitingForConnect:
             return toolTextResult(HonestContract.encodeStateC(

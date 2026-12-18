@@ -58,6 +58,9 @@ actor OSCChannel: Channel {
         /// read before this has passed, so a late message from it cannot be taken for the next one's.
         var latencyBoundMs: Int = 120
         var disable: @Sendable () -> Void = {}
+        /// Closes Logic's Control Surface Setup window if it is open (it opens when a new surface
+        /// connects). nil: none was open; false: it did not close.
+        var closeSetupWindow: @Sendable () -> Bool? = { nil }
         /// Catalog facts for a plug-in parameter OSC can read back: display unit and tolerance.
         var parameterSpec: @Sendable (_ pluginID: String, _ paramKey: String) -> ParameterSpec? = OSCChannel.catalogParameterSpec
 
@@ -87,7 +90,12 @@ actor OSCChannel: Channel {
             echoTimeoutMs: 800,
             quietMs: 150,
             latencyBoundMs: 300,
-            disable: { try? FileManager.default.removeItem(at: enableMarker) }
+            disable: { try? FileManager.default.removeItem(at: enableMarker) },
+            closeSetupWindow: {
+                var runtime = ControlSurfaceSetup.Runtime.production()
+                runtime.sleep = { Thread.sleep(forTimeInterval: $0) }
+                return ControlSurfaceSetup.closeSetupWindowIfOpen(runtime: runtime)
+            }
         )
     }
 
@@ -171,7 +179,8 @@ actor OSCChannel: Channel {
     // MARK: - Setup
 
     enum SetupOutcome: Equatable, Sendable {
-        case connected(messages: UInt64)
+        /// `setupWindowClosed`: nil when Logic opened no Control Surface Setup window.
+        case connected(messages: UInt64, setupWindowClosed: Bool?)
         case waitingForConnect
         case failed(String)
     }
@@ -190,7 +199,12 @@ actor OSCChannel: Channel {
             _ = await link.send("/1/bank-", [.float(1)])
             for _ in 0..<15 {
                 let now = await link.sequence()
-                if now > before { return .connected(messages: now - before) }
+                if now > before {
+                    // Logic opens its Control Surface Setup window for a newly connected surface;
+                    // the setup that caused it closes it.
+                    await link.pause(milliseconds: host.latencyBoundMs)
+                    return .connected(messages: now - before, setupWindowClosed: host.closeSetupWindow())
+                }
                 await link.pause(milliseconds: 100)
             }
         }

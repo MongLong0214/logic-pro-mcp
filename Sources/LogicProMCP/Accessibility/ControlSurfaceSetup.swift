@@ -632,6 +632,14 @@ enum ControlSurfaceSetup {
         return stopped(runtime) ? nil : candidate
     }
 
+    /// #1911: Logic opens its Control Surface Setup window when a new OSC surface connects. The
+    /// OSC setup closes it with the window's own close button and reads back that it went.
+    /// nil: no such window was open.
+    static func closeSetupWindowIfOpen(runtime: Runtime) -> Bool? {
+        guard let setup = window(titled: AXLocalePolicy.controlSurfaceSetupWindowTitle, runtime: runtime) else { return nil }
+        return closeWindowAndConfirm(setup, runtime: runtime)
+    }
+
     /// Close a window and READ BACK that it went. A close button that reports success while the
     /// window stays is the same class of lie as a press that changes nothing.
     @discardableResult

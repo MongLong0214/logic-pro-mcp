@@ -337,4 +337,26 @@ struct Issue1906OSCRaceTests {
         #expect(!result.isSuccess, "\(result.message)")
         #expect((json(result)["error"] as? String) == "unexpected_side_effect")
     }
+
+    @Test("setup closes the Control Surface Setup window Logic opens for a new surface, every time")
+    func setupClosesTheSetupWindow() async {
+        actor Answering: OSCSurfaceLink {
+            var seq: UInt64 = 0
+            func start() async throws {}
+            func stop() async {}
+            func isConnected() async -> Bool { seq > 0 }
+            func send(_ address: String, _ arguments: [OSCArgument]) async -> Bool { seq += 1; return true }
+            func sequence() async -> UInt64 { seq }
+            func latest(_ address: String) async -> OSCEcho? { nil }
+        }
+        final class Closes: @unchecked Sendable { var calls = 0 }
+        let closes = Closes()
+        let host = OSCChannel.Host(enabled: { true }, trackNames: { nil }, boundStrip: { nil }, frontDocumentPath: { nil },
+                                   enable: {}, pageSettleMs: 0, echoTimeoutMs: 10, latencyBoundMs: 1,
+                                   closeSetupWindow: { closes.calls += 1; return true })
+        let channel = OSCChannel(link: Answering(), host: host)
+        #expect(await channel.setUp(timeoutMs: 500) == .connected(messages: 1, setupWindowClosed: true))
+        #expect(await channel.setUp(timeoutMs: 500) == .connected(messages: 1, setupWindowClosed: true))
+        #expect(closes.calls == 2)
+    }
 }
