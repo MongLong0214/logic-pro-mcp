@@ -64,7 +64,7 @@ def block_power(pcm, hop):
     return np.mean(pcm[:n].reshape((-1, hop, 2)) ** 2, axis=(1, 2), dtype="float64")
 
 
-def expression(clock, target, bundle):
+def expression(clock, target, bundle, *, tiers=False):
     """Estimate note dynamics from summed power on the stem's absolute clock.
 
     Each sparse column is one key's contribution at its original strike
@@ -95,7 +95,8 @@ def expression(clock, target, bundle):
             cols.extend([len(records)] * len(p))
             arrays.extend(p)
             strength = amplitude(wave[: off - on])
-            low = max(z.soft, 1, v - 28)
+            # Keep the quietest playable input distinct from velocity-one triggers.
+            low = max(z.soft, min(v, 2), v - 28)
             while low < v and VELOCITY[low] / VELOCITY[v] * strength < 0.0017:
                 low += 1
             high = min(z.hard, 127, v + 28)
@@ -119,6 +120,9 @@ def expression(clock, target, bundle):
     chosen = np.clip(
         above - (abs(values - VELOCITY[above - 1]) < abs(values - VELOCITY[above])).astype(int), lo, hi
     )
+    if tiers:
+        # Respect the attack floor, original layer and maximum correction.
+        chosen = np.clip(((chosen + 4) // 8) * 8, np.maximum(lo, np.minimum(8, hi)), hi)
     offset = 0
     out = []
     for line, zones in bundle:

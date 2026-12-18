@@ -126,7 +126,13 @@ def samwin(s):
     return w
 
 
-def verify_strip(s, k, name):
+def fader_readback(s, strip):
+    slider = one([e for e, role in deep(s, strip) if role == "AXSlider"
+                  and "볼륨 페이더" in (s.v(e, "Description"), s.v(e, "Title"))], "volume fader")
+    return s.v(slider, "Value"), s.v(slider, "ValueDescription")
+
+
+def verify_strip(s, k, name, levels=None):
     focus_ok(s, k)
     header = headers(s)[k]
     ensure("‘" + name + "’" in header, "header " + header + " vs " + name)
@@ -146,6 +152,11 @@ def verify_strip(s, k, name):
     }
     ensure(set(instruments) == {"Sampler", "Channel EQ"}, "unexpected inserts " + str(instruments.keys()))
     ensure(s.v(s.get(instruments["Sampler"], "CheckBox", "바이패스"), "Value") == False, "bypassed Sampler")
+    if levels is not None:
+        output = one([e for e in items if "Stereo Out" in s.desc(e)], "stereo output")
+        ensure(rebound and not s.same(strip, output), "unexpected reopened strip")
+        ensure(fader_readback(s, output) == (173., "0.0 dB"), "reopened output is not at unity")
+        levels[k] = list(fader_readback(s, strip))
     return instruments
 
 
@@ -651,14 +662,21 @@ def set_unity(s, w, key, voice, earlier):
         and (previous[0] - 173) * float(previous[1].split(" ")[0]) > 0,
         "raw and dB conflict",
     )
+    after = write_level(s, w, key, voice, element, previous, 173.0)
+    ensure(after == (173.0, "0.0 dB"), "unity not observed " + str(after))
+    s.log("fresh instrument level", dict(key=key, before=previous, after=after, voice=voice))
+    note("new strip unity", key, previous, after)
+
+
+def write_level(s, w, key, voice, element, previous, raw):
     # NSNumber rather than synthesized keystrokes or a mouse drag.
     cf = s.ax.cf
     factory = ctypes.CFUNCTYPE(ctypes.c_void_p, ctypes.c_void_p, ctypes.c_long, ctypes.c_void_p)(
         ("CFNumberCreate", cf)
     )
-    scalar = ctypes.c_double(173.0)
+    scalar = ctypes.c_double(raw)
     number = factory(None, 6, ctypes.byref(scalar))
-    ensure(number, "unity parameter")
+    ensure(number, "fader parameter")
     attr = axb.cfstring("AXValue")
     try:
         check_take(s, w)
@@ -675,9 +693,23 @@ def set_unity(s, w, key, voice, earlier):
         cf.CFRelease(number)
     time.sleep(0.38)
     _, after = readings(s, w, key, voice)
-    ensure(after == (173.0, "0.0 dB"), "unity not observed " + str(after))
-    s.log("fresh instrument level", dict(key=key, before=previous, after=after, voice=voice))
-    note("new strip unity", key, previous, after)
+    return after
+
+
+def match_level(s, w, key, voice, target):
+    from .unattended import seek_level
+    previous = (173., "0.0 dB")
+
+    def move(raw):
+        nonlocal previous
+        element, current = readings(s, w, key, voice)
+        ensure(current == previous and s.v(element, "Enabled")
+               and s.v(element, "MinValue") <= raw <= s.v(element, "MaxValue"), "changed channel fader")
+        previous = write_level(s, w, key, voice, element, previous, raw)
+        return previous
+
+    fader, _ = readings(s, w, key, voice)
+    return seek_level(target, move, s.v(fader, "MinValue"), s.v(fader, "MaxValue"))
 
 
 def set_levels(s):
@@ -715,7 +747,7 @@ def set_levels(s):
     note("all draft levels verified", len(seen), changed, rep + 1)
 
 
-def install(s):
+def install(s, targets):
     check_take(s, s.project())
     ensure(list(s.mapping()) == list(s.titles), "track order changed")
     for region in s.titles:
@@ -724,3 +756,16 @@ def install(s):
         load_sample(s, s.instruments, region)
     s.log("verified all banks", s.titles)
     set_levels(s)
+    expected = dict.fromkeys(s.titles, (173., "0.0 dB"))
+    if targets:
+        w = s.project()
+        for key, target in targets.items():
+            check_take(s, w)
+            s.focus(key)
+            expected[key] = match_level(s, w, key, s.titles[key], target)
+        for key, voice in s.titles.items():
+            check_take(s, w)
+            s.focus(key)
+            ensure(readings(s, w, key, voice)[1] == expected[key], "level changed before save")
+        s.log("verified channel levels", expected)
+    return {k: list(v) for k, v in expected.items()}

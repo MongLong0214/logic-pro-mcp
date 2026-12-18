@@ -5,6 +5,7 @@ import io
 import math
 from pathlib import Path
 import re
+from typing import Optional
 import unicodedata
 
 import mido
@@ -15,16 +16,24 @@ import soundfile as sf
 from .notes import Note
 from .storage import check_dir, data, digest, display, key, reading, regular, require, Refuse
 
-VOCAL = re.compile(r"(?:^|[\W_])(?:vocal(?:s|ise)?|vox|voice(?:s)?|singing|rap|choir|"
-                   r"bgv|acapella|a\s*cappella|whispers?|보컬|목소리|코러스)(?:$|[\W_])", re.I)
+# Take numbers often directly touch the label. Keep letter boundaries so
+# "rap" inside "Trap" cannot remove an instrumental stem.
+VOCAL = re.compile(
+    r"(?:^|[\W_\d])(?:(?:lead|backing|background|main)?(?:vocals?|vox)|vocalise|"
+    r"voices?|singing|rap|choir|bgv|acapella|a\s*cappella|whispers?|"
+    r"(?:메인|리드|백|서브)?보컬|목소리)(?:$|[\W_\d])", re.I)
+# "Chorus" is also an effect and a song section: it names a vocal part only
+# when no instrument family does ("Chorus Guitar" is a guitar).
+CHORUS = re.compile(r"(?:^|[\W_\d])(?:chorus|코러스)(?:$|[\W_\d])", re.I)
 FAMILIES = (
     ("percussion", r"percussions?|percs?|shaker|maracas|tambourine|congas?|bongos?|handclaps?|퍼커션|타악기"),
     ("drums", r"drums?|drumkit|kick|snare|tom|hi[ -]?hats?|hats?|cymbals?|kit|드럼"),
     ("bass", r"bass|contrabass|subbass|베이스"),
     ("guitar", r"guitar|gtr|fret|ukulele|banjo|mandolin|기타"),
-    ("keyboard", r"keyboards?|keys|piano|organ|ep|rhodes|clav|harpsichord|건반|피아노"),
-    ("brass", r"brass|horns?|sax(?:ophone)?|trumpet|trombone|winds?|woodwinds?|flute|관악기"),
-    ("strings", r"strings?|violin|viola|fiddle|cello|harp|현악기"),
+    ("keyboard", r"keyboards?|keys|piano|organ|ep|rhodes|clav|harpsichord|건반|키보드|피아노"),
+    ("brass", r"brass|horns?|sax(?:ophone)?|trumpet|trombone|관악기|금관"),
+    ("woodwinds", r"winds?|woodwinds?|flute|clarinet|oboe|bassoon|목관|목관악기"),
+    ("strings", r"strings?|violin|viola|fiddle|cello|harp|스트링|현악기"),
     ("synth", r"synth(?:esizer)?s?|pads?|leads?|arps?|신스"),
     ("effects", r"effects?|sfx|fx|tape|echo(?:es)?|delay|ambience|noise|rain|reverb|효과음"),
 )
@@ -42,6 +51,10 @@ def family(name):
     return "instrument"
 
 
+def vocal(name):
+    return bool(VOCAL.search(name) or (CHORUS.search(name) and family(name) == "instrument"))
+
+
 def normalized(text):
     return " ".join(re.findall(r"[^\W_]+", unicodedata.normalize("NFKC", text).casefold()))
 
@@ -54,6 +67,7 @@ class File:
     rate: int = 0
     channels: int = 0
     peak: float = 0.
+    rms: float = 0.
 
     @property
     def seconds(self):
@@ -66,6 +80,7 @@ class Part:
     role: str
     clip: File
     midi: tuple
+    muted: bool = False
 
 
 @dataclass(frozen=True)
@@ -77,6 +92,10 @@ class Song:
     unused: tuple
     folder: Path
     digest: str
+    supplied: tuple = ()
+    exports: tuple = ()
+    skipped: tuple = ()
+    export_folder: Optional[Path] = None
 
 
 def audio(path):
@@ -85,13 +104,15 @@ def audio(path):
         require(f.format in ("WAV", "WAVEX", "RF64") and f.channels in (1, 2)
                 and f.subtype in ("PCM_16", "PCM_24", "PCM_32", "FLOAT", "DOUBLE")
                 and 8000 <= f.samplerate <= 192000 and 0 < len(f), "unsupported_audio")
-        frames, peak = 0, 0.
+        frames, peak, energy = 0, 0., 0.
         for block in f.blocks(blocksize=65536, dtype="float64", always_2d=True):
             require(np.isfinite(block).all(), "invalid_pcm")
             frames += len(block)
+            energy += float(np.sum(block * block))
             peak = max(peak, float(np.max(np.abs(block))))
         require(frames == len(f) and peak <= 16, "invalid_pcm")
-        out = File(path, h, frames, f.samplerate, f.channels, peak)
+        out = File(path, h, frames, f.samplerate, f.channels, peak,
+                   math.sqrt(energy / (frames * f.channels)))
     require(h == digest(path), "input_changed")
     return out
 
@@ -113,14 +134,24 @@ def decode(source, rate):
     return x
 
 
-def events(source):
+def _track_name(name):
+    # SMF text has no charset tag. Latin-1 preserves each byte so a legacy
+    # label on one track cannot prevent decoding UTF-8 on another.
+    try:
+        name = name.encode("latin1").decode("utf-8-sig")
+    except UnicodeDecodeError:
+        pass
+    return unicodedata.normalize("NFC", name)
+
+
+def _tracks(source):
     """Parse supplied alternatives in real time, preserving overlapping voices and tempo events."""
     raw = data(source.path, 8 << 20)
     require(digest(source.path) == source.sha, "input_changed")
     try:
-        smf = mido.MidiFile(file=io.BytesIO(raw), clip=False)
+        smf = mido.MidiFile(file=io.BytesIO(raw), clip=False, charset="latin1")
         require(smf.type in (0, 1) and smf.ticks_per_beat > 0, "unsupported_smf")
-        result = []
+        result = defaultdict(list)
         # A tempo map can be on another track. Note ownership remains per track.
         ordered = []
         for lane, track in enumerate(smf.tracks):
@@ -129,10 +160,11 @@ def events(source):
                 tick += e.time
                 if e.type in ("set_tempo", "note_on", "note_off"):
                     ordered.append((tick, lane, i, e))
-        now, last, tempo = 0., 0, 500000
+        elapsed, last, tempo = 0, 0, 500000
         held = defaultdict(deque)
         for tick, track, _, e in sorted(ordered):
-            now += mido.tick2second(tick - last, smf.ticks_per_beat, tempo)
+            elapsed += (tick - last) * tempo
+            now = elapsed / (smf.ticks_per_beat * 1000000)
             last = tick
             if e.type == "set_tempo":
                 require(e.tempo > 0, "invalid_tempo")
@@ -145,13 +177,50 @@ def events(source):
                 require(held[key], "orphan_release")
                 t, v = held[key].popleft()
                 if now > t:
-                    result.append(Note(t, now, e.note, v))
+                    result[track].append(Note(t, now, e.note, v))
         require(not any(held.values()), "missing_release")
     except (OSError, EOFError, ValueError, KeyError, IndexError, TypeError) as exc:
         if isinstance(exc, Refuse):
             raise
         raise Refuse("invalid_midi") from exc
-    return sorted(result)
+    return [(_track_name(smf.tracks[i].name), sorted(rows)) for i, rows in sorted(result.items())]
+
+
+def events(source):
+    return sorted(n for _, rows in _tracks(source) for n in rows)
+
+
+def export_paths(source):
+    paths = check_dir(source).iterdir() if source.is_dir() else (source,)
+    return sorted(p for p in paths
+                  if p.suffix.lower() in (".mid", ".midi") and not p.name.startswith("."))
+
+
+def lanes(source, *, per_part=False, stems=frozenset()):
+    """`stems` holds normalized stem names; a track named after one keeps that name."""
+    if per_part and vocal(label(source.path)):
+        return {}
+    tracks = _tracks(source)
+    # A parsed, note-free part leaves its stem uncovered. The binder reports
+    # every missing active part and records quiet skips in the same pass.
+    if per_part:
+        rows = sorted(n for name, notes in tracks if not vocal(name) for n in notes)
+        return {label(source.path): rows} if rows else {}
+    require(tracks, "empty_midi")
+    if len(tracks) == 1:
+        name, notes = tracks[0]
+        filename = label(source.path)
+        if vocal(name) or vocal(filename):
+            return {}
+        if not name.strip() or (normalized(name) not in stems
+                                and family(name) == "instrument" and family(filename) != "instrument"):
+            name = filename
+        return {name: notes}
+    grouped = defaultdict(list)
+    for name, notes in tracks:
+        require(name.strip(), "ambiguous_track_names")
+        grouped[name].extend(notes)
+    return {name: sorted(rows) for name, rows in grouped.items()}
 
 
 def _bind(samples, alternatives):
@@ -195,7 +264,7 @@ def collect(mix, folder):
             continue
         name = label(p)
         require(not p.samefile(mix), "mix_alias")
-        if VOCAL.search(name):
+        if vocal(name):
             excluded.append(File(p, digest(p)))
         elif p.suffix.casefold() != ".wav":
             midi.append(File(p, digest(p)))
@@ -215,10 +284,44 @@ def collect(mix, folder):
 
 
 def verify(source):
-    values = [p.clip for p in source.parts] + [f for p in source.parts for f in p.midi]
+    if source.export_folder is not None:
+        require(export_paths(source.export_folder) == [f.path for f in source.exports], "input_changed")
+    values = [p.clip for p in source.parts if p.clip is not None] + [f for p in source.parts for f in p.midi]
     values.extend(source.excluded)
     values.extend(source.unused)
     present = {v.path for v in values}
     require(present == set(_files(source.folder)) - {source.mix.path}, "input_changed")
-    for v in [source.mix] + values:
+    for v in [source.mix, *source.exports] + values:
         require(digest(v.path) == v.sha, "input_changed")
+
+
+def accompaniment(song):
+    """Sum every non-vocal stem, including sub-threshold recordings, without gain changes."""
+    rate, frames = song.mix.rate, song.mix.frames
+    require(frames <= 80_000_000, "recording_too_long")
+    total = np.zeros((frames, 2), dtype="<f8")
+    for part in song.parts:
+        clip = part.clip
+        if clip is None:
+            continue
+        if clip.rate == rate:
+            with reading(clip.path) as fp, sf.SoundFile(fp) as f:
+                offset = 0
+                for block in f.blocks(blocksize=65536, dtype="float64", always_2d=True):
+                    count = min(len(block), frames - offset)
+                    total[offset:offset + count] += block[:count]
+                    offset += count
+            require(digest(clip.path) == clip.sha, "input_changed")
+        else:
+            audio = decode(clip, rate)
+            total[:len(audio)] += audio[:frames]
+    return total
+
+
+def freeze_accompaniment(song, folder):
+    from scipy.io import wavfile
+    from .storage import publish
+
+    buffer = io.BytesIO()
+    wavfile.write(buffer, song.mix.rate, accompaniment(song).astype("<f4"))
+    return publish(folder / "Accompaniment.wav", buffer.getvalue())
