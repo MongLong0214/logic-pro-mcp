@@ -1,4 +1,4 @@
-blank_issues_enabled: false
+blank_issues_enabled: true
 contact_links:
   - name: Private security report
     url: https://github.com/MongLong0214/logic-pro-mcp/security/policy
@@ -6,3 +6,6 @@ contact_links:
   - name: Setup and troubleshooting docs
     url: https://github.com/MongLong0214/logic-pro-mcp/blob/main/docs/TROUBLESHOOTING.md
     about: Check known setup, Logic Pro permission, and readback issues before filing.
+  - name: Contributing guide
+    url: https://github.com/MongLong0214/logic-pro-mcp/blob/main/CONTRIBUTING.md
+    about: Want to fix it yourself? Open a pull request; the quick start is at the top.

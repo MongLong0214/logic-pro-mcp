@@ -1,5 +1,15 @@
 # Contributing to Logic Pro MCP
 
+## Quick start for contributors
+
+Found a bug? [Open an issue](https://github.com/MongLong0214/logic-pro-mcp/issues/new/choose). Want to fix it? [Open a pull request](https://github.com/MongLong0214/logic-pro-mcp/compare).
+
+1. Fork the repo and make your change on a branch.
+2. Run the tests for what you touched (for example `swift test --filter <YourTest>`, or `python3 Scripts/test_<name>.py`).
+3. Open a pull request and fill in the template. Say what you ran and what you could not.
+4. Maintainers run the full CI and the Logic live E2E, then merge. Fork PRs cannot run the live E2E themselves, so maintainers run it before merging; you do not need Logic for that.
+5. If your change states no fact about Logic (docs, tests, CLI text), keep this line in the PR body: `This pull request body states no fact about Logic: <your reason>` ([details](docs/canon/README.md#if-you-are-opening-an-issue-or-a-pull-request)).
+
 Thanks for your interest. Logic Pro MCP is a Swift 6 actor-based macOS binary that bridges Logic Pro to the Model Context Protocol.
 
 You do not need a full Logic Pro setup for many contributions. Docs, examples, issue reproduction notes, parser tests, validation tests, and CLI message improvements can usually be completed with Swift and the normal unit test suite.
