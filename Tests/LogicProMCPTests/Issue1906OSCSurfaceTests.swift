@@ -239,7 +239,8 @@ struct Issue1906OSCSurfaceTests {
         // Either way, no second press.
         // The neighbour's slot differs, so the step back makes Logic resend it: a fresh no-op.
         #expect(again.isSuccess, "\(again.message)")
-        #expect(envelope(again)["no_op"] as? Bool ?? false)
+        let noOp = try #require(envelope(again)["no_op"] as? Bool)
+        #expect(noOp)
         #expect(await fake.controlSends().count == presses)
         #expect(await fake.isBypassed(track: 1, slot: 1))
     }
