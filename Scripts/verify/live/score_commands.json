@@ -1,0 +1,15 @@
+{
+  "source": "docs/observations/evidence/2026-12-12-ko-KR-navigation-free.census.jsonl",
+  "commands": {
+    "settings": {"path": ["Logic Pro", "설정", "일반…"], "identifier": "globalMenuItemCall:", "bar": 1, "line": 8},
+    "new": {"path": ["파일", "신규"], "identifier": "globalMenuItemCall:", "bar": 2, "line": 49},
+    "import_midi": {"path": ["파일", "가져오기", "MIDI 파일…"], "identifier": "globalMenuItemCall:", "bar": 2, "line": 105},
+    "save_as": {"path": ["파일", "별도 저장…"], "identifier": "saveDocumentAs:", "bar": 2, "line": 59},
+    "close": {"path": ["파일", "프로젝트 닫기"], "identifier": "globalMenuItemCall:", "bar": 2, "line": 57},
+    "export_midi": {"path": ["파일", "내보내기", "모든 MIDI 트랙을 MIDI 파일로…"], "identifier": "globalMenuItemCall:", "bar": 2, "line": 124},
+    "select_all": {"path": ["편집", "선택", "모두"], "identifier": "selectAll:", "bar": 3, "line": 159},
+    "bounce": {"path": ["파일", "바운스", "프로젝트 또는 섹션…"], "identifier": "globalMenuItemCall:", "bar": 2, "line": 135},
+    "browser": {"path": ["보기", "브라우저"], "identifier": "globalMenuItemCall:", "bar": 8, "line": 574},
+    "events": {"path": ["윈도우", "이벤트 목록 열기"], "identifier": "globalMenuItemCall:", "bar": 9, "line": 651}
+  }
+}
