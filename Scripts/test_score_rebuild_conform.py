@@ -55,6 +55,26 @@ class ConformTests(unittest.TestCase):
         self.assertTrue(all(p > runner.A3_FLOOR for _, p in response))
         self.assertGreater(record["dB"][0], 0)
 
+    def test_edit_study_soft_note_is_lifted_past_the_floor_and_replayed_by_design(self):
+        import numpy as np
+        from .score_rebuild import probe, runner
+        from .score_rebuild.dynamics import Zone
+
+        zone = Zone(60, 0, 127, 0, 127, 0, None, np.full((30000, 2), .003, "f"))
+        score, _ = _score("strings", [(0, 960, 60, 88)])
+        study, plan = probe.design(score)
+        soft = [i for i, r in enumerate(study.lines[0].rows) if r[3] == 42]
+        new, record = runner.lift(study.clock, study.lines[0], [zone])
+        self.assertEqual([i for i, _ in record["rows"]], soft)
+        lifted = {study.lines[0].name: record}
+        again, _ = probe.design(score, lifted)
+        self.assertEqual(again.lines[0].rows, new.rows)
+        loud = max(r[3] for r in new.rows)
+        self.assertTrue(all(new.rows[i][3] < loud for i in soft))  # soft stays softer than loud
+        pcm, _ = runner.render.play(study.clock, new, [zone])
+        recs = probe.measure(np.vstack([pcm, np.zeros((8 * 44100, 2), "f")]), runner.voices.RATE, plan)
+        self.assertNotIn("soft_silent", recs[0]["failures"])
+
     def test_octave_fold_needs_stem_evidence(self):
         import numpy as np
         from collections import Counter

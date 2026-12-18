@@ -285,6 +285,7 @@ def programs(song, score, folder, emit):
     exercise, plan = probe.design(score)
     scratch = np.zeros((round(exercise.clock.starts[-1] * voices.RATE), 2), "f")
     profiles = []
+    edit_lifted = {}
     for line, edited in zip(score.lines, exercise.lines):
         zones, _ = instruments.load(*program_files(root, line))
         if song.supplied:
@@ -315,6 +316,10 @@ def programs(song, score, folder, emit):
         profiles.append(report)
         if not line.muted:
             mix += sound
+        # A3 holds in the edit study too: a study note under -60 dBFS on the saved bank is lifted by the same rule.
+        edited, record = lift(exercise.clock, edited, actual)
+        if record["count"]:
+            edit_lifted[line.name] = record
         scratch += render.play(exercise.clock, edited, actual)[0]
     require(voices.amplitude(mix) < 0.97, "insufficient_headroom")
     return dict(
@@ -325,6 +330,7 @@ def programs(song, score, folder, emit):
         forecastPeak=voices.amplitude(mix),
         edits=probe.measure(scratch, voices.RATE, plan),
         lifted=lifted,
+        editLifted=edit_lifted,
     )
 
 
@@ -412,10 +418,11 @@ def prepare(song, folder, freeze, emit=lambda *_: None):
         folder / "Score" / "performance.json",
         dict(score=asdict(score), measurements=report, source=dict(input=song.digest, revision=key(freeze))),
     )
-    edit, plan = probe.design(score)
+    edit_lifted = result["forecast"].get("editLifted", {})
+    edit, plan = probe.design(score, edit_lifted)
     for obj, label in ((score, "Arrangement"), (edit, "Edit Study")):
         publish(folder / (label + ".mid"), midi.smf(obj))
-    put_json(folder / "edit.json", dict(plan=plan, score=asdict(edit)))
+    put_json(folder / "edit.json", dict(plan=plan, score=asdict(edit), lifted=edit_lifted))
     put_json(folder / "summary.json", dict(qualification="pending_host", lines=lines, **report))
     inventory.verify(song)
     require(freeze == revision(), "settings_changed")

@@ -14,8 +14,9 @@ from .voices import amplitude, hz, rms
 CASES = ("reference", "octave", "insert", "harmony", "chord", "soft", "loud", "moved")
 
 
-def design(original):
-    """An independent reference and third make the chord test falsifiable by subtraction."""
+def design(original, lifted=None):
+    """An independent reference and third make the chord test falsifiable by subtraction.
+    lifted {line name: {"rows": [[index, velocity], ...]}}: A3 lifts of study notes (runner.programs, edit.json)."""
     clock = beat.Clock.make([500000] * (2 + 4 * len(original.lines)))
     lines, plan = [], []
     for index, line in enumerate(original.lines):
@@ -40,7 +41,11 @@ def design(original):
             for key in ((root, third) if slot == 4 else (pitch,)):
                 made.append((on, on + beat.PPQ, key, velocity))
         cc = ((0, 11, 127), (clock.end - 2, 11, 127))
-        lines.append(replace(line, rows=tuple(sorted(made)), cc=cc))
+        made = sorted(made)
+        for i, w in (lifted or {}).get(line.name, {}).get("rows", []):
+            a, b, k, _ = made[i]
+            made[i] = (a, b, k, w)
+        lines.append(replace(line, rows=tuple(made), cc=cc))
         plan.append(dict(name=line.name, start=clock.seconds(start), pitches=[root, root + shift, new, third],
                          steps=shift, kit=kit, newKey=new not in keys))
     return replace(original, clock=clock, lines=tuple(lines), markers=()), plan
