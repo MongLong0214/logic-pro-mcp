@@ -124,5 +124,52 @@ class Settle(unittest.TestCase):
         import inspect
         self.assertNotIn('"53"', inspect.getsource(logic.UI.settle))
 
+
+class Popup(unittest.TestCase):
+    """22:23 bounce failure: a popup's AXMenu appeared late. popup() writes a settable value, else waits for the menu."""
+
+    def fake(self, settable, menu_after_presses, write_works=False):
+        state = dict(value="24비트", presses=0, finds=0)
+        calls = []
+        def press(e, w):
+            calls.append("press " + e)
+            if e == "popup":
+                state["presses"] += 1
+            else:
+                state["value"] = e
+        def find(e, role, depth=10):
+            state["finds"] += 1
+            return ["menu"] if state["presses"] >= menu_after_presses and state["finds"] > 3 else []
+        def write(e, k, val):
+            calls.append("write")
+            if write_works:
+                state["value"] = val
+            return 0
+        ui = types.SimpleNamespace(
+            v=lambda e, k: state["value"], settable=lambda e, k: settable, write=write, press=press, find=find,
+            get=lambda e, role, name, depth=1: name)
+        return ui, state, calls
+
+    def run_popup(self, ui):
+        with mock.patch.object(logic.time, 'sleep'):
+            logic.UI.popup(ui, "w", "popup", "32비트 부동소수")
+
+    def test_settable_value_needs_no_menu(self):
+        ui, state, calls = self.fake(settable=True, menu_after_presses=99, write_works=True)
+        self.run_popup(ui)
+        self.assertEqual(calls, ["write"])
+
+    def test_late_menu_is_waited_for(self):
+        ui, state, calls = self.fake(settable=False, menu_after_presses=1)
+        self.run_popup(ui)
+        self.assertEqual(calls, ["press popup", "press 32비트 부동소수"])
+        self.assertEqual(state["value"], "32비트 부동소수")
+
+    def test_absent_menu_after_two_presses_fails(self):
+        ui, state, calls = self.fake(settable=False, menu_after_presses=99)
+        with mock.patch.object(logic, 'wait', side_effect=TimeoutError), self.assertRaisesRegex(RuntimeError, 'popup_menu_absent'):
+            logic.UI.popup(ui, "w", "popup", "32비트 부동소수")
+        self.assertEqual(calls, ["press popup", "press popup"])
+
 if __name__ == '__main__':
     unittest.main()

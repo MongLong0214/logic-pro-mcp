@@ -810,11 +810,37 @@ class UI:
                     return
                 time.sleep(0.1)
 
+    def settable(self, e, key):
+        attr = axb.cfstring("AX" + key)
+        try:
+            flag = ctypes.c_bool()
+            probe = self.ax.ax.AXUIElementIsAttributeSettable
+            probe.restype, probe.argtypes = ctypes.c_int, [ctypes.c_void_p, ctypes.c_void_p, ctypes.POINTER(ctypes.c_bool)]
+            return probe(e, attr, ctypes.byref(flag)) == 0 and flag.value
+        finally:
+            self.ax.cf.CFRelease(attr)
+
     def popup(self, w, e, val):
+        # 2026-12-18 22:23: a bounce-dialog popup had no AXMenu 0.14 s after AXPress, failing both the render
+        # format and its restore. Prefer a settable AXValue (no menu); otherwise wait for the menu, re-press once.
         if self.v(e, "Value") == val:
             return
-        self.press(e, w)
-        menu = self.get(e, "Menu", depth=1)
+        if self.settable(e, "Value") and self.write(e, "Value", val) == 0:
+            try:
+                return wait(lambda: self.v(e, "Value") == val, "popup value write " + val, 1.0, 0.05)
+            except TimeoutError:
+                pass
+        start, menu = time.monotonic(), None
+        for attempt in range(2):
+            if attempt and self.v(e, "Value") == val:
+                return
+            self.press(e, w)
+            try:
+                menu = wait(lambda: self.find(e, "Menu", depth=1), "popup menu", 2.0, 0.05)[0]
+                break
+            except TimeoutError:
+                continue
+        ensure(menu, f"popup_menu_absent {val} after {time.monotonic() - start:.2f}s")
         self.press(self.get(menu, "MenuItem", val, depth=1), w)
         wait(lambda: self.v(e, "Value") == val, "popup readback " + val)
 
