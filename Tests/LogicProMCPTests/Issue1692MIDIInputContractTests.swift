@@ -750,7 +750,9 @@ private actor HealthyMCUFront: Channel {
         #expect(!(await fresh.windState.isActive()))
         _ = await TransportDispatcher.handle(command: "stop", params: [:], router: fresh, cache: StateCache(), sleep: { _ in })
         #expect(!(await mcu.executedOps.map(\.0).contains("transport.stop_wind")))
-        #expect(await cgEvent.executedOps.map(\.0).contains("transport.stop"))
+        // #1906: the ordinary stop takes the MCU rung first, so it is MCU that carries it.
+        #expect(await mcu.executedOps.map(\.0).contains("transport.stop"))
+        #expect(await cgEvent.executedOps.isEmpty)
     }
 }
 

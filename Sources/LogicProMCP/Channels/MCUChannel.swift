@@ -695,6 +695,9 @@ actor MCUChannel: Channel {
 
     // MARK: - Command Implementations
 
+    /// The AX fader reading's match tolerance, the same one the AX rung's own readback uses.
+    static let volumeReadbackTolerance = 0.03
+
     private func executeSetVolume(_ params: [String: String]) async -> ChannelResult {
         let operation = "mixer.set_volume"
         let track: Int
@@ -709,7 +712,45 @@ actor MCUChannel: Channel {
         }
         let timeoutMs = Self.echoTimeoutMs
 
-        return await withBanking(targetTrack: track, operation: operation) { strip in
+        // #1906 phase 1: MCU goes before AX for set_volume, and the MCU fader echo cannot say
+        // which track a strip belongs to. The target track's own AX fader reading is the
+        // identity proof, so without one nothing is sent and the refusal is non-terminal: the
+        // router walks on to AX. A request bound to one physical mixer strip is AX's alone.
+        var refusalExtras: [String: Any] = [
+            "operation": operation, "channel": "MCU", "track": track,
+            "requested": value, "write_attempted": false,
+        ]
+        if AXMixerStripBinding.current != nil {
+            return .error(HonestContract.encodeStateC(
+                error: .trackStateUnreadable,
+                hint: "\(operation) sent nothing over MCU: the request is bound to a physical mixer "
+                    + "strip the MCU surface cannot address. Another channel may still set it.",
+                extras: refusalExtras
+            ))
+        }
+        guard let readVolume = axReadback?.readVolume, let before = await readVolume(track) else {
+            refusalExtras["observed"] = NSNull()
+            return .error(HonestContract.encodeStateC(
+                error: .trackStateUnreadable,
+                hint: "\(operation) sent nothing over MCU: track \(track)'s fader could not be read, so "
+                    + "an MCU fader move could not be tied to that track. Another channel may still set it.",
+                extras: refusalExtras
+            ))
+        }
+        if abs(before - value) <= Self.volumeReadbackTolerance {
+            var extras = refusalExtras
+            extras["observed"] = before
+            extras["observed_ax"] = before
+            extras["verify_source"] = "ax_readback"
+            return .success(HonestContract.encodeStateA(extras: extras))
+        }
+
+        // Strip identity (#1906 review 1): an AX fader reading proves the target track exists, not
+        // that MCU strip `track % 8` is that track. Bind the strip first with the #1020 Select
+        // probe; a probe that does not select the target sends no fader, restores the selection,
+        // marks the bank untrusted and refuses non-terminally so AX sets the volume.
+        if let refusal = Self.bankTargetOutOfRange(track) { return refusal }
+        return await withProbedStripWrite(track: track, operation: operation) { strip in
             // v3.1.0 (Ralph-2 / C1) — stamp the send moment *before* the
             // write so pollFaderEcho can reject stale cache values that
             // pre-date this call. Without the stamp, an identical-value
@@ -734,16 +775,23 @@ actor MCUChannel: Channel {
                 "track": track
             ]
             for (k, v) in await self.mcuConnectionExtras(snapshotNow: sendAt) { extras[k] = v }
-            if let observed, abs(observed - value) <= 2.0 / 16383.0 {
-                extras["verify_source"] = "mcu_echo"
-                return .success(HonestContract.encodeStateA(extras: extras))
+            extras["write_attempted"] = true
+            extras["observed_ax_before"] = before
+            // The echo says a strip moved; only the target track's own AX fader says it was this
+            // track's (#1906). Echo alone is never State A.
+            var observedAXRead: Double?
+            for attempt in 0..<Self.stripButtonReadbackPollBudget {
+                observedAXRead = await readVolume(track)
+                if let read = observedAXRead, abs(read - value) <= Self.volumeReadbackTolerance { break }
+                if attempt < Self.stripButtonReadbackPollBudget - 1 {
+                    await self.sleep(.milliseconds(Self.stripButtonReadbackPollMilliseconds))
+                }
             }
-
-            if let observedAX = await self.axReadback?.readVolume(track) {
+            if let observedAX = observedAXRead {
                 extras["observed"] = observedAX
                 extras["observed_ax"] = observedAX
                 extras["verify_source"] = "ax_readback"
-                if abs(observedAX - value) <= 0.03 {
+                if abs(observedAX - value) <= Self.volumeReadbackTolerance {
                     return .success(HonestContract.encodeStateA(extras: extras))
                 }
                 return .success(HonestContract.encodeStateB(
@@ -929,26 +977,134 @@ actor MCUChannel: Channel {
         }
 
         guard function != .select else {
-            return await withBanking(targetTrack: track, operation: operation) { strip in
-                await self.pressButton(function, strip: strip)
-                // v3.1.2 (P0-1) — MCU button echo is LED-only, no AX-side mirror
-                // wired into StateCache yet. The press lands but cannot be read
-                // back, so honestly: State B `readback_unavailable`. Wrapping
-                // here also closes the only remaining raw-string responder on
-                // mute / solo / arm / select that v3.1.1's audit caught.
-                return .success(HonestContract.encodeStateB(
-                    reason: .readbackUnavailable,
-                    extras: [
-                        "function": "\(function)",
-                        "track": track,
-                        "enabled": enabled,
-                        "write_source": "mcu",
-                        "verification_source": "mcu_led_echo"
-                    ]
-                ))
-            }
+            return await executeSelect(track: track, operation: operation)
         }
         return await executeStripButtonSet(function, operation: operation, track: track, enabled: enabled)
+    }
+
+    /// `track.select` through the MCU Select button (#1906 phase 1: tried before the AX click).
+    /// The press is confirmed only by the AX selected-track reading naming `track` afterwards.
+    /// With no reading before the press nothing is sent and the refusal is non-terminal, so the
+    /// router walks on to the Accessibility rung. A track already selected sends nothing.
+    private func executeSelect(track: Int, operation: String) async -> ChannelResult {
+        var extras: [String: Any] = [
+            "function": "\(MCUProtocol.ButtonFunction.select)",
+            "track": track,
+            "enabled": true,
+            "write_source": "mcu",
+            "verification_source": "ax_selected_track",
+        ]
+        if let refusal = Self.bankTargetOutOfRange(track) { return refusal }
+        return await withBankExclusion {
+            guard let before = await self.axReadback?.readSelectedTrack() else {
+                extras["write_attempted"] = false
+                extras["observed"] = NSNull()
+                extras["operation"] = operation
+                extras["channel"] = "MCU"
+                return .error(HonestContract.encodeStateC(
+                    error: .trackStateUnreadable,
+                    hint: "\(operation) sent nothing: the selected track could not be read, so an MCU "
+                        + "Select press could not be confirmed. Another channel may still select it.",
+                    extras: extras
+                ))
+            }
+            if before == track {
+                extras["observed"] = before
+                extras["write_attempted"] = false
+                return .success(HonestContract.encodeStateA(extras: extras))
+            }
+            // A Select press that lands on another track proves the bank is stale (#1906 review
+            // 1): restore the selection, mark the bank untrusted and refuse non-terminally so the
+            // Accessibility rung selects the requested track.
+            var mismatch: (strip: Int, observed: Int?)?
+            let result = await self.bankedStripWrite(targetTrack: track, operation: operation) { strip in
+                await self.pressButton(.select, strip: strip)
+                extras["write_attempted"] = true
+                guard await self.pollSelectedTrack(track) else {
+                    mismatch = (strip, await self.axReadback?.readSelectedTrack())
+                    // Replaced by the refusal below once the walk home is done.
+                    return .success(HonestContract.encodeStateA(extras: ["write_attempted": false]))
+                }
+                extras["observed"] = track
+                return .success(HonestContract.encodeStateA(extras: extras))
+            }
+            guard let mismatch else { return result }
+            let restored = await self.restoreStripProbeSelection(
+                originalTrack: before, operation: operation, bankWasBound: false
+            )
+            self.bankPositionUntrusted = true
+            return await self.stripBindingRefusal(
+                operation: operation, track: track, strip: mismatch.strip,
+                selectionProbeAttempted: true, observedSelectedTrack: mismatch.observed,
+                selectionBefore: before, selectionRestored: restored,
+                reason: "the MCU Select press on strip \(mismatch.strip) selected track "
+                    + "\(mismatch.observed.map { String($0) } ?? "unreadable") rather than \(track); the bank "
+                    + "position is stale"
+            )
+        }
+    }
+
+    /// Runs `write` on the MCU strip for `track` only after the #1020 Select probe proved that strip
+    /// is `track`, all under one bank lock. Unproven: nothing is written, the selection is
+    /// restored, the bank is marked untrusted on a wrong-track probe, and the refusal is
+    /// non-terminal so the router walks on (#1906 review 1).
+    private func withProbedStripWrite(
+        track: Int,
+        operation: String,
+        write: @escaping (Int) async -> ChannelResult
+    ) async -> ChannelResult {
+        await withBankExclusion {
+            guard let original = await self.axReadback?.readSelectedTrack() else {
+                return await self.stripBindingRefusal(
+                    operation: operation, track: track, strip: track % 8,
+                    selectionProbeAttempted: false, observedSelectedTrack: nil,
+                    reason: "the selected track could not be read, so the MCU strip could not be bound "
+                        + "to track \(track) and restored safely"
+                )
+            }
+            guard original != track else {
+                return await self.stripBindingRefusal(
+                    operation: operation, track: track, strip: track % 8,
+                    selectionProbeAttempted: false, observedSelectedTrack: original,
+                    selectionBefore: original, selectionRestored: true,
+                    reason: "track \(track) was already selected, so a Select probe could not prove "
+                        + "which MCU strip is that track"
+                )
+            }
+            var mismatch: (strip: Int, observed: Int?)?
+            var probeObserved: Int?
+            let result = await self.bankedStripWrite(targetTrack: track, operation: operation) { strip in
+                await self.pressButton(.select, strip: strip)
+                guard await self.pollSelectedTrack(track) else {
+                    mismatch = (strip, await self.axReadback?.readSelectedTrack())
+                    return .success(HonestContract.encodeStateA(extras: ["write_attempted": false]))
+                }
+                probeObserved = track
+                return await write(strip)
+            }
+            let restored = await self.restoreStripProbeSelection(
+                originalTrack: original, operation: operation,
+                bankWasBound: mismatch == nil && result.isSuccess
+            )
+            if let mismatch {
+                self.bankPositionUntrusted = true
+                return await self.stripBindingRefusal(
+                    operation: operation, track: track, strip: mismatch.strip,
+                    selectionProbeAttempted: true, observedSelectedTrack: mismatch.observed,
+                    selectionBefore: original, selectionRestored: restored,
+                    reason: "the MCU Select probe on strip \(mismatch.strip) selected track "
+                        + "\(mismatch.observed.map { String($0) } ?? "unreadable") rather than \(track); "
+                        + "the bank position is stale"
+                )
+            }
+            guard case .success(let message) = result else { return result }
+            return .success(HonestContract.addExtras([
+                "selection_probe_attempted": true,
+                "selection_before": original,
+                "selection_probe_observed": probeObserved.map { $0 as Any } ?? NSNull(),
+                "selection_restored": restored,
+            ], into: message))
+        }
     }
 
     // MARK: - Strip buttons as a set (#1020)
