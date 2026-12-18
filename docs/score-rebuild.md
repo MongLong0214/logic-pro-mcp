@@ -44,6 +44,158 @@ The offline pass produces `Arrangement.mid`, an edit study, zone mappings,
 instruments and a forecast. Inspect the region names and note ranges in a
 MIDI editor. Predictions do not measure Sampler playback.
 
+## Refine an exported MIDI performance
+
+Use a combined file with named instrument tracks or a directory of individual
+MIDI files. Supply the original mix for the bar grid and one aligned WAV per
+instrument you want to rebuild. The command needs these WAVs to check attacks,
+measure releases and build multisample instruments.
+
+```sh
+python3 -B -m Scripts.score_rebuild Mix.wav Stems --refine-midi Combined.mid --output Work --prepare-only
+python3 -B -m Scripts.score_rebuild Mix.wav Stems --refine-midi Parts --output Work --prepare-only
+```
+
+Choose one export format per run. The command reserves exact name
+matches before matching the remaining parts by instrument family.
+For example, if you have both `Bass.wav` and `Upright Bass.wav`, a track
+named `Upright Bass` leaves `Bass.wav` for `04 베이스` in either track order.
+With multiple stems in one family, only a plain instrument label can
+match by elimination. A name such as `Bass Take 2` needs an exact match.
+
+The command merges channels within one named part and tracks with the
+same name in a combined file. For a doubled key at the same onset it
+retains the strongest attack and longest release.
+The command excludes vocals and backing chorus, including named vocal
+tracks inside a part file. A combined file with a single played track
+can use its track name to identify the instrument. Competing files for
+one stem or missing MIDI for an audible stem stop that song. For an
+incomplete export or an empty MIDI folder, the `missing_midi_part`
+receipt lists all uncovered audible stems in `missingMidi` and quiet
+stems without notes in `belowThresholdWithoutMidi`. A per-part file
+that parses but contains no playable notes leaves its stem uncovered.
+Malformed MIDI still stops the song, even for a quiet stem. Supply the missing
+parts and rerun the same batch to resume.
+
+The command rechecks the MIDI folder before launching Logic and at completion.
+Adding, removing or changing an input MIDI file invalidates the run.
+
+A missing stem or one below −60 dBFS RMS puts the corresponding MIDI in
+editing mode. It receives timing and density cleanup and a playable guide
+instrument. The saved arrangement mutes these tracks. Isolated checks and
+the separate edit study play them. Standard MIDI files retain their notes
+and do not store Logic track mutes. A quiet stem without MIDI is listed in
+the run log and has no track.
+
+MIDI refinement creates one software-instrument track per part. Each track
+routes directly to the output without a summing stack. The worker checks
+the track order and rejects unexpected groups after reopening.
+
+Active tracks target the RMS of their own stem after velocity fitting.
+Check the measured levels in the reopened audit before judging the mix.
+The mix WAV supplies timing only. The command freezes the unscaled
+sum of all non-vocal stems as a floating-point `Accompaniment.wav` at the
+mix sample rate outside the project. Its digest is in `summary.json`.
+This reference may exceed unity. Keep it out of the playback path.
+
+The reader converts the global tempo map to elapsed seconds before replacing
+the grid. It checks supplied notes against energy rises and pitched decays,
+keeps short GM hits, and drops out-of-range keys and control data. It never
+switches to a generated transcription. Check the per-part decisions in
+`summary.json`, especially for quiet attacks or dense chord changes.
+For monophonic bass, `pitchCorrections` counts changes of one or two
+semitones in either direction or one octave down. Only attacks confirmed
+by the stem are eligible. After the first 30 ms, the command checks at
+least eight 10 ms frames before the next note. A new pitch must rise
+above the preceding sound, dominate at least 80% of frames and have at
+least six times the supplied pitch's median strength. For octave errors,
+a strong lower fundamental and its third harmonic together in at least
+80% of frames also qualify. The command uses the corrected key to measure
+release and velocity. A loud upper harmonic cannot move the bass up an octave.
+
+`Draft MIDI` contains individual tracks before host verification. Omit
+`--prepare-only` on the configured Logic worker to request the project and
+reopened exports in `MIDI`. A batch row with a `midi` path uses the same mode.
+
+Each matched instrument stays on one track and channel. Percussion uses
+channel 10. Attacks within 8 ms and ten ticks of a straight or triplet
+subdivision can move to that subdivision. For strings and synths, off-grid
+positions use 120 steps per beat. These parts and effects can take longer
+to reach full volume, so the command checks up to 280 ms of pitched energy
+and only follows transients within 16 ms of the supplied attack.
+Small length variations are
+trimmed in units of 1/48 beat. Velocity targets use eight-unit steps,
+bounded by the original sample layer and the minimum audible level.
+If a kit needs more than 1.25 times its predicted RMS, the command moves
+the velocities into the upper half of the range and shifts layer boundaries
+with them. The selected samples stay the same. Peak reduction at a given
+sample position applies to every strike that uses that layer. To reduce
+velocity inversions, the command compares drum samples over the first
+half-second, counting the silence after short hits. It trims a softer
+layer if its RMS exceeds 1.25 times that of any harder layer on the same
+key and round-robin cycle.
+
+After reopening, the command compares each active track's isolated RMS
+with its stem. If only level errors above 0.5 dB remain and every required
+change falls between −12 and +6 dB, it keeps the first project and
+`initial-audit.json`, then creates one fresh arrangement. It adjusts only
+the affected track faders, checks their displayed levels before saving,
+and repeats the reopen and bounce checks. The final `audit.json` records
+the requested changes in `correctionDb` and the new measurements. A
+remaining mismatch fails the audit. Muted guides stay muted.
+
+The audit also subtracts every active solo from the reopened stereo mix
+and records the largest absolute sample difference in `mixResidualPeak`.
+Muted guides play in their own solo bounces only. A residual larger than
+one 24-bit quantization step per active solo plus one for the mix fails
+with `nonadditive_output`. Check for missing parts, audible guides or
+shared output processing before relying on the level measurements.
+
+To reduce sustained tails, the command limits keyboard, strings, synth,
+woodwind and effects parts to five simultaneous notes. It allows an average of 12 woodwind,
+15 string and 18 synth or effects attacks per measure from the first attack
+through the last release, counting at least one measure. A dense fill can
+use space left by quieter measures. Above that average the command keeps
+the boundaries and favors stronger notes across the occupied measures.
+Inspect wide chords and fast runs because these limits can remove intentional
+notes.
+
+### Use already fitted MIDI as-is
+
+Set `LPM_MIDI_ASIS=1` when an earlier stage has already fitted the MIDI to the
+audio. The command then skips audio refinement and keeps every note's pitch,
+onset and velocity. It changes only note ends, and only where a score line
+cannot hold the note otherwise:
+
+- `trimmedAtEnd`: a note that runs past the song ends at the song end.
+- `trimmedAtRetrigger`: a note ends where the same pitch starts again.
+- `trimmedAtVoiceCap`: bass holds one note and guitar six; at a new onset
+  beyond that, the earliest sounding note ends.
+
+Each part's run record counts these trims under `normalised`. The command
+refuses the song with `as_is_illegal_pitch` for a pitch outside the part's
+range, `as_is_onset_after_end` for a note that starts after the song, and
+`as_is_note_too_short` when a trim would leave a note shorter than one tick.
+Two bass notes that start on the same tick are refused this way. Onsets and
+ends are still rounded to score ticks when the arrangement is built, so as-is
+timing is tick-accurate, not sample-accurate.
+
+### Check refinement on a wet recording
+
+On macOS, compile the offline renderer and give the benchmark an empty directory.
+It renders a fixed score through Apple Sampler, high-shelf EQ and medium hall
+reverb, then adds grid errors, timing jitter, echoes and short noise to the
+MIDI input. The benchmark reads the refined files back and scores exact key
+and onset within 50 ms, one match per note. Each of four parts needs F1 ≥ 0.93.
+The printed downbeat error measures the grid separately.
+
+```sh
+swiftc Scripts/ScoreSampler.swift -o sampler
+python3 -B -m Scripts.score_rebuild_synthetic WetCheck --render ./sampler
+```
+
+To reuse the same recording, omit `--render ./sampler`.
+
 ## Run the Logic worker
 
 The native pass needs an isolated macOS desktop, Korean Logic Pro running
@@ -88,7 +240,7 @@ The manifest is a JSON array. Relative paths are resolved against its parent.
 ```json
 [
   {"mix":"A/Mix.wav","stems":"A/Stems"},
-  {"mix":"B/Mix.wav","stems":"B/Stems"}
+  {"mix":"B/Mix.wav","stems":"B/Stems","midi":"B/Combined.mid"}
 ]
 ```
 
@@ -110,8 +262,8 @@ long sustains against the stem when assessing the sound.
 For section markers the importer uses a temporary MIDI file with one
 controller-only region per section. It checks the selected regions before
 deletion and requires all instrument regions to remain. Use the files in
-`MIDI` for editing. The host worker checks the saved stack layout again
-after reopening by collapsing and expanding each stack. Compare the
+`MIDI` for editing. For audio-only arrangements with stacks, the worker
+collapses and expands each stack after reopening to verify its members. Compare the
 `routing` entries in the audit with the visible track headers and mixer
 destinations. A header check alone cannot prove the signal path.
 

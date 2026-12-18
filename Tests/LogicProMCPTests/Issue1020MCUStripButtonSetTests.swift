@@ -158,7 +158,9 @@ private func readback(
         selectTrack = nil
     }
     return MCUChannel.AXReadback(
-        readVolume: { _ in nil },
+        // A readable fader that is never at the test targets, so mixer.set_volume (#1906) reaches
+        // the bank latch these tests exercise instead of refusing as unreadable first.
+        readVolume: { _ in 0.0 },
         readPan: { _ in nil },
         readSelectedTrack: { await surface.selectedTrack },
         selectTrack: selectTrack,
@@ -1132,8 +1134,8 @@ struct Issue1020MCUStripButtonSetTests {
         #expect(!HonestContract.isTerminalStateC(result.message))
     }
 
-    /// `track.select` is not a toggle and is left exactly as it was: one press, State B
-    /// `readback_unavailable` from the LED echo, no reading required.
+    /// `track.select` is not a toggle: one press, confirmed State A by the AX selected-track read
+    /// (#1906; the LED echo no longer counts).
     @Test func selectIsUntouchedByTheSetPath() async throws {
         let rig = makeSetRig(states: [:])
 
@@ -1142,10 +1144,9 @@ struct Issue1020MCUStripButtonSetTests {
         #expect(await rig.surface.sentBytes == pressPair(.select, strip: 2))
         #expect(result.isSuccess)
         let obj = try setEnvelope(result)
-        #expect(obj["state"] as? String == "B")
-        #expect(obj["reason"] as? String == "readback_unavailable")
-        #expect(obj["verification_source"] as? String == "mcu_led_echo")
-        #expect(obj["write_attempted"] == nil)
+        #expect(obj["state"] as? String == "A")
+        #expect(obj["verification_source"] as? String == "ax_selected_track")
+        #expect(obj["observed"] as? Int == 2)
     }
 
     /// A channel built without any AXReadback — the shape every pre-#1020 test used — has no
