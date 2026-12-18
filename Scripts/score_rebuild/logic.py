@@ -483,19 +483,6 @@ class UI:
             self.ax.cf.CFRelease(attr)
         time.sleep(0.17)
 
-    def press(self, w, e):
-        # Press the resolved element itself. A coordinate click hit-tests the screen, so a transparent
-        # system layer (Notification Center, 2026-12-18) can refuse it although Logic's control is visible.
-        self.at(w)
-        self.active()
-        action = axb.cfstring("AXPress")
-        try:
-            rc = self.ax.ax.AXUIElementPerformAction(e, action)
-            ensure(rc == 0, f"press {self.desc(e)} {rc}")
-        finally:
-            self.ax.cf.CFRelease(action)
-        time.sleep(0.28)
-
     def raise_window(self, w):
         # Other apps' maximized windows (owner Chrome, Aside) sat above Logic on 2026-12-18; raise ours first.
         action = axb.cfstring("AXRaise")
@@ -1030,7 +1017,7 @@ class Session(UI):
     def focus(self, lane):
         row, reg = self.mapping()[lane]
         w = self.project()
-        self.press(w, self.get(row, "RadioButton", "포커스 있음"))
+        self.press(self.get(row, "RadioButton", "포커스 있음"), w)
         row, reg = self.mapping()[lane]
         ensure(self.v(self.get(row, "RadioButton", "포커스 있음"), "Value") == 1, "focus " + lane)
         for name, (r, e) in self.mapping().items():

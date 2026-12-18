@@ -17,7 +17,7 @@ class Stub(logic.Session):
     def get(self, root, role, title):
         return (role, title)
 
-    def press(self, w, e):
+    def press(self, e, w=None, act="AXPress"):
         self.calls.append(("press", e))
         self.value = 1
 
@@ -40,6 +40,14 @@ class TestFocusPress(unittest.TestCase):
             pass
         self.assertIn(("press", ("RadioButton", "포커스 있음")), ui.calls)
         self.assertNotIn(("click", ("RadioButton", "포커스 있음")), ui.calls)
+
+
+class TestPressSignature(unittest.TestCase):
+    def test_single_press_method_takes_element_first(self):
+        import inspect
+        self.assertEqual(list(inspect.signature(logic.UI.press).parameters)[:3], ["self", "e", "w"])
+        source = inspect.getsource(logic.UI)
+        self.assertEqual(source.count("    def press("), 1)
 
 
 if __name__ == "__main__":
