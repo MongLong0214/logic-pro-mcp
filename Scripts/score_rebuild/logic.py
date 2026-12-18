@@ -542,16 +542,36 @@ class UI:
 
     @staticmethod
     def miss(rect, clip, axis):
-        """0 when rect fits clip on axis, +1 when it lies beyond the far edge, -1 before the near edge."""
+        """Scroll direction that grows rect's visible part on axis: +1 past the far edge, -1 before the near
+        edge, 0 when as much as possible is already visible (it fits, or it overflows both edges)."""
         lo, hi = (1, 3) if axis == "y" else (0, 2)
-        if rect[lo] < clip[lo] - 0.5:
-            return -1
-        if rect[hi] > clip[hi] + 0.5:
-            return 1
-        return 0
+        before, after = rect[lo] < clip[lo] - 0.5, rect[hi] > clip[hi] + 0.5
+        return 0 if before == after else (-1 if before else 1)
+
+    @staticmethod
+    def overlap(rect, clip):
+        if not (rect and clip):
+            return None
+        box = (max(rect[0], clip[0]), max(rect[1], clip[1]), min(rect[2], clip[2]), min(rect[3], clip[3]))
+        return box if box[2] > box[0] and box[3] > box[1] else None
+
+    def full(self, rect, clip):
+        return bool(rect and clip) and not self.miss(rect, clip, "x") and not self.miss(rect, clip, "y")
 
     def shown(self, rect, clip):
-        return bool(rect and clip) and not self.miss(rect, clip, "x") and not self.miss(rect, clip, "y")
+        """Actionable: the visible part (element, window and scroll areas intersected) is at least 20x12 px,
+        or the whole element when it is smaller. Its centre is the actuation point; the element's own
+        centre may stay off screen (2026-12-18 marker 'Section 2' 133 px past the window edge)."""
+        box = self.overlap(rect, clip)
+        return bool(box) and (box[2] - box[0] >= min(20, rect[2] - rect[0]) - 0.5
+                              and box[3] - box[1] >= min(12, rect[3] - rect[1]) - 0.5)
+
+    def point(self, e, w):
+        """Centre of the control's visible part, where a coordinate click lands."""
+        _, _, rect, clip, frames = self.measure(lambda: e, w)
+        box = self.overlap(rect, clip) if frames else rect or self.frame(e)
+        ensure(box, "not_visible no actuation point")
+        return int((box[0] + box[2]) / 2), int((box[1] + box[3]) / 2)
 
     def scroll(self, resolve, w, idx, axis):
         """Drive scroll area idx (innermost first) along axis until the control fits; False if it cannot."""
@@ -592,13 +612,13 @@ class UI:
         """Return the control re-resolved and fully visible, scrolling it into view if needed."""
         resolve = e if callable(e) else (lambda: e)
         e, chain, rect, clip, frames = self.measure(resolve, w)
-        if not frames or self.shown(rect, clip):
+        if not frames or self.full(rect, clip):
             return e
         for target in [e] + [x for x, r in chain[:2] if r not in ("AXScrollArea", "AXWindow")]:
             if self.ax.perform(target, "AXScrollToVisible") == 0:
                 time.sleep(0.15)
                 e, chain, rect, clip, frames = self.measure(resolve, w)
-                if self.shown(rect, clip):
+                if self.full(rect, clip):
                     return e
         for _ in range(2):
             for axis in ("y", "x"):
@@ -607,8 +627,10 @@ class UI:
                     if self.scroll(resolve, w, idx, axis):
                         break
             e, chain, rect, clip, frames = self.measure(resolve, w)
-            if self.shown(rect, clip):
+            if self.full(rect, clip):
                 return e
+        if self.shown(rect, clip):  # scrolled as far as it goes; the visible part is enough to act on
+            return e
         frames["clip"] = clip
         note("not_visible", self.desc(e), frames)
         raise RuntimeError("not_visible " + json.dumps(dict(control=self.desc(e), frames=frames), ensure_ascii=False))
@@ -669,9 +691,7 @@ class UI:
 
     def tap(self, w, e):
         """Raw coordinate click on a control reveal() has already made visible."""
-        a = self.v(e, "Position")
-        b = self.v(e, "Size")
-        pos = (int(a["x"] + b["w"] / 2), int(a["y"] + b["h"] / 2))
+        pos = self.point(e, w)
         desktop = self.ax.ax.AXUIElementCreateSystemWide()
         ensure(desktop, "desktop AX")
 

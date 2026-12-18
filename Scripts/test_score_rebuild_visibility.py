@@ -151,7 +151,7 @@ class Fake(logic.UI):
 
     def visible(self, e):
         _, _, rect, clip, _ = self.measure(lambda: e, self.tree.win)
-        return self.shown(rect, clip)
+        return self.full(rect, clip)
 
     def acted(self):
         return [c for c in self.calls if c[0] == "tap" or (c[0] == "perform" and c[1] == "AXPress")
@@ -279,11 +279,49 @@ class TestNotVisible(unittest.TestCase):
         t.add("ok", t.win, 790, 300)
         self.assert_refused(t, lambda ui: ui.press(t.gen["ok"], t.win))
 
-    def test_control_larger_than_viewport(self):
+    def test_sliver_without_scroll_refuses(self):
         t = Tree(800, 600)
-        area = t.area(t.win, 0, 0, 800, 600, 800, 3000, hbar=False)
-        t.add("tall", area, 0, 100, 20, 900)
-        self.assert_refused(t, lambda ui: ui.press(lambda: t.gen["tall"], t.win))
+        t.add("sliver", t.win, 790, 300, 40, 18)  # 10 px visible, no scroll area
+        self.assert_refused(t, lambda ui: ui.click(t.win, t.gen["sliver"]))
+
+
+class TestPartial(unittest.TestCase):
+    """Rule (x-brain DEC 2026-12-18): scroll to maximize the visible part, act when it is >= 20x12 px,
+    coordinate clicks hit its centre."""
+
+    def test_marker_past_right_edge_without_scroll_passes_at_visible_centre(self):
+        t = Tree(1920, 1080)
+        t.add("Section 2", t.win, 1669, 979, 384, 64, role="AXLayoutItem")  # live 19:41:53 frame
+        ui = Fake(t)
+        ui.set(lambda: t.gen["Section 2"], True, t.win, "Selected")
+        self.assertTrue(t.gen["Section 2"].value)
+        self.assertEqual(ui.point(t.gen["Section 2"], t.win), ((1669 + 1920) // 2, (979 + 1043) // 2))
+
+    def test_three_viewports_wide_with_centre_offscreen_passes(self):
+        t = Tree(800, 600)
+        t.add("region", t.win, -1400, 200, 2400, 40, role="AXLayoutItem")  # centre x = -200
+        ui = Fake(t)
+        ui.click(t.win, t.gen["region"])
+        self.assertEqual(ui.acted(), [("tap", t.gen["region"])])
+        self.assertEqual(ui.point(t.gen["region"], t.win), (400, 220))
+
+    def test_partially_off_each_edge_scrolls_fully_in(self):
+        for x, y, hv, vv in [(-10, 300, 0.5, 0.5), (790, 300, 0.5, 0.5), (300, -8, 0.5, 0.5), (300, 590, 0.5, 0.5)]:
+            t = Tree(800, 600)
+            area = t.area(t.win, 0, 0, 800, 600, 1600, 1200)
+            area.hbar.value, area.vbar.value = hv, vv
+            t.add("k", area, x + 400, y + 300)
+            ui = Fake(t)
+            ui.press(lambda: t.gen["k"], t.win)
+            self.assertTrue(ui.full(*ui.measure(lambda: t.gen["k"], t.win)[2:4]), (x, y))
+
+    def test_sliver_scrolls_in_then_passes(self):
+        t = Tree(800, 600)
+        area = t.area(t.win, 0, 0, 800, 600, 2400, 600, vbar=False)
+        t.add("sliver", area, 795, 300, 40, 18)
+        ui = Fake(t)
+        ui.click(t.win, lambda: t.gen["sliver"])
+        self.assertTrue(ui.full(*ui.measure(lambda: t.gen["sliver"], t.win)[2:4]))
 
 
 class TestMenus(unittest.TestCase):
