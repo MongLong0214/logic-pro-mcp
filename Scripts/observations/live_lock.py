@@ -13,6 +13,7 @@ does not start -- it reports who holds it and exits.
 The verifier and the campaigns use the same absolute LPM_LIVE_LOCK, O_EXCL, recovery and release
 protocol. An unreadable file is busy. In particular a partial write is never permission to start.
 """
+from hashlib import sha256
 import json
 import os
 import subprocess
@@ -76,13 +77,16 @@ def delegate(pane_pid):
             return False
     except OSError:
         return False
-    current = exclusive.read_lock(path).get("holder")
-    if current != taken["holder"] or ("pane_pid" in current and exclusive.pane_alive(current["pane_pid"]) is not False):
+    found = exclusive.read_lock(path)
+    current = found.get("holder")
+    if not exclusive.same_lock(taken, found) or ("pane_pid" in current and exclusive.pane_alive(current["pane_pid"]) is not False):
         return False
     updated = dict(current, pane_pid=pane_pid)
     with tempfile.NamedTemporaryFile("w", dir=os.path.dirname(path), delete=False, encoding="utf-8") as tmp:
         json.dump(updated, tmp)
+        stat = os.fstat(tmp.fileno())
     os.replace(tmp.name, path)
+    taken["identity"] = [stat.st_dev, stat.st_ino]
     taken["holder"] = updated
     return True
 
@@ -122,6 +126,12 @@ def take(owner):
     return False, f"another live run holds Logic ({held.get('owner')}, pid {held.get('pid')}); nothing was touched"
 
 
+def shell_token(claim):
+    """Carry both the original file identity and complete holder across shell calls."""
+    body = json.dumps([claim["identity"], claim["holder"]], sort_keys=True)
+    return sha256(body.encode()).hexdigest()
+
+
 def main(argv):
     if not argv:
         print(__doc__)
@@ -142,7 +152,7 @@ def main(argv):
             print("inherited")
             return 0
         if acquire(argv[1] if len(argv) > 1 else "unknown", pid=owner_pid, wait=wait):
-            print(_taken[lock_path()]["holder"]["token"])
+            print(shell_token(_taken[lock_path()]))
             return 0
         print(json.dumps(holder()))
         return 1
@@ -150,9 +160,10 @@ def main(argv):
         token = argv[1] if len(argv) == 2 else None
         if token == "inherited":
             return 0
-        if not token or (holder() or {}).get("pid") != os.getppid():
+        found = exclusive.read_lock(lock_path())
+        if not token or found.get("pid") != os.getppid() or token != shell_token(found):
             return 1
-        taken = {"acquired": True, "path": lock_path(), "holder": {"token": token}}
+        taken = dict(found, acquired=True)
         return 0 if exclusive.release(taken)["released"] else 1
     print(f"unknown command {cmd!r}")
     return 2

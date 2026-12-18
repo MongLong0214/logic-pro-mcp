@@ -1,0 +1,22 @@
+name: Question
+description: Ask how something works.
+title: "Question: "
+labels: ["question"]
+body:
+  - type: markdown
+    attributes:
+      value: Korean or Japanese is welcome.
+
+  - type: textarea
+    id: question
+    attributes:
+      label: Your question
+    validations:
+      required: true
+
+  - type: textarea
+    id: context
+    attributes:
+      label: What have you tried?
+    validations:
+      required: false

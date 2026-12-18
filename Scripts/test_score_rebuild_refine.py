@@ -368,6 +368,53 @@ class StemLevelTests(unittest.TestCase):
             inventory.freeze_accompaniment(song, root)
             self.assertEqual(sf.info(root / "Accompaniment.wav").subtype, "FLOAT")
 
+    def _song(self, root, stems):
+        import soundfile as sf
+
+        (root / "Stems").mkdir()
+        sf.write(root / "Mix.wav", stems.pop("Mix"), 8000, subtype="FLOAT")
+        for name, x in stems.items():
+            sf.write(root / "Stems" / (name + ".wav"), x, 8000, subtype="FLOAT")
+        return inventory.collect(root / "Mix.wav", root / "Stems")
+
+    def test_stem_a_few_ms_short_is_padded_to_the_mix_and_a_long_gap_is_refused(self):
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d).resolve()
+            song = self._song(root, {"Mix": np.full(8000, .3), "Bass": np.full(8000 - 200, .5)})  # 25 ms short
+            clip = song.parts[0].clip
+            self.assertEqual((clip.frames, clip.span), (7800, 8000))
+            x = inventory.decode(clip, 8000)
+            self.assertEqual(x.shape, (8000, 2))
+            np.testing.assert_allclose(x[-200:], 0)
+            self.assertEqual(len(inventory.decode(clip, 16000)), 16000)
+            self.assertEqual(inventory.accompaniment(song).shape, (8000, 2))
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d).resolve()
+            song = self._song(root, {"Mix": np.full(8000, .3), "Bass": np.full(8000 + 300, .5)})  # 37.5 ms long
+            self.assertEqual(len(inventory.decode(song.parts[0].clip, 8000)), 8000)
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d).resolve()
+            with self.assertRaises(Exception) as caught:
+                self._song(root, {"Mix": np.full(8000, .3), "Bass": np.full(8000 - 480, .5)})  # 60 ms short
+            self.assertIn("duration_mismatch", str(caught.exception))
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d).resolve()
+            song = self._song(root, {"Mix": np.full(8000, .3), "Bass": np.full(8000, .5)})
+            self.assertEqual(song.parts[0].clip.span, 0)  # exact length: unchanged record
+
+    def test_silent_part_follows_the_dv11_masking_floor_not_rms(self):
+        rng = np.random.default_rng(0)
+        mix = .05 * rng.standard_normal(64000)
+        hits = np.zeros(64000)
+        hits[4000:4010] = .05 * rng.standard_normal(10)  # sparse audible hit: RMS far below -60 dB
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d).resolve()
+            song = self._song(root, {"Mix": mix, "Hits": hits, "Hum": 1e-6 * rng.standard_normal(64000)})
+            clips = {p.name: p.clip for p in song.parts}
+            self.assertLess(clips["Hits"].rms, .001)
+            self.assertFalse(inventory.silent(clips["Hits"], song.mix))
+            self.assertTrue(inventory.silent(clips["Hum"], song.mix))
+
     def test_sustained_layer_balance_measures_the_loop_and_keeps_the_hard_take(self):
         from dataclasses import replace
         from .score_rebuild import dynamics, render, runner, voices

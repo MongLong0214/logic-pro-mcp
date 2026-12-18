@@ -1114,6 +1114,7 @@ def check_record(path: str, failures: list, without_canon: set, manifest: dict,
 #: phrase rather than a checkbox: a checkbox is ticked without reading, and a sentence somebody has
 #: to type is a sentence somebody has to mean.
 NO_FACT_OPT_OUT = "states no fact about Logic"
+HOW_TO_STATE_EVIDENCE = "Details: docs/canon/README.md#if-you-are-opening-an-issue-or-a-pull-request"
 
 #: Paths classified for Logic-facing source bindings. Directory membership alone does not prove
 #: a body claims a native fact: protocol-only changes may truthfully say they do not.
@@ -1804,8 +1805,11 @@ def diagnose_text(body: str, changed_paths=None, *, require_changed: bool = Fals
                 f"declaration. This change edits {len(touched)} Logic-facing file(s), "
                 f"first {touched[0]}.\n"
                 f"  Cite a claimed Apple value or name its behavioural evidence. If this body "
-                f"states no fact about Logic, say so visibly with the reason. Directory "
-                f"membership alone is not an observed native fact."))])
+                f"states no fact about Logic, add this line as plain text (not in a code block or "
+                f"comment) to the body:\n"
+                f"    This pull request body states no fact about Logic: <your reason>\n"
+                f"  Directory membership alone is not an observed native fact. "
+                f"{HOW_TO_STATE_EVIDENCE}"))])
         # WHICH of the two is wrong decides what to say. A declaration typed into a code block or
         # an HTML comment is a contributor who followed the instruction and got the rendering
         # wrong, and telling them "no opt-out" sends them to write a sentence they already wrote.
@@ -1827,8 +1831,11 @@ def diagnose_text(body: str, changed_paths=None, *, require_changed: bool = Fals
             )])
         return Diagnosis(ACTIONABLE, [(MISSING_DECLARATION, (
             f"{label}: no canonical reference, and no opt-out.\n"
-            f"  Cite what this rests on, or write the sentence {NO_FACT_OPT_OUT!r} with the\n"
-            f"  reason -- outside any code block or HTML comment. See docs/canon/README.md."))])
+            f"  Cite what this rests on, or add this line as plain text (outside any code block or\n"
+            f"  HTML comment) to the body:\n"
+            f"    This pull request body states no fact about Logic: <your reason>\n"
+            f"  (on an issue: 'This issue body states no fact about Logic: <your reason>'.)\n"
+            f"  {HOW_TO_STATE_EVIDENCE}"))])
 
     findings = []
     for ref_text in references:
