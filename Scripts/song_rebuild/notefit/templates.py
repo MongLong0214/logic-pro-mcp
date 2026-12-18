@@ -10,6 +10,7 @@ import numpy as np, soundfile as sf
 from scipy.signal import resample_poly
 from Scripts.score_rebuild import runner,instruments
 from Scripts.score_rebuild.dynamics import layout
+from notefit.core import program_files
 from stock_trials import portion,RATE as SR
 HR=44100
 CAL={'C':1.,'R0':.01}   # parametric fallback: T60 seconds = C*release + R0
@@ -23,7 +24,7 @@ def tail_s(release):
 class Bank:
     def __init__(self,manifest,folder,line):
         m=json.loads(Path(manifest).read_text());notes=[n for n in m['notes'] if n['track']==line.name]
-        self.zones,_=instruments.load(*runner.program_files(folder,line));self.map=layout(self.zones)
+        self.zones,_=instruments.load(*program_files(folder,line));self.map=layout(self.zones)
         x,sr=sf.read(notes[0]['render'],always_2d=True);assert sr==HR;x=x.mean(1).astype('f')
         cut=lambda n:x[round(n['start_s']*HR):round((n['stop_s']+n['tail_s'])*HR)]
         self.T={};self.hold={}

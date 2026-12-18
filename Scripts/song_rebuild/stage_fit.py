@@ -1,9 +1,10 @@
-"""Fit per-part shelf and ambience on search bars only, write plan.json + baseline.json. argv: folder song_dir render_dir out_dir"""
+"""Fit per-part shelf and ambience on search bars only, write plan.json + baseline.json. argv: folder song_dir render_dir out_dir [baseline_render_dir]
+baseline_render_dir: Logic dry bounce of the ORIGINAL front-end MIDI on the same banks (held-reduction baseline, CTO 12-18); default = render_dir."""
 import sys,json,math
 from pathlib import Path
 import numpy as np, soundfile as sf
 from common import *
-folder,song_dir,render,out=map(Path,sys.argv[1:5])
+folder,song_dir,render,out=map(Path,sys.argv[1:5]);BASE=Path(sys.argv[5]) if len(sys.argv)>5 else render
 song,score,sj,nb,parts=load(folder,song_dir)
 MIX=audio(song_dir/'Mix.wav')
 plan={};base={}
@@ -11,8 +12,8 @@ for r,p in parts.items():
     bars=bars_of(sj,p['line'],nb)
     ref=cuts(audio(p['stem']),bars);mix=cuts(MIX,bars);full=audio(render/(p['name']+'.wav'))
     search,held=panel(ref)
-    native,_,_=rows(ref,full,bars,search or list(range(nb)),mix)
-    base[r]=dict(search=search,held=held,rows=native)
+    native,_,_=rows(ref,full if BASE==render else audio(BASE/(p['name']+'.wav')),bars,search or list(range(nb)),mix)
+    base[r]=dict(search=search,held=held,rows=native,baselineRun=BASE.name)
     best=(None,0,0,0)
     if search:
         for g in SHELVES:

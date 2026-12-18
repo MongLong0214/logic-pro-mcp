@@ -22,8 +22,15 @@ def precheck(argv,folder):
     if not NSRunningApplication.runningApplicationsWithBundleIdentifier_('com.apple.logic10'):return 'logic_not_running'
     return None
 def run(op,argv,folder=None,env=None):
-    why=precheck(argv,folder)
+    why=None if os.environ.get('LPM_FAKE_HOST')=='1' else precheck(argv,folder)
+    if not why and folder is not None and (Path(folder)/'Instruments').is_dir():
+        import snapshot  # offline readers use the read-only bank copy, never the live dir (mode 000 during a session)
+        try:snapshot.make(folder)
+        except Exception as e:why='bank_snapshot: '+str(e)[:80]
     if why:note('refused:'+why+' (precheck, no lock)',op);return 99,why
+    if os.environ.get('LPM_FAKE_HOST')=='1':
+        r=subprocess.run(list(map(str,argv)),env=env or os.environ,stdout=subprocess.PIPE,stderr=subprocess.STDOUT,text=True)
+        return r.returncode,r.stdout
     a=[*os.environ.get('LPM_HEAVY','').split(),os.environ['LPM_LOGIC_RUN'],'lane-1749','normal','--',*map(str,argv)]
     print('$',*a,flush=True)
     env=dict(env or os.environ);env['LOGIC_RUN_PRECHECK']=' '.join([sys.executable,'-B',str(Path(__file__).resolve().parent/'precheck.py'),*([str(folder)] if folder else []),*[str(x) for x in argv if str(x).endswith(('.py','.json'))]])

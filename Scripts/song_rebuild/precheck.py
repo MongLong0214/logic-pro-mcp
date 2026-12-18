@@ -7,6 +7,11 @@ sys.path[:0]=[str(V),str(P)]
 def code_hash():
     files=sorted([*P.glob('*.py'),*(V/'Scripts/score_rebuild').glob('*.py'),P/'run.sh'])
     return hashlib.sha256(b''.join(f.name.encode()+f.read_bytes() for f in files)).hexdigest()
+def bank_hashes(folder):
+    out={}
+    for d in sorted((Path(folder)/'Instruments').iterdir()):
+        if d.is_dir():out[d.name]=hashlib.sha256(b''.join(f.name.encode()+f.read_bytes() for f in sorted(d.iterdir()) if f.is_file())).hexdigest()
+    return out
 def fail(why):print('not-ready: '+' '.join(str(why).split())[:160],flush=True);sys.exit(1)
 def main():
     args=sys.argv[1:];folder=next((Path(a) for a in args if Path(a).is_dir()),None)
@@ -34,6 +39,22 @@ def main():
     from Scripts.score_rebuild.storage import read_json
     from Scripts.verify.live import exclusive
     if folder is not None and (folder/'settings.json').exists() and read_json(folder/'settings.json')!=runner.revision():fail('settings_changed')
+    if folder is not None and (folder/'Score/performance.json').exists() and (folder.parent.parent.parent/'MIDI').exists():
+        sc=json.loads((folder/'Score/performance.json').read_text())['score']
+        if any(l['stack'] for l in sc['lines']):fail('stacks on a supplied-MIDI score')
+    # Banks must be byte-identical to the ones the prediction/templates used (<out>/MIDI/banks.json {track: sha256}).
+    if folder is not None:
+        exp=folder.parent.parent.parent/'MIDI'/'banks.json'
+        if exp.exists():
+            got=bank_hashes(folder)
+            bad=[k for k,v in json.loads(exp.read_text()).items() if got.get(k)!=v]
+            if bad:fail('bank hash mismatch vs prediction: '+', '.join(bad))
+    # Rule 5: the offline bank snapshot must equal the live banks.
+    if folder is not None and (folder/'Instruments.snapshot').exists():
+        import snapshot
+        try:man=snapshot.verify(folder/'Instruments.snapshot')
+        except Exception as e:fail(str(e))
+        if man['banks']!=bank_hashes(folder):fail('bank snapshot differs from live banks')
     r=exclusive.competing_now()
     if not r.get('readable') or r.get('value'):fail('competing '+', '.join(f"{x.get('kind','?').replace(' ','_')} pid {x.get('pid')}" for x in r.get('value') or []) if r.get('readable') else 'ps unreadable')
     from AppKit import NSRunningApplication
@@ -42,15 +63,15 @@ def main():
     if apps[0].isTerminated() or not apps[0].isFinishedLaunching():fail('logic_launching')
     if not logic.available():fail('system foreground unavailable (UNC/consent dialog or disallowed front app)')
     try:
-        n=subprocess.run(['osascript','-e','tell application "System Events" to count (windows of process "Logic Pro" whose subrole is "AXStandardWindow")'],capture_output=True,text=True,timeout=8)
+        n=subprocess.run(['osascript','-e','tell application "System Events" to count windows of process "Logic Pro"'],capture_output=True,text=True,timeout=8)
     except subprocess.TimeoutExpired:fail('logic_unresponsive (AX count timed out)')
     if n.returncode!=0:fail('ax_unavailable '+n.stderr.strip()[:80])
-    if n.stdout.strip() not in ('0',''):fail('foreign documents open: '+n.stdout.strip())
-    # Leftover non-empty attempt folders from a failed live try are moved aside offline (provably ours: under our build's Host/).
+    if n.stdout.strip() not in ('0',''):fail('Logic windows open (documents or dialogs): '+n.stdout.strip())
+    # READ-ONLY: report leftovers, never move them (cleanup runs inside the lock, own attempts only: front.py lease).
     if folder is not None:
         for kind in ('arrangement','edits'):
-            for d in (folder/'Host'/kind).glob('[0-9]*') if (folder/'Host'/kind).is_dir() else []:
-                if d.is_dir() and any(d.iterdir()) and not (d/'package.json').exists() and not (d/'fx.json').exists() and not (d/'manifest.json').exists() and not (d/'host.json').exists():
-                    d.rename(d.with_name('failed-'+d.name))
+            h=folder/'Host'/kind
+            bad=[n.name for n in h.iterdir() if not n.name.isdecimal()] if h.is_dir() else []
+            if bad:fail('non-decimal entries in Host/'+kind+': '+' '.join(bad[:3]))
     print('ready',flush=True)
 if __name__=='__main__':main()

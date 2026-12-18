@@ -18,7 +18,7 @@ for r,p in parts.items():
     b=base[r];new[r],_,_=rows(ref,audio(run/(p['name']+'.wav')),bars,b['search'] or list(range(nb)),cuts(MIX,bars))
 held={r:base[r]['held'] for r in parts};quiet={r:[x['quiet'] for x in base[r]['rows']] for r in parts}
 D=aggregate({r:base[r]['rows'] for r in parts},new,held,quiet,nb)
-D.update(label='Logic bounce',scorer=scorer_id(),referenceBuild=folder.name,nativeRun=Path(json.loads((folder/'audit.json').read_text())['host']['arrangement']).name,run=run.name,activeBars=D['active'])
+D.update(label='Logic bounce',scorer=scorer_id(),referenceBuild=folder.name,nativeRun=next(iter(base.values())).get('baselineRun') or Path(json.loads((folder/'audit.json').read_text())['host']['arrangement']).name,run=run.name,activeBars=D['active'])
 audit=json.loads((folder/'audit.json').read_text())
 AC=dict(frontEndFailures=audit['failures'],edits=len(audit.get('edits',[])),editFailures=[e['name'] for e in audit.get('edits',[]) if e['failures']],
         mixPeak=fx['mixPeak'],mixResidualPeak=fx['mixResidualPeak'],mixFailures=fx['failures'],levels=levels,

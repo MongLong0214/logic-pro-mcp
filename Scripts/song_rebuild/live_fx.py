@@ -67,7 +67,7 @@ def work(s,folder,kind,score,path,hashes):
         ensure(s.doc(s.project())==s.package and s.mute_state()==u.project_mutes(score,kind),'clone identity')
         locales.verify_headers(s)
         import ctypes
-        def setraw(w,e,raw):
+        def setraw(w,e,raw,exact=True):
             s.at(w)
             ensure(s.v(e,'Enabled') and s.v(e,'MinValue')<=raw<=s.v(e,'MaxValue'),'slider bounds')
             cf=s.ax.cf
@@ -83,7 +83,7 @@ def work(s,folder,kind,score,path,hashes):
             time.sleep(.018)
             s.at(w)
             if raw%20==0:print('step',raw,s.v(e,'Value'),s.v(e,'ValueDescription'),flush=True)
-            ensure(s.v(e,'Value')==raw,'write mismatch')
+            if exact:ensure(s.v(e,'Value')==raw,'write mismatch')  # quantised sliders (Sampler Release) snap: exact=False
         def band(line,write):
             k=line.region
             p=PLAN[line.role];shelf=p['shelf'];master=p['eq']
@@ -277,6 +277,19 @@ def work(s,folder,kind,score,path,hashes):
                         got,_=num(sl[keys[0]])
                         ensure('unreachable' in str(z) and abs(got-1000.*float(sec))<=.25*1000.*float(sec)+5,str(z))
                         print('release nearest step',line.role,got,'ms for',1000.*float(sec),flush=True)
+                    # The slider is quantised: walk raw values around the current one and keep the step nearest the target.
+                    e=sl[keys[0]];tgt=1000.*float(sec);lo,hi=s.v(e,'MinValue'),s.v(e,'MaxValue');raw0=s.v(e,'Value')
+                    step=(hi-lo)/2000.0 if isinstance(raw0,float) and hi-lo<=2 else 1
+                    best=(abs(num(e)[0]-tgt),raw0)
+                    for sign in (1,-1):
+                        raw=raw0;prev=None
+                        for _ in range(120):
+                            raw=min(max(raw+sign*step,lo),hi);setraw(v,e,raw,False);cur=num(e)[0]
+                            if abs(cur-tgt)<best[0]:best=(abs(cur-tgt),raw)
+                            if prev is not None and abs(cur-tgt)>abs(prev-tgt)+1e-9 and abs(cur-tgt)>best[0]:break
+                            prev=cur
+                    setraw(v,e,best[1],False)
+                    print('release nearest',line.role,num(e)[0],'ms for',tgt,flush=True)
                 finally:SEC_TO_MS[0]=False
                 print('release',line.role,keys[0],s.v(sl[keys[0]],'ValueDescription'),flush=True)
                 s.log('release',dict(role=line.role,control=keys[0],value=s.v(sl[keys[0]],'ValueDescription')))

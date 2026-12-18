@@ -26,7 +26,9 @@ assert len(found)==1,'front end produced no audit'
 folder=Path(found[0]).parent;audit=json.loads(Path(found[0]).read_text())
 render=folder/audit['host']['arrangement']
 # 2 fit on search bars
-if not (out/'plan-0.json').exists():sh(*HEAVY,SPY,'-B',P/'stage_fit.py',folder,song,render,out)
+# Held-reduction baseline: Logic dry bounce of the original front-end MIDI on these banks, if supplied (<out>/baseline-run = attempt dir)
+BR=[Path((out/'baseline-run').read_text().strip())] if (out/'baseline-run').exists() else []
+if not (out/'plan-0.json').exists():sh(*HEAVY,SPY,'-B',P/'stage_fit.py',folder,song,render,out,*BR)
 # Sampler amp Release per part supplied with the as-is MIDI (<midi_dir>/release.json, seconds, Logic-settable read-back values)
 rel=out/'MIDI'/'release.json'
 if rel.exists():

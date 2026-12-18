@@ -13,11 +13,21 @@ from Scripts.score_rebuild.beat import Clock
 from Scripts.score_rebuild.dynamics import layout
 from Scripts.score_rebuild.storage import read_json
 folder=Path(sys.argv[1]).resolve(strict=True);_r=json.loads(Path(sys.argv[2]).read_text())
+if 'rows_from' in _r:  # baseline mode: render another score's notes (same song clock) on this build's banks
+    _src=json.loads(Path(_r['rows_from']).read_text())['score']
+    _r={'parts':{}};BASE={l['role']:tuple(map(tuple,l['rows'])) for l in _src['lines'] if not l['muted']};BASE_CLOCK=_src['clock']
+else:BASE=None
 req=_r['templates'] if 'templates' in _r else dict(parts={k:dict(templates=v) for k,v in _r['parts'].items()})  # supplementary format: parts.<role>={notes,hold_s,tail_s}
 TPS=1920  # ticks per second at 120 bpm, 960 ppq
 orig_read=u.read_score
 manifest=[]
 def template_score(score):
+    if BASE is not None:
+        assert list(score.clock.tempi)==list(BASE_CLOCK['tempi']),'baseline score has a different clock'
+        lines=[replace(l,rows=BASE.get(l.role,()) if not l.muted else ()) for l in score.lines]
+        for l in lines:
+            for a,b,k,v in l.rows:manifest.append(dict(part=l.role,track=l.name,kind='baseline',pitch=k,velocity=v,rr=0,start_s=None,stop_s=None,tail_s=0))
+        return replace(score,lines=tuple(lines))
     lines=[];end=0.
     for l in score.lines:
         P=req['parts'].get(l.role)
@@ -64,7 +74,7 @@ midi.smf=smf
 import os
 if os.environ.get('DRY')=='1':
     T=read_score(folder)
-    assert max(r[1] for l in T.lines for r in l.rows)==T.clock.end,'bounce range: last region end != clock end'
+    assert BASE is not None or max(r[1] for l in T.lines for r in l.rows)==T.clock.end,'bounce range: last region end != clock end'
     print({l.role:len(l.rows) for l in T.lines},'bars',len(T.clock.tempi),'minutes',round(T.clock.starts[-1]/60,1));print(len(smf(T)),'smf bytes',len(midi.host_import(T)),'import bytes');sys.exit(0)
 import time
 from Scripts.score_rebuild import logic
@@ -83,4 +93,6 @@ sha={l.role:hashlib.sha256((root/(l.name+'.wav')).read_bytes()).hexdigest() for 
 for m in manifest:m['render']=str(root/(m['track']+'.wav'));m['sha256']=sha[m['part']]
 out=dict(build=folder.name,attempt=attempt,release='Sampler default 0 ms',tempo_bpm=120,notes=manifest,
          patches={l.role:hashlib.sha256(b''.join(p.read_bytes() for p in sorted(runner.program_files(folder,l)[0].rglob('*.exs'))+[runner.program_files(folder,l)[1]])).hexdigest() for l in T.lines if l.rows})
+import precheck
+out['banks']=precheck.bank_hashes(folder)
 (root/'manifest.json').write_text(json.dumps(out,indent=1));print('manifest',root/'manifest.json',len(manifest),flush=True)
