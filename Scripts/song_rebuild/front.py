@@ -1,4 +1,5 @@
 """Front end with the shared-coordinator lease wait (same as Stock/dv4_wait.py). argv: lease <folder> <kind> <attempt> | run <score_rebuild args...>"""
+import signal;signal.signal(signal.SIGINT,signal.default_int_handler)  # logic-run starts ops in the background, where SIGINT arrives ignored; restore it so SIGINT stops an op through its finally blocks (2026-12-18 23:10)
 import os,sys,time,runpy,subprocess
 from pathlib import Path
 from Scripts.score_rebuild import unattended,logic
@@ -17,6 +18,7 @@ if __name__=='__main__':
         if os.environ.get('LPM_FOCUS_DIAG')=='1':diag_at.install_focus_diag()  # ONE diagnostic op (CTO 12-18), then stop
         if os.environ.get('LPM_MENU_DIAG')=='1':diag_at.install_menu_diag()  # ONE diagnostic op (CTO 12-18), then stop
         if os.environ.get('LPM_EXPORT_DIAG')=='1':diag_at.install_export_diag()  # ONE diagnostic op (CTO 12-18), then stop
+        if os.environ.get('LPM_EXPORT_DIAG2')=='1':diag_at.install_export_diag2()  # ONE diagnostic op (x-brain 12-18 21:08), then stop
         # LPM_FAKE_HOST=1 (wrapper dry run): same path, but the session module is fake_session and no lock is held.
         FAKE=os.environ.get('LPM_FAKE_HOST')=='1'
         lock=Path(os.environ.get('LOGIC_LOCK','/nonexistent')+'.owner');start=time.monotonic()

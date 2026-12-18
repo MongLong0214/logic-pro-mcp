@@ -277,6 +277,20 @@ class LiveGuards(unittest.TestCase):
         self.assertEqual(e.exception.code, 1)
         self.assertEqual(len(precheck.code_hash()), 64)
 
+    def test_precheck_forecast_gate_lists_predicted_a_c_failures(self):
+        import precheck
+        self.assertEqual(precheck.forecast_failures(self.t), []); self.assertEqual(precheck.forecast_failures(None), [])
+        fc = dict(forecastPeak=.9, edits=[dict(name='Bass', failures=[])],
+                  programs=[dict(name='Bass', muted=False, silentVoices=0, quietestNotePeak=.04)])
+        (self.t / 'preview.json').write_text(json.dumps(dict(forecast=fc)))
+        self.assertEqual(precheck.forecast_failures(self.t), [])
+        fc['edits'].append(dict(name='Strings', failures=['soft_silent']))
+        fc['programs'] += [dict(name='FX', muted=False, silentVoices=0, quietestNotePeak=.0009),
+                           dict(name='Brass', muted=True, silentVoices=2, quietestNotePeak=0.)]
+        (self.t / 'preview.json').write_text(json.dumps(dict(forecast=fc)))
+        got = precheck.forecast_failures(self.t)
+        self.assertEqual(got[0], 'edit Strings soft_silent'); self.assertEqual(len(got), 2); self.assertIn('FX note below', got[1])
+
     def test_front_routes_live_sessions_through_the_lease(self):
         from Scripts.score_rebuild import unattended
         original = unattended.launch
