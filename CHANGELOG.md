@@ -19,7 +19,7 @@ What you can now do:
 - Read Space Designer, Stereo Delay and eight ChromaVerb parameters from occupied inserts; Mixer slots show the Space Designer and Stereo Delay labels (#1847, #1845, #1844).
 - Inspect the Loop and region boundary MIDI command assignments, and guard metronome MIDI Learn with consent and exact row readback (#1874, #1848).
 - TODO song rebuild: one command from stems to a scored Logic project (#1749, PR #1909, numbers TBD).
-- TODO click- and focus-free routing: transport, track and mixer writes go through MCU/AppleScript before AX (#1906 phase 1, PR #1907 merged-or-not TBD); OSC control for Channel EQ, plug-in params and insert bypass (PR #1911); offline editing of closed projects (PR #1910).
+- TODO click- and focus-free routing: transport, track and mixer writes go through MCU/AppleScript before AX (#1906 phase 1, PR #1907, merged); CONDITIONAL — keep only if PR #1911 merges by 02:30 KST, otherwise move to the next release: OSC control for Channel EQ, plug-in params and insert bypass (PR #1911); offline editing of closed projects (PR #1910).
 - TODO MIDI edits verified after reopening a synthetic Logic project (#1788, numbers TBD).
 
 Fixes:
