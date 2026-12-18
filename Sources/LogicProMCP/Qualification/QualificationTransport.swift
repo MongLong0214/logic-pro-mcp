@@ -899,7 +899,8 @@ struct QualificationOperationResult: Equatable, Sendable {
         guard isError == true else { return nil }
         // #966: the planner reads a retained inspection, and an unsaved project's inspections are
         // never retained. The dispatcher names that cause apart from unknown or expired handles.
-        if OperationID(rawValue: operationID) == .projectPlanSessionRepair {
+        if OperationID(rawValue: operationID) == .projectPlanSessionRepair
+            || OperationID(rawValue: operationID) == .projectOrganizePlan {
             guard error == "stale_snapshot",
                   hint == ProjectDispatcher.planSessionRepairUnboundProjectHint else { return nil }
             return "requires a project saved to a file, so its session inspection is retained"
@@ -2188,7 +2189,7 @@ struct QualificationTransport: Sendable {
                             }
                         }
                         var seededSessionSnapshotID: String?
-                        if spec.id == .projectPlanSessionRepair {
+                        if let purpose = Self.sessionInspectionSeedPurpose(for: spec.id) {
                             let seedID = nextID
                             // Reserve the optional fresh-read retry's ID even when the first
                             // seed succeeds. No retry may collide with the planner probe.
@@ -2196,7 +2197,7 @@ struct QualificationTransport: Sendable {
                             // A failed seed sends no handle, so the planner's refusal is recorded
                             // as the failure it is rather than skipped.
                             seededSessionSnapshotID = try? sessionInspectionSeed(
-                                session, startingAt: seedID, purpose: .planner)
+                                session, startingAt: seedID, purpose: purpose)
                         }
                         if responseFailure == nil, requestedMixerReads.contains(spec.id) {
                             let mixerInspectionID = nextID
@@ -6827,15 +6828,27 @@ struct QualificationTransport: Sendable {
     enum SessionInspectionSeedPurpose: Sendable {
         case planner
         case mixerRead
+        /// #1688: organize_plan types tracks only through owned strip associations, which need
+        /// navigation. Like any navigating seed it is one-shot.
+        case organizer
 
         var maximumAttempts: Int {
             switch self {
             case .planner: 2
-            case .mixerRead: 1
+            case .mixerRead, .organizer: 1
             }
         }
     }
     static let mixerInspectionSeedDomains = ["strips"]
+
+    /// The inspection a retained-snapshot planner is seeded with, or nil when it needs none.
+    static func sessionInspectionSeedPurpose(for operation: OperationID) -> SessionInspectionSeedPurpose? {
+        switch operation {
+        case .projectPlanSessionRepair: .planner
+        case .projectOrganizePlan: .organizer
+        default: nil
+        }
+    }
 
     static func sessionInspectionSeedRequestParams(
         for purpose: SessionInspectionSeedPurpose
@@ -6848,6 +6861,12 @@ struct QualificationTransport: Sendable {
                 "scope": "whole_project",
                 "domains": mixerInspectionSeedDomains,
                 "allow_ui_navigation": false,
+            ]
+        case .organizer:
+            return [
+                "scope": "whole_project",
+                "domains": ["tracks", "strips", "associations"],
+                "allow_ui_navigation": true,
             ]
         }
     }
@@ -7497,6 +7516,10 @@ struct QualificationTransport: Sendable {
                 "project": "/__qualification_probe__/absent.logicx",
                 "output_root": "/tmp",
             ]
+        case .projectOrganizePlan:
+            // #1688: plans over the handle this subprocess's own inspect_session returned.
+            guard let sessionSnapshotID else { return [:] }
+            return ["snapshot_id": sessionSnapshotID]
         case .projectPlanSessionRepair:
             // #966. The planner reads a RETAINED inspection, so `{}` could only ever be refused.
             // `sessionSnapshotID` is the handle this subprocess's own `inspect_session` returned

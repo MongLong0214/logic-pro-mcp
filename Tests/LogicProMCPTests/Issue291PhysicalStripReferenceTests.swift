@@ -656,7 +656,7 @@ struct Issue291PhysicalStripReferenceTests {
         }
     }
 
-    @Test(arguments: ["duplicate", "other_static_text", "wrong_role", "nonstring", "description_unread", "value_unread", "role_unread", "foreign_parent", "replaced_control"])
+    @Test(arguments: ["duplicate", "other_static_text", "lone_lookalike", "lone_lookalike_first", "wrong_role", "nonstring", "description_unread", "value_unread", "role_unread", "foreign_parent", "replaced_control"])
     func registeredTypeLabelRefusesIncompleteOrChangedOwnControl(fault: String) async throws {
         try await FeatureFlags.withAdr002TargetRefForTests(true) {
             let fixture = try Fixture(aux: true), b = fixture.b
@@ -666,6 +666,13 @@ struct Issue291PhysicalStripReferenceTests {
             if fault == "other_static_text" {
                 let other = addTypeLabel(fixture, strip: strip, id: 2_919_121, label: "Aux 9")
                 b.setAttribute(other, kAXDescriptionAttribute as String, "readout")
+            }
+            // #1688 ORG-01: the only static text on the strip, carrying a type-shaped value,
+            // is not the type control unless it is identified as one.
+            if fault == "lone_lookalike" { b.setAttribute(label, kAXDescriptionAttribute as String, "readout") }
+            if fault == "lone_lookalike_first" {
+                b.setAttribute(label, kAXDescriptionAttribute as String, "knob readout")
+                b.setChildren(strip, [label] + b.makeAXRuntime().children(strip).filter { !CFEqual($0, label) })
             }
             if fault == "wrong_role" { b.setRole(label, kAXTextFieldRole as String) }
             if fault == "nonstring" { b.setAttribute(label, kAXValueAttribute as String, true) }
