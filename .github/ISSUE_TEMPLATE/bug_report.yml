@@ -1,121 +1,109 @@
 name: Bug report
-description: Report a reproducible product bug, regression, or contract violation.
+description: Something did not work as expected. Takes about a minute.
 title: "Bug: "
 labels: ["bug", "status: needs triage"]
 body:
   - type: markdown
     attributes:
       value: |
-        Use this for behavior that is broken, unsafe, unverifiable, or different from the documented contract. Report security issues privately through SECURITY.md.
+        Thanks for reporting. Only the first two fields are required; fill in what you know. Korean or Japanese is welcome. Security issues: use the private security policy.
 
-  - type: checkboxes
-    id: preflight
+  - type: textarea
+    id: tool
     attributes:
-      label: Preflight
-      options:
-        - label: I searched existing issues for duplicates.
-          required: true
-        - label: This is not a private security report.
-          required: true
-
-  - type: dropdown
-    id: priority
-    attributes:
-      label: Priority
-      options:
-        - P0 - data loss, destructive wrong target, or unsafe write
-        - P1 - core workflow blocked or incorrect verified state
-        - P2 - degraded workflow with a usable workaround
-        - P3 - low-risk polish or diagnostics issue
+      label: Tool and input
+      description: Which tool did you call, with what input?
     validations:
       required: true
 
   - type: dropdown
-    id: surface
+    id: logic_effect
     attributes:
-      label: Primary area
+      label: What actually happened in Logic?
       options:
-        - logic-ui
-        - transport
-        - tracks
-        - midi
-        - mixer
-        - plugins
-        - project-export
-        - resources
-        - setup-release
-        - workflow
-        - demo
-        - docs
-        - unknown
+        - Nothing changed
+        - The right thing changed, but wrongly
+        - The wrong thing changed
+        - Logic crashed or froze
+        - Not sure
     validations:
       required: true
 
   - type: textarea
-    id: environment
+    id: happened
     attributes:
-      label: Environment
-      placeholder: |
-        - Logic Pro version:
-        - macOS version:
-        - Logic Pro MCP version or commit:
-        - Install method: Homebrew / release asset / source build
-        - MCP client:
-        - Required Logic setup completed: MCU / Accessibility / Automation / Scripter
+      label: Details of what happened
+      description: Free text. Screenshots welcome.
     validations:
-      required: true
+      required: false
+
+  - type: dropdown
+    id: response_state
+    attributes:
+      label: Response State
+      description: The State the tool response reported.
+      options:
+        - A
+        - B
+        - C
+        - Not sure
+    validations:
+      required: false
 
   - type: textarea
-    id: steps
+    id: response_text
     attributes:
-      label: Reproduction steps
-      placeholder: |
-        1. Start from...
-        2. Call...
-        3. Observe...
+      label: Response text
+      description: Paste the tool response.
     validations:
-      required: true
+      required: false
 
-  - type: textarea
-    id: actual
+  - type: input
+    id: macos
     attributes:
-      label: Actual behavior
-      description: What happened? Include the exact response envelope, log, or screenshot when useful.
+      label: macOS version
     validations:
-      required: true
+      required: false
 
-  - type: textarea
-    id: expected
+  - type: input
+    id: logic_version
     attributes:
-      label: Expected behavior
-      placeholder: |
-        Expected user-visible result:
-        Expected State A / State B / State C outcome:
+      label: Logic Pro version
     validations:
-      required: true
+      required: false
 
-  - type: textarea
-    id: evidence
+  - type: dropdown
+    id: logic_language
     attributes:
-      label: Evidence
-      placeholder: |
-        - Command:
-        - Output:
-        - Transcript:
-        - Screenshot/video:
+      label: Logic language
+      options:
+        - en-US
+        - ko-KR
+        - ja-JP
+        - de-DE
+        - es-ES
+        - fr-FR
+        - it-IT
+        - pt-BR
+        - zh-CN
+        - zh-TW
     validations:
-      required: true
+      required: false
 
-  - type: textarea
-    id: acceptance
+  - type: input
+    id: macos_language
     attributes:
-      label: Done when
-      placeholder: |
-        - [ ] Failure is reproduced or narrowed to an unsupported state.
-        - [ ] Test or live probe covers the fix.
-        - [ ] Public contract/docs are updated if behavior changed.
+      label: macOS language
     validations:
-      required: true
+      required: false
+
+  - type: input
+    id: input_source
+    attributes:
+      label: Input source
+      description: For example ABC or 2-Set Korean.
+    validations:
+      required: false
 
   - type: textarea
     id: logic_canon
