@@ -22,10 +22,19 @@ class SelectionTests(unittest.TestCase):
 
     def test_training_outlier_cannot_affect_improvement(self):
         def row(v):
-            return dict(d0=v,mean=v,quiet=False,passed=False,tolerance=False)
+            return dict(d0=v,mean=v,bands=0,quiet=False,passed=False,tolerance=False)
         result = summary([row(999),row(2),row(2)],[1,2],[row(0),row(3),row(3)])
         self.assertEqual(result['interval'],[1.,1.])
         self.assertAlmostEqual(result['relative'],1/3)
+
+    def test_search_bars_never_count_as_held_passes(self):
+        def row(ok):
+            return dict(d0=1.,mean=1.,bands=24 if ok else 0,quiet=False,passed=ok,tolerance=ok)
+        rows = [row(True)]*4+[row(False)]*2
+        result = summary(rows,[4,5],rows)
+        self.assertEqual((result['passing'],result['fraction'],result['acoustic'],result['bars']),(0,0,0,2))
+        self.assertEqual(result['bands'],0)
+        self.assertEqual((result['search']['passing'],result['search']['bars']),(4,4))
 
     def test_held_note_clips_to_bar(self):
         score = dict(clock=dict(meter=4,tempi=[500000]*2,starts=[0,2,4]))
@@ -214,7 +223,7 @@ class SelectionTests(unittest.TestCase):
                                     samples=lambda *args:[np.zeros(44100)])
             fit = dict(lag=0,gain=0,params=[0,0,0])
             rank = dict(first=0,baseline=0,allRows={0:fit})
-            row = dict(d0=1.,mean=1.,quiet=False,passed=False,tolerance=False)
+            row = dict(d0=1.,mean=1.,bands=0,quiet=False,passed=False,tolerance=False)
             def run():
                 return validate(args,panel,score,line,np.zeros(132300),rank,{})
             first = [np.full(44100,.25,dtype='<f4')]*3

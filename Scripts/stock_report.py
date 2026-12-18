@@ -9,6 +9,10 @@ def fmt(x):
     return '—' if x is None else f'{x:.4f}'
 
 
+def checked(s):
+    return [*map(fmt,s['medianP95']),fmt(s['bands']),s['quiet'],s['acoustic'],f"{s['passing']}/{s['bars']}",fmt(s['fraction'])]
+
+
 def table(title, columns, rows):
     yield '### '+title+'\n'
     yield '| '+' | '.join(columns)+' |'
@@ -40,7 +44,7 @@ def report(out):
     catalog = read(out/'catalog.json')['patches']
     def label(i):
         return str(i)+' '+Path(catalog[i]['id']).stem
-    comparisons,validation,controls,repeat = [],[],[],[]
+    comparisons,validation,controls,repeat,search = [],[],[],[],[]
     for role,item in result['parts'].items():
         checks = read(out/f'{role}-controls.json')
         if checks:
@@ -63,16 +67,17 @@ def report(out):
         if 'error' in item['validation']:
             continue
         for name,s in item['validation'].items():
-            rows = read(out/f'{role}-{name}.json')
             validation.append([role,name,fmt(s['heldMean']),fmt(s['improvement']),fmt(s['relative']),
-                 ', '.join(map(fmt,s['interval'])),*map(fmt,s['medianP95']),
-                 fmt(statistics.mean(r['bands'] for r in rows)),s['quiet'],s['acoustic'],
-                 f"{s['passing']}/{s['bars']}",fmt(s['fraction'])])
+                 ', '.join(map(fmt,s['interval'])),*checked(s)])
+            if s.get('search'):
+                search.append([role,name,*checked(s['search'])])
     yield from table('Blind identification',['Part','Metric','Bank','Trials','Dry 1','Dry 3','Wet 1','Wet 3','Transfer 1','Transfer 3'],blind(out))
     yield from table('Preset controls',['Part','Pair','Count','Acoustic passes','All checks'],controls)
     yield from table('Search',['Part','Metric','Count','First','Score','Second','Score','Gap','Gap CI','Joint IDs','Independent ID','Spearman','Unrestricted ID'],comparisons)
     yield from table('Repetition',['Part','Equal','Lag','Residual dB','L1','Repeat ID','Equal distances'],repeat)
-    yield from table('Hold-out D0 and all-bar checks',['Part','Mode','Held D0','Reduction','Fraction saved','Reduction CI','Median dB','P95 dB','Mean bands of 24','Quiet','Acoustic passes','L2 passes','L2 fraction'],validation)
+    checks = ['Median dB','P95 dB','Mean bands of 24','Quiet','Acoustic passes','L2 passes','L2 fraction']
+    yield from table('Hold-out D0 and checks (held bars only)',['Part','Mode','Held D0','Reduction','Fraction saved','Reduction CI',*checks],validation)
+    yield from table('Search-bar checks (bars used to pick and fit the winner, not held out)',['Part','Mode',*checks],search)
     coverage = []
     for path in sorted(out.glob('*-coverage.json')):
         c = read(path)

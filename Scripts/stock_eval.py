@@ -167,17 +167,25 @@ def controls(out, role, peaq):
     return dict(same=rows[::2], different=rows[1::2])
 
 
-def summary(rows, held, base):
-    test = [rows[i]['d0'] for i in held]
-    default = [base[i]['d0'] for i in held]
-    delta = float(np.mean(default)-np.mean(test))
-    return dict(heldMean=float(np.mean(test)), improvement=delta,
-                relative=delta/float(np.mean(default)) if np.mean(default)>0 else None,
-                interval=uncertainty(test,default)['gap'],
-                medianP95=np.percentile([r['mean'] for r in rows],[50,95]).tolist(),
+def bar_checks(rows):
+    return dict(medianP95=np.percentile([r['mean'] for r in rows],[50,95]).tolist(),
+                bands=float(np.mean([r['bands'] for r in rows])),
                 quiet=sum(r['quiet'] for r in rows), passing=sum(r['passed'] for r in rows),
                 acoustic=sum(r['tolerance'] and not r['quiet'] for r in rows),
                 fraction=sum(r['passed'] for r in rows)/len(rows), bars=len(rows))
+
+
+def summary(rows, held, base):
+    """Held-out metrics use held bars only; search bars fit the winner and are reported apart."""
+    test = [rows[i]['d0'] for i in held]
+    default = [base[i]['d0'] for i in held]
+    delta = float(np.mean(default)-np.mean(test))
+    search = [r for i,r in enumerate(rows) if i not in set(held)]
+    return dict(heldMean=float(np.mean(test)), improvement=delta,
+                relative=delta/float(np.mean(default)) if np.mean(default)>0 else None,
+                interval=uncertainty(test,default)['gap'],
+                **bar_checks([rows[i] for i in held]),
+                search=bar_checks(search) if search else None)
 
 
 def validation_take(args, item, trials, index, role, preset):
