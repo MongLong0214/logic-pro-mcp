@@ -189,7 +189,7 @@ actor DelayedLogicSurface: OSCSurfaceLink {
 let raceProjectPath = "/tmp/issue1906-osc-race.logicx"
 
 func raceChannel(_ fake: DelayedLogicSurface, strip: (name: String, inserts: [Int: String])? = nil,
-                 echoTimeoutMs: Int = 80, latencyBoundMs: Int = 120) -> OSCChannel {
+                 echoTimeoutMs: Int = 80) -> OSCChannel {
     OSCChannel(link: fake, host: OSCChannel.Host(
         enabled: { true },
         trackNames: { await fake.headerNames() },
@@ -199,7 +199,6 @@ func raceChannel(_ fake: DelayedLogicSurface, strip: (name: String, inserts: [In
         pageSettleMs: 20,
         echoTimeoutMs: echoTimeoutMs,
         quietMs: 40,
-        latencyBoundMs: latencyBoundMs,
         parameterSpec: { pluginID, key in
             pluginID == "logic.stock.effect.compressor" && key == "threshold"
                 ? .init(displayName: "Threshold", unit: "%", tolerance: 1) : nil
@@ -249,13 +248,14 @@ struct Issue1906OSCRaceTests {
     @Test("MAJOR 3: an echo that lands during a later write is not that write's reading")
     func lateEchoIsNotCreditedToLaterWrite() async {
         let fake = DelayedLogicSurface(tracks: ["Bass", "Keys"], selected: 0, inserts: [["Channel EQ"], ["Channel EQ"]])
-        let channel = raceChannel(fake, latencyBoundMs: 600)
+        let channel = raceChannel(fake)
         // Prime the cache while delivery is quick.
         _ = await channel.execute(operation: "plugin.set_eq_band_verified", params: raceEQParams(track: 0, value: 632))
         // From now on each write is first answered by an earlier write's late display (the target),
-        // and its own display lands 100 ms later, well inside the latency bound (600 ms here, so a
-        // loaded machine cannot push it outside).
-        let target = DelayedLogicSurface.hz(0.51)
+        // and its own display lands 100 ms later.
+        // The target is not where the first probe (start 0.5 + 0.01) lands, so only the late echo
+        // shows it; a probe that really reaches it would be a true success.
+        let target = DelayedLogicSurface.hz(0.53)
         var delays = DelayedLogicSurface.Delays()
         delays.displayMs = 100
         await fake.setDelays(delays)
