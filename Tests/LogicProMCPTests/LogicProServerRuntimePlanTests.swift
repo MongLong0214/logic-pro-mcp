@@ -38,20 +38,22 @@ private actor RuntimePlanRecorder {
     try await plan.run()
 
     let events = await recorder.snapshot()
-    #expect(events == [
+    // #1911: handlers first, serve beside bring-up, stops after both.
+    #expect(events.contains("serve"))
+    #expect(events.filter { $0 != "serve" } == [
+        "registerHandlers",
         "startPorts",
         "registerChannels",
         "startChannels",
         "startPoller",
-        "registerHandlers",
-        "serve",
         "stopPoller",
         "stopChannels",
         "stopPorts",
     ])
 }
 
-@Test func testServerRuntimePlanFailsFastOnChannelStartupFailure() async {
+@Test func testServerRuntimePlanReportsChannelStartupFailureThroughReadiness() async throws {
+    let readiness = StartupReadiness()
     let recorder = RuntimePlanRecorder()
     let plan = ServerRuntimePlan(
         startPorts: { await recorder.record("startPorts") },
@@ -66,18 +68,24 @@ private actor RuntimePlanRecorder {
         stopPoller: { await recorder.record("stopPoller") },
         stopChannels: { await recorder.record("stopChannels") },
         stopPorts: { await recorder.record("stopPorts") },
-        startupError: { _ in RuntimePlanTestError.boom }
+        startupError: { _ in RuntimePlanTestError.boom },
+        readiness: readiness
     )
 
-    await #expect(throws: RuntimePlanTestError.boom) {
-        try await plan.run()
-    }
+    // #1911: a failed bring-up no longer ends the process; tool calls read it from readiness.
+    try await plan.run()
 
+    #expect(readiness.current == .failed("boom"))
     let events = await recorder.snapshot()
-    #expect(events == [
+    #expect(events.contains("serve"))
+    #expect(events.filter { $0 != "serve" } == [
+        "registerHandlers",
         "startPorts",
         "registerChannels",
         "startChannels",
+        "stopChannels",
+        "stopPorts",
+        "stopPoller",
         "stopChannels",
         "stopPorts",
     ])
@@ -109,20 +117,22 @@ private actor RuntimePlanRecorder {
     }
 
     let events = await recorder.snapshot()
-    #expect(events == [
+    // #1911: handlers first, serve beside bring-up, stops after both.
+    #expect(events.contains("serve"))
+    #expect(events.filter { $0 != "serve" } == [
+        "registerHandlers",
         "startPorts",
         "registerChannels",
         "startChannels",
         "startPoller",
-        "registerHandlers",
-        "serve",
         "stopPoller",
         "stopChannels",
         "stopPorts",
     ])
 }
 
-@Test func testServerRuntimePlanStopsImmediatelyWhenPortsFail() async {
+@Test func testServerRuntimePlanReportsPortFailureThroughReadiness() async throws {
+    let readiness = StartupReadiness()
     let recorder = RuntimePlanRecorder()
     let plan = ServerRuntimePlan(
         startPorts: {
@@ -140,15 +150,17 @@ private actor RuntimePlanRecorder {
         stopPoller: { await recorder.record("stopPoller") },
         stopChannels: { await recorder.record("stopChannels") },
         stopPorts: { await recorder.record("stopPorts") },
-        startupError: { _ in RuntimePlanTestError.boom }
+        startupError: { _ in RuntimePlanTestError.boom },
+        readiness: readiness
     )
 
-    await #expect(throws: RuntimePlanTestError.boom) {
-        try await plan.run()
-    }
+    try await plan.run()
 
+    #expect(readiness.current == .failed("MIDI port start-up failed: boom"))
     let events = await recorder.snapshot()
-    #expect(events == ["startPorts"])
+    #expect(events.filter { $0 != "serve" } == [
+        "registerHandlers", "startPorts", "stopPoller", "stopChannels", "stopPorts",
+    ])
 }
 
 @Test func testServerRuntimePlanContinuesWhenOnlyDegradedChannelsFail() async throws {
@@ -172,13 +184,14 @@ private actor RuntimePlanRecorder {
     try await plan.run()
 
     let events = await recorder.snapshot()
-    #expect(events == [
+    // #1911: handlers first, serve beside bring-up, stops after both.
+    #expect(events.contains("serve"))
+    #expect(events.filter { $0 != "serve" } == [
+        "registerHandlers",
         "startPorts",
         "registerChannels",
         "startChannels",
         "startPoller",
-        "registerHandlers",
-        "serve",
         "stopPoller",
         "stopChannels",
         "stopPorts",
