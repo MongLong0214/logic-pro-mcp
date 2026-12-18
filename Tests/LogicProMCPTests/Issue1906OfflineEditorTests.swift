@@ -1,0 +1,329 @@
+import Foundation
+import MCP
+import Testing
+@testable import LogicProMCP
+
+/// #1906 phase 3: the offline project editor, against a synthetic record stream laid out as
+/// Logic's own saves are (no Logic-authored bytes are redistributed here).
+@Suite("Issue1906 offline project editor")
+struct Issue1906OfflineEditorTests {
+    // MARK: - Synthetic project
+
+    private static func record(_ tag: String, owner: Int = 0, key: Int = 0xFFFF, _ payload: [UInt8]) -> [UInt8] {
+        var h = [UInt8](repeating: 0, count: 36)
+        h.replaceSubrange(0..<4, with: Array(tag.utf8))
+        h[14] = UInt8(owner & 0xFF); h[15] = UInt8(owner >> 8)
+        h[18] = UInt8(key & 0xFF); h[19] = UInt8(key >> 8)
+        LogicProjectData.put32(&h, 28, payload.count)
+        return h + payload
+    }
+
+    private static func channel(_ label: String, size: Int = 260) -> [UInt8] {
+        var p = [UInt8](repeating: 0, count: size)
+        p[24] = 1; p[25] = 1
+        let l = Array(" \(label)".utf8)
+        p.replaceSubrange(60..<(60 + l.count), with: l)
+        LogicProjectData.put32(&p, 116, 90 << 24)
+        p[85] = 90; p[89] = 64
+        return p
+    }
+
+    private static func line(_ bytes: [Int: UInt8] = [:], u32: [Int: Int] = [:]) -> [UInt8] {
+        var l = [UInt8](repeating: 0, count: 16)
+        for (k, v) in bytes { l[k] = v }
+        for (k, v) in u32 { LogicProjectData.put32(&l, k, v) }
+        return l
+    }
+
+    private static let end = line([0: 0xF1], u32: [4: 0x3FFF_FFFF])
+
+    private static func tempoEvents(_ bpms: [Double]) -> [UInt8] {
+        bpms.enumerated().flatMap { i, bpm in
+            line([0: 0x60], u32: [4: 38400 + 3840 * i]) + line([7: 0x88], u32: [0: Int(bpm * 10_000)])
+        } + end
+    }
+
+    private static func regionName(_ name: String) -> [UInt8] {
+        var p = [UInt8](repeating: 0, count: 16)
+        let n = Array(name.utf8)
+        p += [UInt8(n.count & 0xFF), UInt8(n.count >> 8)] + n + (n.count % 2 == 1 ? [0] : [])
+        return p + [UInt8](repeating: 0, count: 80)
+    }
+
+    private static func notes(_ pv: [(Int, Int)]) -> [UInt8] {
+        pv.enumerated().flatMap { i, n in
+            line([0: 0x90, 11: UInt8(n.1), 12: UInt8(n.0)], u32: [4: 38400 + 960 * i])
+                + line([7: 0x89], u32: [12: 480])
+        } + end
+    }
+
+    static func projectBytes(format: Int = 2514, tempos: [Double] = [96], regions: [String] = ["Beat A", "Beat B"]) -> [UInt8] {
+        var song = [UInt8](repeating: 0, count: 220)
+        for at in [110, 114, 198] { LogicProjectData.put32(&song, at, Int(tempos[0] * 10_000)) }
+        var body = record("gnoS", song)
+        body += record("OCuA", owner: 295, channel("Inst 1"))
+        body += record("OCuA", owner: 295, channel("Inst 1", size: 210))   // a shorter copy Logic also keeps
+        body += record("OCuA", owner: 1, channel("Audio 2"))
+        body += record("qeSM", [UInt8](repeating: 0, count: 64)) + record("qSvE", tempoEvents(tempos))
+        for r in regions {
+            body += record("qeSM", regionName(r)) + record("qSvE", notes([(48, 67), (50, 51)]))
+        }
+        var head = [UInt8](repeating: 0, count: 24)
+        head.replaceSubrange(0..<4, with: LogicProjectData.signature)
+        head[4] = UInt8(format & 0xFF); head[5] = UInt8(format >> 8)
+        LogicProjectData.put32(&head, 0x10, body.count)
+        return head + body
+    }
+
+    static func makeProject(in dir: URL, name: String = "P", bytes: [UInt8] = projectBytes()) throws -> URL {
+        let bundle = dir.appendingPathComponent("\(name).logicx")
+        let alt = bundle.appendingPathComponent("Alternatives/000")
+        try FileManager.default.createDirectory(at: alt, withIntermediateDirectories: true)
+        try Data(bytes).write(to: alt.appendingPathComponent("ProjectData"))
+        return bundle
+    }
+
+    static func tempDir() throws -> URL {
+        let d = FileManager.default.temporaryDirectory.appendingPathComponent("lpm-1906-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: d, withIntermediateDirectories: true)
+        return d
+    }
+
+    // MARK: - Reading and editing bytes
+
+    @Test("reads channels, tempo and MIDI notes from the record stream")
+    func reads() throws {
+        let d = try LogicProjectData(bytes: Self.projectBytes())
+        #expect(d.fileFormat == 2514)
+        #expect(d.channels().map(\.label) == ["Audio 2", "Inst 1"])
+        let inst = try d.channel("Inst 1")
+        #expect(inst.faderDB == 0 && inst.pan == 0 && !inst.mute && !inst.solo)
+        #expect(d.tempo() == .init(bpm: 96, eventCount: 1))
+        let r = try d.region("Beat A")
+        #expect(r.notes.map(\.pitch) == [48, 50] && r.notes.map(\.velocity) == [67, 51] && r.notes.map(\.length) == [480, 480])
+    }
+
+    @Test("fader, pan, mute and solo land in every record of the channel, same length")
+    func channelEdits() throws {
+        var d = try LogicProjectData(bytes: Self.projectBytes())
+        let size = d.bytes.count
+        try d.setFader("Inst 1", decibels: -6.5)
+        try d.setPan("Inst 1", -20)
+        try d.setMute("Audio 2", true)
+        try d.setSolo("Inst 1", true)
+        let again = try LogicProjectData(bytes: d.bytes)
+        #expect(again.bytes.count == size)
+        let inst = try again.channel("Inst 1")
+        #expect(abs((inst.faderDB ?? 0) + 6.5) < 0.001 && inst.pan == -20 && inst.solo)
+        #expect(try again.channel("Audio 2").mute)
+        // The shorter copy carries the same fader word and its integer byte.
+        for r in again.records where r.tag == "OCuA" && r.owner == 295 {
+            #expect(LogicProjectData.u32(again.bytes, r.payload + 116) == inst.faderWord)
+            #expect(Int(again.bytes[r.payload + 85]) == inst.faderWord >> 24)
+        }
+        try d.setFader("Inst 1", decibels: -.infinity)
+        #expect(try d.channel("Inst 1").faderDB == nil)
+        #expect(throws: LogicProjectData.Failure.self) { try d.setFader("Inst 1", decibels: 7) }
+        #expect(throws: LogicProjectData.Failure.self) { try d.setPan("Inst 1", 64) }
+        #expect(throws: LogicProjectData.Failure.unknownChannel("Bus 9")) { try d.setPan("Bus 9", 0) }
+    }
+
+    @Test("tempo sets the event and the song words; a map with changes is refused")
+    func tempo() throws {
+        var d = try LogicProjectData(bytes: Self.projectBytes())
+        try d.setTempo(123.5)
+        #expect(d.tempo()?.bpm == 123.5)
+        let song = try #require(d.records.first { $0.tag == "gnoS" })
+        for at in [110, 114, 198] { #expect(LogicProjectData.u32(d.bytes, song.payload + at) == 1_235_000) }
+        var changes = try LogicProjectData(bytes: Self.projectBytes(tempos: [96, 140]))
+        #expect(throws: LogicProjectData.Failure.self) { try changes.setTempo(100) }
+        #expect(throws: LogicProjectData.Failure.self) { try d.setTempo(2) }
+    }
+
+    @Test("transpose and velocity rewrite one region's notes; others stay")
+    func notes() throws {
+        var d = try LogicProjectData(bytes: Self.projectBytes())
+        try d.transposeNotes(region: "Beat A", semitones: 2)
+        try d.setNoteVelocity(region: "Beat A", velocity: 100)
+        #expect(try d.region("Beat A").notes.map(\.pitch) == [50, 52])
+        #expect(try d.region("Beat A").notes.map(\.velocity) == [100, 100])
+        #expect(try d.region("Beat B").notes.map(\.pitch) == [48, 50])
+        #expect(throws: LogicProjectData.Failure.self) { try d.transposeNotes(region: "Beat A", semitones: 100) }
+        #expect(throws: LogicProjectData.Failure.self) { try d.setNoteVelocity(region: "Beat A", velocity: 0) }
+        var dup = try LogicProjectData(bytes: Self.projectBytes(regions: ["Same", "Same"]))
+        #expect(throws: LogicProjectData.Failure.ambiguousRegion("Same", 2)) { try dup.transposeNotes(region: "Same", semitones: 1) }
+    }
+
+    @Test("a damaged stream and another file format are refused")
+    func refusals() throws {
+        var bytes = Self.projectBytes()
+        bytes.removeLast()
+        #expect(throws: LogicProjectData.Failure.self) { try LogicProjectData(bytes: bytes) }
+        let old = try LogicProjectData(bytes: Self.projectBytes(format: 2512))
+        #expect(throws: LogicProjectData.Failure.unsupportedFormat(2512)) { try old.requireSupportedFormat() }
+    }
+
+    // MARK: - The round trip
+
+    /// A Logic stand-in: opening makes the path the front document, saving rewrites the file
+    /// through `resave`, closing clears it.
+    final class FakeLogic: @unchecked Sendable {
+        var open: [String] = []
+        var front: String?
+        var tempo: Double?
+        var log: [String] = []
+        var resave: ([UInt8]) -> [UInt8] = { $0 }
+
+        func session() -> OfflineProjectEditor.Session {
+            .init(
+                openDocuments: { self.open },
+                open: { p in self.log.append("open"); self.front = p; return true },
+                frontDocument: { self.front },
+                saveFront: {
+                    self.log.append("save")
+                    guard let f = self.front, let url = try? OfflineProjectEditor.projectDataURL(URL(fileURLWithPath: f)),
+                          let b = try? Data(contentsOf: url) else { return false }
+                    return (try? Data(self.resave([UInt8](b))).write(to: url)) != nil
+                },
+                closeFront: { self.log.append("close"); self.front = nil; return true },
+                liveTempo: { self.tempo },
+                sleep: { _ in })
+        }
+    }
+
+    private func request(_ src: URL, _ dst: URL?, _ ops: [OfflineProjectEditor.Operation]) -> OfflineProjectEditor.Request {
+        .init(source: src.path, destination: dst?.path, owned: dst == nil, operations: ops)
+    }
+
+    @Test("an edit goes to a new copy and is reported only after two Logic round trips")
+    func copyRoundTrip() async throws {
+        let dir = try Self.tempDir()
+        let src = try Self.makeProject(in: dir)
+        let dst = dir.appendingPathComponent("Edited.logicx")
+        let logic = FakeLogic()
+        logic.tempo = 123.5
+        let out = await OfflineProjectEditor.run(request(src, dst, [
+            .fader(channel: "Inst 1", decibels: -6.5), .pan(channel: "Inst 1", value: -20), .tempo(bpm: 123.5),
+            .transpose(region: "Beat A", semitones: 2),
+        ]), session: logic.session())
+        #expect(out.success, "\(out.json)")
+        #expect(out.json["state"] as? String == "A")
+        #expect((out.json["rounds"] as? [[String: Any]])?.count == 2)
+        #expect(logic.log == ["open", "save", "close", "open", "save", "close"])
+        // The source is untouched; the copy holds the edit.
+        #expect(try OfflineProjectEditor.load(src).bytes == Self.projectBytes())
+        let edited = try OfflineProjectEditor.load(dst)
+        let pan = try edited.channel("Inst 1").pan
+        #expect(edited.tempo()?.bpm == 123.5 && pan == -20)
+    }
+
+    @Test("a value Logic's save changes fails verification")
+    func resaveMismatch() async throws {
+        let dir = try Self.tempDir()
+        let src = try Self.makeProject(in: dir)
+        let logic = FakeLogic()
+        logic.resave = { bytes in   // Logic springs the pan back to centre
+            var d = try! LogicProjectData(bytes: bytes)
+            try! d.setPan("Inst 1", 0)
+            return d.bytes
+        }
+        let out = await OfflineProjectEditor.run(request(src, dir.appendingPathComponent("E.logicx"),
+                                                         [.pan(channel: "Inst 1", value: -20)]), session: logic.session())
+        #expect(!out.success)
+        #expect(out.json["error"] as? String == "readback_mismatch")
+        #expect((out.json["hint"] as? String)?.contains("pan:Inst 1") == true)
+    }
+
+    @Test("a live tempo that does not match fails before Logic saves")
+    func liveTempoMismatch() async throws {
+        let dir = try Self.tempDir()
+        let src = try Self.makeProject(in: dir)
+        let logic = FakeLogic()
+        logic.tempo = 96
+        let out = await OfflineProjectEditor.run(request(src, dir.appendingPathComponent("E.logicx"), [.tempo(bpm: 140)]),
+                                                 session: logic.session())
+        #expect(!out.success)
+        #expect(logic.log == ["open", "close"])
+    }
+
+    @Test("an owned project that fails verification is restored from its backup")
+    func ownedRestore() async throws {
+        let dir = try Self.tempDir()
+        let src = try Self.makeProject(in: dir)
+        let logic = FakeLogic()
+        logic.resave = { bytes in var d = try! LogicProjectData(bytes: bytes); try! d.setMute("Audio 2", false); return d.bytes }
+        let out = await OfflineProjectEditor.run(request(src, nil, [.mute(channel: "Audio 2", on: true)]), session: logic.session())
+        #expect(!out.success)
+        #expect(out.json["restored_from_backup"] as? Bool == true)
+        #expect(try OfflineProjectEditor.load(src).bytes == Self.projectBytes())
+        let backup = try #require(out.json["backup"] as? String)
+        #expect(FileManager.default.fileExists(atPath: backup))
+    }
+
+    @Test("nothing is written while Logic has a document open, onto an existing path, or for another format")
+    func writeRefusals() async throws {
+        let dir = try Self.tempDir()
+        let src = try Self.makeProject(in: dir)
+        let logic = FakeLogic()
+        logic.open = ["/Users/someone/Song.logicx"]
+        let dst = dir.appendingPathComponent("E.logicx")
+        var out = await OfflineProjectEditor.run(request(src, dst, [.pan(channel: "Inst 1", value: 1)]), session: logic.session())
+        #expect(!out.success && out.json["write_attempted"] as? Bool == false)
+        #expect(!FileManager.default.fileExists(atPath: dst.path) && logic.log.isEmpty)
+
+        logic.open = []
+        out = await OfflineProjectEditor.run(request(src, src, [.pan(channel: "Inst 1", value: 1)]), session: logic.session())
+        #expect(!out.success && logic.log.isEmpty)
+
+        let old = try Self.makeProject(in: dir, name: "Old", bytes: Self.projectBytes(format: 2512))
+        out = await OfflineProjectEditor.run(request(old, dst, [.pan(channel: "Inst 1", value: 1)]), session: logic.session())
+        #expect(!out.success && !FileManager.default.fileExists(atPath: dst.path) && logic.log.isEmpty)
+    }
+
+    @Test("parameters: destination or owned, and every edit's field is checked")
+    func parse() throws {
+        let edits: [[String: Any]] = [["field": "fader_db", "channel": "Inst 1", "value": -3],
+                                      ["field": "fader_db", "channel": "Inst 2", "value": "-inf"],
+                                      ["field": "mute", "channel": "Inst 1", "value": true],
+                                      ["field": "transpose", "region": "Beat A", "value": -12]]
+        let r = try OfflineProjectEditor.parse(["source": "/a.logicx", "destination": "/b.logicx", "edits": edits])
+        #expect(r.operations == [.fader(channel: "Inst 1", decibels: -3), .fader(channel: "Inst 2", decibels: -.infinity),
+                                 .mute(channel: "Inst 1", on: true), .transpose(region: "Beat A", semitones: -12)])
+        #expect(throws: (any Error).self) { try OfflineProjectEditor.parse(["source": "/a.logicx", "edits": edits]) }
+        #expect(throws: (any Error).self) {
+            try OfflineProjectEditor.parse(["source": "/a.logicx", "destination": "/b.logicx", "owned": true, "edits": edits])
+        }
+        #expect(throws: (any Error).self) {
+            try OfflineProjectEditor.parse(["source": "/a.logicx", "destination": "/b.logicx",
+                                            "edits": [["field": "plugin_param", "value": 1]]])
+        }
+        #expect(throws: (any Error).self) {
+            try OfflineProjectEditor.parse(["source": "/a.logicx", "destination": "/b.logicx",
+                                            "edits": [["field": "pan", "channel": "Inst 1", "value": 1.5]]])
+        }
+    }
+
+    @Test("the dispatcher refuses an unconfirmed edit and reads a file without Logic")
+    func dispatcher() async throws {
+        let dir = try Self.tempDir()
+        let src = try Self.makeProject(in: dir)
+        let router = ChannelRouter()
+        let cache = StateCache()
+        let refused = await ProjectDispatcher.handle(
+            command: "offline_edit",
+            params: ["source": .string(src.path), "destination": .string(dir.appendingPathComponent("E.logicx").path),
+                     "edits": .array([.object(["field": .string("pan"), "channel": .string("Inst 1"), "value": .int(3)])])],
+            router: router, cache: cache, offlineSession: FakeLogic().session())
+        #expect(refused.isError == true)
+        let read = await ProjectDispatcher.handle(command: "offline_read", params: ["path": .string(src.path)],
+                                                  router: router, cache: cache)
+        #expect(read.isError != true)
+        let ok = await ProjectDispatcher.handle(
+            command: "offline_edit",
+            params: ["source": .string(src.path), "destination": .string(dir.appendingPathComponent("E.logicx").path),
+                     "confirmed": .bool(true),
+                     "edits": .array([.object(["field": .string("pan"), "channel": .string("Inst 1"), "value": .int(3)])])],
+            router: router, cache: cache, offlineSession: FakeLogic().session())
+        #expect(ok.isError != true)
+    }
+}

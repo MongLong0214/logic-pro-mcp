@@ -1,0 +1,336 @@
+import Foundation
+
+/// The record stream of a closed project's `ProjectData` (#1906 phase 3).
+///
+/// Layout, read from Logic's own saves (format facts cross-checked against logicxkit's
+/// EVIDENCE.md, implementation our own): a 24-byte file header whose u32 at 0x10 is the file size
+/// less 24, then records to the end of the file. A record is a 36-byte header (tag at +0, owner at
+/// +14, key at +18, payload size at +28) and its payload. Every edit here rewrites bytes in place
+/// inside blocks Logic itself saved; nothing is synthesized and no record changes length.
+struct LogicProjectData: Equatable {
+    static let signature: [UInt8] = [0x23, 0x47, 0xC0, 0xAB]
+    static let bodyStart = 24
+    static let recordHeader = 36
+    /// File formats whose edits were re-saved by Logic as written. 2514 is what Logic 13 writes;
+    /// a project in another format must be opened and saved in Logic first.
+    static let supportedFileFormats: Set<Int> = [2514]
+
+    struct Record: Equatable {
+        let tag: String
+        let owner: Int
+        let key: Int
+        let start: Int
+        let end: Int
+        var payload: Int { start + LogicProjectData.recordHeader }
+        var payloadSize: Int { end - payload }
+    }
+
+    enum Failure: Error, Equatable, CustomStringConvertible {
+        case notAProject(String)
+        case unsupportedFormat(Int)
+        case unknownChannel(String)
+        case unknownRegion(String)
+        case ambiguousRegion(String, Int)
+        case outOfRange(String)
+        case unsupportedTempoMap(String)
+
+        var description: String {
+            switch self {
+            case .notAProject(let why): return "not a Logic project file: \(why)"
+            case .unsupportedFormat(let f):
+                return "file format \(f) is not one whose offline edits Logic re-saved as written; open and save the project in the current Logic first"
+            case .unknownChannel(let label): return "no in-use mixer channel labelled \(label)"
+            case .unknownRegion(let name): return "no MIDI region named \(name)"
+            case .ambiguousRegion(let name, let n): return "\(n) MIDI regions are named \(name); rename one first"
+            case .outOfRange(let why): return why
+            case .unsupportedTempoMap(let why): return why
+            }
+        }
+    }
+
+    private(set) var bytes: [UInt8]
+    let records: [Record]
+
+    init(bytes: [UInt8]) throws {
+        guard bytes.count >= Self.bodyStart, Array(bytes[0..<4]) == Self.signature else {
+            throw Failure.notAProject("no signature")
+        }
+        let total = Self.u32(bytes, 0x10)
+        guard total == bytes.count - Self.bodyStart else {
+            throw Failure.notAProject("header counts \(total) bytes, file holds \(bytes.count - Self.bodyStart)")
+        }
+        var out: [Record] = []
+        var pos = Self.bodyStart
+        while pos + Self.recordHeader <= bytes.count {
+            let end = pos + Self.recordHeader + Self.u32(bytes, pos + 28)
+            guard end <= bytes.count else { break }
+            out.append(Record(
+                tag: String(decoding: bytes[pos..<pos + 4], as: UTF8.self),
+                owner: Self.u16(bytes, pos + 14), key: Self.u16(bytes, pos + 18), start: pos, end: end))
+            pos = end
+        }
+        guard pos == bytes.count else {
+            throw Failure.notAProject("record walk stopped at \(pos) of \(bytes.count) bytes")
+        }
+        self.bytes = bytes
+        self.records = out
+    }
+
+    var fileFormat: Int { Self.u16(bytes, 4) }
+
+    func requireSupportedFormat() throws {
+        guard Self.supportedFileFormats.contains(fileFormat) else { throw Failure.unsupportedFormat(fileFormat) }
+    }
+
+    // MARK: - Mixer channels (`OCuA`)
+
+    /// Payload offsets in a mixer channel record. The fader is an 8.24 fixed-point position at
+    /// +116 (its integer part repeated at +85 and as the word's own high byte +119), pan a byte
+    /// at +89 with 64 centre, mute bit 0 of +90, solo bit 0 of +88, the label at +60.
+    enum Channel {
+        static let tag = "OCuA"
+        static let faderWordAt = 116, faderByteAt = 85, panAt = 89, muteAt = 90, soloAt = 88
+        static let labelAt = 60, labelMax = 32, inUseAt = 24, minPayload = 200
+        static let unity = 90.0, top = 127.0, topDB = 6.0, fixedOne = Double(1 << 24)
+    }
+
+    struct ChannelState: Equatable {
+        let label: String
+        let owner: Int
+        let faderWord: Int
+        let pan: Int          // -64 ... 63
+        let mute: Bool
+        let solo: Bool
+        var faderDB: Double? { LogicProjectData.decibels(faderWord: faderWord) }
+    }
+
+    static func faderWord(decibels db: Double) throws -> Int {
+        if db == -.infinity { return 0 }
+        guard db.isFinite, db <= Channel.topDB else {
+            throw Failure.outOfRange("a fader level is -inf or a number of dB up to \(Channel.topDB)")
+        }
+        return Int(min(Channel.unity * pow(10, db / 40), Channel.top) * Channel.fixedOne)
+    }
+
+    static func decibels(faderWord: Int) -> Double? {
+        faderWord == 0 ? nil : 40 * log10(Double(faderWord) / Channel.fixedOne / Channel.unity)
+    }
+
+    private func isMixerChannel(_ r: Record) -> Bool {
+        r.tag == Channel.tag && r.key == 0xFFFF && r.payloadSize > Channel.minPayload
+    }
+
+    /// In-use channels by label, each read from its owner's longest record (the short ones are
+    /// stubs with no mixer state).
+    func channels() -> [ChannelState] {
+        var best: [Int: Record] = [:]
+        for r in records where isMixerChannel(r) {
+            if let b = best[r.owner], b.payloadSize >= r.payloadSize { continue }
+            best[r.owner] = r
+        }
+        return best.values.sorted { $0.owner < $1.owner }.compactMap { r in
+            let p = r.payload
+            guard bytes[p + Channel.inUseAt] == 1, bytes[p + Channel.inUseAt + 1] == 1 else { return nil }
+            let raw = bytes[(p + Channel.labelAt)..<(p + Channel.labelAt + Channel.labelMax)]
+            let label = String(decoding: raw.prefix { $0 != 0 }, as: UTF8.self).trimmingCharacters(in: .whitespaces)
+            return ChannelState(
+                label: label, owner: r.owner, faderWord: Self.u32(bytes, p + Channel.faderWordAt),
+                pan: Int(bytes[p + Channel.panAt]) - 64,
+                mute: bytes[p + Channel.muteAt] & 1 == 1, solo: bytes[p + Channel.soloAt] & 1 == 1)
+        }
+    }
+
+    func channel(_ label: String) throws -> ChannelState {
+        let matches = channels().filter { $0.label == label }
+        guard matches.count == 1, let c = matches.first else { throw Failure.unknownChannel(label) }
+        return c
+    }
+
+    /// Rewrites every mixer record the channel's owner has, not just the longest: Logic keeps the
+    /// state in each copy, and a stale one left behind is how a value springs back.
+    private mutating func editChannel(_ label: String, _ body: (inout [UInt8], Int) -> Void) throws {
+        let owner = try channel(label).owner
+        for r in records where isMixerChannel(r) && r.owner == owner { body(&bytes, r.payload) }
+    }
+
+    mutating func setFader(_ label: String, decibels db: Double) throws {
+        let word = try Self.faderWord(decibels: db)
+        try editChannel(label) { b, p in
+            Self.put32(&b, p + Channel.faderWordAt, word)
+            b[p + Channel.faderByteAt] = UInt8(word >> 24)
+        }
+    }
+
+    mutating func setPan(_ label: String, _ pan: Int) throws {
+        guard (-64...63).contains(pan) else { throw Failure.outOfRange("a pan is -64 (left) to 63 (right)") }
+        try editChannel(label) { b, p in b[p + Channel.panAt] = UInt8(pan + 64) }
+    }
+
+    mutating func setMute(_ label: String, _ on: Bool) throws {
+        try editChannel(label) { b, p in b[p + Channel.muteAt] = (b[p + Channel.muteAt] & ~1) | (on ? 1 : 0) }
+    }
+
+    mutating func setSolo(_ label: String, _ on: Bool) throws {
+        try editChannel(label) { b, p in b[p + Channel.soloAt] = (b[p + Channel.soloAt] & ~1) | (on ? 1 : 0) }
+    }
+
+    // MARK: - Sequences, events, tempo, MIDI
+
+    /// A sequence is a `qeSM` record followed by its events' `qSvE` record. Events are 16-byte
+    /// lines: a line whose byte 7 has bit 7 clear starts an event (type u16 at +0, tick u32 at
+    /// +4), one with it set continues the event before it; type 0xF1 ends the sequence.
+    struct Event: Equatable {
+        let type: Int
+        let tick: Int
+        let head: Int          // absolute offset of the head line
+        let lines: [Int]       // absolute offsets of its continuation lines
+    }
+
+    struct Sequence: Equatable {
+        let header: Record     // qeSM
+        let events: Record     // qSvE
+    }
+
+    func sequences() -> [Sequence] {
+        var out: [Sequence] = []
+        var open: Record?
+        for r in records {
+            if r.tag == "qeSM" { open = r } else if r.tag == "qSvE", let h = open {
+                out.append(Sequence(header: h, events: r))
+                open = nil
+            }
+        }
+        return out
+    }
+
+    func events(of record: Record) -> [Event] {
+        var out: [Event] = []
+        var off = record.payload
+        while off + 16 <= record.end {
+            if bytes[off + 7] & 0x80 != 0 {
+                if let last = out.popLast() {
+                    out.append(Event(type: last.type, tick: last.tick, head: last.head, lines: last.lines + [off]))
+                }
+            } else {
+                let type = Self.u16(bytes, off)
+                if type == 0xF1 { break }
+                out.append(Event(type: type, tick: Self.u32(bytes, off + 4), head: off, lines: []))
+            }
+            off += 16
+        }
+        return out
+    }
+
+    // Tempo: the tempo track's events are type 0x60 with bpm x 10000 at the data line's +0; the
+    // `gnoS` song record repeats the bar-1 tempo at +110, +114 and +198.
+    enum Tempo {
+        static let eventType = 0x60, scale = 10_000.0, songTag = "gnoS"
+        static let songWords = [110, 114, 198]
+        static let minimum = 5.0, maximum = 990.0
+    }
+
+    struct TempoMap: Equatable {
+        let bpm: Double
+        let eventCount: Int
+    }
+
+    private func tempoTrack() -> (Record, [Event])? {
+        for s in sequences() {
+            let p = s.events.payload
+            guard s.events.payloadSize >= 32, Self.u32(bytes, p) == Tempo.eventType else { continue }
+            let bpm = Double(Self.u32(bytes, p + 16)) / Tempo.scale
+            guard (Tempo.minimum...Tempo.maximum).contains(bpm) else { continue }
+            return (s.events, events(of: s.events).filter { $0.type == Tempo.eventType && !$0.lines.isEmpty })
+        }
+        return nil
+    }
+
+    func tempo() -> TempoMap? {
+        guard let (_, evs) = tempoTrack(), let first = evs.min(by: { $0.tick < $1.tick }) else { return nil }
+        return TempoMap(bpm: Double(Self.u32(bytes, first.lines[0])) / Tempo.scale, eventCount: evs.count)
+    }
+
+    /// Sets a constant tempo. A map with tempo changes is refused: moving its later points means
+    /// recomputing their time words, which this editor does not do.
+    mutating func setTempo(_ bpm: Double) throws {
+        guard bpm.isFinite, (Tempo.minimum...Tempo.maximum).contains(bpm) else {
+            throw Failure.outOfRange("a tempo is \(Tempo.minimum) to \(Tempo.maximum) bpm")
+        }
+        guard let (_, evs) = tempoTrack(), evs.count == 1, let line = evs.first?.lines.first else {
+            throw Failure.unsupportedTempoMap("only a project with one constant tempo can be set offline")
+        }
+        let old = Self.u32(bytes, line)
+        let word = Int((bpm * Tempo.scale).rounded())
+        Self.put32(&bytes, line, word)
+        if let song = records.first(where: { $0.tag == Tempo.songTag }) {
+            for at in Tempo.songWords where song.payload + at + 4 <= song.end && Self.u32(bytes, song.payload + at) == old {
+                Self.put32(&bytes, song.payload + at, word)
+            }
+        }
+    }
+
+    // MIDI: a region's `qeSM` holds its name at +16 (u16 byte length, UTF-8); its events are
+    // MIDI status types. A note head line holds velocity at +11 and pitch at +12; the 0x89 line
+    // that follows holds its length at +12.
+    struct Note: Equatable {
+        let tick: Int
+        let pitch: Int
+        let velocity: Int
+        let channel: Int
+        let length: Int
+        let at: Int
+    }
+
+    struct MIDIRegion: Equatable {
+        let name: String
+        let notes: [Note]
+    }
+
+    func midiRegions() -> [MIDIRegion] {
+        sequences().compactMap { s in
+            let evs = events(of: s.events)
+            guard !evs.isEmpty, evs.allSatisfy({ (0x80...0xEF).contains($0.type) }),
+                  evs.contains(where: { $0.type & 0xF0 == 0x90 }) else { return nil }
+            let n = Self.u16(bytes, s.header.payload + 16)
+            guard s.header.payload + 18 + n <= s.header.end else { return nil }
+            let name = String(decoding: bytes[(s.header.payload + 18)..<(s.header.payload + 18 + n)], as: UTF8.self)
+            let notes = evs.filter { $0.type & 0xF0 == 0x90 }.map { e in
+                Note(tick: e.tick, pitch: Int(bytes[e.head + 12]), velocity: Int(bytes[e.head + 11]),
+                     channel: (e.type & 0x0F) + 1,
+                     length: e.lines.first(where: { bytes[$0 + 7] == 0x89 }).map { Self.u32(bytes, $0 + 12) } ?? 0,
+                     at: e.head)
+            }
+            return MIDIRegion(name: name, notes: notes)
+        }
+    }
+
+    func region(_ name: String) throws -> MIDIRegion {
+        let matches = midiRegions().filter { $0.name == name }
+        guard !matches.isEmpty else { throw Failure.unknownRegion(name) }
+        guard matches.count == 1, let r = matches.first else { throw Failure.ambiguousRegion(name, matches.count) }
+        return r
+    }
+
+    mutating func transposeNotes(region name: String, semitones: Int) throws {
+        let r = try region(name)
+        guard r.notes.allSatisfy({ (0...127).contains($0.pitch + semitones) }) else {
+            throw Failure.outOfRange("transposing \(name) by \(semitones) moves a note outside 0-127")
+        }
+        for n in r.notes { bytes[n.at + 12] = UInt8(n.pitch + semitones) }
+    }
+
+    mutating func setNoteVelocity(region name: String, velocity: Int) throws {
+        guard (1...127).contains(velocity) else { throw Failure.outOfRange("a velocity is 1 to 127") }
+        for n in try region(name).notes { bytes[n.at + 11] = UInt8(velocity) }
+    }
+
+    // MARK: - Bytes
+
+    static func u16(_ b: [UInt8], _ at: Int) -> Int { Int(b[at]) | Int(b[at + 1]) << 8 }
+    static func u32(_ b: [UInt8], _ at: Int) -> Int {
+        Int(b[at]) | Int(b[at + 1]) << 8 | Int(b[at + 2]) << 16 | Int(b[at + 3]) << 24
+    }
+    static func put32(_ b: inout [UInt8], _ at: Int, _ v: Int) {
+        for k in 0..<4 { b[at + k] = UInt8((v >> (8 * k)) & 0xFF) }
+    }
+}

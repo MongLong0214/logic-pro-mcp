@@ -1,0 +1,49 @@
+import Foundation
+
+extension OfflineProjectEditor.Session {
+    /// Logic through AppleScript by document path, and the product's own transport read for the
+    /// live tempo. A read never launches Logic.
+    static func live(router: ChannelRouter) -> Self {
+        let app = "application id \"com.apple.logic10\""
+        @Sendable func run(_ script: String) -> String? {
+            guard let out = BoundedProcessRunner.run(
+                executable: "/usr/bin/osascript", arguments: ["-e", script],
+                timeout: ServerConfig.appleScriptTimeout, outputLimitBytes: 64 * 1024
+            ).output, out.exitCode == 0 else { return nil }
+            return out.stdout.trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        return .init(
+            openDocuments: {
+                guard let out = run("""
+                    if \(app) is not running then return ""
+                    tell \(app)
+                        set AppleScript's text item delimiters to linefeed
+                        return (path of every document) as text
+                    end tell
+                    """) else { return nil }
+                return out.split(separator: "\n").map(String.init).filter { !$0.isEmpty }
+            },
+            open: { path in
+                run("tell \(app) to open POSIX file \"\(AppleScriptSafety.escapeForScript(path))\"") != nil
+            },
+            frontDocument: {
+                run("""
+                    if \(app) is not running then return ""
+                    tell \(app)
+                        if (count of documents) is 0 then return ""
+                        return path of front document as text
+                    end tell
+                    """).flatMap { $0.isEmpty ? nil : $0 }
+            },
+            saveFront: { run("tell \(app) to save front document") != nil },
+            closeFront: { run("tell \(app) to close front document saving no") != nil },
+            liveTempo: {
+                let result = await router.route(operation: "transport.get_state")
+                guard result.isSuccess, let data = result.message.data(using: .utf8),
+                      let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return nil }
+                return (object["tempo"] as? NSNumber)?.doubleValue
+            },
+            sleep: { seconds in try? await Task.sleep(nanoseconds: UInt64(seconds * 1_000_000_000)) }
+        )
+    }
+}

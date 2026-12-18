@@ -258,6 +258,8 @@ enum SemanticOracleTable {
         .mixerSetOutputVerified,
         // #1695: standalone bounce reaches State A only when the written file's header matches.
         .projectBounce,
+        // #1906: State A only after two Logic open/save round trips read every edited value back.
+        .projectOfflineEdit,
     ]
 
     /// Every mutating operation the table covers: the B1 verified-write increment
@@ -577,6 +579,7 @@ enum SemanticOracleTable {
         projectInspectSession,
         projectPlanSessionRepair,
         projectOrganizePlan,
+        projectOfflineRead,
         projectCleanupPlan,
         audioAnalyzeFile,
         audioAnalyzeSpectrum,
@@ -656,6 +659,7 @@ enum SemanticOracleTable {
         midiExportTrackMIDI, midiReadTrackNotes,
         mixerBank,
         mixerSetOutputVerified,
+        projectOfflineEdit,
     ]
 
     static let byOperationID: [OperationID: OperationOracle] = Dictionary(
@@ -1513,6 +1517,32 @@ enum SemanticOracleTable {
         ],
         independentReadbackDeferral: QualificationDeferral(code: .semanticValidatorUnavailable,
             detail: "The plan shape does not independently verify track eligibility, reference validity or move order.")
+    )
+
+    // #1906: a closed project file read without Logic. Shape only.
+    static let projectOfflineRead = OperationOracle(
+        .projectOfflineRead,
+        strength: .shapeAndDomain,
+        constraints: [
+            .valueEquals(key: "success", expected: .bool(true)),
+            .typedField(key: "path", type: .string),
+            .typedField(key: "file_format", type: .number),
+            .typedField(key: "editable_format", type: .bool),
+            .typedField(key: "state", type: .object),
+        ],
+        independentReadbackDeferral: QualificationDeferral(code: .semanticValidatorUnavailable,
+            detail: "The file reading is not compared with Logic's own display of the same project.")
+    )
+
+    // #1906: the edit's own receipt carries both Logic round trips' readback of the saved file.
+    static let projectOfflineEdit = SafeMutationOracle.oracle(
+        .projectOfflineEdit,
+        semantics: [
+            .valueEquals(key: "write_attempted", expected: .bool(true)),
+            .typedField(key: "path", type: .string),
+            .typedField(key: "expected", type: .object),
+            .nonEmptyArray(key: "rounds"),
+        ]
     )
 
     static let projectInspectSession = OperationOracle(

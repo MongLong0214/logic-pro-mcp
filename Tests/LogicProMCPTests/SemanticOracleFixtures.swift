@@ -1433,6 +1433,21 @@ enum SemanticOracleFixtures {
                 """,
             readback: "{}"
         ),
+        // #1906: offline_read and offline_edit receipts (mock shapes, not observations).
+        .projectOfflineRead: SemanticOracleFixture(
+            response: """
+                {"success":true,"path":"/tmp/P.logicx","file_format":2514,"editable_format":true,\
+                "state":{"channels":[],"midi_regions":[]}}
+                """,
+            readback: "{}"
+        ),
+        .projectOfflineEdit: SemanticOracleFixture(
+            response: """
+                {"success":true,"verified":true,"state":"A","write_attempted":true,"path":"/tmp/E.logicx",\
+                "expected":{"pan:Inst 1":"-20"},"rounds":[{"round":1},{"round":2}]}
+                """,
+            readback: "{}"
+        ),
         .projectApplySessionRepair: SemanticOracleFixture(
             response: """
                 {"success":true,"verified":true,"state":"A","journal_scope":"session",\
