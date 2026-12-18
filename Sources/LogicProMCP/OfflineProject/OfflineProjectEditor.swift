@@ -16,6 +16,7 @@ enum OfflineProjectEditor {
         case tempo(bpm: Double)
         case transpose(region: String, semitones: Int)
         case velocity(region: String, value: Int)
+        case markerMove(marker: String, tick: Int)
 
         func apply(to data: inout LogicProjectData) throws {
             switch self {
@@ -26,6 +27,7 @@ enum OfflineProjectEditor {
             case let .tempo(bpm): try data.setTempo(bpm)
             case let .transpose(r, s): try data.transposeNotes(region: r, semitones: s)
             case let .velocity(r, v): try data.setNoteVelocity(region: r, velocity: v)
+            case let .markerMove(m, t): try data.moveMarker(m, toTick: t)
             }
         }
     }
@@ -101,8 +103,9 @@ enum OfflineProjectEditor {
             case "tempo": return .tempo(bpm: try number())
             case "transpose": return .transpose(region: try need(region, "region"), semitones: try integer())
             case "velocity": return .velocity(region: try need(region, "region"), value: try integer())
+            case "marker_tick": return .markerMove(marker: try need(e["marker"] as? String, "marker"), tick: try integer())
             default:
-                throw fail("unsupported field \(field.isEmpty ? "(none)" : field); supported: fader_db, pan, mute, solo, tempo, transpose, velocity")
+                throw fail("unsupported field \(field.isEmpty ? "(none)" : field); supported: fader_db, pan, mute, solo, tempo, transpose, velocity, marker_tick")
             }
         }
         return Request(source: source, destination: destination, owned: owned, operations: ops)
@@ -149,6 +152,8 @@ enum OfflineProjectEditor {
             },
         ]
         if let t = data.tempo() { out["tempo"] = ["bpm": t.bpm, "events": t.eventCount] }
+        out["tempo_map"] = data.tempoEvents().map { ["tick": $0.tick, "bpm": $0.bpm] }
+        out["markers"] = data.markers().map { ["name": $0.name, "tick": $0.tick] }
         return out
     }
 
@@ -166,6 +171,7 @@ enum OfflineProjectEditor {
             case .tempo: out["tempo"] = data.tempo().map { String(format: "%.4f", $0.bpm) } ?? "missing"
             case let .transpose(r, _), let .velocity(r, _):
                 out["notes:\(r)"] = (try? data.region(r)).map { $0.notes.map { "\($0.tick):\($0.pitch):\($0.velocity):\($0.length)" }.joined(separator: ",") } ?? "missing"
+            case let .markerMove(m, _): out["marker_tick:\(m)"] = (try? data.marker(m)).map { "\($0.tick)" } ?? "missing"
             }
         }
         return out
@@ -182,20 +188,69 @@ enum OfflineProjectEditor {
         url.standardizedFileURL.resolvingSymlinksInPath()
     }
 
-    static func ownedPaths(_ ledger: URL) -> Set<String> {
-        guard let text = try? String(contentsOf: ledger, encoding: .utf8) else { return [] }
-        return Set(text.split(separator: "\n").map(String.init))
+    /// The ownership token the editor writes inside a bundle it created.
+    static let ownerTokenName = ".lpm-offline-owner"
+
+    /// A ledger line: canonical path, the token written inside that bundle, and the bundle's
+    /// creation time. A project later made at the same path carries neither.
+    struct OwnedEntry: Equatable {
+        let path: String
+        let token: String
+        let created: Int
+        var line: String { "\(path)\t\(token)\t\(created)" }
+        init(path: String, token: String, created: Int) { self.path = path; self.token = token; self.created = created }
+        init?(line: Substring) {
+            let f = line.split(separator: "\t").map(String.init)
+            guard f.count == 3, let c = Int(f[2]) else { return nil }
+            self.init(path: f[0], token: f[1], created: c)
+        }
     }
 
-    static func recordOwned(_ path: URL, ledger: URL) {
-        let fm = FileManager.default
-        try? fm.createDirectory(at: ledger.deletingLastPathComponent(), withIntermediateDirectories: true)
-        let line = canonical(path).path + "\n"
-        if let h = try? FileHandle(forWritingTo: ledger) {
-            h.seekToEndOfFile(); h.write(Data(line.utf8)); try? h.close()
-        } else {
-            try? Data(line.utf8).write(to: ledger)
-        }
+    static func creationTime(_ bundle: URL) -> Int? {
+        ((try? FileManager.default.attributesOfItem(atPath: bundle.path))?[.creationDate] as? Date)
+            .map { Int($0.timeIntervalSince1970) }
+    }
+
+    /// True when the bundle at the entry's path is the one the editor created: same token inside,
+    /// same creation time.
+    static func identityHolds(_ e: OwnedEntry) -> Bool {
+        let bundle = URL(fileURLWithPath: e.path)
+        guard let token = try? String(contentsOf: bundle.appendingPathComponent(ownerTokenName), encoding: .utf8),
+              token == e.token, creationTime(bundle) == e.created else { return false }
+        return true
+    }
+
+    /// Valid entries only: one per path, each still naming the bundle it was written for.
+    static func ownedEntries(_ ledger: URL) -> [OwnedEntry] {
+        guard let text = try? String(contentsOf: ledger, encoding: .utf8) else { return [] }
+        var byPath: [String: OwnedEntry] = [:]
+        for line in text.split(separator: "\n") { if let e = OwnedEntry(line: line) { byPath[e.path] = e } }
+        return byPath.values.filter(identityHolds).sorted { $0.path < $1.path }
+    }
+
+    static func isOwned(_ path: URL, ledger: URL) -> Bool {
+        let p = canonical(path).path
+        return ownedEntries(ledger).contains { $0.path == p }
+    }
+
+    static func writeLedger(_ entries: [OwnedEntry], to ledger: URL) {
+        try? FileManager.default.createDirectory(at: ledger.deletingLastPathComponent(), withIntermediateDirectories: true)
+        let text = entries.map(\.line).joined(separator: "\n") + (entries.isEmpty ? "" : "\n")
+        try? Data(text.utf8).write(to: ledger, options: .atomic)
+    }
+
+    /// Marks `path` as created by the editor: a fresh token inside the bundle, then the ledger
+    /// rewritten atomically with stale and duplicate entries pruned.
+    @discardableResult
+    static func recordOwned(_ path: URL, ledger: URL) -> Bool {
+        let bundle = canonical(path)
+        let token = UUID().uuidString
+        guard (try? Data(token.utf8).write(to: bundle.appendingPathComponent(ownerTokenName), options: .atomic)) != nil,
+              let created = creationTime(bundle) else { return false }
+        var entries = ownedEntries(ledger).filter { $0.path != bundle.path }
+        entries.append(OwnedEntry(path: bundle.path, token: token, created: created))
+        writeLedger(entries, to: ledger)
+        return true
     }
 
     /// Put `backup` back at `target` with one atomic replace, checking each step.
@@ -234,7 +289,7 @@ enum OfflineProjectEditor {
                 return refuse("invalid_params", "destination must be a new absolute .logicx path in an existing folder; the tool creates it")
             }
         } else {
-            guard ownedPaths(ownershipLedger).contains(source.path) else {
+            guard isOwned(source, ledger: ownershipLedger) else {
                 return refuse("invalid_params", "owned: true edits only a project this editor created (a destination copy of an earlier offline_edit); give destination for any other project")
             }
             target = source

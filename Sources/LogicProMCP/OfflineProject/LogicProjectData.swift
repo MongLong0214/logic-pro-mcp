@@ -324,6 +324,106 @@ struct LogicProjectData: Equatable {
         for n in try region(name).notes { bytes[n.at + 11] = UInt8(velocity) }
     }
 
+    // MARK: - Tempo map and markers
+
+    /// Every tempo event of the tempo track, in time order (bar 1 is tick 38400, 960 per quarter).
+    func tempoEvents() -> [(tick: Int, bpm: Double)] {
+        guard let (_, evs) = tempoTrack() else { return [] }
+        return evs.map { ($0.tick, Double(Self.u32(bytes, $0.lines[0])) / Tempo.scale) }.sorted { $0.tick < $1.tick }
+    }
+
+    /// Markers: 0x12 events on the sequence right after the one whose first event is type 0x11.
+    /// The event's data line +0 names the slot (record header +10) of its `qSxT` text record, whose
+    /// name starts at payload +98 (plain text, or the RTF Logic's own rename writes).
+    enum Markers {
+        static let trackType = 0x11, markerType = 0x12, textTag = "qSxT", nameAt = 98, slotAt = 10
+    }
+
+    struct Marker: Equatable {
+        let tick: Int
+        let name: String
+        let textSlot: Int
+        let head: Int
+    }
+
+    private func markerTrack() -> Record? {
+        let seqs = sequences()
+        for (k, s) in seqs.dropLast().enumerated() where s.events.payloadSize >= 16
+            && Self.u16(bytes, s.events.payload) == Markers.trackType {
+            return seqs[k + 1].events
+        }
+        return nil
+    }
+
+    func textRecord(slot: Int) -> Record? {
+        records.first { $0.tag == Markers.textTag && Self.u16(bytes, $0.start + Markers.slotAt) == slot }
+    }
+
+    func text(of r: Record) -> String {
+        let start = r.payload + Markers.nameAt
+        guard start < r.end else { return "" }
+        let raw = Array(bytes[start..<r.end].prefix { $0 != 0 })
+        return raw.starts(with: Array("{\\rtf".utf8)) ? Self.rtfPlainText(raw) : String(decoding: raw, as: UTF8.self)
+    }
+
+    /// The visible text of Logic's one-paragraph RTF: the last group's text after its control words.
+    static func rtfPlainText(_ raw: [UInt8]) -> String {
+        guard let range = rtfTextRange(raw) else { return "" }
+        return String(decoding: raw[range], as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    /// Bytes of the RTF's visible text: after the last control word or group close, up to the final `}`.
+    static func rtfTextRange(_ raw: [UInt8]) -> Range<Int>? {
+        guard let close = raw.lastIndex(of: UInt8(ascii: "}")) else { return nil }
+        var i = close - 1
+        // Walk back over plain text until a control word's terminating space/newline is reached.
+        while i >= 0, raw[i] != UInt8(ascii: "\\"), raw[i] != UInt8(ascii: "}"), raw[i] != UInt8(ascii: "{") { i -= 1 }
+        guard i >= 0 else { return nil }
+        var start = i + 1
+        if raw[i] == UInt8(ascii: "\\") {
+            // skip the control word itself and its one delimiter
+            while start < close, raw[start] != UInt8(ascii: " "), raw[start] != 0x0A { start += 1 }
+            if start < close { start += 1 }
+        }
+        return start <= close ? start..<close : nil
+    }
+
+    func markers() -> [Marker] {
+        guard let track = markerTrack() else { return [] }
+        return events(of: track).filter { $0.type == Markers.markerType && !$0.lines.isEmpty }.map { e in
+            let slot = Self.u32(bytes, e.lines[0])
+            return Marker(tick: e.tick, name: textRecord(slot: slot).map(text(of:)) ?? "", textSlot: slot, head: e.head)
+        }.sorted { $0.tick < $1.tick }
+    }
+
+    /// A marker by name, or by its 1-based place in time order written `#N` (names repeat, and
+    /// Logic's own templates carry unnamed ones).
+    func marker(_ name: String) throws -> Marker {
+        let all = markers()
+        if name.hasPrefix("#"), let n = Int(name.dropFirst()) {
+            guard (1...max(all.count, 1)).contains(n), n <= all.count else { throw Failure.outOfRange("there is no marker \(name)") }
+            return all[n - 1]
+        }
+        let m = all.filter { $0.name == name }
+        guard !m.isEmpty else { throw Failure.outOfRange("no marker named \(name)") }
+        guard m.count == 1, let one = m.first else { throw Failure.outOfRange("\(m.count) markers are named \(name)") }
+        return one
+    }
+
+    /// Moves a marker by rewriting its head tick. A move that would pass another marker is refused:
+    /// Logic files the events in time order, and reordering them is not something it was measured on.
+    mutating func moveMarker(_ name: String, toTick tick: Int) throws {
+        let m = try marker(name)
+        guard tick >= 0 else { throw Failure.outOfRange("a marker sits at or after tick 0") }
+        let all = markers()
+        guard let k = all.firstIndex(of: m) else { return }
+        let lower = k > 0 ? all[k - 1].tick : -1, upper = k + 1 < all.count ? all[k + 1].tick : Int.max
+        guard tick > lower, tick < upper else {
+            throw Failure.outOfRange("moving \(name) past another marker is not supported; it must stay between its neighbours")
+        }
+        Self.put32(&bytes, m.head + 4, tick)
+    }
+
     // MARK: - Bytes
 
     static func u16(_ b: [UInt8], _ at: Int) -> Int { Int(b[at]) | Int(b[at + 1]) << 8 }

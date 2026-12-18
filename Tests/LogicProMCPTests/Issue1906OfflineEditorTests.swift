@@ -9,8 +9,9 @@ import Testing
 struct Issue1906OfflineEditorTests {
     // MARK: - Synthetic project
 
-    private static func record(_ tag: String, owner: Int = 0, key: Int = 0xFFFF, _ payload: [UInt8]) -> [UInt8] {
+    private static func record(_ tag: String, owner: Int = 0, key: Int = 0xFFFF, slot: Int = 0, _ payload: [UInt8]) -> [UInt8] {
         var h = [UInt8](repeating: 0, count: 36)
+        h[10] = UInt8(slot & 0xFF); h[11] = UInt8(slot >> 8)
         h.replaceSubrange(0..<4, with: Array(tag.utf8))
         h[14] = UInt8(owner & 0xFF); h[15] = UInt8(owner >> 8)
         h[18] = UInt8(key & 0xFF); h[19] = UInt8(key >> 8)
@@ -57,6 +58,28 @@ struct Issue1906OfflineEditorTests {
         } + end
     }
 
+    static let rtfName = Array("{\\rtf1\\ansi\\ansicpg1252\\cocoartf2822\n\\f0\\fs24 \\cf0 Chorus}".utf8)
+
+    private static func markerTrack() -> [UInt8] {
+        let arrangement = record("qeSM", [UInt8](repeating: 0, count: 64))
+            + record("qSvE", line([0: 0x11], u32: [4: 38400]) + end)
+        var marks: [UInt8] = []
+        for (tick, slot) in [(38400, 20), (76800, 24), (115200, 28)] {
+            let head: [UInt8] = line([0: 0x12], u32: [4: tick])
+            let data: [UInt8] = line([7: 0x88], u32: [0: slot])
+            let third: [UInt8] = line([7: 0x88])
+            marks += head
+            marks += data
+            marks += third
+        }
+        marks += end
+        let markerSeq = record("qeSM", [UInt8](repeating: 0, count: 64)) + record("qSvE", marks)
+        func text(_ slot: Int, _ name: [UInt8]) -> [UInt8] {
+            record("qSxT", slot: slot, [UInt8](repeating: 0, count: 98) + name + [0])
+        }
+        return arrangement + markerSeq + text(20, Array("Intro".utf8)) + text(24, rtfName) + text(28, Array("Outro".utf8))
+    }
+
     static func projectBytes(format: Int = 2514, tempos: [Double] = [96], regions: [String] = ["Beat A", "Beat B"]) -> [UInt8] {
         var song = [UInt8](repeating: 0, count: 220)
         for at in [110, 114, 198] { LogicProjectData.put32(&song, at, Int(tempos[0] * 10_000)) }
@@ -65,6 +88,7 @@ struct Issue1906OfflineEditorTests {
         body += record("OCuA", owner: 295, channel("Inst 1", size: 210))   // a shorter copy Logic also keeps
         body += record("OCuA", owner: 1, channel("Audio 2"))
         body += record("qeSM", [UInt8](repeating: 0, count: 64)) + record("qSvE", tempoEvents(tempos))
+        body += markerTrack()
         for r in regions {
             body += record("qeSM", regionName(r)) + record("qSvE", notes([(48, 67), (50, 51)]))
         }
@@ -152,6 +176,25 @@ struct Issue1906OfflineEditorTests {
         #expect(throws: LogicProjectData.Failure.self) { try d.setNoteVelocity(region: "Beat A", velocity: 0) }
         var dup = try LogicProjectData(bytes: Self.projectBytes(regions: ["Same", "Same"]))
         #expect(throws: LogicProjectData.Failure.ambiguousRegion("Same", 2)) { try dup.transposeNotes(region: "Same", semitones: 1) }
+    }
+
+    @Test("reads markers (plain and Logic's RTF names) and the tempo map")
+    func markersAndTempoMap() throws {
+        let d = try LogicProjectData(bytes: Self.projectBytes(tempos: [96, 140]))
+        #expect(d.markers().map(\.name) == ["Intro", "Chorus", "Outro"])
+        #expect(d.markers().map(\.tick) == [38400, 76800, 115200])
+        #expect(d.tempoEvents().map(\.bpm) == [96, 140])
+    }
+
+    @Test("a marker moves between its neighbours, never past one")
+    func markerMove() throws {
+        var d = try LogicProjectData(bytes: Self.projectBytes())
+        try d.moveMarker("Chorus", toTick: 80640)
+        #expect(try d.marker("Chorus").tick == 80640)
+        #expect(try d.marker("#3").name == "Outro")
+        #expect(throws: LogicProjectData.Failure.self) { try d.marker("#4") }
+        #expect(throws: LogicProjectData.Failure.self) { try d.moveMarker("Chorus", toTick: 200000) }
+        #expect(throws: LogicProjectData.Failure.self) { try d.moveMarker("Nope", toTick: 40000) }
     }
 
     @Test("a damaged stream and another file format are refused")
@@ -381,6 +424,31 @@ struct Issue1906OfflineEditorTests {
         #expect(out.success)
         out = await OfflineProjectEditor.run(request(copy, nil, [.pan(channel: "Inst 1", value: 4)]), session: logic.session())
         #expect(out.success, "\(out.json)")
+    }
+
+    @Test("the ownership ledger keeps one valid entry per path and rejects a new project at an old path")
+    func ownershipLedger() throws {
+        let dir = try Self.tempDir()
+        let ledger = dir.appendingPathComponent("ledger.txt")
+        let p = try Self.makeProject(in: dir, name: "Owned")
+        #expect(OfflineProjectEditor.recordOwned(p, ledger: ledger))
+        #expect(OfflineProjectEditor.recordOwned(p, ledger: ledger))
+        #expect(OfflineProjectEditor.ownedEntries(ledger).count == 1)
+        #expect(OfflineProjectEditor.isOwned(p, ledger: ledger))
+        // A different project made later at the same path has no matching token.
+        try FileManager.default.removeItem(at: p)
+        _ = try Self.makeProject(in: dir, name: "Owned")
+        #expect(!OfflineProjectEditor.isOwned(p, ledger: ledger))
+        // An entry whose bundle is gone no longer counts.
+        let other = try Self.makeProject(in: dir, name: "Other")
+        #expect(OfflineProjectEditor.recordOwned(other, ledger: ledger))
+        try FileManager.default.removeItem(at: other)
+        #expect(!OfflineProjectEditor.isOwned(other, ledger: ledger))
+        // Writing prunes every entry whose bundle is gone or no longer matches.
+        let third = try Self.makeProject(in: dir, name: "Third")
+        #expect(OfflineProjectEditor.recordOwned(third, ledger: ledger))
+        let text = try String(contentsOf: ledger, encoding: .utf8)
+        #expect(text.split(separator: "\n").count == 1)
     }
 
     @Test("paths are compared after resolving symlinks")
