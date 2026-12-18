@@ -1020,7 +1020,11 @@ class Session(UI):
         # AXPress first (no screen hit-test). Logic's focus radio can ignore AXPress (2026-12-18, Value stayed
         # 0), so fall back to the coordinate click, which raises Logic's window first, and read back again.
         self.press(self.get(row, "RadioButton", "포커스 있음"), w)
-        row, reg = self.mapping()[lane]
+        for _ in range(6):  # the radio may update a beat after the press
+            row, reg = self.mapping()[lane]
+            if self.v(self.get(row, "RadioButton", "포커스 있음"), "Value") == 1:
+                break
+            time.sleep(0.15)
         if self.v(self.get(row, "RadioButton", "포커스 있음"), "Value") != 1:
             self.click(w, self.get(row, "RadioButton", "포커스 있음"))
             row, reg = self.mapping()[lane]
