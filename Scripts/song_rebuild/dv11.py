@@ -1,0 +1,18 @@
+"""D-v1.1 per-bar measurement: D-v1 inspect_bar residual with a mix-masking floor.
+floor[frame,band] = max(mix band level - 40 dB, -80 dBFS); stem and render cells are clamped to max(cell, floor),
+then the D-v1 residual (|a-b|, cells with both < -80 zeroed) and D0 component are computed unchanged.
+measure(stem_bar, render_bar, notes, mix_bar) -> dict(d0, mean). Requires stock_distance on PYTHONPATH."""
+import numpy as np
+from stock_distance import level_features,bands,power,db,component
+MASK_DB=40.;FLOOR_DB=-80.
+def clamp(stem,render,mix):
+    f=np.maximum(db(bands(power(mix),40))-MASK_DB,FLOOR_DB)
+    return (np.maximum(stem[0],f),stem[1]),(np.maximum(render[0],f),render[1])
+def measure(x,y,notes,mix,masked=True):
+    a,b=level_features(x,notes),level_features(y,notes)
+    gap=float('nan')
+    raw=abs(a[0]-b[0]);raw[np.maximum(a[0],b[0])<FLOOR_DB]=0
+    fill=float(raw[(b[0]<FLOOR_DB)&(a[0]>=FLOOR_DB)].sum()/max(raw.sum(),1e-12))
+    if masked:a,b=clamp(a,b,mix)
+    d=abs(a[0]-b[0]);d[np.maximum(a[0],b[0])<FLOOR_DB]=0
+    return dict(d0=component(a,b),mean=float(d.mean()),fill=fill)

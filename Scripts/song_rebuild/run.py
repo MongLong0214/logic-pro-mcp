@@ -1,0 +1,73 @@
+"""ONE command: song folder (Mix.wav, stems/, assisted/) -> reopened Logic project, bounce, A–C, D-v1. argv: song_dir out_dir [as_is_midi_dir]"""
+import sys,os,json,subprocess,glob,time
+from pathlib import Path
+P=Path(__file__).resolve().parent;V=P.parents[1]
+PY=os.environ.get('LPM_PYTHON',sys.executable);SPY=os.environ.get('LPM_SCORER_PYTHON',PY)
+C=Path(os.environ['LPM_COORD_DIR'])
+HEAVY=os.environ.get('LPM_HEAVY','').split()
+env=dict(os.environ,PYTHONPATH=f"{V}:{P}:{V}/Scripts",
+         LOGIC_LOCK=str(C/'logic.lock'),LPM_LIVE_LOCK=str(C/'lpm-live.lock'),LPM_LOGIC_RUN=str(C/'logic-run.sh'),HEAVY_MAX_GB='8',LPM_OWNER_AWAY=os.environ.get('LPM_OWNER_AWAY','1'),OPENBLAS_NUM_THREADS='1')
+song,out=Path(sys.argv[1]).resolve(),Path(sys.argv[2]).resolve();out.mkdir(parents=True,exist_ok=True);env['PIPE_MIDI']=str(out/'MIDI')
+if len(sys.argv)>3:  # as-is MIDI input (e.g. note-fit output): imported unchanged, no refine/regularize/expression rewrite
+    import shutil
+    if not (out/'MIDI').exists():shutil.copytree(Path(sys.argv[3]).resolve(),out/'MIDI')
+    env['LPM_MIDI_ASIS']='1'
+def sh(*a,check=True):
+    print('$',' '.join(map(str,a)),flush=True);r=subprocess.run(list(map(str,a)),cwd=V,env=env)
+    if check and r.returncode:raise SystemExit(f'stage failed {a[:3]} rc={r.returncode}')
+    return r.returncode
+# 1 front end (score, banks, arrangement + edit study, A–C audit)
+found=glob.glob(str(out/'Build/*/*/audit.json'))
+if not found:
+    if not (out/'MIDI').exists():sh(*HEAVY,PY,'-B',P/'stage_midi.py',song,out/'MIDI')
+    sh(*HEAVY,PY,'-B',P/'front.py','run',song/'Mix.wav',song/'stems','--refine-midi',out/'MIDI','--output',out/'Build',check=False)
+    found=glob.glob(str(out/'Build/*/*/audit.json'))
+assert len(found)==1,'front end produced no audit'
+folder=Path(found[0]).parent;audit=json.loads(Path(found[0]).read_text())
+render=folder/audit['host']['arrangement']
+# 2 fit on search bars
+if not (out/'plan-0.json').exists():sh(*HEAVY,SPY,'-B',P/'stage_fit.py',folder,song,render,out)
+# Sampler amp Release per part supplied with the as-is MIDI (<midi_dir>/release.json, seconds, Logic-settable read-back values)
+rel=out/'MIDI'/'release.json'
+if rel.exists():
+    p0=json.loads((out/'plan-0.json').read_text())
+    if not any('release' in q for q in p0.values()):
+        for r,v in json.loads(rel.read_text()).items():
+            if r in p0:p0[r]['release']=float(v)
+        (out/'plan-0.json').write_text(json.dumps(p0,indent=1))
+# 3 live FX + automatic level/headroom convergence
+for i in range(8):
+    plan=out/f'plan-{i}.json'
+    if (out/f'score-{i}.json').exists():
+        res=json.loads((out/f'score-{i}.json').read_text());run=folder/'Host/arrangement'/res['run'];print('resume',i,run.name,flush=True)
+    else:
+      done=sorted(glob.glob(str(folder/'Host/arrangement/*/fx.json')))
+      focus_retried=False
+      sys.path[:0]=[str(V),str(P)];import lane_wait
+      for k in range(60):
+          lane_wait.wait()
+          import live_op
+          os.chdir(V);rc,outp=live_op.run(f'live_fx {song.name} {plan.name}',[PY,'-B',P/'live_fx.py',folder,plan],folder,env)
+          r=type('R',(),dict(returncode=rc,stdout=outp))
+          if rc==99:time.sleep(60);continue
+          if r.returncode==0:break
+          busy=('attempt ' not in r.stdout) or any(x in r.stdout for x in ('live_lane_busy','host_busy','idle deadline','input resumed','pre-existing window','system foreground unavailable'))
+          focus='Logic lost focus' in r.stdout and 'original verified, copy closed True' in r.stdout and not focus_retried
+          if not(busy or focus):raise SystemExit(f'live_fx failed rc={r.returncode}')
+          focus_retried=focus_retried or focus
+          print('host busy, retry in 120 s',flush=True);time.sleep(120)
+      else:raise SystemExit('host busy for 2 h')
+      run=Path(sorted(glob.glob(str(folder/'Host/arrangement/*/fx.json')))[-1]).parent
+      assert str(run/'fx.json') not in done,'no new attempt'
+      g=subprocess.run([*HEAVY,SPY,'-B',str(P/'golden.py')],cwd=P,env=env,stdout=subprocess.PIPE,text=True);print(g.stdout,end='',flush=True)
+      if g.returncode:raise SystemExit('golden check failed: scorer does not reproduce maskcheck.json')
+      sh(*HEAVY,SPY,'-B',P/'stage_score.py',folder,song,run,out)
+      res=json.loads((run/'score.json').read_text());(out/f'score-{i}.json').write_text(json.dumps(res,indent=1))
+    ac=res['AC'];lv=ac['levels'];pk=ac['mixPeak']
+    if not ac['mixFailures'] and all(abs(v)<=.5 for v in lv.values()):break
+    if not (out/f'plan-{i+1}.json').exists():sh(*HEAVY,SPY,'-B',P/'stage_level.py',plan,run,out/f'plan-{i+1}.json')
+sh(*HEAVY,SPY,'-B',P/'d11.py',folder,run,check=False)
+d11=json.loads((run/'d11.json').read_text()) if (run/'d11.json').exists() else None
+final=dict(d11=d11,song=str(song),folder=str(folder),iterations=i+1,plan=json.loads(plan.read_text()),result=res,
+           PASS=bool(res['AC']['passes'] and res['D']['passes']))
+(out/'report.json').write_text(json.dumps(final,indent=1));print(json.dumps(final)[:2000],flush=True)

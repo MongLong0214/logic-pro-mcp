@@ -1,0 +1,394 @@
+"""Pipeline live stage: apply a per-part stock FX plan to a private copy of the certified arrangement project, save, reopen, AX readback, bounce. argv: folder plan.json"""
+import importlib.util, json, os, shutil, sys, time
+from pathlib import Path
+from Scripts.score_rebuild import unattended as u,logic,proof,locales,exchange as ex
+from Scripts.score_rebuild.storage import private_dir,read_json,digest
+from Scripts.score_rebuild.logic import ensure,one
+
+T=Path(__file__).resolve().parent
+folder=Path(sys.argv[1]).resolve(strict=True)
+audit=read_json(folder/'audit.json')
+origin=folder/audit['host']['arrangement']
+source=origin/audit['project']
+ensure(source.parent==origin and source.resolve()==source and folder in source.parents,'source path')
+import owner_away;owner_away.apply()
+lock=Path(os.environ['LOGIC_LOCK'])
+def host_ready():
+    since=logic.idle()
+    deadline=time.monotonic()+130
+    print('lease idle seconds',since,flush=True)
+    while True:
+        fields=Path(str(lock)+'.owner').read_text().split()
+        ensure(fields[:3]==[str(os.getppid()),'lane-1749','normal'],'coordinator changed')
+        ensure(logic.available(),'system foreground unavailable')
+        if since>=122:
+            return
+        ensure(time.monotonic()<deadline,'idle deadline')
+        time.sleep(4)
+        current=logic.idle()
+        ensure(current>=since+2,'input resumed')
+        since=current
+host_ready()
+attempt=str(time.time_ns())
+root=private_dir(origin.parent/attempt)
+print('attempt',root,flush=True)
+
+def work(s,folder,kind,score,path,hashes):
+    ensure(root==path.parent and not any(root.iterdir()),'private root')
+    receipt=read_json(origin/'package.json')
+    ensure(proof.package(source,score,hashes)==receipt,'source changed')
+    ensure(not any(p.is_symlink() for p in source.rglob('*')),'linked source')
+    study=source
+    before=proof.package(study,score,hashes)
+    ensure(before['mediaDigest']==receipt['mediaDigest'],'different media')
+    PLAN=json.loads(Path(sys.argv[2]).read_text())
+    s.root=root
+    s.package=root/'Channel Study.logicx'
+    shutil.copytree(study,s.package,symlinks=True)
+    ensure(proof.package(s.package,score,hashes)==before,'copy changed')
+    s.created=False
+    s.titles={line.region:line.name for line in score.lines}
+    s.score=score
+    s.meta=dict(lanes=s.titles,clock=dict(tempi=score.clock.tempi,bars=len(score.clock.tempi),endtick=score.clock.end,end=score.clock.starts[-1]))
+    def front():
+        """Re-activate Logic if another app took the foreground (bounded 5 s); refuse cleanly otherwise."""
+        from AppKit import NSRunningApplication,NSWorkspace
+        pid=one(NSRunningApplication.runningApplicationsWithBundleIdentifier_("com.apple.logic10"),'running Logic').processIdentifier()
+        for _ in range(10):
+            f=NSWorkspace.sharedWorkspace().frontmostApplication()
+            if f and f.processIdentifier()==pid:return
+            NSRunningApplication.runningApplicationWithProcessIdentifier_(pid).activateWithOptions_(0);time.sleep(.5)
+        raise RuntimeError('Logic lost focus')
+    try:
+        front()
+        s.settings()
+        front()
+        s.reopen(s.package)
+        ensure(s.doc(s.project())==s.package and s.mute_state()==u.project_mutes(score,kind),'clone identity')
+        locales.verify_headers(s)
+        import ctypes
+        def setraw(w,e,raw):
+            s.at(w)
+            ensure(s.v(e,'Enabled') and s.v(e,'MinValue')<=raw<=s.v(e,'MaxValue'),'slider bounds')
+            cf=s.ax.cf
+            factory=ctypes.CFUNCTYPE(ctypes.c_void_p,ctypes.c_void_p,ctypes.c_long,ctypes.c_void_p)(('CFNumberCreate',cf))
+            number=factory(None,6,ctypes.byref(ctypes.c_double(raw)))
+            ensure(number,'number')
+            attr=ex.axb.cfstring('AXValue')
+            try:
+                rc=s.ax.ax.AXUIElementSetAttributeValue(e,attr,number)
+                ensure(rc in (0,ex.axb.AX_CANNOT_COMPLETE),'slider write')
+            finally:
+                cf.CFRelease(attr);cf.CFRelease(number)
+            time.sleep(.018)
+            s.at(w)
+            if raw%20==0:print('step',raw,s.v(e,'Value'),s.v(e,'ValueDescription'),flush=True)
+            ensure(s.v(e,'Value')==raw,'write mismatch')
+        def band(line,write):
+            k=line.region
+            p=PLAN[line.role];shelf=p['shelf'];master=p['eq']
+            need=bool(shelf or master)
+            s.focus(k)
+            def plug():return strip_plugs(k)[1]['Channel EQ']
+            def bypass():return s.get(plug(),'CheckBox','바이패스')
+            if write and need and s.v(bypass(),'Value'):
+                s.click(s.project(),bypass());time.sleep(.5)
+            ensure(bool(s.v(bypass(),'Value'))==(not need),'EQ bypass state')
+            if not need:
+                print('eq',line.role,'bypassed',flush=True);return
+            s.click(s.project(),s.get(plug(),'Button','열기'))
+            w=plugwin('Channel EQ')
+            try:
+                descs={}
+                for e,r in ex.deep(s,w):
+                    if r=='AXSlider':
+                        try:descs[s.v(e,'Description')]=e
+                        except RuntimeError:pass
+                g=descs['Gain'];hg=descs['High Shelf Gain'];hf=descs['High Shelf Frequency']
+                if write:
+                    if shelf:drive(w,hf,3200,0.5,line.role+' shelf freq');drive(w,hg,shelf,0.05,line.role+' shelf gain')
+                    drive(w,g,master,0.05,line.role+' EQ master')
+                gv,hv,fv=num(g),num(hg),num(hf)
+                ensure(abs(gv[0]-master)<=0.05 and abs(hv[0]-shelf)<=0.05 and (not shelf or abs(fv[0]-3200)<=0.5),'EQ readback %s %s %s'%(gv[1],hv[1],fv[1]))
+                print('eq',line.role,write,'master',gv[1],'shelf',hv[1],fv[1],flush=True)
+                s.log('eq',dict(role=line.role,write=write,master=gv[1],shelf=hv[1],hz=fv[1]))
+            finally:
+                s.press(s.el(w,'CloseButton'),w)
+                logic.wait(lambda:s.done(w),'EQ closed')
+
+        import re
+        print('plan',PLAN,flush=True)
+        SEC_TO_MS=[False]  # Sampler shows ms below 1 s and s above; drive it in ms
+        def num(e):
+            d=s.v(e,'ValueDescription') or ''
+            m=re.search(r'[-−]?\d+(?:\.\d+)?',d.replace('−','-'))
+            ensure(m,'unparsable '+repr(d))
+            v=float(m.group(0).replace('−','-'))
+            if re.search(r'\d\s*s\b',d) and not re.search(r'\d\s*ms\b',d) and SEC_TO_MS[0]:v*=1000.
+            return v,d
+        def strip_plugs(k):
+            s.focus(k); ex.focus_ok(s,k)
+            details=list(ex.deep(s,ex.inspector(s)))
+            items=[e for e,r in details if r=='AXLayoutItem']
+            strip=one([e for e in items if s.titles[k] in s.desc(e)],'strip')
+            return strip,{s.v(e,'Description') or s.v(e,'Title'):e for e,r in ex.deep(s,strip) if r=='AXGroup' and s.find(e,'Button','열기',depth=1)}
+        def plugwin(name):
+            time.sleep(1.2)
+            v=s.front(); s.at(v)
+            ensure(s.fresh(v) and not s.same(v,s.own) and s.v(v,'Subrole')=='AXDialog','not plugin')
+            ensure(any(s.v(t,'Value')==name for t in s.find(v,'StaticText',depth=5)),'unexpected plugin')
+            return v
+        def walk(n,d=10):
+            if d<=0:return
+            for c in s.kids(n):
+                yield c
+                yield from walk(c,d-1)
+        def roomtype(v):
+            for row in walk(v):
+                if s.v(row,'Role')!='AXRow':continue
+                cells=list(walk(row,4))
+                if any(s.v(c,'Role')=='AXStaticText' and s.v(c,'Value')=='Room Type:' for c in cells):
+                    return [s.v(c,'Value') for c in cells if s.v(c,'Role')=='AXPopUpButton']
+        def controls(v):
+            def walk(n,d=10):
+                if d<=0:return
+                for c in s.kids(n):
+                    yield c
+                    yield from walk(c,d-1)
+            def sliders():
+                out={}
+                for row in walk(v):
+                    if s.v(row,'Role')!='AXRow':continue
+                    cells=list(walk(row,4))
+                    lab=[s.v(c,'Value') for c in cells if s.v(c,'Role')=='AXStaticText' and s.v(c,'Value')]
+                    sls=[c for c in cells if s.v(c,'Role')=='AXSlider' and s.v(c,'ValueDescription')]
+                    if lab and len(sls)==1:out[lab[0].rstrip(':').strip()]=sls[0]
+                if not out:
+                    for c in walk(v):
+                        try:
+                            if s.v(c,'Role')=='AXSlider' and s.v(c,'Description') and not str(s.v(c,'Description')).startswith('_NS'):out[s.v(c,'Description')]=c
+                        except RuntimeError:pass
+                return out
+            sl=sliders()
+            if len(sl)<3:
+                btn=one([e for e,r in ex.deep(s,v) if r=='AXMenuButton' and s.v(e,'Description')=='보기'],'view button')
+                s.press(btn,v); time.sleep(.6)
+                items=[e for e,r in ex.deep(s,v,depth=14) if r=='AXMenuItem' and s.v(e,'Title')=='컨트롤']
+                if not items:
+                    menu=s.find(btn,'Menu',depth=2)
+                    items=[i for i in s.kids(s.get(btn,'Menu',depth=2)) if s.v(i,'Title')=='컨트롤'] if menu else []
+                ensure(items,'no Controls item')
+                s.press(items[0],v); time.sleep(1.0)
+                sl=sliders()
+            if len(sl)<3:
+                for c in walk(v,9):
+                    try:print('dump',[s.v(c,x) for x in ('Role','Title','Description','Value','ValueDescription')],flush=True)
+                    except Exception as z:print('dump err',z,flush=True)
+            ensure(len(sl)>=1,'controls view missing')
+            return sl
+        def drive(v,e,target,tol,label):
+            best=None
+            for i in range(900):
+                cur,d=num(e)
+                err=cur-target
+                if best is None or abs(err)<abs(best[0]):best=(err,s.v(e,'Value'))
+                if abs(err)<=tol:break
+                raw=s.v(e,'Value');lo,hi=s.v(e,'MinValue'),s.v(e,'MaxValue')
+                delta=max((hi-lo)/2000.0,1e-6) if isinstance(raw,float) and hi-lo<=2 else 1
+                nxt=raw-delta if err>0 else raw+delta
+                nxt=min(max(nxt,lo),hi)
+                cf=s.ax.cf
+                factory=ctypes.CFUNCTYPE(ctypes.c_void_p,ctypes.c_void_p,ctypes.c_long,ctypes.c_void_p)(('CFNumberCreate',cf))
+                number=factory(None,6,ctypes.byref(ctypes.c_double(nxt)))
+                attr=ex.axb.cfstring('AXValue')
+                try:
+                    rc=s.ax.ax.AXUIElementSetAttributeValue(e,attr,number)
+                    ensure(rc in (0,ex.axb.AX_CANNOT_COMPLETE),'slider write')
+                finally:
+                    cf.CFRelease(attr);cf.CFRelease(number)
+                time.sleep(.02); s.at(v)
+                if s.v(e,'Value')==raw and i>3:
+                    # monotone direction may be inverted or stuck
+                    pass
+            cur,d=num(e)
+            print('set',label,target,'->',d,flush=True)
+            ensure(abs(cur-target)<=tol,f'{label} unreachable {d}')
+        def insert(line,name,params):
+            k=line.region
+            strip,_=strip_plugs(k)
+            slot=one([e for e,r in ex.deep(s,strip) if r=='AXButton' and s.v(e,'Description')=='오디오 플러그인'],'audio slot')
+            w=s.project()
+            s.click(w,slot); time.sleep(.5)
+            focus=s.el(s.ax.app,'FocusedUIElement')
+            ensure(focus and s.v(focus,'Role')=='AXTextField','no search focus')
+            top=focus
+            for _ in range(12):
+                top=s.el(top,'Parent')
+                if s.v(top,'Role')=='AXMenu':break
+            ensure(s.v(top,'Role')=='AXMenu','search menu')
+            s.set(focus,name,w); time.sleep(1.2)
+            hits=[e for e,r in ex.deep(s,top) if r=='AXMenuItem' and s.v(e,'Title')==name]
+            ensure(hits,'no hit '+name)
+            m=s.get(hits[0],'Menu',depth=1)
+            s.press(one([i for i in s.kids(m) if s.v(i,'Title')=='스테레오'],'stereo'),w)
+            v=plugwin(name)
+            try:
+                sl=controls(v)
+                print(line.role,name,'controls',{d:s.v(e,'ValueDescription') for d,e in sl.items()},flush=True)
+                if name=='ChromaVerb':
+                    pop=None
+                    for row in walk(v):
+                        if s.v(row,'Role')!='AXRow':continue
+                        cells=list(walk(row,4))
+                        if any(s.v(c,'Role')=='AXStaticText' and s.v(c,'Value')=='Room Type:' for c in cells):
+                            pop=one([c for c in cells if s.v(c,'Role')=='AXPopUpButton'],'room popup')
+                    ensure(pop,'room type row')
+                    if s.v(pop,'Value')!='Concert Hall':
+                        s.press(pop,v);time.sleep(.6)
+                        items=[c for c in walk(pop,4) if s.v(c,'Role')=='AXMenuItem']
+                        print('room types',[s.v(c,'Title') for c in items],flush=True)
+                        s.press(one([c for c in items if s.v(c,'Title')=='Concert Hall'],'Concert Hall'),v);time.sleep(.8)
+                    rt=roomtype(v)
+                    ensure(rt==['Concert Hall'],'room type '+str(rt))
+                    print('room',line.role,rt,flush=True)
+                    sl=controls(v)
+                for label,target,tol in params(sl):
+                    drive(v,sl[label],target,tol,line.role+' '+name+' '+label)
+            finally:
+                s.press(s.el(v,'CloseButton'),v)
+                logic.wait(lambda:s.done(v),'closed')
+        def sampler_release(line,sec):
+            """Set the instrument Sampler's amp-envelope Release (seconds) in its Controls view, with readback."""
+            strip,groups=strip_plugs(line.region)
+            names=[n for n in groups if n and 'Sampler' in str(n)]
+            ensure(len(names)==1,'sampler slot '+str(list(groups)))
+            s.click(s.project(),s.get(groups[names[0]],'Button','열기'))
+            v=plugwin(names[0])
+            try:
+                sl=controls(v)
+                print(line.role,'Sampler controls',{d:s.v(e,'ValueDescription') for d,e in sl.items()},flush=True)
+                keys=[k for k in sl if re.search(r'release',k,re.I) and re.search(r'amp|env ?1|^release$',k,re.I)] or [k for k in sl if re.search(r'release',k,re.I)]
+                ensure(len(keys)==1,'release control ambiguous '+str([k for k in sl if 'elease' in k]))
+                SEC_TO_MS[0]=True
+                try:
+                    try:drive(v,sl[keys[0]],1000.*float(sec),max(5.,100.*float(sec)),line.role+' Sampler '+keys[0])
+                    except RuntimeError as z:
+                        # Quantised slider: accept the nearest representable step (logged; calibration uses the read-back value).
+                        got,_=num(sl[keys[0]])
+                        ensure('unreachable' in str(z) and abs(got-1000.*float(sec))<=.25*1000.*float(sec)+5,str(z))
+                        print('release nearest step',line.role,got,'ms for',1000.*float(sec),flush=True)
+                finally:SEC_TO_MS[0]=False
+                print('release',line.role,keys[0],s.v(sl[keys[0]],'ValueDescription'),flush=True)
+                s.log('release',dict(role=line.role,control=keys[0],value=s.v(sl[keys[0]],'ValueDescription')))
+            finally:
+                s.press(s.el(v,'CloseButton'),v)
+                logic.wait(lambda:s.done(v),'closed')
+        def reverb_params(wet):
+            def f(sl):
+                if 'Mix' in sl:return [('Mix',wet,0.5)]
+                ensure('Wet' in sl and 'Dry' in sl,'no mix controls '+str(list(sl)))
+                return [('Dry',100-wet,0.5),('Wet',wet,0.5)]
+            return f
+        def comp_params(th):
+            return lambda sl:[('Threshold',th,0.25)]
+        def readback(line):
+            k=line.region
+            strip,_=strip_plugs(k)
+            groups=[(s.v(e,'Description') or s.v(e,'Title'),e) for e,r in ex.deep(s,strip) if r=='AXGroup' and s.find(e,'Button','열기',depth=1)]
+            names=[n for n,_ in groups]
+            out={}
+            for idx,(name,_) in enumerate(groups):
+                if name not in ('Compressor','ChromaVerb','Limiter','Gain') and not (PLAN[line.role].get('release') is not None and 'Sampler' in str(name)):continue
+                strip,_=strip_plugs(k)
+                g=[e for e,r in ex.deep(s,strip) if r=='AXGroup' and s.find(e,'Button','열기',depth=1)][idx]
+                ensure((s.v(g,'Description') or s.v(g,'Title'))==name,'slot moved')
+                ensure(s.v(s.get(g,'CheckBox','바이패스'),'Value')==False,'bypassed '+name)
+                s.click(s.project(),s.get(g,'Button','열기'))
+                v=plugwin(name)
+                key=f'{idx}:{name}'
+                try:
+                    sl=controls(v)
+                    out[key]={d:s.v(e,'ValueDescription') for d,e in sl.items()}
+                    if name=='ChromaVerb':out[key]['Room Type']=roomtype(v)
+                    if name=='Gain':out[key].update({kk:s.v(e,'Value') for kk,e in checks(v).items()})
+                finally:
+                    s.press(s.el(v,'CloseButton'),v)
+                    logic.wait(lambda:s.done(v),'closed')
+            print('readback',line.role,names,{n:{x:y for x,y in d.items() if x in ('Wet','Dry','Decay Time','Threshold','Room Type','Output Level','Gain','Release') or 'Phase' in x or 'elease' in x} for n,d in out.items()},flush=True)
+            s.log('fx readback',dict(role=line.role,plugs=names,values=out))
+            return names,out
+        def lim_params(c,g):
+            def f(sl):
+                return [('Output Level',c,0.05),('Gain',g,0.05),('Release',float(os.environ.get('REL','10')),0.5)]
+            return f
+        def checks(v):
+            out={}
+            for row in walk(v):
+                if s.v(row,'Role')!='AXRow':continue
+                cells=list(walk(row,4))
+                lab=[s.v(c,'Value') for c in cells if s.v(c,'Role')=='AXStaticText' and s.v(c,'Value')]
+                cb=[c for c in cells if s.v(c,'Role')=='AXRadioButton' and s.v(c,'Title')=='Inv']
+                if lab and len(cb)==1:out[lab[0].rstrip(':').strip()]=cb[0]
+            return out
+        def invert_params(sl):
+            return []
+        for line in score.lines:
+            if line.muted or line.role not in PLAN:continue
+            p=PLAN[line.role]
+            band(line,True)
+            if p.get('release') is not None:
+                sampler_release(line,p['release'])
+            if p['wet']:
+                insert(line,'ChromaVerb',lambda sl,a=p:[('Dry',100-a['wet'],0.5),('Wet',a['wet'],0.5),('Decay Time',float(a['rt']),0.1)])
+            if p['ceil'] is not None:
+                insert(line,'Limiter',lim_params(p['ceil'],p['gain']))
+            if p.get('post'):
+                    insert(line,'Gain',lambda sl,g=p['post']:[('Gain',float(g),0.05)])
+        ensure(s.doc(s.project())==s.package,'wrong copy')
+        s.menu('파일','저장')
+        time.sleep(3)
+        s.close()
+        s.settings()
+        s.reopen(s.package)
+        ensure(s.doc(s.project())==s.package and s.mute_state()==u.project_mutes(score,kind),'reopen identity')
+        before=proof.package(s.package,score,hashes)
+        rb={}
+        for line in score.lines:
+            if line.muted or line.role not in PLAN:continue
+            rb[line.role]=readback(line)
+            band(line,False)
+        baseline=u.project_mutes(score,kind)
+        ensure(s.mute_state()==baseline,'mutes')
+        export=u.complete_export(s,'reopened',baseline)
+        ensure(digest(root/'reopened.mid')==audit['reopened'],'MIDI changed')
+        s.bounce('Mix')
+        for lane,title in s.titles.items():
+            s.set_mutes({name:name!=lane for name in s.titles})
+            s.bounce(title)
+        s.set_mutes({name:True for name in s.titles})
+        s.bounce('Silence')
+        s.set_mutes(baseline)
+        s.restore_output()
+        s.close()
+        after=proof.package(s.package,score,hashes)
+        ensure(after['projectData']==before['projectData'] and after['mediaDigest']==before['mediaDigest'],'changed project')
+        from Scripts.score_rebuild import schedule
+        r=dict(readback=rb,failures=[],package=after,tracks={l.role:digest(root/(l.name+'.wav')) for l in score.lines})
+        schedule.audit_mix(root,score.lines,r)
+        print(r,flush=True)
+        (root/'fx.json').write_text(json.dumps(r))
+    finally:
+        try:
+            if s.own and s.in_project() and s.doc(s.own)==s.package:
+                try:
+                    s.restore_output()
+                finally:
+                    if s.in_project() and s.doc(s.own)==s.package:
+                        s.close()
+            if not s.own and not s.windows():
+                s.revert_policy()
+        finally:
+            ensure(proof.package(source,score,hashes)==receipt,'original changed')
+            print('original verified, copy closed',not bool(s.own),flush=True)
+u._work=work
+u.one_session(folder,'arrangement',attempt)

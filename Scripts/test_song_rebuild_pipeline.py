@@ -1,0 +1,337 @@
+"""Offline tests for the song rebuild pipeline (Scripts/song_rebuild). No Logic: the live stages (live_fx.py,
+templates_live.py, the logic-run lease in front.py/live_op.py) are only compiled and their offline refusals exercised.
+Fixtures are the small synthetic files in Scripts/song_rebuild/fixtures/golden."""
+import importlib, json, os, py_compile, runpy, shutil, subprocess, sys, tempfile, unittest
+from pathlib import Path
+from unittest import mock
+
+import numpy as np
+import soundfile as sf
+
+ROOT = Path(__file__).resolve().parents[1]
+PIPE = ROOT / 'Scripts/song_rebuild'
+GOLD = PIPE / 'fixtures/golden'
+for p in (ROOT / 'Scripts', PIPE, ROOT):
+    if str(p) not in sys.path:
+        sys.path.insert(0, str(p))
+PATH = os.pathsep.join(map(str, (ROOT, PIPE, ROOT / 'Scripts')))
+
+import common  # noqa: E402
+import dv11  # noqa: E402
+from stock_trials import read  # noqa: E402
+
+
+def env(**extra):
+    e = dict(os.environ, PYTHONPATH=PATH, OPENBLAS_NUM_THREADS='1'); e.update(extra)
+    return e
+
+
+def tmpdir(case):
+    t = tempfile.TemporaryDirectory(); case.addCleanup(t.cleanup)
+    return Path(t.name).resolve()  # score_rebuild refuses paths that resolve elsewhere (macOS /var -> /private/var)
+
+
+def script(name, *argv, cwd=PIPE, **extra):
+    return subprocess.run([sys.executable, '-B', str(PIPE / name), *map(str, argv)], cwd=cwd, env=env(**extra),
+                          capture_output=True, text=True)
+
+
+class Song:
+    """A song folder + fake build from the golden fixture: Mix.wav, stems/<Role>.wav, a native render folder."""
+
+    def __init__(self, tmp):
+        self.tmp = Path(tmp)
+        self.sj = read(GOLD / 'score.json')
+        self.nb = len(self.sj['clock']['tempi'])
+        self.song = self.tmp / 'song'; (self.song / 'stems').mkdir(parents=True)
+        self.folder = self.tmp / 'build'; self.render = self.folder / 'Host/arrangement/native'
+        self.render.mkdir(parents=True)
+        x, sr = sf.read(GOLD / 'mix.flac'); sf.write(self.song / 'Mix.wav', x, sr)
+        self.parts = {}
+        for line in self.sj['lines']:
+            r, name = line['role'], line['name']
+            stem, _ = sf.read(GOLD / f'stem-{r}.flac'); sf.write(self.song / 'stems' / f'{name}.wav', stem, sr)
+            y, _ = sf.read(GOLD / f'native-{r}.flac'); sf.write(self.render / f'{name}.wav', y, sr)
+            self.parts[r] = dict(name=name, line=line, stem=self.song / 'stems' / f'{name}.wav',
+                                 stemRms=float(np.sqrt(np.mean(stem ** 2))))
+        (self.folder / 'audit.json').write_text(json.dumps(dict(failures=[], edits=[], host=dict(arrangement='Host/arrangement/native'))))
+
+    def load(self, folder, song_dir):
+        return None, None, self.sj, self.nb, self.parts
+
+
+def run_stage(name, argv, fake):
+    with mock.patch.object(common, 'load', fake.load), mock.patch.object(sys, 'argv', [name, *map(str, argv)]):
+        runpy.run_path(str(PIPE / name), run_name='__main__')
+
+
+class Golden(unittest.TestCase):
+    def test_rescoring_the_archived_fixture_reproduces_the_stored_values_exactly(self):
+        r = script('golden.py')
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        out = json.loads(r.stdout)
+        self.assertTrue(out['ok'])
+        self.assertEqual(out['scorer'], read(GOLD / 'expected.json')['scorer'])
+
+    def test_stored_values_separate_a_close_render_from_a_far_one(self):
+        v = read(GOLD / 'expected.json')['values']
+        self.assertTrue(v['cand']['passes'])
+        self.assertFalse(v['native']['passes'])
+
+    def test_masking_floor_hides_cells_far_below_the_mix(self):
+        rng = np.random.default_rng(0)
+        mix = rng.standard_normal(5512)
+        stem = 1e-3 * rng.standard_normal(5512)  # 60 dB under the mix: below the -40 dB masking floor
+        notes = [(0, 5512)]
+        masked = dv11.measure(stem, 0 * stem, notes, mix)
+        raw = dv11.measure(stem, 0 * stem, notes, mix, masked=False)
+        self.assertLess(masked['mean'], raw['mean'])
+        self.assertEqual(dv11.measure(mix, mix, notes, mix)['mean'], 0.0)
+
+
+class Common(unittest.TestCase):
+    def test_panel_takes_four_evenly_spaced_audible_bars(self):
+        loud = [np.ones(100)] * 10
+        search, held = common.panel(loud)
+        self.assertEqual(len(search), common.SEARCH)
+        self.assertEqual(sorted(search + held), list(range(10)))
+        self.assertEqual(common.panel(loud[:7]), ([], list(range(7))))
+
+    def test_shelf_is_identity_at_zero_and_lifts_highs(self):
+        t = np.arange(22050) / common.SR
+        hi = np.sin(2 * np.pi * 8000 * t)
+        self.assertIs(common.shelf(hi, 0), hi)
+        self.assertGreater(np.abs(common.shelf(hi, 6)[2000:]).max(), 1.8)
+        self.assertEqual(common.AMBIENCE, [(0, 0)])
+
+    def test_aggregate_applies_every_d_v1_threshold(self):
+        nb = 8
+        base = {'a': [dict(d0=10., mean=12.) for _ in range(nb)]}
+        good = {'a': [dict(d0=5., mean=4.) for _ in range(nb)]}
+        held = {'a': list(range(nb))}; quiet = {'a': [False] * nb}
+        q = common.aggregate(base, good, held, quiet, nb)
+        self.assertTrue(q['passes']); self.assertAlmostEqual(q['gain'], .5)
+        worse = {'a': [dict(d0=12., mean=4.) for _ in range(nb)]}
+        self.assertIn('a', common.aggregate(base, worse, held, quiet, nb)['veto'])
+        loud = {'a': [dict(d0=5., mean=11.) for _ in range(nb)]}
+        self.assertFalse(common.aggregate(base, loud, held, quiet, nb)['passes'])
+
+    def test_scorer_id_is_the_dv11_file_hash(self):
+        import hashlib
+        self.assertEqual(common.scorer_id(), hashlib.sha256((PIPE / 'dv11.py').read_bytes()).hexdigest())
+
+
+class Stages(unittest.TestCase):
+    def setUp(self):
+        self.t = tmpdir(self)
+        self.s = Song(self.t); self.out = self.t / 'out'
+
+    def fit(self):
+        run_stage('stage_fit.py', [self.s.folder, self.s.song, self.s.render, self.out], self.s)
+        return read(self.out / 'plan-0.json'), read(self.out / 'baseline.json')
+
+    def attempt(self, failures=()):
+        run = self.s.folder / 'Host/arrangement/1'; shutil.copytree(self.s.render, run)
+        (run / 'fx.json').write_text(json.dumps(dict(mixPeak=.8, mixResidualPeak=.01, failures=list(failures))))
+        return run
+
+    def test_stage_fit_searches_only_parts_with_enough_audible_bars(self):
+        plan, base = self.fit()
+        self.assertEqual(set(plan), {'bass', 'keys'})
+        self.assertEqual(len(base['bass']['search']), common.SEARCH)
+        self.assertEqual(base['keys']['search'], [])  # 7 audible bars < 2*SEARCH: nothing to fit on
+        self.assertIn(plan['bass']['shelf'], common.SHELVES)
+        self.assertIsNone(plan['keys']['searchError'])
+        for q in plan.values():
+            self.assertEqual((q['rt'], q['wet'], q['eq']), (0, 0, 0.0))
+            if q['ceil'] is not None:
+                self.assertTrue(-10 <= q['ceil'] <= 0); self.assertEqual(q['gain'], round(-q['ceil'], 1))
+
+    def test_stage_score_reports_levels_and_d(self):
+        self.fit(); run = self.attempt()
+        run_stage('stage_score.py', [self.s.folder, self.s.song, run, self.out], self.s)
+        res = read(run / 'score.json')
+        self.assertEqual(read(run / 'parts.json'), {'bass': 'Bass', 'keys': 'Keys'})
+        ac, d = res['AC'], res['D']
+        self.assertAlmostEqual(ac['levels']['bass'], -6.0, delta=.3)  # the native render is the stem at half level
+        self.assertEqual(ac['levelFailures'], ['bass', 'keys']); self.assertFalse(ac['passes'])
+        self.assertEqual(d['scorer'], common.scorer_id())
+        self.assertEqual(d['gain'], 0.0)  # the attempt is the native render itself
+
+    def level(self, failures):
+        self.fit(); run = self.attempt(failures)
+        run_stage('stage_score.py', [self.s.folder, self.s.song, run, self.out], self.s)
+        r = script('stage_level.py', self.out / 'plan-0.json', run, self.out / 'plan-1.json')
+        self.assertEqual(r.returncode, 0, r.stderr)
+        return read(self.out / 'plan-1.json'), json.loads(r.stdout)
+
+    def test_stage_level_trims_a_clean_mix_in_closed_form(self):
+        plan, info = self.level([])
+        self.assertEqual(info['mode'], 'trim')
+        self.assertLessEqual(info['exactPeak'], .995)
+        for r, v in info['predictedLevels'].items():
+            self.assertTrue(-.5 <= v <= -.1, (r, v))  # T in [-0.45,-0.15] dB, post trim rounded to 0.1 dB
+            self.assertTrue(-20 <= plan[r]['post'] <= 20)
+
+    def test_stage_level_keeps_plug_in_values_inside_logic_ranges_when_the_mix_clips(self):
+        plan, info = self.level(['mix_clipped'])
+        self.assertNotIn('mode', info)
+        for q in plan.values():
+            if q['ceil'] is not None:
+                self.assertTrue(-10 <= q['ceil'] <= 0 and -20 <= q['gain'] <= 20, q)
+            self.assertTrue(-20 <= q['eq'] <= 20 and -20 <= q.get('post', 0) <= 20, q)
+
+    def test_d11_keeps_only_scalar_fields(self):
+        stub = self.t / 'stub'; stub.mkdir()
+        (stub / 'stock_eval.py').write_text("def mix_report(a,score):return {'native':{'passes':True,'db':1.5,'bands':[1,2]}}\n")
+        (self.s.folder / 'Score').mkdir(); (self.s.folder / 'Score/performance.json').write_text(json.dumps(dict(score=self.s.sj)))
+        run = self.attempt()
+        r = subprocess.run([sys.executable, '-B', str(PIPE / 'd11.py'), self.s.folder, run], env=env(PYTHONPATH=f'{stub}{os.pathsep}{PATH}'),
+                           capture_output=True, text=True)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(read(run / 'd11.json'), {'passes': True, 'db': 1.5})
+
+    def test_stage_midi_copies_supplied_midi_and_skips_silent_parts(self):
+        sf.write(self.s.song / 'stems/Pad.wav', np.zeros(sf.info(self.s.song / 'Mix.wav').frames), 22050)
+        (self.s.song / 'assisted').mkdir()
+        for name in ('Bass', 'Keys'):
+            (self.s.song / 'assisted' / f'{name}.mid').write_bytes(b'MThd' + bytes([0, 0, 0, 6, 0, 0, 0, 1, 1, 224]) + b'MTrk' + bytes([0, 0, 0, 4, 0, 255, 47, 0]))
+        r = script('stage_midi.py', self.s.song, self.out / 'MIDI', cwd=ROOT)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertEqual(sorted(p.name for p in (self.out / 'MIDI').iterdir()), ['Bass.mid', 'Keys.mid'])
+        self.assertIn('silent: no MIDI', r.stdout)
+
+    def test_run_resumes_from_files_and_writes_the_report_without_logic(self):
+        b = self.out / 'Build/x' / self.s.folder.name; b.parent.mkdir(parents=True); shutil.copytree(self.s.folder, b)
+        self.out.mkdir(exist_ok=True)
+        (self.out / 'plan-0.json').write_text(json.dumps({'bass': dict(eq=0.)}))
+        AC = dict(levels={'bass': .1}, mixFailures=[], mixPeak=.9, passes=True)
+        (self.out / 'score-0.json').write_text(json.dumps(dict(run='native', AC=AC, D=dict(passes=True))))
+        asis = self.t / 'asis'; asis.mkdir(); (asis / 'release.json').write_text('{"bass": 0.144}')
+        r = subprocess.run([sys.executable, '-B', str(PIPE / 'run.py'), self.s.song, self.out, asis], capture_output=True, text=True,
+                           env=env(LPM_COORD_DIR=str(self.t), LPM_SCORER_PYTHON=sys.executable, LPM_HEAVY=''))
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        rep = read(self.out / 'report.json')
+        self.assertTrue(rep['PASS']); self.assertEqual(rep['iterations'], 1)
+        self.assertEqual(rep['plan']['bass']['release'], .144)  # supplied Sampler release reaches the plan
+        self.assertTrue((self.out / 'MIDI/release.json').exists())
+
+
+class LiveGuards(unittest.TestCase):
+    """The offline parts of the live stages: they refuse before any Logic operation."""
+
+    def setUp(self):
+        self.t = tmpdir(self)
+
+    def test_live_scripts_compile(self):
+        for f in ('live_fx.py', 'templates_live.py', 'front.py', 'run.py', 'precheck.py'):
+            py_compile.compile(str(PIPE / f), doraise=True, cfile=os.path.join(str(self.t), f + 'c'))
+
+    def test_owner_away_overrides_only_the_idle_reading(self):
+        import owner_away
+        from Scripts.score_rebuild import logic
+        with mock.patch.dict(os.environ, LPM_OWNER_AWAY='0'), mock.patch.object(logic, 'idle', lambda: 3):
+            self.assertFalse(owner_away.apply()); self.assertEqual(logic.idle(), 3)
+            os.environ['LPM_OWNER_AWAY'] = '1'
+            self.assertTrue(owner_away.apply()); self.assertGreaterEqual(logic.idle(), 122)
+
+    def test_lane_wait_joins_the_queue_or_gives_up(self):
+        import lane_wait
+        ex = lane_wait.exclusive
+        with mock.patch.object(ex, 'competing_now', lambda: dict(readable=True, value=[])):
+            self.assertTrue(lane_wait.wait(max_s=1))
+        busy = lambda: dict(readable=True, value=[dict(kind='server')])
+        with mock.patch.object(ex, 'competing_now', busy), mock.patch.dict(os.environ, LOGIC_LOCK=str(self.t / 'none')):
+            self.assertFalse(lane_wait.wait(max_s=0))
+            lock = self.t / 'logic.lock'; Path(str(lock) + '.owner').write_text('1 lane-1749 normal')
+            os.environ['LOGIC_LOCK'] = str(lock)
+            self.assertTrue(lane_wait.wait(max_s=1))
+
+    def test_live_op_refuses_a_changed_build_before_taking_the_lock(self):
+        with mock.patch.dict(os.environ, LPM_COORD_DIR=str(self.t)):
+            import live_op; live_op = importlib.reload(live_op)
+        folder = self.t / 'b'; folder.mkdir(); (folder / 'settings.json').write_text('{"stale": true}')
+        rc, why = live_op.run('test op', [sys.executable, '-c', 'pass'], folder)
+        self.assertEqual((rc, why), (99, 'settings_changed'))
+        self.assertIn('refused:settings_changed (precheck, no lock) test op', (self.t / 'logic-run.log').read_text())
+
+    def test_precheck_requires_a_selfcheck_stamp_for_the_current_code(self):
+        import precheck
+        with mock.patch.object(precheck, 'P', self.t), mock.patch.object(sys, 'argv', ['precheck']):
+            with self.assertRaises(SystemExit) as e:
+                precheck.main()
+        self.assertEqual(e.exception.code, 1)
+        self.assertEqual(len(precheck.code_hash()), 64)
+
+    def test_front_routes_live_sessions_through_the_lease(self):
+        from Scripts.score_rebuild import unattended
+        original = unattended.launch
+        try:
+            g = runpy.run_path(str(PIPE / 'front.py'), run_name='front')
+            self.assertIs(unattended.launch, g['launch'])
+        finally:
+            unattended.launch = original
+
+
+class Freeze(unittest.TestCase):
+    def test_freeze_hashes_every_executed_file_including_the_scorer(self):
+        with tempfile.TemporaryDirectory() as t:
+            r = script('freeze.py', Path(t) / 'f.json')
+            self.assertEqual(r.returncode, 0, r.stderr)
+            f = read(Path(t) / 'f.json')
+        names = {Path(k).name for k in f['files']}
+        self.assertTrue({'dv11.py', 'run.py', 'run.sh', 'stock_trials.py', 'refine.py'} <= names)
+        self.assertEqual(f['constants']['SEARCH'], common.SEARCH)
+
+
+class NoteFit(unittest.TestCase):
+    def test_stats_is_the_same_score_as_common_aggregate(self):
+        import stage_notefit as S
+        rng = np.random.default_rng(3); nb = 8
+        base = {r: [dict(d0=float(a), mean=float(b), quiet=bool(q)) for a, b, q in zip(rng.uniform(5, 15, nb), rng.uniform(2, 14, nb), rng.random(nb) < .2)] for r in 'ab'}
+        cand = {r: [dict(x, d0=x['d0'] * .7, mean=x['mean'] * .6) for x in v] for r, v in base.items()}
+        held = {r: [1, 2, 3, 5, 6] for r in base}
+        quiet = {r: [x['quiet'] for x in v] for r, v in base.items()}
+        self.assertEqual(json.dumps(S.stats(base, cand, held, nb)), json.dumps(common.aggregate(base, cand, held, quiet, nb)))
+
+    def test_read_panel_accepts_both_formats(self):
+        import stage_notefit as S
+        with tempfile.TemporaryDirectory() as t:
+            a, b = Path(t) / 'a.json', Path(t) / 'b.json'
+            a.write_text(json.dumps([dict(role='bass', bar=3), dict(role='bass', bar=1)]))
+            b.write_text(json.dumps(dict(bass=dict(search=[0, 2], held=[1]))))
+            self.assertEqual(S.read_panel(a), {'bass': [0, 2]}); self.assertEqual(S.read_panel(b), {'bass': [0, 2]})
+        self.assertEqual(S.read_panel(None), {})
+
+    def test_human_midi_check_runs_on_a_written_file(self):
+        import mido
+        with tempfile.TemporaryDirectory() as t:
+            m = mido.MidiFile(ticks_per_beat=960); tr = mido.MidiTrack(); m.tracks.append(tr)
+            for i in range(32):
+                tr.append(mido.Message('note_on', note=40 + i % 5, velocity=80 + i % 3 * 8, time=0 if i == 0 else 240))
+                tr.append(mido.Message('note_off', note=40 + i % 5, velocity=0, time=240))
+            m.save(Path(t) / 'Bass.mid')
+            r = subprocess.run([sys.executable, '-I', str(PIPE / 'norms/check_midi.py'), str(Path(t) / 'Bass.mid'), '--family', 'bass', '--json'],
+                               capture_output=True, text=True)
+        self.assertIn(r.returncode, (0, 1), r.stderr)
+        self.assertIsInstance(json.loads(r.stdout), (dict, list))
+
+
+from notefit.test_core import T as NoteFitCore  # noqa: E402,F401  (the working copy's own note-fit unit tests)
+
+
+class Sync(unittest.TestCase):
+    def test_port_replaces_by_shape_and_reports_a_pattern_that_no_longer_matches(self):
+        import sync
+        text, missing = sync.port("C=Path.home()/'a/b/c'\n", [(r"Path\.home\(\)/'[^']*'", 'X'), ('nope', 'Y')])
+        self.assertEqual(text, 'C=X\n'); self.assertEqual(missing, ['nope'])
+
+    def test_every_synced_file_is_in_the_repo_and_names_no_private_folder(self):
+        import sync
+        for _, _, dst, _ in sync.FILES:
+            body = (PIPE / dst).read_text()
+            self.assertNotIn('worktrees', body, dst); self.assertNotIn('.hermes', body, dst)
+
+
+if __name__ == '__main__':
+    unittest.main()

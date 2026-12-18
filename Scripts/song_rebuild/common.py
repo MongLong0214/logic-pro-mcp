@@ -1,0 +1,91 @@
+"""Shared offline pieces of the frozen pipeline. No song constants."""
+import json,math
+from pathlib import Path
+import numpy as np, soundfile as sf
+from scipy.signal import fftconvolve,lfilter
+from stock_trials import cuts,portion,fit,note_spans,audio
+from stock_distance import shift,lufs  # D is scored only by Analysis/maskcheck/dv11.py (owner rule 12-18); no inspect_bar path
+from Scripts.score_rebuild import unattended,inventory,refine
+from Scripts.score_rebuild.storage import read_json
+
+SR=22050
+SHELVES=(-6,0,6)
+AMBIENCE=[(0,0)]  # D-v1.1 (12-18): fitted halls were metric fill on inaudible cells; no ambience stage
+SEARCH=4
+
+def load(folder,song_dir):
+    folder=Path(folder);song_dir=Path(song_dir)
+    import os
+    song=refine.bind(inventory.collect(song_dir/'Mix.wav',song_dir/'stems'),Path(os.environ['PIPE_MIDI']))
+    assert song.digest==folder.name,'song/folder mismatch'
+    score=unattended.read_score(folder)
+    sj=read_json(folder/'Score/performance.json')['score']
+    nb=len(sj['clock']['tempi'])
+    parts={}
+    for l,lj in zip(score.lines,sj['lines'],strict=True):
+        assert l.role==lj['role'] and l.name==lj['name']
+        p=song.parts[l.part]
+        if l.muted or p.clip is None or p.muted:continue
+        parts[l.role]=dict(name=l.name,line=lj,stem=Path(p.clip.path),stemRms=p.clip.rms)
+    return song,score,sj,nb,parts
+
+def bars_of(sj,lj,nb):return [portion(lj,sj,j) for j in range(nb)]
+
+def panel(ref):
+    """Deterministic search split: SEARCH bars evenly spaced over audible stem bars; everything else is held."""
+    act=[j for j,x in enumerate(ref) if lufs(x)>-50]
+    if len(act)<2*SEARCH:return [],list(range(len(ref)))
+    n=len(act);search=sorted({act[min(n-1,int((k+.5)*n/SEARCH))] for k in range(SEARCH)})
+    return search,[j for j in range(len(ref)) if j not in search]
+
+def shelf(x,g,f0=3200.):
+    if not g:return x
+    A=10**(g/40);w=2*math.pi*f0/SR;c,s_=math.cos(w),math.sin(w);al=s_/2*math.sqrt(2)
+    b0=A*((A+1)+(A-1)*c+2*math.sqrt(A)*al);b1=-2*A*((A-1)+(A+1)*c);b2=A*((A+1)+(A-1)*c-2*math.sqrt(A)*al)
+    a0=(A+1)-(A-1)*c+2*math.sqrt(A)*al;a1=2*((A-1)-(A+1)*c);a2=(A+1)-(A-1)*c-2*math.sqrt(A)*al
+    return lfilter([b0/a0,b1/a0,b2/a0],[1,a1/a0,a2/a0],x)
+
+def ambience(x,rt,wet):
+    if not wet:return x
+    n=int(rt*SR);t=np.arange(n)/SR
+    ir=np.random.default_rng(0).standard_normal(n)*10**(-3*t/rt);ir/=np.sqrt((ir**2).sum())
+    return (1-wet/100)*x+wet/100*fftconvolve(x,ir)[:len(x)]
+
+def bar(x,y,b,m):
+    """D-v1.1 bar measure: D-v1 residual with the mix-masking floor (Analysis/maskcheck/dv11.py)."""
+    from dv11 import measure
+    return measure(x,y,note_spans(b),m)
+
+def rows(ref,full,bars,search,mix):
+    raw=cuts(full,bars)
+    _,lag,gain=fit([ref[j] for j in search],[raw[j] for j in search])
+    out=[]
+    for x,y,b,m in zip(ref,raw,bars,mix):
+        r=bar(x,shift(y,lag)*10**(gain/20),b,m)
+        r['quiet']=bool(max(lufs(x),lufs(y))<-70)
+        out.append(r)
+    return out,lag,gain
+
+
+def aggregate(base,cand,held,quiet,nb):
+    """maskcheck.py score(), verbatim semantics: base/cand {role:[bar dict d0,mean]}, held {role:[bar idx]}, quiet {role:[bool]}."""
+    import math as _m
+    from stock_meter import uncertainty
+    matrix=np.zeros((2,nb));errors=[];active=[];ci={}
+    for r in base:
+        d=np.array([[x['d0'] for x in tr[r]] for tr in (base,cand)]);matrix[:,held[r]]+=d[:,held[r]]
+        ci[r]=uncertainty(d[1,held[r]],d[0,held[r]])['gap']
+        for q,y in zip(quiet[r],cand[r]):
+            errors.append(y['mean'])
+            if not q:active.append(y['mean'])
+    idx=((np.random.default_rng(1749).integers(nb,size=(4096,_m.ceil(nb/4),1))+np.arange(4))%nb).reshape(4096,-1)[:,:nb]
+    sums=matrix[:,idx].sum(2);lo,hi=np.percentile(1-sums[1]/sums[0],[2.5,97.5])
+    med,p95=np.percentile(errors,[50,95]);n=sum(x<=10 for x in active)
+    q=dict(median=float(med),p95=float(p95),n=int(n),active=len(active),gain=float(1-matrix[1].sum()/matrix[0].sum()),interval=[float(lo),float(hi)],
+           veto=[r for r,v in ci.items() if v[1]<0],family={r:[float(v[0]),float(v[1])] for r,v in ci.items()})
+    q['passes']=bool(q['median']<=6 and q['p95']<=18 and q['n']>=.6*q['active'] and q['gain']>=.15 and q['interval'][0]>=.10 and not q['veto'])
+    return q
+
+def scorer_id():
+    import hashlib,dv11
+    return hashlib.sha256(Path(dv11.__file__).read_bytes()).hexdigest()
