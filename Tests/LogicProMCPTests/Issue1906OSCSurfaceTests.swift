@@ -155,14 +155,14 @@ struct Issue1906OSCSurfaceTests {
     }
 
     @Test("a value Logic cannot show exactly is a mismatch, restored, and never State A")
-    func eqBandMismatchRestores() async {
+    func eqBandMismatchRestores() async throws {
         let fake = FakeLogicSurface(tracks: ["Bass"], selected: 0, inserts: [["Channel EQ"]])
         let result = await makeChannel(fake).execute(operation: "plugin.set_eq_band_verified", params: eqParams(track: 0, value: 250.5))
         let json = envelope(result)
         #expect(!result.isSuccess)
         #expect(json["error"] as? String == "readback_mismatch")
-        #expect(json["write_attempted"] as? Bool == true)
-        #expect(json["restored"] as? Bool == true)
+        #expect(try #require(json["write_attempted"] as? Bool))
+        #expect(try #require(json["restored"] as? Bool))
         #expect(await fake.norm(of: 0) == 0.5)
     }
 
@@ -185,12 +185,13 @@ struct Issue1906OSCSurfaceTests {
         ("raw AX unit", ["Bass"], [["Channel EQ"]], eqParams(track: 0, value: 250, unit: "raw_ax_value")),
         ("track out of range", ["Bass"], [["Channel EQ"]], eqParams(track: 4, value: 250)),
     ])
-    func unprovableTargetSendsNothing(_ name: String, _ tracks: [String], _ inserts: [[String]], _ params: [String: String]) async {
+    func unprovableTargetSendsNothing(_ name: String, _ tracks: [String], _ inserts: [[String]], _ params: [String: String]) async throws {
         let fake = FakeLogicSurface(tracks: tracks, selected: 0, inserts: inserts)
         let result = await makeChannel(fake).execute(operation: "plugin.set_eq_band_verified", params: params)
         let json = envelope(result)
         #expect(json["error"] as? String == "surface_not_applicable", "\(name)")
-        #expect(json["write_attempted"] as? Bool == false, "\(name)")
+        let attempted = try #require(json["write_attempted"] as? Bool, "\(name)")
+        #expect(!attempted, "\(name)")
         #expect(!HonestContract.isTerminalStateC(result.message), "\(name): must fall back to Accessibility")
         #expect(await fake.controlSends().isEmpty, "\(name)")
     }
@@ -222,7 +223,7 @@ struct Issue1906OSCSurfaceTests {
     }
 
     @Test("insert bypass is proved slot-for-slot against the Mixer strip and read from the echo")
-    func bypassToggles() async {
+    func bypassToggles() async throws {
         let fake = FakeLogicSurface(tracks: ["Drums", "Bass"], selected: 0,
                                     inserts: [["Gain"], ["Channel EQ", "Compressor"]])
         let channel = makeChannel(fake, strip: ("Bass", [0: "Channel EQ", 1: "Compressor"]))
@@ -232,7 +233,7 @@ struct Issue1906OSCSurfaceTests {
         #expect(await fake.isBypassed(track: 1, slot: 1))
         #expect(await !fake.isBypassed(track: 1, slot: 0))
         let again = await channel.execute(operation: "plugin.set_bypass_verified", params: ["slot": "1", "bypassed": "true"])
-        #expect(envelope(again)["no_op"] as? Bool == true)
+        #expect(try #require(envelope(again)["no_op"] as? Bool))
     }
 
     @Test("insert bypass refuses when the surface's inserts differ from the Mixer strip's")
