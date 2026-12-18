@@ -136,7 +136,7 @@ private func faderSent(_ bytes: [[UInt8]]) -> Bool { bytes.contains { ($0.first 
 
     // The bank is now untrusted: the next strip write refuses before sending anything.
     let before = await transport.sentBytes.count
-    let again = await channel.execute(operation: "mixer.set_volume", params: ["index": "2", "volume": "0.5"])
+    let again = await channel.execute(operation: "mixer.set_volume", params: ["index": "2", "volume": "0.9"])
     #expect(!again.isSuccess)
     #expect(await transport.sentBytes.count == before)
 }

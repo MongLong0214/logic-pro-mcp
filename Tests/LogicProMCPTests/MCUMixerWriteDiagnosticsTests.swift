@@ -34,6 +34,9 @@ private actor SlowSendMCUTransport: MCUTransportProtocol {
 
     func send(_ bytes: [UInt8]) async {
         sentBytes.append(bytes)
+        // Only the fader write stalls: the #1906 Select probe runs before the write starts, and
+        // this test is about the snapshot taken at write start.
+        guard (bytes.first ?? 0) & 0xF0 == 0xE0 else { return }
         try? await Task.sleep(nanoseconds: delayNs)
     }
 
