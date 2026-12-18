@@ -1,0 +1,29 @@
+{"track_delta": 1, "observed_track_type": "unknown", "assignment_description": "botão atribuir midi", "samples": [
+    {"path": "AXWindow/AXGroup[7]/AXList[0]/AXGroup[2]/AXLayoutArea[0]/AXLayoutItem[0]", "help": {"status": -25212, "value": null}, "children": [
+      {"role": "AXTextField", "description": "nome", "path": "AXWindow/AXGroup[7]/AXList[0]/AXGroup[2]/AXLayoutArea[0]/AXLayoutItem[0]/AXTextField[0]", "help": null, "status": -25212},
+      {"role": "AXButton", "description": "mute", "path": "AXWindow/AXGroup[7]/AXList[0]/AXGroup[2]/AXLayoutArea[0]/AXLayoutItem[0]/AXButton[1]", "help": null, "status": -25212},
+      {"role": "AXSlider", "description": "fader de volume", "path": "AXWindow/AXGroup[7]/AXList[0]/AXGroup[2]/AXLayoutArea[0]/AXLayoutItem[0]/AXSlider[2]", "help": null, "status": -25212},
+      {"role": "AXTextField", "description": "nível do fader de volume", "path": "AXWindow/AXGroup[7]/AXList[0]/AXGroup[2]/AXLayoutArea[0]/AXLayoutItem[0]/AXTextField[3]", "help": null, "status": -25212},
+      {"role": "AXSlider", "description": "pan", "path": "AXWindow/AXGroup[7]/AXList[0]/AXGroup[2]/AXLayoutArea[0]/AXLayoutItem[0]/AXSlider[4]", "help": null, "status": -25212},
+      {"role": "AXGroup", "description": "Read, automação ativada", "path": "AXWindow/AXGroup[7]/AXList[0]/AXGroup[2]/AXLayoutArea[0]/AXLayoutItem[0]/AXGroup[5]", "help": null, "status": -25212},
+      {"role": "AXPopUpButton", "description": "grupo", "path": "AXWindow/AXGroup[7]/AXList[0]/AXGroup[2]/AXLayoutArea[0]/AXLayoutItem[0]/AXPopUpButton[6]", "help": null, "status": -25212},
+      {"role": "AXButton", "description": "botão atribuir midi", "path": "AXWindow/AXGroup[7]/AXList[0]/AXGroup[2]/AXLayoutArea[0]/AXLayoutItem[0]/AXButton[7]", "help": null, "status": -25212},
+      {"role": "AXSlider", "description": "botão atribuir midi", "path": "AXWindow/AXGroup[7]/AXList[0]/AXGroup[2]/AXLayoutArea[0]/AXLayoutItem[0]/AXSlider[8]", "help": null, "status": -25212},
+      {"role": "AXButton", "description": "botão atribuir midi", "path": "AXWindow/AXGroup[7]/AXList[0]/AXGroup[2]/AXLayoutArea[0]/AXLayoutItem[0]/AXButton[9]", "help": null, "status": -25212},
+      {"role": "AXSlider", "description": "botão atribuir midi", "path": "AXWindow/AXGroup[7]/AXList[0]/AXGroup[2]/AXLayoutArea[0]/AXLayoutItem[0]/AXSlider[10]", "help": null, "status": -25212}
+    ]},
+    {"path": "AXWindow/AXGroup[7]/AXList[0]/AXGroup[2]/AXLayoutArea[0]/AXLayoutItem[0]", "help": {"status": -25212, "value": null}, "children": [
+      {"role": "AXTextField", "description": "nome", "path": "AXWindow/AXGroup[7]/AXList[0]/AXGroup[2]/AXLayoutArea[0]/AXLayoutItem[0]/AXTextField[0]", "help": null, "status": -25212},
+      {"role": "AXButton", "description": "mute", "path": "AXWindow/AXGroup[7]/AXList[0]/AXGroup[2]/AXLayoutArea[0]/AXLayoutItem[0]/AXButton[1]", "help": null, "status": -25212},
+      {"role": "AXSlider", "description": "fader de volume", "path": "AXWindow/AXGroup[7]/AXList[0]/AXGroup[2]/AXLayoutArea[0]/AXLayoutItem[0]/AXSlider[2]", "help": null, "status": -25212},
+      {"role": "AXTextField", "description": "nível do fader de volume", "path": "AXWindow/AXGroup[7]/AXList[0]/AXGroup[2]/AXLayoutArea[0]/AXLayoutItem[0]/AXTextField[3]", "help": null, "status": -25212},
+      {"role": "AXSlider", "description": "pan", "path": "AXWindow/AXGroup[7]/AXList[0]/AXGroup[2]/AXLayoutArea[0]/AXLayoutItem[0]/AXSlider[4]", "help": null, "status": -25212},
+      {"role": "AXGroup", "description": "Read, automação ativada", "path": "AXWindow/AXGroup[7]/AXList[0]/AXGroup[2]/AXLayoutArea[0]/AXLayoutItem[0]/AXGroup[5]", "help": null, "status": -25212},
+      {"role": "AXPopUpButton", "description": "grupo", "path": "AXWindow/AXGroup[7]/AXList[0]/AXGroup[2]/AXLayoutArea[0]/AXLayoutItem[0]/AXPopUpButton[6]", "help": null, "status": -25212},
+      {"role": "AXButton", "description": "botão atribuir midi", "path": "AXWindow/AXGroup[7]/AXList[0]/AXGroup[2]/AXLayoutArea[0]/AXLayoutItem[0]/AXButton[7]", "help": null, "status": -25212},
+      {"role": "AXSlider", "description": "botão atribuir midi", "path": "AXWindow/AXGroup[7]/AXList[0]/AXGroup[2]/AXLayoutArea[0]/AXLayoutItem[0]/AXSlider[8]", "help": null, "status": -25212},
+      {"role": "AXButton", "description": "botão atribuir midi", "path": "AXWindow/AXGroup[7]/AXList[0]/AXGroup[2]/AXLayoutArea[0]/AXLayoutItem[0]/AXButton[9]", "help": null, "status": -25212},
+      {"role": "AXSlider", "description": "botão atribuir midi", "path": "AXWindow/AXGroup[7]/AXList[0]/AXGroup[2]/AXLayoutArea[0]/AXLayoutItem[0]/AXSlider[10]", "help": null, "status": -25212}
+    ]}
+  ]
+}

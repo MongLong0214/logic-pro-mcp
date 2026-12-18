@@ -86,6 +86,8 @@ enum OperationID: String, CaseIterable, Codable, Sendable, Hashable {
     case editToggleStepInput = "edit.toggle_step_input"
     case editMoveToPlayhead = "edit.move_to_playhead"
     case editRenameRegion = "edit.rename_region"
+    case editWriteChord = "edit.write_chord"
+    case editReadChords = "edit.read_chords"
     case projectNew = "project.new"
     case projectOpen = "project.open"
     case projectSave = "project.save"
@@ -102,6 +104,7 @@ enum OperationID: String, CaseIterable, Codable, Sendable, Hashable {
     case projectAudit = "project.audit"
     case projectCleanupPlan = "project.cleanup_plan"
     case projectInspectSession = "project.inspect_session"
+    case projectOrganizePlan = "project.organize_plan"
     case projectPlanSessionRepair = "project.plan_session_repair"
     case projectApplySessionRepair = "project.apply_session_repair"
     case projectCleanupApply = "project.cleanup_apply"
@@ -364,7 +367,7 @@ enum OperationRegistry {
             "edit.undo", "edit.redo", "edit.cut", "edit.copy", "edit.paste", "edit.delete",
             "edit.select_all", "edit.split", "edit.join", "edit.quantize",
             "edit.bounce_in_place", "edit.normalize", "edit.duplicate", "edit.toggle_step_input",
-            "edit.move_to_playhead", "edit.rename_region",
+            "edit.move_to_playhead", "edit.rename_region", "edit.write_chord", "edit.read_chords",
         ],
         ToolID.logicProject.rawValue: [
             "project.new", "project.open", "project.save", "project.save_as", "project.close",
@@ -372,6 +375,7 @@ enum OperationRegistry {
             "project.get_regions", "project.export_plan", "project.export_run",
             "project.export_resume", "project.audit", "project.cleanup_plan",
             "project.inspect_session", "project.plan_session_repair", "project.apply_session_repair", "project.cleanup_apply",
+            "project.organize_plan",
         ],
         ToolID.logicMidi.rawValue: [
             "midi.send_note", "midi.send_chord", "midi.send_cc", "midi.send_program_change",
@@ -426,12 +430,13 @@ enum OperationRegistry {
         ToolID.logicEdit.rawValue: [
             "undo", "redo", "cut", "copy", "paste", "delete", "select_all", "split", "join",
             "quantize", "bounce_in_place", "normalize", "duplicate", "toggle_step_input",
-            "move_to_playhead", "rename_region",
+            "move_to_playhead", "rename_region", "write_chord", "read_chords",
         ],
         ToolID.logicProject.rawValue: [
             "new", "open", "save", "save_as", "close", "bounce", "is_running", "launch",
             "quit", "get_regions", "export_plan", "export_run", "export_resume", "audit",
             "cleanup_plan", "inspect_session", "plan_session_repair", "apply_session_repair", "cleanup_apply",
+            "organize_plan",
         ],
         ToolID.logicMidi.rawValue: [
             "send_note", "send_chord", "send_cc", "send_program_change", "send_pitch_bend",
@@ -904,6 +909,10 @@ enum OperationRegistry {
         (.editMoveToPlayhead, "move_to_playhead", .defaultInstall, .readbackRequired, []),
         // #1588: names the region by (track, start_bar, current_name) and reads the new name back.
         (.editRenameRegion, "rename_region", .defaultInstall, .readbackRequired, ["track", "start_bar", "current_name", "name"]),
+        // #1588: one chord on the global Chord Track at a bar, read back from the Chord Track.
+        (.editWriteChord, "write_chord", .defaultInstall, .readbackRequired, ["bar", "root", "quality", "extensions", "bass", "replace_existing"]),
+        // Mutating only in that it shows a hidden Chord Track for the read and hides it again.
+        (.editReadChords, "read_chords", .defaultInstall, .readbackRequired, []),
     ] as [(OperationID, String, AvailabilityPolicy, VerificationPolicy, Set<String>)]).map { entry in
         OperationSpec(
             id: entry.0,
@@ -978,6 +987,8 @@ enum OperationRegistry {
             DeadlineClass.medium,
             ["allow_ui_navigation", "domains", "project_ref", "scope", "snapshot_id"]
         ),
+        // #1688: dry-run organize plan over a retained inspect_session capture; writes nothing.
+        (.projectOrganizePlan, "organize_plan", Mutability.readOnly, ConfirmationPolicy.none, VerificationPolicy.none, DeadlineClass.short, ["snapshot_id", "overrides"]),
         (.projectPlanSessionRepair, "plan_session_repair", Mutability.readOnly, ConfirmationPolicy.none, VerificationPolicy.none, DeadlineClass.short, ["snapshot_id", "policy", "names", "plan_id", "digest", "on_ambiguity", "allow_create_aux", "allow_stack_membership_change", "allow_replace_send"]),
         (.projectApplySessionRepair, "apply_session_repair", Mutability.`mutating`, ConfirmationPolicy.l1,
             VerificationPolicy.readbackRequired, DeadlineClass.saga, ["plan_id", "digest", "confirmed", "idempotency_key"]),

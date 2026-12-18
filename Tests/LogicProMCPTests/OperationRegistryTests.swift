@@ -708,6 +708,8 @@ struct OperationRegistryTests {
         // keep — the rest of this family cannot read back what they did.
         ("edit.move_to_playhead", "move_to_playhead", .defaultInstall, .readbackRequired),
         ("edit.rename_region", "rename_region", .defaultInstall, .readbackRequired),
+        ("edit.write_chord", "write_chord", .defaultInstall, .readbackRequired),
+        ("edit.read_chords", "read_chords", .defaultInstall, .readbackRequired),
     ]
 
     @Test("edit registry is exact, unique, and isolated")
@@ -797,6 +799,7 @@ struct OperationRegistryTests {
         ("project.audit", "audit", .readOnly, .short, .none),
         ("project.cleanup_plan", "cleanup_plan", .readOnly, .short, .none),
         ("project.plan_session_repair", "plan_session_repair", .readOnly, .short, .none),
+        ("project.organize_plan", "organize_plan", .readOnly, .short, .none),
         ("project.apply_session_repair", "apply_session_repair", .mutating, .saga, .readbackRequired),
         ("project.inspect_session", "inspect_session", .readOnly, .medium, .none),
         ("project.cleanup_apply", "cleanup_apply", .mutating, .medium, .readbackRequired),
@@ -885,7 +888,7 @@ struct OperationRegistryTests {
 
     @Test("project deadlines exactly match registry short medium and long tiers")
     func projectDeadlineParity() {
-        #expect(Self.projectCommands.filter { $0.deadline == .short }.count == 7)
+        #expect(Self.projectCommands.filter { $0.deadline == .short }.count == 8)
         #expect(Self.projectCommands.filter { $0.deadline == .medium }.count == 6)
         #expect(Self.projectCommands.filter { $0.deadline == .long }.count == 5)
         #expect(Self.projectCommands.filter { $0.deadline == .saga }.map(\.command) == ["apply_session_repair"])
@@ -978,7 +981,7 @@ struct OperationRegistryTests {
         #expect(text.contains("target_ref"))
         #expect(text.contains("param"))
         #expect(text.contains(
-            "Compressor ratio, knee, attack, release, makeup, and mix are read-only: raw_ax_value plus verbatim observed_display; "
+            "Compressor ratio, knee, attack, release, makeup, mix, limiter_threshold, input_gain, and output_gain are read-only: raw_ax_value plus verbatim observed_display; "
                 + "none grants a write method."
         ))
         #expect(text.contains(
@@ -986,7 +989,7 @@ struct OperationRegistryTests {
         ))
         let pluginDescription = PluginsDispatcher.tool.description ?? ""
         #expect(pluginDescription.contains(
-            "Compressor ratio, knee, attack, release, makeup, and mix are read-only: raw_ax_value plus verbatim observed_display; "
+            "Compressor ratio, knee, attack, release, makeup, mix, limiter_threshold, input_gain, and output_gain are read-only: raw_ax_value plus verbatim observed_display; "
                 + "none grants a write method."
         ))
         #expect(pluginDescription.contains(

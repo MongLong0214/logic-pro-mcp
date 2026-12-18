@@ -984,6 +984,14 @@ struct Issue965FreshPopulationAcquisitionTests {
             retireHiddenNavigationOwnerAfterAssociation: true)
     }
 
+    @Test(arguments: ["start", "middle", "end"])
+    func registeredHiddenViewOrganizePlanFollowsRenewedBindings(hiddenRow: String) async throws {
+        try await observeStack(navigation: true, initiallyExpanded: false,
+            focusRestoration: "restored", originalFocusRole: kAXGroupRole as String, hiddenView: true,
+            fullDomainMixerOpen: true, fullDomainAssociation: true, hiddenOnlyAssociation: true,
+            organizeHiddenRow: hiddenRow)
+    }
+
     @Test func registeredHiddenViewRefusesExposureAfterPreExposureAssociationInverseFails() async throws {
         try await observeStack(navigation: true, initiallyExpanded: false,
             focusRestoration: "restored", originalFocusRole: kAXGroupRole as String, hiddenView: true,
@@ -2094,7 +2102,8 @@ struct Issue965FreshPopulationAcquisitionTests {
                               mixerFocusACKHasNoEffect: Bool = false, mixerFocusClickDelayed: Bool = false,
                               mixerFocusClickFault: String? = nil, headerFocusSetterOpensEditor: Bool = false,
                               headerHelpHasNoEffect: Bool = false, headerReturnSelection: String? = nil,
-                              headerReturnClick: String? = nil, retainOwnershipReadFocus: Bool = false) async throws {
+                              headerReturnClick: String? = nil, retainOwnershipReadFocus: Bool = false,
+                              organizeHiddenRow: String? = nil) async throws {
         let fixture = Fixture()
         let focusBoundaryReads = Reads()
         let bundle = FileManager.default.temporaryDirectory.appendingPathComponent("lpm965-stack-\(UUID().uuidString).logicx")
@@ -2194,7 +2203,10 @@ struct Issue965FreshPopulationAcquisitionTests {
         fixture.builder.setRole(substitutedDisclosure, kAXDisclosureTriangleRole as String)
         fixture.builder.setAttribute(substitutedDisclosure, kAXValueAttribute as String, 1)
         let grandchildren = nested ? [fixture.builder.element(965_221), fixture.builder.element(965_222)] : []
-        let fullyExposed = Array(headers.prefix(2)) + grandchildren + Array(headers.dropFirst(2))
+        // #1688 REG-02: Hide View can expose its hidden row before or between the original rows.
+        let fullyExposed = hiddenOnlyAssociation && organizeHiddenRow == "start" ? [headers[2], headers[0], headers[1]]
+            : hiddenOnlyAssociation && organizeHiddenRow == "middle" ? [headers[0], headers[2], headers[1]]
+            : Array(headers.prefix(2)) + grandchildren + Array(headers.dropFirst(2))
         if nested {
             fixture.builder.setRole(inner, kAXDisclosureTriangleRole as String)
             fixture.builder.setAttribute(inner, kAXValueAttribute as String, 0)
@@ -2337,8 +2349,10 @@ struct Issue965FreshPopulationAcquisitionTests {
         }
         let exposedMixer = fixture.builder.element(965_270)
         let exposedStrips = (0..<9).map { fixture.builder.element(965_271 + $0) }
-        let associationStripIndices = hiddenOnlyAssociation ? [5, 1, 7] : [5, 1, 7, 3]
-        let endFocusPoint = CGPoint(x: CGFloat((associationStripIndices[0] + 1) * 80 + 40), y: 500)
+        let associationStripIndices = hiddenOnlyAssociation ? (organizeHiddenRow == "start" ? [1, 5, 7] : [5, 1, 7]) : [5, 1, 7, 3]
+        // The original selected header's strip, wherever the exposed order puts that header.
+        let originalAssociationStrip = associationStripIndices[fullyExposed.firstIndex { CFEqual($0, headers[0]) } ?? 0]
+        let endFocusPoint = CGPoint(x: CGFloat((originalAssociationStrip + 1) * 80 + 40), y: 500)
         let headerReturnPoint = CGPoint(x: 70, y: 109)
         let endEdit = fixture.builder.element(965_310), endSelectAll = fixture.builder.element(965_311)
         let returnEditor = fixture.builder.element(965_390)
@@ -2374,12 +2388,23 @@ struct Issue965FreshPopulationAcquisitionTests {
                 fixture.builder.setAttribute(mixer, kAXParentAttribute as String, fixture.window)
                 fixture.builder.setAttribute(mixer, kAXWindowAttribute as String, fixture.window)
             }
+            if organizeHiddenRow != nil {
+                // Each associated strip carries its own native Type and Number Label.
+                for (number, stripIndex) in associationStripIndices.enumerated() {
+                    let label = fixture.builder.element(965_480 + number)
+                    fixture.builder.setRole(label, kAXStaticTextRole as String)
+                    fixture.builder.setAttribute(label, kAXDescriptionAttribute as String, "label")
+                    fixture.builder.setAttribute(label, kAXValueAttribute as String, "Audio \(number + 1)")
+                    fixture.builder.setChildren(label, [])
+                    fixture.builder.setChildren(strips[stripIndex], [label])
+                }
+            }
             let originalChildren = fixture.builder.makeAXRuntime().children(fixture.window)
             fixture.builder.setChildren(fixture.window, originalChildren + [mixer])
             fixture.builder.setAttribute(headers[0], kAXHelpAttribute as String, "Track header. Mute or solo the track.")
             if fullDomainAssociation {
                 fixture.builder.setAttribute(exposedMixer, kAXSelectedChildrenAttribute as String,
-                    [exposedStrips[associationStripIndices[0]]])
+                    [exposedStrips[originalAssociationStrip]])
                 fixture.builder.setAttributeSettable(fixture.rail, kAXSelectedChildrenAttribute as String, true)
                 #expect(fullyExposed.count == associationStripIndices.count)
             }
@@ -2475,14 +2500,14 @@ struct Issue965FreshPopulationAcquisitionTests {
                 fixture.reads.record(type == .leftMouseDown ? "owned_end_focus_down" : "owned_end_focus_up")
                 if mixerFocusClickFault == "up_failed", type == .leftMouseDown {
                     fixture.builder.setAttribute(fixture.app, kAXFocusedUIElementAttribute as String,
-                        exposedStrips[associationStripIndices[0]])
+                        exposedStrips[originalAssociationStrip])
                 }
                 if mixerFocusClickFault == "up_failed", type == .leftMouseUp {
                     fixture.reads.record("owned_focus_click_up_failed"); return false
                 }
                 if type == .leftMouseUp, !mixerFocusClickDelayed, mixerFocusClickFault != "click_no_effect" {
                     fixture.builder.setAttribute(fixture.app, kAXFocusedUIElementAttribute as String,
-                        exposedStrips[associationStripIndices[0]])
+                        exposedStrips[originalAssociationStrip])
                 }
                 return true
             }
@@ -2664,7 +2689,7 @@ struct Issue965FreshPopulationAcquisitionTests {
                 observationAction: { element, action in
                     if fullDomainMixerEnd, CFEqual(element, endEdit) || CFEqual(element, endSelectAll) {
                         let focused = fixture.builder.attributeValue(fixture.app, kAXFocusedUIElementAttribute as String)
-                        guard let focused, CFEqual(focused as AnyObject, exposedStrips[associationStripIndices[0]]) else {
+                        guard let focused, CFEqual(focused as AnyObject, exposedStrips[originalAssociationStrip]) else {
                             Issue.record("global Select All must not run from a name field or Arrange context"); return false
                         }
                         if CFEqual(element, endEdit) {
@@ -2725,7 +2750,7 @@ struct Issue965FreshPopulationAcquisitionTests {
                         && fixture.reads.recorded.filter({ $0 == "owned_focus_blank_hit" }).count == 2) {
                         fixture.reads.record("owned_focus_blank_wrong_hit"); return otherLabel
                     }
-                    return exposedStrips[associationStripIndices[0]]
+                    return exposedStrips[originalAssociationStrip]
                 }, wrongDisclosureHit: mouseCase == "wrong_hit", focusSetter: { element, attribute, value in
                     if hiddenOnlyAssociation, CFEqual(element, fixture.rail),
                        attribute == kAXFocusedAttribute as String {
@@ -2735,7 +2760,7 @@ struct Issue965FreshPopulationAcquisitionTests {
                     }
                     if fullDomainMixerEnd {
                         if attribute == kAXFocusedAttribute as String,
-                           CFEqual(element, passiveLabel) || CFEqual(element, exposedStrips[associationStripIndices[0]]) {
+                           CFEqual(element, passiveLabel) || CFEqual(element, exposedStrips[originalAssociationStrip]) {
                             fixture.reads.record(CFEqual(element, passiveLabel) ? "owned_end_header_focus_inverse" : "owned_end_mixer_focus_forward")
                             if CFEqual(element, passiveLabel), headerFocusSetterOpensEditor {
                                 fixture.reads.record("passive_name_AXFocused_opened_real_editor")
@@ -2756,7 +2781,7 @@ struct Issue965FreshPopulationAcquisitionTests {
                         }
                         if CFEqual(element, exposedMixer), attribute == kAXSelectedChildrenAttribute as String {
                             let original = AXHelpers.decodeChildrenArray(value)
-                            #expect(original.count == 1 && CFEqual(original[0], exposedStrips[associationStripIndices[0]]))
+                            #expect(original.count == 1 && CFEqual(original[0], exposedStrips[originalAssociationStrip]))
                             fixture.reads.record("owned_end_mixer_selection_inverse")
                             fixture.builder.setAttribute(exposedMixer, kAXSelectedChildrenAttribute as String, original)
                             return true
@@ -3003,7 +3028,7 @@ struct Issue965FreshPopulationAcquisitionTests {
                         if fixture.reads.recorded.filter({ $0 == "owned_focus_click_landing_read" }).count == 2 {
                             fixture.reads.record("owned_focus_click_landed")
                             fixture.builder.setAttribute(fixture.app, kAXFocusedUIElementAttribute as String,
-                                exposedStrips[associationStripIndices[0]])
+                                exposedStrips[originalAssociationStrip])
                         }
                     }
                     if fullDomainMixerEnd, exposedStrips.contains(where: { CFEqual($0, element) }),
@@ -3341,9 +3366,11 @@ struct Issue965FreshPopulationAcquisitionTests {
             #expect(fixture.builder.makeAXRuntime().children(fixture.rail).count == collapsed.count)
             if fullDomainAssociation {
                 let associationSelections = fixture.reads.recorded.filter { $0.hasPrefix("exposed_association_selection_") }
+                let survivor = fullyExposed.firstIndex { CFEqual($0, headers[1]) } ?? 1
+                let original = fullyExposed.firstIndex { CFEqual($0, headers[0]) } ?? 0
                 #expect(associationSelections == (hiddenOnlyAssociation
-                    ? ["exposed_association_selection_1", "exposed_association_selection_0",
-                        "exposed_association_selection_1", "exposed_association_selection_0"]
+                    ? ["exposed_association_selection_\(survivor)", "exposed_association_selection_\(original)",
+                        "exposed_association_selection_\(survivor)", "exposed_association_selection_\(original)"]
                     : ["exposed_association_selection_1", "exposed_association_selection_2",
                         "exposed_association_selection_3", "exposed_association_selection_0"]))
                 // A custom builder setter bypasses its default setCalls array.
@@ -3380,7 +3407,38 @@ struct Issue965FreshPopulationAcquisitionTests {
                 #expect(fixture.builder.makeAXRuntime().children(fixture.rail).count == collapsed.count)
                 let selected = try #require(fixture.builder.attributeValue(exposedMixer, kAXSelectedChildrenAttribute as String))
                 let selectedStrips = AXHelpers.decodeChildrenArray(selected as CFTypeRef)
-                #expect(selectedStrips.count == 1 && CFEqual(selectedStrips[0], exposedStrips[associationStripIndices[0]]))
+                #expect(selectedStrips.count == 1 && CFEqual(selectedStrips[0], exposedStrips[originalAssociationStrip]))
+            }
+            if let organizeHiddenRow {
+                // #1688 REG-02: the surviving rows keep their exposed ordinals in the report while
+                // Hide View restoration renews their bindings at the restored ordinals.
+                let survivor = try #require(fullyExposed.firstIndex { CFEqual($0, headers[1]) })
+                let hiddenRow = try #require(fullyExposed.firstIndex { CFEqual($0, headers[2]) })
+                let survivorRef = try #require(rows[survivor]["track_ref"] as? String)
+                let snapshot = try #require(body["snapshot_id"] as? String)
+                func organize() async throws -> [String: Any] {
+                    let params: [String: Value] = ["snapshot_id": .string(snapshot), "overrides": .array([
+                        .object(["target_ref": .string(survivorRef), "name": .string("Kick")])])]
+                    let result = await FeatureFlags.withAdr002TargetRefForTests(true) {
+                        await ProjectDispatcher.handle(command: "organize_plan", params: params,
+                            router: ChannelRouter(), cache: cache, targetRegistry: registry)
+                    }
+                    return try #require(sharedJSONObject(sharedToolText(result)))
+                }
+                let plan = try await organize()
+                #expect(plan["error"] == nil, "\(organizeHiddenRow): \(plan["hint"] ?? "")")
+                let renames = (plan["steps"] as? [[String: Any]] ?? []).filter { $0["kind"] as? String == "rename" }
+                #expect(renames.compactMap { $0["target_ref"] as? String } == [survivorRef])
+                let executable = try #require(renames.first?["executable"] as? Bool)
+                #expect(executable)
+                let planned = plan["tracks"] as? [[String: Any]] ?? []
+                let hidden = planned.first { $0["track_index"] as? Int == hiddenRow }
+                #expect(hidden?["excluded"] != nil, "the row Hide View hid again has no current binding")
+                // The same population in another order is a genuine reorder.
+                fixture.builder.setChildren(fixture.rail, Array(collapsed.reversed()))
+                let reordered = try await organize()
+                #expect(reordered["error"] as? String == "stale_snapshot")
+                #expect(reordered["steps"] == nil)
             }
             if fullDomainMixerEnd {
                 let endSequence = fixture.reads.recorded.filter { $0.hasPrefix("owned_end_") }
@@ -3959,6 +4017,19 @@ struct Issue965FreshPopulationAcquisitionTests {
             #expect(effects["restoration"] as? String == "restored")
         }
         if verifyReferences {
+            let snapshot = try #require(body["snapshot_id"] as? String)
+            let child = try #require(rows[1]["track_ref"] as? String)
+            let dryRun = await FeatureFlags.withAdr002TargetRefForTests(true) {
+                await ProjectDispatcher.handle(command: "organize_plan",
+                    params: ["snapshot_id": .string(snapshot), "overrides": .array([
+                        .object(["target_ref": .string(child), "name": .string("Vox")])
+                    ])], router: ChannelRouter(), cache: cache, targetRegistry: registry)
+            }
+            let plan = try #require(sharedJSONObject(sharedToolText(dryRun)))
+            // #1688 REG-01: a tracks-only inspection carries no type evidence, so organize
+            // refuses it and publishes neither the ended child reference nor any step.
+            #expect(plan["error"] as? String == "invalid_params")
+            #expect(plan["tracks"] == nil && plan["steps"] == nil)
             for (index, shouldResolve) in [(0, true), (1, false)] {
                 let reference = try #require(rows[index]["track_ref"] as? String)
                 let held = try #require(await registry.resolve(TargetReference(rawValue: reference)))
@@ -5490,7 +5561,7 @@ struct Issue965FreshPopulationAcquisitionTests {
     }
 
     private func inspect(
-        fixture: Fixture, unreadableRail: Bool = false, cancelBeforeRead: Bool = false,
+        fixture: Fixture, cache: StateCache = StateCache(), unreadableRail: Bool = false, cancelBeforeRead: Bool = false,
         hasVisibleWindow: Bool = true,
         domains: [String] = ["tracks", "strips"],
         scope: String = "whole_project",
@@ -5505,7 +5576,6 @@ struct Issue965FreshPopulationAcquisitionTests {
         readingAttribute: (@Sendable (AXUIElement, String) -> Result<AnyObject?, AXHelpers.AXStatusError>?)? = nil,
         observeHost: @escaping @Sendable (pid_t) -> ProcessUtils.LogicHostObservation? = { _ in nil }
     ) async throws -> CallTool.Result {
-        let cache = StateCache()
         await cache.updateProject(ProjectInfo(name: "Session"))
         await cache.updateTracks([TrackState(id: 0, name: "Old cached track", type: .audio)])
         await cache.updateChannelStrips([ChannelStripState(trackIndex: 0, name: "Old cached strip")])
@@ -5671,6 +5741,44 @@ struct Issue965FreshPopulationAcquisitionTests {
             #expect(tracks["coverage"] as? String == "partial")
             #expect(fixture.builder.setCalls.isEmpty && fixture.builder.actionCalls.isEmpty)
         }
+    }
+
+    @Test(arguments: [false, true])
+    func organizeRejectsFailedAndInspectorPopulations(contaminated: Bool) async throws {
+        let fixture = Fixture(), cache = StateCache()
+        let document = FileManager.default.temporaryDirectory.appendingPathComponent("Bound-\(UUID().uuidString).logicx")
+        try FileManager.default.createDirectory(at: document, withIntermediateDirectories: false)
+        defer { try? FileManager.default.removeItem(at: document) }
+        fixture.builder.setAttribute(fixture.window, kAXDocumentAttribute as String, document.absoluteString)
+        if contaminated {
+            let rows = ["A:", "B:", "C:"].enumerated().map { index, name in
+                let row = fixture.builder.element(965_950 + index)
+                fixture.builder.setRole(row, kAXLayoutItemRole as String)
+                fixture.builder.setAttribute(row, kAXTitleAttribute as String, name)
+                fixture.builder.setAttribute(row, kAXSelectedAttribute as String, false)
+                fixture.builder.setChildren(row, [])
+                return row
+            }
+            fixture.builder.setChildren(fixture.rail, rows)
+        }
+        let inspection = try await inspect(fixture: fixture, cache: cache, unreadableRail: !contaminated,
+                                           domains: ["tracks"])
+        let report = try #require(sharedJSONObject(sharedToolText(inspection)))
+        let snapshot = try #require(report["snapshot_id"] as? String)
+        _ = try #require(await cache.retainedInspection(id: snapshot))
+        let section = try #require(report["tracks"] as? [String: Any])
+        #expect(section["coverage"] as? String == "unavailable")
+        let result = await ProjectDispatcher.handle(command: "organize_plan",
+            params: ["snapshot_id": .string(snapshot)], router: ChannelRouter(), cache: cache)
+        let plan = try #require(sharedJSONObject(sharedToolText(result)))
+        #expect(plan["state"] as? String == "C")
+        let wrote = try #require(plan["write_attempted"] as? Bool)
+        #expect(!wrote)
+        #expect(plan["tracks"] == nil)
+        #expect(plan["steps"] == nil)
+        let reasons = try #require(plan["track_coverage_reasons"] as? [String])
+        #expect(reasons == section["reasons"] as? [String])
+        #expect(fixture.builder.setCalls.isEmpty && fixture.builder.actionCalls.isEmpty)
     }
 
     @Test func failedRequestedReadsDoNotBorrowOlderRows() async throws {

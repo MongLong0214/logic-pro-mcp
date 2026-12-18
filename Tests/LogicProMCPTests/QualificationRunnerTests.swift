@@ -1216,40 +1216,47 @@ struct QualificationRunnerTests {
             "requested_domains": ["strips"],
             "sources": ["strips": "ax_request_read"],
             "strips": [
-                "coverage": "partial",
+                "coverage": "partial", "reasons": ["mixer_filters_unread"], "witnesses": ["count": 6],
                 "rows": [
                 [
-                    "mixer_strip_ref": "mix_output",
+                    "strip_index": 0, "mixer_strip_ref": "mix_output",
                     "output_observation": [
                         "state": "observed_destination", "destination": "출력 3-4",
                     ],
                 ],
                 [
-                    "mixer_strip_ref": "mix_physical_input",
+                    "strip_index": 1, "mixer_strip_ref": "mix_physical_input",
                     "input_observation": ["state": "observed_source", "source": "입력 1"],
                 ],
                 [
-                    "mixer_strip_ref": "mix_bus_input",
+                    "strip_index": 2, "mixer_strip_ref": "mix_bus_input",
                     "input_observation": ["state": "observed_source", "source": "버스 2"],
                 ],
                 [
-                    "mixer_strip_ref": "mix_send",
+                    "strip_index": 3, "mixer_strip_ref": "mix_legacy",
+                    "send_slots": [["ordinal": 0, "state": "occupied_unknown_destination"]],
+                ],
+                [
+                    "strip_index": 4, "mixer_strip_ref": "mix_send",
                     "send_slots": [
                         ["ordinal": 0, "state": "observed_empty"],
+                        ["ordinal": 1, "state": "unreadable"],
+                        ["ordinal": 2, "state": "observed_empty"],
                         [
                             "ordinal": 3,
                             "state": "occupied_unknown_destination",
+                            "level_raw": 0.5, "destination_display": "Monitor",
                             "bypassed": false,
                         ],
                     ],
                 ],
                 [
-                    "mixer_strip_ref": "mix_irrelevant",
+                    "strip_index": 5, "mixer_strip_ref": "mix_irrelevant",
                     "output_observation": [
                         "state": "observed_destination", "destination": "Stereo Out",
                     ],
                     "send_slots": [[
-                        "ordinal": 9, "state": "occupied_unknown_destination", "bypassed": true,
+                        "ordinal": 0, "state": "occupied_unknown_destination", "bypassed": true,
                     ]],
                 ],
                 ],
@@ -1273,6 +1280,26 @@ struct QualificationRunnerTests {
         #expect(params[.mixerGetSendBypassVerified]?["ordinal"] as? Int == 3)
     }
 
+    @Test func mixerReadProbeKeepsLegacyOccupancyAsDestinationOnlyFallback() throws {
+        let envelope: [String: Any] = [
+            "schema": "logic_pro_mcp_session_population.v1", "read_only": true,
+            "snapshot_id": "snap_legacy", "scope": "whole_project", "requested_domains": ["strips"],
+            "sources": ["strips": "ax_request_read"],
+            "strips": ["coverage": "partial", "reasons": ["mixer_filters_unread"], "witnesses": ["count": 1], "rows": [[
+                "strip_index": 0, "mixer_strip_ref": "mix_legacy",
+                "send_slots": [["ordinal": 0, "state": "occupied_unknown_destination"]],
+            ]]],
+            "ui_effects": ["navigation_performed": false, "restoration": "not_applicable",
+                           "attempted": [], "changed": []],
+        ]
+        let params = QualificationTransport.mixerReadProbeParams(
+            from: try JSONSerialization.data(withJSONObject: envelope)
+        )
+        #expect(params[.mixerGetSendDestinationVerified]?["target_ref"] as? String == "mix_legacy")
+        #expect(params[.mixerGetSendDestinationVerified]?["ordinal"] as? Int == 0)
+        #expect(params[.mixerGetSendBypassVerified] == nil)
+    }
+
     @Test func sessionInspectionSeedPurposesKeepPlannerAndMixerReadsPassive() throws {
         let planner = QualificationTransport.sessionInspectionSeedRequestParams(for: .planner)
         let mixer = QualificationTransport.sessionInspectionSeedRequestParams(for: .mixerRead)
@@ -1290,6 +1317,21 @@ struct QualificationRunnerTests {
         ])
     }
 
+    /// #1688 REG-01: organize_plan types tracks only through owned associations, so its seed
+    /// asks for navigation and the association domains; plan_session_repair stays passive.
+    @Test func organizePlanSeedRequestsTheNavigationItsTypeEvidenceNeeds() throws {
+        #expect(QualificationTransport.sessionInspectionSeedPurpose(for: .projectPlanSessionRepair) == .planner)
+        #expect(QualificationTransport.sessionInspectionSeedPurpose(for: .projectOrganizePlan) == .organizer)
+        #expect(QualificationTransport.sessionInspectionSeedPurpose(for: .projectInspectSession) == nil)
+        let organizer = QualificationTransport.sessionInspectionSeedRequestParams(for: .organizer)
+        #expect(organizer["scope"] as? String == "whole_project")
+        #expect(organizer["domains"] as? [String] == ["tracks", "strips", "associations"])
+        let navigates = try #require(organizer["allow_ui_navigation"] as? Bool)
+        #expect(navigates)
+        #expect(QualificationTransport.SessionInspectionSeedPurpose.organizer.maximumAttempts == 1,
+            "a navigating seed is one-shot: a refusal may not report its UI effects")
+    }
+
     @Test func preparedMixerProbeParamsReplaceTheEmptyCatalogFallback() throws {
         let spec = try #require(OperationRegistry.specs.first {
             $0.id == .mixerGetSendDestinationVerified
@@ -1305,7 +1347,17 @@ struct QualificationRunnerTests {
         #expect(params["ordinal"] as? Int == 4)
     }
 
-    @Test func mixerReadProbeParamsAcceptRequestOwnedFreshInspectionRows() throws {
+    @Test(arguments: ["classified", "renamed", "prefer_classified", "duplicate", "blank", "unreadable"])
+    func mixerReadProbeParamsAcceptRequestOwnedFreshInspectionRows(_ variant: String) throws {
+        let output: [String: Any] = variant == "unreadable" ? ["state": "unreadable"] : [
+            "state": "observed_destination",
+            "destination": variant == "classified" ? "출력 3-4" : (variant == "blank" ? "  " : "Custom monitoring pair"),
+        ]
+        var rows: [[String: Any]] = [["strip_index": 0, "mixer_strip_ref": "mix_fresh_output", "output_observation": output]]
+        if variant == "prefer_classified" || variant == "duplicate" {
+            rows.append(["strip_index": 1, "mixer_strip_ref": variant == "duplicate" ? "mix_fresh_output" : "mix_typed",
+                         "output_observation": ["state": "observed_destination", "destination": "출력 3-4"]])
+        }
         let inspection: [String: Any] = [
             "schema": "logic_pro_mcp_session_population.v1",
             "read_only": true,
@@ -1314,13 +1366,8 @@ struct QualificationRunnerTests {
             "requested_domains": ["strips"],
             "sources": ["strips": "ax_request_read"],
             "strips": [
-                "coverage": "partial",
-                "rows": [[
-                    "mixer_strip_ref": "mix_fresh_output",
-                    "output_observation": [
-                        "state": "observed_destination", "destination": "출력 3-4",
-                    ],
-                ]],
+                "coverage": "partial", "reasons": ["mixer_filters_unread"], "witnesses": ["count": rows.count],
+                "rows": rows,
             ],
             "ui_effects": [
                 "navigation_performed": false,
@@ -1334,8 +1381,13 @@ struct QualificationRunnerTests {
             from: try JSONSerialization.data(withJSONObject: inspection)
         )
 
-        #expect(params[.mixerGetOutputVerified]?["target_ref"] as? String
-            == "mix_fresh_output")
+        switch variant {
+        case "duplicate", "blank", "unreadable": #expect(params.isEmpty)
+        default:
+            let probe = try #require(params[.mixerGetOutputVerified])
+            #expect(params.count == 1 && probe.count == 1)
+            #expect(probe["target_ref"] as? String == (variant == "prefer_classified" ? "mix_typed" : "mix_fresh_output"))
+        }
     }
 
     @Test func mixerReadProbeValidationDistinguishesAnEmptyFixtureFromUnsafeEvidence() throws {
@@ -1346,7 +1398,7 @@ struct QualificationRunnerTests {
             "scope": "whole_project",
             "requested_domains": ["strips"],
             "sources": ["strips": "ax_request_read"],
-            "strips": ["coverage": "partial", "rows": []],
+            "strips": ["coverage": "partial", "reasons": ["mixer_filters_unread"], "witnesses": ["count": 0], "rows": []],
             "ui_effects": [
                 "navigation_performed": false,
                 "restoration": "not_applicable",
@@ -1354,29 +1406,264 @@ struct QualificationRunnerTests {
                 "changed": [],
             ],
         ]
+        // A truncated census must fail even when the remaining rows have no probe target.
+        let invalidSections: [[String: Any]] = [
+            ["coverage": "partial", "reasons": ["mixer_filters_unread"], "rows": []],
+            ["coverage": "partial", "reasons": ["mixer_filters_unread"], "witnesses": ["count": 1], "rows": []],
+            ["coverage": "partial", "reasons": ["mixer_filters_unread"], "witnesses": ["count": false], "rows": []],
+            ["coverage": "partial", "reasons": ["mixer_filters_unread"], "witnesses": ["count": 0, "expected_count": 1], "rows": []],
+            ["coverage": "partial", "reasons": ["mixer_filters_unread"], "witnesses": ["count": 0, "population_end_source": "cache"], "rows": []],
+            ["coverage": "complete", "witnesses": ["count": 1, "expected_count": 1,
+                "population_end_source": "ax_owned_mixer_select_all"], "rows": [["strip_index": 0, "mixer_strip_ref": "mix_one"]]],
+            ["coverage": "partial", "reasons": ["mixer_filters_unread"], "witnesses": ["count": 2], "rows": [[
+                "strip_index": 0, "mixer_strip_ref": "mix_one", "input_observation": ["state": "observed_source", "source": "Bus 1"],
+            ]]],
+        ]
+        for section in invalidSections {
+            var inspection = validButEmpty
+            inspection["strips"] = section
+            let result = QualificationTransport.validatedMixerReadProbeParams(
+                from: try JSONSerialization.data(withJSONObject: inspection)
+            )
+            #expect(result == nil, "Inconsistent strip census: \(section)")
+        }
+        let filters = SessionPopulationObservation.MixerPresentation().typeFilters.mapValues { _ in true }
+        func presentation(_ mode: Any, audio: Any = true) -> [String: Any] {
+            var values: [String: Any] = filters
+            values["audio"] = audio
+            return ["mode": mode, "type_filters": values]
+        }
+        let all = presentation("all")
+        let tracks = presentation("tracks")
+        let unread = ["mixer_filters_unread"]
+        let countOnly = ["count_is_the_only_end_witness"]
+        let filtered = ["mixer_presentation_filtered"] + countOnly
+        let reasonCases: [([String]?, [String: Any]?, Bool)] = [
+            (nil, nil, false), ([], nil, false), (["mixer_cache_stale"], nil, false),
+            (["target_snapshot_stale"], nil, false), (["mixer_presentation_filtered"], tracks, false),
+            (unread + ["mixer_cache_stale"], nil, false), (unread + unread, nil, false), (["unknown"], nil, false),
+            (unread, nil, true), (unread, presentation(NSNull()), true),
+            (unread, presentation("all", audio: NSNull()), true), (countOnly, all, true),
+            (filtered, tracks, true), (Array(filtered.reversed()), presentation("single"), true),
+            (filtered, presentation("all", audio: false), true),
+            (countOnly, nil, false), (filtered, nil, false), (unread, all, false),
+            (countOnly, tracks, false), (filtered, all, false), (countOnly, presentation("all", audio: false), false),
+            (filtered, presentation("tracks", audio: NSNull()), false),
+            (countOnly, presentation("all", audio: 1), false), (filtered, presentation("unknown"), false),
+            (unread, ["mode": "all", "type_filters": ["audio": true]], false),
+        ]
+        let outputRow: [String: Any] = [
+            "strip_index": 0, "mixer_strip_ref": "mix_current",
+            "output_observation": ["state": "observed_destination", "destination": "Stereo Out"],
+        ]
+        // A valid first target must not mask a broken census on a later strip.
+        let invalidIndices: [[Any?]] = [[0, nil], [0, 0], [0, 2], [1, 0], [0, true], [0, "1"], [0, 1.5]]
+        for indices in invalidIndices {
+            var inspection = validButEmpty
+            var first = outputRow
+            first["strip_index"] = indices[0]
+            var second: [String: Any] = ["mixer_strip_ref": "mix_other"]
+            second["strip_index"] = indices[1]
+            inspection["strips"] = [
+                "coverage": "partial", "reasons": ["mixer_filters_unread"],
+                "witnesses": ["count": 2], "rows": [first, second],
+            ]
+            let result = QualificationTransport.validatedMixerReadProbeParams(
+                from: try JSONSerialization.data(withJSONObject: inspection))
+            #expect(result == nil, "Invalid strip indices: \(indices)")
+        }
+        for (reasons, view, admissible) in reasonCases {
+            for rows in [[], [outputRow]] {
+                var section: [String: Any] = ["coverage": "partial", "rows": rows]
+                var witnesses: [String: Any] = ["count": rows.count]
+                witnesses["presentation"] = view
+                section["witnesses"] = witnesses
+                section["reasons"] = reasons
+                var inspection = validButEmpty
+                inspection["strips"] = section
+                let result = QualificationTransport.validatedMixerReadProbeParams(
+                    from: try JSONSerialization.data(withJSONObject: inspection)
+                )
+                if admissible {
+                    #expect(result?.count == rows.count, "Coverage reasons: \(String(describing: reasons))")
+                } else {
+                    #expect(result == nil, "Coverage reasons: \(String(describing: reasons))")
+                }
+            }
+        }
+        // Status, display and typed observation come from the same slot read.
+        for (slot, state, key, label) in [("input", "observed_source", "source", "Bus 1"),
+                                         ("output", "observed_destination", "destination", "Stereo Out")] {
+            func inspect(_ fields: [String: Any]) throws -> [OperationID: [String: Any]]? {
+                var inspection = validButEmpty
+                var row = fields
+                row["strip_index"] = 0
+                row["mixer_strip_ref"] = "mix_current"
+                inspection["strips"] = [
+                    "coverage": "partial", "reasons": ["mixer_filters_unread"],
+                    "witnesses": ["count": 1], "rows": [row],
+                ]
+                return QualificationTransport.validatedMixerReadProbeParams(
+                    from: try JSONSerialization.data(withJSONObject: inspection))
+            }
+            let status = slot + "_status", observation = slot + "_observation"
+            // Empty labels are unreadable at the AX boundary, even if both
+            // serialized forms agree. A usable earlier target cannot mask one.
+            for prefix in [[], [outputRow]] {
+                var inspection = validButEmpty
+                let invalid: [String: Any] = [
+                    "strip_index": prefix.count, "mixer_strip_ref": "mix_empty",
+                    slot: "", status: state, observation: ["state": state, key: ""],
+                ]
+                inspection["strips"] = [
+                    "coverage": "partial", "reasons": ["mixer_filters_unread"],
+                    "witnesses": ["count": prefix.count + 1], "rows": prefix + [invalid],
+                ]
+                let result = QualificationTransport.validatedMixerReadProbeParams(
+                    from: try JSONSerialization.data(withJSONObject: inspection))
+                #expect(result == nil, "Empty \(slot) label after \(prefix.count) rows")
+            }
+            let typed = ["state": state, key: label]
+            let matching = try inspect([slot: label, status: state, observation: typed])
+            #expect(matching?.count == 1)
+            let absent = try inspect([status: "no_slot", observation: ["state": "no_slot"]])
+            #expect(absent?.count == 0)
+            let invalid: [[String: Any]] = [
+                [status: "unreadable", observation: typed],
+                [status: state, observation: ["state": "no_slot"]],
+                [status: state],
+                [slot: "Bus 2", observation: typed],
+                [slot: label, observation: ["state": "unreadable"]],
+                [slot: 1, observation: typed],
+            ]
+            for fields in invalid {
+                let result = try inspect(fields)
+                #expect(result == nil, "Contradictory slot evidence: \(fields)")
+            }
+        }
         var unsafe = validButEmpty
         unsafe["read_only"] = false
         var unsafeReference = validButEmpty
         unsafeReference["strips"] = [
-            "coverage": "partial",
-            "rows": [["mixer_strip_ref": "track_1"]],
+            "coverage": "partial", "reasons": ["mixer_filters_unread"], "witnesses": ["count": 1],
+            "rows": [["strip_index": 0, "mixer_strip_ref": "track_1"]],
         ]
         var unknownObservation = validButEmpty
         unknownObservation["strips"] = [
-            "coverage": "partial",
+            "coverage": "partial", "reasons": ["mixer_filters_unread"], "witnesses": ["count": 1],
             "rows": [[
-                "mixer_strip_ref": "mix_unknown",
+                "strip_index": 0, "mixer_strip_ref": "mix_unknown",
                 "output_observation": ["state": "future_state"],
             ]],
         ]
         var unknownSend = validButEmpty
         unknownSend["strips"] = [
-            "coverage": "partial",
+            "coverage": "partial", "reasons": ["mixer_filters_unread"], "witnesses": ["count": 1],
             "rows": [[
-                "mixer_strip_ref": "mix_unknown",
+                "strip_index": 0, "mixer_strip_ref": "mix_unknown",
                 "send_slots": [["ordinal": 0, "state": "future_state"]],
             ]],
         ]
+
+        let occupied: [String: Any] = ["ordinal": 0, "state": "occupied_unknown_destination", "bypassed": false]
+        let checked: [String: Any] = [
+            "ordinal": 1, "state": "occupied_known_destination",
+            "checked_destination": "bus:1", "destination_source": "ax_send_menu_checkmark",
+        ]
+        let emptySlot: [String: Any] = ["ordinal": 0, "state": "observed_empty"]
+        var valid = validButEmpty
+        valid["strips"] = [
+            "coverage": "partial", "reasons": ["mixer_filters_unread"], "witnesses": ["count": 1],
+            "rows": [["strip_index": 0, "mixer_strip_ref": "mix_checked", "send_slots": [emptySlot, checked]]],
+        ]
+        let checkedParams = QualificationTransport.validatedMixerReadProbeParams(
+            from: try JSONSerialization.data(withJSONObject: valid)
+        )
+        #expect(checkedParams?[.mixerGetSendDestinationVerified]?["ordinal"] as? Int == 1)
+        let menu: [String: Any] = [
+            "checked_nonrouting_titles": ["Post Pan"], "nonrouting_source": "ax_send_menu_checkmark",
+            "mode": "post_pan", "mode_source": "ax_send_mode_menu_census", "independent_pan": false,
+        ]
+        let complete = checked.merging(menu) { _, new in new }
+        valid["strips"] = [
+            "coverage": "partial", "reasons": ["mixer_filters_unread"], "witnesses": ["count": 1],
+            "rows": [["strip_index": 0, "mixer_strip_ref": "mix_checked", "send_slots": [emptySlot, complete]]],
+        ]
+        let completeParams = QualificationTransport.validatedMixerReadProbeParams(
+            from: try JSONSerialization.data(withJSONObject: valid)
+        )
+        #expect(completeParams?[.mixerGetSendDestinationVerified]?["ordinal"] as? Int == 1)
+        #expect(completeParams?[.mixerGetSendDestinationVerified]?.count == 2)
+        // The raw checkmarks and typed mode are separate reads of the same popup.
+        let consistent: [[String: Any]] = [
+            ["checked_nonrouting_titles": ["Independent Pan", "Pre Fader"], "mode": "pre_fader", "independent_pan": true],
+            ["checked_nonrouting_titles": ["포스트 페이더", "독립 패닝"], "mode": "post_fader", "independent_pan": true],
+            ["checked_nonrouting_titles": ["Post Pan", "Other"]],
+        ]
+        for fields in consistent {
+            let slot = complete.merging(fields) { _, new in new }
+            valid["strips"] = [
+                "coverage": "partial", "reasons": ["mixer_filters_unread"], "witnesses": ["count": 1],
+                "rows": [["strip_index": 0, "mixer_strip_ref": "mix_checked", "send_slots": [emptySlot, slot]]],
+            ]
+            let params = QualificationTransport.validatedMixerReadProbeParams(
+                from: try JSONSerialization.data(withJSONObject: valid))
+            #expect(params?[.mixerGetSendDestinationVerified]?["ordinal"] as? Int == 1)
+        }
+        let malformedMenuFields: [[String: Any]] = [
+            ["mode": "pre_fader"], ["independent_pan": true],
+            ["checked_nonrouting_titles": ["Other"]],
+            ["checked_nonrouting_titles": ["Post Pan", "Pre Fader"]],
+            ["checked_nonrouting_titles": ["Post Pan", "포스트 패닝"]],
+            ["checked_nonrouting_titles": ["Post Pan", "Independent Pan"]],
+            ["checked_nonrouting_titles": ["Post Pan", "Independent Pan", "독립 패닝"], "independent_pan": true],
+            ["checked_nonrouting_titles": []], ["checked_nonrouting_titles": [1]],
+            ["checked_nonrouting_titles": ["  "]], ["checked_nonrouting_titles": ["Bus 1"]],
+            ["checked_nonrouting_titles": ["Post Pan", "Bus 2 → Aux 2"]],
+            ["checked_nonrouting_titles": ["Stereo Output"]],
+            ["checked_nonrouting_titles": ["Output 3-4"]],
+            ["checked_nonrouting_titles": ["No Output"]],
+            ["nonrouting_source": "display"], ["mode": "unknown"], ["mode_source": "display"],
+            ["independent_pan": 1], ["level_raw": true], ["level_description": 1], ["destination_display": false],
+        ]
+        var malformedSlots = malformedMenuFields.map { fields in complete.merging(fields) { _, new in new } }
+        for field in menu.keys {
+            var incomplete = complete
+            incomplete.removeValue(forKey: field)
+            malformedSlots.append(incomplete)
+        }
+        let invalidSlots: [[[String: Any]]] = [
+            [["ordinal": true, "state": "occupied_unknown_destination"]],
+            [["ordinal": 0, "state": "observed_empty", "bypassed": false]],
+            [occupied, ["ordinal": 1, "state": "unreadable", "bypassed": true]],
+            [emptySlot, ["ordinal": 1, "state": "occupied_known_destination"]],
+            [checked],
+            [checked, occupied],
+            [occupied, ["ordinal": 2, "state": "occupied_unknown_destination"]],
+            [["ordinal": 0, "state": "observed_empty", "level_raw": 0.5]],
+            [["ordinal": 0, "state": "unreadable", "destination_display": "Monitor"]],
+            [occupied, ["ordinal": 1, "state": "observed_empty", "level_description": "low"]],
+            [emptySlot, checked.merging(["destination_source": "display"]) { _, new in new }],
+            [emptySlot, checked.merging(["checked_destination": "no_output"]) { _, new in new }],
+            [emptySlot, checked.merging(["checked_destination": "Bus 1"]) { _, new in new }],
+            [emptySlot, checked.merging(["state": "occupied_unknown_destination"]) { _, new in new }],
+            [["ordinal": 0, "state": "occupied_unknown_destination", "bypassed": 0]],
+            [occupied, ["ordinal": 0, "state": "observed_empty"]],
+        ]
+        let unqualified = [emptySlot, occupied, ["ordinal": 0, "state": "unreadable"]].map { slot in
+            [slot.merging(menu) { _, new in new }]
+        }
+        for slots in invalidSlots + unqualified + malformedSlots.map({ [emptySlot, $0] }) {
+            var inspection = validButEmpty
+            inspection["strips"] = [
+                "coverage": "partial", "reasons": ["mixer_filters_unread"], "witnesses": ["count": 1],
+                "rows": [["strip_index": 0, "mixer_strip_ref": "mix_send", "send_slots": slots]],
+            ]
+            let params = QualificationTransport.validatedMixerReadProbeParams(
+                from: try JSONSerialization.data(withJSONObject: inspection)
+            )
+            #expect(params == nil, "Invalid Send evidence: \(slots)")
+        }
 
         let empty = QualificationTransport.validatedMixerReadProbeParams(
             from: try JSONSerialization.data(withJSONObject: validButEmpty)
@@ -1426,9 +1713,9 @@ struct QualificationRunnerTests {
                 "requested_domains": domains,
                 "sources": ["strips": stripSource],
                 "strips": [
-                    "coverage": stripCoverage,
+                    "coverage": stripCoverage, "reasons": ["mixer_filters_unread"], "witnesses": ["count": 1],
                     "rows": [[
-                        "mixer_strip_ref": stripRef,
+                        "strip_index": 0, "mixer_strip_ref": stripRef,
                         "output_observation": [
                             "state": "observed_destination", "destination": "출력 3-4",
                         ],
@@ -3594,7 +3881,8 @@ struct QualificationRunnerTests {
             .filter { $0.independentReadbackDeferral != nil }.map(\.operationID))
         #expect(marked == Set<OperationID>([.midiListPorts, .tracksListLibrary, .midiReadSelectedRegionEvents, .mixerGetOutputVerified, .mixerGetSendDestinationVerified,
             .mixerGetInputBusVerified, .mixerGetSendBypassVerified, .pluginsPlanParameterChanges,
-            .pluginsGetHostParameterManifest, .pluginsGetParamVerified, .pluginsGetChannelEQStateVerified, .systemDialogState]))
+            .pluginsGetHostParameterManifest, .pluginsGetParamVerified, .pluginsGetChannelEQStateVerified,
+            .systemDialogState, .projectOrganizePlan]))
         let smokeOnly = marked.subtracting([.midiListPorts, .tracksListLibrary])
         let readOnlyIDs = Set(OperationRegistry.specs.filter { $0.mutability == .readOnly }.map(\.id.rawValue))
         let smokeOnlyIDs = Set(smokeOnly.map(\.rawValue))
@@ -6286,7 +6574,8 @@ struct QualificationRunnerTests {
             .filter { $0.independentReadbackDeferral != nil }.map(\.operationID))
         #expect(marked == Set<OperationID>([.midiListPorts, .tracksListLibrary, .midiReadSelectedRegionEvents, .mixerGetOutputVerified, .mixerGetSendDestinationVerified,
             .mixerGetInputBusVerified, .mixerGetSendBypassVerified, .pluginsPlanParameterChanges,
-            .pluginsGetHostParameterManifest, .pluginsGetParamVerified, .pluginsGetChannelEQStateVerified, .systemDialogState]))
+            .pluginsGetHostParameterManifest, .pluginsGetParamVerified, .pluginsGetChannelEQStateVerified,
+            .systemDialogState, .projectOrganizePlan]))
         let smokeOnly = marked.subtracting([.midiListPorts, .tracksListLibrary])
         let smokeOnlyIDs = Set(smokeOnly.map(\.rawValue))
         let readOnlyIDs = Set(OperationRegistry.specs.filter { $0.mutability == .readOnly }.map(\.id.rawValue))
@@ -7344,7 +7633,9 @@ struct QualificationRunnerTests {
                     isError: isMutation || !readIsQualified,
                     state: spec.id == nonObjectResponseOperationID ? nil
                         : isMutation ? "C"
-                        : responseEnvelope?["state"] as? String
+                        // The producer reads state from the payload; a state-less payload
+                        // (a dry-run plan) has none, so none is invented here.
+                        : responseEnvelope.map { $0["state"] as? String }
                             ?? (spec.id == .midiListPorts ? nil : "A"),
                     error: isMutation ? "invalid_params" : responseEnvelope?["error"] as? String,
                     hint: nil,

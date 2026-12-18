@@ -88,6 +88,7 @@ struct Issue967OwnedAuxLifecycleTests {
         let optionMenu: AXUIElement
         let editMenu: AXUIElement
         var createPresses = 0
+        var busOccupied = false
         var deletePresses = 0
         var delay = 0
         var issued = false
@@ -114,7 +115,9 @@ struct Issue967OwnedAuxLifecycleTests {
         var childFaultDelivered = false
         var focusMenuOnEdit = false
         var expandDuringFocusFootprint = false
+        var deleteFocusChange: String?
         var focusReadAfterEdit = false
+        var changeVolumeDuringDefaults = false
         var replacementCreated: AXUIElement?
         var lateLoss: LateLoss?
         var lateMoment: LateMoment = .beforeCreator
@@ -174,6 +177,8 @@ struct Issue967OwnedAuxLifecycleTests {
         var selectionReadAtSet = 0
         var selectionReadAtEdit = 0
         var selectionReadAtDelete = 0
+        var lateDeleteChange: String?
+        var changedDelete = false
         var scopeLossAtSelectionRead: Int?
         var scopeLossKind = "project"
         var scopeLossInjected = false
@@ -481,7 +486,18 @@ struct Issue967OwnedAuxLifecycleTests {
                 if trackAppendFault == "late_header", trackAppendHitReads == 2 {
                     b.setAttribute(b.element(967_2020), kAXValueAttribute, "Newer edit before dispatch")
                 }
-                return .success(b.element(967_2004))
+                let item = b.element(967_2004)
+                if trackAppendHitReads == 2 {
+                    switch trackAppendFault {
+                    case "moved":
+                        var point = CGPoint(x: 100, y: 300)
+                        b.setAttribute(item, kAXPositionAttribute, AXValueCreate(.cgPoint, &point)!)
+                    case "disabled": b.setAttribute(item, kAXEnabledAttribute, false)
+                    case "repurposed": b.setAttribute(item, kAXTitleAttribute, "Other command")
+                    default: break
+                    }
+                }
+                return .success(item)
             }
             #expect(CFEqual(root, app) && point == CGPoint(x: 190, y: 210))
             if mouseFault == "foreign_hit" || (mouseFault == "late_foreign_hit" && hitReads >= 2) {
@@ -498,6 +514,11 @@ struct Issue967OwnedAuxLifecycleTests {
             }
             if hitReads == 2 {
                 switch mouseFault {
+                case "late_peer_drift": b.setAttribute(original[0], kAXValueAttribute, 1)
+                case "late_peer_replacement":
+                    b.setRole(b.element(967_098), kAXLayoutItemRole as String)
+                    replaceOriginal = true
+                case "late_frame": setCreatorFrame(point: CGPoint(x: 101, y: 200))
                 case "lost_foreground": foregroundOwned = false
                 case "foreign_window_server": windowServerOwnerIsLogic = false
                 case "changed_document": b.setAttribute(window, kAXDocumentAttribute, "file:///tmp/967-foreign.logicx")
@@ -682,6 +703,24 @@ struct Issue967OwnedAuxLifecycleTests {
             noteRead()
             if CFEqual(element, mixer), attribute == kAXSelectedChildrenAttribute {
                 selectionReads += 1
+                if editOpen, let lateDeleteChange, !changedDelete {
+                    changedDelete = true
+                    switch lateDeleteChange {
+                    case "volume": b.setAttribute(controls[.volume]!, kAXValueAttribute, 1)
+                    case "plugin": b.setAttribute(b.element(967_130), kAXDescriptionAttribute, "Compressor")
+                    case "peer": b.setAttribute(original[0], kAXValueAttribute, 1)
+                    case "focus": b.setAttribute(app, kAXFocusedUIElementAttribute, original[0])
+                    case "disabled": b.setAttribute(delete, kAXEnabledAttribute, false)
+                    case "retitled": b.setAttribute(delete, kAXIdentifierAttribute, "other:")
+                    default:
+                        let other = b.element(967_493)
+                        b.setRole(other, kAXMenuItemRole as String)
+                        b.setAttribute(other, kAXIdentifierAttribute, "delete:")
+                        b.setAttribute(other, kAXEnabledAttribute, true)
+                        b.setChildren(other, [])
+                        b.setChildren(editMenu, lateDeleteChange == "replaced" ? [other] : [delete, other])
+                    }
+                }
                 if selectionReads == scopeLossAtSelectionRead, !scopeLossInjected {
                     scopeLossInjected = true
                     let observed = selected as CFArray
@@ -695,9 +734,14 @@ struct Issue967OwnedAuxLifecycleTests {
                 trackAppendPostEditDelivered = true
                 b.setAttribute(b.element(967_2020), kAXValueAttribute, "Newer edit after outside sample")
             }
-            if trackAppendEnabled, trackAppendFault == "late_transport_project", trackAppendHitReads >= 2,
+            if trackAppendEnabled, trackAppendHitReads >= 2,
                CFEqual(element, b.element(967_142)), attribute == kAXValueAttribute {
-                b.setAttribute(window, kAXDocumentAttribute, "file:///tmp/967-other.logicx")
+                switch trackAppendFault {
+                case "late_transport_project": b.setAttribute(window, kAXDocumentAttribute, "file:///tmp/967-other.logicx")
+                case "main_changed": b.setAttribute(app, kAXMainWindowAttribute, b.element(967_499))
+                case "focus_changed": b.setAttribute(app, kAXFocusedWindowAttribute, b.element(967_499))
+                default: break
+                }
             }
             if selectionSettableObserved, CFEqual(element, app), attribute == kAXFocusedUIElementAttribute {
                 selectionDecisionFocusObserved = true
@@ -729,8 +773,13 @@ struct Issue967OwnedAuxLifecycleTests {
             if CFEqual(element, app), attribute == kAXFocusedUIElementAttribute, editOpen {
                 focusReadAfterEdit = true
             }
-            if CFEqual(element, delete), attribute == kAXEnabledAttribute,
-               focusReadAfterEdit, expandDuringFocusFootprint { selected = [created, original[0]] }
+            if CFEqual(element, delete), attribute == kAXEnabledAttribute, focusReadAfterEdit {
+                if expandDuringFocusFootprint { selected = [created, original[0]] }
+                if let deleteFocusChange {
+                    b.setAttribute(app, deleteFocusChange, b.element(967_499))
+                    self.deleteFocusChange = nil
+                }
+            }
             if CFEqual(element, create), attribute == kAXEnabledAttribute, optionOpen { creatorLeafReady = true }
             if replaceCreatorBeforeDispatch, creatorLeafReady, replacementCreator == nil,
                CFEqual(element, original[1]), attribute == kAXEnabledAttribute {
@@ -833,7 +882,7 @@ struct Issue967OwnedAuxLifecycleTests {
                 : replaceOriginal ? [b.element(967_098), original[1]] : original
             return originals + (issued && (!latentCreationUntilRefresh || creationExposed)
                 && (!removed || removalPending) ? [replacementCreated ?? created] : [])
-                + (additional ? [b.element(967_099)] : [])
+                + (issued && additional ? [b.element(967_099)] : [])
         }
 
         func modelWholePeerRetirement() {
@@ -947,7 +996,11 @@ struct Issue967OwnedAuxLifecycleTests {
                 #expect(population.presentationBinding?.navigationBaseline != nil)
             }
             let provider: @Sendable (AXUIElement) -> [OwnedAuxLifecycle.Field: AXUIElement]? = { [self] strip in
-                CFEqual(strip, created) ? controls : nil
+                guard CFEqual(strip, created) else { return nil }
+                if changeVolumeDuringDefaults, let volume = controls[.volume] {
+                    b.setAttribute(volume, kAXValueAttribute, 1)
+                }
+                return controls
             }
             let prepared = OwnedAuxLifecycle.prepare(population: population, options: options, edit: edit,
                 acceptedDefaults: Self.defaults, runtime: runtime, mouse: mouse,
@@ -965,6 +1018,22 @@ struct Issue967OwnedAuxLifecycleTests {
                                   cancellationRequested: { fixture?.cancelled == true })) {
                 try await body()
             }
+    }
+
+    @Test(arguments: ["moved", "disabled", "repurposed", "main_changed", "focus_changed"])
+    func appendRechecksCommandAfterFinalHit(fault: String) async throws {
+        let f = Fixture(); f.modelTrackAppend(fault)
+        try await owned(f) {
+            let context = try f.context()
+            let aux = await context.create()
+            let proof = try #require(aux.inverse)
+            let events = f.mouseEvents
+            let result = await context.appendArrangeTrack(for: proof)
+            #expect(f.trackAppendHitReads == 2)
+            #expect(result.status == .rejectedBeforeWrite)
+            #expect(f.mouseEvents == events)
+            #expect(f.trackAppendPresses == 0)
+        }
     }
 
     @Test(arguments: ["healthy", "unacked_effect", "late_effect", "no_effect", "header_edit", "peer_edit", "late_project", "selection_changed", "late_header", "late_transport_project", "post_header_edit"])
@@ -1005,6 +1074,37 @@ struct Issue967OwnedAuxLifecycleTests {
                 #expect((await context.remove(proof)).status == .residual)
                 #expect(f.deletePresses == 0, "An Aux-only inverse does not include an appended Track")
             }
+        }
+    }
+
+    @Test(arguments: ["move_failed", "down_failed", "concurrent"])
+    func laterHeaderCannotEstablishAnUnattributedAppend(fault: String) async throws {
+        let f = Fixture(); f.modelTrackAppend("late_effect")
+        try await owned(f) {
+            let context = try f.context()
+            let proof = try #require(await context.create().inverse)
+            if fault != "concurrent" { f.mouseFault = fault }
+            let first = await context.appendArrangeTrack(for: proof)
+            #expect(first.status == .pending && first.track == nil)
+            f.optionOpen = false
+            f.exposeAppendedTrack()
+            if fault == "concurrent" {
+                let extra = f.b.element(967_2101)
+                f.b.setRole(extra, kAXLayoutItemRole as String)
+                f.b.setAttribute(extra, kAXDescriptionAttribute, "Track 4")
+                f.b.setChildren(extra, [])
+                let headers = (0..<3).map { f.b.element(967_2001 + $0) }
+                f.b.setChildren(f.b.element(f.trackRailID), headers + [extra])
+                let ambiguous = await context.appendArrangeTrack(for: proof)
+                #expect(ambiguous.diagnostic == "track_append_ambiguous")
+                f.b.setChildren(f.b.element(f.trackRailID), headers)
+            }
+            for _ in 0..<2 {
+                let retry = await context.appendArrangeTrack(for: proof)
+                #expect(retry.status != .appended && retry.track == nil)
+            }
+            #expect(f.trackAppendPresses == (fault == "concurrent" ? 1 : 0))
+            #expect(f.createPresses == 1 && f.deletePresses == 0)
         }
     }
 
@@ -1276,6 +1376,35 @@ struct Issue967OwnedAuxLifecycleTests {
         }
     }
 
+    @Test(arguments: [false, true])
+    func redrawFocusRecoveryRequiresTheFirstCandidate(replaced: Bool) async throws {
+        try await owned {
+            let f = Fixture(); f.modelWholePeerRetirement()
+            f.focusOnCreation = f.original[0]
+            let context = try f.context(nativeControls: true)
+            let first = await context.create()
+            #expect(first.status == .pending && first.inverse == nil)
+            if replaced {
+                let other = f.b.element(967_360)
+                f.b.setRole(other, kAXLayoutItemRole as String)
+                f.b.setChildren(other, f.b.makeAXRuntime().children(f.created))
+                f.replacementCreated = other
+            }
+            let focused = f.replacementCreated ?? f.created
+            f.selected = [focused]
+            f.b.setAttribute(f.app, kAXFocusedUIElementAttribute, focused)
+            let retry = await context.create()
+            if replaced {
+                #expect(retry.status == .residual)
+                #expect(retry.inverse == nil)
+                #expect(await context.create().inverse == nil)
+            } else {
+                #expect(retry.status == .created && retry.inverse != nil)
+            }
+            #expect(f.selectionSets == 0 && f.createPresses == 1 && f.deletePresses == 0)
+        }
+    }
+
     @Test func wholePeerRedrawWithRetiredFocusHardRefusesAgentFocusWrite() async throws {
         try await owned {
             let f = Fixture(); f.modelWholePeerRetirement()
@@ -1486,6 +1615,39 @@ struct Issue967OwnedAuxLifecycleTests {
         }
     }
 
+    @Test func laterEditCannotResolveTwoIdenticalCreationCandidates() async throws {
+        try await owned {
+            let f = Fixture()
+            f.modelWholePeerRetirement()
+            f.makeOnePeerIdenticalToTheCreatedAux()
+            let context = try f.context(nativeControls: true)
+            let first = await context.create()
+            #expect(first.status == .residual)
+            #expect(first.inverse == nil)
+            // A later edit can distinguish two strips, but it cannot prove
+            // which one the original click created.
+            f.b.setAttribute(f.created, kAXTitleAttribute, "Edited strip")
+            let retry = await context.create()
+            #expect(retry.status == .residual)
+            #expect(retry.inverse == nil)
+            #expect(f.createPresses == 1 && f.deletePresses == 0)
+        }
+    }
+
+    @Test func volumeChangeDuringDefaultsCannotAuthorizeAnInverse() async throws {
+        try await owned {
+            let f = Fixture()
+            f.changeVolumeDuringDefaults = true
+            let context = try f.context()
+            let result = await context.create()
+            #expect(result.status == .configurationPartial)
+            #expect(CFEqual(try #require(result.created), f.created))
+            #expect(result.inverse == nil)
+            #expect(await context.create().status == .configurationPartial)
+            #expect(f.createPresses == 1 && f.deletePresses == 0)
+        }
+    }
+
     @Test func uniquelyObservedNewAuxIsRetainedBeforeItsConfigurationFails() async throws {
         try await owned {
             let f = Fixture(); f.modelWholePeerRetirement()
@@ -1577,8 +1739,9 @@ struct Issue967OwnedAuxLifecycleTests {
     }
 
     @Test(arguments: ["missing_position", "malformed_position", "missing_size", "nonfinite_position", "nonfinite_size", "zero_size", "overflow_center",
-                      "foreign_hit", "missing_hit", "unread_hit", "missing_hit_seam", "prepare_failed", "changed_frame", "late_foreign_hit",
-                      "lost_foreground", "foreign_window_server", "changed_document", "changed_window", "changed_focus", "changed_menu", "peer_drift", "cancelled"])
+                      "foreign_hit", "missing_hit", "unread_hit", "missing_hit_seam", "prepare_failed", "changed_frame", "late_frame", "late_foreign_hit",
+                      "lost_foreground", "foreign_window_server", "changed_document", "changed_window", "changed_focus", "changed_menu", "peer_drift",
+                      "late_peer_drift", "late_peer_replacement", "cancelled"])
     func unprovedCreatorClickTargetOrCustodyRefusesBeforeInput(change: String) async throws {
         let f = Fixture(); f.useNativeAncestorPopupParent(); f.creatorRequiresMouse = true; f.mouseFault = change
         switch change {
@@ -1985,7 +2148,7 @@ struct Issue967OwnedAuxLifecycleTests {
         }
     }
 
-    @Test(arguments: ["exact", "occupied", "late_occupation", "stale", "missing"])
+    @Test(arguments: ["exact", "occupied", "late_occupation", "occupied_at_hit", "stale", "missing"])
     func approvedAllocationRechecksTheRequestedBusBeforeClick(fault: String) async throws {
         let preview = namespace([])
         guard case .allocate(let allocation) = Namespace.decision(for: 3, expected: preview.binding, snapshot: preview)
@@ -1997,6 +2160,7 @@ struct Issue967OwnedAuxLifecycleTests {
             let document = try #require(try AXLogicProElements.projectPickerDocumentRead(f.window, runtime: f.runtime).get())
             let request = OwnedAuxLifecycle.Destination(intent: .create(allocation)) {
                 if fault == "missing" { return nil }
+                if fault == "occupied_at_hit", f.hitReads >= 2 { return (document, occupied) }
                 if fault == "occupied" || (fault == "late_occupation" && f.optionOpen) { return (document, occupied) }
                 return (document, fault == "stale" ? stale : preview)
             }
@@ -2019,14 +2183,15 @@ struct Issue967OwnedAuxLifecycleTests {
                 else { Issue.record("A refusal cannot publish an allocation"); return }
                 #expect(result.status == .rejectedBeforeWrite)
                 #expect(result.inverse == nil)
-                #expect(f.optionPresses == (fault == "late_occupation" ? 1 : 0))
+                #expect(f.optionPresses == (["late_occupation", "occupied_at_hit"].contains(fault) ? 1 : 0))
                 #expect(f.mouseEvents.isEmpty && f.createPresses == 0)
             }
             #expect(f.deletePresses == 0)
         }
     }
 
-    @Test func occupiedBusCannotReplayTheHeldAllocation() async throws {
+    @Test(arguments: [false, true])
+    func occupiedBusCannotPublishOrReplayTheHeldAllocation(duringCreation: Bool) async throws {
         let preview = namespace([])
         guard case .allocate(let allocation) = Namespace.decision(for: 3, expected: preview.binding, snapshot: preview)
         else { Issue.record("Expected allocation"); return }
@@ -2035,12 +2200,26 @@ struct Issue967OwnedAuxLifecycleTests {
         try await owned(f) {
             let document = try #require(try AXLogicProElements.projectPickerDocumentRead(f.window, runtime: f.runtime).get())
             let request = OwnedAuxLifecycle.Destination(intent: .create(allocation)) {
-                (document, f.createPresses == 0 ? preview : occupied)
+                (document, f.busOccupied ? occupied : preview)
             }
-            let context = try f.context(nativeControls: true, destination: request)
-            guard case .creation(_, let first) = await context.resolveDestination()
-            else { Issue.record("Expected initial creation"); return }
-            #expect(first.inverse != nil)
+            let context = try f.context(nativeControls: true, destination: request, waitForNextSample: {
+                if duringCreation && f.createPresses > 0 { f.busOccupied = true }
+            })
+            let first = await context.resolveDestination()
+            if duringCreation {
+                guard case .reconciliation(let result) = first else {
+                    Issue.record("A newly occupied bus cannot be returned as allocated")
+                    return
+                }
+                #expect(result.status == .residual)
+                #expect(result.diagnostic == "created_allocation_changed")
+                #expect(result.created != nil && result.defaults != nil)
+                #expect(result.inverse == nil)
+            } else {
+                guard case .creation(_, let result) = first else { Issue.record("Expected initial creation"); return }
+                #expect(result.inverse != nil)
+                f.busOccupied = true
+            }
             let actions = f.mouseEvents
             guard case .reconciliation(let replay) = await context.resolveDestination()
             else { Issue.record("A changed allocation must not replay as created"); return }
@@ -2051,7 +2230,8 @@ struct Issue967OwnedAuxLifecycleTests {
         }
     }
 
-    @Test func newlyOccupiedBusStopsInitializationBeforeFocusOrInputChanges() async throws {
+    @Test(arguments: [false, true])
+    func occupiedBusStopsTrackAppend(duringMenu: Bool) async throws {
         let preview = namespace([])
         guard case .allocate(let allocation) = Namespace.decision(for: 3, expected: preview.binding, snapshot: preview)
         else { Issue.record("Expected allocation"); return }
@@ -2061,16 +2241,154 @@ struct Issue967OwnedAuxLifecycleTests {
         try await owned(f) {
             let document = try #require(try AXLogicProElements.projectPickerDocumentRead(f.window, runtime: f.runtime).get())
             let request = OwnedAuxLifecycle.Destination(intent: .create(allocation)) {
-                (document, f.trackAppended ? occupied : preview)
+                (document, (duringMenu ? f.trackAppendHitReads > 0 : f.createPresses > 0) ? occupied : preview)
+            }
+            let context = try f.context(destination: request)
+            let proof = try #require(await context.create().inverse)
+            #expect(await context.appendArrangeTrack(for: proof).status == .rejectedBeforeWrite)
+            #expect(f.optionPresses == (duringMenu ? 2 : 1))
+            #expect(!f.optionOpen)
+            #expect(f.trackAppendPresses == 0 && !f.trackAppended)
+            #expect(f.createPresses == 1 && f.deletePresses == 0)
+        }
+    }
+
+    @Test(arguments: ["before_hide", "after_hide", "before_selection"])
+    func allocationConflictStopsNewMixerNavigation(moment: String) async throws {
+        let preview = namespace([])
+        guard case .allocate(let allocation) = Namespace.decision(for: 3, expected: preview.binding, snapshot: preview)
+        else { Issue.record("Expected allocation"); return }
+        let occupied = namespace(["foreign"])
+        let f = Fixture()
+        f.modelLatentCreationUntilOwnedRefresh()
+        try await owned(f) {
+            let document = try #require(try AXLogicProElements.projectPickerDocumentRead(f.window, runtime: f.runtime).get())
+            let request = OwnedAuxLifecycle.Destination(intent: .create(allocation)) {
+                let conflict: Bool
+                switch moment {
+                case "before_hide": conflict = f.topologyButtonStates >= 2
+                case "after_hide": conflict = f.visibilityPresses > 0
+                default: conflict = f.selectionSettableObserved
+                }
+                return (document, conflict ? occupied : preview)
+            }
+            let context = try f.context(nativeControls: true, destination: request)
+            for _ in 0..<2 {
+                guard case .reconciliation(let result) = await context.resolveDestination() else {
+                    Issue.record("Expected reconciliation after the bus changed")
+                    return
+                }
+                #expect(result.inverse == nil)
+                if moment != "before_hide" { #expect(result.created != nil) }
+            }
+            #expect(f.topologyButtonStates >= 2)
+            #expect(f.visibilityPresses == (moment == "before_hide" ? 0 : 2))
+            #expect(f.mixerShowing)
+            #expect(f.selectionSets == 0)
+            #expect(f.createPresses == 1 && f.deletePresses == 0)
+        }
+    }
+
+    @Test(arguments: [kAXFocusedUIElementAttribute, kAXFocusedWindowAttribute, kAXMainWindowAttribute])
+    func allocationReadCannotRedirectCreatedAuxSelection(attribute: String) async throws {
+        let preview = namespace([])
+        guard case .allocate(let allocation) = Namespace.decision(for: 3, expected: preview.binding, snapshot: preview)
+        else { Issue.record("Expected allocation"); return }
+        let f = Fixture()
+        f.modelLatentCreationUntilOwnedRefresh()
+        try await owned(f) {
+            let document = try #require(try AXLogicProElements.projectPickerDocumentRead(f.window, runtime: f.runtime).get())
+            let request = OwnedAuxLifecycle.Destination(intent: .create(allocation)) {
+                if f.selectionSettableObserved {
+                    f.b.setAttribute(f.app, attribute, f.b.element(967_499))
+                }
+                return (document, preview)
+            }
+            let context = try f.context(nativeControls: true, destination: request)
+            let result = await context.create()
+            #expect(f.selectionSettableObserved)
+            #expect(f.selectionSets == 0)
+            #expect(result.status == .pending && result.inverse == nil)
+            let retained = try #require(result.created)
+            #expect(CFEqual(retained, f.created))
+            #expect(f.createPresses == 1 && f.deletePresses == 0)
+        }
+    }
+
+    @Test func newlyOccupiedBusStopsInitializationBeforeFocusOrInputChanges() async throws {
+        try await checkOccupiedBusDuringInitialization(duringFocus: false)
+    }
+
+    @Test func busOccupiedWhileFocusSettlesStopsFurtherNavigation() async throws {
+        try await checkOccupiedBusDuringInitialization(duringFocus: true)
+    }
+
+    @Test(arguments: ["text_editing", "wrong_window"])
+    func allocationReadCannotRedirectFocusKey(change: String) async throws {
+        let preview = namespace([])
+        guard case .allocate(let allocation) = Namespace.decision(for: 3, expected: preview.binding, snapshot: preview)
+        else { Issue.record("Expected allocation"); return }
+        let f = Fixture()
+        f.modelTrackAppend()
+        f.readFocusFault = "healthy"
+        try await owned(f) {
+            let document = try #require(try AXLogicProElements.projectPickerDocumentRead(f.window, runtime: f.runtime).get())
+            let request = OwnedAuxLifecycle.Destination(intent: .create(allocation)) {
+                if f.readFocusFault == change {
+                    if change == "text_editing" {
+                        f.b.setAttribute(f.app, kAXFocusedUIElementAttribute, f.b.element(967_2022))
+                    } else {
+                        f.b.setAttribute(f.app, kAXFocusedWindowAttribute, f.b.element(967_2200))
+                    }
+                    f.readFocusFault = "healthy"
+                }
+                return (document, preview)
             }
             let context = try f.context(destination: request)
             let proof = try #require(await context.create().inverse)
             #expect(await context.appendArrangeTrack(for: proof).status == .appended)
+            f.readFocusFault = change
+            let result = await context.prepareCreatedTrackReadFocus(for: proof)
+            #expect(f.readFocusFault == "healthy")
+            #expect(result.status == .rejectedBeforeWrite)
+            #expect(f.readFocusPresses == 0)
+        }
+    }
+
+    private func checkOccupiedBusDuringInitialization(duringFocus: Bool) async throws {
+        let preview = namespace([])
+        guard case .allocate(let allocation) = Namespace.decision(for: 3, expected: preview.binding, snapshot: preview)
+        else { Issue.record("Expected allocation"); return }
+        let occupied = namespace(["foreign"])
+        let f = Fixture()
+        f.modelTrackAppend()
+        f.readFocusFault = "healthy"
+        try await owned(f) {
+            let document = try #require(try AXLogicProElements.projectPickerDocumentRead(f.window, runtime: f.runtime).get())
+            let request = OwnedAuxLifecycle.Destination(intent: .create(allocation)) {
+                (document, f.busOccupied ? occupied : preview)
+            }
+            let context = try f.context(destination: request, waitForNextSample: {
+                if duringFocus && f.readFocusPresses > 0 { f.busOccupied = true }
+            })
+            let proof = try #require(await context.create().inverse)
+            #expect(await context.appendArrangeTrack(for: proof).status == .appended)
+            if !duringFocus {
+                f.busOccupied = true
+                let focus = await context.prepareCreatedTrackReadFocus(for: proof)
+                #expect(focus.status == .rejectedBeforeWrite)
+                #expect(f.readFocusPresses == 0)
+            }
             let actions = f.mouseEvents
             let result = await context.initializeInputBus(for: proof, destination: 3)
             #expect(result.status == .rejectedBeforeWrite)
             #expect(result.diagnostic == "initialization_allocation_changed")
-            #expect(f.mouseEvents == actions && f.readFocusPresses == 0 && f.deletePresses == 0)
+            let focusChanges = result.uiEffects.changed.filter { $0 == "created_track_read_focus" }
+            #expect(focusChanges.count == (duringFocus ? 1 : 0))
+            let retry = await context.initializeInputBus(for: proof, destination: 3)
+            #expect(retry.diagnostic == "initialization_allocation_changed")
+            #expect(f.readFocusPresses == (duringFocus ? 1 : 0))
+            #expect(f.mouseEvents == actions && f.deletePresses == 0)
         }
     }
 
@@ -2091,6 +2409,27 @@ struct Issue967OwnedAuxLifecycleTests {
             #expect(reads == 1)
             #expect(completed.status == .created)
             #expect(await context.create().status == .created)
+            #expect(f.createPresses == 1 && f.deletePresses == 0)
+        }
+    }
+
+    @Test(arguments: [false, true])
+    func simultaneousAdditionsCannotAuthorizeTheSurvivorOnRetry(redraw: Bool) async throws {
+        let f = Fixture()
+        try await owned(f) {
+            let other = f.b.element(967_099)
+            f.b.setRole(other, kAXLayoutItemRole as String)
+            f.b.setChildren(other, [])
+            if redraw { f.modelWholePeerRetirement() }
+            f.additional = true
+            let context = try f.context(nativeControls: true)
+            let first = await context.create()
+            #expect(first.status == .residual)
+            #expect(first.inverse == nil)
+            f.additional = false
+            let retry = await context.create()
+            #expect(retry.status == .residual)
+            #expect(retry.inverse == nil)
             #expect(f.createPresses == 1 && f.deletePresses == 0)
         }
     }
@@ -2222,6 +2561,39 @@ struct Issue967OwnedAuxLifecycleTests {
             f.b.setAttribute(try #require(f.extraMenuItem), kAXEnabledAttribute, 0)
             #expect(await context.remove(proof).status == .removed)
             #expect(f.deletePresses == 1)
+        }
+    }
+
+    @Test(arguments: [kAXMainWindowAttribute as String, kAXFocusedWindowAttribute as String,
+                      kAXFocusedUIElementAttribute as String])
+    func deleteRequiresOwnedFocusAfterCommandRead(attribute: String) async throws {
+        try await owned {
+            let f = Fixture()
+            let context = try f.context(nativeControls: true)
+            let proof = try #require(await context.create().inverse)
+            f.selected = [f.created]
+            f.b.setAttribute(f.app, kAXFocusedUIElementAttribute, f.created)
+            f.deleteFocusChange = attribute
+            let result = await context.remove(proof)
+            #expect(f.deleteFocusChange == nil)
+            #expect(result.status == .residual)
+            #expect(f.deletePresses == 0)
+            #expect(f.editCancelPresses == 1)
+        }
+    }
+
+    @Test(arguments: ["disabled", "retitled", "replaced", "duplicate", "volume", "plugin", "peer", "focus"])
+    func deleteAuthorityMustSurviveSelectionRead(change: String) async throws {
+        try await owned {
+            let f = Fixture(); let context = try f.context(nativeControls: true)
+            let proof = try #require(await context.create().inverse)
+            f.selected = [f.created]
+            f.b.setAttribute(f.app, kAXFocusedUIElementAttribute, f.created)
+            f.lateDeleteChange = change
+            let result = await context.remove(proof)
+            #expect(f.changedDelete)
+            #expect(result.status == .residual)
+            #expect(f.deletePresses == 0)
         }
     }
 

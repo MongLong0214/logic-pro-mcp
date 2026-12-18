@@ -17,14 +17,13 @@ defaults:
     shell: bash
 
 env:
-  # Each macOS runner executes a pair of the four exact serial manifests.
-  # Source PRs use runner 0. Integration checks all four results and profiles.
+  # test-build runs all four serial manifests for integration and 0 and 2 for smoke.
   TEST_SHARD_COUNT: '4'
 
 # Every macOS job below runs on `macos-15`, an arm64 image: the architecture the product ships
 # to and the native Logic host qualifies. The compile and the test run are architecture specific
 # (a coverage profile is only meaningful against the binary that produced it, and the
-# release-runtime artifact is the exact file native qualification runs), so the four jobs that
+# release-runtime artifact is the exact file native qualification runs), so both jobs that
 # share them must share one label. The `lipo -archs` assertions below fail the job if the label
 # ever stops being arm64 instead of letting the evidence change silently.
 # Measured on this repository's CI history, 2026-11-03 .. 2026-11-17: the identical coverage
@@ -43,7 +42,6 @@ jobs:
       pull-requests: read
     outputs:
       gate: ${{ steps.scope.outputs.gate }}
-      shards: ${{ steps.scope.outputs.shards }}
       native-required: ${{ steps.scope.outputs.native-required }}
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
@@ -72,16 +70,13 @@ jobs:
           if [[ "${GITHUB_EVENT_NAME:-}" == pull_request && -n "${GITHUB_HEAD_REF:-}" && "$merge_ready" == false &&
                 "$GITHUB_HEAD_REF" != batch/* && "$GITHUB_HEAD_REF" != release/* && "$GITHUB_HEAD_REF" != main ]]; then
             gate=source-smoke
-            shards='[0]'
             native_required=false
           else
             gate=build
-            shards='[0,1]'
             native_required=true
           fi
           {
             echo "gate=$gate"
-            echo "shards=$shards"
             echo "native-required=$native_required"
           } >> "$GITHUB_OUTPUT"
 
@@ -138,6 +133,7 @@ jobs:
             Scripts/test_labelsets_are_derived.py
             Scripts/test_new_labelsets_name_a_row.py
             Scripts/test_locale_detection_is_derived.py
+            Scripts/test_locale_policy_coverage.py
             Scripts/test_locale_campaign.py
             Scripts/test_locale_census.py
             Scripts/test_locale_rules.py
@@ -243,11 +239,8 @@ jobs:
           if-no-files-found: error
           overwrite: true
 
-      # These offline guards and Python tests do not feed the Swift compile, so they run here, beside
-      # the 34-minute `test-build`, after the release executable is published: a failed guard still
-      # fails this job and so the required `build`, and it neither delays the coverage compile nor
-      # suppresses this job's own compile. They ran at the head of `test-build` before, adding about
-      # 1.1 minutes (guards 0.43, Python tests 0.52) to the critical path.
+      # Publish the executable before these guards so native qualification can
+      # start. Any guard failure still blocks test-build and the required build.
       - name: Product source guards
         run: |
           set -euo pipefail
@@ -342,9 +335,11 @@ jobs:
 
   test-build:
     name: test-build
-    needs: change-scope
+    # Integration needs the exact release executable. Smoke skips release-build.
+    needs: [change-scope, release-build]
+    if: ${{ !cancelled() && needs.change-scope.result == 'success' && (needs.change-scope.outputs.gate == 'source-smoke' || needs.release-build.result == 'success') }}
     runs-on: macos-15
-    timeout-minutes: 130
+    timeout-minutes: 360
     outputs:
       listing-artifact: listing-debug-${{ github.run_id }}-${{ github.run_attempt }}
     env:
@@ -472,45 +467,6 @@ jobs:
           if-no-files-found: error
           overwrite: true
 
-  test-shards:
-    name: test-shards (${{ matrix.shard }})
-    needs: [change-scope, release-build, test-build]
-    if: ${{ !cancelled() && needs.test-build.result == 'success' && (needs.change-scope.outputs.gate == 'source-smoke' || needs.release-build.result == 'success') }}
-    runs-on: macos-15
-    timeout-minutes: 120
-    strategy:
-      fail-fast: false
-      max-parallel: 2
-      matrix:
-        shard: ${{ fromJSON(needs.change-scope.outputs.shards) }}
-    steps:
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
-        with:
-          lfs: true
-          fetch-depth: 0
-
-      - name: Use Command Line Tools
-        run: |
-          set -euo pipefail
-          test -d /Library/Developer/CommandLineTools
-          echo "DEVELOPER_DIR=/Library/Developer/CommandLineTools" >> "$GITHUB_ENV"
-          DEVELOPER_DIR=/Library/Developer/CommandLineTools swift --version
-          DEVELOPER_DIR=/Library/Developer/CommandLineTools xcrun --find swift
-
-      - name: Cache SwiftPM downloads
-        uses: actions/cache@0400d5f644dc74513175e3cd8d07132dd4860809 # v4.2.4
-        with:
-          path: ~/Library/Caches/org.swift.swiftpm
-          key: spm-${{ runner.os }}-${{ runner.arch }}-clt-${{ hashFiles('Package.resolved', 'Package.swift') }}
-          restore-keys: |
-            spm-${{ runner.os }}-${{ runner.arch }}-clt-
-
-      - name: Download test runtime
-        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
-        with:
-          name: test-runtime-${{ github.run_id }}
-          path: ${{ runner.temp }}/test-runtime
-
       # An empty name makes download-artifact fetch every artifact of the run, so refuse anything
       # that is not this run's release-runtime artifact from this attempt or an earlier one.
       - name: Check the release executable artifact name
@@ -530,32 +486,32 @@ jobs:
           name: ${{ needs.release-build.outputs.runtime-artifact }}
           path: ${{ runner.temp }}/release-runtime
 
-      - name: Run this exact serial shard
+      - name: Run exact serial shards
         env:
-          PAIR: ${{ matrix.shard }}
           GATE: ${{ needs.change-scope.outputs.gate }}
         run: |
           set -euo pipefail
           runtime="$RUNNER_TEMP/test-runtime"
           test "$TEST_SHARD_COUNT" = 4
-          [[ "$PAIR" = 0 || "$PAIR" = 1 ]]
           test "$(cat "$runtime/candidate-sha.txt")" = "$GITHUB_SHA"
           if [ "$GATE" = build ]; then
             test "$(cat "$RUNNER_TEMP/release-runtime/candidate-sha.txt")" = "$GITHUB_SHA"
+            indices=(0 1 2 3)
           else
             test "$GATE" = source-smoke
-            test "$PAIR" = 0
+            indices=(0 2)
           fi
-          # AX fixtures also write Resources relative to the checkout. Each process needs its own files.
-          primary="$GITHUB_WORKSPACE"
-          other="$RUNNER_TEMP/second-runtime"
-          git worktree add --quiet --detach "$other" "$GITHUB_SHA"
-          trap 'git worktree remove --force "$other"' EXIT
 
+          # AX fixtures write checkout-relative Resources. Give each shard a clean
+          # checkout and scratch directory with the exact locally built runtime.
           run_serial_shard() (
             set -euo pipefail
             SHARD=$1
-            cd "$2"
+            primary="$GITHUB_WORKSPACE"
+            checkout="$RUNNER_TEMP/checkout-$SHARD"
+            git worktree add --quiet --detach "$checkout" "$GITHUB_SHA"
+            trap 'git -C "$primary" worktree remove --force "$checkout"' EXIT
+            cd "$checkout"
             export GITHUB_WORKSPACE="$PWD"
             scratch="$PWD/.build"
             tar -xzf "$runtime/runtime.tar.gz"
@@ -567,7 +523,7 @@ jobs:
             fi
             test "$SHARD" -ge 0
             test "$SHARD" -lt "$TEST_SHARD_COUNT"
-            out="$RUNNER_TEMP/test-shard-$PAIR/shard-$SHARD"
+            out="$RUNNER_TEMP/test-shard-results/shard-$SHARD"
             xunit_dir="$out/xunit"
             PROFRAW_DIR="$RUNNER_TEMP/logicpromcp-profraw-$SHARD"
             COVERAGE_LOG="$out/test.log"
@@ -596,28 +552,28 @@ jobs:
             test "$(grep -c . "$RUNNER_TEMP/profiles-$SHARD.txt")" = 1
             cp "$(cat "$RUNNER_TEMP/profiles-$SHARD.txt")" "$out/shard-$SHARD.profdata"
           )
-          run_serial_shard "$PAIR" "$primary" &
-          first=$!
-          run_serial_shard "$((PAIR + 2))" "$other" &
-          second=$!
           failed=0
-          wait "$first" || failed=1
-          wait "$second" || failed=1
+          for index in "${indices[@]}"; do
+            # Wait immediately. A separate process keeps errexit active inside
+            # the function even though we collect failures to run every shard.
+            run_serial_shard "$index" &
+            wait "$!" || failed=1
+          done
           test "$failed" = 0
 
-      - name: Keep both shards' evidence
+      - name: Keep shard evidence
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
-          name: test-shard-${{ matrix.shard }}-${{ github.run_id }}
-          path: ${{ runner.temp }}/test-shard-${{ matrix.shard }}
+          name: test-shard-results-${{ github.run_id }}
+          path: ${{ runner.temp }}/test-shard-results
           retention-days: 31
           if-no-files-found: warn
           overwrite: true
 
   product-validation:
     name: product-validation
-    needs: [change-scope, release-build, test-build, test-shards]
+    needs: [change-scope, release-build, test-build]
     if: ${{ always() && needs.change-scope.outputs.gate == 'build' }}
     # The Mach-O test bundle is input to llvm-cov. Only the shards execute it.
     runs-on: ubuntu-latest
@@ -630,22 +586,20 @@ jobs:
           SCOPE: ${{ needs.change-scope.result }}
           RELEASE: ${{ needs.release-build.result }}
           TEST_BUILD: ${{ needs.test-build.result }}
-          SHARDS: ${{ needs.test-shards.result }}
         run: |
           set -euo pipefail
           test "$SCOPE" = success
           test "$RELEASE" = success
           test "$TEST_BUILD" = success
-          test "$SHARDS" = success
 
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
-        if: ${{ needs.release-build.result == 'success' && needs.test-build.result == 'success' && needs.test-shards.result == 'success' }}
+        if: ${{ needs.release-build.result == 'success' && needs.test-build.result == 'success' }}
         with:
           lfs: true
           fetch-depth: 0
 
       - name: Select LLVM for the macOS profiles
-        if: ${{ needs.release-build.result == 'success' && needs.test-build.result == 'success' && needs.test-shards.result == 'success' }}
+        if: ${{ needs.release-build.result == 'success' && needs.test-build.result == 'success' }}
         run: |
           set -euo pipefail
           if ! command -v llvm-profdata-20 || ! command -v llvm-cov-20; then
@@ -656,14 +610,14 @@ jobs:
           llvm-cov-20 --version
 
       - name: Download test runtime
-        if: ${{ needs.release-build.result == 'success' && needs.test-build.result == 'success' && needs.test-shards.result == 'success' }}
+        if: ${{ needs.release-build.result == 'success' && needs.test-build.result == 'success' }}
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           name: test-runtime-${{ github.run_id }}
           path: ${{ runner.temp }}/test-runtime
 
       - name: Download every shard result
-        if: ${{ needs.release-build.result == 'success' && needs.test-build.result == 'success' && needs.test-shards.result == 'success' }}
+        if: ${{ needs.release-build.result == 'success' && needs.test-build.result == 'success' }}
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           pattern: test-shard-*-${{ github.run_id }}
@@ -671,7 +625,7 @@ jobs:
 
       - name: Verify exact union and merge coverage
         id: product
-        if: ${{ needs.release-build.result == 'success' && needs.test-build.result == 'success' && needs.test-shards.result == 'success' }}
+        if: ${{ needs.release-build.result == 'success' && needs.test-build.result == 'success' }}
         run: |
           set -euo pipefail
           runtime="$RUNNER_TEMP/test-runtime"
@@ -914,7 +868,7 @@ jobs:
     # verdict may carry that name. The source verdict still fails on any bad producer.
     name: ${{ needs.change-scope.outputs.gate || 'unclassified' }}
     runs-on: ubuntu-latest
-    needs: [change-scope, canon-locales, linux-listing, native-logic-e2e, product-validation, release-build, test-build, test-shards]
+    needs: [change-scope, canon-locales, linux-listing, native-logic-e2e, product-validation, release-build, test-build]
     if: always()
     timeout-minutes: 5
     steps:
@@ -926,7 +880,6 @@ jobs:
           LINUX_LISTING: ${{ needs.linux-listing.result }}
           RELEASE: ${{ needs.release-build.result }}
           TEST_BUILD: ${{ needs.test-build.result }}
-          SHARDS: ${{ needs.test-shards.result }}
         run: |
           set -euo pipefail
           test "$SCOPE" = success
@@ -934,7 +887,6 @@ jobs:
           test "$LINUX_LISTING" = success
           test "$RELEASE" = skipped
           test "$TEST_BUILD" = success
-          test "$SHARDS" = success
 
       - name: Product validation must pass
         if: ${{ needs.change-scope.outputs.gate != 'source-smoke' }}

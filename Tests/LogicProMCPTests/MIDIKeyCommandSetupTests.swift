@@ -17,7 +17,7 @@ private actor MIDISetupProbe {
 private func midiSetupRuntime(
     probe: MIDISetupProbe,
     inspection: MIDIKeyCommandSetup.Inspection,
-    learn: MIDIKeyCommandSetup.LearnResult = .learnedAndObserved,
+    learn: MIDIKeyCommandSetup.LearnResult? = nil,
     verification: MIDIKeyCommandSetup.BackgroundVerification = .verifiedAndRestored,
     recordAccepted: Bool = true,
     permitsMutation: @escaping @Sendable () -> Bool = { true }
@@ -27,9 +27,10 @@ private func midiSetupRuntime(
             await probe.inspected()
             return .inspected(entries.map { _ in inspection })
         },
-        learn: { _ in
+        learn: { entry in
             await probe.learned()
-            return learn
+            if let learn { return learn }
+            return await MIDILearnFixture().run(entry)
         },
         verifyBackgroundExecution: { _ in
             await probe.verified()
@@ -55,6 +56,27 @@ private func midiSetupRuntime(
     #expect(await probe.learns == 0)
     #expect(await probe.verifications == 0)
     #expect(await probe.recorded.isEmpty)
+}
+
+@Test(arguments: [MIDIKeyCommandSetup.Mode.check, .apply])
+func midiSetupRejectsRegionMappingBeforeInspection(mode: MIDIKeyCommandSetup.Mode) async throws {
+    for (operation, cc) in [("fixture.command", UInt8(81)), ("region.toggle_loop", 119)] {
+        var mapping = MIDIKeyCommandsChannel.mappingTable
+        try #require(!mapping.values.contains(cc))
+        mapping[operation] = cc
+        let probe = MIDISetupProbe()
+        let outcome = await MIDIKeyCommandSetup.run(
+            consent: true, mode: mode,
+            runtime: midiSetupRuntime(probe: probe, inspection: .missing),
+            mapping: mapping
+        )
+
+        #expect(outcome == .failed(stage: "catalog_mapping", cleanupConfirmed: true, writeAttempted: false))
+        #expect(await probe.inspections == 0)
+        #expect(await probe.learns == 0)
+        #expect(await probe.verifications == 0)
+        #expect(await probe.recorded.isEmpty)
+    }
 }
 
 @Test func midiSetupCheckNeverLearnsVerifiesOrMarksReady() async {
@@ -114,7 +136,7 @@ private func midiSetupRuntime(
     ]) == nil)
 }
 
-@Test func midiSetupPublicContractAdvertisesOnlyCheckMode() throws {
+@Test func midiSetupPublicContractRequiresConsentAndExplicitMode() throws {
     let contract = try #require(
         OperationRegistry.parameterContracts[.systemSetupMIDIKeyCommands]
     )
@@ -125,7 +147,7 @@ private func midiSetupRuntime(
     #expect(consent.kind == .string)
     #expect(consent.allowed == ["true"])
     #expect(mode.kind == .string)
-    #expect(mode.allowed == ["check"])
+    #expect(mode.allowed == ["check", "apply"])
     #expect(contract.required == [["consent"], ["mode"]])
 }
 
@@ -587,11 +609,68 @@ private func midiSetupRuntime(
     #expect(!labels.matches("키 레이블로 학습", mode: .exact))
 }
 
+@Test func midiSetupApplyRefusesConflictingInspectionMappingBeforeChannel() async throws {
+    let probe = MIDISetupProbe()
+    var mapping = MIDIKeyCommandsChannel.mappingTable
+    mapping["edit.split"] = 98
+    let result = await SystemDispatcher.handle(
+        command: "setup_midi_key_commands",
+        params: ["consent": .string("true"), "mode": .string("apply")],
+        router: ChannelRouter(), cache: StateCache(), midiCommandMapping: mapping,
+        midiKeyCommandApply: { _, _ in
+            await probe.learned()
+            return .conflict(cleanupConfirmed: true, writeAttempted: false)
+        }
+    )
+    let body = try #require(sharedJSONObject(sharedToolText(result)))
+    #expect(body["stage"] as? String == "catalog_mapping")
+    #expect(!(try #require(body["write_attempted"] as? Bool)))
+    #expect(await probe.learns == 0)
+}
+
+@Test func midiSetupApplyRequiresConsentBeforeDriver() async throws {
+    let probe = MIDISetupProbe()
+    let result = await SystemDispatcher.handle(
+        command: "setup_midi_key_commands", params: ["mode": .string("apply")],
+        router: ChannelRouter(), cache: StateCache(),
+        midiKeyCommandApply: { _, _ in
+            await probe.learned()
+            return .conflict(cleanupConfirmed: true, writeAttempted: false)
+        }
+    )
+    let body = try #require(sharedJSONObject(sharedToolText(result)))
+    #expect(body["error"] as? String == "consent_required")
+    #expect(await probe.learns == 0)
+}
+
+@Test(arguments: [true, false])
+func midiSetupApplyDoesNotPublishRoutingAuthority(conflict: Bool) async throws {
+    let result = await SystemDispatcher.handle(
+        command: "setup_midi_key_commands",
+        params: ["consent": .string("true"), "mode": .string("apply")],
+        router: ChannelRouter(), cache: StateCache(),
+        midiKeyCommandApply: { _, entry in
+            await MIDILearnFixture(conflict ? .occupied : .none).run(entry)
+        }
+    )
+    let body = try #require(sharedJSONObject(sharedToolText(result)))
+    #expect(body["state"] as? String == (conflict ? "C" : "B"))
+    #expect(body["mode"] as? String == "apply")
+    #expect(body["bound_operations"] as? [String] == [])
+    let attempted = try #require(body["configuration_write_attempted"] as? Bool)
+    if conflict {
+        #expect(!attempted)
+    } else {
+        #expect(attempted)
+    }
+    let field = conflict ? "conflicting_operations" : "source_unverified_operations"
+    #expect(body[field] as? [String] == ["transport.toggle_metronome"])
+}
 
 @Test func midiSetupRejectsPartialCatalogReadback() async {
     let runtime = MIDIKeyCommandSetup.Runtime(
         inspect: { _ in .inspected([.missing]) },
-        learn: { _ in .learnedAndObserved },
+        learn: { _ in .conflict(cleanupConfirmed: true, writeAttempted: false) },
         verifyBackgroundExecution: { _ in .verifiedAndRestored },
         recordVerifiedIfOwned: { _ in true },
         permitsMutation: { true }

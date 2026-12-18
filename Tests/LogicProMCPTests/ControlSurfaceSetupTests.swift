@@ -145,6 +145,75 @@ import Testing
     }
 
     // MARK: - The ko-KR menu collision
+    @Test("Install requires one menu item, even when another child has the same title",
+          arguments: AXLocalePolicy.controlSurfaceInstallMenuItem.labels)
+    func installMenuIdentity(title: String) {
+        let b = FakeAXRuntimeBuilder()
+        let app = b.element(0), menu = b.element(1), other = b.element(2)
+        let text = b.element(3), item = b.element(4), duplicate = b.element(5)
+        b.setChildren(app, [menu, other])
+        for parent in [menu, other] { b.setRole(parent, kAXMenuRole as String) }
+        let label = AXLocalePolicy.controlSurfaceInstallMenuItem
+        for child in [text, item, duplicate] {
+            b.setAttribute(child, kAXTitleAttribute as String, title)
+            b.setRole(child, kAXMenuItemRole as String)
+        }
+        b.setRole(text, kAXStaticTextRole as String)
+        let ax = b.makeAXRuntime(appElement: app)
+        let runtime = ControlSurfaceSetup.Runtime(
+            ax: ax, elements: AXLogicProElements.Runtime(logicProPID: { 4242 }, ax: ax))
+        func selection() -> AXUIElement? {
+            ControlSurfaceSetup.openMenuItem(titled: label, runtime: runtime)
+        }
+        b.setChildren(menu, [text])
+        #expect(selection() == nil)
+        b.setChildren(menu, [text, item])
+        #expect(selection() == item)
+        var cancelled = runtime
+        cancelled.isCancelled = { true }
+        #expect(ControlSurfaceSetup.openMenuItem(titled: label, runtime: cancelled) == nil)
+        b.setChildren(other, [duplicate])
+        #expect(selection() == nil)
+        b.setChildren(other, [])
+        b.setChildren(menu, [item, duplicate])
+        #expect(selection() == nil)
+    }
+
+
+    @Test(arguments: ["AXTitle", "AXRole", "AXChildren"])
+    func failedInstallCensusCannotPromoteAnotherMenu(_ fault: String) {
+        let b = FakeAXRuntimeBuilder()
+        let app = b.element(0)
+        let label = AXLocalePolicy.controlSurfaceInstallMenuItem
+        b.setChildren(app, [b.element(1), b.element(2)])
+        for index in 1...2 {
+            let menu = b.element(index), item = b.element(index + 2)
+            b.setRole(menu, kAXMenuRole as String)
+            b.setChildren(menu, [item])
+            b.setRole(item, kAXMenuItemRole as String)
+            b.setAttribute(item, kAXTitleAttribute as String, label.canonical)
+        }
+        let error = AXHelpers.AXStatusError(raw: AXError.cannotComplete.rawValue)
+        let itemID = b.elementID(b.element(3))
+        let menuID = b.elementID(b.element(1))
+        let ax = b.makeAXRuntime(appElement: app,
+            attributeValueHandler: { element, key in
+                if b.elementID(element) == itemID && key == fault { return .some(nil) }
+                return nil
+            },
+            attributeValueResultHandler: { element, key in
+                b.elementID(element) == itemID && key == fault ? .failure(error) : nil
+            },
+            childrenHandler: { element in
+                b.elementID(element) == menuID && fault == "AXChildren" ? [] : nil
+            },
+            childrenResultHandler: { element in
+                b.elementID(element) == menuID && fault == "AXChildren" ? .failure(error) : nil
+            }, setAttributeHandler: nil, performActionHandler: nil)
+        let runtime = ControlSurfaceSetup.Runtime(
+            ax: ax, elements: AXLogicProElements.Runtime(logicProPID: { 4242 }, ax: ax))
+        #expect(ControlSurfaceSetup.openMenuItem(titled: label, runtime: runtime) == nil)
+    }
 
     @Test("both Korean 설정… items are returned, because only the window they open tells them apart")
     func setupMenuCandidatesReturnsBoth() {
@@ -159,7 +228,14 @@ import Testing
         b.setChildren(barMenu, [surfaces])
         b.setAttribute(surfaces, kAXTitleAttribute as String, "컨트롤 서피스")
         b.setChildren(surfaces, [surfacesMenu])
-        b.setChildren(surfacesMenu, [setup, settings, rebuild])
+        b.setRole(logicMenu, kAXMenuBarItemRole as String)
+        for item in [surfaces, setup, settings, rebuild] {
+            b.setRole(item, kAXMenuItemRole as String)
+        }
+        let unrelated = b.element(9)
+        b.setRole(unrelated, kAXStaticTextRole as String)
+        b.setAttribute(unrelated, kAXTitleAttribute as String, "설정…")
+        b.setChildren(surfacesMenu, [setup, settings, rebuild, unrelated])
         // Logic renders `Setup…` and `Settings…` identically in Korean, and gives both the same
         // AXIdentifier. Measured en-US 2026-09-12 / ko-KR 2026-09-05.
         b.setAttribute(setup, kAXTitleAttribute as String, "설정…")

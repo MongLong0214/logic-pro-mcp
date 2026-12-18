@@ -189,12 +189,12 @@ def main(argv=None):
         print(f"REFUSED: {release}")
         return 2
     try:
-        return _drive(args, plan)
+        return _run_navigation_plan(args, plan)
     finally:
         release()
 
 
-def _drive(args, plan):
+def _run_navigation_plan(args, plan):
     labels_mod = _load("nav_labels", os.path.join(SCRIPTS, "locale_labels.py"))
     declared = labels_mod.declared_logic(os.path.join(REPO, "Sources", "LogicProMCP", "Accessibility", "AXLocalePolicy.swift"))
     try:

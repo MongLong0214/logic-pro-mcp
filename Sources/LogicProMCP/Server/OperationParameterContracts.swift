@@ -327,6 +327,13 @@ extension OperationRegistry {
                 "current_name": .enforced(.string, .string("MIDI Region")),
                 "name": .enforced(.string, .string("Verse")),
             ], required: [["track"], ["start_bar"], ["current_name"], ["name"]]),
+            "edit.write_chord": .init(params: [
+                "bar": .enforced(.integer, .int(5)), "root": .enforced(.string, .string("D")),
+                "quality": .enforced(.string, .string("major"), allowed: EditDispatcher.chordQualities),
+                "extensions": .enforced(.array, .array([.string("7")])),
+                "bass": .enforced(.string, .string("F#")),
+                "replace_existing": .enforced(.boolean, .bool(false)),
+            ], required: [["bar"], ["root"], ["quality"]]),
 
             // logic_midi
             "midi.send_note": .init(params: [
@@ -460,7 +467,7 @@ extension OperationRegistry {
             ], required: []),
             "system.setup_midi_key_commands": .init(params: [
                 "consent": .enforced(.string, .string("true"), allowed: ["true"]),
-                "mode": .enforced(.string, .string("check"), allowed: ["check"]),
+                "mode": .enforced(.string, .string("check"), allowed: ["check", "apply"]),
             ], required: [["consent"], ["mode"]]),
             "system.setup_control_surface": .init(params: [
                 "consent": .unconstrained("only the string \"true\" consents; any other value, a JSON true included, reads as no consent"),
@@ -599,6 +606,10 @@ extension OperationRegistry {
                 "new_name": .unconstrained("read as text when names is absent"),
                 "names": .unconstrained("an array of strings or comma-separated text; checked against the plan step"),
             ], required: [["step_id", "stepId"], ["confirmed"]]),
+            "project.organize_plan": .init(params: [
+                "snapshot_id": .enforced(.string, .string("snap_probe")),
+                "overrides": .unconstrained("checked by SessionOrganizePlanner.parseOverrides"),
+            ], required: [["snapshot_id"]]),
             "project.inspect_session": .init(params: [
                 "snapshot_id": .unconstrained("a value that is not a string is read as no snapshot"),
                 "allow_ui_navigation": .enforced(.boolean, .bool(false)),

@@ -504,19 +504,22 @@ struct StockPluginCatalogTests {
         #expect(threshold.readbackMethod == "ax_slider_axvalue")
     }
 
-    @Test("Compressor Mix exposes only a Controls display read")
-    func compressorMixReadOnly() throws {
+    @Test("Compressor scalar rows expose only Controls display reads", arguments: [
+        ("mix", "Mix"), ("input_gain", "Input Gain"), ("output_gain", "Output Gain"),
+        ("limiter_threshold", "Limiter Threshold"),
+    ])
+    func compressorMixReadOnly(key: String, label: String) throws {
         let id = "logic.stock.effect.compressor"
         let entry = try #require(StockPluginCatalog.entry(id: id))
-        let mix = try #require(entry.parameters.first { $0.id == "mix" })
-        #expect(mix.controlsViewRowLabel == "Mix")
-        #expect(mix.controlsViewControlRole == "AXSlider")
-        #expect(mix.unit == "raw_ax_value")
-        #expect(mix.readbackMethod == "ax_controls_view_slider_display")
-        #expect(mix.writeMethod == nil)
-        #expect(mix.valueRange == nil)
-        #expect(mix.controlsViewActuationState == .unmeasured)
-        #expect(VerifiedPluginCatalog.paramCapability(pluginID: id, paramKey: "mix") == .unsupported)
+        let parameter = try #require(entry.parameters.first { $0.id == key })
+        #expect(parameter.controlsViewRowLabel == label)
+        #expect(parameter.controlsViewControlRole == "AXSlider")
+        #expect(parameter.unit == "raw_ax_value")
+        #expect(parameter.readbackMethod == "ax_controls_view_slider_display")
+        #expect(parameter.writeMethod == nil)
+        #expect(parameter.valueRange == nil)
+        #expect(parameter.controlsViewActuationState == .unmeasured)
+        #expect(VerifiedPluginCatalog.paramCapability(pluginID: id, paramKey: key) == .unsupported)
     }
 
     @Test("Compressor RMS provenance matches the committed native receipt")

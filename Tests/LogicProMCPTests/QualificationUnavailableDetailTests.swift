@@ -73,4 +73,28 @@ struct QualificationUnavailableDetailTests {
         let reason = try #require(result.liveGateFailureReason)
         #expect(reason.contains("entry_view_not_confirmed"))
     }
+
+    /// Native batch qualification logged "named no precondition" for an Event List refusal that
+    /// carried its cause only in `reason`. The reason is quoted; the refusal stays a failure,
+    /// because on the qualification fixture the Event List is readable (an Event List setup
+    /// refusal there is a reader defect, not an environment the gate should excuse).
+    @Test("an Event List refusal names its reason and stays a failure", arguments: [
+        "event_list_tab_not_selected", "event_list_at_region_level", "event_list_columns_unavailable",
+        "event_list_filters_incomplete", "event_list_notes_hidden", "event_list_observation_unavailable",
+    ])
+    func eventListRefusalNamesReason(code: String) throws {
+        let body = #"{"success":false,"state":"C","error":"selected_region_event_read_unavailable","reason":"\#(code)","write_attempted":false,"row_selection_write_attempted":false,"row_selection_restored":false}"#
+        let result = QualificationOperationResult(
+            operationID: OperationID.midiReadSelectedRegionEvents.rawValue, tool: "logic_midi",
+            command: "read_selected_region_events", mutability: .readOnly, requestID: "1",
+            responseData: Data(body.utf8), isError: true, state: "C",
+            error: "selected_region_event_read_unavailable", hint: nil, reason: code,
+            writeAttempted: false, rowSelectionWriteAttempted: false, rowSelectionRestored: false,
+            readbackSource: "logic://x", readbackRequestID: "2", readbackData: Data("{}".utf8), failureReason: nil)
+        #expect(result.liveGateUnmetOperationPrecondition == nil)
+        #expect(result.liveGateDisposition == .failed)
+        let failure = try #require(result.liveGateFailureReason)
+        #expect(failure.contains("[reason `\(code)`]"))
+        #expect(!failure.contains("named no precondition"))
+    }
 }

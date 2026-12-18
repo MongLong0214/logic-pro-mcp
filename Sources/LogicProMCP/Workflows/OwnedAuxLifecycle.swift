@@ -234,10 +234,13 @@ enum OwnedAuxLifecycle {
         private var outsideMixer: [Node]?
         private var held: Receipt?
         private var observedCreated: AXUIElement?
+        private var ambiguousCreation = false
+        private var pendingRedraw: (strips: [AXUIElement], index: Int)?
         private var createdSelectionPending = false
         private var createdSelectionIssued = false
         private var topologyRefreshAttempted = false
         private var trackAppendIssued = false
+        private var blockedTrackAppend: TrackReceipt?
         private var trackBaseline: TrackBaseline?
         private var observedTrack: AXTrackBinding.Binding?
         private var createdReadFocusBefore: (population: [AXUIElement], selected: AXUIElement)?
@@ -318,6 +321,16 @@ enum OwnedAuxLifecycle {
             return true
         }
 
+        // The retained Arrange document can still read successfully behind another window.
+        private func ownsActionWindow(_ app: AXUIElement) -> Bool {
+            guard case .success(let main?) = AXHelpers.getAttributeResult(app, kAXMainWindowAttribute,
+                    runtime: runtime.ax) as Result<AXUIElement?, AXHelpers.AXStatusError>,
+                  CFEqual(main, bindings[0].window),
+                  case .success(let focused?) = AXHelpers.getAttributeResult(app, kAXFocusedWindowAttribute,
+                    runtime: runtime.ax) as Result<AXUIElement?, AXHelpers.AXStatusError> else { return false }
+            return CFEqual(focused, main)
+        }
+
         /// Renew the held document after heavyweight observations and check the
         /// request's existing permission immediately before a new native action.
         private func actionContextCurrent() -> Bool {
@@ -391,6 +404,14 @@ enum OwnedAuxLifecycle {
                 in: bindings[0].mixer, runtime: runtime.ax) else { return nil }
             for index in census.strips.indices {
                 if census.strips[..<index].contains(where: { CFEqual($0, census.strips[index]) }) { return nil }
+            }
+            // Include intermediate reads during redraw and selection. Once two
+            // strips appear, a later disappearance cannot identify our click.
+            if issued, held == nil, census.strips.count > bindings.count + 1 {
+                ambiguousCreation = true
+            }
+            if let pendingRedraw, !same(pendingRedraw.strips, census.strips) {
+                ambiguousCreation = true
             }
             return census.strips
         }
@@ -652,8 +673,18 @@ enum OwnedAuxLifecycle {
                       zip(before, peerTrees).allSatisfy({ sameValues($0, $1) }) else { continue }
                 candidates.append(index)
             }
-            guard candidates.count == 1, let index = candidates.first,
-                  let bookend = census(), same(current, bookend),
+            // Two complete peer mappings are positive evidence of ambiguity.
+            // A later edit cannot establish which strip the click created.
+            if candidates.count > 1 { ambiguousCreation = true }
+            guard candidates.count == 1, let index = candidates.first else { return false }
+            // Pin the unique addition before focus or a later read can fail.
+            // This only rules out replacements. It grants no selection or inverse.
+            if let pendingRedraw, pendingRedraw.index != index {
+                ambiguousCreation = true
+                return false
+            }
+            pendingRedraw = (current, index)
+            guard let bookend = census(), same(current, bookend),
                   zip(current, trees).allSatisfy({ matches($1, footprint($0)) }),
                   matches(outsideMixer, footprint(bindings[0].window,
                     excluding: [bindings[0].mixer, options, edit])) else { return false }
@@ -668,6 +699,7 @@ enum OwnedAuxLifecycle {
             preservationPeers = current.enumerated().filter { $0.offset != index }.map(\.element)
             self.before = trees.enumerated().filter { $0.offset != index }.map(\.element)
             observedCreated = candidate
+            pendingRedraw = nil
             createdSelectionPending = needsSelection
             return true
         }
@@ -679,7 +711,11 @@ enum OwnedAuxLifecycle {
         }
 
         private func permitsTopologyRefreshActuation() -> Bool {
-            issued && !deleteIssued && observedCreated == nil && actionContextCurrent()
+            // Require the allocation until hide is issued. Once hidden, the
+            // owned show restores visibility even if the bus was taken.
+            issued && !deleteIssued && observedCreated == nil
+                && (topologyNavigation?.effects.navigationPerformed == true || allocationCurrent())
+                && actionContextCurrent()
         }
 
         private func refreshLatentCreation(_ current: [AXUIElement]) async -> Bool {
@@ -717,7 +753,9 @@ enum OwnedAuxLifecycle {
                     runtime: runtime.ax) == true,
                   preserved(), let bookend = census(), same(current, bookend),
                   selectionIsEmpty(), mixerIsFocused(), actionContextCurrent(),
-                  selectionIsEmpty(), actionContextCurrent() else { return false }
+                  // The namespace read can outlast Mixer focus while the selection stays empty.
+                  allocationCurrent(), mixerIsFocused(), let app = AXLogicProElements.appRoot(runtime: runtime),
+                  ownsActionWindow(app), selectionIsEmpty(), actionContextCurrent() else { return false }
             createdSelectionIssued = true
             uiEffects.navigationPerformed = true; uiEffects.restoration = "not_restored"
             uiEffects.attempted.append("created_aux_selection")
@@ -795,7 +833,7 @@ enum OwnedAuxLifecycle {
             return matches.count == 1 ? matches[0] : nil
         }
 
-        private func defaults(_ strip: AXUIElement) -> [Field: Value]? {
+        private func defaults(_ strip: AXUIElement) -> (values: [Field: Value], tree: [Node])? {
             guard let tree = footprint(strip),
                   let controls = initialControls?(strip) ?? nativeControls(strip, tree: tree),
                   controls.count == Field.allCases.count,
@@ -826,7 +864,7 @@ enum OwnedAuxLifecycle {
             guard let mode = controls[.automationMode], let enabled = controls[.automationEnabled],
                   let group = tree.first(where: { CFEqual($0.element, mode) }),
                   group.children.filter({ CFEqual($0, enabled) }).count == 1 else { return nil }
-            return observed
+            return (observed, tree)
         }
 
         private func nativeControls(_ strip: AXUIElement, tree: [Node]) -> [Field: AXUIElement]? {
@@ -866,6 +904,14 @@ enum OwnedAuxLifecycle {
 
         private func trackReceipt(_ status: TrackStatus, _ diagnostic: String? = nil) -> TrackReceipt {
             .init(status: status, track: observedTrack, diagnostic: diagnostic, uiEffects: uiEffects)
+        }
+
+        // An incomplete dispatch or competing additions break attribution.
+        // Neither a later sole survivor nor a retry can restore it.
+        private func blockTrackAppend(_ status: TrackStatus, _ reason: String) -> TrackReceipt {
+            let result = trackReceipt(status, reason)
+            blockedTrackAppend = result
+            return result
         }
 
         private func headerSelection(_ headers: [AXUIElement], selectedLast: Bool) -> Bool {
@@ -1014,6 +1060,7 @@ enum OwnedAuxLifecycle {
         func appendArrangeTrack(for proof: OwnedInverse) async -> TrackReceipt {
             guard proof.owner == owner, !deleteIssued, let held, let strip = held.created,
                   CFEqual(proof.strip, strip) else { return trackReceipt(.rejectedBeforeWrite, "owned_aux_proof_required") }
+            if let blockedTrackAppend { return blockedTrackAppend }
             if !trackAppendIssued {
                 guard permitted(), let current = census(), current.count == bindings.count + 1,
                       current.filter({ CFEqual($0, strip) }).count == 1, originalsInOrder(current), preserved(),
@@ -1039,7 +1086,7 @@ enum OwnedAuxLifecycle {
                 let strips = current.compactMap { footprint($0) }
                 guard strips.count == current.count, let parent = parent(options), menus(options)?.isEmpty == true,
                       case .success(let children) = AXHelpers.childrenResult(options, runtime: runtime.ax),
-                      actionContextCurrent() else { return trackReceipt(.rejectedBeforeWrite) }
+                      allocationCurrent(), actionContextCurrent() else { return trackReceipt(.rejectedBeforeWrite) }
                 ownedMenu = nil
                 _ = AXHelpers.performAction(options, kAXPressAction, runtime: runtime.ax)
                 guard retainOpenedMenu(options, parent: parent, beforeNodes: outside + strips.flatMap({ $0 }), beforeControlChildren: children),
@@ -1054,11 +1101,15 @@ enum OwnedAuxLifecycle {
                       let finalChoice = leaf(options, creator: true, appendingTrack: true), CFEqual(finalChoice, choice),
                       creatorFrame(choice) == frame,
                       case .success(let finalHit?) = hit(app, CGPoint(x: frame.midX, y: frame.midY)), CFEqual(finalHit, choice),
+                      // The same item can move or change command during the hit test.
+                      let decidingChoice = leaf(options, creator: true, appendingTrack: true),
+                      CFEqual(decidingChoice, choice), creatorFrame(decidingChoice) == frame,
                       let currentFocus: AXUIElement = AXHelpers.getAttribute(app, kAXFocusedUIElementAttribute, runtime: runtime.ax), CFEqual(focus, currentFocus),
                       let decidingMenu = ownedMenuExclusion(), decidingMenu.count == 1,
                       permitted(), preserved(), matches(proof.footprint, footprint(strip)),
                       let finalCensus = census(), same(current, finalCensus),
-                      headerSelection(headers, selectedLast: true), selectedOnly(strip), actionContextCurrent() else {
+                      headerSelection(headers, selectedLast: true), selectedOnly(strip), allocationCurrent(),
+                      ownsActionWindow(app), actionContextCurrent() else {
                     _ = closeOwnedMenu(); return trackReceipt(.rejectedBeforeWrite, "track_append_dispatch_refused")
                 }
                 trackBaseline = .init(headers: headers, radios: radios, outside: outside, strips: strips, rail: rail)
@@ -1066,22 +1117,29 @@ enum OwnedAuxLifecycle {
                 uiEffects.navigationPerformed = true; uiEffects.restoration = "not_restored"
                 uiEffects.attempted.append("arrange_track_append")
                 guard mouse.postMouseEvent(.mouseMoved, CGPoint(x: frame.midX, y: frame.midY), 0) else {
-                    return trackReceipt(.pending, "track_append_pointer_unverified")
+                    return blockTrackAppend(.pending, "track_append_pointer_unverified")
                 }
-                guard click.postDown() else { return trackReceipt(.pending, "track_append_down_unverified") }
+                guard click.postDown() else { return blockTrackAppend(.pending, "track_append_down_unverified") }
                 let released = click.postUp()
                 guard released else { return trackReceipt(.pending, "track_append_release_unverified") }
             }
             guard let baseline = trackBaseline else { return trackReceipt(.pending) }
             for _ in 0..<samples {
                 do { try await waitForNextSample() } catch { return trackReceipt(.pending) }
-                guard permitted(), case .read(let headers) = AXLogicProElements.allTrackHeadersVerifiedRead(in: bindings[0].window, runtime: runtime),
-                      headers.count >= baseline.headers.count,
-                      same(Array(headers.prefix(baseline.headers.count)), baseline.headers) else { return trackReceipt(.configurationPartial, "original_headers_changed") }
+                if let blockedTrackAppend { return blockedTrackAppend }
+                guard permitted(), case .read(let headers) = AXLogicProElements.allTrackHeadersVerifiedRead(in: bindings[0].window, runtime: runtime) else {
+                    return trackReceipt(.configurationPartial, "original_headers_changed")
+                }
+                guard headers.count <= baseline.headers.count + 1 else {
+                    return blockTrackAppend(.configurationPartial, "track_append_ambiguous")
+                }
+                guard same(Array(headers.prefix(baseline.headers.count)), baseline.headers) else {
+                    return trackReceipt(.configurationPartial, "original_headers_changed")
+                }
                 let added = headers.filter { candidate in !baseline.headers.contains { CFEqual($0, candidate) } }
                 if added.isEmpty { continue }
                 guard added.count == 1, headers.count == baseline.headers.count + 1 else {
-                    return trackReceipt(.configurationPartial, "track_append_ambiguous")
+                    return blockTrackAppend(.configurationPartial, "track_append_ambiguous")
                 }
                 if let observedTrack {
                     guard CFEqual(observedTrack.header, added[0]) else { return trackReceipt(.configurationPartial, "observed_track_replaced") }
@@ -1103,8 +1161,13 @@ enum OwnedAuxLifecycle {
                 let trees = current.compactMap { footprint($0) }
                 guard trees.count == baseline.strips.count,
                       zip(baseline.strips, trees).allSatisfy({ sameValues($0, $1) }),
-                      case .read(let bookend) = AXLogicProElements.allTrackHeadersVerifiedRead(in: bindings[0].window, runtime: runtime),
-                      same(headers, bookend), headerSelection(baseline.headers, selectedLast: false),
+                      case .read(let bookend) = AXLogicProElements.allTrackHeadersVerifiedRead(in: bindings[0].window, runtime: runtime) else {
+                    return trackReceipt(.configurationPartial, "track_append_preservation_unverified")
+                }
+                guard bookend.count <= baseline.headers.count + 1 else {
+                    return blockTrackAppend(.configurationPartial, "track_append_ambiguous")
+                }
+                guard same(headers, bookend), headerSelection(baseline.headers, selectedLast: false),
                       AXValueExtractors.extractSelectedState(added[0], runtime: runtime.ax) == true,
                       appendOutsidePreserved(baseline, track: added[0]), actionContextCurrent() else {
                     return trackReceipt(.configurationPartial, "track_append_preservation_unverified")
@@ -1145,9 +1208,9 @@ enum OwnedAuxLifecycle {
                       current.indices.contains(index), selectedOnly(current[index]),
                       let focus = currentFocus(), focus.onRail || mixerIsFocused(),
                       let bookend = census(), same(current, bookend),
+                      allocationCurrent(),
                       let decidingFocus = currentFocus(), CFEqual(focus.element, decidingFocus.element),
-                      selectedOnly(current[index]),
-                      actionContextCurrent() else {
+                      selectedOnly(current[index]), actionContextCurrent() else {
                     return trackReceipt(.rejectedBeforeWrite, "created_track_read_focus_before_changed")
                 }
                 // The ordinal is a refusal-only UI bookend, not an Aux identity
@@ -1216,6 +1279,9 @@ enum OwnedAuxLifecycle {
             guard await prepareCreatedTrackReadFocus(for: proof).status == .readFocusPrepared else {
                 return rejected("created_track_read_focus_required")
             }
+            // Focus and association reads can suspend. Recheck before each
+            // further navigation, even though the writer also checks the bus.
+            guard allocationCurrent() else { return rejected("initialization_allocation_changed") }
             let stop: @Sendable () -> Bool = { (try? SessionPopulationObservation.requireOwnedAcquisition()) == nil }
             let guardian = AXHelpers.HelpReadGuard(allowHelpReads: true, stop: stop)
             let population: SessionPopulationObservation.FreshPopulation
@@ -1231,6 +1297,7 @@ enum OwnedAuxLifecycle {
             } catch { return rejected("created_association_unavailable") }
             guard population.selectionAssociations.count == 1, let pair = population.selectionAssociations.first,
                   pair.track.matches(track) else { return rejected("created_track_association_changed") }
+            guard allocationCurrent() else { return rejected("initialization_allocation_changed") }
             let checked = await AXMixerStripBinding.$current.withValue(pair.strip) {
                 await AXMixerStripBinding.$outputAssociation.withValue(pair) {
                     await AccessibilityChannel.getCheckedInputObservation(runtime: runtime)
@@ -1331,7 +1398,14 @@ enum OwnedAuxLifecycle {
             case .create(let allocation):
                 let result = await create()
                 switch result.status {
-                case .created: return .creation(allocation, result)
+                case .created:
+                    // Creation can suspend after the click. Keep the observed strip
+                    // even when the requested bus is no longer available.
+                    guard allocationCurrent() else {
+                        return .reconciliation(receipt(.residual, strip: result.created,
+                            defaults: result.defaults, diagnostic: "created_allocation_changed"))
+                    }
+                    return .creation(allocation, result)
                 case .rejectedBeforeWrite: return .creationRefused(result)
                 case .pending, .configurationPartial, .residual, .removed: return .reconciliation(result)
                 }
@@ -1352,13 +1426,14 @@ enum OwnedAuxLifecycle {
             defer { creationInProgress = false }
             // A reserved attempt prevents retransmission. Only a complete
             // dispatch permits delayed observation to establish ownership.
+            if ambiguousCreation { return receipt(.residual, strip: observedCreated, diagnostic: "ambiguous_creation") }
             if let incompleteCreatorClick { return receipt(.pending, diagnostic: incompleteCreatorClick) }
             if trackAppendIssued { return receipt(.configurationPartial, strip: observedCreated, diagnostic: "owned_arrange_track_configuration_pending") }
             if let held, let proof = held.inverse {
                 if deleteIssued { return await remove(proof) }
                 guard let current = census(), current.count == preservationPeers.count + 1,
                       originalsInOrder(current), current.contains(where: { CFEqual($0, proof.strip) }),
-                      preserved(), defaults(proof.strip) == acceptedDefaults,
+                      preserved(), defaults(proof.strip)?.values == acceptedDefaults,
                       matches(proof.footprint, footprint(proof.strip)),
                       let bookend = census(), same(current, bookend) else {
                     return receipt(.residual, strip: proof.strip, diagnostic: "created_population_or_state_changed")
@@ -1403,26 +1478,26 @@ enum OwnedAuxLifecycle {
                       let pair = mouse.prepareMouseClick(CGPoint(x: frame.midX, y: frame.midY), 1),
                       let hitTest = runtime.ax.elementAtPosition,
                       case .success(.some(let hit)) = hitTest(app, CGPoint(x: frame.midX, y: frame.midY)),
-                      CFEqual(hit, currentCreator), permitted(), preserved(), allocationCurrent(),
+                      CFEqual(hit, currentCreator), permitted(), allocationCurrent(),
                       let finalCreator = leaf(options, creator: true), CFEqual(finalCreator, currentCreator),
                       creatorFrame(currentCreator) == frame,
                       case .success(.some(let finalHit)) = hitTest(app, CGPoint(x: frame.midX, y: frame.midY)),
-                      CFEqual(finalHit, currentCreator),
+                      // The same hit can survive a peer edit or replacement. Check
+                      // both the retained values and the current Mixer membership.
+                      CFEqual(finalHit, currentCreator), preserved(),
+                      let finalCensus = census(), same(current, finalCensus), allocationCurrent(),
                       let decidingCreator = leaf(options, creator: true), CFEqual(decidingCreator, currentCreator),
+                      creatorFrame(decidingCreator) == frame,
                       let finalMenu = ownedMenuExclusion(), same(finalMenu, decidingMenu), finalMenu.count == 1,
                       case .success(let currentFocus?) = AXHelpers.getAttributeResult(app, kAXFocusedUIElementAttribute,
                         runtime: runtime.ax) as Result<AXUIElement?, AXHelpers.AXStatusError>, CFEqual(currentFocus, focus),
-                      case .success(let main?) = AXHelpers.getAttributeResult(app, kAXMainWindowAttribute,
-                        runtime: runtime.ax) as Result<AXUIElement?, AXHelpers.AXStatusError>, CFEqual(main, bindings[0].window),
-                      case .success(let focusedWindow?) = AXHelpers.getAttributeResult(app, kAXFocusedWindowAttribute,
-                        runtime: runtime.ax) as Result<AXUIElement?, AXHelpers.AXStatusError>, CFEqual(focusedWindow, bindings[0].window),
-                      permitted(),
+                      permitted(), ownsActionWindow(app),
                       actionContextCurrent() else { return menuRefusal(.rejectedBeforeWrite) }
                 // Mark BEFORE sending the creator. A failed AX return can still create
                 // later: zero delta never permits reissue (observed delayed host behavior).
                 issued = true
                 // TEMP: held facts only; no new AX reads or input.
-                Log.info("Owned Aux prepared click: phase=before,leaf_cf_hash=\(CFHash(currentCreator)),menu_cf_hash=\(CFHash(finalMenu[0])),point_x=\(frame.midX),point_y=\(frame.midY),original_count=\(bindings.count),last_census_count=\(finalBefore.count)", subsystem: "ax")
+                Log.info("Owned Aux prepared click: phase=before,leaf_cf_hash=\(CFHash(currentCreator)),menu_cf_hash=\(CFHash(finalMenu[0])),point_x=\(frame.midX),point_y=\(frame.midY),original_count=\(bindings.count),last_census_count=\(finalCensus.count)", subsystem: "ax")
                 // Native menu tracking needs the observed pointer move before
                 // this one prepared click. No read or await separates its input.
                 guard mouse.postMouseEvent(.mouseMoved, CGPoint(x: frame.midX, y: frame.midY), 0) else {
@@ -1448,11 +1523,13 @@ enum OwnedAuxLifecycle {
             for _ in 0..<samples {
                 do { try await waitForNextSample() } catch { return receipt(.pending, strip: observedCreated) }
                 guard var current = census() else { return receipt(.pending, strip: observedCreated, diagnostic: "source_unavailable") }
-                if !originalsInOrder(current), await refreshLatentCreation(current) {
+                if !ambiguousCreation, !originalsInOrder(current), await refreshLatentCreation(current) {
                     guard let refreshed = census() else { return receipt(.pending, diagnostic: "created_population_refresh_unverified") }
                     current = refreshed
                 }
+                if ambiguousCreation { return receipt(.residual, strip: observedCreated, diagnostic: "ambiguous_creation") }
                 if !originalsInOrder(current), !retainCreationAfterWholeRedraw(current) {
+                    if ambiguousCreation { return receipt(.residual, strip: observedCreated, diagnostic: "ambiguous_creation") }
                     return receipt(.pending, strip: observedCreated, diagnostic: "population_changed_after_creation")
                 }
                 let new = current.filter { element in !preservationPeers.contains(where: { CFEqual($0, element) }) }
@@ -1473,7 +1550,8 @@ enum OwnedAuxLifecycle {
                 }
                 if new.count == 1 {
                     let strip = new[0]
-                    guard let actual = defaults(strip), let initial = footprint(strip),
+                    // The inverse must describe the same controls that supplied the defaults.
+                    guard let (actual, initial) = defaults(strip),
                           let bookend = census(), same(current, bookend), preserved(),
                           matches(initial, footprint(strip)) else { return receipt(.configurationPartial, strip: strip) }
                     let proof = OwnedInverse(owner: owner, strip: strip, footprint: initial)
@@ -1481,7 +1559,6 @@ enum OwnedAuxLifecycle {
                     held = result
                     return result
                 }
-                if new.count > 1 { return receipt(.pending) }
             }
             return receipt(.pending, strip: observedCreated)
         }
@@ -1491,16 +1568,17 @@ enum OwnedAuxLifecycle {
             guard proof.owner == owner, let held, let strip = held.created,
                   CFEqual(proof.strip, strip) else { return receipt(.residual) }
             if !deleteIssued {
-                guard permitted(), let current = census(), current.count == bindings.count + 1,
+                guard permitted(), let app = AXLogicProElements.appRoot(runtime: runtime),
+                      let current = census(), current.count == bindings.count + 1,
                       current.contains(where: { CFEqual($0, strip) }), originalsInOrder(current), preserved(),
-                      matches(proof.footprint, footprint(strip)), defaults(strip) == acceptedDefaults,
+                      matches(proof.footprint, footprint(strip)), defaults(strip)?.values == acceptedDefaults,
                       focusedOn(strip), AXHelpers.getRole(edit, runtime: runtime.ax) == kAXMenuButtonRole as String,
                       let parent = parent(edit), let previousMenus = menus(edit), previousMenus.isEmpty,
                       case .success(let previousChildren) = AXHelpers.childrenResult(edit, runtime: runtime.ax),
                       let outsideMixer, let before,
                       let previousOwnedMenu = ownedMenuExclusion(), previousOwnedMenu.isEmpty,
-                      permitted(), actionContextCurrent(), selectedOnly(strip), actionContextCurrent(),
-                      (try? SessionPopulationObservation.requireOwnedAcquisition()) != nil else { return receipt(.residual, strip: strip) }
+                      permitted(), actionContextCurrent(), selectedOnly(strip),
+                      ownsActionWindow(app), actionContextCurrent() else { return receipt(.residual, strip: strip) }
                 ownedMenu = nil
                 let opened = AXHelpers.performAction(edit, kAXPressAction, runtime: runtime.ax)
                 guard retainOpenedMenu(edit, parent: parent,
@@ -1508,13 +1586,20 @@ enum OwnedAuxLifecycle {
                                        beforeControlChildren: previousChildren) else { return menuRefusal(.residual, strip: strip) }
                 guard opened,
                       let delete = leaf(edit, creator: false), permitted(),
+                      // Reading selection can outlast a change to the Aux, a peer or focus.
+                      // Check preservation after that read and confirm selection again before Delete.
+                      actionContextCurrent(), selectedOnly(strip), actionContextCurrent(),
                       let final = census(), same(current, final), preserved(),
                       matches(proof.footprint, footprint(strip)), focusedOn(strip, allowing: edit),
                       permitted(), let decidingMenu = ownedMenuExclusion(), decidingMenu.count == 1,
-                      actionContextCurrent(), selectedOnly(strip), actionContextCurrent(),
-                      (try? SessionPopulationObservation.requireOwnedAcquisition()) != nil else { return menuRefusal(.residual, strip: strip) }
+                      // The menu can survive a changed command during preservation or selection reads.
+                      // Require the original unique enabled leaf, then recheck its menu and sole target.
+                      let finalDelete = leaf(edit, creator: false), CFEqual(finalDelete, delete),
+                      focusedOn(strip, allowing: edit),
+                      let finalMenu = ownedMenuExclusion(), same(finalMenu, decidingMenu),
+                      selectedOnly(strip), ownsActionWindow(app), actionContextCurrent() else { return menuRefusal(.residual, strip: strip) }
                 deleteIssued = true
-                _ = AXHelpers.performAction(delete, kAXPressAction, runtime: runtime.ax)
+                _ = AXHelpers.performAction(finalDelete, kAXPressAction, runtime: runtime.ax)
             }
             for _ in 0..<samples {
                 do { try await waitForNextSample() } catch { return receipt(.residual, strip: strip) }

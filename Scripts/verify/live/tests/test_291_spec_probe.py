@@ -160,6 +160,42 @@ class RoutingSpecProbeTests(PinnedRoutingRowsTestCase):
         self.assertEqual(got["outputs"][0], {"kind": "stereo_output"})
         self.assertEqual(got["inputs"][1], {"kind": "physical", "ports": [1]})
 
+    def test_probe_compares_each_send_on_the_same_strip(self):
+        independent = routing_run(occupied={1}, send_counts=[1, 2] + [1] * 19)
+        product = routing_run(occupied={1}, send_counts=[1, 2] + [1] * 19)
+        ctx = {"life": Sidecars(), "lproj": "en", "session": MixerSession([], product_run=product)}
+        with mock.patch.object(spec_probes.live_probes, "run", return_value=independent):
+            self.assertEqual(json.loads(spec_probes.routing_slots(ctx))["occupied_strips"], [1])
+            product["observation"]["strips"][1]["sends"].reverse()
+            ctx["session"] = MixerSession([], product_run=product)
+            with self.assertRaisesRegex(spec_probes.Unreadable, "topology"):
+                spec_probes.routing_slots(ctx)
+
+    def test_raw_mixer_cannot_upgrade_occupancy_to_a_destination(self):
+        session = MixerSession([], product_run=routing_run(occupied={1}))
+        body = json.loads(session.read(spec_probes.MIXER_STATE, 1))
+        slot = body["strips"][1]["send_slots"][0]
+        slot["destination_display"] = "Bus 17"
+        self.assertEqual(spec_probes._product_routing(body, APPLE_ROWS)["occupied_strips"], [1])
+        for claim in ({"state": "occupied_known_destination"},
+                      {"checked_destination": "bus:17"},
+                      {"destination_source": "checked_menu"},
+                      {"state": "observed_empty", "checked_destination": "bus:17"}):
+            with self.subTest(claim=claim), mock.patch.dict(slot, claim):
+                with self.assertRaisesRegex(spec_probes.Unreadable, "destination witness"):
+                    spec_probes._product_routing(body, APPLE_ROWS)
+
+    def test_product_requires_integer_strip_and_send_positions(self):
+        for key in ("trackIndex", "ordinal"):
+            for value in (False, 0.0):
+                with self.subTest(key=key, value=value):
+                    body = json.loads(MixerSession([]).read(spec_probes.MIXER_STATE, 1))
+                    strip = body["strips"][0]
+                    target = strip if key == "trackIndex" else strip["send_slots"][0]
+                    target[key] = value
+                    with self.assertRaises(spec_probes.Unreadable):
+                        spec_probes._product_routing(body, APPLE_ROWS)
+
     def test_probe_refuses_an_incomplete_mixer_walk(self):
         with self.assertRaisesRegex(spec_probes.Unreadable, "read failure"):
             spec_probes.routing_slots_of(routing_run(failures=1), APPLE_ROWS)
@@ -379,298 +415,171 @@ class RoutingSpecProbeTests(PinnedRoutingRowsTestCase):
         finally:
             spec_probes.controls.select_send_stereo = saved
 
-    def test_stereo_send_control_selects_only_one_exact_localized_menu_row(self):
-        selected = []
+    def test_routing_rejects_only_frontier_cuts_in_the_mixer(self):
+        probes = spec_probes.live_probes
+        nodes = [{"path": [0, 1], "AXRole": probes.AX_LAYOUT_ITEM, "read_errors": []},
+                 {"path": [0, 1, 0], "AXRole": probes.AX_BUTTON, "AXHelp": "Output",
+                  "AXDescription": "Stereo Output", "read_errors": []}]
+        tree = {"nodes": nodes, "children_read_failures": []}
+        raw = {"labels": {"output": "Output", "input": "Input", "send": "Send"},
+               "walk": {"readable": True, "value": tree}}
+        tree["frontier_truncations"] = [{"path": [1, 1], "children": 1}]
+        self.assertEqual(probes.routing_slots_parse(raw)["read_failures"], 0)
+        for errors in (["AXRole:-25204"], []):
+            nodes.insert(0, {"path": [0, 0], "AXRole": "", "read_errors": errors})
+            self.assertEqual(probes.routing_slots_parse(raw)["read_failures"], 1)
+            nodes.pop(0)
+        tree["frontier_truncations"] = [{"path": [0, 1, 0], "children": 1}]
+        with self.assertRaisesRegex(spec_probes.Unreadable, "read failure"):
+            spec_probes.routing_slots_of({"observation": probes.routing_slots_parse(raw)}, APPLE_ROWS)
 
-        class SlotAX:
-            def __init__(self, _pid):
-                pass
+    def test_send_menu_requires_attached_items_and_complete_open_submenus(self):
+        controls = spec_probes.controls
+        for fault in ("clean", "children", "role", "title", "enabled", "depth", "raised"):
+            with self.subTest(fault=fault):
+                ax = mock.Mock(app="app")
+                tree = {"app": ["window"], "window": ["detached", "menu"],
+                        "menu": ["chosen", "branch"], "branch": ["other"]}
+                roles = {"window": "AXWindow", "menu": "AXMenu", "branch": "AXGroup"}
 
-            def element_at(self, path):
-                self.assert_path = path
-                return {"element": "slot", "status": 0}
+                def elements(node, key):
+                    if node == "branch" and fault == "raised":
+                        raise RuntimeError("menu read interrupted")
+                    if node == "branch" and fault == "children":
+                        return {"status": -25204, "elements": None}
+                    return {"status": 0, "elements": tree.get(node, [])}
 
-            def value(self, element, attribute):
-                return {"status": 0, "value": "Send slot"}
+                def value(node, key):
+                    if node == "other" and fault == key[2:].lower():
+                        return {"status": -25204, "value": None}
+                    return {"status": 0, "value": {"AXRole": roles.get(node, "AXMenuItem"),
+                                                   "AXTitle": "Bus 12", "AXEnabled": True}[key]}
 
-            def perform(self, element, action):
-                selected.append((element, action))
-                return 0
+                ax.elements.side_effect = elements
+                ax.value.side_effect = value
+                with mock.patch.object(controls, "MENU_WALK_DEPTH", 1 if fault == "depth" else 14):
+                    if fault == "clean":
+                        count, items = controls._menu_items(ax, "menu")
+                        self.assertEqual(count, 1)
+                        self.assertEqual([item["element"] for item in items], ["chosen", "other"])
+                    else:
+                        with self.assertRaises(RuntimeError):
+                            controls._menu_items(ax, "menu")
 
-            def same(self, left, right):
-                return left == right
+    def test_send_setup_uses_only_its_retained_empty_slot_and_new_mixer_menu(self):
+        controls = spec_probes.controls
+        resolve = controls.cfbridge.AX.element_at
+        labels = {"output": "Output", "input": "Input", "send": "Send slot", "send_knob": "Level"}
+        for select in (controls.select_send_bus, controls.select_send_stereo):
+            for fault in ("clean", "opened_timeout", "ambiguous_timeout", "hard_error", "missing_role", "blank_role", "reorder", "initial_two", "fresh_two", "failed_press",
+                          "foreign_menu", "preexisting", "swapped_menu", "two_menus", "duplicate", "timeout", "dirty",
+                          "initial_occupied", "fresh_occupied", "initial_error", "fresh_error", "replaced"):
+                with self.subTest(control=select.__name__, fault=fault):
+                    tree = {"app": ["window", "other"], "window": ["mixer"], "mixer": ["first", "second"],
+                            "first": ["output", "slot"], "second": ["output2", "slot2"],
+                            "menu": ["chosen", "lower"], "foreign": ["unrelated"]}
+                    roles = {"window": "AXWindow", "other": "AXWindow", "mixer": "AXLayoutArea",
+                             "first": "AXLayoutItem", "second": "AXLayoutItem", "level": "AXSlider",
+                             "menu": "AXMenu", "foreign": "AXMenu", "chosen": "AXMenuItem",
+                             "lower": "AXMenuItem", "unrelated": "AXMenuItem"}
+                    if fault == "preexisting":
+                        tree["mixer"].append("menu")
+                    bus = select is controls.select_send_bus
+                    title = "Bus 12" if bus else "Stereo Output"
+                    ax = mock.Mock(app="app", timeout_status=0)
+                    ax.same.side_effect = lambda a, b: a == b
+                    presses = []
+                    walks = 0
 
-            def close(self):
-                pass
+                    def elements(node, key):
+                        children = list(tree.get(node, []))
+                        if node == "first":
+                            phase = "initial" if walks == 1 else "fresh"
+                            if fault == phase + "_two":
+                                children.append("extra")
+                            if fault == phase + "_occupied":
+                                children.append("level")
+                        return {"status": 0, "elements": children}
 
-        class MenuAX:
-            def perform(self, element, action):
-                selected.append((element, action))
-                return 0
+                    def value(node, key):
+                        nonlocal walks
+                        if node == "chosen" and key == "AXEnabled" and fault == "swapped_menu":
+                            tree["mixer"][-1] = "foreign"
+                        if node == "window" and key == "AXTitle":
+                            walks += 1
+                        if node == "other" and key == "AXTitle" and fault == "reorder" and walks == 1:
+                            tree["mixer"] = ["second", "first"]
+                        if node == "first" and key == "AXRole" and fault == "blank_role":
+                            return {"status": -25212, "value": None}
+                        if node == "first" and key == "AXRole" and fault == "missing_role":
+                            return {"status": -25204, "value": None}
+                        if node == "output" and key == "AXDescription" and fault == (
+                                "initial_error" if walks == 1 else "fresh_error"):
+                            return {"status": -25204, "value": None}
+                        label = "Output" if node.startswith("output") else "Level" if node == "level" else "Send slot"
+                        name = "Bus 2" if node == "lower" and fault != "duplicate" else title
+                        return {"status": 0, "value": {"AXRole": roles.get(node, "AXButton"), "AXHelp": label,
+                                "AXTitle": name, "AXDescription": label, "AXEnabled": True}[key]}
 
-            def close(self):
-                pass
+                    def press(node, action):
+                        presses.append((node, action))
+                        if node in ("slot", "slot2"):
+                            if fault in ("failed_press", "foreign_menu"):
+                                tree["other"] = ["foreign"]
+                            elif fault in ("two_menus", "ambiguous_timeout"):
+                                tree["mixer"] += ["menu", "foreign"]
+                            elif fault not in ("timeout", "preexisting"):
+                                tree["mixer"].append("menu")
+                            if fault in ("failed_press", "opened_timeout", "ambiguous_timeout"):
+                                return -25204
+                            if fault == "hard_error":
+                                return -25205
+                        return 0
 
-        reading = {"t": 1.0, "elapsed_s": 0.1, "observation": {"strips": [
-            {"sends": []},
-            {"sends": [{"path": [1, 2], "help": "Send slot",
-                         "description": "Send", "occupied": False}]},
-        ]}}
-        menu = MenuAX()
-        items = [
-            {"title": "Bus 256", "enabled": True, "element": "bus"},
-            {"title": "Stereo Output", "enabled": True, "element": "stereo"},
-        ]
-        with mock.patch.object(spec_probes.controls.probes, "_single_logic_pid",
-                               return_value={"readable": True, "value": 123}), \
-             mock.patch.object(spec_probes.controls.live_locale, "apple_row",
-                               return_value={"readable": True, "value": "Stereo Output"}) as row, \
-             mock.patch.object(spec_probes.controls.probes, "run", return_value=reading), \
-             mock.patch.object(spec_probes.controls.cfbridge, "AX", SlotAX), \
-             mock.patch.object(spec_probes.controls, "_menu_items",
-                               return_value=(menu, 1, items)), \
-             mock.patch.object(spec_probes.controls.screen, "settle_to_clean",
-                               return_value={"final": {"dirt": []}, "escapes_sent": 0}):
-            record = spec_probes.controls.select_send_stereo("en", 1)
-        row.assert_called_once_with("en", "Stereo Output")
-        self.assertEqual(record["selected"], "Stereo Output")
-        self.assertEqual(selected, [("slot", "AXPress"), ("stereo", "AXPress")])
+                    def at(path):
+                        resolved = resolve(ax, path)
+                        if fault == "replaced" and walks >= 2 and resolved["element"] == "slot":
+                            resolved["element"] = "new"
+                        return resolved
 
-    def test_stereo_send_control_refuses_a_duplicate_exact_menu_row(self):
-        class SlotAX:
-            def __init__(self, _pid):
-                pass
-
-            def element_at(self, path):
-                return {"element": "slot", "status": 0}
-
-            def value(self, element, attribute):
-                return {"status": 0, "value": "Send slot"}
-
-            def perform(self, element, action):
-                return 0
-
-            def same(self, left, right):
-                return left == right
-
-            def close(self):
-                pass
-
-        class MenuAX:
-            def perform(self, element, action):
-                self.selected = element
-                return 0
-
-            def close(self):
-                pass
-
-        reading = {"t": 1.0, "elapsed_s": 0.1, "observation": {"strips": [
-            {"sends": []},
-            {"sends": [{"path": [1, 2], "help": "Send slot",
-                         "description": "Send", "occupied": False}]},
-        ]}}
-        menu = MenuAX()
-        items = [{"title": "Stereo Output", "enabled": True, "element": name}
-                 for name in ("first", "second")]
-        settled = {"final": {"dirt": []}, "escapes_sent": 1}
-        with mock.patch.object(spec_probes.controls.probes, "_single_logic_pid",
-                               return_value={"readable": True, "value": 123}), \
-             mock.patch.object(spec_probes.controls.live_locale, "apple_row",
-                               return_value={"readable": True, "value": "Stereo Output"}), \
-             mock.patch.object(spec_probes.controls.probes, "run", return_value=reading), \
-             mock.patch.object(spec_probes.controls.cfbridge, "AX", SlotAX), \
-             mock.patch.object(spec_probes.controls, "_menu_items",
-                               return_value=(menu, 1, items)), \
-             mock.patch.object(spec_probes.controls.screen, "settle_to_clean",
-                               return_value=settled) as cleanup:
-            record = spec_probes.controls.select_send_stereo("en", 1)
-        self.assertNotIn("selected", record)
-        self.assertIn("not unique", record["cause"])
-        self.assertFalse(hasattr(menu, "selected"))
-        cleanup.assert_called_once_with(timeout_s=8.0)
-        self.assertEqual(record["settle"], settled)
-
-    def test_stereo_send_control_reports_failed_measured_cleanup(self):
-        class SlotAX:
-            def __init__(self, _pid):
-                pass
-
-            def element_at(self, path):
-                return {"element": "slot", "status": 0}
-
-            def value(self, element, attribute):
-                return {"status": 0, "value": "Send slot"}
-
-            def perform(self, element, action):
-                return 0
-
-            def same(self, left, right):
-                return left == right
-
-            def close(self):
-                pass
-
-        class MenuAX(SlotAX):
-            pass
-
-        reading = {"t": 1.0, "elapsed_s": 0.1, "observation": {"strips": [
-            {"sends": []},
-            {"sends": [{"path": [1, 2], "help": "Send slot",
-                         "description": "Send", "occupied": False}]},
-        ]}}
-        menu = MenuAX(123)
-        items = [{"title": "Stereo Output", "enabled": True, "element": "stereo"}]
-        dirty = {"final": {"dirt": [{"kind": "menu_open"}]}, "escapes_sent": 3}
-        with mock.patch.object(spec_probes.controls.probes, "_single_logic_pid",
-                               return_value={"readable": True, "value": 123}), \
-             mock.patch.object(spec_probes.controls.live_locale, "apple_row",
-                               return_value={"readable": True, "value": "Stereo Output"}), \
-             mock.patch.object(spec_probes.controls.probes, "run", return_value=reading), \
-             mock.patch.object(spec_probes.controls.cfbridge, "AX", SlotAX), \
-             mock.patch.object(spec_probes.controls, "_menu_items",
-                               return_value=(menu, 1, items)), \
-             mock.patch.object(spec_probes.controls.screen, "settle_to_clean",
-                               return_value=dirty):
-            record = spec_probes.controls.select_send_stereo("en", 1)
-        self.assertEqual(record["selected"], "Stereo Output")
-        self.assertIn("cleanup", record["cause"])
-        self.assertEqual(record["settle"], dirty)
-
-    def test_stereo_send_control_refuses_a_nonempty_setup_slot_before_pressing(self):
-        pressed = []
-
-        class SlotAX:
-            def __init__(self, _pid):
-                pass
-
-            def element_at(self, path):
-                return {"element": "slot", "status": 0}
-
-            def value(self, element, attribute):
-                return {"status": 0, "value": "Send slot"}
-
-            def perform(self, element, action):
-                pressed.append((element, action))
-                return 0
-
-            def close(self):
-                pass
-
-        reading = {"t": 1.0, "elapsed_s": 0.1, "observation": {"strips": [
-            {"sends": []},
-            {"sends": [{"path": [1, 2], "help": "Send slot",
-                         "description": "Stereo Output", "occupied": True}]},
-        ]}}
-        with mock.patch.object(spec_probes.controls.probes, "_single_logic_pid",
-                               return_value={"readable": True, "value": 123}), \
-             mock.patch.object(spec_probes.controls.live_locale, "apple_row",
-                               return_value={"readable": True, "value": "Stereo Output"}), \
-             mock.patch.object(spec_probes.controls.probes, "run", return_value=reading), \
-             mock.patch.object(spec_probes.controls.cfbridge, "AX", SlotAX):
-            record = spec_probes.controls.select_send_stereo("en", 1)
-        self.assertNotIn("selected", record)
-        self.assertIn("sole empty", record["cause"])
-        self.assertEqual(pressed, [])
-
-    def test_stereo_send_control_refuses_same_help_slot_occupied_before_press(self):
-        pressed = []
-
-        class SlotAX:
-            def __init__(self, _pid):
-                pass
-
-            def element_at(self, path):
-                return {"element": "slot", "status": 0}
-
-            def value(self, element, attribute):
-                return {"status": 0, "value": "Send slot"}
-
-            def perform(self, element, action):
-                pressed.append((element, action))
-                return 0
-
-            def same(self, left, right):
-                return left == right
-
-            def close(self):
-                pass
-
-        initial = {"t": 1.0, "elapsed_s": 0.1, "observation": {"strips": [
-            {"sends": []},
-            {"sends": [{"path": [1, 2], "help": "Send slot",
-                         "description": "Send", "occupied": False}]},
-        ]}}
-        occupied = {"t": 1.1, "elapsed_s": 0.1, "observation": {"strips": [
-            {"sends": []},
-            {"sends": [{"path": [1, 2], "help": "Send slot",
-                         "description": "Stereo Output", "occupied": True}]},
-        ]}}
-        menu = mock.Mock()
-        menu.perform.return_value = 0
-        items = [{"title": "Stereo Output", "enabled": True, "element": "stereo"}]
-        with mock.patch.object(spec_probes.controls.probes, "_single_logic_pid",
-                               return_value={"readable": True, "value": 123}), \
-             mock.patch.object(spec_probes.controls.live_locale, "apple_row",
-                               return_value={"readable": True, "value": "Stereo Output"}), \
-             mock.patch.object(spec_probes.controls.probes, "run",
-                               side_effect=[initial, occupied]) as run, \
-             mock.patch.object(spec_probes.controls.cfbridge, "AX", SlotAX), \
-             mock.patch.object(spec_probes.controls, "_menu_items",
-                               return_value=(menu, 1, items)), \
-             mock.patch.object(spec_probes.controls.screen, "settle_to_clean",
-                               return_value={"final": {"dirt": []}, "escapes_sent": 0}):
-            record = spec_probes.controls.select_send_stereo("en", 1)
-        self.assertEqual(run.call_count, 2)
-        self.assertNotIn("selected", record)
-        self.assertIn("pre-press", record["cause"])
-        self.assertEqual(pressed, [])
-
-    def test_stereo_send_control_refuses_same_help_replacement_before_press(self):
-        pressed = []
-
-        class SlotAX:
-            def __init__(self, _pid):
-                self.resolutions = iter(("slot-old", "slot-new"))
-
-            def element_at(self, path):
-                return {"element": next(self.resolutions), "status": 0}
-
-            def value(self, element, attribute):
-                return {"status": 0, "value": "Send slot"}
-
-            def perform(self, element, action):
-                pressed.append((element, action))
-                return 0
-
-            def same(self, left, right):
-                return left == right
-
-            def close(self):
-                pass
-
-        reading = {"t": 1.0, "elapsed_s": 0.1, "observation": {"strips": [
-            {"sends": []},
-            {"sends": [{"path": [1, 2], "help": "Send slot",
-                         "description": "Send", "occupied": False}]},
-        ]}}
-        menu = mock.Mock()
-        menu.perform.return_value = 0
-        items = [{"title": "Stereo Output", "enabled": True, "element": "stereo"}]
-        with mock.patch.object(spec_probes.controls.probes, "_single_logic_pid",
-                               return_value={"readable": True, "value": 123}), \
-             mock.patch.object(spec_probes.controls.live_locale, "apple_row",
-                               return_value={"readable": True, "value": "Stereo Output"}), \
-             mock.patch.object(spec_probes.controls.probes, "run", return_value=reading) as run, \
-             mock.patch.object(spec_probes.controls.cfbridge, "AX", SlotAX), \
-             mock.patch.object(spec_probes.controls, "_menu_items",
-                               return_value=(menu, 1, items)), \
-             mock.patch.object(spec_probes.controls.screen, "settle_to_clean",
-                               return_value={"final": {"dirt": []}, "escapes_sent": 0}):
-            record = spec_probes.controls.select_send_stereo("en", 1)
-        self.assertEqual(run.call_count, 2)
-        self.assertNotIn("selected", record)
-        self.assertIn("identity", record["cause"])
-        self.assertEqual(pressed, [])
+                    ax.elements.side_effect = elements
+                    ax.value.side_effect = value
+                    ax.perform.side_effect = press
+                    ax.element_at.side_effect = at
+                    dirt = [{"kind": "menu_open"}] if fault == "dirty" else []
+                    with mock.patch.object(controls.probes, "_single_logic_pid",
+                                           return_value={"readable": True, "value": 123}), \
+                         mock.patch.object(controls.probes, "_labels", return_value=({}, labels)), \
+                         mock.patch.object(controls.live_locale, "apple_row",
+                                           return_value={"readable": True, "value": "Bus" if bus else title}), \
+                         mock.patch.object(controls.cfbridge, "AX", return_value=ax), \
+                         mock.patch.object(controls, "MENU_WAIT_S", 0), \
+                         mock.patch.object(controls.screen, "settle_to_clean",
+                                           return_value={"final": {"dirt": dirt}}) as settle:
+                        record = select("en", 0)
+                    expected = []
+                    if fault in ("clean", "dirty", "opened_timeout", "ambiguous_timeout", "hard_error", "failed_press", "foreign_menu", "swapped_menu", "two_menus", "duplicate", "timeout"):
+                        expected.append(("slot", "AXPress"))
+                        settle.assert_called_once_with(timeout_s=8.0, max_escapes=0, pid=123)
+                    if fault in ("clean", "dirty", "opened_timeout"):
+                        expected.append(("chosen", "AXPress"))
+                        self.assertEqual(record["selected"], title)
+                    self.assertEqual(presses, expected)
+                    ax.close.assert_called_once()
+                    if not expected:
+                        settle.assert_not_called()
+                    if fault in ("clean", "opened_timeout"):
+                        self.assertEqual(record["press"]["status"], -25204 if fault == "opened_timeout" else 0)
+                        self.assertEqual(record["select_status"], 0)
+                        self.assertNotIn("cause", record)
+                    else:
+                        self.assertIn("cause", record)
+                    if fault == "dirty":
+                        self.assertIn("cleanup", record["cause"])
+                    if fault == "duplicate":
+                        self.assertIn("not unique", record["cause"])
+                    if fault in ("fresh_two", "fresh_occupied", "fresh_error", "replaced"):
+                        self.assertEqual(walks, 2)
 
 
 class MixerFixtureGateTests(PinnedRoutingRowsTestCase):

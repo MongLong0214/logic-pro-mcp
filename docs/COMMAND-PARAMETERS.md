@@ -27,12 +27,14 @@ Each command's accepted parameters and the registry's policy words for it. "Clos
 | `normalize` | none | none | closed | mutating | none | none | none | never_automatic | requires_key_binding |
 | `paste` | none | none | closed | mutating | none | none | none | never_automatic | default_install |
 | `quantize` | `grid`: string (1/1, 1/2, 1/4, 1/8, 1/16, 1/32, 1/64, 1/4T, 1/8T, 1/16T), `value`: string (1/1, 1/2, 1/4, 1/8, 1/16, 1/32, 1/64, 1/4T, 1/8T, 1/16T) | `value` or `grid` | closed | mutating | none | none | none | never_automatic | default_install |
+| `read_chords` | none | none | closed | mutating | none | none | readback_required | never_automatic | default_install |
 | `redo` | none | none | closed | mutating | none | none | none | never_automatic | default_install |
 | `rename_region` | `current_name`: string, `name`: string, `start_bar`: integer, `track`: integer | `track`; `start_bar`; `current_name`; `name` | closed | mutating | none | none | readback_required | never_automatic | default_install |
 | `select_all` | none | none | closed | mutating | none | none | none | never_automatic | default_install |
 | `split` | none | none | closed | mutating | none | none | none | never_automatic | default_install |
 | `toggle_step_input` | none | none | closed | mutating | none | none | none | never_automatic | requires_key_binding |
 | `undo` | none | none | closed | mutating | none | none | none | never_automatic | default_install |
+| `write_chord` | `bar`: integer, `bass`: string, `extensions`: array, `quality`: string (major, minor, sus2, sus4, 5, augmented, diminished), `replace_existing`: boolean, `root`: string | `bar`; `root`; `quality` | closed | mutating | none | none | readback_required | never_automatic | default_install |
 
 ## `logic_midi`
 
@@ -127,6 +129,7 @@ Each command's accepted parameters and the registry's policy words for it. "Clos
 | `launch` | none | none | closed | mutating | l1 | none | readback_required | never_automatic | default_install |
 | `new` | none | none | closed | mutating | l1 | none | readback_required | never_automatic | default_install |
 | `open` | `confirmed`: boolean, `path`: scalar | `path` | closed | mutating | l2 | none | readback_required | never_automatic | default_install |
+| `organize_plan` | `overrides`, `snapshot_id`: string | `snapshot_id` | closed | read_only | none | none | none | never_automatic | default_install |
 | `plan_session_repair` | `allow_create_aux`, `allow_replace_send`, `allow_stack_membership_change`, `digest`, `names`, `on_ambiguity`, `plan_id`, `policy`, `snapshot_id` | `plan_id` or `snapshot_id` and `policy` | closed | read_only | none | none | none | never_automatic | default_install |
 | `quit` | `confirmed`: boolean | none | closed | mutating | l3 | none | readback_required | never_automatic | default_install |
 | `save` | none | none | closed | mutating | l1 | none | readback_required | never_automatic | default_install |
@@ -152,7 +155,7 @@ Each command's accepted parameters and the registry's policy words for it. "Clos
 | `saga_status` | `idempotency_key`: string | `idempotency_key` | open | read_only | none | none | none | never_automatic | default_install |
 | `setup_arm_key` | `consent` | none | closed | mutating | none | none | readback_required | never_automatic | default_install |
 | `setup_control_surface` | `consent` | none | closed | mutating | none | none | readback_required | never_automatic | default_install |
-| `setup_midi_key_commands` | `consent`: string (true), `mode`: string (check) | `consent`; `mode` | closed | mutating | none | none | readback_required | never_automatic | default_install |
+| `setup_midi_key_commands` | `consent`: string (true), `mode`: string (check, apply) | `consent`; `mode` | closed | mutating | none | none | readback_required | never_automatic | default_install |
 
 ## `logic_tracks`
 

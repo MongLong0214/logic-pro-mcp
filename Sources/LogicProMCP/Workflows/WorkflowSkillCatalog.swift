@@ -536,7 +536,7 @@ enum WorkflowSkillCatalog {
         "logic_edit": [
             "undo", "redo", "cut", "copy", "paste", "delete", "select_all",
             "split", "join", "quantize", "bounce_in_place", "normalize",
-            "duplicate", "toggle_step_input", "move_to_playhead", "rename_region",
+            "duplicate", "toggle_step_input", "move_to_playhead", "rename_region", "write_chord", "read_chords",
         ],
         "logic_navigate": [
             "goto_bar", "goto_marker", "capture_markers", "create_marker", "delete_marker",
@@ -546,7 +546,7 @@ enum WorkflowSkillCatalog {
             "new", "open", "save", "save_as", "close", "bounce",
             "is_running", "get_regions",
             "export_plan", "export_run", "export_resume",
-            "audit", "cleanup_plan", "inspect_session", "plan_session_repair", "apply_session_repair", "cleanup_apply", "launch", "quit",
+            "audit", "cleanup_plan", "inspect_session", "plan_session_repair", "apply_session_repair", "cleanup_apply", "organize_plan", "launch", "quit",
         ],
         "logic_system": [
             "health", "permissions", "refresh_cache", "export_support_bundle", "help",

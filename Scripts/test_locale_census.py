@@ -563,7 +563,7 @@ def compare_readings():
             if fault == "changed":
                 fresh["census"][0]["title"] = now[1]["title"] = "different"
             pressed.clear()
-            status = nav._drive(args, plan)
+            status = nav._run_navigation_plan(args, plan)
             case(f"navigation compares to the filed reading without another write ({fault})",
                  status == expected and pressed == (["vnode-v1:" + "b" * 64] if expected != 2 else []), (status, pressed))
             status = label.compare("ko-KR", DECLARED, label._labels(), dump=False)
@@ -584,12 +584,12 @@ def compare_readings():
             case("the command names the exact saved record", command.endswith(" --record " + path.stem), command)
         pressed.clear()
         case("a legacy navigation command cannot silently select a later capture",
-             nav._drive(args, plan) == 2 and not pressed)
+             nav._run_navigation_plan(args, plan) == 2 and not pressed)
         case("a legacy menu command refuses an ambiguous recheck",
              label.compare("ko-KR", DECLARED, label._labels(), dump=False) == 2)
         for index, status in enumerate((1, 0)):
             args.record = panels[index].stem
-            case("the selected panel record decides the result", nav._drive(args, plan) == status, args.record)
+            case("the selected panel record decides the result", nav._run_navigation_plan(args, plan) == status, args.record)
             case("the selected menu record decides the result", label.compare(
                 "ko-KR", DECLARED, label._labels(), dump=False, record=menus[index].stem) == status)
         for invalid in ("", "../" + menus[0].stem, "no-such-reading", panels[0].stem):
@@ -602,7 +602,7 @@ def compare_readings():
             pressed.clear()
             if path in panels:
                 args.record = path.stem
-                status = nav._drive(args, plan)
+                status = nav._run_navigation_plan(args, plan)
             else:
                 status = label.compare("ko-KR", DECLARED, label._labels(), dump=False, record=path.stem)
             case("a later matching build cannot stand in for this record", status == 2 and not pressed)
@@ -611,15 +611,15 @@ def compare_readings():
         plan["steps"].append(dict(plan["steps"][0], id="different", surface="system.other", open=[]))
         pressed.clear()
         case("no unrelated opener is needed to recheck a single panel",
-             nav._drive(args, plan) == 0 and len(pressed) == 1)
+             nav._run_navigation_plan(args, plan) == 0 and len(pressed) == 1)
         sibling = dict(plan["steps"][0], id="second-dialog")
         shared = {"steps": [plan["steps"][0], sibling]}
         pressed.clear()
         case("a different action sharing a surface is not part of the selected reading",
-             nav._drive(args, shared) == 0 and len(pressed) == 1, pressed)
+             nav._run_navigation_plan(args, shared) == 0 and len(pressed) == 1, pressed)
         pressed.clear()
         case("a removed opener cannot be replaced by a sibling",
-             nav._drive(args, {"steps": [sibling]}) == 2 and not pressed, pressed)
+             nav._run_navigation_plan(args, {"steps": [sibling]}) == 2 and not pressed, pressed)
 
         # Both dialogs have the same surface. Swapping their titles preserves the union.
         other = [dict(row, step=sibling["id"]) for row in now]
@@ -632,7 +632,7 @@ def compare_readings():
         changed["steps"][1]["open"] = []
         pressed.clear()
         case("a changed action is refused before any dialog opens",
-             nav._drive(args, changed) == 2 and not pressed, pressed)
+             nav._run_navigation_plan(args, changed) == 2 and not pressed, pressed)
         original = now
         for readings, expected in (([original, other], 0), ([other, original], 1)):
             order = iter(readings)
@@ -641,7 +641,7 @@ def compare_readings():
                 now = next(order)
                 return step(*a, **kw)
             nav.run_step = dialog
-            status = nav._drive(args, shared)
+            status = nav._run_navigation_plan(args, shared)
             case("compare strings separately for each saved opener", status == expected, (status, expected))
     finally:
         for key, value in old.items():
