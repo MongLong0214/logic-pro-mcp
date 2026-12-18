@@ -211,6 +211,7 @@ def main():
         ev[r]=dict(held=held,native=bar_rows(P,audio(native/(p['name']+'.wav')),ref,mx,search,trust),
                    offline0=bar_rows(P,P.play(rows0),ref,mx,search,trust),
                    offline1=bar_rows(P,P.play(sounding(new,iv),rel),ref,mx,search,trust))
+        if unchanged(rows0,new,iv,rel,RELEASES[0]):ev[r]['offline1']=ev[r]['native'];info['unchanged']=True  # live = native render
         if PLAN:
             from common import shelf
             q=PLAN[r]
