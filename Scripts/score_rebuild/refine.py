@@ -1,6 +1,7 @@
 """Use supplied MIDI as the performance. Audio can corroborate or trim each event."""
 
 from collections import Counter, defaultdict
+import json
 from dataclasses import replace
 import os
 from pathlib import Path
@@ -34,7 +35,12 @@ def bind(song, source):
     require(len(paths) <= 512, "missing_or_excess_midi")
     exports = tuple(inventory.File(p, digest(p)) for p in paths)
     selected = {}
-    parts = [replace(p, muted=p.clip is not None and p.clip.rms < .001) for p in song.parts]
+    # Audible parts every transcription fallback left empty (stage_midi): muted with reason no_transcribable_notes.
+    # They stay in the song, so D still scores their stems.
+    marker = source.with_name(source.name + "-untranscribable.json")
+    untranscribable = set(json.loads(marker.read_text())["parts"]) if separate and marker.exists() else set()
+    parts = [replace(p, muted=p.clip is not None and (p.name in untranscribable or inventory.silent(p.clip, song.mix)))
+             for p in song.parts]
     pending = []
     by_name = {inventory.normalized(part.name): i for i, part in enumerate(parts)}
     require(len(by_name) == len(parts), "ambiguous_stems")
@@ -84,6 +90,7 @@ def bind(song, source):
         raise MissingMidiParts(missing, skipped)
     require(paths, "missing_or_excess_midi")
     identity = key([song.digest, "refine", separate, [(p.path.name, p.sha) for p in exports]]
+                   + ([sorted(untranscribable)] if untranscribable else [])
                    + (["as-is"] if os.environ.get("LPM_MIDI_ASIS") == "1" else []))
     return replace(
         song,

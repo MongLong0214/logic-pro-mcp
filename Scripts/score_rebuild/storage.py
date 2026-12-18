@@ -155,7 +155,8 @@ class Preferences:
         if isinstance(requested, dict):
             require(isinstance(previous, dict) and previous.keys() == current.keys() == requested.keys()
                     and all(isinstance(previous[k], str) and previous[k] and
-                            current[k] in (previous[k], requested[k]) for k in current),
+                            (current[k] == previous[k] or current[k] in
+                             (requested[k] if isinstance(requested[k], list) else [requested[k]])) for k in current),
                     "settings_changed_externally")
         else:
             require(type(previous) is type(requested) and current in (previous, requested),

@@ -96,7 +96,30 @@ class TestRoundTrip(unittest.TestCase):
                 locales.markers(session)
         session.focus.assert_called_once_with("Intro")
         select.assert_called_once_with(session, ["Intro", "Ending"])
-        session.menu.assert_called_once_with("탐색", "기타", "리전/마키의 선택 범위에 대한 마커 생성")
+        session.menu.assert_called_once_with("탐색", "기타", "리전 선택 범위에 대한 마커 생성")
+
+    def test_marker_menu_falls_back_to_the_earlier_label(self):
+        from Scripts.score_rebuild import locales
+        calls = []
+
+        class S:
+            def menu(self, *path):
+                calls.append(path)
+                if path[-1] == "리전 선택 범위에 대한 마커 생성":
+                    raise RuntimeError("리전 선택 범위에 대한 마커 생성 observed 0")
+
+        locales.menu_any(S(), ("탐색", "기타"), locales.MARKERS_FROM_SELECTION)
+        self.assertEqual(calls[-1], ("탐색", "기타", "리전/마키의 선택 범위에 대한 마커 생성"))
+
+    def test_marker_menu_refuses_when_no_label_exists(self):
+        from Scripts.score_rebuild import locales
+
+        class S:
+            def menu(self, *path):
+                raise RuntimeError(path[-1] + " observed 0")
+
+        with self.assertRaisesRegex(RuntimeError, "observed 0"):
+            locales.menu_any(S(), ("탐색", "기타"), locales.MARKERS_FROM_SELECTION)
 
     @unittest.skipUnless(sys.platform == "darwin", "macOS host adapter")
     def test_render_range_advances_the_end_bar_only_with_exact_readback(self):
