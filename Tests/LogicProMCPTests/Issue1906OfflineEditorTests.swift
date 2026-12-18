@@ -231,7 +231,8 @@ struct Issue1906OfflineEditorTests {
                                                          [.pan(channel: "Inst 1", value: -20)]), session: logic.session())
         #expect(!out.success)
         #expect(out.json["error"] as? String == "readback_mismatch")
-        #expect((out.json["hint"] as? String)?.contains("pan:Inst 1") == true)
+        let hint = try #require(out.json["hint"] as? String)
+        #expect(hint.contains("pan:Inst 1"))
     }
 
     @Test("a live tempo that does not match fails before Logic saves")
@@ -254,7 +255,7 @@ struct Issue1906OfflineEditorTests {
         logic.resave = { bytes in var d = try! LogicProjectData(bytes: bytes); try! d.setMute("Audio 2", false); return d.bytes }
         let out = await OfflineProjectEditor.run(request(src, nil, [.mute(channel: "Audio 2", on: true)]), session: logic.session())
         #expect(!out.success)
-        #expect(out.json["restored_from_backup"] as? Bool == true)
+        #expect(try #require(out.json["restored_from_backup"] as? Bool))
         #expect(try OfflineProjectEditor.load(src).bytes == Self.projectBytes())
         let backup = try #require(out.json["backup"] as? String)
         #expect(FileManager.default.fileExists(atPath: backup))
@@ -268,7 +269,8 @@ struct Issue1906OfflineEditorTests {
         logic.open = ["/Users/someone/Song.logicx"]
         let dst = dir.appendingPathComponent("E.logicx")
         var out = await OfflineProjectEditor.run(request(src, dst, [.pan(channel: "Inst 1", value: 1)]), session: logic.session())
-        #expect(!out.success && out.json["write_attempted"] as? Bool == false)
+        #expect(!out.success)
+        #expect(!(try #require(out.json["write_attempted"] as? Bool)))
         #expect(!FileManager.default.fileExists(atPath: dst.path) && logic.log.isEmpty)
 
         logic.open = []
@@ -314,16 +316,16 @@ struct Issue1906OfflineEditorTests {
             params: ["source": .string(src.path), "destination": .string(dir.appendingPathComponent("E.logicx").path),
                      "edits": .array([.object(["field": .string("pan"), "channel": .string("Inst 1"), "value": .int(3)])])],
             router: router, cache: cache, offlineSession: FakeLogic().session())
-        #expect(refused.isError == true)
+        #expect(try #require(refused.isError))
         let read = await ProjectDispatcher.handle(command: "offline_read", params: ["path": .string(src.path)],
                                                   router: router, cache: cache)
-        #expect(read.isError != true)
+        #expect(!(read.isError ?? false))
         let ok = await ProjectDispatcher.handle(
             command: "offline_edit",
             params: ["source": .string(src.path), "destination": .string(dir.appendingPathComponent("E.logicx").path),
                      "confirmed": .bool(true),
                      "edits": .array([.object(["field": .string("pan"), "channel": .string("Inst 1"), "value": .int(3)])])],
             router: router, cache: cache, offlineSession: FakeLogic().session())
-        #expect(ok.isError != true)
+        #expect(!(ok.isError ?? false))
     }
 }
