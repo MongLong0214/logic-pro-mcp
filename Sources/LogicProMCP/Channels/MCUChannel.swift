@@ -695,8 +695,10 @@ actor MCUChannel: Channel {
 
     // MARK: - Command Implementations
 
-    /// The AX fader reading's match tolerance, the same one the AX rung's own readback uses.
-    static let volumeReadbackTolerance = 0.03
+    /// MCU fader re-sends allowed to land a quantized write on the target raw step, and how far
+    /// off (in raw steps) a landing may be to count as quantization rather than a wrong fader.
+    static let volumeGridCorrectionBudget = 3
+    static let volumeGridCorrectionMaxSteps = 3
 
     private func executeSetVolume(_ params: [String: String]) async -> ChannelResult {
         let operation = "mixer.set_volume"
@@ -737,7 +739,8 @@ actor MCUChannel: Channel {
                 extras: refusalExtras
             ))
         }
-        if abs(before - value) <= Self.volumeReadbackTolerance {
+        let targetStep = AXValueExtractors.logicMixerFaderRawStep(value)
+        if AXValueExtractors.logicMixerFaderRawStep(before) == targetStep {
             var extras = refusalExtras
             extras["observed"] = before
             extras["observed_ax"] = before
@@ -779,19 +782,36 @@ actor MCUChannel: Channel {
             extras["observed_ax_before"] = before
             // The echo says a strip moved; only the target track's own AX fader says it was this
             // track's (#1906). Echo alone is never State A.
+            //
+            // Landed means the same raw step on Logic's own `0...233` grid, the value an AX
+            // write sets and every exact re-read compares. Logic quantizes the 14-bit MCU fader
+            // onto that grid and can land one step short (#1914: sent 173/233, landed 172), so
+            // a fader that settles a step or two off is moved again by the observed error.
             var observedAXRead: Double?
-            for attempt in 0..<Self.stripButtonReadbackPollBudget {
-                observedAXRead = await readVolume(track)
-                if let read = observedAXRead, abs(read - value) <= Self.volumeReadbackTolerance { break }
-                if attempt < Self.stripButtonReadbackPollBudget - 1 {
-                    await self.sleep(.milliseconds(Self.stripButtonReadbackPollMilliseconds))
+            var sendValue = value
+            for correction in 0...Self.volumeGridCorrectionBudget {
+                if correction > 0 {
+                    await self.sendCommand(MCUProtocol.encodeFader(track: strip, value: sendValue))
                 }
+                for attempt in 0..<Self.stripButtonReadbackPollBudget {
+                    observedAXRead = await readVolume(track)
+                    if let read = observedAXRead,
+                       AXValueExtractors.logicMixerFaderRawStep(read) == targetStep { break }
+                    if attempt < Self.stripButtonReadbackPollBudget - 1 {
+                        await self.sleep(.milliseconds(Self.stripButtonReadbackPollMilliseconds))
+                    }
+                }
+                guard let read = observedAXRead else { break }
+                let stepError = targetStep - AXValueExtractors.logicMixerFaderRawStep(read)
+                if stepError == 0 || abs(stepError) > Self.volumeGridCorrectionMaxSteps { break }
+                sendValue = min(max(sendValue + (value - read), 0.0), 1.0)
+                extras["grid_corrections"] = correction + 1
             }
             if let observedAX = observedAXRead {
                 extras["observed"] = observedAX
                 extras["observed_ax"] = observedAX
                 extras["verify_source"] = "ax_readback"
-                if abs(observedAX - value) <= Self.volumeReadbackTolerance {
+                if AXValueExtractors.logicMixerFaderRawStep(observedAX) == targetStep {
                     return .success(HonestContract.encodeStateA(extras: extras))
                 }
                 return .success(HonestContract.encodeStateB(

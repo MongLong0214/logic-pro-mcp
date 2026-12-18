@@ -229,3 +229,65 @@ private actor Counter {
     #expect(try #require(obj["verified"] as? Bool))
     #expect(obj["verification_source"] as? String == "ax_selected_track")
 }
+
+// #1914 batch qualification: Logic quantized an MCU fader write onto its own 0...233 AX grid
+// one raw step short (wanted 173/233 = 0.75789, landed 172/233 = 0.75526) and the 0.03 window
+// called it landed, so the exact restore re-read failed. The fake Logic below lands every MCU
+// fader write one raw step below the AX taper's step for the sent 14-bit value.
+private actor QuantizingFader {
+    var raw: Int
+    init(raw: Int) { self.raw = raw }
+    func apply(_ sent: [[UInt8]], from index: Int) -> Int {
+        for message in sent.dropFirst(index) where (message.first ?? 0) & 0xF0 == 0xE0 && message.count == 3 {
+            let v = Double(Int(message[1]) | (Int(message[2]) << 7)) / 16383.0
+            raw = Int((AXValueExtractors.logicMixerFaderContractToPosition(v) * 233).rounded()) - 1
+        }
+        return sent.count
+    }
+    func set(_ r: Int) { raw = r }
+}
+
+private actor SeenCount { var n = 0; func set(_ v: Int) { n = v } }
+
+@Test func issue1914MCUVolumeConvergesOnLogicsGridInsteadOfAcceptingAStepShort() async throws {
+    let transport = MockMCUTransport()
+    let helper = WriteFollowingAXReadback(sent: { await transport.sentBytes })
+    let base = helper.readback
+    let fader = QuantizingFader(raw: 151)   // 0.6473684 (the #1914 run's value before restore)
+    let seen = SeenCount()
+    let readback = MCUChannel.AXReadback(
+        readVolume: { _ in
+            let sent = await transport.sentBytes
+            await seen.set(await fader.apply(sent, from: await seen.n))
+            return AXValueExtractors.logicMixerFaderPositionToContract(Double(await fader.raw) / 233)
+        },
+        readPan: { _ in nil },
+        readSelectedTrack: base.readSelectedTrack,
+        selectTrack: base.selectTrack
+    )
+    let channel = MCUChannel(transport: transport, cache: StateCache(), axReadback: readback, sleep: { _ in })
+    let wanted = 0.7578947368421053
+
+    let result = await channel.execute(
+        operation: "mixer.set_volume", params: ["index": "0", "volume": String(wanted)]
+    )
+    let obj = decode(result.message)
+    #expect(try #require(obj["verified"] as? Bool))
+    let observed = try #require(obj["observed"] as? Double)
+    #expect(Int((AXValueExtractors.logicMixerFaderContractToPosition(observed) * 233).rounded()) == 173)
+    #expect(abs(observed - wanted) < 1e-9)
+}
+
+@Test func issue1914MCUVolumeAStepOffIsNotAlreadyAtTarget() async throws {
+    // 0.7552 is inside the old 0.03 window around 0.7579 but is a different Logic volume.
+    let transport = MockMCUTransport()
+    let readback = MCUChannel.AXReadback(readVolume: { _ in 0.7552631578947369 }, readPan: { _ in nil })
+    let channel = MCUChannel(transport: transport, cache: StateCache(), axReadback: readback)
+
+    let result = await channel.execute(
+        operation: "mixer.set_volume", params: ["index": "0", "volume": "0.7578947368421053"]
+    )
+    // Before #1914 this answered State A "already at target" without sending; now it must try
+    // to write (and here refuses, because no selection reader can bind the strip).
+    #expect(!result.isSuccess)
+}
