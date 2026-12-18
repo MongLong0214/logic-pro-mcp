@@ -129,6 +129,8 @@ actor OSCChannel: Channel {
     /// Inverse presses of every selection / focus / parameter-page move this operation made,
     /// in order, so a refusal can walk Logic back to where it was.
     private var undo: [(page: Int, address: String, echo: String)] = []
+    /// A step that had to move went unanswered: where Logic's selection is cannot be proved.
+    private var navigationUnproved = false
     /// Sequence number when the current operation started: a no-op is only read from after it.
     private var operationStart: UInt64 = 0
     private var closestReading: String?
@@ -166,6 +168,7 @@ actor OSCChannel: Channel {
 
     func execute(operation: String, params: [String: String]) async -> ChannelResult {
         undo = []
+        navigationUnproved = false
         operationStart = await link.sequence()
         focusMark = operationStart
         let result: ChannelResult
@@ -175,10 +178,10 @@ actor OSCChannel: Channel {
         case "plugin.set_bypass_verified": result = await setBypass(params)
         default: return refuse(operation, "OSC does not carry \(operation)")
         }
-        guard !result.isSuccess, !undo.isEmpty else { return result }
+        guard !result.isSuccess, !undo.isEmpty || navigationUnproved else { return result }
         // Anything but success hands Logic back as it was found: selection, plug-in focus and
         // parameter page. The report says whether that was proved.
-        let restored = await walkBack()
+        let restored = await walkBack() && !navigationUnproved
         guard restored else {
             // Logic may be left on another track, plug-in or page: nothing else may act on it.
             return .error(HonestContract.encodeStateC(error: .readbackUnavailable,
@@ -527,14 +530,22 @@ actor OSCChannel: Channel {
         if let currentNumber, wantedNumber < currentNumber { directions.reverse() }
         for (direction, inverse) in directions {
             var moved = 0
-            while moved < headers.count {
-                guard let stepMark = await press(direction, onPage: 3, waitingFor: "/3/track#", readOnPage: 3) else { break }
+            // With the current position known, the headers say how many steps this direction has:
+            // inside that range every step moves, so a late echo is slowness, never the list's end.
+            let room = currentNumber.map { direction == "/3/track+" ? headers.count - $0 : $0 - 1 }
+            while moved < (room ?? headers.count) {
+                let mustMove = room != nil
+                guard let stepMark = await press(direction, onPage: 3, waitingFor: "/3/track#", readOnPage: 3,
+                                                 mustMove: mustMove) else {
+                    if mustMove { navigationUnproved = true; return nil }
+                    break
+                }
                 moved += 1
                 undo.append((3, inverse, "/3/track#"))
                 if await landed(since: stepMark) { return (name, wantedNumber) }
             }
             for _ in 0..<moved {
-                _ = await press(inverse, onPage: 3, waitingFor: "/3/track#", readOnPage: 3)
+                _ = await press(inverse, onPage: 3, waitingFor: "/3/track#", readOnPage: 3, mustMove: true)
                 undo.removeLast()
             }
         }
@@ -738,13 +749,24 @@ actor OSCChannel: Channel {
     /// Presses `address` on `onPage`, waits for Logic's echo of `waitingFor` (sent after the press)
     /// on `readOnPage` and then for a quiet window. Returns the press's sequence mark, or nil when
     /// Logic did not answer.
-    private func press(_ address: String, onPage: Int, waitingFor: String, readOnPage: Int) async -> UInt64? {
+    /// `mustMove`: the press is known to change what Logic shows, so a missing echo can only be a
+    /// slow one and is waited for longer instead of being read as "nothing happened".
+    private func press(_ address: String, onPage: Int, waitingFor: String, readOnPage: Int,
+                       mustMove: Bool = false) async -> UInt64? {
         await showPage(onPage)
         let mark = await link.sequence()
         _ = await link.send(address, [.float(1)])
         if onPage != readOnPage { await showPage(readOnPage) }
         let pressedAt = Date()
-        guard await link.echo(waitingFor, after: mark, timeoutMs: host.echoTimeoutMs) != nil else { return nil }
+        let echoWait = mustMove ? host.echoTimeoutMs * 4 + host.latencyBoundMs : host.echoTimeoutMs
+        guard await link.echo(waitingFor, after: mark, timeoutMs: echoWait) != nil else { return nil }
+        if waitingFor == "/3/track#" {
+            // A step lands as two datagrams: track# first, the name later. Adjacent names differ
+            // (names are unique), so every step resends the name; the step is complete only when
+            // its own name has arrived, never the previous step's late one.
+            guard await link.echo("/3/trackname", after: mark, timeoutMs: echoWait + host.latencyBoundMs) != nil
+            else { return nil }
+        }
         let remaining = Double(host.latencyBoundMs) - Date().timeIntervalSince(pressedAt) * 1_000
         if remaining > 0 { await link.pause(milliseconds: Int(remaining)) }
         await quiet(after: mark)

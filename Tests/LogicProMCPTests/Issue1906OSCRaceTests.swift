@@ -57,6 +57,10 @@ actor DelayedLogicSurface: OSCSurfaceLink {
     static func percent(_ norm: Double) -> String { String(Int((norm * 100).rounded())) }
 
     func setDelays(_ value: Delays) { delays = value }
+    /// Waits until Logic's datagram for `address` has landed (fixed sleeps race under load).
+    func waitLanded(_ address: String) async {
+        for _ in 0..<2_000 where cache[address] == nil { try? await Task.sleep(nanoseconds: 1_000_000) }
+    }
     func setAutomation(_ norm: Double?) { automationNorm = norm }
     func headerNames() -> [Int: String] { Dictionary(uniqueKeysWithValues: tracks.enumerated().map { ($0, $1) }) }
     func selectedTrack() -> Int { selected }
@@ -226,7 +230,8 @@ struct Issue1906OSCRaceTests {
         // Logic's state as the surface last saw it, then names that trail track# by half a step:
         // when step k+1's track# lands, the name that has just landed is step k's.
         _ = await fake.send("/3", [])
-        try? await Task.sleep(nanoseconds: 50_000_000)
+        await fake.waitLanded("/3/trackname")
+        await fake.waitLanded(OSCChannel.insertBypassAddress(slot: 11))
         var delays = DelayedLogicSurface.Delays()
         delays.trackNumberMs = 50
         delays.trackNameMs = 100
@@ -234,12 +239,10 @@ struct Issue1906OSCRaceTests {
         let result = await channel.execute(operation: "plugin.set_bypass_verified", params: ["slot": "0", "bypassed": "true"])
         // The defect under review: Keys must never be bypassed in Vox's place.
         #expect(await !fake.isBypassed(track: 3, slot: 0), "Keys was bypassed instead of Vox")
-        // Intended: Vox is found and bypassed. Today the walk refuses instead (handed over, see #1911).
-        let voxBypassed = await fake.isBypassed(track: 2, slot: 0)
-        withKnownIssue("selection walk refuses under 50/100 ms track#/name delays instead of finding Vox") {
-            #expect(result.isSuccess, "\(result.message)")
-            #expect(voxBypassed)
-        }
+                let steps = await fake.sends("/3/track")
+        #expect(result.isSuccess, "\(result.message) steps=\(steps)")
+        #expect(await fake.isBypassed(track: 2, slot: 0), "Vox was not bypassed")
+        #expect(await fake.selectedTrack() == 2)
     }
 
     @Test("MAJOR 3: an echo that lands during a later write is not that write's reading")
@@ -370,7 +373,7 @@ struct Issue1906OSCRaceTests {
         let target = DelayedLogicSurface.hz(0.5)
         // A fresh channel: Logic already sent this value to the surface earlier, so it is cached but not resent.
         _ = await fake.send("/4", [])
-        try? await Task.sleep(nanoseconds: 50_000_000)
+        await fake.waitLanded("/4/lofrqval")
         let before = await fake.sends("/4/lofrq").count
         let result = await raceChannel(fake, echoTimeoutMs: 150)
             .execute(operation: "plugin.set_eq_band_verified", params: raceEQParams(track: 0, value: Double(target)!))
@@ -418,5 +421,33 @@ struct Issue1906OSCRaceTests {
         ports.current = [2222]   // Logic re-bound from a new port
         surface.ingest(packet, from: "192.0.2.1", port: 2222)
         #expect(await surface.latest("/1/bar")?.arguments == [.string("5")])
+    }
+}
+
+@Suite("#1906 P0 — a Mixer strip reference survives Logic rebuilding the Mixer")
+struct Issue1906MixerRebindTests {
+    let doc = "file:///Users/x/run.logicx/"
+
+    @Test("the same document, position and unique name re-find the live strip")
+    func relocatesRebuiltStrip() {
+        #expect(AXMixerStripBinding.relocatedIndex(heldDocument: doc, liveDocument: doc,
+            liveNames: ["OSC Alpha", "OSC Beta", "Stereo Out"], index: 0, name: "OSC Alpha") == 0)
+    }
+
+    @Test("anything that does not prove the same strip refuses")
+    func refusesUnproved() {
+        let names: [String?] = ["OSC Alpha", "OSC Beta"]
+        #expect(AXMixerStripBinding.relocatedIndex(heldDocument: doc, liveDocument: "file:///Users/x/other.logicx/",
+            liveNames: names, index: 0, name: "OSC Alpha") == nil, "another document")
+        #expect(AXMixerStripBinding.relocatedIndex(heldDocument: doc, liveDocument: doc,
+            liveNames: ["OSC Beta", "OSC Alpha"], index: 0, name: "OSC Alpha") == nil, "moved strip")
+        #expect(AXMixerStripBinding.relocatedIndex(heldDocument: doc, liveDocument: doc,
+            liveNames: ["OSC Alpha", "OSC Alpha"], index: 0, name: "OSC Alpha") == nil, "duplicate name")
+        #expect(AXMixerStripBinding.relocatedIndex(heldDocument: doc, liveDocument: doc,
+            liveNames: ["OSC Alpha", nil], index: 0, name: "OSC Alpha") == nil, "unread name")
+        #expect(AXMixerStripBinding.relocatedIndex(heldDocument: doc, liveDocument: doc,
+            liveNames: names, index: 5, name: "OSC Alpha") == nil, "position gone")
+        #expect(AXMixerStripBinding.relocatedIndex(heldDocument: doc, liveDocument: doc,
+            liveNames: ["", "OSC Beta"], index: 0, name: "") == nil, "empty name")
     }
 }

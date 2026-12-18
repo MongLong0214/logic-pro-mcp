@@ -540,11 +540,18 @@ struct PluginsDispatcher: OperationTraceDispatching {
                     acceptedKinds: [.mixerStrip]) {
                 case .failure(let result): return result
                 case .success(let resolved):
-                    guard let physical = resolved.binding?.physicalMixerStrip, let reference = resolved.reference else {
+                    guard let held = resolved.binding?.physicalMixerStrip, let reference = resolved.reference,
+                          let descriptor = resolved.binding?.descriptor else {
                         return TargetRefResolver.staleTargetReferenceResult(params["target_ref"]?.stringValue, operation: operation)
                     }
                     resolvedReference = reference
                     resolvedFingerprint = resolved.binding?.observedFingerprint
+                    // Logic rebuilds the Mixer's elements (an editor opening, a redraw); the strip is
+                    // re-found live here so nobody has to show the Mixer again for the reference to work.
+                    guard let physical = held.refreshed(index: descriptor.trackIndex, name: descriptor.trackName,
+                                                        runtime: .production) else {
+                        return TargetRefResolver.staleTargetReferenceResult(params["target_ref"]?.stringValue, operation: operation)
+                    }
                     return await withWriteBoundaryArmed(traceID) {
                         await AXMixerStripBinding.$current.withValue(physical) {
                             await routedTextResult(router, operation: "plugin.set_bypass_verified",
