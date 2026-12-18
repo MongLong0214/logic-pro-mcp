@@ -72,6 +72,19 @@ class ConformTests(unittest.TestCase):
         self.assertEqual([r[2] for r in conform.fold(score, rows, "strings", high, count)], [100, 100])
         self.assertEqual(count["octave_folded"], 0)
 
+    def test_harmonic_cleanup_deletes_only_explained_partials_without_own_onset(self):
+        import numpy as np
+        from collections import Counter
+
+        rows = [(0, 1920, 80, 80), (0, 1920, 99, 60), (960, 1920, 100, 60)]  # 99 = 3rd harmonic of 80 (-2 cents)
+        score, _ = _score("strings", rows)
+        t = np.arange(22050 * 2) / 22050
+        stem = np.sin(2 * np.pi * 830.6 * t)  # only the in-range fundamental sounds
+        count = Counter()
+        out = conform.harmonics(score, rows, "strings", stem, count)
+        self.assertEqual([r[2] for r in out], [80, 100])  # 100 has no in-range partner: kept
+        self.assertEqual(count["harmonic_deleted"], 1)
+
 
 if __name__ == "__main__":
     unittest.main()

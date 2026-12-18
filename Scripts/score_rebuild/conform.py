@@ -13,7 +13,10 @@ fail and only as far as the band needs, in this order, re-checking after each st
              grid, so the finest passing grid is the smallest quantisation that makes the part look edited.
   durations  modal_pattern_share below p1: snap note lengths on the same grid ladder.
   duplicates dup_onsets (hard rule): same pitch and tick merged into one note (louder velocity, longer end).
-  range      out_of_range_share above p99: a note outside the family's pitch range moves one octave toward it only
+  harmonics  out_of_range_share above p99, first: an out-of-range note is deleted as a transcription harmonic
+             only if a sounding in-range note's f0 explains it (note_freq = k*f0, k = 2..5, within 35 cents) and
+             the stem shows no independent onset at its pitch (see harmonic_onset).
+  range      out_of_range_share above p99, then: a note outside the family's pitch range moves one octave toward it only
              when the stem's energy at the folded pitch's fundamental over the note's window is >= the energy at the
              original pitch's fundamental (evidence-based octave fold; a transcription octave error, not a clamp).
 Families come from the part role (same map as the note-fit stage). Every edit is counted per line.
@@ -24,6 +27,8 @@ import importlib.util
 import json
 from pathlib import Path
 import tempfile
+
+import numpy as np
 
 from .beat import PPQ
 from .midi import smf
@@ -193,6 +198,52 @@ def fold(score, rows, fam, stem, count):
     return out
 
 
+CENTS = 35
+RISE_DB = 3.  # an onset at a pitch = its STFT bin gains at least a doubling of power across the note start
+
+
+def harmonic_onset(spec, rate, hop, t, key, floor_db):
+    """True if the stem's energy at `key` rises at time t (>= RISE_DB) to a level at or above floor_db."""
+    df = rate / (2 * (spec.shape[1] - 1))
+    b = round(440 * 2 ** ((key - 69) / 12) / df)
+    if b >= spec.shape[1]:
+        return False
+    f = int(t * rate / hop)
+    pre = spec[max(0, f - 3):max(1, f - 1), b] ** 2
+    post = spec[f:f + 3, b] ** 2
+    if not len(post):
+        return False
+    hi, lo = 10 * np.log10(post.max() + 1e-20), 10 * np.log10(pre.min() + 1e-20) if len(pre) else -200.
+    return hi - lo >= RISE_DB and hi >= floor_db
+
+
+def harmonics(score, rows, fam, stem, count, floor_db=-80.):
+    """Delete out-of-range notes that are partials of a sounding in-range note and have no onset of their own."""
+    if stem is None:
+        return rows
+    from scipy.signal import stft
+    lo, hi = _check()[1]["pitch_range"][fam]
+    rate, hop = 22050, 512
+    _, _, z = stft(stem, rate, nperseg=4096, noverlap=4096 - hop)
+    spec = abs(z).T / 4096
+    keep = []
+    for a, b, k, v in rows:
+        if lo <= k <= hi:
+            keep.append((a, b, k, v))
+            continue
+        partner = [r for r in rows if lo <= r[2] <= hi and r[0] < b and r[1] > a and r[2] < k
+                   and any(abs(k - r[2] - 12 * np.log2(m)) * 100 <= CENTS for m in range(2, 6))]
+        t = score.clock.seconds(a)
+        # A partner starting with this note explains any rise at this pitch, so only a later onset is independent.
+        own = all(abs(score.clock.seconds(r[0]) - t) > .06 for r in partner) and \
+            harmonic_onset(spec, rate, hop, t, k, floor_db)
+        if partner and not own:
+            count["harmonic_deleted"] += 1
+            continue
+        keep.append((a, b, k, v))
+    return keep
+
+
 def line(score, item, stem=None):
     """Return (line, record). The line is the same object when it already passes."""
     fam, _, before = check(score, item)
@@ -221,6 +272,9 @@ def line(score, item, stem=None):
                 break
         rows = trial
         count.update(c)
+        now = fails(rows)
+    if _failing(now, ("out_of_range_share",)):
+        rows = harmonics(score, rows, fam, stem() if stem else None, count)
         now = fails(rows)
     if _failing(now, ("out_of_range_share",)):
         rows = _clean(fold(score, rows, fam, stem() if stem else None, count), count)
