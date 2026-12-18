@@ -241,6 +241,32 @@ class DriverTests(unittest.TestCase):
                 self.job.menu("new", window=50)
             self.job.press.assert_not_called()
 
+    def test_disabled_item_with_open_editor_is_settled_with_return(self):
+        _, attrs, leaf = self.command_fixture("new")
+        attrs[leaf]["Enabled"] = 0
+        keys = []
+        job = self.job
+        job.editing = Mock(side_effect=[True])
+        job.flag = Mock(side_effect=lambda e, k="Value": bool(keys) if (e, k) == (leaf, "Enabled") else job.value(e, k))
+        job.send_key_code = Mock(side_effect=keys.append)
+        with patch.object(live.time, "sleep"):
+            job.menu("new", window=50)
+        self.assertEqual(keys, [36])
+        job.press.assert_called_once_with(leaf)
+
+    def test_disabled_item_without_editor_sends_no_keys(self):
+        _, attrs, leaf = self.command_fixture("new")
+        attrs[leaf]["Enabled"] = 0
+        job = self.job
+        job.editing = Mock(return_value=False)
+        job.send_key_code = Mock()
+        job.flag = Mock(side_effect=lambda e, k="Value": 0 if (e, k) == (leaf, "Enabled") else job.value(e, k))
+        with patch.object(live.time, "sleep"), patch.object(live.time, "monotonic", side_effect=[0, 10]), \
+                self.assertRaisesRegex(TimeoutError, "menu not ready"):
+            job.menu("new", window=50)
+        job.send_key_code.assert_not_called()
+        job.press.assert_not_called()
+
     def test_command_selectors_and_complete_shared_paths(self):
         self.assertEqual(len(live.COMMANDS), 10)
         for name, spec in live.COMMANDS.items():
@@ -262,6 +288,7 @@ class DriverTests(unittest.TestCase):
                 self.job.press.assert_not_called()
 
     def test_command_wait_refuses_missing_disabled_and_wrong_scope(self):
+        self.job.editing = Mock(return_value=False)
         for name in live.COMMANDS:
             for reason in ("missing", "disabled"):
                 tree, attrs, leaf = self.command_fixture(name)

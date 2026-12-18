@@ -496,6 +496,7 @@ class Host:
         check(not select or window, "selection requires Tracks")
 
         reason = "not observed"
+        settled = []
 
         def ready():
             nonlocal reason
@@ -506,6 +507,9 @@ class Host:
                 reason = "Tracks focus unavailable"
                 return None
             command = self.command_item(path, selector, spec["bar"])
+            if command and not self.flag(command, "Enabled") and not settled:
+                settled.append(True)
+                self.settle(command)
             if not command or not self.flag(command, "Enabled"):
                 reason = "selector missing" if not command else "selector disabled"
                 return None
@@ -532,6 +536,38 @@ class Host:
                 state = {"unavailable": type(diagnostic).__name__}
             raise TimeoutError(f"{error} ({reason}) {json.dumps(state)}") from error
         self.press(command)
+
+    def editing(self):
+        """True when focus is an inline text editor, or unreadable (an open
+        rename field reads that way)."""
+        status, focus = self.ax.copy(self.ax.app, "AXFocusedUIElement")
+        if status != 0 or not focus:
+            return True
+        role = self.ax.value(focus, "AXRole")
+        return role["status"] != 0 or role["value"] in ("AXTextField", "AXTextArea")
+
+    def send_key_code(self, code):
+        script = ('tell application "System Events" to tell process "Logic Pro"\n'
+                  f' if unix id is not {self.host.processIdentifier()} then error "process changed"\n'
+                  ' if not frontmost then error "focus lost"\n'
+                  f' key code {code}\nend tell')
+        subprocess.run(["osascript", "-e", script], check=True, timeout=6)
+
+    def settle(self, item, timeout=3.0):
+        """An open inline editor (e.g. the rename field after creating a
+        marker) disables every project-level File command. Commit it with
+        Return, cancel with Escape only if still editing, then poll the item."""
+        for code in (36, 53):
+            if not self.editing():
+                return
+            self.send_key_code(code)
+            end = time.monotonic() + timeout
+            while True:
+                if self.flag(item, "Enabled"):
+                    return
+                if time.monotonic() >= end:
+                    break
+                time.sleep(0.1)
 
     def popup(self, w, popup, value, *, bound=False):
         require_target = self.modal_owner if bound else self.current
