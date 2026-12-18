@@ -58,8 +58,8 @@ def main():
         except Exception as e:fail(str(e))
         if man['banks']!=bank_hashes(folder):fail('bank snapshot differs from live banks')
     r=exclusive.competing_now()
-    import lane_wait
-    if not r.get('readable') or lane_wait.live(r):fail('competing '+', '.join(f"{x.get('kind','?').replace(' ','_')} pid {x.get('pid')}" for x in lane_wait.live(r)) if r.get('readable') else 'ps unreadable')
+    # Any test bundle or server waits OUTSIDE the lock: exclusive.claim() inside the lock refuses them all (CTO 12-18).
+    if not r.get('readable') or r.get('value'):fail('competing '+', '.join(f"{x.get('kind','?').replace(' ','_')} pid {x.get('pid')}" for x in r.get('value') or []) if r.get('readable') else 'ps unreadable')
     # Windows/documents/foreground are not checked here: logic-run.sh cleans leftovers when it acquires the lock (owner grant 12-18).
     # READ-ONLY: report leftovers, never move them (cleanup runs inside the lock, own attempts only: front.py lease).
     if folder is not None:
