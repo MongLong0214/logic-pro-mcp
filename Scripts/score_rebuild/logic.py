@@ -1462,7 +1462,9 @@ class Session(UI):
                 mode == "render" and all(isinstance(z, str) and z for z in actual.values()),
                 "output not readable",
             )
-            self.output = self.preferences.remember("output", actual, required)
+            # The bit depth is chosen per bounce (24-bit, or float for bounces that may clip); both are ours, so the
+            # journal records the allowed set, not one op's choice (22:29 settings_version_changed between ops).
+            self.output = self.preferences.remember("output", actual, dict(required, **{"812": sorted(DEPTHS)}))
             self.log("bounce before", actual)
         want = required if mode == "render" else self.output
         for k, val in want.items():

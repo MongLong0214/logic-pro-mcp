@@ -171,5 +171,24 @@ class Popup(unittest.TestCase):
             logic.UI.popup(ui, "w", "popup", "32비트 부동소수")
         self.assertEqual(calls, ["press popup", "press popup"])
 
+
+
+class OutputJournal(unittest.TestCase):
+    """22:29: a float-depth op's journal refused the next 24-bit op (settings_version_changed); depth is a set now."""
+
+    def test_either_depth_reuses_the_journal(self):
+        import tempfile
+        from pathlib import Path
+        from Scripts.score_rebuild import storage
+        with tempfile.TemporaryDirectory() as d:
+            prefs = storage.Preferences(Path(d).resolve())
+            before = {"812": "24비트", "295": "자동"}
+            want = {"812": sorted(logic.DEPTHS), "295": "오프라인"}
+            self.assertEqual(prefs.remember("output", before, want), before)
+            left = {"812": "32비트 부동소수", "295": "오프라인"}  # an aborted float op left its settings behind
+            self.assertEqual(prefs.remember("output", left, want), before)
+            with self.assertRaises(storage.Refuse):
+                prefs.remember("output", {"812": "16비트", "295": "자동"}, want)
+
 if __name__ == '__main__':
     unittest.main()
