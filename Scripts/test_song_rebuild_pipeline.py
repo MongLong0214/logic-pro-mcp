@@ -319,6 +319,15 @@ class MasterBus(unittest.TestCase):
         self.assertEqual(common.gr_stats(pre, post, 44100)['failures'], [])
 
 
+class LaneEnv(unittest.TestCase):
+    def test_live_ops_carry_the_logic_run_label_check_owner_compares(self):
+        import live_op
+        self.assertEqual(live_op.live_env({})['LPM_LOGIC_LANE'], live_op.LANE)
+        r = subprocess.run([sys.executable, '-B', str(PIPE / 'ownercheck.py')], capture_output=True, text=True,
+                           env=dict(os.environ, PYTHONPATH=PATH), cwd=ROOT)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+
+
 class NoteFit(unittest.TestCase):
     def test_stats_is_the_same_score_as_common_aggregate(self):
         import stage_notefit as S

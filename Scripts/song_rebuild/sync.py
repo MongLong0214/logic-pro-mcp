@@ -44,6 +44,7 @@ FILES = [
     ('pipeline', 'lane_wait.py', 'lane_wait.py', []),
     ('pipeline', 'owner_away.py', 'owner_away.py', []),
     ('pipeline', 'snapshot.py', 'snapshot.py', []),
+    ('pipeline', 'ownercheck.py', 'ownercheck.py', []),
     ('pipeline', 'templates_live.py', 'templates_live.py', []),
     ('pipeline', 'live_op.py', 'live_op.py', [
         (r"LOG=Path\.home\(\)/'[^']*/logic-run\.log'", "LOG=Path(os.environ.get('LPM_COORD_DIR','.'))/'logic-run.log'"),

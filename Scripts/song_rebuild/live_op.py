@@ -6,6 +6,9 @@ run(op, argv, folder=None) -> (returncode, stdout)."""
 import os,sys,re,subprocess,time,py_compile
 from pathlib import Path
 LOG=Path(os.environ.get('LPM_COORD_DIR','.'))/'logic-run.log'
+LANE='lane-1749'  # logic-run label; score_rebuild.unattended.check_owner compares it with LPM_LOGIC_LANE
+def live_env(env=None):
+    env=dict(env or os.environ);env['LPM_LOGIC_LANE']=LANE;return env
 REFUSALS=('live_lane_busy','host_busy','idle deadline','input resumed','pre-existing window','system foreground unavailable','Logic lost focus','settings_changed','owner_active')
 def note(result,op):
     with open(LOG,'a') as f:f.write(time.strftime('%m-%d %H:%M:%S')+f' [lane-1749 cause] {result} {op}\n')
@@ -29,11 +32,11 @@ def run(op,argv,folder=None,env=None):
         except Exception as e:why='bank_snapshot: '+str(e)[:80]
     if why:note('refused:'+why+' (precheck, no lock)',op);return 99,why
     if os.environ.get('LPM_FAKE_HOST')=='1':
-        r=subprocess.run(list(map(str,argv)),env=env or os.environ,stdout=subprocess.PIPE,stderr=subprocess.STDOUT,text=True)
+        r=subprocess.run(list(map(str,argv)),env=live_env(env),stdout=subprocess.PIPE,stderr=subprocess.STDOUT,text=True)
         return r.returncode,r.stdout
-    a=[*os.environ.get('LPM_HEAVY','').split(),os.environ['LPM_LOGIC_RUN'],'lane-1749','normal','--',*map(str,argv)]
+    a=[*os.environ.get('LPM_HEAVY','').split(),os.environ['LPM_LOGIC_RUN'],LANE,'normal','--',*map(str,argv)]
     print('$',*a,flush=True)
-    env=dict(env or os.environ);env['LOGIC_RUN_PRECHECK']=' '.join([sys.executable,'-B',str(Path(__file__).resolve().parent/'precheck.py'),*([str(folder)] if folder else []),*[str(x) for x in argv if str(x).endswith(('.py','.json'))]])
+    env=live_env(env);env['LOGIC_RUN_PRECHECK']=' '.join([sys.executable,'-B',str(Path(__file__).resolve().parent/'precheck.py'),*([str(folder)] if folder else []),*[str(x) for x in argv if str(x).endswith(('.py','.json'))]])
     r=subprocess.run(a,env=env,stdout=subprocess.PIPE,stderr=subprocess.STDOUT,text=True);print(r.stdout,end='',flush=True)
     if r.returncode==0:note('ok',op)
     else:

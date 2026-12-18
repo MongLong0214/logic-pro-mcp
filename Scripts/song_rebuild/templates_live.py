@@ -66,6 +66,10 @@ def read_score(f):
         return _cache['T']
     return s
 u.read_score=read_score
+if _r.get('depth') or BASE is not None:  # baseline bounces as 32-bit float (CTO DEC 1749.master.flow: same format as pre-master runs)
+    from Scripts.score_rebuild import logic as _lg
+    _b=_lg.Session.bounce;_d=_r.get('depth','32비트 부동소수')
+    _lg.Session.bounce=lambda self,name,mode='render',depth=None:_b(self,name,mode,depth or _d)
 # The session checks that the stored Arrangement.mid equals midi.smf(score); for the template score compare against its own SMF.
 _smf=midi.smf
 def smf(score,*a,**k):

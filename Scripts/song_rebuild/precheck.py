@@ -16,6 +16,8 @@ def fail(why):print('not-ready: '+' '.join(str(why).split())[:160],flush=True);s
 def main():
     args=sys.argv[1:];folder=next((Path(a) for a in args if Path(a).is_dir()),None)
     stamp=P/'.selfcheck-ok'
+    import live_op
+    if os.environ.get('LPM_LOGIC_LANE')!=live_op.LANE:fail(f"LPM_LOGIC_LANE={os.environ.get('LPM_LOGIC_LANE')!r} != logic-run label {live_op.LANE}")
     if not stamp.exists() or stamp.read_text().strip()!=code_hash():fail('unit tests not passed for current code (run selfcheck.sh)')
     for a in args:
         if a.endswith('.py'):py_compile.compile(a,doraise=True)
@@ -57,16 +59,7 @@ def main():
         if man['banks']!=bank_hashes(folder):fail('bank snapshot differs from live banks')
     r=exclusive.competing_now()
     if not r.get('readable') or r.get('value'):fail('competing '+', '.join(f"{x.get('kind','?').replace(' ','_')} pid {x.get('pid')}" for x in r.get('value') or []) if r.get('readable') else 'ps unreadable')
-    from AppKit import NSRunningApplication
-    apps=NSRunningApplication.runningApplicationsWithBundleIdentifier_('com.apple.logic10')
-    if len(apps)!=1:fail('logic_not_running')
-    if apps[0].isTerminated() or not apps[0].isFinishedLaunching():fail('logic_launching')
-    if not logic.available():fail('system foreground unavailable (UNC/consent dialog or disallowed front app)')
-    try:
-        n=subprocess.run(['osascript','-e','tell application "System Events" to count windows of process "Logic Pro"'],capture_output=True,text=True,timeout=8)
-    except subprocess.TimeoutExpired:fail('logic_unresponsive (AX count timed out)')
-    if n.returncode!=0:fail('ax_unavailable '+n.stderr.strip()[:80])
-    if n.stdout.strip() not in ('0',''):fail('Logic windows open (documents or dialogs): '+n.stdout.strip())
+    # Windows/documents/foreground are not checked here: logic-run.sh cleans leftovers when it acquires the lock (owner grant 12-18).
     # READ-ONLY: report leftovers, never move them (cleanup runs inside the lock, own attempts only: front.py lease).
     if folder is not None:
         for kind in ('arrangement','edits'):
