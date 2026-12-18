@@ -276,6 +276,7 @@ class UI:
                 [cv, ctypes.c_float, ctypes.c_float, ctypes.POINTER(cv)],
             ),
             ("AXUIElementCreateSystemWide", cv, []),
+            ("AXUIElementPerformAction", ctypes.c_int, [cv, cv]),
         ]:
             f = getattr(ax.ax, func)
             f.restype = rest
@@ -482,6 +483,27 @@ class UI:
             self.ax.cf.CFRelease(attr)
         time.sleep(0.17)
 
+    def press(self, w, e):
+        # Press the resolved element itself. A coordinate click hit-tests the screen, so a transparent
+        # system layer (Notification Center, 2026-12-18) can refuse it although Logic's control is visible.
+        self.at(w)
+        self.active()
+        action = axb.cfstring("AXPress")
+        try:
+            rc = self.ax.ax.AXUIElementPerformAction(e, action)
+            ensure(rc == 0, f"press {self.desc(e)} {rc}")
+        finally:
+            self.ax.cf.CFRelease(action)
+        time.sleep(0.28)
+
+    def raise_window(self, w):
+        # Other apps' maximized windows (owner Chrome, Aside) sat above Logic on 2026-12-18; raise ours first.
+        action = axb.cfstring("AXRaise")
+        try:
+            self.ax.ax.AXUIElementPerformAction(w, action)
+        finally:
+            self.ax.cf.CFRelease(action)
+
     def click(self, w, e):
         self.at(w)
         a = self.v(e, "Position")
@@ -493,6 +515,7 @@ class UI:
         def verify():
             self.at(w)
             self.active()
+            self.raise_window(w)
             for root in [self.ax.app, desktop]:
                 hit = ctypes.c_void_p()
                 try:
@@ -1007,7 +1030,7 @@ class Session(UI):
     def focus(self, lane):
         row, reg = self.mapping()[lane]
         w = self.project()
-        self.click(w, self.get(row, "RadioButton", "포커스 있음"))
+        self.press(w, self.get(row, "RadioButton", "포커스 있음"))
         row, reg = self.mapping()[lane]
         ensure(self.v(self.get(row, "RadioButton", "포커스 있음"), "Value") == 1, "focus " + lane)
         for name, (r, e) in self.mapping().items():
