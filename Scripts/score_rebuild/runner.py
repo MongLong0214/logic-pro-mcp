@@ -377,7 +377,7 @@ def prepare(song, folder, freeze, emit=lambda *_: None):
     put_json(folder / "settings.json", freeze)
     target = inventory.freeze_accompaniment(song, folder) if song.supplied else None
     original, report = transcribe.write(song, folder / "Transcription", key(freeze), emit)
-    score, a7 = conform.conform(dynamics(song, original, folder, emit))
+    score, a7 = conform.conform(dynamics(song, original, folder, emit), song)
     lines, reasons = qualification.vocabulary(score)
     require(not reasons, "invalid_draft")
     evidence = folder / "preview.json"

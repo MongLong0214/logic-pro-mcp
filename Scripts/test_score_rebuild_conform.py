@@ -55,6 +55,23 @@ class ConformTests(unittest.TestCase):
         self.assertTrue(all(p > runner.A3_FLOOR for _, p in response))
         self.assertGreater(record["dB"][0], 0)
 
+    def test_octave_fold_needs_stem_evidence(self):
+        import numpy as np
+        from collections import Counter
+
+        rows = [(0, 960, 100, 80), (960, 1920, 100, 80)]  # far above the strings range
+        score, line = _score("strings", rows)
+        t = np.arange(22050 * 2) / 22050
+        f = 440 * 2 ** ((88 - 69) / 12)
+        low = np.sin(2 * np.pi * f * t)
+        count = Counter()
+        self.assertEqual([r[2] for r in conform.fold(score, rows, "strings", low, count)], [88, 88])
+        self.assertEqual(count["octave_folded"], 2)
+        high = np.sin(2 * np.pi * 2 * f * t)  # energy only at the written pitch: no fold
+        count = Counter()
+        self.assertEqual([r[2] for r in conform.fold(score, rows, "strings", high, count)], [100, 100])
+        self.assertEqual(count["octave_folded"], 0)
+
 
 if __name__ == "__main__":
     unittest.main()
