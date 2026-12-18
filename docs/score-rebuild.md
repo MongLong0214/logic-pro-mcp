@@ -160,6 +160,26 @@ the boundaries and favors stronger notes across the occupied measures.
 Inspect wide chords and fast runs because these limits can remove intentional
 notes.
 
+### Use already fitted MIDI as-is
+
+Set `LPM_MIDI_ASIS=1` when an earlier stage has already fitted the MIDI to the
+audio. The command then skips audio refinement and keeps every note's pitch,
+onset and velocity. It changes only note ends, and only where a score line
+cannot hold the note otherwise:
+
+- `trimmedAtEnd`: a note that runs past the song ends at the song end.
+- `trimmedAtRetrigger`: a note ends where the same pitch starts again.
+- `trimmedAtVoiceCap`: bass holds one note and guitar six; at a new onset
+  beyond that, the earliest sounding note ends.
+
+Each part's run record counts these trims under `normalised`. The command
+refuses the song with `as_is_illegal_pitch` for a pitch outside the part's
+range, `as_is_onset_after_end` for a note that starts after the song, and
+`as_is_note_too_short` when a trim would leave a note shorter than one tick.
+Two bass notes that start on the same tick are refused this way. Onsets and
+ends are still rounded to score ticks when the arrangement is built, so as-is
+timing is tick-accurate, not sample-accurate.
+
 ### Check refinement on a wet recording
 
 On macOS, compile the offline renderer and give the benchmark an empty directory.
