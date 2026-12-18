@@ -15,6 +15,8 @@ if __name__=='__main__':
     if sys.argv[1]=='lease':
         import diag_at;diag_at.install()  # diagnostics only: log windows on 'no longer the owned foreground window'
         if os.environ.get('LPM_FOCUS_DIAG')=='1':diag_at.install_focus_diag()  # ONE diagnostic op (CTO 12-18), then stop
+        if os.environ.get('LPM_MENU_DIAG')=='1':diag_at.install_menu_diag()  # ONE diagnostic op (CTO 12-18), then stop
+        if os.environ.get('LPM_EXPORT_DIAG')=='1':diag_at.install_export_diag()  # ONE diagnostic op (CTO 12-18), then stop
         # LPM_FAKE_HOST=1 (wrapper dry run): same path, but the session module is fake_session and no lock is held.
         FAKE=os.environ.get('LPM_FAKE_HOST')=='1'
         lock=Path(os.environ.get('LOGIC_LOCK','/nonexistent')+'.owner');start=time.monotonic()

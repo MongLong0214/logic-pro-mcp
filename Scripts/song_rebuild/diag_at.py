@@ -80,3 +80,95 @@ def install_focus_diag():
         FOCUS_JSON.write_text(json.dumps(out,ensure_ascii=False,indent=1,default=str))
         raise RuntimeError('focus diag done (STOP)')
     logic.Session.focus=focus
+
+# --- menu diagnostic (CTO 12-18, ONE op): dump the menu subtree that should hold the marker command, then stop. ---
+MENU_JSON=LOG.parent/'menu-diag-1749.json'
+def install_menu_diag():
+    orig=logic.Session.menu
+    def dump(s,e,depth,maxd=4):
+        out=[]
+        for k in s.kids(e):
+            r=s.v(k,'Role');n=dict(depth=depth,role=r,title=s.v(k,'Title'),enabled=s.v(k,'Enabled'),identifier=s.v(k,'Identifier'))
+            if depth<maxd and r in ('AXMenu','AXMenuItem','AXMenuBarItem'):
+                kids=dump(s,k,depth+1,maxd)
+                if kids:n['children']=kids
+            out.append(n)
+        return out
+    def menu(self,*path,global_action=False):
+        if path and path[-1]=='리전/마키의 선택 범위에 대한 마커 생성':
+            out=dict(path=path,t=time.strftime('%H:%M:%S'))
+            try:
+                bar=self.el(self.ax.app,'MenuBar')
+                top=[k for k in self.kids(bar) if self.v(k,'Title')==path[0]]
+                out['topTitles']=[self.v(k,'Title') for k in self.kids(bar)]
+                out['tree']=dump(self,top[0],1) if top else None
+            except Exception as x:out['treeError']=repr(x)
+            try:out['selection']={lane:dict(regionSelected=self.v(reg,'Selected'),regionDesc=self.v(reg,'Description')) for lane,(row,reg) in self.mapping().items()}
+            except Exception as x:out['selectionError']=repr(x)
+            MENU_JSON.write_text(json.dumps(out,ensure_ascii=False,indent=1,default=str))
+            raise RuntimeError('menu diag done (STOP)')
+        return orig(self,*path,global_action=global_action)
+    logic.Session.menu=menu
+
+# --- export diagnostic (CTO 12-18, ONE op): focus/area/region state and the 파일>내보내기 subtree at the export press,
+# then an AX experiment (focus the tracks area, then select a region) with the item's enabled state re-read. Then stop.
+EXPORT_JSON=LOG.parent/'export-diag-1749.json'
+EXPORT_ITEM='모든 MIDI 트랙을 MIDI 파일로…'
+def install_export_diag():
+    orig=logic.Session.menu
+    def d(s,e):
+        if not e:return None
+        return {k:s.v(e,k) for k in ('Role','Subrole','Title','Description','Identifier','RoleDescription')}
+    def chain(s,e,n=14):
+        out=[]
+        while e and n:out.append(d(s,e));e=s.el(e,'Parent');n-=1
+        return out
+    def tree(s,e,depth,maxd=4):
+        out=[]
+        for k in s.kids(e):
+            r=s.v(k,'Role');x=dict(depth=depth,role=r,title=s.v(k,'Title'),enabled=s.v(k,'Enabled'))
+            if depth<maxd and r in ('AXMenu','AXMenuItem','AXMenuBarItem'):
+                c=tree(s,k,depth+1,maxd)
+                if c:x['children']=c
+            out.append(x)
+        return out
+    def item_enabled(s):
+        bar=s.el(s.ax.app,'MenuBar');f=[k for k in s.kids(bar) if s.v(k,'Title')=='파일'][0]
+        def find(e,dep=0):
+            for k in s.kids(e):
+                if s.v(k,'Title')==EXPORT_ITEM:return s.v(k,'Enabled')
+                if dep<5:
+                    r=find(k,dep+1)
+                    if r is not None:return r
+        return find(f)
+    def menu(self,*path,global_action=False):
+        if path and path[-1]==EXPORT_ITEM:
+            out=dict(path=path,t=time.strftime('%H:%M:%S'))
+            def step(name,fn):
+                try:out[name]=fn()
+                except Exception as x:out[name]=dict(error=repr(x))
+            app=self.ax.app
+            step('focusedChain',lambda:chain(self,self.el(app,'FocusedUIElement')))
+            step('focusedWindow',lambda:d(self,self.el(app,'FocusedWindow')))
+            step('mainWindow',lambda:d(self,self.el(app,'MainWindow')))
+            def regions():
+                m=self.mapping();cnt={}
+                for lane,(row,reg) in m.items():
+                    k=str(self.v(reg,'RoleDescription') or self.v(reg,'Role'));cnt[k]=cnt.get(k,0)+1
+                return dict(lanes=len(m),byType=cnt,selected=[l for l,(r,g) in m.items() if self.v(g,'Selected')])
+            step('regions',regions)
+            step('fileTree',lambda:tree(self,[k for k in self.kids(self.el(app,'MenuBar')) if self.v(k,'Title')=='파일'][0],1))
+            step('enabled0',lambda:item_enabled(self))
+            w=self.project();exp=[]
+            def area():
+                lane,(row,reg)=next(iter(self.mapping().items()));a=self.el(reg,'Parent')
+                exp.append(dict(area=d(self,a)));self.set(a,True,w,'Focused');time.sleep(.5)
+                exp.append(dict(step='AXFocused=true on tracks area',enabled=item_enabled(self),focused=d(self,self.el(app,'FocusedUIElement'))))
+                self.set(reg,True,w,'Selected');time.sleep(.5)
+                exp.append(dict(step='select region '+lane,enabled=item_enabled(self),focused=d(self,self.el(app,'FocusedUIElement'))))
+                return exp
+            step('experiment',area)
+            EXPORT_JSON.write_text(json.dumps(out,ensure_ascii=False,indent=1,default=str))
+            raise RuntimeError('export diag done (STOP)')
+        return orig(self,*path,global_action=global_action)
+    logic.Session.menu=menu
