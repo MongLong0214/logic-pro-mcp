@@ -177,7 +177,7 @@ struct OperationCatalogTests {
         .systemSagaCancel: ["idempotency_key"],
         .systemSetupArmKey: ["consent"],
         .systemSetupMIDIKeyCommands: ["consent", "mode"],
-        .systemSetupControlSurface: ["consent"],
+        .systemSetupControlSurface: ["consent", "surface"],
         .systemDialogRespond: ["dialog_ref", "button", "label", "confirm"],
         .pluginsGetInventory: ["track_index", "reveal_mixer"],
         .pluginsGetHostParameterManifest: [
