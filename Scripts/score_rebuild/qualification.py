@@ -100,6 +100,14 @@ def compare_source(score, parts, folder):
     return observations
 
 
+def shared_frames(seconds, rate, length, clock):
+    """Frames of the source mix a track render covers. A host bounce of a tempo map may end a few frames early
+    (logic.py accepts up to max(7, 2 per tempo) frames); within that the shared span is compared, beyond it refused."""
+    frames = round(seconds * rate)
+    require(frames - length <= max(7, 2 * len(clock.tempi)), "short_track_render")
+    return min(frames, length)
+
+
 def score_card(source, score, folder, saved, reopened, renders):
     """Derive the audit from two host reads and channel-isolated bounces."""
     from .inventory import audio, decode
@@ -124,8 +132,7 @@ def score_card(source, score, folder, saved, reopened, renders):
             row["muted"] = line.muted
             if not line.muted:
                 from .voices import rms
-                frames = round(source.mix.seconds * sample.rate)
-                require(len(pcm) >= frames, "short_track_render")
+                frames = shared_frames(source.mix.seconds, sample.rate, len(pcm), actual.clock)
                 measured = rms(pcm[:frames])
                 error = 20 * math.log10(max(measured, 1e-12) / part.clip.rms)
                 row.update(stemRms=part.clip.rms, renderRms=measured, levelErrorDb=error)

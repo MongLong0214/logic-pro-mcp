@@ -41,6 +41,14 @@ class TestRoundTrip(unittest.TestCase):
             self.assertTrue(any(m.time == 0 and not m.is_meta for m in track) or
                             next(m for m in track if not m.is_meta).time == 0, track.name)
 
+    def test_track_render_may_end_within_the_bounce_tolerance(self):
+        from Scripts.score_rebuild.qualification import shared_frames
+        clock = beat.Clock.make([834386] * 69)  # 67e74358: 69 tempi, Logic bounce 30 frames short of 226.4 s
+        self.assertEqual(shared_frames(226.4, 44100, 9984210, clock), 9984210)
+        self.assertEqual(shared_frames(226.4, 44100, 9990000, clock), 9984240)
+        with self.assertRaises(Refuse):
+            shared_frames(226.4, 44100, 9984240 - 139, clock)
+
     def test_edit_study_keys_are_ones_the_bank_voices(self):
         from dataclasses import replace
         from Scripts.score_rebuild import dynamics, probe
