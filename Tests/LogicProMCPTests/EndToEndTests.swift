@@ -1032,10 +1032,11 @@ func testE2EResourceHealthMatchesToolHealth() async throws {
     #expect(expectedTemplates.isSubset(of: Set(snapshot.templateURIs)))
 }
 
-@Test func testE2EServerCatalogHas7Channels() async {
+@Test func testE2EServerCatalogHas8Channels() async {
+    // #1906 Phase 2 registers the OSC surface channel as the eighth.
     let snapshot = await LogicProServer().compositionSnapshot()
-    #expect(snapshot.channelIDs.count == 7)
-    let expected: Set<ChannelID> = [.mcu, .midiKeyCommands, .scripter, .coreMIDI, .accessibility, .cgEvent, .appleScript]
+    #expect(snapshot.channelIDs.count == 8)
+    let expected: Set<ChannelID> = [.mcu, .midiKeyCommands, .scripter, .osc, .coreMIDI, .accessibility, .cgEvent, .appleScript]
     #expect(Set(snapshot.channelIDs) == expected)
 }
 

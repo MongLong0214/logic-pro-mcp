@@ -478,8 +478,9 @@ struct SystemDispatcher: OperationTraceDispatching {
             setup_midi_key_commands -> { consent: "true", mode: "check" | "apply" } (check inspects only. \
             Apply can persist a missing metronome binding by sending CC 98 on channel 16. \
             Neither mode certifies the assignment source or enables routing). \
-            setup_control_surface -> { consent: "true", surface?: "osc" } (surface "osc" enables the #1906 OSC \
-            surface for click-free plug-in, Channel EQ and insert-bypass writes; Logic asks once to Connect it; \
+            setup_control_surface -> { consent: "true", surface?: "osc" | "osc_off" } (surface "osc" enables the #1906 OSC \
+            surface for click-free plug-in, Channel EQ and insert-bypass writes, Logic asks once to connect it, \
+            and "osc_off" turns it off again; \
             otherwise: one-time consent-gated install of the \
             Mackie Control surface plus binding of both its MIDI ports to this server's port, \
             which is what makes MCU operations take effect; no mouse). \
@@ -1027,6 +1028,14 @@ struct SystemDispatcher: OperationTraceDispatching {
             if let refusal = Self.setupControlSurfaceConsentRequiredResult(params) { return refusal }
             if params["surface"]?.stringValue == "osc" {
                 return await Self.setUpOSCSurface(router: router)
+            }
+            if params["surface"]?.stringValue == "osc_off" {
+                guard let osc = await router.channel(.osc) as? OSCChannel else {
+                    return toolTextResult(HonestContract.encodeStateC(error: .portUnavailable,
+                        hint: "The OSC channel is not registered in this server.", extras: ["surface": "osc"]), isError: true)
+                }
+                await osc.disable()
+                return toolTextResult(HonestContract.encodeStateA(extras: ["surface": "osc", "enabled": false]))
             }
             let csTraceID = await startTraceIfEnabled(command: command)
             if let failure = await router.startMCUForUse() {

@@ -194,6 +194,7 @@ struct Issue1906OSCSurfaceTests {
         #expect(!attempted, "\(name)")
         #expect(!HonestContract.isTerminalStateC(result.message), "\(name): must fall back to Accessibility")
         #expect(await fake.controlSends().isEmpty, "\(name)")
+        #expect(await fake.selectedTrack() == 0, "\(name): the selection was not walked back")
     }
 
     @Test("a wrong project or a stale expected name is refused before any send")
@@ -232,8 +233,13 @@ struct Issue1906OSCSurfaceTests {
         #expect(envelope(result)["state"] as? String == "A")
         #expect(await fake.isBypassed(track: 1, slot: 1))
         #expect(await !fake.isBypassed(track: 1, slot: 0))
+        let presses = await fake.controlSends().count
         let again = await channel.execute(operation: "plugin.set_bypass_verified", params: ["slot": "1", "bypassed": "true"])
-        #expect(try #require(envelope(again)["no_op"] as? Bool))
+        // Already bypassed: a no-op only from a state Logic sent during this call, else a refusal.
+        // Either way, no second press.
+        #expect(again.isSuccess || envelope(again)["error"] as? String == "surface_not_applicable")
+        #expect(await fake.controlSends().count == presses)
+        #expect(await fake.isBypassed(track: 1, slot: 1))
     }
 
     @Test("insert bypass refuses when the surface's inserts differ from the Mixer strip's")
@@ -245,13 +251,16 @@ struct Issue1906OSCSurfaceTests {
         #expect(await fake.controlSends().isEmpty)
     }
 
-    @Test("datagrams from another host never reach the echo cache")
+    @Test("only Logic's own socket on the LAN address reaches the echo cache; loopback never does")
     func untrustedSourceIgnored() async {
-        let surface = UDPOSCSurface(port: 0)
+        let surface = UDPOSCSurface(port: 9000, resolveLogicPorts: { _, _ in [54101] })
+        surface.adoptHostIP("192.0.2.1")
         let packet = OSCCodec.encode(OSCMessage(address: "/4/lofrqval", arguments: [.string("250")]))
-        surface.ingest(packet, from: "192.0.2.7")
+        surface.ingest(packet, from: "192.0.2.7", port: 54101)   // another host
+        surface.ingest(packet, from: "127.0.0.1", port: 54101)   // any local process
+        surface.ingest(packet, from: "192.0.2.1", port: 50000)   // this Mac, not Logic's socket
         #expect(await surface.latest("/4/lofrqval") == nil)
-        surface.ingest(packet, from: "127.0.0.1")
+        surface.ingest(packet, from: "192.0.2.1", port: 54101)   // Logic
         #expect(await surface.latest("/4/lofrqval")?.arguments == [.string("250")])
     }
 

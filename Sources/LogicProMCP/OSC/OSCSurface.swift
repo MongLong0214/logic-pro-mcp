@@ -68,9 +68,22 @@ final class UDPOSCSurface: OSCSurfaceLink, @unchecked Sendable {
     private var lastReceive: Date?
     private var reader: Thread?
     private var running = false
+    private var advert: Process?
+    /// Source ports of Logic's own socket to this surface, and when they were last looked up.
+    private var logicPorts: Set<UInt16> = []
+    private var logicPortsCheckedAt: Date?
+    private let resolveLogicPorts: @Sendable (_ ip: String, _ port: UInt16) -> Set<UInt16>
 
-    init(port: UInt16 = UDPOSCSurface.configuredPort) {
+    /// Threat model (#1911 review): the echo cache is the evidence every State A rests on, so only
+    /// Logic may write to it. Logic refuses a surface on loopback, so the socket must be on the LAN
+    /// address, where any host or local process can send to it. A datagram is therefore accepted
+    /// only from this Mac's LAN address AND from a source port that belongs to a socket Logic Pro
+    /// itself holds connected to this surface (read from the socket table). Another process cannot
+    /// send from that port while Logic holds it. Loopback is never trusted.
+    init(port: UInt16 = UDPOSCSurface.configuredPort,
+         resolveLogicPorts: @escaping @Sendable (_ ip: String, _ port: UInt16) -> Set<UInt16> = UDPOSCSurface.logicSourcePorts) {
         self.port = port
+        self.resolveLogicPorts = resolveLogicPorts
     }
 
     static var configuredPort: UInt16 {
@@ -92,7 +105,8 @@ final class UDPOSCSurface: OSCSurfaceLink, @unchecked Sendable {
         var address = sockaddr_in()
         address.sin_family = sa_family_t(AF_INET)
         address.sin_port = port.bigEndian
-        address.sin_addr.s_addr = INADDR_ANY
+        // Only the LAN address Logic was told about: no loopback, VPN or other interface.
+        inet_pton(AF_INET, ip, &address.sin_addr)
         let bound = withUnsafePointer(to: &address) {
             $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
                 bind(fd, $0, socklen_t(MemoryLayout<sockaddr_in>.size))
@@ -103,6 +117,10 @@ final class UDPOSCSurface: OSCSurfaceLink, @unchecked Sendable {
             throw NSError(domain: "OSC", code: 2, userInfo: [NSLocalizedDescriptionKey:
                 "UDP port \(port) is in use (set LOGIC_MCP_OSC_PORT)"])
         }
+        if let refusal = advertise(ip: ip) {
+            close(fd)
+            throw NSError(domain: "OSC", code: 3, userInfo: [NSLocalizedDescriptionKey: refusal])
+        }
         lock.withLock {
             socketFD = fd
             hostIP = ip
@@ -112,18 +130,21 @@ final class UDPOSCSurface: OSCSurfaceLink, @unchecked Sendable {
         thread.name = "LogicProMCP.OSC"
         lock.withLock { reader = thread }
         thread.start()
-        advertise(ip: ip)
     }
 
     func stop() async {
-        // The Bonjour advert stays up on purpose: Logic crashes when a bound device's record goes.
-        let fd = lock.withLock { () -> Int32 in
+        let (fd, advert) = lock.withLock { () -> (Int32, Process?) in
             running = false
             let fd = socketFD
             socketFD = -1
-            return fd
+            let advert = self.advert
+            self.advert = nil
+            return (fd, advert)
         }
         if fd >= 0 { close(fd) }
+        // Logic crashes when a bound surface's Bonjour record disappears, so the advert this
+        // process started is withdrawn only while Logic is not running.
+        if let advert, advert.isRunning, !Self.logicIsRunning() { advert.terminate() }
     }
 
     func isConnected() async -> Bool {
@@ -157,9 +178,8 @@ final class UDPOSCSurface: OSCSurfaceLink, @unchecked Sendable {
 
     /// Only Logic on this Mac may feed the cache: every verified result is read from it, so a
     /// datagram from another host must not be able to forge a confirmation.
-    func ingest(_ data: Data, from host: String) {
-        let trusted = lock.withLock { host == hostIP } || host.hasPrefix("127.")
-        guard trusted, let messages = try? OSCCodec.decode(data) else { return }
+    func ingest(_ data: Data, from host: String, port sourcePort: UInt16) {
+        guard isLogic(host: host, port: sourcePort), let messages = try? OSCCodec.decode(data) else { return }
         lock.withLock {
             lastReceive = Date()
             for message in messages {
@@ -167,6 +187,25 @@ final class UDPOSCSurface: OSCSurfaceLink, @unchecked Sendable {
                 cache[message.address] = OSCEcho(sequence: receiveCount, arguments: message.arguments)
             }
         }
+    }
+
+    private func isLogic(host: String, port sourcePort: UInt16) -> Bool {
+        let (ip, known, checkedAt) = lock.withLock { (hostIP, logicPorts, logicPortsCheckedAt) }
+        guard let ip, host == ip else { return false }
+        if known.contains(sourcePort) { return true }
+        // An unknown port is looked up at most once a second, so a flood cannot spawn lsof.
+        if let checkedAt, Date().timeIntervalSince(checkedAt) < 1 { return false }
+        let ports = resolveLogicPorts(ip, port)
+        lock.withLock {
+            logicPorts = ports
+            logicPortsCheckedAt = Date()
+        }
+        return ports.contains(sourcePort)
+    }
+
+    /// Test seam: the LAN address `start()` would have chosen.
+    func adoptHostIP(_ ip: String) {
+        lock.withLock { hostIP = ip }
     }
 
     private func receiveLoop(fd: Int32) {
@@ -185,21 +224,55 @@ final class UDPOSCSurface: OSCSurfaceLink, @unchecked Sendable {
             }
             var hostBuffer = [CChar](repeating: 0, count: Int(INET_ADDRSTRLEN))
             inet_ntop(AF_INET, &source.sin_addr, &hostBuffer, socklen_t(INET_ADDRSTRLEN))
-            ingest(Data(buffer[0..<count]), from: String(cString: hostBuffer))
+            ingest(Data(buffer[0..<count]), from: String(cString: hostBuffer), port: UInt16(bigEndian: source.sin_port))
         }
     }
 
     // MARK: - Host facts
 
-    private func advertise(ip: String) {
-        let running = (try? Self.run("/bin/ps", ["-axo", "command="])) ?? ""
-        guard !running.contains("dns-sd -P \(Self.serviceName) ") else { return }
+    /// Starts the Bonjour proxy record, or reuses one only when it advertises this port and
+    /// address. A stale one is replaced while Logic is not running; while Logic runs it cannot be
+    /// withdrawn safely, so start is refused with the reason.
+    private func advertise(ip: String) -> String? {
+        let wanted = "dns-sd -P \(Self.serviceName) \(Self.serviceType) local \(port) \(Self.proxyHost) \(ip)"
+        let listing = (try? Self.run("/bin/ps", ["-axo", "pid=,command="])) ?? ""
+        let existing = listing.split(separator: "\n").filter { $0.contains("dns-sd -P \(Self.serviceName) ") }
+        if existing.contains(where: { $0.hasSuffix(wanted) }) { return nil }
+        if !existing.isEmpty {
+            guard !Self.logicIsRunning() else {
+                return "an earlier OSC advert names another port or address; quit Logic once so it can be replaced"
+            }
+            for line in existing {
+                if let pid = Int32(line.trimmingCharacters(in: .whitespaces).split(separator: " ").first ?? "") { kill(pid, SIGTERM) }
+            }
+        }
         let process = Process()
         process.executableURL = URL(fileURLWithPath: "/usr/bin/dns-sd")
         process.arguments = ["-P", Self.serviceName, Self.serviceType, "local", String(port), Self.proxyHost, ip]
         process.standardOutput = FileHandle.nullDevice
         process.standardError = FileHandle.nullDevice
-        try? process.run()
+        do { try process.run() } catch { return "dns-sd could not start: \(error.localizedDescription)" }
+        lock.withLock { advert = process }
+        return nil
+    }
+
+    static func logicIsRunning() -> Bool {
+        let listing = (try? run("/bin/ps", ["-axo", "comm="])) ?? ""
+        return listing.split(separator: "\n").contains { $0.contains("/Logic Pro") }
+    }
+
+    /// Local ports of UDP sockets Logic Pro holds connected to `ip:port`.
+    @Sendable static func logicSourcePorts(ip: String, port: UInt16) -> Set<UInt16> {
+        guard let output = try? run("/usr/sbin/lsof", ["-nP", "-iUDP@\(ip):\(port)"]) else { return [] }
+        var ports: Set<UInt16> = []
+        for line in output.split(separator: "\n") where line.hasPrefix("Logic") {
+            // "... UDP 192.168.1.31:54101->192.168.1.31:9000"
+            guard let pair = line.split(separator: " ").last(where: { $0.contains("->") }),
+                  let local = pair.split(separator: "-").first,
+                  let value = local.split(separator: ":").last.flatMap({ UInt16($0) }) else { continue }
+            ports.insert(value)
+        }
+        return ports
     }
 
     /// Physical interfaces first: a VPN's tunnel address would be advertised to Logic, which
