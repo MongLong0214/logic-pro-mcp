@@ -119,6 +119,9 @@ jobs:
           python3 Scripts/check-observation-size.py
           python3 Scripts/check-readme-release-notes.py
 
+      - name: UI flow registry schema, executor, tools and guards
+        run: python3 -m unittest discover -s Scripts -t . -p 'test_ui_flows*.py'
+
       - name: Mutation drives prove tampering, stale canon and wrong locale maps fail
         run: |
           set -euo pipefail
