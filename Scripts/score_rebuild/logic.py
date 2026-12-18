@@ -768,10 +768,11 @@ class UI:
 
     def editing(self):
         # True when Logic's keyboard focus is an inline text editor (or unreadable, as an open rename field reads).
-        answer = self.ax.value(self.ax.app, "AXFocusedUIElement")
-        if answer.get("status") or not answer.get("value"):
+        # copy() returns the raw AXUIElement; value() converts it and cannot be passed back to AX (ctypes TypeError, 20:36).
+        status, focus = self.ax.copy(self.ax.app, "AXFocusedUIElement")
+        if status != 0 or not focus:
             return True
-        role = self.ax.value(answer["value"], "AXRole")
+        role = self.ax.value(focus, "AXRole")  # copy() keeps ownership of `focus`; do not release it here
         return role.get("status") != 0 or role.get("value") in ("AXTextField", "AXTextArea")
 
     def settle(self, item, timeout=3.0):
