@@ -12,6 +12,21 @@ from .score_rebuild.notes import Note
 
 
 class RefineTests(unittest.TestCase):
+    def test_a_part_dropped_for_no_transcribable_notes_stays_muted_downstream(self):
+        from types import SimpleNamespace
+        from .score_rebuild import qualification, transcribe
+        parts = (inventory.Part("FX", "effects", SimpleNamespace(peak=.01), ()),
+                 inventory.Part("Bass", "bass", SimpleNamespace(peak=.5), ()))
+        song = inventory.Song("Test", None, parts, (), (), Path("."), "input")
+        measured = dict(instruments=[dict(part=0, n=0, muted=True, selection=dict(reason="no_transcribable_notes")),
+                                     dict(part=1, n=3, muted=False, selection={})])
+        settled = transcribe.settle(song, measured)
+        self.assertEqual([p.muted for p in settled.parts], [True, False])
+        score = SimpleNamespace(lines=())
+        with self.assertRaises(storage.Refuse):
+            qualification.compare_source(score, song.parts[:1], None)
+        self.assertEqual(qualification.compare_source(score, settled.parts[:1], None), [dict(part=0, silentSource=True)])
+
     def test_combined_uses_global_tempo_and_track_ownership(self):
         with tempfile.TemporaryDirectory() as d:
             path = Path(d).resolve() / "Combined.mid"
