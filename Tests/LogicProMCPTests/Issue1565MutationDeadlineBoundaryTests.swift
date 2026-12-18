@@ -191,15 +191,17 @@ struct Issue1565MutationDeadlineBoundaryTests {
     func timeoutPreventsLateFallbackChannel() async throws {
         let firstAttempt = BlockingProbe()
         let completion = CompletionProbe()
+        // #1906: transport.play tries AppleScript first and AX after it, so the first rung
+        // blocks past the deadline and AX is the fallback that must never start.
         let fallback = StaticResultChannel(
-            id: .appleScript,
+            id: .accessibility,
             results: ["transport.play": .success("unexpected late fallback")]
         )
         let router = ChannelRouter()
         await router.register(BlockingFallbackChannel(
-            id: .accessibility,
+            id: .appleScript,
             probe: firstAttempt,
-            result: .error("pre-write accessibility miss")
+            result: .error("pre-write applescript miss")
         ))
         await router.register(fallback)
 

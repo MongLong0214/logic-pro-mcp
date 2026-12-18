@@ -291,7 +291,7 @@ private func waitUntil(
     return await condition()
 }
 
-@Test func testRouterMixerWritePrefersAccessibilityForVerifiedReadback() async {
+@Test func testRouterMixerWritePrefersMCUWithAXFallback() async {
     let router = ChannelRouter()
     let accessibility = MockChannel(id: .accessibility)
     let mcu = MockChannel(id: .mcu)
@@ -301,11 +301,11 @@ private func waitUntil(
     let result = await router.route(operation: "mixer.set_volume", params: ["index": "0", "volume": "0.7"])
     #expect(result.isSuccess)
 
+    // #1906 phase 1: MCU first; the MCU handler itself requires the AX fader readback.
     let axOps = await accessibility.executedOps
     let mcuOps = await mcu.executedOps
-    #expect(axOps.count == 1)
-    #expect(axOps[0].0 == "mixer.set_volume")
-    #expect(mcuOps.isEmpty)
+    #expect(mcuOps.map(\.0) == ["mixer.set_volume"])
+    #expect(axOps.isEmpty)
 }
 
 @Test func testRouterEditGoesToKeyCmd() async {
@@ -748,15 +748,16 @@ actor TerminalStateCChannel: Channel {
 
 @Test func testTerminalStateCDoesNotFallThrough() async {
     // Primary channel returns terminal State C `element_not_found`. Router
-    // must surface that envelope verbatim instead of advancing to the MCU
-    // fallback (which would press a button on the wrong strip and lie about it).
+    // must surface that envelope verbatim instead of advancing to the next
+    // fallback (which would act on the wrong target and lie about it). #1906: track.select
+    // is MCU first, so MCU is the primary here and Accessibility the fallback.
     let router = ChannelRouter()
     let terminalEnvelope = HonestContract.encodeStateC(
         error: .elementNotFound,
         hint: "no track at index 99999"
     )
-    let ax = TerminalStateCChannel(id: .accessibility, envelope: terminalEnvelope)
-    let mcu = MockChannel(id: .mcu)
+    let mcu = TerminalStateCChannel(id: .mcu, envelope: terminalEnvelope)
+    let ax = MockChannel(id: .accessibility)
     await router.register(ax)
     await router.register(mcu)
 
@@ -769,10 +770,10 @@ actor TerminalStateCChannel: Channel {
         result.message == terminalEnvelope,
         "router must preserve the original State C envelope, got: \(result.message)"
     )
-    let mcuOps = await mcu.executedOps
+    let axOps = await ax.executedOps
     #expect(
-        mcuOps.isEmpty,
-        "MCU fallback must NOT execute when AX returned terminal State C"
+        axOps.isEmpty,
+        "AX fallback must NOT execute when MCU returned terminal State C"
     )
 }
 
@@ -1015,7 +1016,7 @@ private func verifiedReadbackMismatchEnvelope() -> String {
     #expect(keyCmdOps[0].0 == "transport.toggle_metronome")
 }
 
-@Test func testTransportToggleCyclePrefersKeyCmdBeforeMCUAfterAXButtonMiss() async {
+@Test func testTransportToggleCyclePrefersMCUBeforeAXAndKeyCmd() async {
     let router = ChannelRouter()
     let ax = TerminalStateCChannel(
         id: .accessibility,
@@ -1033,12 +1034,13 @@ private func verifiedReadbackMismatchEnvelope() -> String {
 
     let result = await router.route(operation: "transport.toggle_cycle")
 
-    #expect(result.isSuccess, "cycle toggle should use learned key command before MCU readback-unavailable success")
+    // #1906 phase 1: the MCU Cycle button goes first (no focus); the dispatcher reads cycle
+    // before and after, so the press is still verified there.
+    #expect(result.isSuccess)
     let keyCmdOps = await keyCmd.executedOps
     let mcuOps = await mcu.executedOps
-    #expect(keyCmdOps.count == 1)
-    #expect(keyCmdOps[0].0 == "transport.toggle_cycle")
-    #expect(mcuOps.isEmpty)
+    #expect(mcuOps.map(\.0) == ["transport.toggle_cycle"])
+    #expect(keyCmdOps.isEmpty)
 }
 
 @Test func testRouterStartAllReportsChannelFailures() async {
@@ -1113,9 +1115,10 @@ private func verifiedReadbackMismatchEnvelope() -> String {
         extras: ["track": 0]
     )
     let router = ChannelRouter()
-    let ax = MockChannel(id: .accessibility, failWith: refusal)
-    let mcu = MockChannel(
-        id: .mcu,
+    // #1906: set_arm tries MCU first, so MCU is the rung that refuses and Accessibility answers.
+    let mcu = MockChannel(id: .mcu, failWith: refusal)
+    let ax = MockChannel(
+        id: .accessibility,
         successEnvelope: HonestContract.encodeStateB(reason: .readbackUnavailable, extras: [:])
     )
     await router.register(ax)
@@ -1129,7 +1132,7 @@ private func verifiedReadbackMismatchEnvelope() -> String {
         Issue.record("expected a JSON envelope, got \(result)")
         return
     }
-    #expect(object["fallback_from_channel"] as? String == ChannelID.accessibility.rawValue)
+    #expect(object["fallback_from_channel"] as? String == ChannelID.mcu.rawValue)
     #expect(object["fallback_from_error"] as? String == "ax_write_failed")
     #expect((object["fallback_from_hint"] as? String ?? "").contains("frontmost"))
     // The answering channel's own fields are untouched — this is additive, not a rewrite.
@@ -1169,8 +1172,8 @@ private func verifiedReadbackMismatchEnvelope() -> String {
     // this test is about which refusal survives a walk that continues.
     let second = HonestContract.encodeStateC(error: .axWriteFailed, hint: "second refusal")
     let router = ChannelRouter()
-    await router.register(MockChannel(id: .accessibility, failWith: first))
-    await router.register(MockChannel(id: .mcu, failWith: second))
+    await router.register(MockChannel(id: .mcu, failWith: first))
+    await router.register(MockChannel(id: .accessibility, failWith: second))
     await router.register(MockChannel(
         id: .cgEvent,
         successEnvelope: HonestContract.encodeStateA(extras: [:])
@@ -1182,7 +1185,7 @@ private func verifiedReadbackMismatchEnvelope() -> String {
         Issue.record("expected a JSON envelope")
         return
     }
-    #expect(object["fallback_from_channel"] as? String == ChannelID.accessibility.rawValue)
+    #expect(object["fallback_from_channel"] as? String == ChannelID.mcu.rawValue)
     #expect(object["fallback_from_hint"] as? String == "first refusal")
 }
 
