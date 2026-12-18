@@ -799,8 +799,15 @@ class Qualification(Host):
             check(self.saved(w), "unexpected edits")
         self.menu("close", window=w)
 
+        document = self.document
+
         def absent(views):
-            return all(v.path and v.path != self.project and not self.ax.same(w, v.element)
+            # Gone means no window is this run's window, package or document.
+            # A pathless window counts only if it is not from the initial
+            # inventory: a new one could still be this project or its prompt.
+            return all(not self.ax.same(w, v.element) and v.path != self.project
+                       and (document is None or v.document != document)
+                       and (v.path or not self.fresh(v.element))
                        for v in views)
 
         def closed():

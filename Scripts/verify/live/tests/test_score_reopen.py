@@ -1054,6 +1054,32 @@ class DriverTests(unittest.TestCase):
         self.assertFalse(job.bounce_defaults)
         self.assertNotEqual(*(call.args[0] for call in job.bounce.call_args_list))
 
+    def test_close_ignores_a_pathless_background_window_from_the_initial_inventory(self):
+        job = self.job
+        job.owned, job.document = 22, job.project.as_uri()
+        job.existing = [33, 44]  # background project and its floating window
+        background = live.Window(33, "AXStandardWindow", "file:///other.logicx", Path("/other.logicx"))
+        floating = live.Window(44, "AXFloatingWindow", None, None)
+        ours = live.Window(22, "AXStandardWindow", job.document, job.project)
+        views = [[ours, background, floating]]
+        job.tracks = Mock(return_value=22)
+        job.untitled = Mock(return_value=False)
+        job.active = Mock()
+        job.menu = Mock(side_effect=lambda *a, **k: views.__setitem__(0, [background, floating]))
+        job.inventory = lambda: views[0]
+        with patch.object(live.time, "sleep"):
+            job.close_project()
+        self.assertIsNone(job.owned)
+        # A new pathless window may still be this project: never treat it as gone.
+        job.owned, job.document = 22, job.project.as_uri()
+        views[0] = [ours, background, floating]
+        job.menu = Mock(side_effect=lambda *a, **k: views.__setitem__(
+            0, [live.Window(55, "AXDialog", None, None), background, floating]))
+        job.value = Mock(return_value="")
+        with patch.object(live.time, "sleep"), patch.object(live.time, "monotonic", side_effect=range(0, 1000, 30)), \
+                self.assertRaises(TimeoutError):
+            job.close_project()
+
     def test_failed_output_recovery_still_closes_bound_project_and_blocks_receipt(self):
         job = self.job
         job.owned = 50
