@@ -1,0 +1,641 @@
+"""Regression cases for supplied performances and wet tails."""
+
+import tempfile
+import unittest
+from pathlib import Path
+
+import mido
+import numpy as np
+
+from .score_rebuild import inventory, refine, storage
+from .score_rebuild.notes import Note
+
+
+class RefineTests(unittest.TestCase):
+    def test_combined_uses_global_tempo_and_track_ownership(self):
+        with tempfile.TemporaryDirectory() as d:
+            path = Path(d).resolve() / "Combined.mid"
+            doc = mido.MidiFile(ticks_per_beat=480)
+            doc.add_track().append(mido.MetaMessage("set_tempo", tempo=750000))
+            for name, key in [("01 Bass", 45), ("02 Guitar", 57)]:
+                tr = doc.add_track(name)
+                tr.append(mido.Message("note_on", note=key, time=480))
+                tr.append(mido.Message("note_off", note=key, time=240))
+            doc.save(path)
+            lanes = inventory.lanes(inventory.File(path, storage.digest(path)))
+            self.assertEqual(lanes["01 Bass"], [Note(0.75, 1.125, 45, 64)])
+            self.assertEqual(lanes["02 Guitar"][0].key, 57)
+
+    def test_quiet_restrike_with_energy_survives_but_tail_and_noise_do_not(self):
+        x = np.zeros((24000, 2), "f")
+        for start, volume in [(0.1, 0.6), (0.67, 0.16)]:
+            t = np.arange(6000) / 24000
+            i = round(start * 24000)
+            x[i : i + 6000] = (volume * np.sin(2 * np.pi * 440 * t))[:, None]
+        supplied = [
+            Note(0.1, 0.6, 69, 90),
+            Note(0.42, 0.56, 69, 38),
+            Note(0.56, 0.565, 52, 83),
+            Note(0.67, 0.91, 69, 38),
+        ]
+        events, _ = refine.repair(x, "keyboard", supplied)
+        self.assertEqual([n.key for n in events], [69, 69])
+        self.assertLess(events[0].stop, 0.5)
+        self.assertAlmostEqual(events[1].start, 0.67, delta=0.025)
+
+    def test_guitar_strike_does_not_confirm_a_fading_neighbor(self):
+        rate = refine.RATE
+        t = np.arange(rate) / rate
+        supplied = [Note(.1, .45, 57, 96), Note(.55, .65, 57, 42), Note(.55, .85, 64, 90)]
+        for restrike in (False, True):
+            with self.subTest(restrike=restrike):
+                # The first string rings softly while the second is picked.
+                envelope = np.where(t < .36, .6, .025) * (t >= .1)
+                if restrike:
+                    envelope += .07 * ((t >= .55) & (t < .65))
+                wave = envelope * np.sin(2 * np.pi * 220 * t)
+                wave += .4 * (t >= .55) * np.sin(2 * np.pi * 330 * t)
+                stereo = np.column_stack((wave, wave)).astype("f")
+                notes, _ = refine.repair(stereo, "guitar", supplied)
+                self.assertEqual([n.key for n in notes], [57, 57, 64] if restrike else [57, 64])
+
+    def test_short_gm_chord_survives_without_signal_keys(self):
+        x = np.zeros((24000, 2), "f")
+        x[6000:6500] = 0.5
+        events, _ = refine.repair(x, "drums", [Note(0.25, 0.255, k, 90) for k in [36, 42, 90]])
+        self.assertEqual({n.key for n in events}, {36, 42})
+        self.assertEqual(len({n.start for n in events}), 1)
+
+    def test_steady_beats_do_not_discard_pickup_phase(self):
+        from .score_rebuild import meter
+
+        field = np.full((2, 1200), -7.0, dtype="f")
+        field[0, ::25] = 8.0
+        field[1, 25::100] = 6.0
+        clock = meter.fit(field, 24.0)
+        self.assertAlmostEqual(clock.starts[6], 12.5, delta=0.025)
+
+    def test_folder_and_combined_route_the_same_notes_and_reject_ambiguity(self):
+        import io
+
+        from .score_rebuild_synthetic import fixture
+
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d).resolve()
+            inputs = root / "Parts"
+            inputs.mkdir()
+            parts = []
+            doc = mido.MidiFile(ticks_per_beat=960)
+            for role, name in [("bass", "04 베이스"), ("keyboard", "06 키보드")]:
+                raw = fixture(role, 1)
+                (inputs / (name + ".mid")).write_bytes(raw)
+                parts.append(inventory.Part(role, role, None, ()))
+                doc.tracks.append(mido.MidiFile(file=io.BytesIO(raw)).tracks[0])
+            doc.save(root / "Combined.mid")
+            song = inventory.Song("Test", None, tuple(parts), (), (), root, "input")
+            folder = refine.bind(song, inputs)
+            combined = refine.bind(song, root / "Combined.mid")
+            self.assertEqual(folder.supplied, combined.supplied)
+            (inputs / "Keyboard.mid").write_bytes(raw)
+            with self.assertRaisesRegex(storage.Refuse, "ambiguous_midi_part"):
+                refine.bind(song, inputs)
+
+    def test_refine_write_cannot_fall_back_to_an_audio_take(self):
+        from unittest.mock import patch
+
+        import soundfile as sf
+
+        from .score_rebuild import beat, midi, qualification, transcribe
+        from .score_rebuild_synthetic import fixture
+
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d).resolve()
+            stems = root / "Stems"
+            stems.mkdir()
+            x = np.zeros(24000, "f")
+            x[15000:16000] = 0.4
+            for path in (root / "Mix.wav", stems / "Drums.wav"):
+                sf.write(path, x, 24000)
+            source = root / "Drums.mid"
+            source.write_bytes(fixture("drums", 4))
+            song = refine.bind(inventory.collect(root / "Mix.wav", stems), source)
+            with (
+                patch.object(transcribe.meter, "track", return_value=beat.Clock.make([500000])),
+                patch.object(transcribe.rhythm, "transcribe", side_effect=AssertionError),
+            ):
+                score, _ = transcribe.write(song, root / "Output", "revision")
+            self.assertFalse(qualification.vocabulary(score)[1])
+            self.assertFalse(score.lines[0].cc)
+            self.assertEqual(score.lines[0].channel, 9)
+            path = root / "Result.mid"
+            events = inventory.events(inventory.File(path, storage.publish(path, midi.smf(score))))
+            self.assertEqual({n.key for n in events}, {36, 42, 49})
+            source.write_bytes(fixture("drums", 5))
+            with self.assertRaisesRegex(storage.Refuse, "input_changed"):
+                inventory.verify(song)
+
+    def test_bass_echo_cannot_replace_a_simultaneous_direct_attack(self):
+        x = np.zeros((24000, 2), "f")
+        t = np.arange(10000) / 24000
+        x[6000:16000] = (0.35 * np.sin(2 * np.pi * 110 * t))[:, None]
+        rows = [Note(0.25, 0.55, 45, 90), Note(0.25, 0.34, 50, 35)]
+        events, _ = refine.repair(x, "bass", rows)
+        self.assertEqual([n.key for n in events], [45])
+
+    def test_part_file_can_have_many_unnamed_or_duplicate_subtracks(self):
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d).resolve()
+            doc = mido.MidiFile(ticks_per_beat=960)
+            for channel, key in enumerate([48, 52, 55]):
+                track = doc.add_track("" if not channel else "layer")
+                track.append(mido.Message("note_on", channel=channel, note=key))
+                track.append(mido.Message("note_off", channel=channel, note=key, time=240))
+            doc.save(root / "05 기타.mid")
+            part = inventory.Part("Guitar", "guitar", None, ())
+            song = inventory.Song("Test", None, (part,), (), (), root, "input")
+            self.assertEqual([n.key for n in refine.bind(song, root).supplied[0]], [48, 52, 55])
+            with self.assertRaisesRegex(storage.Refuse, "ambiguous_track_names"):
+                refine.bind(song, root / "05 기타.mid")
+
+    def test_layers_of_one_instrument_merge_before_density_limits(self):
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d).resolve()
+            doc = mido.MidiFile()
+            for channel in (0, 1):
+                t = doc.add_track("Synth")
+                t.append(mido.Message("note_on", note=60, channel=channel, velocity=70 + channel))
+                t.append(mido.Message("note_off", note=60, channel=channel, time=240))
+            doc.save(root / "Combined.mid")
+            part = inventory.Part("Synth", "synth", None, ())
+            song = inventory.Song("Test", None, (part,), (), (), root, "input")
+            self.assertEqual(refine.bind(song, root / "Combined.mid").supplied,
+                             ((Note(0., .25, 60, 71),),))
+
+    def test_duration_tiers_preserve_strums_and_adjacent_retriggers(self):
+        from .score_rebuild import arrange, beat
+        clock = beat.Clock.make([500000])
+        events = [Note(clock.seconds(a), clock.seconds(b), k, v) for a, b, k, v in
+                  [(238, 362, 60, 79), (362, 488, 60, 81), (530, 670, 63, 82)]]
+        line, = arrange.make(clock, [(0, "keyboard", "Keys", "", events)], ()).lines
+        result = refine.regularize(clock, line)
+        self.assertEqual(result.rows, ((240, 360, 60, 80), (360, 480, 60, 80), (530, 670, 63, 80)))
+        self.assertFalse(result.cc)
+
+    def test_dense_sustains_are_limited_by_instrument(self):
+        from .score_rebuild import arrange, beat
+        clock = beat.Clock.make([500000])
+        for role, limit in [("strings", 15), ("effects", 18)]:
+            events = [Note(i * .08, i * .08 + .06, 54 + i, 20 + i) for i in range(24)]
+            line, = arrange.make(clock, [(0, role, role, "", events)], ()).lines
+            rows = refine.regularize(clock, line).rows
+            self.assertEqual(len(rows), limit)
+            self.assertIn(77, [row[2] for row in rows])
+
+    def test_dense_chord_keeps_the_strongest_five_supported_keys(self):
+        from unittest.mock import patch
+
+        x = np.ones((24000, 2), "f")
+        power = np.zeros((101, 128))
+        power[20:60, 60:68] = .3
+        notes = [Note(.2, .6, k, 30 + 8 * (k - 60)) for k in range(60, 68)]
+        with patch.object(refine.polyphony, "_partials", return_value=(None, power)):
+            for role in ("keyboard", "strings", "synth", "effects"):
+                events, _ = refine.repair(x, role, notes)
+                self.assertEqual([n.key for n in events], list(range(63, 68)))
+
+    def test_tier_rounding_cannot_change_the_sample_layer(self):
+        from .score_rebuild import arrange, beat, dynamics, render, voices
+
+        clock = beat.Clock.make([500000])
+        hits = [Note(.1, .4, 60, 64), Note(.6, .9, 60, 72)]
+        line, = arrange.make(clock, [(0, "keyboard", "Keys", "", hits)], ()).lines
+        bank = [dynamics.Zone(60, 0, 127, a, b, 0, None, np.full((voices.RATE, 2), .1, "f"))
+                for a, b in [(0, 66), (67, 127)]]
+        target = render.play(clock, line, bank)[0]
+        target[:voices.RATE // 2] *= 2
+        target[voices.RATE // 2:] *= .1
+        (updated, _), = render.expression(clock, target, [(line, bank)], tiers=True)
+        self.assertEqual([row[3] for row in updated.rows], [64, 67])
+
+    def test_earlier_attack_does_not_overlap_the_previous_release(self):
+        from .score_rebuild import arrange, beat
+        clock = beat.Clock.make([500000])
+        hits = [Note(clock.seconds(a), clock.seconds(b), 60, 80)
+                for a, b in [(42, 242), (246, 480)]]
+        line, = arrange.make(clock, [(0, "keyboard", "Keys", "", hits)], ()).lines
+        rows = refine.regularize(clock, line).rows
+        self.assertLessEqual(rows[0][1], rows[1][0])
+
+    def test_slow_attack_survives_but_a_decaying_tail_does_not(self):
+        from unittest.mock import patch
+
+        audio = np.ones((24000, 2), "f")
+        power = np.zeros((101, 128))
+        power[35:60, 60] = np.linspace(.01, .5, 25)
+        power[60:100, 60] = np.linspace(.45, .01, 40)
+        notes = [Note(.2, .6, 60, 73), Note(.74, .94, 60, 74)]
+        with patch.object(refine.polyphony, "_partials", return_value=(None, power)), \
+             patch.object(refine, "_attacks", return_value=np.array([])):
+            for role in ("synth", "strings", "effects"):
+                events, _ = refine.repair(audio, role, notes)
+                self.assertEqual([(n.start, n.stop) for n in events], [(.2, .6)])
+
+    def test_slow_chord_preserves_an_offbeat_restrike(self):
+        from .score_rebuild import arrange, beat
+
+        clock = beat.Clock.make([500000])
+        hits = [Note(clock.seconds(a), clock.seconds(b), k, 80)
+                for a, b, k in [(202, 378, 60), (202, 490, 64), (382, 550, 60)]]
+        for role in ("strings", "synth"):
+            line, = arrange.make(clock, [(0, role, role, "", hits)], ()).lines
+            rows = refine.regularize(clock, line).rows
+            self.assertEqual([r[0] for r in rows], [200, 200, 384])
+            self.assertLessEqual(rows[0][1], rows[2][0])
+
+    def test_sparse_phrase_keeps_a_dense_fill_and_quiet_endpoints(self):
+        from .score_rebuild import arrange, beat
+
+        clock = beat.Clock.make([500000] * 3)
+        fill = [Note(.1 * i, .1 * i + .07, 60, 88) for i in range(1, 20)]
+        for role in ("strings", "synth", "effects"):
+            phrase = [Note(0, .08, 48, 24), *fill, Note(3.875, 4, 72, 24)]
+            line, = arrange.make(clock, [(0, role, role, "", phrase)], ()).lines
+            self.assertEqual(len(refine.regularize(clock, line).rows), len(phrase))
+
+        dense = [Note(0, .08, 48, 24), *fill,
+                 *(Note(n.start + 2, n.stop + 2, 61, 88) for n in fill[:-1]),
+                 Note(3.875, 4, 72, 24)]
+        line, = arrange.make(clock, [(0, "strings", "Strings", "", dense)], ()).lines
+        result = refine.regularize(clock, line)
+        self.assertEqual(len(result.rows), 30)
+        self.assertEqual((result.rows[0][2], result.rows[-1][2]), (48, 72))
+
+class StemLevelTests(unittest.TestCase):
+    def test_keep_quiet_and_missing_parts_but_report_silent_unused_stem(self):
+        import soundfile as sf
+        from .score_rebuild_synthetic import fixture
+
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d).resolve()
+            stems = root / "Stems"
+            stems.mkdir()
+            parts = root / "Parts"
+            parts.mkdir()
+            for name, level in [("Mix", .1), ("Woodwinds", .004), ("Strings", .0002), ("Brass", 0)]:
+                sf.write((root if name == "Mix" else stems) / (name + ".wav"),
+                         np.full(48000, level, dtype="f"), 24000, subtype="FLOAT")
+            for name in ("10 목관", "09 스트링", "11 효과음", "02 Chorus"):
+                (parts / (name + ".mid")).write_bytes(fixture("keyboard", 1))
+            song = refine.bind(inventory.collect(root / "Mix.wav", stems), parts)
+            inventory.verify(song)
+            self.assertEqual([p.role for p in song.parts], ["brass", "strings", "woodwinds", "effects"])
+            self.assertEqual([p.muted for p in song.parts], [True, True, False, True])
+            self.assertEqual(song.skipped, ("Brass",))
+            self.assertFalse(song.supplied[0])
+            self.assertTrue(all(song.supplied[1:]))
+            (parts / "10 목관.mid").unlink()
+            with self.assertRaisesRegex(storage.Refuse, "missing_midi_part"):
+                refine.bind(inventory.collect(root / "Mix.wav", stems), parts)
+
+    def test_edit_only_keeps_pitch_and_velocity_without_audible_reference(self):
+        rows = [Note(.1, .35, 62, 80), Note(.1, .35, 65, 72)]
+        self.assertEqual(refine.edit_only(rows, "strings", 1.)[0], rows)
+
+    def test_guide_is_playable_but_muted_only_in_saved_arrangement(self):
+        from .score_rebuild import arrange, beat, dynamics, render, unattended
+
+        score = arrange.make(beat.Clock.make([500000]), [
+            (0, "strings", "Strings", "", [Note(.1, .5, 60, 80)]),
+            (1, "woodwinds", "Woodwinds", "", [Note(.2, .4, 69, 88)]),
+        ], ())
+        from dataclasses import replace
+        guide = replace(score.lines[0], muted=True)
+        score = replace(score, lines=(guide, score.lines[1]))
+        self.assertEqual(unattended.project_mutes(score, "arrangement"),
+                         {"String Part": True, "Woodwind Melody": False})
+        self.assertFalse(any(unattended.project_mutes(score, "edits").values()))
+        zones = dynamics.editing_bank(guide)
+        self.assertTrue(np.all(dynamics.layout(zones) >= 0))
+        self.assertEqual(render.safety(score.clock, guide, zones)[1]["silentVoices"], 0)
+
+    def test_kit_curve_preserves_every_sample_choice(self):
+        from dataclasses import replace
+        from .score_rebuild import dynamics, runner
+
+        zone = dynamics.Zone(60, 0, 127, 0, 127, 0, None, np.full((100, 2), .1, "f"))
+        zones = [replace(zone, soft=a, hard=b) for a, b in [(0, 38), (39, 47), (48, 118), (119, 127)]]
+        before = dynamics.layout(zones)[0]
+        after = dynamics.layout(runner.kit_layers(zones))[0]
+        rows = [(0, 10, 60, velocity) for velocity in range(1, 128)]
+        for old, new in zip(rows, runner.compress_kit(rows, zones)):
+            self.assertEqual(before[60, old[3]], after[60, new[3]])
+
+    def test_level_fit_uses_original_duration_and_limits_shared_peaks(self):
+        from types import SimpleNamespace
+        from .score_rebuild import arrange, beat, dynamics, runner, voices
+
+        clock = beat.Clock.make([500000])
+        score = arrange.make(clock, [(0, "strings", "Strings", "", [
+            Note(.1, .3, 60, 80), Note(.5, .7, 60, 80)])], ())
+        line = score.lines[0]
+        zones = dynamics.editing_bank(line)
+        envelopes = [np.ones(len(z.wave), "f") for z in zones]
+        song = SimpleNamespace(parts=[SimpleNamespace(clip=SimpleNamespace(rms=.04))],
+                               mix=SimpleNamespace(seconds=1.))
+        pcm, _, _ = runner.fit_level(song, clock, line, zones, envelopes, 1.)
+        self.assertAlmostEqual(voices.rms(pcm[:voices.RATE]), .04, delta=.00012)
+        ratio = np.ones(len(pcm), "f")
+        ratio[round(.15 * voices.RATE)] = .5
+        runner.limit_layers(clock, line, zones, envelopes, ratio)
+        i = dynamics.layout(zones)[0, 60, 80]
+        self.assertAlmostEqual(envelopes[i][round(.05 * voices.RATE)], .5)
+        self.assertEqual(envelopes[i][0], 1.)
+
+    def test_accompaniment_includes_quiet_stems_without_vocals_or_normalization(self):
+        import soundfile as sf
+
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d).resolve()
+            stems = root / "Stems"
+            stems.mkdir()
+            for name, value in [("Mix", .3), ("Bass", .8), ("Guitar", .5), ("FX", .0004), ("Vocals", .7)]:
+                dest = root if name == "Mix" else stems
+                sf.write(dest / (name + ".wav"), np.full(8000, value), 8000, subtype="FLOAT")
+            song = inventory.collect(root / "Mix.wav", stems)
+            result = inventory.accompaniment(song)
+            self.assertEqual(result.shape, (8000, 2))
+            np.testing.assert_allclose(result, 1.3004, atol=1e-7)
+            inventory.freeze_accompaniment(song, root)
+            self.assertEqual(sf.info(root / "Accompaniment.wav").subtype, "FLOAT")
+
+    def test_sustained_layer_balance_measures_the_loop_and_keeps_the_hard_take(self):
+        from dataclasses import replace
+        from .score_rebuild import dynamics, render, runner, voices
+
+        soft = dynamics.Zone(60, 59, 61, 0, 63, 0, (200, 800), np.full((900, 2), .2, "f"))
+        hard = replace(soft, soft=64, hard=127, loop=None, wave=np.full((900, 2), .3, "f"))
+        other = replace(soft, cycle=1)
+        adjusted, loud, independent = runner.balance_layers([soft, hard, other], kit=False)
+        self.assertIs(loud, hard)
+        self.assertIs(independent, other)
+        self.assertEqual(adjusted.loop, soft.loop)
+        self.assertAlmostEqual(float(soft.wave[0, 0]), .2)
+        for frames in (voices.RATE * 3 // 10, voices.RATE // 2):
+            def strength(zone):
+                return np.linalg.norm(render.note(zone, 60, 100, frames, release=0))
+            self.assertGreater(strength(soft), 1.5 * strength(hard))
+            self.assertLessEqual(strength(adjusted), 1.251 * strength(hard))
+
+    def test_drum_layers_bound_energy_loss_across_velocity_edits(self):
+        from dataclasses import replace
+        from .score_rebuild import dynamics, runner
+
+        # A short, high-peak hard hit can carry less energy than a quiet long hit.
+        base = dynamics.Zone(42, 42, 42, 0, 63, 0, None, np.full((4000, 2), .3, "f"))
+        other = replace(base, root=44, low=44, high=44)
+        hard = replace(base, soft=64, hard=127, wave=np.full((160, 2), .4, "f"))
+        banks = [hard, other, base]
+        result = runner.balance_layers(banks, kit=True)
+        self.assertEqual(result, banks)
+        self.assertIs(result[1], other)
+        self.assertIs(result[0], hard)
+        self.assertLessEqual(np.linalg.norm(result[2].wave), 1.26 * np.linalg.norm(hard.wave))
+        self.assertAlmostEqual(float(base.wave[0, 0]), .3)
+
+
+class ExportInventoryTests(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name).resolve()
+        self.parts = self.root / "Parts"
+        self.parts.mkdir()
+        stems = self.root / "Stems"
+        stems.mkdir()
+        import soundfile as sf
+
+        for path in (self.root / "Mix.wav", stems / "Bass.wav"):
+            sf.write(path, np.full(8000, .1, "f"), 8000)
+        self.song = inventory.collect(self.root / "Mix.wav", stems)
+
+    def write(self, path, tracks, charset="latin1"):
+        doc = mido.MidiFile(ticks_per_beat=480, charset=charset)
+        for name, pitch in tracks:
+            track = doc.add_track(name)
+            track.append(mido.Message("note_on", note=pitch, velocity=85))
+            track.append(mido.Message("note_off", note=pitch, time=240))
+        doc.save(path)
+        return path
+
+    def test_exact_stem_names_are_reserved_before_family_matching(self):
+        import soundfile as sf
+
+        sf.write(self.song.folder / "Upright Bass.wav", np.zeros(8000), 8000)
+        song = inventory.collect(self.song.mix.path, self.song.folder)
+        tracks = [("01 베이스", 43), ("02 Upright Bass", 38)]
+        for name, pitch in tracks:
+            self.write(self.parts / (name + ".mid"), [("", pitch)])
+        combined = self.root / "Combined.mid"
+        for source in (self.parts, self.write(combined, tracks, "utf-8"),
+                       self.write(self.root / "Reverse.mid", tracks[::-1], "utf-8")):
+            result = refine.bind(song, source)
+            self.assertEqual([(part.name, part.muted, notes[0].key)
+                              for part, notes in zip(result.parts, result.supplied)],
+                             [("Bass", False, 43), ("Upright Bass", True, 38)])
+
+        # A second take must not claim another instrument by elimination.
+        self.write(combined, [("Bass", 43), ("Bass Take 2", 44)])
+        with self.assertRaisesRegex(storage.Refuse, "ambiguous_midi_part"):
+            refine.bind(song, combined)
+
+    def test_family_assignment_still_refuses_multiple_remaining_stems_or_takes(self):
+        import soundfile as sf
+
+        for name in ("Upright Bass", "Electric Bass"):
+            sf.write(self.song.folder / (name + ".wav"), np.zeros(8000), 8000)
+        song = inventory.collect(self.song.mix.path, self.song.folder)
+        tracks = [("Upright Bass", 38), ("베이스", 43)]
+        for inputs in (tracks, tracks + [("Electric Bass", 42), ("Subbass", 39)]):
+            path = self.write(self.root / "Combined.mid", inputs, "utf-8")
+            with self.assertRaisesRegex(storage.Refuse, "ambiguous_midi_part"):
+                refine.bind(song, path)
+
+    def test_chorus_qualified_instrument_stem_is_kept(self):
+        import soundfile as sf
+
+        for name in ("Chorus Guitar", "Chorus"):
+            sf.write(self.song.folder / (name + ".wav"), np.full(8000, .1, "f"), 8000)
+        song = inventory.collect(self.song.mix.path, self.song.folder)
+        self.assertEqual(sorted(part.name for part in song.parts), ["Bass", "Chorus Guitar"])
+        self.assertEqual([f.path.stem for f in song.excluded], ["Chorus"])
+
+    def test_single_track_named_after_a_stem_keeps_the_exact_match(self):
+        import soundfile as sf
+
+        stems = self.root / "Celesta Stems"
+        stems.mkdir()
+        sf.write(stems / "Celesta.wav", np.full(8000, .1, "f"), 8000)
+        song = inventory.collect(self.song.mix.path, stems)
+        path = self.write(self.root / "Keys.mid", [("Celesta", 72)])
+        result = refine.bind(song, path)
+        self.assertEqual([(part.name, part.muted) for part in result.parts], [("Celesta", False)])
+        self.assertEqual(result.supplied, ((Note(0, .25, 72, 85),),))
+
+    def test_muted_drums_without_kit_notes_abstain_instead_of_refusing(self):
+        notes, decision = refine.edit_only([Note(0, .25, 20, 90)], "drums", 4.)
+        self.assertEqual((notes, decision["reason"]), ([], "no_editable_notes"))
+
+    def test_near_silent_percussion_stem_has_finite_attacks(self):
+        x = np.zeros((10 * refine.RATE, 2), "f")
+        x[1000] = 1e-4
+        with np.errstate(divide="raise", invalid="raise"):
+            refine._attacks(x, refine.RATE, True)
+
+    def test_combined_with_only_one_played_track_uses_its_name(self):
+        path = self.write(self.root / "Combined.mid", [("04 Bass", 43)])
+        self.assertEqual(refine.bind(self.song, path).supplied, ((Note(0, .25, 43, 85),),))
+
+    def test_single_vocal_track_cannot_supply_a_mislabeled_instrument(self):
+        path = self.write(self.root / "Bass.mid", [("Backing Vocals", 55)])
+        with self.assertRaisesRegex(storage.Refuse, "missing_midi_part"):
+            refine.bind(self.song, path)
+
+    def test_per_part_merges_anonymous_channels_without_embedded_chorus(self):
+        self.write(self.parts / "Bass.mid", [("", 40), ("Chorus", 60), ("", 43)])
+        notes, = refine.bind(self.song, self.parts).supplied
+        self.assertEqual([n.key for n in notes], [40, 43])
+
+    def test_utf8_combined_routes_korean_names_and_excludes_vocal_parts(self):
+        path = self.write(self.root / "Combined.mid",
+                          [("01 보컬", 65), ("02 코러스", 60), ("04 베이스", 43)], "utf-8")
+        self.assertEqual(refine.bind(self.song, path).supplied, ((Note(0, .25, 43, 85),),))
+
+    def test_decomposed_chorus_cannot_enter_numbered_instrument(self):
+        import unicodedata
+
+        chorus = unicodedata.normalize("NFD", "코러스")
+        self.write(self.parts / "Bass.mid", [("", 40), (chorus, 60)], "utf-8")
+        self.assertEqual(refine.bind(self.song, self.parts).supplied, ((Note(0, .25, 40, 85),),))
+
+    def test_numbered_vocals_excluded_from_combined_and_stem_sum(self):
+        import soundfile as sf
+
+        names = ["BackingVocals2", "LeadVox1", "02코러스3", "메인보컬1"]
+        for name in names:
+            sf.write(self.song.folder / (name + ".wav"), np.full(8000, .2, "f"), 8000)
+        song = inventory.collect(self.song.mix.path, self.song.folder)
+        self.assertEqual(len(song.excluded), len(names))
+        np.testing.assert_array_equal(inventory.accompaniment(song), inventory.accompaniment(self.song))
+        self.assertEqual([part.name for part in song.parts], ["Bass"])
+        path = self.write(self.root / "Combined.mid", [("Bass", 43)] + [(n, 60) for n in names],
+                          "utf-8")
+        self.assertEqual(refine.bind(song, path).supplied, ((Note(0, .25, 43, 85),),))
+        for name in ("Brass", "Trap Kit", "Vocoder", "ChorusPad", "Voiceover FX"):
+            self.assertIsNone(inventory.VOCAL.search(name))
+
+    def test_empty_excluded_file_is_still_fingerprinted(self):
+        self.write(self.parts / "Bass.mid", [("Bass", 43)])
+        path = self.write(self.parts / "01 Vocals.mid", [])
+        song = refine.bind(self.song, self.parts)
+        self.assertEqual(song.supplied, ((Note(0, .25, 43, 85),),))
+        self.write(path, [("Vocals", 60)])
+        with self.assertRaisesRegex(storage.Refuse, "input_changed"):
+            inventory.verify(song)
+
+    def test_legacy_latin_track_name_survives_decoding(self):
+        path = self.write(self.root / "Combined.mid", [("Café Bass", 42)])
+        lanes = inventory.lanes(inventory.File(path, storage.digest(path)))
+        self.assertEqual(list(lanes), ["Café Bass"])
+
+    def test_new_part_during_processing_invalidates_the_folder_only(self):
+        path = self.write(self.parts / "Bass.mid", [("Bass", 42)])
+        folder = refine.bind(self.song, self.parts)
+        single = refine.bind(self.song, path)
+        self.write(self.parts / ".ignored.mid", [("FX", 70)])
+        inventory.verify(folder)
+        self.write(self.parts / "Strings.MIDI", [("Strings", 64)])
+        inventory.verify(single)
+        with self.assertRaisesRegex(storage.Refuse, "input_changed"):
+            inventory.verify(folder)
+
+
+class AsIsTests(unittest.TestCase):
+    """LPM_MIDI_ASIS keeps keys, onsets and velocities; only stops are trimmed."""
+
+    def setUp(self):
+        from .score_rebuild import beat
+        self.clock = beat.Clock.make([500000] * 4)  # 8 s
+
+    def score(self, role, notes):
+        from .score_rebuild import arrange
+        return arrange.make(self.clock, [(0, role, role.title(), "", notes)], ())
+
+    def test_each_normalisation_is_counted_and_the_score_is_accepted(self):
+        cases = [
+            ("keyboard", [Note(1, 9, 60, 80)], [Note(1, 8, 60, 80)], "trimmedAtEnd"),
+            ("keyboard", [Note(1, 2.001, 60, 80), Note(2, 3, 60, 70)],
+             [Note(1, 2, 60, 80), Note(2, 3, 60, 70)], "trimmedAtRetrigger"),
+            ("bass", [Note(1, 2.5, 40, 80), Note(2, 3, 43, 70)],
+             [Note(1, 2, 40, 80), Note(2, 3, 43, 70)], "trimmedAtVoiceCap"),
+            ("guitar", [Note(1, 3, 40 + i, 80) for i in range(6)] + [Note(2, 3, 60, 80)],
+             [Note(1, 2, 40, 80)] + [Note(1, 3, 41 + i, 80) for i in range(5)] + [Note(2, 3, 60, 80)],
+             "trimmedAtVoiceCap"),
+        ]
+        for role, rows, expected, counter in cases:
+            with self.subTest(counter=counter, role=role):
+                with self.assertRaises(storage.Refuse):
+                    self.score(role, rows)
+                notes, decision = refine.as_is(rows, role, self.clock, 8.)
+                self.assertEqual(sorted(notes), sorted(expected))
+                self.assertEqual(decision["normalised"], {counter: 1})
+                self.assertEqual(decision["emitted"], len(rows))
+                self.score(role, notes)
+
+    def test_notes_that_cannot_be_kept_refuse_with_a_specific_reason(self):
+        for role, rows, reason in [
+            ("bass", [Note(1, 2, 100, 80)], "as_is_illegal_pitch"),
+            ("keyboard", [Note(8.5, 9, 60, 80)], "as_is_onset_after_end"),
+            ("bass", [Note(1, 2, 40, 80), Note(1, 2, 43, 80)], "as_is_note_too_short"),
+        ]:
+            with self.subTest(reason=reason):
+                with self.assertRaisesRegex(storage.Refuse, reason):
+                    refine.as_is(rows, role, self.clock, 8.)
+
+    def test_clean_input_is_unchanged(self):
+        rows = [Note(1, 2, 40, 80), Note(2, 3, 43, 70)]
+        self.assertEqual(refine.as_is(rows, "bass", self.clock, 8.),
+                         (rows, dict(method="as_is", supplied=2, emitted=2, normalised={})))
+
+
+class BassEvidenceTests(unittest.TestCase):
+    def test_sustained_tone_checks_an_octave_and_nearby_wrong_keys(self):
+        x = np.zeros((24000, 2), "f")
+        t = np.arange(10000) / 24000
+        x[6000:16000] = (.35 * np.sin(2 * np.pi * 110 * t))[:, None]
+        for key in (57, 44, 47, 45):
+            events, info = refine.repair(x, "bass", [Note(.25, .55, key, 90)])
+            self.assertEqual([n.key for n in events], [45])
+            self.assertEqual(info.get("pitchCorrections", 0), int(key != 45))
+
+    def test_uncertain_bass_pitch_never_changes_the_supplied_note(self):
+        for key, span, prior, original in [(45, 6, 0, 0), (45, 16, .2, 0),
+                                             (45, 16, 0, .1), (69, 16, 0, 0),
+                                             (60, 16, 0, 0), (58, 11, 0, 0)]:
+            power = np.zeros((100, 128))
+            power[:20, key] = prior
+            power[23:23 + span, key] = .3
+            power[23:39, 57] = original
+            note = Note(.2, .5, 57, 88)
+            with self.subTest(key=key, span=span, prior=prior, original=original):
+                self.assertEqual(refine.bass_pitch(note, power, power), note.key)
+
+    def test_strong_octave_requires_a_lower_fundamental_and_odd_harmonic(self):
+        note = Note(.2, .5, 57, 88)
+        power = np.zeros((100, 128))
+        power[23:39, 45] = .21
+        power[23:39, 57] = .25
+        self.assertEqual(refine.bass_pitch(note, power, power), 57)
+        power[23:39, 64] = .06
+        self.assertEqual(refine.bass_pitch(note, power, power), 45)
+        power[:20, 45] = .2
+        self.assertEqual(refine.bass_pitch(note, power, power), 57)

@@ -2,13 +2,14 @@
 
 from dataclasses import asdict, replace
 import math
+import os
 from pathlib import Path
 
 import numpy as np
 
 from . import instruments, inventory, midi, probe, qualification, render, transcribe, voices
-from .dynamics import layout, multisample
-from .storage import digest, key, private_dir, publish, put_json, read_json, require
+from .dynamics import editing_bank, layout, multisample
+from .storage import Refuse, digest, key, private_dir, publish, put_json, read_json, require
 
 
 def revision():
@@ -61,6 +62,32 @@ def program_files(folder, line):
     return folder / "Instruments" / line.name, folder / "Mappings" / (line.name + ".json")
 
 
+def kit_curve(velocity):
+    return 64 + velocity // 2
+
+
+def kit_layers(zones):
+    # Move each boundary with the strikes. Keep soft edits below the new
+    # performance range playable through the original quietest layer.
+    return [replace(z, soft=kit_curve(z.soft) if z.soft else 0,
+                    hard=kit_curve(z.hard + 1) - 1 if z.hard < 127 else 127) for z in zones]
+
+
+def compress_kit(rows, zones):
+    index = layout(zones)[0]
+    layers = kit_layers(zones)
+    shifted = layout(layers)[0]
+    result = []
+    for a, b, k, velocity in rows:
+        i = index[k, velocity]
+        # Two adjacent velocities can round to the same value across an odd
+        # layer boundary. Keep the lower strike in its original layer.
+        value = min(kit_curve(velocity), layers[i].hard)
+        require(shifted[k, value] == i, "kit_layer_changed")
+        result.append((a, b, k, value))
+    return tuple(result)
+
+
 def dynamics(song, score, folder, emit):
     """A completed part checkpoint retains the actual velocities and the bank together."""
     root = folder / "Draft"
@@ -70,16 +97,23 @@ def dynamics(song, score, folder, emit):
         if not lines:
             continue
         file = root / ("velocity-%03d.json" % i)
-        token = key(dict(source=part.clip.sha, clock=asdict(score.clock), lines=[asdict(v) for v in lines]))
+        token = key(dict(source=part.clip.sha if part.clip else None, clock=asdict(score.clock),
+                         lines=[asdict(v) for v in lines], asIs=os.environ.get("LPM_MIDI_ASIS") == "1"))
         if not file.exists():
-            bundle = list(_part(song, score, i, lines))
-            target = inventory.decode(part.clip, voices.RATE)
+            if part.muted:
+                bundle = [(line, editing_bank(line)) for line in lines]
+            else:
+                bundle = list(_part(song, score, i, lines))
+                target = inventory.decode(part.clip, voices.RATE)
+                if os.environ.get("LPM_MIDI_ASIS") != "1":  # as-is MIDI keeps its fitted velocities
+                    bundle = render.expression(score.clock, target, bundle, tiers=bool(song.supplied))
+                del target
             gains = {}
-            for line, zones in render.expression(score.clock, target, bundle):
+            for line, zones in bundle:
                 mapping = instruments.save(line.name, zones, *program_files(root, line))
                 gains[line.name] = dict(bank=key(mapping), velocities=[v for _, _, _, v in line.rows])
             put_json(file, dict(source=token, changes=gains, checksum=key(gains)))
-            del target, bundle
+            del bundle
         record = read_json(file)
         require(record["source"] == token and record["checksum"] == key(record["changes"]), "bad_dynamics")
         for line in lines:
@@ -98,32 +132,155 @@ def dynamics(song, score, folder, emit):
                     "velocity_layer_changed",
                 )
                 rows.append((on, off, k, new))
-            updates[line.name] = replace(line, rows=tuple(rows))
+            fitted = replace(line, rows=tuple(rows))
+            if song.supplied and not part.muted and line.role in ("drums", "percussion") and os.environ.get("LPM_MIDI_ASIS") != "1":
+                audio, _ = render.play(score.clock, fitted, zones)
+                current = voices.rms(audio[:round(song.mix.seconds * voices.RATE)])
+                if part.clip.rms > 1.25 * current:
+                    fitted = replace(fitted, compressed=True, rows=compress_kit(rows, zones))
+            updates[line.name] = fitted
             emit("instrument", dict(part=i, zones=len(zones)))
     return replace(score, lines=tuple(updates[v.name] for v in score.lines))
 
 
-def programs(song, score, folder, emit):
-    """Estimate a single headroom factor. Never normalize the comparison to a recorded bounce."""
+def scale_bank(zones, gain, envelopes):
+    """Leave small signals linear and soften peaks in the shared instrument."""
+    result = []
+    for zone, envelope in zip(zones, envelopes):
+        wave = zone.wave * float(gain)
+        mask = abs(wave) > .75
+        excess = (abs(wave[mask]) - .75) / .22
+        wave[mask] = np.sign(wave[mask]) * (.75 + .22 * np.tanh(excess))
+        result.append(replace(zone, wave=wave * envelope[:, None]))
+    return result
+
+
+def balance_layers(zones, *, kit):
+    """Bound the energy of a soft layer relative to harder takes on the same key."""
+    weakest = {}
+    result = list(zones)
+    for i in sorted(range(len(zones)), key=lambda j: -zones[j].soft):
+        zone = zones[i]
+        # A sustained loop can reverse the apparent dynamics even when
+        # the harder sample has a louder attack. Compare at equal velocity.
+        frames = voices.RATE // 2
+        if kit:
+            wave = zone.wave[:frames]
+            windows = (frames,)
+        else:
+            wave = render.note(zone, zone.root, 127, frames, release=0)
+            windows = (voices.RATE * 3 // 10, frames)
+        identity = zone.root, zone.cycle
+        gain = 1.
+        for end in windows:
+            energy = math.sqrt(float(np.sum(np.square(wave[:end], dtype=np.float64))))
+            if energy == 0:
+                continue
+            key = identity, end
+            weakest[key] = min(weakest.get(key, energy), energy)
+            gain = min(gain, 1.25 * weakest[key] / energy)
+        if gain < 1.:
+            result[i] = replace(zone, wave=zone.wave * gain)
+    return result
+
+
+def fit_level(song, clock, line, zones, envelopes, gain):
+    frames = round(song.mix.seconds * voices.RATE)
+    target = song.parts[line.part].clip.rms
+    for _ in range(24):
+        bank = scale_bank(zones, gain, envelopes)
+        bank = balance_layers(bank, kit=line.role in ("drums", "percussion"))
+        pcm, _ = render.play(clock, line, bank)
+        current = voices.rms(pcm[:frames])
+        require(current > 0, "silent_program")
+        if abs(current / target - 1) < .003:
+            return pcm, gain, bank
+        gain *= (target / current) ** (1.6 if gain > 1.2 and current < target else 1.)
+    raise Refuse("unreachable_stem_level")
+
+
+def limit_layers(clock, line, zones, envelopes, ratio):
+    """Apply the strictest peak reduction across all uses of each shared sample."""
+    from scipy.ndimage import minimum_filter1d, uniform_filter1d
+
+    index = layout(zones)[0]
+    trims = [np.ones_like(env) for env in envelopes]
+    for a, b, k, v in line.rows:
+        on = round(clock.seconds(a) * voices.RATE)
+        off = round(clock.seconds(b) * voices.RATE) + 252
+        hot = np.flatnonzero(ratio[on:off] < 1)
+        if not len(hot):
+            continue
+        i = index[k, v]
+        zone = zones[i]
+        pos = hot * 2 ** ((k - zone.root) / 12.)
+        if zone.loop:
+            start, end = zone.loop
+            pos = np.where(pos >= end, start + (pos - start) % (end - start), pos)
+        valid = pos < len(zone.wave)
+        np.minimum.at(trims[i], pos[valid].astype(int), ratio[on + hot[valid]])
+    for envelope, trim in zip(envelopes, trims):
+        if trim.min() < 1:
+            envelope *= uniform_filter1d(minimum_filter1d(trim, 23), 19)
+
+
+def balance(song, score, root):
+    """Preserve each stem's energy while leaving headroom for simultaneous attacks."""
     size = round(score.clock.starts[-1] * voices.RATE)
-    preview = np.zeros((size, 2), "f")
-    root = folder / "Draft"
-    for line in score.lines:
+    banks, envelopes, gains = {}, {}, {}
+    active = [line for line in score.lines if not line.muted]
+    require(active, "silent_mix")
+    for line in active:
         zones, _ = instruments.load(*program_files(root, line))
-        audio, response = render.safety(score.clock, line, zones)
-        require(response["silentVoices"] == 0, "silent_voice_before_mixing")
-        preview += audio
-    peak = voices.amplitude(preview)
-    del preview
-    require(peak > 0, "silent_mix")
-    scale = min(1.0, 0.89 / peak)
+        banks[line.name] = kit_layers(zones) if line.compressed else zones
+        envelopes[line.name] = [np.ones(len(z.wave), "f") for z in zones]
+        gains[line.name] = 1.
+    for _ in range(6):
+        preview = np.zeros((size, 2), "f")
+        fitted = {}
+        for line in active:
+            name = line.name
+            audio, gains[name], fitted[name] = fit_level(
+                song, score.clock, line, banks[name], envelopes[name], gains[name])
+            preview += audio
+        peak = voices.amplitude(preview)
+        if peak < .96:
+            return peak, fitted, gains
+        ratio = .89 / np.maximum(.89, np.max(abs(preview), axis=1))
+        for line in active:
+            limit_layers(score.clock, line, banks[line.name], envelopes[line.name], ratio)
+    raise Refuse("insufficient_headroom")
+
+
+def programs(song, score, folder, emit):
+    """Fit reusable instruments before saving. Never normalize a host bounce."""
+    size = round(score.clock.starts[-1] * voices.RATE)
+    root = folder / "Draft"
+    if song.supplied:
+        peak, fitted, gains = balance(song, score, root)
+        scale = 1.
+    else:
+        preview = np.zeros((size, 2), "f")
+        for line in score.lines:
+            zones, _ = instruments.load(*program_files(root, line))
+            audio, response = render.safety(score.clock, line, zones)
+            require(response["silentVoices"] == 0, "silent_voice_before_mixing")
+            preview += audio
+        peak = voices.amplitude(preview)
+        del preview
+        require(peak > 0, "silent_mix")
+        scale = min(1.0, 0.89 / peak)
     mix = np.zeros((size, 2), "f")
     exercise, plan = probe.design(score)
     scratch = np.zeros((round(exercise.clock.starts[-1] * voices.RATE), 2), "f")
     profiles = []
     for line, edited in zip(score.lines, exercise.lines):
         zones, _ = instruments.load(*program_files(root, line))
-        scaled = [replace(z, wave=(z.wave * float(scale)).astype("f")) for z in zones]
+        if song.supplied:
+            scaled, gain = fitted.get(line.name, zones), gains.get(line.name, 1.)
+        else:
+            gain = scale
+            scaled = [replace(z, wave=(z.wave * float(scale)).astype("f")) for z in zones]
         dest, receipt = program_files(folder, line)
         instruments.save(line.name, scaled, dest, receipt)
         actual, record = instruments.load(dest, receipt)
@@ -132,6 +289,8 @@ def programs(song, score, folder, emit):
         hit = layout(actual)[:, :, 1:]
         require(np.all(hit >= 0), "incomplete_coverage")
         report.update(
+            muted=line.muted,
+            gain=gain,
             patch=record["sha"],
             mapping=digest(receipt),
             name=line.name,
@@ -143,7 +302,8 @@ def programs(song, score, folder, emit):
             loops=sum(z.loop is not None for z in actual),
         )
         profiles.append(report)
-        mix += sound
+        if not line.muted:
+            mix += sound
         scratch += render.play(exercise.clock, edited, actual)[0]
     require(voices.amplitude(mix) < 0.97, "insufficient_headroom")
     return dict(
@@ -160,9 +320,10 @@ def prepare(song, folder, freeze, emit=lambda *_: None):
     require(freeze == revision(), "settings_changed")
     private_dir(folder)
     put_json(folder / "settings.json", freeze)
+    target = inventory.freeze_accompaniment(song, folder) if song.supplied else None
     original, report = transcribe.write(song, folder / "Transcription", key(freeze), emit)
     score = dynamics(song, original, folder, emit)
-    report = dict(report, performance=key(asdict(score)))
+    report = dict(report, performance=key(asdict(score)), accompaniment=target)
     put_json(
         folder / "Score" / "performance.json",
         dict(score=asdict(score), measurements=report, source=dict(input=song.digest, revision=key(freeze))),
