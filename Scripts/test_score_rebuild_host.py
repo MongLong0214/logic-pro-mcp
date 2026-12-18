@@ -41,6 +41,21 @@ class TestRoundTrip(unittest.TestCase):
             self.assertTrue(any(m.time == 0 and not m.is_meta for m in track) or
                             next(m for m in track if not m.is_meta).time == 0, track.name)
 
+    def test_as_is_notes_reuse_the_banks_they_were_fitted_on(self):
+        import os
+        from unittest import mock
+        from Scripts.score_rebuild import runner
+        lines = self.score.lines
+        with tempfile.TemporaryDirectory() as d, mock.patch.dict(os.environ, LPM_MIDI_ASIS="1", LPM_MIDI_BANKS=d):
+            with self.assertRaises(Refuse):
+                runner.source_banks(lines)
+            for line in lines:
+                bank, mapping = runner.program_files(Path(d) / "Draft", line)
+                bank.mkdir(parents=True); mapping.parent.mkdir(parents=True, exist_ok=True); mapping.write_text("{}")
+            self.assertEqual(runner.source_banks(lines)[lines[0].name], runner.program_files(Path(d) / "Draft", lines[0]))
+            os.environ["LPM_MIDI_ASIS"] = "0"
+            self.assertIsNone(runner.source_banks(lines))
+
     def test_load_patch_accepts_a_non_ascii_workspace(self):
         from Scripts.score_rebuild import instruments
         from Scripts.score_rebuild.dynamics import Zone

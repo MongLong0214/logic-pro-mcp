@@ -155,6 +155,7 @@ def main():
     mixa=audio(song_dir/'Mix.wav');stems=[audio(p) for p in sorted((song_dir/'stems').glob('*.wav'))]
     lines={l.role:l for l in score.lines if l.role in parts};res={};ev={};allrows={}
     (out/'MIDI').mkdir(parents=True,exist_ok=True)
+    (out/'MIDI'/'banks-from').write_text(str(folder.resolve()))  # run.py renders this MIDI on these banks
     for r,p in parts.items():
         if r in CAND:p['line']=dict(p['line'],candRows=cand_rows(CAND[r],sj,score.clock))
         P=(TT.TPart(TPL,folder,score.clock,lines[r],p['line'],sj,nb) if TPL else Part(folder,score.clock,lines[r],p['line'],sj,nb));rows0=[tuple(x) for x in p['line'].get('candRows',p['line']['rows'])]

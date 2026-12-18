@@ -12,6 +12,8 @@ if len(sys.argv)>3:  # as-is MIDI input (e.g. note-fit output): imported unchang
     import shutil
     if not (out/'MIDI').exists():shutil.copytree(Path(sys.argv[3]).resolve(),out/'MIDI')
     env['LPM_MIDI_ASIS']='1'
+    # The build whose banks the as-is notes were fitted on (<midi_dir>/banks-from, written by stage_notefit): render on those banks.
+    if (out/'MIDI'/'banks-from').exists():env['LPM_MIDI_BANKS']=(out/'MIDI'/'banks-from').read_text().strip()
 def sh(*a,check=True):
     print('$',' '.join(map(str,a)),flush=True);r=subprocess.run(list(map(str,a)),cwd=V,env=env)
     if check and r.returncode:raise SystemExit(f'stage failed {a[:3]} rc={r.returncode}')

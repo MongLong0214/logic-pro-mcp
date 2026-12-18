@@ -89,6 +89,16 @@ def compress_kit(rows, zones):
     return tuple(result)
 
 
+def source_banks(lines):
+    """Draft banks of the build an as-is performance was fitted on (LPM_MIDI_BANKS = that build folder), or None."""
+    src = os.environ.get("LPM_MIDI_BANKS")
+    if os.environ.get("LPM_MIDI_ASIS") != "1" or not src:
+        return None
+    files = {line.name: program_files(Path(src) / "Draft", line) for line in lines}
+    require(all(b.is_dir() and m.is_file() for b, m in files.values()), "missing_source_bank")
+    return files
+
+
 def dynamics(song, score, folder, emit):
     """A completed part checkpoint retains the actual velocities and the bank together."""
     root = folder / "Draft"
@@ -98,11 +108,17 @@ def dynamics(song, score, folder, emit):
         if not lines:
             continue
         file = root / ("velocity-%03d.json" % i)
+        banks = source_banks(lines)
         token = key(dict(source=part.clip.sha if part.clip else None, clock=asdict(score.clock),
-                         lines=[asdict(v) for v in lines], asIs=os.environ.get("LPM_MIDI_ASIS") == "1"))
+                         lines=[asdict(v) for v in lines], asIs=os.environ.get("LPM_MIDI_ASIS") == "1",
+                         **({"banks": {k: digest(m) for k, (_, m) in banks.items()}} if banks else {})))
         if not file.exists():
             if part.muted:
                 bundle = [(line, editing_bank(line)) for line in lines]
+            elif banks:
+                # As-is notes fitted on another build's banks render on those banks: re-sampling the stem from the
+                # fitted velocities would split the layers differently and give the performance a different bank.
+                bundle = [(line, instruments.load(*banks[line.name])[0]) for line in lines]
             else:
                 bundle = list(_part(song, score, i, lines))
                 target = inventory.decode(part.clip, voices.RATE)
