@@ -64,9 +64,14 @@ enum AXLogicProElements {
         }
 
         /// The same runtime with `ax` replaced by `ax.stoppingWhenCancelled()` (#1565 review).
-        func stoppingWhenCancelled() -> Runtime {
+        func stoppingWhenCancelled() -> Runtime { withAX(ax.stoppingWhenCancelled()) }
+
+        /// #1917: the same runtime with every AX request refused once `stop` answers true.
+        func stopping(when stop: @escaping @Sendable () -> Bool) -> Runtime { withAX(ax.stopping(when: stop)) }
+
+        private func withAX(_ ax: AXHelpers.Runtime) -> Runtime {
             Runtime(
-                logicProPID: logicProPID, ax: ax.stoppingWhenCancelled(),
+                logicProPID: logicProPID, ax: ax,
                 executeAppleScript: executeAppleScript,
                 executeAppleScriptWithTimeout: executeAppleScriptWithTimeout,
                 onScreenWindowList: onScreenWindowList, postPopupMenuEscape: postPopupMenuEscape,

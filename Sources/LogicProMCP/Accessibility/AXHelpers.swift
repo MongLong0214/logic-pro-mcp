@@ -79,46 +79,51 @@ enum AXHelpers {
         /// writes answer "not done". Every recursive walker that reads through it therefore stops
         /// issuing requests at its next step, without each walker carrying its own check.
         func stoppingWhenCancelled() -> Runtime {
+            stopping(when: { Task.isCancelled })
+        }
+
+        /// #1917: the same guard for any stop condition, e.g. an operation's time budget running out.
+        func stopping(when stop: @escaping @Sendable () -> Bool) -> Runtime {
             let base = self
             let gone = AXStatusError(raw: AXError.cannotComplete.rawValue)
             let attributeValue: @Sendable (AXUIElement, String) -> AnyObject? = {
-                Task.isCancelled ? nil : base.attributeValue($0, $1)
+                stop() ? nil : base.attributeValue($0, $1)
             }
             let attributeIsSettable: @Sendable (AXUIElement, String) -> Bool? = {
-                Task.isCancelled ? nil : base.attributeIsSettable($0, $1)
+                stop() ? nil : base.attributeIsSettable($0, $1)
             }
             let setAttributeValue: @Sendable (AXUIElement, String, CFTypeRef) -> Bool = {
-                Task.isCancelled ? false : base.setAttributeValue($0, $1, $2)
+                stop() ? false : base.setAttributeValue($0, $1, $2)
             }
-            let children: @Sendable (AXUIElement) -> [AXUIElement] = { Task.isCancelled ? [] : base.children($0) }
+            let children: @Sendable (AXUIElement) -> [AXUIElement] = { stop() ? [] : base.children($0) }
             let performAction: @Sendable (AXUIElement, String) -> Bool = {
-                Task.isCancelled ? false : base.performAction($0, $1)
+                stop() ? false : base.performAction($0, $1)
             }
-            let childCount: @Sendable (AXUIElement) -> Int? = { Task.isCancelled ? nil : base.childCount($0) }
-            let actionNames: @Sendable (AXUIElement) -> [String] = { Task.isCancelled ? [] : base.actionNames($0) }
+            let childCount: @Sendable (AXUIElement) -> Int? = { stop() ? nil : base.childCount($0) }
+            let actionNames: @Sendable (AXUIElement) -> [String] = { stop() ? [] : base.actionNames($0) }
             var actionNamesResult: (@Sendable (AXUIElement) -> Result<[String], AXStatusError>)?
             if let read = base.actionNamesResult {
-                actionNamesResult = { Task.isCancelled ? .failure(gone) : read($0) }
+                actionNamesResult = { stop() ? .failure(gone) : read($0) }
             }
             // Always supplied: a nil seam would fall through to the native read unguarded.
             let childrenResult: @Sendable (AXUIElement) -> Result<[AXUIElement], AXStatusError> = {
-                Task.isCancelled ? .failure(gone) : AXHelpers.childrenResult($0, runtime: base)
+                stop() ? .failure(gone) : AXHelpers.childrenResult($0, runtime: base)
             }
             var attributeValueResult: (@Sendable (AXUIElement, String) -> Result<AnyObject?, AXStatusError>)?
             if let read = base.attributeValueResult {
-                attributeValueResult = { Task.isCancelled ? .failure(gone) : read($0, $1) }
+                attributeValueResult = { stop() ? .failure(gone) : read($0, $1) }
             }
             var performActionResult: (@Sendable (AXUIElement, String) -> Result<Void, AXStatusError>)?
             if let act = base.performActionResult {
-                performActionResult = { Task.isCancelled ? .failure(gone) : act($0, $1) }
+                performActionResult = { stop() ? .failure(gone) : act($0, $1) }
             }
             var elementAtPosition: (@Sendable (AXUIElement, CGPoint) -> Result<AXUIElement?, AXStatusError>)?
             if let read = base.elementAtPosition {
-                elementAtPosition = { Task.isCancelled ? .failure(gone) : read($0, $1) }
+                elementAtPosition = { stop() ? .failure(gone) : read($0, $1) }
             }
             var attributeValuesResult: (@Sendable (AXUIElement, [String]) -> Result<[AnyObject], AXStatusError>)?
             if let read = base.attributeValuesResult {
-                attributeValuesResult = { Task.isCancelled ? .failure(gone) : read($0, $1) }
+                attributeValuesResult = { stop() ? .failure(gone) : read($0, $1) }
             }
             return Runtime(
                 axApp: base.axApp, attributeValue: attributeValue, attributeIsSettable: attributeIsSettable,

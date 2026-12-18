@@ -25,6 +25,9 @@ actor AppleScriptChannel: Channel {
         let fileModificationDate: @Sendable (String) -> Date?
         // #110: front document's on-disk path, for read-back-verified save.
         let currentDocumentPath: @Sendable () async -> String?
+        /// #1917: a modal panel Logic has up (name and kind), read before `project.open`. Fake
+        /// runtimes answer "none" unless they set it, so no test reads the live machine.
+        let leftoverModal: @Sendable () -> (name: String, kind: String)?
 
         init(
             isLogicProRunning: @escaping @Sendable () -> Bool,
@@ -37,7 +40,8 @@ actor AppleScriptChannel: Channel {
             },
             currentDocumentPath: @escaping @Sendable () async -> String? = {
                 await AppleScriptChannel.currentDocumentPath()
-            }
+            },
+            leftoverModal: @escaping @Sendable () -> (name: String, kind: String)? = { nil }
         ) {
             self.isLogicProRunning = isLogicProRunning
             self.openFile = openFile
@@ -46,6 +50,7 @@ actor AppleScriptChannel: Channel {
             self.fileExists = fileExists
             self.fileModificationDate = fileModificationDate
             self.currentDocumentPath = currentDocumentPath
+            self.leftoverModal = leftoverModal
         }
 
         static let production = Runtime(
@@ -71,6 +76,19 @@ actor AppleScriptChannel: Channel {
                 default:
                     return .error("Unsupported transport action: \(action)")
                 }
+            },
+            leftoverModal: {
+                if let target = AXLogicProElements.blockingDialogTarget() {
+                    return (target.info.title, target.info.role)
+                }
+                // A Save panel hosted as a sheet is not a top-level dialog window.
+                guard let panel = AccessibilityChannel.panelShapedSurfaces(runtime: .production)?.first else {
+                    return nil
+                }
+                return (
+                    AXHelpers.getTitle(panel) ?? "",
+                    AXHelpers.getRole(panel) ?? ""
+                )
             }
         )
     }
@@ -576,6 +594,30 @@ actor AppleScriptChannel: Channel {
     }
 
     private func openProjectViaWorkspace(path: String) async -> ChannelResult {
+        // #1917: with a modal panel up (a Save panel a failed save_as left behind, say) Logic does
+        // not open the document, and the verification below then reads "0 documents" — an absence
+        // that hides its cause. Name the panel instead, before anything is sent.
+        if let modal = runtime.leftoverModal() {
+            return .error(HonestContract.encodeStateC(
+                error: .unsupportedState,
+                hint: "project.open refused before opening anything: Logic has a modal panel up "
+                    + "(\(modal.kind) \"\(modal.name)\"), which would keep the document from opening.",
+                extras: [
+                    "operation": "project.open",
+                    "method": "applescript",
+                    "path": path,
+                    "open_request_attempted": false,
+                    "leftover_modal_name": modal.name,
+                    "leftover_modal_kind": modal.kind,
+                    "terminal": true,
+                    "terminal_scope": "mcp_request_only",
+                    "safe_to_retry": false,
+                    "human_intervention_required": false,
+                    "human_intervention_requests": 0,
+                    "human_dependent_transitions": 0,
+                ]
+            ))
+        }
         // Use Launch Services via open(1) instead of AppleScript string interpolation
         // to completely prevent injection attacks (PRD §6.3)
         guard runtime.openFile(path) else {

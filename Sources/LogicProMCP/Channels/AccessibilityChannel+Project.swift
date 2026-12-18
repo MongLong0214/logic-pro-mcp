@@ -991,9 +991,17 @@ extension AccessibilityChannel {
     /// System Events, and if Automation is denied the panel simply stays — so the caller is told what
     /// was counted before and after, not what was hoped for.
     struct PanelDismissal {
+        /// -1 = the window list could not be read.
         let panelsBefore: Int
+        /// -1 = the window list could not be read; only 0 means "confirmed gone".
         let panelsAfter: Int
         let escapeDelivered: Bool
+        var cancelPresses = 0
+        var escapesSent = 0
+        /// Escape was not sent because the focused window was not a Save panel.
+        var escapeWithheld = false
+
+        var confirmedGone: Bool { panelsAfter == 0 }
 
         var summary: String {
             guard escapeDelivered else {
@@ -1003,6 +1011,9 @@ extension AccessibilityChannel {
             if panelsBefore == 0 {
                 return "No panel-shaped window was open before Escape, and none after."
             }
+            if panelsAfter < 0 {
+                return "The window list could not be read afterwards, so whether a panel remains is unknown."
+            }
             if panelsAfter == 0 {
                 return "Escape cleared the \(panelsBefore) panel-shaped window(s) that were open."
             }
@@ -1011,46 +1022,202 @@ extension AccessibilityChannel {
         }
     }
 
+    /// A container the Save panel can be: a sheet, or a top-level window with the dialog subrole.
+    static func isPanelContainer(_ element: AXUIElement, runtime: AXLogicProElements.Runtime) -> Bool {
+        let role = AXHelpers.getRole(element, runtime: runtime.ax)
+        if role == (kAXSheetRole as String) { return true }
+        guard role == (kAXWindowRole as String) else { return false }
+        let subrole: String? = AXHelpers.getAttribute(element, kAXSubroleAttribute as String, runtime: runtime.ax)
+        return subrole == (kAXDialogSubrole as String)
+    }
+
     /// A window/sheet is "panel-shaped" if it is the modal surface a Save As leaves behind: the
     /// container role the classifier accepts, carrying the title Logic gives the panel. Deliberately
     /// looser than `saveAsDialogSelectionIsUnambiguous` — the point is to notice a panel that is
     /// still up, including the malformed one that could not be driven.
-    static func panelShapedCandidateCount(runtime: AXLogicProElements.Runtime) -> Int {
-        saveAsDialogCandidateShapes(runtime: runtime).filter { shape in
-            let role = (shape["role"] as? String) ?? ""
-            let subrole = (shape["subrole"] as? String) ?? ""
-            let isContainer = role == (kAXSheetRole as String)
-                || (role == (kAXWindowRole as String) && subrole == (kAXDialogSubrole as String))
-            return isContainer
-                && AXLocalePolicy.savePanelWindowTitle.matches((shape["title"] as? String) ?? "", mode: .exact)
-        }.count
+    ///
+    /// #1917: judged from each container's own role, subrole and title only. The old count went
+    /// through `saveAsDialogCandidateShapes`, which walked every candidate to depth 12 three times,
+    /// Logic's main window included. `nil` means the window list could not be read: unknown, not
+    /// "no panel".
+    static func panelShapedSurfaces(runtime: AXLogicProElements.Runtime) -> [AXUIElement]? {
+        guard let app = AXLogicProElements.appRoot(runtime: runtime) else { return nil }
+        let windowsRead: Result<[AXUIElement]?, AXHelpers.AXStatusError> = AXHelpers.getAttributeResult(
+            app, kAXWindowsAttribute as String, runtime: runtime.ax
+        )
+        guard case .success(let read) = windowsRead else { return nil }
+        func shaped(_ element: AXUIElement) -> Bool {
+            isPanelContainer(element, runtime: runtime)
+                && AXLocalePolicy.savePanelWindowTitle.matches(
+                    AXHelpers.getTitle(element, runtime: runtime.ax) ?? "", mode: .exact
+                )
+        }
+        var surfaces: [AXUIElement] = []
+        for window in read ?? [] {
+            if shaped(window) { surfaces.append(window) }
+            for child in AXHelpers.getChildren(window, runtime: runtime.ax)
+            where AXHelpers.getRole(child, runtime: runtime.ax) == (kAXSheetRole as String) && shaped(child) {
+                surfaces.append(child)
+            }
+        }
+        return surfaces
     }
 
-    /// Press Escape so a refusal does not leave a modal behind (#604), and report what that did.
+    /// #1917: one save_as's time budget and the per-step timing log that shows where it went.
     ///
-    /// Logic's Save panel exposes no buttons a caller can reach — `dialog_buttons: []` — so there is
-    /// nothing to click and nothing to cancel by name. Escape is what clears it.
-    private static func escapeAnyOpenPanel(
-        runtime: AXLogicProElements.Runtime
+    /// The incident: the Save menu was pressed and nothing more was logged until the server's 303 s
+    /// deadline, so nobody could say which step ate the time. Every step now logs its own duration,
+    /// and every AX request made under the budget is refused once it is spent.
+    final class SaveAsClock: @unchecked Sendable {
+        let phase: String
+        let budget: Duration
+        private let start = ContinuousClock.now
+        private let deadline: ContinuousClock.Instant
+        private let lock = NSLock()
+        private var last: ContinuousClock.Instant
+        private var recorded: [[String: Any]] = []
+        private(set) var currentStep = "start"
+
+        init(phase: String, budget: Duration) {
+            self.phase = phase
+            self.budget = budget
+            deadline = start + budget
+            last = start
+        }
+
+        var expired: Bool { ContinuousClock.now >= deadline }
+        var remainingSeconds: Double { max(0, Self.seconds(deadline - ContinuousClock.now)) }
+        var elapsedMs: Int { Self.ms(ContinuousClock.now - start) }
+        var steps: [[String: Any]] { lock.withLock { recorded } }
+
+        func mark(_ step: String, _ detail: String = "") {
+            let now = ContinuousClock.now
+            let entry: [String: Any] = lock.withLock {
+                let stepMs = Self.ms(now - last)
+                last = now
+                currentStep = step
+                let entry: [String: Any] = [
+                    "phase": phase, "step": step, "step_ms": stepMs, "total_ms": Self.ms(now - start),
+                ]
+                recorded.append(entry)
+                return entry
+            }
+            Log.info(
+                "save_as \(phase) step=\(step) step_ms=\(entry["step_ms"] ?? 0) total_ms=\(entry["total_ms"] ?? 0)"
+                    + " budget_ms=\(Self.ms(budget))" + (detail.isEmpty ? "" : " \(detail)"),
+                subsystem: "project"
+            )
+        }
+
+        /// Sleep, but never past the deadline.
+        func pause(_ nanoseconds: UInt64) async {
+            let remaining = remainingSeconds
+            guard remaining > 0 else { return }
+            let capped = min(nanoseconds, UInt64(remaining * 1_000_000_000))
+            try? await Task.sleep(nanoseconds: capped)
+        }
+
+        private static func seconds(_ d: Duration) -> Double {
+            Double(d.components.seconds) + Double(d.components.attoseconds) / 1e18
+        }
+
+        private static func ms(_ d: Duration) -> Int { Int((seconds(d) * 1000).rounded()) }
+    }
+
+    /// Close every Save panel Logic has up, and confirm by looking that none is left (#604, #1917).
+    ///
+    /// Cancel is pressed only on buttons inside a panel-shaped surface. Escape is sent only while
+    /// the focused window IS such a surface (or hosts one as a sheet), so a keystroke can never land
+    /// in a document window. `confirmRuntime` is unbudgeted: the final count must be a real read,
+    /// never the "nothing read" a spent budget answers with.
+    static func closeSavePanels(
+        runtime: AXLogicProElements.Runtime,
+        confirmRuntime: AXLogicProElements.Runtime,
+        clock: SaveAsClock
     ) async -> PanelDismissal {
-        let before = panelShapedCandidateCount(runtime: runtime)
-        let result = await AppleScriptChannel.executeAppleScript("""
-        tell application "System Events"
-            tell \(LogicProTarget.appleScriptTarget().systemEventsProcessTarget)
-                set frontmost to true
+        // One surface read per round: under a slow AX every read costs, and the budget is shared.
+        // Escape first — one focus read and one keystroke, the cheapest decisive action — then the
+        // panel's own Cancel in round two for a panel that ignored it, then Escape again.
+        var before: Int?
+        var delivered = true
+        var cancelPresses = 0
+        var escapes = 0
+        var escapeWithheld = false
+        var round = 0
+        var actions = 0
+        while actions < 5, round < 20, !clock.expired {
+            round += 1
+            // Measured live (#1917): right after Save is pressed Logic is busy writing the project,
+            // and the window list read waits out the 2.5 s AX timeout. Unreadable is not "gone":
+            // wait and read again inside the budget.
+            guard let panels = panelShapedSurfaces(runtime: runtime) else {
+                clock.mark("windows_unreadable")
+                await clock.pause(500_000_000)
+                continue
+            }
+            actions += 1
+            if before == nil { before = panels.count }
+            if panels.isEmpty { break }
+            if actions == 2 {
+                for panel in panels {
+                    let cancels = AXHelpers.findAllDescendants(
+                        of: panel, role: kAXButtonRole as String, maxDepth: 12, runtime: runtime.ax
+                    ).filter { AXLocalePolicy.elementMatches($0, AXLocalePolicy.cancelButton, runtime: runtime.ax) }
+                    for cancel in cancels where AXHelpers.performAction(cancel, kAXPressAction, runtime: runtime.ax) {
+                        cancelPresses += 1
+                    }
+                }
+                clock.mark("cancel_pressed", "presses=\(cancelPresses)")
+                if cancelPresses > 0 { await clock.pause(300_000_000); continue }
+            }
+            guard focusedWindowIsPanel(panels, runtime: runtime) else {
+                escapeWithheld = true
+                clock.mark("escape_withheld", "focused window is not a Save panel")
+                await clock.pause(300_000_000)
+                continue
+            }
+            let result = await runtime.executeAppleScriptWithTimeout("""
+            tell application "System Events"
+                tell \(LogicProTarget.appleScriptTarget().systemEventsProcessTarget)
+                    set frontmost to true
+                end tell
+                delay 0.2
+                key code 53
             end tell
-            delay 0.2
-            key code 53
-        end tell
-        return "escaped"
-        """)
-        let delivered = result.isSuccess
-        try? await Task.sleep(nanoseconds: 400_000_000)
+            return "escaped"
+            """, max(0.5, min(5, clock.remainingSeconds)))
+            delivered = delivered && result.isSuccess
+            escapes += 1
+            await clock.pause(400_000_000)
+            clock.mark("escape_sent", "delivered=\(result.isSuccess)")
+        }
+        var after = panelShapedSurfaces(runtime: confirmRuntime)
+        while after == nil, !clock.expired {
+            await clock.pause(500_000_000)
+            after = panelShapedSurfaces(runtime: confirmRuntime)
+        }
+        clock.mark("panels_confirmed", "panels=\(after.map { String($0.count) } ?? "unread")")
         return PanelDismissal(
-            panelsBefore: before,
-            panelsAfter: panelShapedCandidateCount(runtime: runtime),
-            escapeDelivered: delivered
+            panelsBefore: before ?? -1,
+            panelsAfter: after?.count ?? -1,
+            escapeDelivered: delivered,
+            cancelPresses: cancelPresses,
+            escapesSent: escapes,
+            escapeWithheld: escapeWithheld
         )
+    }
+
+    private static func focusedWindowIsPanel(
+        _ panels: [AXUIElement], runtime: AXLogicProElements.Runtime
+    ) -> Bool {
+        guard let app = AXLogicProElements.appRoot(runtime: runtime),
+              let focused: AXUIElement = AXHelpers.getAttribute(
+                  app, kAXFocusedWindowAttribute as String, runtime: runtime.ax
+              ) else { return false }
+        if panels.contains(where: { CFEqual($0, focused) }) { return true }
+        return AXHelpers.getChildren(focused, runtime: runtime.ax).contains { child in
+            panels.contains(where: { CFEqual($0, child) })
+        }
     }
 
     /// What each candidate window looked like to the classifier (#604).
@@ -1075,6 +1242,18 @@ extension AccessibilityChannel {
             }
         }
         return candidates.map { candidate in
+            // #1917: a document window is never the panel, and walking its tree to depth 12 three
+            // times is what made this diagnostic cost seconds per call. Name it and move on.
+            guard isPanelContainer(candidate, runtime: runtime) else {
+                return [
+                    "title": AXHelpers.getTitle(candidate, runtime: runtime.ax) ?? "",
+                    "role": AXHelpers.getRole(candidate, runtime: runtime.ax) ?? "",
+                    "subrole": AXHelpers.getAttribute(
+                        candidate, kAXSubroleAttribute as String, runtime: runtime.ax
+                    ) as String? ?? "",
+                    "descendants_walked": false,
+                ]
+            }
             let filenameFields = AXHelpers.findAllDescendants(
                 of: candidate, role: kAXTextFieldRole as String, maxDepth: 12, runtime: runtime.ax
             ).filter { AXHelpers.getDescription($0, runtime: runtime.ax) == "text field" }
@@ -1152,22 +1331,10 @@ extension AccessibilityChannel {
     private static func exactSaveAsDialog(
         runtime: AXLogicProElements.Runtime
     ) -> AXUIElement? {
-        guard let app = AXLogicProElements.appRoot(runtime: runtime) else { return nil }
-        var candidates: [AXUIElement] = AXHelpers.getAttribute(
-            app, kAXWindowsAttribute as String, runtime: runtime.ax
-        ) ?? []
-        if let main = AXLogicProElements.mainWindow(runtime: runtime) {
-            for child in AXHelpers.getChildren(main, runtime: runtime.ax) {
-                let role = AXHelpers.getRole(child, runtime: runtime.ax)
-                guard role == (kAXSheetRole as String) || role == (kAXWindowRole as String) else {
-                    continue
-                }
-                if !candidates.contains(where: { CFEqual($0, child) }) {
-                    candidates.append(child)
-                }
-            }
-        }
-
+        // #1917: only panel-shaped containers are walked. The classifier's container and title
+        // clauses reject every other window anyway, and walking Logic's main window to depth 12
+        // three times per poll is the cost this used to pay on every one of its fifteen polls.
+        let candidates = panelShapedSurfaces(runtime: runtime) ?? []
         let matches = candidates.filter { candidate in
             let filenameFields = filenameFieldCandidates(in: candidate, runtime: runtime)
             let buttons = AXHelpers.findAllDescendants(
@@ -1213,7 +1380,8 @@ extension AccessibilityChannel {
     /// coordinate-free way in, and reaching it is a keystroke.
     private static func openGoToFolderSheet(
         in panel: AXUIElement,
-        runtime: AXLogicProElements.Runtime
+        runtime: AXLogicProElements.Runtime,
+        clock: SaveAsClock
     ) async -> AXUIElement? {
         // Measured 2026-09-03 on Logic 12.3 / Korean, with the panel open and Logic frontmost:
         // Command-Shift-G produced NO sheet at all (0 sheets under the panel and 0 anywhere under
@@ -1237,36 +1405,39 @@ extension AccessibilityChannel {
             }
             return nil
         }
-        _ = await AppleScriptChannel.executeAppleScript("""
-        tell application "System Events"
-            keystroke "g" using {command down, shift down}
-        end tell
-        return "sent"
-        """)
-        for _ in 0..<8 {
-            try? await Task.sleep(nanoseconds: 200_000_000)
-            if let field = sheetField() { return field }
-        }
-        _ = await AppleScriptChannel.executeAppleScript("""
-        tell application "System Events"
-            keystroke "/"
-        end tell
-        return "sent"
-        """)
-        for _ in 0..<15 {
-            try? await Task.sleep(nanoseconds: 200_000_000)
-            if let field = sheetField() { return field }
+        for (keystroke, polls) in [("keystroke \"g\" using {command down, shift down}", 8), ("keystroke \"/\"", 15)] {
+            guard !clock.expired else { return nil }
+            _ = await runtime.executeAppleScriptWithTimeout("""
+            tell application "System Events"
+                \(keystroke)
+            end tell
+            return "sent"
+            """, max(0.5, min(5, clock.remainingSeconds)))
+            for _ in 0..<polls where !clock.expired {
+                await clock.pause(200_000_000)
+                if let field = sheetField() { return field }
+            }
         }
         return nil
     }
 
-    private static func pressReturn() async {
-        _ = await AppleScriptChannel.executeAppleScript("""
+    private static func pressReturn(runtime: AXLogicProElements.Runtime, clock: SaveAsClock) async {
+        _ = await runtime.executeAppleScriptWithTimeout("""
         tell application "System Events"
             key code 36
         end tell
         return "sent"
-        """)
+        """, max(0.5, min(5, clock.remainingSeconds)))
+    }
+
+    /// #1917: the server gives one call 303 s. A save_as — driving the panel AND closing it — must
+    /// end well inside that, so the drive gets 60 s and the cleanup its own 20 s after it.
+    static let saveAsDriveBudget: Duration = .seconds(60)
+    static let saveAsCleanupBudget: Duration = .seconds(20)
+
+    enum SaveAsOutcome {
+        case saved(observed: String, via: String)
+        case refused(HonestContract.FailureError, String, [String: Any])
     }
 
     static func saveAsViaAXDialog(
@@ -1274,7 +1445,10 @@ extension AccessibilityChannel {
         runtime: AXLogicProElements.Runtime = .production,
         isFrontmost: @Sendable () -> Bool = ProcessUtils.Runtime.production.logicIsFrontmost,
         activateLogic: @Sendable () -> Bool = ProcessUtils.Runtime.production.activateLogicPro,
-        sleepMicros: @Sendable (UInt32) -> Void = { usleep($0) }
+        sleepMicros: @Sendable (UInt32) -> Void = { usleep($0) },
+        driveBudget: Duration = saveAsDriveBudget,
+        cleanupBudget: Duration = saveAsCleanupBudget,
+        fileExists: @escaping @Sendable (String) -> Bool = { FileManager.default.fileExists(atPath: $0) }
     ) async -> ChannelResult {
         // Validate path before setting it into the AX dialog
         guard AppleScriptSafety.isValidProjectPath(path, requireExisting: false) else {
@@ -1309,21 +1483,23 @@ extension AccessibilityChannel {
             ))
         }
 
+        let clock = SaveAsClock(phase: "drive", budget: driveBudget)
+        clock.mark("frontmost_ready")
+        // Every AX request in the drive is refused once the budget is spent (or the request is
+        // cancelled), so no stuck panel can make a walk outlive the budget by more than the one
+        // request already in flight.
+        let driveRuntime = runtime.stopping(when: { [clock] in Task.isCancelled || clock.expired })
+
         // Step 1: Trigger Save As via menu click.
         //
         // #519: this used to try a Korean literal and then an English one, which covers exactly two
         // of the languages Logic ships and fails silently in every other. Resolved through
         // AXLocalePolicy instead, so a newly measured label is added in one place rather than as
         // another literal here.
-        //
-        // It does NOT yet reach Japanese. The File menu bar has a measured `ファイル`, but the ITEM's
-        // Japanese label has never been read off a live Japanese Logic, so `saveAsMenuItem` has no
-        // Japanese variant and this refusal is what a Japanese user gets. An earlier draft of this
-        // comment claimed otherwise on the strength of the bar alone, which is the same over-claim
-        // this change deliberately refused to make about `logicUILocaleIdentifier`.
         let trigger = clickMenuItem(
-            AXLocalePolicy.saveAsMenuItem, in: AXLocalePolicy.fileMenuBar, runtime: runtime
+            AXLocalePolicy.saveAsMenuItem, in: AXLocalePolicy.fileMenuBar, runtime: driveRuntime
         )
+        clock.mark("menu_pressed", "ok=\(trigger.isSuccess)")
         guard trigger.isSuccess else {
             let ownedKeyboard = ProcessUtils.logicOwnsTheKeyboard()
             return .error(HonestContract.encodeStateC(
@@ -1335,106 +1511,138 @@ extension AccessibilityChannel {
                     "logic_owned_the_keyboard": ownedKeyboard,
                     "menu_labels_tried": AXLocalePolicy.saveAsMenuItem.labels,
                     "menu_bar_labels_tried": AXLocalePolicy.fileMenuBar.labels,
+                    "step_timings": clock.steps,
                 ]
             ))
         }
 
+        // From here a panel may be up, so every exit — success, refusal, budget, cancellation —
+        // goes through the one cleanup below.
+        var outcome = await driveSaveAsPanel(
+            path: path, runtime: driveRuntime, clock: clock, fileExists: fileExists,
+            preparation: preparation.rawValue
+        )
+        if case .refused(_, let hint, var extras) = outcome, clock.expired || Task.isCancelled {
+            let cancelled = Task.isCancelled
+            extras["underlying_refusal"] = hint
+            extras["budget_exhausted_at_step"] = clock.currentStep
+            outcome = .refused(
+                cancelled ? .cancelled : .operationTimeout,
+                cancelled
+                    ? "save_as was cancelled after step \(clock.currentStep)."
+                    : "save_as used its whole \(clock.budget) budget; the last completed step was "
+                        + "\(clock.currentStep).",
+                extras
+            )
+        }
+        clock.mark("drive_done")
+
+        // Unstructured on purpose: a cancelled request must still close what it opened, and a
+        // child task would inherit the cancellation and have every AX request refused.
+        let cleanupClock = SaveAsClock(phase: "cleanup", budget: cleanupBudget)
+        let cleanupRuntime = runtime.stopping(when: { [cleanupClock] in cleanupClock.expired })
+        let dismissal = await Task {
+            await closeSavePanels(runtime: cleanupRuntime, confirmRuntime: runtime, clock: cleanupClock)
+        }.value
+
+        var timing: [String: Any] = [
+            "step_timings": clock.steps + cleanupClock.steps,
+            "drive_budget_ms": Int(driveBudget.components.seconds * 1000),
+            "cleanup_budget_ms": Int(cleanupBudget.components.seconds * 1000),
+            "panels_before_dismissal": dismissal.panelsBefore,
+            "panels_after_dismissal": dismissal.panelsAfter,
+            "panel_closed_confirmed": dismissal.confirmedGone,
+            "cancel_presses": dismissal.cancelPresses,
+            "escapes_sent": dismissal.escapesSent,
+            "escape_withheld": dismissal.escapeWithheld,
+            "escape_delivered": dismissal.escapeDelivered,
+        ]
+
+        switch outcome {
+        case .saved(let observed, let via):
+            guard dismissal.confirmedGone else {
+                timing["requested"] = path
+                timing["observed"] = observed
+                timing["write_attempted"] = true
+                return .error(HonestContract.encodeStateC(
+                    error: .unsupportedState,
+                    hint: "A project appeared at \(observed), but a Save panel is still up after "
+                        + "cleanup. " + dismissal.summary,
+                    extras: timing
+                ))
+            }
+            // State A needs the path read back from Logic itself, not only a file on disk.
+            let readback = AppleScriptChannel.parseCurrentDocumentPath(
+                from: await runtime.executeAppleScriptWithTimeout(
+                    AppleScriptChannel.currentDocumentPathScript(), 10
+                )
+            )
+            timing["requested"] = path
+            timing["observed"] = observed
+            timing["via"] = via
+            timing["document_path_readback"] = readback ?? NSNull()
+            guard let readback, AppleScriptChannel.projectPathsMatch(readback, observed) else {
+                timing["write_attempted"] = true
+                return .error(HonestContract.encodeStateC(
+                    error: readback == nil ? .readbackUnavailable : .readbackMismatch,
+                    hint: "A project appeared at \(observed), but Logic's front document reads "
+                        + "\(readback ?? "nothing"), so the save cannot be confirmed as this document.",
+                    extras: timing
+                ))
+            }
+            return .success(HonestContract.encodeStateA(extras: timing))
+        case .refused(let error, let hint, let extras):
+            var all = extras.merging(timing) { mine, _ in mine }
+            all["write_attempted"] = extras["write_attempted"] ?? false
+            return .error(HonestContract.encodeStateC(
+                error: error, hint: hint + " " + dismissal.summary, extras: all
+            ))
+        }
+    }
+
+    /// Steps 2–5 of save_as. Returns without touching the panel's lifetime: the caller closes it.
+    private static func driveSaveAsPanel(
+        path: String,
+        runtime: AXLogicProElements.Runtime,
+        clock: SaveAsClock,
+        fileExists: @Sendable (String) -> Bool,
+        preparation: String
+    ) async -> SaveAsOutcome {
         // Creator Studio 12.3 exposes this panel as a top-level AXDialog rather
         // than a child sheet. Accept either representation, but only after the
         // exact structural classifier finds one unambiguous Save As surface.
         var dialog: AXUIElement?
-        for _ in 0..<15 {
-            try? await Task.sleep(nanoseconds: 200_000_000)
+        for _ in 0..<15 where !clock.expired {
+            await clock.pause(200_000_000)
             dialog = exactSaveAsDialog(runtime: runtime)
             if dialog != nil { break }
         }
+        clock.mark("panel_classified", "found=\(dialog != nil)")
 
         guard let saveDialog = dialog else {
-            // #604: a refusal must not leave the panel up. The old code returned here — before
-            // `dismissDialog` is even defined — and every later operation then refused with
-            // `preflight_blocking_dialog` on a "Save" window that exposes no buttons a caller could
-            // answer with. Escape is the only thing that clears it.
-            let shapes = saveAsDialogCandidateShapes(runtime: runtime)
-            let dismissal = await escapeAnyOpenPanel(runtime: runtime)
             // Every candidate is described, including one whose title would not read. Dropping those
             // and then printing "none" was the same defect the message exists to cure: an absence
             // published as an observation.
+            let shapes = saveAsDialogCandidateShapes(runtime: runtime)
             let described = shapes.map { "\($0)" }.joined(separator: " | ")
-            // A bare sentence is not a State C envelope, so `ChannelRouter` could not surface it and
-            // relabelled this deliberate refusal `channels_exhausted` — the one channel ran and
-            // declined on purpose. Say that in the code the wire actually reads.
             // Measured 2026-08-19, four trials: with Logic backgrounded the very same menu press
             // opens NO panel at all (0 "Save" windows, 2/2), and with Logic frontmost it opens one
             // carrying 157 text fields (2/2). A refusal that omits which of those two worlds it was
             // in sends the next reader to the classifier when the panel was never there.
             let ownedKeyboard = ProcessUtils.logicOwnsTheKeyboard()
-            return .error(HonestContract.encodeStateC(
-                error: .elementNotFound,
-                hint: "Save As panel was not recognised by the structural classifier. "
+            return .refused(
+                .elementNotFound,
+                "Save As panel was not recognised by the structural classifier. "
                     + "Candidates enumerated: \(shapes.count). "
                     + (shapes.isEmpty ? "" : "Shapes: \(described). ")
-                    + "Logic owned the keyboard when the menu was pressed: \(ownedKeyboard). "
-                    + dismissal.summary,
-                extras: [
-                    "write_attempted": false,
-                    "frontmost_preparation": preparation.rawValue,
+                    + "Logic owned the keyboard when the menu was pressed: \(ownedKeyboard).",
+                [
+                    "frontmost_preparation": preparation,
                     "logic_owned_the_keyboard": ownedKeyboard,
                     "candidates_enumerated": shapes.count,
                     "candidate_shapes": shapes,
-                    "panels_before_dismissal": dismissal.panelsBefore,
-                    "panels_after_dismissal": dismissal.panelsAfter,
-                    "escape_delivered": dismissal.escapeDelivered,
                 ]
-            ))
-        }
-
-        // Helper: dismiss dialog on failure (press Escape to avoid blocking UI)
-        // One dismissal for every failure path, and it must actually clear what is on screen.
-        //
-        // The previous helper pressed the FIRST Cancel-matching button it found at the default depth
-        // and returned, ignoring the result. Once step 3a can open a Go-to-Folder sheet there are two
-        // surfaces and two Cancels, so one press closes at most one of them — and a Save panel left
-        // behind is what `dialogPresent()` then reports as `blocking_dialog_present` for every later
-        // operation. So: press Cancel, then Escape, then look, and repeat while anything remains.
-        func dismissEverything() async -> PanelDismissal {
-            let before = panelShapedCandidateCount(runtime: runtime)
-            var delivered = true
-            for _ in 0..<3 {
-                let buttons = AXHelpers.findAllDescendants(
-                    of: saveDialog, role: kAXButtonRole as String, maxDepth: 12, runtime: runtime.ax
-                )
-                if let cancel = buttons.first(where: {
-                    AXLocalePolicy.elementMatches($0, AXLocalePolicy.cancelButton, runtime: runtime.ax)
-                }) {
-                    _ = AXHelpers.performAction(cancel, kAXPressAction, runtime: runtime.ax)
-                    try? await Task.sleep(nanoseconds: 300_000_000)
-                }
-                let escaped = await escapeAnyOpenPanel(runtime: runtime)
-                delivered = delivered && escaped.escapeDelivered
-                if escaped.panelsAfter == 0 { break }
-            }
-            return PanelDismissal(
-                panelsBefore: before,
-                panelsAfter: panelShapedCandidateCount(runtime: runtime),
-                escapeDelivered: delivered
             )
-        }
-
-        /// Every failure after the panel is up returns through here, so no path can forget to clean up.
-        func refuse(
-            _ error: HonestContract.FailureError,
-            _ hint: String,
-            _ extras: [String: Any] = [:]
-        ) async -> ChannelResult {
-            let dismissal = await dismissEverything()
-            var all = extras
-            all["write_attempted"] = extras["write_attempted"] ?? false
-            all["panels_before_dismissal"] = dismissal.panelsBefore
-            all["panels_after_dismissal"] = dismissal.panelsAfter
-            all["escape_delivered"] = dismissal.escapeDelivered
-            return .error(HonestContract.encodeStateC(
-                error: error, hint: hint + " " + dismissal.summary, extras: all
-            ))
         }
 
         // Step 3a: put the panel in the target DIRECTORY (#606).
@@ -1442,15 +1650,15 @@ extension AccessibilityChannel {
         // This panel does not navigate on a POSIX path typed into its filename field. Measured twice:
         // set the field to "~/Music/Logic/x.logicx" and confirm — by `AXConfirm` and by a
         // real Return — and both times Logic saved a project literally NAMED
-        // ":Users:user:Music:Logic:x" into whatever folder the panel already had open. It reported
-        // success, so the old code's "no file appeared at the requested path" was true and told you
-        // nothing: the file existed, under a name made from the path.
+        // ":Users:user:Music:Logic:x" into whatever folder the panel already had open.
         //
         // The panel's own "Go to Folder" sheet is what moves it, and that is a keystroke — there is no
         // AX attribute on the panel that sets its directory.
         let directory = (path as NSString).deletingLastPathComponent
-        guard let goToFolder = await openGoToFolderSheet(in: saveDialog, runtime: runtime) else {
-            return await refuse(
+        let goToFolder = await openGoToFolderSheet(in: saveDialog, runtime: runtime, clock: clock)
+        clock.mark("goto_sheet", "found=\(goToFolder != nil)")
+        guard let goToFolder else {
+            return .refused(
                 .elementNotFound,
                 "The Save panel's \"Go to Folder\" sheet did not appear, so the panel could not be "
                     + "moved to \(directory). Nothing was saved: this panel writes a project NAMED "
@@ -1461,27 +1669,29 @@ extension AccessibilityChannel {
         guard AXHelpers.setAttribute(
             goToFolder, kAXValueAttribute, (directory + "/") as CFTypeRef, runtime: runtime.ax
         ) else {
-            return await refuse(
+            return .refused(
                 .axWriteFailed,
                 "Could not type \(directory) into the Save panel's \"Go to Folder\" sheet.",
                 ["directory": directory]
             )
         }
-        await pressReturn()
+        await pressReturn(runtime: runtime, clock: clock)
+        clock.mark("directory_entered")
 
         // The sheet must be GONE before the filename field is resolved. `filenameFieldCandidates`
         // searches the panel's descendants, and a still-open sheet has a focused text field of its
         // own — so without this wait the base name can be typed into the Go-to-Folder box.
         var sheetCleared = false
-        for _ in 0..<15 {
-            try? await Task.sleep(nanoseconds: 200_000_000)
+        for _ in 0..<15 where !clock.expired {
+            await clock.pause(200_000_000)
             let sheets = AXHelpers.getChildren(saveDialog, runtime: runtime.ax).filter {
                 AXHelpers.getRole($0, runtime: runtime.ax) == (kAXSheetRole as String)
             }
             if sheets.isEmpty { sheetCleared = true; break }
         }
+        clock.mark("goto_sheet_closed", "cleared=\(sheetCleared)")
         guard sheetCleared else {
-            return await refuse(
+            return .refused(
                 .axWriteFailed,
                 "The Save panel's \"Go to Folder\" sheet stayed open after \(directory) was entered, "
                     + "so the panel's directory is unknown and the filename field cannot be told "
@@ -1499,18 +1709,17 @@ extension AccessibilityChannel {
         // than reused from the classification pass.
         let filenameFields = filenameFieldCandidates(in: saveDialog, runtime: runtime)
         guard filenameFields.count == 1, let filenameField = filenameFields.first else {
-            return await refuse(
+            return .refused(
                 .elementNotFound,
                 "Cannot resolve the filename field in the Save As panel: expected exactly one focused "
                     + "text field, found \(filenameFields.count).",
                 ["focused_text_fields": filenameFields.count]
             )
         }
-
         guard AXHelpers.setAttribute(
             filenameField, kAXValueAttribute, baseName as CFTypeRef, runtime: runtime.ax
         ) else {
-            return await refuse(
+            return .refused(
                 .axWriteFailed,
                 "Could not type the base name \(baseName) into the Save As filename field.",
                 ["base_name": baseName]
@@ -1518,7 +1727,8 @@ extension AccessibilityChannel {
         }
         // Confirm the text entry so the save panel updates its internal path state
         AXHelpers.performAction(filenameField, kAXConfirmAction, runtime: runtime.ax)
-        try? await Task.sleep(nanoseconds: 300_000_000) // 300ms for panel to process
+        await clock.pause(300_000_000)
+        clock.mark("filename_entered")
 
         // Step 4: Find and click Save button
         let saveButtons = AXHelpers.findAllDescendants(
@@ -1529,37 +1739,32 @@ extension AccessibilityChannel {
         guard saveButtons.count == 1,
               let saveButton = saveButtons.first,
               AXHelpers.performAction(saveButton, kAXPressAction, runtime: runtime.ax) else {
-            return await refuse(
+            return .refused(
                 .axWriteFailed,
                 "Could not press the Save button: expected exactly one, found \(saveButtons.count).",
                 ["save_buttons": saveButtons.count]
             )
         }
+        clock.mark("save_pressed")
 
         // Step 5: Verify file exists (up to 5s)
-        for _ in 0..<25 {
-            try? await Task.sleep(nanoseconds: 200_000_000) // 200ms
-            if FileManager.default.fileExists(atPath: path) {
-                return .success(HonestContract.encodeStateA(
-                    extras: ["requested": path, "observed": path, "via": "save-dialog"]
-                ))
+        let pathWithExt = path.hasSuffix(".logicx") ? path : path + ".logicx"
+        for _ in 0..<25 where !clock.expired {
+            await clock.pause(200_000_000)
+            if fileExists(path) {
+                clock.mark("file_observed")
+                return .saved(observed: path, via: "save-dialog")
             }
         }
-
-        let pathWithExt = path.hasSuffix(".logicx") ? path : path + ".logicx"
-        if FileManager.default.fileExists(atPath: pathWithExt) {
-            return .success(HonestContract.encodeStateA(
-                extras: ["requested": path, "observed": pathWithExt, "via": "save-dialog-with-ext"]
-            ))
+        if fileExists(pathWithExt) {
+            clock.mark("file_observed")
+            return .saved(observed: pathWithExt, via: "save-dialog-with-ext")
         }
-
-        // This used to dismiss nothing, so a panel that never accepted the save stayed on screen and
-        // refused every later operation. It also blamed a timeout for what was, every time it was
-        // investigated, a panel still waiting on something.
-        return await refuse(
+        clock.mark("file_missing")
+        return .refused(
             .axWriteFailed,
             "The Save panel was driven to completion but no project appeared at \(path) within 5s.",
-            ["requested": path, "base_name": baseName, "directory": directory]
+            ["requested": path, "base_name": baseName, "directory": directory, "write_attempted": true]
         )
     }
 
