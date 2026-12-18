@@ -56,7 +56,8 @@ enum OperationCapabilityRegistry {
 
     static func verificationStrength(of channel: ChannelID) -> VerificationStrength {
         switch channel {
-        case .accessibility, .appleScript:
+        // #1906: OSC answers State A only from the value Logic echoes after the write.
+        case .accessibility, .appleScript, .osc:
             return .verified
         case .cgEvent, .mcu, .coreMIDI, .midiKeyCommands, .scripter:
             return .sendOnly

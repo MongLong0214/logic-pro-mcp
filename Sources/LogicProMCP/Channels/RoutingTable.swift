@@ -164,14 +164,20 @@ extension ChannelRouter {
         // transport.set_tempo). Every verified-path State C is terminal
         // (HonestContract.terminalErrorCodes), so the router never continues
         // past them.
+        //
+        // #1906 Phase 2: the three writes below try the OSC surface first. It is a verifying
+        // channel, not a send-only one: it sends nothing unless Logic's own reports prove the
+        // track, insert and parameter, and it answers State A only from the value Logic echoes
+        // after the write. Whatever it cannot prove is `surface_not_applicable` (non-terminal,
+        // nothing sent) and the operation goes on to Accessibility, as it always did.
         "plugin.get_inventory":       [.accessibility],
         "plugin.get_host_parameter_manifest": [.accessibility],
         "plugin.get_param_verified":  [.accessibility],
         "plugin.get_channel_eq_state_verified": [.accessibility],
-        "plugin.set_param_verified":  [.accessibility],
-        "plugin.set_eq_band_verified": [.accessibility],
+        "plugin.set_param_verified":  [.osc, .accessibility],
+        "plugin.set_eq_band_verified": [.osc, .accessibility],
         "plugin.insert_verified":     [.accessibility],
-        "plugin.set_bypass_verified": [.accessibility],
+        "plugin.set_bypass_verified": [.osc, .accessibility],
 
         // MIDI — CoreMIDI only
         "midi.send_note":             [.coreMIDI],

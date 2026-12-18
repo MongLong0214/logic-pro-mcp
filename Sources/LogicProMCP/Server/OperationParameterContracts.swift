@@ -471,6 +471,7 @@ extension OperationRegistry {
             ], required: [["consent"], ["mode"]]),
             "system.setup_control_surface": .init(params: [
                 "consent": .unconstrained("only the string \"true\" consents; any other value, a JSON true included, reads as no consent"),
+                "surface": .enforced(.string, .string("osc"), allowed: ["osc"]),
             ], required: []),
 
             // logic_audio: analysis runs in the server, so a refusal is the reply, not a channel left idle.

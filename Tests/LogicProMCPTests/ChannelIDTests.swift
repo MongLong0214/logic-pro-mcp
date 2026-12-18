@@ -8,8 +8,8 @@ import Testing
     #expect(ChannelID.scripter.rawValue == "Scripter")
 }
 
-@Test func testChannelIDNoOSC() {
-    // Verify OSC case is removed
-    let allCases = ChannelID.allCases.map(\.rawValue)
-    #expect(!allCases.contains("OSC"))
+@Test func testChannelIDHasOSCSurface() {
+    // #1906 Phase 2 brings OSC back as Logic's TouchOSC control surface.
+    #expect(ChannelID.osc.rawValue == "OSC")
+    #expect(ChannelID.allCases.map(\.rawValue).contains("OSC"))
 }

@@ -374,6 +374,7 @@ actor LogicProServer {
     private let mcuChannel: MCUChannel
     private let keyCommandsChannel: MIDIKeyCommandsChannel
     private let scripterChannel: ScripterChannel
+    private let oscChannel = OSCChannel()
     private let axChannel: AccessibilityChannel
     private let cgEventChannel: CGEventChannel
     private let appleScriptChannel: AppleScriptChannel
@@ -1940,6 +1941,7 @@ actor LogicProServer {
             mcuChannel,
             keyCommandsChannel,
             scripterChannel,
+            oscChannel,
             coreMIDIChannel,
             axChannel,
             cgEventChannel,
