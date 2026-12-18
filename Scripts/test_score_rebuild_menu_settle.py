@@ -37,10 +37,11 @@ class TestSettle(unittest.TestCase):
         self.assertEqual(ui.keys, ["36"])
         self.assertTrue(ui.enabled)
 
-    def test_escape_only_if_still_editing(self):
+    def test_no_escape_even_if_still_editing(self):
+        # Escape opens Logic's Tool menu in the tracks area; settle sends Return only.
         ui = Stub([True, True], enable_after_key=False)
         self.run_settle(ui)
-        self.assertEqual(ui.keys, ["36", "53"])
+        self.assertEqual(ui.keys, ["36"])
 
     def test_no_keys_when_not_editing(self):
         ui = Stub([False])
