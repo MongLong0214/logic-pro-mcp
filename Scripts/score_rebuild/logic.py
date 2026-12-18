@@ -176,8 +176,13 @@ def clear_host(ax):
         views = obs.get("elements")
         if type(views) is not list:
             raise RuntimeError("missing host window inventory")
-        if views:
-            raise RuntimeError("pre-existing window; cannot attest an independent package")
+        # A help tag is a transient tooltip, not a window; read() allows it too. Any other window refuses.
+        for item in views:
+            answer = ax.value(item, "AXRole")
+            if type(answer) is not dict or answer.get("status") != 0:
+                raise RuntimeError("pre-existing window; cannot attest an independent package")
+            if answer.get("value") != "AXHelpTag":
+                raise RuntimeError("pre-existing window; cannot attest an independent package")
 
 
 def read(s, attempts=8, pause=time.sleep):
