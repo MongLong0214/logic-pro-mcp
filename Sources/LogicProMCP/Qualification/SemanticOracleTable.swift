@@ -576,6 +576,7 @@ enum SemanticOracleTable {
         projectAudit,
         projectInspectSession,
         projectPlanSessionRepair,
+        projectOrganizePlan,
         projectCleanupPlan,
         audioAnalyzeFile,
         audioAnalyzeSpectrum,
@@ -1498,6 +1499,20 @@ enum SemanticOracleTable {
             .valueEquals(key: "requires_plan_confirmation", expected: .bool(true)),
             .typedField(key: "executable", type: .bool),
         ]
+    )
+
+    // #1688: the dry-run organize plan. Shape only; the plan is not compared with a live result.
+    static let projectOrganizePlan = OperationOracle(
+        .projectOrganizePlan,
+        strength: .shapeAndDomain,
+        constraints: [
+            .valueEquals(key: "schema", expected: .string(SessionOrganizePlanner.schema)),
+            .valueEquals(key: "execution_mode", expected: .string("dry_run_only")),
+            .valueEquals(key: "write_attempted", expected: .bool(false)),
+            .typedField(key: "steps", type: .array),
+        ],
+        independentReadbackDeferral: QualificationDeferral(code: .semanticValidatorUnavailable,
+            detail: "The plan shape does not independently verify track eligibility, reference validity or move order.")
     )
 
     static let projectInspectSession = OperationOracle(

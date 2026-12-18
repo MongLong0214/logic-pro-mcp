@@ -1317,6 +1317,21 @@ struct QualificationRunnerTests {
         ])
     }
 
+    /// #1688 REG-01: organize_plan types tracks only through owned associations, so its seed
+    /// asks for navigation and the association domains; plan_session_repair stays passive.
+    @Test func organizePlanSeedRequestsTheNavigationItsTypeEvidenceNeeds() throws {
+        #expect(QualificationTransport.sessionInspectionSeedPurpose(for: .projectPlanSessionRepair) == .planner)
+        #expect(QualificationTransport.sessionInspectionSeedPurpose(for: .projectOrganizePlan) == .organizer)
+        #expect(QualificationTransport.sessionInspectionSeedPurpose(for: .projectInspectSession) == nil)
+        let organizer = QualificationTransport.sessionInspectionSeedRequestParams(for: .organizer)
+        #expect(organizer["scope"] as? String == "whole_project")
+        #expect(organizer["domains"] as? [String] == ["tracks", "strips", "associations"])
+        let navigates = try #require(organizer["allow_ui_navigation"] as? Bool)
+        #expect(navigates)
+        #expect(QualificationTransport.SessionInspectionSeedPurpose.organizer.maximumAttempts == 1,
+            "a navigating seed is one-shot: a refusal may not report its UI effects")
+    }
+
     @Test func preparedMixerProbeParamsReplaceTheEmptyCatalogFallback() throws {
         let spec = try #require(OperationRegistry.specs.first {
             $0.id == .mixerGetSendDestinationVerified
@@ -3866,7 +3881,8 @@ struct QualificationRunnerTests {
             .filter { $0.independentReadbackDeferral != nil }.map(\.operationID))
         #expect(marked == Set<OperationID>([.midiListPorts, .tracksListLibrary, .midiReadSelectedRegionEvents, .mixerGetOutputVerified, .mixerGetSendDestinationVerified,
             .mixerGetInputBusVerified, .mixerGetSendBypassVerified, .pluginsPlanParameterChanges,
-            .pluginsGetHostParameterManifest, .pluginsGetParamVerified, .pluginsGetChannelEQStateVerified, .systemDialogState]))
+            .pluginsGetHostParameterManifest, .pluginsGetParamVerified, .pluginsGetChannelEQStateVerified,
+            .systemDialogState, .projectOrganizePlan]))
         let smokeOnly = marked.subtracting([.midiListPorts, .tracksListLibrary])
         let readOnlyIDs = Set(OperationRegistry.specs.filter { $0.mutability == .readOnly }.map(\.id.rawValue))
         let smokeOnlyIDs = Set(smokeOnly.map(\.rawValue))
@@ -6558,7 +6574,8 @@ struct QualificationRunnerTests {
             .filter { $0.independentReadbackDeferral != nil }.map(\.operationID))
         #expect(marked == Set<OperationID>([.midiListPorts, .tracksListLibrary, .midiReadSelectedRegionEvents, .mixerGetOutputVerified, .mixerGetSendDestinationVerified,
             .mixerGetInputBusVerified, .mixerGetSendBypassVerified, .pluginsPlanParameterChanges,
-            .pluginsGetHostParameterManifest, .pluginsGetParamVerified, .pluginsGetChannelEQStateVerified, .systemDialogState]))
+            .pluginsGetHostParameterManifest, .pluginsGetParamVerified, .pluginsGetChannelEQStateVerified,
+            .systemDialogState, .projectOrganizePlan]))
         let smokeOnly = marked.subtracting([.midiListPorts, .tracksListLibrary])
         let smokeOnlyIDs = Set(smokeOnly.map(\.rawValue))
         let readOnlyIDs = Set(OperationRegistry.specs.filter { $0.mutability == .readOnly }.map(\.id.rawValue))
@@ -7616,7 +7633,9 @@ struct QualificationRunnerTests {
                     isError: isMutation || !readIsQualified,
                     state: spec.id == nonObjectResponseOperationID ? nil
                         : isMutation ? "C"
-                        : responseEnvelope?["state"] as? String
+                        // The producer reads state from the payload; a state-less payload
+                        // (a dry-run plan) has none, so none is invented here.
+                        : responseEnvelope.map { $0["state"] as? String }
                             ?? (spec.id == .midiListPorts ? nil : "A"),
                     error: isMutation ? "invalid_params" : responseEnvelope?["error"] as? String,
                     hint: nil,

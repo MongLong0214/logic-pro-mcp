@@ -438,6 +438,11 @@
       "detail": "only the unknown-parameter zero-write probe ran; strict-param validation rejects it before the handler is looked up, so the handler never ran; needs a fixture project file and a host window census (DESIGN 6a)"
     },
     {
+      "operation": "project.organize_plan",
+      "reason": "semantic_validator_unavailable",
+      "detail": "the response shape supports protocol smoke testing only. The track population, active references and replayed move order need independent verification (#1688)."
+    },
+    {
       "operation": "project.plan_session_repair",
       "reason": "readback_not_compared",
       "detail": "the oracle's verdict does not depend on the readback (shape/domain checks only); the readback is fetched and never compared"

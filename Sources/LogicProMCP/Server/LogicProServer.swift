@@ -1036,6 +1036,17 @@ actor LogicProServer {
 
     /// Non-negative seconds from now until `instant`, for scheduling a
     /// `DispatchQueue.asyncAfter` from a shared `ContinuousClock.Instant`.
+    /// #1688: the cap on a fresh inspection's self-extended deadline. It is the long
+    /// transport tier (`DeadlineClass.long`, 300 s), the longest single-operation timeout this
+    /// server already answers within; only a Saga lifecycle runs longer. A population whose
+    /// measured work does not fit under it refuses the association instead of holding Logic.
+    static let freshInspectionDeadlineCapSeconds: Double = DeadlineClass.long.seconds
+
+    static func secondsBetween(_ start: ContinuousClock.Instant, _ end: ContinuousClock.Instant) -> Double {
+        let components = start.duration(to: end).components
+        return max(0, Double(components.seconds) + Double(components.attoseconds) / 1e18)
+    }
+
     static func secondsFromNow(until instant: ContinuousClock.Instant) -> Double {
         let components = ContinuousClock.now.duration(to: instant).components
         return max(0, Double(components.seconds) + Double(components.attoseconds) / 1e18)
@@ -1060,7 +1071,8 @@ actor LogicProServer {
         work: @escaping @Sendable () async -> CallTool.Result
     ) async -> CallTool.Result {
         let deadline = deadlineOverride ?? commandDeadlineSeconds(tool: tool, command: command)
-        let operationDeadline = outerAbsoluteDeadline ?? ContinuousClock.now.advanced(by: .seconds(deadline))
+        let requestStart = ContinuousClock.now
+        let operationDeadline = outerAbsoluteDeadline ?? requestStart.advanced(by: .seconds(deadline))
         let operation = operationName(tool: tool, command: command)
         let heldMutationGate: LogicMutationGate?
         let heldClaim: LogicMutationGate.Claim?
@@ -1073,12 +1085,19 @@ actor LogicProServer {
         let selectedRegionEventRead = tool == "logic_midi"
             && command == "read_selected_region_events"
         let mutatingCommand = isMutatingCommand(tool: tool, command: command)
+        // #1688: organize resolves live track bindings, which an inspection's temporary
+        // exposure would retire, so it waits for Logic the same way.
         let ownedObservationRead = freshPopulationRead
             || selectedRegionEventRead
+            || (tool == "logic_project" && command == "organize_plan")
             || (tool == "logic_mixer" && ["get_output_verified", "get_input_bus_verified",
                 "get_send_destination_verified", "get_send_bypass_verified"].contains(command))
         // #1692: a held note or chord is cancelled with its request, so its cleanup sends the
         // note-offs now instead of after the hold or at the deadline.
+        // #1688: a fresh inspection's association work is proportional to the population it
+        // has just read, so it may extend its own deadline once, up to this cap.
+        let deadlineCap = freshPopulationRead && outerAbsoluteDeadline == nil
+            ? requestStart.advanced(by: .seconds(freshInspectionDeadlineCapSeconds)) : nil
         let forwardsCallerCancellation = ownedObservationRead
             || (tool == "logic_midi" && ["send_note", "send_chord"].contains(command))
         if ownedObservationRead && Task.isCancelled {
@@ -1132,6 +1151,7 @@ actor LogicProServer {
                         return heldMutationGate.stillOwns(heldClaim)
                     },
                     deadline: operationDeadline,
+                    deadlineCap: deadlineCap,
                     cancellationRequested: { ownedObservationRead && callerCancellation.isCancelled },
                     claimDeadlineEffect: deadlineEffectClaim,
                     allowRouteAfterDeadlineEffect: deadlineRoutePermission
@@ -1155,39 +1175,47 @@ actor LogicProServer {
                     }
                 }
                 if forwardsCallerCancellation { callerCancellation.set(workTask) }
-                let timeoutTask = DispatchWorkItem {
-                    let timeout = race.claimTimeout()
-                    guard timeout.didWin else { return }
-                    let result = Self.deadlineTimeoutResult(
-                        tool: tool,
-                        command: command,
-                        seconds: deadline,
-                        mutationMayStillBeRunning: heldMutationGate != nil
-                            || externallyManagedMutation,
-                        mutationGateReclaimableAfterGrace: !externallyManagedMutation,
-                        readOnlyPopulationRead: freshPopulationRead
-                            && commandParams["allow_ui_navigation"]?.boolValue != true,
-                        deadlineEffect: mutatingCommand ? timeout.effect : nil,
-                        liveness: livenessProbe?().atDeadline(arrival: cpuArrival, observer: cpuObserver)
-                            ?? .unavailable
-                    )
-                    continuation.resume(returning: result)
-                    workTask.cancel()
-                    // #201: the deadline has abandoned this op. Start the gate's
-                    // bounded reclaim grace so a successor mutation recovers
-                    // without waiting for the (possibly wedged) work to return or
-                    // for the multi-minute stale-holder TTL. Epoch-guarded: if the
-                    // work later returns and releases, that wins harmlessly first.
-                    if let heldMutationGate, let heldClaim {
-                        heldMutationGate.markTimedOut(heldClaim)
+                // #1688: the work may have extended its own deadline (only up to its cap). The
+                // timer then re-arms for the extended instant instead of firing at the original.
+                @Sendable func scheduleTimeout(at instant: ContinuousClock.Instant) {
+                    let timeoutTask = DispatchWorkItem {
+                        if let current = traceContext.deadline, current > instant {
+                            scheduleTimeout(at: current)
+                            return
+                        }
+                        let timeout = race.claimTimeout()
+                        guard timeout.didWin else { return }
+                        let result = Self.deadlineTimeoutResult(
+                            tool: tool,
+                            command: command,
+                            seconds: max(deadline, Self.secondsBetween(requestStart, instant)),
+                            mutationMayStillBeRunning: heldMutationGate != nil
+                                || externallyManagedMutation,
+                            mutationGateReclaimableAfterGrace: !externallyManagedMutation,
+                            readOnlyPopulationRead: freshPopulationRead
+                                && commandParams["allow_ui_navigation"]?.boolValue != true,
+                            deadlineEffect: mutatingCommand ? timeout.effect : nil,
+                            liveness: livenessProbe?().atDeadline(arrival: cpuArrival, observer: cpuObserver)
+                                ?? .unavailable
+                        )
+                        continuation.resume(returning: result)
+                        workTask.cancel()
+                        // #201: the deadline has abandoned this op. Start the gate's
+                        // bounded reclaim grace so a successor mutation recovers
+                        // without waiting for the (possibly wedged) work to return or
+                        // for the multi-minute stale-holder TTL. Epoch-guarded: if the
+                        // work later returns and releases, that wins harmlessly first.
+                        if let heldMutationGate, let heldClaim {
+                            heldMutationGate.markTimedOut(heldClaim)
+                        }
                     }
+                    timeoutHandle.set(timeoutTask)
+                    DispatchQueue.global(qos: .userInitiated).asyncAfter(
+                        deadline: .now() + Self.secondsFromNow(until: instant),
+                        execute: timeoutTask
+                    )
                 }
-                timeoutHandle.set(timeoutTask)
-                let scheduleAfter = Self.secondsFromNow(until: operationDeadline)
-                DispatchQueue.global(qos: .userInitiated).asyncAfter(
-                    deadline: .now() + scheduleAfter,
-                    execute: timeoutTask
-                )
+                scheduleTimeout(at: operationDeadline)
             }
         } onCancel: {
             // Other commands retain their existing mutation/deadline semantics.

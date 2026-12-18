@@ -112,7 +112,17 @@ final class OperationTraceContext: @unchecked Sendable {
     /// ops, tests) so those paths are unaffected.
     let ownsGate: @Sendable () -> Bool
     /// One shared monotonic deadline, including time spent waiting for the poll cycle.
-    let deadline: ContinuousClock.Instant?
+    /// #1688: an operation may move it later once, through `extendDeadlineOnce(to:)`.
+    var deadline: ContinuousClock.Instant? {
+        lock.lock()
+        defer { lock.unlock() }
+        return currentDeadline
+    }
+    private var currentDeadline: ContinuousClock.Instant?
+    private var deadlineExtended = false
+    /// #1688: the latest instant `extendDeadlineOnce(to:)` may reach. nil means the deadline
+    /// is fixed, as for every context the server does not open with a cap.
+    let deadlineCap: ContinuousClock.Instant?
     /// The caller's remembered cancellation, independent of detached-task registration.
     let cancellationRequested: @Sendable () -> Bool
     /// #1551: atomically reserve an irreversible effect against the command
@@ -131,6 +141,7 @@ final class OperationTraceContext: @unchecked Sendable {
         mutationGateAcquired: Bool = false,
         ownsGate: @escaping @Sendable () -> Bool = { true },
         deadline: ContinuousClock.Instant? = nil,
+        deadlineCap: ContinuousClock.Instant? = nil,
         cancellationRequested: @escaping @Sendable () -> Bool = { false },
         claimDeadlineEffect: (@Sendable (String) -> Bool)? = nil,
         allowRouteAfterDeadlineEffect: (@Sendable () -> Bool)? = nil
@@ -139,7 +150,8 @@ final class OperationTraceContext: @unchecked Sendable {
         self.parentTraceID = parentTraceID
         self.mutationGateAcquired = mutationGateAcquired
         self.ownsGate = ownsGate
-        self.deadline = deadline
+        self.currentDeadline = deadline
+        self.deadlineCap = deadlineCap
         self.cancellationRequested = cancellationRequested
         self.claimDeadlineEffect = claimDeadlineEffect ?? inherited?.claimDeadlineEffect
         self.allowRouteAfterDeadlineEffect = allowRouteAfterDeadlineEffect
@@ -150,6 +162,31 @@ final class OperationTraceContext: @unchecked Sendable {
         lock.lock()
         defer { lock.unlock() }
         return registeredTraceID
+    }
+
+    enum DeadlineExtension: Equatable {
+        /// The deadline already reaches the requested instant; nothing changed.
+        case unchanged
+        /// The deadline moved to the requested instant.
+        case extended
+        /// The request is past the cap, the deadline is fixed, or it was already extended.
+        case refused
+    }
+
+    /// #1688: an operation whose work is proportional to what it has just measured (the
+    /// organize association after its population read) asks for that much time once. The
+    /// deadline only moves later and never past `deadlineCap`; a request beyond the cap is
+    /// refused and the deadline is left unchanged, so the caller refuses its optional work.
+    func extendDeadlineOnce(to requested: ContinuousClock.Instant) -> DeadlineExtension {
+        lock.lock()
+        defer { lock.unlock() }
+        // A delayed timer callback cannot grant more time once the instant has passed.
+        guard let current = currentDeadline, ContinuousClock.now < current else { return .refused }
+        if requested <= current { return .unchanged }
+        guard let deadlineCap, requested <= deadlineCap, !deadlineExtended else { return .refused }
+        currentDeadline = requested
+        deadlineExtended = true
+        return .extended
     }
 
     func register(_ id: TraceID) {
