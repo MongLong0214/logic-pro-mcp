@@ -67,8 +67,11 @@ peaks at −8 dBFS or louder gets a Limiter that only catches peaks (Output −1
 the project is saved, reopened, read back and bounced. Each part's bounce level is compared with its stem RMS. Up to
 8 attempts: `stage_level.py` sets levels only with the Gain plug-in after the Limiter, which is linear, so
 the next bounce is predicted exactly: every part goes to the highest common level in −0.45…−0.15 dB of its stem
-level whose summed peak stays at or below 0.995. If none fits, the common level is lowered until it does and the
-level check reports the miss. The Limiter is never driven harder to gain level. Plug-in values always stay inside the ranges Logic accepts (Limiter Output −10…0 dB, Limiter Gain and
+level whose summed peak stays at or below 0.995. If none fits, parts stay at −0.15 dB and ONE peak-only stock
+Limiter (Output −1 dB, Gain 0) goes on the output. Part solos, the pre-master `Mix` and `Silence` are bounced as
+32-bit float with no master plug-in, so levels and additivity are measured before the master; then the master Limiter
+is inserted, the project saved and `Mix Master` bounced (24-bit) for headroom and gain reduction (max dB and % of
+10 ms frames above 0.5 dB; the run fails above 3 dB or 2 %). No Limiter is ever driven harder to gain level. Plug-in values always stay inside the ranges Logic accepts (Limiter Output −10…0 dB, Limiter Gain and
 Gain ±20 dB, Channel EQ gain ±20 dB).
 
 ## Criteria

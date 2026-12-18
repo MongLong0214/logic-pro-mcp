@@ -298,6 +298,27 @@ class Freeze(unittest.TestCase):
         self.assertEqual(f['constants']['SEARCH'], common.SEARCH)
 
 
+class MasterBus(unittest.TestCase):
+    """DONE_CRITERIA 'A-C master bus': levels stay stem-matched; one peak-only output Limiter only when the sum clips."""
+    def test_master_limiter_is_added_only_when_the_stem_matched_sum_clips(self):
+        import stage_level as L
+        x = np.zeros((4410, 2)); x[100] = .6; x[3000] = .3
+        plan = {'a': dict(eq=0., ceil=-1., gain=0., post=0.), 'b': dict(eq=0., ceil=None, gain=None, post=0.)}
+        q, info = L.step(plan, {'a': 0., 'b': 0.}, {'a': x, 'b': x})
+        self.assertEqual(info['level'], -.15)
+        self.assertEqual((q['_master']['ceil'], q['_master']['gain']), (-1., 0.))
+        self.assertGreater(q['_master']['predictedGR']['maxDb'], 0)
+        q2, info2 = L.step(q, {'a': 0., 'b': 0.}, {'a': x / 4, 'b': x / 4})
+        self.assertNotIn('_master', q2)
+
+    def test_gr_stats_fails_above_3_db_or_2_percent_of_frames(self):
+        pre = np.full((44100, 2), .5); post = pre.copy(); post[:441 * 3] *= 10 ** (-4 / 20)
+        g = common.gr_stats(pre, post, 44100)
+        self.assertAlmostEqual(g['maxDb'], 4); self.assertEqual((g['pctOver05'], g['failures']), (3., ['master_gr']))
+        post = pre.copy(); post[:441] *= 10 ** (-1 / 20)
+        self.assertEqual(common.gr_stats(pre, post, 44100)['failures'], [])
+
+
 class NoteFit(unittest.TestCase):
     def test_stats_is_the_same_score_as_common_aggregate(self):
         import stage_notefit as S

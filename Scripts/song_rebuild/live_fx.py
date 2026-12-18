@@ -213,9 +213,15 @@ def work(s,folder,kind,score,path,hashes):
             cur,d=num(e)
             print('set',label,target,'->',d,flush=True)
             ensure(abs(cur-target)<=tol,f'{label} unreachable {d}')
-        def insert(line,name,params):
+        def master_strip():
+            # The inspector shows the selected track's strip and its output strip; the master Limiter goes on the latter.
+            k=next(l.region for l in score.lines if not l.muted)
+            s.focus(k); ex.focus_ok(s,k)
+            items=[e for e,r in ex.deep(s,ex.inspector(s)) if r=='AXLayoutItem']
+            return one([e for e in items if s.titles[k] not in s.desc(e)],'output strip'),{}
+        def insert(line,name,params,where=None):
             k=line.region
-            strip,_=strip_plugs(k)
+            strip,_=strip_plugs(k) if where is None else where()
             slot=one([e for e,r in ex.deep(s,strip) if r=='AXButton' and s.v(e,'Description')=='오디오 플러그인'],'audio slot')
             w=s.project()
             s.click(w,slot); time.sleep(.5)
@@ -374,20 +380,28 @@ def work(s,folder,kind,score,path,hashes):
         ensure(s.mute_state()==baseline,'mutes')
         export=u.complete_export(s,'reopened',baseline)
         ensure(digest(root/'reopened.mid')==audit['reopened'],'MIDI changed')
-        s.bounce('Mix')
+        # DONE_CRITERIA 'A-C master bus': part solos and the PRE-master Mix as 32-bit float with no master plug-in
+        # (levels + additivity, may exceed full scale); then ONE peak-only Limiter on the output, save, 'Mix Master' 24-bit.
+        F='32비트 부동소수';M=PLAN.get('_master')
+        s.bounce('Mix',depth=F)
         for lane,title in s.titles.items():
             s.set_mutes({name:name!=lane for name in s.titles})
-            s.bounce(title)
+            s.bounce(title,depth=F)
         s.set_mutes({name:True for name in s.titles})
-        s.bounce('Silence')
+        s.bounce('Silence',depth=F)
         s.set_mutes(baseline)
-        s.restore_output()
-        s.close()
         after=proof.package(s.package,score,hashes)
         ensure(after['projectData']==before['projectData'] and after['mediaDigest']==before['mediaDigest'],'changed project')
         from Scripts.score_rebuild import schedule
         r=dict(readback=rb,failures=[],package=after,tracks={l.role:digest(root/(l.name+'.wav')) for l in score.lines})
-        schedule.audit_mix(root,score.lines,r)
+        schedule.audit_mix(root,score.lines,r,headroom=not M)
+        if M:
+            insert(type('Master',(),dict(region=None,role='master'))(),'Limiter',lim_params(M['ceil'],M['gain']),where=master_strip)
+            s.menu('파일','저장');time.sleep(3)
+            s.bounce('Mix Master')
+            r.update(master=dict(ceil=M['ceil'],gain=M['gain']),package=proof.package(s.package,score,hashes))
+        s.restore_output()
+        s.close()
         print(r,flush=True)
         (root/'fx.json').write_text(json.dumps(r))
     finally:
