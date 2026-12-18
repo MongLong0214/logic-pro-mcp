@@ -33,6 +33,34 @@ class Lock(unittest.TestCase):
             os.environ[exclusive.LOCK_ENV] = self.saved
         self.dir.cleanup()
 
+    def test_shell_release_rejects_an_identical_copy(self):
+        import subprocess
+        script = os.path.join(HERE, "../../../observations/live_lock.py")
+        def invoke(*args):
+            return subprocess.run([sys.executable, "-B", script, *args], capture_output=True, text=True)
+        for replace in (False, True):
+            result = invoke("acquire", "test")
+            self.assertEqual(result.returncode, 0, result.stderr)
+            if replace:
+                with open(self.path, "rb") as src, open(self.path + ".new", "wb") as dst:
+                    dst.write(src.read())
+                os.replace(self.path + ".new", self.path)
+            released = invoke("release", result.stdout.strip())
+            self.assertEqual(released.returncode, int(replace), released.stderr)
+            self.assertEqual(os.path.exists(self.path), replace)
+
+    def test_identical_replacement_or_changed_holder_invalidates_claim(self):
+        for replace in (True, False):
+            taken = exclusive.acquire("fixture")
+            with open(self.path + (".new" if replace else ""), "w") as stream:
+                json.dump(taken["holder"] if replace else dict(taken["holder"], purpose="changed"), stream)
+            if replace:
+                os.replace(self.path + ".new", self.path)
+            self.assertFalse(exclusive.still_exclusive({"lock": taken}))
+            self.assertFalse(exclusive.release(taken)["released"])
+            self.assertTrue(os.path.exists(self.path))
+            os.unlink(self.path)
+
     def test_the_environment_variable_moves_the_lock(self):
         # Kills: lock_path() ignoring LPM_LIVE_LOCK (the tests would then touch the real lane).
         self.assertEqual(exclusive.lock_path(), self.path)
