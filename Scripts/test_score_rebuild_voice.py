@@ -92,6 +92,15 @@ class Voices(unittest.TestCase):
                 self.assertLess(sine_response(y[:F], k - 2), .0025)
             self.assertGreater(voices.rms(high), 2 * voices.rms(low))
 
+    def test_expression_does_not_turn_a_quiet_strike_into_velocity_one(self):
+        clock = beat.Clock.make([500000, 500000])
+        hits = [notes.Note(.2, .7, 60, 24)]
+        line, = arrange.make(clock, [(0, "keyboard", "Keys", "", hits)], ()).lines
+        bank = [dynamics.Zone(60, 0, 127, 0, 127, 0, None, tone(60))]
+        target = render.play(clock, line, bank)[0] * .01
+        (updated, _), = render.expression(clock, target, [(line, bank)])
+        self.assertEqual(updated.rows, (line.rows[0][:3] + (2,),))
+
     def test_expression_cannot_swap_samples_or_move_a_note(self):
         clock = beat.Clock.make([500000, 500000])
         hits = [notes.Note(.2, .7, 60, 62), notes.Note(1.2, 1.7, 60, 67)]

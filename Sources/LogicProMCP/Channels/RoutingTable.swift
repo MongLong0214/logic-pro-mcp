@@ -8,13 +8,14 @@ extension ChannelRouter {
     /// V2 routing table: MCU primary for mixer/transport/track state, MIDIKeyCommands for editing.
     /// PRD §4.3 + §4.3.1 contract changes.
     static let v2RoutingTable: [String: [ChannelID]] = [
-        // Transport — AX control-bar click primary (works without MCU / MIDI Learn),
-        // AppleScript before send-only MIDI/CGEvent fallbacks. On Creator
-        // Studio 12.3 the AX control can be absent and MMC can return a
-        // successful send-only State B while playback remains stopped. Once a
-        // send-only channel crosses the write boundary it cannot safely fall
-        // through, so try the readback-capable AppleScript path first.
-        "transport.play":             [.accessibility, .appleScript, .mcu, .coreMIDI, .cgEvent],
+        // Transport — #1906 phase 1: channels that need neither a click nor Logic frontmost go
+        // first (AppleScript, MCU), AX control-bar click after them. Every play / stop / record
+        // is still confirmed by TransportDispatcher's live transport readback, so a send-only
+        // State B from any rung is never reported as done. On Creator Studio 12.3 MMC can return
+        // a successful send-only State B while playback remains stopped; once a send-only
+        // channel crosses the write boundary it cannot safely fall through, so the
+        // AppleScript path goes before MMC.
+        "transport.play":             [.appleScript, .mcu, .accessibility, .coreMIDI, .cgEvent],
         // Stop differs from Play/Record: in live 12.2 sessions the AX Play
         // checkbox can refuse to clear while playback is active, and MMC /
         // AppleScript "stop" can still leave transport running. The
@@ -24,8 +25,11 @@ extension ChannelRouter {
         // keystroke is now Apple's Stop (keypad 0), because Space is Play or
         // Stop and starts playback when transport is stopped; the keypad key
         // has not been driven live yet, so the proof above is Space's.
-        "transport.stop":             [.cgEvent, .accessibility, .mcu, .coreMIDI, .appleScript],
-        "transport.record":           [.accessibility, .mcu, .coreMIDI, .cgEvent, .appleScript],
+        // #1906 phase 1: the MCU Stop button goes first. It stops a wind with no focus
+        // (#1692, live 2026-12-08) and needs no keyboard focus, which the CGEvent rung does;
+        // the dispatcher's two-still-reads stop readback still decides success.
+        "transport.stop":             [.mcu, .cgEvent, .accessibility, .coreMIDI, .appleScript],
+        "transport.record":           [.mcu, .appleScript, .accessibility, .coreMIDI, .cgEvent],
         // #1029: CGEvent alone. Apple's Pause key (keypad Period) freezes the
         // playhead and leaves Play on; driven live in ko on 2026-09-27, it
         // paused at 120 and 60 BPM. No other rung pauses. The Accessibility
@@ -56,11 +60,12 @@ extension ChannelRouter {
         // surface's Stop button: driven live in ko on 2026-12-08, the Stop key alone left an MCU
         // fast-forward running (15.4 then 16.2 bars 400 ms apart).
         "transport.stop_wind":               [.mcu],
-        // Try the MCU Cycle button before taking keyboard focus (#1516).
-        "transport.toggle_cycle":     [.accessibility, .midiKeyCommands, .mcu, .cgEvent],
+        // #1906 phase 1: MCU first. The dispatcher reads cycle / metronome before the press and
+        // again after it, and an MCU press is State A only when the reading flipped (#1516).
+        "transport.toggle_cycle":     [.mcu, .accessibility, .midiKeyCommands, .cgEvent],
         // #1516: MCU Click toggled `Metronome Click` with TextEdit frontmost (ko, Logic 13, 2026-12-12);
         // CGEvent postToPid did not. MCU goes before CGEvent so the fallback does not take focus.
-        "transport.toggle_metronome": [.accessibility, .midiKeyCommands, .mcu, .cgEvent],
+        "transport.toggle_metronome": [.mcu, .accessibility, .midiKeyCommands, .cgEvent],
         // AX only — MIDIKeyCommands / CGEvent can't convey the tempo value
         // (MCU set_tempo CC fires blindly, no shortcut actually sets value).
         // Router fallback just obscures the real AX error message.
@@ -81,7 +86,9 @@ extension ChannelRouter {
         "track.get_selected":         [.accessibility],
 
         // Track mutation — MCU for mute/solo/arm/select, KeyCmd for creation
-        "track.select":               [.accessibility, .mcu],
+        // #1906 phase 1: MCU Select first; the MCU handler reads the selected track before and
+        // after the press and refuses, sending nothing, when it cannot, so AX takes over.
+        "track.select":               [.mcu, .accessibility],
         "track.create_audio":         [.accessibility, .midiKeyCommands, .cgEvent],
         "track.create_instrument":    [.accessibility, .midiKeyCommands, .cgEvent],
         "track.create_drummer":       [.accessibility, .midiKeyCommands, .cgEvent],
@@ -100,14 +107,14 @@ extension ChannelRouter {
         "track.sort_verified":        [.accessibility],
         // #1687: stack read/create/flatten/members, Mixer + Track menu only, every write read back.
         "track.stack":                [.accessibility],
-        // AX first: reads current checkbox state and only presses when it
-        // differs from desired — idempotent. MCU is the fallback, and its Mute / Solo / Rec
-        // buttons TOGGLE on a press, so the MCU handler reads the same track-header state
-        // first, presses only when it differs, confirms by reading again, and with no reading
-        // sends nothing and refuses non-terminally so the router walks on (#1020).
-        "track.set_mute":             [.accessibility, .mcu, .cgEvent],
-        "track.set_solo":             [.accessibility, .mcu, .cgEvent],
-        "track.set_arm":              [.accessibility, .mcu, .cgEvent],
+        // #1906 phase 1: MCU first, AX after it. The MCU Mute / Solo / Rec buttons TOGGLE on a
+        // press, so the MCU handler reads the same track-header state the AX rung reads,
+        // presses only when it differs, confirms by reading again, and with no reading (or an
+        // unproven strip binding) sends nothing and refuses non-terminally so the router walks
+        // on to AX (#1020, #862).
+        "track.set_mute":             [.mcu, .accessibility, .cgEvent],
+        "track.set_solo":             [.mcu, .accessibility, .cgEvent],
+        "track.set_arm":              [.mcu, .accessibility, .cgEvent],
         // #1693: header checkbox via AX press, read back by a fresh header lookup. No MCU or key route.
         "track.set_input_monitoring": [.accessibility],
         "track.duplicate":            [.midiKeyCommands, .cgEvent],
@@ -119,10 +126,12 @@ extension ChannelRouter {
         "library.scan_all":           [.accessibility],
         "library.resolve_path":       [.accessibility],
 
-        // Mixer — public volume/pan writes are AX-only so the wire can carry
-        // visible-strip identity plus same-surface readback. MCU echo remains
-        // useful internally, but it cannot prove the targeted strip when the
-        // visible mixer path is unavailable.
+        // Mixer — #1906 phase 1: set_volume goes to the MCU fader first. MCU echo alone cannot
+        // prove which strip moved, so the MCU handler requires the target track's own AX fader
+        // reading before the write (else it sends nothing and AX takes over) and is State A only
+        // when that reading shows the requested value afterwards. A request bound to a physical
+        // mixer strip stays on AX. set_pan stays AX-only: the MCU V-Pot is a relative rotation,
+        // not an absolute pan, so it cannot carry `set_pan`'s absolute target.
         // #592: `mixer.set_input`, `mixer.set_output`, `mixer.toggle_eq`, `mixer.reset_strip`,
         // `plugin.list` and `automation.get_mode` used to sit in this table. None of them had an
         // implementation — the accessibility channel answered every one with a refusal string, and
@@ -131,7 +140,7 @@ extension ChannelRouter {
         // and declares which surfaces may carry it; for these it declared a channel order for a
         // refusal. They come back when there is something behind them.
         "mixer.get_state":            [.mcu, .accessibility],
-        "mixer.set_volume":           [.accessibility],
+        "mixer.set_volume":           [.mcu, .accessibility],
         "mixer.set_pan":              [.accessibility],
         // #291 R2: the output popup and the slot it is read back from are AX only.
         "mixer.set_output_verified":  [.accessibility],

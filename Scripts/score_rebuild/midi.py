@@ -48,7 +48,15 @@ def smf(score, *, include_markers=True, channels=None):
     return out.getvalue()
 
 
-def marker_import(score):
+def host_import(score):
+    """Avoid factory channel presets that transpose notes during import."""
+    channels = [9 if line.channel == 9 else 0 for line in score.lines]
+    if not score.markers:
+        return smf(score, channels=channels)
+    return marker_import(score, channels=channels)
+
+
+def marker_import(score, *, channels=None):
     """Disposable import for hosts that omit SMF conductor markers on import.
 
     Each cue occupies its own controller-only region. The host must convert
@@ -56,7 +64,7 @@ def marker_import(score):
     """
     require(score.markers and len({name for _, name in score.markers}) == len(score.markers),
             "ambiguous_section_names")
-    raw = mido.MidiFile(file=io.BytesIO(smf(score, include_markers=False)))
+    raw = mido.MidiFile(file=io.BytesIO(smf(score, include_markers=False, channels=channels)))
     stops = [t for t, _ in score.markers[1:]] + [score.clock.end]
     for (start, label), stop in zip(score.markers, stops):
         require(0 <= start < stop - 2 and label not in {line.region for line in score.lines},

@@ -26,13 +26,17 @@ private func decodeMixerJSON(_ s: String) -> [String: Any] {
 
 private actor SlowSendMCUTransport: MCUTransportProtocol {
     let delayNs: UInt64
+    private(set) var sentBytes: [[UInt8]] = []
 
     init(delayNs: UInt64) {
         self.delayNs = delayNs
     }
 
     func send(_ bytes: [UInt8]) async {
-        _ = bytes
+        sentBytes.append(bytes)
+        // Only the fader write stalls: the #1906 Select probe runs before the write starts, and
+        // this test is about the snapshot taken at write start.
+        guard (bytes.first ?? 0) & 0xF0 == 0xE0 else { return }
         try? await Task.sleep(nanoseconds: delayNs)
     }
 
@@ -47,7 +51,10 @@ private actor SlowSendMCUTransport: MCUTransportProtocol {
     // No feedback has ever arrived → mcuConnection defaults all false / nil.
     let transport = MockMCUTransport()
     let cache = StateCache()
-    let channel = MCUChannel(transport: transport, cache: cache)
+    let channel = MCUChannel(
+        transport: transport, cache: cache,
+        axReadback: WriteFollowingAXReadback(volumes: [0: 0.5], post: .unreadable, sent: { await transport.sentBytes }).readback
+    )
 
     let result = await channel.execute(
         operation: "mixer.set_volume",
@@ -88,7 +95,10 @@ private actor SlowSendMCUTransport: MCUTransportProtocol {
     conn.portName = "LogicProMCP-MCU-Internal"
     conn.lastFeedbackAt = Date()
     await cache.updateMCUConnection(conn)
-    let channel = MCUChannel(transport: transport, cache: cache)
+    let channel = MCUChannel(
+        transport: transport, cache: cache,
+        axReadback: WriteFollowingAXReadback(volumes: [0: 0.5], post: .unreadable, sent: { await transport.sentBytes }).readback
+    )
 
     let target = 0.5
     let raw = UInt16(target * 16383.0)
@@ -157,7 +167,10 @@ private actor SlowSendMCUTransport: MCUTransportProtocol {
 @Test func testSetVolumeHasNoPanWriteMode() async {
     let transport = MockMCUTransport()
     let cache = StateCache()
-    let channel = MCUChannel(transport: transport, cache: cache)
+    let channel = MCUChannel(
+        transport: transport, cache: cache,
+        axReadback: WriteFollowingAXReadback(volumes: [0: 0.5], post: .unreadable, sent: { await transport.sentBytes }).readback
+    )
     let result = await channel.execute(
         operation: "mixer.set_volume",
         params: ["index": "0", "volume": "0.5"]
@@ -262,7 +275,10 @@ private actor SlowSendMCUTransport: MCUTransportProtocol {
     // Pretend feedback arrived 5s in the future (clock jumped back).
     conn.lastFeedbackAt = Date().addingTimeInterval(5.0)
     await cache.updateMCUConnection(conn)
-    let channel = MCUChannel(transport: transport, cache: cache)
+    let channel = MCUChannel(
+        transport: transport, cache: cache,
+        axReadback: WriteFollowingAXReadback(volumes: [0: 0.5], post: .unreadable, sent: { await transport.sentBytes }).readback
+    )
 
     let result = await channel.execute(
         operation: "mixer.set_volume",
@@ -298,7 +314,10 @@ private actor SlowSendMCUTransport: MCUTransportProtocol {
     conn.lastFeedbackAt = Date()
     await cache.updateMCUConnection(conn)
 
-    let channel = MCUChannel(transport: transport, cache: cache)
+    let channel = MCUChannel(
+        transport: transport, cache: cache,
+        axReadback: WriteFollowingAXReadback(volumes: [0: 0.5], post: .unreadable, sent: { await transport.sentBytes }).readback
+    )
     let result = await channel.execute(
         operation: "mixer.set_volume",
         params: ["index": "0", "volume": "0.5"]
@@ -328,7 +347,10 @@ private actor SlowSendMCUTransport: MCUTransportProtocol {
     conn.lastFeedbackAt = Date()
     await cache.updateMCUConnection(conn)
 
-    let channel = MCUChannel(transport: transport, cache: cache)
+    let channel = MCUChannel(
+        transport: transport, cache: cache,
+        axReadback: WriteFollowingAXReadback(volumes: [0: 0.5], post: .unreadable, sent: { await transport.sentBytes }).readback
+    )
     let result = await channel.execute(
         operation: "mixer.set_volume",
         params: ["index": "0", "volume": "0.5"]
@@ -355,10 +377,7 @@ private actor SlowSendMCUTransport: MCUTransportProtocol {
     let channel = MCUChannel(
         transport: transport,
         cache: cache,
-        axReadback: .init(
-            readVolume: { track in track == 0 ? 0.5 : nil },
-            readPan: { _ in nil }
-        )
+        axReadback: WriteFollowingAXReadback(volumes: [0: 0.5], sent: { await transport.sentBytes }).readback
     )
 
     let result = await channel.execute(
@@ -385,10 +404,7 @@ private actor SlowSendMCUTransport: MCUTransportProtocol {
     let channel = MCUChannel(
         transport: transport,
         cache: cache,
-        axReadback: .init(
-            readVolume: { track in track == 0 ? 0.2 : nil },
-            readPan: { _ in nil }
-        )
+        axReadback: WriteFollowingAXReadback(volumes: [0: 0.5], post: .value(0.2), sent: { await transport.sentBytes }).readback
     )
 
     let result = await channel.execute(
@@ -425,7 +441,10 @@ private actor SlowSendMCUTransport: MCUTransportProtocol {
     conn.lastFeedbackAt = staleAt
     await cache.updateMCUConnection(conn)
 
-    let channel = MCUChannel(transport: transport, cache: cache)
+    let channel = MCUChannel(
+        transport: transport, cache: cache,
+        axReadback: WriteFollowingAXReadback(volumes: [0: 0.5], post: .unreadable, sent: { await transport.sentBytes }).readback
+    )
     let result = await channel.execute(
         operation: "mixer.set_volume",
         params: ["index": "0", "volume": "0.5"]
