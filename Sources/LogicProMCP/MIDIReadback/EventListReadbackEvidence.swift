@@ -28,11 +28,30 @@ struct RawCell: Hashable, Sendable {
     let sliderValue: Double?
     let valueDescription: String?
     let groupSliderValues: [Double]?
+    let displayedGroup: [Int64]?
+
+    // Preserve the integer fields for both observation formats. Only bridge
+    // to the assessment's floating-point inputs when every field is exact.
+    init(valueDescription: String?, displayedGroup: [Int64]?) {
+        self.valueDescription = valueDescription
+        self.displayedGroup = displayedGroup
+        sliderValue = nil
+        groupSliderValues = displayedGroup.flatMap { group in
+            let values = group.compactMap { Double(exactly: $0) }
+            return values.count == group.count ? values : nil
+        }
+    }
+
+    var reportedGroupValues: [NSNumber]? {
+        if let displayedGroup { return displayedGroup.map { NSNumber(value: $0) } }
+        return groupSliderValues?.map { NSNumber(value: $0) }
+    }
 
     init(sliderValue: Double? = nil, valueDescription: String? = nil, groupSliderValues: [Double]? = nil) {
         self.sliderValue = sliderValue
         self.valueDescription = valueDescription
         self.groupSliderValues = groupSliderValues
+        displayedGroup = nil
     }
 }
 
@@ -85,7 +104,8 @@ enum ColumnBinding: Sendable {
 struct CalibrationTriple: Sendable {
     let pitch: Double
     let velocity: Double
-    let startTickValue: Double
+    // The first displayed position field can exceed binary64 integer precision.
+    let startTickValue: Int64
 }
 
 // MARK: - Region identity
@@ -218,14 +238,34 @@ enum TimingEvidence: Sendable {
     case unproven
     #if FAULT_TEST_SEAM
     case proven
+    case fixedMeter(ppq: Int, beats: Int64, denominator: Int64, divisions: Int64)
     #endif
 
-    var isProven: Bool {
+    func conversion(for ppq: Int) -> EventTimeConversion? {
         #if FAULT_TEST_SEAM
-        if case .proven = self { return true }
+        switch self {
+        case .unproven: return nil
+        case .proven: return .tickContributions
+        case let .fixedMeter(sourcePPQ, beats, denominator, divisions):
+            guard sourcePPQ == ppq, ppq > 0, beats > 0, divisions > 0,
+                  denominator > 0, denominator.nonzeroBitCount == 1 else { return nil }
+            let (whole, overflow) = Int64(ppq).multipliedReportingOverflow(by: 4)
+            guard !overflow, whole.isMultiple(of: denominator) else { return nil }
+            let beat = whole / denominator
+            guard beat.isMultiple(of: divisions) else { return nil }
+            return .fixedMeter(beats: beats, divisions: divisions, ticks: beat / divisions)
+        }
+        #else
+        return nil
         #endif
-        return false
     }
+}
+
+/// Fixed meter throughout the observation, bar one at project tick zero.
+/// Only synthetic evidence can select a conversion until live calibration exists.
+enum EventTimeConversion {
+    case tickContributions
+    case fixedMeter(beats: Int64, divisions: Int64, ticks: Int64)
 }
 
 // MARK: - Evidence package
