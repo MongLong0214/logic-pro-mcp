@@ -159,6 +159,8 @@ struct Issue1565ShutdownReviewTests {
         process.standardOutput = stdout
         let batchStderr = Self.serverStderr("batch")
         process.standardError = batchStderr.handle
+        // Read only by diagnoseStall, which copies it into its report; never left behind.
+        defer { try? batchStderr.handle.close(); try? FileManager.default.removeItem(atPath: batchStderr.path) }
         try process.run()
         defer { if process.isRunning { kill(process.processIdentifier, SIGKILL) } }
         let out = stdout.fileHandleForReading.fileDescriptor
@@ -198,6 +200,8 @@ struct Issue1565ShutdownReviewTests {
         process.standardOutput = stdout
         let launchStderr = serverStderr("launch")
         process.standardError = launchStderr.handle
+        // Read only by diagnoseStall, which copies it into its report; never left behind.
+        defer { try? launchStderr.handle.close(); try? FileManager.default.removeItem(atPath: launchStderr.path) }
         try process.run()
         stdin.fileHandleForWriting.write(initialize)
         let launchPID = process.processIdentifier
