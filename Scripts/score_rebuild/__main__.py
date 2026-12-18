@@ -14,11 +14,12 @@ def main():
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--prepare-only", action="store_true",
                         help="Build instruments and MIDI offline, without qualifying a project.")
+    parser.add_argument("--refine-midi", type=Path, help="Combined MIDI file or folder of named parts")
     args = parser.parse_args()
-    if args.batch and not (args.mix or args.stems):
+    if args.batch and not (args.mix or args.stems or args.refine_midi):
         rows = schedule.entries(args.batch)
     elif args.mix and args.stems and not args.batch:
-        rows = [(args.mix, args.stems)]
+        rows = [(args.mix, args.stems, args.refine_midi) if args.refine_midi else (args.mix, args.stems)]
     else:
         parser.error("Supply a mix and stem directory or one batch manifest")
     def show(stage, record):

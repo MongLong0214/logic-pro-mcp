@@ -35,7 +35,7 @@ def velocities(observations):
             for (t, end, key, _), strength in zip(observations, v)]
 
 
-def tidy(events, role, duration):
+def tidy(events, role, duration, *, voice_limit=None):
     """Coalesce true unisons, align shared attacks and release the previous note at a retrigger."""
     if not events:
         return []
@@ -43,6 +43,8 @@ def tidy(events, role, duration):
     grouping = .023 if unpitched else .031
     minimum = .019 if unpitched else .050
     maximum = {"guitar": 6, "bass": 1, "lead": 1, "drums": 5, "percussion": 4}.get(role, 10)
+    if voice_limit is not None:
+        maximum = min(maximum, voice_limit)
     by_key = defaultdict(list)
     for n in sorted(events):
         if (unpitched and n.key not in KIT) or n.start >= duration:

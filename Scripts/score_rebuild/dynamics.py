@@ -311,3 +311,22 @@ def multisample(role, strikes, cycles=1):
         rendered = equalize(consistent(rendered))
     layout(rendered)
     return rendered
+
+
+def editing_bank(line):
+    """Provide reusable, unvoiced guide samples when no usable recording exists."""
+    kit = line.role in UNPITCHED
+    result = []
+    for root, low, high in keys([row[2] for row in line.rows], kit):
+        if kit:
+            wave, loop = _percussion_pad(root), None
+        else:
+            period = RATE / hz(root)
+            length = round(round(.4 * RATE / period) * period)
+            phase = 2 * np.pi * np.arange(length + 1024) / period
+            tone = np.sin(phase) * np.minimum(1., np.arange(len(phase)) / 256)
+            wave = np.column_stack([tone, tone])
+            loop = (512, 512 + length)
+        wave = (.22 * wave / amplitude(wave)).astype("f")
+        result.append(Zone(root, low, high, 0, 127, 0, loop, wave, "editing guide"))
+    return result

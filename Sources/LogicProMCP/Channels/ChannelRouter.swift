@@ -520,6 +520,10 @@ actor ChannelRouter {
         // refusal (MCU's `track_state_unreadable`) is still a better diagnosis than free-form text.
         var noSendFailure: (channel: String, error: String, hint: String, message: String)?
         let isBypass = Self.bypassReadinessOps.contains(operation)
+        // How many channels actually ran `execute` (#1906): the verbatim State C rule below is
+        // about the channels that answered, not the table length. A chain whose earlier rungs
+        // were all skipped (not registered, unhealthy) left one channel to answer.
+        var executedChannelCount = 0
 
         for channelID in chain {
             guard let channel = channels[channelID] else {
@@ -671,6 +675,7 @@ actor ChannelRouter {
                 }
                 result = await channel.execute(operation: operation, params: params)
             }
+            executedChannelCount += 1
             var completedAttributes = [
                 "channel": channelID.rawValue,
                 "outcome": result.isSuccess ? "success" : "error",
@@ -772,7 +777,10 @@ actor ChannelRouter {
         //     excluded, so the MCU/no-channel exhaustion contract is preserved.
         // Terminal State C is already returned verbatim inside the loop above, so
         // this only ever fires for the non-terminal-but-valid single-channel case.
-        if chain.count == 1, HonestContract.stateCErrorCode(lastError) != nil {
+        // #1906: a longer chain whose other rungs never executed is the same case — only one
+        // channel answered, so there is nothing to aggregate. Moving MCU ahead of AX on
+        // `mixer.set_volume` must not turn a lone AX State C into `channels_exhausted`.
+        if chain.count == 1 || executedChannelCount == 1, HonestContract.stateCErrorCode(lastError) != nil {
             Log.debug(
                 "\(operation) single-channel non-terminal State C surfaced verbatim (no fallback target to mask)",
                 subsystem: "router"

@@ -2366,18 +2366,19 @@ func testTransportDispatcherStillnessRefusalsBeforeTheKeyAreStateC(
 
     let mcuOps = await mcu.executedOps
     let axOps = await ax.executedOps
-    // Post-fix: track.set_solo / track.set_arm route to Accessibility first
-    // (idempotent, reads current AX checkbox state) and only fall back to MCU
-    // if AX fails. When AX succeeds, MCU is never called.
-    expectExecutedOps(mcuOps, equals: [])
+    // #1906: track.set_solo / track.set_arm route to MCU first (it refuses without sending when
+    // it cannot read the track, and the router then walks on to Accessibility). Creation and
+    // rename have no MCU rung and go straight to Accessibility.
+    expectExecutedOps(mcuOps, equals: [
+        ("track.set_solo", ["index": "5", "enabled": "true"]),
+        ("track.set_arm", ["index": "5", "enabled": "false"]),
+    ])
     expectExecutedOps(axOps, equals: [
         ("track.create_audio", [:]),
         ("track.create_instrument", [:]),
         ("track.create_drummer", [:]),
         ("track.create_external_midi", [:]),
         ("track.rename", ["index": "5", "name": "Pad Bus"]),
-        ("track.set_solo", ["index": "5", "enabled": "true"]),
-        ("track.set_arm", ["index": "5", "enabled": "false"]),
     ])
 }
 
@@ -5158,7 +5159,8 @@ private actor TransportStateSequenceChannel: Channel {
     #expect(!((json["observed_isPlaying"] as? Bool)!))
     #expect(!((json["observed_isRecording"] as? Bool)!))
     #expect(json["observed_position"] as? String == "9.1.1.1")
-    #expect(await ax.executedOps.map(\.0) == ["transport.get_state", "transport.stop", "transport.get_state"])
+    // MCU is the first rung for stop (#1906); its write is promoted by the AX readback pair.
+    #expect(await ax.executedOps.map(\.0) == ["transport.get_state", "transport.get_state"])
     #expect(await mcu.executedOps.map(\.0) == ["transport.stop"])
 
     let cached = await cache.getTransport()
@@ -5479,8 +5481,9 @@ private func windTransportJSON(isPlaying: Bool, isRecording: Bool, bar: Int, bea
     let json = try #require(try sharedParseJSON(dispatcherText(result)) as? [String: Any])
     #expect(json["state"] as? String == "A")
     #expect(json["wind_was_active"] == nil)
-    #expect(await cgEvent.executedOps.map(\.0) == ["transport.stop"])
-    #expect(await mcu.executedOps.isEmpty)
+    // The ordinary stop takes the MCU rung first now (#1906), not the wind stop and not CGEvent.
+    #expect(await mcu.executedOps.map(\.0) == ["transport.stop"])
+    #expect(await cgEvent.executedOps.isEmpty)
     #expect(!(await wind.isActive()))
 }
 
