@@ -140,10 +140,10 @@ enum OfflineProjectEditor {
             let data = try load(URL(fileURLWithPath: path))
             return Outcome(success: true, json: ["success": true, "path": path, "file_format": data.fileFormat,
                                                 "editable_format": LogicProjectData.supportedFileFormats.contains(data.fileFormat),
-                                                "state": snapshot(data)])
+                                                "project": snapshot(data), "write_attempted": false])
         } catch {
             return Outcome(success: false, json: ["success": false, "verified": false, "state": "C", "error": "element_not_found",
-                                                 "hint": "\(error)"])
+                                                 "hint": "\(error)", "write_attempted": false])
         }
     }
 

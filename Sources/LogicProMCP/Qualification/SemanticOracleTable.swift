@@ -1528,7 +1528,8 @@ enum SemanticOracleTable {
             .typedField(key: "path", type: .string),
             .typedField(key: "file_format", type: .number),
             .typedField(key: "editable_format", type: .bool),
-            .typedField(key: "state", type: .object),
+            .valueEquals(key: "write_attempted", expected: .bool(false)),
+            .typedField(key: "project", type: .object),
         ],
         independentReadbackDeferral: QualificationDeferral(code: .semanticValidatorUnavailable,
             detail: "The file reading is not compared with Logic's own display of the same project.")

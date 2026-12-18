@@ -38,8 +38,9 @@ extension OfflineProjectEditor {
     /// Writes the region's notes to a new `.mid` and reads the file back: success only when every
     /// note (pitch, velocity, channel, start, length) comes back as the project holds it.
     static func exportMIDI(source: String, region: String, destination: String) -> Outcome {
-        func refuse(_ error: String, _ hint: String) -> Outcome {
-            Outcome(success: false, json: ["success": false, "verified": false, "state": "C", "error": error, "hint": hint])
+        func refuse(_ error: String, _ hint: String, wrote: Bool = false) -> Outcome {
+            Outcome(success: false, json: ["success": false, "verified": false, "state": "C", "error": error, "hint": hint,
+                                           "write_attempted": wrote])
         }
         let fm = FileManager.default
         let dest = URL(fileURLWithPath: destination).standardizedFileURL
@@ -60,9 +61,9 @@ extension OfflineProjectEditor {
         let got = ((try? SMFReader.parseDocument(Data(contentsOf: dest)))?.notes ?? [])
             .map { "\($0.startTick):\($0.durationTicks):\($0.pitch):\($0.velocity):\($0.channel)" }.sorted()
         guard got == want else {
-            return refuse("readback_mismatch", "the written file reads \(got.count) notes, the region holds \(want.count)")
+            return refuse("readback_mismatch", "the written file reads \(got.count) notes, the region holds \(want.count)", wrote: true)
         }
-        return Outcome(success: true, json: ["success": true, "verified": true, "state": "A", "path": dest.path,
+        return Outcome(success: true, json: ["success": true, "verified": true, "state": "A", "write_attempted": true, "path": dest.path,
                                              "region": r.name, "note_count": r.notes.count, "ticks_per_quarter": ticksPerQuarter])
     }
 

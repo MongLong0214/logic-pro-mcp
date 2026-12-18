@@ -1437,7 +1437,7 @@ enum SemanticOracleFixtures {
         .projectOfflineRead: SemanticOracleFixture(
             response: """
                 {"success":true,"path":"/tmp/P.logicx","file_format":2514,"editable_format":true,\
-                "state":{"channels":[],"midi_regions":[]}}
+                "write_attempted":false,"project":{"channels":[],"midi_regions":[]}}
                 """,
             readback: "{}"
         ),
