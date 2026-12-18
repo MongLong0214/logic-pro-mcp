@@ -11,13 +11,15 @@ extension OfflineProjectEditor {
         guard region.notes.allSatisfy({ $0.tick >= regionOrigin && $0.length >= 0 }) else {
             throw LogicProjectData.Failure.outOfRange("region \(region.name) holds a note before its start; not exported")
         }
-        // (tick, order, bytes): at one tick, note-offs go before note-ons.
+        // (tick, order, bytes): at one tick, note-offs go before note-ons, so a note ending where
+        // the next starts closes first; a zero-length note keeps its length 0 and its off after
+        // its own on (order 2), or a reader would see the off before the note it ends.
         var events: [(Int, Int, [UInt8])] = []
         for n in region.notes {
             let ch = UInt8(n.channel - 1)
             let on = n.tick - regionOrigin
             events.append((on, 1, [0x90 | ch, UInt8(n.pitch), UInt8(n.velocity)]))
-            events.append((on + n.length, 0, [0x80 | ch, UInt8(n.pitch), 0]))
+            events.append((on + n.length, n.length == 0 ? 2 : 0, [0x80 | ch, UInt8(n.pitch), 0]))
         }
         events.sort { ($0.0, $0.1) < ($1.0, $1.1) }
         let name = Array(region.name.utf8)

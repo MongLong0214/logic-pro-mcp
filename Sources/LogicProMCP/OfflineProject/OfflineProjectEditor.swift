@@ -88,8 +88,10 @@ enum OfflineProjectEditor {
             }
             func integer() throws -> Int {
                 let d = try number()
-                guard d.isFinite, d == d.rounded() else { throw fail("\(field) needs an integer value") }
-                return Int(d)
+                guard let i = Int(exactly: d), abs(i) <= Int(UInt32.max) else {
+                    throw fail("\(field) needs an integer value from -\(UInt32.max) to \(UInt32.max)")
+                }
+                return i
             }
             func flag() throws -> Bool {
                 guard let b = e["value"] as? Bool else { throw fail("\(field) needs a boolean value") }
@@ -169,22 +171,81 @@ enum OfflineProjectEditor {
 
     // MARK: - Expectations
 
-    /// What the edited fields read in `data`; compared before writing and after each Logic save.
-    static func fieldValues(_ ops: [Operation], in data: LogicProjectData) -> [String: String] {
+    /// Everything the editor reads in a project, by key: each in-use channel, the tempo map,
+    /// the markers and each MIDI region (by slot). An edit may change only the keys its own
+    /// operations touch, and Logic's save must leave every key as the edit wrote it.
+    static func state(_ data: LogicProjectData) -> [String: String] {
         var out: [String: String] = [:]
+        var seen: [String: Int] = [:]
+        for c in data.channels() {
+            let k = seen[c.label, default: 0]
+            seen[c.label] = k + 1
+            out["ch:\(c.label)#\(k)"] = "\(c.faderWord):\(c.pan):\(c.mute):\(c.solo)"
+        }
+        out["tempo_map"] = data.tempoEvents().map { "\($0.tick):\($0.bpm)" }.joined(separator: ",")
+        out["markers"] = data.markers().map { "\($0.tick):\($0.name)" }.joined(separator: ",")
+        for r in data.midiRegions() {
+            out["region:\(r.slot)"] = r.name + "|" + r.notes.map { "\($0.tick):\($0.pitch):\($0.velocity):\($0.channel):\($0.length)" }.joined(separator: ",")
+        }
+        return out
+    }
+
+    /// The value each operation asked for, keyed so it can be read back from any save
+    /// (`requestedValue`), resolved in order on a scratch copy so a later operation sees the
+    /// earlier ones. Also the `state` keys the operations may change.
+    static func requested(_ ops: [Operation], from original: LogicProjectData) throws
+        -> (values: [String: String], touched: Set<String>) {
+        var scratch = original
+        var values: [String: String] = [:]
+        var touched: Set<String> = []
+        func channelKeys(_ label: String) { for k in state(scratch).keys where k.hasPrefix("ch:\(label)#") { touched.insert(k) } }
+        func place(_ m: String) throws -> Int {
+            let mk = try scratch.marker(m)
+            return (scratch.markers().firstIndex(of: mk) ?? 0) + 1
+        }
         for op in ops {
             switch op {
-            case let .fader(c, _): out["fader_word:\(c)"] = (try? data.channel(c)).map { "\($0.faderWord)" } ?? "missing"
-            case let .pan(c, _): out["pan:\(c)"] = (try? data.channel(c)).map { "\($0.pan)" } ?? "missing"
-            case let .mute(c, _): out["mute:\(c)"] = (try? data.channel(c)).map { "\($0.mute)" } ?? "missing"
-            case let .solo(c, _): out["solo:\(c)"] = (try? data.channel(c)).map { "\($0.solo)" } ?? "missing"
-            case .tempo: out["tempo"] = data.tempo().map { String(format: "%.4f", $0.bpm) } ?? "missing"
-            case let .transpose(r, _), let .velocity(r, _):
-                out["notes:\(r)"] = (try? data.region(r)).map { $0.notes.map { "\($0.tick):\($0.pitch):\($0.velocity):\($0.length)" }.joined(separator: ",") } ?? "missing"
-            case let .markerMove(m, _): out["marker_tick:\(m)"] = (try? data.marker(m)).map { "\($0.tick)" } ?? "missing"
-            case .markerRename, .markerDelete:
-                out["markers"] = data.markers().map { "\($0.tick):\($0.name)" }.joined(separator: ",")
+            case let .fader(c, db): values["fader_word:\(c)"] = "\(try LogicProjectData.faderWord(decibels: db))"; channelKeys(c)
+            case let .pan(c, v): values["pan:\(c)"] = "\(v)"; channelKeys(c)
+            case let .mute(c, on): values["mute:\(c)"] = "\(on)"; channelKeys(c)
+            case let .solo(c, on): values["solo:\(c)"] = "\(on)"; channelKeys(c)
+            case let .tempo(bpm):
+                values["tempo"] = String(format: "%.4f", (bpm * LogicProjectData.Tempo.scale).rounded() / LogicProjectData.Tempo.scale)
+                touched.insert("tempo_map")
+            case let .transpose(r, _), let .velocity(r, _): touched.insert("region:\(try scratch.region(r).slot)")
+            case let .markerMove(m, t): values["marker_tick:#\(try place(m))"] = "\(t)"; touched.insert("markers")
+            case let .markerRename(m, n): values["marker_name:#\(try place(m))"] = n; touched.insert("markers")
+            case .markerDelete: values["marker_count"] = "\(scratch.markers().count - 1)"; touched.insert("markers")
             }
+            try op.apply(to: &scratch)
+        }
+        return (values, touched)
+    }
+
+    /// What a `requested` or `state` key reads in `data`.
+    static func observe(_ keys: some Sequence<String>, in data: LogicProjectData) -> [String: String] {
+        let full = state(data)
+        let markers = data.markers()
+        func marker(_ key: String) -> LogicProjectData.Marker? {
+            guard let n = key.split(separator: "#").last.flatMap({ Int($0) }), (1...markers.count).contains(n) else { return nil }
+            return markers[n - 1]
+        }
+        var out: [String: String] = [:]
+        for key in keys {
+            let label = key.split(separator: ":", maxSplits: 1).last.map(String.init) ?? ""
+            let value: String?
+            switch key.split(separator: ":", maxSplits: 1).first.map(String.init) ?? key {
+            case "fader_word": value = (try? data.channel(label)).map { "\($0.faderWord)" }
+            case "pan": value = (try? data.channel(label)).map { "\($0.pan)" }
+            case "mute": value = (try? data.channel(label)).map { "\($0.mute)" }
+            case "solo": value = (try? data.channel(label)).map { "\($0.solo)" }
+            case "tempo": value = data.tempo().map { String(format: "%.4f", $0.bpm) }
+            case "marker_tick": value = marker(key).map { "\($0.tick)" }
+            case "marker_name": value = marker(key).map(\.name)
+            case "marker_count": value = "\(markers.count)"
+            default: value = full[key]
+            }
+            out[key] = value ?? "missing"
         }
         return out
     }
@@ -329,13 +390,32 @@ enum OfflineProjectEditor {
         } catch {
             return refuse("invalid_params", "\(error)")
         }
-        let expected = fieldValues(request.operations, in: edited)
+        // The edit must read back as requested, and change nothing its operations do not touch.
+        let expected: [String: String]
+        do {
+            let want = try requested(request.operations, from: original)
+            let got = observe(want.values.keys, in: edited)
+            let wrong = want.values.keys.sorted().filter { got[$0] != want.values[$0] }
+            guard wrong.isEmpty else {
+                return refuse("invalid_params", "the edit would not hold the requested value for \(wrong.joined(separator: ", ")): \(wrong.map { "\(got[$0] ?? "missing") instead of \(want.values[$0] ?? "")" }.joined(separator: "; "))")
+            }
+            let before = state(original), after = state(edited)
+            let collateral = Set(before.keys).union(after.keys).filter { before[$0] != after[$0] && !want.touched.contains($0) }
+            guard collateral.isEmpty else {
+                return refuse("invalid_params", "the edit would also change \(collateral.sorted().joined(separator: ", ")); nothing was written")
+            }
+            expected = after.merging(want.values) { a, _ in a }
+        } catch {
+            return refuse("invalid_params", "\(error)")
+        }
 
         // Write: a copy we create, or the owned project after a backup beside it.
         var backup: URL?
+        var copied = false
         do {
             if request.destination != nil {
                 try fm.copyItem(at: source, to: target)
+                copied = true
             } else {
                 let stamp = Int(now().timeIntervalSince1970)
                 let b = source.deletingLastPathComponent().appendingPathComponent(
@@ -346,7 +426,9 @@ enum OfflineProjectEditor {
             try Data(edited.bytes).write(to: projectDataURL(target), options: .atomic)
             if request.destination != nil { recordOwned(target, ledger: ownershipLedger) }
         } catch {
-            return refuse("ax_write_failed", "writing the project failed: \(error.localizedDescription)")
+            // The destination copy exists once copied: that is a write, even if the edit then failed.
+            return refuse("ax_write_failed", "writing the project failed: \(error.localizedDescription)",
+                          ["write_attempted": copied, "path": target.path])
         }
 
         var rounds: [[String: Any]] = []
@@ -378,6 +460,9 @@ enum OfflineProjectEditor {
                     json["restore_error"] = why
                 } else {
                     json["restored_from_backup"] = true
+                    // The restore made a new bundle (new creation time): record it again, or the
+                    // ledger would no longer recognise the project as the editor's own.
+                    json["ownership_kept"] = recordOwned(target, ledger: ownershipLedger)
                 }
             }
             json["state_after"] = (try? load(target)).map(snapshot) ?? NSNull()
@@ -450,7 +535,7 @@ enum OfflineProjectEditor {
         guard (try? resaved.requireSupportedFormat()) != nil else {
             return (report, "Logic saved the project in file format \(resaved.fileFormat), not one these edits were measured on", false)
         }
-        let got = fieldValues(ops, in: resaved)
+        let got = observe(expected.keys, in: resaved)
         report["readback"] = got
         let wrong = expected.keys.sorted().filter { got[$0] != expected[$0] }
         return wrong.isEmpty ? (report, nil, false) : (report, "Logic's save changed \(wrong.joined(separator: ", "))", false)

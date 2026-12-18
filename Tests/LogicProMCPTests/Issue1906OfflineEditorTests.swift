@@ -224,7 +224,7 @@ struct Issue1906OfflineEditorTests {
         #expect(d.markers().map(\.name) == ["Start", "Hook Two", "Bridge"])
         #expect(d.textRecord(slot: 28) == nil)
         _ = try LogicProjectData(bytes: d.bytes)       // the stream still walks to its end
-        #expect(throws: LogicProjectData.Failure.self) { try d.renameMarker("Start", to: "a{b") }
+        #expect(throws: LogicProjectData.Failure.self) { try d.renameMarker("Start", to: "a\u{7}b") }
     }
 
     @Test("a damaged stream and another file format are refused")
@@ -616,8 +616,137 @@ struct Issue1906OfflineEditorTests {
         let raw = Array("{\\rtf1\\ansi\\ansicpg949\\cocoartf2868\n\\pard\\pardirnatural\\partightenfactor0\n\n\\f0\\fs24 \\cf2 \\uc0\\u47560 \\u52964  ##}".utf8)
         #expect(LogicProjectData.rtfPlainText(raw) == "\u{B9C8}\u{CEE4} ##")
         #expect(LogicProjectData.hasParagraph(raw))
-        let range = try #require(LogicProjectData.rtfTextRange(raw))
-        #expect(String(decoding: raw[..<range.lowerBound], as: UTF8.self).hasSuffix("\\cf2 "))
-        #expect(LogicProjectData.decodeRTFUnicode("a\\u-3 b") == "a\u{FFFD}b")
+        let range = try #require(LogicProjectData.rtfText(raw)?.range)
+        #expect(String(decoding: raw[..<range.lowerBound], as: UTF8.self).hasSuffix("\\cf2 \\uc0"))
+    }
+
+    // MARK: - Blind review findings (each test failed before its fix)
+
+    @Test("an integer too large for the file is refused, never trapped")
+    func hugeIntegersRefused() {
+        for (field, extra) in [("pan", ["channel": "Inst 1"]), ("transpose", ["region": "Beat A"]),
+                               ("velocity", ["region": "Beat A"]), ("marker_tick", ["marker": "#1"])] {
+            var e: [String: Any] = ["field": field, "value": 1e20]
+            for (k, v) in extra { e[k] = v }
+            #expect(throws: (any Error).self) {
+                try OfflineProjectEditor.parse(["source": "/a.logicx", "destination": "/b.logicx", "edits": [e]])
+            }
+        }
+    }
+
+    @Test("a marker tick past 32 bits is refused, and expectations hold the requested value")
+    func markerTickBounds() throws {
+        var d = try LogicProjectData(bytes: Self.projectBytes())
+        // 2^32 + 80640 would wrap to 80640, between Chorus's neighbours.
+        #expect(throws: LogicProjectData.Failure.self) { try d.moveMarker("Chorus", toTick: (1 << 32) + 80640) }
+        let original = try LogicProjectData(bytes: Self.projectBytes())
+        let want = try OfflineProjectEditor.requested([.markerMove(marker: "Chorus", tick: 80640)], from: original)
+        #expect(want.values == ["marker_tick:#2": "80640"])
+        #expect(want.touched == ["markers"])
+    }
+
+    /// A paragraph RTF as Logic writes it, with `text` as its visible text.
+    static func rtf(_ text: String, codePage: Int = 1252) -> [UInt8] {
+        Array("{\\rtf1\\ansi\\ansicpg\(codePage)\\cocoartf2822\n{\\fonttbl\\f0\\fswiss\\fcharset0 Helvetica;}\n{\\colortbl;\\red255\\green255\\blue255;}\n\\pard\\pardirnatural\\partightenfactor0\n\n\\f0\\fs24 \\cf0 \(text)}".utf8)
+    }
+
+    @Test("RTF names decode cp1252 bytes and escapes; formatting inside a name is refused")
+    func rtfEscapes() throws {
+        #expect(LogicProjectData.rtfPlainText(Self.rtf("Caf\\'e9 Intro")) == "Café Intro")
+        #expect(LogicProjectData.rtfPlainText(Self.rtf("a\\{b\\}c\\\\d")) == "a{b}c\\d")
+        #expect(LogicProjectData.rtfPlainText(Self.rtf("\\uc0\\u8211 x")) == "\u{2013}x")
+        #expect(LogicProjectData.rtfPlainText(Self.rtf("\\u8211 ?x")) == "\u{2013}x")       // \uc1 default: one fallback char
+        #expect(LogicProjectData.rtfText(Self.rtf("Caf \\b Intro")) == nil)                 // bold mid-name
+        #expect(LogicProjectData.rtfText(Self.rtf("Caf\\'e9", codePage: 949)) == nil)       // code page not decoded
+        let range = try #require(LogicProjectData.rtfText(Self.rtf("Caf\\'e9 Intro"))?.range)
+        #expect(String(decoding: Self.rtf("Caf\\'e9 Intro")[..<range.lowerBound], as: UTF8.self).hasSuffix("\\cf0 "))
+    }
+
+    @Test("a non-ASCII rename reads back whole, and a formatted name is refused")
+    func rtfRenameNonASCII() throws {
+        var d = try LogicProjectData(bytes: Self.projectBytes())
+        try d.renameMarker("Chorus", to: "Café – Intro {1}")
+        #expect(try d.marker("#2").name == "Café – Intro {1}")
+        let rec = try #require(d.textRecord(slot: 24))
+        #expect(String(decoding: d.bytes[rec.payload..<rec.end], as: UTF8.self).contains("\\cf0 \\uc0 Caf\\u233 "))
+        #expect(LogicProjectData.rtfEncode("a\u{1}") == nil)
+    }
+
+    @Test("Logic changing a field the edit did not touch fails verification")
+    func collateralChangeFails() async throws {
+        let dir = try Self.tempDir()
+        let src = try Self.makeProject(in: dir)
+        let logic = FakeLogic()
+        logic.resave = { bytes in   // the edited pan holds, but Logic mutes another channel
+            var d = try! LogicProjectData(bytes: bytes)
+            try! d.setMute("Audio 2", true)
+            return d.bytes
+        }
+        let out = await OfflineProjectEditor.run(request(src, dir.appendingPathComponent("E.logicx"),
+                                                         [.pan(channel: "Inst 1", value: -20)]), session: logic.session())
+        #expect(!out.success)
+        let hint = try #require(out.json["hint"] as? String)
+        #expect(hint.contains("ch:Audio 2#0"))
+    }
+
+    @Test("a marker whose name record is not its alone is neither renamed nor deleted")
+    func sharedNameRecordRefused() throws {
+        var bytes = Self.projectBytes()
+        var d = try LogicProjectData(bytes: bytes)
+        // Point marker #3 (Outro, slot 28) at Chorus's slot 24.
+        let outro = try d.marker("#3")
+        let seq = try #require(d.sequences().first { s in d.events(of: s.events).contains { $0.head == outro.head } })
+        let track = d.events(of: seq.events)
+        let line = try #require(track.first { $0.head == outro.head }?.lines.first)
+        LogicProjectData.put32(&bytes, line, 24)
+        d = try LogicProjectData(bytes: bytes)
+        #expect(throws: LogicProjectData.Failure.self) { try d.deleteMarker("#2") }
+        #expect(throws: LogicProjectData.Failure.self) { try d.renameMarker("#3", to: "X") }
+    }
+
+    @Test("a zero-length note exports with its off after its on")
+    func zeroLengthNoteExport() throws {
+        let dir = try Self.tempDir()
+        var bytes = Self.placedRegionBytes()
+        let d = try LogicProjectData(bytes: bytes)
+        let first = try #require(d.region("Beat A").notes.first)
+        let seq = try #require(d.sequences().first)
+        let off = try #require(d.events(of: seq.events).first { $0.head == first.at }?.lines.first)
+        LogicProjectData.put32(&bytes, off + 12, 0)
+        let src = try Self.makeProject(in: dir, bytes: bytes)
+        let mid = dir.appendingPathComponent("Z.mid")
+        let out = OfflineProjectEditor.exportMIDI(source: src.path, region: "Beat A", destination: mid.path)
+        #expect(out.success)
+        #expect(try SMFReader.parseDocument(Data(contentsOf: mid)).notes.map(\.durationTicks) == [0, 480])
+    }
+
+    @Test("a failed write after the destination copy reports write_attempted")
+    func writeAttemptedAfterCopy() async throws {
+        let dir = try Self.tempDir()
+        let src = try Self.makeProject(in: dir)
+        let alt = src.appendingPathComponent("Alternatives/000")
+        try FileManager.default.setAttributes([.posixPermissions: 0o555], ofItemAtPath: alt.path)
+        defer { try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: alt.path) }
+        let dst = dir.appendingPathComponent("E.logicx")
+        defer { try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: dst.appendingPathComponent("Alternatives/000").path) }
+        let out = await OfflineProjectEditor.run(request(src, dst, [.pan(channel: "Inst 1", value: 3)]), session: FakeLogic().session())
+        #expect(!out.success)
+        #expect(out.json["error"] as? String == "ax_write_failed")
+        #expect(try #require(out.json["write_attempted"] as? Bool))
+    }
+
+    @Test("an owned project restored from its backup stays the editor's own")
+    func restoreKeepsOwnership() async throws {
+        let dir = try Self.tempDir()
+        let src = try Self.makeProject(in: dir)
+        let logic = FakeLogic()
+        OfflineProjectEditor.recordOwned(src, ledger: logic.ledger)
+        logic.resave = { bytes in var d = try! LogicProjectData(bytes: bytes); try! d.setMute("Audio 2", false); return d.bytes }
+        // Creation times are whole seconds: make sure the restored bundle gets a different one.
+        try await Task.sleep(nanoseconds: 1_100_000_000)
+        let out = await OfflineProjectEditor.run(request(src, nil, [.mute(channel: "Audio 2", on: true)]), session: logic.session())
+        #expect(try #require(out.json["restored_from_backup"] as? Bool))
+        #expect(OfflineProjectEditor.isOwned(src, ledger: logic.ledger))
     }
 }
+

@@ -403,64 +403,109 @@ struct LogicProjectData: Equatable {
         return raw.starts(with: Array("{\\rtf".utf8)) ? Self.rtfPlainText(raw) : String(decoding: raw, as: UTF8.self)
     }
 
-    /// The visible text of Logic's one-paragraph RTF: the last group's text after its control words.
+    /// The visible text of Logic's one-paragraph RTF (`rtfText`); empty when unreadable.
     static func rtfPlainText(_ raw: [UInt8]) -> String {
-        guard let range = rtfTextRange(raw) else { return "" }
-        return decodeRTFUnicode(String(decoding: raw[range], as: UTF8.self)).trimmingCharacters(in: .whitespacesAndNewlines)
+        rtfText(raw)?.text.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
     }
 
-    /// `\ucN` is dropped and `\uN` becomes its UTF-16 unit (Logic writes `\uc0`, so no fallback
-    /// character follows). Measured: Logic 13's own Create Marker in a Korean UI names the marker
-    /// `\uc0\u47560 \u52964  ##`.
-    static func decodeRTFUnicode(_ text: String) -> String {
-        guard text.contains("\\u") else { return text }
-        var units: [UInt16] = []
-        var rest = Substring(text)
-        while !rest.isEmpty {
-            if rest.hasPrefix("\\uc"), case let digits = rest.dropFirst(3).prefix(while: \.isNumber), !digits.isEmpty {
-                rest = rest.dropFirst(3 + digits.count)
-                if rest.first == " " { rest = rest.dropFirst() }
-            } else if rest.hasPrefix("\\u"), case let digits = rest.dropFirst(2).prefix(while: { $0.isNumber || $0 == "-" }),
-                      let v = Int(digits) {
-                units.append(UInt16(truncatingIfNeeded: v < 0 ? v + 65_536 : v))
-                rest = rest.dropFirst(2 + digits.count)
-                if rest.first == " " { rest = rest.dropFirst() }
-            } else {
-                units += String(rest.prefix(1)).utf16
-                rest = rest.dropFirst()
+    /// The RTF's visible text: the run of text after the last group, up to the final `}`, with its
+    /// byte range and decoded value. Text is plain ASCII and the escapes `\\`, `\{`, `\}`, `\'hh`
+    /// (a byte of the declared ANSI code page; only 1252, RTF's default, is decoded) and `\uN`
+    /// (one UTF-16 unit; `\ucN` sets how many fallback characters after it are skipped). Control
+    /// words before the text are formatting and are kept out of the range. nil when a control
+    /// word interrupts the text (bold, a second paragraph...) or a byte cannot be decoded, so a
+    /// name is never read or rewritten from part of its text.
+    /// Measured: Logic 13's Create Marker in a Korean UI writes `\uc0\u47560 \u52964  ##`.
+    static func rtfText(_ raw: [UInt8]) -> (range: Range<Int>, text: String)? {
+        guard raw.starts(with: Array("{\\rtf".utf8)), let close = raw.lastIndex(of: UInt8(ascii: "}")) else { return nil }
+        let bs = UInt8(ascii: "\\"), open = UInt8(ascii: "{"), shut = UInt8(ascii: "}")
+        func isLetter(_ c: UInt8) -> Bool { (0x61...0x7A).contains(c) || (0x41...0x5A).contains(c) }
+        func isDigit(_ c: UInt8) -> Bool { (0x30...0x39).contains(c) }
+        func hex(_ c: UInt8) -> Int? { Int(String(UnicodeScalar(c)), radix: 16) }
+        var codePage = 1252
+        if let at = String(decoding: raw, as: UTF8.self).range(of: "\\ansicpg") {
+            let digits = String(decoding: raw, as: UTF8.self)[at.upperBound...].prefix(while: \.isNumber)
+            codePage = Int(digits) ?? 1252
+        }
+        var runStart: Int?, units: [UInt16] = [], interrupted = false
+        var uc = 1, fallback = 0
+        func text(_ at: Int, _ u: [UInt16]) {
+            if fallback > 0 { fallback -= 1; return }
+            if runStart == nil { runStart = at }
+            units += u
+        }
+        var i = 0
+        while i < close {
+            let c = raw[i]
+            if c == bs {
+                guard i + 1 < close else { return nil }
+                let n = raw[i + 1]
+                if n == bs || n == open || n == shut { text(i, [UInt16(n)]); i += 2; continue }
+                if n == UInt8(ascii: "'") {
+                    guard i + 3 < close, let h = hex(raw[i + 2]), let l = hex(raw[i + 3]) else { return nil }
+                    guard codePage == 1252, let ch = String(bytes: [UInt8(h * 16 + l)], encoding: .windowsCP1252) else { return nil }
+                    text(i, Array(ch.utf16)); i += 4; continue
+                }
+                var j = i + 1
+                while j < close, isLetter(raw[j]) { j += 1 }
+                let word = String(decoding: raw[(i + 1)..<j], as: UTF8.self)
+                var k = j
+                if k < close, raw[k] == UInt8(ascii: "-") { k += 1 }
+                while k < close, isDigit(raw[k]) { k += 1 }
+                let param = Int(String(decoding: raw[j..<k], as: UTF8.self))
+                if k < close, raw[k] == UInt8(ascii: " ") { k += 1 }
+                if word.isEmpty {
+                    // A control symbol (`\~`, a newline as `\par`...): part of no name this reads.
+                    if runStart != nil { interrupted = true; runStart = nil; units = [] }
+                    i += 2; continue
+                }
+                if word == "u", let v = param {
+                    text(i, [UInt16(truncatingIfNeeded: v)]); fallback = uc; i = k; continue
+                }
+                if word == "uc", let v = param { uc = v; i = k; continue }
+                if runStart != nil { interrupted = true; runStart = nil; units = [] }
+                i = k; continue
             }
+            if c == open || c == shut { runStart = nil; units = []; interrupted = false; fallback = 0; i += 1; continue }
+            if c == 0x0A || c == 0x0D { i += 1; continue }
+            guard c >= 0x20, c < 0x80 else { return nil }
+            text(i, [UInt16(c)]); i += 1
         }
-        return String(decoding: units, as: UTF16.self)
+        if interrupted { return nil }
+        return ((runStart ?? close)..<close, String(decoding: units, as: UTF16.self))
     }
 
-    /// True when the backslash at `i` opens a `\uN` or `\ucN` escape, which is visible text.
-    private static func isUnicodeEscape(_ raw: [UInt8], _ i: Int) -> Bool {
-        guard i + 2 < raw.count, raw[i + 1] == UInt8(ascii: "u") else { return false }
-        let d = raw[i + 2] == UInt8(ascii: "c") && i + 3 < raw.count ? raw[i + 3] : raw[i + 2]
-        return (UInt8(ascii: "0")...UInt8(ascii: "9")).contains(d) || d == UInt8(ascii: "-")
-    }
-
-    /// Bytes of the RTF's visible text: after the last control word or group close, up to the final `}`.
-    static func rtfTextRange(_ raw: [UInt8]) -> Range<Int>? {
-        guard let close = raw.lastIndex(of: UInt8(ascii: "}")) else { return nil }
-        var i = close - 1
-        // Walk back over plain text until a control word's terminating space/newline is reached.
-        while i >= 0, raw[i] != UInt8(ascii: "}"), raw[i] != UInt8(ascii: "{"),
-              raw[i] != UInt8(ascii: "\\") || isUnicodeEscape(raw, i) { i -= 1 }
-        guard i >= 0 else { return nil }
-        var start = i + 1
-        if raw[i] == UInt8(ascii: "\\") {
-            // skip the control word itself and its one delimiter
-            while start < close, raw[start] != UInt8(ascii: " "), raw[start] != 0x0A { start += 1 }
-            if start < close { start += 1 }
+    /// `name` as RTF visible text: printable ASCII as is, `\ { }` escaped, anything else as `\uN`
+    /// after one `\uc0` (no fallback characters), as Logic writes non-ASCII names.
+    static func rtfEncode(_ name: String) -> [UInt8]? {
+        var out = "", needsUC = false
+        for s in name.unicodeScalars {
+            if s.value < 0x20 || s.value == 0x7F { return nil }
+            if s == "\\" || s == "{" || s == "}" { out += "\\\(s)"; continue }
+            if s.isASCII { out.unicodeScalars.append(s); continue }
+            needsUC = true
+            for u in String(s).utf16 { out += "\\u\(u) " }
         }
-        return start <= close ? start..<close : nil
+        return Array(((needsUC ? "\\uc0 " : "") + out).utf8)
     }
 
     /// An RTF whose visible text follows a paragraph's control words (`\\pard … \\cf0 text}`).
     static func hasParagraph(_ raw: [UInt8]) -> Bool {
         raw.starts(with: Array("{\\rtf".utf8)) && String(decoding: raw, as: UTF8.self).contains("\\pard")
-            && rtfTextRange(raw).map { $0.lowerBound > 0 && raw[$0.lowerBound - 1] != UInt8(ascii: "}") } == true
+            && rtfText(raw).map { $0.range.lowerBound > 0 && raw[$0.range.lowerBound - 1] != UInt8(ascii: "}") } == true
+    }
+
+    /// The one name record a marker points at; refused when its slot names none or several, or
+    /// when another marker shares it (editing it would rename or drop that marker too).
+    func nameRecord(of m: Marker, _ which: String) throws -> Record {
+        let rs = records.filter { $0.tag == Markers.textTag && Self.u16(bytes, $0.start + Markers.slotAt) == m.textSlot }
+        guard rs.count == 1, let r = rs.first else {
+            throw Failure.outOfRange("marker \(which) points at slot \(m.textSlot), which \(rs.count) name records hold")
+        }
+        guard markers().filter({ $0.textSlot == m.textSlot }).count == 1 else {
+            throw Failure.outOfRange("marker \(which) shares its name record with another marker")
+        }
+        return r
     }
 
     func markers() -> [Marker] {
@@ -489,7 +534,7 @@ struct LogicProjectData: Equatable {
     /// Logic files the events in time order, and reordering them is not something it was measured on.
     mutating func moveMarker(_ name: String, toTick tick: Int) throws {
         let m = try marker(name)
-        guard tick >= 0 else { throw Failure.outOfRange("a marker sits at or after tick 0") }
+        guard (0..<(1 << 32)).contains(tick) else { throw Failure.outOfRange("a marker tick is 0 to \((1 << 32) - 1)") }
         let all = markers()
         guard let k = all.firstIndex(of: m) else { return }
         let lower = k > 0 ? all[k - 1].tick : -1, upper = k + 1 < all.count ? all[k + 1].tick : Int.max
@@ -513,10 +558,10 @@ struct LogicProjectData: Equatable {
     /// is replaced, the RTF header Logic wrote is kept; a plain record keeps its bytes after the name.
     mutating func renameMarker(_ which: String, to name: String) throws {
         let m = try marker(which)
-        guard !name.isEmpty, name.unicodeScalars.allSatisfy({ $0.isASCII && $0.value >= 0x20 && !"{}\\".unicodeScalars.contains($0) }) else {
-            throw Failure.outOfRange("a marker name here is printable ASCII without braces or backslashes")
+        guard !name.isEmpty, let encoded = Self.rtfEncode(name) else {
+            throw Failure.outOfRange("a marker name is non-empty text without control characters")
         }
-        guard let r = textRecord(slot: m.textSlot) else { throw Failure.outOfRange("marker \(which) has no name record") }
+        let r = try nameRecord(of: m, which)
         var payload = Array(bytes[r.payload..<r.end])
         let at = Markers.nameAt
         guard at < payload.count else { throw Failure.outOfRange("marker \(which)'s name record is too short") }
@@ -532,10 +577,13 @@ struct LogicProjectData: Equatable {
                 .filter { $0.tag == Markers.textTag && $0.payload + Markers.nameAt < $0.end }
                 .map { r in Array(all[(r.payload + Markers.nameAt)..<r.end].prefix { $0 != 0 }) }
                 .first { Self.hasParagraph($0) }
-            guard let donor, let range = Self.rtfTextRange(donor) else {
+            guard let donor else {
                 throw Failure.outOfRange("marker \(which) is unnamed and the project holds no Logic-saved named RTF record to pattern its name on; name one marker in Logic first")
             }
-            newRaw = Array(donor[..<range.lowerBound]) + Array(name.utf8) + Array(donor[range.upperBound...])
+            guard let range = Self.rtfText(donor)?.range else {
+                throw Failure.outOfRange("marker \(which)'s name RTF holds formatting or a code page this editor does not rewrite; rename it in Logic")
+            }
+            newRaw = Array(donor[..<range.lowerBound]) + encoded + Array(donor[range.upperBound...])
         } else {
             newRaw = Array(name.utf8)
         }
@@ -553,19 +601,23 @@ struct LogicProjectData: Equatable {
     /// name record leaves the stream.
     mutating func deleteMarker(_ which: String) throws {
         let m = try marker(which)
+        let name = try nameRecord(of: m, which)
         guard let track = markerTrack(), let e = events(of: track).first(where: { $0.head == m.head }) else {
             throw Failure.outOfRange("marker \(which) was not found on the marker track")
         }
         var payload = Array(bytes[track.payload..<track.end])
         let from = e.head - track.payload, count = 16 * (1 + e.lines.count)
         payload.removeSubrange(from..<(from + count))
-        var next = try replacingPayload(of: track, with: payload)
-        if let r = next.textRecord(slot: m.textSlot) {
-            var out = Array(next.bytes[0..<r.start]) + Array(next.bytes[r.end...])
-            Self.put32(&out, 0x10, out.count - Self.bodyStart)
-            next = try LogicProjectData(bytes: out)
+        let next = try replacingPayload(of: track, with: payload)
+        // The exact name record found above, where it sits after the track shrank.
+        let shift = name.start > track.start ? count : 0
+        let start = name.start - shift, end = name.end - shift
+        guard Array(next.bytes[start..<end]) == Array(bytes[name.start..<name.end]) else {
+            throw Failure.outOfRange("marker \(which)'s name record moved unexpectedly; nothing deleted")
         }
-        self = next
+        var out = Array(next.bytes[0..<start]) + Array(next.bytes[end...])
+        Self.put32(&out, 0x10, out.count - Self.bodyStart)
+        self = try LogicProjectData(bytes: out)
     }
 
     // MARK: - Bytes
