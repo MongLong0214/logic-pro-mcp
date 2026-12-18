@@ -368,31 +368,44 @@ def _parent_argv():
         ctypes.memset(buffer, 0, capacity)
 
 
-def _isolated_parent(rivals, selector):
+def _parent_mismatch(rivals, selector):
+    """None for the one isolated parent test, else why not. Never names argv contents."""
     if len(rivals) != 1:
-        return False
+        return "competitors " + ",".join(sorted(str(r.get("kind")) for r in rivals)) if rivals else "no parent test bundle"
     parent = rivals[0]
-    if parent["pid"] != os.getppid() or parent["kind"] != "test bundle":
-        return False
+    if parent.get("kind") != "test bundle":
+        return f"competitor is a {parent.get('kind')}"
+    if parent.get("pid") != os.getppid():
+        return "test bundle is not the direct parent"
     argv = _parent_argv()
-    if not argv or len(argv) != 11 or os.getppid() != parent["pid"]:
-        return False
+    if not argv or os.getppid() != parent["pid"]:
+        return "parent argv unreadable"
+    if len(argv) != 11:
+        return f"parent argc {len(argv)}"
     # Match the entire counted vector from release-qualify.sh. Configuration
     # files can append filters, and even an unfamiliar switch may select tests.
-    runner = Path(parent["comm"])
+    runner = Path(parent.get("comm") or "")
     if not runner.is_absolute() or runner.name != "swiftpm-testing-helper":
-        return False
+        return "parent runner"
     root = Path(__file__).resolve().parents[3] / ".build"
     name = "LogicProMCPPackageTests"
     binary = str((root / "debug" / (name + ".xctest") / "Contents/MacOS" / name).resolve())
     directory = Path(argv[7]).parent.name
     if not re.fullmatch(r"release\.[A-Za-z0-9]{6}", directory):
-        return False
+        return "results directory"
     output = str(root / "live-tests" / directory / "results.xml")
-    return argv == [
+    expected = [
         str(runner), "--test-bundle-path", binary, "--no-parallel", "--filter", selector,
         "--xunit-output", output, binary, "--testing-library", "swift-testing",
     ]
+    for index, (seen, want) in enumerate(zip(argv, expected)):
+        if seen != want:
+            return f"parent argv[{index}] differs"
+    return None
+
+
+def _isolated_parent(rivals, selector):
+    return _parent_mismatch(rivals, selector) is None
 
 
 def _pipeline_ancestor(found):
@@ -471,7 +484,8 @@ def claim(purpose, timeout_s, record, interval_s=5.0, path=None, break_stale=Tru
             # A single-test Swift parent can await its own live driver. It
             # cannot authorize any other process, including a second bundle.
             if not _isolated_parent(rivals["value"], parent_test_filter):
-                record["refused"] = "missing isolated parent test"
+                reason = _parent_mismatch(rivals["value"], parent_test_filter) or "parent changed"
+                record["refused"] = "missing isolated parent test: " + reason
                 yield False
                 return
             record["parent_test_pid"] = rivals["value"][0]["pid"]

@@ -1259,6 +1259,40 @@ class ExclusiveTests(unittest.TestCase):
             with self.subTest(args=actual), patch.object(exclusive, "_parent_argv", return_value=actual):
                 self.assertFalse(exclusive._isolated_parent([row], requested))
 
+    def test_land_pr_native_parent_is_accepted_and_a_foreign_bundle_is_named(self):
+        """release_pipeline land-pr and the train both reach release-qualify.sh's live lane."""
+        import os
+        import subprocess
+        from Scripts.verify.live import exclusive
+
+        root = Path(exclusive.__file__).resolve().parents[3]
+        test_id = "LogicProMCPTests.ScoreReopenTests/compareReopenedRenders()"
+        requested = subprocess.run(
+            [sys.executable, str(root / "Scripts/ci-test-shard-manifest.py"), "host-filter",
+             "--not-run", str(root / "Tests/not-run-on-hosted.json"), "--class", "live",
+             "--lane", "release", "--id", test_id],
+            check=True, capture_output=True, text=True).stdout.strip()
+        source = (root / "Scripts/verify/live/score_reopen.py").read_text(encoding="utf-8")
+        self.assertIn('r"' + requested + '"', source)
+        argv = self.release_arguments(requested)
+        parent = dict(pid=os.getppid(), kind="test bundle", comm=argv[0])
+        # Another lane's orphaned bundle (reparented to launchd) is a real competitor.
+        orphan = dict(pid=41012, kind="test bundle", comm=argv[0])
+        server = dict(pid=41013, kind="LogicProMCP server", comm="/fixture/LogicProMCP")
+        with patch.object(exclusive, "_parent_argv", return_value=argv):
+            self.assertIsNone(exclusive._parent_mismatch([parent], requested))
+            self.assertEqual(exclusive._parent_mismatch([parent, orphan], requested),
+                             "competitors test bundle,test bundle")
+            self.assertEqual(exclusive._parent_mismatch([orphan], requested),
+                             "test bundle is not the direct parent")
+            self.assertEqual(exclusive._parent_mismatch([server], requested),
+                             "competitor is a LogicProMCP server")
+            self.assertEqual(exclusive._parent_mismatch([], requested), "no parent test bundle")
+        with patch.object(exclusive, "_parent_argv", return_value=argv + ["--parallel"]):
+            self.assertEqual(exclusive._parent_mismatch([parent], requested), "parent argc 12")
+        with patch.object(exclusive, "_parent_argv", return_value=argv[:5] + ["other"] + argv[6:]):
+            self.assertEqual(exclusive._parent_mismatch([parent], requested), "parent argv[5] differs")
+
     def test_competitor_or_replaced_lock_during_capture_is_refused(self):
         from Scripts.verify.live import exclusive
         with tempfile.TemporaryDirectory() as directory, patch.object(exclusive, "competing_now") as rivals:
