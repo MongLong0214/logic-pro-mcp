@@ -8,9 +8,7 @@
 
 ## Logic facts
 
-This pull request body states no fact about Logic: <reason, e.g. docs-only or parser test>
-
-<!-- Keep and fill in the line above if your change claims nothing about how Logic behaves; delete it if you cite Logic (see docs/canon/README.md). -->
+If this change claims something about how Logic behaves, cite it. If it claims nothing, add the one-line declaration from the Quick start at the top of CONTRIBUTING.md.
 
 ## Verification
 
