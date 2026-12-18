@@ -152,7 +152,11 @@ enum OfflineProjectEditor {
                  "pan": c.pan, "mute": c.mute, "solo": c.solo]
             },
             "midi_regions": data.midiRegions().map { r -> [String: Any] in
-                ["region": r.name, "note_count": r.notes.count,
+                ["region": r.name, "note_count": r.notes.count, "slot": r.slot,
+                 "placements": data.placements(ofSlot: r.slot).map { p -> [String: Any] in
+                     ["container": p.container, "entry_tick": p.entryTick, "length": p.length as Any? ?? NSNull(),
+                      "track_object": p.trackObject]
+                 },
                  "notes": r.notes.map { ["tick": $0.tick, "pitch": $0.pitch, "velocity": $0.velocity,
                                          "channel": $0.channel, "length": $0.length] }]
             },

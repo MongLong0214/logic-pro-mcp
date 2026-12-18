@@ -613,7 +613,9 @@ extension OperationRegistry {
             // #1906 phase 3: OfflineProjectEditor.parse checks every edit and refuses before any write.
             "project.offline_read": .init(params: [
                 "path": .unconstrained("an existing absolute .logicx path", sample: .string("/tmp/lpm-1906.logicx")),
-            ], required: [["path"]]),
+                "midi_region": .unconstrained("a unique MIDI region name to export; needs midi_destination", sample: .string("Beat A")),
+                "midi_destination": .unconstrained("a new absolute .mid path; needs midi_region", sample: .string("/tmp/lpm-1906.mid")),
+            ], required: [["path"]], dependentRequired: ["midi_region": ["midi_destination"], "midi_destination": ["midi_region"]]),
             "project.offline_edit": .init(params: [
                 "confirmed": .enforced(.boolean, .bool(true)),
                 "source": .unconstrained("an existing absolute .logicx path saved by the current Logic", sample: .string("/tmp/lpm-1906.logicx")),

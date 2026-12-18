@@ -222,7 +222,7 @@ struct OperationCatalogTests {
         .projectApplySessionRepair: ["confirmed", "digest", "idempotency_key", "plan_id"],
         .projectInspectSession: ["allow_ui_navigation", "domains", "scope", "snapshot_id"],
         .projectOrganizePlan: ["overrides", "snapshot_id"],
-        .projectOfflineRead: ["path"],
+        .projectOfflineRead: ["midi_destination", "midi_region", "path"],
         .projectOfflineEdit: ["confirmed", "destination", "edits", "owned", "source"],
         .midiSendNote: ["channel", "duration_ms", "note", "port", "velocity"],
         .midiSendChord: ["channel", "duration_ms", "notes", "port", "velocity"],

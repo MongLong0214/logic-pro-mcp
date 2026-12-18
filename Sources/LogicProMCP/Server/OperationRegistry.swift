@@ -1005,7 +1005,7 @@ enum OperationRegistry {
         ),
         // #1906 phase 3: read and edit a closed project's file; an edit is proven by two Logic
         // open/save round trips before it reports success.
-        (.projectOfflineRead, "offline_read", Mutability.readOnly, ConfirmationPolicy.none, VerificationPolicy.none, DeadlineClass.short, ["path"]),
+        (.projectOfflineRead, "offline_read", Mutability.readOnly, ConfirmationPolicy.none, VerificationPolicy.none, DeadlineClass.short, ["midi_destination", "midi_region", "path"]),
         (.projectOfflineEdit, "offline_edit", Mutability.`mutating`, ConfirmationPolicy.l1,
             VerificationPolicy.readbackRequired, DeadlineClass.long, ["confirmed", "destination", "edits", "owned", "source"]),
     ] as [(OperationID, String, Mutability, ConfirmationPolicy, VerificationPolicy, DeadlineClass, Set<String>)]).map { entry in

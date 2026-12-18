@@ -546,4 +546,78 @@ struct Issue1906OfflineEditorTests {
             router: router, cache: cache, offlineSession: FakeLogic().session())
         #expect(!(try #require(ok.isError as Bool?)))
     }
+
+    // MARK: - Region placements and MIDI export
+
+    /// A region sequence at slot 40 and a container sequence placing it with an 80-byte 0x20 entry.
+    static func placedRegionBytes(notes pv: [(Int, Int)] = [(48, 67), (50, 51)], length: Int = 15360) -> [UInt8] {
+        var body = record("qeSM", slot: 40, regionName("Beat A")) + record("qSvE", notes(pv))
+        let entry = line([0: 0x20], u32: [4: 364_800]) + line([7: 0x89], u32: [0: 656, 12: length])
+            + line([7: 0x89], u32: [0: 40]) + line([7: 0x89]) + line([7: 0x89])
+        body += record("qeSM", slot: 44, regionName("Song")) + record("qSvE", entry + end)
+        var head = [UInt8](repeating: 0, count: 24)
+        head.replaceSubrange(0..<4, with: LogicProjectData.signature)
+        head[4] = 0xD2; head[5] = 0x09
+        LogicProjectData.put32(&head, 0x10, body.count)
+        return head + body
+    }
+
+    @Test("a region lists its slot and where a container places it")
+    func placements() throws {
+        let d = try LogicProjectData(bytes: Self.placedRegionBytes())
+        let r = try d.region("Beat A")
+        #expect(r.slot == 40)
+        #expect(d.placements(ofSlot: 40) == [.init(container: "Song", entryTick: 364_800, length: 15360, trackObject: 656)])
+        let open = try LogicProjectData(bytes: Self.placedRegionBytes(length: 0x3FFF_FFFF))
+        #expect(open.placements(ofSlot: 40).first?.length == nil)
+        #expect(d.placements(ofSlot: 44).isEmpty)
+    }
+
+    @Test("MIDI export writes the region's notes from its start and reads them back")
+    func midiExport() throws {
+        let dir = try Self.tempDir()
+        let src = try Self.makeProject(in: dir, bytes: Self.placedRegionBytes())
+        let mid = dir.appendingPathComponent("A.mid")
+        let ok = OfflineProjectEditor.exportMIDI(source: src.path, region: "Beat A", destination: mid.path)
+        #expect(ok.success)
+        let notes = try SMFReader.parseDocument(Data(contentsOf: mid)).notes
+        #expect(notes.map(\.startTick) == [0, 960])
+        #expect(notes.map(\.pitch) == [48, 50])
+        #expect(notes.map(\.velocity) == [67, 51])
+        #expect(notes.map(\.durationTicks) == [480, 480])
+        // An existing file is never overwritten; an unknown region writes nothing.
+        #expect(!OfflineProjectEditor.exportMIDI(source: src.path, region: "Beat A", destination: mid.path).success)
+        let none = dir.appendingPathComponent("N.mid")
+        #expect(!OfflineProjectEditor.exportMIDI(source: src.path, region: "Nope", destination: none.path).success)
+        #expect(!FileManager.default.fileExists(atPath: none.path))
+    }
+
+    @Test("MIDI export refuses ambiguous region names")
+    func midiExportAmbiguous() throws {
+        let dir = try Self.tempDir()
+        let src = try Self.makeProject(in: dir, bytes: Self.projectBytes(regions: ["Same", "Same"]))
+        let out = OfflineProjectEditor.exportMIDI(source: src.path, region: "Same", destination: dir.appendingPathComponent("S.mid").path)
+        #expect(!out.success)
+        let hint = try #require(out.json["hint"] as? String)
+        #expect(hint.contains("2 MIDI regions"))
+    }
+
+    @Test("a VLQ encodes like the SMF spec examples")
+    func vlq() {
+        #expect(OfflineProjectEditor.vlq(0) == [0x00])
+        #expect(OfflineProjectEditor.vlq(0x7F) == [0x7F])
+        #expect(OfflineProjectEditor.vlq(0x80) == [0x81, 0x00])
+        #expect(OfflineProjectEditor.vlq(0x0FFF_FFFF) == [0xFF, 0xFF, 0xFF, 0x7F])
+    }
+
+    @Test("a marker Logic's Create Marker named in a Korean UI reads and renames as one name")
+    func koreanDefaultMarkerName() throws {
+        // The tail Logic 13 wrote (measured): \uc0 then one \uN per UTF-16 unit, then " ##".
+        let raw = Array("{\\rtf1\\ansi\\ansicpg949\\cocoartf2868\n\\pard\\pardirnatural\\partightenfactor0\n\n\\f0\\fs24 \\cf2 \\uc0\\u47560 \\u52964  ##}".utf8)
+        #expect(LogicProjectData.rtfPlainText(raw) == "\u{B9C8}\u{CEE4} ##")
+        #expect(LogicProjectData.hasParagraph(raw))
+        let range = try #require(LogicProjectData.rtfTextRange(raw))
+        #expect(String(decoding: raw[..<range.lowerBound], as: UTF8.self).hasSuffix("\\cf2 "))
+        #expect(LogicProjectData.decodeRTFUnicode("a\\u-3 b") == "a\u{FFFD}b")
+    }
 }

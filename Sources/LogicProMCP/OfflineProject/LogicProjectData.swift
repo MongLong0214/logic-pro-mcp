@@ -284,6 +284,14 @@ struct LogicProjectData: Equatable {
     struct MIDIRegion: Equatable {
         let name: String
         let notes: [Note]
+        /// The region sequence's slot (its `qeSM` header +10), which placements point at.
+        var slot: Int = 0
+    }
+
+    func sequenceName(_ header: Record) -> String? {
+        let n = Self.u16(bytes, header.payload + 16)
+        guard header.payload + 18 + n <= header.end else { return nil }
+        return String(decoding: bytes[(header.payload + 18)..<(header.payload + 18 + n)], as: UTF8.self)
     }
 
     func midiRegions() -> [MIDIRegion] {
@@ -291,16 +299,14 @@ struct LogicProjectData: Equatable {
             let evs = events(of: s.events)
             guard !evs.isEmpty, evs.allSatisfy({ (0x80...0xEF).contains($0.type) }),
                   evs.contains(where: { $0.type & 0xF0 == 0x90 }) else { return nil }
-            let n = Self.u16(bytes, s.header.payload + 16)
-            guard s.header.payload + 18 + n <= s.header.end else { return nil }
-            let name = String(decoding: bytes[(s.header.payload + 18)..<(s.header.payload + 18 + n)], as: UTF8.self)
+            guard let name = sequenceName(s.header) else { return nil }
             let notes = evs.filter { $0.type & 0xF0 == 0x90 }.map { e in
                 Note(tick: e.tick, pitch: Int(bytes[e.head + 12]), velocity: Int(bytes[e.head + 11]),
                      channel: (e.type & 0x0F) + 1,
                      length: e.lines.first(where: { bytes[$0 + 7] == 0x89 }).map { Self.u32(bytes, $0 + 12) } ?? 0,
                      at: e.head)
             }
-            return MIDIRegion(name: name, notes: notes)
+            return MIDIRegion(name: name, notes: notes, slot: Self.u16(bytes, s.header.start + Markers.slotAt))
         }
     }
 
@@ -322,6 +328,37 @@ struct LogicProjectData: Equatable {
     mutating func setNoteVelocity(region name: String, velocity: Int) throws {
         guard (1...127).contains(velocity) else { throw Failure.outOfRange("a velocity is 1 to 127") }
         for n in try region(name).notes { bytes[n.at + 11] = UInt8(velocity) }
+    }
+
+    /// A region placed in a container sequence: an 80-byte 0x20 event (head line and four
+    /// continuation lines) holding the track object at +16, the length at +28 (0x3FFFFFFF when
+    /// open-ended, as Live Loops cells are) and the region sequence's slot at +32. Measured on
+    /// Logic 13 saves of the bundled Beat Starter and Drum Machine Designer templates; the entry
+    /// tick is reported as written, not converted to a bar.
+    struct Placement: Equatable {
+        let container: String
+        let entryTick: Int
+        let length: Int?
+        let trackObject: Int
+    }
+
+    enum Placements {
+        static let eventType = 0x20, objectAt = 16, lengthAt = 28, slotAt = 32, openEnded = 0x3FFF_FFFF
+    }
+
+    func placements(ofSlot slot: Int) -> [Placement] {
+        var out: [Placement] = []
+        for s in sequences() {
+            for e in events(of: s.events) where e.type == Placements.eventType && e.lines.count >= 2
+                && e.lines[0] == e.head + 16 && e.lines[1] == e.head + 32
+                && Self.u32(bytes, e.head + Placements.slotAt) == slot {
+                let len = Self.u32(bytes, e.head + Placements.lengthAt)
+                out.append(Placement(container: sequenceName(s.header) ?? "", entryTick: e.tick,
+                                     length: len == Placements.openEnded ? nil : len,
+                                     trackObject: Self.u16(bytes, e.head + Placements.objectAt)))
+            }
+        }
+        return out
     }
 
     // MARK: - Tempo map and markers
@@ -369,7 +406,38 @@ struct LogicProjectData: Equatable {
     /// The visible text of Logic's one-paragraph RTF: the last group's text after its control words.
     static func rtfPlainText(_ raw: [UInt8]) -> String {
         guard let range = rtfTextRange(raw) else { return "" }
-        return String(decoding: raw[range], as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+        return decodeRTFUnicode(String(decoding: raw[range], as: UTF8.self)).trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    /// `\ucN` is dropped and `\uN` becomes its UTF-16 unit (Logic writes `\uc0`, so no fallback
+    /// character follows). Measured: Logic 13's own Create Marker in a Korean UI names the marker
+    /// `\uc0\u47560 \u52964  ##`.
+    static func decodeRTFUnicode(_ text: String) -> String {
+        guard text.contains("\\u") else { return text }
+        var units: [UInt16] = []
+        var rest = Substring(text)
+        while !rest.isEmpty {
+            if rest.hasPrefix("\\uc"), case let digits = rest.dropFirst(3).prefix(while: \.isNumber), !digits.isEmpty {
+                rest = rest.dropFirst(3 + digits.count)
+                if rest.first == " " { rest = rest.dropFirst() }
+            } else if rest.hasPrefix("\\u"), case let digits = rest.dropFirst(2).prefix(while: { $0.isNumber || $0 == "-" }),
+                      let v = Int(digits) {
+                units.append(UInt16(truncatingIfNeeded: v < 0 ? v + 65_536 : v))
+                rest = rest.dropFirst(2 + digits.count)
+                if rest.first == " " { rest = rest.dropFirst() }
+            } else {
+                units += String(rest.prefix(1)).utf16
+                rest = rest.dropFirst()
+            }
+        }
+        return String(decoding: units, as: UTF16.self)
+    }
+
+    /// True when the backslash at `i` opens a `\uN` or `\ucN` escape, which is visible text.
+    private static func isUnicodeEscape(_ raw: [UInt8], _ i: Int) -> Bool {
+        guard i + 2 < raw.count, raw[i + 1] == UInt8(ascii: "u") else { return false }
+        let d = raw[i + 2] == UInt8(ascii: "c") && i + 3 < raw.count ? raw[i + 3] : raw[i + 2]
+        return (UInt8(ascii: "0")...UInt8(ascii: "9")).contains(d) || d == UInt8(ascii: "-")
     }
 
     /// Bytes of the RTF's visible text: after the last control word or group close, up to the final `}`.
@@ -377,7 +445,8 @@ struct LogicProjectData: Equatable {
         guard let close = raw.lastIndex(of: UInt8(ascii: "}")) else { return nil }
         var i = close - 1
         // Walk back over plain text until a control word's terminating space/newline is reached.
-        while i >= 0, raw[i] != UInt8(ascii: "\\"), raw[i] != UInt8(ascii: "}"), raw[i] != UInt8(ascii: "{") { i -= 1 }
+        while i >= 0, raw[i] != UInt8(ascii: "}"), raw[i] != UInt8(ascii: "{"),
+              raw[i] != UInt8(ascii: "\\") || isUnicodeEscape(raw, i) { i -= 1 }
         guard i >= 0 else { return nil }
         var start = i + 1
         if raw[i] == UInt8(ascii: "\\") {
