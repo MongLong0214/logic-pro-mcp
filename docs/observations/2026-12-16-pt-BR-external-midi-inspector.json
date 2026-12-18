@@ -1,0 +1,18 @@
+{
+  "id": "2026-12-16-pt-BR-external-midi-inspector", "date": "2026-12-16", "schema": 3,
+  "subject": "Assignment help on the selected external MIDI strip",
+  "question": "Does the inspector expose assignment help after track creation?",
+  "verdict": "wall",
+  "issues": [766], "surface": "inspector.channel_strip",
+  "host": {"app": "Logic Pro", "version": "13.0", "build": "7801", "locale": "pt-BR", "os": "macOS 26.3 (25D125)"},
+  "reverify": {"kind": "script", "command": "python3 Scripts/observations/reverify_external_midi.py docs/observations/evidence/2026-12-16-pt-BR-external-midi-inspector.json", "expected": "Both recorded reads show two assignment button and slider pairs without help. A changed role, missing child or different help status fails replay."},
+  "depends": ["Sources/LogicProMCP/Accessibility/AXLogicProElements+Mixer.swift:slotKinds"],
+  "method": "On a disposable project create one external MIDI track, verify the localized window title and command, then match the new name to exactly one Inspector strip. Read direct child roles, descriptions and AXHelp twice. Compare the final four roles with an English control and close without saving.",
+  "observations": [
+    {"menu": "Nova Pista de MIDI Externa", "track_delta": 1, "observed_track_type": "unknown", "samples": 2, "child_count": 11, "child_help_status": [-25212, -25212, -25212, -25212, -25212, -25212, -25212, -25212, -25212, -25212, -25212], "strip_help_status": -25212}
+  ],
+  "conclusion": "The controls were present without help. The strip reader could not verify the track type.",
+  "limits": ["This reading covers the created strip only. It establishes no translated label or alternative type identifier."],
+  "supersedes": null,
+  "canon": [{"ref": "logic-canon://strings/Contents%2FFrameworks%2FLogic.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/pt/New%20External%20MIDI%20Track#value", "value": "Nova Pista de MIDI Externa", "used_for": "The localized track command observed during creation", "binding": {"kind": "record"}}], "evidence": ["evidence/2026-12-16-pt-BR-external-midi-inspector.json"]
+}

@@ -94,6 +94,7 @@ CENSUS_REFUSALS = {
         "A menu role changed during the census",
         "A new surface appeared inside the project",
         "Expected only the fixture window without a sheet",
+        "Accessibility access is disabled for the probe",
         "Cannot inspect the open project",
         "Expected the configured fixture document",
         "Exactly one running Logic Pro is required",

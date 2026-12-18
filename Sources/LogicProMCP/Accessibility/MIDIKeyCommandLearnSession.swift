@@ -1,0 +1,239 @@
+@preconcurrency import ApplicationServices
+import Foundation
+
+/// One already-filtered, session-owned Key Commands window. The caller opens and
+/// closes it. No dialog button (including Replace) is part of the write surface.
+enum MIDIKeyCommandLearnSession {
+    struct Proof: Equatable, Sendable {
+        let entry: MIDIKeyCommandBindingCatalog.Entry
+        fileprivate init(_ entry: MIDIKeyCommandBindingCatalog.Entry) { self.entry = entry }
+    }
+
+    typealias Entry = MIDIKeyCommandBindingCatalog.Entry
+    typealias Result = MIDIKeyCommandSetup.LearnResult
+
+    typealias Sender = @Sendable ([UInt8], @Sendable () -> Bool) async throws -> Void
+
+    struct Runtime: Sendable {
+        let ax: AXHelpers.Runtime
+        // Re-census the owned window, foreground, filter and absence of sheets.
+        let ownedWindow: @Sendable () -> AXUIElement?
+        let locale: @Sendable () -> String?
+        let permitsMutation: @Sendable () -> Bool
+        let send: Sender
+        let settle: @Sendable () async -> Void
+    }
+
+    private struct Target: Sendable {
+        let window: AXUIElement
+        let row: AXUIElement
+        let outline: AXUIElement
+        let command: AXUIElement
+        let assignment: AXUIElement
+        let learn: AXUIElement
+
+        func matches(_ other: Self) -> Bool {
+            CFEqual(window, other.window) && CFEqual(row, other.row)
+                && CFEqual(outline, other.outline) && CFEqual(assignment, other.assignment)
+                && CFEqual(learn, other.learn) && CFEqual(command, other.command)
+        }
+    }
+
+    private static func resolve(_ entry: Entry, _ runtime: Runtime) -> Target? {
+        let ax = runtime.ax
+        guard let window = runtime.ownedWindow(), let locale = runtime.locale(),
+              let query = MIDIKeyCommandBindingCatalog.searchQuery(for: entry, locale: locale),
+              case .resolved(let command, let assignment, _) = MIDIKeyCommandAXSurface.read(
+                in: window, entry: entry,
+                labels: .init(commandNames: [query], controlSurfaceColumnTitles:
+                    Set(AXLocalePolicy.keyCommandsControlSurfaceColumnTitle.labels)),
+                runtime: ax
+              ) else { return nil }
+
+        // Reconstruct ancestry from the same tree, so even a flat resolver's
+        // geometric match cannot substitute a value from another outline row.
+        typealias Node = (element: AXUIElement, outline: AXUIElement?, row: AXUIElement?)
+        var queue: [Node] = [(window, nil, nil)]
+        var name: Node?
+        var value: Node?
+        var button: AXUIElement?
+        var cursor = 0
+        while cursor < queue.count {
+            guard queue.count <= 6_000, runtime.permitsMutation(), !Task.isCancelled else { return nil }
+            var node = queue[cursor]
+            cursor += 1
+            let element = node.element
+            guard let role = AXHelpers.getRole(element, runtime: ax) else { return nil }
+            if role == (kAXSheetRole as String) { return nil }
+            if role == (kAXOutlineRole as String) {
+                node.outline = element
+                node.row = nil
+            } else if role == (kAXRowRole as String) {
+                node.row = element
+            } else if role == (kAXCheckBoxRole as String) {
+                guard let title = AXHelpers.getTitle(element, runtime: ax) else { return nil }
+                if AXLocalePolicy.learnNewAssignmentControl.labels.contains(title) {
+                    guard button == nil else { return nil }
+                    button = element
+                }
+            }
+            if CFEqual(element, command) {
+                guard name == nil else { return nil }
+                name = node
+            }
+            if CFEqual(element, assignment) {
+                guard value == nil else { return nil }
+                value = node
+            }
+            switch AXHelpers.childrenResult(element, runtime: ax) {
+            case .success(let children):
+                queue.append(contentsOf: children.map { ($0, node.outline, node.row) })
+            case .failure(let error) where error.isDefinitiveAbsence: break
+            case .failure: return nil
+            }
+        }
+        guard let row = name?.row, let outline = name?.outline, let learn = button,
+              let otherRow = value?.row, let otherOutline = value?.outline,
+              CFEqual(row, otherRow), CFEqual(outline, otherOutline),
+              let current = runtime.ownedWindow(), CFEqual(window, current),
+              runtime.locale() == locale else { return nil }
+        return Target(window: window, row: row, outline: outline, command: command,
+                      assignment: assignment, learn: learn)
+    }
+
+    private struct Reading {
+        let selected: Bool
+        let armed: Bool
+        let observation: MIDIKeyCommandBindingObservation
+    }
+
+    static func run(entry: Entry, runtime: Runtime) async -> Result {
+        let ax = runtime.ax
+        @Sendable func authorized() -> Bool { !Task.isCancelled && runtime.permitsMutation() }
+        guard authorized(), entry.operation == "transport.toggle_metronome",
+              MIDIKeyCommandBindingCatalog.entries.contains(entry),
+              MIDIKeyCommandsChannel.mappingTable[entry.operation] == entry.cc,
+              (1...16).contains(entry.channel), entry.value == 127,
+              let target = resolve(entry, runtime) else {
+            return .failed(stage: "learn_target", cleanupConfirmed: true, writeAttempted: false)
+        }
+
+        @Sendable func read() -> Reading? {
+            guard authorized(), let current = resolve(entry, runtime), target.matches(current),
+                  AXHelpers.getRole(target.learn, runtime: ax) == (kAXCheckBoxRole as String),
+                  let title = AXHelpers.getTitle(target.learn, runtime: ax),
+                  AXLocalePolicy.learnNewAssignmentControl.labels.contains(title),
+                  let enabled: Bool = AXHelpers.getAttribute(target.learn, kAXEnabledAttribute, runtime: ax),
+                  enabled,
+                  let value = AXHelpers.getValue(target.learn, runtime: ax) as? NSNumber,
+                  value == 0 || value == 1,
+                  case .success(.elements(let selected)) = AXHelpers.getAXUIElementArrayRead(
+                      target.outline, kAXSelectedRowsAttribute, runtime: ax
+                  ),
+                  let raw = AXHelpers.getValue(target.assignment, runtime: ax) as? String,
+                  authorized() else { return nil }
+            return Reading(
+                selected: selected.count == 1 && CFEqual(selected[0], target.row),
+                armed: value == 1,
+                observation: MIDIKeyCommandBindingCatalog.observe(rawLabel: raw, expected: entry)
+            )
+        }
+
+        func press() -> Bool {
+            authorized() && AXHelpers.performAction(target.learn, kAXPressAction, runtime: ax)
+        }
+
+        // Never toggle an already armed control, including during cleanup. Disarm
+        // only after this request observed the off-to-on transition on this row.
+        func disarm() -> Bool {
+            guard let current = read(), current.selected else { return false }
+            if !current.armed { return true }
+            guard press(), let final = read() else { return false }
+            return final.selected && !final.armed
+        }
+
+        guard let first = read(), !first.armed else {
+            return .failed(stage: "learn_unavailable", cleanupConfirmed: false, writeAttempted: false)
+        }
+        func refusalBeforeArming(_ observation: MIDIKeyCommandBindingObservation) -> Result? {
+            switch observation {
+            case .missing: return nil
+            case .provisional, .unreadable:
+                return .failed(stage: "learn_readback", cleanupConfirmed: true, writeAttempted: false)
+            case .matchingLabelUnverifiedSource, .conflicting:
+                return .conflict(cleanupConfirmed: true, writeAttempted: false)
+            }
+        }
+        if let refusal = refusalBeforeArming(first.observation) { return refusal }
+        if !first.selected {
+            guard authorized(), AXHelpers.setAttribute(
+                target.outline, kAXSelectedRowsAttribute, [target.row] as CFArray, runtime: ax
+            ) else {
+                return .failed(stage: "learn_select", cleanupConfirmed: true, writeAttempted: false)
+            }
+            await runtime.settle()
+        }
+        guard let selected = read(), selected.selected, !selected.armed else {
+            return .failed(stage: "learn_selection", cleanupConfirmed: false, writeAttempted: false)
+        }
+        if let refusal = refusalBeforeArming(selected.observation) { return refusal }
+        guard press() else {
+            return .failed(stage: "learn_press", cleanupConfirmed: false, writeAttempted: true)
+        }
+        await runtime.settle()
+        guard let armed = read(), armed.selected, armed.armed else {
+            return .failed(stage: "learn_arm", cleanupConfirmed: false, writeAttempted: true)
+        }
+        // Logic can show its temporary "1" only after our observed off-to-on
+        // transition. It is never an empty initial row or proof of a binding.
+        switch armed.observation {
+        case .missing, .provisional: break
+        case .unreadable:
+            return .failed(stage: "learn_readback", cleanupConfirmed: disarm(), writeAttempted: true)
+        case .matchingLabelUnverifiedSource, .conflicting:
+            return .conflict(cleanupConfirmed: disarm(), writeAttempted: true)
+        }
+        guard authorized() else {
+            return .failed(stage: "ownership_lost", cleanupConfirmed: false, writeAttempted: true)
+        }
+        do {
+            // Send only the binding value. A release while Learn is armed can
+            // teach the wrong value. Never repeat an uncertain send.
+            try await runtime.send([0xB0 | (entry.channel - 1), entry.cc, entry.value]) {
+                guard let live = read(), live.selected, live.armed else { return false }
+                switch live.observation {
+                case .missing, .provisional: return true
+                default: return false
+                }
+            }
+        } catch {
+            _ = disarm()
+            return .failed(stage: "learn_send", cleanupConfirmed: false, writeAttempted: true)
+        }
+
+        for _ in 0..<10 {
+            await runtime.settle()
+            guard let current = read(), current.selected else {
+                return .failed(stage: "learn_readback", cleanupConfirmed: false, writeAttempted: true)
+            }
+            switch current.observation {
+            case .missing, .provisional:
+                continue
+            case .matchingLabelUnverifiedSource:
+                guard disarm(), let final = read(), final.selected, !final.armed,
+                      case .matchingLabelUnverifiedSource = final.observation else {
+                    return .failed(stage: "learn_finalize", cleanupConfirmed: false, writeAttempted: true)
+                }
+                return .learnedAndObserved(Proof(entry))
+            case .conflicting:
+                _ = disarm()
+                return .conflict(cleanupConfirmed: false, writeAttempted: true)
+            case .unreadable:
+                _ = disarm()
+                return .failed(stage: "learn_readback", cleanupConfirmed: false, writeAttempted: true)
+            }
+        }
+        _ = disarm()
+        return .failed(stage: "learn_timeout", cleanupConfirmed: false, writeAttempted: true)
+    }
+}

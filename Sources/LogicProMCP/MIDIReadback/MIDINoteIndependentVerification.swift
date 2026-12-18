@@ -120,6 +120,24 @@ enum IndependentExpectedSeam {
 }
 #endif
 
+extension MIDIRegionNoteSnapshot {
+    /// A distinct identifier alone cannot prove independence. Only the
+    /// Event List conversion is an observed source for this comparison.
+    func comparisonSourceRefusal(expectedRootID: String) -> String? {
+        guard provenance == .eventListAX, conversionPipelineID == Self.eventListConversionID else {
+            return "observed source is not the Event List conversion"
+        }
+        guard !expectedRootID.isEmpty,
+              expectedRootID == expectedRootID.trimmingCharacters(in: .whitespacesAndNewlines) else {
+            return "invalid expected root identifier"
+        }
+        guard expectedRootID != conversionPipelineID else {
+            return "expected root shares the observed conversion pipeline"
+        }
+        return nil
+    }
+}
+
 /// Verify an OBSERVED complete snapshot against an INDEPENDENT expected proof.
 /// R1 grants NO positive match — rejection-only; the expected is a seam-only fixture, not a proof.
 /// In a release build `independentPayload` is always nil, so no positive match is possible.
@@ -130,9 +148,8 @@ func verifyRegion(observed: MIDIRegionNoteSnapshot, expected: IndependentExpecte
     guard let independent = expected.independentPayload else {
         return .incompleteCannotVerify(reason: "expected must carry a sealed independent provenance proof")
     }
-    // Independence: the expected's root must differ from the observed conversion.
-    guard independent.rootID != observed.conversionPipelineID else {
-        return .incompleteCannotVerify(reason: "expected root shares the observed conversion pipeline")
+    if let reason = observed.comparisonSourceRefusal(expectedRootID: independent.rootID) {
+        return .incompleteCannotVerify(reason: reason)
     }
     // Region-identity binding.
     guard independent.region == observed.regionReference else {
@@ -145,24 +162,23 @@ func verifyRegion(observed: MIDIRegionNoteSnapshot, expected: IndependentExpecte
     guard observed.ppq > 0, independent.ppq > 0 else {
         return .incompleteCannotVerify(reason: "PPQ must be positive")
     }
-    let actual = canonicalize(observed.notes, ppq: observed.ppq)
-    guard let normalized = normalizePPQ(independent.notes, from: independent.ppq, to: observed.ppq) else {
-        return .incompleteCannotVerify(reason: "PPQ normalization overflow")
+    guard observed.notes.allSatisfy(hasValidMIDIFields),
+          independent.notes.allSatisfy(hasValidMIDIFields) else {
+        return .incompleteCannotVerify(reason: "invalid MIDI fields")
     }
-    let wanted = canonicalize(normalized, ppq: observed.ppq)
+    guard observed.notes.allSatisfy(hasValidComparisonTiming),
+          independent.notes.allSatisfy(hasValidComparisonTiming) else {
+        return .incompleteCannotVerify(reason: "invalid note timing")
+    }
+    let actual = comparisonNotes(observed.notes, ppq: observed.ppq)
+    guard let normalized = normalizePPQ(independent.notes, from: independent.ppq, to: observed.ppq) else {
+        return .incompleteCannotVerify(reason: "PPQ normalization overflow or fractional tick")
+    }
+    let wanted = comparisonNotes(normalized, ppq: observed.ppq)
     guard actual != wanted else {
         return .incompleteCannotVerify(reason: "R1 grants no positive match; independent positive verification is R2 live-ingestion")
     }
 
-    // Duplicate-preserving multiset diff.
-    var unmatched = wanted
-    var added: [MIDINoteEvent] = []
-    for note in actual {
-        if let index = unmatched.firstIndex(of: note) {
-            unmatched.remove(at: index)
-        } else {
-            added.append(note)
-        }
-    }
-    return .mismatch(added: added, removed: unmatched)
+    let delta = comparisonDelta(expected: wanted, actual: actual)
+    return .mismatch(added: delta.added, removed: delta.removed)
 }

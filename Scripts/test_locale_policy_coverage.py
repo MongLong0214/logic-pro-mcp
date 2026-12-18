@@ -648,6 +648,18 @@ class PolicyCoverage(unittest.TestCase):
                 self.assertTrue(guard.source_problems(mutant, set()))
         self.assertTrue(guard.source_problems(
             "AXLocalePolicy.elementMatches(row, AXLocalePolicy.viewMenuBar, runtime: runtime)", set()))
+        self.assertTrue(guard.source_problems(
+            "AXLocalePolicy.elementMatchesResult(item, AXLocalePolicy.eventPositionAsTimeMenuItem, runtime: runtime)",
+            set()))
+        self.assertIn("elementMatchesResult(", source)
+        self.assertTrue(guard.source_problems(
+            "let item = uniqueMenuTarget(census.matches, labels: AXLocalePolicy.showMixerMenuItem)\n"
+            "_ = AXLocalePolicy.elementMatchesResult(item, AXLocalePolicy.mixerMenuShowDirection, runtime: runtime)",
+            set()))
+        self.assertEqual(guard.source_problems(
+            "let item = uniqueMenuTarget(census.matches, role: kAXMenuItemRole as String, labels: AXLocalePolicy.showMixerMenuItem)\n"
+            "_ = AXLocalePolicy.elementMatchesResult(item, AXLocalePolicy.mixerMenuShowDirection, runtime: runtime)",
+            set()), [])
 
     def test_unscoped_menu_lookups(self):
         for source in (

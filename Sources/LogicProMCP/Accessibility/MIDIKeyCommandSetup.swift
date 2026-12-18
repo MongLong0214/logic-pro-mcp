@@ -28,7 +28,7 @@ enum MIDIKeyCommandSetup {
     }
 
     enum LearnResult: Equatable, Sendable {
-        case learnedAndObserved
+        case learnedAndObserved(MIDIKeyCommandLearnSession.Proof)
         case conflict(cleanupConfirmed: Bool, writeAttempted: Bool)
         case failed(stage: String, cleanupConfirmed: Bool, writeAttempted: Bool)
     }
@@ -81,6 +81,10 @@ enum MIDIKeyCommandSetup {
         }
     }
 
+    static func catalogMatches(_ mapping: [String: UInt8]) -> Bool {
+        MIDIKeyCommandBindingCatalog.disagreements(with: mapping).isEmpty
+    }
+
     static func run(
         consent: Bool,
         mode: Mode,
@@ -102,7 +106,7 @@ enum MIDIKeyCommandSetup {
         var writeAttempted = false
         var learnedBindingPersisted = false
         let targets = mode == .check ? MIDIKeyCommandBindingCatalog.checkEntries : [entry]
-        guard MIDIKeyCommandBindingCatalog.disagreements(with: mapping).isEmpty else {
+        guard catalogMatches(mapping) else {
             return .failed(stage: "catalog_mapping", cleanupConfirmed: true, writeAttempted: false)
         }
         let checkResult = await runtime.inspect(targets)
@@ -134,7 +138,10 @@ enum MIDIKeyCommandSetup {
                 )
             }
             switch await runtime.learn(entry) {
-            case .learnedAndObserved:
+            case .learnedAndObserved(let proof):
+                guard proof.entry == entry else {
+                    return .failed(stage: "learn_wrong_entry", cleanupConfirmed: false, writeAttempted: true)
+                }
                 writeAttempted = true
                 learnedBindingPersisted = true
                 break

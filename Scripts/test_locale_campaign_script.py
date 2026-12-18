@@ -1232,8 +1232,11 @@ case("the script's last line is the PASS line and it exits 0", rc == 0 and out[-
 # The final line is the unattended caller's only diagnostic. Never pass through arbitrary probe output.
 probe = "REFUSED: census failed (2) -- is Logic Pro running? "
 children = "Cannot read the accessibility children"
+disabled = "Accessibility access is disabled for the probe"
 for step, code, message, expected in (
         ("census", 2, probe + children, children),
+        ("census", 2, probe + disabled, disabled),
+        ("census", 2, probe + disabled + " PrivateProject", None),
         ("census", 2, probe + "Cannot establish the menu inventory", "Cannot establish the menu inventory"),
         ("census", 2, probe + children + " PrivateProject", None),
         ("census", 2, probe + children + "\nPrivateProject", None),
