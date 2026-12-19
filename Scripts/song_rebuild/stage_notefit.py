@@ -133,7 +133,7 @@ FXRUN=Path(os.environ['NOTEFIT_FXRUN']) if os.environ.get('NOTEFIT_FXRUN') else 
 if TPL:
     from notefit import templates as TT
     RELEASES=tuple(float(x) for x in os.environ.get('NOTEFIT_RELEASES','0,0.046,0.144,1.351').split(','))   # values the Logic slider can set
-    TT.CAL.update(C=3.,R0=.005)   # release_cal.json: env dB(t) = -20 t/R  (k=20, p=1) on Logic release-ladder bounces
+    TT.CAL.update(C=3.,R0=TT.r0_setting())   # R0: NOTEFIT_R0 from notefit/calib_r0.py (per build, Logic baseline); release_cal.json: env dB(t) = -20 t/R  (k=20, p=1) on Logic release-ladder bounces
 CAND=dict(x.split('=',1) for x in filter(None,os.environ.get('NOTEFIT_CAND','').split(',')))
 def cand_rows(path,sj,clock):
     """Candidate MIDI (absolute seconds via its own tempo map) -> score ticks on this song's clock; GM drums channel kept as-is."""
@@ -155,6 +155,12 @@ def main():
     mixa=audio(song_dir/'Mix.wav');stems=[audio(p) for p in sorted((song_dir/'stems').glob('*.wav'))]
     lines={l.role:l for l in score.lines if l.role in parts};res={};ev={};allrows={}
     (out/'MIDI').mkdir(parents=True,exist_ok=True)
+    r0=None
+    if TPL:   # template model: release-0 tail R0 from this build's own Logic baseline (NOTEFIT_R0 overrides)
+        from notefit import calib_r0
+        r0=calib_r0.resolve(folder,song_dir,native,TPL)
+        print('R0',json.dumps(r0),flush=True)
+    (out/'MIDI'/'banks-from').write_text(str(folder.resolve()))  # run.py renders this MIDI on these banks
     for r,p in parts.items():
         if r in CAND:p['line']=dict(p['line'],candRows=cand_rows(CAND[r],sj,score.clock))
         P=(TT.TPart(TPL,folder,score.clock,lines[r],p['line'],sj,nb) if TPL else Part(folder,score.clock,lines[r],p['line'],sj,nb));rows0=[tuple(x) for x in p['line'].get('candRows',p['line']['rows'])]
@@ -210,6 +216,7 @@ def main():
         ev[r]=dict(held=held,native=bar_rows(P,audio(native/(p['name']+'.wav')),ref,mx,search,trust),
                    offline0=bar_rows(P,P.play(rows0),ref,mx,search,trust),
                    offline1=bar_rows(P,P.play(sounding(new,iv),rel),ref,mx,search,trust))
+        if unchanged(rows0,new,iv,rel,RELEASES[0]):ev[r]['offline1']=ev[r]['native'];info['unchanged']=True  # live = native render
         if PLAN:
             from common import shelf
             q=PLAN[r]
@@ -238,7 +245,7 @@ def main():
     meta=dict(label='offline estimate (not pass/fail; predictions to be checked against a Logic bounce)',
               scorer_sha256=hashlib.sha256((Path(__file__).resolve().parent/'dv11.py').read_bytes()).hexdigest(),
               reference_build=f'{folder.parent.name[:8]}/{folder.name[:8]}',native_run=native.name,active_bars=E['native']['active'],
-              renderer=('Logic templates '+TPL) if TPL else 'score_rebuild.render offline Sampler (provisional, not Logic templates)',fxRun=FXRUN.name if FXRUN else None,releases=list(RELEASES),fitted=sorted(ONLY) if ONLY else 'all')
+              renderer=('Logic templates '+TPL) if TPL else 'score_rebuild.render offline Sampler (provisional, not Logic templates)',fxRun=FXRUN.name if FXRUN else None,releases=list(RELEASES),fitted=sorted(ONLY) if ONLY else 'all',r0=r0)
     (out/'notefit.json').write_text(json.dumps(dict(meta=meta,parts=res,eval=E),indent=1));print(json.dumps(E),flush=True)
 
 if __name__=='__main__':main()

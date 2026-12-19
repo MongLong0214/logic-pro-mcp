@@ -29,7 +29,7 @@ def basic_pitch(part):
     py=os.environ.get('LPM_BASIC_PITCH_PYTHON')
     if not py:return []
     fam={'woodwinds':'lead','brass':'lead','keyboard':'keys'}.get(part.role,part.role)
-    lo,hi=json.loads((HERE/'norms/norms.json').read_text())['pitch_range'].get(fam,[21,108])
+    r=json.loads((HERE/'norms/physical_ranges.json').read_text()).get(fam,{'low':21,'high':108});lo,hi=r['low'],r['high']
     with tempfile.TemporaryDirectory(dir=os.environ.get('LPM_SCRATCH')) as d:
         r=subprocess.run([py,'-I',str(HERE/'basic_pitch_notes.py'),str(part.clip.path),str(lo),str(hi)],capture_output=True,text=True,
                          env=dict(os.environ,TMPDIR=d,HOME=d))

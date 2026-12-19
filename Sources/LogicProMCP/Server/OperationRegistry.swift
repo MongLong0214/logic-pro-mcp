@@ -108,6 +108,8 @@ enum OperationID: String, CaseIterable, Codable, Sendable, Hashable {
     case projectPlanSessionRepair = "project.plan_session_repair"
     case projectApplySessionRepair = "project.apply_session_repair"
     case projectCleanupApply = "project.cleanup_apply"
+    case projectOfflineRead = "project.offline_read"
+    case projectOfflineEdit = "project.offline_edit"
     case midiSendNote = "midi.send_note"
     case midiSendChord = "midi.send_chord"
     case midiSendCC = "midi.send_cc"
@@ -375,7 +377,7 @@ enum OperationRegistry {
             "project.get_regions", "project.export_plan", "project.export_run",
             "project.export_resume", "project.audit", "project.cleanup_plan",
             "project.inspect_session", "project.plan_session_repair", "project.apply_session_repair", "project.cleanup_apply",
-            "project.organize_plan",
+            "project.organize_plan", "project.offline_read", "project.offline_edit",
         ],
         ToolID.logicMidi.rawValue: [
             "midi.send_note", "midi.send_chord", "midi.send_cc", "midi.send_program_change",
@@ -436,7 +438,7 @@ enum OperationRegistry {
             "new", "open", "save", "save_as", "close", "bounce", "is_running", "launch",
             "quit", "get_regions", "export_plan", "export_run", "export_resume", "audit",
             "cleanup_plan", "inspect_session", "plan_session_repair", "apply_session_repair", "cleanup_apply",
-            "organize_plan",
+            "organize_plan", "offline_read", "offline_edit",
         ],
         ToolID.logicMidi.rawValue: [
             "send_note", "send_chord", "send_cc", "send_program_change", "send_pitch_bend",
@@ -754,7 +756,7 @@ enum OperationRegistry {
         // WHY: even check mode activates and drives Logic's Key Commands UI; this first public slice is consent-gated, long-running, and preserves its independent readback result without advertising apply support.
         (.systemSetupMIDIKeyCommands, "setup_midi_key_commands", Mutability.`mutating`, DeadlineClass.long, VerificationPolicy.readbackRequired, ["consent", "mode"]),
         // WHY: a consent-gated one-time control-surface install + port binding (#884); mutating with a long budget (drives the Setup window, the Install picker and two port popups, then waits for MCU feedback newer than the drive), consent is the only required param.
-        (.systemSetupControlSurface, "setup_control_surface", Mutability.`mutating`, DeadlineClass.long, VerificationPolicy.readbackRequired, ["consent"]),
+        (.systemSetupControlSurface, "setup_control_surface", Mutability.`mutating`, DeadlineClass.long, VerificationPolicy.readbackRequired, ["consent", "surface"]),
         // WHY: #1696 reads the open modal and issues a single-use dialog_ref bound to that AX element.
         (.systemDialogState, "dialog_state", Mutability.readOnly, DeadlineClass.short, VerificationPolicy.none, []),
         // WHY: #1696 presses one button of the dialog a dialog_ref names; refuses a stale ref and any unconfirmed button but the AX cancel button.
@@ -1001,6 +1003,11 @@ enum OperationRegistry {
             DeadlineClass.medium,
             ["confirmed", "name", "names", "new_name", "stepId", "step_id"]
         ),
+        // #1906 phase 3: read and edit a closed project's file; an edit is proven by two Logic
+        // open/save round trips before it reports success.
+        (.projectOfflineRead, "offline_read", Mutability.readOnly, ConfirmationPolicy.none, VerificationPolicy.none, DeadlineClass.short, ["midi_destination", "midi_region", "path"]),
+        (.projectOfflineEdit, "offline_edit", Mutability.`mutating`, ConfirmationPolicy.l1,
+            VerificationPolicy.readbackRequired, DeadlineClass.long, ["confirmed", "destination", "edits", "owned", "source"]),
     ] as [(OperationID, String, Mutability, ConfirmationPolicy, VerificationPolicy, DeadlineClass, Set<String>)]).map { entry in
         OperationSpec(
             id: entry.0,

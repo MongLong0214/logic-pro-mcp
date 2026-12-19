@@ -49,6 +49,35 @@ enum AXMixerStripBinding {
             let matching = enumeration.strips.indices.filter { CFEqual(enumeration.strips[$0], strip) }
             return matching.count == 1 ? matching[0] : nil
         }
+
+        /// This binding, or — when Logic rebuilt the Mixer's elements since it was observed (an
+        /// editor opened, the Mixer was redrawn) — the live strip of the same document that holds
+        /// the same position and the same name, unique among the live strips (the corroborated
+        /// index + name identity). nil when that cannot be proved.
+        func refreshed(index: Int, name: String, runtime: AXLogicProElements.Runtime) -> Binding? {
+            if currentIndex(runtime: runtime) == index { return self }
+            guard !Task.isCancelled, !name.isEmpty,
+                  case .found(let liveWindow) = AXLogicProElements.arrangeWindowRead(runtime: runtime),
+                  case .success(.some(let liveDocument)) = AXLogicProElements.projectPickerDocumentRead(liveWindow, runtime: runtime),
+                  case .found(let liveMixer) = AXMixerStripBinding.currentMixerLookup(in: liveWindow, runtime: runtime),
+                  let enumeration = AXLogicProElements.mixerChannelStripsIfCompletelyRead(in: liveMixer, runtime: runtime.ax)
+            else { return nil }
+            let names = enumeration.strips.map { AXPluginInstanceIdentity.stripName($0, runtime: runtime.ax) }
+            guard let position = AXMixerStripBinding.relocatedIndex(heldDocument: document, liveDocument: liveDocument,
+                                                                   liveNames: names, index: index, name: name) else { return nil }
+            let candidate = Binding(window: liveWindow, mixer: liveMixer, strip: enumeration.strips[position], document: liveDocument)
+            return candidate.currentIndex(runtime: runtime) == position ? candidate : nil
+        }
+    }
+
+    /// The live position that carries a held strip's identity: same document, every live name
+    /// read, and the held name at the held position and nowhere else.
+    static func relocatedIndex(heldDocument: String, liveDocument: String, liveNames: [String?],
+                               index: Int, name: String) -> Int? {
+        guard heldDocument.utf8.elementsEqual(liveDocument.utf8), !name.isEmpty,
+              liveNames.indices.contains(index), !liveNames.contains(where: { $0 == nil }),
+              liveNames[index] == name, liveNames.filter({ $0 == name }).count == 1 else { return nil }
+        return index
     }
 
     @TaskLocal static var current: Binding?

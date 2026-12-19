@@ -138,6 +138,15 @@ actor ChannelRouter {
 
     // MARK: - Lifecycle
 
+    /// #1906: the verified writes that try the OSC surface before Accessibility.
+    static let oscFirstVerifiedOperations: Set<String> = [
+        "plugin.set_param_verified", "plugin.set_eq_band_verified", "plugin.set_bypass_verified",
+    ]
+
+    func channel(_ id: ChannelID) -> (any Channel)? {
+        channels[id]
+    }
+
     func register(_ channel: any Channel) {
         // Re-registering the same id replaces the channel but keeps its original
         // position, so a caller cannot reorder startup by registering twice.
@@ -520,6 +529,7 @@ actor ChannelRouter {
         // refusal (MCU's `track_state_unreadable`) is still a better diagnosis than free-form text.
         var noSendFailure: (channel: String, error: String, hint: String, message: String)?
         let isBypass = Self.bypassReadinessOps.contains(operation)
+        var lastAnsweredBy: ChannelID?
         // How many channels actually ran `execute` (#1906): the verbatim State C rule below is
         // about the channels that answered, not the table length. A chain whose earlier rungs
         // were all skipped (not registered, unhealthy) left one channel to answer.
@@ -741,6 +751,7 @@ actor ChannelRouter {
                     )
                     return result
                 }
+                lastAnsweredBy = channelID
                 Log.debug("\(operation) failed via \(channelID.rawValue): \(msg), trying next", subsystem: "router")
                 if walkedPastRefusal == nil, let typed = Self.typedRefusal(from: msg) {
                     walkedPastRefusal = (channelID.rawValue, typed.error, typed.hint)
@@ -777,10 +788,15 @@ actor ChannelRouter {
         //     excluded, so the MCU/no-channel exhaustion contract is preserved.
         // Terminal State C is already returned verbatim inside the loop above, so
         // this only ever fires for the non-terminal-but-valid single-channel case.
+        // #1906: the OSC-first verified writes keep the same fidelity. Their Accessibility rung
+        // is the canonical answer; an OSC refusal before it changes nothing the caller sees.
         // #1906: a longer chain whose other rungs never executed is the same case — only one
         // channel answered, so there is nothing to aggregate. Moving MCU ahead of AX on
         // `mixer.set_volume` must not turn a lone AX State C into `channels_exhausted`.
-        if chain.count == 1 || executedChannelCount == 1, HonestContract.stateCErrorCode(lastError) != nil {
+        if chain.count == 1 || executedChannelCount == 1
+            || (chain.last == .accessibility && Self.oscFirstVerifiedOperations.contains(operation)
+                && lastAnsweredBy == .accessibility),
+           HonestContract.stateCErrorCode(lastError) != nil {
             Log.debug(
                 "\(operation) single-channel non-terminal State C surfaced verbatim (no fallback target to mask)",
                 subsystem: "router"

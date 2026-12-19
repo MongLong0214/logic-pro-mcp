@@ -24,6 +24,12 @@ extension CoreMIDIEngineProtocol {
 /// Actor wrapping CoreMIDI. Creates a virtual source (for sending MIDI to Logic Pro)
 /// and a virtual destination (for receiving MIDI from Logic Pro).
 actor MIDIEngine: CoreMIDIEngineProtocol {
+    /// CoreMIDI client and endpoint creation block a thread (behind the cross-process ownership
+    /// lock, and whenever the MIDI server is slow). This actor runs on its own queue so that never
+    /// holds a Swift concurrency thread the protocol handlers need (#1911).
+    private let executorQueue = DispatchSerialQueue(label: "logic-pro-mcp.MIDIEngine")
+    nonisolated var unownedExecutor: UnownedSerialExecutor { executorQueue.asUnownedSerialExecutor() }
+
     struct Runtime: Sendable {
         let createClient: @Sendable (_ name: String, _ onNotification: @escaping @Sendable (Int32) -> Void) -> (OSStatus, MIDIClientRef)
         let createSource: @Sendable (_ client: MIDIClientRef, _ name: String) -> (OSStatus, MIDIEndpointRef)
