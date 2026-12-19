@@ -433,6 +433,16 @@
       "detail": "only the unknown-parameter zero-write probe ran; strict-param validation rejects it before the handler is looked up, so the handler never ran; first live call belongs to the fixture builder (DESIGN 3 F1); needs a host window census"
     },
     {
+      "operation": "project.offline_edit",
+      "reason": "unknown_param_probe_only",
+      "detail": "only the unknown-parameter zero-write probe ran; strict-param validation rejects it before the handler is looked up, so the handler never ran; needs a closed fixture project copy and a mutation restore recipe that reopens the saved file in Logic (#1906)"
+    },
+    {
+      "operation": "project.offline_read",
+      "reason": "semantic_validator_unavailable",
+      "detail": "the oracle declares an independent-readback deferral (best status is protocolSmoke): the file reading is not compared with Logic's own display of the same project (#1906)"
+    },
+    {
       "operation": "project.open",
       "reason": "unknown_param_probe_only",
       "detail": "only the unknown-parameter zero-write probe ran; strict-param validation rejects it before the handler is looked up, so the handler never ran; needs a fixture project file and a host window census (DESIGN 6a)"
