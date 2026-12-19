@@ -35,17 +35,20 @@ struct Issue1906OfflineProjectTests {
     // MARK: - Version gate
 
     @Test("the gate admits Logic 13 saves and names a 12.3.1 or newer format instead of guessing")
-    func versionGate() {
+    func versionGate() throws {
         #expect(OfflineVersionGate.check(fileFormat: 2514, installed: "13.0", checkInstalled: true).allowed)
         #expect(OfflineVersionGate.check(fileFormat: 2514, installed: "13.1.2", checkInstalled: true).allowed)
         #expect(OfflineVersionGate.check(fileFormat: 2514, installed: nil, checkInstalled: false).allowed)
         let old = OfflineVersionGate.check(fileFormat: 2513, installed: "13.0", checkInstalled: true)
         #expect(!old.allowed && old.fileLogicVersion == "12.3.1")
-        #expect(old.reason?.contains("12.3.1") == true && old.reason?.contains("Logic 13") == true)
+        let oldReason = try #require(old.reason)
+        #expect(oldReason.contains("12.3.1") && oldReason.contains("Logic 13"))
         let newer = OfflineVersionGate.check(fileFormat: 2600, installed: "13.0", checkInstalled: true)
-        #expect(!newer.allowed && newer.reason?.contains("newer") == true)
+        let newerReason = try #require(newer.reason)
+        #expect(!newer.allowed && newerReason.contains("newer"))
         let installed12 = OfflineVersionGate.check(fileFormat: 2514, installed: "12.3.1", checkInstalled: true)
-        #expect(!installed12.allowed && installed12.reason?.contains("12.3.1") == true)
+        let installedReason = try #require(installed12.reason)
+        #expect(!installed12.allowed && installedReason.contains("12.3.1"))
         // Logic not installed: an edit cannot be proven by a re-save.
         #expect(!OfflineVersionGate.check(fileFormat: 2514, installed: nil, checkInstalled: true).allowed)
         #expect(OfflineVersionGate.check(fileFormat: 2513, installed: nil, checkInstalled: false).json["file_logic_version"] as? String == "12.3.1")
@@ -71,7 +74,8 @@ struct Issue1906OfflineProjectTests {
                                                       session: logic.session())
         #expect(!out.success)
         #expect(out.json["state"] as? String == "C" && out.json["error"] as? String == "unsupported_state")
-        #expect(out.json["write_attempted"] as? Bool == false)
+        let wrote = try #require(out.json["write_attempted"] as? Bool)
+        #expect(!wrote)
         #expect((out.json["version_gate"] as? [String: Any])?["file_logic_version"] as? String == "12.3.1")
         #expect(!FileManager.default.fileExists(atPath: dst.path) && logic.log.isEmpty)
     }
@@ -101,7 +105,8 @@ struct Issue1906OfflineProjectTests {
         let out = OfflineProjectEditor.readWithVersion(path: src.path)
         #expect(out.success)
         let gate = try #require(out.json["version_gate"] as? [String: Any])
-        #expect(gate["file_logic_version"] as? String == "13.0" && gate["allowed"] as? Bool == true)
+        let allowed = try #require(gate["allowed"] as? Bool)
+        #expect(gate["file_logic_version"] as? String == "13.0" && allowed)
         #expect(gate["installed_logic_version"] == nil)
     }
 
@@ -119,7 +124,8 @@ struct Issue1906OfflineProjectTests {
         #expect(request.operations.isEmpty && !request.owned)
         let out = await OfflineProjectEditor.runGated(request, session: logic.session())
         #expect(out.success, "\(out.json)")
-        #expect(out.json["state"] as? String == "A" && out.json["verified"] as? Bool == true)
+        let verified = try #require(out.json["verified"] as? Bool)
+        #expect(out.json["state"] as? String == "A" && verified)
         #expect(logic.log == ["open", "save", "close", "open", "save", "close"])
         #expect(try OfflineProjectEditor.load(dst).bytes == Base.projectBytes())
         #expect(try OfflineProjectEditor.load(src).bytes == Base.projectBytes())
@@ -134,7 +140,8 @@ struct Issue1906OfflineProjectTests {
         let request = try OfflineProjectEditor.parseProjectMode(
             .saveAs, params: params(["source": src.path, "destination": dir.appendingPathComponent("C.logicx").path]))
         let out = await OfflineProjectEditor.runGated(request, session: logic.session())
-        #expect(!out.success && out.json["open_document_count"] as? Int == 2 && out.json["write_attempted"] as? Bool == false)
+        let wrote = try #require(out.json["write_attempted"] as? Bool)
+        #expect(!out.success && out.json["open_document_count"] as? Int == 2 && !wrote)
     }
 
     @Test("unreadable open documents (a second Logic instance) refuse before any write")
@@ -157,7 +164,8 @@ struct Issue1906OfflineProjectTests {
             .saveAs, params: params(["source": dir.appendingPathComponent("Untitled.logicx").path,
                                      "destination": dir.appendingPathComponent("C.logicx").path]))
         let out = await OfflineProjectEditor.runGated(request, session: Base.FakeLogic().session())
-        #expect(!out.success && out.json["error"] as? String == "element_not_found" && out.json["write_attempted"] as? Bool == false)
+        let wrote = try #require(out.json["write_attempted"] as? Bool)
+        #expect(!out.success && out.json["error"] as? String == "element_not_found" && !wrote)
     }
 
     @Test("a copy Logic's save changes is a readback mismatch, not a success")
@@ -244,7 +252,8 @@ struct Issue1906OfflineProjectTests {
             command: "offline_edit",
             params: ["mode": .string("save_as"), "source": .string(src.path), "confirmed": .bool(true)],
             router: ChannelRouter(), cache: StateCache(), offlineSession: Base.FakeLogic().session())
-        #expect(try Self.json(bad)["write_attempted"] as? Bool == false)
+        let badWrote = try #require(try Self.json(bad)["write_attempted"] as? Bool)
+        #expect(!badWrote)
     }
 
     // MARK: - Session repair
@@ -339,7 +348,8 @@ struct Issue1906OfflineProjectTests {
     func presetScan() throws {
         let roots = try Self.presetRoots(try Base.tempDir())
         let out = OfflinePresetScan.scan(plugin: "Channel EQ", roots: roots)
-        #expect(out.success && out.json["state"] as? String == "A" && out.json["write_attempted"] as? Bool == false)
+        let wrote = try #require(out.json["write_attempted"] as? Bool)
+        #expect(out.success && out.json["state"] as? String == "A" && !wrote)
         let factory = try #require(out.json["factory_presets"] as? [[String: Any]])
         #expect(Set(factory.compactMap { $0["name"] as? String }) == ["Bright Vocal", "Flat"])
         #expect(factory.first { $0["name"] as? String == "Bright Vocal" }?["category"] as? String == "01 Vocals")
