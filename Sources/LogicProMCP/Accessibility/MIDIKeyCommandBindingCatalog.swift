@@ -44,6 +44,11 @@ enum MIDIKeyCommandBindingObservation: Equatable, Sendable {
     case matchingLabelUnverifiedSource(MIDIKeyCommandAssignment)
     case conflicting(MIDIKeyCommandAssignment)
     case unreadable(raw: String?)
+    /// The control-surface column lists Controller Assignments from another surface preset
+    /// (default install, MCU: "Click (+6)", "Record (+6)", "User Switch B"). `count` is how many
+    /// assignments the label stands for: "<name> (+N)" is N+1, a bare "User Switch X" is 1.
+    /// A Learn adds our assignment beside them; it does not replace the column.
+    case otherSurfaceAssignment(raw: String, count: Int)
 }
 
 /// Resolves one filtered Key Commands result without treating a global Y value as
@@ -287,8 +292,20 @@ struct MIDIKeyCommandBindingCatalog {
             return .provisional(raw: rawLabel)
         }
 
-        guard let assignment = MIDIKeyCommandAssignment.parse(rawLabel) else {
-            return .unreadable(raw: rawLabel)
+        // "<label> (+N)": the first assignment plus N more.
+        var head = Substring(rawLabel)
+        var count = 1
+        if rawLabel.hasSuffix(")"), let open = rawLabel.range(of: " (+", options: .backwards) {
+            let digits = rawLabel[open.upperBound..<rawLabel.index(before: rawLabel.endIndex)]
+            if !digits.isEmpty, digits.allSatisfy({ $0.isASCII && $0.isNumber }),
+               let extra = Int(digits), extra > 0, extra < 1_000 {
+                head = rawLabel[..<open.lowerBound]
+                count = extra + 1
+            }
+        }
+        guard let assignment = MIDIKeyCommandAssignment.parse(String(head)) else {
+            guard isOtherSurfaceAssignment(head, hasCount: count > 1) else { return .unreadable(raw: rawLabel) }
+            return .otherSurfaceAssignment(raw: rawLabel, count: count)
         }
 
         guard assignment.cc == expected.cc, assignment.value == expected.value else {
@@ -296,6 +313,16 @@ struct MIDIKeyCommandBindingCatalog {
         }
 
         return .matchingLabelUnverifiedSource(assignment)
+    }
+
+    /// Only the label shapes seen on a default install: "User Switch <A-Z>", or any non-empty
+    /// name carrying a "(+N)" count ("Click (+6)", "Record (+6)").
+    private static func isOtherSurfaceAssignment(_ head: Substring, hasCount: Bool) -> Bool {
+        if hasCount { return !head.trimmingCharacters(in: .whitespaces).isEmpty && head != "1" }
+        let prefix = "User Switch "
+        guard head.hasPrefix(prefix) else { return false }
+        let letter = head.dropFirst(prefix.count)
+        return letter.count == 1 && letter.first.map { $0.isASCII && $0.isUppercase } == true
     }
 
     private static func isProvisional(_ raw: String) -> Bool {

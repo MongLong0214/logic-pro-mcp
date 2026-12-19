@@ -160,7 +160,7 @@ enum MIDIKeyCommandLearnSession {
         }
         func refusalBeforeArming(_ observation: MIDIKeyCommandBindingObservation) -> Result? {
             switch observation {
-            case .missing: return nil
+            case .missing, .otherSurfaceAssignment: return nil
             case .provisional, .unreadable:
                 return .failed(stage: "learn_readback", cleanupConfirmed: true, writeAttempted: false)
             case .matchingLabelUnverifiedSource, .conflicting:
@@ -168,6 +168,24 @@ enum MIDIKeyCommandLearnSession {
             }
         }
         if let refusal = refusalBeforeArming(first.observation) { return refusal }
+        // Assignments listed before Learn. Our CC label, or a higher count, is the landing.
+        func listed(_ observation: MIDIKeyCommandBindingObservation) -> Int? {
+            switch observation {
+            case .missing: return 0
+            case .otherSurfaceAssignment(_, let count): return count
+            default: return nil
+            }
+        }
+        guard let baseline = listed(first.observation) else {
+            return .failed(stage: "learn_readback", cleanupConfirmed: true, writeAttempted: false)
+        }
+        @Sendable func landed(_ observation: MIDIKeyCommandBindingObservation) -> Bool {
+            switch observation {
+            case .matchingLabelUnverifiedSource: return true
+            case .otherSurfaceAssignment(_, let count): return count > baseline
+            default: return false
+            }
+        }
         if !first.selected {
             guard authorized(), AXHelpers.setAttribute(
                 target.outline, kAXSelectedRowsAttribute, [target.row] as CFArray, runtime: ax
@@ -176,7 +194,8 @@ enum MIDIKeyCommandLearnSession {
             }
             await runtime.settle()
         }
-        guard let selected = read(), selected.selected, !selected.armed else {
+        guard let selected = read(), selected.selected, !selected.armed,
+              listed(selected.observation).map({ $0 == baseline }) ?? true else {
             return .failed(stage: "learn_selection", cleanupConfirmed: false, writeAttempted: false)
         }
         guard selected.enabled else {
@@ -194,6 +213,11 @@ enum MIDIKeyCommandLearnSession {
         // transition. It is never an empty initial row or proof of a binding.
         switch armed.observation {
         case .missing, .provisional: break
+        case .otherSurfaceAssignment:
+            // Logic's temporary state while armed; a count already above baseline was not ours.
+            guard !landed(armed.observation) else {
+                return .failed(stage: "learn_readback", cleanupConfirmed: disarm(), writeAttempted: true)
+            }
         case .unreadable:
             return .failed(stage: "learn_readback", cleanupConfirmed: disarm(), writeAttempted: true)
         case .matchingLabelUnverifiedSource, .conflicting:
@@ -209,6 +233,7 @@ enum MIDIKeyCommandLearnSession {
                 guard let live = read(), live.selected, live.armed else { return false }
                 switch live.observation {
                 case .missing, .provisional: return true
+                case .otherSurfaceAssignment: return !landed(live.observation)
                 default: return false
                 }
             }
@@ -225,9 +250,11 @@ enum MIDIKeyCommandLearnSession {
             switch current.observation {
             case .missing, .provisional:
                 continue
-            case .matchingLabelUnverifiedSource:
+            case .otherSurfaceAssignment where !landed(current.observation):
+                continue
+            case .matchingLabelUnverifiedSource, .otherSurfaceAssignment:
                 guard disarm(), let final = read(), final.selected, !final.armed,
-                      case .matchingLabelUnverifiedSource = final.observation else {
+                      landed(final.observation) else {
                     return .failed(stage: "learn_finalize", cleanupConfirmed: false, writeAttempted: true)
                 }
                 return .learnedAndObserved(Proof(entry))

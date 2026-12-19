@@ -12,6 +12,13 @@ final class MIDILearnFixture: @unchecked Sendable {
         case sheet, lostGate, replacedWindow, failedSend, wrongCC, timeout, staysArmed
         /// Logic's real order: Learn is disabled until a key-command row is selected.
         case enabledOnSelection
+        /// Default install: the column already lists the MCU preset ("Click (+6)"); the learn lands
+        /// as our CC label (`otherSurfaceLandsAsCC`) or as a higher count (`otherSurfaceCountGrows`),
+        /// or not at all (`otherSurfaceUnchanged`).
+        case otherSurfaceLandsAsCC, otherSurfaceCountGrows, otherSurfaceUnchanged
+    }
+    private var preset: Bool {
+        fault == .otherSurfaceLandsAsCC || fault == .otherSurfaceCountGrows || fault == .otherSurfaceUnchanged
     }
     let builder = FakeAXRuntimeBuilder()
     private let fault: Fault
@@ -55,7 +62,7 @@ final class MIDILearnFixture: @unchecked Sendable {
         builder.setRole(assignment, kAXStaticTextRole as String)
         builder.setFrame(assignment, x: 500, y: 100, width: 180, height: 18)
         builder.setAttribute(assignment, kAXValueAttribute as String,
-                             fault == .occupied ? "CC 40 (127)" : fault == .provisional ? "1" : fault == .unreadable ? "?" : "")
+                             preset ? "Click (+6)" : fault == .occupied ? "CC 40 (127)" : fault == .provisional ? "1" : fault == .unreadable ? "?" : "")
         builder.setAttribute(outline, kAXSelectedRowsAttribute as String, [AXUIElement]())
         builder.setRole(learn, kAXCheckBoxRole as String)
         builder.setAttribute(learn, kAXTitleAttribute as String,
@@ -140,12 +147,19 @@ final class MIDILearnFixture: @unchecked Sendable {
                 }
                 sends.append(bytes)
                 if fault == .failedSend { throw CancellationError() }
-                builder.setAttribute(assignment, kAXValueAttribute as String, "1")
+                builder.setAttribute(assignment, kAXValueAttribute as String, preset ? "Click (+6)" : "1")
             },
             settle: { [self] in
                 if !sends.isEmpty && fault != .timeout {
-                    builder.setAttribute(assignment, kAXValueAttribute as String,
-                                         fault == .wrongCC ? "CC 97 (127)" : "CC 98 (127)")
+                    let landed: String
+                    switch fault {
+                    case .wrongCC: landed = "CC 97 (127)"
+                    case .otherSurfaceLandsAsCC: landed = "CC 98 (127) (+6)"
+                    case .otherSurfaceCountGrows: landed = "Click (+7)"
+                    case .otherSurfaceUnchanged: landed = "Click (+6)"
+                    default: landed = "CC 98 (127)"
+                    }
+                    builder.setAttribute(assignment, kAXValueAttribute as String, landed)
                 }
             }
         ))
@@ -201,6 +215,26 @@ final class MIDILearnFixture: @unchecked Sendable {
         #expect(fixture.sends == [[0xBF, 98, 127]])
     }
 
+    @Test(arguments: [MIDILearnFixture.Fault.otherSurfaceLandsAsCC, .otherSurfaceCountGrows])
+    func learnsBesideAnotherSurfacesAssignments(fault: MIDILearnFixture.Fault) async throws {
+        let fixture = MIDILearnFixture(fault)
+        let outcome = await fixture.run(try #require(MIDIKeyCommandBindingCatalog.entries.first))
+        guard case .learnedAndObserved = outcome else {
+            Issue.record("Expected readback for \(fault), got \(outcome)")
+            return
+        }
+        #expect(fixture.selections == 1)
+        #expect(fixture.presses == 2)
+        #expect(fixture.sends == [[0xBF, 98, 127]])
+    }
+
+    @Test func anUnchangedOtherSurfaceListIsNotALanding() async throws {
+        let fixture = MIDILearnFixture(.otherSurfaceUnchanged)
+        let outcome = await fixture.run(try #require(MIDIKeyCommandBindingCatalog.entries.first))
+        #expect(outcome == .failed(stage: "learn_timeout", cleanupConfirmed: false, writeAttempted: true))
+        #expect(fixture.presses == 2)
+    }
+
     @Test func learnStillDisabledAfterSelectionIsUnavailableWithoutAPress() async throws {
         let fixture = MIDILearnFixture(.disabled)
         let outcome = await fixture.run(try #require(MIDIKeyCommandBindingCatalog.entries.first))
@@ -210,13 +244,13 @@ final class MIDILearnFixture: @unchecked Sendable {
         #expect(fixture.sends.isEmpty)
     }
 
-    @Test(arguments: MIDILearnFixture.Fault.allCases.filter { $0 != .none && $0 != .enabledOnSelection })
+    @Test(arguments: MIDILearnFixture.Fault.allCases.filter { ![.none, .enabledOnSelection, .otherSurfaceLandsAsCC, .otherSurfaceCountGrows].contains($0) })
     func neverCertifiesAnUncertainWrite(fault: MIDILearnFixture.Fault) async throws {
         let fixture = MIDILearnFixture(fault)
         let outcome = await fixture.run(try #require(MIDIKeyCommandBindingCatalog.entries.first))
         if case .learnedAndObserved = outcome { Issue.record("Unexpected proof for \(fault)") }
         switch fault {
-        case .wrongCC, .timeout, .failedSend, .staysArmed, .clearedOnDisarm:
+        case .wrongCC, .timeout, .failedSend, .staysArmed, .clearedOnDisarm, .otherSurfaceUnchanged:
             #expect(fixture.sends == [[0xBF, 98, 127]])
             #expect(fixture.presses == 2)
         case .sheet, .lostGate, .replacedWindow, .neverArmed:

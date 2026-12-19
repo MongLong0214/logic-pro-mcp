@@ -188,4 +188,20 @@ func midiKeyCommandSearchQueryUsesTheExactPolicyCandidate(
         #expect(MIDIKeyCommandBindingCatalog.observe(rawLabel: nil, expected: entry)
             == .unreadable(raw: nil))
     }
+
+    // Default install (AX, ko): the control-surface column lists the MCU preset's assignments.
+    @Test func otherSurfaceAssignmentsFromADefaultInstallAreTheirOwnState() {
+        let entry = MIDIKeyCommandBindingCatalog.entries[0]
+        func observe(_ raw: String) -> MIDIKeyCommandBindingObservation {
+            MIDIKeyCommandBindingCatalog.observe(rawLabel: raw, expected: entry)
+        }
+        #expect(observe("Click (+6)") == .otherSurfaceAssignment(raw: "Click (+6)", count: 7))
+        #expect(observe("Record (+6)") == .otherSurfaceAssignment(raw: "Record (+6)", count: 7))
+        #expect(observe("User Switch B") == .otherSurfaceAssignment(raw: "User Switch B", count: 1))
+        #expect(observe("CC 98 (127) (+6)") == .matchingLabelUnverifiedSource(.init(cc: 98, value: 127)))
+        #expect(observe("CC 99 (127) (+6)") == .conflicting(.init(cc: 99, value: 127)))
+        for raw in ["User Switch", "User Switch b", "Click (+0)", "Click (+x)", " (+6)", "Click"] {
+            #expect(observe(raw) == .unreadable(raw: raw), "\(raw)")
+        }
+    }
 }
