@@ -4,7 +4,7 @@ from pathlib import Path
 import numpy as np, soundfile as sf
 from scipy.signal import fftconvolve,lfilter
 from stock_trials import cuts,portion,fit,note_spans,audio
-from stock_distance import shift,lufs  # D is scored only by Analysis/maskcheck/dv11.py (owner rule 12-18); no inspect_bar path
+from stock_distance import shift,lufs,calibration  # D is scored only by Analysis/maskcheck/dv11.py (owner rule 12-18); no inspect_bar path
 from Scripts.score_rebuild import unattended,inventory,refine
 from Scripts.score_rebuild.storage import read_json
 
@@ -56,9 +56,17 @@ def bar(x,y,b,m):
     from dv11 import measure
     return measure(x,y,note_spans(b),m)
 
-def rows(ref,full,bars,search,mix):
-    raw=cuts(full,bars)
-    _,lag,gain=fit([ref[j] for j in search],[raw[j] for j in search])
+def gain_at(xs,ys,lag):
+    """Level match at a fixed lag: the calibration() LUFS rule (0 when either side is silent)."""
+    lv=lufs(np.concatenate(xs)),lufs(np.concatenate([shift(y,lag) for y in ys]))
+    return lv[0]-lv[1] if min(lv)>-120 else 0.
+
+def rows(ref,full,bars,search,mix,lag=None):
+    """Bar rows of one render. lag=None: the baseline; lag (and gain) are fitted on its search bars. Otherwise a candidate:
+    the baseline's lag is reused and only the gain is fitted, at that lag."""
+    raw=cuts(full,bars);xs=[ref[j] for j in search];ys=[raw[j] for j in search]
+    if lag is None:lag,_=calibration(xs,ys)
+    gain=gain_at(xs,ys,lag)
     out=[]
     for x,y,b,m in zip(ref,raw,bars,mix):
         r=bar(x,shift(y,lag)*10**(gain/20),b,m)
@@ -66,6 +74,16 @@ def rows(ref,full,bars,search,mix):
         out.append(r)
     return out,lag,gain
 
+def reference_build(folder):
+    """The build whose original notes define the bar note spans: the build an as-is (note-fit) MIDI was fitted on
+    (LPM_MIDI_BANKS, from <midi_dir>/banks-from), else the build itself."""
+    import os
+    return Path(os.environ.get('LPM_MIDI_BANKS') or folder)
+
+def reference_lines(folder):
+    """{role: score line} of the reference build (original notes; a rebuilt build's fitted notes never set the spans)."""
+    sj=read_json(reference_build(folder)/'Score/performance.json')['score']
+    return {lj['role']:lj for lj in sj['lines']}
 
 def aggregate(base,cand,held,quiet,nb):
     """maskcheck.py score(), verbatim semantics: base/cand {role:[bar dict d0,mean]}, held {role:[bar idx]}, quiet {role:[bool]}."""

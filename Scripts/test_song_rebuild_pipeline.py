@@ -55,6 +55,7 @@ class Song:
             self.parts[r] = dict(name=name, line=line, stem=self.song / 'stems' / f'{name}.wav',
                                  stemRms=float(np.sqrt(np.mean(stem ** 2))))
         (self.folder / 'audit.json').write_text(json.dumps(dict(failures=[], edits=[], host=dict(arrangement='Host/arrangement/native'))))
+        (self.folder / 'Score').mkdir(); (self.folder / 'Score/performance.json').write_text(json.dumps(dict(score=self.sj)))
 
     def load(self, folder, song_dir):
         return None, None, self.sj, self.nb, self.parts
@@ -130,6 +131,36 @@ class Common(unittest.TestCase):
         loud = {'a': [dict(d0=5., mean=11.) for _ in range(nb)]}
         self.assertFalse(common.aggregate(base, loud, held, quiet, nb)['passes'])
 
+    def test_lag_is_fitted_on_the_baseline_and_fixed_for_candidates(self):
+        rng = np.random.default_rng(3); n = 4000
+        sig = rng.standard_normal(n * 6 + 2000); ref = [sig[1000 + j * n:1000 + (j + 1) * n] for j in range(6)]
+        bars = [dict(start=j * n, end=(j + 1) * n) for j in range(6)]
+        later = np.concatenate([np.zeros(1000 + 200), sig[1000:]])  # candidate 200 samples late
+        with mock.patch.object(common, 'cuts', lambda x, b: [x[1000 + j * n:1000 + (j + 1) * n] for j in range(6)]), \
+             mock.patch.object(common, 'bar', lambda x, y, b, m: dict(d0=float(np.mean((x - y) ** 2)), mean=0.)):
+            free, lag_free, _ = common.rows(ref, later, bars, [0, 2, 4], ref)
+            fixed, lag_fixed, gain = common.rows(ref, later, bars, [0, 2, 4], ref, lag=0)
+        self.assertNotEqual(lag_free, 0)  # refitting would hide the candidate's timing error
+        self.assertEqual(lag_fixed, 0); self.assertAlmostEqual(gain, 0., delta=.1)
+        self.assertGreater(fixed[1]['d0'], free[1]['d0'])
+
+    def test_template_sustain_continues_a_looped_zone_past_the_template_hold(self):
+        from notefit import templates as TT
+        HR = TT.HR; hn = HR; t = np.arange(int(1.5 * HR)) / HR
+        w = (np.sin(2 * np.pi * 220 * t) * np.where(t < 1, 1., np.exp(-(t - 1) * 20))).astype('f')
+        def bank(loop):
+            b = object.__new__(TT.Bank); z = type('Z', (), dict(loop=(0, 10) if loop else None, soft=0, hard=0))()
+            b.zones = [z]; b.map = np.zeros((1, 128, 128), int); b.hold = {(60, 0): 1.}; b.T = {(60, 0): (w, 100)}
+            b.coef = np.zeros(3); b.miss = 0; return b
+        frames = 3 * HR; tail = int(TT.tail_s(0.) * HR) + 1
+        y = bank(True).note(60, 100, frames, 0.)
+        self.assertEqual(len(y), frames + tail)
+        np.testing.assert_array_equal(y[:hn - int(TT.XFADE_S * HR)], w[:hn - int(TT.XFADE_S * HR)])
+        rms = lambda a: float(np.sqrt(np.mean(a ** 2)))
+        self.assertAlmostEqual(rms(y[2 * HR:3 * HR]), rms(w[hn - HR // 2:hn]), delta=.05)  # sustain held, not decayed
+        u = bank(False).note(60, 100, frames, 0.)
+        np.testing.assert_array_equal(u, w[:frames + tail])  # unlooped zone: the rendered sample as is (it ends on its own)
+
     def test_scorer_id_is_the_dv11_file_hash(self):
         import hashlib
         self.assertEqual(common.scorer_id(), hashlib.sha256((PIPE / 'dv11.py').read_bytes()).hexdigest())
@@ -172,6 +203,30 @@ class Stages(unittest.TestCase):
         self.assertEqual(d['scorer'], common.scorer_id())
         self.assertEqual(d['gain'], 0.0)  # the attempt is the native render itself
 
+    def test_bars_use_the_reference_builds_note_spans(self):
+        # A rebuilt build plays fitted notes; its bars are still cut on the reference (original) build's spans.
+        refb = self.t / 'reference'; (refb / 'Score').mkdir(parents=True)
+        rsj = json.loads(json.dumps(self.s.sj)); [l.update(tag='reference') for l in rsj['lines']]
+        (refb / 'Score/performance.json').write_text(json.dumps(dict(score=rsj)))
+        seen = []; orig = common.bars_of
+        def spy(sj, lj, nb):
+            seen.append(lj.get('tag')); return orig(sj, lj, nb)
+        with mock.patch.dict(os.environ, LPM_MIDI_BANKS=str(refb)), mock.patch.object(common, 'bars_of', spy):
+            self.fit(); run = self.attempt()
+            run_stage('stage_score.py', [self.s.folder, self.s.song, run, self.out], self.s)
+        self.assertEqual(seen, ['reference'] * 4)  # 2 parts x (stage_fit, stage_score)
+        self.assertEqual(read(run / 'score.json')['D']['referenceBuild'], 'reference')
+
+    def test_stage_score_reuses_the_baseline_lag(self):
+        _, base = self.fit(); run = self.attempt()
+        base['bass']['lag'] = 7; (self.out / 'baseline.json').write_text(json.dumps(base))
+        got = {}; orig = common.rows
+        def spy(ref, full, bars, search, mix, lag=None):
+            out = orig(ref, full, bars, search, mix, lag=lag); got[len(got)] = (lag, out[1]); return out
+        with mock.patch.object(common, 'rows', spy):
+            run_stage('stage_score.py', [self.s.folder, self.s.song, run, self.out], self.s)
+        self.assertEqual(got[0], (7, 7))  # bass: the stored baseline lag, not a lag refitted on the attempt
+
     def level(self, failures):
         self.fit(); run = self.attempt(failures)
         run_stage('stage_score.py', [self.s.folder, self.s.song, run, self.out], self.s)
@@ -198,7 +253,6 @@ class Stages(unittest.TestCase):
     def test_d11_keeps_only_scalar_fields(self):
         stub = self.t / 'stub'; stub.mkdir()
         (stub / 'stock_eval.py').write_text("def mix_report(a,score):return {'native':{'passes':True,'db':1.5,'bands':[1,2]}}\n")
-        (self.s.folder / 'Score').mkdir(); (self.s.folder / 'Score/performance.json').write_text(json.dumps(dict(score=self.s.sj)))
         run = self.attempt()
         r = subprocess.run([sys.executable, '-B', str(PIPE / 'd11.py'), self.s.folder, run], env=env(PYTHONPATH=f'{stub}{os.pathsep}{PATH}'),
                            capture_output=True, text=True)
