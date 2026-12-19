@@ -146,10 +146,25 @@ enum MIDIKeyCommandLearnSession {
 
         // Never toggle an already armed control, including during cleanup. Disarm
         // only after this request observed the off-to-on transition on this row.
-        func disarm() -> Bool {
+        // Logic applies a Learn press but can report the press as failed and publish AXValue
+        // late (live 2026-12-19: the assignment record was written while the first read showed
+        // off). Judge by the polled state, never by the press call's status. ≤2 s.
+        func awaitArmed(_ wanted: Bool) async -> Reading? {
+            var last: Reading?
+            for _ in 0..<20 {
+                await runtime.settle()
+                last = read()
+                if let last, last.armed == wanted { return last }
+            }
+            return last
+        }
+
+        func disarm() async -> Bool {
             guard let current = read(), current.selected else { return false }
             if !current.armed { return true }
-            guard current.enabled, press(), let final = read() else { return false }
+            guard current.enabled, authorized() else { return false }
+            _ = press()
+            guard let final = await awaitArmed(false) else { return false }
             return final.selected && !final.armed
         }
 
@@ -202,12 +217,16 @@ enum MIDIKeyCommandLearnSession {
             return .failed(stage: "learn_unavailable", cleanupConfirmed: false, writeAttempted: false)
         }
         if let refusal = refusalBeforeArming(selected.observation) { return refusal }
-        guard press() else {
-            return .failed(stage: "learn_press", cleanupConfirmed: false, writeAttempted: true)
+        guard authorized() else {
+            return .failed(stage: "ownership_lost", cleanupConfirmed: true, writeAttempted: false)
         }
-        await runtime.settle()
-        guard let armed = read(), armed.selected, armed.armed else {
-            return .failed(stage: "learn_arm", cleanupConfirmed: false, writeAttempted: true)
+        _ = press()
+        guard let armed = await awaitArmed(true), armed.selected, armed.armed else {
+            // Not seen armed within the window. If it armed late, disarm it; otherwise the
+            // last read showing it off is the cleanup proof.
+            let off: Bool
+            if let now = read(), now.selected, !now.armed { off = true } else { off = await disarm() }
+            return .failed(stage: "learn_arm", cleanupConfirmed: off, writeAttempted: true)
         }
         // Logic can show its temporary "1" only after our observed off-to-on
         // transition. It is never an empty initial row or proof of a binding.
@@ -216,12 +235,12 @@ enum MIDIKeyCommandLearnSession {
         case .otherSurfaceAssignment:
             // Logic's temporary state while armed; a count already above baseline was not ours.
             guard !landed(armed.observation) else {
-                return .failed(stage: "learn_readback", cleanupConfirmed: disarm(), writeAttempted: true)
+                return .failed(stage: "learn_readback", cleanupConfirmed: await disarm(), writeAttempted: true)
             }
         case .unreadable:
-            return .failed(stage: "learn_readback", cleanupConfirmed: disarm(), writeAttempted: true)
+            return .failed(stage: "learn_readback", cleanupConfirmed: await disarm(), writeAttempted: true)
         case .matchingLabelUnverifiedSource, .conflicting:
-            return .conflict(cleanupConfirmed: disarm(), writeAttempted: true)
+            return .conflict(cleanupConfirmed: await disarm(), writeAttempted: true)
         }
         guard authorized() else {
             return .failed(stage: "ownership_lost", cleanupConfirmed: false, writeAttempted: true)
@@ -238,7 +257,7 @@ enum MIDIKeyCommandLearnSession {
                 }
             }
         } catch {
-            _ = disarm()
+            _ = await disarm()
             return .failed(stage: "learn_send", cleanupConfirmed: false, writeAttempted: true)
         }
 
@@ -253,20 +272,20 @@ enum MIDIKeyCommandLearnSession {
             case .otherSurfaceAssignment where !landed(current.observation):
                 continue
             case .matchingLabelUnverifiedSource, .otherSurfaceAssignment:
-                guard disarm(), let final = read(), final.selected, !final.armed,
+                guard await disarm(), let final = read(), final.selected, !final.armed,
                       landed(final.observation) else {
                     return .failed(stage: "learn_finalize", cleanupConfirmed: false, writeAttempted: true)
                 }
                 return .learnedAndObserved(Proof(entry))
             case .conflicting:
-                _ = disarm()
+                _ = await disarm()
                 return .conflict(cleanupConfirmed: false, writeAttempted: true)
             case .unreadable:
-                _ = disarm()
+                _ = await disarm()
                 return .failed(stage: "learn_readback", cleanupConfirmed: false, writeAttempted: true)
             }
         }
-        _ = disarm()
+        _ = await disarm()
         return .failed(stage: "learn_timeout", cleanupConfirmed: false, writeAttempted: true)
     }
 }

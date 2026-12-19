@@ -16,7 +16,10 @@ final class MIDILearnFixture: @unchecked Sendable {
         /// as our CC label (`otherSurfaceLandsAsCC`) or as a higher count (`otherSurfaceCountGrows`),
         /// or not at all (`otherSurfaceUnchanged`).
         case otherSurfaceLandsAsCC, otherSurfaceCountGrows, otherSurfaceUnchanged
+        /// Live 2026-12-19: the press reports failure and AXValue flips a few settles later.
+        case pressFailsValueLate
     }
+    private var pendingValue: (settles: Int, value: Int)?
     private var preset: Bool {
         fault == .otherSurfaceLandsAsCC || fault == .otherSurfaceCountGrows || fault == .otherSurfaceUnchanged
     }
@@ -108,6 +111,11 @@ final class MIDILearnFixture: @unchecked Sendable {
                 guard CFEqual(element, learn), action == (kAXPressAction as String) else { return false }
                 presses += 1
                 if fault != .neverArmed && !(fault == .staysArmed && armed) { armed.toggle() }
+                if fault == .pressFailsValueLate {
+                    pendingValue = (3, armed ? 1 : 0)
+                    if armed { builder.setAttribute(assignment, kAXValueAttribute as String, "1") }
+                    return false
+                }
                 builder.setAttribute(learn, kAXValueAttribute as String, armed ? 1 : 0)
                 if !armed && fault == .clearedOnDisarm {
                     builder.setAttribute(assignment, kAXValueAttribute as String, "")
@@ -150,7 +158,17 @@ final class MIDILearnFixture: @unchecked Sendable {
                 builder.setAttribute(assignment, kAXValueAttribute as String, preset ? "Click (+6)" : "1")
             },
             settle: { [self] in
-                if !sends.isEmpty && fault != .timeout {
+                if let pending = pendingValue {
+                    if pending.settles <= 1 {
+                        builder.setAttribute(learn, kAXValueAttribute as String, pending.value)
+                        pendingValue = nil
+                    } else {
+                        pendingValue = (pending.settles - 1, pending.value)
+                    }
+                }
+                // A cleared-on-disarm row stays cleared: settling after the disarm must not
+                // bring the learned label back.
+                if !sends.isEmpty && fault != .timeout && !(fault == .clearedOnDisarm && !armed) {
                     let landed: String
                     switch fault {
                     case .wrongCC: landed = "CC 97 (127)"
@@ -228,6 +246,25 @@ final class MIDILearnFixture: @unchecked Sendable {
         #expect(fixture.sends == [[0xBF, 98, 127]])
     }
 
+    @Test func aPressReportedFailedWhoseValueFlipsLateIsArmed() async throws {
+        let fixture = MIDILearnFixture(.pressFailsValueLate)
+        let outcome = await fixture.run(try #require(MIDIKeyCommandBindingCatalog.entries.first))
+        guard case .learnedAndObserved = outcome else {
+            Issue.record("Expected readback, got \(outcome)")
+            return
+        }
+        #expect(fixture.presses == 2)
+        #expect(fixture.sends == [[0xBF, 98, 127]])
+    }
+
+    @Test func aValueThatNeverFlipsIsRefusedWithCleanupConfirmed() async throws {
+        let fixture = MIDILearnFixture(.neverArmed)
+        let outcome = await fixture.run(try #require(MIDIKeyCommandBindingCatalog.entries.first))
+        #expect(outcome == .failed(stage: "learn_arm", cleanupConfirmed: true, writeAttempted: true))
+        #expect(fixture.presses == 1)
+        #expect(fixture.sends.isEmpty)
+    }
+
     @Test func anUnchangedOtherSurfaceListIsNotALanding() async throws {
         let fixture = MIDILearnFixture(.otherSurfaceUnchanged)
         let outcome = await fixture.run(try #require(MIDIKeyCommandBindingCatalog.entries.first))
@@ -244,7 +281,7 @@ final class MIDILearnFixture: @unchecked Sendable {
         #expect(fixture.sends.isEmpty)
     }
 
-    @Test(arguments: MIDILearnFixture.Fault.allCases.filter { ![.none, .enabledOnSelection, .otherSurfaceLandsAsCC, .otherSurfaceCountGrows].contains($0) })
+    @Test(arguments: MIDILearnFixture.Fault.allCases.filter { ![.none, .enabledOnSelection, .otherSurfaceLandsAsCC, .otherSurfaceCountGrows, .pressFailsValueLate].contains($0) })
     func neverCertifiesAnUncertainWrite(fault: MIDILearnFixture.Fault) async throws {
         let fixture = MIDILearnFixture(fault)
         let outcome = await fixture.run(try #require(MIDIKeyCommandBindingCatalog.entries.first))
