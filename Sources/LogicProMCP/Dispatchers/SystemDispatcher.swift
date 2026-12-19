@@ -63,6 +63,91 @@ struct SystemDispatcher: OperationTraceDispatching {
         return nil
     }
 
+    /// #1906: the functional readback after a learned metronome binding. Our CC is sent once, the
+    /// control-bar metronome must flip, then a second send must restore it.
+    enum MetronomeFunctionalCheck: Equatable, Sendable {
+        case flippedAndRestored(before: Bool)
+        case notFlipped(before: Bool)
+        case restoreFailed(before: Bool)
+        /// Nothing to read with or send through; the binding stays source-unverified (State B).
+        case unavailable(String)
+    }
+
+    static func productionMetronomeCheck(
+        _ router: ChannelRouter, settle: @escaping @Sendable () async -> Void = {
+            try? await Task.sleep(for: .milliseconds(100))
+        }
+    ) async -> MetronomeFunctionalCheck {
+        guard let ax = await router.channel(.accessibility) else { return .unavailable("accessibility_unavailable") }
+        guard let keycmd = await router.learnChannel() else { return .unavailable("keycmd_unavailable") }
+        @Sendable func read() async -> Bool? {
+            let result = await ax.execute(operation: "transport.get_state", params: [:])
+            guard result.isSuccess,
+                  let object = try? JSONSerialization.jsonObject(with: Data(result.message.utf8)) as? [String: Any]
+            else { return nil }
+            return object["isMetronomeEnabled"] as? Bool
+        }
+        func waitFor(_ wanted: Bool) async -> Bool {
+            for _ in 0..<20 {
+                await settle()
+                if await read() == wanted { return true }
+            }
+            return false
+        }
+        guard let before = await read() else { return .unavailable("metronome_unreadable") }
+        _ = await keycmd.execute(operation: "transport.toggle_metronome", params: [:])
+        guard await waitFor(!before) else { return .notFlipped(before: before) }
+        _ = await keycmd.execute(operation: "transport.toggle_metronome", params: [:])
+        guard await waitFor(before) else { return .restoreFailed(before: before) }
+        return .flippedAndRestored(before: before)
+    }
+
+    static func functionalResult(
+        _ check: MetronomeFunctionalCheck, entry: MIDIKeyCommandBindingCatalog.Entry
+    ) -> CallTool.Result? {
+        var extras: [String: Any] = [
+            "operation": OperationID.systemSetupMIDIKeyCommands.rawValue, "mode": "apply",
+            "target_operation": entry.operation, "configuration_write_attempted": true,
+            "write_attempted": true, "cleanup_confirmed": true, "binding_learned": true,
+            "verify_source": "control_bar_metronome",
+        ]
+        switch check {
+        case .unavailable:
+            return nil
+        case .flippedAndRestored(let before):
+            extras["bound_operations"] = [entry.operation]
+            extras["metronome_before"] = before
+            extras["metronome_restored"] = true
+            return toolTextResult(HonestContract.encodeStateA(extras: extras))
+        case .notFlipped(let before):
+            extras["bound_operations"] = [String]()
+            extras["source_unverified_operations"] = [entry.operation]
+            extras["metronome_before"] = before
+            extras["metronome_restored"] = true
+            extras["stage"] = "functional_verify"
+            extras["human_intervention_required"] = false
+            return toolTextResult(HonestContract.encodeStateC(
+                error: .readbackMismatch,
+                hint: "The binding was learned, but sending its CC did not flip the metronome. "
+                    + "The binding is left in Logic's Key Commands.", extras: extras
+            ), isError: true)
+        case .restoreFailed(let before):
+            extras["bound_operations"] = [String]()
+            extras["source_unverified_operations"] = [entry.operation]
+            extras["metronome_before"] = before
+            extras["metronome_restored"] = false
+            extras["cleanup_confirmed"] = false
+            extras["stage"] = "functional_restore"
+            extras["human_intervention_required"] = true
+            return toolTextResult(HonestContract.encodeStateC(
+                error: .readbackMismatch,
+                hint: "The metronome flipped on the first send but did not return on the second; "
+                    + "it is left \(before ? "off" : "on"). The binding is left in Logic's Key Commands.",
+                extras: extras
+            ), isError: true)
+        }
+    }
+
     private static func learnResult(
         _ result: MIDIKeyCommandSetup.LearnResult, entry: MIDIKeyCommandBindingCatalog.Entry
     ) -> CallTool.Result {
@@ -605,6 +690,9 @@ struct SystemDispatcher: OperationTraceDispatching {
                 }
             }
         },
+        midiKeyCommandVerify: @Sendable (ChannelRouter) async -> MetronomeFunctionalCheck = {
+            await SystemDispatcher.productionMetronomeCheck($0)
+        },
         midiKeyCommandSetup: @escaping @Sendable (
             Bool, MIDIKeyCommandSetup.Mode
         ) async -> MIDIKeyCommandSetup.Outcome = { consent, mode in
@@ -936,6 +1024,10 @@ struct SystemDispatcher: OperationTraceDispatching {
                     return await finalizeTrace(refusal, traceID: traceID)
                 }
                 let result = await midiKeyCommandApply(router, entry)
+                if case .learnedAndObserved(let proof) = result, proof.entry == entry,
+                   let verified = Self.functionalResult(await midiKeyCommandVerify(router), entry: entry) {
+                    return await finalizeTrace(verified, traceID: traceID)
+                }
                 return await finalizeTrace(Self.learnResult(result, entry: entry), traceID: traceID)
             }
             let setupOutcome = await midiKeyCommandSetup(true, .check)

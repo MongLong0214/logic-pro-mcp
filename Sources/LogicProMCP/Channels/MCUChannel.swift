@@ -207,6 +207,11 @@ actor MCUChannel: Channel {
         /// kind, and reports anything else untouched. `nil` means nothing observes the modal set,
         /// and the reply then says nothing about it.
         let reconcileModal: (@Sendable (_ request: AccessibilityChannel.ModalWatchRequest) async -> AccessibilityChannel.ModalReconcileOutcome)?
+        /// The track's name as its AX header shows it (#1906 WP1). Compared with the MCU LCD cell of
+        /// the strip about to be written: a cell that cannot be this name means the strip is another
+        /// track, and nothing is sent. `nil` (no reader, or an unread name) leaves the Select probe
+        /// as the only identity proof.
+        let readTrackName: (@Sendable (Int) async -> String?)?
 
         init(
             readVolume: @escaping @Sendable (Int) async -> Double?,
@@ -217,8 +222,10 @@ actor MCUChannel: Channel {
             readMuted: @escaping @Sendable (Int) async -> Bool? = { _ in nil },
             readSoloed: @escaping @Sendable (Int) async -> Bool? = { _ in nil },
             readArmed: @escaping @Sendable (Int) async -> Bool? = { _ in nil },
-            reconcileModal: (@Sendable (_ request: AccessibilityChannel.ModalWatchRequest) async -> AccessibilityChannel.ModalReconcileOutcome)? = nil
+            reconcileModal: (@Sendable (_ request: AccessibilityChannel.ModalWatchRequest) async -> AccessibilityChannel.ModalReconcileOutcome)? = nil,
+            readTrackName: (@Sendable (Int) async -> String?)? = nil
         ) {
+            self.readTrackName = readTrackName
             self.readVolume = readVolume
             self.readPan = readPan
             self.readAutomationMode = readAutomationMode
@@ -241,6 +248,18 @@ actor MCUChannel: Channel {
     /// test injects a sleeper that returns at once and COUNTS the waits, because a bound on
     /// elapsed time measures the machine and a count of polls measures the code (#804).
     private let sleep: @Sendable (Duration) async -> Void
+    /// Sends one MMC SysEx to Logic over the CoreMIDI output (#1906 WP1). The MCU port is Logic's
+    /// control-surface input and is not where Logic listens for MMC, so the seek borrows the
+    /// CoreMIDI channel's sender. `nil`: `transport.goto_position` is not applicable here.
+    private let mmcSend: (@Sendable ([UInt8]) async -> Bool)?
+    /// What Logic draws on the surface, kept by this channel and cleared on every start / stop:
+    /// a reading from before a reconnect is never taken for the state now (#1906 WP1).
+    private(set) var timeDisplay = MCUTimeDisplay()
+    private(set) var transportLEDs = MCUTransportLEDs()
+    /// When a seek last found Logic not following MMC locate. Seeks are skipped for
+    /// `mmcIgnoredRetrySeconds` after it, so every goto does not pay for a failed probe first.
+    private var mmcIgnoredAt: Date?
+    static let mmcIgnoredRetrySeconds: TimeInterval = 300
     private(set) var currentBank: Int = 0
     private var bankingQueue: [CheckedContinuation<Void, Never>] = []
     private var isBanking: Bool = false
@@ -281,10 +300,12 @@ actor MCUChannel: Channel {
         transport: any MCUTransportProtocol,
         cache: StateCache,
         axReadback: AXReadback? = nil,
+        mmcSend: (@Sendable ([UInt8]) async -> Bool)? = nil,
         sleep: @escaping @Sendable (Duration) async -> Void = { duration in
             try? await Task.sleep(for: duration)
         }
     ) {
+        self.mmcSend = mmcSend
         self.transport = transport
         self.cache = cache
         self.axReadback = axReadback
@@ -419,6 +440,7 @@ actor MCUChannel: Channel {
             conn.portName = "LogicProMCP-MCU-Internal"
         }
         firstFeedbackWaitsMissed = 0
+        resetSurfaceReadback()
 
         let ingress = MCUFeedbackIngress()
         feedbackIngress = ingress
@@ -473,6 +495,7 @@ actor MCUChannel: Channel {
         feedbackTask?.cancel()
         feedbackIngress = nil
         feedbackTask = nil
+        resetSurfaceReadback()
         await cache.updateMCUConnection { conn in
             conn.isConnected = false
         }
@@ -498,9 +521,11 @@ actor MCUChannel: Channel {
         case "transport.record":
             return await sendTransport(.record)
         case "transport.toggle_cycle":
-            return await sendTransport(.cycle)
+            return await sendToggle(.cycle)
         case "transport.toggle_metronome":
-            return await sendTransport(.click)
+            return await sendToggle(.click)
+        case "transport.goto_position":
+            return await executeGotoPosition(params)
         // #1692: the shuttle. Logic keeps winding after the press until a stop.
         case "transport.rewind_continuous":
             return await sendTransport(.rewind)
@@ -657,6 +682,7 @@ actor MCUChannel: Channel {
     // MARK: - Feedback Reception
 
     private func receiveFeedback(_ event: MIDIFeedback.Event) async {
+        recordSurfaceReadback(event)
         await feedbackParser.handle(event)
     }
 
@@ -825,6 +851,19 @@ actor MCUChannel: Channel {
         }
     }
 
+    /// Logic's pan grid: -64...63, read through AX as -1...1 (`extractCenteredSliderValue`).
+    static func panStep(_ value: Double) -> Int {
+        min(max(Int((value * 64).rounded()), -64), 63)
+    }
+    /// How many V-Pot sends one set_pan may make before it gives up and lets AX set the value.
+    static let panCorrectionBudget = 8
+
+    /// `mixer.set_pan` through the MCU V-Pot (#1906 WP1). The V-Pot is a relative rotation, so the
+    /// write is a closed loop on Logic's own pan: the target track's AX pan knob is read before
+    /// (identity and starting point), the strip is bound by the Select probe, the V-Pot is turned
+    /// by the remaining step count, and the knob is read again until it shows the requested step.
+    /// No AX reading, a strip showing something other than this track's pan, or a loop that does
+    /// not land: nothing more is sent and the refusal is non-terminal, so AX sets the absolute value.
     private func executeSetPan(_ params: [String: String]) async -> ChannelResult {
         let operation = "mixer.set_pan"
         let track: Int
@@ -837,46 +876,89 @@ actor MCUChannel: Channel {
         } catch {
             return Self.invalidParams("Invalid MCU parameters for \(operation)", operation: operation)
         }
-        let timeoutMs = Self.echoTimeoutMs
-
-        return await withBanking(targetTrack: track, operation: operation) { strip in
-            // v3.1.3 (#1) — stamp the send moment *before* the write so
-            // pollPanEcho can reject stale cache values that pre-date this
-            // call. Same anti-stale guard as set_volume's Ralph-2 / C1 fix.
-            let sendAt = Date()
-            let speed: UInt8 = max(1, min(15, UInt8(abs(value) * 15)))
-            let direction: MCUProtocol.VPotDirection = value >= 0 ? .clockwise : .counterClockwise
-            let bytes = MCUProtocol.encodeVPot(strip: strip, direction: direction, speed: speed)
-            await self.sendCommand(bytes)
-            // v3.1.3 (#1) — V-Pot LED-ring CC 0x30..0x37 echoes the absolute
-            // pan position back from Logic. MCUFeedbackParser writes the
-            // decoded pan into StateCache; pollPanEcho polls until a fresh
-            // matching value arrives or the timeout elapses. Confirmed
-            // fresh echo → State A. Timeout / stale-only → State B
-            // `echo_timeout_<ms>ms`.
-            let observed = await self.pollPanEcho(
-                strip: track, target: value, timeoutMs: timeoutMs,
-                requireFreshAfter: sendAt
-            )
-            // v3.4.5 (A4 / P1-5 / R8): set_pan transmits a *relative* V-Pot
-            // rotation (MCUProtocol.encodeVPot), not an absolute pan set —
-            // the MCU protocol has no absolute-position command. Disclose
-            // this on the wire so a duplicate-and-readback harness does not
-            // treat set_pan as an idempotent absolute target (an idempotent
-            // absolute pan needs the AX write path, F2). `observed` reflects
-            // the LED-ring echo when present; absent it stays null (State B).
+        var refusalExtras: [String: Any] = [
+            "operation": operation, "channel": "MCU", "track": track,
+            "requested": value, "write_attempted": false, "pan_write_mode": "closed_loop_vpot",
+        ]
+        if AXMixerStripBinding.current != nil {
+            return .error(HonestContract.encodeStateC(
+                error: .trackStateUnreadable,
+                hint: "\(operation) sent nothing over MCU: the request is bound to a physical mixer "
+                    + "strip the MCU surface cannot address. Another channel may still set it.",
+                extras: refusalExtras
+            ))
+        }
+        guard let readPan = axReadback?.readPan, let before = await readPan(track) else {
+            refusalExtras["observed"] = NSNull()
+            return .error(HonestContract.encodeStateC(
+                error: .trackStateUnreadable,
+                hint: "\(operation) sent nothing over MCU: track \(track)'s pan knob could not be read, so "
+                    + "a relative V-Pot turn had no starting point and no readback. Another channel may still set it.",
+                extras: refusalExtras
+            ))
+        }
+        let targetStep = Self.panStep(value)
+        if Self.panStep(before) == targetStep {
+            var extras = refusalExtras
+            extras["observed"] = before
+            extras["observed_ax"] = before
+            extras["verify_source"] = "ax_readback"
+            return .success(HonestContract.encodeStateA(extras: extras))
+        }
+        // The V-Pot turns whatever Logic assigned to it. Its LED ring must already show this track's
+        // pan (the AX value, within one LED step) or the turn could move a send or a plug-in knob.
+        let ringSnapshot = await cache.getPanEchoSnapshot(strip: track)
+        let ring = ringSnapshot.updatedAt == nil ? nil : ringSnapshot.pan
+        guard let ring, abs(ring - before) <= 0.2 else {
+            refusalExtras["observed"] = before
+            refusalExtras["vpot_ring"] = ring ?? NSNull()
+            return .error(HonestContract.encodeStateC(
+                error: .surfaceNotApplicable,
+                hint: "\(operation) sent nothing over MCU: the V-Pot LED ring for track \(track) "
+                    + (ring == nil ? "was never drawn" : "does not show its pan")
+                    + ", so the V-Pot may be assigned to something else. Another channel may still set it.",
+                extras: refusalExtras
+            ))
+        }
+        if let refusal = Self.bankTargetOutOfRange(track) { return refusal }
+        return await withProbedStripWrite(track: track, operation: operation) { strip in
+            var current = before
+            var sends = 0
+            var stalled = 0
+            while Self.panStep(current) != targetStep, sends < Self.panCorrectionBudget, stalled < 2 {
+                let delta = targetStep - Self.panStep(current)
+                let direction: MCUProtocol.VPotDirection = delta > 0 ? .clockwise : .counterClockwise
+                await self.sendCommand(MCUProtocol.encodeVPot(
+                    strip: strip, direction: direction, speed: UInt8(min(abs(delta), 15))
+                ))
+                sends += 1
+                var read: Double?
+                for attempt in 0..<Self.stripButtonReadbackPollBudget {
+                    read = await readPan(track)
+                    if let read, Self.panStep(read) != Self.panStep(current) { break }
+                    if attempt < Self.stripButtonReadbackPollBudget - 1 {
+                        await self.sleep(.milliseconds(Self.stripButtonReadbackPollMilliseconds))
+                    }
+                }
+                guard let read else { break }
+                stalled = Self.panStep(read) == Self.panStep(current) ? stalled + 1 : 0
+                current = read
+            }
             var extras: [String: Any] = [
-                "requested": value,
-                "observed": observed ?? NSNull(),
-                "track": track,
-                "pan_write_mode": "relative_vpot"
+                "operation": operation, "requested": value, "track": track,
+                "observed": current, "observed_ax": current, "observed_ax_before": before,
+                "verify_source": "ax_readback", "pan_write_mode": "closed_loop_vpot",
+                "vpot_sends": sends, "write_attempted": sends > 0,
             ]
-            for (k, v) in await self.mcuConnectionExtras(snapshotNow: sendAt) { extras[k] = v }
-            if let observed, abs(observed - value) <= 0.1 {
+            for (k, v) in await self.mcuConnectionExtras(snapshotNow: Date()) { extras[k] = v }
+            if Self.panStep(current) == targetStep {
                 return .success(HonestContract.encodeStateA(extras: extras))
             }
-            return .success(HonestContract.encodeStateB(
-                reason: .echoTimeout(ms: timeoutMs), extras: extras
+            return .error(HonestContract.encodeStateC(
+                error: .readbackMismatch,
+                hint: "\(operation): after \(sends) V-Pot turn(s) track \(track)'s pan reads "
+                    + "\(Self.panStep(current)) of -64...63, not \(targetStep). Another channel may set the absolute value.",
+                extras: extras
             ))
         }
     }
@@ -1037,7 +1119,14 @@ actor MCUChannel: Channel {
             // 1): restore the selection, mark the bank untrusted and refuse non-terminally so the
             // Accessibility rung selects the requested track.
             var mismatch: (strip: Int, observed: Int?)?
+            var lcdMismatch: (strip: Int, observed: String)?
             let result = await self.bankedStripWrite(targetTrack: track, operation: operation) { strip in
+                let lcd = await self.lcdIdentity(track: track, strip: strip)
+                extras["lcd_identity"] = lcd.wireValue
+                if case .mismatch(let observed) = lcd {
+                    lcdMismatch = (strip, observed)
+                    return .success(HonestContract.encodeStateA(extras: ["write_attempted": false]))
+                }
                 await self.pressButton(.select, strip: strip)
                 extras["write_attempted"] = true
                 guard await self.pollSelectedTrack(track) else {
@@ -1047,6 +1136,16 @@ actor MCUChannel: Channel {
                 }
                 extras["observed"] = track
                 return .success(HonestContract.encodeStateA(extras: extras))
+            }
+            if let lcdMismatch {
+                self.bankPositionUntrusted = true
+                return await self.stripBindingRefusal(
+                    operation: operation, track: track, strip: lcdMismatch.strip,
+                    selectionProbeAttempted: false, observedSelectedTrack: before,
+                    selectionBefore: before, selectionRestored: true,
+                    reason: "the MCU LCD cell of strip \(lcdMismatch.strip) shows '\(lcdMismatch.observed)', "
+                        + "which cannot be track \(track)'s name; the bank position is stale"
+                )
             }
             guard let mismatch else { return result }
             let restored = await self.restoreStripProbeSelection(
@@ -1092,8 +1191,17 @@ actor MCUChannel: Channel {
                 )
             }
             var mismatch: (strip: Int, observed: Int?)?
+            var lcdMismatch: (strip: Int, observed: String)?
+            var lcdIdentity = MCULCDIdentity.unavailable
             var probeObserved: Int?
             let result = await self.bankedStripWrite(targetTrack: track, operation: operation) { strip in
+                // #1906 WP1: the LCD cell names the strip's track. A cell that cannot be this
+                // track's name refuses before the Select probe touches the selection.
+                lcdIdentity = await self.lcdIdentity(track: track, strip: strip)
+                if case .mismatch(let observed) = lcdIdentity {
+                    lcdMismatch = (strip, observed)
+                    return .success(HonestContract.encodeStateA(extras: ["write_attempted": false]))
+                }
                 await self.pressButton(.select, strip: strip)
                 guard await self.pollSelectedTrack(track) else {
                     mismatch = (strip, await self.axReadback?.readSelectedTrack())
@@ -1104,8 +1212,18 @@ actor MCUChannel: Channel {
             }
             let restored = await self.restoreStripProbeSelection(
                 originalTrack: original, operation: operation,
-                bankWasBound: mismatch == nil && result.isSuccess
+                bankWasBound: mismatch == nil && lcdMismatch == nil && (result.isSuccess || probeObserved != nil)
             )
+            if let lcdMismatch {
+                self.bankPositionUntrusted = true
+                return await self.stripBindingRefusal(
+                    operation: operation, track: track, strip: lcdMismatch.strip,
+                    selectionProbeAttempted: false, observedSelectedTrack: original,
+                    selectionBefore: original, selectionRestored: restored,
+                    reason: "the MCU LCD cell of strip \(lcdMismatch.strip) shows '\(lcdMismatch.observed)', "
+                        + "which cannot be track \(track)'s name; the bank position is stale"
+                )
+            }
             if let mismatch {
                 self.bankPositionUntrusted = true
                 return await self.stripBindingRefusal(
@@ -1123,8 +1241,21 @@ actor MCUChannel: Channel {
                 "selection_before": original,
                 "selection_probe_observed": probeObserved.map { $0 as Any } ?? NSNull(),
                 "selection_restored": restored,
+                "lcd_identity": lcdIdentity.wireValue,
             ], into: message))
         }
+    }
+
+    /// The LCD verdict for `track` on `strip`, from the upper row Logic last drew and the AX name.
+    private func lcdIdentity(track: Int, strip: Int) async -> MCULCDIdentity {
+        guard let readTrackName = axReadback?.readTrackName else { return .unavailable }
+        let snapshot = await cache.mcuUpperRowSnapshot()
+        guard snapshot.sequence > 0 else { return .unavailable }
+        return MCULCDIdentity.verdict(
+            trackName: await readTrackName(track),
+            cells: Self.bankWindowStrips(snapshot.row),
+            strip: strip
+        )
     }
 
     // MARK: - Strip buttons as a set (#1020)
@@ -1240,6 +1371,14 @@ actor MCUChannel: Channel {
                         )
                     }
 
+                    if case .mismatch(let observed) = await self.lcdIdentity(track: track, strip: strip) {
+                        bindingRefusal = (
+                            strip: strip, observed: originalSelectedTrack,
+                            reason: "the MCU LCD cell of strip \(strip) shows '\(observed)', which cannot be "
+                                + "track \(track)'s name; currentBank is stale"
+                        )
+                        return .success(HonestContract.encodeStateA(extras: ["write_attempted": false]))
+                    }
                     selectionProbeAttempted = true
                     await self.pressButton(.select, strip: strip)
                     for attempt in 0..<Self.stripButtonReadbackPollBudget {
@@ -2413,5 +2552,224 @@ struct AutomationModalWatch {
             unreadableReason: unreadableReason,
             sheetScanFailureDetail: sheetScanFailureDetail
         )
+    }
+}
+
+// MARK: - Surface readback: transport LEDs, time display, MMC seek (#1906 WP1)
+
+extension MCUChannel {
+    /// Polls after a toggle press for the LED to show the other state: count and wait, through the
+    /// injected sleeper so tests count waits instead of timing them (#804).
+    static let ledReadbackPollBudget = 10
+    static let ledReadbackPollMilliseconds = 30
+    /// After an MMC locate: how long the time display is given to start redrawing, and how long it
+    /// must then stay quiet before it is read (Logic redraws the ten digits one CC at a time, so a
+    /// read inside a burst can mix two positions).
+    static let seekRedrawPolls = 15
+    static let seekQuietPolls = 3
+    static let seekPollMilliseconds = 10
+    /// 24 h at 24 fps and 100 subframes is 207 360 000 locate times: 28 halvings find any of them.
+    static let seekProbeBudget = 32
+
+    fileprivate func recordSurfaceReadback(_ event: MIDIFeedback.Event) {
+        switch event {
+        case .controlChange(let channel, let cc, let value) where channel == 0:
+            timeDisplay.apply(cc: cc, value: value)
+        case .noteOn(_, let note, let velocity):
+            recordLED(note: note, on: velocity > 0)
+        case .noteOff(_, let note, _):
+            recordLED(note: note, on: false)
+        default:
+            break
+        }
+    }
+
+    private func recordLED(note: UInt8, on: Bool) {
+        // SMPTE / BEATS LEDs (0x71 / 0x72) say which mode the time display is in.
+        switch note {
+        case 0x71: if on { timeDisplay.mode = .smpte } else if timeDisplay.mode == .smpte { timeDisplay.mode = nil }
+        case 0x72: if on { timeDisplay.mode = .beats } else if timeDisplay.mode == .beats { timeDisplay.mode = nil }
+        default: transportLEDs.apply(note: note, on: on)
+        }
+    }
+
+    fileprivate func resetSurfaceReadback() {
+        timeDisplay = MCUTimeDisplay()
+        transportLEDs = MCUTransportLEDs()
+    }
+
+    // MARK: Cycle / Click with the LED read before and after
+
+    /// `toggle_cycle` / `toggle_metronome`: the LED Logic lit for the button is read before the
+    /// press and polled after it. A flip is State A from the surface itself. A cold LED (never drawn
+    /// since this connection started) or one that did not flip stays unverified, and the
+    /// dispatcher's transport-state read before and after decides, as it did before.
+    fileprivate func sendToggle(_ command: MCUProtocol.TransportCommand) async -> ChannelResult {
+        let before = transportLEDs.state(for: command)
+        let result = await sendTransport(command)
+        guard case .success(let message) = result else { return result }
+        guard let before else {
+            return .success(HonestContract.addExtras(
+                ["led_before": NSNull(), "led_state": "cold"], into: message
+            ))
+        }
+        var after = transportLEDs.state(for: command)
+        var polls = 0
+        while after == before, polls < Self.ledReadbackPollBudget {
+            await sleep(.milliseconds(Self.ledReadbackPollMilliseconds))
+            polls += 1
+            after = transportLEDs.state(for: command)
+        }
+        var extras: [String: Any] = [
+            "function": "transport", "command": "\(command)",
+            "mcu_press_sent": true, "mcu_release_sent": true, "write_attempted": true,
+            "led_before": before, "led_after": after.map { $0 as Any } ?? NSNull(),
+            "previous_enabled": before, "requested_enabled": !before,
+        ]
+        if let after, after != before {
+            extras["observed_enabled"] = after
+            extras["verification_source"] = "mcu_led"
+            return .success(HonestContract.encodeStateA(extras: extras))
+        }
+        return .success(HonestContract.encodeStateB(reason: .readbackMismatch, extras: extras))
+    }
+
+    // MARK: goto_position through MMC locate, read back from the MCU time display
+
+    private func seekRefusal(
+        _ error: HonestContract.FailureError, _ hint: String, writeAttempted: Bool, extras: [String: Any] = [:]
+    ) -> ChannelResult {
+        var all: [String: Any] = [
+            "operation": "transport.goto_position", "channel": "MCU", "write_attempted": writeAttempted,
+            "verify_source": "mcu_time_display",
+        ]
+        all.merge(extras) { _, new in new }
+        return .error(HonestContract.encodeStateC(
+            error: error, hint: "transport.goto_position via MMC locate: " + hint, extras: all
+        ))
+    }
+
+    /// Waits for Logic to redraw the time display after a locate and then for the redraw to end.
+    /// A locate that lands on the position already shown draws nothing, which reads as unchanged.
+    private func settledTimeDisplay(after writes: UInt64) async -> MCUTimeDisplay {
+        var polls = 0
+        while timeDisplay.writes == writes, polls < Self.seekRedrawPolls {
+            await sleep(.milliseconds(Self.seekPollMilliseconds))
+            polls += 1
+        }
+        var quiet = 0
+        var seen = timeDisplay.writes
+        while quiet < Self.seekQuietPolls {
+            await sleep(.milliseconds(Self.seekPollMilliseconds))
+            if timeDisplay.writes == seen { quiet += 1 } else { seen = timeDisplay.writes; quiet = 0 }
+        }
+        return timeDisplay
+    }
+
+    /// Sends one locate and returns the settled display, or nil when CoreMIDI refused the send.
+    private func mmcLocate(_ bytes: [UInt8], send: @Sendable ([UInt8]) async -> Bool) async -> MCUTimeDisplay? {
+        let writes = timeDisplay.writes
+        guard await send(bytes) else { return nil }
+        return await settledTimeDisplay(after: writes)
+    }
+
+    fileprivate func executeGotoPosition(_ params: [String: String]) async -> ChannelResult {
+        guard let raw = params["position"], let target = MCUGotoTarget(raw) else {
+            return seekRefusal(.surfaceNotApplicable, "the position is not a form the MCU time display shows; nothing was sent", writeAttempted: false)
+        }
+        guard let mmcSend else {
+            return seekRefusal(.surfaceNotApplicable, "no MMC output is wired to this channel; nothing was sent", writeAttempted: false)
+        }
+        if let ignoredAt = mmcIgnoredAt, Date().timeIntervalSince(ignoredAt) < Self.mmcIgnoredRetrySeconds {
+            return seekRefusal(.surfaceNotApplicable, "Logic did not follow an MMC locate in the last \(Int(Self.mmcIgnoredRetrySeconds)) s (Listen to MMC input may be off); nothing was sent", writeAttempted: false)
+        }
+        if transportLEDs.play == true {
+            return seekRefusal(.surfaceNotApplicable, "the MCU Play LED is lit; a moving playhead cannot be read back exactly; nothing was sent", writeAttempted: false)
+        }
+        let wantMode: MCUTimeDisplay.Mode
+        switch target { case .musical: wantMode = .beats; case .smpte: wantMode = .smpte }
+        func reading(_ display: MCUTimeDisplay) -> [Int]? {
+            switch target {
+            case .musical: return display.musicalPosition
+            case .smpte: return display.smptePosition
+            }
+        }
+        let targetValue: [Int]
+        switch target { case .musical(let v), .smpte(let v): targetValue = v }
+        guard timeDisplay.mode == wantMode, let before = reading(timeDisplay) else {
+            return seekRefusal(.surfaceNotApplicable, "the MCU time display is cold, not in \(wantMode.rawValue) mode, or not fully drawn since this connection started; nothing was sent", writeAttempted: false, extras: [
+                "display_mode": timeDisplay.mode?.rawValue ?? NSNull(),
+            ])
+        }
+        // A playhead that redraws while nothing is sent is moving: no exact read is possible.
+        let stillWrites = timeDisplay.writes
+        await sleep(.milliseconds(Self.seekPollMilliseconds * Self.seekQuietPolls * 2))
+        guard timeDisplay.writes == stillWrites else {
+            return seekRefusal(.surfaceNotApplicable, "the MCU time display kept changing with nothing sent (playing or scrubbing); nothing was sent", writeAttempted: false)
+        }
+        var extras: [String: Any] = [
+            "operation": "transport.goto_position", "requested": raw,
+            "observed_before": before, "verify_source": "mcu_time_display",
+        ]
+        if before == targetValue {
+            extras["observed"] = before
+            extras["write_attempted"] = false
+            extras["unchanged"] = true
+            return .success(HonestContract.encodeStateA(extras: extras))
+        }
+
+        var sent = 0
+
+        var landed: [Int]?
+        var anyMove = false
+        var last = before
+        switch target {
+        case .smpte(let v):
+            guard let display = await mmcLocate(MMCCommands.locate(
+                hours: UInt8(v[0]), minutes: UInt8(v[1]), seconds: UInt8(v[2]), frames: UInt8(v[3])
+            ), send: mmcSend) else {
+                return seekRefusal(.portUnavailable, "CoreMIDI refused the MMC locate; nothing was sent", writeAttempted: false)
+            }
+            sent += 1
+            let read = reading(display)
+            if let read { anyMove = read != before; last = read; if read == targetValue { landed = read } }
+        case .musical:
+            // Bisection on locate time: the displayed position never decreases as the time grows
+            // (before the project start it clamps, past the end it clamps), so the halving that
+            // finds an exact match is the position; none found means none reachable by MMC.
+            var lo = 0
+            var hi = MMCLocateTime.max.index
+            while lo <= hi, sent < Self.seekProbeBudget {
+                let mid = MMCLocateTime(index: lo + (hi - lo) / 2)
+                guard let display = await mmcLocate(mid.sysEx, send: mmcSend) else {
+                    return seekRefusal(.portUnavailable, "CoreMIDI refused an MMC locate after \(sent) were sent", writeAttempted: sent > 0)
+                }
+                sent += 1
+                guard let position = reading(display) else { break }
+                if position != last { anyMove = true }
+                last = position
+                if !anyMove, sent >= 2 { break }
+                if position == targetValue { landed = position; break }
+                if position.lexicographicallyPrecedes(targetValue) { lo = mid.index + 1 } else { hi = mid.index - 1 }
+            }
+        }
+        extras["mmc_locates_sent"] = sent
+        extras["write_attempted"] = sent > 0
+        guard anyMove || landed != nil else {
+            mmcIgnoredAt = Date()
+            return seekRefusal(.readbackMismatch, "the MCU time display did not change after \(sent) MMC locate(s): Logic is not following MMC locate (Listen to MMC input may be off)", writeAttempted: sent > 0, extras: extras)
+        }
+        guard let landed else {
+            extras["observed"] = last
+            return seekRefusal(.readbackMismatch, "no MMC locate time showed exactly \(raw) on the MCU time display", writeAttempted: true, extras: extras)
+        }
+        // Read once more after a quiet gap: a late redraw would mean the landing was not the end.
+        let confirm = await settledTimeDisplay(after: timeDisplay.writes)
+        guard reading(confirm) == landed else {
+            extras["observed"] = reading(confirm) ?? NSNull()
+            return seekRefusal(.readbackMismatch, "the MCU time display moved off \(raw) after landing", writeAttempted: true, extras: extras)
+        }
+        extras["observed"] = landed
+        return .success(HonestContract.encodeStateA(extras: extras))
     }
 }

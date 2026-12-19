@@ -623,9 +623,18 @@ actor LogicProServer {
                 guard let button = AXLogicProElements.findTrackArmButton(trackIndex: track) else { return nil }
                 return AXValueExtractors.extractButtonState(button)
             },
-            reconcileModal: AccessibilityChannel.automationModalReconciler()
+            reconcileModal: AccessibilityChannel.automationModalReconciler(),
+            // #1906 WP1: the header name the MCU LCD cell of the strip is compared with.
+            readTrackName: { track in AXLogicProElements.trackName(at: track) }
         )
-        self.mcuChannel = MCUChannel(transport: mcuTransport, cache: cache, axReadback: mcuAXReadback)
+        // #1906 WP1: goto_position's MMC locates go out on the CoreMIDI output, where Logic listens
+        // for MMC; the MCU port is its control-surface input.
+        self.mcuChannel = MCUChannel(
+            transport: mcuTransport, cache: cache, axReadback: mcuAXReadback,
+            mmcSend: { bytes in
+                do { try await midiEngine.sendSysEx(bytes); return true } catch { return false }
+            }
+        )
 
         let keyCmdTransport = ProductionKeyCmdTransport(portManager: portManager)
         self.keyCommandsChannel = MIDIKeyCommandsChannel(

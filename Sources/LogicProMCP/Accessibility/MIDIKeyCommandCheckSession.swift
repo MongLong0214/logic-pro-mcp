@@ -278,6 +278,7 @@ enum MIDIKeyCommandCheckSession {
             case .matchingLabelUnverifiedSource: return .matchingLabelUnverifiedSource
             case .conflicting: return .conflicting
             case .unreadable: return .unreadable
+            case .otherSurfaceAssignment: return .otherSurfaceAssignment
             }
         case .refused(let resolution):
             switch resolution {

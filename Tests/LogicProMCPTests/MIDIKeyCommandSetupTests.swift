@@ -678,3 +678,67 @@ func midiSetupApplyDoesNotPublishRoutingAuthority(conflict: Bool) async throws {
     let outcome = await MIDIKeyCommandSetup.run(consent: true, mode: .check, runtime: runtime)
     #expect(outcome == .failed(stage: "incomplete_catalog", cleanupConfirmed: true, writeAttempted: false))
 }
+
+// #1906: after the learn, our CC must flip the control-bar metronome and a second send restore it.
+@Test(arguments: [
+    (SystemDispatcher.MetronomeFunctionalCheck.flippedAndRestored(before: false), "A"),
+    (.notFlipped(before: false), "C"),
+    (.restoreFailed(before: true), "C"),
+    (.unavailable("keycmd_unavailable"), "B"),
+])
+func midiSetupApplyFunctionalReadback(check: SystemDispatcher.MetronomeFunctionalCheck, state: String) async throws {
+    let result = await SystemDispatcher.handle(
+        command: "setup_midi_key_commands",
+        params: ["consent": .string("true"), "mode": .string("apply")],
+        router: ChannelRouter(), cache: StateCache(),
+        midiKeyCommandApply: { _, entry in await MIDILearnFixture(.none).run(entry) },
+        midiKeyCommandVerify: { _ in check }
+    )
+    let body = try #require(sharedJSONObject(sharedToolText(result)))
+    #expect(body["state"] as? String == state)
+    switch check {
+    case .flippedAndRestored:
+        let flag11 = try #require(body["verified"] as? Bool)
+        #expect(flag11)
+        #expect(body["bound_operations"] as? [String] == ["transport.toggle_metronome"])
+        let flag12 = try #require(body["metronome_restored"] as? Bool)
+        #expect(flag12)
+    case .notFlipped:
+        #expect(body["error"] as? String == "readback_mismatch")
+        let flag13 = try #require(body["binding_learned"] as? Bool)
+        #expect(flag13)
+        #expect(body["bound_operations"] as? [String] == [])
+        #expect(body["source_unverified_operations"] as? [String] == ["transport.toggle_metronome"])
+        let flag14 = try #require(body["metronome_restored"] as? Bool)
+        #expect(flag14)
+    case .restoreFailed:
+        let flag15 = try #require(body["metronome_restored"] as? Bool)
+        #expect(!flag15)
+        let flag16 = try #require(body["human_intervention_required"] as? Bool)
+        #expect(flag16)
+        let flag17 = try #require(body["binding_learned"] as? Bool)
+        #expect(flag17)
+    case .unavailable:
+        #expect(body["error"] == nil)
+        #expect(body["source_unverified_operations"] as? [String] == ["transport.toggle_metronome"])
+    }
+}
+
+@Test func midiSetupApplyRunsNoFunctionalReadbackWhenTheLearnFailed() async throws {
+    let probe = MIDISetupProbe()
+    let result = await SystemDispatcher.handle(
+        command: "setup_midi_key_commands",
+        params: ["consent": .string("true"), "mode": .string("apply")],
+        router: ChannelRouter(), cache: StateCache(),
+        midiKeyCommandApply: { _, entry in await MIDILearnFixture(.occupied).run(entry) },
+        midiKeyCommandVerify: { _ in await probe.learned(); return .flippedAndRestored(before: false) }
+    )
+    let body = try #require(sharedJSONObject(sharedToolText(result)))
+    #expect(body["state"] as? String == "C")
+    #expect(await probe.learns == 0)
+}
+
+@Test func midiSetupProductionReadbackWithoutChannelsIsUnavailable() async {
+    #expect(await SystemDispatcher.productionMetronomeCheck(ChannelRouter(), settle: {})
+        == .unavailable("accessibility_unavailable"))
+}
