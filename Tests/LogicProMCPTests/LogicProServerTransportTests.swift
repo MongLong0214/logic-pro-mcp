@@ -611,6 +611,7 @@ func testProductionKeyCmdTransportDefaultPacketSinkSmoke() async throws {
         .mcu,
         .midiKeyCommands,
         .scripter,
+        .osc,
         .coreMIDI,
         .accessibility,
         .cgEvent,
@@ -618,5 +619,5 @@ func testProductionKeyCmdTransportDefaultPacketSinkSmoke() async throws {
     ])
     #expect(snapshot.toolNames.count == 10)
     #expect(snapshot.resourceURIs.contains("logic://system/health"))
-    #expect(snapshot.startupBanner == "Starting logic-pro-mcp v3.21.0 — 10 tools, \(ResourceProvider.resources.count) resources, 7 channels")
+    #expect(snapshot.startupBanner == "Starting logic-pro-mcp v3.21.0 — 10 tools, \(ResourceProvider.resources.count) resources, 8 channels")
 }
