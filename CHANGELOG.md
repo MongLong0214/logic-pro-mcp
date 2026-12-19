@@ -8,6 +8,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) 
 
 ## [Unreleased]
 
+- No caller-facing changes have landed after the v3.22.0 source candidate.
+
+---
+
+## [3.22.0] — 2026-12-19
+
 Verified on: Logic Pro 13.0 (7801), macOS 26.3 (25D125), release qualification of the tagged build on one Mac.
 Not verified: Logic Pro 12.x and earlier; Logic Pro in Apple Creator Studio; other macOS versions.
 
