@@ -600,9 +600,13 @@ enum QualificationLiveFixturePrecondition: Equatable, Sendable {
     case pluginReadableParameter
     case pluginChannelEQ
     case pluginPlannableParameter
+    /// #1906: offline_read reads the fixture's file, so the fixture must be saved at a path.
+    case savedFixtureProject
 
     var reason: String {
         switch self {
+        case .savedFixtureProject:
+            "requires the fixture project saved to a .logicx file, so offline_read can read that file"
         case .mixerOutputTarget:
             "requires a current physical Mixer target with a typed output observation"
         case .mixerInputBusTarget:
@@ -950,6 +954,11 @@ struct QualificationOperationResult: Equatable, Sendable {
             where liveFixturePrecondition == .pluginPlannableParameter
                 && state == "C" && writeAttempted == false && error == "invalid_params"
                 && hint == "plan_parameter_changes requires an occupied insert target_ref; scalar reads also require a named param. No value, mode or confirmation is accepted":
+            return liveFixturePrecondition?.reason
+        case .projectOfflineRead
+            where liveFixturePrecondition == .savedFixtureProject
+                && state == "C" && error == "element_not_found"
+                && hint == "no project at \(QualificationTransport.offlineReadUnsavedFixtureProbePath)":
             return liveFixturePrecondition?.reason
         case .tracksScanPluginPresets
             where error == HonestContract.FailureError.pluginWindowUnavailable.rawValue
@@ -1372,6 +1381,9 @@ struct QualificationLiveGateSummary: Equatable, Sendable {
 enum QualificationSemanticReadbackValidator {
     static let coreMIDIPortReadbackSource = "host://coremidi/ports"
     static let libraryPanelReadbackSource = "host://accessibility/library-panel"
+    /// #1906: offline_read's file tempo compared with Logic's own transport display of the same
+    /// (saved) project -- two readers that share no code.
+    static let offlineReadTempoReadbackSource = "logic://transport/state#offline_read_file_tempo"
 
     static func independentReadbackDeferral(
         for operationID: String,
@@ -1384,11 +1396,14 @@ enum QualificationSemanticReadbackValidator {
         if id == .tracksListLibrary, readbackSource == libraryPanelReadbackSource {
             return nil
         }
+        if id == .projectOfflineRead, readbackSource == offlineReadTempoReadbackSource {
+            return nil
+        }
         return SemanticOracleTable.byOperationID[id]?.independentReadbackDeferral
     }
 
     static func canUseIndependentReadback(for operationID: OperationID) -> Bool {
-        operationID == .midiListPorts || operationID == .tracksListLibrary
+        operationID == .midiListPorts || operationID == .tracksListLibrary || operationID == .projectOfflineRead
             || SemanticOracleTable.byOperationID[operationID]?.independentReadbackDeferral == nil
     }
 
@@ -1402,6 +1417,10 @@ enum QualificationSemanticReadbackValidator {
         case .systemHealth:
             // Bespoke: full typed-payload equality against the independent read.
             return healthMatches(responseData, readbackData)
+        case .projectOfflineRead where readbackSource == offlineReadTempoReadbackSource:
+            guard let oracle = SemanticOracleTable.byOperationID[.projectOfflineRead],
+                  oracle.evaluate(responseData: responseData, readbackData: readbackData) != false else { return false }
+            return offlineReadTempoMatches(responseData, readbackData)
         case .some(let id):
             // Preserve raw response/protocol checks, but do not promote a declared
             // non-independent agreement to semantic readback. Malformed/divergent
@@ -1420,6 +1439,22 @@ enum QualificationSemanticReadbackValidator {
         case .none:
             return nil
         }
+    }
+
+    /// The file's constant tempo (offline_read `project.tempo.bpm`) equals the tempo Logic shows
+    /// for the open project in `logic://transport/state`, to the editor's 0.01 BPM.
+    static func offlineReadTempoMatches(_ responseData: Data, _ readbackData: Data) -> Bool {
+        guard let response = try? JSONSerialization.jsonObject(with: responseData) as? [String: Any],
+              response["success"] as? Bool == true,
+              let project = response["project"] as? [String: Any],
+              let tempo = project["tempo"] as? [String: Any],
+              let fileBPM = (tempo["bpm"] as? NSNumber)?.doubleValue,
+              let readback = try? JSONSerialization.jsonObject(with: readbackData) as? [String: Any],
+              readback["unverified"] as? Bool != true,
+              let payload = readback["data"] as? [String: Any],
+              let state = payload["state"] as? [String: Any],
+              let liveBPM = (state["tempo"] as? NSNumber)?.doubleValue else { return false }
+        return abs(fileBPM - liveBPM) < 0.01
     }
 
     private static func healthMatches(_ responseData: Data, _ readbackData: Data) -> Bool {
@@ -1938,6 +1973,19 @@ struct QualificationTransport: Sendable {
                                 nextID += 14
                             }
                         }
+                        if spec.id == .projectOfflineEdit {
+                            do {
+                                let cycle = try offlineEditRestoreCycle(
+                                    session, startingAt: nextID, spec: spec)
+                                mutationRestoreRecords.append(cycle.record)
+                                phaseBRecord = cycle.record
+                                nextID = cycle.nextID
+                            } catch {
+                                phaseBRefusal = Self.observedFailureReason(
+                                    from: error, during: "phase_b recipe")
+                                nextID += 40
+                            }
+                        }
                         // Two operations move the playhead by bar number and read it back out of
                         // the same transport resource: `navigate.goto_bar` and
                         // `transport.goto_position`. `goto_position` also accepts a `position`
@@ -2199,6 +2247,22 @@ struct QualificationTransport: Sendable {
                             seededSessionSnapshotID = try? sessionInspectionSeed(
                                 session, startingAt: seedID, purpose: purpose)
                         }
+                        if responseFailure == nil, spec.id == .projectOfflineRead {
+                            // #1906: read the fixture's own saved file, then compare it with the
+                            // tempo Logic shows for the same project (the readback below).
+                            preparedReadParams.removeValue(forKey: spec.id)
+                            let projectID = nextID
+                            nextID += 1
+                            if let path = try? fixtureProjectFilePath(
+                                session, id: projectID, phase: "offline_read_probe.project") {
+                                preparedReadParams[spec.id] = ["path": path]
+                            } else {
+                                // A path that cannot exist: the read runs and refuses with
+                                // element_not_found, classified below as the unmet precondition.
+                                preparedReadParams[spec.id] = ["path": Self.offlineReadUnsavedFixtureProbePath]
+                                liveFixturePrecondition = .savedFixtureProject
+                            }
+                        }
                         if responseFailure == nil, requestedMixerReads.contains(spec.id) {
                             let mixerInspectionID = nextID
                             // Request a single passive census. Never retry a refusal that
@@ -2309,6 +2373,13 @@ struct QualificationTransport: Sendable {
                         readbackRequestID = "operation-readback-\(nextID)"
                         nextID += 1
                         readbackData = try midiPortReadback()
+                    } else if spec.id == .projectOfflineRead, liveFixturePrecondition == nil {
+                        readbackSource = QualificationSemanticReadbackValidator.offlineReadTempoReadbackSource
+                        let read = try observedTransportPosition(
+                            session, id: nextID, phase: "operation_readback.project.offline_read")
+                        readbackRequestID = "operation-readback-\(nextID + 1)"
+                        nextID += read.spent
+                        readbackData = Data(read.raw.utf8)
                     } else if spec.id == .tracksListLibrary {
                         // The cache resource does not independently establish the visible panel.
                         // Read the exact Library browser from this qualification process instead.
@@ -4119,6 +4190,152 @@ struct QualificationTransport: Sendable {
                 mutation: mutation.text,
                 readback: after.raw,
                 restore: restore.text,
+                restoreReadback: restored.raw
+            ),
+            nextID
+        )
+    }
+
+    static let offlineReadUnsavedFixtureProbePath = "/__qualification_probe__/unsaved-fixture.logicx"
+
+    /// The open fixture's saved file path, from `logic://project/info`. Throws when the project
+    /// is unsaved (no file path) or the read is not about the current document.
+    private func fixtureProjectFilePath(
+        _ session: QualificationSubprocessSession,
+        id: Int,
+        phase: String
+    ) throws -> String {
+        let bytes = try resourceReadback(session, id: id, uri: "logic://project/info", phase: phase)
+        guard let envelope = try JSONSerialization.jsonObject(with: bytes) as? [String: Any],
+              envelope["identity_source"] as? String == "current_document_project_file",
+              let data = envelope["data"] as? [String: Any],
+              let path = data["filePath"] as? String, path.hasPrefix("/"), path.hasSuffix(".logicx"),
+              FileManager.default.fileExists(atPath: path) else {
+            throw QualificationTransportError.protocolViolation(
+                "\(phase): the fixture project is not saved to a .logicx file")
+        }
+        return path
+    }
+
+    /// #1906 Phase B for `project.offline_edit`.
+    ///
+    /// The editor refuses while Logic holds any document, so the cycle closes the fixture (saving
+    /// it, so its file is what Logic showed), copies it into a folder this verifier creates beside
+    /// it, and asks for a tempo edit from that copy to a new destination. The independent reading
+    /// is Logic itself: the cycle opens the edited copy and reads its tempo from
+    /// `logic://transport/state`, never from the edit's own receipt. The restore puts the fixture
+    /// back in front and removes the verifier's folder; the fixture file itself is never edited.
+    private func offlineEditRestoreCycle(
+        _ session: QualificationSubprocessSession,
+        startingAt id: Int,
+        spec: OperationSpec
+    ) throws -> (record: QualificationMutationRestoreRecord, nextID: Int) {
+        var nextID = id
+        func step() -> Int { defer { nextID += 1 }; return nextID }
+        func tempo(of raw: String, phase: String) throws -> Double {
+            guard let data = raw.data(using: .utf8),
+                  let object = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
+                  object["unverified"] as? Bool != true,
+                  let payload = object["data"] as? [String: Any],
+                  let state = payload["state"] as? [String: Any],
+                  let value = (state["tempo"] as? NSNumber)?.doubleValue else {
+                throw QualificationTransportError.protocolViolation(
+                    "\(phase): logic://transport/state did not report tempo")
+            }
+            return value
+        }
+        /// Reads until the tempo equals `expected`, at most `attempts` times one second apart; the
+        /// last reading is returned as it is when it never does, for the caller's guard to judge.
+        func settledTransport(_ phase: String, expected: Double, attempts: Int = 8) throws -> (raw: String, tempo: Double) {
+            var last: (raw: String, tempo: Double)?
+            for attempt in 0..<attempts {
+                if attempt > 0 { Thread.sleep(forTimeInterval: 1) }
+                let read = try observedTransportPosition(session, id: nextID, phase: phase)
+                nextID += read.spent
+                let value = try tempo(of: read.raw, phase: phase)
+                last = (read.raw, value)
+                if abs(value - expected) < 0.01 { break }
+            }
+            guard let last else { throw QualificationTransportError.protocolViolation("\(phase): no reading") }
+            return last
+        }
+        func succeeded(_ raw: String) -> Bool {
+            guard let data = raw.data(using: .utf8),
+                  let object = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else { return false }
+            if let state = object["state"] as? String { return state == "A" || state == "B" }
+            return object["success"] as? Bool == true
+        }
+        func project(_ command: String, _ params: [String: Any], _ phase: String) throws -> String {
+            let reply = try invoke(session, id: step(), tool: "logic_project", command: command,
+                                   params: params, phase: phase, timeout: 90)
+            guard !reply.isError, !Self.mutationSaysItFailed(reply.text), succeeded(reply.text) else {
+                throw QualificationTransportError.protocolViolation(
+                    "\(phase): logic_project \(command) refused: " + reply.text.prefix(220))
+            }
+            return reply.text
+        }
+
+        let fixture = try fixtureProjectFilePath(session, id: step(), phase: "phase_b.project")
+        let preRead = try observedTransportPosition(session, id: nextID, phase: "phase_b.pre_state")
+        nextID += preRead.spent
+        let preTempo = try tempo(of: preRead.raw, phase: "phase_b.pre_state")
+        let target = preTempo > 100 ? preTempo - 6 : preTempo + 6
+
+        let fm = FileManager.default
+        let work = URL(fileURLWithPath: fixture).deletingLastPathComponent()
+            .appendingPathComponent("lpm-qualification-offline-\(UUID().uuidString.lowercased())", isDirectory: true)
+        guard !fm.fileExists(atPath: work.path) else {
+            throw QualificationTransportError.protocolViolation("phase_b.stage: the verifier folder already exists")
+        }
+        try fm.createDirectory(at: work, withIntermediateDirectories: false)
+        // Only the folder this cycle created, by its exact UUID path, is ever removed.
+        defer { try? fm.removeItem(at: work) }
+
+        _ = try project("close", ["confirmed": true, "saving": "yes"], "phase_b.close_fixture")
+        var fixtureClosed = true
+        defer {
+            if fixtureClosed {
+                _ = try? invoke(session, id: nextID + 900, tool: "logic_project", command: "open",
+                                params: ["path": fixture, "confirmed": true], phase: "phase_b.cleanup", timeout: 90)
+            }
+        }
+        let source = work.appendingPathComponent("Source.logicx")
+        let destination = work.appendingPathComponent("Edited.logicx")
+        try fm.copyItem(at: URL(fileURLWithPath: fixture), to: source)
+
+        let mutation = try invoke(
+            session, id: step(), tool: spec.tool.rawValue, command: spec.command,
+            params: ["source": source.path, "destination": destination.path, "confirmed": true,
+                     "edits": [["field": "tempo", "value": target]]],
+            phase: "phase_b.mutation", timeout: spec.deadline.seconds + 5)
+        guard !mutation.isError, !Self.mutationSaysItFailed(mutation.text), succeeded(mutation.text) else {
+            throw QualificationTransportError.protocolViolation(
+                "phase_b.mutation: \(spec.id.rawValue) refused the real request: " + mutation.text.prefix(220))
+        }
+
+        _ = try project("open", ["path": destination.path, "confirmed": true], "phase_b.open_edited")
+        let after = try settledTransport("phase_b.readback", expected: target)
+        _ = try? project("close", ["confirmed": true, "saving": "no"], "phase_b.close_edited")
+        guard abs(after.tempo - target) < 0.01 else {
+            throw QualificationTransportError.protocolViolation(
+                "phase_b.readback: Logic shows \(after.tempo) BPM for the edited copy, expected \(target)")
+        }
+
+        let restore = try project("open", ["path": fixture, "confirmed": true], "phase_b.restore")
+        fixtureClosed = false
+        try fm.removeItem(at: work)
+        let restored = try settledTransport("phase_b.restore_readback", expected: preTempo)
+        guard restored.tempo == preTempo, !fm.fileExists(atPath: work.path) else {
+            throw QualificationTransportError.protocolViolation(
+                "phase_b.restore_readback: tempo is \(restored.tempo), expected \(preTempo)")
+        }
+        return (
+            QualificationMutationRestoreRecord(
+                operationID: spec.id.rawValue,
+                preState: preRead.raw,
+                mutation: mutation.text,
+                readback: after.raw,
+                restore: restore,
                 restoreReadback: restored.raw
             ),
             nextID
@@ -6680,7 +6897,7 @@ struct QualificationTransport: Sendable {
             return .transportMotion(expected: operation == .transportPlay ? .moving : .stopped)
         }
         if let field = parameterlessToggleField[operation] { return .transportToggle(field: field) }
-        if operation == .transportSetTempo { return .tempo }
+        if operation == .transportSetTempo || operation == .projectOfflineEdit { return .tempo }
         if let direction = playheadStepDirections[operation] { return .playheadStep(direction: direction) }
         if operation == .systemExportSupportBundle { return .ownedFileArtifact }
         if playheadRestoreOperations.contains(operation) || operation == .navigateGotoMarker {
