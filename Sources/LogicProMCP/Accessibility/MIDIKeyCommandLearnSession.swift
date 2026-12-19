@@ -104,6 +104,7 @@ enum MIDIKeyCommandLearnSession {
     private struct Reading {
         let selected: Bool
         let armed: Bool
+        let enabled: Bool
         let observation: MIDIKeyCommandBindingObservation
     }
 
@@ -124,7 +125,6 @@ enum MIDIKeyCommandLearnSession {
                   let title = AXHelpers.getTitle(target.learn, runtime: ax),
                   AXLocalePolicy.learnNewAssignmentControl.labels.contains(title),
                   let enabled: Bool = AXHelpers.getAttribute(target.learn, kAXEnabledAttribute, runtime: ax),
-                  enabled,
                   let value = AXHelpers.getValue(target.learn, runtime: ax) as? NSNumber,
                   value == 0 || value == 1,
                   case .success(.elements(let selected)) = AXHelpers.getAXUIElementArrayRead(
@@ -135,6 +135,7 @@ enum MIDIKeyCommandLearnSession {
             return Reading(
                 selected: selected.count == 1 && CFEqual(selected[0], target.row),
                 armed: value == 1,
+                enabled: enabled,
                 observation: MIDIKeyCommandBindingCatalog.observe(rawLabel: raw, expected: entry)
             )
         }
@@ -148,10 +149,12 @@ enum MIDIKeyCommandLearnSession {
         func disarm() -> Bool {
             guard let current = read(), current.selected else { return false }
             if !current.armed { return true }
-            guard press(), let final = read() else { return false }
+            guard current.enabled, press(), let final = read() else { return false }
             return final.selected && !final.armed
         }
 
+        // Logic enables the Learn checkbox only once a key-command row is selected, so the first
+        // read does not require it enabled; enabled is required after the selection below.
         guard let first = read(), !first.armed else {
             return .failed(stage: "learn_unavailable", cleanupConfirmed: false, writeAttempted: false)
         }
@@ -175,6 +178,9 @@ enum MIDIKeyCommandLearnSession {
         }
         guard let selected = read(), selected.selected, !selected.armed else {
             return .failed(stage: "learn_selection", cleanupConfirmed: false, writeAttempted: false)
+        }
+        guard selected.enabled else {
+            return .failed(stage: "learn_unavailable", cleanupConfirmed: false, writeAttempted: false)
         }
         if let refusal = refusalBeforeArming(selected.observation) { return refusal }
         guard press() else {

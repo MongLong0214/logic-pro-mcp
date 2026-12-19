@@ -10,6 +10,8 @@ final class MIDILearnFixture: @unchecked Sendable {
         case unreadable, selectionProvisional, armUnreadable
         case foreignRow, ignoredSelection, selectionConflict, armConflict, neverArmed
         case sheet, lostGate, replacedWindow, failedSend, wrongCC, timeout, staysArmed
+        /// Logic's real order: Learn is disabled until a key-command row is selected.
+        case enabledOnSelection
     }
     let builder = FakeAXRuntimeBuilder()
     private let fault: Fault
@@ -58,7 +60,8 @@ final class MIDILearnFixture: @unchecked Sendable {
         builder.setRole(learn, kAXCheckBoxRole as String)
         builder.setAttribute(learn, kAXTitleAttribute as String,
                              fault == .wrongButton ? "Learn by Key Label" : "Learn New Assignment")
-        builder.setAttribute(learn, kAXEnabledAttribute as String, fault != .disabled)
+        builder.setAttribute(learn, kAXEnabledAttribute as String,
+                             fault != .disabled && fault != .enabledOnSelection)
         builder.setAttribute(learn, kAXValueAttribute as String, fault == .alreadyArmed ? 1 : 0)
         builder.setChildren(window, [outline, learn])
         builder.setChildren(outline, [row, group])
@@ -83,6 +86,9 @@ final class MIDILearnFixture: @unchecked Sendable {
                 guard CFEqual(element, outline), key == (kAXSelectedRowsAttribute as String) else { return false }
                 selections += 1
                 if fault != .ignoredSelection { builder.setAttribute(element, key, value) }
+                if fault == .enabledOnSelection {
+                    builder.setAttribute(learn, kAXEnabledAttribute as String, true)
+                }
                 if fault == .selectionProvisional {
                     builder.setAttribute(assignment, kAXValueAttribute as String, "1")
                 }
@@ -181,7 +187,30 @@ final class MIDILearnFixture: @unchecked Sendable {
         #expect(fixture.sends == [[0xBF, 98, 127]])
     }
 
-    @Test(arguments: MIDILearnFixture.Fault.allCases.filter { $0 != .none })
+    // Live 2026-12-19: Learn read AXEnabled=false with no selected row on every apply, so a
+    // first-read enabled check refused before the row selection that enables it.
+    @Test func learnDisabledBeforeSelectionIsEnabledBySelectingTheRow() async throws {
+        let fixture = MIDILearnFixture(.enabledOnSelection)
+        let outcome = await fixture.run(try #require(MIDIKeyCommandBindingCatalog.entries.first))
+        guard case .learnedAndObserved = outcome else {
+            Issue.record("Expected readback, got \(outcome)")
+            return
+        }
+        #expect(fixture.selections == 1)
+        #expect(fixture.presses == 2)
+        #expect(fixture.sends == [[0xBF, 98, 127]])
+    }
+
+    @Test func learnStillDisabledAfterSelectionIsUnavailableWithoutAPress() async throws {
+        let fixture = MIDILearnFixture(.disabled)
+        let outcome = await fixture.run(try #require(MIDIKeyCommandBindingCatalog.entries.first))
+        #expect(outcome == .failed(stage: "learn_unavailable", cleanupConfirmed: false, writeAttempted: false))
+        #expect(fixture.selections == 1)
+        #expect(fixture.presses == 0)
+        #expect(fixture.sends.isEmpty)
+    }
+
+    @Test(arguments: MIDILearnFixture.Fault.allCases.filter { $0 != .none && $0 != .enabledOnSelection })
     func neverCertifiesAnUncertainWrite(fault: MIDILearnFixture.Fault) async throws {
         let fixture = MIDILearnFixture(fault)
         let outcome = await fixture.run(try #require(MIDIKeyCommandBindingCatalog.entries.first))
