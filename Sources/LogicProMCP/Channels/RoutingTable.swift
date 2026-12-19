@@ -189,8 +189,11 @@ extension ChannelRouter {
         // nothing sent) and the operation goes on to Accessibility, as it always did.
         "plugin.get_inventory":       [.accessibility],
         "plugin.get_host_parameter_manifest": [.accessibility],
-        "plugin.get_param_verified":  [.accessibility],
-        "plugin.get_channel_eq_state_verified": [.accessibility],
+        // #1906 Phase 2 (WP2): reads and the read-only change plan go to OSC first too; OSC
+        // answers only from Logic's own reports, otherwise not-applicable and AX reads as before.
+        "plugin.get_param_verified":  [.osc, .accessibility],
+        "plugin.get_channel_eq_state_verified": [.osc, .accessibility],
+        "plugin.plan_parameter_changes": [.osc],
         "plugin.set_param_verified":  [.osc, .accessibility],
         "plugin.set_eq_band_verified": [.osc, .accessibility],
         "plugin.insert_verified":     [.accessibility],
