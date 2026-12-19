@@ -464,5 +464,41 @@ class Sync(unittest.TestCase):
             self.assertNotIn('worktrees', body, dst); self.assertNotIn('.hermes', body, dst)
 
 
+class TemplatesLiveDry(unittest.TestCase):
+    """templates_live.py DRY=1 on a synthetic build: a part the request drops still gets its pad, and a template clock
+    shorter than the song clock still exports (song cc dropped, no off_midi_grid). Bank loading is stubbed (one RR slot)."""
+    SONG_BARS = 40
+    STUB = ("import sys,runpy,numpy as np;from Scripts.score_rebuild import instruments,dynamics;"
+            "instruments.load=lambda *a:([None],None);dynamics.layout=lambda z:np.zeros((1,128,128));"
+            "sys.argv=sys.argv[1:];runpy.run_path(sys.argv[0],run_name='__main__')")
+
+    def dry(self):
+        from dataclasses import asdict
+        from Scripts.score_rebuild.beat import Clock
+        from Scripts.score_rebuild.storage import key
+        t = tmpdir(self); end = self.SONG_BARS * 3840
+        line = lambda part, role, name, ch, rows, cc: dict(part=part, role=role, voice='', name=name, region=name + ' Part', stack='',
+                                                          channel=ch, rows=rows, cc=cc, muted=False, compressed=False)
+        score = dict(clock=asdict(Clock.make([500000] * self.SONG_BARS, 4)), markers=[],
+                     lines=[line(0, 'bass', 'Bass', 0, [[160, 2640, 38, 80], [end - 3840, end - 1920, 40, 90]], [[0, 11, 127], [end - 960, 11, 127]]),
+                            line(9, 'woodwinds', 'Woodwinds', 6, [[3840, 7680, 72, 70]], [[0, 11, 127], [end - 960, 11, 100]])])
+        f = t / 'build'; (f / 'Score').mkdir(parents=True)
+        (f / 'Score/performance.json').write_text(json.dumps(dict(score=score, measurements=dict(performance=key(score)), source={})))
+        (f / 'Arrangement.mid').write_bytes(b'MThd')  # DRY prints its size only
+        bass = dict(track='Bass', templates=dict(count=1, hold_s=1.0, tail_s=1.0, notes=[dict(pitch=36, velocity=127)]))  # no velocity_ladder
+        req = t / 'live-request.json'; req.write_text(json.dumps(dict(templates=dict(parts=dict(bass=bass), validation=dict(notes=[])))))
+        r = subprocess.run([sys.executable, '-B', '-c', self.STUB, str(PIPE / 'templates_live.py'), str(f), str(req)],
+                           capture_output=True, text=True, env=env(DRY='1'))
+        self.assertEqual(r.returncode, 0, r.stderr[-800:])
+        return r.stdout
+
+    def test_subset_dropped_part_keeps_pad(self):
+        self.assertIn("'woodwinds': 1", self.dry())
+
+    def test_short_template_clock_drops_song_cc(self):
+        out = self.dry()
+        self.assertLess(int(out.split(' bars ', 1)[1].split()[0]), self.SONG_BARS, out); self.assertIn('import bytes', out)
+
+
 if __name__ == '__main__':
     unittest.main()
