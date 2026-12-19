@@ -47,6 +47,7 @@ def package(path, score, hashes):
                 continue
             require(stat.S_ISREG(info.st_mode) and info.st_nlink == 1, "aliased_asset")
             h = digest(f)
+            preview = False
             if rel in media:
                 require(h == media[rel], "sample_changed")
                 seen.add(rel)
@@ -59,7 +60,10 @@ def package(path, score, hashes):
                          ".m4a", ".ogg", ".aac", ".aifc", ".opus", ".alac", ".ac3", ".exs"}
                         and header[:4] not in (b"RIFF", b"RF64", b"BW64", b"FORM", b"fLaC", b"caff", b"OggS")
                         and header[:3] != b"ID3" and header[4:8] != b"ftyp", "unaccounted_media")
-            files[rel] = h
+            # Save As moves Logic's own save preview from the source package to the new one (12-20, LB-29), so it
+            # is no part of the project's identity; every other file still is.
+            if not preview:
+                files[rel] = h
             require(stamp(f.lstat()) == stamp(info), "package_changed")
         require(stamp(folder.lstat()) == before, "package_changed")
 
