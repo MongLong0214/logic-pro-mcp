@@ -389,7 +389,7 @@ struct Issue1906OSCParameterMapTests {
         let fake = DelayedLogicSurface(tracks: ["Bass"], selected: 0, inserts: [["Compressor"]], parameterPages: [["Knee"]])
         await fake.setStepped("Knee", step: 0.25)
         let result = await mapChannel(fake, headers: { await fake.headerNames() })
-            .execute(operation: "plugin.set_param_verified", params: paramRequest(param: "Knee", value: 0.6))
+            .execute(operation: "plugin.set_param_verified", params: paramRequest(param: "Knee", value: 0.7))
         #expect(!result.isSuccess)
         let json = body(result)
         #expect(json["error"] as? String == "readback_mismatch", "\(result.message)")
