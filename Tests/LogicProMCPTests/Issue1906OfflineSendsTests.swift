@@ -1,0 +1,211 @@
+import Foundation
+import Testing
+@testable import LogicProMCP
+
+/// #1906 phase 3: adding and removing a send, and a send's mode and bypass, on the synthetic
+/// Logic 13 stream of `Issue1906OfflineTracksEditTests` (Audio 1 sends to Bus 1, Bus 1 feeds
+/// Aux 1, Bus 2 feeds no aux, 8 device inputs).
+@Suite("Issue1906 offline send add, remove, mode and bypass")
+struct Issue1906OfflineSendsTests {
+    typealias Edit = Issue1906OfflineTracksEditTests
+    typealias Base = Issue1906OfflineEditorTests
+
+    /// The same project with Audio 1's channel record sized as Logic writes a version-7 one
+    /// (201 + 4 x flag words, 3 words at +26), slot 0's flag set, so key flags are synced.
+    static func flaggedProjectBytes() -> [UInt8] {
+        var audio = Edit.channel("Audio 1", own: 1, dest: 551, input: 700, size: 201 + 4 * 3)
+        audio[26] = 3
+        LogicProjectData.put32(&audio, 132, 1)
+        var body = Edit.record("nCuA", ver: 1, Edit.countRecord(inputs: 8))
+        body += Edit.record("OCuA", owner: 1, ver: 7, audio)
+        body += Edit.record("UCuA", owner: 1, key: 0, ver: 5, Edit.send(bus: 1, base: 7, dest: 583))
+        body += Edit.record("OCuA", owner: 583, ver: 7, Edit.channel("Bus 1", own: 583))
+        body += Edit.record("OCuA", owner: 584, ver: 7, Edit.channel("Bus 2", own: 584))
+        body += Edit.record("OCuA", owner: 288, ver: 7, Edit.channel("Aux 1", own: 288, dest: 551, input: 583))
+        body += Edit.record("OCuA", owner: 551, ver: 7, Edit.channel("Output 1-2", own: 551))
+        var head = [UInt8](repeating: 0, count: 24)
+        head.replaceSubrange(0..<4, with: LogicProjectData.signature)
+        head[4] = UInt8(2514 & 0xFF); head[5] = UInt8(2514 >> 8)
+        LogicProjectData.put32(&head, 0x10, body.count)
+        return head + body
+    }
+
+    static func flags(_ d: LogicProjectData, owner: Int) -> [Int] {
+        let r = d.records.first { $0.tag == "OCuA" && $0.owner == owner }!
+        let n = LogicProjectData.u16(d.bytes, r.payload + 26)
+        return (0..<n).map { LogicProjectData.u32(d.bytes, r.payload + 132 + 4 * $0) }
+    }
+
+    @Test("add then reparse: new send at key 1 right after key 0, class 68, flags 1,1,0, fresh instance UUID, level/mode/bypass")
+    func addReparse() throws {
+        // A second aux-fed bus so Audio 1 can take a second send.
+        var bytes = Self.flaggedProjectBytes()
+        bytes += Edit.record("OCuA", owner: 289, ver: 7, Edit.channel("Aux 2", own: 289, dest: 551, input: 584))
+        LogicProjectData.put32(&bytes, 0x10, bytes.count - 24)
+        let original = try LogicProjectData(bytes: bytes)
+        var d = original
+        let slot = try d.addSend("Audio 1", bus: 2, decibels: -6, mode: "pre fader", bypassed: true)
+        #expect(slot == 2)
+
+        let re = try LogicProjectData(bytes: d.bytes)
+        #expect(re.bytes.count == original.bytes.count + 36 + 76)
+        let sends = re.sends(owner: 1)
+        #expect(sends.map(\.slot) == [0, 1])
+        let new = try re.send("Audio 1", slot: 2)
+        let old = try re.send("Audio 1", slot: 1)
+        let i = try #require(re.records.firstIndex(of: new.record))
+        #expect(re.records[i - 1] == old.record)
+        #expect(new.record.key == 1 && new.record.owner == 1 && new.record.payloadSize == 76)
+        let p = new.record.payload
+        #expect(LogicProjectData.u32(re.bytes, p) == 68)
+        #expect(LogicProjectData.u32(re.bytes, p + 4) == 1 << 16)
+        #expect(new.bus == 2 && LogicProjectData.u16(re.bytes, p + 20) == 2 + 7)
+        #expect(Array(re.bytes[(p + 60)..<(p + 76)]) == Edit.uuid(584))
+        let instance = Array(re.bytes[(p + 44)..<(p + 60)])
+        #expect(instance != Array(re.bytes[(old.record.payload + 44)..<(old.record.payload + 60)]))
+        #expect(instance[6] >> 4 == 1 && instance[8] & 0xC0 == 0x80)          // version 1, RFC variant
+        #expect(new.levelWord == (try LogicProjectData.sendLevelWord(decibels: -6)))
+        #expect(re.bytes[p + 17] == UInt8(new.levelWord >> 24))
+        #expect(re.sendMode(new) == "pre fader" && re.sendBypassed(new))
+        #expect(Self.flags(re, owner: 1) == [1, 1, 0])
+        // The old send and everything before the insert are as they were.
+        #expect(Array(re.bytes[old.record.start..<old.record.end])
+                == Array(original.bytes[original.records[2].start..<original.records[2].end]))
+    }
+
+    @Test("add with defaults takes the send Logic adds: -inf, post pan, not bypassed, no independent pan")
+    func addDefaults() throws {
+        var d = try LogicProjectData(bytes: Edit.projectBytes())
+        let slot = try d.addSend("Inst 1", bus: 1)
+        let re = try LogicProjectData(bytes: d.bytes)
+        let s = try re.send("Inst 1", slot: slot)
+        #expect(slot == 1 && s.bus == 1 && s.levelWord == 0 && re.bytes[s.record.payload + 17] == 0)
+        #expect(re.sendMode(s) == "post pan" && !re.sendBypassed(s))
+        #expect(re.bytes[s.record.payload + 22] & 4 == 0)
+        // Inst 1 had no satellites: it goes right after its channel record.
+        let i = try #require(re.records.firstIndex(of: s.record))
+        #expect(re.records[i - 1].tag == "OCuA" && re.records[i - 1].owner == 295)
+        #expect(LogicProjectData.u32(re.bytes, s.record.payload) == 68)
+    }
+
+    @Test("remove: the record leaves, its flag clears, other records unchanged")
+    func remove() throws {
+        let original = try LogicProjectData(bytes: Self.flaggedProjectBytes())
+        var d = original
+        try d.removeSend("Audio 1", slot: 1)
+        let re = try LogicProjectData(bytes: d.bytes)
+        #expect(re.sends(owner: 1).isEmpty)
+        #expect(re.records.count == original.records.count - 1)
+        #expect(Self.flags(re, owner: 1) == [0, 0, 0])
+        let kept = original.records.filter { !($0.tag == "UCuA" && $0.owner == 1) }
+        for (a, b) in zip(kept, re.records) where a.tag != "OCuA" || a.owner != 1 {
+            #expect(Array(original.bytes[a.start..<a.end]) == Array(re.bytes[b.start..<b.end]))
+        }
+        #expect(throws: LogicProjectData.Failure.self) { try d.removeSend("Audio 1", slot: 1) }   // empty now
+    }
+
+    @Test("mode and bypass rewrite only their bytes")
+    func modeAndBypass() throws {
+        let original = try LogicProjectData(bytes: Edit.projectBytes())
+        var d = original
+        let p = try d.send("Audio 1", slot: 1).record.payload
+        for mode in ["post fader", "pre fader", "post pan"] {
+            try d.setSendMode("Audio 1", slot: 1, mode: mode)
+            let re = try LogicProjectData(bytes: d.bytes)
+            #expect(re.sendMode(try re.send("Audio 1", slot: 1)) == mode)
+        }
+        #expect(d.bytes[p + 16] == 1 && d.bytes[p + 18] == 0)
+        try d.setSendBypass("Audio 1", slot: 1, bypassed: true)
+        #expect(d.bytes[p + 19] == 1)
+        var diff = zip(original.bytes, d.bytes).enumerated().filter { $0.element.0 != $0.element.1 }.map(\.offset)
+        #expect(diff == [p + 16, p + 19] || diff == [p + 19])
+        try d.setSendBypass("Audio 1", slot: 1, bypassed: false)
+        diff = zip(original.bytes, d.bytes).enumerated().filter { $0.element.0 != $0.element.1 }.map(\.offset)
+        #expect(diff.allSatisfy { $0 == p + 16 })
+        #expect(throws: LogicProjectData.Failure.self) { try d.setSendMode("Audio 1", slot: 1, mode: "sideways") }
+        #expect(throws: LogicProjectData.Failure.self) { try d.setSendBypass("Audio 1", slot: 2, bypassed: true) }
+    }
+
+    @Test("refusals: a fourth send, a missing bus, a bus without an aux, an unknown channel, an empty slot")
+    func refusals() throws {
+        var bytes = Edit.projectBytes()
+        // Two more aux-fed buses so Audio 1 can fill all three slots.
+        for (owner, bus, aux) in [(585, "Bus 3", "Aux 3"), (586, "Bus 4", "Aux 4")] {
+            bytes += Edit.record("OCuA", owner: owner, ver: 7, Edit.channel(bus, own: owner))
+            bytes += Edit.record("OCuA", owner: owner + 100, ver: 7, Edit.channel(aux, own: owner + 100, dest: 551, input: owner))
+        }
+        LogicProjectData.put32(&bytes, 0x10, bytes.count - 24)
+        let original = try LogicProjectData(bytes: bytes)
+        var d = original
+        #expect(try d.addSend("Audio 1", bus: 3) == 2)
+        #expect(try d.addSend("Audio 1", bus: 4) == 3)
+        let full = d.bytes
+        #expect(throws: LogicProjectData.Failure.self) { try d.addSend("Audio 1", bus: 1) }        // fourth
+        #expect(d.bytes == full)
+
+        var e = original
+        #expect(throws: LogicProjectData.Failure.self) { try e.addSend("Inst 1", bus: 9) }         // no Bus 9
+        #expect(throws: LogicProjectData.Failure.self) { try e.addSend("Inst 1", bus: 2) }         // Bus 2 feeds no aux
+        #expect(throws: LogicProjectData.Failure.self) { try e.addSend("Audio 1", bus: 1) }        // already sends there
+        #expect(throws: LogicProjectData.Failure.self) { try e.addSend("Nope 9", bus: 1) }         // unknown channel
+        #expect(throws: LogicProjectData.Failure.self) { try e.addSend("Inst 1", bus: 0) }
+        #expect(throws: LogicProjectData.Failure.self) { try e.addSend("Inst 1", bus: 1, mode: "sideways") }
+        #expect(throws: LogicProjectData.Failure.self) { try e.addSend("Inst 1", bus: 1, decibels: 7) }
+        #expect(throws: LogicProjectData.Failure.self) { try e.removeSend("Audio 1", slot: 2) }    // empty slot
+        #expect(throws: LogicProjectData.Failure.self) { try e.removeSend("Audio 1", slot: 4) }
+        #expect(throws: LogicProjectData.Failure.self) { try e.removeSend("Nope 9", slot: 1) }
+        #expect(e.bytes == original.bytes)
+    }
+
+    @Test("on a Logic 13 save, add and remove match logicxkit byte for byte (the fresh instance UUID masked)",
+          .enabled(if: Edit.fixture != nil && Edit.oracleSource != nil))
+    func oracle() throws {
+        let original = try OfflineProjectEditor.load(URL(fileURLWithPath: try #require(Edit.fixture)))
+        let routed = original.routedChannels()
+        let bus = try #require(routed.first { b in
+            b.label.hasPrefix("Bus ") && b.own.contains { $0 != 0 }
+                && routed.contains { $0.label.hasPrefix("Aux ") && $0.inUse && $0.input == b.own }
+        })
+        let busNumber = try #require(Int(bus.label.dropFirst(4)))
+        // A channel with no sends to add to, and one with sends to remove them all.
+        let bare = try #require(original.channels().first {
+            ($0.label.hasPrefix("Audio ") || $0.label.hasPrefix("Inst ")) && original.sends(owner: $0.owner).isEmpty
+        })
+        let sending = try #require(original.channels().first { !original.sends(owner: $0.owner).isEmpty })
+
+        var added = original
+        let slot = try added.addSend(bare.label, bus: busNumber, decibels: -6, mode: "pre fader", bypassed: true)
+        var removed = original
+        for s in original.sends(owner: sending.owner).map(\.slot).sorted(by: >) {
+            try removed.removeSend(sending.label, slot: s + 1)
+        }
+
+        let dir = try Base.tempDir()
+        let input = dir.appendingPathComponent("in")
+        let addOut = dir.appendingPathComponent("add"), removeOut = dir.appendingPathComponent("remove")
+        try Data(original.bytes).write(to: input)
+        let script = """
+        import sys
+        from logicxkit.logic.services.mixer.sends_write import add_send, remove_sends
+        d = open(sys.argv[1], 'rb').read()
+        a, _ = add_send(d, owner=int(sys.argv[4]), bus=int(sys.argv[5]), level_db=-6, mode='pre fader', bypass=True)
+        open(sys.argv[2], 'wb').write(a)
+        open(sys.argv[3], 'wb').write(remove_sends(d, owner=int(sys.argv[6])))
+        """
+        let p = Process()
+        p.executableURL = URL(fileURLWithPath: try #require(Edit.oracleSource))
+        p.arguments = ["-I", "-c", script, input.path, addOut.path, removeOut.path,
+                       "\(bare.owner)", "\(busNumber)", "\(sending.owner)"]
+        try p.run()
+        p.waitUntilExit()
+        try #require(p.terminationStatus == 0)
+
+        var theirs = [UInt8](try Data(contentsOf: addOut))
+        let new = try added.send(bare.label, slot: slot)
+        let mask = (new.record.payload + 44)..<(new.record.payload + 60)
+        try #require(theirs.count == added.bytes.count)
+        theirs.replaceSubrange(mask, with: added.bytes[mask])
+        #expect(theirs == added.bytes)
+        #expect([UInt8](try Data(contentsOf: removeOut)) == removed.bytes)
+    }
+}

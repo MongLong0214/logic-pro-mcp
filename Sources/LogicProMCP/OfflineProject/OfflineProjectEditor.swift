@@ -31,6 +31,23 @@ enum OfflineProjectEditor {
         /// A WAV placed on the track of audio region `region`; `folder` is the edited bundle's
         /// `Media/Audio Files`, where the run copies the file.
         case audioImport(region: String, tick: Int, wav: String, folder: String)
+        case trackName(channel: String, name: String)
+        case trackColour(channel: String, index: Int)
+        case output(channel: String, destination: String)
+        case input(channel: String, source: String?)
+        case sendLevel(channel: String, slot: Int, decibels: Double)
+        case sendBus(channel: String, slot: Int, bus: Int)
+        case sendAdd(channel: String, bus: Int, decibels: Double?, mode: String?, bypassed: Bool?)
+        case sendRemove(channel: String, slot: Int)
+        case sendMode(channel: String, slot: Int, mode: String)
+        case trackMove(channel: String, target: String, before: Bool)
+        case pluginInsert(channel: String, slot: Int?, plugin: String, donor: PluginDonor?)
+        case pluginReplace(channel: String, slot: Int, plugin: String, donor: PluginDonor?)
+        case pluginRemove(channel: String, slot: Int)
+        case trackCreate(kind: String, after: String, name: String)
+        case trackDuplicate(channel: String, name: String?)
+        case trackStack(name: String, members: [String])
+        case instrument(channel: String, name: String, donor: PluginDonor?)
 
         func apply(to data: inout LogicProjectData) throws {
             switch self {
@@ -56,6 +73,58 @@ enum OfflineProjectEditor {
             case let .audioImport(r, t, w, f):
                 guard let raw = FileManager.default.contents(atPath: w) else { throw LogicProjectData.Failure.outOfRange("the WAV at \(w) could not be read") }
                 try data.importWAV(onTrackOf: r, atTick: t, name: URL(fileURLWithPath: w).lastPathComponent, wav: [UInt8](raw), folder: f)
+            case let .trackName(c, n): try data.renameTrack(c, to: n)
+            case let .trackColour(c, i): try data.setTrackColour(c, i)
+            case let .output(c, d): try data.setOutput(c, to: d)
+            case let .input(c, s): try data.setInput(c, from: s)
+            case let .sendLevel(c, k, db): try data.setSendLevel(c, slot: k, decibels: db)
+            case let .sendBus(c, k, b): try data.setSendBus(c, slot: k, bus: b)
+            case let .sendAdd(c, b, db, m, by): try data.addSend(c, bus: b, decibels: db, mode: m, bypassed: by)
+            case let .sendRemove(c, k): try data.removeSend(c, slot: k)
+            case let .sendMode(c, k, m): try data.setSendMode(c, slot: k, mode: m)
+            case let .trackMove(c, t, before):
+                if before { try data.moveTrack(c, before: t) } else { try data.moveTrack(c, after: t) }
+            case let .pluginInsert(c, k, n, d): try data.insertPlugin(channel: c, at: k, plugin: n, from: try d?.source() ?? .bundled)
+            case let .pluginReplace(c, k, n, d): try data.replacePlugin(channel: c, at: k, plugin: n, from: try d?.source() ?? .bundled)
+            case let .pluginRemove(c, k): try data.removePlugin(channel: c, at: k)
+            case let .trackCreate(kind, after, name):
+                let k: LogicProjectData.TrackKind
+                switch kind {
+                case "audio": k = .audio
+                case "instrument": k = .softwareInstrument
+                default: throw LogicProjectData.Failure.outOfRange("a track kind is audio or instrument")
+                }
+                try data.createTrack(k, after: after, name: name)
+            case let .trackDuplicate(c, n): try data.duplicateTrack(c, name: n)
+            case let .trackStack(n, m): try data.createTrackStack(name: n, members: m)
+            case let .instrument(c, n, d): try data.setInstrument(channel: c, instrument: n, from: try d?.source() ?? .bundled)
+            }
+        }
+    }
+
+    /// A slot of another Logic-saved project to copy a plug-in block from.
+    enum PluginDonor: Equatable {
+        /// `donor_project` + `donor_channel` + `donor_slot`: a slot of another Logic-saved project.
+        case project(String, channel: String, slot: Int)
+        /// `donor_cst`: a channel strip setting Logic saved.
+        case channelStrip(String)
+
+        init(project: String, channel: String, slot: Int) { self = .project(project, channel: channel, slot: slot) }
+
+        func source() throws -> LogicProjectData.PluginDonorSource {
+            switch self {
+            case let .project(project, channel, slot):
+                guard project.hasPrefix("/"), project.hasSuffix(".logicx") else {
+                    throw LogicProjectData.Failure.outOfRange("donor_project must be an absolute .logicx path")
+                }
+                let data = try OfflineProjectEditor.load(URL(fileURLWithPath: project))
+                try data.requireSupportedFormat()
+                return .project(data, channel: channel, slot: slot)
+            case let .channelStrip(path):
+                guard path.hasPrefix("/"), path.lowercased().hasSuffix(".cst") else {
+                    throw LogicProjectData.Failure.outOfRange("donor_cst must be an absolute .cst path")
+                }
+                return .channelStrip(path: path)
             }
         }
     }
@@ -121,6 +190,25 @@ enum OfflineProjectEditor {
                 guard let b = e["value"] as? Bool else { throw fail("\(field) needs a boolean value") }
                 return b
             }
+            func slot() throws -> Int {
+                guard let k = e["slot"] as? Int, (1...3).contains(k) else { throw fail("\(field) needs slot 1 to 3") }
+                return k
+            }
+            func pluginSlot() throws -> Int {
+                guard let k = e["slot"] as? Int, (1...16).contains(k) else { throw fail("\(field) needs slot 1 to 16") }
+                return k
+            }
+            func donor() throws -> PluginDonor? {
+                if let cst = e["donor_cst"] as? String {
+                    guard e["donor_project"] == nil else { throw fail("\(field) takes donor_cst or donor_project, not both") }
+                    return .channelStrip(cst)
+                }
+                guard let p = e["donor_project"] as? String else { return nil }
+                guard let c = e["donor_channel"] as? String, let k = e["donor_slot"] as? Int else {
+                    throw fail("\(field) with donor_project also needs donor_channel and donor_slot")
+                }
+                return PluginDonor(project: p, channel: c, slot: k)
+            }
             func need(_ s: String?, _ what: String) throws -> String {
                 guard let s, !s.isEmpty else { throw fail("\(field) needs \(what)") }
                 return s
@@ -174,8 +262,47 @@ enum OfflineProjectEditor {
                                     folder: bundle.appendingPathComponent("Media/Audio Files").path)
             case "region_duplicate":
                 return .regionDuplicate(region: try need(region, "region (a unique name or #N)"), tick: try integer())
+            case "track_name": return .trackName(channel: try need(channel, "channel"), name: try need(e["value"] as? String, "a string value"))
+            case "track_color": return .trackColour(channel: try need(channel, "channel"), index: try integer())
+            case "output": return .output(channel: try need(channel, "channel"), destination: try need(e["value"] as? String, "a channel label value"))
+            case "input":
+                let v = try need(e["value"] as? String, "a channel label value, or none")
+                return .input(channel: try need(channel, "channel"), source: v == "none" ? nil : v)
+            case "send_level": return .sendLevel(channel: try need(channel, "channel"), slot: try slot(), decibels: try number())
+            case "send_destination": return .sendBus(channel: try need(channel, "channel"), slot: try slot(), bus: try integer())
+            case "send_add":
+                let db: Double? = e["level_db"] == nil ? nil : try number("level_db")
+                return .sendAdd(channel: try need(channel, "channel"), bus: try integer(), decibels: db,
+                                mode: e["mode"] as? String, bypassed: e["bypass"] as? Bool)
+            case "track_sort":
+                let before = e["before"] as? String, after = e["after"] as? String
+                guard (before == nil) != (after == nil), let t = before ?? after, !t.isEmpty else {
+                    throw fail("track_sort needs exactly one of before or after (a channel label)")
+                }
+                return .trackMove(channel: try need(channel, "channel"), target: t, before: before != nil)
+            case "plugin_insert":
+                return .pluginInsert(channel: try need(channel, "channel"), slot: e["slot"] == nil ? nil : try pluginSlot(),
+                                     plugin: try need(e["value"] as? String, "a plug-in name value"), donor: try donor())
+            case "plugin_replace":
+                return .pluginReplace(channel: try need(channel, "channel"), slot: try pluginSlot(),
+                                      plugin: try need(e["value"] as? String, "a plug-in name value"), donor: try donor())
+            case "track_create":
+                return .trackCreate(kind: try need(e["value"] as? String, "a kind value (audio or instrument)"),
+                                    after: try need(e["after"] as? String, "after (a channel label)"),
+                                    name: try need(e["name"] as? String, "name"))
+            case "track_duplicate": return .trackDuplicate(channel: try need(channel, "channel"), name: e["name"] as? String)
+            case "track_stack":
+                guard let m = e["members"] as? [String], !m.isEmpty else { throw fail("track_stack needs members (channel labels)") }
+                return .trackStack(name: try need(e["value"] as? String, "a stack name value"), members: m)
+            case "plugin_remove": return .pluginRemove(channel: try need(channel, "channel"), slot: try pluginSlot())
+            case "instrument":
+                return .instrument(channel: try need(channel, "channel"), name: try need(e["value"] as? String, "an instrument name value"),
+                                   donor: try donor())
+            case "send_remove": return .sendRemove(channel: try need(channel, "channel"), slot: try slot())
+            case "send_mode": return .sendMode(channel: try need(channel, "channel"), slot: try slot(), mode: try need(e["value"] as? String, "a mode value"))
             default:
-                throw fail("unsupported field \(field.isEmpty ? "(none)" : field); supported: fader_db, pan, mute, solo, tempo, tempo_point, tempo_add, transpose, velocity, quantize, import_midi, import_wav, region_tick, region_name, region_duplicate, marker_tick, marker_name, marker_delete, marker_create")
+                if let refusal = unconfirmedField(field) { throw refusal }
+                throw fail("unsupported field \(field.isEmpty ? "(none)" : field); supported: fader_db, pan, mute, solo, tempo, tempo_point, tempo_add, transpose, velocity, quantize, import_midi, import_wav, region_tick, region_name, region_duplicate, marker_tick, marker_name, marker_delete, marker_create, track_name, track_color, output, input, send_level, send_destination, send_add, send_remove, send_mode, track_sort, plugin_insert, plugin_replace, plugin_remove, instrument, track_create, track_duplicate, track_stack")
             }
         }
         return Request(source: source, destination: destination, owned: owned, operations: ops)
@@ -247,11 +374,29 @@ enum OfflineProjectEditor {
     static func state(_ data: LogicProjectData) -> [String: String] {
         var out: [String: String] = [:]
         var seen: [String: Int] = [:]
+        let routed = Dictionary(data.routedChannels().map { ($0.owner, $0) }, uniquingKeysWith: { a, _ in a })
+        let objects = data.trackObjects()
+        var tracks: [Int: LogicProjectData.TrackObject] = [:]
+        for r in routed.values where r.own.contains(where: { $0 != 0 }) {
+            let hits = objects.filter { $0.uuid == r.own }
+            if hits.count == 1 { tracks[r.owner] = hits[0] }
+        }
         for c in data.channels() {
             let k = seen[c.label, default: 0]
             seen[c.label] = k + 1
             out["ch:\(c.label)#\(k)"] = "\(c.faderWord):\(c.pan):\(c.mute):\(c.solo)"
+            if let r = routed[c.owner] {
+                let (o, i) = data.routing(of: r)
+                out["route:\(c.label)#\(k)"] = "\(o)|\(i)"
+            }
+            if let t = tracks[c.owner] { out["track:\(c.label)#\(k)"] = "\(t.name ?? "?")|\(t.colour)" }
+            if let slots = try? data.insertSlots(c.label) {
+                out["plugins:\(c.label)#\(k)"] = slots.map { "\($0.position):\($0.name):\($0.bypassed)" }.joined(separator: ",")
+            }
+            let sends = data.sends(owner: c.owner)
+            if !sends.isEmpty { out["sends:\(c.label)#\(k)"] = sends.map { "\($0.slot):\($0.bus):\($0.levelWord):\(data.sendMode($0)):\(data.sendBypassed($0))" }.joined(separator: ",") }
         }
+        if let run = try? data.arrangeRun() { out["track_order"] = data.arrangeRows(run).map { "\($0.objectID)" }.joined(separator: ",") }
         out["tempo_map"] = data.tempoEvents().map { "\($0.tick):\($0.bpm)" }.joined(separator: ",")
         out["markers"] = data.markers().map { "\($0.tick):\($0.name)" }.joined(separator: ",")
         out["regions"] = data.regions().map { "\($0.kind.rawValue):\($0.slot):\($0.start):\($0.muted):\($0.name)" }.joined(separator: ",")
@@ -269,11 +414,16 @@ enum OfflineProjectEditor {
         var scratch = original
         var values: [String: String] = [:]
         var touched: Set<String> = []
-        func channelKeys(_ label: String) { for k in state(scratch).keys where k.hasPrefix("ch:\(label)#") { touched.insert(k) } }
+        func channelKeys(_ label: String) {
+            for k in state(scratch).keys where ["ch", "route", "track", "sends", "plugins"].contains(where: { k.hasPrefix("\($0):\(label)#") }) {
+                touched.insert(k)
+            }
+        }
         // A marker is tracked by its name record's slot, which moves, renames and other deletes
         // leave alone; its place in time order is taken from the state after every operation.
         var markerTick: [Int: Int] = [:], markerName: [Int: String] = [:]
         func slot(_ m: String) throws -> Int { try scratch.marker(m).textSlot }
+        var structural = false
         for op in ops {
             switch op {
             case let .fader(c, db): values["fader_word:\(c)"] = "\(try LogicProjectData.faderWord(decibels: db))"; channelKeys(c)
@@ -301,12 +451,32 @@ enum OfflineProjectEditor {
                 try op.apply(to: &probe)
                 touched.formUnion(Set(state(probe).keys).subtracting(state(scratch).keys)); touched.insert("regions")
                 values["region_count"] = "\(probe.regions().count)"
+            case let .trackName(c, n): values["track_name:\(c)"] = n; channelKeys(c)
+            case let .trackColour(c, i): values["track_color:\(c)"] = "\(i)"; channelKeys(c)
+            case let .output(c, d): values["output:\(c)"] = d; channelKeys(c)
+            case let .input(c, s): values["input:\(c)"] = s ?? "none"; channelKeys(c)
+            case let .sendLevel(c, k, db): values["send_level:\(k):\(c)"] = "\(try LogicProjectData.sendLevelWord(decibels: db))"; channelKeys(c)
+            case let .sendBus(c, k, b): values["send_bus:\(k):\(c)"] = "\(b)"; channelKeys(c)
+            case let .sendAdd(c, _, _, _, _), let .sendRemove(c, _), let .sendMode(c, _, _): channelKeys(c)
+            case let .trackMove(c, _, _): channelKeys(c); touched.insert("track_order")
+            case .trackCreate, .trackDuplicate, .trackStack: touched.insert("track_order")
+            case let .pluginInsert(c, _, _, _), let .pluginReplace(c, _, _, _), let .pluginRemove(c, _), let .instrument(c, _, _): channelKeys(c)
             case let .markerDelete(m):
                 let gone = try slot(m)
                 markerTick[gone] = nil; markerName[gone] = nil
                 values["marker_count"] = "\(scratch.markers().count - 1)"; touched.insert("markers")
             }
+            if case .trackCreate = op { structural = true }
+            if case .trackDuplicate = op { structural = true }
+            if case .trackStack = op { structural = true }
+            let beforeOp = structural ? state(scratch) : [:]
             try op.apply(to: &scratch)
+            if structural {
+                // A new track adds channels, rows and objects: every key the op changed or made is its own.
+                let afterOp = state(scratch)
+                for (k, v) in afterOp where beforeOp[k] != v { touched.insert(k) }
+                structural = false
+            }
         }
         let final = scratch.markers()
         for (slot, tick) in markerTick {
@@ -317,6 +487,18 @@ enum OfflineProjectEditor {
         }
         if values["marker_count"] != nil { values["marker_count"] = "\(final.count)" }
         return (values, touched)
+    }
+
+    /// Routing, track-object and send keys Logic's own re-save may legitimately rewrite (index
+    /// words, stamps, normalised routes) on channels no edit targeted.
+    static let editScopedKeyKinds = ["route:", "track:", "sends:", "plugins:", "track_order"]
+
+    /// What each Logic save must read back: every requested value, every key of the kinds the
+    /// editor has always held fixed, and the routing/track/send keys only of the channels an
+    /// edit touched. Our own write is still checked against every key before it is written.
+    static func resaveExpectation(after: [String: String], requested: [String: String], touched: Set<String>) -> [String: String] {
+        after.filter { k, _ in touched.contains(k) || !editScopedKeyKinds.contains(where: { k.hasPrefix($0) }) }
+            .merging(requested) { a, _ in a }
     }
 
     /// What a `requested` or `state` key reads in `data`.
@@ -343,6 +525,15 @@ enum OfflineProjectEditor {
             case "region_count": value = "\(data.regions().count)"
             case "region_start": value = data.regions().first { "\($0.slot)" == label && $0.kind == .midi }.map { "\($0.start)" }
             case "region_name": value = data.regions().first { "\($0.slot)" == label && $0.kind == .midi }.map(\.name)
+            case "track_name": value = (try? data.trackObject(forChannel: label))?.name
+            case "track_color": value = (try? data.trackObject(forChannel: label)).map { "\($0.colour)" }
+            case "output": value = (try? data.routedChannel(label)).map { data.routing(of: $0).output }
+            case "input": value = (try? data.routedChannel(label)).map { data.routing(of: $0).input }
+            case "send_level", "send_bus":
+                // key is send_level:<slot>:<channel>
+                let rest = label.split(separator: ":", maxSplits: 1).map(String.init)
+                let s = rest.count == 2 ? Int(rest[0]).flatMap { try? data.send(rest[1], slot: $0) } : nil
+                value = s.map { key.hasPrefix("send_level") ? "\($0.levelWord)" : "\($0.bus)" }
             default: value = full[key]
             }
             out[key] = value ?? "missing"
@@ -504,7 +695,7 @@ enum OfflineProjectEditor {
             guard collateral.isEmpty else {
                 return refuse("invalid_params", "the edit would also change \(collateral.sorted().joined(separator: ", ")); nothing was written")
             }
-            expected = after.merging(want.values) { a, _ in a }
+            expected = resaveExpectation(after: after, requested: want.values, touched: want.touched)
         } catch {
             return refuse("invalid_params", "\(error)")
         }
