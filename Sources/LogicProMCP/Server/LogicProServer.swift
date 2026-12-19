@@ -83,7 +83,120 @@ struct LogicProServerRuntimeOverrides: @unchecked Sendable {
     var makeTransport: (@Sendable () -> any Transport)?
 }
 
-/// Internal lifecycle plan executed serially by the server startup path.
+/// Whether hardware/channel bring-up has finished, so a tool call can wait for it (#1911).
+///
+/// `initialize` and `tools/list` never consult this: the server answers them before the MIDI
+/// ports, channels and poller are up. A tool call waits for one outcome, bounded by its own
+/// timeout, and gets an honest refusal when bring-up failed or has not finished in time.
+final class StartupReadiness: @unchecked Sendable {
+    enum State: Equatable, Sendable {
+        case pending
+        case ready
+        case failed(String)
+    }
+
+    private let lock = NSLock()
+    private var state: State = .pending
+    private var closed = false
+    private var waiters: [UUID: CheckedContinuation<State, Never>] = [:]
+
+    init() {}
+
+    var current: State {
+        lock.lock(); defer { lock.unlock() }
+        return state
+    }
+
+    /// True once shutdown has begun; bring-up must undo whatever step it just finished.
+    var isClosed: Bool {
+        lock.lock(); defer { lock.unlock() }
+        return closed
+    }
+
+    func markReady() { resolve(.ready) }
+    func fail(_ reason: String) { resolve(.failed(reason)) }
+
+    /// Shutdown has begun. A bring-up still in progress stops at its next step.
+    func close() {
+        lock.lock()
+        closed = true
+        lock.unlock()
+        resolve(.failed("the server is shutting down"))
+    }
+
+    private func resolve(_ outcome: State) {
+        lock.lock()
+        guard state == .pending else { lock.unlock(); return }
+        state = outcome
+        let pending = waiters
+        waiters.removeAll()
+        lock.unlock()
+        for continuation in pending.values { continuation.resume(returning: outcome) }
+    }
+
+    /// The bring-up outcome, or `.pending` when `seconds` pass first.
+    func wait(timeout seconds: Double) async -> State {
+        let id = UUID()
+        let timer = Task {
+            try? await Task.sleep(nanoseconds: UInt64(max(0, seconds) * 1_000_000_000))
+            self.expire(id)
+        }
+        defer { timer.cancel() }
+        return await withCheckedContinuation { continuation in
+            lock.lock()
+            if state != .pending {
+                let outcome = state
+                lock.unlock()
+                continuation.resume(returning: outcome)
+                return
+            }
+            waiters[id] = continuation
+            lock.unlock()
+        }
+    }
+
+    private func expire(_ id: UUID) {
+        lock.lock()
+        let continuation = waiters.removeValue(forKey: id)
+        lock.unlock()
+        continuation?.resume(returning: .pending)
+    }
+}
+
+/// Runs hardware bring-up off the Swift concurrency pool (#1911).
+///
+/// Bring-up blocks threads: CoreMIDI client and endpoint creation (behind a semaphore in
+/// `VirtualMIDIEndpointIdentity`), a slow MIDI server, and the OSC surface's subprocess probe.
+/// On a runner with few cores those blocked threads could be the whole cooperative pool, and then
+/// nothing answers `initialize`. A task executor preference sends the bring-up task, and the default
+/// actors it calls into while it runs, to one dedicated serial queue instead.
+@available(macOS 15.0, *)
+final class BringUpTaskExecutor: TaskExecutor, @unchecked Sendable {
+    static let shared = BringUpTaskExecutor()
+    private let queue = DispatchQueue(label: "logic-pro-mcp.bring-up", qos: .userInitiated)
+
+    func enqueue(_ job: consuming ExecutorJob) {
+        let job = UnownedJob(job)
+        let executor = asUnownedTaskExecutor()
+        queue.async { job.runSynchronously(on: executor) }
+    }
+}
+
+enum BringUpExecutor {
+    /// On macOS 14 (no task executors) bring-up stays on the shared pool, as before.
+    static func run(_ work: @Sendable () async -> Void) async {
+        if #available(macOS 15.0, *) {
+            await withTaskExecutorPreference(BringUpTaskExecutor.shared) { await work() }
+        } else {
+            await work()
+        }
+    }
+}
+
+/// Internal lifecycle plan run by the server startup path.
+///
+/// #1911: the protocol is served first. MIDI ports, channels and the poller come up in the
+/// background and report through `readiness`; `initialize` and `tools/list` never wait on them.
 /// The stored closures may capture actor references, so we keep the plan local
 /// and run it immediately rather than sharing it across concurrent contexts.
 struct ServerRuntimePlan: @unchecked Sendable {
@@ -97,9 +210,33 @@ struct ServerRuntimePlan: @unchecked Sendable {
     let stopChannels: () async -> Void
     let stopPorts: () async -> Void
     let startupError: ([ChannelID: String]) -> Error
+    var readiness = StartupReadiness()
 
     func run() async throws {
-        try await startPorts()
+        await registerHandlers()
+        let plan = self
+        let bringUp = Task { await BringUpExecutor.run { await plan.bringUp() } }
+        do {
+            try await serve()
+        } catch {
+            await shutDown(bringUp)
+            throw error
+        }
+        await shutDown(bringUp)
+    }
+
+    /// Ports, then channels, then the poller. A failure is reported to tool calls through
+    /// `readiness` instead of ending the process, so a client still gets an answer that says why.
+    func bringUp() async {
+        do {
+            try await startPorts()
+        } catch {
+            let reason = "MIDI port start-up failed: \(error)"
+            Log.error(reason, subsystem: "server")
+            readiness.fail(reason)
+            return
+        }
+        if readiness.isClosed { await stopPorts(); return }
         await registerChannels()
 
         let startReport = await startChannels()
@@ -113,21 +250,27 @@ struct ServerRuntimePlan: @unchecked Sendable {
         if startReport.hasFailures {
             await stopChannels()
             await stopPorts()
-            throw startupError(startReport.failures)
+            let error = startupError(startReport.failures)
+            Log.error("\(error)", subsystem: "server")
+            readiness.fail("\(error)")
+            return
         }
+        if readiness.isClosed { await stopChannels(); await stopPorts(); return }
 
         await startPoller()
+        if readiness.isClosed { await stopPoller(); await stopChannels(); await stopPorts(); return }
+        readiness.markReady()
+    }
 
-        do {
-            await registerHandlers()
-            try await serve()
-        } catch {
-            await stopPoller()
-            await stopChannels()
-            await stopPorts()
-            throw error
-        }
+    /// Shutdown gives a bring-up still in progress a short, bounded grace to finish, then closes
+    /// readiness so bring-up undoes its own last step, and stops what is up now. Stops are
+    /// idempotent. A hung bring-up therefore delays the exit by at most `shutdownGrace`.
+    static let shutdownGrace: Double = 2
 
+    private func shutDown(_ bringUp: Task<Void, Never>) async {
+        if readiness.current == .pending { _ = await readiness.wait(timeout: Self.shutdownGrace) }
+        readiness.close()
+        bringUp.cancel()
         await stopPoller()
         await stopChannels()
         await stopPorts()
@@ -369,11 +512,12 @@ actor LogicProServer {
     private let portManager: MIDIPortManager
     private let manualValidationStore: ManualValidationStore
 
-    // Channel instances (7 channels — PRD §4.1)
+    // Channel instances (8 channels, the OSC surface included)
     private let coreMIDIChannel: CoreMIDIChannel
     private let mcuChannel: MCUChannel
     private let keyCommandsChannel: MIDIKeyCommandsChannel
     private let scripterChannel: ScripterChannel
+    private let oscChannel = OSCChannel()
     private let axChannel: AccessibilityChannel
     private let cgEventChannel: CGEventChannel
     private let appleScriptChannel: AppleScriptChannel
@@ -384,12 +528,16 @@ actor LogicProServer {
     /// the gate's grace and the timeout envelope's `gate_reclaim_after_sec`.
     static let mutationGateReclaimGraceSeconds: Double = 15
     private let mutationGate: LogicMutationGate
+    /// #1911: bring-up runs beside the served protocol; a tool call waits for it this long.
+    nonisolated let startupReadiness = StartupReadiness()
+    private let startupReadinessTimeout: Double
 
     init(
         runtimeOverrides: LogicProServerRuntimeOverrides? = nil,
         pollerRuntime: StatePoller.Runtime = .production,
         sagaJournal: SagaJournal = SagaJournal(),
-        mutationGate: LogicMutationGate? = nil
+        mutationGate: LogicMutationGate? = nil,
+        startupReadinessTimeout: Double = 15
     ) {
         let server = Server(
             name: ServerConfig.serverName,
@@ -407,6 +555,7 @@ actor LogicProServer {
         let resourceNotifier = ResourceUpdateNotifier(registry: resourceSubscriptions)
 
         self.runtimeOverrides = runtimeOverrides
+        self.startupReadinessTimeout = startupReadinessTimeout
         self.server = server
         self.router = router
         self.cache = cache
@@ -1580,6 +1729,8 @@ actor LogicProServer {
         dialogPresent: @escaping @Sendable () -> Bool = { AXLogicProElements.dialogPresent() }
     ) async {
         let handlers = makeHandlers(dialogPresent: dialogPresent)
+        let readiness = startupReadiness
+        let readinessTimeout = startupReadinessTimeout
         await server.withMethodHandler(ListTools.self) { params in
             if let error = Self.invalidCursorError(params.cursor, method: "tools/list") { throw error }
             return await handlers.listTools(params)
@@ -1590,7 +1741,59 @@ actor LogicProServer {
             if let error = Self.toolCallProtocolError(name: params.name, arguments: params.arguments) {
                 throw error
             }
+            if let refusal = await Self.startupNotReadyResult(
+                tool: params.name, readiness: readiness, timeout: readinessTimeout
+            ) {
+                return refusal
+            }
             return await handlers.callTool(params)
+        }
+    }
+
+    /// #1911: a tool call needs the MIDI ports, channels and poller. It waits for bring-up up to
+    /// `timeout` and, when bring-up failed or is still running, says so instead of dispatching.
+    static func startupNotReadyResult(
+        tool: String,
+        readiness: StartupReadiness,
+        timeout: Double
+    ) async -> CallTool.Result? {
+        guard let body = await startupNotReadyBody(subject: ["tool": tool], readiness: readiness, timeout: timeout) else {
+            return nil
+        }
+        return toolTextResult(body, isError: true)
+    }
+
+    /// The State C body shared by `tools/call` and `resources/read`, or nil once bring-up is ready.
+    static func startupNotReadyBody(
+        subject: [String: Any],
+        readiness: StartupReadiness,
+        timeout: Double
+    ) async -> String? {
+        let outcome = readiness.current == .ready ? .ready : await readiness.wait(timeout: timeout)
+        switch outcome {
+        case .ready:
+            return nil
+        case .pending:
+            return HonestContract.encodeStateC(
+                error: .channelsExhausted,
+                hint: "The server is still bringing up its MIDI ports and channels after \(Int(timeout.rounded()))s; nothing was dispatched. Retry shortly.",
+                extras: subject.merging([
+                    "startup_readiness": "timed_out",
+                    "write_attempted": false,
+                    "safe_to_retry": true,
+                ]) { current, _ in current }
+            )
+        case .failed(let reason):
+            return HonestContract.encodeStateC(
+                error: .channelsExhausted,
+                hint: "Server start-up did not bring up its MIDI ports and channels: \(reason). Nothing was dispatched.",
+                extras: subject.merging([
+                    "startup_readiness": "failed",
+                    "startup_failure": reason,
+                    "write_attempted": false,
+                    "safe_to_retry": false,
+                ]) { current, _ in current }
+            )
         }
     }
 
@@ -1604,8 +1807,16 @@ actor LogicProServer {
             return await handlers.listResources(params)
         }
 
+        let readiness = startupReadiness
+        let readinessTimeout = startupReadinessTimeout
         await server.withMethodHandler(ReadResource.self) { params in
-            try await handlers.readResource(params)
+            // #1911: live state is not readable before bring-up; say so instead of an empty answer.
+            if let body = await Self.startupNotReadyBody(
+                subject: ["uri": params.uri], readiness: readiness, timeout: readinessTimeout
+            ) {
+                return .init(contents: [.text(body, uri: params.uri, mimeType: "application/json")])
+            }
+            return try await handlers.readResource(params)
         }
 
         await server.withMethodHandler(ListResourceTemplates.self) { params in
@@ -1759,6 +1970,7 @@ actor LogicProServer {
     /// virtual MIDI ports, AX poller, and channel transports instead of
     /// leaking them on `exit(0)`.
     func stop() async {
+        startupReadiness.close()
         await sagaJournal.clear()
         if let stopPoller = runtimeOverrides?.stopPoller {
             await stopPoller()
@@ -1790,6 +2002,8 @@ actor LogicProServer {
     ) async throws {
         await sagaJournal.clear()
         OperationHandlerRegistry.validate()
+        // The probe brings up no hardware, so tool calls must not wait for bring-up (#1911).
+        startupReadiness.markReady()
         await registerTools(dialogPresent: dialogPresent)
         await registerResources()
         await registerPrompts()
@@ -1931,7 +2145,8 @@ actor LogicProServer {
             },
             startupError: {
                 StartupError.channelStartupFailed($0)
-            }
+            },
+            readiness: startupReadiness
         )
     }
 
@@ -1940,6 +2155,7 @@ actor LogicProServer {
             mcuChannel,
             keyCommandsChannel,
             scripterChannel,
+            oscChannel,
             coreMIDIChannel,
             axChannel,
             cgEventChannel,

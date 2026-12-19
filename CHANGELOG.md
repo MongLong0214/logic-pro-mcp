@@ -10,6 +10,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) 
 
 - `logic_edit write_chord` writes a chord (root, type, extensions, bass, e.g. D/F#) at a bar on the Chord Track and reads the chord name back; an existing chord at that bar is refused unless `replace_existing` is true. `logic_edit read_chords` lists the Chord Track's chords with their start bars (#1588).
 
+### Changed
+
+- Startup no longer exits when a channel or port fails to start; tools report the failure on each call.
+
 ---
 
 ## [3.21.0] — 2026-12-14
