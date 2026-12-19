@@ -115,6 +115,9 @@ enum MIDIKeyCommandLearnSession {
         let selected: Bool
         let armed: Bool
         let enabled: Bool
+        /// Another command row is selected. Logic deselects ours on arm (none selected is
+        /// normal then), but a different selected row could take the learn.
+        let foreignSelection: Bool
         let observation: MIDIKeyCommandBindingObservation
     }
 
@@ -165,6 +168,7 @@ enum MIDIKeyCommandLearnSession {
                 selected: selected.count == 1 && CFEqual(selected[0], current.row),
                 armed: value == 1,
                 enabled: enabled,
+                foreignSelection: !selected.isEmpty && !(selected.count == 1 && CFEqual(selected[0], current.row)),
                 observation: MIDIKeyCommandBindingCatalog.observe(rawLabel: raw, expected: entry)
             )
         }
@@ -254,7 +258,7 @@ enum MIDIKeyCommandLearnSession {
         _ = press()
         // Live 2026-12-19: arming deselects the command row and adds an empty assignment (the
         // surface column turns into a bare count). Armed = this row's checkbox reading on.
-        guard let armed = await awaitArmed(true), armed.armed else {
+        guard let armed = await awaitArmed(true), armed.armed, !armed.foreignSelection else {
             // Not seen armed within the window. If it armed late, disarm it; otherwise the
             // last read showing it off is the cleanup proof.
             let off: Bool
@@ -282,7 +286,7 @@ enum MIDIKeyCommandLearnSession {
             // Send only the binding value. A release while Learn is armed can
             // teach the wrong value. Never repeat an uncertain send.
             try await runtime.send([0xB0 | (entry.channel - 1), entry.cc, entry.value]) {
-                guard let live = read(), live.armed else { return false }
+                guard let live = read(), live.armed, !live.foreignSelection else { return false }
                 switch live.observation {
                 case .missing, .provisional: return true
                 case .otherSurfaceAssignment: return !landed(live.observation)
@@ -296,7 +300,7 @@ enum MIDIKeyCommandLearnSession {
 
         for _ in 0..<10 {
             await runtime.settle()
-            guard let current = read() else {
+            guard let current = read(), !current.foreignSelection else {
                 return .failed(stage: "learn_readback", cleanupConfirmed: false, writeAttempted: true)
             }
             switch current.observation {
