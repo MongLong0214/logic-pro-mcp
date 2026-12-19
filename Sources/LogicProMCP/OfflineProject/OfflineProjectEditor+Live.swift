@@ -1,3 +1,4 @@
+import AppKit
 import Foundation
 
 extension OfflineProjectEditor.Session {
@@ -14,6 +15,11 @@ extension OfflineProjectEditor.Session {
         }
         return .init(
             openDocuments: {
+                // Two running Logics cannot be told apart by bundle id: AppleScript reaches one of
+                // them, so the other's documents are unreadable rather than absent.
+                guard NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.logic10").count <= 1 else {
+                    return nil
+                }
                 guard let out = run("""
                     if \(app) is not running then return ""
                     tell \(app)
@@ -43,7 +49,8 @@ extension OfflineProjectEditor.Session {
                       let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return nil }
                 return (object["tempo"] as? NSNumber)?.doubleValue
             },
-            sleep: { seconds in try? await Task.sleep(nanoseconds: UInt64(seconds * 1_000_000_000)) }
+            sleep: { seconds in try? await Task.sleep(nanoseconds: UInt64(seconds * 1_000_000_000)) },
+            logicVersion: { OfflineVersionGate.installedLogicVersion() }
         )
     }
 }
