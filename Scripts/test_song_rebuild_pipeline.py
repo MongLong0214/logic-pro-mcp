@@ -500,5 +500,33 @@ class TemplatesLiveDry(unittest.TestCase):
         self.assertLess(int(out.split(' bars ', 1)[1].split()[0]), self.SONG_BARS, out); self.assertIn('import bytes', out)
 
 
+
+class PackageFiles(unittest.TestCase):
+    """Save As moves Alternatives/<n>/PreviewMovie.mp4 out of the source package (LB-29); nothing else may change."""
+
+    def test_only_the_save_preview_is_ignored(self):
+        import package_files
+        with tempfile.TemporaryDirectory() as d:
+            pkg = Path(d) / 'Song.logicx'
+            alt = pkg / 'Alternatives' / '000'
+            alt.mkdir(parents=True)
+            for name, data in (('ProjectData', b'p'), ('MetaData.plist', b'm'), ('PreviewMovie.mp4', b'v')):
+                (alt / name).write_bytes(data)
+            before = package_files.files(pkg)
+            (alt / 'PreviewMovie.mp4').unlink()
+            self.assertEqual(package_files.files(pkg), before)
+            (alt / 'ProjectData').write_bytes(b'p2')
+            self.assertNotEqual(package_files.files(pkg), before)
+            (alt / 'ProjectData').write_bytes(b'p')
+            (alt / 'MetaData.plist').write_bytes(b'm2')
+            self.assertNotEqual(package_files.files(pkg), before)
+            (alt / 'MetaData.plist').write_bytes(b'm')
+            (alt / 'Extra.plist').write_bytes(b'x')
+            self.assertNotEqual(package_files.files(pkg), before)
+            (alt / 'Extra.plist').unlink()
+            (pkg / 'Media').mkdir()
+            (pkg / 'Media' / 'PreviewMovie.mp4').write_bytes(b'v')
+            self.assertNotEqual(package_files.files(pkg), before)
+
 if __name__ == '__main__':
     unittest.main()

@@ -406,12 +406,15 @@ def work(s,folder,kind,score,path,hashes):
             # a saved master Limiter made a re-open differ from the part bounces).
             master_pkg=root/'Mix Master.logicx'
             orig=s.package   # save_as re-points s.path/s.package at the copy
+            import package_files
+            orig_files=package_files.files(orig)   # Save As moves the save preview out of orig (LB-29)
             s.save_as(master_pkg)
             insert(type('Master',(),dict(region=None,role='master'))(),'Limiter',lim_params(M['ceil'],M['gain']),where=master_strip)
             s.menu('파일','저장');time.sleep(3)
             s.bounce('Mix Master')
             r.update(master=dict(ceil=M['ceil'],gain=M['gain'],package=proof.package(master_pkg,score,hashes)))
-            ensure(proof.package(orig,score,hashes)==after,'changed project')
+            left=proof.package(orig,score,hashes)
+            ensure(package_files.files(orig)==orig_files and all(left[k]==after[k] for k in ('projectData','mediaDigest','samples')),'changed project')
         s.restore_output()
         s.close()
         print(r,flush=True)
