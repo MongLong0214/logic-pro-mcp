@@ -1801,5 +1801,27 @@ class LandPrWaitTests(unittest.TestCase):
         land.assert_called_once()
         self.assertFalse(any(args[:2] == ["run", "rerun"] for args in calls))
 
+class RunnerTests(unittest.TestCase):
+    def run_main(self, dry):
+        seen = []
+        def stage(name, outcome):
+            def call(ctx):
+                seen.append(name)
+                return outcome
+            return call
+        funcs = {"preflight": stage("preflight", ("failed", "checkout is not on main")),
+                 "cut": stage("cut", ("failed", "unreleased-empty")),
+                 "land": stage("land", ("skipped", "dry-run: no PR"))}
+        with mock.patch.dict(P.FUNCS, funcs), open(os.devnull, "w") as quiet, contextlib.redirect_stdout(quiet):
+            code = P.main(["release_pipeline.py", "v9.9.9", "--from", "preflight", "--until", "land"] + (["--dry-run"] if dry else []))
+        return code, seen
+
+    def test_real_run_stops_at_the_first_failed_stage(self):
+        self.assertEqual(self.run_main(dry=False), (1, ["preflight"]))
+
+    def test_dry_run_reports_every_stage_and_still_fails(self):
+        self.assertEqual(self.run_main(dry=True), (1, ["preflight", "cut", "land"]))
+
+
 if __name__ == "__main__":
     unittest.main()

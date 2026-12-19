@@ -15,7 +15,8 @@ origin/main, public URLs), never from a record this program wrote, and ends with
     RESULT stage=<name> status=<done|skipped|held|failed> detail=<short>
 
 (`verify` prints one such line per fact it reads back.) Exit 0 unless a stage failed (1) or was
-held (3). Re-running the same command resumes: finished stages answer `skipped`.
+held (3). Re-running the same command resumes: finished stages answer `skipped`. A real run stops at
+the first failed or held stage; a dry run reports it and goes on, so one dry run shows every stage.
 
     preflight         clean main == origin/main, gh auth, version > latest stable, tag absent, no hold
     cut               release/vX from origin/main: bump version pins, CHANGELOG, checks, push, PR
@@ -1629,6 +1630,7 @@ def main(argv):
         print(f"stages: {', '.join(STAGES)}", file=sys.stderr)
         return 2
     ctx = Ctx(positional[0], "dry" in flags, pr=int(options["--pr"]) if "--pr" in options else None)
+    worst = 0
     for name in STAGES[STAGES.index(first): STAGES.index(last) + 1]:
         try:
             outcome = FUNCS[name](ctx)
@@ -1641,8 +1643,11 @@ def main(argv):
         if outcome is not None:
             emit(name, *outcome)
             if outcome[0] in ("failed", "held"):
-                return 3 if outcome[0] == "held" else 1
-    return 0
+                code = 3 if outcome[0] == "held" else 1
+                if not ctx.dry:
+                    return code
+                worst = worst or code
+    return worst
 
 
 if __name__ == "__main__":
