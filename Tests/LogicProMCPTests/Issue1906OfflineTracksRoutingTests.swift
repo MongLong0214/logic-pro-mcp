@@ -9,8 +9,7 @@ import Testing
 struct Issue1906OfflineTracksRoutingTests {
     typealias Base = Issue1906OfflineEditorTests
 
-    static let trackFields = ["track_create", "track_duplicate", "track_delete", "track_stack",
-                              "plugin_remove", "plugin_replace", "plugin_insert", "instrument", "midi_effect"]
+    static let trackFields = ["track_create", "track_duplicate", "track_delete", "track_stack", "midi_effect"]
     static let routingFields: [String] = []
 
     private static func edit(_ field: String, _ extra: [String: Value] = [:]) -> Value {
@@ -61,12 +60,11 @@ struct Issue1906OfflineTracksRoutingTests {
         #expect(f == field && !why.isEmpty)
     }
 
-    @Test("the plug-in insert and instrument refusals name the never-synthesize rule")
-    func pluginRule() {
-        for f in ["plugin_insert", "instrument"] {
-            #expect(OfflineProjectEditor.unconfirmedField(f).map(\.description)?.contains("never synthesized") == true)
+    @Test("supported fields have no refusal")
+    func supportedNotRefused() {
+        for f in ["fader_db", "track_sort", "plugin_insert", "plugin_replace", "plugin_remove", "instrument", "send_add"] {
+            #expect(OfflineProjectEditor.unconfirmedField(f) == nil)
         }
-        #expect(OfflineProjectEditor.unconfirmedField("fader_db") == nil)
     }
 
     @Test("the dispatcher answers State C not_implemented and writes nothing", arguments: trackFields + routingFields)
@@ -109,7 +107,7 @@ struct Issue1906OfflineTracksRoutingTests {
 
     @Test("a project in another file format (older Logic) gets the same refusal")
     func versionGate() async throws {
-        try await expectRefused([Self.edit("plugin_remove")], field: "plugin_remove", bytes: Base.projectBytes(format: 2512))
+        try await expectRefused([Self.edit("track_create")], field: "track_create", bytes: Base.projectBytes(format: 2512))
     }
 
     // MARK: - Write failures on the confirmed path

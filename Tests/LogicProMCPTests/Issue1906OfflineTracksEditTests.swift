@@ -323,3 +323,39 @@ struct Issue1906OfflineResaveScopeTests {
         #expect(e == ["ch:A#0": "1", "route:A#0": "x", "markers": "m", "output:A": "Bus 1"])
     }
 }
+
+@Suite("Issue1906 offline parse of sends, sort and plug-ins")
+struct Issue1906OfflineParseMoreTests {
+    @Test("send, track_sort and plug-in fields parse; malformed ones are refused")
+    func parse() throws {
+        let r = try OfflineProjectEditor.parse(["source": "/a.logicx", "destination": "/b.logicx", "edits": [
+            ["field": "send_add", "channel": "Audio 1", "value": 1, "level_db": -6.0, "mode": "pre fader"],
+            ["field": "send_remove", "channel": "Audio 1", "slot": 1],
+            ["field": "send_mode", "channel": "Audio 1", "slot": 1, "value": "post fader"],
+            ["field": "track_sort", "channel": "Audio 1", "before": "Inst 1"],
+            ["field": "plugin_insert", "channel": "Audio 1", "slot": 2, "value": "Chorus"],
+            ["field": "plugin_replace", "channel": "Audio 1", "slot": 2, "value": "Limiter",
+             "donor_project": "/d.logicx", "donor_channel": "Audio 3", "donor_slot": 1],
+            ["field": "plugin_remove", "channel": "Audio 1", "slot": 2],
+            ["field": "instrument", "channel": "Inst 1", "value": "Klopfgeist"],
+        ]])
+        #expect(r.operations == [
+            .sendAdd(channel: "Audio 1", bus: 1, decibels: -6, mode: "pre fader", bypassed: nil),
+            .sendRemove(channel: "Audio 1", slot: 1), .sendMode(channel: "Audio 1", slot: 1, mode: "post fader"),
+            .trackMove(channel: "Audio 1", target: "Inst 1", before: true),
+            .pluginInsert(channel: "Audio 1", slot: 2, plugin: "Chorus", donor: nil),
+            .pluginReplace(channel: "Audio 1", slot: 2, plugin: "Limiter",
+                           donor: .init(project: "/d.logicx", channel: "Audio 3", slot: 1)),
+            .pluginRemove(channel: "Audio 1", slot: 2), .instrument(channel: "Inst 1", name: "Klopfgeist", donor: nil),
+        ])
+        for bad: [String: Any] in [
+            ["field": "track_sort", "channel": "Audio 1", "before": "A", "after": "B"],
+            ["field": "plugin_remove", "channel": "Audio 1", "slot": 17],
+            ["field": "plugin_insert", "channel": "Audio 1", "value": "Chorus", "donor_project": "/d.logicx"],
+        ] {
+            #expect(throws: (any Error).self) {
+                try OfflineProjectEditor.parse(["source": "/a.logicx", "destination": "/b.logicx", "edits": [bad]])
+            }
+        }
+    }
+}

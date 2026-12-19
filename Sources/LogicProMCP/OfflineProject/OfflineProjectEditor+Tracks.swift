@@ -113,12 +113,7 @@ extension OfflineProjectEditor {
         "track_create": "creating a track (cloning the records Logic wrote for one) is not ported to this editor yet",
         "track_duplicate": "duplicating a track (cloning the records Logic wrote for one) is not ported to this editor yet",
         "track_delete": "no measured format for deleting a track exists: removing exactly its records, and keeping stacks and the last remaining track consistent, has never been confirmed on a Logic save",
-        "track_sort": "reordering tracks (the karT arrange list, its stacks and region track words) is not ported to this editor yet",
         "track_stack": "creating a track stack is not ported to this editor yet",
-        "plugin_remove": "removing a plug-in slot block Logic wrote (with its automation lanes and Smart Controls) is not ported to this editor yet",
-        "plugin_replace": "replacing a plug-in with a slot block Logic wrote (a donor) is not ported to this editor yet",
-        "plugin_insert": "plug-in blocks are never synthesized (#1906 rule): an insert copies a slot block Logic wrote (a donor), and that copy is not ported to this editor yet",
-        "instrument": "plug-in blocks are never synthesized (#1906 rule): setting an instrument copies a slot block Logic wrote (a donor), and that copy is not ported to this editor yet",
         "midi_effect": "MIDI effect slots have no measured format; inserting or removing one is refused",
     ]
 }
