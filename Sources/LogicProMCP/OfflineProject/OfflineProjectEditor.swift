@@ -58,6 +58,9 @@ enum OfflineProjectEditor {
         var openTimeout: Double = 60
         /// Where the editor records the projects it created (see `defaultOwnershipLedger`).
         var ownershipLedger: URL = OfflineProjectEditor.defaultOwnershipLedger
+        /// The installed Logic's version for the version gate (`OfflineVersionGate`); nil when the
+        /// session does not drive a real Logic and the installed version is not checked.
+        var logicVersion: (@Sendable () -> String?)? = nil
     }
 
     struct Outcome {

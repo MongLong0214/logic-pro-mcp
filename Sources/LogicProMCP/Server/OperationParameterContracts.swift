@@ -424,7 +424,14 @@ extension OperationRegistry {
             "tracks.resolve_path": .init(params: ["path": .enforced(.scalar, .string("Bass/Electric Bass"))], required: [["path"]]),
             "tracks.scan_library": .init(params: ["mode": .unconstrained("read as text; an empty mode leaves the channel's default")],
                                         required: []),
-            "tracks.scan_plugin_presets": .init(params: ["submenuOpenDelayMs": index(250)], required: []),
+            "tracks.scan_plugin_presets": .init(params: [
+                "submenuOpenDelayMs": index(250),
+                "mode": .unconstrained("ax (default, the focused plug-in window) or disk (.pst files, no window)", sample: .string("disk")),
+                "plugin": .unconstrained("mode disk: the plug-in's settings folder name on disk", sample: .string("Channel EQ")),
+            ], required: []),
+            "tracks.list_library": .init(params: [
+                "mode": .unconstrained("ax (default, the Library panel) or disk (the factory Library on disk)", sample: .string("disk")),
+            ], required: []),
             "tracks.record_sequence": .init(params: [
                 "bar": index(9), "notes": .enforced(.string, .string("60:0:480")), "tempo": .enforced(.number, .int(120)),
                 "instrument": .unconstrained("read and reported back as ignored; it never selects an instrument"),
@@ -625,7 +632,12 @@ extension OperationRegistry {
                 "owned": .unconstrained("true edits source in place after a backup; only a project an earlier offline_edit created",
                                         sample: .bool(true)),
                 "edits": .enforced(.array, .array([.object(["field": .string("tempo"), "value": .int(120)])])),
-            ], required: [["source"], ["edits"], ["confirmed"], ["destination", "owned"]]),
+                "mode": .unconstrained("edit (default), save_as, new or session_repair; checked by OfflineProjectEditor.projectMode",
+                                       sample: .string("save_as")),
+                "template": .unconstrained("mode new: an absolute .logicx Logic saved, or a name in the user's Project Templates folder",
+                                           sample: .string("/tmp/lpm-1906-template.logicx")),
+                "repair_plan": .unconstrained("mode session_repair: the plan object plan_session_repair returned, checked against its digest"),
+            ], required: [["source", "template"], ["confirmed"], ["destination", "owned"]]),
             "project.inspect_session": .init(params: [
                 "snapshot_id": .unconstrained("a value that is not a string is read as no snapshot"),
                 "allow_ui_navigation": .enforced(.boolean, .bool(false)),
