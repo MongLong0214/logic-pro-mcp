@@ -269,7 +269,8 @@ struct Issue1906OSCInventorySendTests {
 
     @Test("a display that never follows the write is a readback failure, never State A")
     func sendLevelReadbackMismatch() async {
-        let fake = FakeSendSurface(tracks: ["Bass"], selected: 0, inserts: [[]], sends: [["Bus 1"]])
+        // Two tracks: re-proving an already selected track steps away and back.
+        let fake = FakeSendSurface(tracks: ["Bass", "Keys"], selected: 0, inserts: [[], []], sends: [["Bus 1"], []])
         let channel = makeChannel(fake, strip: ("Bass", [:]))
         // Logic reports the page once, then its display stops following the control.
         _ = await channel.execute(operation: "plugin.get_inventory", params: ["track": "0"])
