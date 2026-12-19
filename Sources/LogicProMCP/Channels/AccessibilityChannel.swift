@@ -150,6 +150,8 @@ actor AccessibilityChannel: Channel {
         /// Brings Logic to the front for set_instrument's Library drive; from the injected
         /// process runtime, so a test never reaches the real app.
         let activateLogicPro: @Sendable () -> Bool
+        /// The Library panel's mouse runtime; nil = inert (no clicks). Production passes it.
+        let libraryRuntime: LibraryAccessor.Runtime?
         let scanLibraryDisk: @Sendable () throws -> LibraryRoot
         /// Replaces the live Library tree probe (AX reads, focus, clicks, settle
         /// waits) for `library.scan_all {mode:ax}`; nil = production probe.
@@ -201,6 +203,7 @@ actor AccessibilityChannel: Channel {
             // runtime's activation; this default only serves direct constructions in tests, which
             // must never activate the real app.
             activateLogicPro: @escaping @Sendable () -> Bool = { true },
+            libraryRuntime: LibraryAccessor.Runtime? = nil,
             scanLibraryDisk: @escaping @Sendable () throws -> LibraryRoot = {
                 try LibraryDiskScanner.scan()
             },
@@ -239,6 +242,7 @@ actor AccessibilityChannel: Channel {
             self.confirmNewTrackDialog = confirmNewTrackDialog
             self.canPostEvents = canPostEvents
             self.activateLogicPro = activateLogicPro
+            self.libraryRuntime = libraryRuntime
             self.scanLibraryDisk = scanLibraryDisk
             self.libraryTreeProbe = libraryTreeProbe
             self.logicRuntime = logicRuntime
@@ -265,6 +269,7 @@ actor AccessibilityChannel: Channel {
                 try LibraryDiskScanner.scan()
             },
             libraryTreeProbe: (@Sendable (AXLogicProElements.Runtime) -> TreeProbe)? = nil,
+            libraryRuntime: LibraryAccessor.Runtime? = nil,
             runTempoFallback: @escaping @Sendable (String) -> Bool = { tempo in
                 AccessibilityChannel.runTempoFallbackScript(tempo: tempo)
             }
@@ -357,6 +362,7 @@ actor AccessibilityChannel: Channel {
                 confirmNewTrackDialog: confirmNewTrackDialog,
                 canPostEvents: canPostEvents,
                 activateLogicPro: processRuntime.activateLogicPro,
+                libraryRuntime: libraryRuntime,
                 scanLibraryDisk: scanLibraryDisk,
                 libraryTreeProbe: libraryTreeProbe,
                 logicRuntime: logicRuntime,
@@ -364,7 +370,7 @@ actor AccessibilityChannel: Channel {
             )
         }
 
-        static let production = Runtime.axBacked(observationMouseRuntime: .production)
+        static let production = Runtime.axBacked(observationMouseRuntime: .production, libraryRuntime: .production)
     }
 
     /// #1565: what holds this actor now and what held it recently (`AXActorOccupancy`).
@@ -2317,7 +2323,8 @@ actor AccessibilityChannel: Channel {
                 runtime: runtime.logicRuntime,
                 staging: staging,
                 canPostEvents: runtime.canPostEvents,
-                activateLogicPro: runtime.activateLogicPro
+                activateLogicPro: runtime.activateLogicPro,
+                library: runtime.libraryRuntime
             )
             // T4 Tier-A cache population: remember what we routed for future scan restore.
             // Covers both legacy {category, preset} and path-mode {path} callers.
@@ -2673,10 +2680,11 @@ actor AccessibilityChannel: Channel {
             probe: probe,
             cachedSelection: snapshot,
             restoreSelection: { c, p in
-                let okCat = LibraryAccessor.selectCategory(named: c, runtime: runtime)
+                let library = channel.runtime.libraryRuntime ?? .inert(ax: runtime.ax)
+                let okCat = LibraryAccessor.selectCategory(named: c, runtime: runtime, library: library)
                 if !okCat { return false }
                 try? await Task.sleep(nanoseconds: 150_000_000)
-                return LibraryAccessor.selectPreset(named: p, runtime: runtime)
+                return LibraryAccessor.selectPreset(named: p, runtime: runtime, library: library)
             },
             writeJSON: { root in Self.writeInventoryJSON(root, source: "ax") },
             onComplete: { root in channel.libraryScans.record(root, source: "panel") },

@@ -50,6 +50,13 @@ enum BoundedProcessRunner {
     /// blocked real-app call fails that test instead of passing silently.
     nonisolated(unsafe) static var blockedSpawnHandler: (@Sendable ([String]) -> Void)?
 
+    /// A script that talks to Logic or drives the UI through System Events. A self-contained one
+    /// (`return 1`, a compile error) touches no app and stays allowed in tests.
+    static func addressesTheRealApp(_ argument: String) -> Bool {
+        let lowered = argument.lowercased()
+        return ["com.apple.logic10", "com.apple.mobilelogic", "logic pro", "system events", "creator studio"].contains { lowered.contains($0) }
+    }
+
     static func run(
         executable: String,
         arguments: [String],
@@ -57,7 +64,8 @@ enum BoundedProcessRunner {
         outputLimitBytes: Int = defaultOutputLimitBytes
     ) -> Result {
         spawnObserver?(executable, arguments)
-        if isTestProcess, (executable as NSString).lastPathComponent == "osascript" {
+        if isTestProcess, (executable as NSString).lastPathComponent == "osascript",
+           arguments.contains(where: Self.addressesTheRealApp) {
             blockedAppleScriptSpawns.append(arguments)
             let caller = Thread.callStackSymbols.dropFirst().prefix(20).joined(separator: "\n")
             FileHandle.standardError.write(Data(

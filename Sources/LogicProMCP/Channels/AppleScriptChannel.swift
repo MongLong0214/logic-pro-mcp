@@ -38,9 +38,9 @@ actor AppleScriptChannel: Channel {
             fileModificationDate: @escaping @Sendable (String) -> Date? = {
                 (try? FileManager.default.attributesOfItem(atPath: $0)[.modificationDate]) as? Date
             },
-            currentDocumentPath: @escaping @Sendable () async -> String? = {
-                await AppleScriptChannel.currentDocumentPath()
-            },
+            // Production passes the real read below; a direct construction (tests) reads nothing,
+            // because the real read is an Apple Event to Logic.
+            currentDocumentPath: @escaping @Sendable () async -> String? = { nil },
             leftoverModal: @escaping @Sendable () -> (name: String, kind: String)? = { nil }
         ) {
             self.isLogicProRunning = isLogicProRunning
@@ -77,6 +77,7 @@ actor AppleScriptChannel: Channel {
                     return .error("Unsupported transport action: \(action)")
                 }
             },
+            currentDocumentPath: { await AppleScriptChannel.currentDocumentPath() },
             leftoverModal: {
                 if let target = AXLogicProElements.blockingDialogTarget() {
                     return (target.info.title, target.info.role)

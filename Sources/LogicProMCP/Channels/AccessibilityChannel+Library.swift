@@ -772,8 +772,12 @@ extension AccessibilityChannel {
         canPostEvents: @escaping @Sendable () -> Bool = { CGPreflightPostEventAccess() },
         // The channel passes its runtime's activation; the default serves direct test calls only,
         // which must never activate the real app.
-        activateLogicPro: @escaping @Sendable () -> Bool = { true }
+        activateLogicPro: @escaping @Sendable () -> Bool = { true },
+        // Likewise the Library's mouse runtime: the channel passes production, a direct call
+        // gets the inert one.
+        library: LibraryAccessor.Runtime? = nil
     ) async -> ChannelResult {
+        let libraryRuntime = library ?? .inert(ax: runtime.ax)
         // Resolve path-OR-legacy. Path wins when both provided.
         let pathParam = params["path"].flatMap { $0.isEmpty ? nil : $0 }
         let catParam = params["category"].flatMap { $0.isEmpty ? nil : $0 }
@@ -1101,7 +1105,7 @@ extension AccessibilityChannel {
         let navOutcome = await AccessibilityChannel.runWithDeadline(
             seconds: Self.setInstrumentLibraryNavigationDeadlineSeconds
         ) {
-            LibraryAccessor.selectPath(segments: pathSegments, runtime: runtime)
+            LibraryAccessor.selectPath(segments: pathSegments, runtime: runtime, library: libraryRuntime)
         }
         guard let didSelect = navOutcome else {
             // #222 — leave the Library panel in a known-open baseline before

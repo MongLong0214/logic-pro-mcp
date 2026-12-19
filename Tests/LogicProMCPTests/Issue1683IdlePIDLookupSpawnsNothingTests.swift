@@ -122,9 +122,13 @@ func livePIDOfAnotherProgramIsNotLogic() {
     // block requires to happen.
     withKnownIssue {
         result = BoundedProcessRunner.run(
-            executable: "/usr/bin/osascript", arguments: ["-e", "return 1"], timeout: 1
+            executable: "/usr/bin/osascript",
+            arguments: ["-e", "tell application id \"com.apple.logic10\" to activate"], timeout: 1
         )
     }
     #expect(result == .spawnFailed("osascript is blocked in test processes"))
     #expect(BoundedProcessRunner.blockedAppleScriptSpawns.count == before + 1)
+    // A self-contained script touches no app and still runs.
+    #expect(!BoundedProcessRunner.addressesTheRealApp("return 1"))
+    #expect(BoundedProcessRunner.addressesTheRealApp("tell application \"System Events\" to keystroke \"a\""))
 }

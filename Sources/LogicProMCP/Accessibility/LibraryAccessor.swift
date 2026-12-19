@@ -224,6 +224,12 @@ enum LibraryAccessor {
         let postMouseClick: @Sendable (CGPoint) -> Bool
         let postMouseDoubleClick: @Sendable (CGPoint) -> Bool
 
+        /// Reads through `ax`, posts no mouse event and activates nothing: what a caller gets
+        /// unless it passes the production runtime (a unit test must never click the real app).
+        static func inert(ax: AXHelpers.Runtime) -> Runtime {
+            Runtime(ax: ax, postMouseClick: { _ in false }, postMouseDoubleClick: { _ in false })
+        }
+
         static let production = Runtime(
             ax: .production,
             postMouseClick: { point in
