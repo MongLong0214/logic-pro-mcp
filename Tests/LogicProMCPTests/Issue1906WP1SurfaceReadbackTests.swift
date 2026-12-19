@@ -31,6 +31,16 @@ private func wp1Decode(_ s: String) -> [String: Any] {
     #expect(!MCULCDIdentity.cellCanShow("GtrBss", name: "Bass Guitar"))
 }
 
+// Live 2026-12-19 (ko project): the 7-bit LCD drops Hangul, so "오디오 1" is drawn as "1".
+@Test func wp1LCDComparesTheNameAsTheLCDCanDrawIt() {
+    let cells = ["1", "2", "3", "4", "", "", "", ""]
+    #expect(MCULCDIdentity.verdict(trackName: "오디오 1", cells: cells, strip: 0) == .match)
+    #expect(MCULCDIdentity.verdict(trackName: "오디오 2", cells: cells, strip: 0) == .mismatch(observed: "1"))
+    #expect(MCULCDIdentity.verdict(trackName: "베이스", cells: ["", "", "", "", "", "", "", ""], strip: 0) == .unavailable)
+    #expect(MCULCDIdentity.verdict(trackName: "베이스", cells: cells, strip: 0) == .unavailable)
+    #expect(MCULCDIdentity.lcdProjection("킥 Kick  2") == "Kick 2")
+}
+
 @Test func wp1LCDDuplicateNamesAreAmbiguous() {
     let cells = ["Audio 1", "Audio 1", "", "", "", "", "", ""]
     #expect(MCULCDIdentity.verdict(trackName: "Audio 1", cells: cells, strip: 0) == .ambiguous)
@@ -48,12 +58,13 @@ private func wp1Decode(_ s: String) -> [String: Any] {
     #expect(MCULCDIdentity.verdict(trackName: nil, cells: cells, strip: 0) == .unavailable)
 }
 
-@Test func wp1LCDKoreanNameTruncates() {
-    // Locale-free: the cell is compared by characters, a Korean name the same as an English one.
-    let cells = ["베이스 기타 ", "", "", "", "", "", "", ""]
-    let fromRow = MCUChannel.bankWindowStrips("베이스 기타 더블" + String(repeating: " ", count: 46))
-    #expect(MCULCDIdentity.verdict(trackName: "베이스 기타 더블", cells: cells, strip: 0) == .match)
-    #expect(MCULCDIdentity.verdict(trackName: "베이스 기타 더블", cells: fromRow, strip: 0) == .match)
+@Test func wp1LCDKoreanNameHasNoDrawableIdentity() {
+    // The 7-bit LCD cannot draw Hangul (live 2026-12-19: "오디오 1" arrived as "1"), so a name
+    // with no ASCII left proves nothing; one with ASCII is compared on that part.
+    let cells = ["", "", "", "", "", "", "", ""]
+    #expect(MCULCDIdentity.verdict(trackName: "베이스 기타 더블", cells: cells, strip: 0) == .unavailable)
+    #expect(MCULCDIdentity.verdict(trackName: "베이스 Bass 2", cells: ["Bass 2", "", "", "", "", "", "", ""],
+                                   strip: 0) == .match)
 }
 
 // MARK: - MMC SysEx bytes and locate time

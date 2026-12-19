@@ -121,8 +121,10 @@ final class FakeAXRuntimeBuilder: @unchecked Sendable {
         performActionHandler: (@Sendable (AXUIElement, String) -> Bool)?,
         performActionResultHandler: (@Sendable (AXUIElement, String) -> Result<Void, AXHelpers.AXStatusError>)? = nil,
         elementAtPosition: (@Sendable (AXUIElement, CGPoint) -> Result<AXUIElement?, AXHelpers.AXStatusError>)? = nil,
-        executeAppleScript: @escaping @Sendable (String) async -> ChannelResult = {
-            await AppleScriptChannel.executeAppleScript($0)
+        executeAppleScript: @escaping @Sendable (String) async -> ChannelResult = { _ in
+            // Never the real AppleScript: it sends `tell application "Logic Pro"` and launches
+            // the real app from a unit test (2026-12-19). A test that needs it injects its own.
+            .error("AppleScript is not injected in this test fixture")
         }
     ) -> AXHelpers.Runtime {
         let batch: (@Sendable (AXUIElement, [String]) -> Result<[AnyObject], AXHelpers.AXStatusError>)?
@@ -242,8 +244,10 @@ final class FakeAXRuntimeBuilder: @unchecked Sendable {
         setAttributeHandler: (@Sendable (AXUIElement, String, CFTypeRef) -> Bool)?,
         performActionHandler: (@Sendable (AXUIElement, String) -> Bool)?,
         performActionResultHandler: (@Sendable (AXUIElement, String) -> Result<Void, AXHelpers.AXStatusError>)? = nil,
-        executeAppleScript: @escaping @Sendable (String) async -> ChannelResult = {
-            await AppleScriptChannel.executeAppleScript($0)
+        executeAppleScript: @escaping @Sendable (String) async -> ChannelResult = { _ in
+            // Never the real AppleScript: it sends `tell application "Logic Pro"` and launches
+            // the real app from a unit test (2026-12-19). A test that needs it injects its own.
+            .error("AppleScript is not injected in this test fixture")
         }
     ) -> AXLogicProElements.Runtime {
         AXLogicProElements.Runtime(
