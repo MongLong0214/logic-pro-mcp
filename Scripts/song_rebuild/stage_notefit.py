@@ -158,11 +158,7 @@ def main():
     r0=None
     if TPL:   # template model: release-0 tail R0 from this build's own Logic baseline (NOTEFIT_R0 overrides)
         from notefit import calib_r0
-        miss=[str(native/(p['name']+'.wav')) for p in parts.values() if not (native/(p['name']+'.wav')).is_file()]
-        def run_cal():
-            data=[(r,TT.TPart(TPL,folder,score.clock,lines[r],p['line'],sj,nb),[tuple(x) for x in p['line']['rows']],audio(native/(p['name']+'.wav'))) for r,p in parts.items()]
-            return calib_r0.calibrate(data,score.clock)
-        r0=calib_r0.choose(os.environ.get('NOTEFIT_R0'),run_cal,miss);TT.CAL.update(C=3.,R0=r0['R0']);r0.update(baseline=native.name)
+        r0=calib_r0.resolve(folder,song_dir,native,TPL)
         print('R0',json.dumps(r0),flush=True)
     (out/'MIDI'/'banks-from').write_text(str(folder.resolve()))  # run.py renders this MIDI on these banks
     for r,p in parts.items():

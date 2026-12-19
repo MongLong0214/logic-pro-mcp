@@ -81,4 +81,14 @@ class T(unittest.TestCase):
         self.assertEqual(choose(None,cal,[]),dict(R0=.0134,source='calibrated',perRole={'drums':0.}));self.assertEqual(len(calls),1)
         self.assertEqual(choose('0.011',cal,['missing.wav']),dict(R0=.011,source='override'));self.assertEqual(len(calls),1)
         with self.assertRaises(SystemExit):choose('',cal,['Drums.wav'])
+    def test_rule5_proof_and_note_fit_take_r0_from_the_same_resolver(self):
+        import inspect
+        from pathlib import Path
+        from notefit import calib_r0
+        here=Path(calib_r0.__file__).resolve().parent
+        fit=(here.parent/'stage_notefit.py').read_text();proof=(here/'validate_templates.py').read_text()
+        self.assertIn('calib_r0.resolve(folder,song_dir,native,TPL)',fit)
+        self.assertIn('calib_r0.resolve(folder,sys.argv[4],sys.argv[5],man)',proof)
+        self.assertNotIn('calib_r0.choose(',fit+proof)   # no second R0 path
+        self.assertIn('native',inspect.signature(calib_r0.resolve).parameters)
 if __name__=='__main__':unittest.main()

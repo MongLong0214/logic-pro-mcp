@@ -27,6 +27,20 @@ def choose(env_value,run_calibration,missing):
     if env_value:return dict(R0=float(env_value),source='override')
     if missing:raise SystemExit('R0 calibration: baseline render missing '+', '.join(missing))
     R0,per=run_calibration();return dict(R0=R0,source='calibrated',perRole=per)
+def resolve(folder,song_dir,native,manifest):
+    """The R0 the template model uses for this build (one function for the note fit AND the rule-5 proof): NOTEFIT_R0 if set,
+    else calibrated on the build's own Logic baseline run `native` (never on validation notes). Sets templates.CAL."""
+    import os
+    from stock_trials import audio
+    import stage_notefit as S
+    from notefit import templates as TT
+    folder,song_dir,native=Path(folder),Path(song_dir),Path(native)
+    score,sj,nb,parts=S.load_parts(folder,song_dir);lines={l.role:l for l in score.lines}
+    miss=[str(native/(p['name']+'.wav')) for p in parts.values() if not (native/(p['name']+'.wav')).is_file()]
+    def run_cal():
+        data=[(r,TT.TPart(manifest,folder,score.clock,lines[r],p['line'],sj,nb),[tuple(x) for x in p['line']['rows']],audio(native/(p['name']+'.wav'))) for r,p in parts.items()]
+        return calibrate(data,score.clock)
+    r=choose(os.environ.get('NOTEFIT_R0'),run_cal,miss);TT.CAL.update(C=3.,R0=r['R0']);r.update(baseline=native.name);return r
 def main():
     from stock_trials import audio
     import stage_notefit as S
