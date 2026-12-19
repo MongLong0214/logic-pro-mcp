@@ -788,4 +788,3 @@ struct Issue1906OfflineEditorTests {
         #expect(String(decoding: d.bytes[rec.payload..<rec.end], as: UTF8.self).contains("\\uc0 2nd}"))
     }
 }
-
