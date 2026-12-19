@@ -257,7 +257,7 @@ non-zero on `failed` (1) and `held` (3).
 
 - **Resume.** Run the same command again, or name the stage with `--from`. Finished stages answer
   `skipped`. `--dry-run` does every read and local computation and pushes, opens, dispatches, tags,
-  merges and deploys nothing. `land` takes the cut pull request from `release/vX.Y.Z`; `--pr N` names another.
+  merges and deploys nothing; it reports a failed stage and goes on to the next. `land` takes the cut pull request from `release/vX.Y.Z`; `--pr N` names another.
 - **Cut.** Moves `## [Unreleased]` into `## [X.Y.Z] — date` (refusing an empty one, and leaving the
   placeholder line `Issue425ContractTests` needs), bumps every file that pins the previous version (not a Swift `//` comment that names it as history, and not
   `publishedVersion == "X"` in `VersionConsistencyTests.swift`, which the metadata stage moves after publication),
