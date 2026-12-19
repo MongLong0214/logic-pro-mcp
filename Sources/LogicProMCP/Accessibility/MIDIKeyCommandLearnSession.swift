@@ -32,10 +32,12 @@ enum MIDIKeyCommandLearnSession {
         let assignment: AXUIElement
         let learn: AXUIElement
 
+        /// Logic can rebuild the outline's row elements when Learn arms and deselects the row,
+        /// so the row and its cells are re-identified by content on every read (resolve finds
+        /// the one row whose command cell is this entry's name in the filtered list, with its
+        /// control-surface cell in the same row). Window, outline and checkbox stay by identity.
         func matches(_ other: Self) -> Bool {
-            CFEqual(window, other.window) && CFEqual(row, other.row)
-                && CFEqual(outline, other.outline) && CFEqual(assignment, other.assignment)
-                && CFEqual(learn, other.learn) && CFEqual(command, other.command)
+            CFEqual(window, other.window) && CFEqual(outline, other.outline) && CFEqual(learn, other.learn)
         }
     }
 
@@ -43,12 +45,16 @@ enum MIDIKeyCommandLearnSession {
         let ax = runtime.ax
         guard let window = runtime.ownedWindow(), let locale = runtime.locale(),
               let query = MIDIKeyCommandBindingCatalog.searchQuery(for: entry, locale: locale),
-              case .resolved(let command, let assignment, _) = MIDIKeyCommandAXSurface.read(
+              case let outcome = MIDIKeyCommandAXSurface.read(
                 in: window, entry: entry,
                 labels: .init(commandNames: [query], controlSurfaceColumnTitles:
                     Set(AXLocalePolicy.keyCommandsControlSurfaceColumnTitle.labels)),
                 runtime: ax
               ) else { return nil }
+        guard case .resolved(let command, let assignment, _) = outcome else {
+            Log.info("midi_learn_resolve surface=\(outcome)", subsystem: "keycmd")
+            return nil
+        }
 
         // Reconstruct ancestry from the same tree, so even a flat resolver's
         // geometric match cannot substitute a value from another outline row.
@@ -92,6 +98,10 @@ enum MIDIKeyCommandLearnSession {
             case .failure: return nil
             }
         }
+        if name == nil || value == nil || button == nil {
+            Log.info("midi_learn_resolve ancestry name=\(name != nil) value=\(value != nil) learn=\(button != nil)",
+                     subsystem: "keycmd")
+        }
         guard let row = name?.row, let outline = name?.outline, let learn = button,
               let otherRow = value?.row, let otherOutline = value?.outline,
               CFEqual(row, otherRow), CFEqual(outline, otherOutline),
@@ -120,20 +130,39 @@ enum MIDIKeyCommandLearnSession {
         }
 
         @Sendable func read() -> Reading? {
-            guard authorized(), let current = resolve(entry, runtime), target.matches(current),
-                  AXHelpers.getRole(target.learn, runtime: ax) == (kAXCheckBoxRole as String),
+            // Each refusal names its step in the log so a live run shows which field failed.
+            func refuse(_ step: String) -> Reading? {
+                Log.info("midi_learn_read refused step=\(step)", subsystem: "keycmd")
+                return nil
+            }
+            guard authorized() else { return refuse("authorized") }
+            guard let current = resolve(entry, runtime) else { return refuse("resolve") }
+            guard target.matches(current) else {
+                return refuse("identity window=\(CFEqual(target.window, current.window)) "
+                    + "outline=\(CFEqual(target.outline, current.outline)) learn=\(CFEqual(target.learn, current.learn))")
+            }
+            guard AXHelpers.getRole(target.learn, runtime: ax) == (kAXCheckBoxRole as String),
                   let title = AXHelpers.getTitle(target.learn, runtime: ax),
-                  AXLocalePolicy.learnNewAssignmentControl.labels.contains(title),
-                  let enabled: Bool = AXHelpers.getAttribute(target.learn, kAXEnabledAttribute, runtime: ax),
-                  let value = AXHelpers.getValue(target.learn, runtime: ax) as? NSNumber,
-                  value == 0 || value == 1,
-                  case .success(.elements(let selected)) = AXHelpers.getAXUIElementArrayRead(
-                      target.outline, kAXSelectedRowsAttribute, runtime: ax
-                  ),
-                  let raw = AXHelpers.getValue(target.assignment, runtime: ax) as? String,
-                  authorized() else { return nil }
+                  AXLocalePolicy.learnNewAssignmentControl.labels.contains(title) else { return refuse("learn_title") }
+            guard let enabled: Bool = AXHelpers.getAttribute(target.learn, kAXEnabledAttribute, runtime: ax) else {
+                return refuse("learn_enabled")
+            }
+            guard let value = AXHelpers.getValue(target.learn, runtime: ax) as? NSNumber,
+                  value == 0 || value == 1 else { return refuse("learn_value") }
+            guard case .success(.elements(let selected)) = AXHelpers.getAXUIElementArrayRead(
+                target.outline, kAXSelectedRowsAttribute, runtime: ax
+            ) else { return refuse("selected_rows") }
+            guard let raw = AXHelpers.getValue(current.assignment, runtime: ax) as? String else {
+                return refuse("assignment_value")
+            }
+            guard authorized() else { return refuse("authorized_after") }
+            if !CFEqual(target.row, current.row) {
+                Log.info("midi_learn_read row element replaced; re-identified by content", subsystem: "keycmd")
+            }
+            Log.info("midi_learn_read value=\(value) enabled=\(enabled) selected=\(selected.count) raw=\(raw)",
+                     subsystem: "keycmd")
             return Reading(
-                selected: selected.count == 1 && CFEqual(selected[0], target.row),
+                selected: selected.count == 1 && CFEqual(selected[0], current.row),
                 armed: value == 1,
                 enabled: enabled,
                 observation: MIDIKeyCommandBindingCatalog.observe(rawLabel: raw, expected: entry)

@@ -22,6 +22,8 @@ final class MIDILearnFixture: @unchecked Sendable {
         /// count with the new empty assignment ("Click (+6)" -> "8"); the CC lands
         /// (`liveArm`) or never does (`liveArmNoCC`).
         case liveArm, liveArmNoCC
+        /// Logic rebuilds the outline row (new row and cell elements, same content) on arm.
+        case rowReplacedOnArm
     }
     private var pendingValue: (settles: Int, value: Int)?
     private var preset: Bool {
@@ -122,6 +124,18 @@ final class MIDILearnFixture: @unchecked Sendable {
                     return false
                 }
                 builder.setAttribute(learn, kAXValueAttribute as String, armed ? 1 : 0)
+                if fault == .rowReplacedOnArm && armed {
+                    let newRow = builder.element(20), newName = builder.element(21), newValue = builder.element(22)
+                    builder.setRole(newRow, kAXRowRole as String)
+                    builder.setRole(newName, kAXCellRole as String)
+                    builder.setRole(newValue, kAXCellRole as String)
+                    builder.setChildren(newName, [command])
+                    builder.setChildren(newValue, [assignment])
+                    builder.setChildren(newRow, [newName, newValue])
+                    builder.setChildren(outline, [newRow, group])
+                    builder.setAttribute(outline, kAXSelectedRowsAttribute as String, [AXUIElement]())
+                    builder.setAttribute(assignment, kAXValueAttribute as String, "1")
+                }
                 if liveArm {
                     builder.setAttribute(outline, kAXSelectedRowsAttribute as String, [AXUIElement]())
                     builder.setAttribute(assignment, kAXValueAttribute as String, armed ? "8"
@@ -247,7 +261,7 @@ final class MIDILearnFixture: @unchecked Sendable {
         #expect(fixture.sends == [[0xBF, 98, 127]])
     }
 
-    @Test(arguments: [MIDILearnFixture.Fault.otherSurfaceLandsAsCC, .liveArm])
+    @Test(arguments: [MIDILearnFixture.Fault.otherSurfaceLandsAsCC, .liveArm, .rowReplacedOnArm])
     func learnsBesideAnotherSurfacesAssignments(fault: MIDILearnFixture.Fault) async throws {
         let fixture = MIDILearnFixture(fault)
         let outcome = await fixture.run(try #require(MIDIKeyCommandBindingCatalog.entries.first))
@@ -298,7 +312,7 @@ final class MIDILearnFixture: @unchecked Sendable {
         #expect(fixture.sends.isEmpty)
     }
 
-    @Test(arguments: MIDILearnFixture.Fault.allCases.filter { ![.none, .enabledOnSelection, .otherSurfaceLandsAsCC, .pressFailsValueLate, .liveArm].contains($0) })
+    @Test(arguments: MIDILearnFixture.Fault.allCases.filter { ![.none, .enabledOnSelection, .otherSurfaceLandsAsCC, .pressFailsValueLate, .liveArm, .rowReplacedOnArm].contains($0) })
     func neverCertifiesAnUncertainWrite(fault: MIDILearnFixture.Fault) async throws {
         let fixture = MIDILearnFixture(fault)
         let outcome = await fixture.run(try #require(MIDIKeyCommandBindingCatalog.entries.first))
