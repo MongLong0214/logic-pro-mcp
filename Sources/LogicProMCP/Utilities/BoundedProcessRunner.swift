@@ -38,6 +38,9 @@ enum BoundedProcessRunner {
 
     /// Every osascript spawn refused in a test process, for the guard's own test.
     nonisolated(unsafe) static var blockedAppleScriptSpawns: [[String]] = []
+    /// Installed by the test target: records an issue on the test that tried to spawn, so a
+    /// blocked real-app call fails that test instead of passing silently.
+    nonisolated(unsafe) static var blockedSpawnHandler: (@Sendable ([String]) -> Void)?
 
     static func run(
         executable: String,
@@ -51,6 +54,7 @@ enum BoundedProcessRunner {
             let caller = Thread.callStackSymbols.dropFirst().prefix(8).joined(separator: "\n")
             FileHandle.standardError.write(Data(
                 "TEST-SPAWN-BLOCKED osascript in a test process; inject a fake runtime. Caller:\n\(caller)\n".utf8))
+            blockedSpawnHandler?(arguments)
             return .spawnFailed("osascript is blocked in test processes")
         }
         let process = Process()

@@ -114,11 +114,17 @@ func livePIDOfAnotherProgramIsNotLogic() {
 
 // A unit test must never reach the real Logic: osascript is refused in a test process.
 @Test func osascriptIsBlockedInsideTheTestProcess() {
+    installTestSpawnGuard
     #expect(BoundedProcessRunner.isTestProcess)
     let before = BoundedProcessRunner.blockedAppleScriptSpawns.count
-    let result = BoundedProcessRunner.run(
-        executable: "/usr/bin/osascript", arguments: ["-e", "return 1"], timeout: 1
-    )
+    var result: BoundedProcessRunner.Result?
+    // The spawning test fails: the guard records an issue on it, which this known-issue
+    // block requires to happen.
+    withKnownIssue {
+        result = BoundedProcessRunner.run(
+            executable: "/usr/bin/osascript", arguments: ["-e", "return 1"], timeout: 1
+        )
+    }
     #expect(result == .spawnFailed("osascript is blocked in test processes"))
     #expect(BoundedProcessRunner.blockedAppleScriptSpawns.count == before + 1)
 }

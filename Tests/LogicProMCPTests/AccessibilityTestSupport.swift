@@ -1,5 +1,6 @@
 @preconcurrency import ApplicationServices
 import Foundation
+import Testing
 
 /// Supply the independently observed Arrange/strip identity required by verified plug-in paths.
 /// Older fixtures modelled only inserts; their unrelated slot assertions remain unchanged.
@@ -35,7 +36,15 @@ func addPluginTrackAssociation(
 }
 @testable import LogicProMCP
 
+/// A blocked osascript spawn fails the test that made it (the shared fixtures install this).
+let installTestSpawnGuard: Void = {
+    BoundedProcessRunner.blockedSpawnHandler = { arguments in
+        Issue.record("A unit test tried to spawn osascript \(arguments.prefix(2)); inject a fake runtime.")
+    }
+}()
+
 final class FakeAXRuntimeBuilder: @unchecked Sendable {
+    init() { installTestSpawnGuard }
     private var elements: [Int: AXUIElement] = [:]
     // Fixtures write attributes from detached tasks (late UI landings) while the
     // code under test reads them, so every access goes through this lock.

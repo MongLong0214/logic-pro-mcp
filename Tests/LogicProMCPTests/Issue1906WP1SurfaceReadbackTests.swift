@@ -334,6 +334,28 @@ private func panChannel(knob: PanKnob, ring: Double?) async -> MCUChannel {
     #expect(obj["lcd_identity"] as? String == "match")
 }
 
+// Korean projects (LB-25): the LCD shows only the ASCII part of a name. "오디오 3" draws as "3" and
+// matches; a Hangul-only name has no LCD identity, so the strip is bound by the bank offset and the
+// Select probe's AX selection echo alone, and the write still goes out verified.
+@Test(arguments: [("오디오 3", "1      2      3      ", "match"), ("드럼", "              ", "unavailable")])
+func wp1VolumeOnAKoreanProjectBindsWithoutAnLCDName(name: String, row: String, verdict: String) async throws {
+    let transport = MockMCUTransport()
+    let helper = WriteFollowingAXReadback(volumes: [2: 0.5], sent: { await transport.sentBytes })
+    let base = helper.readback
+    let cache = StateCache()
+    await cache.updateMCUDisplayRow(upper: true, text: row + String(repeating: " ", count: 56 - row.count), offset: 0)
+    let readback = MCUChannel.AXReadback(
+        readVolume: base.readVolume, readPan: { _ in nil },
+        readSelectedTrack: base.readSelectedTrack, selectTrack: base.selectTrack,
+        readTrackName: { _ in name }
+    )
+    let channel = MCUChannel(transport: transport, cache: cache, axReadback: readback, sleep: { _ in })
+    let result = await channel.execute(operation: "mixer.set_volume", params: ["index": "2", "volume": "0.5"])
+    let obj = wp1Decode(result.message)
+    #expect(try #require(obj["verified"] as? Bool))
+    #expect(obj["lcd_identity"] as? String == verdict)
+}
+
 // MARK: - goto_position: MMC locate, read back on the MCU time display
 
 /// Logic at 120 BPM in 4/4, 960 ticks a beat, 4 divisions a beat, project start 01:00:00:00, end
