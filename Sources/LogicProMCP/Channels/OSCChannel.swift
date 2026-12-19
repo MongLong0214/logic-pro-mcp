@@ -707,7 +707,9 @@ actor OSCChannel: Channel {
             single["unit"] = fields["unit"] as? String
             let value = (fields["value"] as? NSNumber).map(\.doubleValue)
             let (target, why) = parameterTarget(single, requireValue: value)
-            row["param"] = target?.param ?? param
+            // Report the name the caller sent; the catalog key, when it differs, goes alongside.
+            row["param"] = param
+            if let key = target?.param, key != param { row["param_key"] = key }
             guard let target, let value, value.isFinite else {
                 row["status"] = "invalid_request"
                 if !why.isEmpty { row["detail"] = why }
