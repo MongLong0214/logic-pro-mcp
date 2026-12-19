@@ -179,17 +179,17 @@ struct Issue1906OfflineProjectTests {
         try FileManager.default.createDirectory(at: templates, withIntermediateDirectories: true)
         _ = try Base.makeProject(in: templates, name: "Band")
         let byName = try OfflineProjectEditor.parseProjectMode(
-            .new, params: params(["template": "Band", "destination": dir.appendingPathComponent("Song.logicx").path]),
+            .new, params: params(["source": "Band", "destination": dir.appendingPathComponent("Song.logicx").path]),
             templateFolder: templates)
         #expect(byName.source == templates.appendingPathComponent("Band.logicx").path)
         let out = await OfflineProjectEditor.runGated(byName, session: Base.FakeLogic().session())
         #expect(out.success, "\(out.json)")
         let byPath = try OfflineProjectEditor.parseProjectMode(
-            .new, params: params(["template": templates.appendingPathComponent("Band.logicx").path,
+            .new, params: params(["source": templates.appendingPathComponent("Band.logicx").path,
                                   "destination": dir.appendingPathComponent("Song 2.logicx").path]), templateFolder: templates)
         #expect(byPath.source.hasSuffix("Band.logicx"))
         let missing = try OfflineProjectEditor.parseProjectMode(
-            .new, params: params(["template": "Nope", "destination": dir.appendingPathComponent("Song 3.logicx").path]),
+            .new, params: params(["source": "Nope", "destination": dir.appendingPathComponent("Song 3.logicx").path]),
             templateFolder: templates)
         let refused = await OfflineProjectEditor.runGated(missing, session: Base.FakeLogic().session())
         #expect(!refused.success && refused.json["error"] as? String == "element_not_found")
@@ -207,10 +207,10 @@ struct Issue1906OfflineProjectTests {
                                                                          "owned": .bool(true)])
         }
         #expect(throws: (any Error).self) {
-            try OfflineProjectEditor.parseProjectMode(.new, params: ["template": .string("../x"), "destination": .string("/b.logicx")])
+            try OfflineProjectEditor.parseProjectMode(.new, params: ["source": .string("../x"), "destination": .string("/b.logicx")])
         }
         #expect(throws: (any Error).self) {
-            try OfflineProjectEditor.parseProjectMode(.new, params: ["template": .string("T"), "source": .string("/a.logicx"),
+            try OfflineProjectEditor.parseProjectMode(.new, params: ["source": .string("T"), "repair_plan": .object([:]),
                                                                       "destination": .string("/b.logicx")])
         }
     }

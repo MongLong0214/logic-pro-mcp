@@ -626,7 +626,7 @@ extension OperationRegistry {
             ], required: [["path"]], dependentRequired: ["midi_region": ["midi_destination"], "midi_destination": ["midi_region"]]),
             "project.offline_edit": .init(params: [
                 "confirmed": .enforced(.boolean, .bool(true)),
-                "source": .unconstrained("an existing absolute .logicx path saved by the current Logic", sample: .string("/tmp/lpm-1906.logicx")),
+                "source": .unconstrained("an existing absolute .logicx path saved by the current Logic; for mode new, the template (a path or a name in the Project Templates folder)", sample: .string("/tmp/lpm-1906.logicx")),
                 "destination": .unconstrained("a new absolute .logicx path the tool creates; omit only with owned: true",
                                               sample: .string("/tmp/lpm-1906-edited.logicx")),
                 "owned": .unconstrained("true edits source in place after a backup; only a project an earlier offline_edit created",
@@ -634,10 +634,8 @@ extension OperationRegistry {
                 "edits": .enforced(.array, .array([.object(["field": .string("tempo"), "value": .int(120)])])),
                 "mode": .unconstrained("edit (default), save_as, new or session_repair; checked by OfflineProjectEditor.projectMode",
                                        sample: .string("save_as")),
-                "template": .unconstrained("mode new: an absolute .logicx Logic saved, or a name in the user's Project Templates folder",
-                                           sample: .string("/tmp/lpm-1906-template.logicx")),
                 "repair_plan": .unconstrained("mode session_repair: the plan object plan_session_repair returned, checked against its digest"),
-            ], required: [["source", "template"], ["confirmed"], ["destination", "owned"]]),
+            ], required: [["source"], ["confirmed"], ["destination", "owned"], ["edits", "mode"]]),
             "project.inspect_session": .init(params: [
                 "snapshot_id": .unconstrained("a value that is not a string is read as no snapshot"),
                 "allow_ui_navigation": .enforced(.boolean, .bool(false)),

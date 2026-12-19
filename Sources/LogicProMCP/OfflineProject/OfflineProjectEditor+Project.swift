@@ -154,16 +154,15 @@ extension OfflineProjectEditor {
         case .edit:
             throw fail("mode edit is parsed by the edit list")
         case .saveAs:
-            guard params["template"] == nil, params["repair_plan"] == nil else { throw fail("save_as takes source and destination only") }
+            guard params["repair_plan"] == nil else { throw fail("save_as takes source and destination only") }
             guard let source = string("source") else { throw fail("save_as needs source: the closed project to copy") }
             return Request(source: source, destination: destination, owned: false, operations: [])
         case .new:
-            guard params["source"] == nil, params["repair_plan"] == nil else { throw fail("new takes template and destination only") }
-            guard let template = string("template") else { throw fail("new needs template: an absolute .logicx Logic saved, or a template name") }
+            guard params["repair_plan"] == nil else { throw fail("new takes source (the template) and destination only") }
+            guard let template = string("source") else { throw fail("new needs source: the template, an absolute .logicx Logic saved or a template name") }
             return Request(source: try resolveTemplate(template, folder: templateFolder), destination: destination,
                            owned: false, operations: [])
         case .sessionRepair:
-            guard params["template"] == nil else { throw fail("session_repair takes source, destination and repair_plan") }
             guard let source = string("source") else { throw fail("session_repair needs source: the closed project the plan was made for") }
             guard case .object(let plan)? = params["repair_plan"] else {
                 throw fail("session_repair needs repair_plan: the plan object plan_session_repair returned")

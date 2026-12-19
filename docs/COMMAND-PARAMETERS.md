@@ -128,7 +128,7 @@ Each command's accepted parameters and the registry's policy words for it. "Clos
 | `is_running` | none | none | closed | read_only | none | none | none | never_automatic | default_install |
 | `launch` | none | none | closed | mutating | l1 | none | readback_required | never_automatic | default_install |
 | `new` | none | none | closed | mutating | l1 | none | readback_required | never_automatic | default_install |
-| `offline_edit` | `confirmed`: boolean, `destination`, `edits`: array, `mode`, `owned`, `repair_plan`, `source`, `template` | `source` or `template`; `confirmed`; `destination` or `owned` | closed | mutating | l1 | none | readback_required | never_automatic | default_install |
+| `offline_edit` | `confirmed`: boolean, `destination`, `edits`: array, `mode`, `owned`, `repair_plan`, `source` | `source`; `confirmed`; `destination` or `owned`; `edits` or `mode` | closed | mutating | l1 | none | readback_required | never_automatic | default_install |
 | `offline_read` | `midi_destination`, `midi_region`, `path` | `path`; if `midi_destination`: `midi_region`; if `midi_region`: `midi_destination` | closed | read_only | none | none | none | never_automatic | default_install |
 | `open` | `confirmed`: boolean, `path`: scalar | `path` | closed | mutating | l2 | none | readback_required | never_automatic | default_install |
 | `organize_plan` | `overrides`, `snapshot_id`: string | `snapshot_id` | closed | read_only | none | none | none | never_automatic | default_install |
