@@ -289,7 +289,10 @@ struct PluginsDispatcher: OperationTraceDispatching {
                         return failure
                     }
                     let result: ChannelResult
-                    if parameterPlan, let changes = params["changes"]?.arrayValue {
+                    if parameterPlan, let changes = params["changes"]?.arrayValue,
+                       let osc = await Self.oscParameterPlan(changes: changes, readParams: readParams, router: router) {
+                        result = osc
+                    } else if parameterPlan, let changes = params["changes"]?.arrayValue {
                         result = await Self.parameterPlan(changes: changes, pluginID: plugin, readParams: readParams,
                             router: router, contextIsCurrent: {
                                 guard !Task.isCancelled, await targetRegistry.resolve(binding.reference) != nil,
