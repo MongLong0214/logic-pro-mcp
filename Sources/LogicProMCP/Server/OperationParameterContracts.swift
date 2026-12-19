@@ -610,6 +610,21 @@ extension OperationRegistry {
                 "snapshot_id": .enforced(.string, .string("snap_probe")),
                 "overrides": .unconstrained("checked by SessionOrganizePlanner.parseOverrides"),
             ], required: [["snapshot_id"]]),
+            // #1906 phase 3: OfflineProjectEditor.parse checks every edit and refuses before any write.
+            "project.offline_read": .init(params: [
+                "path": .unconstrained("an existing absolute .logicx path", sample: .string("/tmp/lpm-1906.logicx")),
+                "midi_region": .unconstrained("a unique MIDI region name to export; needs midi_destination", sample: .string("Beat A")),
+                "midi_destination": .unconstrained("a new absolute .mid path; needs midi_region", sample: .string("/tmp/lpm-1906.mid")),
+            ], required: [["path"]], dependentRequired: ["midi_region": ["midi_destination"], "midi_destination": ["midi_region"]]),
+            "project.offline_edit": .init(params: [
+                "confirmed": .enforced(.boolean, .bool(true)),
+                "source": .unconstrained("an existing absolute .logicx path saved by the current Logic", sample: .string("/tmp/lpm-1906.logicx")),
+                "destination": .unconstrained("a new absolute .logicx path the tool creates; omit only with owned: true",
+                                              sample: .string("/tmp/lpm-1906-edited.logicx")),
+                "owned": .unconstrained("true edits source in place after a backup; only a project an earlier offline_edit created",
+                                        sample: .bool(true)),
+                "edits": .enforced(.array, .array([.object(["field": .string("tempo"), "value": .int(120)])])),
+            ], required: [["source"], ["edits"], ["confirmed"], ["destination", "owned"]]),
             "project.inspect_session": .init(params: [
                 "snapshot_id": .unconstrained("a value that is not a string is read as no snapshot"),
                 "allow_ui_navigation": .enforced(.boolean, .bool(false)),
