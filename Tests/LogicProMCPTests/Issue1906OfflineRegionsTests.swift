@@ -349,6 +349,21 @@ struct Issue1906OfflineRegionsTests {
         #expect(withEmpty.regionEvents(try withEmpty.regionEntry("Blank")).count == 2)
     }
 
+    @Test("an SMF becomes a new region on a MIDI track: the donor cloned, length in whole bars, notes replaced")
+    func importNewRegion() throws {
+        var d = try Self.data()
+        let notes = try LogicProjectData.importedNotes(smf: Self.smf(ppq: 480, bpm: 90, [(0, 480, 60), (2400, 480, 64)])).notes
+        try d.importMIDIRegion(onTrackOf: "Bass", atTick: 345_600, notes: notes)
+        let r = try #require(d.regions().last)
+        #expect(r.name == "Bass" && r.start == 345_600 && r.length == 7680 && r.slot == 20)   // 5760 ticks -> 2 bars
+        #expect(d.regionEvents(r).map { $0["kind"] as? String } == ["controller", "note", "note"])
+        #expect(d.regionEvents(r).compactMap { $0["length"] as? Int } == [960, 960])
+        #expect(try d.regionEntry("#3").regionEventsCount(in: d) == 3)    // the donor is untouched
+        var e = try Self.data()
+        #expect(Self.refused { try e.importMIDIRegion(onTrackOf: "#1", atTick: 345_600, notes: notes) }?.contains("audio") == true)
+        #expect(Self.refused { try e.importMIDIRegion(onTrackOf: "Bass", atTick: 345_600, notes: []) } != nil)
+    }
+
     // MARK: - Markers
 
     @Test("a marker is created by cloning one Logic saved, on the lowest free text slot, on an exact tick")
@@ -726,4 +741,8 @@ struct Issue1906OfflineRegionsTests {
         let theirsA = try oracleFile(["wav", "\(n)", "80000", wavURL.path, media], from: apd.path)
         #expect(try check(oursA.bytes) == (try check(theirsA)))
     }
+}
+
+extension LogicProjectData.RegionEntry {
+    func regionEventsCount(in d: LogicProjectData) -> Int { d.regionEvents(self).count }
 }

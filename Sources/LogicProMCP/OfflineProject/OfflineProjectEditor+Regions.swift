@@ -886,5 +886,25 @@ extension LogicProjectData {
         }
         self = try reassembled(raws)
     }
+
+    /// A new MIDI region at `tick` holding `notes`, on the track of MIDI region `donor`: the donor
+    /// duplicated (`duplicateRegion`), its length set to the notes' span rounded up to whole bars
+    /// of 4/4, its notes replaced. The donor's controllers and program changes come along.
+    mutating func importMIDIRegion(onTrackOf donor: String, atTick tick: Int, notes: [ImportedNote]) throws {
+        guard !notes.isEmpty else { throw Failure.outOfRange("the import holds no notes") }
+        let before = Set(regions().map(\.slot))
+        var next = self
+        try next.duplicateRegion(donor, toTick: tick)
+        guard let copy = next.regions().first(where: { !before.contains($0.slot) }), let s = copy.sequence else {
+            throw Failure.outOfRange("the new region did not read back")
+        }
+        let bar = 4 * Regions.ppq
+        let span = notes.map { $0.tick + $0.length }.max() ?? bar
+        var word = [UInt8](repeating: 0, count: 4)
+        Self.put32(&word, 0, max(bar, (span + bar - 1) / bar * bar))
+        next.overwrite(at: next.nameEnd(s.header) + Regions.lengthAfterName, with: word)
+        try next.replaceNotes("#\(copy.index)", with: notes)
+        self = next
+    }
 }
 

@@ -27,6 +27,7 @@ enum OfflineProjectEditor {
         case tempoPoint(number: Int, bpm: Double)
         case tempoAdd(tick: Int, bpm: Double)
         case regionDuplicate(region: String, tick: Int)
+        case midiRegionImport(region: String, tick: Int, notes: [LogicProjectData.ImportedNote], sourceBPM: Double?)
         /// A WAV placed on the track of audio region `region`; `folder` is the edited bundle's
         /// `Media/Audio Files`, where the run copies the file.
         case audioImport(region: String, tick: Int, wav: String, folder: String)
@@ -51,6 +52,7 @@ enum OfflineProjectEditor {
             case let .tempoPoint(n, b): try data.setTempoPoint(n, bpm: b)
             case let .tempoAdd(t, b): try data.addTempo(atTick: t, bpm: b)
             case let .regionDuplicate(r, t): try data.duplicateRegion(r, toTick: t)
+            case let .midiRegionImport(r, t, n, _): try data.importMIDIRegion(onTrackOf: r, atTick: t, notes: n)
             case let .audioImport(r, t, w, f):
                 guard let raw = FileManager.default.contents(atPath: w) else { throw LogicProjectData.Failure.outOfRange("the WAV at \(w) could not be read") }
                 try data.importWAV(onTrackOf: r, atTick: t, name: URL(fileURLWithPath: w).lastPathComponent, wav: [UInt8](raw), folder: f)
@@ -146,6 +148,10 @@ enum OfflineProjectEditor {
                     throw fail("import_midi needs value: an existing absolute .mid path")
                 }
                 let imported = try LogicProjectData.importedNotes(smf: data)
+                if let t = e["tick"] as? Int {      // a new region at tick, on the named region's track
+                    return .midiRegionImport(region: try need(region, "region (a MIDI region on the target track)"), tick: t,
+                                             notes: imported.notes, sourceBPM: imported.bpm)
+                }
                 return .regionNotes(region: try need(region, "region (a unique name or #N)"), notes: imported.notes, sourceBPM: imported.bpm)
             case "tempo_point":
                 guard let n = e["point"] as? Int else { throw fail("tempo_point needs point: the 1-based tempo event number") }
@@ -290,7 +296,7 @@ enum OfflineProjectEditor {
             case let .regionQuantize(r, _), let .regionNotes(r, _, _):
                 touched.insert("region:\(try scratch.regionEntry(r).slot)")
             case .tempoPoint, .tempoAdd: touched.insert("tempo_map")
-            case .regionDuplicate, .audioImport:
+            case .regionDuplicate, .audioImport, .midiRegionImport:
                 var probe = scratch
                 try op.apply(to: &probe)
                 touched.formUnion(Set(state(probe).keys).subtracting(state(scratch).keys)); touched.insert("regions")
@@ -547,7 +553,12 @@ enum OfflineProjectEditor {
         ]
         // A MIDI import keeps its notes' bars and beats; a file tempo that differs is reported, not applied.
         let imports = request.operations.compactMap { op -> [String: Any]? in
-            guard case let .regionNotes(r, n, bpm) = op else { return nil }
+            let r: String, n: [LogicProjectData.ImportedNote], bpm: Double?
+            switch op {
+            case let .regionNotes(a, b, c): (r, n, bpm) = (a, b, c)
+            case let .midiRegionImport(a, _, b, c): (r, n, bpm) = (a, b, c)
+            default: return nil
+            }
             let project = (try? load(target))?.tempo()?.bpm
             return ["region": r, "notes": n.count, "file_bpm": bpm as Any? ?? NSNull(), "project_bpm": project as Any? ?? NSNull(),
                     "tempo_mismatch": bpm.flatMap { b in project.map { abs($0 - b) >= 0.01 } } ?? false]
