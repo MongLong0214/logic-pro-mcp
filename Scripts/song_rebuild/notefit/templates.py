@@ -14,6 +14,10 @@ from notefit.core import program_files
 from stock_trials import portion,RATE as SR
 HR=44100
 CAL={'C':1.,'R0':.01}   # parametric fallback: T60 seconds = C*release + R0
+def r0_setting(default=.005):
+    """Release-0 tail time R0 (s): NOTEFIT_R0, measured per build from its own Logic baseline by notefit/calib_r0.py."""
+    import os
+    v=os.environ.get('NOTEFIT_R0');return float(v) if v else default
 ENV={}                  # per quantised Logic release value (s): (k,p) with env dB(t) = -k*(t/release)**p (fitted to Logic bounces)
 def env_db(t,release):
     if release in ENV:k,p=ENV[release];return -k*(t/release)**p

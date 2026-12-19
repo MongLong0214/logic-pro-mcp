@@ -22,6 +22,93 @@ class TestRoundTrip(unittest.TestCase):
             (1, "drums", "Drums", "", self.drums)
         ], ((0, "Intro"), (7680, "Ending")))
 
+    def test_regularize_keeps_the_full_length_region_anchors(self):
+        from Scripts.score_rebuild import refine
+        anchors = ((0, 11, 127), (self.clock.end - 2, 11, 127))
+        for line in self.score.lines:
+            self.assertEqual(line.cc, anchors)
+            self.assertEqual(refine.regularize(self.clock, line).cc, anchors)
+
+    def test_host_import_starts_every_music_track_at_tick_zero(self):
+        from Scripts.score_rebuild import refine
+        from dataclasses import replace
+        score = replace(self.score, lines=tuple(refine.regularize(self.clock, l) for l in self.score.lines))
+        doc = mido.MidiFile(file=io.BytesIO(midi.host_import(score)))
+        regions = {l.region for l in score.lines}
+        music = [t for t in doc.tracks if any(m.type == "track_name" and m.name in regions for m in t)]
+        self.assertEqual(len(music), len(regions))
+        for track in music:
+            self.assertTrue(any(m.time == 0 and not m.is_meta for m in track) or
+                            next(m for m in track if not m.is_meta).time == 0, track.name)
+
+    def test_track_render_may_end_within_the_bounce_tolerance(self):
+        from Scripts.score_rebuild.qualification import shared_frames
+        clock = beat.Clock.make([834386] * 69)  # 67e74358: 69 tempi, Logic bounce 30 frames short of 226.4 s
+        self.assertEqual(shared_frames(226.4, 44100, 9984210, clock), 9984210)
+        self.assertEqual(shared_frames(226.4, 44100, 9990000, clock), 9984240)
+        with self.assertRaises(Refuse):
+            shared_frames(226.4, 44100, 9984240 - 139, clock)
+
+    def test_edit_study_keys_are_ones_the_bank_voices(self):
+        from dataclasses import replace
+        from Scripts.score_rebuild import dynamics, probe
+        from Scripts.score_rebuild.voices import RATE, hz
+        rows = tuple((i * 480, i * 480 + 240, k, 90) for i, k in enumerate([38] * 5 + [50] * 3 + [54] * 2))
+        line = arrange.Line(0, "guitar", "guitar", "Guitar", "", "", 0, rows, ())
+        bank = dynamics.editing_bank(line)
+        self.assertIsNone(probe.choose(line, probe.voiced(bank)))
+        # A zone recorded without its fundamental (only the octave partial) cannot pass the study's pitch rule.
+        hollow = []
+        for z in bank:
+            if z.low <= 38 <= z.high:
+                t = np.arange(len(z.wave)) / RATE
+                tone = .2 * np.sin(2 * np.pi * 2 * hz(z.root) * t)
+                z = replace(z, wave=np.column_stack([tone, tone]).astype("f"))
+            hollow.append(z)
+        ok = probe.voiced(hollow)
+        self.assertFalse(ok(38))
+        pick = probe.choose(line, ok)
+        self.assertEqual(pick[0], 50)
+        self.assertTrue(all(ok(k) for k in (pick[0], pick[0] + 12, pick[1], pick[0] + 4)))
+        score = replace(self.score, lines=(line,))
+        _, plan = probe.design(score, picks={"Guitar": pick})
+        self.assertEqual(plan[0]["pitches"], [50, 62, pick[1], 54])
+        self.assertEqual(probe.design(score)[1][0]["pitches"][0], 38)
+
+    def test_as_is_notes_reuse_the_banks_they_were_fitted_on(self):
+        import os
+        from unittest import mock
+        from Scripts.score_rebuild import runner
+        lines = self.score.lines
+        with tempfile.TemporaryDirectory() as d, mock.patch.dict(os.environ, LPM_MIDI_ASIS="1", LPM_MIDI_BANKS=d):
+            with self.assertRaises(Refuse):
+                runner.source_banks(lines)
+            for line in lines:
+                bank, mapping = runner.program_files(Path(d) / "Draft", line)
+                bank.mkdir(parents=True); mapping.parent.mkdir(parents=True, exist_ok=True); mapping.write_text("{}")
+            self.assertEqual(runner.source_banks(lines)[lines[0].name], runner.program_files(Path(d) / "Draft", lines[0]))
+            os.environ["LPM_MIDI_ASIS"] = "0"
+            self.assertIsNone(runner.source_banks(lines))
+
+    def test_fader_labels_above_and_below_unity_are_read_with_their_sign(self):
+        from Scripts.score_rebuild import exchange
+        self.assertTrue(exchange.level_agrees((175.0, "+0.4 dB")))
+        self.assertTrue(exchange.level_agrees((171.0, "-0.4 dB")))
+        self.assertFalse(exchange.level_agrees((175.0, "-0.4 dB")))
+        self.assertFalse(exchange.level_agrees((175.0, "0.4")))
+        self.assertIsNone(exchange.level_label("+0.4"))
+
+    def test_note_writes_to_the_running_session_journal(self):
+        import json
+        from types import SimpleNamespace
+        from Scripts.score_rebuild import logic
+        with tempfile.TemporaryDirectory() as d:
+            s = SimpleNamespace(root=Path(d)); s.log = lambda e, p: logic.Session.log(s, e, p)
+            s.log("initial", {}); logic.note("inspector deviation", "Bass Line", (175.0, "+0.4 dB"))
+            rows = [json.loads(x) for x in (Path(d) / "session.jsonl").read_text().splitlines()]
+            self.assertEqual(rows[-1]["event"], "note"); self.assertEqual(rows[-1]["payload"][0], "inspector deviation")
+        logic._JOURNAL.clear()
+
     def test_load_patch_accepts_a_non_ascii_workspace(self):
         from Scripts.score_rebuild import instruments
         from Scripts.score_rebuild.dynamics import Zone
