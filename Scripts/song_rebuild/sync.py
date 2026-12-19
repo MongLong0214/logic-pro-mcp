@@ -39,6 +39,7 @@ FILES = [
     ('pipeline', 'stage_level.py', 'stage_level.py', []),
     ('pipeline', 'stage_score.py', 'stage_score.py', []),
     ('pipeline', 'stage_midi.py', 'stage_midi.py', []),
+    ('pipeline', 'basic_pitch_notes.py', 'basic_pitch_notes.py', []),
     ('pipeline', 'd11.py', 'd11.py', []),
     ('pipeline', 'live_fx.py', 'live_fx.py', []),
     ('pipeline', 'lane_wait.py', 'lane_wait.py', []),
@@ -64,9 +65,11 @@ FILES = [
     ('pipeline', 'notefit/templates.py', 'notefit/templates.py', []),
     ('pipeline', 'notefit/limiter.py', 'notefit/limiter.py', []),
     ('pipeline', 'notefit/template_request.py', 'notefit/template_request.py', []),
+    ('pipeline', 'notefit/calib_r0.py', 'notefit/calib_r0.py', []),
     ('pipeline', 'notefit/test_core.py', 'notefit/test_core.py', []),
     ('scorer', 'dv11.py', 'dv11.py', []),
     ('norms', 'norms.json', 'norms/norms.json', []),
+    ('norms', 'physical_ranges.json', 'norms/physical_ranges.json', []),
     ('norms', 'check_midi.py', 'norms/check_midi.py', [
         (r'\| [A-Z_]+ A\.5; CC numbers', '| editable-MIDI rule: only these controllers; CC numbers')]),
 ]
