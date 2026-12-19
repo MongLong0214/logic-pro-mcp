@@ -152,6 +152,10 @@ actor AccessibilityChannel: Channel {
         let activateLogicPro: @Sendable () -> Bool
         /// The Library panel's mouse runtime; nil = inert (no clicks). Production passes it.
         let libraryRuntime: LibraryAccessor.Runtime?
+        /// Menu actuators for plug-in insert; nil = inert. Production passes them.
+        let menuActuators: MenuClickActuators?
+        /// The front-document path read for the verified plug-in gates; nil = reads nothing.
+        let frontDocumentPath: FrontDocumentPathProvider?
         let scanLibraryDisk: @Sendable () throws -> LibraryRoot
         /// Replaces the live Library tree probe (AX reads, focus, clicks, settle
         /// waits) for `library.scan_all {mode:ax}`; nil = production probe.
@@ -204,6 +208,8 @@ actor AccessibilityChannel: Channel {
             // must never activate the real app.
             activateLogicPro: @escaping @Sendable () -> Bool = { true },
             libraryRuntime: LibraryAccessor.Runtime? = nil,
+            menuActuators: MenuClickActuators? = nil,
+            frontDocumentPath: FrontDocumentPathProvider? = nil,
             scanLibraryDisk: @escaping @Sendable () throws -> LibraryRoot = {
                 try LibraryDiskScanner.scan()
             },
@@ -243,6 +249,8 @@ actor AccessibilityChannel: Channel {
             self.canPostEvents = canPostEvents
             self.activateLogicPro = activateLogicPro
             self.libraryRuntime = libraryRuntime
+            self.menuActuators = menuActuators
+            self.frontDocumentPath = frontDocumentPath
             self.scanLibraryDisk = scanLibraryDisk
             self.libraryTreeProbe = libraryTreeProbe
             self.logicRuntime = logicRuntime
@@ -270,6 +278,8 @@ actor AccessibilityChannel: Channel {
             },
             libraryTreeProbe: (@Sendable (AXLogicProElements.Runtime) -> TreeProbe)? = nil,
             libraryRuntime: LibraryAccessor.Runtime? = nil,
+            menuActuators: MenuClickActuators? = nil,
+            frontDocumentPath: FrontDocumentPathProvider? = nil,
             runTempoFallback: @escaping @Sendable (String) -> Bool = { tempo in
                 AccessibilityChannel.runTempoFallbackScript(tempo: tempo)
             }
@@ -363,6 +373,8 @@ actor AccessibilityChannel: Channel {
                 canPostEvents: canPostEvents,
                 activateLogicPro: processRuntime.activateLogicPro,
                 libraryRuntime: libraryRuntime,
+                menuActuators: menuActuators,
+                frontDocumentPath: frontDocumentPath,
                 scanLibraryDisk: scanLibraryDisk,
                 libraryTreeProbe: libraryTreeProbe,
                 logicRuntime: logicRuntime,
@@ -370,7 +382,9 @@ actor AccessibilityChannel: Channel {
             )
         }
 
-        static let production = Runtime.axBacked(observationMouseRuntime: .production, libraryRuntime: .production)
+        static let production = Runtime.axBacked(observationMouseRuntime: .production, libraryRuntime: .production,
+                                                  menuActuators: .production,
+                                                  frontDocumentPath: liveFrontDocumentPath)
     }
 
     /// #1565: what holds this actor now and what held it recently (`AXActorOccupancy`).
@@ -2565,11 +2579,15 @@ actor AccessibilityChannel: Channel {
         case "plugin.get_channel_eq_state_verified":
             return await AccessibilityChannel.defaultGetChannelEQStateVerified(params: params, runtime: runtime.logicRuntime)
         case "plugin.set_param_verified":
-            return await AccessibilityChannel.defaultSetParamVerified(params: params, runtime: runtime.logicRuntime)
+            return await AccessibilityChannel.defaultSetParamVerified(
+                params: params, runtime: runtime.logicRuntime, frontDocumentPath: runtime.frontDocumentPath ?? { nil })
         case "plugin.set_eq_band_verified":
-            return await AccessibilityChannel.defaultSetEQBandVerified(params: params, runtime: runtime.logicRuntime)
+            return await AccessibilityChannel.defaultSetEQBandVerified(
+                params: params, runtime: runtime.logicRuntime, frontDocumentPath: runtime.frontDocumentPath ?? { nil })
         case "plugin.insert_verified":
-            return await AccessibilityChannel.defaultInsertVerified(params: params, runtime: runtime.logicRuntime)
+            return await AccessibilityChannel.defaultInsertVerified(
+                params: params, runtime: runtime.logicRuntime,
+                frontDocumentPath: runtime.frontDocumentPath ?? { nil }, menuActuators: runtime.menuActuators ?? .inert)
         case "plugin.set_bypass_verified":
             return await AccessibilityChannel.insertBypassVerified(params: params, runtime: runtime.logicRuntime)
 
