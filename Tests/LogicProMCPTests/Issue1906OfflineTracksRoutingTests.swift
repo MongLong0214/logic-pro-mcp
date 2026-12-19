@@ -9,7 +9,7 @@ import Testing
 struct Issue1906OfflineTracksRoutingTests {
     typealias Base = Issue1906OfflineEditorTests
 
-    static let trackFields = ["track_create", "track_duplicate", "track_delete", "track_sort", "track_stack",
+    static let trackFields = ["track_create", "track_duplicate", "track_delete", "track_stack",
                               "plugin_remove", "plugin_replace", "plugin_insert", "instrument", "midi_effect"]
     static let routingFields: [String] = []
 
@@ -92,10 +92,10 @@ struct Issue1906OfflineTracksRoutingTests {
     @Test("Logic not running, untitled front document, several documents open: the same refusal, Logic untouched")
     func logicStates() async throws {
         let none = Base.FakeLogic()                       // not running: no documents
-        try await expectRefused([Self.edit("track_sort")], field: "track_sort", logic: none)
+        try await expectRefused([Self.edit("track_stack")], field: "track_stack", logic: none)
         let untitled = Base.FakeLogic()
         untitled.front = "Untitled"
-        try await expectRefused([Self.edit("track_sort")], field: "track_sort", logic: untitled)
+        try await expectRefused([Self.edit("track_stack")], field: "track_stack", logic: untitled)
         let many = Base.FakeLogic()                       // two instances / windows
         many.open = ["/Users/someone/A.logicx", "/Users/someone/B.logicx"]
         try await expectRefused([Self.edit("track_stack")], field: "track_stack", logic: many)
