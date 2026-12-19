@@ -150,6 +150,12 @@ struct Issue1906OfflineRegionsTests {
         do { try body(); return nil } catch { return "\(error)" }
     }
 
+    /// The refusal's text; the test fails when `body` does not throw.
+    static func refusal(_ body: () throws -> Void) throws -> String {
+        let text = refused(body)
+        return try #require(text)
+    }
+
     // MARK: - Reading
 
     @Test("every region is listed in container order, audio as read-only facts, aliases and key events marked")
@@ -167,7 +173,8 @@ struct Issue1906OfflineRegionsTests {
         #expect(events.map { $0["tick"] as? Int } == [115_200, 115_200, 118_800])
         let snap = OfflineProjectEditor.snapshot(d)
         let listed = try #require(snap["regions"] as? [[String: Any]])
-        #expect(listed.count == 6 && listed[0]["editable"] as? Bool == false && listed[1]["editable"] as? Bool == true)
+        let firstEditable = try #require(listed[0]["editable"] as? Bool), secondEditable = try #require(listed[1]["editable"] as? Bool)
+        #expect(listed.count == 6 && !firstEditable && secondEditable)
         #expect((listed[1]["events"] as? [[String: Any]])?.count == 4 && listed[0]["events"] == nil)
     }
 
@@ -176,7 +183,7 @@ struct Issue1906OfflineRegionsTests {
         let d = try Self.data()
         #expect(try d.regionEntry("#2").name == "Lead")
         #expect(try d.regionEntry("Bass").slot == 44)
-        #expect(Self.refused { _ = try d.regionEntry("Loop") }?.contains("2 regions are named Loop") == true)
+        #expect(try Self.refusal { _ = try d.regionEntry("Loop") }.contains("2 regions are named Loop"))
         #expect(Self.refused { _ = try d.regionEntry("#9") } != nil)
         #expect(Self.refused { _ = try d.regionEntry("Nope") } != nil)
     }
@@ -201,8 +208,8 @@ struct Issue1906OfflineRegionsTests {
     @Test("audio regions, aliases, key-event regions and moves before bar 1 are refused")
     func moveRefusals() throws {
         var d = try Self.data()
-        #expect(Self.refused { try d.moveRegion("#4", toTick: 400_000) }?.contains("alias") == true)
-        #expect(Self.refused { try d.moveRegion("Drummer", toTick: 400_000) }?.contains("key signature") == true)
+        #expect(try Self.refusal { try d.moveRegion("#4", toTick: 400_000) }.contains("alias"))
+        #expect(try Self.refusal { try d.moveRegion("Drummer", toTick: 400_000) }.contains("key signature"))
         #expect(Self.refused { try d.moveRegion("Lead", toTick: 38399) } != nil)
         #expect(d.bytes == Self.projectBytes())
     }
@@ -214,7 +221,7 @@ struct Issue1906OfflineRegionsTests {
         let r = d.regions()
         #expect(r.map(\.kind) == [.midi, .midi, .midi, .midi, .audio, .midi])
         #expect(r[4].start == 200_000)
-        #expect(Self.refused { try d.renameRegion("#5", to: "Kick") }?.contains("audio") == true)
+        #expect(try Self.refusal { try d.renameRegion("#5", to: "Kick") }.contains("audio"))
     }
 
     @Test("a duplicate clones the region's own blocks on a free slot and sequence id and registers the slot")
@@ -244,12 +251,12 @@ struct Issue1906OfflineRegionsTests {
     @Test("a duplicate refuses audio, alias and key-event regions and a start before bar 1")
     func duplicateRefusals() throws {
         var d = try Self.data()
-        #expect(Self.refused { try d.duplicateRegion("#1", toTick: 400_000) }?.contains("audio") == true)
-        #expect(Self.refused { try d.duplicateRegion("#4", toTick: 400_000) }?.contains("alias") == true)
-        #expect(Self.refused { try d.duplicateRegion("Drummer", toTick: 400_000) }?.contains("key signature") == true)
+        #expect(try Self.refusal { try d.duplicateRegion("#1", toTick: 400_000) }.contains("audio"))
+        #expect(try Self.refusal { try d.duplicateRegion("#4", toTick: 400_000) }.contains("alias"))
+        #expect(try Self.refusal { try d.duplicateRegion("Drummer", toTick: 400_000) }.contains("key signature"))
         #expect(Self.refused { try d.duplicateRegion("Lead", toTick: 100) } != nil)
         var noRegistry = try Self.data(Self.projectBytes(registryTop: 0))
-        #expect(Self.refused { try noRegistry.duplicateRegion("Lead", toTick: 400_000) }?.contains("registry") == true)
+        #expect(try Self.refusal { try noRegistry.duplicateRegion("Lead", toTick: 400_000) }.contains("registry"))
     }
 
     @Test("a rename rewrites the padded name, including a Korean one; others stay")
@@ -264,7 +271,7 @@ struct Issue1906OfflineRegionsTests {
         }
         var d = try Self.data()
         #expect(Self.refused { try d.renameRegion("Lead", to: "") } != nil)
-        #expect(Self.refused { try d.renameRegion("#1", to: "Kick") }?.contains("audio") == true)
+        #expect(try Self.refusal { try d.renameRegion("#1", to: "Kick") }.contains("audio"))
     }
 
     @Test("quantize snaps notes to the project grid, ties to the later line, keeps lengths and Logic's order")
@@ -293,11 +300,11 @@ struct Issue1906OfflineRegionsTests {
     @Test("quantize refuses a note it would move out of the region, and alias, audio and key-event regions")
     func quantizeRefusals() throws {
         var d = try Self.data(Self.projectBytes(regions: [Region(name: "Edge", slot: 40, start: 76800, length: 3840, events: Self.note(38400 + 3700, 60))]))
-        #expect(Self.refused { try d.quantizeRegion("Edge", grid: 960) }?.contains("out of the region") == true)
+        #expect(try Self.refusal { try d.quantizeRegion("Edge", grid: 960) }.contains("out of the region"))
         var full = try Self.data()
-        #expect(Self.refused { try full.quantizeRegion("#4", grid: 240) }?.contains("alias") == true)
-        #expect(Self.refused { try full.quantizeRegion("#1", grid: 240) }?.contains("audio") == true)
-        #expect(Self.refused { try full.quantizeRegion("Drummer", grid: 240) }?.contains("key signature") == true)
+        #expect(try Self.refusal { try full.quantizeRegion("#4", grid: 240) }.contains("alias"))
+        #expect(try Self.refusal { try full.quantizeRegion("#1", grid: 240) }.contains("audio"))
+        #expect(try Self.refusal { try full.quantizeRegion("Drummer", grid: 240) }.contains("key signature"))
         #expect(Self.refused { try full.quantizeRegion("Lead", grid: 0) } != nil)
     }
 
@@ -346,9 +353,9 @@ struct Issue1906OfflineRegionsTests {
     func importRefusals() throws {
         var d = try Self.data()
         let late = [LogicProjectData.ImportedNote(tick: 3840, length: 10, pitch: 60, velocity: 90, channel: 1)]
-        #expect(Self.refused { try d.replaceNotes("Bass", with: late) }?.contains("outside region") == true)
+        #expect(try Self.refusal { try d.replaceNotes("Bass", with: late) }.contains("outside region"))
         let ok = [LogicProjectData.ImportedNote(tick: 0, length: 10, pitch: 60, velocity: 90, channel: 1)]
-        #expect(Self.refused { try d.replaceNotes("#1", with: ok) }?.contains("audio") == true)
+        #expect(try Self.refusal { try d.replaceNotes("#1", with: ok) }.contains("audio"))
         var withEmpty = try Self.data(Self.projectBytes(regions: [Self.lead, Region(name: "Blank", slot: 44, start: 115_200, length: 3840,
                                                                                 events: Self.controller(38400, 1, 0))]))
         try withEmpty.replaceNotes("Blank", with: ok)    // a region holding any event takes notes
@@ -366,7 +373,7 @@ struct Issue1906OfflineRegionsTests {
         #expect(d.regionEvents(r).compactMap { $0["length"] as? Int } == [960, 960])
         #expect(try d.regionEntry("#3").regionEventsCount(in: d) == 3)    // the donor is untouched
         var e = try Self.data()
-        #expect(Self.refused { try e.importMIDIRegion(onTrackOf: "#1", atTick: 345_600, notes: notes) }?.contains("audio") == true)
+        #expect(try Self.refusal { try e.importMIDIRegion(onTrackOf: "#1", atTick: 345_600, notes: notes) }.contains("audio"))
         #expect(Self.refused { try e.importMIDIRegion(onTrackOf: "Bass", atTick: 345_600, notes: []) } != nil)
     }
 
@@ -382,7 +389,7 @@ struct Issue1906OfflineRegionsTests {
         // On a boundary another marker already holds (a cycle edge at bar 4): both kept, the new one after.
         try d.createMarker(named: "Verse", atTick: 153_600)
         #expect(d.markers().map(\.name) == ["Intro", "Bridge", "Verse", "Verse"])
-        #expect(Self.refused { _ = try d.marker("Verse") }?.contains("2 markers") == true)
+        #expect(try Self.refusal { _ = try d.marker("Verse") }.contains("2 markers"))
         #expect(try d.marker("#4").textSlot == 4)
         try d.createMarker(named: "브리지", atTick: 192_000)
         #expect(d.markers().last?.name == "브리지")
@@ -391,7 +398,7 @@ struct Issue1906OfflineRegionsTests {
     @Test("marker create is refused without a Logic-saved marker to clone, or for a bad name or tick")
     func createMarkerRefusals() throws {
         var none = try Self.data(Self.projectBytes(markers: []))
-        #expect(Self.refused { try none.createMarker(named: "A", atTick: 38400) }?.contains("no marker Logic saved") == true)
+        #expect(try Self.refusal { try none.createMarker(named: "A", atTick: 38400) }.contains("no marker Logic saved"))
         var d = try Self.data()
         #expect(Self.refused { try d.createMarker(named: "", atTick: 38400) } != nil)
         #expect(Self.refused { try d.createMarker(named: "A", atTick: -1) } != nil)
@@ -423,7 +430,7 @@ struct Issue1906OfflineRegionsTests {
     @Test("a drawn curve whose time words do not fit the model is refused; an added point gets its time word")
     func tempoMapCurveAndAdd() throws {
         var curve = try Self.data(Self.projectBytes(tempos: [(38400, 120), (76800, 90)], timeWords: [7_200_000, 7_200_000 + 4321]))
-        #expect(Self.refused { try curve.setTempoPoint(1, bpm: 100) }?.contains("drawn curve") == true)
+        #expect(try Self.refusal { try curve.setTempoPoint(1, bpm: 100) }.contains("drawn curve"))
         try curve.setTempoPoint(2, bpm: 95)      // the last point needs no later word
         var d = try Self.data()
         try d.addTempo(atTick: 76800, bpm: 90)
@@ -431,7 +438,7 @@ struct Issue1906OfflineRegionsTests {
         let tempoRecord = try #require(d.tempoTrack()?.0)
         let added = try #require(d.events(of: tempoRecord).filter { $0.type == 0x60 }.last)
         #expect(LogicProjectData.u32(d.bytes, added.lines[0] + 8) == 7_200_000 + 40000)   // 38,400 ticks = 40 beats at 120 = 20 s
-        #expect(Self.refused { try d.addTempo(atTick: 76800, bpm: 100) }?.contains("already") == true)
+        #expect(try Self.refusal { try d.addTempo(atTick: 76800, bpm: 100) }.contains("already"))
         #expect(Self.refused { try d.addTempo(atTick: 100, bpm: 100) } != nil)
     }
 
@@ -457,7 +464,8 @@ struct Issue1906OfflineRegionsTests {
         // #4 is an alias: refused before any write.
         let logic = Base.FakeLogic()
         let refused = await OfflineProjectEditor.run(req, session: logic.session())
-        #expect(!refused.success && refused.json["write_attempted"] as? Bool == false && refused.json["state"] as? String == "C")
+        let refusedAttempt = try #require(refused.json["write_attempted"] as? Bool)
+        #expect(!refused.success && !refusedAttempt && refused.json["state"] as? String == "C")
         let good = try OfflineProjectEditor.parse(["source": src.path, "destination": dir.appendingPathComponent("F.logicx").path, "edits": [
             ["field": "region_tick", "region": "Lead", "value": 249_600],
             ["field": "region_name", "region": "Bass", "value": "Low"],
@@ -468,9 +476,11 @@ struct Issue1906OfflineRegionsTests {
         ]])
         let out = await OfflineProjectEditor.run(good, session: logic.session())
         #expect(out.success, "\(out.json)")
-        #expect(out.json["state"] as? String == "A" && out.json["verified"] as? Bool == true)
+        let goodVerified = try #require(out.json["verified"] as? Bool)
+        #expect(out.json["state"] as? String == "A" && goodVerified)
         let imports = try #require(out.json["imports"] as? [[String: Any]])
-        #expect(imports.first?["tempo_mismatch"] as? Bool == true)
+        let mismatch = try #require(imports.first?["tempo_mismatch"] as? Bool)
+        #expect(mismatch)
         let edited = try OfflineProjectEditor.load(dir.appendingPathComponent("F.logicx"))
         #expect(try edited.regionEntry("Lead").start == 249_600 && edited.markers().count == 3 && edited.tempoEvents().count == 2)
     }
@@ -488,7 +498,8 @@ struct Issue1906OfflineRegionsTests {
         let out = await OfflineProjectEditor.run(request(src, dir.appendingPathComponent("E.logicx"), [.regionMove(region: "Lead", tick: 300_000)]),
                                                  session: logic.session())
         #expect(!out.success && out.json["error"] as? String == "readback_mismatch")
-        #expect(out.json["verified"] as? Bool == false && out.json["state"] as? String == "C")
+        let mismatchVerified = try #require(out.json["verified"] as? Bool)
+        #expect(!mismatchVerified && out.json["state"] as? String == "C")
     }
 
     @Test("with Logic holding a document, in another file format, or Logic's open state unreadable, nothing is written")
@@ -500,7 +511,8 @@ struct Issue1906OfflineRegionsTests {
         let busy = Base.FakeLogic()
         busy.open = ["/Users/x/A.logicx", "/Users/x/B.logicx"]
         let a = await OfflineProjectEditor.run(request(src, dir.appendingPathComponent("A.logicx"), ops), session: busy.session())
-        #expect(!a.success && a.json["write_attempted"] as? Bool == false && a.json["open_document_count"] as? Int == 2)
+        let busyAttempt = try #require(a.json["write_attempted"] as? Bool)
+        #expect(!a.success && !busyAttempt && a.json["open_document_count"] as? Int == 2)
         // Logic not running: no documents, the edit proceeds to the round trips.
         let idle = Base.FakeLogic()
         let b = await OfflineProjectEditor.run(request(src, dir.appendingPathComponent("B.logicx"), ops), session: idle.session())
@@ -508,7 +520,8 @@ struct Issue1906OfflineRegionsTests {
         // Another file format (an older Logic): refused before writing.
         let old = try Base.makeProject(in: dir, name: "Old", bytes: Self.projectBytes(format: 2513))
         let c = await OfflineProjectEditor.run(request(old, dir.appendingPathComponent("C.logicx"), ops), session: idle.session())
-        #expect(!c.success && (c.json["hint"] as? String)?.contains("2513") == true)
+        let oldHint = try #require(c.json["hint"] as? String)
+        #expect(!c.success && oldHint.contains("2513"))
         // An unsaved/untitled project has no .logicx on disk.
         let d = await OfflineProjectEditor.run(request(dir.appendingPathComponent("Untitled.logicx"), dir.appendingPathComponent("D.logicx"), ops),
                                                session: idle.session())
@@ -630,12 +643,12 @@ struct Issue1906OfflineRegionsTests {
     @Test("a WAV import refuses another sample rate, a repeated file name, a MIDI track and an unmeasured layout")
     func importWAVRefusals() throws {
         var d = try Self.data(Self.audioProjectBytes())
-        #expect(Self.refused { try d.importWAV(onTrackOf: "#1", atTick: 80000, name: "x.wav", wav: Self.wav(rate: 48000), folder: "/m") }?.contains("Hz") == true)
-        #expect(Self.refused { try d.importWAV(onTrackOf: "#1", atTick: 80000, name: "tone.wav", wav: Self.wav(), folder: "/m") }?.contains("already holds") == true)
-        #expect(Self.refused { try d.importWAV(onTrackOf: "Lead", atTick: 80000, name: "x.wav", wav: Self.wav(), folder: "/m") }?.contains("not an audio region") == true)
+        #expect(try Self.refusal { try d.importWAV(onTrackOf: "#1", atTick: 80000, name: "x.wav", wav: Self.wav(rate: 48000), folder: "/m") }.contains("Hz"))
+        #expect(try Self.refusal { try d.importWAV(onTrackOf: "#1", atTick: 80000, name: "tone.wav", wav: Self.wav(), folder: "/m") }.contains("already holds"))
+        #expect(try Self.refusal { try d.importWAV(onTrackOf: "Lead", atTick: 80000, name: "x.wav", wav: Self.wav(), folder: "/m") }.contains("not an audio region"))
         #expect(Self.refused { try d.importWAV(onTrackOf: "#1", atTick: 80000, name: "x.wav", wav: Array("nope".utf8), folder: "/m") } != nil)
         var plain = try Self.data()      // its audio entry has no file records: no Logic-saved block to clone
-        #expect(Self.refused { try plain.importWAV(onTrackOf: "#1", atTick: 80000, name: "x.wav", wav: Self.wav(), folder: "/m") }?.contains("layout") == true)
+        #expect(try Self.refusal { try plain.importWAV(onTrackOf: "#1", atTick: 80000, name: "x.wav", wav: Self.wav(), folder: "/m") }.contains("layout"))
     }
 
     @Test("a WAV import through the editor copies the file into the edited bundle and verifies")
