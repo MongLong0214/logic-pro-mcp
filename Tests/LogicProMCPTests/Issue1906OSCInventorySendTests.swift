@@ -163,15 +163,19 @@ struct Issue1906OSCInventorySendTests {
         #expect(json["state"] as? String == "A")
         #expect(json["plugins_source"] as? String == "osc")
         #expect(json["track_name"] as? String == "Bass")
-        #expect(json["complete"] as? Bool == true)
+        let flag1 = try #require(json["complete"] as? Bool)
+        #expect(flag1)
         #expect(json["project_file_path"] as? String == projectPath)
         let plugins = try #require(json["plugins"] as? [[String: Any]])
         #expect(plugins.count == 12)
         #expect(plugins[0]["name"] as? String == "Channel EQ")
-        #expect(plugins[0]["bypassed"] as? Bool == false)
+        let flag2 = try #require(plugins[0]["bypassed"] as? Bool)
+        #expect(!flag2)
         #expect(plugins[1]["name"] as? String == "Compressor")
-        #expect(plugins[1]["bypassed"] as? Bool == true)
-        #expect(plugins[2]["occupied"] as? Bool == false)
+        let flag3 = try #require(plugins[1]["bypassed"] as? Bool)
+        #expect(flag3)
+        let flag4 = try #require(plugins[2]["occupied"] as? Bool)
+        #expect(!flag4)
         #expect(plugins[2]["read_status"] as? String == "empty")
         #expect(await fake.selectedTrack() == 0, "a read leaves the selection where it found it")
     }
@@ -206,7 +210,7 @@ struct Issue1906OSCInventorySendTests {
 
     @Test("Logic not running, two Logic processes, or a Logic that is not 13.x: refused before anything is sent",
           arguments: [(0, nil as String?), (2, nil), (1, "12.3.1"), (1, nil)])
-    func versionAndInstanceGate(_ count: Int, _ version: String?) async {
+    func versionAndInstanceGate(_ count: Int, _ version: String?) async throws {
         for (operation, params) in [("plugin.get_inventory", ["track": "0"]),
                                     ("mixer.set_send_level_verified", sendParams(ordinal: 0, level: "-6"))] {
             let fake = FakeSendSurface(tracks: ["Bass"], selected: 0, inserts: [["Compressor"]], sends: [["Bus 1"]])
@@ -215,7 +219,8 @@ struct Issue1906OSCInventorySendTests {
             let json = envelope(result)
             #expect(json["state"] as? String == "C", "\(operation) \(count) \(version ?? "nil")")
             #expect(json["error"] as? String == "surface_not_applicable")
-            #expect(json["write_attempted"] as? Bool == false)
+            let flag5 = try #require(json["write_attempted"] as? Bool)
+            #expect(!flag5)
             #expect(await fake.sent.isEmpty, "\(operation): nothing may be sent")
         }
     }
@@ -268,7 +273,7 @@ struct Issue1906OSCInventorySendTests {
     }
 
     @Test("a display that never follows the write is a readback failure, never State A")
-    func sendLevelReadbackMismatch() async {
+    func sendLevelReadbackMismatch() async throws {
         // Two tracks: re-proving an already selected track steps away and back.
         let fake = FakeSendSurface(tracks: ["Bass", "Keys"], selected: 0, inserts: [[], []], sends: [["Bus 1"], []])
         let channel = makeChannel(fake, strip: ("Bass", [:]))
@@ -280,7 +285,8 @@ struct Issue1906OSCInventorySendTests {
         #expect(!result.isSuccess)
         #expect(json["state"] as? String == "C")
         #expect(json["error"] as? String == "readback_mismatch")
-        #expect(json["write_attempted"] as? Bool == true)
+        let flag6 = try #require(json["write_attempted"] as? Bool)
+        #expect(flag6)
     }
 
     @Test("send levels parse dB numbers and -∞; anything else is not a level")
@@ -310,10 +316,13 @@ struct Issue1906OSCInventorySendTests {
         let snapshot = OSCChannel.echoSnapshot(values, maxAgeMs: 5_000, now: now)
         let transport = try #require(snapshot["transport"] as? [String: Any])
         let playing = try #require(transport["playing"] as? [String: Any])
-        #expect(playing["value"] as? Bool == true)
-        #expect(playing["stale"] as? Bool == false)
+        let flag7 = try #require(playing["value"] as? Bool)
+        #expect(flag7)
+        let flag8 = try #require(playing["stale"] as? Bool)
+        #expect(!flag8)
         let bar = try #require(transport["bar"] as? [String: Any])
-        #expect(bar["stale"] as? Bool == true)
+        let flag9 = try #require(bar["stale"] as? Bool)
+        #expect(flag9)
         #expect(transport["recording"] is NSNull, "never reported is null, not false")
         #expect((snapshot["bank"] as? [[String: Any]])?.count == 1)
         let selected = try #require(snapshot["selected_strip"] as? [String: Any])
@@ -321,14 +330,16 @@ struct Issue1906OSCInventorySendTests {
     }
 
     @Test("a strip's echo is the selected strip or the bank entry with its track number, and a name that disagrees is dropped")
-    func stripEchoMatching() {
+    func stripEchoMatching() throws {
         func field(_ value: Any) -> [String: Any] { ["value": value, "age_ms": 0, "stale": false] }
         let echo: [String: Any] = [
             "selected_strip": ["name": field("Bass"), "track_number": field(2.0)],
             "bank": [["name": field("Drums"), "track_number": field(1.0)]],
         ]
-        #expect(ResourceHandlers.oscStripEcho(echo, trackIndex: 1, name: "Bass")?["selected"] as? Bool == true)
-        #expect(ResourceHandlers.oscStripEcho(echo, trackIndex: 0, name: "Drums")?["selected"] as? Bool == false)
+        let flag10 = try #require(ResourceHandlers.oscStripEcho(echo, trackIndex: 1, name: "Bass")?["selected"] as? Bool)
+        #expect(flag10)
+        let flag11 = try #require(ResourceHandlers.oscStripEcho(echo, trackIndex: 0, name: "Drums")?["selected"] as? Bool)
+        #expect(!flag11)
         #expect(ResourceHandlers.oscStripEcho(echo, trackIndex: 1, name: "Keys") == nil)
         #expect(ResourceHandlers.oscStripEcho(echo, trackIndex: 5, name: nil) == nil)
     }
