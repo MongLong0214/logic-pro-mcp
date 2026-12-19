@@ -44,6 +44,7 @@ import sys
 import tempfile
 import time
 import urllib.request
+import urllib.parse
 import uuid
 import xml.etree.ElementTree as ET
 from pathlib import Path
@@ -758,6 +759,34 @@ def close_fixture():
         run(["osascript", "-e", f'tell application "Logic Pro" to close (first document whose path is "{old}") saving no'], check=False)
 
 
+CHOOSER = "프로젝트 선택"
+
+
+def close_chooser():
+    """Close Logic's project chooser through its own close button. Only a window with that title and
+    no AXDocument is touched; a document window is never closed here."""
+    script = f'''tell application "System Events" to tell process "Logic Pro"
+  repeat with w in (every window whose name is "{CHOOSER}")
+    set d to missing value
+    try
+      set d to value of attribute "AXDocument" of w
+    end try
+    if d is missing value then click (first button of w whose subrole is "AXCloseButton")
+  end repeat
+end tell'''
+    run(["osascript", "-e", script], check=False)
+
+
+def ax_main_document():
+    """The file Logic's AX main window shows, or None."""
+    got = run(["osascript", "-e", 'tell application "System Events" to tell process "Logic Pro" to '
+                                  'get value of attribute "AXDocument" of (value of attribute "AXMainWindow")'], check=False)
+    url = got.stdout.strip() if got.returncode == 0 else ""
+    if not url.startswith("file://"):
+        return None
+    return Path(urllib.parse.unquote(url[len("file://"):])).resolve()
+
+
 def prepare_logic():
     """Make a fresh fixture copy Logic's front document. The caller holds `driving_logic`; only the copy
     the ownership record proves is the pipeline's is ever closed or removed."""
@@ -834,6 +863,14 @@ def prepare_logic():
     # Setup owns Tracks focus. The native preflight only observes it.
     sleep(15)
     require_fixture_front(opening=True)
+    # A chooser left by the previous user of Logic keeps the project window from being AX main.
+    close_chooser()
+    for _ in range(15):
+        if ax_main_document() == copy:
+            break
+        sleep(2)
+    else:
+        raise Stop("failed", "fixture-not-main-window: the fixture copy's window did not become Logic's main window")
     if run([focus], check=False).returncode != 0:
         sleep(5)
         require_fixture_front()

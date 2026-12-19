@@ -32,6 +32,22 @@ SPEC = importlib.util.spec_from_file_location("check_readme_notes", SCRIPTS / "c
 CHECK = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(CHECK)
 
+REAL_AX_MAIN_DOCUMENT, REAL_CLOSE_CHOOSER = P.ax_main_document, P.close_chooser
+
+
+def setUpModule():
+    """Logic's AX main window follows the fixture copy unless a test says otherwise."""
+    def fixture_is_main():
+        try:
+            return Path(json.loads(P.fixture_record().read_text())["path"]).resolve()
+        except (OSError, ValueError, KeyError):
+            return None
+    for name, fake in (("ax_main_document", fixture_is_main), ("close_chooser", lambda: None)):
+        patcher = mock.patch.object(P, name, side_effect=fake)
+        patcher.start()
+        unittest.addModuleCleanup(patcher.stop)
+
+
 FAKE_GH = '''#!/usr/bin/env python3
 import json, os, sys
 state = json.load(open(os.environ["FAKE_GH"]))
@@ -946,6 +962,21 @@ class LogicTests(unittest.TestCase):
                 self.assertIn("fixture-copy-changed", error.detail)
                 self.assertEqual(calls.count(["fixture-focus"]), expected)
 
+    def test_chooser_is_closed_and_focus_waits_for_the_fixture_main_window(self):
+        mains = iter([None, None])
+        with mock.patch.object(P, "ax_main_document", side_effect=lambda: next(mains, self.copy.resolve())), \
+                mock.patch.object(P, "close_chooser") as chooser:
+            calls, error, _ = self.prepare(lambda now: str(self.copy) if now else None)
+        self.assertIsNone(error)
+        chooser.assert_called_once()
+        self.assertEqual(calls.count(["fixture-focus"]), 1)
+        self.assertEqual(self.events.count(("wait", 2)), 2)
+        with mock.patch.object(P, "ax_main_document", return_value=None), mock.patch.object(P, "close_chooser"):
+            calls, error, _ = self.prepare(lambda now: str(self.copy) if now else None,
+                                           LPM_FIXTURE_DIR=str(self.source.parent / "never-main"))
+        self.assertIn("fixture-not-main-window", error.detail)
+        self.assertNotIn(["fixture-focus"], calls)
+
     def test_empty_document_list_gets_one_bounded_opening_grace_period(self):
         calls, error, _ = self.prepare(lambda now: str(self.copy) if now >= 18 else None)
         self.assertIsNone(error)
@@ -1351,6 +1382,26 @@ class ScoreHostTests(unittest.TestCase):
     def test_shim_does_not_run_the_score_test_on_a_busy_host(self):
         code, log = self.run_shim("test", "--no-parallel", "--xunit-output", "r.xml", "--filter", self.SCORE, start_ok=False)
         self.assertEqual((code, log), (76, ["py score-start"]))
+
+
+class ChooserTests(unittest.TestCase):
+    """A leftover project chooser is closed by its own button, and only when it has no document."""
+
+    def test_close_chooser_clicks_only_a_documentless_chooser(self):
+        seen = []
+        with mock.patch.object(P, "run", side_effect=lambda argv, **kw: seen.append(argv) or subprocess.CompletedProcess(argv, 0, "", "")):
+            REAL_CLOSE_CHOOSER()
+        script = seen[0][2]
+        self.assertIn('every window whose name is "프로젝트 선택"', script)
+        self.assertIn('if d is missing value then click (first button of w whose subrole is "AXCloseButton")', script)
+        self.assertNotIn("close (", script)
+
+    def test_ax_main_document_reads_the_file_url(self):
+        out = "file:///tmp/fx%20a.logicx/\n"
+        with mock.patch.object(P, "run", return_value=subprocess.CompletedProcess([], 0, out, "")):
+            self.assertEqual(REAL_AX_MAIN_DOCUMENT(), Path("/tmp/fx a.logicx").resolve())
+        with mock.patch.object(P, "run", return_value=subprocess.CompletedProcess([], 0, "missing value\n", "")):
+            self.assertIsNone(REAL_AX_MAIN_DOCUMENT())
 
 
 class LaneLockTests(unittest.TestCase):
