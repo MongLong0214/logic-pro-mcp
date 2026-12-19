@@ -136,7 +136,8 @@ struct Issue1906OfflinePluginsTests {
         let d = try LogicProjectData(bytes: Self.projectBytes())
         let slots = try d.insertSlots("Audio 1")
         #expect(slots.map(\.position) == [1, 2] && slots.map(\.name) == ["Channel EQ", "Compressor"])
-        #expect(try d.insertSlots("Inst 1").first?.instrument == true)
+        let v139_0 = try #require(try d.insertSlots("Inst 1").first?.instrument)
+        #expect(v139_0)
         #expect(try d.insertSlots("Audio 2").isEmpty)
     }
 

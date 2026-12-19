@@ -223,7 +223,9 @@ struct Issue1906OfflineTracksEditTests {
                                                  session: logic.session())
         #expect(!out.success)
         #expect(out.json["error"] as? String == "readback_mismatch")
-        #expect(out.json["verified"] as? Bool == false && out.json["state"] as? String == "C")
+        let v226_0 = try #require(out.json["verified"] as? Bool)
+        #expect(!v226_0)
+        #expect(out.json["state"] as? String == "C")
     }
 
     @Test("an edit that would touch another channel is refused; another file format is refused")

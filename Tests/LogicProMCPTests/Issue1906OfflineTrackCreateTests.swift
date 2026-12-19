@@ -94,7 +94,11 @@ struct Issue1906OfflineTrackCreateTests {
         #expect(rows.map(\.objectID) == [40, 52, 44, 48, 80])
         #expect(rows.map(\.label) == ["Audio 1", "Sub 1", "Inst 1", "Audio 2", "Output 1-2"])
         let stacks = LogicProjectData.trackStacks(rows)
-        #expect(stacks.count == 1 && stacks.first?.objectID == 52 && stacks.first?.members == [2, 3] && stacks.first?.summing == false)
+        #expect(stacks.count == 1)
+        #expect(stacks.first?.objectID == 52)
+        #expect(stacks.first?.members == [2, 3])
+        let v97_3 = try #require(stacks.first?.summing)
+        #expect(!v97_3)
     }
 
     @Test("reorder: parse, move, reparse; rows spliced and renumbered, the region's row, the selection")
@@ -149,7 +153,8 @@ struct Issue1906OfflineTrackCreateTests {
         let original = try LogicProjectData(bytes: Self.projectBytes())
         var d = original
         #expect(throws: Failure.unknownChannel("Audio 9")) { try d.moveTrack("Audio 9", before: "Audio 1") }
-        #expect(Self.reason { try d.moveTrack("Audio 1", before: "Inst 1") }?.contains("different parents") == true)
+        let v152_0 = try #require(Self.reason { try d.moveTrack("Audio 1", before: "Inst 1") }?.contains("different parents"))
+        #expect(v152_0)
         #expect(Self.reason { try d.moveTrack("Output 1-2", before: "Audio 1") } != nil)
         #expect(Self.reason { try d.moveTrack("Audio 1", after: "Output 1-2") } != nil)
         #expect(Self.reason { try d.moveTrack("Audio 1", before: "Audio 1") } != nil)
@@ -162,20 +167,25 @@ struct Issue1906OfflineTrackCreateTests {
         var d = original
         #expect(throws: Failure.unknownChannel("Audio 9")) { try d.createTrack(.audio, after: "Audio 9", name: "New") }
         #expect(Self.reason { try d.createTrack(.audio, after: "Audio 1", name: "New") } != nil)
-        #expect(Self.reason { try d.createTrack(.audio, after: "Output 1-2", name: "New") }?.contains("last row") == true)
+        let v165_0 = try #require(Self.reason { try d.createTrack(.audio, after: "Output 1-2", name: "New") }?.contains("last row"))
+        #expect(v165_0)
         #expect(throws: Failure.self) { try d.createTrack(.audio, after: "Audio 1", name: "") }
         var noInst = try LogicProjectData(bytes: Self.projectBytes(instInUse: false))
         #expect(noInst.trackPattern(.softwareInstrument) == nil && noInst.trackPattern(.audio)?.objectID == 48)
-        #expect(Self.reason { try noInst.createTrack(.softwareInstrument, after: "Audio 1", name: "Keys") }?.contains("never synthesized") == true)
+        let v169_0 = try #require(Self.reason { try noInst.createTrack(.softwareInstrument, after: "Audio 1", name: "Keys") }?.contains("never synthesized"))
+        #expect(v169_0)
 
         #expect(throws: Failure.unknownChannel("Audio 9")) { try d.duplicateTrack("Audio 9") }
         #expect(Self.reason { try d.duplicateTrack("Audio 1") } != nil)
 
         #expect(throws: Failure.unknownChannel("Audio 9")) { try d.createTrackStack(name: "S", members: ["Audio 1", "Audio 9"]) }
         #expect(Self.reason { try d.createTrackStack(name: "S", members: []) } != nil)
-        #expect(Self.reason { try d.createTrackStack(name: "S", members: ["Audio 1", "Inst 1"]) }?.contains("more than one") == true)
-        #expect(Self.reason { try d.createTrackStack(name: "S", members: ["Output 1-2"]) }?.contains("last row") == true)
-        #expect(Self.reason { try d.createTrackStack(name: "S", members: ["Audio 1"], summing: true) }?.contains("summing") == true)
+        let v176_0 = try #require(Self.reason { try d.createTrackStack(name: "S", members: ["Audio 1", "Inst 1"]) }?.contains("more than one"))
+        #expect(v176_0)
+        let v177_0 = try #require(Self.reason { try d.createTrackStack(name: "S", members: ["Output 1-2"]) }?.contains("last row"))
+        #expect(v177_0)
+        let v178_0 = try #require(Self.reason { try d.createTrackStack(name: "S", members: ["Audio 1"], summing: true) }?.contains("summing"))
+        #expect(v178_0)
         #expect(Self.reason { try d.createTrackStack(name: "S", members: ["Inst 1", "Audio 2"]) } != nil)
         #expect(d == original)
     }
@@ -376,8 +386,10 @@ struct Issue1906OfflineTrackCreateTests {
         #expect(try Self.order(d) == [40, 88, 52, 44, 48, 80])
         // a track inside a stack: the add into a stack is not ported
         var fresh = try LogicProjectData(bytes: Self.addProjectBytes())
-        #expect(Self.reason { try fresh.duplicateTrack("Audio 2") }?.contains("inside a stack") == true)
-        #expect(Self.reason { try d.duplicateTrack("Inst 1") }?.contains("not supported offline") == true)
+        let v379_0 = try #require(Self.reason { try fresh.duplicateTrack("Audio 2") }?.contains("inside a stack"))
+        #expect(v379_0)
+        let v380_0 = try #require(Self.reason { try d.duplicateTrack("Inst 1") }?.contains("not supported offline"))
+        #expect(v380_0)
     }
 
     @Test("stack: a folder over a top-level track, patterned on the existing folder, bound to the free Sub 2")
@@ -409,17 +421,22 @@ struct Issue1906OfflineTrackCreateTests {
     func addRefusals() throws {
         var noStub = try LogicProjectData(bytes: Self.addProjectBytes(freeAudio: false))
         let a = noStub
-        #expect(Self.reason { try noStub.createTrack(.audio, after: "Audio 1", name: "X") }?.contains("free Audio strip") == true)
+        let v412_0 = try #require(Self.reason { try noStub.createTrack(.audio, after: "Audio 1", name: "X") }?.contains("free Audio strip"))
+        #expect(v412_0)
         #expect(noStub == a)
         var noSub = try LogicProjectData(bytes: Self.addProjectBytes(freeSub: false))
         let b = noSub
-        #expect(Self.reason { try noSub.createTrackStack(name: "S", members: ["Audio 1"]) }?.contains("free Sub strip") == true)
+        let v416_0 = try #require(Self.reason { try noSub.createTrackStack(name: "S", members: ["Audio 1"]) }?.contains("free Sub strip"))
+        #expect(v416_0)
         #expect(noSub == b)
         var d = try LogicProjectData(bytes: Self.addProjectBytes())
         let c = d
-        #expect(Self.reason { try d.createTrack(.audio, after: "Audio 2", name: "X") }?.contains("inside a stack") == true)
-        #expect(Self.reason { try d.createTrackStack(name: "S", members: ["Audio 1", "Audio 2"]) }?.contains("more than one") == true)
-        #expect(Self.reason { try d.createTrackStack(name: "S", members: ["Output 1-2"]) }?.contains("last row") == true)
+        let v420_0 = try #require(Self.reason { try d.createTrack(.audio, after: "Audio 2", name: "X") }?.contains("inside a stack"))
+        #expect(v420_0)
+        let v421_0 = try #require(Self.reason { try d.createTrackStack(name: "S", members: ["Audio 1", "Audio 2"]) }?.contains("more than one"))
+        #expect(v421_0)
+        let v422_0 = try #require(Self.reason { try d.createTrackStack(name: "S", members: ["Output 1-2"]) }?.contains("last row"))
+        #expect(v422_0)
         #expect(throws: Failure.unknownChannel("Audio 9")) { try d.createTrackStack(name: "S", members: ["Audio 9"]) }
         #expect(d == c)
     }
