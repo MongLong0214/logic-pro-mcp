@@ -92,10 +92,12 @@ def scorer_id():
 
 # DONE_CRITERIA 'A-C master bus': master Limiter gain reduction from the pre-master and post-master mixes (same clock).
 GR_MAX,GR_FRAMES=3.,.02
-def gr_stats(pre,post,sr,frame_s=.01):
-    """Per 10 ms frame: GR = 20*log10(peak(pre)/peak(post)), frames with pre peak above -80 dBFS. -> dict(maxDb, pctOver05, failures)."""
+def gr_stats(pre,post,sr,frame_s=.01,trim_db=0.):
+    """Per 10 ms frame: GR = 20*log10(peak(pre)/peak(post)), frames with pre peak above -80 dBFS. -> dict(maxDb, pctOver05, failures).
+    trim_db: a constant output level after the limiter (Logic's Limiter Output Level, e.g. -1) is removed first; it is gain,
+    not limiting (2026-12-19: an uncompensated -1 dB trim read as >=1 dB GR on 99.9% of frames)."""
     L=min(len(pre),len(post));n=min(int(sr*frame_s),L);m=L//n*n
-    a=np.abs(np.asarray(pre[:m])).reshape(m//n,-1).max(1);b=np.abs(np.asarray(post[:m])).reshape(m//n,-1).max(1)
+    a=np.abs(np.asarray(pre[:m])).reshape(m//n,-1).max(1);b=np.abs(np.asarray(post[:m])).reshape(m//n,-1).max(1)*10**(-trim_db/20)
     live=a>1e-4;g=np.maximum(0.,20*np.log10(a[live]/np.maximum(b[live],1e-12))) if live.any() else np.zeros(1)
     mx=float(g.max());pct=float(np.mean(g>.5))
     return dict(maxDb=round(mx,3),pctOver05=round(100*pct,3),failures=(['master_gr'] if mx>GR_MAX or pct>GR_FRAMES else []))

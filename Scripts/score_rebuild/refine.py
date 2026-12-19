@@ -376,4 +376,4 @@ def regularize(clock, line):
                     priority = -1 if row in (first, last) else rank
                     ranked.append((priority, -row[3], row))
             rows = [row for _, _, row in sorted(ranked)[:budget]]
-    return replace(line, rows=tuple(sorted(rows)), cc=())
+    return replace(line, rows=tuple(sorted(rows)), cc=line.cc)

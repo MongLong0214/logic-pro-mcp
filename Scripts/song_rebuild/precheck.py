@@ -12,6 +12,19 @@ def bank_hashes(folder):
     for d in sorted((Path(folder)/'Instruments').iterdir()):
         if d.is_dir():out[d.name]=hashlib.sha256(b''.join(f.name.encode()+f.read_bytes() for f in sorted(d.iterdir()) if f.is_file())).hexdigest()
     return out
+FLOOR=0.001   # A3: every note peaks above -60 dBFS (runner.A3_FLOOR)
+def forecast_failures(folder):
+    """A/C failures the offline forecast (<build>/preview.json, runner.programs) already predicts; [] when no forecast."""
+    f=Path(folder)/'preview.json' if folder is not None else None
+    if f is None or not f.is_file():return []
+    fc=json.loads(f.read_text()).get('forecast',{});out=[]
+    for e in fc.get('edits',[]):out+=[f"edit {e.get('name')} {x}" for x in e.get('failures',[])]
+    for q in fc.get('programs',[]):
+        if q.get('muted'):continue
+        if q.get('silentVoices'):out.append(f"{q.get('name')} silentVoices {q['silentVoices']}")
+        if q.get('quietestNotePeak') is not None and q['quietestNotePeak']<=FLOOR:out.append(f"{q.get('name')} note below -60 dBFS ({q['quietestNotePeak']:.5f})")
+    if fc.get('forecastPeak') is not None and fc['forecastPeak']>=.97:out.append(f"forecastPeak {fc['forecastPeak']:.3f}")
+    return out
 def fail(why):print('not-ready: '+' '.join(str(why).split())[:160],flush=True);sys.exit(1)
 def main():
     args=sys.argv[1:];folder=next((Path(a) for a in args if Path(a).is_dir()),None)
@@ -57,6 +70,9 @@ def main():
         try:man=snapshot.verify(folder/'Instruments.snapshot')
         except Exception as e:fail(str(e))
         if man['banks']!=bank_hashes(folder):fail('bank snapshot differs from live banks')
+    # Forecast gate (x-brain 12-19): a live op whose offline forecast already predicts an A/C failure is not run.
+    bad=forecast_failures(folder)
+    if bad:fail('forecast predicts A/C failure: '+'; '.join(bad))
     r=exclusive.competing_now()
     # Any test bundle or server waits OUTSIDE the lock: exclusive.claim() inside the lock refuses them all (CTO 12-18).
     if not r.get('readable') or r.get('value'):fail('competing '+', '.join(f"{x.get('kind','?').replace(' ','_')} pid {x.get('pid')}" for x in r.get('value') or []) if r.get('readable') else 'ps unreadable')

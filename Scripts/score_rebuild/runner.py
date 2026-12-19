@@ -10,6 +10,7 @@ import numpy as np
 
 from . import conform, instruments, inventory, midi, probe, qualification, render, transcribe, voices
 from .dynamics import editing_bank, layout, multisample
+from .notes import UNPITCHED
 from .storage import Refuse, digest, key, private_dir, publish, put_json, read_json, require
 
 
@@ -26,6 +27,8 @@ def revision():
     live = here.parent / "verify" / "live"
     return dict(
         code={f.name: digest(f) for f in sorted(here.glob("*.py"))},
+        norms={f.name: digest(f) for f in sorted((here.parent / "song_rebuild" / "norms").glob("*.*"))
+               if f.suffix in (".py", ".json")},
         hostCode={name: digest(live / name) for name in ("__init__.py", "cfbridge.py", "exclusive.py", "obs.py")},
         systemKit=digest(SYSTEM_KIT) if SYSTEM_KIT.is_file() else None,
         models={**MODELS, **NETWORKS},
@@ -89,6 +92,16 @@ def compress_kit(rows, zones):
     return tuple(result)
 
 
+def source_banks(lines):
+    """Draft banks of the build an as-is performance was fitted on (LPM_MIDI_BANKS = that build folder), or None."""
+    src = os.environ.get("LPM_MIDI_BANKS")
+    if os.environ.get("LPM_MIDI_ASIS") != "1" or not src:
+        return None
+    files = {line.name: program_files(Path(src) / "Draft", line) for line in lines}
+    require(all(b.is_dir() and m.is_file() for b, m in files.values()), "missing_source_bank")
+    return files
+
+
 def dynamics(song, score, folder, emit):
     """A completed part checkpoint retains the actual velocities and the bank together."""
     root = folder / "Draft"
@@ -98,11 +111,17 @@ def dynamics(song, score, folder, emit):
         if not lines:
             continue
         file = root / ("velocity-%03d.json" % i)
+        banks = source_banks(lines)
         token = key(dict(source=part.clip.sha if part.clip else None, clock=asdict(score.clock),
-                         lines=[asdict(v) for v in lines], asIs=os.environ.get("LPM_MIDI_ASIS") == "1"))
+                         lines=[asdict(v) for v in lines], asIs=os.environ.get("LPM_MIDI_ASIS") == "1",
+                         **({"banks": {k: digest(m) for k, (_, m) in banks.items()}} if banks else {})))
         if not file.exists():
             if part.muted:
                 bundle = [(line, editing_bank(line)) for line in lines]
+            elif banks:
+                # As-is notes fitted on another build's banks render on those banks: re-sampling the stem from the
+                # fitted velocities would split the layers differently and give the performance a different bank.
+                bundle = [(line, instruments.load(*banks[line.name])[0]) for line in lines]
             else:
                 bundle = list(_part(song, score, i, lines))
                 target = inventory.decode(part.clip, voices.RATE)
@@ -282,7 +301,13 @@ def programs(song, score, folder, emit):
         if record["count"]:
             lifted[line.name] = record
     score = apply_lift(score, lifted)
-    exercise, plan = probe.design(score)
+    picks = {}
+    for line in score.lines:
+        if line.role not in UNPITCHED:
+            pick = probe.choose(line, probe.voiced(instruments.load(*program_files(root, line))[0]))
+            if pick:
+                picks[line.name] = pick
+    exercise, plan = probe.design(score, picks=picks)
     scratch = np.zeros((round(exercise.clock.starts[-1] * voices.RATE), 2), "f")
     profiles = []
     edit_lifted = {}
@@ -331,6 +356,7 @@ def programs(song, score, folder, emit):
         edits=probe.measure(scratch, voices.RATE, plan),
         lifted=lifted,
         editLifted=edit_lifted,
+        **({"editPicks": picks} if picks else {}),
     )
 
 
@@ -419,7 +445,7 @@ def prepare(song, folder, freeze, emit=lambda *_: None):
         dict(score=asdict(score), measurements=report, source=dict(input=song.digest, revision=key(freeze))),
     )
     edit_lifted = result["forecast"].get("editLifted", {})
-    edit, plan = probe.design(score, edit_lifted)
+    edit, plan = probe.design(score, edit_lifted, result["forecast"].get("editPicks"))
     for obj, label in ((score, "Arrangement"), (edit, "Edit Study")):
         publish(folder / (label + ".mid"), midi.smf(obj))
     put_json(folder / "edit.json", dict(plan=plan, score=asdict(edit), lifted=edit_lifted))
