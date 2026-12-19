@@ -106,6 +106,31 @@ def gh(args, check=True, stdin=None):
     return run([GH, *args], check=check, stdin=stdin)
 
 
+SITE_CLONE_TIMEOUT = int(os.environ.get("LPM_SITE_CLONE_TIMEOUT", "180"))
+
+
+def clone_site(dest):
+    """gh repo clone of the site, bounded to SITE_CLONE_TIMEOUT seconds a try and retried once."""
+    why = ""
+    for attempt in (1, 2):
+        shutil.rmtree(dest, ignore_errors=True)
+        proc = subprocess.Popen([GH, "repo", "clone", SITE_REPO, str(dest), "--", "--depth", "1", "--quiet"],
+                                stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, start_new_session=True)
+        try:
+            out, err = proc.communicate(timeout=SITE_CLONE_TIMEOUT)
+        except subprocess.TimeoutExpired:
+            os.killpg(proc.pid, 9)  # gh and the ssh under it
+            proc.communicate()
+            why = f"timed out after {SITE_CLONE_TIMEOUT}s"
+            continue
+        if proc.returncode == 0:
+            return
+        lines = (err + out).strip().splitlines()
+        why = f"exit {proc.returncode}: {lines[-1] if lines else ''}"[:100]
+    shutil.rmtree(dest, ignore_errors=True)
+    raise Stop("failed", f"site-clone-failed: gh repo clone {SITE_REPO} failed twice, last {why}")
+
+
 def gh_json(args):
     """JSON from gh, retried on a 5xx from GitHub (a 502 is the weather, not an answer)."""
     for attempt in range(3):
@@ -651,6 +676,42 @@ def driving_logic(purpose):
         release()
 
 
+@contextlib.contextmanager
+def logic_lane(label):
+    """Hold the shared lane lock (LPM_LOGIC_RUN, logic-run.sh high) for the duration, so a native qualification
+    drives Logic only while this Mac's other lanes are kept out. Unset LPM_LOGIC_RUN: run as before.
+    LPM_LOGIC_RUN_HELD set: a caller already holds the lane (qualify-and-tag runs inside logic-run); not taken again.
+    The lane is taken before LPM_LIVE_LOCK and covers fixture preparation, so logic-run never sees the
+    pipeline's own fixture as a leftover and nothing holds the live lock while waiting for the lane."""
+    command = os.environ.get("LPM_LOGIC_RUN")
+    if not command or os.environ.get("LPM_LOGIC_RUN_HELD"):
+        yield
+        return
+    with tempfile.TemporaryDirectory() as tmp:
+        ready, hold = Path(tmp) / "ready", Path(tmp) / "hold"
+        hold.touch()
+        holder = subprocess.Popen(
+            [command, label, "high", "--", "bash", "-c",
+             'touch "$1"; while [ -e "$2" ] && kill -0 "$3" 2>/dev/null; do sleep 1; done',
+             "lane", str(ready), str(hold), str(os.getpid())],
+            stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        try:
+            while not ready.exists():
+                if holder.poll() is not None:
+                    raise Stop("failed", f"logic-lane: {command} exited {holder.returncode} before holding the lane")
+                time.sleep(1)
+            os.environ["LPM_LOGIC_RUN_HELD"] = "1"
+            yield
+        finally:
+            os.environ.pop("LPM_LOGIC_RUN_HELD", None)
+            hold.unlink(missing_ok=True)
+            try:
+                holder.wait(timeout=120)
+            except subprocess.TimeoutExpired:
+                holder.terminate()
+                holder.wait()
+
+
 FIXTURE_TOKEN = ".release-pipeline-owner"
 
 
@@ -717,7 +778,7 @@ def prepare_logic():
     if source == directory or source in directory.parents or (old and (source == old or old in source.parents)):
         raise Stop("failed", f"fixture-overlaps-copy: {source} and {old or directory}; nothing was touched")
     lock = os.environ.get("LPM_LOGIC_LOCK")
-    while lock and os.path.isdir(lock):
+    while lock and not os.environ.get("LPM_LOGIC_RUN_HELD") and os.path.isdir(lock):
         sleep(20)
     front = front_document_path()
     if front is not None:
@@ -965,7 +1026,7 @@ def native(ctx, run_id, merged, run_attempt=1):
                 return
             if code != 76:
                 raise Stop("failed", f"native reuse check exited {code}; inspect the attempt before retrying")
-        with driving_logic(f"native {run_id}"):
+        with logic_lane(f"rel-native-{run_id}"), driving_logic(f"native {run_id}"):
             try:
                 for attempt in (1, 2):
                     prepare_logic()
@@ -1000,7 +1061,10 @@ def stage_land(ctx):
 # ---------------------------------------------------------------- 4-5. candidate, qualify, tag
 
 def candidate_reusable(ctx, candidate, sha):
-    """Whether the candidate verifier accepts this run (artifact present and unexpired, jobs, source)."""
+    """Whether the candidate verifier accepts this run (artifact present and unexpired, jobs, source).
+    A run built for another version or another commit is never reused (release.yml names the run after its version)."""
+    if candidate.get("head_sha") != sha or candidate.get("display_title") != f"Release {ctx.version}":
+        return False
     with tempfile.TemporaryDirectory() as tmp:
         base, attempt = Path(tmp), candidate.get("run_attempt", 1)
         calls = {"workflow": f"repos/{REPO}/actions/workflows/release.yml", "run": f"repos/{REPO}/actions/runs/{candidate['id']}",
@@ -1454,7 +1518,7 @@ def stage_site(ctx):
         out = f"not written: {error}"
     clone = ctx.work / "site"
     if not clone.exists():
-        gh(["repo", "clone", SITE_REPO, str(clone), "--", "--depth", "1", "--quiet"])
+        clone_site(clone)
     else:
         git(["pull", "--quiet", "--ff-only"], str(clone), check=False)
     if "release-facts" not in (clone / "app/content/product-facts.ts").read_text(encoding="utf-8"):

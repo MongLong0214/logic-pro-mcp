@@ -1248,6 +1248,108 @@ class FixtureOwnershipTests(unittest.TestCase):
         self.assertEqual(self.calls[mark:].count(["fixture-focus"]), 1)
 
 
+FAKE_LOGIC_RUN = """#!/bin/bash
+# logic-run.sh's lock protocol without Logic: mkdir LOGIC_LOCK, owner file, run, release.
+L=$LOGIC_LOCK; label=$1; shift 2; [ "$1" = "--" ] && shift
+echo "take $label" >> "$L.log"
+until mkdir "$L" 2>/dev/null; do sleep 0.2; done
+echo "$$ $label high" > "$L.owner"
+trap 'rm -f "$L.owner"; rmdir "$L"; echo "release $label" >> "$L.log"' EXIT
+"$@"
+"""
+
+
+def dry_lock_dir():
+    base = Path.home() / ".hermes/cache/logic-cto/dry-lock"
+    return Path(tempfile.mkdtemp(dir=base if base.is_dir() else None))
+
+
+class LaneLockTests(unittest.TestCase):
+    """The shared lane lock is held around the native qualification only, and never taken twice."""
+
+    setUp, logic, native = FixtureOwnershipTests.setUp, FixtureOwnershipTests.logic, FixtureOwnershipTests.native
+
+    def lane(self):
+        scratch = dry_lock_dir()
+        self.addCleanup(shutil.rmtree, scratch, True)
+        fake = scratch / "logic-run.sh"
+        fake.write_text(FAKE_LOGIC_RUN)
+        fake.chmod(0o755)
+        lock = scratch / "logic.lock"
+        patch = mock.patch.dict(os.environ, {"LPM_LOGIC_RUN": str(fake), "LOGIC_LOCK": str(lock), "LPM_LOGIC_LOCK": str(lock)})
+        patch.start()
+        self.addCleanup(patch.stop)
+        os.environ.pop("LPM_LOGIC_RUN_HELD", None)
+        return lock
+
+    def test_the_lane_is_held_only_during_native_and_released_after(self):
+        lock, seen = self.lane(), []
+        with mock.patch.object(P, "run_native", lambda *a, **k: seen.append(
+                (lock.is_dir(), (lock.parent / "logic.lock.owner").read_text().split()[1])) or (0, "")):
+            self.assertFalse(lock.exists())
+            self.assertIsNone(P.native(ctx(), 7, "m" * 40))
+        self.assertEqual(seen, [(True, "rel-native-7")])
+        self.assertFalse(lock.exists(), "released after the native call")
+        self.assertEqual(Path(str(lock) + ".log").read_text().split("\n")[:2], ["take rel-native-7", "release rel-native-7"])
+        self.assertIn(["fixture-focus"], self.calls, "fixture prepared inside the lane without waiting on it")
+        self.assertNotIn("LPM_LOGIC_RUN_HELD", os.environ)
+
+    def test_the_lane_is_released_when_native_fails(self):
+        lock = self.lane()
+        with mock.patch.object(P, "run_native", lambda *a, **k: (1, "assertion failed")):
+            with self.assertRaises(P.Stop):
+                P.native(ctx(), 8, "m" * 40)
+        self.assertFalse(lock.exists())
+
+    def test_the_lane_is_not_taken_again_inside_a_holder(self):
+        lock, seen = self.lane(), []
+        os.environ["LPM_LOGIC_RUN_HELD"] = "1"
+        self.addCleanup(os.environ.pop, "LPM_LOGIC_RUN_HELD", None)
+        with mock.patch.object(P, "run_native", lambda *a, **k: seen.append(lock.exists()) or (0, "")):
+            P.native(ctx(), 9, "m" * 40)
+        self.assertEqual(seen, [False])
+        self.assertFalse(Path(str(lock) + ".log").exists(), "logic-run never invoked")
+
+    def test_without_lpm_logic_run_native_runs_as_before(self):
+        lock = self.lane()
+        del os.environ["LPM_LOGIC_RUN"]
+        with mock.patch.object(P, "run_native", lambda *a, **k: (0, "")):
+            P.native(ctx(), 10, "m" * 40)
+        self.assertFalse(Path(str(lock) + ".log").exists())
+
+
+class SiteCloneTests(unittest.TestCase):
+    def clone_with(self, body, timeout=10):
+        with tempfile.TemporaryDirectory() as tmp:
+            fake = Path(tmp) / "gh"
+            fake.write_text("#!/bin/bash\necho try >> " + str(Path(tmp) / "tries") + "\n" + body)
+            fake.chmod(0o755)
+            with mock.patch.object(P, "GH", str(fake)), mock.patch.object(P, "SITE_CLONE_TIMEOUT", timeout):
+                try:
+                    P.clone_site(Path(tmp) / "site")
+                    outcome = None
+                except P.Stop as stop:
+                    outcome = stop
+            return outcome, (Path(tmp) / "tries").read_text().count("try")
+
+    def test_a_hanging_clone_times_out_and_is_retried_once(self):
+        stop, tries = self.clone_with("sleep 60\n", timeout=3)
+        self.assertEqual(tries, 2)
+        self.assertEqual(stop.status, "failed")
+        self.assertIn("site-clone-failed", stop.detail)
+        self.assertIn("timed out after 3s", stop.detail)
+
+    def test_a_fast_failing_clone_is_retried_once_then_reported(self):
+        stop, tries = self.clone_with("echo 'ssh: connect refused' >&2; exit 128\n")
+        self.assertEqual(tries, 2)
+        self.assertIn("exit 128: ssh: connect refused", stop.detail)
+
+    def test_a_clone_that_succeeds_on_retry_is_used(self):
+        stop, tries = self.clone_with('[ "$(wc -l < "$(dirname "$0")/tries")" -ge 2 ] && exit 0; exit 1\n')
+        self.assertIsNone(stop)
+        self.assertEqual(tries, 2)
+
+
 class ResumeTests(unittest.TestCase):
     def repos(self):
         tmp = Path(tempfile.mkdtemp())
@@ -1417,6 +1519,23 @@ class StageStateTests(unittest.TestCase):
             status, detail = P.stage_candidate(ctx(dry=True))
         self.assertIn("would dispatch", detail)
 
+    def test_a_run_is_reused_only_for_this_version_and_this_sha(self):
+        sha, seen = "s" * 40, []
+
+        def fake_gh(args, check=True, stdin=None):
+            seen.append(args)
+            return cp(0, "{}")
+
+        def run_for(version, head):
+            return {"id": 3, "run_attempt": 1, "head_sha": head, "display_title": f"Release {version}"}
+
+        with mock.patch.object(P, "gh", fake_gh), mock.patch.object(P, "run", lambda argv, **kw: cp(0)):
+            self.assertFalse(P.candidate_reusable(ctx("v1.3.1"), run_for("v1.3.0", sha), sha), "another version")
+            self.assertFalse(P.candidate_reusable(ctx(), run_for("v1.3.0", "t" * 40), sha), "another sha")
+            self.assertFalse(P.candidate_reusable(ctx(), {"id": 3, "head_sha": sha, "display_title": "Release"}, sha))
+            self.assertEqual(seen, [], "a mismatched run is rejected before the verifier")
+            self.assertTrue(P.candidate_reusable(ctx(), run_for("v1.3.0", sha), sha))
+
     def test_the_candidate_verifier_decides_reuse(self):
         calls = []
 
@@ -1429,7 +1548,8 @@ class StageStateTests(unittest.TestCase):
             return cp(1 if "release-verify-candidate.py" in str(argv[1]) else 0)
 
         with mock.patch.object(P, "gh", fake_gh), mock.patch.object(P, "run", fake_run):
-            self.assertFalse(P.candidate_reusable(ctx(), {"id": 3, "run_attempt": 1}, "s" * 40))
+            self.assertFalse(P.candidate_reusable(ctx(), {"id": 3, "run_attempt": 1, "head_sha": "s" * 40,
+                                                          "display_title": "Release v1.3.0"}, "s" * 40))
         verifier = [c for c in calls if "release-verify-candidate.py" in str(c[1])][0]
         self.assertEqual(verifier[2], "run")
         self.assertIn("--source-sha", verifier)
