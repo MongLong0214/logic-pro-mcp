@@ -74,4 +74,11 @@ class T(unittest.TestCase):
         finally:
             os.environ.pop('NOTEFIT_R0',None)
             if old is not None:os.environ['NOTEFIT_R0']=old
+    def test_r0_is_calibrated_by_default_and_override_wins(self):
+        from notefit.calib_r0 import choose
+        calls=[]
+        def cal():calls.append(1);return .0134,{'drums':0.}
+        self.assertEqual(choose(None,cal,[]),dict(R0=.0134,source='calibrated',perRole={'drums':0.}));self.assertEqual(len(calls),1)
+        self.assertEqual(choose('0.011',cal,['missing.wav']),dict(R0=.011,source='override'));self.assertEqual(len(calls),1)
+        with self.assertRaises(SystemExit):choose('',cal,['Drums.wav'])
 if __name__=='__main__':unittest.main()

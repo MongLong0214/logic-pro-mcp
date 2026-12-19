@@ -9,6 +9,24 @@ def bisect(err,lo=.002,hi=.06,steps=9):
     for _ in range(steps):
         mid=(lo*hi)**.5;lo,hi=(mid,hi) if err(mid)<0 else (lo,mid)
     return (lo*hi)**.5
+def after_off_error(data,clock,r0,which=None):
+    """Median dB (model minus Logic) in the 150 ms after every note-off; data = [(role, TPart, rows, logic_audio)]."""
+    from notefit import templates as TT
+    TT.CAL.update(C=3.,R0=r0);d=[];SR=22050;db=lambda x:10*np.log10(np.mean(x**2)+1e-20);w=int(.15*SR)
+    for r,P,rows,L in data:
+        if which and r!=which:continue
+        m=P.play(rows)
+        for a,b,k,v in rows:
+            e=int(clock.seconds(b)*SR)
+            if db(L[e:e+w])>-80:d.append(db(m[e:e+w])-db(L[e:e+w]))
+    return float(np.median(d))
+def calibrate(data,clock):
+    R0=bisect(lambda r:after_off_error(data,clock,r));return R0,{r:after_off_error(data,clock,R0,r) for r,*_ in data}
+def choose(env_value,run_calibration,missing):
+    """R0 used by the note fit: NOTEFIT_R0 overrides; otherwise calibrated on the build's own baseline, which must exist."""
+    if env_value:return dict(R0=float(env_value),source='override')
+    if missing:raise SystemExit('R0 calibration: baseline render missing '+', '.join(missing))
+    R0,per=run_calibration();return dict(R0=R0,source='calibrated',perRole=per)
 def main():
     from stock_trials import audio
     import stage_notefit as S
@@ -18,14 +36,5 @@ def main():
     roles=sys.argv[5].split(',') if len(sys.argv)>5 else list(parts);SR=22050;db=lambda x:10*np.log10(np.mean(x**2)+1e-20)
     data=[(r,TT.TPart(man,folder,score.clock,lines[r],parts[r]['line'],sj,nb),[tuple(x) for x in parts[r]['line']['rows']],
            audio(native/(parts[r]['name']+'.wav'))) for r in roles]
-    def err(r0,which=None):
-        TT.CAL.update(C=3.,R0=r0);d=[]
-        for r,P,rows,L in data:
-            if which and r!=which:continue
-            m=P.play(rows);w=int(.15*SR)
-            for a,b,k,v in rows:
-                e=int(score.clock.seconds(b)*SR)
-                if db(L[e:e+w])>-80:d.append(db(m[e:e+w])-db(L[e:e+w]))
-        return float(np.median(d))
-    R0=bisect(err);print(json.dumps(dict(R0=R0,roles=roles,per_role={r:err(R0,r) for r,*_ in data})))
+    R0,per=calibrate(data,score.clock);print(json.dumps(dict(R0=R0,roles=roles,per_role=per)))
 if __name__=='__main__':main()

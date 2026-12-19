@@ -155,6 +155,15 @@ def main():
     mixa=audio(song_dir/'Mix.wav');stems=[audio(p) for p in sorted((song_dir/'stems').glob('*.wav'))]
     lines={l.role:l for l in score.lines if l.role in parts};res={};ev={};allrows={}
     (out/'MIDI').mkdir(parents=True,exist_ok=True)
+    r0=None
+    if TPL:   # template model: release-0 tail R0 from this build's own Logic baseline (NOTEFIT_R0 overrides)
+        from notefit import calib_r0
+        miss=[str(native/(p['name']+'.wav')) for p in parts.values() if not (native/(p['name']+'.wav')).is_file()]
+        def run_cal():
+            data=[(r,TT.TPart(TPL,folder,score.clock,lines[r],p['line'],sj,nb),[tuple(x) for x in p['line']['rows']],audio(native/(p['name']+'.wav'))) for r,p in parts.items()]
+            return calib_r0.calibrate(data,score.clock)
+        r0=calib_r0.choose(os.environ.get('NOTEFIT_R0'),run_cal,miss);TT.CAL.update(C=3.,R0=r0['R0']);r0.update(baseline=native.name)
+        print('R0',json.dumps(r0),flush=True)
     (out/'MIDI'/'banks-from').write_text(str(folder.resolve()))  # run.py renders this MIDI on these banks
     for r,p in parts.items():
         if r in CAND:p['line']=dict(p['line'],candRows=cand_rows(CAND[r],sj,score.clock))
@@ -240,7 +249,7 @@ def main():
     meta=dict(label='offline estimate (not pass/fail; predictions to be checked against a Logic bounce)',
               scorer_sha256=hashlib.sha256((Path(__file__).resolve().parent/'dv11.py').read_bytes()).hexdigest(),
               reference_build=f'{folder.parent.name[:8]}/{folder.name[:8]}',native_run=native.name,active_bars=E['native']['active'],
-              renderer=('Logic templates '+TPL) if TPL else 'score_rebuild.render offline Sampler (provisional, not Logic templates)',fxRun=FXRUN.name if FXRUN else None,releases=list(RELEASES),fitted=sorted(ONLY) if ONLY else 'all')
+              renderer=('Logic templates '+TPL) if TPL else 'score_rebuild.render offline Sampler (provisional, not Logic templates)',fxRun=FXRUN.name if FXRUN else None,releases=list(RELEASES),fitted=sorted(ONLY) if ONLY else 'all',r0=r0)
     (out/'notefit.json').write_text(json.dumps(dict(meta=meta,parts=res,eval=E),indent=1));print(json.dumps(E),flush=True)
 
 if __name__=='__main__':main()
