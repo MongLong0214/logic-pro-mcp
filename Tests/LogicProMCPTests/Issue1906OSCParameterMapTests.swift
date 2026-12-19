@@ -384,6 +384,33 @@ struct Issue1906OSCParameterMapTests {
         #expect(await fake.sends("/3/insertbypass/") == [OSCChannel.insertBypassAddress(slot: slot)])
     }
 
+    @Test("a stepped parameter that snaps away from the request is a readback mismatch and the start value is put back")
+    func steppedParameterMismatch() async {
+        let fake = DelayedLogicSurface(tracks: ["Bass"], selected: 0, inserts: [["Compressor"]], parameterPages: [["Knee"]])
+        await fake.setStepped("Knee", step: 0.25)
+        let result = await mapChannel(fake, headers: { await fake.headerNames() })
+            .execute(operation: "plugin.set_param_verified", params: paramRequest(param: "Knee", value: 0.6))
+        #expect(!result.isSuccess)
+        let json = body(result)
+        #expect(json["error"] as? String == "readback_mismatch", "\(result.message)")
+        #expect(json["write_attempted"] as? Bool == true)
+        #expect(json["restored"] as? Bool == true)
+        #expect(abs((await fake.parameter("Knee") ?? 0) - 0.5) < 0.005, "the start value was restored")
+    }
+
+    @Test("a bypass press Logic ignores is a readback mismatch, not success")
+    func ignoredBypassMismatch() async {
+        let fake = DelayedLogicSurface(tracks: ["Bass"], selected: 0, inserts: [["Gain"]])
+        await fake.setStuckBypass(0)
+        let result = await raceChannel(fake, strip: (name: "Bass", inserts: [0: "Gain"]), echoTimeoutMs: 150)
+            .execute(operation: "plugin.set_bypass_verified", params: ["slot": "0", "bypassed": "true"])
+        #expect(!result.isSuccess)
+        let json = body(result)
+        #expect(["readback_mismatch", "readback_unavailable"].contains(json["error"] as? String ?? ""), "\(result.message)")
+        #expect(json["success"] as? Bool == false)
+        #expect(await !fake.isBypassed(track: 0, slot: 0))
+    }
+
     @Test("bypass is refused while Logic is not running")
     func bypassNeedsLogic() async {
         let fake = DelayedLogicSurface(tracks: ["Bass"], selected: 0, inserts: [["Gain"]])

@@ -36,6 +36,12 @@ actor DelayedLogicSurface: OSCSurfaceLink {
     func setStaleDisplay(_ text: String?) { staleDisplay = text }
     /// Pressing the first slot's bypass also toggles the second, `delayMs` later.
     var linkedSlots: (Int, Int, Int)?
+    /// Parameters that snap every write to the nearest multiple of the step (a stepped control).
+    var steppedParameters: [String: Double] = [:]
+    func setStepped(_ name: String, step: Double) { steppedParameters[name] = step }
+    /// Insert slots whose bypass press Logic ignores.
+    var stuckBypassSlots: Set<Int> = []
+    func setStuckBypass(_ slot: Int) { stuckBypassSlots.insert(slot) }
     func linkSlots(_ first: Int, _ second: Int, delayMs: Int) { linkedSlots = (first, second, delayMs) }
     private var lastSent: [String: [OSCArgument]] = [:]
     private var cache: [String: OSCEcho] = [:]
@@ -158,7 +164,7 @@ actor DelayedLogicSurface: OSCSurfaceLink {
             }
         default:
             if address.hasPrefix("/3/insertbypass/"), let column = Int(address.split(separator: "/")[2]) {
-                bypassed[selected][12 - column].toggle()
+                if !stuckBypassSlots.contains(12 - column) { bypassed[selected][12 - column].toggle() }
                 if let (first, second, delay) = linkedSlots, first == 12 - column {
                     let track = selected
                     Task {
@@ -168,7 +174,10 @@ actor DelayedLogicSurface: OSCSurfaceLink {
                 }
             } else if address.hasPrefix("/3/par"), let slot = Int(address.dropFirst("/3/par".count)) {
                 let names = parameterPages[parameterPage]
-                if slot <= names.count { parameterNorm[names[slot - 1]] = arguments.first?.number }
+                if slot <= names.count, let value = arguments.first?.number {
+                    let name = names[slot - 1]
+                    parameterNorm[name] = steppedParameters[name].map { (value / $0).rounded() * $0 } ?? value
+                }
             }
         }
         push()
