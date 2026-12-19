@@ -793,8 +793,12 @@ extension LogicProjectData {
         }
         // File record.
         let fp = Array(bytes[donorFile.payload..<donorFile.end]), magic = fileMagic(donorFile) - donorFile.payload
-        var body = Array(fp[0..<Audio.nameCountAt]) + [UInt8(units.count & 0xFF), UInt8(units.count >> 8)]
-            + units.flatMap { [UInt8($0 & 0xFF), UInt8($0 >> 8)] } + Array(fp[magic...])
+        let count: [UInt8] = [UInt8(units.count & 0xFF), UInt8(units.count >> 8)]
+        let utf16: [UInt8] = units.flatMap { (u: UInt16) -> [UInt8] in [UInt8(u & 0xFF), UInt8(u >> 8)] }
+        var body: [UInt8] = Array(fp[0..<Audio.nameCountAt])
+        body += count
+        body += utf16
+        body += Array(fp[magic...])
         let m = Audio.nameAt + 2 * units.count
         body.replaceSubrange((m + Audio.pathAt)..<(m + Audio.pathAt + Audio.folderLength),
                              with: folderBytes + [UInt8](repeating: 0, count: Audio.folderLength - folderBytes.count))
