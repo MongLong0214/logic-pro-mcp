@@ -46,7 +46,8 @@ enum MIDIKeyCommandBindingObservation: Equatable, Sendable {
     case unreadable(raw: String?)
     /// The control-surface column lists Controller Assignments from another surface preset
     /// (default install, MCU: "Click (+6)", "Record (+6)", "User Switch B"). `count` is how many
-    /// assignments the label stands for: "<name> (+N)" is N+1, a bare "User Switch X" is 1.
+    /// assignments the label stands for: "<name> (+N)" is N+1, a bare "User Switch X" is 1, and a
+    /// bare count ("8", shown while Learn holds a new empty assignment) is that count.
     /// A Learn adds our assignment beside them; it does not replace the column.
     case otherSurfaceAssignment(raw: String, count: Int)
 }
@@ -290,6 +291,12 @@ struct MIDIKeyCommandBindingCatalog {
 
         if isProvisional(rawLabel) {
             return .provisional(raw: rawLabel)
+        }
+        // Live 2026-12-19: with other assignments listed, arming Learn adds an empty one and the
+        // column shows only the count ("Click (+6)" -> "8"). "1" is the same state with none before.
+        if rawLabel.count <= 3, rawLabel.allSatisfy({ $0.isASCII && $0.isNumber }),
+           let count = Int(rawLabel), count >= 2 {
+            return .otherSurfaceAssignment(raw: rawLabel, count: count)
         }
 
         // "<label> (+N)": the first assignment plus N more.

@@ -18,11 +18,16 @@ final class MIDILearnFixture: @unchecked Sendable {
         case otherSurfaceLandsAsCC, otherSurfaceCountGrows, otherSurfaceUnchanged
         /// Live 2026-12-19: the press reports failure and AXValue flips a few settles later.
         case pressFailsValueLate
+        /// Live 2026-12-19 trace: arming deselects the command row and the column turns into the
+        /// count with the new empty assignment ("Click (+6)" -> "8"); the CC lands
+        /// (`liveArm`) or never does (`liveArmNoCC`).
+        case liveArm, liveArmNoCC
     }
     private var pendingValue: (settles: Int, value: Int)?
     private var preset: Bool {
-        fault == .otherSurfaceLandsAsCC || fault == .otherSurfaceCountGrows || fault == .otherSurfaceUnchanged
+        [.otherSurfaceLandsAsCC, .otherSurfaceCountGrows, .otherSurfaceUnchanged, .liveArm, .liveArmNoCC].contains(fault)
     }
+    private var liveArm: Bool { fault == .liveArm || fault == .liveArmNoCC }
     let builder = FakeAXRuntimeBuilder()
     private let fault: Fault
     private var owned = true
@@ -117,6 +122,11 @@ final class MIDILearnFixture: @unchecked Sendable {
                     return false
                 }
                 builder.setAttribute(learn, kAXValueAttribute as String, armed ? 1 : 0)
+                if liveArm {
+                    builder.setAttribute(outline, kAXSelectedRowsAttribute as String, [AXUIElement]())
+                    builder.setAttribute(assignment, kAXValueAttribute as String, armed ? "8"
+                        : fault == .liveArm && !sends.isEmpty ? "CC 98 (127) (+7)" : "Click (+6)")
+                }
                 if !armed && fault == .clearedOnDisarm {
                     builder.setAttribute(assignment, kAXValueAttribute as String, "")
                 }
@@ -155,7 +165,8 @@ final class MIDILearnFixture: @unchecked Sendable {
                 }
                 sends.append(bytes)
                 if fault == .failedSend { throw CancellationError() }
-                builder.setAttribute(assignment, kAXValueAttribute as String, preset ? "Click (+6)" : "1")
+                builder.setAttribute(assignment, kAXValueAttribute as String,
+                                     liveArm ? "8" : preset ? "Click (+6)" : "1")
             },
             settle: { [self] in
                 if let pending = pendingValue {
@@ -168,12 +179,15 @@ final class MIDILearnFixture: @unchecked Sendable {
                 }
                 // A cleared-on-disarm row stays cleared: settling after the disarm must not
                 // bring the learned label back.
-                if !sends.isEmpty && fault != .timeout && !(fault == .clearedOnDisarm && !armed) {
+                if !sends.isEmpty && fault != .timeout && !(fault == .clearedOnDisarm && !armed)
+                    && !(liveArm && !armed) {
                     let landed: String
                     switch fault {
                     case .wrongCC: landed = "CC 97 (127)"
                     case .otherSurfaceLandsAsCC: landed = "CC 98 (127) (+6)"
                     case .otherSurfaceCountGrows: landed = "Click (+7)"
+                    case .liveArm: landed = "CC 98 (127) (+7)"
+                    case .liveArmNoCC: landed = "8"
                     case .otherSurfaceUnchanged: landed = "Click (+6)"
                     default: landed = "CC 98 (127)"
                     }
@@ -233,7 +247,7 @@ final class MIDILearnFixture: @unchecked Sendable {
         #expect(fixture.sends == [[0xBF, 98, 127]])
     }
 
-    @Test(arguments: [MIDILearnFixture.Fault.otherSurfaceLandsAsCC, .otherSurfaceCountGrows])
+    @Test(arguments: [MIDILearnFixture.Fault.otherSurfaceLandsAsCC, .liveArm])
     func learnsBesideAnotherSurfacesAssignments(fault: MIDILearnFixture.Fault) async throws {
         let fixture = MIDILearnFixture(fault)
         let outcome = await fixture.run(try #require(MIDIKeyCommandBindingCatalog.entries.first))
@@ -265,11 +279,14 @@ final class MIDILearnFixture: @unchecked Sendable {
         #expect(fixture.sends.isEmpty)
     }
 
-    @Test func anUnchangedOtherSurfaceListIsNotALanding() async throws {
-        let fixture = MIDILearnFixture(.otherSurfaceUnchanged)
+    // Arming alone adds an empty assignment, so a higher count is never our landing.
+    @Test(arguments: [MIDILearnFixture.Fault.otherSurfaceUnchanged, .otherSurfaceCountGrows, .liveArmNoCC])
+    func onlyOurCCLabelIsALanding(fault: MIDILearnFixture.Fault) async throws {
+        let fixture = MIDILearnFixture(fault)
         let outcome = await fixture.run(try #require(MIDIKeyCommandBindingCatalog.entries.first))
         #expect(outcome == .failed(stage: "learn_timeout", cleanupConfirmed: false, writeAttempted: true))
         #expect(fixture.presses == 2)
+        #expect(fixture.sends == [[0xBF, 98, 127]])
     }
 
     @Test func learnStillDisabledAfterSelectionIsUnavailableWithoutAPress() async throws {
@@ -281,13 +298,14 @@ final class MIDILearnFixture: @unchecked Sendable {
         #expect(fixture.sends.isEmpty)
     }
 
-    @Test(arguments: MIDILearnFixture.Fault.allCases.filter { ![.none, .enabledOnSelection, .otherSurfaceLandsAsCC, .otherSurfaceCountGrows, .pressFailsValueLate].contains($0) })
+    @Test(arguments: MIDILearnFixture.Fault.allCases.filter { ![.none, .enabledOnSelection, .otherSurfaceLandsAsCC, .pressFailsValueLate, .liveArm].contains($0) })
     func neverCertifiesAnUncertainWrite(fault: MIDILearnFixture.Fault) async throws {
         let fixture = MIDILearnFixture(fault)
         let outcome = await fixture.run(try #require(MIDIKeyCommandBindingCatalog.entries.first))
         if case .learnedAndObserved = outcome { Issue.record("Unexpected proof for \(fault)") }
         switch fault {
-        case .wrongCC, .timeout, .failedSend, .staysArmed, .clearedOnDisarm, .otherSurfaceUnchanged:
+        case .wrongCC, .timeout, .failedSend, .staysArmed, .clearedOnDisarm, .otherSurfaceUnchanged,
+             .otherSurfaceCountGrows, .liveArmNoCC:
             #expect(fixture.sends == [[0xBF, 98, 127]])
             #expect(fixture.presses == 2)
         case .sheet, .lostGate, .replacedWindow, .neverArmed:

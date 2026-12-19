@@ -160,12 +160,14 @@ enum MIDIKeyCommandLearnSession {
         }
 
         func disarm() async -> Bool {
-            guard let current = read(), current.selected else { return false }
+            // Logic deselects the command row when Learn arms, so cleanup asks only that the
+            // same target row resolves (read() checks it) and the checkbox reads on.
+            guard let current = read() else { return false }
             if !current.armed { return true }
             guard current.enabled, authorized() else { return false }
             _ = press()
             guard let final = await awaitArmed(false) else { return false }
-            return final.selected && !final.armed
+            return !final.armed
         }
 
         // Logic enables the Learn checkbox only once a key-command row is selected, so the first
@@ -183,7 +185,7 @@ enum MIDIKeyCommandLearnSession {
             }
         }
         if let refusal = refusalBeforeArming(first.observation) { return refusal }
-        // Assignments listed before Learn. Our CC label, or a higher count, is the landing.
+        // Assignments listed before Learn. Only our CC label is the landing.
         func listed(_ observation: MIDIKeyCommandBindingObservation) -> Int? {
             switch observation {
             case .missing: return 0
@@ -197,7 +199,7 @@ enum MIDIKeyCommandLearnSession {
         @Sendable func landed(_ observation: MIDIKeyCommandBindingObservation) -> Bool {
             switch observation {
             case .matchingLabelUnverifiedSource: return true
-            case .otherSurfaceAssignment(_, let count): return count > baseline
+            // A higher count is not ours: arming alone adds an empty assignment.
             default: return false
             }
         }
@@ -221,11 +223,13 @@ enum MIDIKeyCommandLearnSession {
             return .failed(stage: "ownership_lost", cleanupConfirmed: true, writeAttempted: false)
         }
         _ = press()
-        guard let armed = await awaitArmed(true), armed.selected, armed.armed else {
+        // Live 2026-12-19: arming deselects the command row and adds an empty assignment (the
+        // surface column turns into a bare count). Armed = this row's checkbox reading on.
+        guard let armed = await awaitArmed(true), armed.armed else {
             // Not seen armed within the window. If it armed late, disarm it; otherwise the
             // last read showing it off is the cleanup proof.
             let off: Bool
-            if let now = read(), now.selected, !now.armed { off = true } else { off = await disarm() }
+            if let now = read(), !now.armed { off = true } else { off = await disarm() }
             return .failed(stage: "learn_arm", cleanupConfirmed: off, writeAttempted: true)
         }
         // Logic can show its temporary "1" only after our observed off-to-on
@@ -249,7 +253,7 @@ enum MIDIKeyCommandLearnSession {
             // Send only the binding value. A release while Learn is armed can
             // teach the wrong value. Never repeat an uncertain send.
             try await runtime.send([0xB0 | (entry.channel - 1), entry.cc, entry.value]) {
-                guard let live = read(), live.selected, live.armed else { return false }
+                guard let live = read(), live.armed else { return false }
                 switch live.observation {
                 case .missing, .provisional: return true
                 case .otherSurfaceAssignment: return !landed(live.observation)
@@ -263,7 +267,7 @@ enum MIDIKeyCommandLearnSession {
 
         for _ in 0..<10 {
             await runtime.settle()
-            guard let current = read(), current.selected else {
+            guard let current = read() else {
                 return .failed(stage: "learn_readback", cleanupConfirmed: false, writeAttempted: true)
             }
             switch current.observation {
@@ -272,7 +276,7 @@ enum MIDIKeyCommandLearnSession {
             case .otherSurfaceAssignment where !landed(current.observation):
                 continue
             case .matchingLabelUnverifiedSource, .otherSurfaceAssignment:
-                guard await disarm(), let final = read(), final.selected, !final.armed,
+                guard await disarm(), let final = read(), !final.armed,
                       landed(final.observation) else {
                     return .failed(stage: "learn_finalize", cleanupConfirmed: false, writeAttempted: true)
                 }
