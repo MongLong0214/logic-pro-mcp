@@ -264,10 +264,13 @@ struct Issue1906OSCParameterMapTests {
         #expect(json["parameter_read_status"] as? String == "read")
         #expect(json["raw_unit"] as? String == OSCChannel.controlUnit)
         #expect(abs((json["observed_raw"] as? Double ?? -1) - 0.5) < 0.005)
-        #expect(json["write_attempted"] as? Bool == false)
-        #expect(json["navigation_restored"] as? Bool == true)
+        let flag1 = try #require(json["write_attempted"] as? Bool)
+        #expect(!flag1)
+        let flag2 = try #require(json["navigation_restored"] as? Bool)
+        #expect(flag2)
         let identity = try #require(json["target_identity"] as? [String: Any])
-        #expect(identity["insert_bypassed"] as? Bool == true)
+        let flag3 = try #require(identity["insert_bypassed"] as? Bool)
+        #expect(flag3)
         #expect(await fake.currentParameterPage() == 0)
         #expect(await fake.sends("/3/par").isEmpty, "a read wrote a value")
     }
@@ -288,8 +291,10 @@ struct Issue1906OSCParameterMapTests {
         #expect(result.isSuccess, "\(result.message)")
         let json = body(result)
         #expect(json["state"] as? String == "B")
-        #expect(json["complete"] as? Bool == false)
-        #expect(json["application_authorized"] as? Bool == false)
+        let flag4 = try #require(json["complete"] as? Bool)
+        #expect(!flag4)
+        let flag5 = try #require(json["application_authorized"] as? Bool)
+        #expect(!flag5)
         let entries = try #require(json["entries"] as? [[String: Any]])
         let status = Dictionary(uniqueKeysWithValues: entries.map { ($0["param"] as? String ?? "", $0["status"] as? String ?? "") })
         #expect(status == ["Ratio": "unchanged", "Bogus": "unknown_parameter", "Attack": "change"])
@@ -313,7 +318,7 @@ struct Issue1906OSCParameterMapTests {
     }
 
     @Test("Channel EQ state with an address Logic never sent is an honest refusal")
-    func channelEQStateNoEcho() async {
+    func channelEQStateNoEcho() async throws {
         let fake = ChannelEQSurface(tracks: ["Bass"], selected: 0, inserts: [["Channel EQ"]], silent: ["/4/hislvgainval"])
         let result = await mapChannel(fake, headers: { await fake.headerNames() }).execute(
             operation: "plugin.get_channel_eq_state_verified",
@@ -321,7 +326,8 @@ struct Issue1906OSCParameterMapTests {
         let json = body(result)
         #expect(!result.isSuccess)
         #expect(json["osc_read_status"] as? String == "no_echo")
-        #expect(json["write_attempted"] as? Bool == false)
+        let flag6 = try #require(json["write_attempted"] as? Bool)
+        #expect(!flag6)
     }
 
     @Test("Channel EQ state and band writes refuse a Linear Phase EQ insert")
@@ -347,7 +353,7 @@ struct Issue1906OSCParameterMapTests {
         ("untitled project", 1, "13.1", nil),
         ("another project in front", 1, "13.1", "/tmp/other.logicx"),
     ] as [(String, Int, String?, String?)])
-    func hostGates(_ name: String, _ count: Int, _ version: String?, _ document: String?) async {
+    func hostGates(_ name: String, _ count: Int, _ version: String?, _ document: String?) async throws {
         for operation in ["plugin.set_param_verified", "plugin.get_param_verified", "plugin.plan_parameter_changes",
                           "plugin.get_channel_eq_state_verified"] {
             let fake = DelayedLogicSurface(tracks: ["Bass"], selected: 0, inserts: [["Channel EQ"]], parameterPages: [["Gain"]])
@@ -357,7 +363,8 @@ struct Issue1906OSCParameterMapTests {
                                           logic: (count, version), frontDocument: document).execute(operation: operation, params: params)
             let json = body(result)
             #expect(json["error"] as? String == "surface_not_applicable", "\(name) \(operation)")
-            #expect(json["success"] as? Bool == false, "\(name) \(operation)")
+            let flag7 = try #require(json["success"] as? Bool)
+            #expect(!flag7, "\(name) \(operation)")
             #expect(json["state"] as? String == "C", "\(name) \(operation)")
             #expect(await fake.sent.isEmpty, "\(name) \(operation)")
         }
@@ -385,7 +392,7 @@ struct Issue1906OSCParameterMapTests {
     }
 
     @Test("a stepped parameter that snaps away from the request is a readback mismatch and the start value is put back")
-    func steppedParameterMismatch() async {
+    func steppedParameterMismatch() async throws {
         let fake = DelayedLogicSurface(tracks: ["Bass"], selected: 0, inserts: [["Compressor"]], parameterPages: [["Knee"]])
         await fake.setStepped("Knee", step: 0.25)
         let result = await mapChannel(fake, headers: { await fake.headerNames() })
@@ -393,13 +400,15 @@ struct Issue1906OSCParameterMapTests {
         #expect(!result.isSuccess)
         let json = body(result)
         #expect(json["error"] as? String == "readback_mismatch", "\(result.message)")
-        #expect(json["write_attempted"] as? Bool == true)
-        #expect(json["restored"] as? Bool == true)
+        let flag8 = try #require(json["write_attempted"] as? Bool)
+        #expect(flag8)
+        let flag9 = try #require(json["restored"] as? Bool)
+        #expect(flag9)
         #expect(abs((await fake.parameter("Knee") ?? 0) - 0.5) < 0.005, "the start value was restored")
     }
 
     @Test("a bypass press Logic ignores is a readback mismatch, not success")
-    func ignoredBypassMismatch() async {
+    func ignoredBypassMismatch() async throws {
         let fake = DelayedLogicSurface(tracks: ["Bass"], selected: 0, inserts: [["Gain"]])
         await fake.setStuckBypass(0)
         let result = await raceChannel(fake, strip: (name: "Bass", inserts: [0: "Gain"]), echoTimeoutMs: 150)
@@ -407,7 +416,8 @@ struct Issue1906OSCParameterMapTests {
         #expect(!result.isSuccess)
         let json = body(result)
         #expect(["readback_mismatch", "readback_unavailable"].contains(json["error"] as? String ?? ""), "\(result.message)")
-        #expect(json["success"] as? Bool == false)
+        let flag10 = try #require(json["success"] as? Bool)
+        #expect(!flag10)
         #expect(await !fake.isBypassed(track: 0, slot: 0))
     }
 
