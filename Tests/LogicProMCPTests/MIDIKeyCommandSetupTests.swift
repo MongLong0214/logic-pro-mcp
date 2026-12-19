@@ -698,19 +698,26 @@ func midiSetupApplyFunctionalReadback(check: SystemDispatcher.MetronomeFunctiona
     #expect(body["state"] as? String == state)
     switch check {
     case .flippedAndRestored:
-        #expect(body["verified"] as? Bool == true)
+        let flag11 = try #require(body["verified"] as? Bool)
+        #expect(flag11)
         #expect(body["bound_operations"] as? [String] == ["transport.toggle_metronome"])
-        #expect(body["metronome_restored"] as? Bool == true)
+        let flag12 = try #require(body["metronome_restored"] as? Bool)
+        #expect(flag12)
     case .notFlipped:
         #expect(body["error"] as? String == "readback_mismatch")
-        #expect(body["binding_learned"] as? Bool == true)
+        let flag13 = try #require(body["binding_learned"] as? Bool)
+        #expect(flag13)
         #expect(body["bound_operations"] as? [String] == [])
         #expect(body["source_unverified_operations"] as? [String] == ["transport.toggle_metronome"])
-        #expect(body["metronome_restored"] as? Bool == true)
+        let flag14 = try #require(body["metronome_restored"] as? Bool)
+        #expect(flag14)
     case .restoreFailed:
-        #expect(body["metronome_restored"] as? Bool == false)
-        #expect(body["human_intervention_required"] as? Bool == true)
-        #expect(body["binding_learned"] as? Bool == true)
+        let flag15 = try #require(body["metronome_restored"] as? Bool)
+        #expect(!flag15)
+        let flag16 = try #require(body["human_intervention_required"] as? Bool)
+        #expect(flag16)
+        let flag17 = try #require(body["binding_learned"] as? Bool)
+        #expect(flag17)
     case .unavailable:
         #expect(body["error"] == nil)
         #expect(body["source_unverified_operations"] as? [String] == ["transport.toggle_metronome"])

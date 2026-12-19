@@ -108,7 +108,8 @@ private func displayCCs(_ text: String) -> [(UInt8, UInt8)] {
     let channel = MCUChannel(transport: transport, cache: StateCache())
     try await channel.start()
     await channel.handleFeedback(.noteOn(channel: 0, note: 0x56, velocity: 0x7F))
-    #expect(await channel.transportLEDs.cycle == true)
+    let flag1 = try #require(await channel.transportLEDs.cycle)
+    #expect(flag1)
     await channel.stop()
     #expect(await channel.transportLEDs.cycle == nil)
     try await channel.start()
@@ -142,8 +143,10 @@ private actor LEDLogic: MCUTransportProtocol {
     let result = await channel.execute(operation: "transport.toggle_cycle", params: [:])
     let obj = wp1Decode(result.message)
     #expect(try #require(obj["verified"] as? Bool))
-    #expect(obj["led_before"] as? Bool == true)
-    #expect(obj["led_after"] as? Bool == false)
+    let flag2 = try #require(obj["led_before"] as? Bool)
+    #expect(flag2)
+    let flag3 = try #require(obj["led_after"] as? Bool)
+    #expect(!flag3)
     #expect(obj["verification_source"] as? String == "mcu_led")
 }
 
@@ -234,7 +237,8 @@ private func panChannel(knob: PanKnob, ring: Double?) async -> MCUChannel {
     let result = await channel.execute(operation: "mixer.set_pan", params: ["index": "0", "pan": "-0.25"])
     let obj = wp1Decode(result.message)
     #expect(try #require(obj["verified"] as? Bool))
-    #expect(obj["write_attempted"] as? Bool == false)
+    let flag4 = try #require(obj["write_attempted"] as? Bool)
+    #expect(!flag4)
     #expect(await transport.sentBytes.isEmpty)
 }
 
@@ -257,7 +261,8 @@ private func panChannel(knob: PanKnob, ring: Double?) async -> MCUChannel {
     #expect(!result.isSuccess)
     let obj = wp1Decode(result.message)
     #expect(obj["error"] as? String == "readback_mismatch")
-    #expect(obj["write_attempted"] as? Bool == true)
+    let flag5 = try #require(obj["write_attempted"] as? Bool)
+    #expect(flag5)
     #expect(!HonestContract.isTerminalStateC(result.message))
 }
 
@@ -293,7 +298,8 @@ private func panChannel(knob: PanKnob, ring: Double?) async -> MCUChannel {
     #expect(!result.isSuccess)
     let obj = wp1Decode(result.message)
     #expect(obj["error"] as? String == "bank_walk_unverified")
-    #expect(obj["write_attempted"] as? Bool == false)
+    let flag6 = try #require(obj["write_attempted"] as? Bool)
+    #expect(!flag6)
     let sent = await transport.sentBytes
     #expect(!sent.contains(MCUProtocol.encodeButton(.select, strip: 2, on: true)))
     #expect(!sent.contains { ($0.first ?? 0) & 0xF0 == 0xE0 })
@@ -394,7 +400,8 @@ private func seekChannel(_ logic: SeekLogic) async -> MCUChannel {
     let result = await channel.execute(operation: "transport.goto_position", params: ["position": "9.1.1.1"])
     let obj = wp1Decode(result.message)
     #expect(try #require(obj["verified"] as? Bool))
-    #expect(obj["write_attempted"] as? Bool == false)
+    let flag7 = try #require(obj["write_attempted"] as? Bool)
+    #expect(!flag7)
     #expect(await logic.locates == 0)
 }
 
@@ -406,7 +413,8 @@ private func seekChannel(_ logic: SeekLogic) async -> MCUChannel {
     #expect(!result.isSuccess)
     let obj = wp1Decode(result.message)
     #expect(obj["error"] as? String == "surface_not_applicable")
-    #expect(obj["write_attempted"] as? Bool == false)
+    let flag8 = try #require(obj["write_attempted"] as? Bool)
+    #expect(!flag8)
     #expect(await logic.locates == 0)
 }
 
@@ -462,7 +470,8 @@ private func seekChannel(_ logic: SeekLogic) async -> MCUChannel {
     let result = await channel.execute(operation: "transport.goto_position", params: ["position": "9.1.1.1"])
     let obj = wp1Decode(result.message)
     #expect(obj["error"] as? String == "port_unavailable")
-    #expect(obj["write_attempted"] as? Bool == false)
+    let flag9 = try #require(obj["write_attempted"] as? Bool)
+    #expect(!flag9)
 }
 
 @Test func wp1GotoWithoutMMCWiringFallsThroughToAX() async {

@@ -125,7 +125,7 @@ private actor SlowSendMCUTransport: MCUTransportProtocol {
     }
 }
 
-@Test func testSetPanRefusalDisclosesClosedLoopMode() async {
+@Test func testSetPanRefusalDisclosesClosedLoopMode() async throws {
     // #1906 WP1: set_pan is a closed V-Pot loop on the AX pan reading; with none it refuses,
     // sends nothing, and says which write mode it would have used.
     let transport = MockMCUTransport()
@@ -135,7 +135,8 @@ private actor SlowSendMCUTransport: MCUTransportProtocol {
     #expect(!result.isSuccess)
     let obj = decodeMixerJSON(result.message)
     #expect(obj["pan_write_mode"] as? String == "closed_loop_vpot")
-    #expect(obj["write_attempted"] as? Bool == false)
+    let flag10 = try #require(obj["write_attempted"] as? Bool)
+    #expect(!flag10)
     #expect(await transport.sentBytes.isEmpty)
 }
 

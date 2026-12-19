@@ -133,7 +133,7 @@ private func decodeJSON(_ s: String) -> [String: Any] {
 
 // The V-Pot is relative: without the target track's AX pan reading there is no starting point and
 // no readback, so the MCU rung sends nothing and refuses non-terminally (AX sets the value).
-@Test func testMixerSetPanWithoutAXReadingSendsNothing() async {
+@Test func testMixerSetPanWithoutAXReadingSendsNothing() async throws {
     let transport = MockMCUTransport()
     let cache = StateCache()
     await cache.updatePan(strip: 0, value: 0.5)
@@ -143,7 +143,8 @@ private func decodeJSON(_ s: String) -> [String: Any] {
     #expect(!result.isSuccess)
     let obj = decodeJSON(result.message)
     #expect(obj["error"] as? String == "track_state_unreadable")
-    #expect(obj["write_attempted"] as? Bool == false)
+    let writeAttempted = try #require(obj["write_attempted"] as? Bool)
+    #expect(!writeAttempted)
     #expect(obj["pan_write_mode"] as? String == "closed_loop_vpot")
     #expect(await transport.sentBytes.isEmpty)
 }
