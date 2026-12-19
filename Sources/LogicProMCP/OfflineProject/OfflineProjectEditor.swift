@@ -19,6 +19,12 @@ enum OfflineProjectEditor {
         case markerMove(marker: String, tick: Int)
         case markerRename(marker: String, name: String)
         case markerDelete(marker: String)
+        case trackName(channel: String, name: String)
+        case trackColour(channel: String, index: Int)
+        case output(channel: String, destination: String)
+        case input(channel: String, source: String?)
+        case sendLevel(channel: String, slot: Int, decibels: Double)
+        case sendBus(channel: String, slot: Int, bus: Int)
 
         func apply(to data: inout LogicProjectData) throws {
             switch self {
@@ -32,6 +38,12 @@ enum OfflineProjectEditor {
             case let .markerMove(m, t): try data.moveMarker(m, toTick: t)
             case let .markerRename(m, n): try data.renameMarker(m, to: n)
             case let .markerDelete(m): try data.deleteMarker(m)
+            case let .trackName(c, n): try data.renameTrack(c, to: n)
+            case let .trackColour(c, i): try data.setTrackColour(c, i)
+            case let .output(c, d): try data.setOutput(c, to: d)
+            case let .input(c, s): try data.setInput(c, from: s)
+            case let .sendLevel(c, k, db): try data.setSendLevel(c, slot: k, decibels: db)
+            case let .sendBus(c, k, b): try data.setSendBus(c, slot: k, bus: b)
             }
         }
     }
@@ -97,6 +109,10 @@ enum OfflineProjectEditor {
                 guard let b = e["value"] as? Bool else { throw fail("\(field) needs a boolean value") }
                 return b
             }
+            func slot() throws -> Int {
+                guard let k = e["slot"] as? Int, (1...3).contains(k) else { throw fail("\(field) needs slot 1 to 3") }
+                return k
+            }
             func need(_ s: String?, _ what: String) throws -> String {
                 guard let s, !s.isEmpty else { throw fail("\(field) needs \(what)") }
                 return s
@@ -112,8 +128,17 @@ enum OfflineProjectEditor {
             case "marker_tick": return .markerMove(marker: try need(e["marker"] as? String, "marker"), tick: try integer())
             case "marker_name": return .markerRename(marker: try need(e["marker"] as? String, "marker"), name: try need(e["value"] as? String, "a string value"))
             case "marker_delete": return .markerDelete(marker: try need(e["marker"] as? String, "marker"))
+            case "track_name": return .trackName(channel: try need(channel, "channel"), name: try need(e["value"] as? String, "a string value"))
+            case "track_color": return .trackColour(channel: try need(channel, "channel"), index: try integer())
+            case "output": return .output(channel: try need(channel, "channel"), destination: try need(e["value"] as? String, "a channel label value"))
+            case "input":
+                let v = try need(e["value"] as? String, "a channel label value, or none")
+                return .input(channel: try need(channel, "channel"), source: v == "none" ? nil : v)
+            case "send_level": return .sendLevel(channel: try need(channel, "channel"), slot: try slot(), decibels: try number())
+            case "send_destination": return .sendBus(channel: try need(channel, "channel"), slot: try slot(), bus: try integer())
             default:
-                throw fail("unsupported field \(field.isEmpty ? "(none)" : field); supported: fader_db, pan, mute, solo, tempo, transpose, velocity, marker_tick, marker_name, marker_delete")
+                if let refusal = unconfirmedField(field) { throw refusal }
+                throw fail("unsupported field \(field.isEmpty ? "(none)" : field); supported: fader_db, pan, mute, solo, tempo, transpose, velocity, marker_tick, marker_name, marker_delete, track_name, track_color, output, input, send_level, send_destination")
             }
         }
         return Request(source: source, destination: destination, owned: owned, operations: ops)
@@ -177,10 +202,24 @@ enum OfflineProjectEditor {
     static func state(_ data: LogicProjectData) -> [String: String] {
         var out: [String: String] = [:]
         var seen: [String: Int] = [:]
+        let routed = Dictionary(data.routedChannels().map { ($0.owner, $0) }, uniquingKeysWith: { a, _ in a })
+        let objects = data.trackObjects()
+        var tracks: [Int: LogicProjectData.TrackObject] = [:]
+        for r in routed.values where r.own.contains(where: { $0 != 0 }) {
+            let hits = objects.filter { $0.uuid == r.own }
+            if hits.count == 1 { tracks[r.owner] = hits[0] }
+        }
         for c in data.channels() {
             let k = seen[c.label, default: 0]
             seen[c.label] = k + 1
             out["ch:\(c.label)#\(k)"] = "\(c.faderWord):\(c.pan):\(c.mute):\(c.solo)"
+            if let r = routed[c.owner] {
+                let (o, i) = data.routing(of: r)
+                out["route:\(c.label)#\(k)"] = "\(o)|\(i)"
+            }
+            if let t = tracks[c.owner] { out["track:\(c.label)#\(k)"] = "\(t.name ?? "?")|\(t.colour)" }
+            let sends = data.sends(owner: c.owner)
+            if !sends.isEmpty { out["sends:\(c.label)#\(k)"] = sends.map { "\($0.slot):\($0.bus):\($0.levelWord)" }.joined(separator: ",") }
         }
         out["tempo_map"] = data.tempoEvents().map { "\($0.tick):\($0.bpm)" }.joined(separator: ",")
         out["markers"] = data.markers().map { "\($0.tick):\($0.name)" }.joined(separator: ",")
@@ -198,7 +237,11 @@ enum OfflineProjectEditor {
         var scratch = original
         var values: [String: String] = [:]
         var touched: Set<String> = []
-        func channelKeys(_ label: String) { for k in state(scratch).keys where k.hasPrefix("ch:\(label)#") { touched.insert(k) } }
+        func channelKeys(_ label: String) {
+            for k in state(scratch).keys where ["ch", "route", "track", "sends"].contains(where: { k.hasPrefix("\($0):\(label)#") }) {
+                touched.insert(k)
+            }
+        }
         // A marker is tracked by its name record's slot, which moves, renames and other deletes
         // leave alone; its place in time order is taken from the state after every operation.
         var markerTick: [Int: Int] = [:], markerName: [Int: String] = [:]
@@ -215,6 +258,12 @@ enum OfflineProjectEditor {
             case let .transpose(r, _), let .velocity(r, _): touched.insert("region:\(try scratch.region(r).slot)")
             case let .markerMove(m, t): markerTick[try slot(m)] = t; touched.insert("markers")
             case let .markerRename(m, n): markerName[try slot(m)] = n; touched.insert("markers")
+            case let .trackName(c, n): values["track_name:\(c)"] = n; channelKeys(c)
+            case let .trackColour(c, i): values["track_color:\(c)"] = "\(i)"; channelKeys(c)
+            case let .output(c, d): values["output:\(c)"] = d; channelKeys(c)
+            case let .input(c, s): values["input:\(c)"] = s ?? "none"; channelKeys(c)
+            case let .sendLevel(c, k, db): values["send_level:\(k):\(c)"] = "\(try LogicProjectData.sendLevelWord(decibels: db))"; channelKeys(c)
+            case let .sendBus(c, k, b): values["send_bus:\(k):\(c)"] = "\(b)"; channelKeys(c)
             case let .markerDelete(m):
                 let gone = try slot(m)
                 markerTick[gone] = nil; markerName[gone] = nil
@@ -254,6 +303,15 @@ enum OfflineProjectEditor {
             case "marker_tick": value = marker(key).map { "\($0.tick)" }
             case "marker_name": value = marker(key).map(\.name)
             case "marker_count": value = "\(markers.count)"
+            case "track_name": value = (try? data.trackObject(forChannel: label))?.name
+            case "track_color": value = (try? data.trackObject(forChannel: label)).map { "\($0.colour)" }
+            case "output": value = (try? data.routedChannel(label)).map { data.routing(of: $0).output }
+            case "input": value = (try? data.routedChannel(label)).map { data.routing(of: $0).input }
+            case "send_level", "send_bus":
+                // key is send_level:<slot>:<channel>
+                let rest = label.split(separator: ":", maxSplits: 1).map(String.init)
+                let s = rest.count == 2 ? Int(rest[0]).flatMap { try? data.send(rest[1], slot: $0) } : nil
+                value = s.map { key.hasPrefix("send_level") ? "\($0.levelWord)" : "\($0.bus)" }
             default: value = full[key]
             }
             out[key] = value ?? "missing"

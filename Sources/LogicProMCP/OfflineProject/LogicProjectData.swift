@@ -33,6 +33,8 @@ struct LogicProjectData: Equatable {
         case ambiguousRegion(String, Int)
         case outOfRange(String)
         case unsupportedTempoMap(String)
+        /// A field whose bytes no Logic-written save has confirmed; refused, never guessed.
+        case unconfirmed(String, String)
 
         var description: String {
             switch self {
@@ -44,11 +46,13 @@ struct LogicProjectData: Equatable {
             case .ambiguousRegion(let name, let n): return "\(n) MIDI regions are named \(name); rename one first"
             case .outOfRange(let why): return why
             case .unsupportedTempoMap(let why): return why
+            case .unconfirmed(let field, let why): return "\(field) is not supported offline: \(why)"
             }
         }
     }
 
-    private(set) var bytes: [UInt8]
+    /// In-place byte edits only (same length); a length change goes through `replacingPayload`.
+    internal(set) var bytes: [UInt8]
     private(set) var records: [Record]
 
     init(bytes: [UInt8]) throws {
