@@ -36,6 +36,10 @@ def legato(rows,alpha,bar,mono=False):
     return out
 
 PEDAL_DOWN=30                # ticks after the onset/bar line the pedal goes down
+def unchanged(rows0,rows,pedal_iv,release,native_release=0.):
+    """True when the revised part is the native performance itself (same notes, no pedal, native release): its live render
+    is the native render, so the prediction must use the native render on both sides (it cannot regress or gain)."""
+    return sorted(map(tuple,rows))==sorted(map(tuple,rows0)) and not pedal_iv and release==native_release
 def pedal(rows,mode,bar):
     """Sustain-pedal candidate (CC64) as (down,up) tick intervals. 'onset': re-pedal at each new onset (up at the next onset);
     'bar': down after each bar line, up at the next bar line. None/'none': no pedal."""

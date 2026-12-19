@@ -79,19 +79,58 @@ class ConformTests(unittest.TestCase):
         import numpy as np
         from collections import Counter
 
-        rows = [(0, 960, 100, 80), (960, 1920, 100, 80)]  # far above the strings range
+        rows = [(0, 960, 110, 80), (960, 1920, 110, 80)]  # far above the strings range
         score, line = _score("strings", rows)
         t = np.arange(22050 * 2) / 22050
-        f = 440 * 2 ** ((88 - 69) / 12)
+        f = 440 * 2 ** ((98 - 69) / 12)
         low = np.sin(2 * np.pi * f * t)
         count = Counter()
-        self.assertEqual([r[2] for r in conform.fold(score, rows, "strings", low, count)], [88, 88])
+        self.assertEqual([r[2] for r in conform.fold(score, rows, "strings", low, count)], [98, 98])
         self.assertEqual(count["octave_folded"], 2)
         high = np.sin(2 * np.pi * 2 * f * t)  # energy only at the written pitch: no fold
         count = Counter()
-        self.assertEqual([r[2] for r in conform.fold(score, rows, "strings", high, count)], [100, 100])
+        self.assertEqual([r[2] for r in conform.fold(score, rows, "strings", high, count)], [110, 110])
         self.assertEqual(count["octave_folded"], 0)
 
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class PhysicalRangeTests(unittest.TestCase):
+    def _strings(self, pitches):
+        gaps = [480, 480, 240, 720] * 16
+        starts = [sum(gaps[:i]) for i in range(64)]
+        rows = [(a, a + 200, pitches[i % len(pitches)], 70 + (i % 9)) for i, a in enumerate(starts)]
+        return _score("strings", rows)
+
+    def test_every_family_is_at_least_as_wide_as_the_measured_band(self):
+        import json
+        physical = json.loads((conform.NORMS / "physical_ranges.json").read_text())
+        measured = json.loads((conform.NORMS / "norms.json").read_text())["pitch_range"]
+        for fam, (lo, hi) in measured.items():
+            r = physical[fam]
+            self.assertLessEqual(r["low"], lo, fam)
+            self.assertGreaterEqual(r["high"], hi, fam)
+            union = (min(i["low"] for i in r["instruments"]), max(i["high"] for i in r["instruments"]))
+            self.assertEqual((r["low"], r["high"]), (min(union[0], lo), max(union[1], hi)), fam)
+            self.assertTrue(all(i["source"] for i in r["instruments"]), fam)
+
+    def test_high_violin_notes_are_in_range(self):
+        score, line = self._strings(list(range(94, 105)))
+        fails = conform.check(score, line)[2]
+        self.assertFalse([f for f in fails if f.startswith("out_of_range_share")], fails)
+
+    def test_notes_below_the_family_low_are_out_of_range(self):
+        low = conform._check()[0].playable_range("strings")[0]
+        score, line = self._strings([low - 3, low - 2, low - 1])
+        self.assertTrue(any(f.startswith("out_of_range_share") for f in conform.check(score, line)[2]))
+
+    def test_revision_follows_the_range_table(self):
+        from unittest import mock
+        from .score_rebuild import runner
+        before = runner.revision()
+        self.assertIn("physical_ranges.json", before["norms"])
+        real = runner.digest
+        with mock.patch.object(runner, "digest", side_effect=lambda f: "changed" if f.name == "physical_ranges.json" else real(f)):
+            self.assertNotEqual(runner.revision(), before)

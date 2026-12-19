@@ -12,6 +12,21 @@ from .score_rebuild.notes import Note
 
 
 class RefineTests(unittest.TestCase):
+    def test_a_part_dropped_for_no_transcribable_notes_stays_muted_downstream(self):
+        from types import SimpleNamespace
+        from .score_rebuild import qualification, transcribe
+        parts = (inventory.Part("FX", "effects", SimpleNamespace(peak=.01), ()),
+                 inventory.Part("Bass", "bass", SimpleNamespace(peak=.5), ()))
+        song = inventory.Song("Test", None, parts, (), (), Path("."), "input")
+        measured = dict(instruments=[dict(part=0, n=0, muted=True, selection=dict(reason="no_transcribable_notes")),
+                                     dict(part=1, n=3, muted=False, selection={})])
+        settled = transcribe.settle(song, measured)
+        self.assertEqual([p.muted for p in settled.parts], [True, False])
+        score = SimpleNamespace(lines=())
+        with self.assertRaises(storage.Refuse):
+            qualification.compare_source(score, song.parts[:1], None)
+        self.assertEqual(qualification.compare_source(score, settled.parts[:1], None), [dict(part=0, silentSource=True)])
+
     def test_combined_uses_global_tempo_and_track_ownership(self):
         with tempfile.TemporaryDirectory() as d:
             path = Path(d).resolve() / "Combined.mid"
@@ -125,7 +140,7 @@ class RefineTests(unittest.TestCase):
             ):
                 score, _ = transcribe.write(song, root / "Output", "revision")
             self.assertFalse(qualification.vocabulary(score)[1])
-            self.assertFalse(score.lines[0].cc)
+            self.assertEqual(score.lines[0].cc, ((0, 11, 127), (score.clock.end - 2, 11, 127)))
             self.assertEqual(score.lines[0].channel, 9)
             path = root / "Result.mid"
             events = inventory.events(inventory.File(path, storage.publish(path, midi.smf(score))))
@@ -179,7 +194,7 @@ class RefineTests(unittest.TestCase):
         line, = arrange.make(clock, [(0, "keyboard", "Keys", "", events)], ()).lines
         result = refine.regularize(clock, line)
         self.assertEqual(result.rows, ((240, 360, 60, 80), (360, 480, 60, 80), (530, 670, 63, 80)))
-        self.assertFalse(result.cc)
+        self.assertEqual(result.cc, line.cc)
 
     def test_dense_sustains_are_limited_by_instrument(self):
         from .score_rebuild import arrange, beat

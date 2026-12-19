@@ -8,7 +8,7 @@ import multiprocessing
 import sys
 import time
 
-from . import inventory, probe, proof, qualification, runner, unattended, midi
+from . import inventory, probe, proof, qualification, runner, transcribe, unattended, midi
 from .storage import (key, digest, data, prepare, private_dir, put_json, read_json,
                       regular, require, Refuse)
 
@@ -217,6 +217,7 @@ def process(pair, out, freeze, offline, emit):
     with lease(folder):
         put_json(folder / "request.json", request)
         score, preview = runner.prepare(song, folder, freeze, emit)
+        song = transcribe.settle(song, read_json(folder / "Score" / "performance.json")["measurements"])
         if song.supplied:
             from dataclasses import replace
             from .storage import publish

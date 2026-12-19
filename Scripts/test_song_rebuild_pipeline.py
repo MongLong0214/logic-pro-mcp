@@ -277,6 +277,20 @@ class LiveGuards(unittest.TestCase):
         self.assertEqual(e.exception.code, 1)
         self.assertEqual(len(precheck.code_hash()), 64)
 
+    def test_precheck_forecast_gate_lists_predicted_a_c_failures(self):
+        import precheck
+        self.assertEqual(precheck.forecast_failures(self.t), []); self.assertEqual(precheck.forecast_failures(None), [])
+        fc = dict(forecastPeak=.9, edits=[dict(name='Bass', failures=[])],
+                  programs=[dict(name='Bass', muted=False, silentVoices=0, quietestNotePeak=.04)])
+        (self.t / 'preview.json').write_text(json.dumps(dict(forecast=fc)))
+        self.assertEqual(precheck.forecast_failures(self.t), [])
+        fc['edits'].append(dict(name='Strings', failures=['soft_silent']))
+        fc['programs'] += [dict(name='FX', muted=False, silentVoices=0, quietestNotePeak=.0009),
+                           dict(name='Brass', muted=True, silentVoices=2, quietestNotePeak=0.)]
+        (self.t / 'preview.json').write_text(json.dumps(dict(forecast=fc)))
+        got = precheck.forecast_failures(self.t)
+        self.assertEqual(got[0], 'edit Strings soft_silent'); self.assertEqual(len(got), 2); self.assertIn('FX note below', got[1])
+
     def test_front_routes_live_sessions_through_the_lease(self):
         from Scripts.score_rebuild import unattended
         original = unattended.launch
@@ -317,6 +331,13 @@ class MasterBus(unittest.TestCase):
         self.assertAlmostEqual(g['maxDb'], 4); self.assertEqual((g['pctOver05'], g['failures']), (3., ['master_gr']))
         post = pre.copy(); post[:441] *= 10 ** (-1 / 20)
         self.assertEqual(common.gr_stats(pre, post, 44100)['failures'], [])
+
+    def test_gr_stats_removes_a_constant_limiter_output_trim(self):
+        # Logic's Limiter Output Level -1 dB lowers every sample by 1 dB; that is gain, not gain reduction.
+        pre = np.full((44100, 2), .5); post = pre * 10 ** (-1 / 20); post[:441] *= 10 ** (-1.5 / 20)
+        self.assertEqual(common.gr_stats(pre, post, 44100)['failures'], ['master_gr'])
+        g = common.gr_stats(pre, post, 44100, trim_db=-1.)
+        self.assertAlmostEqual(g['maxDb'], 1.5); self.assertEqual((g['pctOver05'], g['failures']), (1., []))
 
 
 class LaneEnv(unittest.TestCase):

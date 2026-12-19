@@ -33,9 +33,13 @@ def checked(pid, ax, workspace, record):
         raise RuntimeError("Logic lost focus")
 
 
+_JOURNAL = []  # the session whose journal note() writes to (set by Session.log)
+
+
 def note(*args):
     # Only the local session log contains project and instrument details.
-    return None
+    if _JOURNAL:
+        _JOURNAL[0].log("note", [str(a) for a in args])
 
 
 def ensure(cond, why):
@@ -1236,6 +1240,7 @@ class UI:
 
 class Session(UI):
     def log(self, event, payload):
+        _JOURNAL[:] = [self]
         with (self.root / "session.jsonl").open("a") as out:
             out.write(
                 json.dumps(dict(time=time.time(), event=event, payload=payload), ensure_ascii=False) + "\n"

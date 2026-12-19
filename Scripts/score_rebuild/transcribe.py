@@ -111,7 +111,17 @@ def write(source, folder, fingerprint, emit=lambda *_: None):
     if dropped:
         source = replace(source, parts=tuple(replace(p, muted=True) if i in dropped else p
                                              for i, p in enumerate(source.parts)))
+        for row in details:
+            if row["part"] in dropped:
+                row["muted"] = True
     score, measured = _record(source, clock, lanes, details, markers)
     record = dict(source=base, score=asdict(score), measurements=measured)
     put_json(folder / "performance.json", record)
     return score, measured
+
+
+def settle(song, measured):
+    """The song as transcribed: a part muted for no_transcribable_notes stays muted for every later stage."""
+    muted = {row["part"] for row in measured["instruments"] if row.get("muted")}
+    return replace(song, parts=tuple(replace(p, muted=True) if i in muted and not p.muted else p
+                                     for i, p in enumerate(song.parts)))

@@ -222,7 +222,13 @@ def work(s,folder,kind,score,path,hashes):
         def insert(line,name,params,where=None):
             k=line.region
             strip,_=strip_plugs(k) if where is None else where()
-            slot=one([e for e,r in ex.deep(s,strip) if r=='AXButton' and s.v(e,'Description')=='오디오 플러그인'],'audio slot')
+            slots=[e for e,r in ex.deep(s,strip) if r=='AXButton' and s.v(e,'Description')=='오디오 플러그인']
+            # 2026-12-19 01:24: the master output strip showed 4 empty audio-plugin slots ('audio slot observed 4');
+            # an insert goes into the first empty slot, so take the topmost and log what was seen.
+            ensure(slots,'audio slot observed 0')
+            ys=[(s.v(e,'Position') or {}).get('y',0) for e in slots]
+            if len(slots)>1:print('audio slots',line.role,len(slots),'y',ys,flush=True)
+            slot=slots[ys.index(min(ys))]
             w=s.project()
             s.click(w,slot); time.sleep(.5)
             focus=s.el(s.ax.app,'FocusedUIElement')

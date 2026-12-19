@@ -1,6 +1,6 @@
 """Fallback transcription for an audible pitched part the front-end engines left empty. Runs inside a basic-pitch
 venv (pinned below). argv: stem.wav min_midi max_midi -> JSON [[start_s, end_s, key, velocity], ...] on stdout.
-The frequency window is the family's measured pitch range from norms.json; the thresholds are basic-pitch's
+The frequency window is the family's physical playable range from norms/physical_ranges.json; the thresholds are basic-pitch's
 published defaults with an 80 ms minimum note."""
 import importlib.metadata, json, sys
 PIN = "0.4.0"
