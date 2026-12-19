@@ -6,6 +6,8 @@ import Foundation
 struct OSCEcho: Equatable, Sendable {
     let sequence: UInt64
     let arguments: [OSCArgument]
+    /// When it arrived: a reading older than the caller's staleness bound is not evidence.
+    var receivedAt: Date = Date()
 }
 
 /// The link to Logic's OSC control-surface plug-in. The production link is `UDPOSCSurface`; tests
@@ -163,15 +165,19 @@ final class UDPOSCSurface: OSCSurfaceLink, @unchecked Sendable {
         }
         if fd >= 0 { close(fd) }
         // Logic crashes when a bound surface's Bonjour record disappears, so the advert this
-        // process started is withdrawn only while Logic is not running.
-        if let advert, advert.isRunning, !Self.logicIsRunning() { advert.terminate() }
+        // process started is withdrawn only while Logic is not running. `ps` is waited for off
+        // the cooperative pool.
+        guard let advert, advert.isRunning else { return }
+        if await BlockingWork.run({ !Self.logicIsRunning() }) { advert.terminate() }
     }
 
     func isConnected() async -> Bool {
         let (ip, last) = lock.withLock { (hostIP, lastReceive) }
         guard let ip, Self.localIPv4Addresses().contains(ip) else { return false }
         if let last, Date().timeIntervalSince(last) < Self.liveWindow { return true }
-        return Self.logicHoldsSocket(ip: ip, port: port)
+        // lsof is waited for off the cooperative pool (#1911 follow-up).
+        let port = self.port
+        return await BlockingWork.run { Self.logicHoldsSocket(ip: ip, port: port) }
     }
 
     func send(_ address: String, _ arguments: [OSCArgument]) async -> Bool {
@@ -204,7 +210,7 @@ final class UDPOSCSurface: OSCSurfaceLink, @unchecked Sendable {
             lastReceive = Date()
             for message in messages {
                 receiveCount += 1
-                cache[message.address] = OSCEcho(sequence: receiveCount, arguments: message.arguments)
+                cache[message.address] = OSCEcho(sequence: receiveCount, arguments: message.arguments, receivedAt: Date())
             }
         }
     }
