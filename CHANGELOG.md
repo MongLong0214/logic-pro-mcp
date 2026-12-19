@@ -21,6 +21,13 @@ What you can now do:
 - Rebuild a song from stems in one command: stems to a scored Logic project (#1909). Song 1 passes A–C and D-v1.1 (held reduction 15.8%, 95% interval 12.7–18.5%); validation songs in progress (#1749 stays open).
 - Transport, track and mixer writes go through MCU/AppleScript before AX, so they need no click and no focus (#1906 phase 1, #1907).
 - MIDI edits are verified after reopening a synthetic Logic project (#1788).
+- Read and edit a closed `.logicx` project without Logic: `logic_project offline_read` returns mixer channels (fader, pan, mute, solo), the constant tempo and MIDI regions with notes; `logic_project offline_edit` changes fader, pan, mute, solo, tempo, transpose and velocity in a new copy (or your own project, after a backup) and reports success only after two Logic round trips read every edit back (#1910, #1906 phase 3). Not covered: plug-in, track, region, marker and send edits.
+- Optional OSC control surface (opt-in via `logic_system setup_control_surface` with `surface: "osc"`) for Channel EQ bands, plug-in parameters and insert bypass; success is reported only when Logic echoes the value, otherwise the Accessibility path runs as before (#1911, #1906 phase 2).
+- Song rebuild (#1749): frozen fixes and levers for the validation run: template-model release-tail calibration per build, physical playable pitch ranges for the A7 check, zero-note parts kept muted through the Logic project and qualification, and fader labels above unity (#1929). #1749 validation results: see release notes.
+
+Changed:
+
+- Startup no longer exits when a channel or port fails to start; tools report the failure on each call. MIDI and OSC bring-up blocked threads of the Swift cooperative pool and could leave `initialize` unanswered on a loaded machine; bring-up now runs on dedicated executors, and `initialize` and `tools/list` are answered before hardware bring-up (#1911).
 
 Fixes:
 
