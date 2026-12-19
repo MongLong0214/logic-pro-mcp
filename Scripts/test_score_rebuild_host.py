@@ -90,6 +90,25 @@ class TestRoundTrip(unittest.TestCase):
             os.environ["LPM_MIDI_ASIS"] = "0"
             self.assertIsNone(runner.source_banks(lines))
 
+    def test_fader_labels_above_and_below_unity_are_read_with_their_sign(self):
+        from Scripts.score_rebuild import exchange
+        self.assertTrue(exchange.level_agrees((175.0, "+0.4 dB")))
+        self.assertTrue(exchange.level_agrees((171.0, "-0.4 dB")))
+        self.assertFalse(exchange.level_agrees((175.0, "-0.4 dB")))
+        self.assertFalse(exchange.level_agrees((175.0, "0.4")))
+        self.assertIsNone(exchange.level_label("+0.4"))
+
+    def test_note_writes_to_the_running_session_journal(self):
+        import json
+        from types import SimpleNamespace
+        from Scripts.score_rebuild import logic
+        with tempfile.TemporaryDirectory() as d:
+            s = SimpleNamespace(root=Path(d)); s.log = lambda e, p: logic.Session.log(s, e, p)
+            s.log("initial", {}); logic.note("inspector deviation", "Bass Line", (175.0, "+0.4 dB"))
+            rows = [json.loads(x) for x in (Path(d) / "session.jsonl").read_text().splitlines()]
+            self.assertEqual(rows[-1]["event"], "note"); self.assertEqual(rows[-1]["payload"][0], "inspector deviation")
+        logic._JOURNAL.clear()
+
     def test_load_patch_accepts_a_non_ascii_workspace(self):
         from Scripts.score_rebuild import instruments
         from Scripts.score_rebuild.dynamics import Zone
