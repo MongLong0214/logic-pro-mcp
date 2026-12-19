@@ -659,13 +659,30 @@ def level_agrees(reading):
     return db is not None and abs(db) <= 1.0 and (reading[0] - 173) * db > 0
 
 
+def enabled_slider(s, w, key, voice, limit=10.0, every=0.25, clock=time.monotonic, sleep=time.sleep):
+    # Right after a Sampler swap the inspector level slider can stay AXEnabled=false for a while
+    # (b9e7d1d3: 42 s) while its value and label already read fine; wait a bounded time for it.
+    start = clock()
+    attempt = 0
+    while True:
+        element, previous = readings(s, w, key, voice)
+        enabled = s.v(element, "Enabled")
+        attempt += 1
+        note("slider poll", key, attempt, dict(enabled=enabled, role=s.v(element, "Role"),
+                                               strip=s.v(s.el(element, "Parent"), "Title")))
+        if enabled:
+            return element, previous
+        ensure(clock() - start < limit, "slider disabled after %g s" % limit)
+        sleep(every)
+
+
 def set_unity(s, w, key, voice, earlier):
-    element, previous = readings(s, w, key, voice)
+    element, previous = enabled_slider(s, w, key, voice)
     ensure(
         previous == earlier and previous[0] != 173.0 and abs(previous[0] - 173.0) <= 9.0,
         "unexpected default level",
     )
-    ensure(s.v(element, "Enabled") and level_label(previous[1]) is not None, "unknown slider")
+    ensure(level_label(previous[1]) is not None, "label unparsed")
     ensure(level_agrees(previous), "raw and dB conflict")
     after = write_level(s, w, key, voice, element, previous, 173.0)
     ensure(after == (173.0, "0.0 dB"), "unity not observed " + str(after))

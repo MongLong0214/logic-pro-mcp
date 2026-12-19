@@ -402,21 +402,27 @@ def work(s,folder,kind,score,path,hashes):
         r=dict(readback=rb,failures=[],package=after,tracks={l.role:digest(root/(l.name+'.wav')) for l in score.lines})
         schedule.audit_mix(root,score.lines,r,headroom=not M)
         if M:
+            # The Limiter goes on a separate copy so s.package keeps the state the parts were bounced in (LB-18 leak:
+            # a saved master Limiter made a re-open differ from the part bounces).
+            master_pkg=root/'Mix Master.logicx'
+            s.save_as(master_pkg)
             insert(type('Master',(),dict(region=None,role='master'))(),'Limiter',lim_params(M['ceil'],M['gain']),where=master_strip)
             s.menu('파일','저장');time.sleep(3)
             s.bounce('Mix Master')
-            r.update(master=dict(ceil=M['ceil'],gain=M['gain']),package=proof.package(s.package,score,hashes))
+            r.update(master=dict(ceil=M['ceil'],gain=M['gain'],package=proof.package(master_pkg,score,hashes)))
+            ensure(proof.package(s.package,score,hashes)==after,'changed project')
         s.restore_output()
         s.close()
         print(r,flush=True)
         (root/'fx.json').write_text(json.dumps(r))
     finally:
         try:
-            if s.own and s.in_project() and s.doc(s.own)==s.package:
+            mine=(s.package,root/'Mix Master.logicx')
+            if s.own and s.in_project() and s.doc(s.own) in mine:
                 try:
                     s.restore_output()
                 finally:
-                    if s.in_project() and s.doc(s.own)==s.package:
+                    if s.in_project() and s.doc(s.own) in mine:
                         s.close()
             if not s.own and not s.windows():
                 s.revert_policy()

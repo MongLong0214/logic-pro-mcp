@@ -374,7 +374,7 @@ class MasterBus(unittest.TestCase):
         plan = {'a': dict(eq=0., ceil=-1., gain=0., post=0.), 'b': dict(eq=0., ceil=None, gain=None, post=0.)}
         q, info = L.step(plan, {'a': 0., 'b': 0.}, {'a': x, 'b': x})
         self.assertEqual(info['level'], -.15)
-        self.assertEqual((q['_master']['ceil'], q['_master']['gain']), (-1., 0.))
+        self.assertEqual((q['_master']['ceil'], q['_master']['gain']), (-1., 1.))
         self.assertGreater(q['_master']['predictedGR']['maxDb'], 0)
         q2, info2 = L.step(q, {'a': 0., 'b': 0.}, {'a': x / 4, 'b': x / 4})
         self.assertNotIn('_master', q2)
@@ -393,6 +393,18 @@ class MasterBus(unittest.TestCase):
         g = common.gr_stats(pre, post, 44100, trim_db=-1.)
         self.assertAlmostEqual(g['maxDb'], 1.5); self.assertEqual((g['pctOver05'], g['failures']), (1., []))
 
+
+    def test_master_gain_and_score_trim_go_together(self):
+        # LB-18: Logic's Limiter at Gain 0 / Output -1 dB is a flat -1 dB; Gain +1 makes sub-ceiling material unity,
+        # so the scorer's trim is ceil+gain = 0 and a quiet passage reads 0 dB GR.
+        import stage_level as L
+        self.assertEqual(common.master_trim(L.MASTER), 0.)
+        self.assertEqual(common.master_trim(dict(ceil=-1., gain=0.)), -1.)
+        pre = np.full((44100, 2), .1); post = pre.copy(); post[:441] *= 10 ** (-1.5 / 20)
+        g = common.gr_stats(pre, post, 44100, trim_db=common.master_trim(L.MASTER))
+        self.assertAlmostEqual(g['maxDb'], 1.5); self.assertEqual(g['failures'], [])
+        src = (PIPE / 'stage_score.py').read_text()
+        self.assertIn("trim_db=master_trim(fx['master'])", src)
 
 class LaneEnv(unittest.TestCase):
     def test_live_ops_carry_the_logic_run_label_check_owner_compares(self):

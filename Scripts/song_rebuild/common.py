@@ -110,6 +110,10 @@ def scorer_id():
 
 # DONE_CRITERIA 'A-C master bus': master Limiter gain reduction from the pre-master and post-master mixes (same clock).
 GR_MAX,GR_FRAMES=3.,.02
+def master_trim(m):
+    """Level change Logic's Limiter applies below its ceiling: Output Level is a post-gain (LB-18: Gain 0 / Output -1 dB
+    is a flat -1.00 dB), so the net is ceil+gain; the master runs Gain +1 to make that 0 dB."""
+    return m['ceil']+m['gain']
 def gr_stats(pre,post,sr,frame_s=.01,trim_db=0.):
     """Per 10 ms frame: GR = 20*log10(peak(pre)/peak(post)), frames with pre peak above -80 dBFS. -> dict(maxDb, pctOver05, failures).
     trim_db: a constant output level after the limiter (Logic's Limiter Output Level, e.g. -1) is removed first; it is gain,
