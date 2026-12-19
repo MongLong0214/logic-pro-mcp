@@ -770,9 +770,9 @@ extension AccessibilityChannel {
         runtime: AXLogicProElements.Runtime = .production,
         staging: LibraryPanelStaging = .production,
         canPostEvents: @escaping @Sendable () -> Bool = { CGPreflightPostEventAccess() },
-        activateLogicPro: @escaping @Sendable () -> Bool = {
-            ProcessUtils.Runtime.production.activateLogicPro()
-        }
+        // The channel passes its runtime's activation; the default serves direct test calls only,
+        // which must never activate the real app.
+        activateLogicPro: @escaping @Sendable () -> Bool = { true }
     ) async -> ChannelResult {
         // Resolve path-OR-legacy. Path wins when both provided.
         let pathParam = params["path"].flatMap { $0.isEmpty ? nil : $0 }

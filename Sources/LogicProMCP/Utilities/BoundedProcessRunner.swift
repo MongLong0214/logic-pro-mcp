@@ -59,7 +59,7 @@ enum BoundedProcessRunner {
         spawnObserver?(executable, arguments)
         if isTestProcess, (executable as NSString).lastPathComponent == "osascript" {
             blockedAppleScriptSpawns.append(arguments)
-            let caller = Thread.callStackSymbols.dropFirst().prefix(8).joined(separator: "\n")
+            let caller = Thread.callStackSymbols.dropFirst().prefix(20).joined(separator: "\n")
             FileHandle.standardError.write(Data(
                 "TEST-SPAWN-BLOCKED osascript in a test process; inject a fake runtime. Caller:\n\(caller)\n".utf8))
             // The product target cannot link the test framework, so with no handler installed

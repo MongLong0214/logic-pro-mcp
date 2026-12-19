@@ -147,6 +147,9 @@ actor AccessibilityChannel: Channel {
         let importMIDIFile: @Sendable (String) async -> ChannelResult
         let confirmNewTrackDialog: @Sendable () -> Void
         let canPostEvents: @Sendable () -> Bool
+        /// Brings Logic to the front for set_instrument's Library drive; from the injected
+        /// process runtime, so a test never reaches the real app.
+        let activateLogicPro: @Sendable () -> Bool
         let scanLibraryDisk: @Sendable () throws -> LibraryRoot
         /// Replaces the live Library tree probe (AX reads, focus, clicks, settle
         /// waits) for `library.scan_all {mode:ax}`; nil = production probe.
@@ -194,6 +197,10 @@ actor AccessibilityChannel: Channel {
             canPostEvents: @escaping @Sendable () -> Bool = {
                 CGPreflightPostEventAccess()
             },
+            // Production builds this runtime through the factory below, which passes the process
+            // runtime's activation; this default only serves direct constructions in tests, which
+            // must never activate the real app.
+            activateLogicPro: @escaping @Sendable () -> Bool = { true },
             scanLibraryDisk: @escaping @Sendable () throws -> LibraryRoot = {
                 try LibraryDiskScanner.scan()
             },
@@ -231,6 +238,7 @@ actor AccessibilityChannel: Channel {
             self.importMIDIFile = importMIDIFile
             self.confirmNewTrackDialog = confirmNewTrackDialog
             self.canPostEvents = canPostEvents
+            self.activateLogicPro = activateLogicPro
             self.scanLibraryDisk = scanLibraryDisk
             self.libraryTreeProbe = libraryTreeProbe
             self.logicRuntime = logicRuntime
@@ -348,6 +356,7 @@ actor AccessibilityChannel: Channel {
                 importMIDIFile: { await AccessibilityChannel.defaultImportMIDIFile(path: $0, runtime: logicRuntime) },
                 confirmNewTrackDialog: confirmNewTrackDialog,
                 canPostEvents: canPostEvents,
+                activateLogicPro: processRuntime.activateLogicPro,
                 scanLibraryDisk: scanLibraryDisk,
                 libraryTreeProbe: libraryTreeProbe,
                 logicRuntime: logicRuntime,
@@ -2307,7 +2316,8 @@ actor AccessibilityChannel: Channel {
                 params: params,
                 runtime: runtime.logicRuntime,
                 staging: staging,
-                canPostEvents: runtime.canPostEvents
+                canPostEvents: runtime.canPostEvents,
+                activateLogicPro: runtime.activateLogicPro
             )
             // T4 Tier-A cache population: remember what we routed for future scan restore.
             // Covers both legacy {category, preset} and path-mode {path} callers.
