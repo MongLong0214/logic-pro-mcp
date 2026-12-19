@@ -518,3 +518,18 @@ private func seekChannel(_ logic: SeekLogic) async -> MCUChannel {
     #expect(result.isSuccess)
     #expect(await accessibility.executedOps.map(\.0) == ["transport.goto_position"])
 }
+
+// #1906: a strip toggle that left the user's selection moved is never State A.
+@Test(arguments: [true, false])
+func wp1StripToggleReportsWhetherTheSelectionWasRestored(restored: Bool) throws {
+    let landed = HonestContract.encodeStateA(extras: ["observed": true, "write_attempted": true])
+    let out = MCUChannel.withProbeSelection(
+        landed, probeExtras: ["selection_restored": restored, "selection_before": 0], restored: restored)
+    let obj = wp1Decode(out)
+    #expect(obj["state"] as? String == (restored ? "A" : "B"))
+    let reported = try #require(obj["selection_restored"] as? Bool)
+    #expect(reported == restored)
+    let observed = try #require(obj["observed"] as? Bool)
+    #expect(observed)
+    if !restored { #expect(obj["reason"] as? String == "selection_not_restored") }
+}

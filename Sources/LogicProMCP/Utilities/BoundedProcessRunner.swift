@@ -33,8 +33,16 @@ enum BoundedProcessRunner {
 
     /// True inside a test bundle. A unit test must never reach the real Logic: a real
     /// `osascript` there launched Logic Pro during a filtered `swift test` (2026-12-19).
-    static let isTestProcess: Bool = Bundle.allBundles.contains { $0.bundlePath.hasSuffix(".xctest") }
-        || ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil
+    /// `swift test` runs the bundle in `swiftpm-testing-helper` or `xctest` with the `.xctest`
+    /// path on the command line; `Bundle.allBundles` alone missed it (2026-12-19 run).
+    static let isTestProcess: Bool = {
+        let info = ProcessInfo.processInfo
+        if ["xctest", "swiftpm-testing-helper"].contains(info.processName) { return true }
+        if info.arguments.contains(where: { $0.contains(".xctest") }) { return true }
+        if info.environment["XCTestConfigurationFilePath"] != nil
+            || info.environment["XCTestBundlePath"] != nil { return true }
+        return (Bundle.allBundles + Bundle.allFrameworks).contains { $0.bundlePath.hasSuffix(".xctest") }
+    }()
 
     /// Every osascript spawn refused in a test process, for the guard's own test.
     nonisolated(unsafe) static var blockedAppleScriptSpawns: [[String]] = []
@@ -54,7 +62,12 @@ enum BoundedProcessRunner {
             let caller = Thread.callStackSymbols.dropFirst().prefix(8).joined(separator: "\n")
             FileHandle.standardError.write(Data(
                 "TEST-SPAWN-BLOCKED osascript in a test process; inject a fake runtime. Caller:\n\(caller)\n".utf8))
-            blockedSpawnHandler?(arguments)
+            // The product target cannot link the test framework, so with no handler installed
+            // the whole test run stops here: no test can reach the real Logic and still pass.
+            guard let handler = blockedSpawnHandler else {
+                fatalError("A unit test tried to spawn osascript \(arguments.prefix(2)); inject a fake runtime.")
+            }
+            handler(arguments)
             return .spawnFailed("osascript is blocked in test processes")
         }
         let process = Process()
