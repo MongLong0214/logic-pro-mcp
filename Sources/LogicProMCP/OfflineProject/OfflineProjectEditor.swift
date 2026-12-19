@@ -27,6 +27,9 @@ enum OfflineProjectEditor {
         case tempoPoint(number: Int, bpm: Double)
         case tempoAdd(tick: Int, bpm: Double)
         case regionDuplicate(region: String, tick: Int)
+        /// A WAV placed on the track of audio region `region`; `folder` is the edited bundle's
+        /// `Media/Audio Files`, where the run copies the file.
+        case audioImport(region: String, tick: Int, wav: String, folder: String)
 
         func apply(to data: inout LogicProjectData) throws {
             switch self {
@@ -48,6 +51,9 @@ enum OfflineProjectEditor {
             case let .tempoPoint(n, b): try data.setTempoPoint(n, bpm: b)
             case let .tempoAdd(t, b): try data.addTempo(atTick: t, bpm: b)
             case let .regionDuplicate(r, t): try data.duplicateRegion(r, toTick: t)
+            case let .audioImport(r, t, w, f):
+                guard let raw = FileManager.default.contents(atPath: w) else { throw LogicProjectData.Failure.outOfRange("the WAV at \(w) could not be read") }
+                try data.importWAV(onTrackOf: r, atTick: t, name: URL(fileURLWithPath: w).lastPathComponent, wav: [UInt8](raw), folder: f)
             }
         }
     }
@@ -147,10 +153,23 @@ enum OfflineProjectEditor {
             case "tempo_add":
                 guard let t = e["tick"] as? Int else { throw fail("tempo_add needs an integer tick") }
                 return .tempoAdd(tick: t, bpm: try number())
+            case "import_wav":
+                let path = try need(e["value"] as? String, "value: an absolute .wav path")
+                guard path.hasPrefix("/"), FileManager.default.fileExists(atPath: path) else { throw fail("import_wav needs value: an existing absolute .wav path") }
+                guard let t = e["tick"] as? Int else { throw fail("import_wav needs an integer tick") }
+                let bundle: URL
+                if let destination {
+                    let raw = URL(fileURLWithPath: destination).standardizedFileURL
+                    bundle = canonical(raw.deletingLastPathComponent()).appendingPathComponent(raw.lastPathComponent)
+                } else {
+                    bundle = canonical(URL(fileURLWithPath: source))
+                }
+                return .audioImport(region: try need(region, "region: an audio region (#N) on the target track"), tick: t, wav: path,
+                                    folder: bundle.appendingPathComponent("Media/Audio Files").path)
             case "region_duplicate":
                 return .regionDuplicate(region: try need(region, "region (a unique name or #N)"), tick: try integer())
             default:
-                throw fail("unsupported field \(field.isEmpty ? "(none)" : field); supported: fader_db, pan, mute, solo, tempo, tempo_point, tempo_add, transpose, velocity, quantize, import_midi, region_tick, region_name, region_duplicate, marker_tick, marker_name, marker_delete, marker_create")
+                throw fail("unsupported field \(field.isEmpty ? "(none)" : field); supported: fader_db, pan, mute, solo, tempo, tempo_point, tempo_add, transpose, velocity, quantize, import_midi, import_wav, region_tick, region_name, region_duplicate, marker_tick, marker_name, marker_delete, marker_create")
             }
         }
         return Request(source: source, destination: destination, owned: owned, operations: ops)
@@ -271,7 +290,7 @@ enum OfflineProjectEditor {
             case let .regionQuantize(r, _), let .regionNotes(r, _, _):
                 touched.insert("region:\(try scratch.regionEntry(r).slot)")
             case .tempoPoint, .tempoAdd: touched.insert("tempo_map")
-            case .regionDuplicate:
+            case .regionDuplicate, .audioImport:
                 var probe = scratch
                 try op.apply(to: &probe)
                 touched.formUnion(Set(state(probe).keys).subtracting(state(scratch).keys)); touched.insert("regions")
@@ -497,6 +516,12 @@ enum OfflineProjectEditor {
                     "\(source.deletingPathExtension().lastPathComponent).offline-backup-\(stamp)-\(UUID().uuidString.prefix(8)).logicx")
                 try fm.copyItem(at: source, to: b)
                 backup = b
+            }
+            // A WAV import's file goes into the edited bundle's media folder (the name as Logic keeps it, NFD).
+            for case let .audioImport(_, _, wav, folder) in request.operations {
+                try fm.createDirectory(atPath: folder, withIntermediateDirectories: true)
+                let dest = URL(fileURLWithPath: folder).appendingPathComponent(URL(fileURLWithPath: wav).lastPathComponent.decomposedStringWithCanonicalMapping)
+                if !fm.fileExists(atPath: dest.path) { try fm.copyItem(atPath: wav, toPath: dest.path) }
             }
             try Data(edited.bytes).write(to: projectDataURL(target), options: .atomic)
             if request.destination != nil { recordOwned(target, ledger: ownershipLedger) }

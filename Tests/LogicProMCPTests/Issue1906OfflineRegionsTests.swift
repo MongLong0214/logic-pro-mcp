@@ -510,6 +510,127 @@ struct Issue1906OfflineRegionsTests {
         #expect(Self.refused { _ = try parse(["field": "tempo_point", "value": 98]) } != nil)
     }
 
+    // MARK: - WAV import
+
+    static func fileRecord(_ name: String, slot: Int, ordinal: Int, link: Int, rate: Int = 44100) -> [UInt8] {
+        let units = Array(name.utf16)
+        var p = [UInt8](repeating: 0, count: 8) + [UInt8(units.count & 0xFF), UInt8(units.count >> 8)] + units.flatMap { [UInt8($0 & 0xFF), UInt8($0 >> 8)] }
+        var magic = [UInt8](repeating: 0, count: 540)
+        magic.replaceSubrange(0..<4, with: Array("AUFL".utf8))
+        magic[7] = 1
+        LogicProjectData.put32(&magic, 476, rate)
+        LogicProjectData.put32(&magic, 512, ordinal)
+        LogicProjectData.put32(&magic, 518, link)
+        LogicProjectData.put32(&magic, 508, 1)
+        p += magic
+        return record("lFuA", slot: slot, p)
+    }
+
+    static func regionRecord(_ name: String, slot: Int) -> [UInt8] {
+        let n = Array(name.utf8)
+        var p = [UInt8](repeating: 0, count: 74) + [UInt8(n.count & 0xFF), UInt8(n.count >> 8)] + n + [UInt8](repeating: 0, count: n.count % 2)
+        p[38] = 1
+        p += [UInt8](repeating: 0, count: 90) + [UInt8](repeating: 0xAB, count: 16) + [UInt8](repeating: 0, count: 31)
+        return record("gRuA", slot: slot, p)
+    }
+
+    /// Two imported WAVs laid out as Logic's imports leave them (entries, records and registry
+    /// pairs 0 and 4), and a MIDI region.
+    static func audioProjectBytes(rate: Int = 44100) -> [UInt8] {
+        var song = [UInt8](repeating: 0, count: 220)
+        for at in [110, 114, 198] { LogicProjectData.put32(&song, at, 1_200_000) }
+        song += registry(top: 56)
+        for width in [24, 16] {
+            for word in [0, 4] {
+                var e = [UInt8](repeating: 0, count: width)
+                LogicProjectData.put32(&e, 0, 0x0B); LogicProjectData.put32(&e, 4, word)
+                if width == 24 { e[8] = 0x22 }   // a non-zero UUID byte
+                song += e
+            }
+            song += [UInt8](repeating: 0xEE, count: 8)
+        }
+        var entries = entry(0x24, tick: 38400, slot: 0, object: 300)
+        var second = entry(0x24, tick: 42240, slot: 0, object: 301)
+        LogicProjectData.put32(&second, 44, 4)
+        entries += second + entry(0x20, tick: lead.start, slot: lead.slot, object: 310)
+        var body = record("gnoS", song) + tempoTrack([(38400, 120)]) + markerTrack([(38400, "Intro")])
+        body += record("qeSM", slot: 4, regionHeader("Song", length: 0, start: 38400)) + record("qSvE", slot: 4, entries + end)
+        body += record("qeSM", slot: lead.slot, regionHeader(lead.name, length: lead.length, start: lead.start)) + record("karT", slot: lead.slot, [])
+            + record("qSvE", slot: lead.slot, lead.events + end)
+        body += fileRecord("tone.wav", slot: 0, ordinal: 1, link: 4, rate: rate) + regionRecord("tone", slot: 0)
+        body += fileRecord("tone2.wav", slot: 4, ordinal: 2, link: 0xFFFF_FFFF, rate: rate) + regionRecord("tone2", slot: 4)
+        var head = [UInt8](repeating: 0, count: 24)
+        head.replaceSubrange(0..<4, with: LogicProjectData.signature)
+        head[4] = 0xD2; head[5] = 0x09
+        LogicProjectData.put32(&head, 0x10, body.count)
+        return head + body
+    }
+
+    static func wav(rate: Int = 44100, frames: Int = 100, channels: Int = 1) -> [UInt8] {
+        var h: [UInt8] = Array("RIFF".utf8) + [0, 0, 0, 0] + Array("WAVEfmt ".utf8)
+        var fmt = [UInt8](repeating: 0, count: 20)
+        LogicProjectData.put32(&fmt, 0, 16)
+        fmt[4] = 1; fmt[6] = UInt8(channels)
+        LogicProjectData.put32(&fmt, 8, rate)
+        LogicProjectData.put32(&fmt, 12, rate * 2 * channels)
+        fmt[16] = UInt8(2 * channels); fmt[18] = 16
+        h += fmt + Array("data".utf8)
+        var size = [UInt8](repeating: 0, count: 4)
+        LogicProjectData.put32(&size, 0, frames * 2 * channels)
+        h += size + [UInt8](repeating: 0, count: frames * 2 * channels)
+        LogicProjectData.put32(&h, 4, h.count - 8)
+        return h
+    }
+
+    @Test("audio regions read their names through their records")
+    func audioNames() throws {
+        let d = try Self.data(Self.audioProjectBytes())
+        #expect(d.regions().map(\.name) == ["tone", "tone2", "Lead"])
+        #expect(try d.measuredAudioCount() == 2)
+    }
+
+    @Test("a WAV import clones the project's audio records and keeps the import layout")
+    func importWAV() throws {
+        var d = try Self.data(Self.audioProjectBytes())
+        try d.importWAV(onTrackOf: "#1", atTick: 80000, name: "Clap é.wav", wav: Self.wav(frames: 4410), folder: "/tmp/P.logicx/Media/Audio Files")
+        let r = d.regions()
+        #expect(r.map(\.name) == ["tone", "tone2", "Lead", "Clap é"])
+        #expect(r[3].kind == .audio && r[3].start == 80000)
+        #expect(try d.measuredAudioCount() == 3)                       // chain, slots and registry extended as Logic's imports do
+        let files = d.records.filter { $0.tag == "lFuA" }
+        #expect(files.map(d.fileName) == ["tone.wav", "tone2.wav", "Clap é.wav".decomposedStringWithCanonicalMapping])
+        #expect(files.map { d.bytes[d.fileMagic($0) + 7] } == [0, 0, 1])          // only the new file is current
+        #expect(LogicProjectData.u32(d.bytes, d.fileMagic(files[2]) + 468) == 4410)
+        let selected = d.regions().filter { d.bytes[$0.entryHead + 15] & 0x80 != 0 }
+        #expect(selected.map(\.name) == ["Clap é"])
+    }
+
+    @Test("a WAV import refuses another sample rate, a repeated file name, a MIDI track and an unmeasured layout")
+    func importWAVRefusals() throws {
+        var d = try Self.data(Self.audioProjectBytes())
+        #expect(Self.refused { try d.importWAV(onTrackOf: "#1", atTick: 80000, name: "x.wav", wav: Self.wav(rate: 48000), folder: "/m") }?.contains("Hz") == true)
+        #expect(Self.refused { try d.importWAV(onTrackOf: "#1", atTick: 80000, name: "tone.wav", wav: Self.wav(), folder: "/m") }?.contains("already holds") == true)
+        #expect(Self.refused { try d.importWAV(onTrackOf: "Lead", atTick: 80000, name: "x.wav", wav: Self.wav(), folder: "/m") }?.contains("not an audio region") == true)
+        #expect(Self.refused { try d.importWAV(onTrackOf: "#1", atTick: 80000, name: "x.wav", wav: Array("nope".utf8), folder: "/m") } != nil)
+        var plain = try Self.data()      // its audio entry has no file records: no Logic-saved block to clone
+        #expect(Self.refused { try plain.importWAV(onTrackOf: "#1", atTick: 80000, name: "x.wav", wav: Self.wav(), folder: "/m") }?.contains("layout") == true)
+    }
+
+    @Test("a WAV import through the editor copies the file into the edited bundle and verifies")
+    func importWAVEditor() async throws {
+        let dir = try Base.tempDir()
+        let src = try Base.makeProject(in: dir, bytes: Self.audioProjectBytes())
+        let wavURL = dir.appendingPathComponent("Clap.wav")
+        try Data(Self.wav()).write(to: wavURL)
+        let dst = dir.appendingPathComponent("W.logicx")
+        let req = try OfflineProjectEditor.parse(["source": src.path, "destination": dst.path, "edits": [
+            ["field": "import_wav", "region": "#1", "tick": 80000, "value": wavURL.path] as [String: Any]]])
+        let out = await OfflineProjectEditor.run(req, session: Base.FakeLogic().session())
+        #expect(out.success, "\(out.json)")
+        #expect(FileManager.default.fileExists(atPath: dst.appendingPathComponent("Media/Audio Files/Clap.wav").path))
+        #expect(!FileManager.default.fileExists(atPath: src.appendingPathComponent("Media").path))
+    }
+
     // MARK: - logicxkit oracle (dev only)
 
     /// Our edit and logicxkit's on a local Logic 13 save must produce the same bytes. Needs a
@@ -528,6 +649,29 @@ struct Issue1906OfflineRegionsTests {
         let original = try LogicProjectData(bytes: [UInt8](Data(contentsOf: pd)))
         guard let target = original.regions().first(where: { $0.kind == .midi && $0.aliases == 1 && !$0.keyEvent }) else { return }
         let dir = try Base.tempDir()
+        func oracleFile(_ args: [String], from input: String) throws -> [UInt8] {
+            let out = dir.appendingPathComponent(UUID().uuidString)
+            let p = Process()
+            p.executableURL = URL(fileURLWithPath: python)
+            p.arguments = ["-I", script, input, out.path] + args
+            try p.run(); p.waitUntilExit()
+            #expect(p.terminationStatus == 0, "logicxkit \(args)")
+            return [UInt8](try Data(contentsOf: out))
+        }
+        func listing(_ input: String) throws -> String {
+            let out = dir.appendingPathComponent(UUID().uuidString)
+            let p = Process()
+            p.executableURL = URL(fileURLWithPath: python)
+            p.arguments = ["-I", script, input, out.path, "check"]
+            try p.run(); p.waitUntilExit()
+            #expect(p.terminationStatus == 0, "logicxkit check")
+            return out.path
+        }
+        func check(_ b: [UInt8]) throws -> String {
+            let input = dir.appendingPathComponent(UUID().uuidString)
+            try Data(b).write(to: input)
+            return try String(contentsOfFile: try listing(input.path), encoding: .utf8)
+        }
         func oracle(_ args: [String]) throws -> [UInt8] {
             let out = dir.appendingPathComponent(UUID().uuidString)
             let p = Process()
@@ -564,5 +708,22 @@ struct Issue1906OfflineRegionsTests {
         #expect(words.last == LogicProjectData.u32(ours.bytes, try #require(copy.sequence).header.payload + 8))
         let theirs = try LogicProjectData(bytes: [UInt8](Data(contentsOf: out)))
         #expect(theirs.regions().map(\.start) == ours.regions().map(\.start))
+        #expect(try check(ours.bytes) == (try check(theirs.bytes)))     // logicxkit validates ours and lists the same regions
+
+        // WAV import, on logicxkit's own Logic 13.0 corpus save in the import layout.
+        let audio = env["LPM_1906_AUDIO_FIXTURE"] ?? "\(home)/worktrees/research-1906/logicxkit/tests/corpus/audio-c13-write-two-resave-13-0.logicx"
+        guard let apd = try? OfflineProjectEditor.projectDataURL(URL(fileURLWithPath: audio)) else { return }
+        let aData = try LogicProjectData(bytes: [UInt8](Data(contentsOf: apd)))
+        guard let donor = aData.regions().first(where: { $0.kind == .audio }), let file = aData.records.first(where: { $0.tag == "lFuA" }) else { return }
+        let wavURL = dir.appendingPathComponent("oracle.wav")
+        try Data(Self.wav(rate: LogicProjectData.u32(aData.bytes, aData.fileMagic(file) + 476), frames: 4410)).write(to: wavURL)
+        let media = dir.appendingPathComponent("media").path
+        var oursA = aData
+        try oursA.importWAV(onTrackOf: "#\(donor.index)", atTick: 80000, name: "oracle.wav", wav: [UInt8](Data(contentsOf: wavURL)), folder: media)
+        let number = try String(contentsOfFile: try listing(apd.path), encoding: .utf8).split(separator: "\n").dropFirst()
+            .firstIndex { $0.hasPrefix("audio \(donor.start) ") }.map { $0 }    // 1-based in logicxkit's listing (after the count line)
+        let n = try #require(number)
+        let theirsA = try oracleFile(["wav", "\(n)", "80000", wavURL.path, media], from: apd.path)
+        #expect(try check(oursA.bytes) == (try check(theirsA)))
     }
 }

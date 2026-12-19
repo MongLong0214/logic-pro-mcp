@@ -107,7 +107,7 @@ extension LogicProjectData {
             let looped = bytes[e.head + Regions.flagsAt] & Regions.loopBit != 0
             let object = Self.u16(bytes, e.head + Regions.objectAt)
             if e.type == Regions.audioEntry {
-                return RegionEntry(index: k + 1, kind: .audio, name: "", start: start, length: nil, slot: slot, trackObject: object,
+                return RegionEntry(index: k + 1, kind: .audio, name: audioRegionName(entryHead: e.head), start: start, length: nil, slot: slot, trackObject: object,
                                    muted: muted, looped: looped, aliases: 1, offset: 0, keyEvent: false, entryHead: e.head, sequence: nil)
             }
             let s = sequence(slot: slot)
@@ -664,6 +664,226 @@ extension LogicProjectData {
             if i == anchor { raws += [qesm, marker, qsve] }
         }
         _ = songStart
+        self = try reassembled(raws)
+    }
+
+    // MARK: - Audio files and WAV import (logicxkit regions/audio_regions.py, audio_write.py)
+
+    enum Audio {
+        static let fileTag = "lFuA", regionTag = "gRuA"
+        static let entryPieceAt = 40, entryOrdinalAt = 44
+        static let nameCountAt = 8, nameAt = 10
+        static let pathAt = 138, sizeAt = 406, formatAt = 456, offsetAt = 464, framesAt = 468, rateAt = 476
+        static let channelsAt = 480, bitsAt = 482, regionCountAt = 508, ordinalAt = 512, linkAt = 518
+        static let fileCurrentAt = 7, fileChannelsAt = 400, folderLength = 256, lastLink = 0xFFFF_FFFF
+        static let regionMuteAt = 5, regionMuteBit: UInt8 = 0x02, regionOffsetAt = 6, regionFramesAt = 22, regionNameAt = 74
+        static let regionCurrentAt = 38, regionTimeAt = 42, regionUUIDFromEnd = 47, regionPieceAt = 130, pieceAfterName = 48
+        static let registryKind = 0x0B, neighbours = (0x0A, 0x0C)
+        static let selectedBit: UInt8 = 0x80
+    }
+
+    /// An audio file record's `LFUA` magic, absolute: past the UTF-16 name.
+    func fileMagic(_ r: Record) -> Int { r.payload + Audio.nameAt + 2 * Self.u16(bytes, r.payload + Audio.nameCountAt) }
+
+    func fileName(_ r: Record) -> String {
+        String(decoding: stride(from: r.payload + Audio.nameAt, to: fileMagic(r), by: 2).map { UInt16(Self.u16(bytes, $0)) }, as: UTF16.self)
+    }
+
+    /// The region record an audio entry names: `(+44 slot, +40 piece)` = record `(slot, owner)`.
+    func audioRegionRecord(entryHead: Int) -> Record? {
+        let slot = Self.u32(bytes, entryHead + Audio.entryOrdinalAt), piece = Self.u16(bytes, entryHead + Audio.entryPieceAt)
+        return records.first { $0.tag == Audio.regionTag && Self.u16(bytes, $0.start + Markers.slotAt) == slot && $0.owner == piece }
+    }
+
+    func audioRegionName(entryHead: Int) -> String {
+        guard let r = audioRegionRecord(entryHead: entryHead), r.payload + Audio.regionNameAt + 2 <= r.end else { return "" }
+        let n = Self.u16(bytes, r.payload + Audio.regionNameAt), at = r.payload + Audio.regionNameAt + 2
+        guard at + n <= r.end else { return "" }
+        return String(decoding: bytes[at..<(at + n)], as: UTF8.self)
+    }
+
+    /// `(offset, word)` of the kind-0x0b audio-region registry entries in one run, and where the
+    /// next goes (a lone one sits between the 0x0a and 0x0c runs).
+    private func audioRegistered(_ g: [UInt8], _ width: Int) -> (own: [(Int, Int)], next: Int?) {
+        var own = registryRun(g, kind: Audio.registryKind, stride: width).map { ($0, Self.u32(g, $0 + 4)) }
+        if own.isEmpty {
+            let before = registryRun(g, kind: Audio.neighbours.0, stride: width), after = registryRun(g, kind: Audio.neighbours.1, stride: width)
+            let at: Int, lone: Int
+            if let a = after.first { at = a; lone = a - width } else if let b = before.last { at = b + width; lone = at } else { return ([], nil) }
+            guard lone >= 0, lone + 8 <= g.count, Self.u32(g, lone) == Audio.registryKind else { return ([], at) }
+            own = [(lone, Self.u32(g, lone + 4))]
+        }
+        return (own, own[own.count - 1].0 + width)
+    }
+
+    /// How many audio files the project holds, when laid out as Logic's own imports leave them:
+    /// file records, region records, entries and registry pairs numbered 0, 4, 8... in file order.
+    func measuredAudioCount() throws -> Int {
+        let files = records.filter { $0.tag == Audio.fileTag }
+        let n = files.count, words = (0..<n).map { 4 * $0 }
+        let entryWords = Set((songContainer().map { events(of: $0.events) } ?? []).filter { $0.type == Regions.audioEntry && $0.lines.count >= 4 }
+            .map { Self.u32(bytes, $0.head + Audio.entryOrdinalAt) }).sorted()
+        let regionSlots = Set(records.filter { $0.tag == Audio.regionTag }.map { Self.u16(bytes, $0.start + Markers.slotAt) }).sorted()
+        let chain = files.map { (Self.u32(bytes, fileMagic($0) + Audio.ordinalAt), Self.u32(bytes, fileMagic($0) + Audio.linkAt)) }
+        let wantChain = (0..<n).map { ($0 + 1, $0 + 1 < n ? 4 * ($0 + 1) : Audio.lastLink) }
+        let g = records.first { $0.tag == Registry.tag }.map { Array(bytes[$0.payload..<$0.end]) } ?? []
+        let registered = [Registry.uuidStride, Registry.timeStride].allSatisfy { audioRegistered(g, $0).own.map(\.1) == words }
+        guard n > 0, entryWords == words, files.map({ Self.u16(bytes, $0.start + Markers.slotAt) }) == words, regionSlots == words,
+              chain.map(\.0) == wantChain.map(\.0), chain.map(\.1) == wantChain.map(\.1), registered else {
+            throw Failure.outOfRange("the project's audio regions are not in the layout Logic's own imports were measured on (file records, region records and entries numbered 0, 4, 8, ... in file order, at least one), so there is no Logic-saved audio block to clone; import it in Logic")
+        }
+        return n
+    }
+
+    struct WAVInfo: Equatable {
+        let size: Int, dataOffset: Int, frames: Int, rate: Int, channels: Int, bits: Int
+    }
+
+    static func wavInfo(_ raw: [UInt8]) throws -> WAVInfo {
+        guard raw.count >= 12, Array(raw[0..<4]) == Array("RIFF".utf8), Array(raw[8..<12]) == Array("WAVE".utf8) else {
+            throw Failure.outOfRange("not a RIFF WAVE file")
+        }
+        var pos = 12, fmt: (Int, Int, Int, Int, Int)?, data: (Int, Int)?
+        while pos + 8 <= raw.count {
+            let tag = String(decoding: raw[pos..<(pos + 4)], as: UTF8.self), size = u32(raw, pos + 4)
+            if tag == "fmt ", pos + 24 <= raw.count {
+                fmt = (u16(raw, pos + 8), u16(raw, pos + 10), u32(raw, pos + 12), u16(raw, pos + 20), u16(raw, pos + 22))
+            } else if tag == "data" { data = (pos + 8, size); break }
+            pos += 8 + size + (size & 1)
+        }
+        guard let fmt, let data, fmt.3 > 0 else { throw Failure.outOfRange("the WAV has no fmt or data chunk") }
+        guard fmt.0 == 1 else { throw Failure.outOfRange("only PCM WAV is imported (format tag \(fmt.0))") }
+        return WAVInfo(size: raw.count, dataOffset: data.0, frames: data.1 / fmt.3, rate: fmt.2, channels: fmt.1, bits: fmt.4)
+    }
+
+    static func uuidTime(_ u: [UInt8]) -> UInt64 {
+        timeFields(u).enumerated().reduce(UInt64(0)) { $0 | UInt64($1.element) << (8 * UInt64($1.offset)) }
+    }
+
+    /// Imports a WAV as a new audio region at `tick` on the track of audio region `which`, by
+    /// cloning the project's own last file and region records and that region's entry (logicxkit
+    /// `add_audio_region`, which uses a packaged Logic save instead): the file record gets the
+    /// WAV's name (UTF-16), `folder`, size, format, frames, rate, channels and bits; the region
+    /// record its name, frames and a fresh UUID; the earlier records stop being current; the
+    /// entry is the only selected one; the registry gains the kind-0x0b pair. The WAV must be at
+    /// the project's rate (the donor file's): Logic converts on import and this does not. The
+    /// caller copies the file into `folder`.
+    mutating func importWAV(onTrackOf which: String, atTick tick: Int, name fileName: String, wav: [UInt8], folder: String,
+                            uuid: [UInt8] = LogicProjectData.freshUUID()) throws {
+        let donorRegion = try regionEntry(which)
+        guard donorRegion.kind == .audio else { throw Failure.outOfRange("region \(which) is not an audio region; a WAV goes on an audio track, named by one of its regions") }
+        guard tick >= Regions.barOne, tick - Regions.barOne + Regions.entryBarOne < Regions.maxTick else {
+            throw Failure.outOfRange("a region starts at or after bar 1 (tick 38400) and before tick \(Regions.maxTick)")
+        }
+        let info = try Self.wavInfo(wav)
+        let ordinal = try measuredAudioCount()
+        let files = records.filter { $0.tag == Audio.fileTag }
+        guard let donorFile = files.last, let donorRec = records.last(where: { $0.tag == Audio.regionTag }), let song = songContainer() else {
+            throw Failure.outOfRange("no Logic-saved audio records to clone")
+        }
+        let rate = Self.u32(bytes, fileMagic(donorFile) + Audio.rateAt)
+        guard info.rate == rate else { throw Failure.outOfRange("the WAV is at \(info.rate) Hz; the project's audio is at \(rate) Hz and Logic would convert it") }
+        let nfd = fileName.decomposedStringWithCanonicalMapping
+        guard !files.contains(where: { self.fileName($0) == nfd }) else {
+            throw Failure.outOfRange("the project already holds an audio file named \(nfd); rename the WAV before importing it")
+        }
+        let units = Array(nfd.utf16), folderBytes = Array(folder.utf8)
+        guard !units.isEmpty, units.count <= 0xFFFF, folderBytes.count < Audio.folderLength else {
+            throw Failure.outOfRange("the WAV name or media folder path does not fit the file record")
+        }
+        // File record.
+        let fp = Array(bytes[donorFile.payload..<donorFile.end]), magic = fileMagic(donorFile) - donorFile.payload
+        var body = Array(fp[0..<Audio.nameCountAt]) + [UInt8(units.count & 0xFF), UInt8(units.count >> 8)]
+            + units.flatMap { [UInt8($0 & 0xFF), UInt8($0 >> 8)] } + Array(fp[magic...])
+        let m = Audio.nameAt + 2 * units.count
+        body.replaceSubrange((m + Audio.pathAt)..<(m + Audio.pathAt + Audio.folderLength),
+                             with: folderBytes + [UInt8](repeating: 0, count: Audio.folderLength - folderBytes.count))
+        body[m + Audio.fileCurrentAt] = 1
+        body[m + Audio.fileChannelsAt] = UInt8(info.channels & 0xFF)
+        Self.put32(&body, m + Audio.sizeAt, info.size)
+        body.replaceSubrange((m + Audio.formatAt)..<(m + Audio.formatAt + 4), with: Array("EVAW".utf8))
+        Self.put32(&body, m + Audio.offsetAt, info.dataOffset)
+        Self.put32(&body, m + Audio.framesAt, info.frames)
+        Self.put32(&body, m + Audio.rateAt, info.rate)
+        body[m + Audio.channelsAt] = UInt8(info.channels & 0xFF); body[m + Audio.channelsAt + 1] = UInt8(info.channels >> 8)
+        body[m + Audio.bitsAt] = UInt8(info.bits & 0xFF); body[m + Audio.bitsAt + 1] = UInt8(info.bits >> 8)
+        Self.put32(&body, m + Audio.ordinalAt, ordinal + 1)
+        Self.put32(&body, m + Audio.linkAt, Audio.lastLink)
+        Self.put32(&body, m + Audio.regionCountAt, 1)
+        var fileRec = Array(bytes[donorFile.start..<donorFile.payload])
+        Self.put32(&fileRec, 28, body.count)
+        fileRec[10] = UInt8((4 * ordinal) & 0xFF); fileRec[11] = UInt8((4 * ordinal) >> 8)
+        fileRec += body
+        // Region record.
+        let rp = Array(bytes[donorRec.payload..<donorRec.end])
+        let oldN = Self.u16(rp, Audio.regionNameAt), regionName = Array(((fileName as NSString).deletingPathExtension).utf8)
+        var rb = Array(rp[0..<Audio.regionNameAt]) + [UInt8(regionName.count & 0xFF), UInt8(regionName.count >> 8)] + regionName
+            + [UInt8](repeating: 0, count: regionName.count % 2) + Array(rp[(Audio.regionNameAt + 2 + oldN + oldN % 2)...])
+        Self.put32(&rb, Audio.regionFramesAt, info.frames)
+        Self.put32(&rb, Audio.regionOffsetAt, 0)
+        rb[Audio.regionMuteAt] &= ~Audio.regionMuteBit
+        rb[Audio.regionCurrentAt] = 1
+        rb[Audio.regionPieceAt] = 0; rb[Audio.regionPieceAt + 1] = 0
+        let pieceAt = Audio.regionNameAt + 2 + regionName.count + regionName.count % 2 + Audio.pieceAfterName
+        if pieceAt < rb.count - Audio.regionUUIDFromEnd { rb[pieceAt] = 0 }
+        let uEnd = rb.count - Audio.regionUUIDFromEnd
+        let oldUUID = Array(rb[uEnd..<(uEnd + 16)])
+        rb.replaceSubrange(uEnd..<(uEnd + 16), with: uuid)
+        let oldTime = (0..<8).reduce(UInt64(0)) { $0 | UInt64(rb[Audio.regionTimeAt + $1]) << (8 * UInt64($1)) }
+        let newTime = oldTime &+ Self.uuidTime(uuid) &- Self.uuidTime(oldUUID)
+        for k in 0..<8 { rb[Audio.regionTimeAt + k] = UInt8((newTime >> (8 * UInt64(k))) & 0xFF) }
+        var regionRec = Array(bytes[donorRec.start..<donorRec.payload])
+        Self.put32(&regionRec, 28, rb.count)
+        regionRec[10] = UInt8((4 * ordinal) & 0xFF); regionRec[11] = UInt8((4 * ordinal) >> 8)
+        regionRec[14] = 0; regionRec[15] = 0
+        regionRec += rb
+        // Entry: the donor region's, as the only selected one.
+        let parts = try split(song.events)
+        var evs = parts.events
+        let tail = parts.tail
+        var offsets: [Int] = [], off = song.events.payload
+        for e in evs { offsets.append(off); off += 16 * (1 + e.lines.count) }
+        guard let k = offsets.firstIndex(of: donorRegion.entryHead) else { throw Failure.outOfRange("region \(which)'s entry was not found") }
+        var entry = evs[k].head + evs[k].lines.prefix(4).flatMap { $0 }
+        Self.put32(&entry, Regions.tickAt, tick - Regions.barOne + Regions.entryBarOne)
+        entry[Regions.muteAt] &= ~Regions.muteBit
+        entry[Regions.flagsAt] &= ~(Regions.loopBit | Registry.editedBit)
+        Self.put32(&entry, 28, Regions.maxTick)
+        for i in Registry.fadesAt..<(Registry.fadesAt + 8) { entry[i] = 0 }
+        Self.put32(&entry, Audio.entryOrdinalAt, 4 * ordinal)
+        entry[Audio.entryPieceAt] = 0; entry[Audio.entryPieceAt + 1] = 0
+        entry[Registry.selectedAt] |= Audio.selectedBit
+        for i in evs.indices where evs[i].head[0] == UInt8(Regions.midiEntry) || evs[i].head[0] == UInt8(Regions.audioEntry) {
+            evs[i].head[Registry.selectedAt] &= ~Audio.selectedBit
+        }
+        let newEvent: EventLines = (Array(entry[0..<16]), (1...4).map { Array(entry[(16 * $0)..<(16 * $0 + 16)]) })
+        evs.insert(newEvent, at: evs.firstIndex { Self.tick($0.head) > Self.tick(newEvent.head) } ?? evs.count)
+        // Registry pair.
+        guard let gi = records.firstIndex(where: { $0.tag == Registry.tag }) else { throw Failure.outOfRange("the project has no song record") }
+        var g = Array(bytes[records[gi].payload..<records[gi].end])
+        for (width, value) in [(Registry.uuidStride, uuid), (Registry.timeStride, Self.timeFields(uuid))] {
+            guard let at = audioRegistered(g, width).next else { throw Failure.outOfRange("the song record holds no audio-region registry run to extend") }
+            var head = [UInt8](repeating: 0, count: 8)
+            Self.put32(&head, 0, Audio.registryKind); Self.put32(&head, 4, 4 * ordinal)
+            g.insert(contentsOf: head + value, at: at)
+        }
+        let songIdx = records.firstIndex { $0.start == song.events.start }!
+        let lastFileIdx = records.lastIndex { $0.tag == Audio.fileTag }!
+        let anchor = records.lastIndex { $0.tag == Audio.fileTag || $0.tag == Audio.regionTag }!
+        var raws: [[UInt8]] = []
+        for (i, r) in records.enumerated() {
+            var b = Array(bytes[r.start..<r.end])
+            func payload(_ p: [UInt8]) { Self.put32(&b, 28, p.count); b = Array(b[0..<Self.recordHeader]) + p }
+            if i == songIdx { payload(Self.joined(evs, tail)) }
+            else if i == gi { payload(g) }
+            else if r.tag == Audio.fileTag {
+                let mm = fileMagic(r) - r.start
+                b[mm + Audio.fileCurrentAt] = 0
+                if i == lastFileIdx { Self.put32(&b, mm + Audio.linkAt, 4 * ordinal) }
+            } else if r.tag == Audio.regionTag { b[Self.recordHeader + Audio.regionCurrentAt] = 0 }
+            raws.append(b)
+            if i == anchor { raws += [fileRec, regionRec] }
+        }
         self = try reassembled(raws)
     }
 }
