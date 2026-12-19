@@ -534,7 +534,8 @@ private func liveTransportJSON(
     expectExecutedOps(tempoOps, equals: [("transport.set_tempo", ["bpm": "128.5"])])
 
     let gotoRouter = ChannelRouter()
-    let mcu = MockChannel(id: .mcu)
+    // #1906 WP1: MCU goes first for goto_position; this test pins the AX path, so MCU is absent.
+    let mcu = MockChannel(id: .mcu, available: false)
     let ax = MockChannel(id: .accessibility)
     await gotoRouter.register(mcu)
     await gotoRouter.register(ax)

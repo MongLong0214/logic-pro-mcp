@@ -328,7 +328,7 @@ struct HCGlobalInvariantTests {
                 command: "mmc_locate",
                 params: ["bar": .int(1)],
                 operation: "transport.goto_position",
-                destinations: [.accessibility, .mcu, .coreMIDI, .cgEvent],
+                destinations: [.mcu, .accessibility, .coreMIDI, .cgEvent],
                 invariant: .minimumV1
             ),
 

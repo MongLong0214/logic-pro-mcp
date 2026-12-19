@@ -21,7 +21,8 @@ private func decode(_ s: String) -> [String: Any] {
     ("track.set_solo", [ChannelID.mcu, .accessibility, .cgEvent]),
     ("track.set_arm", [ChannelID.mcu, .accessibility, .cgEvent]),
     ("mixer.set_volume", [ChannelID.mcu, .accessibility]),
-    ("mixer.set_pan", [ChannelID.accessibility]),
+    ("mixer.set_pan", [ChannelID.mcu, .accessibility]),
+    ("transport.goto_position", [ChannelID.mcu, .accessibility, .coreMIDI, .cgEvent]),
 ])
 func issue1906RouteOrder(operation: String, expected: [ChannelID]) {
     #expect(ChannelRouter.v2RoutingTable[operation] == expected)
