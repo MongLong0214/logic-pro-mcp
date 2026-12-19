@@ -12,7 +12,7 @@ A local [Model Context Protocol](https://modelcontextprotocol.io) server that le
   <br /><sub>A real Claude Code session, live on Logic Pro 13.0 with v3.19.0, at 1.0x. Click for the <a href="docs/media/logic-pro-mcp-demo.mp4">2 min film with sound</a>.</sub>
 </p>
 
-[Install](#install) · [Register a client](#register-with-an-mcp-client) · [Permissions](#permissions) · [Tools](#tools-and-operations) · [Safety model](#safety-model) · [What changed in 3.21.0](#what-changed-in-3210) · [Demo](docs/media/logic-pro-mcp-demo.mp4)
+[Install](#install) · [Register a client](#register-with-an-mcp-client) · [Permissions](#permissions) · [Tools](#tools-and-operations) · [Safety model](#safety-model) · [What changed in 3.22.0](#what-changed-in-3220) · [Demo](docs/media/logic-pro-mcp-demo.mp4)
 
 > ### 🏆 Selected for Anthropic's [Claude for Open Source](https://claude.com/contact-sales/claude-for-oss) program
 > Logic Pro MCP has been **officially selected for Anthropic's Claude for Open Source program** — recognition from the makers of Claude that this project is open-source work worth supporting. This server is built with Claude, for Claude-powered agents — and is now officially supported by the program.
@@ -267,46 +267,58 @@ The package exposes the `LogicProMCP` target as the library product `LogicProMCP
 .product(name: "LogicProMCPKit", package: "logic-pro-mcp")
 ```
 
-<!-- release-notes:begin 3.21.0 -->
-## What changed in 3.21.0
+<!-- release-notes:begin 3.22.0 -->
+## What changed in 3.22.0
 
-Compared with v3.20.3. The full per-change list, with every stated limit, is in [CHANGELOG.md](CHANGELOG.md).
+Compared with v3.21.0. The full per-change list, with every stated limit, is in [CHANGELOG.md](CHANGELOG.md).
 
-Verified on: Logic Pro 13.0 (build 7801), release qualification of the tagged build on one Mac. Not verified: Logic Pro 12.x (12.4 not run); Logic Pro in Apple Creator Studio.
+Verified on: Logic Pro 13.0 (7801), macOS 26.3 (25D125), release qualification of the tagged build on one Mac. Not verified: Logic Pro 12.x and earlier; Logic Pro in Apple Creator Studio; other macOS versions.
 
-- Every tool now carries a title and behaviour annotations (read-only, destructive, idempotent) derived from the command registry (#1689).
-- `logic_tracks rename` accepts names through 511 UTF-8 bytes in all ten interface languages: 511 ASCII characters, or 170 three-byte Hangul or Han characters plus one ASCII character.
-- MIDI input contracts (#1692): `send_chord` takes 1–128 notes, `duration_ms` accepts 0, `send_pitch_bend` accepts `signed_value`, and every note-on a chord sent gets its note-off on failure or cancellation.
-- `logic_transport` adds `rewind_continuous` and `fast_forward_continuous`, ended by a verified `stop` (#1692).
-- `logic_edit duplicate` takes `scope`: `selection` (default) or `all_regions`, which first verifies that the whole arrangement is in view and then checks each copy (#1692).
-- `logic_edit rename_region` renames a region addressed by track and start bar, verified on the edited element (#1588).
-- Track stacks: read, create and flatten folder and summing stacks, with membership re-read after every write (#1687).
-- `logic_tracks set_input_monitoring` sets one track's input monitoring and verifies it from the track header, reporting any other track Logic changed (#1693).
-- `remove_plugin` empties one occupied Audio FX slot and is the verified inverse of `insert_plugin`.
-- `set_bypass_verified` bypasses one exact insert on one exact strip, verified by readback (#1694).
-- `get_param_verified` reads Tape Delay, Overdrive, ChromaVerb, Space Designer, Stereo Delay and Compressor Mix parameters from occupied inserts (#1430, #299).
-- `insert_plugin` resolves the channel configuration (Mono, Stereo, Mono->Stereo) through the locale label sets (#1708), closes editors on strips whose name is not unique (#1713), and Sample Delay inserts no longer roll back (#1417).
-- The Mixer reports each strip's pan mode: pan or balance, stereo pan, or binaural (#1571).
-- `logic_system dialog_state` and `dialog_respond` read and answer the exact open dialog.
-- The System Overload alert is named in all ten interface languages, and writes go ahead once it is dismissed (#1602).
-- Bounce to PCM takes an explicit format and checks it against the exported file header (#1695).
-- Metronome and Cycle toggles try the MCU control surface before a foreground key command and verify the observed toggle.
-- Routing writes refuse split bus or receiver identities, conflicting Aux inputs and stale Aux ownership before approving a send or reusing a bus (#291, #967).
-- `set_volume` is faster: header reads are batched and reused while unchanged, fader steps use the read taken after each step, and background polling yields to user operations (#1606).
-- Document reads no longer relaunch a Logic that was quit (#1705).
-- A Linux listing build serves the macOS server's exact tool catalog for directory inspection, with `glama.json` (#1690).
-- Downloaded release packages are verified against a pinned tag object (#816), and every signed release slice is checked against its designated requirement (#1655).
-- The offline bounce verifier checks complete render sets, note removal, part isolation, PCM integrity and restoration of the working copy (#1755).
-- The experimental [score rebuild command](docs/score-rebuild.md) prepares editable instrumental parts and Sampler banks from a local mix, aligned WAV stems and optional MIDI.
-- Reusable instrument models generate fresh 24-bit samples and a two-layer Sampler fixture from bounded parameters.
-- Offline package checks create separate Logic project revisions and verify asset hashes, strip identity, Sampler diagnostics and reopen evidence (#1754).
-- The offline score tools estimate a conductor map from aligned local audio and an existing Logic MIDI export.
-- A local WAV validator checks the full mix and instrument files before score alignment.
-- The Swift library adds [instrumental scoring](docs/score-measure.md) for a fixed mix, stems and bar map (#1750).
-- Claude Desktop is a supported client (#1655, #1596).
-- Release binaries are signed with the project's own code-signing certificate under the fixed identifier `com.monglong0214.logic-pro-mcp`, with the hardened runtime and the Apple Events entitlement, so the designated requirement is the same for every release and, for the `.mcpb` install, whose folder …
-- `LogicProMCP --request-permissions` shows the macOS prompts for Accessibility, event posting and Automation of Logic Pro and System Events, then prints the result.
-- An idle server with Logic Pro closed no longer spawns any process (#1683).
+What you can now do:
+
+- `logic_edit write_chord` writes a chord (root, type, extensions, bass, e.g.
+- `logic_project organize_plan` is a read-only dry run of renames, colors and moves for the arrangement (#1740, #1688).
+- Read Compressor Input Gain, Output Gain and Limiter Threshold, and Tape Delay Delay Time and Tempo Sync, from occupied inserts (#1876, #1870).
+- Read Space Designer, Stereo Delay and eight ChromaVerb parameters from occupied inserts; Mixer slots show the Space Designer and Stereo Delay labels (#1847, #1845, #1844).
+- Inspect the Loop and region boundary MIDI command assignments, and guard metronome MIDI Learn with consent and exact row readback (#1874, #1848).
+- Rebuild a song from stems in one command: stems to a scored Logic project (#1909).
+- Transport, track and mixer writes go through MCU/AppleScript before AX, so they need no click and no focus (#1906 phase 1, #1907).
+- MIDI edits are verified after reopening a synthetic Logic project (#1788).
+- Read and edit a closed `.logicx` project without Logic: `logic_project offline_read` returns mixer channels (fader, pan, mute, solo), the constant tempo and MIDI regions with notes; `logic_project offline_edit` changes fader, pan, mute, solo, tempo, transpose and velocity in a new copy (or your own …
+- Optional OSC control surface (opt-in via `logic_system setup_control_surface` with `surface: "osc"`) for Channel EQ bands, plug-in parameters and insert bypass; success is reported only when Logic echoes the value, otherwise the Accessibility path runs as before (#1911, #1906 phase 2).
+- Song rebuild (#1749): frozen fixes and levers for the validation run: template-model release-tail calibration per build, physical playable pitch ranges for the A7 check, zero-note parts kept muted through the Logic project and qualification, and fader labels above unity (#1929).
+
+Changed:
+
+- Startup no longer exits when a channel or port fails to start; tools report the failure on each call.
+
+Known limits in 3.22.0:
+
+- `offline_read` and `offline_edit` are verified by their own tests and two Logic re-open round trips, not by the release's live qualification gate: the gate has no Logic-saved project to hand `offline_read`, so it records an unmet precondition, and `offline_edit` writes, which the gate leaves out …
+- Song rebuild (#1749): passing the note-fit output folder straight to the rebuild refuses with `missing_midi_part` when a part was muted for having no transcribable notes; copy that part's MIDI from the front-end folder.
+
+Fixes:
+
+- Aux and bus routing rechecks ownership and the approved bus before reuse, creation, append, selection, cleanup and retry; routing proofs with missing bus return edges are refused (#1830, #1873, #1872, #1896).
+- Plug-in insertion on a send is guarded on the receiving Mixer strip, and the Mixer census is validated before choosing output and Send probes (#1840, #1899).
+- MIDI Event List reads keep exact timing, recheck the selected region and validate selected rows before paging and restoring selection (#1898, #1886).
+- Controls read failures are preserved and only plug-in editors the server opened are closed (#1887, #955).
+- Reused track headers are rejected on stack or name drift, and stack parent renames are isolated (#1841, #1885).
+- A repeated sort criterion is refused as the inverse of a changed order (#1875).
+- Locale readings are accepted only after the dialog owner and executable identity are verified; localized UI labels and ambiguous menu lookups are verified across ten languages (#1900, #1894, #1895).
+- `save_as` never leaves the Save panel open (#1917, #1919).
+- The owned project is verified before Tracks focus setup (#1836); third-party reads require existing Controls (#1779).
+
+Internals:
+
+- Contributor quick start and clearer PR-body guidance (#1916).
+- Reuse a verified native Logic pass across CI attempts, run serial shards on the test-build runner, and land a single labeled PR without a batch (#1881, #1890, #1891, #1866, #1880).
+- Coverage totals are checked against the instrumented product binary, and verifier self-tests are restored (#1882, #1883).
+- Offline instrument checks: sampler instruments measured against held-out stem audio, and exported MIDI refined against aligned stems (#1888, #1879).
+
+### Changed
+
+- Startup no longer exits when a channel or port fails to start; tools report the failure on each call.
 <!-- release-notes:end -->
 
 ## Known limitations
