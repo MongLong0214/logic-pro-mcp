@@ -29,7 +29,7 @@ Measured bands (per family, per track; values in norms.json, p1..p99)
   vel_min, vel_range, vel_distinct   velocity floor, range, variety
   same_pitch_overlap_share           note-on while same pitch still held
   dup_onset_share                    same pitch, same onset tick
-  out_of_range_share                 notes outside family pitch p0.5..p99.5 (measured)
+  out_of_range_share                 notes outside the family's physical playable range (physical_ranges.json)
   cc_per_bar.<n>, pb_per_bar         controller and pitch-bend density
   modal_pattern_share                share of notes with the single most common (dur,vel)
   modal_ioi_share                    share of inter-onset gaps equal to the most common gap
@@ -47,6 +47,17 @@ import mido
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 FAMILIES = ["drums", "bass", "guitar", "keys", "synth", "strings", "lead"]
+PHYSICAL = os.path.join(HERE, "physical_ranges.json")
+
+
+def playable_range(fam):
+    """(low, high) MIDI notes a family's instruments can physically play: union of its instruments, widen-only
+    against the measured norms.json band. Every reader of a family pitch range uses this."""
+    with open(PHYSICAL) as fh:
+        r = json.load(fh)[fam]
+    return r["low"], r["high"]
+
+
 ALIASES = {"percussion": "drums", "woodwind": "lead", "fx": "synth", "vocal": "lead", "piano": "keys"}
 ALLOWED_CC = {1, 7, 10, 11, 64}
 NAME_HINTS = [("드럼", "drums"), ("퍼커션", "drums"), ("베이스", "bass"), ("기타", "guitar"),
@@ -346,7 +357,7 @@ def check_part(p, fam, norms):
             fam = program_family(p["program"], p["ch"]) or "synth"
     fam = ALIASES.get(fam, fam)
     fn = norms["families"][fam]
-    m = metrics(p, fam, norms["pitch_range"][fam])
+    m = metrics(p, fam, playable_range(fam))
     fails = []
     if m["n_notes"] == 0:
         fails.append("no_notes")

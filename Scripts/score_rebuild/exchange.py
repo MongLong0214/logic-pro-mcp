@@ -648,20 +648,25 @@ def readings(s, w, key, voice):
     return slider, z
 
 
+def level_label(label):
+    """dB value of a fader label ('-0.4 dB', '+0.4 dB', '0.0 dB'), or None for anything else."""
+    return float(label.split(" ")[0]) if re.fullmatch("[+-]?[0-9]+[.][0-9]+ dB", label or "") else None
+
+
+def level_agrees(reading):
+    """A near-unity (raw, label) pair whose dB sign matches the raw offset from unity (173)."""
+    db = level_label(reading[1])
+    return db is not None and abs(db) <= 1.0 and (reading[0] - 173) * db > 0
+
+
 def set_unity(s, w, key, voice, earlier):
     element, previous = readings(s, w, key, voice)
     ensure(
         previous == earlier and previous[0] != 173.0 and abs(previous[0] - 173.0) <= 9.0,
         "unexpected default level",
     )
-    ensure(
-        s.v(element, "Enabled") and re.fullmatch("-?[0-9]+[.][0-9]+ dB", previous[1] or ""), "unknown slider"
-    )
-    ensure(
-        abs(float(previous[1].split(" ")[0])) <= 1.0
-        and (previous[0] - 173) * float(previous[1].split(" ")[0]) > 0,
-        "raw and dB conflict",
-    )
+    ensure(s.v(element, "Enabled") and level_label(previous[1]) is not None, "unknown slider")
+    ensure(level_agrees(previous), "raw and dB conflict")
     after = write_level(s, w, key, voice, element, previous, 173.0)
     ensure(after == (173.0, "0.0 dB"), "unity not observed " + str(after))
     s.log("fresh instrument level", dict(key=key, before=previous, after=after, voice=voice))

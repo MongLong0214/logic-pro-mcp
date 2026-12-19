@@ -65,6 +65,7 @@ FILES = [
     ('pipeline', 'notefit/limiter.py', 'notefit/limiter.py', []),
     ('pipeline', 'notefit/template_request.py', 'notefit/template_request.py', []),
     ('pipeline', 'notefit/test_core.py', 'notefit/test_core.py', []),
+    ('pipeline', 'notefit/validate_templates.py', 'notefit/validate_templates.py', []),
     ('scorer', 'dv11.py', 'dv11.py', []),
     ('norms', 'norms.json', 'norms/norms.json', []),
     ('norms', 'check_midi.py', 'norms/check_midi.py', [
@@ -72,7 +73,7 @@ FILES = [
 ]
 # Written for the repo, not synced: golden.py (re-scores fixtures/golden), selfcheck.sh, sync.py, README in docs.
 # Left in the working copy on purpose: per-song diagnostics (notefit/rerank.py, notefit/golden.py, notefit/diag_mask.py,
-# notefit/budget.py, notefit/calibrate_*.py, notefit/validate_templates.py), test_pipeline.py, templates_run.sh, pending/.
+# notefit/budget.py, notefit/calibrate_*.py), test_pipeline.py, templates_run.sh, pending/.
 
 
 def port(text, subs):

@@ -172,3 +172,74 @@ def install_export_diag():
             raise RuntimeError('export diag done (STOP)')
         return orig(self,*path,global_action=global_action)
     logic.Session.menu=menu
+
+# --- export diagnostic 2 (x-brain ORDER 12-18 21:08, ONE op): at the 'saved' export press, before anything else:
+# (2) every Logic window, (3) project window doc/title + control-bar checkbox states, (4) export item enabled over 10 s,
+# then (1) settle trace: focus before/after Return and Escape with the item's state, then (5) A/B: 파일>신규 and back.
+EXPORT2_JSON=LOG.parent/'export-diag2-1749.json'
+def install_export_diag2():
+    from Scripts.score_rebuild.logic import automate,keyboard_id
+    orig=logic.Session.menu
+    def d(s,e,keys=('Role','Subrole','Title','Description','Identifier','Modal','Document','Main','Focused')):
+        if not e:return None
+        return {k:s.v(e,k) for k in keys}
+    def wins(s):return [d(s,w) for w in s.kids(s.ax.app,'Windows')]
+    def focus(s):return d(s,s.el(s.ax.app,'FocusedUIElement'),('Role','Subrole','Title','Description','Value'))
+    def item(s):
+        bar=s.el(s.ax.app,'MenuBar');f=[k for k in s.kids(bar) if s.v(k,'Title')=='파일'][0]
+        ex=[k for k in s.kids(s.get(f,'Menu',depth=1)) if s.v(k,'Title')=='내보내기']
+        def find(e,dep=0):
+            for k in s.kids(e):
+                if s.v(k,'Title')==EXPORT_ITEM:return s.v(k,'Enabled')
+                if dep<4:
+                    r=find(k,dep+1)
+                    if r is not None:return r
+        return dict(export=s.v(ex[0],'Enabled') if ex else None,item=find(f))
+    def checks(s,e,dep=0,out=None):
+        out=[] if out is None else out
+        for k in s.kids(e):
+            if s.v(k,'Role') in ('AXCheckBox','AXButton') and dep<=5:
+                out.append([s.v(k,'Description') or s.v(k,'Title') or s.v(k,'Help'),s.v(k,'Value')])
+            if dep<5 and s.v(k,'Role') in ('AXGroup','AXToolbar','AXLayoutArea','AXSplitGroup'):checks(s,k,dep+1,out)
+        return out[:80]
+    def key(s,code):
+        automate('tell application "System Events" to tell process "Logic Pro"\n'
+                 f' if unix id is not {s.pid} then error "process lost"\n key code {code}\nend tell')
+    def menu(self,*path,global_action=False):
+        if not(path and path[-1]==EXPORT_ITEM):return orig(self,*path,global_action=global_action)
+        out=dict(path=path,t=time.strftime('%H:%M:%S'))
+        def step(name,fn):
+            try:out[name]=fn()
+            except Exception as x:out[name]=dict(error=repr(x))
+            EXPORT2_JSON.write_text(json.dumps(out,ensure_ascii=False,indent=1,default=str))
+        step('windows',lambda:wins(self))
+        step('focusedWindow',lambda:d(self,self.el(self.ax.app,'FocusedWindow')))
+        step('focused',lambda:focus(self))
+        step('editing',lambda:self.editing())
+        step('project',lambda:dict(doc=self.v(self.project(),'Document'),title=self.v(self.project(),'Title'),
+                                   modified=self.v(self.project(),'DocumentEdited')))
+        step('controls',lambda:checks(self,self.project()))
+        def poll():
+            r=[]
+            for i in range(10):r.append(item(self));time.sleep(1)
+            return r
+        step('poll10s',poll)
+        def trace():
+            r=[dict(at='before',keyboard=keyboard_id(),focus=focus(self),state=item(self),windows=len(wins(self)))]
+            for code,name in (('36','Return'),('53','Escape')):
+                key(self,code);time.sleep(1)
+                r.append(dict(at=name,focus=focus(self),state=item(self),windows=wins(self)))
+            return r
+        step('settleTrace',trace)
+        def ab():
+            own=self.project();r=[]
+            bar=self.el(self.ax.app,'MenuBar');f=[k for k in self.kids(bar) if self.v(k,'Title')=='파일'][0]
+            new=[k for k in self.kids(self.get(f,'Menu',depth=1)) if self.v(k,'Title')=='신규']
+            self.ax.perform(new[0],'AXPress');time.sleep(4)
+            r.append(dict(at='after 파일>신규',windows=wins(self),focus=focus(self),state=item(self)))
+            self.raise_window(own);self.write(own,'Main',True);time.sleep(1.5)
+            r.append(dict(at='back to own project',windows=wins(self),focus=focus(self),state=item(self)))
+            return r
+        step('ab',ab)
+        raise RuntimeError('export diag2 done (STOP)')
+    logic.Session.menu=menu

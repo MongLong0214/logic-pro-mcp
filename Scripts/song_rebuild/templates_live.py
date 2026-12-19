@@ -5,6 +5,7 @@ bounce per part), then writes manifest.json (part, kind, pitch, velocity, rr, st
 Sampler amp Release is the generated-project default (0 ms); the release curve comes from the RelCal ladder.
 Round robin: on patches whose zone layout alternates samples, every template note is repeated once per RR slot.
 argv: folder live-request.json"""
+import signal;signal.signal(signal.SIGINT,signal.default_int_handler)  # logic-run starts ops in the background, where SIGINT arrives ignored; restore it so SIGINT stops an op through its finally blocks (2026-12-18 23:10)
 import sys,json,math,hashlib
 from dataclasses import replace
 from pathlib import Path
@@ -24,15 +25,17 @@ manifest=[]
 def template_score(score):
     if BASE is not None:
         assert list(score.clock.tempi)==list(BASE_CLOCK['tempi']),'baseline score has a different clock'
-        lines=[replace(l,rows=BASE.get(l.role,()) if not l.muted else ()) for l in score.lines]
+        lines=[replace(l,rows=BASE.get(l.role,()) if not l.muted else (),cc=()) for l in score.lines]
         for l in lines:
             for a,b,k,v in l.rows:manifest.append(dict(part=l.role,track=l.name,kind='baseline',pitch=k,velocity=v,rr=0,start_s=None,stop_s=None,tail_s=0))
         return replace(score,lines=tuple(lines))
     lines=[];end=0.
     for l in score.lines:
         P=req['parts'].get(l.role)
-        if l.muted or not P:lines.append(replace(l,rows=()));continue
-        zones,_=instruments.load(*runner.program_files(folder,l));rr=layout(zones).shape[0]
+        if l.muted:lines.append(replace(l,rows=(),cc=()));continue
+        if not P:  # 2026-12-18 22:18: subset drops parts with nothing to render; the active track still needs its pad
+            print('template part not requested, pad only:',l.role,file=sys.stderr);P={'templates':{'notes':[]}}
+        rr=layout(instruments.load(*runner.program_files(folder,l))[0]).shape[0] if P['templates']['notes'] else 1
         t=1.;rows=[]
         def add(kind,k,v,hold,tail,slot=0):
             nonlocal t
@@ -50,13 +53,15 @@ def template_score(score):
         if not rows:  # a requested-but-empty part still gets one silent-velocity pad so every active track has a region
             k0=next(iter(sorted({r[2] for r in l.rows})),60);rows=[(960,1200,k0,1)]
             manifest.append(dict(part=l.role,track=l.name,kind='pad',pitch=k0,velocity=1,rr=0,start_s=960/TPS,stop_s=1200/TPS,tail_s=0))
-        lines.append(replace(l,rows=tuple(sorted(rows))));end=max(end,t)
+        lines.append(replace(l,rows=tuple(sorted(rows)),cc=()));end=max(end,t)
     # Logic's bounce range ends where the last region ends; a short velocity-1 pad note after every tail keeps the
     # last real note's tail inside the range (manifest kind 'pad', excluded from templates).
     bars=math.ceil((end+.5)/2.)+1
     i=max(range(len(lines)),key=lambda j:max((r[1] for r in lines[j].rows),default=0))
     l=lines[i];k=l.rows[0][2];a=bars*3840-480;rows=tuple(sorted(l.rows+((a,a+480,k,1),)))  # pad ends exactly at the clock end = Logic's bounce end
     lines[i]=replace(l,rows=rows);manifest.append(dict(part=l.role,track=l.name,kind='pad',pitch=k,velocity=1,rr=0,start_s=a/TPS,stop_s=(a+480)/TPS,tail_s=0))
+    # midi._read refuses an exported line with no notes (invalid_exported_line, 22:18): every active line carries rows.
+    assert all(l.rows for l in lines if not l.muted),'active template line without notes'
     return replace(score,clock=Clock.make([500000]*bars,4),lines=tuple(lines),markers=())
 _cache={}
 def read_score(f):
