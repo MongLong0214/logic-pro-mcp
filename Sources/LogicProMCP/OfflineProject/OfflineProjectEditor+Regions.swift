@@ -227,11 +227,13 @@ extension LogicProjectData {
     /// Moves a MIDI region to absolute `tick`: its entry's start, re-placed in tick order among
     /// the container's entries, and its sequence's start word.
     mutating func moveRegion(_ which: String, toTick tick: Int) throws {
-        let r = try editableRegion(which, "moving")
+        // An audio region moves by its entry alone (logicxkit `move_region`); a MIDI one also by its sequence's start.
+        let found = try regionEntry(which)
+        let r = found.kind == .audio ? found : try editableRegion(which, "moving")
         guard tick >= Regions.barOne, tick - Regions.barOne + Regions.entryBarOne < Regions.maxTick else {
             throw Failure.outOfRange("a region starts at or after bar 1 (tick 38400) and before tick \(Regions.maxTick)")
         }
-        guard let song = songContainer(), let s = r.sequence else { throw Failure.outOfRange("region \(which) was not found in the song container") }
+        guard let song = songContainer() else { throw Failure.outOfRange("region \(which) was not found in the song container") }
         let (evs, tail) = try split(song.events)
         var offsets: [Int] = []
         var off = song.events.payload
@@ -246,7 +248,9 @@ extension LogicProjectData {
         var start = [UInt8](repeating: 0, count: 4)
         Self.put32(&start, 0, tick - Regions.barOne)
         var next = try replacingPayload(of: song.events, with: Self.joined(rest, tail))
-        next.overwrite(at: nameEnd(s.header) + Regions.startAfterName, with: start)   // the container kept its length
+        if r.kind == .midi, let s = r.sequence {
+            next.overwrite(at: nameEnd(s.header) + Regions.startAfterName, with: start)   // the container kept its length
+        }
         self = next
     }
 
@@ -501,4 +505,166 @@ extension LogicProjectData {
         }.map(\.element)
         self = try replacingPayload(of: track, with: Self.joined(sorted, tail))
     }
+
+    // MARK: - Region duplicate (logicxkit midi_edit.copy_region / region_edit.split_region)
+
+    enum Registry {
+        static let tag = "gnoS", slotType = 0x17, listIDs = [4, 8], uuidStride = 24, timeStride = 16, maxID = 4096
+        static let firstSlot = 20, slotStep = 4, maxSeqID = 512, seqIDAt = 8, fadesAt = 72, selectedAt = 15
+        static let editedBit: UInt8 = 0x01
+    }
+
+    private func isEntryWord(_ p: [UInt8], _ at: Int, _ kind: Int) -> Bool {
+        at >= 0 && at + 8 <= p.count && Self.u32(p, at) == kind && Self.u32(p, at + 4) < Registry.maxID
+    }
+
+    /// Offsets of the longest chain (two or more) of `kind` entries exactly `stride` apart.
+    func registryRun(_ p: [UInt8], kind: Int, stride: Int) -> [Int] {
+        var best: [Int] = [], s = 0
+        while s + stride <= p.count {
+            if isEntryWord(p, s, kind) && !isEntryWord(p, s - stride, kind) {
+                var chain = [s]
+                while isEntryWord(p, chain[chain.count - 1] + stride, kind) { chain.append(chain[chain.count - 1] + stride) }
+                if chain.count >= 2 {
+                    if chain.count > best.count { best = chain }
+                    s = chain[chain.count - 1] + stride
+                    continue
+                }
+            }
+            s += 4
+        }
+        return best
+    }
+
+    /// A version-1 UUID (time-based, as Logic mints), random clock sequence and multicast node.
+    static func freshUUID(now: Date = Date()) -> [UInt8] {
+        let t = UInt64((now.timeIntervalSince1970 + 12_219_292_800) * 10_000_000)
+        let low = UInt32(t & 0xFFFF_FFFF), mid = UInt16((t >> 32) & 0xFFFF), hi = UInt16((t >> 48) & 0x0FFF) | 0x1000
+        let clock = UInt16.random(in: 0...0x3FFF) | 0x8000
+        let node = UInt64.random(in: 0...0xFFFF_FFFF_FFFF) | (1 << 40)
+        var b: [UInt8] = []
+        b += [24, 16, 8, 0].map { UInt8((low >> $0) & 0xFF) }
+        b += [UInt8(mid >> 8), UInt8(mid & 0xFF), UInt8(hi >> 8), UInt8(hi & 0xFF), UInt8(clock >> 8), UInt8(clock & 0xFF)]
+        b += [40, 32, 24, 16, 8, 0].map { UInt8((node >> UInt64($0)) & 0xFF) }
+        return b
+    }
+
+    /// The UUID's 60-bit timestamp as the 16-byte registry entries keep it.
+    static func timeFields(_ u: [UInt8]) -> [UInt8] {
+        let low = (0..<4).reduce(0) { $0 << 8 | Int(u[$1]) }, mid = Int(u[4]) << 8 | Int(u[5]), hi = (Int(u[6]) << 8 | Int(u[7])) & 0x0FFF
+        var out = [UInt8](repeating: 0, count: 8)
+        put32(&out, 0, low)
+        out[4] = UInt8(mid & 0xFF); out[5] = UInt8(mid >> 8); out[6] = UInt8(hi & 0xFF); out[7] = UInt8(hi >> 8)
+        return out
+    }
+
+    private static func slotValue(_ slot: Int, _ uuid: [UInt8], _ stride: Int) -> [UInt8] {
+        var head = [UInt8](repeating: 0, count: 8)
+        put32(&head, 0, Registry.slotType); put32(&head, 4, slot)
+        return head + (stride == Registry.uuidStride ? uuid : timeFields(uuid))
+    }
+
+    /// The song record with a slot pair registered for a new region sequence, as Logic adds one
+    /// (logicxkit `register_slot`): filled in when the runs hold the slot, else inserted in slot
+    /// order or appended past the last one with every skipped multiple of 4; then the arrange and
+    /// flat lists re-stamped.
+    func registeringSlot(_ payload: [UInt8], slot: Int, uuid: [UInt8] = LogicProjectData.freshUUID()) throws -> [UInt8] {
+        var g = payload
+        for width in [Registry.uuidStride, Registry.timeStride] {
+            let run = registryRun(g, kind: Registry.slotType, stride: width)
+            guard let lastAt = run.last else { throw Failure.outOfRange("the song record holds no slot registry to extend; not duplicated") }
+            if let at = run.first(where: { Self.u32(g, $0 + 4) == slot }) {
+                let v = Self.slotValue(slot, uuid, width)
+                g.replaceSubrange((at + 8)..<(at + 8 + v.count - 8), with: v[8...])
+                continue
+            }
+            let last = Self.u32(g, lastAt + 4)
+            if slot > last {
+                let new = stride(from: last + 4, through: slot, by: 4).flatMap { s in Self.slotValue(s, s == slot ? uuid : Self.freshUUID(), width) }
+                g.insert(contentsOf: new, at: lastAt + width)
+            } else {
+                let at = run.first { Self.u32(g, $0 + 4) > slot } ?? lastAt + width
+                g.insert(contentsOf: Self.slotValue(slot, uuid, width), at: at)
+            }
+        }
+        for id in Registry.listIDs {
+            let run = registryRun(g, kind: Registry.slotType, stride: Registry.timeStride)
+            if let at = run.first(where: { Self.u32(g, $0 + 4) == id }) {
+                g.replaceSubrange((at + 8)..<(at + 16), with: Self.timeFields(Self.freshUUID()))
+            }
+        }
+        return g
+    }
+
+    /// Duplicates a MIDI region to absolute `tick` by cloning its own Logic-written blocks: the
+    /// sequence triple (`qeSM`, its zero-size `karT`, `qSvE`) on the lowest free slot from 20 with
+    /// the lowest free sequence id, its start word moved; its song-container entry with the new
+    /// start and slot, loop, edited mark, selection and fades cleared, placed in tick order; and
+    /// the slot registered in the song record. The new triple goes after the last region-range
+    /// triple following the container, where Logic's own add puts it.
+    mutating func duplicateRegion(_ which: String, toTick tick: Int) throws {
+        let r = try editableRegion(which, "duplicating", needsNoOffset: true)
+        guard tick >= Regions.barOne, tick - Regions.barOne + Regions.entryBarOne < Regions.maxTick else {
+            throw Failure.outOfRange("a region starts at or after bar 1 (tick 38400) and before tick \(Regions.maxTick)")
+        }
+        guard let song = songContainer(), let src = r.sequence else { throw Failure.unknownRegion(which) }
+        let idx = Dictionary(uniqueKeysWithValues: records.enumerated().map { ($1.start, $0) })
+        guard let qi = idx[src.header.start], let ei = idx[src.events.start], let songStart = idx[song.header.start] else {
+            throw Failure.outOfRange("region \(which)'s records were not found")
+        }
+        let seqs = sequences()
+        let usedSlots = Set(seqs.map { Self.u16(bytes, $0.header.start + Markers.slotAt) })
+        var slot = Registry.firstSlot
+        while usedSlots.contains(slot) { slot += Registry.slotStep }
+        guard slot < 1024 else { throw Failure.outOfRange("no free sequence slot below 1024") }
+        let usedIDs = Set(seqs.map { Self.u32(bytes, $0.header.payload + Registry.seqIDAt) })
+        guard let seqID = (1..<Registry.maxSeqID).first(where: { !usedIDs.contains($0) }) else { throw Failure.outOfRange("no free sequence id") }
+        func raw(_ i: Int) -> [UInt8] { Array(bytes[records[i].start..<records[i].end]) }
+        func slotted(_ b: [UInt8]) -> [UInt8] { var b = b; b[10] = UInt8(slot & 0xFF); b[11] = UInt8(slot >> 8); return b }
+        var qesm = slotted(raw(qi))
+        Self.put32(&qesm, Self.recordHeader + Registry.seqIDAt, seqID)
+        Self.put32(&qesm, nameEnd(src.header) - src.header.start + Regions.startAfterName, tick - Regions.barOne)
+        let marker: [UInt8]? = qi + 1 < ei && records[qi + 1].tag == "karT" && records[qi + 1].payloadSize == 0 ? slotted(raw(qi + 1)) : nil
+        guard let marker else { throw Failure.outOfRange("region \(which)'s sequence has no marker record to clone") }
+        var qsve = slotted(raw(ei))
+        qsve[14] = UInt8(seqID & 0xFF); qsve[15] = UInt8(seqID >> 8)
+        // The entry, cloned from the source's.
+        let (evs, tail) = try split(song.events)
+        var offsets: [Int] = [], off = song.events.payload
+        for e in evs { offsets.append(off); off += 16 * (1 + e.lines.count) }
+        guard let k = offsets.firstIndex(of: r.entryHead) else { throw Failure.outOfRange("region \(which)'s entry was not found") }
+        var entry = evs[k].head + evs[k].lines.prefix(4).flatMap { $0 }
+        Self.put32(&entry, Regions.tickAt, tick - Regions.barOne + Regions.entryBarOne)
+        entry[Regions.flagsAt] &= ~(Regions.loopBit | Registry.editedBit)
+        Self.put32(&entry, 28, Regions.maxTick)
+        entry[Registry.selectedAt] = 0
+        for i in Registry.fadesAt..<(Registry.fadesAt + 8) { entry[i] = 0 }
+        Self.put32(&entry, Regions.slotAt, slot)
+        let newEvent: EventLines = (Array(entry[0..<16]), (1...4).map { Array(entry[(16 * $0)..<(16 * $0 + 16)]) })
+        var placed = evs
+        placed.insert(newEvent, at: placed.firstIndex { Self.tick($0.head) > Self.tick(newEvent.head) } ?? placed.count)
+        let songIdx = idx[song.events.start]!
+        // Where Logic's add puts a new region triple.
+        let anchor = seqs.filter { Self.u16(bytes, $0.header.start + Markers.slotAt) < 1024 && $0.header.start > song.header.start }
+            .compactMap { idx[$0.events.start] }.max() ?? ei
+        guard let gi = records.firstIndex(where: { $0.tag == Registry.tag }) else { throw Failure.outOfRange("the project has no song record") }
+        var raws: [[UInt8]] = []
+        for i in records.indices {
+            var b = raw(i)
+            if i == songIdx {
+                let payload = Self.joined(placed, tail)
+                Self.put32(&b, 28, payload.count)
+                b = Array(b[0..<Self.recordHeader]) + payload
+            } else if i == gi {
+                let payload = try registeringSlot(Array(b[Self.recordHeader...]), slot: slot)
+                Self.put32(&b, 28, payload.count)
+                b = Array(b[0..<Self.recordHeader]) + payload
+            }
+            raws.append(b)
+            if i == anchor { raws += [qesm, marker, qsve] }
+        }
+        _ = songStart
+        self = try reassembled(raws)
+    }
 }
+

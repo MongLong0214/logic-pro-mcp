@@ -3,13 +3,14 @@
 writes the result, so a test can compare our Swift edit byte for byte. Not used at runtime.
 
 usage: logicxkit-oracle.py IN OUT OP ARGS...
-  move SLOT TICK | rename SLOT NAME | tempo_add TICK BPM | tempo_set BPM
+  move SLOT TICK | rename SLOT NAME | copy SLOT TICK (prints the new slot and sequence id) | tempo_add TICK BPM | tempo_set BPM
 """
 import sys
 
 from logicxkit.logic.services.regions.region_edit import move_region, rename_region
 from logicxkit.logic.services.regions.region_locate import listed
 from logicxkit.logic.services.song.tempo_write import add_tempo, set_tempo
+from logicxkit.logic.services.midi.midi_edit import copy_region
 
 
 def number(data: bytes, slot: int) -> int:
@@ -26,6 +27,10 @@ def main() -> None:
         out = move_region(data, number(data, int(args[0])), int(args[1]))
     elif op == "rename":
         out = rename_region(data, number(data, int(args[0])), args[1])
+    elif op == "copy":
+        track = next(loc.midi.track for loc in listed(data) if loc.midi and loc.midi.slot == int(args[0]))
+        out, report = copy_region(data, int(args[0]), track, int(args[1]))
+        print(report["slot"], report["seq_id"])
     elif op == "tempo_add":
         out = add_tempo(data, int(args[0]), float(args[1]))
     elif op == "tempo_set":

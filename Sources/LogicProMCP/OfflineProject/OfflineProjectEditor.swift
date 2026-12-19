@@ -26,6 +26,7 @@ enum OfflineProjectEditor {
         case regionNotes(region: String, notes: [LogicProjectData.ImportedNote], sourceBPM: Double?)
         case tempoPoint(number: Int, bpm: Double)
         case tempoAdd(tick: Int, bpm: Double)
+        case regionDuplicate(region: String, tick: Int)
 
         func apply(to data: inout LogicProjectData) throws {
             switch self {
@@ -46,6 +47,7 @@ enum OfflineProjectEditor {
             case let .regionNotes(r, n, _): try data.replaceNotes(r, with: n)
             case let .tempoPoint(n, b): try data.setTempoPoint(n, bpm: b)
             case let .tempoAdd(t, b): try data.addTempo(atTick: t, bpm: b)
+            case let .regionDuplicate(r, t): try data.duplicateRegion(r, toTick: t)
             }
         }
     }
@@ -146,9 +148,9 @@ enum OfflineProjectEditor {
                 guard let t = e["tick"] as? Int else { throw fail("tempo_add needs an integer tick") }
                 return .tempoAdd(tick: t, bpm: try number())
             case "region_duplicate":
-                throw fail("region_duplicate is not supported offline: Logic registers a new region's sequence slot in the song record with a fresh identifier, a block this editor would have to synthesize rather than clone")
+                return .regionDuplicate(region: try need(region, "region (a unique name or #N)"), tick: try integer())
             default:
-                throw fail("unsupported field \(field.isEmpty ? "(none)" : field); supported: fader_db, pan, mute, solo, tempo, tempo_point, tempo_add, transpose, velocity, quantize, import_midi, region_tick, region_name, marker_tick, marker_name, marker_delete, marker_create")
+                throw fail("unsupported field \(field.isEmpty ? "(none)" : field); supported: fader_db, pan, mute, solo, tempo, tempo_point, tempo_add, transpose, velocity, quantize, import_midi, region_tick, region_name, region_duplicate, marker_tick, marker_name, marker_delete, marker_create")
             }
         }
         return Request(source: source, destination: destination, owned: owned, operations: ops)
@@ -269,6 +271,11 @@ enum OfflineProjectEditor {
             case let .regionQuantize(r, _), let .regionNotes(r, _, _):
                 touched.insert("region:\(try scratch.regionEntry(r).slot)")
             case .tempoPoint, .tempoAdd: touched.insert("tempo_map")
+            case .regionDuplicate:
+                var probe = scratch
+                try op.apply(to: &probe)
+                touched.formUnion(Set(state(probe).keys).subtracting(state(scratch).keys)); touched.insert("regions")
+                values["region_count"] = "\(probe.regions().count)"
             case let .markerDelete(m):
                 let gone = try slot(m)
                 markerTick[gone] = nil; markerName[gone] = nil
@@ -308,6 +315,7 @@ enum OfflineProjectEditor {
             case "marker_tick": value = marker(key).map { "\($0.tick)" }
             case "marker_name": value = marker(key).map(\.name)
             case "marker_count": value = "\(markers.count)"
+            case "region_count": value = "\(data.regions().count)"
             case "region_start": value = data.regions().first { "\($0.slot)" == label && $0.kind == .midi }.map { "\($0.start)" }
             case "region_name": value = data.regions().first { "\($0.slot)" == label && $0.kind == .midi }.map(\.name)
             default: value = full[key]

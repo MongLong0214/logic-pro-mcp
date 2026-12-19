@@ -106,9 +106,10 @@ struct Issue1906OfflineRegionsTests {
 
     static func projectBytes(format: Int = 2514, tempos: [(Int, Double)] = [(38400, 120)], timeWords: [Int]? = nil,
                              markers: [(Int, String)] = [(38400, "Intro"), (153_600, "Verse")],
-                             regions: [Region] = [lead, bass, loop, drummer, empty]) -> [UInt8] {
+                             regions: [Region] = [lead, bass, loop, drummer, empty], registryTop: Int = 56) -> [UInt8] {
         var song = [UInt8](repeating: 0, count: 220)
         for at in [110, 114, 198] { LogicProjectData.put32(&song, at, Int(tempos[0].1 * 10_000)) }
+        song += registry(top: registryTop)
         var body = record("gnoS", song) + tempoTrack(tempos, timeWords: timeWords) + markerTrack(markers)
         var entries = entry(0x24, tick: 38400, slot: 0, object: 300)   // an audio region
         var t = 0
@@ -117,13 +118,30 @@ struct Issue1906OfflineRegionsTests {
         }
         body += record("qeSM", slot: 4, regionHeader("Song", length: 0, start: 38400)) + record("qSvE", slot: 4, entries + end)
         for r in regions {
-            body += record("qeSM", slot: r.slot, regionHeader(r.name, length: r.length, start: r.start)) + record("qSvE", slot: r.slot, r.events + end)
+            body += record("qeSM", slot: r.slot, regionHeader(r.name, length: r.length, start: r.start)) + record("karT", slot: r.slot, [])
+                + record("qSvE", slot: r.slot, r.events + end)
         }
         var head = [UInt8](repeating: 0, count: 24)
         head.replaceSubrange(0..<4, with: LogicProjectData.signature)
         head[4] = UInt8(format & 0xFF); head[5] = UInt8(format >> 8)
         LogicProjectData.put32(&head, 0x10, body.count)
         return head + body
+    }
+
+    /// The song record's slot registry: a 24-byte (UUID) and a 16-byte (time) run of type 0x17
+    /// entries, one per multiple of 4 from 0 to `top`.
+    static func registry(top: Int) -> [UInt8] {
+        var out: [UInt8] = []
+        for width in [24, 16] {
+            for slot in stride(from: 0, through: top, by: 4) {
+                var e = [UInt8](repeating: 0, count: width)
+                LogicProjectData.put32(&e, 0, 0x17); LogicProjectData.put32(&e, 4, slot)
+                if width == 24 { e[8] = 0x11 }   // a non-zero UUID byte
+                out += e
+            }
+            out += [UInt8](repeating: 0xEE, count: 8)
+        }
+        return out
     }
 
     static func data(_ b: [UInt8] = projectBytes()) throws -> LogicProjectData { try LogicProjectData(bytes: b) }
@@ -183,11 +201,54 @@ struct Issue1906OfflineRegionsTests {
     @Test("audio regions, aliases, key-event regions and moves before bar 1 are refused")
     func moveRefusals() throws {
         var d = try Self.data()
-        #expect(Self.refused { try d.moveRegion("#1", toTick: 76800) }?.contains("audio region") == true)
         #expect(Self.refused { try d.moveRegion("#4", toTick: 400_000) }?.contains("alias") == true)
         #expect(Self.refused { try d.moveRegion("Drummer", toTick: 400_000) }?.contains("key signature") == true)
         #expect(Self.refused { try d.moveRegion("Lead", toTick: 38399) } != nil)
         #expect(d.bytes == Self.projectBytes())
+    }
+
+    @Test("an audio region moves by its entry alone, re-placed in tick order")
+    func moveAudio() throws {
+        var d = try Self.data()
+        try d.moveRegion("#1", toTick: 200_000)
+        let r = d.regions()
+        #expect(r.map(\.kind) == [.midi, .midi, .midi, .midi, .audio, .midi])
+        #expect(r[4].start == 200_000)
+        #expect(Self.refused { try d.renameRegion("#5", to: "Kick") }?.contains("audio") == true)
+    }
+
+    @Test("a duplicate clones the region's own blocks on a free slot and sequence id and registers the slot")
+    func duplicate() throws {
+        var d = try Self.data()
+        let before = d.regions().count
+        try d.duplicateRegion("Lead", toTick: 307_200)
+        let r = d.regions()
+        #expect(r.count == before + 1 && r.last?.name == "Lead" && r.last?.start == 307_200 && r.last?.slot == 20)
+        let copy = try #require(r.last)
+        #expect(d.regionEvents(copy).count == 4 && copy.length == 7680 && copy.aliases == 1)
+        let s = try #require(copy.sequence)
+        #expect(LogicProjectData.u32(d.bytes, d.nameEnd(s.header) + 224) == 307_200 - 38400)
+        #expect(LogicProjectData.u32(d.bytes, s.header.payload + 8) == 1)                 // lowest free id
+        #expect(LogicProjectData.u16(d.bytes, s.events.start + 14) == 1)                  // qSvE owner = id
+        // The source is untouched; the slot was already in the runs, so the registry keeps its size.
+        #expect(try d.regionEntry("#2").start == 76800)
+        #expect(d.records.first { $0.tag == "gnoS" }?.payloadSize == Self.data().records.first { $0.tag == "gnoS" }?.payloadSize)
+        // Runs that end below the new slot are extended with every skipped multiple of 4.
+        var short = try Self.data(Self.projectBytes(registryTop: 8))
+        let small = try #require(short.records.first { $0.tag == "gnoS" }?.payloadSize)
+        try short.duplicateRegion("Lead", toTick: 307_200)
+        #expect(short.records.first { $0.tag == "gnoS" }?.payloadSize == small + 3 * (24 + 16))   // 12, 16, 20
+    }
+
+    @Test("a duplicate refuses audio, alias and key-event regions and a start before bar 1")
+    func duplicateRefusals() throws {
+        var d = try Self.data()
+        #expect(Self.refused { try d.duplicateRegion("#1", toTick: 400_000) }?.contains("audio") == true)
+        #expect(Self.refused { try d.duplicateRegion("#4", toTick: 400_000) }?.contains("alias") == true)
+        #expect(Self.refused { try d.duplicateRegion("Drummer", toTick: 400_000) }?.contains("key signature") == true)
+        #expect(Self.refused { try d.duplicateRegion("Lead", toTick: 100) } != nil)
+        var noRegistry = try Self.data(Self.projectBytes(registryTop: 0))
+        #expect(Self.refused { try noRegistry.duplicateRegion("Lead", toTick: 400_000) }?.contains("registry") == true)
     }
 
     @Test("a rename rewrites the padded name, including a Korean one; others stay")
@@ -381,6 +442,7 @@ struct Issue1906OfflineRegionsTests {
             ["field": "marker_create", "value": "Bridge", "tick": 115_200],
             ["field": "tempo_add", "tick": 76800, "value": 90],
             ["field": "import_midi", "region": "Low", "value": mid.path],
+            ["field": "region_duplicate", "region": "Low", "value": 307_200],
         ]])
         let out = await OfflineProjectEditor.run(good, session: logic.session())
         #expect(out.success, "\(out.json)")
@@ -443,8 +505,7 @@ struct Issue1906OfflineRegionsTests {
         #expect(try parse(["field": "quantize", "region": "#2", "value": 240]).operations == [.regionQuantize(region: "#2", grid: 240)])
         #expect(try parse(["field": "tempo_point", "point": 2, "value": 98.5]).operations == [.tempoPoint(number: 2, bpm: 98.5)])
         #expect(try parse(["field": "marker_create", "value": "마커", "tick": 38400]).operations == [.markerCreate(name: "마커", tick: 38400)])
-        let dup = Self.refused { _ = try parse(["field": "region_duplicate", "region": "Lead"]) }
-        #expect(dup?.contains("synthesize") == true)
+        #expect(try parse(["field": "region_duplicate", "region": "Lead", "value": 307_200]).operations == [.regionDuplicate(region: "Lead", tick: 307_200)])
         #expect(Self.refused { _ = try parse(["field": "import_midi", "region": "Lead", "value": "relative.mid"]) } != nil)
         #expect(Self.refused { _ = try parse(["field": "tempo_point", "value": 98]) } != nil)
     }
@@ -487,5 +548,21 @@ struct Issue1906OfflineRegionsTests {
             try edit(&ours)
             #expect(ours.bytes == (try oracle(args)), "\(args)")
         }
+        // Duplicate: logicxkit copies from its packaged template, we clone this project's blocks
+        // and mint a fresh UUID, so bytes differ; the slot, sequence id and placement must agree.
+        let out = dir.appendingPathComponent("copy")
+        let p = Process(), pipe = Pipe()
+        p.executableURL = URL(fileURLWithPath: python)
+        p.arguments = ["-I", script, pd.path, out.path, "copy", "\(target.slot)", "\(target.start + 3840)"]
+        p.standardOutput = pipe
+        try p.run(); p.waitUntilExit()
+        let words = String(decoding: pipe.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self).split(separator: " ").compactMap { Int($0.trimmingCharacters(in: .whitespacesAndNewlines)) }
+        var ours = original
+        try ours.duplicateRegion("#\(target.index)", toTick: target.start + 3840)
+        let copy = try #require(ours.regions().first { $0.start == target.start + 3840 && $0.slot != target.slot })
+        #expect(words.first == copy.slot)
+        #expect(words.last == LogicProjectData.u32(ours.bytes, try #require(copy.sequence).header.payload + 8))
+        let theirs = try LogicProjectData(bytes: [UInt8](Data(contentsOf: out)))
+        #expect(theirs.regions().map(\.start) == ours.regions().map(\.start))
     }
 }
