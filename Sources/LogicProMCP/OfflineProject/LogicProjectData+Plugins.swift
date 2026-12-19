@@ -19,9 +19,10 @@ import Foundation
 /// first keyed archive); the shown-slot count, the key range, the channel's key flags and its
 /// width follow as logicxkit has them follow.
 ///
-/// Refused rather than ported: a write that would move or drop plug-in automation (any automation
-/// point in the project naming an affected insert), a MIDI effect, a v5 -> v3 retarget, `--set`
-/// parameter values, side chains and translation, and factory `.pst` / `.cst` donors.
+/// The channel's plug-in automation lanes move with its slots and are dropped with a removed or
+/// replaced plug-in (`LogicProjectData+PluginLanes.swift`). Refused rather than ported: a MIDI effect, a v5 -> v3 retarget, `--set`
+/// parameter values, side chains and translation, and factory `.pst` presets as donors (a `.pst` is
+/// a parameter preset, not a slot record; logicxkit reads them only to name type ids).
 extension LogicProjectData {
     /// Where a plug-in's slot block comes from. Both are blocks Logic itself wrote.
     enum PluginDonorSource {
@@ -30,6 +31,10 @@ extension LogicProjectData {
         /// The plug-in in slot `slot` (from 1, empty slots counted) of `channel` in another
         /// Logic-saved project.
         case project(LogicProjectData, channel: String, slot: Int)
+        /// The plug-in of that name in a channel strip setting (`.cst`) Logic saved, as logicxkit
+        /// `donors <strip.cst>` harvests it: Logic's own plug-ins with a state, at the strip's class
+        /// version (Logic 13 projects write v5; Logic's factory strips are v1-v4 and are refused).
+        case channelStrip(path: String)
     }
 
     struct InsertSlot: Equatable {
@@ -68,7 +73,8 @@ extension LogicProjectData {
         let owner = try self.channel(channel).owner
         let donor = try OfflinePlugins.resolve(bytes, owner: owner, plugin: plugin, source: source)
         let out = try OfflinePlugins.addPlugin(bytes, owner: owner, donor: donor.raw, at: slot, idOffsets: donor.idOffsets,
-                                   typeID: donor.typeID, bypass: bypass, keepRange: false)
+                                   typeID: donor.typeID, bypass: bypass, keepRange: false,
+                                   laneObject: try pluginLaneObject(channel))
         self = try LogicProjectData(bytes: out)
     }
 
@@ -80,9 +86,10 @@ extension LogicProjectData {
         guard slot >= 1 else { throw Failure.outOfRange("slot \(slot) does not exist; slots count from 1") }
         let owner = try self.channel(channel).owner
         let donor = try OfflinePlugins.resolve(bytes, owner: owner, plugin: plugin, source: source)
-        var out = try OfflinePlugins.removePlugin(bytes, owner: owner, at: slot, closeUp: false)
+        let lanes = try pluginLaneObject(channel)
+        var out = try OfflinePlugins.removePlugin(bytes, owner: owner, at: slot, closeUp: false, laneObject: lanes)
         out = try OfflinePlugins.addPlugin(out, owner: owner, donor: donor.raw, at: slot, idOffsets: donor.idOffsets,
-                               typeID: donor.typeID, bypass: bypass, keepRange: true)
+                               typeID: donor.typeID, bypass: bypass, keepRange: true, laneObject: lanes)
         self = try LogicProjectData(bytes: out)
     }
 
@@ -92,7 +99,8 @@ extension LogicProjectData {
         try requireSupportedFormat()
         guard slot >= 1 else { throw Failure.outOfRange("slot \(slot) does not exist; slots count from 1") }
         let owner = try self.channel(channel).owner
-        self = try LogicProjectData(bytes: try OfflinePlugins.removePlugin(bytes, owner: owner, at: slot, closeUp: true))
+        self = try LogicProjectData(bytes: try OfflinePlugins.removePlugin(bytes, owner: owner, at: slot, closeUp: true,
+                                                                                laneObject: try pluginLaneObject(channel)))
     }
 
     /// `instrument` into an instrument channel's slot 1, replacing the one there. The channel's
@@ -159,9 +167,9 @@ enum OfflinePlugins {
 
     // MARK: stream.py, recbuild.py
 
-    static func records(_ data: [UInt8]) -> [Rec] {
+    static func records(_ data: [UInt8], start: Int = bodyStart) -> [Rec] {
         var out: [Rec] = []
-        var pos = bodyStart
+        var pos = start
         while pos + header <= data.count {
             let end = pos + header + u32(data, pos + 28)
             guard end <= data.count else { break }
@@ -404,6 +412,7 @@ enum OfflinePlugins {
         case native(Int, Int?)
         case nativeType(Int)
         case coded(String, Int?)
+        case au(type: String, subtype: String, manufacturer: String)   // a third-party slot (PluginLibrary)
     }
 
     static let pluginVariants: Set<Int> = [147, 273]
@@ -418,23 +427,30 @@ enum OfflinePlugins {
         pluginVariants.contains(type) ? .native(type, pluginVariant(p)) : .nativeType(type)
     }
 
-    /// What a slot holds (logicxkit `plugins.plugin_identity`) for Logic's own plug-ins; a third-party
-    /// slot is nil here (its AU plist is not read), so nothing is measured against one.
+    /// What a slot holds (logicxkit `plugins.plugin_identity`): Logic's own by header or block, a
+    /// third-party one by the AU component its embedded preset names.
     static func pluginIdentity(_ p: [UInt8]) -> Identity? {
         let head = slotHeader(p)
         if let head, head.maker == nativeMaker, let code = head.codeInt, code != 0 { return nativeIdentity(code, p) }
         if let head, head.maker == codedMaker { return .coded(head.codeLetters, head.wordInt) }
         if let b = findBlocks(p).first { return nativeIdentity(b.type, p) }
-        return nil
+        return auComponent(p).map { .au(type: $0.type, subtype: $0.subtype, manufacturer: $0.manufacturer) }
     }
 
-    static func headerOnly(_ p: [UInt8]) -> Bool { pluginIdentity(p) != nil && findBlocks(p).isEmpty }
+    /// One of Logic's own known by its header alone, with no float block (logicxkit `header_only`).
+    static func headerOnly(_ p: [UInt8]) -> Bool {
+        switch pluginIdentity(p) {
+        case .native?, .nativeType?, .coded?: return findBlocks(p).isEmpty
+        default: return false
+        }
+    }
 
     static func isInstrumentPlugin(_ p: [UInt8]) -> Bool {
         if let head = slotHeader(p) { return head.instrument }
         switch pluginIdentity(p) {
         case .native(let t, _)?, .nativeType(let t)?: return nativeInstruments.contains(t)
-        default: return false        // a headerless third-party record: its AU type is not read here
+        case .au(let type, _, _)?: return type == "aumu" || type == "augn"
+        default: return false
         }
     }
 
@@ -909,34 +925,6 @@ enum OfflinePlugins {
         return b
     }
 
-    // MARK: Automation (insert_lanes.py, not ported: refused instead)
-
-    /// Inserts named by any plug-in automation point anywhere in the project: a point's type word
-    /// is 0x50 + its insert (0x51-0x5F, bit 15 clear). logicxkit moves a channel's points with its
-    /// slots; this port does not, so any write that would move or drop an insert some point names is
-    /// refused (conservatively: points of every channel count).
-    static func automatedInserts(_ recs: [Rec]) -> Set<Int> {
-        var out = Set<Int>()
-        for r in recs where r.tagged(qsve) {
-            var off = header
-            while off + 16 <= r.raw.count {
-                if r.raw[off + 7] & 0x80 == 0 {
-                    let type = u16(r.raw, off), low = type & 0xFF
-                    if (paramPoint...paramLast).contains(low) && type & relative == 0 { out.insert(low - faderPoint) }
-                }
-                off += 16
-            }
-        }
-        return out
-    }
-
-    static func refuseAutomation(_ recs: [Rec], _ inserts: Set<Int>) throws {
-        let hit = automatedInserts(recs).intersection(inserts)
-        if !hit.isEmpty {
-            throw fail("plug-in automation in this project names insert \(hit.sorted().map(String.init).joined(separator: ", ")); moving or dropping automation with a slot is not supported offline, edit this chain in Logic")
-        }
-    }
-
     // MARK: add_plugin.py
 
     static func keyFor(_ recs: [Rec], owner: Int, donor: [UInt8], existing: [Rec], at: Int?, first: Int) throws -> Int {
@@ -966,7 +954,7 @@ enum OfflinePlugins {
     }
 
     static func addPlugin(_ input: [UInt8], owner: Int, donor input2: [UInt8], at: Int?, idOffsets: [Int],
-                          typeID: Int?, bypass: Bool, keepRange: Bool) throws -> [UInt8] {
+                          typeID: Int?, bypass: Bool, keepRange: Bool, laneObject: Int?) throws -> [UInt8] {
         var data = input, donor = input2
         var recs = records(data)
         let first = slotIndexBase(recs)
@@ -994,7 +982,6 @@ enum OfflinePlugins {
         }
         if isAudio(recs, owner) { try refuseWidth(donor, width) }
         if !moved.isEmpty {
-            try refuseAutomation(recs, Set(moved.map { $0.0 - first + 1 }))
             if let over = moved.map({ $0.1 - first + 1 }).first(where: { $0 > paramLast - faderPoint }) {
                 throw fail("insert \(over) has no automation address (1 to \(paramLast - faderPoint)); a slot moved there is not written offline")
             }
@@ -1055,6 +1042,10 @@ enum OfflinePlugins {
         }
         let start = old.min()!
         var out = syncKeyFlags(reassemble(data, Array(kept[..<start]) + run.map { $0.1 } + Array(kept[start...])))
+        if !moved.isEmpty {
+            out = try moveLanes(out, object: laneObject,
+                                moves: Dictionary(uniqueKeysWithValues: moved.map { ($0.0 - first + 1, Optional($0.1 - first + 1)) })).out
+        }
         out = try followChain(data, out, owner)
         return out
     }
@@ -1100,7 +1091,7 @@ enum OfflinePlugins {
 
     // MARK: remove_plugin.py
 
-    static func removePlugin(_ data: [UInt8], owner: Int, at: Int, closeUp requested: Bool) throws -> [UInt8] {
+    static func removePlugin(_ data: [UInt8], owner: Int, at: Int, closeUp requested: Bool, laneObject: Int?) throws -> [UInt8] {
         let recs = records(data)
         let first = slotIndexBase(recs), base = try propertyKeyBase(recs)
         let rested = atRest(recs, first: first, base: base)
@@ -1112,7 +1103,6 @@ enum OfflinePlugins {
         let refilled = !requested
         let closeUp = requested && !(at == 1 && isInstrumentChannel(recs, owner))
         let moved: [(Int, Int)] = closeUp ? existing.filter { $0.key > gone.key }.map { ($0.key, $0.key - 1) } : []
-        try refuseAutomation(recs, Set([at] + moved.map { $0.0 - first + 1 }))
         let shifted = Dictionary(uniqueKeysWithValues: moved)
         let run: [[UInt8]] = try existing.filter { $0.key != gone.key }.map { r in
             if let to = shifted[r.key] { return try rekey(r.raw, to, first: first) }
@@ -1130,6 +1120,9 @@ enum OfflinePlugins {
         }
         let start = old.min()!
         var out = syncKeyFlags(reassemble(data, Array(kept[..<start]) + run + Array(kept[start...])))
+        var moves: [Int: Int?] = [at: nil]
+        for (k, new) in moved { moves[k - first + 1] = new - first + 1 }
+        out = try moveLanes(out, object: laneObject, moves: moves).out
         out = try followChain(data, out, owner)
         if !refilled && rested { out = try settleRange(out, first: first, base: base) }
         return out
@@ -1217,6 +1210,13 @@ enum OfflinePlugins {
             let fromSource = try idOffsets(srcRecs, r.raw)
             let ids = measured?.isEmpty == false ? measured! : fromSource ?? []
             return Resolved(raw: r.raw, typeID: typeID(r.payload), idOffsets: ids)
+        case .channelStrip(let path):
+            let r = try stripDonor(path, plugin: plugin)
+            // logicxkit `_offsets` for a harvested native donor: the project's own instances, else
+            // (`harvest_donors` files no id offsets for Logic's own) the library's other records
+            let measured = try idOffsets(recs, r.raw)
+            return Resolved(raw: r.raw, typeID: typeID(r.payload),
+                            idOffsets: measured?.isEmpty == false ? measured! : libraryOffsets(r.raw))
         }
     }
 

@@ -61,9 +61,18 @@ struct Issue1906OfflinePluginsTests {
         body += try slot("Channel EQ", owner: 295, key: 4, width: 2)
         body += reference(owner: 295)
         if let insert = automation {
-            var lines = [UInt8](repeating: 0, count: 32)
-            lines[0] = UInt8(0x50 + insert)
-            lines[16] = 0xF1
+            // Audio 1's track object (id 40) and its automation folder: a volume point at tick 50,
+            // a point on `insert` at tick 100 with its data line, the end marker
+            body += Edit.record("ivnE", ver: 12, Edit.object("Audio 1", id: 40, colour: 16, bound: 1))
+            var qesm = [UInt8](repeating: 0, count: 320)
+            qesm.replaceSubrange(18..<30, with: Array("*Automation\0".utf8))
+            LogicProjectData.put32(&qesm, 234, 40)
+            body += Edit.record("qeSM", ver: 1, qesm)
+            var lines = [UInt8](repeating: 0, count: 64)
+            lines[0] = 0x50; lines[4] = 50
+            lines[16] = UInt8(0x50 + insert); lines[20] = 100
+            lines[32 + 7] = 0x88; lines[32 + 8] = 0x40
+            lines[48] = 0xF1
             body += Edit.record("qSvE", ver: 1, lines)
         }
         return file(body)
@@ -214,7 +223,7 @@ struct Issue1906OfflinePluginsTests {
 
     // MARK: - Refusals
 
-    @Test("refusals: unknown plug-in, MIDI effect, slot out of range, empty slot, instrument off an instrument channel, automation")
+    @Test("refusals: unknown plug-in, MIDI effect, slot out of range, empty slot, instrument off an instrument channel")
     func refusals() throws {
         let original = try LogicProjectData(bytes: Self.projectBytes())
         func refused(_ body: (inout LogicProjectData) throws -> Void) {
@@ -250,20 +259,138 @@ struct Issue1906OfflinePluginsTests {
         body += midi
         let source = try LogicProjectData(bytes: Self.file(body))
         refused { try $0.insertPlugin(channel: "Inst 1", at: 2, plugin: "Arpeggiator", from: .project(source, channel: "Inst 1", slot: 2)) }
+    }
 
-        // plug-in automation naming insert 2: removing slot 1 would move it, so it is refused
+    // MARK: - Automation lanes follow the slots (insert_lanes.py)
+
+    static func points(_ d: LogicProjectData) throws -> [[UInt8]] {
+        let recs = P.records(d.bytes)
+        let end = try #require(P.sequenceEnds(recs, object: 40).first { $0.1 }?.0)
+        return P.laneEvents(recs[end].payload).map(\.raw)
+    }
+
+    @Test("automation: a channel's lanes move with its slots and go with a removed plug-in")
+    func lanesFollowSlots() throws {
         let automated = try LogicProjectData(bytes: Self.projectBytes(automation: 2))
-        var a = automated
-        #expect(throws: LogicProjectData.Failure.self) { try a.removePlugin(channel: "Audio 1", at: 1) }
-        #expect(throws: LogicProjectData.Failure.self) { try a.insertPlugin(channel: "Audio 1", at: 1, plugin: "Chorus") }
-        try a.insertPlugin(channel: "Audio 1", at: nil, plugin: "Chorus")       // moves nothing: written
-        #expect(try Self.names(a, "Audio 1") == ["Channel EQ", "Compressor", "Chorus"])
+        #expect(try automated.automatedInserts("Audio 1") == [2])
+        #expect(try automated.automatedInserts("Audio 2") == [])
+
+        var a = automated                                   // insert at 1: Compressor and its lane to 3
+        try a.insertPlugin(channel: "Audio 1", at: 1, plugin: "Chorus")
+        let reread = try LogicProjectData(bytes: a.bytes)
+        #expect(try Self.names(reread, "Audio 1") == ["Chorus", "Channel EQ", "Compressor"])
+        #expect(try reread.automatedInserts("Audio 1") == [3])
+        let moved = try Self.points(reread), before = try Self.points(automated)
+        #expect(moved.count == 2 && moved[1][0] == 0x53 && Array(moved[1][1...]) == Array(before[1][1...]))
+        #expect(moved[0] == before[0])                      // the volume point is left alone
+
+        var b = automated                                   // remove slot 1: the lane moves up to 1
+        try b.removePlugin(channel: "Audio 1", at: 1)
+        #expect(try LogicProjectData(bytes: b.bytes).automatedInserts("Audio 1") == [1])
+        try b.insertPlugin(channel: "Audio 1", at: 1, plugin: "Channel EQ")   // and back down to 2
+        #expect(try b.automatedInserts("Audio 1") == [2])
+
+        var c = automated                                   // remove the automated plug-in: its points go
+        try c.removePlugin(channel: "Audio 1", at: 2)
+        #expect(try c.automatedInserts("Audio 1") == [])
+        #expect(try Self.points(c).count == 1)
+
+        var r = automated                                   // replace drops the old plug-in's lane
+        try r.replacePlugin(channel: "Audio 1", at: 2, plugin: "Limiter")
+        #expect(try r.automatedInserts("Audio 1") == [])
+
+        var n = automated                                   // after the last: nothing moves
+        try n.insertPlugin(channel: "Audio 1", at: nil, plugin: "Chorus")
+        #expect(try n.automatedInserts("Audio 1") == [2])
+        #expect(try Self.points(n) == before)
+    }
+
+    // MARK: - Channel strip donors and third-party identity (donors.py, plugins.py)
+
+    /// A `.cst` as Logic's Save Channel Strip Setting writes one (`stripsave.py`): the channel
+    /// record with owner 0, its slots, the 14-byte owner-1 terminator; records from offset 0.
+    static func strip(_ slots: [[UInt8]]) -> [UInt8] {
+        var body = Edit.record("OCuA", owner: 0, ver: 7, channelPayload("Audio 1", own: 9, width: 1))
+        for s in slots { body += s }
+        return body + hex("4f43754107000e0000002400000001000000ffffffff0200000002000e0000000000000020000000ffff0000000035120000")
+    }
+
+    @Test("a channel strip donor: the plug-in of that name from a .cst, as logicxkit harvests it")
+    func channelStripDonor() throws {
+        var chorus = Self.donor("Chorus").raw
+        P.put16(&chorus, 14, 0); P.put16(&chorus, 18, 2)
+        var stateless = Self.donor("Limiter").raw          // a header and no state: not a donor
+        stateless = Array(stateless[..<(36 + 192)]); P.put32(&stateless, 28, 192)
+        let dir = try Issue1906OfflineEditorTests.tempDir()
+        let path = dir.appendingPathComponent("Strip.cst").path
+        try Data(Self.strip([chorus, stateless])).write(to: URL(fileURLWithPath: path))
+
+        let d = try LogicProjectData(bytes: Self.projectBytes())
+        var a = d
+        try a.insertPlugin(channel: "Audio 2", at: 1, plugin: "Chorus", from: .channelStrip(path: path))
+        let reread = try LogicProjectData(bytes: a.bytes)
+        #expect(try Self.names(reread, "Audio 2") == ["Chorus"])
+        let written = try #require(P.records(reread.bytes).first { $0.owner == 2 && $0.tagged(P.ucua) && $0.key == 3 })
+        #expect(written.raw.count == chorus.count)
+
+        var b = d
+        #expect(throws: LogicProjectData.Failure.self) {       // the strip's Limiter carries no state
+            try b.insertPlugin(channel: "Audio 2", at: 1, plugin: "Limiter", from: .channelStrip(path: path))
+        }
+        #expect(throws: LogicProjectData.Failure.self) {
+            try b.insertPlugin(channel: "Audio 2", at: 1, plugin: "Chorus", from: .channelStrip(path: dir.appendingPathComponent("none.cst").path))
+        }
+        #expect(try OfflineProjectEditor.parse(["source": "/a.logicx", "destination": "/b.logicx", "edits": [
+            ["field": "instrument", "channel": "Inst 1", "value": "Klopfgeist", "donor_cst": "/s.cst"]]]).operations
+            == [.instrument(channel: "Inst 1", name: "Klopfgeist", donor: .channelStrip("/s.cst"))])
+        #expect(throws: (any Error).self) {
+            try OfflineProjectEditor.parse(["source": "/a.logicx", "destination": "/b.logicx", "edits": [
+                ["field": "instrument", "channel": "Inst 1", "value": "Klopfgeist", "donor_cst": "/s.cst", "donor_project": "/d.logicx"]]])
+        }
+    }
+
+    static let factoryStrip = "/Applications/Logic Pro.app/Contents/Resources/Default Patches/Init.patch/#Root.cst"
+
+    /// Logic's factory strips hold v1-v4 slot records; a Logic 13 project writes v5, and a record is
+    /// not legalised across class versions, so the factory Ultrabeat is refused, not converted.
+    @Test("a factory channel strip of another class version is refused",
+          .enabled(if: FileManager.default.fileExists(atPath: factoryStrip)))
+    func factoryStripRefused() throws {
+        var d = try LogicProjectData(bytes: Self.projectBytes())
+        #expect(throws: LogicProjectData.Failure.self) {
+            try d.setInstrument(channel: "Inst 1", instrument: "Ultrabeat", from: .channelStrip(path: Self.factoryStrip))
+        }
+    }
+
+    @Test("a third-party slot is known by the AU component its embedded preset names")
+    func auIdentity() throws {
+        var p = [UInt8](repeating: 0, count: 200)
+        p[4] = 1                                           // a plug-in slot
+        p.replaceSubrange(120..<126, with: Array("Pro-MB".utf8))
+        p.replaceSubrange(132..<136, with: Array("lFbF".utf8))      // maker FbFl, stored reversed
+        let plist = """
+        <?xml version="1.0" encoding="UTF-8"?>
+        <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+        <plist version="1.0"><dict><key>manufacturer</key><integer>1180845676</integer>\
+        <key>subtype</key><integer>1179667810</integer><key>type</key><integer>1635083896</integer>\
+        <key>name</key><string>Untitled</string></dict></plist>
+        """
+        p += Array(plist.utf8) + [UInt8](repeating: 0, count: 24)
+        let want = P.AUComponent(type: "aufx", subtype: "FPMb", manufacturer: "FbFl")
+        #expect(P.auComponent(p) == want)
+        #expect(P.pluginIdentity(p) == .au(type: "aufx", subtype: "FPMb", manufacturer: "FbFl"))
+        #expect(!P.headerOnly(p))
+        #expect(!P.isInstrumentPlugin(p))
+        #expect(P.fourcc(1) == "0x00000001")
+        #expect(P.fourcc(0x6175_6D75) == "aumu")
+        #expect(P.auComponent(Array(Self.donor("Chorus").raw[36...])) == nil)     // Logic's own: never an AU
+        #expect(P.auComponent([UInt8](repeating: 0, count: 300)) == nil)
     }
 
     // MARK: - Logic-saved fixture, with logicxkit as the oracle (dev only)
 
     /// `LPM_LOGIC13_FIXTURE`: a Logic 13 `.logicx` with an `Audio N` channel of two or more plug-ins
-    /// and no plug-in automation (the T1 save). `LPM_LOGICXKIT_PYTHON`: a Python with logicxkit
+    /// (the T1 save; T3 also exercises automation lanes). `LPM_LOGICXKIT_PYTHON`: a Python with logicxkit
     /// 6713ad3 installed. Nothing is masked: no fresh UUID is minted by these writes (a slot's
     /// instance id is SHA-256 of "owner:key" at the donor's measured offsets, in both), so the two
     /// files must be equal byte for byte.
@@ -309,6 +436,58 @@ struct Issue1906OfflinePluginsTests {
         let p = Process()
         p.executableURL = URL(fileURLWithPath: try #require(Self.oracleSource))
         p.arguments = ["-I", "-c", script, input.path, output.path, "\(owner)"]
+        try p.run()
+        p.waitUntilExit()
+        try #require(p.terminationStatus == 0)
+        #expect([UInt8](try Data(contentsOf: output)) == ours.bytes)
+    }
+
+    /// The same oracle on a channel with plug-in automation (the T3 save: Inst 125's insert 5): an
+    /// insert at 2 moves the lane down, a removal at 3 moves it back, removing its plug-in drops it.
+    /// A fixture with no automated channel has nothing to check here.
+    @Test("on a Logic 13 save, automation lanes follow the slots as logicxkit moves them",
+          .enabled(if: fixture != nil && oracleSource != nil))
+    func oracleLanes() throws {
+        let original = try OfflineProjectEditor.load(URL(fileURLWithPath: try #require(Self.fixture)))
+        guard let hit = original.channels().lazy.compactMap({ c -> (String, Int)? in
+            guard let slots = try? original.insertSlots(c.label), slots.count >= 3, slots.count < 15,
+                  let lane = (try? original.automatedInserts(c.label))?.last, lane >= 3 else { return nil }
+            return (c.label, lane)
+        }).first else { return }
+        let (label, lane) = hit
+        let owner = try original.channel(label).owner
+        var ours = original
+        try ours.insertPlugin(channel: label, at: 2, plugin: "Chorus")
+        #expect(try ours.automatedInserts(label).last == lane + 1)
+        try ours.removePlugin(channel: label, at: 3)
+        #expect(try ours.automatedInserts(label).last == lane)
+        try ours.removePlugin(channel: label, at: lane)
+        #expect(try !ours.automatedInserts(label).contains(lane))
+        _ = try LogicProjectData(bytes: ours.bytes)
+
+        let dir = try Issue1906OfflineEditorTests.tempDir()
+        let input = dir.appendingPathComponent("in"), output = dir.appendingPathComponent("out")
+        try Data(original.bytes).write(to: input)
+        let script = """
+        import sys
+        from logicxkit.logic.services.mixer.add_plugin import add_plugin
+        from logicxkit.logic.services.mixer.remove_plugin import remove_plugin
+        from logicxkit.logic.services.mixer.mixer import channel_formats
+        from logicxkit.logic.services.mixer.transplant import slot_class_version
+        from logicxkit.logic.services.mixer.plugin_library import load_library
+        from logicxkit.logic._add_plugin_cmd import _pick, _offsets
+        from logicxkit.utils.data import data_dirs
+        lib = data_dirs('donors'); donors = load_library(lib)
+        d = open(sys.argv[1], 'rb').read(); o = int(sys.argv[3]); lane = int(sys.argv[4])
+        p = _pick(donors, 'Chorus', channel_formats(d).get(o), slot_class_version(d))
+        d, _ = add_plugin(d, o, p.raw, at=2, id_offsets=_offsets(d, p, lib), type_id=p.type_id)
+        d, _ = remove_plugin(d, o, 3)
+        d, _ = remove_plugin(d, o, lane)
+        open(sys.argv[2], 'wb').write(d)
+        """
+        let p = Process()
+        p.executableURL = URL(fileURLWithPath: try #require(Self.oracleSource))
+        p.arguments = ["-I", "-c", script, input.path, output.path, "\(owner)", "\(lane)"]
         try p.run()
         p.waitUntilExit()
         try #require(p.terminationStatus == 0)

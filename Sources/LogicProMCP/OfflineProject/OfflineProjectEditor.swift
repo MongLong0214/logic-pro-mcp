@@ -66,17 +66,29 @@ enum OfflineProjectEditor {
     }
 
     /// A slot of another Logic-saved project to copy a plug-in block from.
-    struct PluginDonor: Equatable {
-        let project: String
-        let channel: String
-        let slot: Int
+    enum PluginDonor: Equatable {
+        /// `donor_project` + `donor_channel` + `donor_slot`: a slot of another Logic-saved project.
+        case project(String, channel: String, slot: Int)
+        /// `donor_cst`: a channel strip setting Logic saved.
+        case channelStrip(String)
+
+        init(project: String, channel: String, slot: Int) { self = .project(project, channel: channel, slot: slot) }
+
         func source() throws -> LogicProjectData.PluginDonorSource {
-            guard project.hasPrefix("/"), project.hasSuffix(".logicx") else {
-                throw LogicProjectData.Failure.outOfRange("donor_project must be an absolute .logicx path")
+            switch self {
+            case let .project(project, channel, slot):
+                guard project.hasPrefix("/"), project.hasSuffix(".logicx") else {
+                    throw LogicProjectData.Failure.outOfRange("donor_project must be an absolute .logicx path")
+                }
+                let data = try OfflineProjectEditor.load(URL(fileURLWithPath: project))
+                try data.requireSupportedFormat()
+                return .project(data, channel: channel, slot: slot)
+            case let .channelStrip(path):
+                guard path.hasPrefix("/"), path.lowercased().hasSuffix(".cst") else {
+                    throw LogicProjectData.Failure.outOfRange("donor_cst must be an absolute .cst path")
+                }
+                return .channelStrip(path: path)
             }
-            let data = try OfflineProjectEditor.load(URL(fileURLWithPath: project))
-            try data.requireSupportedFormat()
-            return .project(data, channel: channel, slot: slot)
         }
     }
 
@@ -150,6 +162,10 @@ enum OfflineProjectEditor {
                 return k
             }
             func donor() throws -> PluginDonor? {
+                if let cst = e["donor_cst"] as? String {
+                    guard e["donor_project"] == nil else { throw fail("\(field) takes donor_cst or donor_project, not both") }
+                    return .channelStrip(cst)
+                }
                 guard let p = e["donor_project"] as? String else { return nil }
                 guard let c = e["donor_channel"] as? String, let k = e["donor_slot"] as? Int else {
                     throw fail("\(field) with donor_project also needs donor_channel and donor_slot")
