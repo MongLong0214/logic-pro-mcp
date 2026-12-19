@@ -135,3 +135,90 @@ struct Issue1911ServeBeforeBringUpTests {
         #expect(await LogicProServer.startupNotReadyResult(tool: "logic_transport", readiness: ready, timeout: 5) == nil)
     }
 }
+
+/// #1911: bring-up that blocks threads (CoreMIDI creation, subprocess probes) must not take the
+/// cooperative pool's last thread from the handlers that answer `initialize`.
+@Suite("#1911: blocking bring-up runs off the concurrency pool", .serialized)
+struct Issue1911BringUpOffPoolTests {
+    private final class LabelBox: @unchecked Sendable {
+        private let lock = NSLock()
+        private var stored: String?
+        func set(_ label: String) { lock.lock(); stored = label; lock.unlock() }
+        var value: String? { lock.lock(); defer { lock.unlock() }; return stored }
+    }
+
+    private static func frame(_ json: String) -> Data { Data((json + "\n").utf8) }
+
+    /// A thread-blocking wait, as CoreMIDI creation and subprocess probes do.
+    private static func block(_ semaphore: DispatchSemaphore, seconds: Int) {
+        _ = semaphore.wait(timeout: .now() + .seconds(seconds))
+    }
+
+    @Test("a bring-up blocked on a semaphore runs on its own queue; initialize and tools/list still answer")
+    func answersWhileBringUpBlocksAThread() async throws {
+        guard #available(macOS 15.0, *) else { return }
+        var input: [Int32] = [-1, -1], output: [Int32] = [-1, -1]
+        #expect(pipe(&input) == 0)
+        #expect(pipe(&output) == 0)
+        defer { for fd in [input[0], output[0], output[1]] { close(fd) } }
+
+        // Holding the shared pool here would starve the suites running beside this one, so the
+        // test checks the structure instead: the blocking bring-up step runs on the bring-up
+        // queue, not on a pool thread, and the protocol is answered while it is blocked.
+        let bringUpGate = DispatchSemaphore(value: 0)
+        let queueLabel = LabelBox()
+        defer { bringUpGate.signal() }
+
+        let (inRead, outWrite) = (input[0], output[1])
+        let overrides = LogicProServerRuntimeOverrides(
+            cleanupStartupArtifacts: {},
+            startPorts: {
+                queueLabel.set(String(cString: __dispatch_queue_get_label(nil)))
+                Self.block(bringUpGate, seconds: 30)
+            },
+            registerChannels: {},
+            startChannels: { .init(started: [], failures: [:], degraded: [:]) },
+            startPoller: {},
+            serve: nil,
+            stopPoller: {},
+            stopChannels: {},
+            stopPorts: {},
+            makeTransport: {
+                SerializedStdioTransport(input: inRead, output: outWrite,
+                                         onPeerGone: { _ in }, responseLedger: ResponseLedger())
+            }
+        )
+        let server = LogicProServer(runtimeOverrides: overrides, startupReadinessTimeout: 0.5)
+        let running = Task { try await server.start() }
+        defer { running.cancel() }
+
+        let send = { (data: Data) in _ = data.withUnsafeBytes { Darwin.write(input[1], $0.baseAddress, $0.count) } }
+        send(Self.frame(#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-03-26","capabilities":{},"clientInfo":{"name":"issue1911","version":"0"}}}"#))
+        let initReply = await Self.reply(output[0]) { $0.contains(#""id":1"#) }
+        #expect(initReply.contains(#""result""#), "no initialize reply within 1 s while bring-up blocked a thread")
+        send(Self.frame(#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#))
+        send(Self.frame(#"{"jsonrpc":"2.0","id":2,"method":"tools/list","params":{}}"#))
+        let listReply = await Self.reply(output[0]) { $0.contains(#""id":2"#) }
+        #expect(listReply.contains("logic_system"), "no tools/list reply within 1 s")
+        #expect(queueLabel.value == "logic-pro-mcp.bring-up", "bring-up ran on \(queueLabel.value ?? "nil")")
+        close(input[1])
+    }
+
+    /// Up to five 200 ms polls, read on a GCD queue so this never holds a pool thread.
+    private static func reply(_ fd: Int32, until stop: @escaping @Sendable (String) -> Bool) async -> String {
+        await withCheckedContinuation { continuation in
+            DispatchQueue.global().async {
+                var collected = Data()
+                var buffer = [UInt8](repeating: 0, count: 65536)
+                for _ in 0..<5 where !stop(String(decoding: collected, as: UTF8.self)) {
+                    var pfd = pollfd(fd: fd, events: Int16(POLLIN), revents: 0)
+                    guard poll(&pfd, 1, 200) > 0 else { continue }
+                    let n = Darwin.read(fd, &buffer, buffer.count)
+                    if n <= 0 { break }
+                    collected.append(contentsOf: buffer[0..<n])
+                }
+                continuation.resume(returning: String(decoding: collected, as: UTF8.self))
+            }
+        }
+    }
+}

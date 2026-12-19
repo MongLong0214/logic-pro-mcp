@@ -163,6 +163,36 @@ final class StartupReadiness: @unchecked Sendable {
     }
 }
 
+/// Runs hardware bring-up off the Swift concurrency pool (#1911).
+///
+/// Bring-up blocks threads: CoreMIDI client and endpoint creation (behind a semaphore in
+/// `VirtualMIDIEndpointIdentity`), a slow MIDI server, and the OSC surface's subprocess probe.
+/// On a runner with few cores those blocked threads could be the whole cooperative pool, and then
+/// nothing answers `initialize`. A task executor preference sends the bring-up task, and the default
+/// actors it calls into while it runs, to one dedicated serial queue instead.
+@available(macOS 15.0, *)
+final class BringUpTaskExecutor: TaskExecutor, @unchecked Sendable {
+    static let shared = BringUpTaskExecutor()
+    private let queue = DispatchQueue(label: "logic-pro-mcp.bring-up", qos: .userInitiated)
+
+    func enqueue(_ job: consuming ExecutorJob) {
+        let job = UnownedJob(job)
+        let executor = asUnownedTaskExecutor()
+        queue.async { job.runSynchronously(on: executor) }
+    }
+}
+
+enum BringUpExecutor {
+    /// On macOS 14 (no task executors) bring-up stays on the shared pool, as before.
+    static func run(_ work: @Sendable () async -> Void) async {
+        if #available(macOS 15.0, *) {
+            await withTaskExecutorPreference(BringUpTaskExecutor.shared) { await work() }
+        } else {
+            await work()
+        }
+    }
+}
+
 /// Internal lifecycle plan run by the server startup path.
 ///
 /// #1911: the protocol is served first. MIDI ports, channels and the poller come up in the
@@ -185,7 +215,7 @@ struct ServerRuntimePlan: @unchecked Sendable {
     func run() async throws {
         await registerHandlers()
         let plan = self
-        let bringUp = Task { await plan.bringUp() }
+        let bringUp = Task { await BringUpExecutor.run { await plan.bringUp() } }
         do {
             try await serve()
         } catch {
