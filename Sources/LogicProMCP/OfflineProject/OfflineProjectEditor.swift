@@ -25,6 +25,9 @@ enum OfflineProjectEditor {
         case input(channel: String, source: String?)
         case sendLevel(channel: String, slot: Int, decibels: Double)
         case sendBus(channel: String, slot: Int, bus: Int)
+        case sendAdd(channel: String, bus: Int, decibels: Double?, mode: String?, bypassed: Bool?)
+        case sendRemove(channel: String, slot: Int)
+        case sendMode(channel: String, slot: Int, mode: String)
 
         func apply(to data: inout LogicProjectData) throws {
             switch self {
@@ -44,6 +47,9 @@ enum OfflineProjectEditor {
             case let .input(c, s): try data.setInput(c, from: s)
             case let .sendLevel(c, k, db): try data.setSendLevel(c, slot: k, decibels: db)
             case let .sendBus(c, k, b): try data.setSendBus(c, slot: k, bus: b)
+            case let .sendAdd(c, b, db, m, by): try data.addSend(c, bus: b, decibels: db, mode: m, bypassed: by)
+            case let .sendRemove(c, k): try data.removeSend(c, slot: k)
+            case let .sendMode(c, k, m): try data.setSendMode(c, slot: k, mode: m)
             }
         }
     }
@@ -136,9 +142,15 @@ enum OfflineProjectEditor {
                 return .input(channel: try need(channel, "channel"), source: v == "none" ? nil : v)
             case "send_level": return .sendLevel(channel: try need(channel, "channel"), slot: try slot(), decibels: try number())
             case "send_destination": return .sendBus(channel: try need(channel, "channel"), slot: try slot(), bus: try integer())
+            case "send_add":
+                let db: Double? = e["level_db"] == nil ? nil : try number("level_db")
+                return .sendAdd(channel: try need(channel, "channel"), bus: try integer(), decibels: db,
+                                mode: e["mode"] as? String, bypassed: e["bypass"] as? Bool)
+            case "send_remove": return .sendRemove(channel: try need(channel, "channel"), slot: try slot())
+            case "send_mode": return .sendMode(channel: try need(channel, "channel"), slot: try slot(), mode: try need(e["value"] as? String, "a mode value"))
             default:
                 if let refusal = unconfirmedField(field) { throw refusal }
-                throw fail("unsupported field \(field.isEmpty ? "(none)" : field); supported: fader_db, pan, mute, solo, tempo, transpose, velocity, marker_tick, marker_name, marker_delete, track_name, track_color, output, input, send_level, send_destination")
+                throw fail("unsupported field \(field.isEmpty ? "(none)" : field); supported: fader_db, pan, mute, solo, tempo, transpose, velocity, marker_tick, marker_name, marker_delete, track_name, track_color, output, input, send_level, send_destination, send_add, send_remove, send_mode")
             }
         }
         return Request(source: source, destination: destination, owned: owned, operations: ops)
@@ -219,7 +231,7 @@ enum OfflineProjectEditor {
             }
             if let t = tracks[c.owner] { out["track:\(c.label)#\(k)"] = "\(t.name ?? "?")|\(t.colour)" }
             let sends = data.sends(owner: c.owner)
-            if !sends.isEmpty { out["sends:\(c.label)#\(k)"] = sends.map { "\($0.slot):\($0.bus):\($0.levelWord)" }.joined(separator: ",") }
+            if !sends.isEmpty { out["sends:\(c.label)#\(k)"] = sends.map { "\($0.slot):\($0.bus):\($0.levelWord):\(data.sendMode($0)):\(data.sendBypassed($0))" }.joined(separator: ",") }
         }
         out["tempo_map"] = data.tempoEvents().map { "\($0.tick):\($0.bpm)" }.joined(separator: ",")
         out["markers"] = data.markers().map { "\($0.tick):\($0.name)" }.joined(separator: ",")
@@ -264,6 +276,7 @@ enum OfflineProjectEditor {
             case let .input(c, s): values["input:\(c)"] = s ?? "none"; channelKeys(c)
             case let .sendLevel(c, k, db): values["send_level:\(k):\(c)"] = "\(try LogicProjectData.sendLevelWord(decibels: db))"; channelKeys(c)
             case let .sendBus(c, k, b): values["send_bus:\(k):\(c)"] = "\(b)"; channelKeys(c)
+            case let .sendAdd(c, _, _, _, _), let .sendRemove(c, _), let .sendMode(c, _, _): channelKeys(c)
             case let .markerDelete(m):
                 let gone = try slot(m)
                 markerTick[gone] = nil; markerName[gone] = nil

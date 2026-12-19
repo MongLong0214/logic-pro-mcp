@@ -253,11 +253,7 @@ extension LogicProjectData {
 
 /// Routing edits not ported yet: refused (State C, `not_implemented`, nothing written).
 extension OfflineProjectEditor {
-    static let unconfirmedRoutingFields: [String: String] = [
-        "send_add": "adding a send (cloning a send Logic wrote and placing it in key order) is not ported to this editor yet",
-        "send_remove": "removing a send is not ported to this editor yet",
-        "send_mode": "a send's mode bytes rest on one Logic 12.4 save each and are not ported to this editor yet",
-    ]
+    static let unconfirmedRoutingFields: [String: String] = [:]
 
     /// The refusal for a field this editor knows of but cannot yet write.
     static func unconfirmedField(_ field: String) -> LogicProjectData.Failure? {

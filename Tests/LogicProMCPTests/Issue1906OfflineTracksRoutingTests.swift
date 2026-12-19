@@ -11,7 +11,7 @@ struct Issue1906OfflineTracksRoutingTests {
 
     static let trackFields = ["track_create", "track_duplicate", "track_delete", "track_sort", "track_stack",
                               "plugin_remove", "plugin_replace", "plugin_insert", "instrument", "midi_effect"]
-    static let routingFields = ["send_add", "send_remove", "send_mode"]
+    static let routingFields: [String] = []
 
     private static func edit(_ field: String, _ extra: [String: Value] = [:]) -> Value {
         var o: [String: Value] = ["field": .string(field), "channel": .string("Inst 1"), "value": .string("x")]
@@ -98,7 +98,7 @@ struct Issue1906OfflineTracksRoutingTests {
         try await expectRefused([Self.edit("track_sort")], field: "track_sort", logic: untitled)
         let many = Base.FakeLogic()                       // two instances / windows
         many.open = ["/Users/someone/A.logicx", "/Users/someone/B.logicx"]
-        try await expectRefused([Self.edit("send_add")], field: "send_add", logic: many)
+        try await expectRefused([Self.edit("track_stack")], field: "track_stack", logic: many)
     }
 
     @Test("Korean and English names are refused alike: the file route reads no UI strings")
