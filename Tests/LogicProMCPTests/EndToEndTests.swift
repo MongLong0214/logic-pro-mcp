@@ -1151,7 +1151,10 @@ func testE2EConcurrentMixedToolsAndResourcesAreSafe() async throws {
         stopPorts: { await rec.record("stopPorts") }
     ))
     try await server.start()
-    #expect(await rec.snapshot() == ["startPorts", "registerChannels", "startChannels", "startPoller", "registerHandlers", "serve", "stopPoller", "stopChannels", "stopPorts"])
+    // #1911: handlers first, serve beside bring-up, stops after both.
+    let events = await rec.snapshot()
+    #expect(events.contains("serve"))
+    #expect(events.filter { $0 != "serve" } == ["registerHandlers", "startPorts", "registerChannels", "startChannels", "startPoller", "stopPoller", "stopChannels", "stopPorts"])
 }
 
 @Test func testE2ELifecycleDegradedContinues() async throws {
@@ -1171,7 +1174,7 @@ func testE2EConcurrentMixedToolsAndResourcesAreSafe() async throws {
     #expect(await rec.snapshot().contains("serve"))
 }
 
-@Test func testE2ELifecycleCriticalFailureAbortsAndCleans() async {
+@Test func testE2ELifecycleCriticalFailureKeepsServingAndReportsItToToolCalls() async throws {
     let rec = ServerStartRecorder()
     let server = LogicProServer(runtimeOverrides: .init(
         startPorts: { await rec.record("startPorts") },
@@ -1180,11 +1183,26 @@ func testE2EConcurrentMixedToolsAndResourcesAreSafe() async throws {
         stopChannels: { await rec.record("stopChannels") },
         stopPorts: { await rec.record("stopPorts") }
     ))
-    await #expect(throws: LogicProServer.StartupError.self) { try await server.start() }
-    let events = await rec.snapshot()
-    #expect(events.contains("stopChannels"))
-    #expect(events.contains("stopPorts"))
-    #expect(!events.contains("serve"))
+    // #1911: a failed bring-up does not end the process. It unwinds what it started right away,
+    // the server keeps serving, shutdown stops again (idempotent), and a tool call gets the cause.
+    try await server.start()
+    #expect(await rec.snapshot() == [
+        "startPorts", "registerChannels", "stopChannels", "stopPorts", "stopChannels", "stopPorts",
+    ])
+    guard case .failed(let reason) = server.startupReadiness.current else {
+        Issue.record("the channel failure was not reported through startup readiness")
+        return
+    }
+    #expect(reason.contains("MCU: MIDI unavailable"))
+    let refusal = try #require(await LogicProServer.startupNotReadyResult(
+        tool: "logic_transport", readiness: server.startupReadiness, timeout: 1
+    ))
+    let isError = try #require(refusal.isError)
+    #expect(isError)
+    let text: String
+    if case let .text(body, _, _) = refusal.content.first { text = body } else { text = "" }
+    #expect(text.contains("startup_failure"))
+    #expect(text.contains("MIDI unavailable"))
 }
 
 @Test func testE2ELifecycleMultipleDegradedChannels() async throws {

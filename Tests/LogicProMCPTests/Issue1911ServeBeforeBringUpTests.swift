@@ -33,6 +33,14 @@ struct Issue1911ServeBeforeBringUpTests {
         return String(decoding: collected, as: UTF8.self)
     }
 
+    /// The blocking read runs on its own queue so it never holds a Swift concurrency thread the
+    /// server needs to answer: under a full parallel test run that starved the server.
+    private static func reply(_ fd: Int32, polls: Int, until stop: @escaping @Sendable (String) -> Bool) async -> String {
+        await withCheckedContinuation { continuation in
+            DispatchQueue.global().async { continuation.resume(returning: read(fd, polls: polls, until: stop)) }
+        }
+    }
+
     private static func send(_ fd: Int32, _ data: Data) {
         _ = data.withUnsafeBytes { Darwin.write(fd, $0.baseAddress, $0.count) }
     }
@@ -80,23 +88,23 @@ struct Issue1911ServeBeforeBringUpTests {
         defer { running.cancel() }
 
         Self.send(input[1], Self.initialize)
-        let initReply = Self.read(output[0], polls: 5) { $0.contains(#""id":1"#) }
+        let initReply = await Self.reply(output[0], polls: 5) { $0.contains(#""id":1"#) }
         #expect(initReply.contains(#""result""#), "no initialize reply within 1 s: \(initReply)")
         Self.send(input[1], Self.initialized)
 
         Self.send(input[1], Self.listTools)
-        let listReply = Self.read(output[0], polls: 5) { $0.contains(#""id":2"#) }
+        let listReply = await Self.reply(output[0], polls: 5) { $0.contains(#""id":2"#) }
         #expect(listReply.contains("logic_system"), "no tools/list reply within 1 s")
 
         Self.send(input[1], Self.callTool)
-        let callReply = Self.read(output[0], polls: 15) { $0.contains(#""id":3"#) }
+        let callReply = await Self.reply(output[0], polls: 15) { $0.contains(#""id":3"#) }
         #expect(callReply.contains("channels_exhausted"), "tool call was not refused: \(callReply)")
         #expect(callReply.contains("timed_out"))
         #expect(!channelsStarted.isSet, "the fake bring-up should still be blocked in startPorts")
 
         // resources/read waits on the same readiness and says why instead of an empty answer.
         Self.send(input[1], Self.readResource)
-        let readReply = Self.read(output[0], polls: 15) { $0.contains(#""id":4"#) }
+        let readReply = await Self.reply(output[0], polls: 15) { $0.contains(#""id":4"#) }
         #expect(readReply.contains("channels_exhausted"), "resource read was not refused: \(readReply)")
         #expect(readReply.contains("timed_out"))
 
