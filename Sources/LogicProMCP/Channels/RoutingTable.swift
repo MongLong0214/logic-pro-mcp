@@ -159,7 +159,7 @@ extension ChannelRouter {
         "mixer.set_send_output_verified": [.accessibility],
         "mixer.get_send_bypass_verified": [.accessibility],
         "mixer.set_send_bypass_verified": [.accessibility],
-        "mixer.set_send_level_verified": [.accessibility],
+        "mixer.set_send_level_verified": [.osc, .accessibility],
         "mixer.set_send_mode_verified": [.accessibility],
         // #575: `mixer.set_output_volume`, `mixer.get_bus_routing` and `automation.get_parameter`
         // were removed from this table. Each had no caller AND no implementation — the channel they
@@ -187,7 +187,7 @@ extension ChannelRouter {
         // track, insert and parameter, and it answers State A only from the value Logic echoes
         // after the write. Whatever it cannot prove is `surface_not_applicable` (non-terminal,
         // nothing sent) and the operation goes on to Accessibility, as it always did.
-        "plugin.get_inventory":       [.accessibility],
+        "plugin.get_inventory":       [.osc, .accessibility],
         "plugin.get_host_parameter_manifest": [.accessibility],
         // #1906 Phase 2 (WP2): reads and the read-only change plan go to OSC first too; OSC
         // answers only from Logic's own reports, otherwise not-applicable and AX reads as before.

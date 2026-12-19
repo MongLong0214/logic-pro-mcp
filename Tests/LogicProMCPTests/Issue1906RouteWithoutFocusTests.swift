@@ -23,6 +23,11 @@ private func decode(_ s: String) -> [String: Any] {
     ("mixer.set_volume", [ChannelID.mcu, .accessibility]),
     ("mixer.set_pan", [ChannelID.mcu, .accessibility]),
     ("transport.goto_position", [ChannelID.mcu, .accessibility, .coreMIDI, .cgEvent]),
+    ("plugin.get_param_verified", [ChannelID.osc, .accessibility]),
+    ("plugin.get_channel_eq_state_verified", [ChannelID.osc, .accessibility]),
+    ("plugin.plan_parameter_changes", [ChannelID.osc]),
+    ("plugin.get_inventory", [ChannelID.osc, .accessibility]),
+    ("mixer.set_send_level_verified", [ChannelID.osc, .accessibility]),
 ])
 func issue1906RouteOrder(operation: String, expected: [ChannelID]) {
     #expect(ChannelRouter.v2RoutingTable[operation] == expected)
