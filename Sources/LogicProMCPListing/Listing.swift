@@ -152,7 +152,7 @@ let listingJSON = #"""
     "audience": [
      "assistant"
     ],
-    "lastModified": "2026-12-14T00:00:00Z",
+    "lastModified": "2026-12-19T00:00:00Z",
     "priority": 1
    },
    "description": "Channel status, cache freshness, permission state",
@@ -165,7 +165,7 @@ let listingJSON = #"""
     "audience": [
      "assistant"
     ],
-    "lastModified": "2026-12-14T00:00:00Z",
+    "lastModified": "2026-12-19T00:00:00Z",
     "priority": 0.9
    },
    "description": "Current transport state: playing, recording, tempo, position, cycle, metronome",
@@ -178,7 +178,7 @@ let listingJSON = #"""
     "audience": [
      "assistant"
     ],
-    "lastModified": "2026-12-14T00:00:00Z",
+    "lastModified": "2026-12-19T00:00:00Z",
     "priority": 0.85
    },
    "description": "All tracks: name, type, index, mute/solo/arm states",
@@ -191,7 +191,7 @@ let listingJSON = #"""
     "audience": [
      "assistant"
     ],
-    "lastModified": "2026-12-14T00:00:00Z",
+    "lastModified": "2026-12-19T00:00:00Z",
     "priority": 0.75
    },
    "description": "Already-open current-project Tempo List: raw position, BPM, SMPTE and observed item count; partial coverage, no cached/default tempo or UI opening",
@@ -204,7 +204,7 @@ let listingJSON = #"""
     "audience": [
      "assistant"
     ],
-    "lastModified": "2026-12-14T00:00:00Z",
+    "lastModified": "2026-12-19T00:00:00Z",
     "priority": 0.8
    },
    "description": "All channel strips: volume, pan, plugins, sends",
@@ -217,7 +217,7 @@ let listingJSON = #"""
     "audience": [
      "assistant"
     ],
-    "lastModified": "2026-12-14T00:00:00Z",
+    "lastModified": "2026-12-19T00:00:00Z",
     "priority": 0.75
    },
    "description": "All project markers with bar positions and names",
@@ -230,7 +230,7 @@ let listingJSON = #"""
     "audience": [
      "assistant"
     ],
-    "lastModified": "2026-12-14T00:00:00Z",
+    "lastModified": "2026-12-19T00:00:00Z",
     "priority": 0.7
    },
    "description": "Project name, sample rate, time signature, track count",
@@ -243,7 +243,7 @@ let listingJSON = #"""
     "audience": [
      "assistant"
     ],
-    "lastModified": "2026-12-14T00:00:00Z",
+    "lastModified": "2026-12-19T00:00:00Z",
     "priority": 0.68
    },
    "description": "Read-only project/session audit with evidence-backed findings and cleanup plan",
@@ -256,7 +256,7 @@ let listingJSON = #"""
     "audience": [
      "assistant"
     ],
-    "lastModified": "2026-12-14T00:00:00Z",
+    "lastModified": "2026-12-19T00:00:00Z",
     "priority": 0.67
    },
    "description": "Read-only serializable cleanup plan derived from the current project/session audit",
@@ -269,7 +269,7 @@ let listingJSON = #"""
     "audience": [
      "assistant"
     ],
-    "lastModified": "2026-12-14T00:00:00Z",
+    "lastModified": "2026-12-19T00:00:00Z",
     "priority": 0.5
    },
    "description": "Available MIDI ports (system + virtual)",
@@ -282,7 +282,7 @@ let listingJSON = #"""
     "audience": [
      "assistant"
     ],
-    "lastModified": "2026-12-14T00:00:00Z",
+    "lastModified": "2026-12-19T00:00:00Z",
     "priority": 0.6
    },
    "description": "Mackie Control Universal connection, registration, and LCD display state",
@@ -295,7 +295,7 @@ let listingJSON = #"""
     "audience": [
      "assistant"
     ],
-    "lastModified": "2026-12-14T00:00:00Z",
+    "lastModified": "2026-12-19T00:00:00Z",
     "priority": 0.4
    },
    "description": "Cached Logic Pro Library tree (instruments, categories, presets) from the last scan",
@@ -308,7 +308,7 @@ let listingJSON = #"""
     "audience": [
      "assistant"
     ],
-    "lastModified": "2026-12-14T00:00:00Z",
+    "lastModified": "2026-12-19T00:00:00Z",
     "priority": 0.45
    },
    "description": "Read-only Logic stock plugin catalog with truth labels, provenance, and limitations",
@@ -321,7 +321,7 @@ let listingJSON = #"""
     "audience": [
      "assistant"
     ],
-    "lastModified": "2026-12-14T00:00:00Z",
+    "lastModified": "2026-12-19T00:00:00Z",
     "priority": 0.35
    },
    "description": "Current-machine stock plugin catalog census metadata and validation state",
@@ -334,7 +334,7 @@ let listingJSON = #"""
     "audience": [
      "assistant"
     ],
-    "lastModified": "2026-12-14T00:00:00Z",
+    "lastModified": "2026-12-19T00:00:00Z",
     "priority": 0.35
    },
    "description": "Stock plugin catalog schema capabilities, truth labels, and read-only contract",
@@ -347,7 +347,7 @@ let listingJSON = #"""
     "audience": [
      "assistant"
     ],
-    "lastModified": "2026-12-14T00:00:00Z",
+    "lastModified": "2026-12-19T00:00:00Z",
     "priority": 0.42
    },
    "description": "Read-only Logic stock instrument catalog with provenance, roles, and explicit limitations",
@@ -360,7 +360,7 @@ let listingJSON = #"""
     "audience": [
      "assistant"
     ],
-    "lastModified": "2026-12-14T00:00:00Z",
+    "lastModified": "2026-12-19T00:00:00Z",
     "priority": 0.41
    },
    "description": "Read-only Logic Session Player and Drummer catalog with documented provenance and unsupported actions",
@@ -373,7 +373,7 @@ let listingJSON = #"""
     "audience": [
      "assistant"
     ],
-    "lastModified": "2026-12-14T00:00:00Z",
+    "lastModified": "2026-12-19T00:00:00Z",
     "priority": 0.43
    },
    "description": "Validated read-only Logic Pro MCP workflow skill pack",
@@ -386,7 +386,7 @@ let listingJSON = #"""
     "audience": [
      "assistant"
     ],
-    "lastModified": "2026-12-14T00:00:00Z",
+    "lastModified": "2026-12-19T00:00:00Z",
     "priority": 0.34
    },
    "description": "Workflow skill schema, evidence levels, and validation rules",
@@ -397,7 +397,7 @@ let listingJSON = #"""
  ],
  "serverInfo": {
   "name": "logic-pro-mcp",
-  "version": "3.21.0"
+  "version": "3.22.0"
  },
  "tools": [
   {

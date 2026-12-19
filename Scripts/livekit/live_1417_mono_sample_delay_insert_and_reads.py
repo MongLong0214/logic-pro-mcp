@@ -8,7 +8,7 @@ Needs an open disposable project (the qualification fixture qualifies). It adds 
 WHAT WAS WRONG
 --------------
 Logic labels a Sample Delay insert slot `SmpleDly`. Measured 2026-12-08 on Logic 13.0 (7801), ko-KR,
-v3.21.0: `insert_plugin` with Sample Delay on a mono strip mounted the plug-in, read the slot back as
+v3.22.0: `insert_plugin` with Sample Delay on a mono strip mounted the plug-in, read the slot back as
 `SmpleDly`, answered State B `readback_mismatch` and rolled the insert back.
 
 WHAT THIS CHECKS
@@ -94,7 +94,7 @@ ev.falsifiable(
     reading,
     {"insert_states": {"Gain": "A", "Sample Delay": "B"}, "sample_delay_observed": "SmpleDly",
      "sample_delay_inventory_slot": None,
-     "note": "the v3.21.0 reading: readback_mismatch, insert rolled back"},
+     "note": "the v3.22.0 reading: readback_mismatch, insert rolled back"},
     "insert_plugin with Sample Delay and configuration mono answers State A on the Mono row, and "
     "the inventory shows Sample Delay at the slot the reply names",
     mutation="remove the Sample Delay entry from AccessibilityChannel.slotDisplayNames",
