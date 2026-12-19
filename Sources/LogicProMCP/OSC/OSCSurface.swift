@@ -93,7 +93,24 @@ final class UDPOSCSurface: OSCSurfaceLink, @unchecked Sendable {
         ProcessInfo.processInfo.environment["LOGIC_MCP_OSC_PORT"].flatMap(UInt16.init) ?? defaultPort
     }
 
+    /// Start-up runs `ipconfig`, `ps` and `dns-sd` and waits for them, so it runs on its own queue and
+    /// never holds a Swift concurrency thread while it waits (#1911).
+    private static let startQueue = DispatchQueue(label: "logic-pro-mcp.osc-start")
+
     func start() async throws {
+        try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
+            Self.startQueue.async {
+                do {
+                    try self.startBlocking()
+                    continuation.resume()
+                } catch {
+                    continuation.resume(throwing: error)
+                }
+            }
+        }
+    }
+
+    private func startBlocking() throws {
         if lock.withLock({ running }) { return }
         guard let ip = Self.lanIPv4() else {
             throw NSError(domain: "OSC", code: 1, userInfo: [NSLocalizedDescriptionKey:

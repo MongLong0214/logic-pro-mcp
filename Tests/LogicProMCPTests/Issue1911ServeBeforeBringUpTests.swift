@@ -167,14 +167,22 @@ struct Issue1911BringUpOffPoolTests {
         // queue, not on a pool thread, and the protocol is answered while it is blocked.
         let bringUpGate = DispatchSemaphore(value: 0)
         let queueLabel = LabelBox()
-        defer { bringUpGate.signal() }
+        defer { for _ in 0...ProcessInfo.processInfo.activeProcessorCount { bringUpGate.signal() } }
 
         let (inRead, outWrite) = (input[0], output[1])
         let overrides = LogicProServerRuntimeOverrides(
             cleanupStartupArtifacts: {},
             startPorts: {
-                queueLabel.set(String(cString: __dispatch_queue_get_label(nil)))
-                Self.block(bringUpGate, seconds: 30)
+                // As many blocking steps as the pool has threads: on the shared pool this would
+                // leave nothing to answer initialize.
+                await withTaskGroup(of: Void.self) { group in
+                    for _ in 0..<ProcessInfo.processInfo.activeProcessorCount {
+                        group.addTask {
+                            queueLabel.set(String(cString: __dispatch_queue_get_label(nil)))
+                            Self.block(bringUpGate, seconds: 30)
+                        }
+                    }
+                }
             },
             registerChannels: {},
             startChannels: { .init(started: [], failures: [:], degraded: [:]) },
