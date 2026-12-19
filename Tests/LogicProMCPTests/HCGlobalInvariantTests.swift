@@ -680,7 +680,8 @@ struct HCGlobalInvariantTests {
                 params["target_ref"] = .string(held.reference)
                 return await FeatureFlags.withAdr002TargetRefForTests(true) {
                     await PluginsDispatcher.handle(verifiedGate: VerifiedOpGate(), command: routeCase.command,
-                        params: params, router: router, cache: held.cache, targetRegistry: held.registry)
+                        params: params, router: router, cache: held.cache, targetRegistry: held.registry,
+                        axRuntime: held.runtime)
                 }
             }
             return await PluginsDispatcher.handle(verifiedGate: VerifiedOpGate(), command: routeCase.command, params: routeCase.params, router: router, cache: cache, liveTrackNames: hcLiveTrackHeaders)
