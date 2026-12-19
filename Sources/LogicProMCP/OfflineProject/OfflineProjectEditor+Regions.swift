@@ -1,0 +1,504 @@
+// Ported from logicxkit (https://github.com/phierceweb/logicxkit, Apache-2.0), modified.
+// Region entries and edits: services/regions/regions.py, region_entry.py, region_edit.py;
+// MIDI lines: services/midi/midi.py, midi_write.py, midi_edit.py; markers:
+// services/song/markers_write.py; tempo map: services/song/tempo_write.py (logicxkit 0.20.0, 6713ad3).
+import Foundation
+
+/// #1906 phase 3: regions, quantize, region moves and renames, note import into a region, marker
+/// create and the tempo map, on a closed project's record stream.
+///
+/// Layout (logicxkit, confirmed on Logic 13.0 saves, format 2514): the song container is a
+/// sequence whose events are 80-byte region entries (a head line and four continuation lines,
+/// plus any flex-marker blocks that follow an audio entry): type 0x20 places a MIDI region,
+/// 0x24 an audio one; +4 the start (bar 1 at 34560), +12 bit 0 mute, +13 bit 1 loop, +16 the
+/// track object, +32 the region sequence's slot. A MIDI region's `qeSM` holds its name at +16
+/// (u16 length, UTF-8, padded to even); after the padded name, +4 the sequence offset, +60 the
+/// length in ticks and +224 the start in ticks from bar 1.
+extension LogicProjectData {
+    enum Regions {
+        static let midiEntry = 0x20, audioEntry = 0x24
+        static let entryBarOne = 34_560, barOne = 38_400, ppq = 960
+        static let tickAt = 4, muteAt = 12, flagsAt = 13, objectAt = 16, slotAt = 32
+        static let muteBit: UInt8 = 0x01, loopBit: UInt8 = 0x02
+        static let nameAt = 16, offsetAfterName = 4, lengthAfterName = 60, startAfterName = 224
+        static let keyType = 0x32
+        static let noteOff = 0x80, note = 0x90, controller = 0xB0, program = 0xC0, bend = 0xE0
+        static let lengthLine: UInt8 = 0x89, dataLine: UInt8 = 0x88
+        /// At one tick Logic files program change, controller, notes low to high, then pitch bend.
+        static let order: [Int: Int] = [program: 0, controller: 1, note: 2, bend: 3]
+        static let maxTick = 0x3FFF_FFFF
+    }
+
+    enum RegionKind: String { case midi, audio, unsupported }
+
+    struct RegionEntry: Equatable {
+        let index: Int              // 1-based, song container order
+        let kind: RegionKind
+        let name: String
+        let start: Int              // absolute tick, bar 1 = 38400
+        let length: Int?            // ticks; a MIDI region's
+        let slot: Int
+        let trackObject: Int
+        let muted: Bool
+        let looped: Bool
+        let aliases: Int            // entries playing the same sequence
+        let offset: Int             // ticks into its sequence the region plays from
+        let keyEvent: Bool          // a key signature event in the sequence (Logic 13 Drummer regions)
+        let entryHead: Int          // absolute offset of the entry's head line
+        let sequence: Sequence?     // a MIDI region's qeSM + qSvE
+    }
+
+    /// One event's raw lines: the head and its continuation lines, as Logic wrote them.
+    typealias EventLines = (head: [UInt8], lines: [[UInt8]])
+
+    // MARK: - Reading
+
+    func sequence(slot: Int) -> Sequence? {
+        sequences().first { Self.u16(bytes, $0.header.start + Markers.slotAt) == slot }
+    }
+
+    /// A sequence of MIDI events only (one key signature event beside them allowed): its events
+    /// and whether the key event is there; nil when it holds anything else.
+    func midiContent(_ s: Sequence) -> (events: [Event], keyEvent: Bool)? {
+        let every = events(of: s.events)
+        let evs = every.filter { $0.type != Regions.keyType }
+        guard every.count - evs.count <= 1, evs.allSatisfy({ (0x80...0xEF).contains($0.type) }) else { return nil }
+        return (evs, every.count > evs.count)
+    }
+
+    func nameEnd(_ header: Record) -> Int {
+        let n = Self.u16(bytes, header.payload + Regions.nameAt)
+        return header.payload + Regions.nameAt + 2 + n + (n & 1)
+    }
+
+    private func isEntry(_ e: Event) -> Bool {
+        (e.type == Regions.midiEntry || e.type == Regions.audioEntry) && e.lines.count >= 4
+            && e.lines[0] == e.head + 16 && e.lines[3] == e.head + 64
+    }
+
+    private func placesRegion(_ e: Event) -> Bool {
+        guard isEntry(e) else { return false }
+        if e.type == Regions.audioEntry { return true }
+        guard let s = sequence(slot: Self.u32(bytes, e.head + Regions.slotAt)), let m = midiContent(s) else { return false }
+        return !m.events.isEmpty
+    }
+
+    /// The sequence whose events place the project's regions: the one with the most entries
+    /// that place an audio region or a non-empty MIDI one (automation folders place empty ones).
+    func songContainer() -> Sequence? {
+        var best: (Sequence, Int)?
+        for s in sequences() {
+            let n = events(of: s.events).filter(placesRegion).count
+            if n > 0, n > (best?.1 ?? 0) { best = (s, n) }
+        }
+        return best?.0
+    }
+
+    /// Every region the song container places, in its order. Audio regions are read-only facts.
+    func regions() -> [RegionEntry] {
+        guard let song = songContainer() else { return [] }
+        let entries = events(of: song.events).filter(placesRegion)
+        var slotUse: [Int: Int] = [:]
+        for e in entries where e.type == Regions.midiEntry { slotUse[Self.u32(bytes, e.head + Regions.slotAt), default: 0] += 1 }
+        return entries.enumerated().map { k, e in
+            let slot = Self.u32(bytes, e.head + Regions.slotAt)
+            let start = Self.u32(bytes, e.head + Regions.tickAt) - Regions.entryBarOne + Regions.barOne
+            let muted = bytes[e.head + Regions.muteAt] & Regions.muteBit != 0
+            let looped = bytes[e.head + Regions.flagsAt] & Regions.loopBit != 0
+            let object = Self.u16(bytes, e.head + Regions.objectAt)
+            if e.type == Regions.audioEntry {
+                return RegionEntry(index: k + 1, kind: .audio, name: "", start: start, length: nil, slot: slot, trackObject: object,
+                                   muted: muted, looped: looped, aliases: 1, offset: 0, keyEvent: false, entryHead: e.head, sequence: nil)
+            }
+            let s = sequence(slot: slot)
+            let content = s.flatMap(midiContent)
+            guard let s, let content, nameEnd(s.header) + Regions.startAfterName + 4 <= s.header.end else {
+                return RegionEntry(index: k + 1, kind: .unsupported, name: s.flatMap { sequenceName($0.header) } ?? "", start: start,
+                                   length: nil, slot: slot, trackObject: object, muted: muted, looped: looped,
+                                   aliases: slotUse[slot] ?? 1, offset: 0, keyEvent: false, entryHead: e.head, sequence: s)
+            }
+            let end = nameEnd(s.header)
+            return RegionEntry(index: k + 1, kind: .midi, name: sequenceName(s.header) ?? "", start: start,
+                               length: Self.u32(bytes, end + Regions.lengthAfterName), slot: slot, trackObject: object,
+                               muted: muted, looped: looped, aliases: slotUse[slot] ?? 1,
+                               offset: Self.u32(bytes, end + Regions.offsetAfterName), keyEvent: content.keyEvent,
+                               entryHead: e.head, sequence: s)
+        }
+    }
+
+    /// A region by `#N` (its place in `regions()`) or by a name exactly one region carries.
+    func regionEntry(_ which: String) throws -> RegionEntry {
+        let all = regions()
+        if which.hasPrefix("#"), let n = Int(which.dropFirst()) {
+            guard n >= 1, n <= all.count else { throw Failure.outOfRange("there is no region \(which); the project has \(all.count)") }
+            return all[n - 1]
+        }
+        let m = all.filter { $0.name == which }
+        guard !m.isEmpty else { throw Failure.unknownRegion(which) }
+        guard m.count == 1, let one = m.first else {
+            throw Failure.outOfRange("\(m.count) regions are named \(which); name one as #N (its place in the region list)")
+        }
+        return one
+    }
+
+    /// A MIDI region an edit may change alone: not audio, not an alias, no key event.
+    func editableRegion(_ which: String, _ what: String, needsNoOffset: Bool = false) throws -> RegionEntry {
+        let r = try regionEntry(which)
+        switch r.kind {
+        case .audio: throw Failure.outOfRange("region \(which) is an audio region; \(what) of audio regions is not supported offline (read only)")
+        case .unsupported: throw Failure.outOfRange("region \(which)'s sequence holds events other than MIDI notes, controllers, program changes and bends; \(what) is not supported")
+        case .midi: break
+        }
+        guard r.aliases == 1 else {
+            throw Failure.outOfRange("region \(which) shares its sequence with \(r.aliases - 1) alias(es); \(what) one would change them all")
+        }
+        guard !r.keyEvent else {
+            throw Failure.outOfRange("region \(which) holds a key signature event, as Logic 13's Drummer regions do; \(what) is not supported")
+        }
+        guard !needsNoOffset || r.offset == 0 else {
+            throw Failure.outOfRange("region \(which) plays its sequence from tick \(r.offset) (a split's second piece); \(what) is not supported")
+        }
+        return r
+    }
+
+    /// Every event of a region in absolute ticks (bar 1 = 38400).
+    func regionEvents(_ r: RegionEntry) -> [[String: Any]] {
+        guard let s = r.sequence, let content = midiContent(s) else { return [] }
+        let kinds = [0x90: "note", 0xB0: "controller", 0xC0: "program", 0xE0: "bend", 0xA0: "poly_pressure", 0xD0: "pressure"]
+        return content.events.map { e in
+            var o: [String: Any] = ["kind": kinds[e.type & 0xF0] ?? String(format: "0x%02x", e.type & 0xF0),
+                                    "tick": r.start - r.offset + e.tick - Regions.barOne, "channel": (e.type & 0x0F) + 1,
+                                    "data1": Int(bytes[e.head + 12]), "data2": Int(bytes[e.head + 11])]
+            if e.type & 0xF0 == Regions.note {
+                o["length"] = e.lines.first(where: { bytes[$0 + 7] == Regions.lengthLine }).map { Self.u32(bytes, $0 + 12) } ?? 0
+            }
+            return o
+        }
+    }
+
+    // MARK: - Event-list rewrites
+
+    /// A record's events as raw lines and the bytes after them (the end marker and any tail);
+    /// refused when a continuation line belongs to no event.
+    func split(_ record: Record) throws -> (events: [EventLines], tail: [UInt8]) {
+        let evs = events(of: record)
+        var out: [EventLines] = []
+        var off = record.payload
+        for e in evs {
+            guard e.head == off else { throw Failure.outOfRange("a \(record.tag) record holds a line that belongs to no event; not edited") }
+            out.append((Array(bytes[e.head..<(e.head + 16)]), e.lines.map { Array(bytes[$0..<($0 + 16)]) }))
+            off = e.head + 16 * (1 + e.lines.count)
+        }
+        return (out, Array(bytes[off..<record.end]))
+    }
+
+    static func joined(_ evs: [EventLines], _ tail: [UInt8]) -> [UInt8] {
+        evs.flatMap { $0.head + $0.lines.flatMap { $0 } } + tail
+    }
+
+    static func tick(_ head: [UInt8]) -> Int { u32(head, 4) }
+
+    static func withTick(_ head: [UInt8], _ t: Int) -> [UInt8] {
+        var h = head
+        put32(&h, 4, t)
+        return h
+    }
+
+    /// Events in the order Logic files them: by tick, then program, controller, notes low to
+    /// high, bend. A kind whose same-tick order is unmeasured beside another kind is refused.
+    static func loggedOrder(_ evs: [EventLines]) throws -> [EventLines] {
+        var kinds: [Int: Set<Int>] = [:]
+        for e in evs { kinds[tick(e.head), default: []].insert(Int(e.head[0]) & 0xF0) }
+        for (t, found) in kinds where found.count > 1 && !found.isSubset(of: Set(Regions.order.keys)) {
+            throw Failure.outOfRange("no measured order for a 0x\(String(found.subtracting(Regions.order.keys).min() ?? 0, radix: 16)) event beside other kinds at tick \(t)")
+        }
+        return evs.enumerated().sorted { a, b in
+            func key(_ e: EventLines) -> (Int, Int, Int) {
+                let k = Int(e.head[0]) & 0xF0
+                return (tick(e.head), Regions.order[k] ?? 4, k == Regions.note ? Int(e.head[12]) : 0)
+            }
+            let ka = key(a.element), kb = key(b.element)
+            return ka != kb ? ka < kb : a.offset < b.offset
+        }.map(\.element)
+    }
+
+    // MARK: - Region edits
+
+    /// Moves a MIDI region to absolute `tick`: its entry's start, re-placed in tick order among
+    /// the container's entries, and its sequence's start word.
+    mutating func moveRegion(_ which: String, toTick tick: Int) throws {
+        let r = try editableRegion(which, "moving")
+        guard tick >= Regions.barOne, tick - Regions.barOne + Regions.entryBarOne < Regions.maxTick else {
+            throw Failure.outOfRange("a region starts at or after bar 1 (tick 38400) and before tick \(Regions.maxTick)")
+        }
+        guard let song = songContainer(), let s = r.sequence else { throw Failure.outOfRange("region \(which) was not found in the song container") }
+        let (evs, tail) = try split(song.events)
+        var offsets: [Int] = []
+        var off = song.events.payload
+        for e in evs { offsets.append(off); off += 16 * (1 + e.lines.count) }
+        guard let k = offsets.firstIndex(of: r.entryHead) else { throw Failure.outOfRange("region \(which)'s entry was not found") }
+        var moved = evs[k]
+        moved.head = Self.withTick(moved.head, tick - Regions.barOne + Regions.entryBarOne)
+        var rest = evs
+        rest.remove(at: k)
+        let at = rest.firstIndex { Self.tick($0.head) > Self.tick(moved.head) } ?? rest.count
+        rest.insert(moved, at: at)
+        var start = [UInt8](repeating: 0, count: 4)
+        Self.put32(&start, 0, tick - Regions.barOne)
+        var next = try replacingPayload(of: song.events, with: Self.joined(rest, tail))
+        next.overwrite(at: nameEnd(s.header) + Regions.startAfterName, with: start)   // the container kept its length
+        self = next
+    }
+
+    /// Renames a MIDI region: the name in its sequence's `qeSM`, UTF-8 padded to even.
+    mutating func renameRegion(_ which: String, to name: String) throws {
+        let r = try editableRegion(which, "renaming")
+        let text = Array(name.utf8)
+        guard !name.isEmpty, text.count <= 0xFFFF, !name.unicodeScalars.contains(where: { $0.value < 0x20 || $0.value == 0x7F }) else {
+            throw Failure.outOfRange("a region name is non-empty text without control characters, at most 65535 bytes")
+        }
+        guard let s = r.sequence else { throw Failure.unknownRegion(which) }
+        let p = s.header.payload
+        let payload = Array(bytes[p..<(p + Regions.nameAt)]) + [UInt8(text.count & 0xFF), UInt8(text.count >> 8)] + text
+            + (text.count & 1 == 1 ? [0] : []) + Array(bytes[nameEnd(s.header)..<s.header.end])
+        self = try replacingPayload(of: s.header, with: payload)
+    }
+
+    /// Quantizes a MIDI region's notes to `grid` ticks of the project grid (bar 1 at 38400),
+    /// nearest line, ties to the later one; lengths are kept. A note the grid would move out of
+    /// the region is refused, as is a region that plays from an offset.
+    mutating func quantizeRegion(_ which: String, grid: Int) throws {
+        let r = try editableRegion(which, "quantizing", needsNoOffset: true)
+        guard grid >= 1, grid <= 4 * Regions.ppq * 16 else { throw Failure.outOfRange("a quantize grid is 1 to \(4 * Regions.ppq * 16) ticks") }
+        guard let s = r.sequence, let length = r.length else { throw Failure.unknownRegion(which) }
+        let (evs, tail) = try split(s.events)
+        func floorDiv(_ a: Int, _ b: Int) -> Int { a >= 0 ? a / b : -((-a + b - 1) / b) }
+        let moved = try evs.map { e -> EventLines in
+            let k = Int(e.head[0]) & 0xF0
+            guard k != Regions.noteOff else { throw Failure.outOfRange("a note-off line (0x80) in region \(which): unmeasured, not quantized") }
+            guard k == Regions.note else { return e }
+            let local = Self.tick(e.head)
+            let absolute = r.start + local - Regions.barOne - Regions.barOne      // from bar 1
+            let snapped = floorDiv(2 * absolute + grid, 2 * grid) * grid
+            let newLocal = snapped + Regions.barOne + Regions.barOne - r.start
+            guard newLocal >= Regions.barOne, newLocal < Regions.barOne + length || local >= Regions.barOne + length else {
+                throw Failure.outOfRange("quantizing \(which) to \(grid) ticks moves a note at tick \(r.start + local - Regions.barOne) out of the region; not supported")
+            }
+            return (Self.withTick(e.head, newLocal), e.lines)
+        }
+        self = try replacingPayload(of: s.events, with: Self.joined(try Self.loggedOrder(moved), tail))
+    }
+
+    /// A note to write into a region: tick from the region's start, 960 per quarter.
+    struct ImportedNote: Equatable {
+        let tick: Int
+        let length: Int
+        let pitch: Int
+        let velocity: Int
+        let channel: Int
+    }
+
+    /// The head and length line of a new note, as Logic writes them (logicxkit `note_lines`).
+    static func noteLines(tick: Int, pitch: Int, velocity: Int, length: Int, channel: Int) -> EventLines {
+        var head = [UInt8](repeating: 0, count: 16)
+        head[0] = UInt8(Regions.note | (channel - 1))
+        put32(&head, 4, tick)
+        head[11] = UInt8(velocity); head[12] = UInt8(pitch); head[15] = 0x01
+        var ext = [UInt8](repeating: 0, count: 16)
+        ext[0] = 0x40; ext[7] = Regions.lengthLine
+        put32(&ext, 12, length)
+        return (head, [ext])
+    }
+
+    /// Replaces a MIDI region's notes with `notes` (its controllers, program changes and bends
+    /// stay). The region must already hold an event: Logic stamps a region's first event in its
+    /// `qeSM`, and that stamp is not written here.
+    mutating func replaceNotes(_ which: String, with notes: [ImportedNote]) throws {
+        let r = try editableRegion(which, "writing notes into", needsNoOffset: true)
+        guard let s = r.sequence, let length = r.length else { throw Failure.unknownRegion(which) }
+        let (evs, tail) = try split(s.events)
+        guard !evs.isEmpty else {
+            throw Failure.outOfRange("region \(which) holds no events; writing the first one into an empty region is not supported (record one note in Logic first)")
+        }
+        guard !notes.isEmpty else { throw Failure.outOfRange("the import holds no notes") }
+        for n in notes {
+            guard (0...127).contains(n.pitch), (1...127).contains(n.velocity), (1...16).contains(n.channel), n.length >= 1, n.length < 1 << 32 else {
+                throw Failure.outOfRange("a note needs pitch 0-127, velocity 1-127, channel 1-16 and a length of at least one tick")
+            }
+            guard n.tick >= 0, n.tick < length else {
+                throw Failure.outOfRange("a note at tick \(n.tick) from the region start lies outside region \(which) (\(length) ticks long); not written")
+            }
+        }
+        let kept = evs.filter { Int($0.head[0]) & 0xF0 != Regions.note }
+        guard !kept.contains(where: { Int($0.head[0]) & 0xF0 == Regions.noteOff }) else {
+            throw Failure.outOfRange("a note-off line (0x80) in region \(which): unmeasured, not edited")
+        }
+        let new = notes.map { Self.noteLines(tick: Regions.barOne + $0.tick, pitch: $0.pitch, velocity: $0.velocity, length: $0.length, channel: $0.channel) }
+        self = try replacingPayload(of: s.events, with: Self.joined(try Self.loggedOrder(kept + new), tail))
+    }
+
+    /// Notes of a Standard MIDI File in 960-per-quarter ticks from its start (rounded half up),
+    /// with the file's first tempo when it states one. The notes keep their bars and beats; the
+    /// file's tempo is not applied to the project.
+    static func importedNotes(smf data: Data) throws -> (notes: [ImportedNote], bpm: Double?) {
+        let doc = try SMFReader.parseDocument(data)
+        let ppq = doc.ticksPerQuarter
+        guard ppq > 0 else { throw Failure.outOfRange("the MIDI file has no ticks-per-quarter division") }
+        func scaled(_ t: Int) -> Int { (t * Regions.ppq * 2 + ppq) / (2 * ppq) }
+        let notes = doc.notes.map { n in
+            ImportedNote(tick: scaled(n.startTick), length: max(1, scaled(n.endTick) - scaled(n.startTick)), pitch: Int(n.pitch),
+                         velocity: Int(n.velocity), channel: n.channel)
+        }
+        let bpm = doc.tempoChanges.min { $0.tick < $1.tick }.map { 60_000_000.0 / Double($0.microsecondsPerQuarter) }
+        return (notes, bpm)
+    }
+
+    // MARK: - Marker create
+
+    /// Adds a marker at `tick` by cloning a marker Logic saved: its event lines (new tick, its
+    /// own name slot, length "to the next marker") and its name record on the lowest free
+    /// multiple-of-4 text slot, placed in slot order; then names it as `renameMarker` does.
+    /// Refused when the project holds no marker to clone.
+    mutating func createMarker(named name: String, atTick tick: Int) throws {
+        guard tick >= 0, tick < Regions.maxTick else { throw Failure.outOfRange("a marker tick is 0 to \(Regions.maxTick - 1)") }
+        guard !name.isEmpty, Self.rtfEncode(name) != nil else {
+            throw Failure.outOfRange("a marker name is non-empty text without control characters")
+        }
+        guard let track = markerTrack() else { throw Failure.outOfRange("the project has no marker track") }
+        let all = markers()
+        guard let donor = all.first(where: { (try? nameRecord(of: $0, "donor")) != nil }), let donorText = try? nameRecord(of: donor, "donor") else {
+            throw Failure.outOfRange("the project holds no marker Logic saved to clone; create one marker in Logic first")
+        }
+        let (evs, tail) = try split(track)
+        guard let de = evs.first(where: { Self.u16($0.head, 0) == Markers.markerType && Self.tick($0.head) == donor.tick
+            && $0.lines.first.map { Self.u32($0, 0) } == donor.textSlot }), let data = de.lines.first else {
+            throw Failure.outOfRange("the donor marker's event was not found")
+        }
+        let texts = records.filter { $0.tag == Markers.textTag }
+        let used = Set(texts.map { Self.u16(bytes, $0.start + Markers.slotAt) })
+        var slot = 0
+        while used.contains(slot) { slot += 4 }
+        guard slot <= 0xFFFF else { throw Failure.outOfRange("no free text slot") }
+        // The event: donor head with the new tick and no selection; data line naming the new slot.
+        var head = Self.withTick(de.head, tick)
+        head[15] = 0
+        var line = data
+        Self.put32(&line, 0, slot)
+        Self.put32(&line, 8, 0)
+        Self.put32(&line, 12, 1)
+        var newEvents = evs
+        newEvents.append((head, [line] + de.lines.dropFirst()))
+        newEvents = newEvents.enumerated().sorted { a, b in
+            Self.tick(a.element.head) != Self.tick(b.element.head) ? Self.tick(a.element.head) < Self.tick(b.element.head) : a.offset < b.offset
+        }.map(\.element)
+        var next = try replacingPayload(of: track, with: Self.joined(newEvents, tail))
+        // The name record: a clone of the donor's on the new slot, after the last smaller slot.
+        var clone = Array(bytes[donorText.start..<donorText.end])
+        clone[Markers.slotAt] = UInt8(slot & 0xFF); clone[Markers.slotAt + 1] = UInt8(slot >> 8)
+        var raws = next.records.map { Array(next.bytes[$0.start..<$0.end]) }
+        let textIdx = next.records.indices.filter { next.records[$0].tag == Markers.textTag }
+        let after = textIdx.last { Self.u16(next.bytes, next.records[$0].start + Markers.slotAt) < slot }
+        raws.insert(clone, at: after.map { $0 + 1 } ?? textIdx.first ?? raws.count)
+        next = try next.reassembled(raws)
+        guard let k = next.markers().firstIndex(where: { $0.textSlot == slot }) else {
+            throw Failure.outOfRange("the new marker did not read back")
+        }
+        try next.renameMarker("#\(k + 1)", to: name)
+        self = next
+    }
+
+    // MARK: - Tempo map
+
+    enum TempoMapLayout {
+        static let timeAt = 8, timeUnit = 2000.0, modelSlack = 1
+    }
+
+    /// A tempo event's data line (byte 7 = 0x88).
+    private func tempoData(_ e: Event) -> Int? { e.lines.first { bytes[$0 + 7] == Regions.dataLine } }
+
+    /// The data +8 word of a point at `tick`: the origin's word plus the seconds the map puts
+    /// between the origin and the tick, in 1/2000 s.
+    static func timeWord(_ points: [(tick: Int, bpm: Double)], origin: (tick: Int, word: Int), at tick: Int) -> Int {
+        let pts = points.sorted { $0.tick < $1.tick }
+        var seconds = 0.0
+        for (k, p) in pts.enumerated() {
+            let end = k + 1 < pts.count ? pts[k + 1].tick : tick
+            let lo = max(p.tick, origin.tick), hi = min(end, tick)
+            if hi > lo { seconds += Double(hi - lo) / Double(Regions.ppq) * 60 / p.bpm }
+        }
+        return origin.word + Int((seconds * TempoMapLayout.timeUnit).rounded(.toNearestOrEven))
+    }
+
+    /// Sets the bpm of the `number`th tempo event (1-based, time order). Every later event's time
+    /// word moves by what the change does to the constant-tempo model, when every stored word
+    /// fits that model; a map it does not fit (a drawn curve) is refused. The first event also
+    /// carries the song record's bar-1 words.
+    mutating func setTempoPoint(_ number: Int, bpm: Double) throws {
+        guard bpm.isFinite, (Tempo.minimum...Tempo.maximum).contains(bpm) else {
+            throw Failure.outOfRange("a tempo is \(Tempo.minimum) to \(Tempo.maximum) bpm")
+        }
+        guard let (track, _) = tempoTrack() else { throw Failure.unsupportedTempoMap("the project has no tempo track") }
+        let tempos = events(of: track).filter { $0.type == Tempo.eventType && tempoData($0) != nil }.sorted { $0.tick < $1.tick }
+        guard number >= 1, number <= tempos.count else { throw Failure.outOfRange("there is no tempo event #\(number); the map has \(tempos.count)") }
+        let target = tempos[number - 1]
+        let word = Int((bpm * Tempo.scale).rounded())
+        let before = tempos.map { (tick: $0.tick, bpm: Double(Self.u32(bytes, tempoData($0)!)) / Tempo.scale) }
+        let after = before.enumerated().map { k, p in k == number - 1 ? (tick: p.tick, bpm: bpm) : p }
+        let origin = (tick: tempos[0].tick, word: Self.u32(bytes, tempoData(tempos[0])! + TempoMapLayout.timeAt))
+        let later = tempos.dropFirst(number)
+        let fits = tempos.dropFirst().allSatisfy {
+            abs(Self.u32(bytes, tempoData($0)! + TempoMapLayout.timeAt) - Self.timeWord(before, origin: origin, at: $0.tick)) <= TempoMapLayout.modelSlack
+        }
+        guard later.isEmpty || fits else {
+            throw Failure.unsupportedTempoMap("the later tempo events' time words do not fit a stepped map (a drawn curve); changing an earlier point is not supported")
+        }
+        let old = Self.u32(bytes, tempoData(target)!)
+        var w = [UInt8](repeating: 0, count: 4)
+        Self.put32(&w, 0, word)
+        overwrite(at: tempoData(target)!, with: w)
+        for e in later {
+            let at = tempoData(e)! + TempoMapLayout.timeAt
+            Self.put32(&w, 0, Self.u32(bytes, at) + Self.timeWord(after, origin: origin, at: e.tick) - Self.timeWord(before, origin: origin, at: e.tick))
+            overwrite(at: at, with: w)
+        }
+        if number == 1, let song = records.first(where: { $0.tag == Tempo.songTag }) {
+            Self.put32(&w, 0, word)
+            for at in Tempo.songWords where song.payload + at + 4 <= song.end && Self.u32(bytes, song.payload + at) == old {
+                overwrite(at: song.payload + at, with: w)
+            }
+        }
+    }
+
+    /// Adds a tempo change at `tick`, patterned on the map's first event as Logic writes a change
+    /// it adds itself: a bare 32-byte event, time word from the map.
+    mutating func addTempo(atTick tick: Int, bpm: Double) throws {
+        guard bpm.isFinite, (Tempo.minimum...Tempo.maximum).contains(bpm) else {
+            throw Failure.outOfRange("a tempo is \(Tempo.minimum) to \(Tempo.maximum) bpm")
+        }
+        guard let (track, _) = tempoTrack() else { throw Failure.unsupportedTempoMap("the project has no tempo track") }
+        let (evs, tail) = try split(track)
+        let all = events(of: track)
+        let tempos = all.filter { $0.type == Tempo.eventType && tempoData($0) != nil }.sorted { $0.tick < $1.tick }
+        guard let first = tempos.first, let data = tempoData(first) else { throw Failure.unsupportedTempoMap("the tempo track has no event to pattern a change on") }
+        guard tick > first.tick, tick < Regions.maxTick else {
+            throw Failure.outOfRange("a tempo change goes after the first tempo event (tick \(first.tick)) and before tick \(Regions.maxTick)")
+        }
+        guard !tempos.contains(where: { $0.tick == tick }) else { throw Failure.outOfRange("the map already has a tempo event at tick \(tick)") }
+        let points = tempos.map { (tick: $0.tick, bpm: Double(Self.u32(bytes, tempoData($0)!)) / Tempo.scale) }
+        let origin = (tick: first.tick, word: Self.u32(bytes, data + TempoMapLayout.timeAt))
+        var head = Array(bytes[first.head..<(first.head + 16)])
+        Self.put32(&head, 0, Tempo.eventType)
+        Self.put32(&head, 4, tick)
+        for i in 8..<12 { head[i] = 0 }
+        head[15] = 1
+        var line = Array(bytes[data..<(data + 16)])
+        Self.put32(&line, 0, Int((bpm * Tempo.scale).rounded()))
+        line[6] = 0x40; line[7] = Regions.dataLine
+        Self.put32(&line, TempoMapLayout.timeAt, Self.timeWord(points, origin: origin, at: tick))
+        for i in 12..<16 { line[i] = 0 }
+        let sorted = (evs + [(head, [line])]).enumerated().sorted { a, b in
+            Self.tick(a.element.head) != Self.tick(b.element.head) ? Self.tick(a.element.head) < Self.tick(b.element.head) : a.offset < b.offset
+        }.map(\.element)
+        self = try replacingPayload(of: track, with: Self.joined(sorted, tail))
+    }
+}

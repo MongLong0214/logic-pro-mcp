@@ -19,6 +19,13 @@ enum OfflineProjectEditor {
         case markerMove(marker: String, tick: Int)
         case markerRename(marker: String, name: String)
         case markerDelete(marker: String)
+        case markerCreate(name: String, tick: Int)
+        case regionMove(region: String, tick: Int)
+        case regionRename(region: String, name: String)
+        case regionQuantize(region: String, grid: Int)
+        case regionNotes(region: String, notes: [LogicProjectData.ImportedNote], sourceBPM: Double?)
+        case tempoPoint(number: Int, bpm: Double)
+        case tempoAdd(tick: Int, bpm: Double)
 
         func apply(to data: inout LogicProjectData) throws {
             switch self {
@@ -32,6 +39,13 @@ enum OfflineProjectEditor {
             case let .markerMove(m, t): try data.moveMarker(m, toTick: t)
             case let .markerRename(m, n): try data.renameMarker(m, to: n)
             case let .markerDelete(m): try data.deleteMarker(m)
+            case let .markerCreate(n, t): try data.createMarker(named: n, atTick: t)
+            case let .regionMove(r, t): try data.moveRegion(r, toTick: t)
+            case let .regionRename(r, n): try data.renameRegion(r, to: n)
+            case let .regionQuantize(r, g): try data.quantizeRegion(r, grid: g)
+            case let .regionNotes(r, n, _): try data.replaceNotes(r, with: n)
+            case let .tempoPoint(n, b): try data.setTempoPoint(n, bpm: b)
+            case let .tempoAdd(t, b): try data.addTempo(atTick: t, bpm: b)
             }
         }
     }
@@ -112,8 +126,29 @@ enum OfflineProjectEditor {
             case "marker_tick": return .markerMove(marker: try need(e["marker"] as? String, "marker"), tick: try integer())
             case "marker_name": return .markerRename(marker: try need(e["marker"] as? String, "marker"), name: try need(e["value"] as? String, "a string value"))
             case "marker_delete": return .markerDelete(marker: try need(e["marker"] as? String, "marker"))
+            case "marker_create":
+                guard let t = e["tick"] as? Int else { throw fail("marker_create needs an integer tick") }
+                return .markerCreate(name: try need(e["value"] as? String, "a string value (the name)"), tick: t)
+            case "region_tick": return .regionMove(region: try need(region, "region (a unique name or #N)"), tick: try integer())
+            case "region_name": return .regionRename(region: try need(region, "region (a unique name or #N)"), name: try need(e["value"] as? String, "a string value"))
+            case "quantize": return .regionQuantize(region: try need(region, "region (a unique name or #N)"), grid: try integer())
+            case "import_midi":
+                let path = try need(e["value"] as? String, "value: an absolute .mid path")
+                guard path.hasPrefix("/"), let data = FileManager.default.contents(atPath: path) else {
+                    throw fail("import_midi needs value: an existing absolute .mid path")
+                }
+                let imported = try LogicProjectData.importedNotes(smf: data)
+                return .regionNotes(region: try need(region, "region (a unique name or #N)"), notes: imported.notes, sourceBPM: imported.bpm)
+            case "tempo_point":
+                guard let n = e["point"] as? Int else { throw fail("tempo_point needs point: the 1-based tempo event number") }
+                return .tempoPoint(number: n, bpm: try number())
+            case "tempo_add":
+                guard let t = e["tick"] as? Int else { throw fail("tempo_add needs an integer tick") }
+                return .tempoAdd(tick: t, bpm: try number())
+            case "region_duplicate":
+                throw fail("region_duplicate is not supported offline: Logic registers a new region's sequence slot in the song record with a fresh identifier, a block this editor would have to synthesize rather than clone")
             default:
-                throw fail("unsupported field \(field.isEmpty ? "(none)" : field); supported: fader_db, pan, mute, solo, tempo, transpose, velocity, marker_tick, marker_name, marker_delete")
+                throw fail("unsupported field \(field.isEmpty ? "(none)" : field); supported: fader_db, pan, mute, solo, tempo, tempo_point, tempo_add, transpose, velocity, quantize, import_midi, region_tick, region_name, marker_tick, marker_name, marker_delete, marker_create")
             }
         }
         return Request(source: source, destination: destination, owned: owned, operations: ops)
@@ -166,6 +201,14 @@ enum OfflineProjectEditor {
         if let t = data.tempo() { out["tempo"] = ["bpm": t.bpm, "events": t.eventCount] }
         out["tempo_map"] = data.tempoEvents().map { ["tick": $0.tick, "bpm": $0.bpm] }
         out["markers"] = data.markers().map { ["name": $0.name, "tick": $0.tick] }
+        out["regions"] = data.regions().map { r -> [String: Any] in
+            var o: [String: Any] = ["index": r.index, "kind": r.kind.rawValue, "name": r.name, "start_tick": r.start, "slot": r.slot,
+                                    "track_object": r.trackObject, "muted": r.muted, "looped": r.looped, "aliases": r.aliases,
+                                    "length": r.length as Any? ?? NSNull(),
+                                    "editable": r.kind == .midi && r.aliases == 1 && !r.keyEvent]
+            if r.kind == .midi { o["events"] = data.regionEvents(r) }
+            return o
+        }
         return out
     }
 
@@ -184,6 +227,7 @@ enum OfflineProjectEditor {
         }
         out["tempo_map"] = data.tempoEvents().map { "\($0.tick):\($0.bpm)" }.joined(separator: ",")
         out["markers"] = data.markers().map { "\($0.tick):\($0.name)" }.joined(separator: ",")
+        out["regions"] = data.regions().map { "\($0.kind.rawValue):\($0.slot):\($0.start):\($0.muted):\($0.name)" }.joined(separator: ",")
         for r in data.midiRegions() {
             out["region:\(r.slot)"] = r.name + "|" + r.notes.map { "\($0.tick):\($0.pitch):\($0.velocity):\($0.channel):\($0.length)" }.joined(separator: ",")
         }
@@ -215,6 +259,16 @@ enum OfflineProjectEditor {
             case let .transpose(r, _), let .velocity(r, _): touched.insert("region:\(try scratch.region(r).slot)")
             case let .markerMove(m, t): markerTick[try slot(m)] = t; touched.insert("markers")
             case let .markerRename(m, n): markerName[try slot(m)] = n; touched.insert("markers")
+            case .markerCreate:
+                values["marker_count"] = "\(scratch.markers().count + 1)"; touched.insert("markers")
+            case let .regionMove(r, t):
+                values["region_start:\(try scratch.regionEntry(r).slot)"] = "\(t)"; touched.insert("regions")
+            case let .regionRename(r, n):
+                let e = try scratch.regionEntry(r)
+                values["region_name:\(e.slot)"] = n; touched.insert("regions"); touched.insert("region:\(e.slot)")
+            case let .regionQuantize(r, _), let .regionNotes(r, _, _):
+                touched.insert("region:\(try scratch.regionEntry(r).slot)")
+            case .tempoPoint, .tempoAdd: touched.insert("tempo_map")
             case let .markerDelete(m):
                 let gone = try slot(m)
                 markerTick[gone] = nil; markerName[gone] = nil
@@ -254,6 +308,8 @@ enum OfflineProjectEditor {
             case "marker_tick": value = marker(key).map { "\($0.tick)" }
             case "marker_name": value = marker(key).map(\.name)
             case "marker_count": value = "\(markers.count)"
+            case "region_start": value = data.regions().first { "\($0.slot)" == label && $0.kind == .midi }.map { "\($0.start)" }
+            case "region_name": value = data.regions().first { "\($0.slot)" == label && $0.kind == .midi }.map(\.name)
             default: value = full[key]
             }
             out[key] = value ?? "missing"
@@ -456,6 +512,14 @@ enum OfflineProjectEditor {
             "path": target.path, "source": source.path, "write_attempted": true,
             "edits": request.operations.count, "rounds": rounds, "expected": expected,
         ]
+        // A MIDI import keeps its notes' bars and beats; a file tempo that differs is reported, not applied.
+        let imports = request.operations.compactMap { op -> [String: Any]? in
+            guard case let .regionNotes(r, n, bpm) = op else { return nil }
+            let project = (try? load(target))?.tempo()?.bpm
+            return ["region": r, "notes": n.count, "file_bpm": bpm as Any? ?? NSNull(), "project_bpm": project as Any? ?? NSNull(),
+                    "tempo_mismatch": bpm.flatMap { b in project.map { abs($0 - b) >= 0.01 } } ?? false]
+        }
+        if !imports.isEmpty { json["imports"] = imports }
         if let backup { json["backup"] = backup.path }
         if let failure {
             var error = "readback_mismatch"
