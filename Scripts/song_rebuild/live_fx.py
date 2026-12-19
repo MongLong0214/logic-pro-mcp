@@ -405,12 +405,13 @@ def work(s,folder,kind,score,path,hashes):
             # The Limiter goes on a separate copy so s.package keeps the state the parts were bounced in (LB-18 leak:
             # a saved master Limiter made a re-open differ from the part bounces).
             master_pkg=root/'Mix Master.logicx'
+            orig=s.package   # save_as re-points s.path/s.package at the copy
             s.save_as(master_pkg)
             insert(type('Master',(),dict(region=None,role='master'))(),'Limiter',lim_params(M['ceil'],M['gain']),where=master_strip)
             s.menu('파일','저장');time.sleep(3)
             s.bounce('Mix Master')
             r.update(master=dict(ceil=M['ceil'],gain=M['gain'],package=proof.package(master_pkg,score,hashes)))
-            ensure(proof.package(s.package,score,hashes)==after,'changed project')
+            ensure(proof.package(orig,score,hashes)==after,'changed project')
         s.restore_output()
         s.close()
         print(r,flush=True)
