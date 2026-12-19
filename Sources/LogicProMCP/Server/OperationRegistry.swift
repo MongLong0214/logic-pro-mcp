@@ -756,7 +756,7 @@ enum OperationRegistry {
         // WHY: even check mode activates and drives Logic's Key Commands UI; this first public slice is consent-gated, long-running, and preserves its independent readback result without advertising apply support.
         (.systemSetupMIDIKeyCommands, "setup_midi_key_commands", Mutability.`mutating`, DeadlineClass.long, VerificationPolicy.readbackRequired, ["consent", "mode"]),
         // WHY: a consent-gated one-time control-surface install + port binding (#884); mutating with a long budget (drives the Setup window, the Install picker and two port popups, then waits for MCU feedback newer than the drive), consent is the only required param.
-        (.systemSetupControlSurface, "setup_control_surface", Mutability.`mutating`, DeadlineClass.long, VerificationPolicy.readbackRequired, ["consent"]),
+        (.systemSetupControlSurface, "setup_control_surface", Mutability.`mutating`, DeadlineClass.long, VerificationPolicy.readbackRequired, ["consent", "surface"]),
         // WHY: #1696 reads the open modal and issues a single-use dialog_ref bound to that AX element.
         (.systemDialogState, "dialog_state", Mutability.readOnly, DeadlineClass.short, VerificationPolicy.none, []),
         // WHY: #1696 presses one button of the dialog a dialog_ref names; refuses a stale ref and any unconfirmed button but the AX cancel button.

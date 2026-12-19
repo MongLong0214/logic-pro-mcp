@@ -943,7 +943,8 @@ private func dispatchOperationTraceCoverageSpec(
                 physicalParams["target_ref"] = .string(held.reference)
                 return await FeatureFlags.withAdr002TargetRefForTests(true) {
                     await PluginsDispatcher.handle(verifiedGate: VerifiedOpGate(), command: spec.command,
-                        params: physicalParams, router: router, cache: held.cache, targetRegistry: held.registry)
+                        params: physicalParams, router: router, cache: held.cache, targetRegistry: held.registry,
+                        axRuntime: held.runtime)
                 }
             } catch {
                 Issue.record("Physical insert-bypass trace fixture failed: \(error)")

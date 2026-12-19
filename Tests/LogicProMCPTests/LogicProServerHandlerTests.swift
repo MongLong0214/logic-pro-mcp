@@ -163,13 +163,14 @@ func testLogicProServerHandlersReadResourcesWithoutRegisteredTransport() async t
 
     try await server.start()
 
-    #expect(await recorder.snapshot() == [
+    // #1911: handlers first, serve beside bring-up, stops after both.
+    #expect(await recorder.snapshot().contains("serve"))
+    #expect(await recorder.snapshot().filter { $0 != "serve" } == [
+        "registerHandlers",
         "startPorts",
         "registerChannels",
         "startChannels",
         "startPoller",
-        "registerHandlers",
-        "serve",
         "stopPoller",
         "stopChannels",
         "stopPorts",
@@ -238,7 +239,7 @@ func testLogicProServerHandlersReadResourcesWithoutRegisteredTransport() async t
     #expect(!FileManager.default.fileExists(atPath: legacyFilePath))
 }
 
-@Test func testLogicProServerStartUsesRuntimeOverridesOnStartupFailure() async {
+@Test func testLogicProServerStartUsesRuntimeOverridesOnStartupFailure() async throws {
     let recorder = ServerStartRecorder()
     let overrides = LogicProServerRuntimeOverrides(
         startPorts: { await recorder.record("startPorts") },
@@ -252,14 +253,20 @@ func testLogicProServerHandlersReadResourcesWithoutRegisteredTransport() async t
     )
     let server = LogicProServer(runtimeOverrides: overrides)
 
-    await #expect(throws: LogicProServer.StartupError.self) {
-        try await server.start()
-    }
+    // #1911: a failed bring-up no longer ends the process; tool calls get the failure instead.
+    try await server.start()
 
+    guard case .failed(let reason) = server.startupReadiness.current else {
+        Issue.record("bring-up failure was not reported through readiness")
+        return
+    }
+    #expect(reason.contains("MCU: missing"))
     #expect(await recorder.snapshot() == [
         "startPorts",
         "registerChannels",
         "startChannels",
+        "stopChannels",
+        "stopPorts",
         "stopChannels",
         "stopPorts",
     ])
@@ -284,12 +291,11 @@ func testLogicProServerHandlersReadResourcesWithoutRegisteredTransport() async t
 
     try await server.start()
 
-    #expect(await recorder.snapshot() == [
+    #expect(await recorder.snapshot().filter { $0 != "serve" } == [
         "startPorts",
         "registerChannels",
         "startChannels",
         "startPoller",
-        "serve",
         "stopPoller",
         "stopChannels",
         "stopPorts",
@@ -322,11 +328,10 @@ func testLogicProServerHandlersReadResourcesWithoutRegisteredTransport() async t
     )
 
     #expect(serverToolText(systemHelp).contains("Logic Pro MCP"))
-    #expect(await recorder.snapshot() == [
+    #expect(await recorder.snapshot().filter { $0 != "serve" } == [
         "startPorts",
         "startChannels",
         "startPoller",
-        "serve",
         "stopPoller",
     ])
 }
@@ -383,10 +388,9 @@ func testLogicProServerHandlersReadResourcesWithoutRegisteredTransport() async t
     // server.start() runs serve() to completion then tears poller/channels/ports
     // down in reverse order. With serve recorded as a no-op, the tail section
     // executes immediately so stopPoller is captured too.
-    #expect(await recorder.snapshot() == [
+    #expect(await recorder.snapshot().filter { $0 != "serve" } == [
         "startChannels",
         "startPoller",
-        "serve",
         "stopPoller",
     ])
 }

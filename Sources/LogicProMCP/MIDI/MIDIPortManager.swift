@@ -26,6 +26,12 @@ enum MIDIPortMode: String, Sendable {
 /// Manages multiple virtual MIDI port pairs for the MCP server.
 /// Each channel (MCU, CoreMIDI, KeyCommands, Scripter) gets its own named port.
 actor MIDIPortManager: VirtualPortManaging {
+    /// CoreMIDI client and endpoint creation block a thread (behind the cross-process ownership
+    /// lock, and whenever the MIDI server is slow). This actor runs on its own queue so that never
+    /// holds a Swift concurrency thread the protocol handlers need (#1911).
+    private let executorQueue = DispatchSerialQueue(label: "logic-pro-mcp.MIDIPortManager")
+    nonisolated var unownedExecutor: UnownedSerialExecutor { executorQueue.asUnownedSerialExecutor() }
+
     struct Runtime: Sendable {
         let createClient: @Sendable (_ name: String, _ client: inout MIDIClientRef) -> OSStatus
         let createSource: @Sendable (_ client: MIDIClientRef, _ name: String, _ source: inout MIDIEndpointRef) -> OSStatus

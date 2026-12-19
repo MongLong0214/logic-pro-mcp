@@ -135,7 +135,7 @@ extension Issue1694InsertBypassTests {
     /// route and trace suites that dispatch `set_bypass_verified`.
     static func physicalMixerReference(
         _ fixture: Issue291InputAssignmentTests.Fixture? = nil
-    ) async throws -> (reference: String, cache: StateCache, registry: TargetRegistry) {
+    ) async throws -> (reference: String, cache: StateCache, registry: TargetRegistry, runtime: AXLogicProElements.Runtime) {
         let fixture = try fixture ?? Issue291InputAssignmentTests.Fixture()
         let cache = StateCache(), registry = TargetRegistry(), router = ChannelRouter()
         let channel = fixture.f.channel(logicOverride: fixture.runtime)
@@ -152,7 +152,7 @@ extension Issue1694InsertBypassTests {
             if let held = await registry.resolve(.init(rawValue: candidate))?.physicalMixerStrip,
                CFEqual(held.strip, fixture.f.strips[0]) { reference = candidate }
         }
-        return (try #require(reference), cache, registry)
+        return (try #require(reference), cache, registry, fixture.runtime)
     }
 }
 
