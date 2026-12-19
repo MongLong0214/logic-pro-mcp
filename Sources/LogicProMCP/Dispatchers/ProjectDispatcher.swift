@@ -827,7 +827,7 @@ struct ProjectDispatcher: OperationTraceDispatching {
                 request = try OfflineProjectEditor.parse(Self.foundationParams(params))
             } catch let LogicProjectData.Failure.unconfirmed(field, why) {
                 return await finalizeTrace(toolStateCResult(.notImplemented, hint: "\(field) is not supported offline: \(why)",
-                    extras: ["operation": "project.offline_edit", "field": field, "unconfirmed": true, "write_attempted": false]),
+                    extras: ["operation": "project.offline_edit", "field": field, "unconfirmed": true, "verified": false, "write_attempted": false]),
                     traceID: traceID)
             } catch {
                 return await finalizeTrace(

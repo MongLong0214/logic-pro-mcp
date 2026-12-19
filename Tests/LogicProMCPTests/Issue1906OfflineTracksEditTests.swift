@@ -19,7 +19,12 @@ struct Issue1906OfflineTracksEditTests {
         return h + payload
     }
 
-    static func uuid(_ n: Int) -> [UInt8] { (0..<16).map { UInt8((n * 7 + $0) & 0xFF) | 0x01 } }
+    /// Distinct for distinct `n` (the high byte goes into byte 1, so 295 and 551 differ).
+    static func uuid(_ n: Int) -> [UInt8] {
+        var u = (0..<16).map { UInt8((n * 7 + $0) & 0xFF) | 0x01 }
+        u[1] ^= UInt8((n >> 8) & 0xFF) << 1
+        return u
+    }
 
     static func channel(_ label: String, own: Int, dest: Int? = nil, input: Int? = nil, stereo: Bool = false, size: Int = 260) -> [UInt8] {
         var p = [UInt8](repeating: 0, count: size)
