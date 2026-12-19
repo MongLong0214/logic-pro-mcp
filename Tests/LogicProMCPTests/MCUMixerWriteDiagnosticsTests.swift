@@ -125,42 +125,18 @@ private actor SlowSendMCUTransport: MCUTransportProtocol {
     }
 }
 
-@Test func testSetPanStateBIncludesMCUDiagnostics_disconnected() async {
+@Test func testSetPanRefusalDisclosesClosedLoopMode() async {
+    // #1906 WP1: set_pan is a closed V-Pot loop on the AX pan reading; with none it refuses,
+    // sends nothing, and says which write mode it would have used.
     let transport = MockMCUTransport()
-    let cache = StateCache()
-    let channel = MCUChannel(transport: transport, cache: cache)
+    let channel = MCUChannel(transport: transport, cache: StateCache())
 
-    let result = await channel.execute(
-        operation: "mixer.set_pan",
-        params: ["index": "0", "pan": "-0.3"]
-    )
-    #expect(result.isSuccess)
+    let result = await channel.execute(operation: "mixer.set_pan", params: ["index": "0", "pan": "0.0"])
+    #expect(!result.isSuccess)
     let obj = decodeMixerJSON(result.message)
-    #expect(!((obj["verified"] as? Bool)!))
-    #expect(!((obj["mcu_connected"] as? Bool)!))
-    #expect(!((obj["mcu_registered"] as? Bool)!))
-    #expect(obj["mcu_last_feedback_age_ms"] is NSNull)
-}
-
-// T-A4 (P1-5 / R8) — set_pan is a relative V-Pot nudge, not an absolute
-// target set (MCU has no absolute-position command; speed = max(1, …) so
-// even pan 0.0 moves one tick). The envelope must disclose `pan_write_mode`
-// so a harness does not treat set_pan as an idempotent absolute write.
-@Test func testSetPanCarriesRelativeModeExtra() async {
-    let transport = MockMCUTransport()
-    let cache = StateCache()
-    let channel = MCUChannel(transport: transport, cache: cache)
-
-    let result = await channel.execute(
-        operation: "mixer.set_pan",
-        params: ["index": "0", "pan": "0.0"]
-    )
-    #expect(result.isSuccess)
-    let obj = decodeMixerJSON(result.message)
-    #expect(obj["pan_write_mode"] as? String == "relative_vpot")
-    // No echo from the mock → must not claim verification.
-    #expect(!((obj["verified"] as? Bool)!))
-    #expect(obj["observed"] is NSNull)
+    #expect(obj["pan_write_mode"] as? String == "closed_loop_vpot")
+    #expect(obj["write_attempted"] as? Bool == false)
+    #expect(await transport.sentBytes.isEmpty)
 }
 
 // set_volume must NOT carry pan_write_mode (relative disclosure is pan-only).

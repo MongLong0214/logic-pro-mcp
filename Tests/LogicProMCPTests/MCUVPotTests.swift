@@ -129,86 +129,21 @@ private func decodeJSON(_ s: String) -> [String: Any] {
     #expect(observed == nil, "stale cache value must not be reported as a fresh echo")
 }
 
-// MARK: - executeSetPan end-to-end (State A / State B routing)
+// MARK: - executeSetPan without an AX pan reading (#1906 WP1)
 
-@Test func testMixerSetPanReturnsStateAOnEcho() async {
-    let transport = MockMCUTransport()
-    let cache = StateCache()
-    let channel = MCUChannel(transport: transport, cache: cache)
-
-    // Target pan 0.5 → LED ring position 8 → CC 0x30 (strip 0), value 0x08.
-    // Deliver the echo repeatedly at high priority until execute returns: the
-    // V-Pot echo must be fresh (after the internal sendAt stamp), so a single
-    // timed delivery is starvable under parallel load and can miss the poll
-    // window → false State B. Repeated high-priority delivery guarantees a
-    // fresh echo lands inside the window regardless of scheduler pressure.
-    let echoTask = Task.detached(priority: .high) {
-        while !Task.isCancelled {
-            await channel.handleFeedback(.controlChange(channel: 0, controller: 0x30, value: 0x08))
-            try? await Task.sleep(nanoseconds: 8_000_000)
-        }
-    }
-    defer { echoTask.cancel() }
-
-    let result = await channel.execute(
-        operation: "mixer.set_pan",
-        params: ["index": "0", "pan": "0.4"]
-    )
-    echoTask.cancel()
-    #expect(result.isSuccess)
-    let obj = decodeJSON(result.message)
-    #expect((obj["success"] as? Bool)!)
-    // Position 8 → pan 0.4 (= (8-6)/5). Within ±0.1 of requested 0.4 → State A.
-    #expect((obj["verified"] as? Bool)!,
-            "matching V-Pot LED-ring echo must promote State B → State A; got \(obj)")
-    #expect(obj["track"] as? Int == 0)
-    #expect(obj["requested"] as? Double == 0.4)
-}
-
-@Test func testMixerSetPanReturnsStateBEchoTimeoutWhenNoFeedback() async {
-    let transport = MockMCUTransport()
-    let cache = StateCache()
-    let channel = MCUChannel(transport: transport, cache: cache)
-
-    // No feedback → poll window elapses → State B with echo_timeout_<ms>ms,
-    // NOT readback_unavailable (which was the pre-v3.1.3 behaviour).
-    let result = await channel.execute(
-        operation: "mixer.set_pan",
-        params: ["index": "0", "pan": "-0.3"]
-    )
-    #expect(result.isSuccess, "timeout is State B (success:true, verified:false)")
-    let obj = decodeJSON(result.message)
-    #expect(!((obj["verified"] as? Bool)!))
-    let reason = obj["reason"] as? String ?? ""
-    #expect(reason.hasPrefix("echo_timeout_"),
-            "expected echo_timeout_<ms>ms after V-Pot wiring, got \(reason)")
-    #expect(reason.hasSuffix("ms"))
-    #expect(obj["track"] as? Int == 0)
-}
-
-@Test func testMixerSetPanStaleCacheDoesNotReturnStateA() async {
-    // Same Ralph-2 / C1 anti-stale guard as set_volume: a previously-cached
-    // pan value (e.g. from an earlier confirmed set_pan against a since-
-    // disconnected transport) must NOT cause a later identical-target call
-    // to flip to State A. The send-time freshness stamp on updatePan +
-    // pollPanEcho's requireFreshAfter together enforce "I saw Logic echo
-    // *this* call."
+// The V-Pot is relative: without the target track's AX pan reading there is no starting point and
+// no readback, so the MCU rung sends nothing and refuses non-terminally (AX sets the value).
+@Test func testMixerSetPanWithoutAXReadingSendsNothing() async {
     let transport = MockMCUTransport()
     let cache = StateCache()
     await cache.updatePan(strip: 0, value: 0.5)
     let channel = MCUChannel(transport: transport, cache: cache)
 
-    try? await Task.sleep(nanoseconds: 5_000_000)
-
-    let result = await channel.execute(
-        operation: "mixer.set_pan",
-        params: ["index": "0", "pan": "0.5"]
-    )
-    #expect(result.isSuccess)
+    let result = await channel.execute(operation: "mixer.set_pan", params: ["index": "0", "pan": "0.4"])
+    #expect(!result.isSuccess)
     let obj = decodeJSON(result.message)
-    #expect(!((obj["verified"] as? Bool)!),
-            "stale pan cache must not be reported as a fresh Logic echo")
-    let reason = obj["reason"] as? String ?? ""
-    #expect(reason.hasPrefix("echo_timeout_"),
-            "expected echo_timeout_<ms>ms for stale-only pan cache, got \(reason)")
+    #expect(obj["error"] as? String == "track_state_unreadable")
+    #expect(obj["write_attempted"] as? Bool == false)
+    #expect(obj["pan_write_mode"] as? String == "closed_loop_vpot")
+    #expect(await transport.sentBytes.isEmpty)
 }
