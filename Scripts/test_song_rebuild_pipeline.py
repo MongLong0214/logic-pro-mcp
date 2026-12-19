@@ -502,7 +502,7 @@ class TemplatesLiveDry(unittest.TestCase):
 
 
 class PackageFiles(unittest.TestCase):
-    """Save As moves Alternatives/<n>/PreviewMovie.mp4 out of the source package (LB-29); nothing else may change."""
+    """Save As moves the save preview (LB-29) and removes Logic's Autosave folder (LB-30); nothing else may change."""
 
     def test_only_the_save_preview_is_ignored(self):
         import package_files
@@ -526,6 +526,16 @@ class PackageFiles(unittest.TestCase):
             (alt / 'Extra.plist').unlink()
             (pkg / 'Media').mkdir()
             (pkg / 'Media' / 'PreviewMovie.mp4').write_bytes(b'v')
+            self.assertNotEqual(package_files.files(pkg), before)
+            (pkg / 'Media' / 'PreviewMovie.mp4').unlink()
+            (alt / 'Autosave').mkdir()
+            for name in ('2026-12-19 17:37:30Z.songData', '.dummy'):
+                (alt / 'Autosave' / name).write_bytes(b'a')
+            self.assertEqual(package_files.files(pkg), before)  # Logic's 30 s autosave while open (LB-30)
+            shutil.rmtree(alt / 'Autosave')
+            self.assertEqual(package_files.files(pkg), before)  # and Save As removes it
+            (pkg / 'Media' / 'Autosave').mkdir()
+            (pkg / 'Media' / 'Autosave' / 'x').write_bytes(b'a')
             self.assertNotEqual(package_files.files(pkg), before)
 
 if __name__ == '__main__':
