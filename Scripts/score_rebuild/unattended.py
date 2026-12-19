@@ -303,7 +303,7 @@ def one_session(folder, kind, attempt, *, monitor=None):
     from .storage import display
     require(display(title, 110) == title and title.endswith(" - Instrumental Rebuild v01"), "invalid_name")
     if kind == "edits":
-        score, _ = probe.design(score, read_json(folder / "edit.json").get("lifted"))
+        score, _ = probe.study(score, read_json(folder / "edit.json"))
         title = "Instrument Editing Study"
     hashes = proof.expected(folder, score)
     env = {}

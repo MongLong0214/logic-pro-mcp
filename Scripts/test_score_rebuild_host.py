@@ -74,6 +74,9 @@ class TestRoundTrip(unittest.TestCase):
         _, plan = probe.design(score, picks={"Guitar": pick})
         self.assertEqual(plan[0]["pitches"], [50, 62, pick[1], 54])
         self.assertEqual(probe.design(score)[1][0]["pitches"][0], 38)
+        # The host run rebuilds the study from edit.json: it must be the study prepare published.
+        record = dict(lifted=None, picks={"Guitar": list(pick)})
+        self.assertEqual(midi.smf(probe.study(score, record)[0]), midi.smf(probe.design(score, None, {"Guitar": pick})[0]))
 
     def test_as_is_notes_reuse_the_banks_they_were_fitted_on(self):
         import os

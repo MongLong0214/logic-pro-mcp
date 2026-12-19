@@ -174,7 +174,7 @@ def native(song, folder, score, refs):
     current = report["package"]
     tracks = midi.deliver(score, data(full / "reopened.mid"), folder / "MIDI")
     edits, receipt = _host(folder, "edits")
-    study, observations = probe.design(score, read_json(folder / "edit.json").get("lifted"))
+    study, observations = probe.study(score, read_json(folder / "edit.json"))
     unattended.verify_levels(study, {}, receipt.get("savedLevels"), receipt.get("reopenedLevels"))
     require(receipt["evidence"] == unattended.outputs(edits, study, "edits"), "edit_render_changed")
     edit_project = proof.package(edits / "Instrument Editing Study.logicx", study, assets)
