@@ -759,6 +759,22 @@ def close_fixture():
         run(["osascript", "-e", f'tell application "Logic Pro" to close (first document whose path is "{old}") saving no'], check=False)
 
 
+def ax_trusted():
+    """True when this process may use Accessibility. A shell launched outside the logic-aqua terminal is
+    not, and every AX read there fails as if Logic had no window. Probed without touching Logic."""
+    try:
+        import ctypes
+        services = ctypes.cdll.LoadLibrary("/System/Library/Frameworks/ApplicationServices.framework/ApplicationServices")
+        return bool(services.AXIsProcessTrusted())
+    except OSError:
+        return False
+
+
+def require_ax_trusted():
+    if not ax_trusted():
+        raise Stop("failed", "ax-untrusted: launch from logic-aqua")
+
+
 CHOOSER = "프로젝트 선택"
 
 
@@ -790,6 +806,7 @@ def ax_main_document():
 def prepare_logic():
     """Make a fresh fixture copy Logic's front document. The caller holds `driving_logic`; only the copy
     the ownership record proves is the pipeline's is ever closed or removed."""
+    require_ax_trusted()
     fixture, focus = os.environ.get("LPM_QUAL_FIXTURE"), os.environ.get("LPM_FOCUS_BIN")
     if not fixture or not focus:
         raise Stop("failed", "set LPM_QUAL_FIXTURE (a .logicx) and LPM_FOCUS_BIN to prepare Logic")
@@ -956,6 +973,8 @@ def classify_native(output):
 
 def run_native(ctx, merge_sha, run_id, trusted, candidate, *, reuse_attempt=None, verify_attempt=None):
     """(exit code, output) of one native qualification through ci-native-qualify.sh."""
+    if reuse_attempt is None and verify_attempt is None:
+        require_ax_trusted()
     token = gh(["auth", "token"]).stdout.strip()
     args = ["bash", "Scripts/ci-native-qualify.sh", merge_sha, str(run_id), candidate]
     if verify_attempt is not None:

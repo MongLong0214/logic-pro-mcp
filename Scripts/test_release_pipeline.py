@@ -42,7 +42,8 @@ def setUpModule():
             return Path(json.loads(P.fixture_record().read_text())["path"]).resolve()
         except (OSError, ValueError, KeyError):
             return None
-    for name, fake in (("ax_main_document", fixture_is_main), ("close_chooser", lambda: None)):
+    for name, fake in (("ax_main_document", fixture_is_main), ("close_chooser", lambda: None),
+                       ("ax_trusted", lambda: True)):
         patcher = mock.patch.object(P, name, side_effect=fake)
         patcher.start()
         unittest.addModuleCleanup(patcher.stop)
@@ -1402,6 +1403,30 @@ class ChooserTests(unittest.TestCase):
             self.assertEqual(REAL_AX_MAIN_DOCUMENT(), Path("/tmp/fx a.logicx").resolve())
         with mock.patch.object(P, "run", return_value=subprocess.CompletedProcess([], 0, "missing value\n", "")):
             self.assertIsNone(REAL_AX_MAIN_DOCUMENT())
+
+
+class AxTrustTests(unittest.TestCase):
+    """Without Accessibility the live entry points refuse before touching Logic."""
+
+    def test_untrusted_refuses_before_logic_is_touched(self):
+        with mock.patch.object(P, "ax_trusted", return_value=False), mock.patch.object(P, "run") as run, \
+                mock.patch.dict(os.environ, {"LPM_QUAL_FIXTURE": "/x.logicx", "LPM_FOCUS_BIN": "/f"}):
+            for call in (P.prepare_logic, lambda: P.run_native(None, "a" * 40, 1, "/t", "/c")):
+                with self.assertRaises(P.Stop) as stop:
+                    call()
+                self.assertEqual(stop.exception.detail, "ax-untrusted: launch from logic-aqua")
+            run.assert_not_called()
+
+    def test_trusted_passes_and_reuse_needs_no_probe(self):
+        with mock.patch.object(P, "ax_trusted", return_value=True):
+            P.require_ax_trusted()
+        with mock.patch.object(P, "ax_trusted", return_value=False) as probe, \
+                mock.patch.object(P, "gh", return_value=subprocess.CompletedProcess([], 0, "t\n", "")), \
+                mock.patch.object(P, "run", return_value=subprocess.CompletedProcess([], 0, "", "")), \
+                tempfile.TemporaryDirectory() as work:
+            ctx = mock.Mock(work=Path(work))
+            P.run_native(ctx, "a" * 40, 1, "/t", "/c", reuse_attempt=1)
+            probe.assert_not_called()
 
 
 class LaneLockTests(unittest.TestCase):
