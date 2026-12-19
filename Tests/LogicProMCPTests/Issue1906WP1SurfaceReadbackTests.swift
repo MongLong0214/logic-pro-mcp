@@ -528,7 +528,7 @@ func wp1StripToggleReportsWhetherTheSelectionWasRestored(restored: Bool) throws 
     let obj = wp1Decode(out)
     #expect(obj["state"] as? String == (restored ? "A" : "B"))
     let reported = try #require(obj["selection_restored"] as? Bool)
-    #expect(reported == restored)
+    if restored { #expect(reported) } else { #expect(!reported) }
     let observed = try #require(obj["observed"] as? Bool)
     #expect(observed)
     if !restored { #expect(obj["reason"] as? String == "selection_not_restored") }
