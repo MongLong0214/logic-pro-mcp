@@ -448,7 +448,8 @@ def prepare(song, folder, freeze, emit=lambda *_: None):
     edit, plan = probe.design(score, edit_lifted, result["forecast"].get("editPicks"))
     for obj, label in ((score, "Arrangement"), (edit, "Edit Study")):
         publish(folder / (label + ".mid"), midi.smf(obj))
-    put_json(folder / "edit.json", dict(plan=plan, score=asdict(edit), lifted=edit_lifted))
+    put_json(folder / "edit.json", dict(plan=plan, score=asdict(edit), lifted=edit_lifted,
+                                         picks=result["forecast"].get("editPicks")))
     put_json(folder / "summary.json", dict(qualification="pending_host", lines=lines, **report))
     inventory.verify(song)
     require(freeze == revision(), "settings_changed")
