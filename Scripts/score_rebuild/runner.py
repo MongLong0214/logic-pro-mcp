@@ -27,6 +27,8 @@ def revision():
     live = here.parent / "verify" / "live"
     return dict(
         code={f.name: digest(f) for f in sorted(here.glob("*.py"))},
+        norms={f.name: digest(f) for f in sorted((here.parent / "song_rebuild" / "norms").glob("*.*"))
+               if f.suffix in (".py", ".json")},
         hostCode={name: digest(live / name) for name in ("__init__.py", "cfbridge.py", "exclusive.py", "obs.py")},
         systemKit=digest(SYSTEM_KIT) if SYSTEM_KIT.is_file() else None,
         models={**MODELS, **NETWORKS},

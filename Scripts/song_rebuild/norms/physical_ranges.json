@@ -1,0 +1,29 @@
+{
+ "_doc": "Physical playable range per family (MIDI note, C4=60, sounding pitch). Family range = union of its instruments, never narrower than norms.json pitch_range at either end (widen-only; widened_from_norms marks an end taken from the old band).",
+ "drums": {"low": 22, "high": 87, "widened_from_norms": ["low"], "instruments": [
+  {"name": "GM2 percussion key map", "low": 27, "high": 87, "source": "MIDI Manufacturers Association, General MIDI Level 2 Specification (1999), percussion set key map 27-87"}]},
+ "bass": {"low": 23, "high": 74, "widened_from_norms": ["high"], "instruments": [
+  {"name": "5-string electric bass", "low": 23, "high": 67, "source": "B0 to G4 (24 frets on G string); Fender/Ibanez 5-string standard tuning B0-E1-A1-D2-G2"},
+  {"name": "double bass", "low": 28, "high": 67, "source": "E1 to G4 sounding; Adler, The Study of Orchestration, 4th ed., ch. 4"},
+  {"name": "synth bass", "low": 24, "high": 67, "source": "C1 to G4, Moog Minimoog Model D 44-key keyboard with octave switches used as bass voice"}]},
+ "guitar": {"low": 35, "high": 88, "widened_from_norms": [], "instruments": [
+  {"name": "6-string guitar", "low": 40, "high": 88, "source": "E2 to E6 sounding (24 frets); Adler, The Study of Orchestration, 4th ed., guitar"},
+  {"name": "7-string guitar", "low": 35, "high": 88, "source": "B1 to E6 sounding, standard 7-string tuning B1-E2-A2-D3-G3-B3-E4"}]},
+ "keys": {"low": 21, "high": 108, "widened_from_norms": [], "instruments": [
+  {"name": "piano", "low": 21, "high": 108, "source": "A0 to C8, standard 88-key piano"},
+  {"name": "organ manual", "low": 36, "high": 96, "source": "C2 to C7 at 8' pitch, standard 61-note manual"}]},
+ "synth": {"low": 21, "high": 108, "widened_from_norms": [], "instruments": [
+  {"name": "88-key synthesizer/controller", "low": 21, "high": 108, "source": "A0 to C8, 88-key weighted controller range"}]},
+ "strings": {"low": 28, "high": 105, "widened_from_norms": [], "instruments": [
+  {"name": "violin", "low": 55, "high": 105, "source": "G3 to A7; Adler, The Study of Orchestration, 4th ed., ch. 3"},
+  {"name": "viola", "low": 48, "high": 93, "source": "C3 to A6; Adler, The Study of Orchestration, 4th ed., ch. 3"},
+  {"name": "cello", "low": 36, "high": 88, "source": "C2 to E6; Adler, The Study of Orchestration, 4th ed., ch. 3"},
+  {"name": "double bass", "low": 28, "high": 67, "source": "E1 to G4 sounding; Adler, The Study of Orchestration, 4th ed., ch. 4"}]},
+ "lead": {"low": 22, "high": 108, "widened_from_norms": [], "instruments": [
+  {"name": "piccolo", "low": 74, "high": 108, "source": "D5 to C8 sounding; Adler, The Study of Orchestration, 4th ed., ch. 6"},
+  {"name": "flute", "low": 60, "high": 96, "source": "C4 to C7; Adler, The Study of Orchestration, 4th ed., ch. 6"},
+  {"name": "contrabassoon", "low": 22, "high": 53, "source": "Bb0 to F3 sounding; Adler, The Study of Orchestration, 4th ed., ch. 6"},
+  {"name": "tuba", "low": 28, "high": 65, "source": "E1 to F4; Adler, The Study of Orchestration, 4th ed., ch. 9"},
+  {"name": "trumpet", "low": 54, "high": 82, "source": "F#3 to Bb5 sounding; Adler, The Study of Orchestration, 4th ed., ch. 9"},
+  {"name": "voice (bass to soprano)", "low": 40, "high": 84, "source": "E2 to C6; Adler, The Study of Orchestration, 4th ed., voice ranges"}]}
+}

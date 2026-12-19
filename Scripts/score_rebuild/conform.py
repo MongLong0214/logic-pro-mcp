@@ -175,7 +175,7 @@ def fold(score, rows, fam, stem, count):
     if stem is None:
         return rows
     from scipy.signal import stft
-    lo, hi = _check()[1]["pitch_range"][fam]
+    lo, hi = _check()[0].playable_range(fam)
     rate, hop = 22050, 512
     _, _, z = stft(stem, rate, nperseg=4096, noverlap=4096 - hop)
     spec = abs(z).T
