@@ -52,9 +52,14 @@ private func sharedObject(_ result: ChannelResult) -> [String: Any]? {
 @Test func testPluginsVerifiedOpsRouteAXOnlyNoFallback() async {
     // R16: verified ops must be AX-only (single-channel chain) so a failure
     // never falls back to Scripter/MCU and fabricates a false verified result.
-    for operation in ["plugin.get_inventory", "plugin.set_param_verified", "plugin.set_eq_band_verified", "plugin.insert_verified"] {
+    for operation in ["plugin.get_inventory", "plugin.insert_verified"] {
         let chain = ChannelRouter.routingTable[operation]
         #expect(chain == [.accessibility], "\(operation) must route through .accessibility alone")
+    }
+    // #1906: the only rung allowed before Accessibility is the OSC surface, which verifies from
+    // Logic's echo; no send-only channel may precede or follow it.
+    for operation in ["plugin.set_param_verified", "plugin.set_eq_band_verified", "plugin.set_bypass_verified"] {
+        #expect(ChannelRouter.routingTable[operation] == [.osc, .accessibility], "\(operation)")
     }
 }
 

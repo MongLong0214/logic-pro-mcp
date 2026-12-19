@@ -70,6 +70,8 @@ enum ChannelID: String, Sendable, CaseIterable {
     case mcu = "MCU"
     case midiKeyCommands = "MIDIKeyCommands"
     case scripter = "Scripter"
+    /// #1906 Phase 2: Logic's TouchOSC control-surface plug-in, driven over UDP.
+    case osc = "OSC"
 }
 
 /// Protocol that all communication channels conform to.

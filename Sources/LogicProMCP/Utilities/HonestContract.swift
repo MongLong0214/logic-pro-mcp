@@ -88,6 +88,10 @@ enum HonestContract {
         /// readback, not unsettable, and `ChannelRouter` walks on to the next channel where
         /// `readback_unavailable` would stop it with nothing done.
         case trackStateUnreadable = "track_state_unreadable"
+        /// #1906: the OSC surface could not prove the target (track, insert, parameter) or its
+        /// current value before writing, so it sent nothing. NOT terminal: the operation goes on
+        /// to the Accessibility channel, which proves the target its own way.
+        case surfaceNotApplicable = "surface_not_applicable"
         /// A strip-relative MCU write (strip mute / solo / arm / select, automation, fader, V-Pot)
         /// needed the bank moved, and a bank step could not be verified from the LCD upper row —
         /// the row was never received, or a press produced no quiescent, changed redraw — so the
