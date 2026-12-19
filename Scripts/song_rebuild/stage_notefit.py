@@ -133,7 +133,7 @@ FXRUN=Path(os.environ['NOTEFIT_FXRUN']) if os.environ.get('NOTEFIT_FXRUN') else 
 if TPL:
     from notefit import templates as TT
     RELEASES=tuple(float(x) for x in os.environ.get('NOTEFIT_RELEASES','0,0.046,0.144,1.351').split(','))   # values the Logic slider can set
-    TT.CAL.update(C=3.,R0=.005)   # release_cal.json: env dB(t) = -20 t/R  (k=20, p=1) on Logic release-ladder bounces
+    TT.CAL.update(C=3.,R0=TT.r0_setting())   # R0: NOTEFIT_R0 from notefit/calib_r0.py (per build, Logic baseline); release_cal.json: env dB(t) = -20 t/R  (k=20, p=1) on Logic release-ladder bounces
 CAND=dict(x.split('=',1) for x in filter(None,os.environ.get('NOTEFIT_CAND','').split(',')))
 def cand_rows(path,sj,clock):
     """Candidate MIDI (absolute seconds via its own tempo map) -> score ticks on this song's clock; GM drums channel kept as-is."""
