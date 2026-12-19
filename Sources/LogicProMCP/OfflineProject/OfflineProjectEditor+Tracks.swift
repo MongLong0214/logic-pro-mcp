@@ -110,10 +110,7 @@ extension LogicProjectData {
 /// rather than guessed.
 extension OfflineProjectEditor {
     static let unconfirmedTrackFields: [String: String] = [
-        "track_create": "creating a track (cloning the records Logic wrote for one) is not ported to this editor yet",
-        "track_duplicate": "duplicating a track (cloning the records Logic wrote for one) is not ported to this editor yet",
-        "track_delete": "no measured format for deleting a track exists: removing exactly its records, and keeping stacks and the last remaining track consistent, has never been confirmed on a Logic save",
-        "track_stack": "creating a track stack is not ported to this editor yet",
-        "midi_effect": "MIDI effect slots have no measured format; inserting or removing one is refused",
+        "track_delete": "no measured format: no Logic save pair before and after a track delete has been measured, and logicxkit (the reference implementation) has no track delete either; a delete must remove exactly its records and keep stacks and the last track consistent",
+        "midi_effect": "no measured format: logicxkit lists MIDI effects but refuses to add them, and no Logic-written MIDI effect slot block has been measured to copy",
     ]
 }

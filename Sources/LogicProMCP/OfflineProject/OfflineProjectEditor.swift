@@ -32,6 +32,9 @@ enum OfflineProjectEditor {
         case pluginInsert(channel: String, slot: Int?, plugin: String, donor: PluginDonor?)
         case pluginReplace(channel: String, slot: Int, plugin: String, donor: PluginDonor?)
         case pluginRemove(channel: String, slot: Int)
+        case trackCreate(kind: String, after: String, name: String)
+        case trackDuplicate(channel: String, name: String?)
+        case trackStack(name: String, members: [String])
         case instrument(channel: String, name: String, donor: PluginDonor?)
 
         func apply(to data: inout LogicProjectData) throws {
@@ -60,6 +63,16 @@ enum OfflineProjectEditor {
             case let .pluginInsert(c, k, n, d): try data.insertPlugin(channel: c, at: k, plugin: n, from: try d?.source() ?? .bundled)
             case let .pluginReplace(c, k, n, d): try data.replacePlugin(channel: c, at: k, plugin: n, from: try d?.source() ?? .bundled)
             case let .pluginRemove(c, k): try data.removePlugin(channel: c, at: k)
+            case let .trackCreate(kind, after, name):
+                let k: LogicProjectData.TrackKind
+                switch kind {
+                case "audio": k = .audio
+                case "instrument": k = .softwareInstrument
+                default: throw LogicProjectData.Failure.outOfRange("a track kind is audio or instrument")
+                }
+                try data.createTrack(k, after: after, name: name)
+            case let .trackDuplicate(c, n): try data.duplicateTrack(c, name: n)
+            case let .trackStack(n, m): try data.createTrackStack(name: n, members: m)
             case let .instrument(c, n, d): try data.setInstrument(channel: c, instrument: n, from: try d?.source() ?? .bundled)
             }
         }
@@ -211,6 +224,14 @@ enum OfflineProjectEditor {
             case "plugin_replace":
                 return .pluginReplace(channel: try need(channel, "channel"), slot: try pluginSlot(),
                                       plugin: try need(e["value"] as? String, "a plug-in name value"), donor: try donor())
+            case "track_create":
+                return .trackCreate(kind: try need(e["value"] as? String, "a kind value (audio or instrument)"),
+                                    after: try need(e["after"] as? String, "after (a channel label)"),
+                                    name: try need(e["name"] as? String, "name"))
+            case "track_duplicate": return .trackDuplicate(channel: try need(channel, "channel"), name: e["name"] as? String)
+            case "track_stack":
+                guard let m = e["members"] as? [String], !m.isEmpty else { throw fail("track_stack needs members (channel labels)") }
+                return .trackStack(name: try need(e["value"] as? String, "a stack name value"), members: m)
             case "plugin_remove": return .pluginRemove(channel: try need(channel, "channel"), slot: try pluginSlot())
             case "instrument":
                 return .instrument(channel: try need(channel, "channel"), name: try need(e["value"] as? String, "an instrument name value"),
@@ -219,7 +240,7 @@ enum OfflineProjectEditor {
             case "send_mode": return .sendMode(channel: try need(channel, "channel"), slot: try slot(), mode: try need(e["value"] as? String, "a mode value"))
             default:
                 if let refusal = unconfirmedField(field) { throw refusal }
-                throw fail("unsupported field \(field.isEmpty ? "(none)" : field); supported: fader_db, pan, mute, solo, tempo, transpose, velocity, marker_tick, marker_name, marker_delete, track_name, track_color, output, input, send_level, send_destination, send_add, send_remove, send_mode, track_sort, plugin_insert, plugin_replace, plugin_remove, instrument")
+                throw fail("unsupported field \(field.isEmpty ? "(none)" : field); supported: fader_db, pan, mute, solo, tempo, transpose, velocity, marker_tick, marker_name, marker_delete, track_name, track_color, output, input, send_level, send_destination, send_add, send_remove, send_mode, track_sort, plugin_insert, plugin_replace, plugin_remove, instrument, track_create, track_duplicate, track_stack")
             }
         }
         return Request(source: source, destination: destination, owned: owned, operations: ops)
@@ -331,6 +352,7 @@ enum OfflineProjectEditor {
         // leave alone; its place in time order is taken from the state after every operation.
         var markerTick: [Int: Int] = [:], markerName: [Int: String] = [:]
         func slot(_ m: String) throws -> Int { try scratch.marker(m).textSlot }
+        var structural = false
         for op in ops {
             switch op {
             case let .fader(c, db): values["fader_word:\(c)"] = "\(try LogicProjectData.faderWord(decibels: db))"; channelKeys(c)
@@ -351,13 +373,24 @@ enum OfflineProjectEditor {
             case let .sendBus(c, k, b): values["send_bus:\(k):\(c)"] = "\(b)"; channelKeys(c)
             case let .sendAdd(c, _, _, _, _), let .sendRemove(c, _), let .sendMode(c, _, _): channelKeys(c)
             case let .trackMove(c, _, _): channelKeys(c); touched.insert("track_order")
+            case .trackCreate, .trackDuplicate, .trackStack: touched.insert("track_order")
             case let .pluginInsert(c, _, _, _), let .pluginReplace(c, _, _, _), let .pluginRemove(c, _), let .instrument(c, _, _): channelKeys(c)
             case let .markerDelete(m):
                 let gone = try slot(m)
                 markerTick[gone] = nil; markerName[gone] = nil
                 values["marker_count"] = "\(scratch.markers().count - 1)"; touched.insert("markers")
             }
+            if case .trackCreate = op { structural = true }
+            if case .trackDuplicate = op { structural = true }
+            if case .trackStack = op { structural = true }
+            let beforeOp = structural ? state(scratch) : [:]
             try op.apply(to: &scratch)
+            if structural {
+                // A new track adds channels, rows and objects: every key the op changed or made is its own.
+                let afterOp = state(scratch)
+                for (k, v) in afterOp where beforeOp[k] != v { touched.insert(k) }
+                structural = false
+            }
         }
         let final = scratch.markers()
         for (slot, tick) in markerTick {

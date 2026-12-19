@@ -18,7 +18,7 @@ import Foundation
 /// moved track selected in the rows, the Environment objects (+80) and the `gnoS` registry
 /// (+94 object, +210/+214 and +910/+914 the row number).
 ///
-/// Adding, duplicating and stacking tracks are refused: see `createTrack`.
+/// Adding, duplicating and stacking tracks: `LogicProjectData+TrackAdd.swift`.
 extension LogicProjectData {
     enum Rows {
         static let tag = "karT", keyAt = 18
@@ -311,24 +311,10 @@ extension LogicProjectData {
         }
     }
 
-    static func put16(_ b: inout [UInt8], _ at: Int, _ v: Int) {
-        b[at] = UInt8(v & 0xFF)
-        b[at + 1] = UInt8((v >> 8) & 0xFF)
-    }
-
     // MARK: - Add, duplicate, stack (refused)
 
-    /// What a track add or a folder stack writes besides its rows, none of it ported yet: the
-    /// sequence triple and index-table entry with every later index moved (`sequence.plan_sequence`),
-    /// the `gnoS` registry entries (`registry.register_object`), the channel (a free stub bound or
-    /// a channel record inserted with every later owner and bound object shifted, the count record
-    /// bumped: `channel_alloc`, `channel_stubs`), the channels' key flags and shown-slot word, the
-    /// route words and the song container's row count.
-    static let trackAddUnported = "the sequence triple and index table, the gnoS registry entries, the channel allocation (stub binding or an inserted channel shifting every later owner), key flags, shown slots and the song row count are not ported to this editor yet"
-
     /// Adds a `kind` track named `name` after the track of channel `anchor`, cloned from a track of
-    /// the same kind Logic wrote. Refused: the anchor, the name and a Logic-written pattern are
-    /// checked, then the add is refused because its other writes are not ported (`trackAddUnported`).
+    /// the same kind Logic wrote (`addTrack`).
     mutating func createTrack(_ kind: TrackKind, after anchor: String, name: String) throws {
         _ = try Self.trackNameBytes(name)
         let rows = arrangeRows(try arrangeRun())
@@ -337,7 +323,7 @@ extension LogicProjectData {
             throw Failure.outOfRange("the arrange list's last row closes the list; nothing goes after it")
         }
         try requirePattern(kind)
-        throw Failure.outOfRange("creating a track is not supported offline: \(Self.trackAddUnported)")
+        try addTrack(kind, after: anchor, name: name)
     }
 
     /// The highest-id track object of `kind` bound to an in-use channel: what an add clones.
@@ -353,17 +339,24 @@ extension LogicProjectData {
         }
     }
 
-    /// Duplicates the track of channel `label`. Refused: logicxkit measured no duplicate, and a copy
-    /// of a track is not what Logic's New Track writes (that clones the shape only).
-    mutating func duplicateTrack(_ label: String) throws {
+    /// Duplicates the track of channel `label` as logicxkit's add with `pattern_object`: a new
+    /// track of its kind (audio or software instrument) right after it whose object is cloned from this track's own object (its icon
+    /// and colour reset as an add sets them), named `name` or "<track name> copy". Regions,
+    /// plug-ins and automation are not copied (no Logic save measures Duplicate Track).
+    mutating func duplicateTrack(_ label: String, name: String? = nil) throws {
         let run = try arrangeRun()
         _ = try arrangeRow(label, in: arrangeRows(run))
-        throw Failure.outOfRange("duplicating a track is not supported offline: no Logic save measures what Duplicate Track writes (its regions, plug-in state and automation copied), and \(Self.trackAddUnported)")
+        let kind: TrackKind
+        if label.hasPrefix("Audio ") { kind = .audio } else if label.hasPrefix("Inst ") { kind = .softwareInstrument } else {
+            throw Failure.outOfRange("duplicating a \(label) track is not supported offline: only audio and software instrument tracks are added")
+        }
+        let object = try trackObject(forChannel: label)
+        try addTrack(kind, after: label, name: name ?? "\(object.name ?? label) copy", patternObjectID: object.objectID)
     }
 
     /// Makes a folder stack `name` of the tracks of channels `members`, all at the top level or all
-    /// direct members of one stack. Refused after the members are checked: a summing stack also
-    /// takes a bus, an aux and every member's output, and either kind writes what a track add does.
+    /// direct members of one stack (`addFolderStack`). A summing stack also takes a bus, an aux and
+    /// every member's output: refused.
     mutating func createTrackStack(name: String, members: [String], summing: Bool = false) throws {
         _ = try Self.trackNameBytes(name)
         guard !members.isEmpty else { throw Failure.outOfRange("a stack needs at least one member") }
@@ -397,8 +390,8 @@ extension LogicProjectData {
             throw Failure.outOfRange("Logic nests stacks two deep and makes no third level")
         }
         if summing {
-            throw Failure.outOfRange("a summing stack is not supported offline: it also takes a free bus and an aux and replaces every member's output, and \(Self.trackAddUnported)")
+            throw Failure.outOfRange("a summing stack is not supported offline: it also takes a free bus and an aux and replaces every member's output (logicxkit `stack_summing`), which is not ported to this editor yet")
         }
-        throw Failure.outOfRange("creating a track stack is not supported offline: its Sub strip, header object and \(Self.trackAddUnported)")
+        try addFolderStack(name: name, members: picked.map(\.objectID), depth: one.depth, rows: rows, stacks: stacks)
     }
 }

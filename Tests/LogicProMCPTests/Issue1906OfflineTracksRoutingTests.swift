@@ -9,7 +9,7 @@ import Testing
 struct Issue1906OfflineTracksRoutingTests {
     typealias Base = Issue1906OfflineEditorTests
 
-    static let trackFields = ["track_create", "track_duplicate", "track_delete", "track_stack", "midi_effect"]
+    static let trackFields = ["track_delete", "midi_effect"]
     static let routingFields: [String] = []
 
     private static func edit(_ field: String, _ extra: [String: Value] = [:]) -> Value {
@@ -62,7 +62,7 @@ struct Issue1906OfflineTracksRoutingTests {
 
     @Test("supported fields have no refusal")
     func supportedNotRefused() {
-        for f in ["fader_db", "track_sort", "plugin_insert", "plugin_replace", "plugin_remove", "instrument", "send_add"] {
+        for f in ["fader_db", "track_sort", "track_create", "track_duplicate", "track_stack", "plugin_insert", "plugin_replace", "plugin_remove", "instrument", "send_add"] {
             #expect(OfflineProjectEditor.unconfirmedField(f) == nil)
         }
     }
@@ -75,7 +75,7 @@ struct Issue1906OfflineTracksRoutingTests {
     @Test("a supported edit beside an unconfirmed one does not go through alone")
     func mixedRequest() async throws {
         try await expectRefused([.object(["field": .string("pan"), "channel": .string("Inst 1"), "value": .int(3)]),
-                                 Self.edit("track_stack", ["value": .string("Drums")])], field: "track_stack")
+                                 Self.edit("midi_effect", ["value": .string("Drums")])], field: "midi_effect")
     }
 
     @Test("row edge cases: the last track, a stack holding a deleted track")
@@ -83,31 +83,31 @@ struct Issue1906OfflineTracksRoutingTests {
         // A project whose only track is being deleted.
         try await expectRefused([Self.edit("track_delete", ["channel": .string("Audio 2")])], field: "track_delete")
         // A delete, then a stack that names the deleted track.
-        try await expectRefused([Self.edit("track_delete"), Self.edit("track_stack", ["tracks": .array([.string("Inst 1"), .string("Audio 2")])])],
+        try await expectRefused([Self.edit("track_delete"), Self.edit("midi_effect", ["tracks": .array([.string("Inst 1"), .string("Audio 2")])])],
                                 field: "track_delete")
     }
 
     @Test("Logic not running, untitled front document, several documents open: the same refusal, Logic untouched")
     func logicStates() async throws {
         let none = Base.FakeLogic()                       // not running: no documents
-        try await expectRefused([Self.edit("track_stack")], field: "track_stack", logic: none)
+        try await expectRefused([Self.edit("midi_effect")], field: "midi_effect", logic: none)
         let untitled = Base.FakeLogic()
         untitled.front = "Untitled"
-        try await expectRefused([Self.edit("track_stack")], field: "track_stack", logic: untitled)
+        try await expectRefused([Self.edit("midi_effect")], field: "midi_effect", logic: untitled)
         let many = Base.FakeLogic()                       // two instances / windows
         many.open = ["/Users/someone/A.logicx", "/Users/someone/B.logicx"]
-        try await expectRefused([Self.edit("track_stack")], field: "track_stack", logic: many)
+        try await expectRefused([Self.edit("midi_effect")], field: "midi_effect", logic: many)
     }
 
     @Test("Korean and English names are refused alike: the file route reads no UI strings")
     func locales() async throws {
-        try await expectRefused([Self.edit("track_stack", ["channel": .string("악기 1"), "value": .string("드럼")])], field: "track_stack")
-        try await expectRefused([Self.edit("track_stack", ["channel": .string("Inst 1"), "value": .string("Drums")])], field: "track_stack")
+        try await expectRefused([Self.edit("midi_effect", ["channel": .string("악기 1"), "value": .string("드럼")])], field: "midi_effect")
+        try await expectRefused([Self.edit("midi_effect", ["channel": .string("Inst 1"), "value": .string("Drums")])], field: "midi_effect")
     }
 
     @Test("a project in another file format (older Logic) gets the same refusal")
     func versionGate() async throws {
-        try await expectRefused([Self.edit("track_create")], field: "track_create", bytes: Base.projectBytes(format: 2512))
+        try await expectRefused([Self.edit("track_delete")], field: "track_delete", bytes: Base.projectBytes(format: 2512))
     }
 
     // MARK: - Write failures on the confirmed path

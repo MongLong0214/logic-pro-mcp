@@ -359,3 +359,28 @@ struct Issue1906OfflineParseMoreTests {
         }
     }
 }
+
+@Suite("Issue1906 offline parse of track create, duplicate and stack")
+struct Issue1906OfflineParseTrackAddTests {
+    @Test("track_create, track_duplicate and track_stack parse; malformed ones are refused")
+    func parse() throws {
+        let r = try OfflineProjectEditor.parse(["source": "/a.logicx", "destination": "/b.logicx", "edits": [
+            ["field": "track_create", "value": "audio", "after": "Audio 1", "name": "Vox"],
+            ["field": "track_duplicate", "channel": "Inst 1"],
+            ["field": "track_stack", "value": "Drums", "members": ["Audio 1", "Inst 1"]],
+        ]])
+        #expect(r.operations == [.trackCreate(kind: "audio", after: "Audio 1", name: "Vox"),
+                                 .trackDuplicate(channel: "Inst 1", name: nil),
+                                 .trackStack(name: "Drums", members: ["Audio 1", "Inst 1"])])
+        for bad: [String: Any] in [["field": "track_create", "value": "audio", "name": "Vox"],
+                                   ["field": "track_stack", "value": "Drums", "members": [String]()]] {
+            #expect(throws: (any Error).self) {
+                try OfflineProjectEditor.parse(["source": "/a.logicx", "destination": "/b.logicx", "edits": [bad]])
+            }
+        }
+        var d = try LogicProjectData(bytes: Issue1906OfflineTracksEditTests.projectBytes())
+        #expect(throws: LogicProjectData.Failure.self) {
+            try OfflineProjectEditor.Operation.trackCreate(kind: "drums", after: "Audio 1", name: "x").apply(to: &d)
+        }
+    }
+}
