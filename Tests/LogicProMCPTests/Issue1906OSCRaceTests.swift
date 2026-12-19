@@ -30,9 +30,11 @@ actor DelayedLogicSurface: OSCSurfaceLink {
     var sent: [String] = []
     /// When set, every `/4/lofrq` write is also moved by "automation" to this norm 30 ms later.
     var automationNorm: Double?
-    /// When set, every `/4/lofrq` write is first answered by this display text 5 ms later (a late
-    /// echo of an earlier write), and the write's own display follows after `displayMs`.
+    /// When set, every `/4/lofrq` write is first answered by this display text (a late echo of an
+    /// earlier write), landing with the write. The write's own display is held and lands right
+    /// after the channel has read the stale one: ordered by events, not by timers.
     var staleDisplay: String?
+    private var heldDisplay: [OSCArgument]?
     func setStaleDisplay(_ text: String?) { staleDisplay = text }
     /// Pressing the first slot's bypass also toggles the second, `delayMs` later.
     var linkedSlots: (Int, Int, Int)?
@@ -81,6 +83,10 @@ actor DelayedLogicSurface: OSCSurfaceLink {
     private func schedule(_ address: String, _ arguments: [OSCArgument], after ms: Int) {
         guard lastSent[address] != arguments else { return }
         lastSent[address] = arguments
+        if staleDisplay != nil, address == "/4/lofrqval" {
+            heldDisplay = arguments
+            return
+        }
         Task {
             try? await Task.sleep(nanoseconds: UInt64(ms) * 1_000_000)
             self.land(address, arguments)
@@ -130,7 +136,14 @@ actor DelayedLogicSurface: OSCSurfaceLink {
     func stop() async {}
     func isConnected() async -> Bool { true }
     func sequence() async -> UInt64 { seq }
-    func latest(_ address: String) async -> OSCEcho? { cache[address] }
+    func latest(_ address: String) async -> OSCEcho? {
+        let echo = cache[address]
+        if address == "/4/lofrqval", let held = heldDisplay {
+            heldDisplay = nil
+            land(address, held)
+        }
+        return echo
+    }
     func pause(milliseconds: Int) async {
         try? await Task.sleep(nanoseconds: UInt64(max(1, milliseconds)) * 1_000_000)
     }
@@ -150,10 +163,9 @@ actor DelayedLogicSurface: OSCSurfaceLink {
         case "/4/lofrq":
             eqNorm[selected] = arguments.first?.number ?? eqNorm[selected]
             if let stale = staleDisplay {
-                Task {
-                    try? await Task.sleep(nanoseconds: 5_000_000)
-                    self.land("/4/lofrqval", [.string(stale)])
-                }
+                // An earlier write's own display, still in flight, is released by this write.
+                if let held = heldDisplay { heldDisplay = nil; land("/4/lofrqval", held) }
+                land("/4/lofrqval", [.string(stale)])
             }
             if let automation = automationNorm {
                 let track = selected
