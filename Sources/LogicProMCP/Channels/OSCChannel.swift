@@ -1,4 +1,5 @@
 @preconcurrency import ApplicationServices
+import AppKit
 import Foundation
 
 /// #1906 Phase 2: plug-in parameters, Channel EQ bands and insert bypass through Logic's
@@ -65,6 +66,11 @@ actor OSCChannel: Channel {
         var setupWindowOpen: @Sendable () -> Bool = { false }
         /// Catalog facts for a plug-in parameter OSC can read back: display unit and tolerance.
         var parameterSpec: @Sendable (_ pluginID: String, _ paramKey: String) -> ParameterSpec? = OSCChannel.catalogParameterSpec
+        /// How many Logic Pro processes run, and the version of the one when there is exactly one.
+        var logicInstances: @Sendable () -> (count: Int, version: String?) = { (1, "13.0") }
+        /// A cached echo older than this is not evidence for a read unless Logic sent it during the
+        /// read or de-duplicated it on a page it just pushed.
+        var echoMaxAgeMs: Int = 5_000
 
         static let enableMarker: URL = FileManager.default
             .urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
@@ -98,7 +104,9 @@ actor OSCChannel: Channel {
                 runtime.sleep = { Thread.sleep(forTimeInterval: $0) }
                 return ControlSurfaceSetup.closeSetupWindowIfOpen(runtime: runtime)
             },
-            setupWindowOpen: { ControlSurfaceSetup.setupWindowIsOpen(runtime: .production()) }
+            setupWindowOpen: { ControlSurfaceSetup.setupWindowIsOpen(runtime: .production()) },
+            logicInstances: OSCChannel.runningLogicInstances,
+            echoMaxAgeMs: 5_000
         )
     }
 
@@ -140,6 +148,10 @@ actor OSCChannel: Channel {
     /// Sequence mark of the last plug-in focus move in this operation (operation start if none).
     private var focusMark: UInt64 = 0
     private var lastWriteAt = Date.distantPast
+    /// Parameter index maps read from Logic's pages, by normalized surface plug-in name.
+    private var maps: [String: PluginParamIndexMap] = [:]
+    /// Sequence mark of the last parameter page move (or focus move) in this operation.
+    private var pageMark: UInt64 = 0
 
     init(link: any OSCSurfaceLink = UDPOSCSurface(), host: Host = .production) {
         self.link = link
@@ -176,12 +188,27 @@ actor OSCChannel: Channel {
         navigationUnproved = false
         operationStart = await link.sequence()
         focusMark = operationStart
+        pageMark = operationStart
         let result: ChannelResult
+        var readOnly = false
         switch operation {
         case "plugin.set_eq_band_verified": result = await setEQBand(params)
         case "plugin.set_param_verified": result = await setParameter(params)
         case "plugin.set_bypass_verified": result = await setBypass(params)
+        case "plugin.get_param_verified": readOnly = true; result = await getParameter(params)
+        case "plugin.get_channel_eq_state_verified": readOnly = true; result = await getChannelEQState(params)
+        case "plugin.plan_parameter_changes": readOnly = true; result = await planParameterChanges(params)
         default: return refuse(operation, "OSC does not carry \(operation)")
+        }
+        if readOnly, result.isSuccess, !undo.isEmpty || navigationUnproved {
+            // A read hands Logic back as it found it even when it succeeds.
+            guard await walkBack(), !navigationUnproved else {
+                return .error(HonestContract.encodeStateC(error: .readbackUnavailable,
+                    hint: "the read succeeded but the surface's selection, plug-in focus or page could not be proved restored",
+                    extras: ["operation": operation, "channel": ChannelID.osc.rawValue, "navigation_restored": false,
+                             "fallback_unsafe": true, "write_attempted": false]))
+            }
+            return .success(Self.merging(["navigation_restored": true], into: result.message))
         }
         guard !result.isSuccess, !undo.isEmpty || navigationUnproved else { return result }
         // Anything but success hands Logic back as it was found: selection, plug-in focus and
@@ -192,7 +219,7 @@ actor OSCChannel: Channel {
             return .error(HonestContract.encodeStateC(error: .readbackUnavailable,
                 hint: "The surface's selection, plug-in focus or page could not be proved restored after: \(result.message)",
                 extras: ["operation": operation, "channel": ChannelID.osc.rawValue, "navigation_restored": false,
-                         "fallback_unsafe": true, "write_attempted": true]))
+                         "fallback_unsafe": true, "write_attempted": !readOnly]))
         }
         return .error(Self.merging(["navigation_restored": true], into: result.message))
     }
@@ -278,12 +305,12 @@ actor OSCChannel: Channel {
               let addresses = Self.eqAddresses(band: entry.bandName, parameter: entry.parameterName) else {
             return refuse(operation, "only Hz, dB and Q values of a named Channel EQ band are set through OSC")
         }
-        if let refusal = await modeAndPathRefusal(operation, params) { return refusal }
+        if let refusal = await preflight(operation, params, write: true) { return refusal }
         let channelEQ = "logic.stock.effect.channel_eq"
         guard let selected = await selectTrack(index: track, expectedName: params["expected_track_name"]) else {
             return refuse(operation, "the selected track could not be proved to be track \(track)")
         }
-        guard await insertHolds(pluginID: channelEQ, at: insert) else {
+        guard await insertName(Self.channelEQTarget, at: insert) != nil else {
             return refuse(operation, "insert \(insert) is not the only Channel EQ on '\(selected.name)'")
         }
         let pageMark = await link.sequence()
@@ -324,43 +351,485 @@ actor OSCChannel: Channel {
 
     // MARK: - Plug-in parameter
 
+    /// The unit of a raw surface control value, 0…1. It is the value Logic echoes on `/3/parN`,
+    /// distinct from any Accessibility unit, so it is never confused with one.
+    static let controlUnit = "osc_control"
+    static let channelEQTarget = OSCPluginTarget(requested: "Channel EQ")!
+
+    private enum ParameterMode {
+        /// A catalog parameter whose display Logic renders in `spec.unit`: driven to the display.
+        case display(ParameterSpec)
+        /// Any parameter on the plug-in's pages: the surface control value, confirmed by echo.
+        case control
+    }
+
+    private struct ParameterTarget {
+        let track: Int
+        let insert: Int
+        let plugin: OSCPluginTarget
+        let param: String
+        let paramKey: String?
+        let mode: ParameterMode
+        let names: [String]
+
+        var rawUnit: String {
+            if case .display(let spec) = mode { return spec.unit }
+            return OSCChannel.controlUnit
+        }
+    }
+
+    /// Resolves the plug-in, the parameter and how it is read back. Nil with a reason when OSC
+    /// cannot carry it; nothing has been sent at that point.
+    private func parameterTarget(_ params: [String: String], requireValue: Double?) -> (ParameterTarget?, String) {
+        guard let track = params["track"].flatMap(Int.init), track >= 0,
+              let insert = params["insert"].flatMap(Int.init), insert >= 0, insert < Self.insertSlotCount,
+              let plugin = params["plugin"].flatMap(OSCPluginTarget.init(requested:)),
+              let param = params["param"]?.trimmingCharacters(in: .whitespacesAndNewlines), !param.isEmpty else {
+            return (nil, "track, insert 0…11, plugin and param are required")
+        }
+        if PluginParamIndexMaps.pageAccessUnverified(plugin) {
+            return (nil, "\(plugin.name) has no measured OSC parameter pages (page access unverified)")
+        }
+        let paramKey = plugin.pluginID.flatMap { VerifiedPluginCatalog.canonicalParamKey(pluginID: $0, alias: param) }
+        let spec = plugin.pluginID.flatMap { id in paramKey.flatMap { host.parameterSpec(id, $0) } }
+        let unit = params["unit"]
+        let mode: ParameterMode
+        if unit == Self.controlUnit {
+            if let value = requireValue, !(0...1).contains(value) {
+                return (nil, "an \(Self.controlUnit) value is 0…1")
+            }
+            mode = .control
+        } else if let spec, (unit ?? spec.unit) == spec.unit {
+            mode = .display(spec)
+        } else if unit == nil, spec == nil, paramKey == nil {
+            // A parameter outside the catalog is addressed by its surface control value only.
+            if let value = requireValue, !(0...1).contains(value) {
+                return (nil, "a parameter outside the catalog takes an \(Self.controlUnit) value 0…1")
+            }
+            mode = .control
+        } else {
+            return (nil, "the parameter has no display unit and tolerance OSC can read back; unit \(Self.controlUnit) (0…1) addresses its surface control")
+        }
+        var names = [param]
+        if let id = plugin.pluginID, let paramKey {
+            let display = VerifiedPluginCatalog.productionEntryLookup(id)?.parameters.first(where: { $0.id == paramKey })?.displayName
+            names = OSCParameterNames.names(pluginID: id, paramKey: paramKey, displayName: spec?.displayName ?? display ?? param)
+        }
+        return (ParameterTarget(track: track, insert: insert, plugin: plugin, param: paramKey ?? param,
+                                paramKey: paramKey, mode: mode, names: names), "")
+    }
+
+    /// Selects the track, proves the insert, focuses the plug-in and finds the parameter's slot.
+    private func locate(_ operation: String, _ target: ParameterTarget, expectedTrackName: String?)
+        async -> (selected: (name: String, number: Int), surfaceName: String, location: PluginParamIndexMap.Location)? {
+        guard let selected = await selectTrack(index: target.track, expectedName: expectedTrackName),
+              let surfaceName = await insertName(target.plugin, at: target.insert),
+              await focusPlugin(target.plugin),
+              let location = await findParameterSlot(names: target.names, pluginName: surfaceName) else { return nil }
+        return (selected, surfaceName, location)
+    }
+
     private func setParameter(_ params: [String: String]) async -> ChannelResult {
         let operation = "logic_plugins.set_param_verified"
+        guard let value = params["value"].flatMap(Double.init), value.isFinite else {
+            return refuse(operation, "a finite value is required")
+        }
+        let (resolved, reason) = parameterTarget(params, requireValue: value)
+        guard let target = resolved else { return refuse(operation, reason) }
+        if let refusal = await preflight(operation, params, write: true) { return refusal }
+        guard let selected = await selectTrack(index: target.track, expectedName: params["expected_track_name"]) else {
+            return refuse(operation, "the selected track could not be proved to be track \(target.track)")
+        }
+        guard let surfaceName = await insertName(target.plugin, at: target.insert) else {
+            return refuse(operation, "insert \(target.insert) is not the only \(target.plugin.identity) on '\(selected.name)'")
+        }
+        guard await focusPlugin(target.plugin) else {
+            return refuse(operation, "the surface's plug-in focus could not be moved to insert \(target.insert)")
+        }
+        guard let location = await findParameterSlot(names: target.names, pluginName: surfaceName) else {
+            return refuse(operation, "no single surface parameter named \(target.names) on \(target.plugin.identity)")
+        }
+        let identity: [String: Any] = [
+            "track_index": target.track, "track_name": selected.name, "insert_index": target.insert,
+            "insert": target.insert, "plugin_id": target.plugin.identity, "plugin_name": Self.unbypassedName(surfaceName),
+            "insert_bypassed": surfaceName.hasPrefix("*"), "param": target.param,
+            "surface_parameter_page": location.page, "surface_parameter_slot": location.slot,
+        ]
+        let control = "/3/par\(location.slot)", display = "/3/value\(location.slot)"
+        switch target.mode {
+        case .display(let spec):
+            return await drive(operation: operation, control: control, display: display,
+                               target: value, tolerance: spec.tolerance, unit: spec.unit, identity: identity)
+        case .control:
+            return await writeControl(operation: operation, control: control, display: display, target: value, identity: identity)
+        }
+    }
+
+    /// Writes a surface control value and reports it only from Logic's echo of that value, held
+    /// through the latency bound and a quiet window.
+    private func writeControl(operation: String, control: String, display: String, target: Double,
+                              identity: [String: Any]) async -> ChannelResult {
+        guard let start = await link.latest(control), let startValue = start.arguments.first?.number else {
+            return refuse(operation, "Logic has not reported the current value of \(control)")
+        }
+        var base: [String: Any] = ["requested": target, "unit": Self.controlUnit, "tolerance": Self.controlEchoTolerance,
+                                   "control_address": control, "display_address": display]
+        if abs(startValue - target) <= Self.controlEchoTolerance, start.sequence > pageMark {
+            base["observed_control"] = startValue
+            base["observed_display"] = await latestText(display) ?? NSNull()
+            base["no_op"] = true
+            base["write_attempted"] = false
+            return .success(HonestContract.encodeV2StateA(extras: stateAExtras(operation, identity: identity, extras: base)))
+        }
+        func send(_ value: Double) async -> Double? {
+            let before = await link.sequence()
+            _ = await link.send(control, [.float(Float(value))])
+            lastWriteAt = Date()
+            guard await link.echo(control, after: before, timeoutMs: host.echoTimeoutMs) != nil else { return nil }
+            await quiet(after: before)
+            return await latestNumber(control)
+        }
+        guard let echoed = await send(target) else {
+            return unconfirmed(operation, identity: identity,
+                               detail: "Logic did not echo the value written to \(control)", extras: base)
+        }
+        guard abs(echoed - target) <= Self.controlEchoTolerance else {
+            // Logic holds another value (a stepped parameter snapped, or something else moved it):
+            // put the start value back and prove it from the echo.
+            base["observed_control"] = echoed
+            if let back = await send(startValue), abs(back - startValue) <= Self.controlEchoTolerance {
+                return mismatch(operation, identity: identity, detail: "Logic holds \(echoed) after \(target) was written",
+                                restored: true, extras: base)
+            }
+            return unconfirmed(operation, identity: identity,
+                               detail: "Logic holds \(echoed) after \(target) was written; the start value could not be restored",
+                               extras: base)
+        }
+        let remaining = Double(host.latencyBoundMs) - Date().timeIntervalSince(lastWriteAt) * 1_000
+        if remaining > 0 { await link.pause(milliseconds: Int(remaining)) }
+        await quiet(after: await link.sequence())
+        guard let held = await latestNumber(control), abs(held - target) <= Self.controlEchoTolerance else {
+            return unconfirmed(operation, identity: identity, detail: "\(control) changed after the write was read back", extras: base)
+        }
+        base["observed_control"] = held
+        base["observed_display"] = await latestText(display) ?? NSNull()
+        base["write_attempted"] = true
+        return .success(HonestContract.encodeV2StateA(extras: stateAExtras(operation, identity: identity, extras: base)))
+    }
+
+    // MARK: - Reads from the echo cache
+
+    /// How a cached reading counts as evidence.
+    enum EchoBasis: String, Sendable {
+        /// Logic sent it after the last navigation of this operation.
+        case pushed
+        /// Logic pushed the page (its sibling arrived fresh) and did not resend this address
+        /// because it had not changed since it last sent it.
+        case deduplicatedUnchanged = "deduplicated_unchanged"
+        /// Received within the staleness bound.
+        case cached
+    }
+
+    enum EchoReading: Equatable, Sendable {
+        case value(OSCEcho, EchoBasis)
+        case noEcho
+        case stale(ageMs: Int)
+    }
+
+    /// The rule every echo-cache read follows. `pagePushed`: a sibling address of the same page
+    /// arrived after `mark`, so Logic did push the page.
+    static func classify(_ echo: OSCEcho?, since mark: UInt64, pagePushed: Bool, maxAgeMs: Int,
+                         now: Date = Date()) -> EchoReading {
+        guard let echo else { return .noEcho }
+        if echo.sequence > mark { return .value(echo, .pushed) }
+        if pagePushed { return .value(echo, .deduplicatedUnchanged) }
+        let age = Int(now.timeIntervalSince(echo.receivedAt) * 1_000)
+        if age <= maxAgeMs { return .value(echo, .cached) }
+        return .stale(ageMs: age)
+    }
+
+    private func readRefusal(_ operation: String, status: String, detail: String) -> ChannelResult {
+        .error(HonestContract.encodeStateC(
+            error: .surfaceNotApplicable, hint: detail,
+            extras: ["operation": operation, "channel": ChannelID.osc.rawValue, "write_attempted": false,
+                     "osc_read_status": status, "staleness_bound_ms": host.echoMaxAgeMs]))
+    }
+
+    private func getParameter(_ params: [String: String]) async -> ChannelResult {
+        let operation = "logic_plugins.get_param_verified"
+        let (resolved, reason) = parameterTarget(params, requireValue: nil)
+        guard let target = resolved else { return refuse(operation, reason) }
+        if let refusal = await preflight(operation, params, write: false) { return refusal }
+        guard let found = await locate(operation, target, expectedTrackName: params["expected_track_name"]) else {
+            return refuse(operation, "the track, insert, plug-in focus or parameter slot could not be proved")
+        }
+        let slot = found.location.slot
+        let control = "/3/par\(slot)", display = "/3/value\(slot)"
+        let nameFresh = await isFresh("/3/parname\(slot)", since: pageMark)
+        let controlReading = Self.classify(await link.latest(control), since: pageMark, pagePushed: nameFresh,
+                                           maxAgeMs: host.echoMaxAgeMs)
+        guard case .value(let controlEcho, let basis) = controlReading, let controlValue = controlEcho.arguments.first?.number else {
+            if case .stale(let age) = controlReading {
+                return readRefusal(operation, status: "stale_echo", detail: "\(control) was last reported \(age) ms ago")
+            }
+            return readRefusal(operation, status: "no_echo", detail: "Logic has not reported \(control)")
+        }
+        let displayText = await latestText(display)
+        let observed: Double
+        switch target.mode {
+        case .control:
+            observed = controlValue
+        case .display:
+            guard let displayText, let number = OSCDisplayValue.number(displayText),
+                  case .value = Self.classify(await link.latest(display), since: pageMark, pagePushed: nameFresh,
+                                              maxAgeMs: host.echoMaxAgeMs) else {
+                return readRefusal(operation, status: "no_echo", detail: "Logic has not reported a readable \(display)")
+            }
+            observed = number
+        }
+        let identity: [String: Any] = [
+            "track_index": target.track, "track_name": found.selected.name, "insert_index": target.insert,
+            "insert": target.insert, "plugin_id": target.plugin.identity, "plugin_name": Self.unbypassedName(found.surfaceName),
+            "insert_bypassed": found.surfaceName.hasPrefix("*"),
+            "surface_parameter_page": found.location.page, "surface_parameter_slot": slot,
+        ]
+        return .success(HonestContract.encodeV2StateA(extras: [
+            "operation": operation, "target_identity": identity, "param": target.param,
+            "raw_unit": target.rawUnit, "observed_raw": observed, "observed_control": controlValue,
+            "observed_display": displayText ?? NSNull(), "parameter_read_status": "read",
+            "observation_scope": "current_insert_parameter", "verify_source": "osc_echo",
+            "echo_basis": basis.rawValue, "echo_age_ms": Int(Date().timeIntervalSince(controlEcho.receivedAt) * 1_000),
+            "staleness_bound_ms": host.echoMaxAgeMs, "write_attempted": false,
+        ]))
+    }
+
+    /// Every Channel EQ control on page 4: band, parameter, control and display addresses, unit.
+    static var channelEQStateAddresses: [(band: String, parameter: String, control: String, display: String, unit: String)] {
+        ChannelEQBandCatalog.parameters.compactMap { entry in
+            guard let unit = entry.displayUnit,
+                  let addresses = eqAddresses(band: entry.bandName, parameter: entry.parameterName) else { return nil }
+            return (entry.bandName, entry.parameterName, addresses.control, addresses.display, unit)
+        }
+    }
+
+    private func getChannelEQState(_ params: [String: String]) async -> ChannelResult {
+        let operation = "logic_plugins.get_channel_eq_state_verified"
         guard let track = params["track"].flatMap(Int.init), track >= 0,
               let insert = params["insert"].flatMap(Int.init), insert >= 0,
-              let value = params["value"].flatMap(Double.init), value.isFinite,
-              let pluginID = params["plugin"].flatMap(VerifiedPluginCatalog.canonicalPluginID(from:)),
-              let paramKey = params["param"].flatMap({ VerifiedPluginCatalog.canonicalParamKey(pluginID: pluginID, alias: $0) }),
-              let spec = host.parameterSpec(pluginID, paramKey),
-              (params["unit"] ?? spec.unit) == spec.unit else {
-            return refuse(operation, "the parameter has no display unit and tolerance OSC can read back")
+              params["plugin"].flatMap(OSCPluginTarget.init(requested:)) == Self.channelEQTarget
+                || params["plugin"].flatMap(VerifiedPluginCatalog.canonicalPluginID(from:)) == "logic.stock.effect.channel_eq" else {
+            return refuse(operation, "a Channel EQ insert on a track is required")
         }
-        if let refusal = await modeAndPathRefusal(operation, params) { return refusal }
+        if let refusal = await preflight(operation, params, write: false) { return refusal }
         guard let selected = await selectTrack(index: track, expectedName: params["expected_track_name"]) else {
             return refuse(operation, "the selected track could not be proved to be track \(track)")
         }
-        guard await insertHolds(pluginID: pluginID, at: insert) else {
-            return refuse(operation, "insert \(insert) is not the only \(pluginID) on '\(selected.name)'")
+        guard let surfaceName = await insertName(Self.channelEQTarget, at: insert) else {
+            return refuse(operation, "insert \(insert) is not the only Channel EQ on '\(selected.name)'")
         }
-        guard await focusPlugin(pluginID) else {
-            return refuse(operation, "the surface's plug-in focus could not be moved to insert \(insert)")
+        let mark = await link.sequence()
+        await showPage(4, force: true)
+        await quiet(after: mark)
+        guard await latestText("/4/trackname") == selected.name,
+              await latestNumber("/4/track#").map({ Int($0) }) ?? selected.number == selected.number else {
+            return refuse(operation, "the Channel EQ page does not show '\(selected.name)'")
         }
-        let names = OSCParameterNames.names(pluginID: pluginID, paramKey: paramKey, displayName: spec.displayName)
-        guard let slot = await findParameterSlot(names: names) else {
-            return refuse(operation, "no surface parameter named \(names) on \(pluginID)")
+        // The selection mark: anything Logic sent after the track was proved selected.
+        let pushed = await isFresh("/4/trackname", since: operationStart)
+        var bands: [[String: Any]] = []
+        var missing: [String] = [], stale: [String] = []
+        for row in Self.channelEQStateAddresses {
+            let controlReading = Self.classify(await link.latest(row.control), since: mark, pagePushed: pushed,
+                                               maxAgeMs: host.echoMaxAgeMs)
+            let displayReading = Self.classify(await link.latest(row.display), since: mark, pagePushed: pushed,
+                                               maxAgeMs: host.echoMaxAgeMs)
+            switch (controlReading, displayReading) {
+            case (.value(let controlEcho, let basis), .value(let displayEcho, _)):
+                let text = displayEcho.arguments.first?.text?.trimmingCharacters(in: .whitespaces) ?? ""
+                bands.append(["band": row.band, "parameter": row.parameter, "unit": row.unit,
+                              "observed_control": controlEcho.arguments.first?.number ?? NSNull(),
+                              "observed_display": text,
+                              "observed_value": OSCDisplayValue.number(text) ?? NSNull(),
+                              "echo_basis": basis.rawValue])
+            case (.stale, _), (_, .stale):
+                stale.append(row.display)
+            default:
+                missing.append(row.display)
+            }
         }
-        let identity: [String: Any] = [
-            "track_index": track, "track_name": selected.name, "insert_index": insert,
-            "plugin_id": pluginID, "param": paramKey, "surface_parameter_slot": slot,
+        guard missing.isEmpty, stale.isEmpty else {
+            return readRefusal(operation, status: missing.isEmpty ? "stale_echo" : "no_echo",
+                               detail: "Channel EQ readings missing \(missing) or stale \(stale)")
+        }
+        return .success(HonestContract.encodeV2StateA(extras: [
+            "operation": operation, "verify_source": "osc_echo", "observation_scope": "channel_eq_insert_state",
+            "target_identity": ["track_index": track, "track_name": selected.name, "insert_index": insert, "insert": insert,
+                                "plugin_id": "logic.stock.effect.channel_eq", "insert_bypassed": surfaceName.hasPrefix("*")],
+            "bands": bands, "staleness_bound_ms": host.echoMaxAgeMs, "write_attempted": false,
+        ]))
+    }
+
+    // MARK: - Parameter plan (dry run against the index map)
+
+    private func planParameterChanges(_ params: [String: String]) async -> ChannelResult {
+        let operation = "logic_plugins.plan_parameter_changes"
+        guard let raw = params["changes"],
+              let changes = (try? JSONSerialization.jsonObject(with: Data(raw.utf8))) as? [Any], !changes.isEmpty else {
+            return refuse(operation, "changes must be a non-empty JSON array")
+        }
+        var probe = params
+        probe["param"] = "-"
+        let (resolved, reason) = parameterTarget(probe, requireValue: nil)
+        guard let base = resolved else { return refuse(operation, reason) }
+        if let refusal = await preflight(operation, params, write: false) { return refusal }
+        guard let selected = await selectTrack(index: base.track, expectedName: params["expected_track_name"]) else {
+            return refuse(operation, "the selected track could not be proved to be track \(base.track)")
+        }
+        guard let surfaceName = await insertName(base.plugin, at: base.insert) else {
+            return refuse(operation, "insert \(base.insert) is not the only \(base.plugin.identity) on '\(selected.name)'")
+        }
+        guard await focusPlugin(base.plugin) else {
+            return refuse(operation, "the surface's plug-in focus could not be moved to insert \(base.insert)")
+        }
+        guard let walk = await walkAllPages(pluginName: surfaceName) else {
+            return refuse(operation, "the plug-in's parameter pages could not be read in full")
+        }
+        var entries: [[String: Any]] = []
+        var seen: [String: Int] = [:]
+        for (index, request) in changes.enumerated() {
+            var row: [String: Any] = ["request_index": index, "requested": request]
+            guard let fields = request as? [String: Any], let param = fields["param"] as? String,
+                  !param.trimmingCharacters(in: .whitespaces).isEmpty else {
+                row["status"] = "invalid_request"; entries.append(row); continue
+            }
+            var single = params
+            single["param"] = param
+            single["unit"] = fields["unit"] as? String
+            let value = (fields["value"] as? NSNumber).map(\.doubleValue)
+            let (target, why) = parameterTarget(single, requireValue: value)
+            // Report the name the caller sent; the catalog key, when it differs, goes alongside.
+            row["param"] = param
+            if let key = target?.param, key != param { row["param_key"] = key }
+            guard let target, let value, value.isFinite else {
+                row["status"] = "invalid_request"
+                if !why.isEmpty { row["detail"] = why }
+                entries.append(row); continue
+            }
+            row["raw_unit"] = target.rawUnit
+            row["requested_value"] = value
+            let key = PluginParamIndexMap.normalized(target.param)
+            seen[key, default: 0] += 1
+            switch walk.map.lookup(target.names) {
+            case .unknown:
+                row["status"] = "unknown_parameter"
+            case .ambiguous(let locations):
+                row["status"] = "ambiguous_parameter"
+                row["surface_locations"] = locations.map { ["page": $0.page, "slot": $0.slot] }
+            case .found(let location):
+                row["surface_parameter_page"] = location.page
+                row["surface_parameter_slot"] = location.slot
+                guard let reading = walk.readings[location] else { row["status"] = "not_observed"; break }
+                let before: Double?
+                switch target.mode {
+                case .control: before = reading.control
+                case .display: before = reading.display.flatMap(OSCDisplayValue.number)
+                }
+                guard let before else { row["status"] = "not_observed"; break }
+                row["observed_before"] = before
+                row["observed_display"] = reading.display ?? NSNull()
+                row["delta"] = value - before
+                let tolerance: Double
+                if case .display(let spec) = target.mode { tolerance = spec.tolerance } else { tolerance = Self.controlEchoTolerance }
+                row["status"] = abs(value - before) <= tolerance + 1e-9 ? "unchanged" : "change"
+            }
+            entries.append(row)
+        }
+        for index in entries.indices {
+            if let param = entries[index]["param"] as? String, (seen[PluginParamIndexMap.normalized(param)] ?? 0) > 1 {
+                entries[index]["status"] = "duplicate_parameter"
+            }
+        }
+        let complete = entries.allSatisfy { ["change", "unchanged"].contains($0["status"] as? String ?? "") }
+        let extras: [String: Any] = [
+            "operation": operation, "complete": complete, "observation_scope": "requested_supported_subset",
+            "atomic_snapshot": false, "application_authorized": false, "write_attempted": false,
+            "verify_source": "osc_echo", "index_map_pages": walk.map.pageCount,
+            "index_map_parameters": walk.map.parameterNames,
+            "target_identity": ["track_index": base.track, "track_name": selected.name, "insert": base.insert,
+                                "plugin_id": base.plugin.identity, "plugin_name": Self.unbypassedName(surfaceName)],
+            "entries": entries,
         ]
-        return await drive(operation: operation, control: "/3/par\(slot)", display: "/3/value\(slot)",
-                           target: value, tolerance: spec.tolerance, unit: spec.unit, identity: identity)
+        return .success(complete ? HonestContract.encodeV2StateA(extras: extras)
+            : HonestContract.encodeV2StateB(reason: .readbackUnavailable, extras: extras))
+    }
+
+    private struct SlotReading {
+        let control: Double?
+        let display: String?
+    }
+
+    /// Reads every parameter page of the focused plug-in from page 1 on, recording the index map
+    /// and each slot's value as Logic sent it for its page. Nil when a page could not be proved.
+    private func walkAllPages(pluginName: String) async
+        -> (map: PluginParamIndexMap, readings: [PluginParamIndexMap.Location: SlotReading])? {
+        var mark = focusMark
+        for _ in 0..<Self.parameterPageLimit {
+            guard let current = await latestNumber("/3/page#"), current > 1 else { break }
+            guard let moved = await press("/3/page-", onPage: 3, waitingFor: "/3/page#", readOnPage: 3) else { return nil }
+            undo.append((3, "/3/page+", "/3/page#"))
+            mark = moved
+        }
+        var map = PluginParamIndexMap(pluginName: pluginName)
+        var readings: [PluginParamIndexMap.Location: SlotReading] = [:]
+        for index in 0..<Self.parameterPageLimit {
+            let pageNumber = await latestNumber("/3/page#").map { Int($0) } ?? (index + 1)
+            var names: [Int: String] = [:]
+            var anyFresh = false
+            for slot in 1...Self.parameterSlotCount {
+                if await isFresh("/3/parname\(slot)", since: mark) { anyFresh = true }
+                if let name = await latestText("/3/parname\(slot)") { names[slot] = name }
+            }
+            // A page Logic did not push is not read: its names may be the previous page's.
+            guard anyFresh || names.isEmpty else {
+                if index == 0, await freshenPage() { mark = pageMark; continue }
+                return nil
+            }
+            map.record(page: pageNumber, names: names)
+            for (slot, _) in names {
+                let pushed = await isFresh("/3/parname\(slot)", since: mark)
+                let control = Self.classify(await link.latest("/3/par\(slot)"), since: mark, pagePushed: pushed,
+                                            maxAgeMs: host.echoMaxAgeMs)
+                if case .value(let echo, _) = control {
+                    readings[.init(page: pageNumber, slot: slot)] = SlotReading(
+                        control: echo.arguments.first?.number, display: await latestText("/3/value\(slot)"))
+                }
+            }
+            guard let moved = await press("/3/page+", onPage: 3, waitingFor: "/3/page#", readOnPage: 3) else { break }
+            undo.append((3, "/3/page-", "/3/page#"))
+            mark = moved
+        }
+        maps[PluginParamIndexMap.normalized(map.pluginName)] = map
+        return (map, readings)
+    }
+
+    /// Moves a page away and back so Logic resends the current page. False when the plug-in has a
+    /// single page, so nothing can be made fresh.
+    private func freshenPage() async -> Bool {
+        for (away, back) in [("/3/page+", "/3/page-"), ("/3/page-", "/3/page+")] {
+            guard await press(away, onPage: 3, waitingFor: "/3/page#", readOnPage: 3) != nil else { continue }
+            undo.append((3, back, "/3/page#"))
+            guard let mark = await press(back, onPage: 3, waitingFor: "/3/page#", readOnPage: 3) else { return false }
+            undo.append((3, away, "/3/page#"))
+            pageMark = mark
+            return true
+        }
+        return false
     }
 
     /// Moves the surface's plug-in focus until Logic reports, after the move, the plug-in's name.
-    private func focusPlugin(_ pluginID: String) async -> Bool {
+    private func focusPlugin(_ target: OSCPluginTarget) async -> Bool {
         await showPage(3)
-        if let name = await latestText("/3/pluginname"), Self.pluginID(forSurfaceName: name) == pluginID,
+        if let name = await latestText("/3/pluginname"), target.matches(surfaceName: name),
            await isFresh("/3/pluginname", since: operationStart) {
             return true
         }
@@ -372,7 +841,7 @@ actor OSCChannel: Channel {
                 moved += 1
                 undo.append((2, inverse, "/3/pluginname"))
                 if let name = await latestText("/3/pluginname"), await isFresh("/3/pluginname", since: mark),
-                   Self.pluginID(forSurfaceName: name) == pluginID {
+                   target.matches(surfaceName: name) {
                     return true
                 }
             }
@@ -381,7 +850,7 @@ actor OSCChannel: Channel {
                 if let mark { focusMark = mark }
                 undo.removeLast()
                 if let mark, let name = await latestText("/3/pluginname"), await isFresh("/3/pluginname", since: mark),
-                   Self.pluginID(forSurfaceName: name) == pluginID {
+                   target.matches(surfaceName: name) {
                     return true
                 }
             }
@@ -390,33 +859,72 @@ actor OSCChannel: Channel {
     }
 
     /// Finds the one parameter slot named `names` on the focused plug-in. Names are read only from
-    /// messages Logic sent after the last page move, once that page has finished arriving.
-    private func findParameterSlot(names: [String]) async -> Int? {
-        let wanted = Set(names.map(Self.normalizedName))
+    /// messages Logic sent after the last page move, once that page has finished arriving. A map
+    /// learned earlier for this plug-in sends the walk straight to the page; the name is still
+    /// proved there.
+    private func findParameterSlot(names: [String], pluginName: String) async -> PluginParamIndexMap.Location? {
+        let key = PluginParamIndexMap.normalized(Self.unbypassedName(pluginName))
+        pageMark = focusMark
+        if case .found(let hint) = maps[key]?.lookup(names), let current = await latestNumber("/3/page#").map({ Int($0) }),
+           current != hint.page {
+            var now = current
+            for _ in 0..<Self.parameterPageLimit where now != hint.page {
+                let (step, back) = hint.page > now ? ("/3/page+", "/3/page-") : ("/3/page-", "/3/page+")
+                guard let mark = await press(step, onPage: 3, waitingFor: "/3/page#", readOnPage: 3) else { break }
+                undo.append((3, back, "/3/page#"))
+                pageMark = mark
+                now = await latestNumber("/3/page#").map { Int($0) } ?? now
+            }
+            if now == hint.page, let name = await latestText("/3/parname\(hint.slot)"),
+               await isFresh("/3/parname\(hint.slot)", since: pageMark),
+               Set(names.map(PluginParamIndexMap.normalized)).contains(PluginParamIndexMap.normalized(name)) {
+                return hint
+            }
+        }
+        let wanted = Set(names.map(PluginParamIndexMap.normalized))
         // Names are read only after the last focus move: the previous plug-in's names do not count.
-        var pageMark = focusMark
         for _ in 0..<Self.parameterPageLimit {
             guard let current = await latestNumber("/3/page#"), current > 1 else { break }
             guard let mark = await press("/3/page-", onPage: 3, waitingFor: "/3/page#", readOnPage: 3) else { return nil }
             undo.append((3, "/3/page+", "/3/page#"))
             pageMark = mark
         }
-        for index in 0..<Self.parameterPageLimit {
+        var learned = maps[key] ?? PluginParamIndexMap(pluginName: pluginName)
+        var freshened = false
+        var index = 0
+        while index < Self.parameterPageLimit {
             var hits: [Int] = []
             var stale = false
+            var pageNames: [Int: String] = [:]
             for slot in 1...Self.parameterSlotCount {
-                guard let name = await latestText("/3/parname\(slot)"), wanted.contains(Self.normalizedName(name)) else { continue }
-                if await isFresh("/3/parname\(slot)", since: pageMark) { hits.append(slot) } else { stale = true }
+                guard let name = await latestText("/3/parname\(slot)") else { continue }
+                let fresh = await isFresh("/3/parname\(slot)", since: pageMark)
+                if fresh { pageNames[slot] = name }
+                guard wanted.contains(PluginParamIndexMap.normalized(name)) else { continue }
+                if fresh { hits.append(slot) } else { stale = true }
             }
             // A matching name that Logic did not send for this page may be the previous page's.
-            if stale { return nil }
-            if hits.count == 1 { return hits[0] }
+            if stale {
+                guard index == 0, !freshened, await freshenPage() else { return nil }
+                freshened = true
+                continue
+            }
+            let pageNumber = await latestNumber("/3/page#").map { Int($0) } ?? (index + 1)
+            if !pageNames.isEmpty { learned.record(page: pageNumber, names: pageNames) }
+            maps[key] = learned
+            if hits.count == 1 { return .init(page: pageNumber, slot: hits[0]) }
             if hits.count > 1 || index == Self.parameterPageLimit - 1 { return nil }
             guard let mark = await press("/3/page+", onPage: 3, waitingFor: "/3/page#", readOnPage: 3) else { return nil }
             undo.append((3, "/3/page-", "/3/page#"))
             pageMark = mark
+            index += 1
         }
         return nil
+    }
+
+    /// Test seam: the index map learned for a plug-in, by its surface name.
+    func learnedMap(_ pluginName: String) -> PluginParamIndexMap? {
+        maps[PluginParamIndexMap.normalized(Self.unbypassedName(pluginName))]
     }
 
     // MARK: - Insert bypass
@@ -427,6 +935,7 @@ actor OSCChannel: Channel {
               let desired = params["bypassed"].flatMap(Bool.init) else {
             return refuse(operation, "slot 0…11 and a Boolean bypassed are required")
         }
+        if let refusal = await preflight(operation, params, write: false, project: false) { return refusal }
         guard let strip = await host.boundStrip() else {
             return refuse(operation, "the bound Mixer strip's name and inserts could not be read")
         }
@@ -570,28 +1079,64 @@ actor OSCChannel: Channel {
     }
 
     /// The surface's insert at `insert` (0-based physical slot = surface insert `insert + 1`)
-    /// resolves to `pluginID`, and no other insert does.
-    private func insertHolds(pluginID: String, at insert: Int) async -> Bool {
-        guard insert < Self.insertSlotCount else { return false }
+    /// shows `target`, and no other insert does. Returns the name as shown (a bypassed insert
+    /// carries a `*` prefix), or nil.
+    private func insertName(_ target: OSCPluginTarget, at insert: Int) async -> String? {
+        guard insert < Self.insertSlotCount else { return nil }
         await showPage(3)
         var matches: [Int] = []
+        var shown: String?
         for slot in 0..<Self.insertSlotCount {
-            if let name = await latestText("/3/insertname\(slot + 1)"), Self.pluginID(forSurfaceName: name) == pluginID {
+            if let name = await latestText("/3/insertname\(slot + 1)"), target.matches(surfaceName: name) {
                 matches.append(slot)
+                if slot == insert { shown = name }
             }
         }
-        return matches == [insert]
+        return matches == [insert] ? shown : nil
     }
 
-    private func modeAndPathRefusal(_ operation: String, _ params: [String: String]) async -> ChannelResult? {
+    /// Facts every operation proves before it sends anything: one Logic Pro, version 13, and the
+    /// expected project saved and in front. A write also needs the duplicate-applyback mode.
+    private func preflight(_ operation: String, _ params: [String: String], write: Bool,
+                           project: Bool = true) async -> ChannelResult? {
+        let logic = host.logicInstances()
+        guard logic.count > 0 else { return refuse(operation, "Logic Pro is not running") }
+        guard logic.count == 1 else {
+            return refuse(operation, "\(logic.count) Logic Pro processes are running; the surface cannot prove which one it drives")
+        }
+        guard Self.supportsLogicVersion(logic.version) else {
+            return refuse(operation, "Logic Pro \(logic.version ?? "of unknown version") is not 13.x; the surface address map is for Logic 13")
+        }
         // The Accessibility channel reports these refusals in their canonical form.
-        guard params["mode"] == "duplicate_applyback",
-              let expected = params["project_expected_path"], !expected.isEmpty,
-              let observed = await host.frontDocumentPath(),
-              AppleScriptChannel.projectPathsMatch(expected, observed) else {
-            return refuse(operation, "mode or project path not proved for OSC")
+        if write, params["mode"] != "duplicate_applyback" { return refuse(operation, "mode not proved for OSC") }
+        guard project else { return nil }
+        guard let expected = params["project_expected_path"], !expected.isEmpty else {
+            return refuse(operation, "project path not given")
+        }
+        guard let observed = await host.frontDocumentPath(), !observed.isEmpty else {
+            return refuse(operation, "the front project is unsaved or untitled, so it cannot be proved to be \(expected)")
+        }
+        guard AppleScriptChannel.projectPathsMatch(expected, observed) else {
+            return refuse(operation, "the front project is not \(expected) (another window or project is in front)")
         }
         return nil
+    }
+
+    static func supportsLogicVersion(_ version: String?) -> Bool {
+        version?.split(separator: ".").first == "13"
+    }
+
+    /// Logic Pro processes alive in the kernel table, by every known bundle ID.
+    @Sendable static func runningLogicInstances() -> (count: Int, version: String?) {
+        var pids: Set<pid_t> = []
+        for variant in LogicProTarget.knownVariants {
+            for app in NSRunningApplication.runningApplications(withBundleIdentifier: variant.bundleID)
+            where ProcessUtils.pid(app.processIdentifier, runsBundle: variant.bundleID) {
+                pids.insert(app.processIdentifier)
+            }
+        }
+        guard pids.count == 1, let pid = pids.first else { return (pids.count, nil) }
+        return (1, ProcessUtils.logicHostObservation(pid: pid)?.logicVersion)
     }
 
     // MARK: - Closed-loop write
