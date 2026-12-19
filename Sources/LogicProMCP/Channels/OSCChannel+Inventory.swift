@@ -170,13 +170,16 @@ extension OSCChannel {
 
     /// What Logic last sent this surface for transport, the current bank and the selected strip.
     /// nil when the surface is not connected: no stale cache is published as a reading.
-    func echoSnapshot(now: Date = Date()) async -> [String: Any]? {
+    /// Returned as JSON text so it can leave the actor.
+    func echoSnapshot(now: Date = Date()) async -> String? {
         guard (await healthCheck()).available else { return nil }
         var values: [String: OSCEcho] = [:]
         for address in Self.echoAddresses {
             if let echo = await link.latest(address) { values[address] = echo }
         }
-        return Self.echoSnapshot(values, maxAgeMs: host.echoMaxAgeMs, now: now)
+        let snapshot = Self.echoSnapshot(values, maxAgeMs: host.echoMaxAgeMs, now: now)
+        guard let data = try? JSONSerialization.data(withJSONObject: snapshot, options: [.sortedKeys]) else { return nil }
+        return String(data: data, encoding: .utf8)
     }
 
     static let echoAddresses: [String] = {

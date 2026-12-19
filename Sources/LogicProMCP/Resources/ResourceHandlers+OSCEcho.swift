@@ -6,7 +6,8 @@ import Foundation
 extension ResourceHandlers {
     static func oscEcho(router: ChannelRouter) async -> [String: Any]? {
         guard let osc = await router.channel(.osc) as? OSCChannel else { return nil }
-        return await osc.echoSnapshot()
+        guard let text = await osc.echoSnapshot() else { return nil }
+        return (try? JSONSerialization.jsonObject(with: Data(text.utf8))) as? [String: Any]
     }
 
     /// The echo for one strip: the selected strip's block when the surface's selected track is this
