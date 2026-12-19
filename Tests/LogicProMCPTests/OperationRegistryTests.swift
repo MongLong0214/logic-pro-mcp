@@ -803,6 +803,8 @@ struct OperationRegistryTests {
         ("project.apply_session_repair", "apply_session_repair", .mutating, .saga, .readbackRequired),
         ("project.inspect_session", "inspect_session", .readOnly, .medium, .none),
         ("project.cleanup_apply", "cleanup_apply", .mutating, .medium, .readbackRequired),
+        ("project.offline_read", "offline_read", .readOnly, .short, .none),
+        ("project.offline_edit", "offline_edit", .mutating, .long, .readbackRequired),
     ]
 
     /// ADR-003: every operation that declares a confirmation policy, and its
@@ -813,6 +815,7 @@ struct OperationRegistryTests {
         ("logic_project", "save", .l1),
         ("logic_project", "launch", .l1),
         ("logic_project", "cleanup_apply", .l1),
+        ("logic_project", "offline_edit", .l1),
         ("logic_project", "apply_session_repair", .l1),
         ("logic_project", "open", .l2),
         ("logic_project", "save_as", .l2),
@@ -877,7 +880,7 @@ struct OperationRegistryTests {
             .map(\.command))
         #expect(expected == Set([
             "new", "open", "save", "save_as", "close", "bounce", "launch", "quit",
-            "export_run", "export_resume", "cleanup_apply", "apply_session_repair",
+            "export_run", "export_resume", "cleanup_apply", "apply_session_repair", "offline_edit",
         ]))
         #expect(OperationRegistry.mutatingCommands(tool: tool) == expected)
         for entry in Self.projectCommands {
@@ -888,9 +891,9 @@ struct OperationRegistryTests {
 
     @Test("project deadlines exactly match registry short medium and long tiers")
     func projectDeadlineParity() {
-        #expect(Self.projectCommands.filter { $0.deadline == .short }.count == 8)
+        #expect(Self.projectCommands.filter { $0.deadline == .short }.count == 9)
         #expect(Self.projectCommands.filter { $0.deadline == .medium }.count == 6)
-        #expect(Self.projectCommands.filter { $0.deadline == .long }.count == 5)
+        #expect(Self.projectCommands.filter { $0.deadline == .long }.count == 6)
         #expect(Self.projectCommands.filter { $0.deadline == .saga }.map(\.command) == ["apply_session_repair"])
 
         for entry in Self.projectCommands {
