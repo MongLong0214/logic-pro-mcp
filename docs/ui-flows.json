@@ -1,0 +1,6437 @@
+{
+ "schema": 1,
+ "logic": {
+  "version": "13.0",
+  "build": "7801"
+ },
+ "ax_vocabulary": {
+  "roles": [
+   "AXApplication",
+   "AXBrowser",
+   "AXButton",
+   "AXCell",
+   "AXCheckBox",
+   "AXDialog",
+   "AXDisclosureTriangle",
+   "AXFloatingWindow",
+   "AXGroup",
+   "AXHelpTag",
+   "AXLayoutArea",
+   "AXLayoutItem",
+   "AXList",
+   "AXMenu",
+   "AXMenuBar",
+   "AXMenuBarItem",
+   "AXMenuItem",
+   "AXOutline",
+   "AXPopUpButton",
+   "AXPopover",
+   "AXRadioButton",
+   "AXRow",
+   "AXScrollArea",
+   "AXScrollBar",
+   "AXSearchField",
+   "AXSheet",
+   "AXSlider",
+   "AXSplitGroup",
+   "AXStandardWindow",
+   "AXStaticText",
+   "AXSystemDialog",
+   "AXTabGroup",
+   "AXTable",
+   "AXTextField",
+   "AXToolbar",
+   "AXWindow"
+  ],
+  "attributes": [
+   "AXChildren",
+   "AXCloseButton",
+   "AXDescription",
+   "AXDocument",
+   "AXEdited",
+   "AXEnabled",
+   "AXFocused",
+   "AXFocusedWindow",
+   "AXFrontmost",
+   "AXHelp",
+   "AXHorizontalScrollBar",
+   "AXIdentifier",
+   "AXMain",
+   "AXMaxValue",
+   "AXMenuBar",
+   "AXMenuItemCmdChar",
+   "AXMenuItemCmdModifiers",
+   "AXMenuItemMarkChar",
+   "AXMinValue",
+   "AXModal",
+   "AXParent",
+   "AXPosition",
+   "AXRole",
+   "AXRows",
+   "AXSelected",
+   "AXSelectedRows",
+   "AXSheets",
+   "AXSize",
+   "AXSubrole",
+   "AXTitle",
+   "AXValue",
+   "AXValueDescription",
+   "AXVerticalScrollBar",
+   "AXWindows"
+  ],
+  "actions": [
+   "AXConfirm",
+   "AXDecrement",
+   "AXIncrement",
+   "AXPress",
+   "AXRaise",
+   "AXScrollToVisible"
+  ]
+ },
+ "pending_labels": {
+  "alertWindowTitle": {
+   "variants": {
+    "ko-KR": [
+     "경고"
+    ]
+   },
+   "seen_in": "Scripts/score_rebuild/logic.py"
+  },
+  "bounceBitDepth24": {
+   "variants": {
+    "ko-KR": [
+     "24비트"
+    ]
+   },
+   "seen_in": "Scripts/score_rebuild/logic.py"
+  },
+  "bounceBitDepth32Float": {
+   "variants": {
+    "ko-KR": [
+     "32비트 부동소수"
+    ]
+   },
+   "seen_in": "Scripts/score_rebuild/logic.py"
+  },
+  "bounceBurnDestination": {
+   "variants": {
+    "ko-KR": [
+     "CD/DVD에 굽기"
+    ]
+   },
+   "seen_in": "Scripts/score_rebuild/logic.py"
+  },
+  "bounceInterleaved": {
+   "variants": {
+    "ko-KR": [
+     "인터리브"
+    ]
+   },
+   "seen_in": "Scripts/score_rebuild/logic.py"
+  },
+  "closeProjectMenuItem": {
+   "variants": {
+    "ko-KR": [
+     "프로젝트 닫기"
+    ]
+   },
+   "seen_in": "Scripts/score_rebuild/logic.py"
+  },
+  "createMarkerForSelectionMenuItem": {
+   "variants": {
+    "ko-KR": [
+     "리전/마키의 선택 범위에 대한 마커 생성"
+    ]
+   },
+   "seen_in": "Scripts/score_rebuild/locales.py"
+  },
+  "deleteUnusedTracksMenuItem": {
+   "variants": {
+    "ko-KR": [
+     "사용하지 않는 트랙 삭제"
+    ]
+   },
+   "seen_in": "Scripts/score_rebuild/locales.py"
+  },
+  "dontSaveButton": {
+   "variants": {
+    "ko-KR": [
+     "저장하지 않음"
+    ]
+   },
+   "seen_in": "Scripts/score_rebuild/logic.py"
+  },
+  "editDeleteMenuItem": {
+   "variants": {
+    "ko-KR": [
+     "삭제"
+    ]
+   },
+   "seen_in": "Scripts/score_rebuild/locales.py"
+  },
+  "editSelectSubmenu": {
+   "variants": {
+    "ko-KR": [
+     "선택",
+     "선택 항목"
+    ]
+   },
+   "seen_in": "Scripts/score_rebuild/locales.py"
+  },
+  "hideBrowserMenuItem": {
+   "variants": {
+    "ko-KR": [
+     "브라우저 가리기",
+     "브라우저 숨기기"
+    ]
+   },
+   "seen_in": "Scripts/score_rebuild/exchange.py"
+  },
+  "importTempoAlertText": {
+   "variants": {
+    "ko-KR": [
+     "템포 정보도 가져오겠습니까?"
+    ]
+   },
+   "seen_in": "Scripts/score_rebuild/logic.py"
+  },
+  "importTempoButton": {
+   "variants": {
+    "ko-KR": [
+     "템포 가져오기"
+    ]
+   },
+   "seen_in": "Scripts/score_rebuild/logic.py"
+  },
+  "libraryBrowserGroup": {
+   "variants": {
+    "ko-KR": [
+     "브라우저"
+    ]
+   },
+   "seen_in": "Scripts/score_rebuild/exchange.py"
+  },
+  "libraryClearFiltersButton": {
+   "variants": {
+    "ko-KR": [
+     "모든 활성 필터 제거"
+    ]
+   },
+   "seen_in": "Scripts/score_rebuild/exchange.py"
+  },
+  "libraryLinkToSelectionCheckbox": {
+   "variants": {
+    "ko-KR": [
+     "선택 부분에 연결"
+    ]
+   },
+   "seen_in": "Scripts/score_rebuild/exchange.py"
+  },
+  "libraryReplaceInSelectionCheckbox": {
+   "variants": {
+    "ko-KR": [
+     "선택 부분에서 대치"
+    ]
+   },
+   "seen_in": "Scripts/score_rebuild/exchange.py"
+  },
+  "loadInstrumentMenuItem": {
+   "variants": {
+    "ko-KR": [
+     "불러오기…"
+    ]
+   },
+   "seen_in": "Scripts/score_rebuild/exchange.py"
+  },
+  "markerListWindowTitle": {
+   "variants": {
+    "ko-KR": [
+     "마커 목록"
+    ]
+   },
+   "seen_in": "Scripts/score_rebuild/locales.py"
+  },
+  "navigateOtherSubmenu": {
+   "variants": {
+    "ko-KR": [
+     "기타"
+    ]
+   },
+   "seen_in": "Scripts/score_rebuild/locales.py"
+  },
+  "newProjectEmptyTemplateText": {
+   "variants": {
+    "ko-KR": [
+     "비어 있는 프로젝트 생성"
+    ]
+   },
+   "seen_in": "Scripts/score_rebuild/logic.py"
+  },
+  "newTrackDefaultPatchPopup": {
+   "variants": {
+    "ko-KR": [
+     "기본 패치"
+    ]
+   },
+   "seen_in": "Scripts/score_rebuild/logic.py"
+  },
+  "newTrackSoftwareInstrumentPaneSelected": {
+   "variants": {
+    "ko-KR": [
+     "MIDI, 소프트웨어 악기, 선택됨"
+    ]
+   },
+   "seen_in": "Scripts/score_rebuild/logic.py"
+  },
+  "newTrackSoftwareInstrumentRadio": {
+   "variants": {
+    "ko-KR": [
+     "소프트웨어 악기"
+    ]
+   },
+   "seen_in": "Scripts/score_rebuild/logic.py"
+  },
+  "pathBarUsersSegment": {
+   "variants": {
+    "ko-KR": [
+     "사용자"
+    ]
+   },
+   "seen_in": "Scripts/score_rebuild/exchange.py"
+  },
+  "pathChoiceAmbiguityText": {
+   "variants": {
+    "ko-KR": [
+     "다음 파일에 대해 여러 개의 일치 항목이 발견됨"
+    ]
+   },
+   "seen_in": "Scripts/score_rebuild/exchange.py"
+  },
+  "pathChoiceDialogTitle": {
+   "variants": {
+    "ko-KR": [
+     "파일 경로 선택"
+    ]
+   },
+   "seen_in": "Scripts/score_rebuild/exchange.py"
+  },
+  "pluginWindowCloseButton": {
+   "variants": {
+    "ko-KR": [
+     "닫기"
+    ]
+   },
+   "seen_in": "Scripts/score_rebuild/exchange.py"
+  },
+  "selectTracksOfSelectedRegionsMenuItem": {
+   "variants": {
+    "ko-KR": [
+     "선택한 리전/셀/폴더의 트랙 선택",
+     "선택한 리전/폴더의 트랙 선택"
+    ]
+   },
+   "seen_in": "Scripts/score_rebuild/locales.py"
+  },
+  "settingsGeneralMenuItem": {
+   "variants": {
+    "ko-KR": [
+     "일반…"
+    ]
+   },
+   "seen_in": "Scripts/score_rebuild/logic.py"
+  },
+  "settingsKeepCurrentProjectOpen": {
+   "variants": {
+    "ko-KR": [
+     "현재 프로젝트를 계속 열어두기"
+    ]
+   },
+   "seen_in": "Scripts/score_rebuild/logic.py"
+  },
+  "settingsMenuItem": {
+   "variants": {
+    "ko-KR": [
+     "설정"
+    ]
+   },
+   "seen_in": "Scripts/score_rebuild/logic.py"
+  },
+  "settingsProjectHandlingTab": {
+   "variants": {
+    "ko-KR": [
+     "프로젝트 제반"
+    ]
+   },
+   "seen_in": "Scripts/score_rebuild/logic.py"
+  },
+  "settingsWindowTitle": {
+   "variants": {
+    "ko-KR": [
+     "설정"
+    ]
+   },
+   "seen_in": "Scripts/score_rebuild/logic.py"
+  },
+  "showBrowserMenuItem": {
+   "variants": {
+    "ko-KR": [
+     "브라우저 보기"
+    ]
+   },
+   "seen_in": "Scripts/score_rebuild/exchange.py"
+  },
+  "summingStackShortRadio": {
+   "variants": {
+    "ko-KR": [
+     "서밍"
+    ]
+   },
+   "seen_in": "Scripts/score_rebuild/locales.py"
+  },
+  "trackFocusRadio": {
+   "variants": {
+    "ko-KR": [
+     "포커스 있음"
+    ]
+   },
+   "seen_in": "Scripts/score_rebuild/logic.py"
+  },
+  "trackStackDialogTitle": {
+   "variants": {
+    "ko-KR": [
+     "새로운 Track Stack"
+    ]
+   },
+   "seen_in": "Scripts/score_rebuild/locales.py"
+  },
+  "untitledProjectWindowTitlePattern": {
+   "variants": {
+    "ko-KR": [
+     "무제(?: \\d+)? - 트랙"
+    ]
+   },
+   "seen_in": "Scripts/score_rebuild/logic.py"
+  },
+  "volumeFaderSlider": {
+   "variants": {
+    "ko-KR": [
+     "볼륨 페이더"
+    ]
+   },
+   "seen_in": "Scripts/score_rebuild/exchange.py"
+  }
+ },
+ "scopes": {
+  "menu_bar": {
+   "window": null,
+   "steps": [],
+   "snapshot_scope": null,
+   "opened_by": null
+  },
+  "project_window": {
+   "window": {
+    "main": true
+   },
+   "steps": [],
+   "snapshot_scope": "window",
+   "opened_by": null
+  },
+  "track_headers": {
+   "window": {
+    "main": true
+   },
+   "steps": [
+    {
+     "role": "AXGroup",
+     "label": "trackHeadersDescription"
+    }
+   ],
+   "snapshot_scope": "trackHeadersDescription",
+   "opened_by": null
+  },
+  "track_contents": {
+   "window": {
+    "main": true
+   },
+   "steps": [
+    {
+     "role": "AXGroup",
+     "label": "trackContentExplicit"
+    }
+   ],
+   "snapshot_scope": null,
+   "opened_by": null
+  },
+  "control_bar": {
+   "window": {
+    "main": true
+   },
+   "steps": [
+    {
+     "role": "AXGroup",
+     "label": "controlBarGroupLabel"
+    }
+   ],
+   "snapshot_scope": "controlBarGroupLabel",
+   "opened_by": null
+  },
+  "inspector": {
+   "window": {
+    "main": true
+   },
+   "steps": [
+    {
+     "role": "AXGroup",
+     "label": "mixerInspectorContext",
+     "depth": 1
+    }
+   ],
+   "snapshot_scope": null,
+   "opened_by": null
+  },
+  "library": {
+   "window": {
+    "main": true
+   },
+   "steps": [
+    {
+     "role": "AXGroup",
+     "label": "libraryBrowserGroup",
+     "depth": 1
+    }
+   ],
+   "snapshot_scope": null,
+   "opened_by": "menu.view.show_browser"
+  },
+  "new_track_sheet": {
+   "window": {
+    "main": true
+   },
+   "steps": [
+    {
+     "role": "AXSheet",
+     "label": "newTrackSheetDescription",
+     "depth": 1
+    }
+   ],
+   "snapshot_scope": null,
+   "opened_by": null
+  },
+  "settings_window": {
+   "window": {
+    "title_label": "settingsWindowTitle"
+   },
+   "steps": [],
+   "snapshot_scope": null,
+   "opened_by": "menu.settings.general"
+  },
+  "new_project_dialog": {
+   "window": {
+    "identifier": "newProjectDialog"
+   },
+   "steps": [],
+   "snapshot_scope": null,
+   "opened_by": "menu.file.new"
+  },
+  "open_panel": {
+   "window": {
+    "identifier": "open-panel"
+   },
+   "steps": [],
+   "snapshot_scope": null,
+   "opened_by": "menu.file.import_midi"
+  },
+  "save_panel": {
+   "window": {
+    "identifier": "save-panel"
+   },
+   "steps": [],
+   "snapshot_scope": null,
+   "opened_by": "menu.file.save_as"
+  },
+  "bounce_dialog": {
+   "window": {
+    "identifier": "_NS:1217"
+   },
+   "steps": [],
+   "snapshot_scope": null,
+   "opened_by": "menu.file.bounce_project"
+  },
+  "alert_window": {
+   "window": {
+    "title_label": "alertWindowTitle"
+   },
+   "steps": [],
+   "snapshot_scope": null,
+   "opened_by": null
+  },
+  "plugin_window": {
+   "window": {
+    "subrole": "AXDialog"
+   },
+   "steps": [],
+   "snapshot_scope": null,
+   "opened_by": "plugin.open_slot"
+  },
+  "path_choice_dialog": {
+   "window": {
+    "title_label": "pathChoiceDialogTitle"
+   },
+   "steps": [],
+   "snapshot_scope": null,
+   "opened_by": null
+  },
+  "track_stack_dialog": {
+   "window": {
+    "title_label": "trackStackDialogTitle"
+   },
+   "steps": [],
+   "snapshot_scope": null,
+   "opened_by": "menu.track.create_stack"
+  }
+ },
+ "flows": {
+  "automation.set_mode": {
+   "summary": "Routed operation automation.set_mode; the Swift handler is not decomposed into registry paths yet.",
+   "used_by": [
+    "route:automation.set_mode"
+   ],
+   "preconditions": {
+    "frontmost": false,
+    "document_open": true
+   },
+   "find": null,
+   "paths": [
+    {
+     "kind": "mcu",
+     "status": "unmeasured",
+     "evidence": null
+    },
+    {
+     "kind": "midi_key_command",
+     "status": "unmeasured",
+     "evidence": null,
+     "detail": {
+      "cc": 84,
+      "channel": 16,
+      "source": "MIDIKeyCommandsChannel.mappingTable"
+     }
+    },
+    {
+     "kind": "key_command",
+     "status": "unmeasured",
+     "evidence": null
+    }
+   ],
+   "fallback": null,
+   "readback": null
+  },
+  "automation.toggle_view": {
+   "summary": "Routed operation automation.toggle_view; the Swift handler is not decomposed into registry paths yet.",
+   "used_by": [
+    "route:automation.toggle_view"
+   ],
+   "preconditions": {
+    "frontmost": false,
+    "document_open": true
+   },
+   "find": null,
+   "paths": [
+    {
+     "kind": "midi_key_command",
+     "status": "unmeasured",
+     "evidence": null,
+     "detail": {
+      "cc": 85,
+      "channel": 16,
+      "source": "MIDIKeyCommandsChannel.mappingTable"
+     }
+    },
+    {
+     "kind": "key_command",
+     "status": "unmeasured",
+     "evidence": null,
+     "detail": {
+      "shortcut": ".key(0)",
+      "source": "CGEventChannel.keyMap"
+     }
+    }
+   ],
+   "fallback": null,
+   "readback": null
+  },
+  "bounce.cancel": {
+   "summary": "Cancel the bounce dialog.",
+   "used_by": [
+    "pipeline:Session.bounce"
+   ],
+   "preconditions": {
+    "frontmost": true,
+    "document_open": true
+   },
+   "find": {
+    "scope": "bounce_dialog",
+    "steps": [
+     {
+      "role": "AXButton",
+      "label": "cancelButton"
+     }
+    ]
+   },
+   "paths": [
+    {
+     "kind": "ax_action",
+     "action": "AXPress",
+     "status": "unmeasured",
+     "evidence": null
+    }
+   ],
+   "fallback": null,
+   "readback": {
+    "scope_present": {
+     "scope": "bounce_dialog",
+     "present": false
+    }
+   }
+  },
+  "bounce.confirm": {
+   "summary": "OK in the bounce dialog; the save panel follows.",
+   "used_by": [
+    "pipeline:Session.bounce"
+   ],
+   "preconditions": {
+    "frontmost": true,
+    "document_open": true
+   },
+   "find": {
+    "scope": "bounce_dialog",
+    "steps": [
+     {
+      "role": "AXButton",
+      "label": "okButton"
+     }
+    ]
+   },
+   "paths": [
+    {
+     "kind": "ax_action",
+     "action": "AXPress",
+     "status": "unmeasured",
+     "evidence": null
+    }
+   ],
+   "fallback": null,
+   "readback": {
+    "scope_present": {
+     "scope": "bounce_dialog",
+     "present": false
+    }
+   }
+  },
+  "bounce.set_bit_depth": {
+   "summary": "Bounce dialog popup _NS:812 (bit_depth). The identifier is an Interface Builder serial: expect it to move between Logic versions.",
+   "used_by": [
+    "pipeline:Session.configure"
+   ],
+   "preconditions": {
+    "frontmost": true,
+    "document_open": true
+   },
+   "find": {
+    "scope": "bounce_dialog",
+    "steps": [
+     {
+      "role": "AXPopUpButton",
+      "identifier": "_NS:812"
+     }
+    ]
+   },
+   "paths": [
+    {
+     "kind": "ax_set_value",
+     "attribute": "AXValue",
+     "status": "unmeasured",
+     "evidence": null
+    },
+    {
+     "kind": "ax_action",
+     "action": "AXPress",
+     "status": "unmeasured",
+     "evidence": null,
+     "choose": true
+    }
+   ],
+   "fallback": null,
+   "readback": {
+    "attribute": "AXValue",
+    "expect": {
+     "param": "value"
+    }
+   }
+  },
+  "bounce.set_dithering": {
+   "summary": "Bounce dialog popup _NS:746 (dithering). The identifier is an Interface Builder serial: expect it to move between Logic versions.",
+   "used_by": [
+    "pipeline:Session.configure"
+   ],
+   "preconditions": {
+    "frontmost": true,
+    "document_open": true
+   },
+   "find": {
+    "scope": "bounce_dialog",
+    "steps": [
+     {
+      "role": "AXPopUpButton",
+      "identifier": "_NS:746"
+     }
+    ]
+   },
+   "paths": [
+    {
+     "kind": "ax_set_value",
+     "attribute": "AXValue",
+     "status": "unmeasured",
+     "evidence": null
+    },
+    {
+     "kind": "ax_action",
+     "action": "AXPress",
+     "status": "unmeasured",
+     "evidence": null,
+     "choose": true
+    }
+   ],
+   "fallback": null,
+   "readback": {
+    "attribute": "AXValue",
+    "expect": {
+     "param": "value"
+    }
+   }
+  },
+  "bounce.set_end_position": {
+   "summary": "First segment of the bounce end position. The pipeline writes twice the raw value to step one bar; the caller reads the group's AXValue.",
+   "used_by": [
+    "pipeline:Session.advance_end"
+   ],
+   "preconditions": {
+    "frontmost": true,
+    "document_open": true
+   },
+   "find": {
+    "scope": "bounce_dialog",
+    "steps": [
+     {
+      "role": "AXGroup",
+      "index": {
+       "param": "group"
+      },
+      "depth": 1
+     },
+     {
+      "role": "AXSlider",
+      "index": 0,
+      "depth": 1
+     }
+    ]
+   },
+   "paths": [
+    {
+     "kind": "ax_set_value",
+     "attribute": "AXValue",
+     "status": "unmeasured",
+     "evidence": null,
+     "value": {
+      "param": "raw"
+     }
+    }
+   ],
+   "fallback": null,
+   "readback": null
+  },
+  "bounce.set_file_format": {
+   "summary": "Bounce dialog popup _NS:894 (file_format). The identifier is an Interface Builder serial: expect it to move between Logic versions.",
+   "used_by": [
+    "pipeline:Session.configure"
+   ],
+   "preconditions": {
+    "frontmost": true,
+    "document_open": true
+   },
+   "find": {
+    "scope": "bounce_dialog",
+    "steps": [
+     {
+      "role": "AXPopUpButton",
+      "identifier": "_NS:894"
+     }
+    ]
+   },
+   "paths": [
+    {
+     "kind": "ax_set_value",
+     "attribute": "AXValue",
+     "status": "unmeasured",
+     "evidence": null
+    },
+    {
+     "kind": "ax_action",
+     "action": "AXPress",
+     "status": "unmeasured",
+     "evidence": null,
+     "choose": true
+    }
+   ],
+   "fallback": null,
+   "readback": {
+    "attribute": "AXValue",
+    "expect": {
+     "param": "value"
+    }
+   }
+  },
+  "bounce.set_file_type": {
+   "summary": "Bounce dialog popup _NS:773 (file_type). The identifier is an Interface Builder serial: expect it to move between Logic versions.",
+   "used_by": [
+    "pipeline:Session.configure"
+   ],
+   "preconditions": {
+    "frontmost": true,
+    "document_open": true
+   },
+   "find": {
+    "scope": "bounce_dialog",
+    "steps": [
+     {
+      "role": "AXPopUpButton",
+      "identifier": "_NS:773"
+     }
+    ]
+   },
+   "paths": [
+    {
+     "kind": "ax_set_value",
+     "attribute": "AXValue",
+     "status": "unmeasured",
+     "evidence": null
+    },
+    {
+     "kind": "ax_action",
+     "action": "AXPress",
+     "status": "unmeasured",
+     "evidence": null,
+     "choose": true
+    }
+   ],
+   "fallback": null,
+   "readback": {
+    "attribute": "AXValue",
+    "expect": {
+     "param": "value"
+    }
+   }
+  },
+  "bounce.set_mode": {
+   "summary": "Bounce dialog popup _NS:295 (mode). The identifier is an Interface Builder serial: expect it to move between Logic versions.",
+   "used_by": [
+    "pipeline:Session.configure"
+   ],
+   "preconditions": {
+    "frontmost": true,
+    "document_open": true
+   },
+   "find": {
+    "scope": "bounce_dialog",
+    "steps": [
+     {
+      "role": "AXPopUpButton",
+      "identifier": "_NS:295"
+     }
+    ]
+   },
+   "paths": [
+    {
+     "kind": "ax_set_value",
+     "attribute": "AXValue",
+     "status": "unmeasured",
+     "evidence": null
+    },
+    {
+     "kind": "ax_action",
+     "action": "AXPress",
+     "status": "unmeasured",
+     "evidence": null,
+     "choose": true
+    }
+   ],
+   "fallback": null,
+   "readback": {
+    "attribute": "AXValue",
+    "expect": {
+     "param": "value"
+    }
+   }
+  },
+  "bounce.set_normalize": {
+   "summary": "Bounce dialog popup _NS:710 (normalize). The identifier is an Interface Builder serial: expect it to move between Logic versions.",
+   "used_by": [
+    "pipeline:Session.configure"
+   ],
+   "preconditions": {
+    "frontmost": true,
+    "document_open": true
+   },
+   "find": {
+    "scope": "bounce_dialog",
+    "steps": [
+     {
+      "role": "AXPopUpButton",
+      "identifier": "_NS:710"
+     }
+    ]
+   },
+   "paths": [
+    {
+     "kind": "ax_set_value",
+     "attribute": "AXValue",
+     "status": "unmeasured",
+     "evidence": null
+    },
+    {
+     "kind": "ax_action",
+     "action": "AXPress",
+     "status": "unmeasured",
+     "evidence": null,
+     "choose": true
+    }
+   ],
+   "fallback": null,
+   "readback": {
+    "attribute": "AXValue",
+    "expect": {
+     "param": "value"
+    }
+   }
+  },
+  "bounce.set_sample_rate": {
+   "summary": "Bounce dialog popup _NS:837 (sample_rate). The identifier is an Interface Builder serial: expect it to move between Logic versions.",
+   "used_by": [
+    "pipeline:Session.configure"
+   ],
+   "preconditions": {
+    "frontmost": true,
+    "document_open": true
+   },
+   "find": {
+    "scope": "bounce_dialog",
+    "steps": [
+     {
+      "role": "AXPopUpButton",
+      "identifier": "_NS:837"
+     }
+    ]
+   },
+   "paths": [
+    {
+     "kind": "ax_set_value",
+     "attribute": "AXValue",
+     "status": "unmeasured",
+     "evidence": null
+    },
+    {
+     "kind": "ax_action",
+     "action": "AXPress",
+     "status": "unmeasured",
+     "evidence": null,
+     "choose": true
+    }
+   ],
+   "fallback": null,
+   "readback": {
+    "attribute": "AXValue",
+    "expect": {
+     "param": "value"
+    }
+   }
+  },
+  "chord.read": {
+   "summary": "Routed operation chord.read; the Swift handler is not decomposed into registry paths yet.",
+   "used_by": [
+    "route:chord.read"
+   ],
+   "preconditions": {
+    "frontmost": false,
+    "document_open": true
+   },
+   "find": null,
+   "paths": [
+    {
+     "kind": "ax_handler",
+     "status": "unmeasured",
+     "evidence": null
+    }
+   ],
+   "fallback": null,
+   "readback": null
+  },
+  "chord.write": {
+   "summary": "Routed operation chord.write; the Swift handler is not decomposed into registry paths yet.",
+   "used_by": [
+    "route:chord.write"
+   ],
+   "preconditions": {
+    "frontmost": false,
+    "document_open": true
+   },
+   "find": null,
+   "paths": [
+    {
+     "kind": "ax_handler",
+     "status": "unmeasured",
+     "evidence": null
+    }
+   ],
+   "fallback": null,
+   "readback": null
+  },
+  "close.discard_changes": {
+   "summary": "Don't Save in the close alert.",
+   "used_by": [
+    "pipeline:UI.close"
+   ],
+   "preconditions": {
+    "frontmost": true,
+    "document_open": true
+   },
+   "find": {
+    "scope": "alert_window",
+    "steps": [
+     {
+      "role": "AXButton",
+      "label": "dontSaveButton"
+     }
+    ]
+   },
+   "paths": [
+    {
+     "kind": "ax_action",
+     "action": "AXPress",
+     "status": "unmeasured",
+     "evidence": null
+    }
+   ],
+   "fallback": null,
+   "readback": {
+    "scope_present": {
+     "scope": "alert_window",
+     "present": false
+    }
+   }
+  },
+  "edit.bounce_in_place": {
+   "summary": "Routed operation edit.bounce_in_place; the Swift handler is not decomposed into registry paths yet.",
+   "used_by": [
+    "route:edit.bounce_in_place"
+   ],
+   "preconditions": {
+    "frontmost": false,
+    "document_open": true
+   },
+   "find": null,
+   "paths": [
+    {
+     "kind": "midi_key_command",
+     "status": "unmeasured",
+     "evidence": null,
+     "detail": {
+      "cc": 37,
+      "channel": 16,
+      "source": "MIDIKeyCommandsChannel.mappingTable"
+     }
+    },
+    {
+     "kind": "key_command",
+     "status": "unmeasured",
+     "evidence": null,
+     "detail": {
+      "shortcut": ".control(11)",
+      "source": "CGEventChannel.keyMap"
+     }
+    }
+   ],
+   "fallback": null,
+   "readback": null
+  },
+  "edit.copy": {
+   "summary": "Routed operation edit.copy; the Swift handler is not decomposed into registry paths yet.",
+   "used_by": [
+    "route:edit.copy"
+   ],
+   "preconditions": {
+    "frontmost": false,
+    "document_open": true
+   },
+   "find": null,
+   "paths": [
+    {
+     "kind": "midi_key_command",
+     "status": "unmeasured",
+     "evidence": null,
+     "detail": {
+      "cc": 33,
+      "channel": 16,
+      "source": "MIDIKeyCommandsChannel.mappingTable"
+     }
+    },
+    {
+     "kind": "key_command",
+     "status": "unmeasured",
+     "evidence": null,
+     "detail": {
+      "shortcut": ".cmd(8)",
+      "source": "CGEventChannel.keyMap"
+     }
+    }
+   ],
+   "fallback": null,
+   "readback": null
+  },
+  "edit.cut": {
+   "summary": "Routed operation edit.cut; the Swift handler is not decomposed into registry paths yet.",
+   "used_by": [
+    "route:edit.cut"
+   ],
+   "preconditions": {
+    "frontmost": false,
+    "document_open": true
+   },
+   "find": null,
+   "paths": [
+    {
+     "kind": "midi_key_command",
+     "status": "unmeasured",
+     "evidence": null,
+     "detail": {
+      "cc": 32,
+      "channel": 16,
+      "source": "MIDIKeyCommandsChannel.mappingTable"
+     }
+    },
+    {
+     "kind": "key_command",
+     "status": "unmeasured",
+     "evidence": null,
+     "detail": {
+      "shortcut": ".cmd(7)",
+      "source": "CGEventChannel.keyMap"
+     }
+    }
+   ],
+   "fallback": null,
+   "readback": null
+  },
+  "edit.delete": {
+   "summary": "Routed operation edit.delete; the Swift handler is not decomposed into registry paths yet.",
+   "used_by": [
+    "route:edit.delete"
+   ],
+   "preconditions": {
+    "frontmost": false,
+    "document_open": true
+   },
+   "find": null,
+   "paths": [
+    {
+     "kind": "midi_key_command",
+     "status": "unmeasured",
+     "evidence": null,
+     "detail": {
+      "cc": 94,
+      "channel": 16,
+      "source": "MIDIKeyCommandsChannel.mappingTable"
+     }
+    },
+    {
+     "kind": "key_command",
+     "status": "unmeasured",
+     "evidence": null
+    }
+   ],
+   "fallback": null,
+   "readback": null
+  },
+  "edit.duplicate": {
+   "summary": "Routed operation edit.duplicate; the Swift handler is not decomposed into registry paths yet.",
+   "used_by": [
+    "route:edit.duplicate"
+   ],
+   "preconditions": {
+    "frontmost": false,
+    "document_open": true
+   },
+   "find": null,
+   "paths": [
+    {
+     "kind": "ax_handler",
+     "status": "unmeasured",
+     "evidence": null
+    }
+   ],
+   "fallback": null,
+   "readback": null
+  },
+  "edit.join": {
+   "summary": "Routed operation edit.join; the Swift handler is not decomposed into registry paths yet.",
+   "used_by": [
+    "route:edit.join"
+   ],
+   "preconditions": {
+    "frontmost": false,
+    "document_open": true
+   },
+   "find": null,
+   "paths": [
+    {
+     "kind": "midi_key_command",
+     "status": "unmeasured",
+     "evidence": null,
+     "detail": {
+      "cc": 43,
+      "channel": 16,
+      "source": "MIDIKeyCommandsChannel.mappingTable"
+     }
+    },
+    {
+     "kind": "key_command",
+     "status": "unmeasured",
+     "evidence": null,
+     "detail": {
+      "shortcut": ".cmd(38)",
+      "source": "CGEventChannel.keyMap"
+     }
+    }
+   ],
+   "fallback": null,
+   "readback": null
+  },
+  "edit.normalize": {
+   "summary": "Routed operation edit.normalize; the Swift handler is not decomposed into registry paths yet.",
+   "used_by": [
+    "route:edit.normalize"
+   ],
+   "preconditions": {
+    "frontmost": false,
+    "document_open": true
+   },
+   "find": null,
+   "paths": [
+    {
+     "kind": "midi_key_command",
+     "status": "unmeasured",
+     "evidence": null,
+     "detail": {
+      "cc": 96,
+      "channel": 16,
+      "source": "MIDIKeyCommandsChannel.mappingTable"
+     }
+    },
+    {
+     "kind": "key_command",
+     "status": "unmeasured",
+     "evidence": null
+    }
+   ],
+   "fallback": null,
+   "readback": null
+  },
+  "edit.paste": {
+   "summary": "Routed operation edit.paste; the Swift handler is not decomposed into registry paths yet.",
+   "used_by": [
+    "route:edit.paste"
+   ],
+   "preconditions": {
+    "frontmost": false,
+    "document_open": true
+   },
+   "find": null,
+   "paths": [
+    {
+     "kind": "midi_key_command",
+     "status": "unmeasured",
+     "evidence": null,
+     "detail": {
+      "cc": 34,
+      "channel": 16,
+      "source": "MIDIKeyCommandsChannel.mappingTable"
+     }
+    },
+    {
+     "kind": "key_command",
+     "status": "unmeasured",
+     "evidence": null,
+     "detail": {
+      "shortcut": ".cmd(9)",
+      "source": "CGEventChannel.keyMap"
+     }
+    }
+   ],
+   "fallback": null,
+   "readback": null
+  },
+  "edit.quantize": {
+   "summary": "Routed operation edit.quantize; the Swift handler is not decomposed into registry paths yet.",
+   "used_by": [
+    "route:edit.quantize"
+   ],
+   "preconditions": {
+    "frontmost": false,
+    "document_open": true
+   },
+   "find": null,
+   "paths": [
+    {
+     "kind": "ax_handler",
+     "status": "unmeasured",
+     "evidence": null
+    }
+   ],
+   "fallback": null,
+   "readback": null
+  },
+  "edit.redo": {
+   "summary": "Routed operation edit.redo; the Swift handler is not decomposed into registry paths yet.",
+   "used_by": [
+    "route:edit.redo"
+   ],
+   "preconditions": {
+    "frontmost": false,
+    "document_open": true
+   },
+   "find": null,
+   "paths": [
+    {
+     "kind": "ax_handler",
+     "status": "unmeasured",
+     "evidence": null
+    },
+    {
+     "kind": "midi_key_command",
+     "status": "unmeasured",
+     "evidence": null,
+     "detail": {
+      "cc": 31,
+      "channel": 16,
+      "source": "MIDIKeyCommandsChannel.mappingTable"
+     }
+    },
+    {
+     "kind": "key_command",
+     "status": "unmeasured",
+     "evidence": null,
+     "detail": {
+      "shortcut": ".cmdShift(6)",
+      "source": "CGEventChannel.keyMap"
+     }
+    }
+   ],
+   "fallback": null,
+   "readback": null
+  },
+  "edit.select_all": {
+   "summary": "Routed operation edit.select_all; the Swift handler is not decomposed into registry paths yet.",
+   "used_by": [
+    "route:edit.select_all"
+   ],
+   "preconditions": {
+    "frontmost": false,
+    "document_open": true
+   },
+   "find": null,
+   "paths": [
+    {
+     "kind": "midi_key_command",
+     "status": "unmeasured",
+     "evidence": null,
+     "detail": {
+      "cc": 35,
+      "channel": 16,
+      "source": "MIDIKeyCommandsChannel.mappingTable"
+     }
+    },
+    {
+     "kind": "key_command",
+     "status": "unmeasured",
+     "evidence": null,
+     "detail": {
+      "shortcut": ".cmd(0)",
+      "source": "CGEventChannel.keyMap"
+     }
+    }
+   ],
+   "fallback": null,
+   "readback": null
+  },
+  "edit.split": {
+   "summary": "Routed operation edit.split; the Swift handler is not decomposed into registry paths yet.",
+   "used_by": [
+    "route:edit.split"
+   ],
+   "preconditions": {
+    "frontmost": false,
+    "document_open": true
+   },
+   "find": null,
+   "paths": [
+    {
+     "kind": "midi_key_command",
+     "status": "unmeasured",
+     "evidence": null,
+     "detail": {
+      "cc": 95,
+      "channel": 16,
+      "source": "MIDIKeyCommandsChannel.mappingTable"
+     }
+    },
+    {
+     "kind": "key_command",
+     "status": "unmeasured",
+     "evidence": null,
+     "detail": {
+      "shortcut": ".cmd(17)",
+      "source": "CGEventChannel.keyMap"
+     }
+    }
+   ],
+   "fallback": null,
+   "readback": null
+  },
+  "edit.toggle_step_input": {
+   "summary": "Routed operation edit.toggle_step_input; the Swift handler is not decomposed into registry paths yet.",
+   "used_by": [
+    "route:edit.toggle_step_input"
+   ],
+   "preconditions": {
+    "frontmost": false,
+    "document_open": true
+   },
+   "find": null,
+   "paths": [
+    {
+     "kind": "ax_handler",
+     "status": "unmeasured",
+     "evidence": null
+    },
+    {
+     "kind": "midi_key_command",
+     "status": "unmeasured",
+     "evidence": null,
+     "detail": {
+      "cc": 44,
+      "channel": 16,
+      "source": "MIDIKeyCommandsChannel.mappingTable"
+     }
+    },
+    {
+     "kind": "key_command",
+     "status": "unmeasured",
+     "evidence": null
+    }
+   ],
+   "fallback": null,
+   "readback": null
+  },
+  "edit.undo": {
+   "summary": "Routed operation edit.undo; the Swift handler is not decomposed into registry paths yet.",
+   "used_by": [
+    "route:edit.undo"
+   ],
+   "preconditions": {
+    "frontmost": false,
+    "document_open": true
+   },
+   "find": null,
+   "paths": [
+    {
+     "kind": "ax_handler",
+     "status": "unmeasured",
+     "evidence": null
+    },
+    {
+     "kind": "midi_key_command",
+     "status": "unmeasured",
+     "evidence": null,
+     "detail": {
+      "cc": 30,
+      "channel": 16,
+      "source": "MIDIKeyCommandsChannel.mappingTable"
+     }
+    },
+    {
+     "kind": "key_command",
+     "status": "unmeasured",
+     "evidence": null,
+     "detail": {
+      "shortcut": ".cmd(6)",
+      "source": "CGEventChannel.keyMap"
+     }
+    }
+   ],
+   "fallback": null,
+   "readback": null
+  },
+  "import.confirm_tempo_alert": {
+   "summary": "Import Tempo in the alert importTempoAlertText raises.",
+   "used_by": [
+    "pipeline:UI.create"
+   ],
+   "preconditions": {
+    "frontmost": true,
+    "document_open": true
+   },
+   "find": {
+    "scope": "alert_window",
+    "steps": [
+     {
+      "role": "AXButton",
+      "label": "importTempoButton"
+     }
+    ]
+   },
+   "paths": [
+    {
+     "kind": "ax_action",
+     "action": "AXPress",
+     "status": "unmeasured",
+     "evidence": null
+    }
+   ],
+   "fallback": null,
+   "readback": {
+    "scope_present": {
+     "scope": "alert_window",
+     "present": false
+    }
+   }
+  },
+  "inspector.set_volume": {
+   "summary": "Volume fader of an inspector strip (0 channel, 1 output), raw AXValue.",
+   "used_by": [
+    "pipeline:exchange.level"
+   ],
+   "preconditions": {
+    "frontmost": true,
+    "document_open": true
+   },
+   "find": {
+    "scope": "inspector",
+    "steps": [
+     {
+      "role": "AXSlider",
+      "label": "volumeFaderSlider",
+      "index": {
+       "param": "strip"
+      }
+     }
+    ]
+   },
+   "paths": [
+    {
+     "kind": "ax_set_value",
+     "attribute": "AXValue",
+     "status": "unmeasured",
+     "evidence": null
+    }
+   ],
+   "fallback": null,
+   "readback": {
+    "attribute": "AXValue",
+    "expect": {
+     "param": "value"
+    }
+   }
+  },
+  "library.clear_filters": {
+   "summary": "Remove all active Library filters.",
+   "used_by": [
+    "pipeline:exchange.reset"
+   ],
+   "preconditions": {
+    "frontmost": true,
+    "document_open": true
+   },
+   "find": {
+    "scope": "library",
+    "steps": [
+     {
+      "role": "AXButton",
+      "label": "libraryClearFiltersButton"
+     }
+    ]
+   },
+   "paths": [
+    {
+     "kind": "ax_action",
+     "action": "AXPress",
+     "status": "unmeasured",
+     "evidence": null
+    }
+   ],
+   "fallback": null,
+   "readback": null
+  },
+  "library.confirm_search": {
+   "summary": "Commit the search field (AXConfirm).",
+   "used_by": [
+    "pipeline:exchange.search"
+   ],
+   "preconditions": {
+    "frontmost": true,
+    "document_open": true
+   },
+   "find": {
+    "scope": "library",
+    "steps": [
+     {
+      "role": "AXTextField",
+      "subrole": "AXSearchField"
+     }
+    ]
+   },
+   "paths": [
+    {
+     "kind": "ax_action",
+     "action": "AXConfirm",
+     "status": "unmeasured",
+     "evidence": null
+    }
+   ],
+   "fallback": null,
+   "readback": null
+  },
+  "library.list": {
+   "summary": "Routed operation library.list; the Swift handler is not decomposed into registry paths yet.",
+   "used_by": [
+    "route:library.list"
+   ],
+   "preconditions": {
+    "frontmost": false,
+    "document_open": true
+   },
+   "find": null,
+   "paths": [
+    {
+     "kind": "ax_handler",
+     "status": "unmeasured",
+     "evidence": null
+    }
+   ],
+   "fallback": null,
+   "readback": null
+  },
+  "library.resolve_path": {
+   "summary": "Routed operation library.resolve_path; the Swift handler is not decomposed into registry paths yet.",
+   "used_by": [
+    "route:library.resolve_path"
+   ],
+   "preconditions": {
+    "frontmost": false,
+    "document_open": true
+   },
+   "find": null,
+   "paths": [
+    {
+     "kind": "ax_handler",
+     "status": "unmeasured",
+     "evidence": null
+    }
+   ],
+   "fallback": null,
+   "readback": null
+  },
+  "library.scan_all": {
+   "summary": "Routed operation library.scan_all; the Swift handler is not decomposed into registry paths yet.",
+   "used_by": [
+    "route:library.scan_all"
+   ],
+   "preconditions": {
+    "frontmost": false,
+    "document_open": true
+   },
+   "find": null,
+   "paths": [
+    {
+     "kind": "ax_handler",
+     "status": "unmeasured",
+     "evidence": null
+    }
+   ],
+   "fallback": null,
+   "readback": null
+  },
+  "library.select_row": {
+   "summary": "Select a Library result row by writing AXSelected.",
+   "used_by": [
+    "pipeline:exchange.choose"
+   ],
+   "preconditions": {
+    "frontmost": true,
+    "document_open": true
+   },
+   "find": {
+    "scope": "library",
+    "steps": [
+     {
+      "role": "AXRow",
+      "index": {
+       "param": "row"
+      }
+     }
+    ]
+   },
+   "paths": [
+    {
+     "kind": "ax_set_value",
+     "attribute": "AXSelected",
+     "status": "unmeasured",
+     "evidence": null,
+     "value": true
+    }
+   ],
+   "fallback": null,
+   "readback": {
+    "attribute": "AXSelected",
+    "expect": true
+   }
+  },
+  "library.set_search": {
+   "summary": "Library search field text.",
+   "used_by": [
+    "pipeline:exchange.search"
+   ],
+   "preconditions": {
+    "frontmost": true,
+    "document_open": true
+   },
+   "find": {
+    "scope": "library",
+    "steps": [
+     {
+      "role": "AXTextField",
+      "subrole": "AXSearchField"
+     }
+    ]
+   },
+   "paths": [
+    {
+     "kind": "ax_set_value",
+     "attribute": "AXValue",
+     "status": "unmeasured",
+     "evidence": null
+    }
+   ],
+   "fallback": null,
+   "readback": {
+    "attribute": "AXValue",
+    "expect": {
+     "param": "text"
+    }
+   }
+  },
+  "limiter.set_param": {
+   "summary": "A Limiter parameter, as a slider of the open plug-in window. Selector unconfirmed: the pipeline code that drives it was not in the input this seed was read from.",
+   "used_by": [
+    "pipeline:unlocated"
+   ],
+   "preconditions": {
+    "frontmost": true,
+    "document_open": true
+   },
+   "find": {
+    "scope": "plugin_window",
+    "steps": [
+     {
+      "role": "AXSlider",
+      "name": {
+       "param": "parameter"
+      }
+     }
+    ]
+   },
+   "paths": [
+    {
+     "kind": "osc",
+     "status": "unmeasured",
+     "evidence": null,
+     "note": "OSC control surface, PR #1911; not on main"
+    },
+    {
+     "kind": "ax_set_value",
+     "attribute": "AXValue",
+     "status": "unmeasured",
+     "evidence": null
+    }
+   ],
+   "fallback": null,
+   "readback": {
+    "attribute": "AXValue",
+    "expect": {
+     "param": "value"
+    }
+   }
+  },
+  "menu.edit.delete": {
+   "summary": "Edit > Delete.",
+   "used_by": [
+    "pipeline:locales.remove"
+   ],
+   "preconditions": {
+    "frontmost": true,
+    "document_open": true
+   },
+   "find": {
+    "scope": "menu_bar",
+    "menu": [
+     "editMenuBar",
+     "editDeleteMenuItem"
+    ]
+   },
+   "paths": [
+    {
+     "kind": "ax_action",
+     "action": "AXPress",
+     "status": "unmeasured",
+     "evidence": null
+    }
+   ],
+   "fallback": null,
+   "readback": null
+  },
+  "menu.edit.select_tracks_of_selected_regions": {
+   "summary": "Edit > Select > Select Tracks of Selected Regions.",
+   "used_by": [
+    "pipeline:locales.select"
+   ],
+   "preconditions": {
+    "frontmost": true,
+    "document_open": true
+   },
+   "find": {
+    "scope": "menu_bar",
+    "menu": [
+     "editMenuBar",
+     "editSelectSubmenu",
+     "selectTracksOfSelectedRegionsMenuItem"
+    ]
+   },
+   "paths": [
+    {
+     "kind": "ax_action",
+     "action": "AXPress",
+     "status": "unmeasured",
+     "evidence": null
+    }
+   ],
+   "fallback": null,
+   "readback": null
+  },
+  "menu.file.bounce_project": {
+   "summary": "File > Bounce > Project or Section…",
+   "used_by": [
+    "pipeline:Session.render_dialog"
+   ],
+   "preconditions": {
+    "frontmost": true,
+    "document_open": true
+   },
+   "find": {
+    "scope": "menu_bar",
+    "menu": [
+     "fileMenuBar",
+     "bounceMenuItem",
+     "projectOrSectionMenuItem"
+    ]
+   },
+   "paths": [
+    {
+     "kind": "ax_action",
+     "action": "AXPress",
+     "status": "unmeasured",
+     "evidence": null
+    }
+   ],
+   "fallback": null,
+   "readback": {
+    "scope_present": {
+     "scope": "bounce_dialog",
+     "present": true
+    }
+   }
+  },
+  "menu.file.close_project": {
+   "summary": "File > Close Project. A dirty project answers with the alert close.discard_changes handles.",
+   "used_by": [
+    "pipeline:UI.close"
+   ],
+   "preconditions": {
+    "frontmost": true,
+    "document_open": true
+   },
+   "find": {
+    "scope": "menu_bar",
+    "menu": [
+     "fileMenuBar",
+     "closeProjectMenuItem"
+    ]
+   },
+   "paths": [
+    {
+     "kind": "ax_action",
+     "action": "AXPress",
+     "status": "unmeasured",
+     "evidence": null
+    }
+   ],
+   "fallback": null,
+   "readback": null
+  },
+  "menu.file.export_all_midi": {
+   "summary": "File > Export > All MIDI Tracks as MIDI File…",
+   "used_by": [
+    "pipeline:Session.export"
+   ],
+   "preconditions": {
+    "frontmost": true,
+    "document_open": true
+   },
+   "find": {
+    "scope": "menu_bar",
+    "menu": [
+     "fileMenuBar",
+     "exportMenuItem",
+     "allMIDITracksAsMIDIFileMenuItem"
+    ]
+   },
+   "paths": [
+    {
+     "kind": "ax_action",
+     "action": "AXPress",
+     "status": "unmeasured",
+     "evidence": null
+    }
+   ],
+   "fallback": null,
+   "readback": {
+    "scope_present": {
+     "scope": "save_panel",
+     "present": true
+    }
+   }
+  },
+  "menu.file.import_midi": {
+   "summary": "File > Import > MIDI File…",
+   "used_by": [
+    "pipeline:UI.create"
+   ],
+   "preconditions": {
+    "frontmost": true,
+    "document_open": true
+   },
+   "find": {
+    "scope": "menu_bar",
+    "menu": [
+     "fileMenuBar",
+     "importMenuItem",
+     "midiFileMenuItem"
+    ]
+   },
+   "paths": [
+    {
+     "kind": "ax_action",
+     "action": "AXPress",
+     "status": "unmeasured",
+     "evidence": null
+    }
+   ],
+   "fallback": null,
+   "readback": {
+    "scope_present": {
+     "scope": "open_panel",
+     "present": true
+    }
+   }
+  },
+  "menu.file.new": {
+   "summary": "File > New. Opens the template chooser or, with it skipped, the New Tracks sheet; the caller waits for either.",
+   "used_by": [
+    "pipeline:UI.create"
+   ],
+   "preconditions": {
+    "frontmost": true,
+    "document_open": false
+   },
+   "find": {
+    "scope": "menu_bar",
+    "menu": [
+     "fileMenuBar",
+     "newProjectMenuItem"
+    ]
+   },
+   "paths": [
+    {
+     "kind": "ax_action",
+     "action": "AXPress",
+     "status": "unmeasured",
+     "evidence": null
+    }
+   ],
+   "fallback": null,
+   "readback": null
+  },
+  "menu.file.save_as": {
+   "summary": "File > Save As…",
+   "used_by": [
+    "pipeline:UI.save_as"
+   ],
+   "preconditions": {
+    "frontmost": true,
+    "document_open": true
+   },
+   "find": {
+    "scope": "menu_bar",
+    "menu": [
+     "fileMenuBar",
+     "saveAsMenuItem"
+    ]
+   },
+   "paths": [
+    {
+     "kind": "ax_action",
+     "action": "AXPress",
+     "status": "unmeasured",
+     "evidence": null
+    }
+   ],
+   "fallback": null,
+   "readback": {
+    "scope_present": {
+     "scope": "save_panel",
+     "present": true
+    }
+   }
+  },
+  "menu.navigate.create_marker_for_selection": {
+   "summary": "Navigate > Other > Create Marker for Selected Regions.",
+   "used_by": [
+    "pipeline:locales.mark"
+   ],
+   "preconditions": {
+    "frontmost": true,
+    "document_open": true
+   },
+   "find": {
+    "scope": "menu_bar",
+    "menu": [
+     "navigateMenuBar",
+     "navigateOtherSubmenu",
+     "createMarkerForSelectionMenuItem"
+    ]
+   },
+   "paths": [
+    {
+     "kind": "ax_action",
+     "action": "AXPress",
+     "status": "unmeasured",
+     "evidence": null
+    }
+   ],
+   "fallback": null,
+   "readback": null
+  },
+  "menu.navigate.open_marker_list": {
+   "summary": "Navigate > Open Marker List.",
+   "used_by": [
+    "pipeline:locales.markers"
+   ],
+   "preconditions": {
+    "frontmost": true,
+    "document_open": true
+   },
+   "find": {
+    "scope": "menu_bar",
+    "menu": [
+     "navigateMenuBar",
+     "openMarkerListMenuItem"
+    ]
+   },
+   "paths": [
+    {
+     "kind": "ax_action",
+     "action": "AXPress",
+     "status": "unmeasured",
+     "evidence": null
+    }
+   ],
+   "fallback": null,
+   "readback": null
+  },
+  "menu.settings.general": {
+   "summary": "Logic Pro > Settings > General…",
+   "used_by": [
+    "pipeline:UI.settings"
+   ],
+   "preconditions": {
+    "frontmost": true,
+    "document_open": false
+   },
+   "find": {
+    "scope": "menu_bar",
+    "menu": [
+     "applicationMenuBarItem",
+     "settingsMenuItem",
+     "settingsGeneralMenuItem"
+    ]
+   },
+   "paths": [
+    {
+     "kind": "ax_action",
+     "action": "AXPress",
+     "status": "unmeasured",
+     "evidence": null
+    }
+   ],
+   "fallback": null,
+   "readback": {
+    "scope_present": {
+     "scope": "settings_window",
+     "present": true
+    }
+   }
+  },
+  "menu.track.create_stack": {
+   "summary": "Track > Create Track Stack…",
+   "used_by": [
+    "pipeline:locales.stack"
+   ],
+   "preconditions": {
+    "frontmost": true,
+    "document_open": true
+   },
+   "find": {
+    "scope": "menu_bar",
+    "menu": [
+     "trackMenuBar",
+     "createTrackStackMenuItem"
+    ]
+   },
+   "paths": [
+    {
+     "kind": "ax_action",
+     "action": "AXPress",
+     "status": "unmeasured",
+     "evidence": null
+    }
+   ],
+   "fallback": null,
+   "readback": {
+    "scope_present": {
+     "scope": "track_stack_dialog",
+     "present": true
+    }
+   }
+  },
+  "menu.track.delete_unused": {
+   "summary": "Track > Delete Unused Tracks.",
+   "used_by": [
+    "pipeline:locales.prune"
+   ],
+   "preconditions": {
+    "frontmost": true,
+    "document_open": true
+   },
+   "find": {
+    "scope": "menu_bar",
+    "menu": [
+     "trackMenuBar",
+     "deleteUnusedTracksMenuItem"
+    ]
+   },
+   "paths": [
+    {
+     "kind": "ax_action",
+     "action": "AXPress",
+     "status": "unmeasured",
+     "evidence": null
+    }
+   ],
+   "fallback": null,
+   "readback": null
+  },
+  "menu.track.rename": {
+   "summary": "Track > Rename Track.",
+   "used_by": [
+    "pipeline:locales.rename"
+   ],
+   "preconditions": {
+    "frontmost": true,
+    "document_open": true
+   },
+   "find": {
+    "scope": "menu_bar",
+    "menu": [
+     "trackMenuBar",
+     "renameTrackMenuItem"
+    ]
+   },
+   "paths": [
+    {
+     "kind": "ax_action",
+     "action": "AXPress",
+     "status": "unmeasured",
+     "evidence": null
+    }
+   ],
+   "fallback": null,
+   "readback": null
+  },
+  "menu.view.hide_browser": {
+   "summary": "View > Hide Browser.",
+   "used_by": [
+    "pipeline:exchange.browser"
+   ],
+   "preconditions": {
+    "frontmost": true,
+    "document_open": true
+   },
+   "find": {
+    "scope": "menu_bar",
+    "menu": [
+     "viewMenuBar",
+     "hideBrowserMenuItem"
+    ]
+   },
+   "paths": [
+    {
+     "kind": "ax_action",
+     "action": "AXPress",
+     "status": "unmeasured",
+     "evidence": null
+    }
+   ],
+   "fallback": null,
+   "readback": {
+    "scope_present": {
+     "scope": "library",
+     "present": false
+    }
+   }
+  },
+  "menu.view.show_browser": {
+   "summary": "View > Show Browser (the Library pane).",
+   "used_by": [
+    "pipeline:exchange.browser"
+   ],
+   "preconditions": {
+    "frontmost": true,
+    "document_open": true
+   },
+   "find": {
+    "scope": "menu_bar",
+    "menu": [
+     "viewMenuBar",
+     "showBrowserMenuItem"
+    ]
+   },
+   "paths": [
+    {
+     "kind": "ax_action",
+     "action": "AXPress",
+     "status": "unmeasured",
+     "evidence": null
+    }
+   ],
+   "fallback": null,
+   "readback": {
+    "scope_present": {
+     "scope": "library",
+     "present": true
+    }
+   }
+  },
+  "midi.import_file": {
+   "summary": "Routed operation midi.import_file; the Swift handler is not decomposed into registry paths yet.",
+   "used_by": [
+    "route:midi.import_file"
+   ],
+   "preconditions": {
+    "frontmost": false,
+    "document_open": true
+   },
+   "find": null,
+   "paths": [
+    {
+     "kind": "ax_handler",
+     "status": "unmeasured",
+     "evidence": null
+    }
+   ],
+   "fallback": null,
+   "readback": null
+  },
+  "midi.play_sequence.keycmd": {
+   "summary": "Routed operation midi.play_sequence.keycmd; the Swift handler is not decomposed into registry paths yet.",
+   "used_by": [
+    "route:midi.play_sequence.keycmd"
+   ],
+   "preconditions": {
+    "frontmost": false,
+    "document_open": true
+   },
+   "find": null,
+   "paths": [
+    {
+     "kind": "midi_key_command",
+     "status": "unmeasured",
+     "evidence": null
+    }
+   ],
+   "fallback": null,
+   "readback": null
+  },
+  "midi.send_aftertouch.keycmd": {
+   "summary": "Routed operation midi.send_aftertouch.keycmd; the Swift handler is not decomposed into registry paths yet.",
+   "used_by": [
+    "route:midi.send_aftertouch.keycmd"
+   ],
+   "preconditions": {
+    "frontmost": false,
+    "document_open": true
+   },
+   "find": null,
+   "paths": [
+    {
+     "kind": "midi_key_command",
+     "status": "unmeasured",
+     "evidence": null
+    }
+   ],
+   "fallback": null,
+   "readback": null
+  },
+  "midi.send_cc.keycmd": {
+   "summary": "Routed operation midi.send_cc.keycmd; the Swift handler is not decomposed into registry paths yet.",
+   "used_by": [
+    "route:midi.send_cc.keycmd"
+   ],
+   "preconditions": {
+    "frontmost": false,
+    "document_open": true
+   },
+   "find": null,
+   "paths": [
+    {
+     "kind": "midi_key_command",
+     "status": "unmeasured",
+     "evidence": null
+    }
+   ],
+   "fallback": null,
+   "readback": null
+  },
+  "midi.send_chord.keycmd": {
+   "summary": "Routed operation midi.send_chord.keycmd; the Swift handler is not decomposed into registry paths yet.",
+   "used_by": [
+    "route:midi.send_chord.keycmd"
+   ],
+   "preconditions": {
+    "frontmost": false,
+    "document_open": true
+   },
+   "find": null,
+   "paths": [
+    {
+     "kind": "midi_key_command",
+     "status": "unmeasured",
+     "evidence": null
+    }
+   ],
+   "fallback": null,
+   "readback": null
+  },
+  "midi.send_note.keycmd": {
+   "summary": "Routed operation midi.send_note.keycmd; the Swift handler is not decomposed into registry paths yet.",
+   "used_by": [
+    "route:midi.send_note.keycmd"
+   ],
+   "preconditions": {
+    "frontmost": false,
+    "document_open": true
+   },
+   "find": null,
+   "paths": [
+    {
+     "kind": "midi_key_command",
+     "status": "unmeasured",
+     "evidence": null
+    }
+   ],
+   "fallback": null,
+   "readback": null
+  },
+  "midi.send_pitch_bend.keycmd": {
+   "summary": "Routed operation midi.send_pitch_bend.keycmd; the Swift handler is not decomposed into registry paths yet.",
+   "used_by": [
+    "route:midi.send_pitch_bend.keycmd"
+   ],
+   "preconditions": {
+    "frontmost": false,
+    "document_open": true
+   },
+   "find": null,
+   "paths": [
+    {
+     "kind": "midi_key_command",
+     "status": "unmeasured",
+     "evidence": null
+    }
+   ],
+   "fallback": null,
+   "readback": null
+  },
+  "midi.send_program_change.keycmd": {
+   "summary": "Routed operation midi.send_program_change.keycmd; the Swift handler is not decomposed into registry paths yet.",
+   "used_by": [
+    "route:midi.send_program_change.keycmd"
+   ],
+   "preconditions": {
+    "frontmost": false,
+    "document_open": true
+   },
+   "find": null,
+   "paths": [
+    {
+     "kind": "midi_key_command",
+     "status": "unmeasured",
+     "evidence": null
+    }
+   ],
+   "fallback": null,
+   "readback": null
+  },
+  "mixer.bank": {
+   "summary": "Routed operation mixer.bank; the Swift handler is not decomposed into registry paths yet.",
+   "used_by": [
+    "route:mixer.bank"
+   ],
+   "preconditions": {
+    "frontmost": false,
+    "document_open": true
+   },
+   "find": null,
+   "paths": [
+    {
+     "kind": "mcu",
+     "status": "unmeasured",
+     "evidence": null
+    }
+   ],
+   "fallback": null,
+   "readback": null
+  },
+  "mixer.get_channel_strip": {
+   "summary": "Routed operation mixer.get_channel_strip; the Swift handler is not decomposed into registry paths yet.",
+   "used_by": [
+    "route:mixer.get_channel_strip"
+   ],
+   "preconditions": {
+    "frontmost": false,
+    "document_open": true
+   },
+   "find": null,
+   "paths": [
+    {
+     "kind": "mcu",
+     "status": "unmeasured",
+     "evidence": null
+    },
+    {
+     "kind": "ax_handler",
+     "status": "unmeasured",
+     "evidence": null
+    }
+   ],
+   "fallback": null,
+   "readback": null
+  },
+  "mixer.get_input_bus_verified": {
+   "summary": "Routed operation mixer.get_input_bus_verified; the Swift handler is not decomposed into registry paths yet.",
+   "used_by": [
+    "route:mixer.get_input_bus_verified"
+   ],
+   "preconditions": {
+    "frontmost": false,
+    "document_open": true
+   },
+   "find": null,
+   "paths": [
+    {
+     "kind": "ax_handler",
+     "status": "unmeasured",
+     "evidence": null
+    }
+   ],
+   "fallback": null,
+   "readback": null
+  },
+  "mixer.get_output_verified": {
+   "summary": "Routed operation mixer.get_output_verified; the Swift handler is not decomposed into registry paths yet.",
+   "used_by": [
+    "route:mixer.get_output_verified"
+   ],
+   "preconditions": {
+    "frontmost": false,
+    "document_open": true
+   },
+   "find": null,
+   "paths": [
+    {
+     "kind": "ax_handler",
+     "status": "unmeasured",
+     "evidence": null
+    }
+   ],
+   "fallback": null,
+   "readback": null
+  },
+  "mixer.get_send_bypass_verified": {
+   "summary": "Routed operation mixer.get_send_bypass_verified; the Swift handler is not decomposed into registry paths yet.",
+   "used_by": [
+    "route:mixer.get_send_bypass_verified"
+   ],
+   "preconditions": {
+    "frontmost": false,
+    "document_open": true
+   },
+   "find": null,
+   "paths": [
+    {
+     "kind": "ax_handler",
+     "status": "unmeasured",
+     "evidence": null
+    }
+   ],
+   "fallback": null,
+   "readback": null
+  },
+  "mixer.get_send_destination_verified": {
+   "summary": "Routed operation mixer.get_send_destination_verified; the Swift handler is not decomposed into registry paths yet.",
+   "used_by": [
+    "route:mixer.get_send_destination_verified"
+   ],
+   "preconditions": {
+    "frontmost": false,
+    "document_open": true
+   },
+   "find": null,
+   "paths": [
+    {
+     "kind": "ax_handler",
+     "status": "unmeasured",
+     "evidence": null
+    }
+   ],
+   "fallback": null,
+   "readback": null
+  },
+  "mixer.get_state": {
+   "summary": "Routed operation mixer.get_state; the Swift handler is not decomposed into registry paths yet.",
+   "used_by": [
+    "route:mixer.get_state"
+   ],
+   "preconditions": {
+    "frontmost": false,
+    "document_open": true
+   },
+   "find": null,
+   "paths": [
+    {
+     "kind": "mcu",
+     "status": "unmeasured",
+     "evidence": null
+    },
+    {
+     "kind": "ax_handler",
+     "status": "unmeasured",
+     "evidence": null
+    }
+   ],
+   "fallback": null,
+   "readback": null
+  },
+  "mixer.set_input_bus_verified": {
+   "summary": "Routed operation mixer.set_input_bus_verified; the Swift handler is not decomposed into registry paths yet.",
+   "used_by": [
+    "route:mixer.set_input_bus_verified"
+   ],
+   "preconditions": {
+    "frontmost": false,
+    "document_open": true
+   },
+   "find": null,
+   "paths": [
+    {
+     "kind": "ax_handler",
+     "status": "unmeasured",
+     "evidence": null
+    }
+   ],
+   "fallback": null,
+   "readback": null
+  },
+  "mixer.set_master_volume": {
+   "summary": "Routed operation mixer.set_master_volume; the Swift handler is not decomposed into registry paths yet.",
+   "used_by": [
+    "route:mixer.set_master_volume"
+   ],
+   "preconditions": {
+    "frontmost": false,
+    "document_open": true
+   },
+   "find": null,
+   "paths": [
+    {
+     "kind": "mcu",
+     "status": "unmeasured",
+     "evidence": null
+    }
+   ],
+   "fallback": null,
+   "readback": null
+  },
+  "mixer.set_output_verified": {
+   "summary": "Routed operation mixer.set_output_verified; the Swift handler is not decomposed into registry paths yet.",
+   "used_by": [
+    "route:mixer.set_output_verified"
+   ],
+   "preconditions": {
+    "frontmost": false,
+    "document_open": true
+   },
+   "find": null,
+   "paths": [
+    {
+     "kind": "ax_handler",
+     "status": "unmeasured",
+     "evidence": null
+    }
+   ],
+   "fallback": null,
+   "readback": null
+  },
+  "mixer.set_pan": {
+   "summary": "Routed operation mixer.set_pan; the Swift handler is not decomposed into registry paths yet.",
+   "atlas_selector": "trackHeaderPanControl",
+   "used_by": [
+    "route:mixer.set_pan"
+   ],
+   "preconditions": {
+    "frontmost": false,
+    "document_open": true
+   },
+   "find": null,
+   "paths": [
+    {
+     "kind": "ax_handler",
+     "status": "unmeasured",
+     "evidence": null
+    }
+   ],
+   "fallback": null,
+   "readback": null
+  },
+  "mixer.set_send": {
+   "summary": "Routed operation mixer.set_send; the Swift handler is not decomposed into registry paths yet.",
+   "used_by": [
+    "route:mixer.set_send"
+   ],
+   "preconditions": {
+    "frontmost": false,
+    "document_open": true
+   },
+   "find": null,
+   "paths": [
+    {
+     "kind": "mcu",
+     "status": "unmeasured",
+     "evidence": null
+    }
+   ],
+   "fallback": null,
+   "readback": null
+  },
+  "mixer.set_send_bypass_verified": {
+   "summary": "Routed operation mixer.set_send_bypass_verified; the Swift handler is not decomposed into registry paths yet.",
+   "used_by": [
+    "route:mixer.set_send_bypass_verified"
+   ],
+   "preconditions": {
+    "frontmost": false,
+    "document_open": true
+   },
+   "find": null,
+   "paths": [
+    {
+     "kind": "ax_handler",
+     "status": "unmeasured",
+     "evidence": null
+    }
+   ],
+   "fallback": null,
+   "readback": null
+  },
+  "mixer.set_send_level_verified": {
+   "summary": "Routed operation mixer.set_send_level_verified; the Swift handler is not decomposed into registry paths yet.",
+   "used_by": [
+    "route:mixer.set_send_level_verified"
+   ],
+   "preconditions": {
+    "frontmost": false,
+    "document_open": true
+   },
+   "find": null,
+   "paths": [
+    {
+     "kind": "ax_handler",
+     "status": "unmeasured",
+     "evidence": null
+    }
+   ],
+   "fallback": null,
+   "readback": null
+  },
+  "mixer.set_send_mode_verified": {
+   "summary": "Routed operation mixer.set_send_mode_verified; the Swift handler is not decomposed into registry paths yet.",
+   "used_by": [
+    "route:mixer.set_send_mode_verified"
+   ],
+   "preconditions": {
+    "frontmost": false,
+    "document_open": true
+   },
+   "find": null,
+   "paths": [
+    {
+     "kind": "ax_handler",
+     "status": "unmeasured",
+     "evidence": null
+    }
+   ],
+   "fallback": null,
+   "readback": null
+  },
+  "mixer.set_send_output_verified": {
+   "summary": "Routed operation mixer.set_send_output_verified; the Swift handler is not decomposed into registry paths yet.",
+   "used_by": [
+    "route:mixer.set_send_output_verified"
+   ],
+   "preconditions": {
+    "frontmost": false,
+    "document_open": true
+   },
+   "find": null,
+   "paths": [
+    {
+     "kind": "ax_handler",
+     "status": "unmeasured",
+     "evidence": null
+    }
+   ],
+   "fallback": null,
+   "readback": null
+  },
+  "mixer.set_volume": {
+   "summary": "Routed operation mixer.set_volume; the Swift handler is not decomposed into registry paths yet.",
+   "atlas_selector": "trackHeaderVolumeFader",
+   "used_by": [
+    "route:mixer.set_volume"
+   ],
+   "preconditions": {
+    "frontmost": false,
+    "document_open": true
+   },
+   "find": null,
+   "paths": [
+    {
+     "kind": "ax_handler",
+     "status": "unmeasured",
+     "evidence": null
+    }
+   ],
+   "fallback": null,
+   "readback": null
+  },
+  "nav.capture_markers": {
+   "summary": "Routed operation nav.capture_markers; the Swift handler is not decomposed into registry paths yet.",
+   "used_by": [
+    "route:nav.capture_markers"
+   ],
+   "preconditions": {
+    "frontmost": false,
+    "document_open": true
+   },
+   "find": null,
+   "paths": [
+    {
+     "kind": "ax_handler",
+     "status": "unmeasured",
+     "evidence": null
+    }
+   ],
+   "fallback": null,
+   "readback": null
+  },
+  "nav.create_marker": {
+   "summary": "Routed operation nav.create_marker; the Swift handler is not decomposed into registry paths yet.",
+   "used_by": [
+    "route:nav.create_marker"
+   ],
+   "preconditions": {
+    "frontmost": false,
+    "document_open": true
+   },
+   "find": null,
+   "paths": [
+    {
+     "kind": "ax_handler",
+     "status": "unmeasured",
+     "evidence": null
+    }
+   ],
+   "fallback": null,
+   "readback": null
+  },
+  "nav.delete_marker": {
+   "summary": "Routed operation nav.delete_marker; the Swift handler is not decomposed into registry paths yet.",
+   "used_by": [
+    "route:nav.delete_marker"
+   ],
+   "preconditions": {
+    "frontmost": false,
+    "document_open": true
+   },
+   "find": null,
+   "paths": [
+    {
+     "kind": "ax_handler",
+     "status": "unmeasured",
+     "evidence": null
+    }
+   ],
+   "fallback": null,
+   "readback": null
+  },
+  "nav.get_markers": {
+   "summary": "Routed operation nav.get_markers; the Swift handler is not decomposed into registry paths yet.",
+   "used_by": [
+    "route:nav.get_markers"
+   ],
+   "preconditions": {
+    "frontmost": false,
+    "document_open": true
+   },
+   "find": null,
+   "paths": [
+    {
+     "kind": "ax_handler",
+     "status": "unmeasured",
+     "evidence": null
+    }
+   ],
+   "fallback": null,
+   "readback": null
+  },
+  "nav.goto_marker": {
+   "summary": "Routed operation nav.goto_marker; the Swift handler is not decomposed into registry paths yet.",
+   "used_by": [
+    "route:nav.goto_marker"
+   ],
+   "preconditions": {
+    "frontmost": false,
+    "document_open": true
+   },
+   "find": null,
+   "paths": [
+    {
+     "kind": "midi_key_command",
+     "status": "unmeasured",
+     "evidence": null,
+     "detail": {
+      "cc": 38,
+      "channel": 16,
+      "source": "MIDIKeyCommandsChannel.mappingTable"
+     }
+    },
+    {
+     "kind": "key_command",
+     "status": "unmeasured",
+     "evidence": null
+    }
+   ],
+   "fallback": null,
+   "readback": null
+  },
+  "nav.open_marker_list": {
+   "summary": "Routed operation nav.open_marker_list; the Swift handler is not decomposed into registry paths yet.",
+   "used_by": [
+    "route:nav.open_marker_list"
+   ],
+   "preconditions": {
+    "frontmost": false,
+    "document_open": true
+   },
+   "find": null,
+   "paths": [
+    {
+     "kind": "ax_handler",
+     "status": "unmeasured",
+     "evidence": null
+    }
+   ],
+   "fallback": null,
+   "readback": null
+  },
+  "nav.release_marker_list": {
+   "summary": "Routed operation nav.release_marker_list; the Swift handler is not decomposed into registry paths yet.",
+   "used_by": [
+    "route:nav.release_marker_list"
+   ],
+   "preconditions": {
+    "frontmost": false,
+    "document_open": true
+   },
+   "find": null,
+   "paths": [
+    {
+     "kind": "ax_handler",
+     "status": "unmeasured",
+     "evidence": null
+    }
+   ],
+   "fallback": null,
+   "readback": null
+  },
+  "nav.rename_marker": {
+   "summary": "Routed operation nav.rename_marker; the Swift handler is not decomposed into registry paths yet.",
+   "used_by": [
+    "route:nav.rename_marker"
+   ],
+   "preconditions": {
+    "frontmost": false,
+    "document_open": true
+   },
+   "find": null,
+   "paths": [
+    {
+     "kind": "ax_handler",
+     "status": "unmeasured",
+     "evidence": null
+    }
+   ],
+   "fallback": null,
+   "readback": null
+  },
+  "nav.set_vertical_zoom_level": {
+   "summary": "Routed operation nav.set_vertical_zoom_level; the Swift handler is not decomposed into registry paths yet.",
+   "used_by": [
+    "route:nav.set_vertical_zoom_level"
+   ],
+   "preconditions": {
+    "frontmost": false,
+    "document_open": true
+   },
+   "find": null,
+   "paths": [
+    {
+     "kind": "ax_handler",
+     "status": "unmeasured",
+     "evidence": null
+    }
+   ],
+   "fallback": null,
+   "readback": null
+  },
+  "nav.set_zoom_level": {
+   "summary": "Routed operation nav.set_zoom_level; the Swift handler is not decomposed into registry paths yet.",
+   "used_by": [
+    "route:nav.set_zoom_level"
+   ],
+   "preconditions": {
+    "frontmost": false,
+    "document_open": true
+   },
+   "find": null,
+   "paths": [
+    {
+     "kind": "ax_handler",
+     "status": "unmeasured",
+     "evidence": null
+    },
+    {
+     "kind": "midi_key_command",
+     "status": "unmeasured",
+     "evidence": null,
+     "detail": {
+      "cc": 47,
+      "channel": 16,
+      "source": "MIDIKeyCommandsChannel.mappingTable"
+     }
+    },
+    {
+     "kind": "key_command",
+     "status": "unmeasured",
+     "evidence": null
+    }
+   ],
+   "fallback": null,
+   "readback": null
+  },
+  "nav.zoom_to_fit": {
+   "summary": "Routed operation nav.zoom_to_fit; the Swift handler is not decomposed into registry paths yet.",
+   "used_by": [
+    "route:nav.zoom_to_fit"
+   ],
+   "preconditions": {
+    "frontmost": false,
+    "document_open": true
+   },
+   "find": null,
+   "paths": [
+    {
+     "kind": "midi_key_command",
+     "status": "unmeasured",
+     "evidence": null,
+     "detail": {
+      "cc": 46,
+      "channel": 16,
+      "source": "MIDIKeyCommandsChannel.mappingTable"
+     }
+    },
+    {
+     "kind": "key_command",
+     "status": "unmeasured",
+     "evidence": null,
+     "detail": {
+      "shortcut": ".key(6)",
+      "source": "CGEventChannel.keyMap"
+     }
+    }
+   ],
+   "fallback": null,
+   "readback": null
+  },
+  "new_project.choose_empty": {
+   "summary": "Choose button of the template chooser.",
+   "used_by": [
+    "pipeline:UI.create"
+   ],
+   "preconditions": {
+    "frontmost": true,
+    "document_open": false
+   },
+   "find": {
+    "scope": "new_project_dialog",
+    "steps": [
+     {
+      "role": "AXButton",
+      "label": "projectChooserCommitButton"
+     }
+    ]
+   },
+   "paths": [
+    {
+     "kind": "ax_action",
+     "action": "AXPress",
+     "status": "unmeasured",
+     "evidence": null
+    }
+   ],
+   "fallback": null,
+   "readback": {
+    "scope_present": {
+     "scope": "new_project_dialog",
+     "present": false
+    }
+   }
+  },
+  "new_track.create": {
+   "summary": "Create button of the New Tracks sheet.",
+   "used_by": [
+    "pipeline:UI.create"
+   ],
+   "preconditions": {
+    "frontmost": true,
+    "document_open": true
+   },
+   "find": {
+    "scope": "new_track_sheet",
+    "steps": [
+     {
+      "role": "AXButton",
+      "label": "createButton"
+     }
+    ]
+   },
+   "paths": [
+    {
+     "kind": "ax_action",
+     "action": "AXPress",
+     "status": "unmeasured",
+     "evidence": null
+    }
+   ],
+   "fallback": null,
+   "readback": {
+    "scope_present": {
+     "scope": "new_track_sheet",
+     "present": false
+    }
+   }
+  },
+  "new_track.select_software_instrument": {
+   "summary": "Software Instrument radio of the New Tracks sheet.",
+   "used_by": [
+    "pipeline:UI.create"
+   ],
+   "preconditions": {
+    "frontmost": true,
+    "document_open": true
+   },
+   "find": {
+    "scope": "new_track_sheet",
+    "steps": [
+     {
+      "role": "AXRadioButton",
+      "label": "newTrackSoftwareInstrumentRadio"
+     }
+    ]
+   },
+   "paths": [
+    {
+     "kind": "ax_action",
+     "action": "AXPress",
+     "status": "unmeasured",
+     "evidence": null
+    }
+   ],
+   "fallback": {
+    "kind": "click",
+    "requires": [
+     "control_fully_visible",
+     "hit_test_owner_is_logic"
+    ],
+    "window_fit": "if_scroll_fails"
+   },
+   "readback": {
+    "attribute": "AXValue",
+    "expect": 1
+   }
+  },
+  "note.down_octave": {
+   "summary": "Routed operation note.down_octave; the Swift handler is not decomposed into registry paths yet.",
+   "used_by": [
+    "route:note.down_octave"
+   ],
+   "preconditions": {
+    "frontmost": false,
+    "document_open": true
+   },
+   "find": null,
+   "paths": [
+    {
+     "kind": "midi_key_command",
+     "status": "unmeasured",
+     "evidence": null,
+     "detail": {
+      "cc": 93,
+      "channel": 16,
+      "source": "MIDIKeyCommandsChannel.mappingTable"
+     }
+    },
+    {
+     "kind": "key_command",
+     "status": "unmeasured",
+     "evidence": null
+    }
+   ],
+   "fallback": null,
+   "readback": null
+  },
+  "note.down_semitone": {
+   "summary": "Routed operation note.down_semitone; the Swift handler is not decomposed into registry paths yet.",
+   "used_by": [
+    "route:note.down_semitone"
+   ],
+   "preconditions": {
+    "frontmost": false,
+    "document_open": true
+   },
+   "find": null,
+   "paths": [
+    {
+     "kind": "midi_key_command",
+     "status": "unmeasured",
+     "evidence": null,
+     "detail": {
+      "cc": 91,
+      "channel": 16,
+      "source": "MIDIKeyCommandsChannel.mappingTable"
+     }
+    },
+    {
+     "kind": "key_command",
+     "status": "unmeasured",
+     "evidence": null
+    }
+   ],
+   "fallback": null,
+   "readback": null
+  },
+  "note.up_octave": {
+   "summary": "Routed operation note.up_octave; the Swift handler is not decomposed into registry paths yet.",
+   "used_by": [
+    "route:note.up_octave"
+   ],
+   "preconditions": {
+    "frontmost": false,
+    "document_open": true
+   },
+   "find": null,
+   "paths": [
+    {
+     "kind": "midi_key_command",
+     "status": "unmeasured",
+     "evidence": null,
+     "detail": {
+      "cc": 92,
+      "channel": 16,
+      "source": "MIDIKeyCommandsChannel.mappingTable"
+     }
+    },
+    {
+     "kind": "key_command",
+     "status": "unmeasured",
+     "evidence": null
+    }
+   ],
+   "fallback": null,
+   "readback": null
+  },
+  "note.up_semitone": {
+   "summary": "Routed operation note.up_semitone; the Swift handler is not decomposed into registry paths yet.",
+   "used_by": [
+    "route:note.up_semitone"
+   ],
+   "preconditions": {
+    "frontmost": false,
+    "document_open": true
+   },
+   "find": null,
+   "paths": [
+    {
+     "kind": "midi_key_command",
+     "status": "unmeasured",
+     "evidence": null,
+     "detail": {
+      "cc": 90,
+      "channel": 16,
+      "source": "MIDIKeyCommandsChannel.mappingTable"
+     }
+    },
+    {
+     "kind": "key_command",
+     "status": "unmeasured",
+     "evidence": null
+    }
+   ],
+   "fallback": null,
+   "readback": null
+  },
+  "open_panel.commit_path": {
+   "summary": "Return: commit the Go-to-Folder field. The caller waits for the field to leave.",
+   "used_by": [
+    "pipeline:UI.key"
+   ],
+   "preconditions": {
+    "frontmost": true,
+    "document_open": true
+   },
+   "find": null,
+   "paths": [
+    {
+     "kind": "key_command",
+     "status": "unmeasured",
+     "evidence": null,
+     "detail": {
+      "keycode": 36,
+      "modifiers": []
+     }
+    }
+   ],
+   "fallback": null,
+   "readback": null
+  },
+  "open_panel.confirm": {
+   "summary": "The panel's default button (Open, Import, Save, Bounce).",
+   "used_by": [
+    "pipeline:UI.panel"
+   ],
+   "preconditions": {
+    "frontmost": true,
+    "document_open": true
+   },
+   "find": {
+    "scope": "open_panel",
+    "steps": [
+     {
+      "role": "AXButton",
+      "identifier": "OKButton"
+     }
+    ]
+   },
+   "paths": [
+    {
+     "kind": "ax_action",
+     "action": "AXPress",
+     "status": "unmeasured",
+     "evidence": null
+    }
+   ],
+   "fallback": null,
+   "readback": {
+    "scope_present": {
+     "scope": "open_panel",
+     "present": false
+    }
+   }
+  },
+  "open_panel.go_to_folder": {
+   "summary": "Shift-Command-G: show the path field. A keystroke, so Logic must be frontmost and the input source ABC.",
+   "used_by": [
+    "pipeline:UI.key"
+   ],
+   "preconditions": {
+    "frontmost": true,
+    "document_open": true
+   },
+   "find": null,
+   "paths": [
+    {
+     "kind": "key_command",
+     "status": "unmeasured",
+     "evidence": null,
+     "detail": {
+      "keycode": 5,
+      "modifiers": [
+       "command",
+       "shift"
+      ]
+     }
+    }
+   ],
+   "fallback": null,
+   "readback": {
+    "find": {
+     "scope": "open_panel",
+     "steps": [
+      {
+       "role": "AXTextField",
+       "identifier": "PathTextField"
+      }
+     ]
+    },
+    "attribute": "AXRole",
+    "expect": "AXTextField"
+   }
+  },
+  "open_panel.set_path": {
+   "summary": "Type the destination into the Go-to-Folder field.",
+   "used_by": [
+    "pipeline:UI.panel"
+   ],
+   "preconditions": {
+    "frontmost": true,
+    "document_open": true
+   },
+   "find": {
+    "scope": "open_panel",
+    "steps": [
+     {
+      "role": "AXTextField",
+      "identifier": "PathTextField"
+     }
+    ]
+   },
+   "paths": [
+    {
+     "kind": "ax_set_value",
+     "attribute": "AXValue",
+     "status": "unmeasured",
+     "evidence": null
+    }
+   ],
+   "fallback": null,
+   "readback": {
+    "attribute": "AXValue",
+    "expect": {
+     "param": "path"
+    }
+   }
+  },
+  "path_choice.confirm": {
+   "summary": "OK in the dialog that asks which of several matching sample paths to use.",
+   "used_by": [
+    "pipeline:exchange.ambiguity"
+   ],
+   "preconditions": {
+    "frontmost": true,
+    "document_open": true
+   },
+   "find": {
+    "scope": "path_choice_dialog",
+    "steps": [
+     {
+      "role": "AXButton",
+      "label": "okButton"
+     }
+    ]
+   },
+   "paths": [
+    {
+     "kind": "ax_action",
+     "action": "AXPress",
+     "status": "unmeasured",
+     "evidence": null
+    }
+   ],
+   "fallback": null,
+   "readback": {
+    "scope_present": {
+     "scope": "path_choice_dialog",
+     "present": false
+    }
+   }
+  },
+  "path_choice.select_row": {
+   "summary": "Select one candidate path row by writing AXSelected.",
+   "used_by": [
+    "pipeline:exchange.ambiguity"
+   ],
+   "preconditions": {
+    "frontmost": true,
+    "document_open": true
+   },
+   "find": {
+    "scope": "path_choice_dialog",
+    "steps": [
+     {
+      "role": "AXRow",
+      "index": {
+       "param": "row"
+      }
+     }
+    ]
+   },
+   "paths": [
+    {
+     "kind": "ax_set_value",
+     "attribute": "AXSelected",
+     "status": "unmeasured",
+     "evidence": null,
+     "value": true
+    }
+   ],
+   "fallback": null,
+   "readback": {
+    "attribute": "AXSelected",
+    "expect": true
+   }
+  },
+  "plugin.get_channel_eq_state_verified": {
+   "summary": "Routed operation plugin.get_channel_eq_state_verified; the Swift handler is not decomposed into registry paths yet.",
+   "used_by": [
+    "route:plugin.get_channel_eq_state_verified"
+   ],
+   "preconditions": {
+    "frontmost": false,
+    "document_open": true
+   },
+   "find": null,
+   "paths": [
+    {
+     "kind": "ax_handler",
+     "status": "unmeasured",
+     "evidence": null
+    }
+   ],
+   "fallback": null,
+   "readback": null
+  },
+  "plugin.get_host_parameter_manifest": {
+   "summary": "Routed operation plugin.get_host_parameter_manifest; the Swift handler is not decomposed into registry paths yet.",
+   "used_by": [
+    "route:plugin.get_host_parameter_manifest"
+   ],
+   "preconditions": {
+    "frontmost": false,
+    "document_open": true
+   },
+   "find": null,
+   "paths": [
+    {
+     "kind": "ax_handler",
+     "status": "unmeasured",
+     "evidence": null
+    }
+   ],
+   "fallback": null,
+   "readback": null
+  },
+  "plugin.get_inventory": {
+   "summary": "Routed operation plugin.get_inventory; the Swift handler is not decomposed into registry paths yet.",
+   "used_by": [
+    "route:plugin.get_inventory"
+   ],
+   "preconditions": {
+    "frontmost": false,
+    "document_open": true
+   },
+   "find": null,
+   "paths": [
+    {
+     "kind": "ax_handler",
+     "status": "unmeasured",
+     "evidence": null
+    }
+   ],
+   "fallback": null,
+   "readback": null
+  },
+  "plugin.get_param_verified": {
+   "summary": "Routed operation plugin.get_param_verified; the Swift handler is not decomposed into registry paths yet.",
+   "used_by": [
+    "route:plugin.get_param_verified"
+   ],
+   "preconditions": {
+    "frontmost": false,
+    "document_open": true
+   },
+   "find": null,
+   "paths": [
+    {
+     "kind": "ax_handler",
+     "status": "unmeasured",
+     "evidence": null
+    }
+   ],
+   "fallback": null,
+   "readback": null
+  },
+  "plugin.insert": {
+   "summary": "Routed operation plugin.insert; the Swift handler is not decomposed into registry paths yet.",
+   "used_by": [
+    "route:plugin.insert"
+   ],
+   "preconditions": {
+    "frontmost": false,
+    "document_open": true
+   },
+   "find": null,
+   "paths": [
+    {
+     "kind": "ax_handler",
+     "status": "unmeasured",
+     "evidence": null
+    }
+   ],
+   "fallback": null,
+   "readback": null
+  },
+  "plugin.insert_verified": {
+   "summary": "Routed operation plugin.insert_verified; the Swift handler is not decomposed into registry paths yet.",
+   "used_by": [
+    "route:plugin.insert_verified"
+   ],
+   "preconditions": {
+    "frontmost": false,
+    "document_open": true
+   },
+   "find": null,
+   "paths": [
+    {
+     "kind": "ax_handler",
+     "status": "unmeasured",
+     "evidence": null
+    }
+   ],
+   "fallback": null,
+   "readback": null
+  },
+  "plugin.open_slot": {
+   "summary": "Open button of an insert slot in the inspector strip; the plug-in window follows.",
+   "used_by": [
+    "pipeline:exchange.open"
+   ],
+   "preconditions": {
+    "frontmost": true,
+    "document_open": true
+   },
+   "find": {
+    "scope": "inspector",
+    "steps": [
+     {
+      "role": "AXGroup",
+      "name": {
+       "param": "plugin"
+      }
+     },
+     {
+      "role": "AXButton",
+      "label": "pluginSlotOpenControl",
+      "depth": 1
+     }
+    ]
+   },
+   "paths": [
+    {
+     "kind": "ax_action",
+     "action": "AXPress",
+     "status": "unmeasured",
+     "evidence": null
+    }
+   ],
+   "fallback": {
+    "kind": "click",
+    "requires": [
+     "control_fully_visible",
+     "hit_test_owner_is_logic"
+    ],
+    "window_fit": "if_scroll_fails"
+   },
+   "readback": null
+  },
+  "plugin.remove": {
+   "summary": "Routed operation plugin.remove; the Swift handler is not decomposed into registry paths yet.",
+   "used_by": [
+    "route:plugin.remove"
+   ],
+   "preconditions": {
+    "frontmost": false,
+    "document_open": true
+   },
+   "find": null,
+   "paths": [
+    {
+     "kind": "ax_handler",
+     "status": "unmeasured",
+     "evidence": null
+    }
+   ],
+   "fallback": null,
+   "readback": null
+  },
+  "plugin.scan_presets": {
+   "summary": "Routed operation plugin.scan_presets; the Swift handler is not decomposed into registry paths yet.",
+   "used_by": [
+    "route:plugin.scan_presets"
+   ],
+   "preconditions": {
+    "frontmost": false,
+    "document_open": true
+   },
+   "find": null,
+   "paths": [
+    {
+     "kind": "ax_handler",
+     "status": "unmeasured",
+     "evidence": null
+    }
+   ],
+   "fallback": null,
+   "readback": null
+  },
+  "plugin.set_bypass": {
+   "summary": "Insert bypass checkbox in the inspector strip (the pipeline bypasses Channel EQ with it). The OSC path is the surface PR #1911 adds.",
+   "used_by": [
+    "pipeline:exchange.bypass"
+   ],
+   "preconditions": {
+    "frontmost": true,
+    "document_open": true
+   },
+   "find": {
+    "scope": "inspector",
+    "steps": [
+     {
+      "role": "AXGroup",
+      "name": {
+       "param": "plugin"
+      }
+     },
+     {
+      "role": "AXCheckBox",
+      "label": "pluginBypassControl",
+      "depth": 1
+     }
+    ]
+   },
+   "paths": [
+    {
+     "kind": "osc",
+     "status": "unmeasured",
+     "evidence": null,
+     "note": "OSC control surface, PR #1911; not on main"
+    },
+    {
+     "kind": "ax_action",
+     "action": "AXPress",
+     "status": "unmeasured",
+     "evidence": null
+    }
+   ],
+   "fallback": {
+    "kind": "click",
+    "requires": [
+     "control_fully_visible",
+     "hit_test_owner_is_logic"
+    ],
+    "window_fit": "if_scroll_fails"
+   },
+   "readback": {
+    "attribute": "AXValue",
+    "expect": {
+     "param": "value"
+    }
+   }
+  },
+  "plugin.set_bypass_verified": {
+   "summary": "Routed operation plugin.set_bypass_verified; the Swift handler is not decomposed into registry paths yet.",
+   "used_by": [
+    "route:plugin.set_bypass_verified"
+   ],
+   "preconditions": {
+    "frontmost": false,
+    "document_open": true
+   },
+   "find": null,
+   "paths": [
+    {
+     "kind": "ax_handler",
+     "status": "unmeasured",
+     "evidence": null
+    }
+   ],
+   "fallback": null,
+   "readback": null
+  },
+  "plugin.set_eq_band_verified": {
+   "summary": "Routed operation plugin.set_eq_band_verified; the Swift handler is not decomposed into registry paths yet.",
+   "used_by": [
+    "route:plugin.set_eq_band_verified"
+   ],
+   "preconditions": {
+    "frontmost": false,
+    "document_open": true
+   },
+   "find": null,
+   "paths": [
+    {
+     "kind": "ax_handler",
+     "status": "unmeasured",
+     "evidence": null
+    }
+   ],
+   "fallback": null,
+   "readback": null
+  },
+  "plugin.set_param_verified": {
+   "summary": "Routed operation plugin.set_param_verified; the Swift handler is not decomposed into registry paths yet.",
+   "used_by": [
+    "route:plugin.set_param_verified"
+   ],
+   "preconditions": {
+    "frontmost": false,
+    "document_open": true
+   },
+   "find": null,
+   "paths": [
+    {
+     "kind": "ax_handler",
+     "status": "unmeasured",
+     "evidence": null
+    }
+   ],
+   "fallback": null,
+   "readback": null
+  },
+  "plugin_window.close": {
+   "summary": "Close the plug-in window.",
+   "used_by": [
+    "pipeline:exchange.load"
+   ],
+   "preconditions": {
+    "frontmost": true,
+    "document_open": true
+   },
+   "find": {
+    "scope": "plugin_window",
+    "steps": [
+     {
+      "role": "AXButton",
+      "label": "pluginWindowCloseButton",
+      "depth": 1
+     }
+    ]
+   },
+   "paths": [
+    {
+     "kind": "ax_action",
+     "action": "AXPress",
+     "status": "unmeasured",
+     "evidence": null
+    }
+   ],
+   "fallback": null,
+   "readback": {
+    "scope_present": {
+     "scope": "plugin_window",
+     "present": false
+    }
+   }
+  },
+  "project.bounce": {
+   "summary": "Routed operation project.bounce; the Swift handler is not decomposed into registry paths yet.",
+   "used_by": [
+    "route:project.bounce"
+   ],
+   "preconditions": {
+    "frontmost": false,
+    "document_open": true
+   },
+   "find": null,
+   "paths": [
+    {
+     "kind": "ax_handler",
+     "status": "unmeasured",
+     "evidence": null
+    },
+    {
+     "kind": "midi_key_command",
+     "status": "unmeasured",
+     "evidence": null,
+     "detail": {
+      "cc": 62,
+      "channel": 16,
+      "source": "MIDIKeyCommandsChannel.mappingTable"
+     }
+    },
+    {
+     "kind": "key_command",
+     "status": "unmeasured",
+     "evidence": null
+    }
+   ],
+   "fallback": null,
+   "readback": null
+  },
+  "project.bounce_pcm": {
+   "summary": "Routed operation project.bounce_pcm; the Swift handler is not decomposed into registry paths yet.",
+   "used_by": [
+    "route:project.bounce_pcm"
+   ],
+   "preconditions": {
+    "frontmost": false,
+    "document_open": true
+   },
+   "find": null,
+   "paths": [
+    {
+     "kind": "ax_handler",
+     "status": "unmeasured",
+     "evidence": null
+    }
+   ],
+   "fallback": null,
+   "readback": null
+  },
+  "project.close": {
+   "summary": "Routed operation project.close; the Swift handler is not decomposed into registry paths yet.",
+   "used_by": [
+    "route:project.close"
+   ],
+   "preconditions": {
+    "frontmost": false,
+    "document_open": true
+   },
+   "find": null,
+   "paths": [
+    {
+     "kind": "applescript",
+     "status": "unmeasured",
+     "evidence": null
+    },
+    {
+     "kind": "key_command",
+     "status": "unmeasured",
+     "evidence": null,
+     "detail": {
+      "shortcut": ".cmdOption(13)",
+      "source": "CGEventChannel.keyMap"
+     }
+    }
+   ],
+   "fallback": null,
+   "readback": null
+  },
+  "project.get_info": {
+   "summary": "Routed operation project.get_info; the Swift handler is not decomposed into registry paths yet.",
+   "used_by": [
+    "route:project.get_info"
+   ],
+   "preconditions": {
+    "frontmost": false,
+    "document_open": true
+   },
+   "find": null,
+   "paths": [
+    {
+     "kind": "ax_handler",
+     "status": "unmeasured",
+     "evidence": null
+    }
+   ],
+   "fallback": null,
+   "readback": null
+  },
+  "project.get_tempo_map": {
+   "summary": "Routed operation project.get_tempo_map; the Swift handler is not decomposed into registry paths yet.",
+   "used_by": [
+    "route:project.get_tempo_map"
+   ],
+   "preconditions": {
+    "frontmost": false,
+    "document_open": true
+   },
+   "find": null,
+   "paths": [
+    {
+     "kind": "ax_handler",
+     "status": "unmeasured",
+     "evidence": null
+    }
+   ],
+   "fallback": null,
+   "readback": null
+  },
+  "project.new": {
+   "summary": "Routed operation project.new; the Swift handler is not decomposed into registry paths yet.",
+   "used_by": [
+    "route:project.new"
+   ],
+   "preconditions": {
+    "frontmost": false,
+    "document_open": true
+   },
+   "find": null,
+   "paths": [
+    {
+     "kind": "ax_handler",
+     "status": "unmeasured",
+     "evidence": null
+    }
+   ],
+   "fallback": null,
+   "readback": null
+  },
+  "project.save": {
+   "summary": "Routed operation project.save; the Swift handler is not decomposed into registry paths yet.",
+   "used_by": [
+    "route:project.save"
+   ],
+   "preconditions": {
+    "frontmost": false,
+    "document_open": true
+   },
+   "find": null,
+   "paths": [
+    {
+     "kind": "applescript",
+     "status": "unmeasured",
+     "evidence": null
+    },
+    {
+     "kind": "midi_key_command",
+     "status": "unmeasured",
+     "evidence": null,
+     "detail": {
+      "cc": 60,
+      "channel": 16,
+      "source": "MIDIKeyCommandsChannel.mappingTable"
+     }
+    },
+    {
+     "kind": "key_command",
+     "status": "unmeasured",
+     "evidence": null,
+     "detail": {
+      "shortcut": ".cmd(1)",
+      "source": "CGEventChannel.keyMap"
+     }
+    }
+   ],
+   "fallback": null,
+   "readback": null
+  },
+  "project.save_as": {
+   "summary": "Routed operation project.save_as; the Swift handler is not decomposed into registry paths yet.",
+   "used_by": [
+    "route:project.save_as"
+   ],
+   "preconditions": {
+    "frontmost": false,
+    "document_open": true
+   },
+   "find": null,
+   "paths": [
+    {
+     "kind": "ax_handler",
+     "status": "unmeasured",
+     "evidence": null
+    }
+   ],
+   "fallback": null,
+   "readback": null
+  },
+  "region.get_regions": {
+   "summary": "Routed operation region.get_regions; the Swift handler is not decomposed into registry paths yet.",
+   "used_by": [
+    "route:region.get_regions"
+   ],
+   "preconditions": {
+    "frontmost": false,
+    "document_open": true
+   },
+   "find": null,
+   "paths": [
+    {
+     "kind": "ax_handler",
+     "status": "unmeasured",
+     "evidence": null
+    }
+   ],
+   "fallback": null,
+   "readback": null
+  },
+  "region.move_to_playhead": {
+   "summary": "Routed operation region.move_to_playhead; the Swift handler is not decomposed into registry paths yet.",
+   "used_by": [
+    "route:region.move_to_playhead"
+   ],
+   "preconditions": {
+    "frontmost": false,
+    "document_open": true
+   },
+   "find": null,
+   "paths": [
+    {
+     "kind": "ax_handler",
+     "status": "unmeasured",
+     "evidence": null
+    }
+   ],
+   "fallback": null,
+   "readback": null
+  },
+  "region.rename": {
+   "summary": "Routed operation region.rename; the Swift handler is not decomposed into registry paths yet.",
+   "used_by": [
+    "route:region.rename"
+   ],
+   "preconditions": {
+    "frontmost": false,
+    "document_open": true
+   },
+   "find": null,
+   "paths": [
+    {
+     "kind": "ax_handler",
+     "status": "unmeasured",
+     "evidence": null
+    }
+   ],
+   "fallback": null,
+   "readback": null
+  },
+  "region.select_last": {
+   "summary": "Routed operation region.select_last; the Swift handler is not decomposed into registry paths yet.",
+   "used_by": [
+    "route:region.select_last"
+   ],
+   "preconditions": {
+    "frontmost": false,
+    "document_open": true
+   },
+   "find": null,
+   "paths": [
+    {
+     "kind": "ax_handler",
+     "status": "unmeasured",
+     "evidence": null
+    }
+   ],
+   "fallback": null,
+   "readback": null
+  },
+  "region.set_selected": {
+   "summary": "Select or deselect one region by writing AXSelected.",
+   "used_by": [
+    "pipeline:Session.focus"
+   ],
+   "preconditions": {
+    "frontmost": true,
+    "document_open": true
+   },
+   "find": {
+    "scope": "track_contents",
+    "steps": [
+     {
+      "role": "AXLayoutArea",
+      "index": {
+       "param": "track"
+      },
+      "depth": 1
+     },
+     {
+      "role": "AXLayoutItem",
+      "name": {
+       "param": "region"
+      },
+      "depth": 1
+     }
+    ]
+   },
+   "paths": [
+    {
+     "kind": "ax_set_value",
+     "attribute": "AXSelected",
+     "status": "unmeasured",
+     "evidence": null,
+     "value": {
+      "param": "value"
+     }
+    }
+   ],
+   "fallback": null,
+   "readback": {
+    "attribute": "AXSelected",
+    "expect": {
+     "param": "value"
+    }
+   }
+  },
+  "sampler.load_instrument": {
+   "summary": "Sampler preset popup > Load…; the open panel follows.",
+   "used_by": [
+    "pipeline:exchange.load"
+   ],
+   "preconditions": {
+    "frontmost": true,
+    "document_open": true
+   },
+   "find": {
+    "scope": "plugin_window",
+    "steps": [
+     {
+      "role": "AXPopUpButton",
+      "name": {
+       "param": "preset"
+      }
+     }
+    ]
+   },
+   "paths": [
+    {
+     "kind": "ax_action",
+     "action": "AXPress",
+     "status": "unmeasured",
+     "evidence": null,
+     "choose": true,
+     "value": {
+      "label": "loadInstrumentMenuItem"
+     }
+    }
+   ],
+   "fallback": {
+    "kind": "click",
+    "requires": [
+     "control_fully_visible",
+     "hit_test_owner_is_logic"
+    ],
+    "window_fit": "if_scroll_fails"
+   },
+   "readback": {
+    "scope_present": {
+     "scope": "open_panel",
+     "present": true
+    }
+   }
+  },
+  "sampler.set_release": {
+   "summary": "Sampler amp-envelope release, as a slider of the open plug-in window. Selector unconfirmed: the pipeline code that drives it was not in the input this seed was read from.",
+   "used_by": [
+    "pipeline:unlocated"
+   ],
+   "preconditions": {
+    "frontmost": true,
+    "document_open": true
+   },
+   "find": {
+    "scope": "plugin_window",
+    "steps": [
+     {
+      "role": "AXSlider",
+      "name": {
+       "param": "parameter"
+      }
+     }
+    ]
+   },
+   "paths": [
+    {
+     "kind": "osc",
+     "status": "unmeasured",
+     "evidence": null,
+     "note": "OSC control surface, PR #1911; not on main"
+    },
+    {
+     "kind": "ax_set_value",
+     "attribute": "AXValue",
+     "status": "unmeasured",
+     "evidence": null
+    }
+   ],
+   "fallback": null,
+   "readback": {
+    "attribute": "AXValue",
+    "expect": {
+     "param": "value"
+    }
+   }
+  },
+  "save_panel.cancel": {
+   "summary": "Cancel the save panel.",
+   "used_by": [
+    "pipeline:UI.panel"
+   ],
+   "preconditions": {
+    "frontmost": true,
+    "document_open": true
+   },
+   "find": {
+    "scope": "save_panel",
+    "steps": [
+     {
+      "role": "AXButton",
+      "label": "cancelButton"
+     }
+    ]
+   },
+   "paths": [
+    {
+     "kind": "ax_action",
+     "action": "AXPress",
+     "status": "unmeasured",
+     "evidence": null
+    }
+   ],
+   "fallback": null,
+   "readback": {
+    "scope_present": {
+     "scope": "save_panel",
+     "present": false
+    }
+   }
+  },
+  "save_panel.commit_path": {
+   "summary": "Return: commit the Go-to-Folder field. The caller waits for the field to leave.",
+   "used_by": [
+    "pipeline:UI.key"
+   ],
+   "preconditions": {
+    "frontmost": true,
+    "document_open": true
+   },
+   "find": null,
+   "paths": [
+    {
+     "kind": "key_command",
+     "status": "unmeasured",
+     "evidence": null,
+     "detail": {
+      "keycode": 36,
+      "modifiers": []
+     }
+    }
+   ],
+   "fallback": null,
+   "readback": null
+  },
+  "save_panel.confirm": {
+   "summary": "The panel's default button (Open, Import, Save, Bounce).",
+   "used_by": [
+    "pipeline:UI.panel"
+   ],
+   "preconditions": {
+    "frontmost": true,
+    "document_open": true
+   },
+   "find": {
+    "scope": "save_panel",
+    "steps": [
+     {
+      "role": "AXButton",
+      "identifier": "OKButton"
+     }
+    ]
+   },
+   "paths": [
+    {
+     "kind": "ax_action",
+     "action": "AXPress",
+     "status": "unmeasured",
+     "evidence": null
+    }
+   ],
+   "fallback": null,
+   "readback": {
+    "scope_present": {
+     "scope": "save_panel",
+     "present": false
+    }
+   }
+  },
+  "save_panel.go_to_folder": {
+   "summary": "Shift-Command-G: show the path field. A keystroke, so Logic must be frontmost and the input source ABC.",
+   "used_by": [
+    "pipeline:UI.key"
+   ],
+   "preconditions": {
+    "frontmost": true,
+    "document_open": true
+   },
+   "find": null,
+   "paths": [
+    {
+     "kind": "key_command",
+     "status": "unmeasured",
+     "evidence": null,
+     "detail": {
+      "keycode": 5,
+      "modifiers": [
+       "command",
+       "shift"
+      ]
+     }
+    }
+   ],
+   "fallback": null,
+   "readback": {
+    "find": {
+     "scope": "save_panel",
+     "steps": [
+      {
+       "role": "AXTextField",
+       "identifier": "PathTextField"
+      }
+     ]
+    },
+    "attribute": "AXRole",
+    "expect": "AXTextField"
+   }
+  },
+  "save_panel.read_package_radio": {
+   "summary": "Organize-as-Package radio; the pipeline only requires that it reads 1.",
+   "used_by": [
+    "pipeline:UI.panel"
+   ],
+   "preconditions": {
+    "frontmost": true,
+    "document_open": true
+   },
+   "find": {
+    "scope": "save_panel",
+    "steps": [
+     {
+      "role": "AXRadioButton",
+      "label": "savePanelPackageRadio"
+     }
+    ]
+   },
+   "paths": [
+    {
+     "kind": "ax_action",
+     "action": "AXPress",
+     "status": "unmeasured",
+     "evidence": null
+    }
+   ],
+   "fallback": null,
+   "readback": {
+    "attribute": "AXValue",
+    "expect": 1
+   }
+  },
+  "save_panel.set_collect_sampler_audio": {
+   "summary": "Save As: copy Sampler audio data into the project.",
+   "used_by": [
+    "pipeline:UI.panel"
+   ],
+   "preconditions": {
+    "frontmost": true,
+    "document_open": true
+   },
+   "find": {
+    "scope": "save_panel",
+    "steps": [
+     {
+      "role": "AXCheckBox",
+      "identifier": "_NS:40"
+     }
+    ]
+   },
+   "paths": [
+    {
+     "kind": "ax_action",
+     "action": "AXPress",
+     "status": "unmeasured",
+     "evidence": null
+    }
+   ],
+   "fallback": {
+    "kind": "click",
+    "requires": [
+     "control_fully_visible",
+     "hit_test_owner_is_logic"
+    ],
+    "window_fit": "if_scroll_fails"
+   },
+   "readback": {
+    "attribute": "AXValue",
+    "expect": {
+     "param": "value"
+    }
+   }
+  },
+  "save_panel.set_name": {
+   "summary": "File name field.",
+   "used_by": [
+    "pipeline:UI.panel"
+   ],
+   "preconditions": {
+    "frontmost": true,
+    "document_open": true
+   },
+   "find": {
+    "scope": "save_panel",
+    "steps": [
+     {
+      "role": "AXTextField",
+      "identifier": "saveAsNameTextField"
+     }
+    ]
+   },
+   "paths": [
+    {
+     "kind": "ax_set_value",
+     "attribute": "AXValue",
+     "status": "unmeasured",
+     "evidence": null
+    }
+   ],
+   "fallback": null,
+   "readback": {
+    "attribute": "AXValue",
+    "expect": {
+     "param": "name"
+    }
+   }
+  },
+  "save_panel.set_path": {
+   "summary": "Type the destination into the Go-to-Folder field.",
+   "used_by": [
+    "pipeline:UI.panel"
+   ],
+   "preconditions": {
+    "frontmost": true,
+    "document_open": true
+   },
+   "find": {
+    "scope": "save_panel",
+    "steps": [
+     {
+      "role": "AXTextField",
+      "identifier": "PathTextField"
+     }
+    ]
+   },
+   "paths": [
+    {
+     "kind": "ax_set_value",
+     "attribute": "AXValue",
+     "status": "unmeasured",
+     "evidence": null
+    }
+   ],
+   "fallback": null,
+   "readback": {
+    "attribute": "AXValue",
+    "expect": {
+     "param": "path"
+    }
+   }
+  },
+  "settings.close": {
+   "summary": "Close the Settings window.",
+   "used_by": [
+    "pipeline:UI.close_aux"
+   ],
+   "preconditions": {
+    "frontmost": true,
+    "document_open": false
+   },
+   "find": {
+    "scope": "settings_window",
+    "steps": [
+     {
+      "attribute": "AXCloseButton"
+     }
+    ]
+   },
+   "paths": [
+    {
+     "kind": "ax_action",
+     "action": "AXPress",
+     "status": "unmeasured",
+     "evidence": null
+    }
+   ],
+   "fallback": null,
+   "readback": {
+    "scope_present": {
+     "scope": "settings_window",
+     "present": false
+    }
+   }
+  },
+  "settings.select_project_handling": {
+   "summary": "Settings tab that holds the startup-action popup.",
+   "used_by": [
+    "pipeline:UI.settings"
+   ],
+   "preconditions": {
+    "frontmost": true,
+    "document_open": false
+   },
+   "find": {
+    "scope": "settings_window",
+    "steps": [
+     {
+      "role": "AXRadioButton",
+      "label": "settingsProjectHandlingTab"
+     }
+    ]
+   },
+   "paths": [
+    {
+     "kind": "ax_action",
+     "action": "AXPress",
+     "status": "unmeasured",
+     "evidence": null
+    }
+   ],
+   "fallback": null,
+   "readback": {
+    "find": {
+     "scope": "settings_window",
+     "steps": [
+      {
+       "role": "AXPopUpButton",
+       "identifier": "_NS:844"
+      }
+     ]
+    },
+    "attribute": "AXRole",
+    "expect": "AXPopUpButton"
+   }
+  },
+  "settings.set_startup_action": {
+   "summary": "Startup-action popup; the pipeline sets settingsKeepCurrentProjectOpen and later restores the saved value.",
+   "used_by": [
+    "pipeline:UI.settings"
+   ],
+   "preconditions": {
+    "frontmost": true,
+    "document_open": false
+   },
+   "find": {
+    "scope": "settings_window",
+    "steps": [
+     {
+      "role": "AXPopUpButton",
+      "identifier": "_NS:844"
+     }
+    ]
+   },
+   "paths": [
+    {
+     "kind": "ax_set_value",
+     "attribute": "AXValue",
+     "status": "unmeasured",
+     "evidence": null
+    },
+    {
+     "kind": "ax_action",
+     "action": "AXPress",
+     "status": "unmeasured",
+     "evidence": null,
+     "choose": true
+    }
+   ],
+   "fallback": null,
+   "readback": {
+    "attribute": "AXValue",
+    "expect": {
+     "param": "value"
+    }
+   }
+  },
+  "track.create_audio": {
+   "summary": "Routed operation track.create_audio; the Swift handler is not decomposed into registry paths yet.",
+   "used_by": [
+    "route:track.create_audio"
+   ],
+   "preconditions": {
+    "frontmost": false,
+    "document_open": true
+   },
+   "find": null,
+   "paths": [
+    {
+     "kind": "ax_handler",
+     "status": "unmeasured",
+     "evidence": null
+    },
+    {
+     "kind": "midi_key_command",
+     "status": "unmeasured",
+     "evidence": null,
+     "detail": {
+      "cc": 20,
+      "channel": 16,
+      "source": "MIDIKeyCommandsChannel.mappingTable"
+     }
+    },
+    {
+     "kind": "key_command",
+     "status": "unmeasured",
+     "evidence": null,
+     "detail": {
+      "shortcut": ".cmdOption(0)",
+      "source": "CGEventChannel.keyMap"
+     }
+    }
+   ],
+   "fallback": null,
+   "readback": null
+  },
+  "track.create_drummer": {
+   "summary": "Routed operation track.create_drummer; the Swift handler is not decomposed into registry paths yet.",
+   "used_by": [
+    "route:track.create_drummer"
+   ],
+   "preconditions": {
+    "frontmost": false,
+    "document_open": true
+   },
+   "find": null,
+   "paths": [
+    {
+     "kind": "ax_handler",
+     "status": "unmeasured",
+     "evidence": null
+    },
+    {
+     "kind": "midi_key_command",
+     "status": "unmeasured",
+     "evidence": null,
+     "detail": {
+      "cc": 26,
+      "channel": 16,
+      "source": "MIDIKeyCommandsChannel.mappingTable"
+     }
+    },
+    {
+     "kind": "key_command",
+     "status": "unmeasured",
+     "evidence": null
+    }
+   ],
+   "fallback": null,
+   "readback": null
+  },
+  "track.create_external_midi": {
+   "summary": "Routed operation track.create_external_midi; the Swift handler is not decomposed into registry paths yet.",
+   "used_by": [
+    "route:track.create_external_midi"
+   ],
+   "preconditions": {
+    "frontmost": false,
+    "document_open": true
+   },
+   "find": null,
+   "paths": [
+    {
+     "kind": "ax_handler",
+     "status": "unmeasured",
+     "evidence": null
+    },
+    {
+     "kind": "midi_key_command",
+     "status": "unmeasured",
+     "evidence": null,
+     "detail": {
+      "cc": 22,
+      "channel": 16,
+      "source": "MIDIKeyCommandsChannel.mappingTable"
+     }
+    },
+    {
+     "kind": "key_command",
+     "status": "unmeasured",
+     "evidence": null
+    }
+   ],
+   "fallback": null,
+   "readback": null
+  },
+  "track.create_instrument": {
+   "summary": "Routed operation track.create_instrument; the Swift handler is not decomposed into registry paths yet.",
+   "used_by": [
+    "route:track.create_instrument"
+   ],
+   "preconditions": {
+    "frontmost": false,
+    "document_open": true
+   },
+   "find": null,
+   "paths": [
+    {
+     "kind": "ax_handler",
+     "status": "unmeasured",
+     "evidence": null
+    },
+    {
+     "kind": "midi_key_command",
+     "status": "unmeasured",
+     "evidence": null,
+     "detail": {
+      "cc": 21,
+      "channel": 16,
+      "source": "MIDIKeyCommandsChannel.mappingTable"
+     }
+    },
+    {
+     "kind": "key_command",
+     "status": "unmeasured",
+     "evidence": null,
+     "detail": {
+      "shortcut": ".cmdOption(1)",
+      "source": "CGEventChannel.keyMap"
+     }
+    }
+   ],
+   "fallback": null,
+   "readback": null
+  },
+  "track.create_stack": {
+   "summary": "Routed operation track.create_stack; the Swift handler is not decomposed into registry paths yet.",
+   "used_by": [
+    "route:track.create_stack"
+   ],
+   "preconditions": {
+    "frontmost": false,
+    "document_open": true
+   },
+   "find": null,
+   "paths": [
+    {
+     "kind": "midi_key_command",
+     "status": "unmeasured",
+     "evidence": null,
+     "detail": {
+      "cc": 25,
+      "channel": 16,
+      "source": "MIDIKeyCommandsChannel.mappingTable"
+     }
+    },
+    {
+     "kind": "key_command",
+     "status": "unmeasured",
+     "evidence": null
+    }
+   ],
+   "fallback": null,
+   "readback": null
+  },
+  "track.delete": {
+   "summary": "Routed operation track.delete; the Swift handler is not decomposed into registry paths yet.",
+   "used_by": [
+    "route:track.delete"
+   ],
+   "preconditions": {
+    "frontmost": false,
+    "document_open": true
+   },
+   "find": null,
+   "paths": [
+    {
+     "kind": "ax_handler",
+     "status": "unmeasured",
+     "evidence": null
+    },
+    {
+     "kind": "midi_key_command",
+     "status": "unmeasured",
+     "evidence": null,
+     "detail": {
+      "cc": 24,
+      "channel": 16,
+      "source": "MIDIKeyCommandsChannel.mappingTable"
+     }
+    },
+    {
+     "kind": "key_command",
+     "status": "unmeasured",
+     "evidence": null,
+     "detail": {
+      "shortcut": ".cmd(51)",
+      "source": "CGEventChannel.keyMap"
+     }
+    }
+   ],
+   "fallback": null,
+   "readback": null
+  },
+  "track.duplicate": {
+   "summary": "Routed operation track.duplicate; the Swift handler is not decomposed into registry paths yet.",
+   "used_by": [
+    "route:track.duplicate"
+   ],
+   "preconditions": {
+    "frontmost": false,
+    "document_open": true
+   },
+   "find": null,
+   "paths": [
+    {
+     "kind": "midi_key_command",
+     "status": "unmeasured",
+     "evidence": null,
+     "detail": {
+      "cc": 23,
+      "channel": 16,
+      "source": "MIDIKeyCommandsChannel.mappingTable"
+     }
+    },
+    {
+     "kind": "key_command",
+     "status": "unmeasured",
+     "evidence": null,
+     "detail": {
+      "shortcut": ".cmd(2)",
+      "source": "CGEventChannel.keyMap"
+     }
+    }
+   ],
+   "fallback": null,
+   "readback": null
+  },
+  "track.focus": {
+   "summary": "Give a track header focus. AXPress did nothing on 2026-12-18 while the row sat 44 px below a 1024x774 window (evidence legacy/track.focus#outside-window); with the row in view it is unmeasured.",
+   "used_by": [
+    "pipeline:Session.focus"
+   ],
+   "preconditions": {
+    "frontmost": true,
+    "document_open": true
+   },
+   "find": {
+    "scope": "track_headers",
+    "steps": [
+     {
+      "role": "AXLayoutItem",
+      "index": {
+       "param": "track"
+      },
+      "depth": 1
+     },
+     {
+      "role": "AXRadioButton",
+      "label": "trackFocusRadio"
+     }
+    ]
+   },
+   "paths": [
+    {
+     "kind": "ax_action",
+     "action": "AXPress",
+     "status": "unmeasured",
+     "evidence": null
+    }
+   ],
+   "fallback": {
+    "kind": "click",
+    "requires": [
+     "control_fully_visible",
+     "hit_test_owner_is_logic"
+    ],
+    "window_fit": "if_scroll_fails"
+   },
+   "readback": {
+    "attribute": "AXValue",
+    "expect": 1
+   }
+  },
+  "track.get_selected": {
+   "summary": "Routed operation track.get_selected; the Swift handler is not decomposed into registry paths yet.",
+   "used_by": [
+    "route:track.get_selected"
+   ],
+   "preconditions": {
+    "frontmost": false,
+    "document_open": true
+   },
+   "find": null,
+   "paths": [
+    {
+     "kind": "ax_handler",
+     "status": "unmeasured",
+     "evidence": null
+    }
+   ],
+   "fallback": null,
+   "readback": null
+  },
+  "track.get_tracks": {
+   "summary": "Routed operation track.get_tracks; the Swift handler is not decomposed into registry paths yet.",
+   "used_by": [
+    "route:track.get_tracks"
+   ],
+   "preconditions": {
+    "frontmost": false,
+    "document_open": true
+   },
+   "find": null,
+   "paths": [
+    {
+     "kind": "ax_handler",
+     "status": "unmeasured",
+     "evidence": null
+    }
+   ],
+   "fallback": null,
+   "readback": null
+  },
+  "track.rename": {
+   "summary": "Routed operation track.rename; the Swift handler is not decomposed into registry paths yet.",
+   "used_by": [
+    "route:track.rename"
+   ],
+   "preconditions": {
+    "frontmost": false,
+    "document_open": true
+   },
+   "find": null,
+   "paths": [
+    {
+     "kind": "ax_handler",
+     "status": "unmeasured",
+     "evidence": null
+    }
+   ],
+   "fallback": null,
+   "readback": null
+  },
+  "track.select": {
+   "summary": "Routed operation track.select; the Swift handler is not decomposed into registry paths yet.",
+   "used_by": [
+    "route:track.select"
+   ],
+   "preconditions": {
+    "frontmost": false,
+    "document_open": true
+   },
+   "find": null,
+   "paths": [
+    {
+     "kind": "ax_handler",
+     "status": "unmeasured",
+     "evidence": null
+    },
+    {
+     "kind": "mcu",
+     "status": "unmeasured",
+     "evidence": null
+    }
+   ],
+   "fallback": null,
+   "readback": null
+  },
+  "track.set_arm": {
+   "summary": "Track header checkbox (trackRecordEnableCheckbox); the caller states the wanted value, so a control already there is left alone.",
+   "atlas_selector": "trackHeaderArmToggle",
+   "used_by": [
+    "route:track.set_arm"
+   ],
+   "preconditions": {
+    "frontmost": false,
+    "document_open": true
+   },
+   "find": {
+    "scope": "track_headers",
+    "steps": [
+     {
+      "role": "AXLayoutItem",
+      "index": {
+       "param": "track"
+      },
+      "depth": 1
+     },
+     {
+      "role": "AXCheckBox",
+      "label": "trackRecordEnableCheckbox"
+     }
+    ]
+   },
+   "paths": [
+    {
+     "kind": "ax_action",
+     "action": "AXPress",
+     "status": "unmeasured",
+     "evidence": null
+    },
+    {
+     "kind": "mcu",
+     "status": "unmeasured",
+     "evidence": null
+    },
+    {
+     "kind": "key_command",
+     "status": "unmeasured",
+     "evidence": null
+    }
+   ],
+   "fallback": {
+    "kind": "click",
+    "requires": [
+     "control_fully_visible",
+     "hit_test_owner_is_logic"
+    ],
+    "window_fit": "if_scroll_fails"
+   },
+   "readback": {
+    "attribute": "AXValue",
+    "expect": {
+     "param": "value"
+    }
+   }
+  },
+  "track.set_automation": {
+   "summary": "Routed operation track.set_automation; the Swift handler is not decomposed into registry paths yet.",
+   "used_by": [
+    "route:track.set_automation"
+   ],
+   "preconditions": {
+    "frontmost": false,
+    "document_open": true
+   },
+   "find": null,
+   "paths": [
+    {
+     "kind": "mcu",
+     "status": "unmeasured",
+     "evidence": null
+    }
+   ],
+   "fallback": null,
+   "readback": null
+  },
+  "track.set_color": {
+   "summary": "Routed operation track.set_color; the Swift handler is not decomposed into registry paths yet.",
+   "used_by": [
+    "route:track.set_color"
+   ],
+   "preconditions": {
+    "frontmost": false,
+    "document_open": true
+   },
+   "find": null,
+   "paths": [
+    {
+     "kind": "ax_handler",
+     "status": "unmeasured",
+     "evidence": null
+    }
+   ],
+   "fallback": null,
+   "readback": null
+  },
+  "track.set_input_monitoring": {
+   "summary": "Track header checkbox (trackInputMonitoringButton); the caller states the wanted value, so a control already there is left alone.",
+   "atlas_selector": "trackHeaderInputMonitoringToggle",
+   "used_by": [
+    "route:track.set_input_monitoring"
+   ],
+   "preconditions": {
+    "frontmost": false,
+    "document_open": true
+   },
+   "find": {
+    "scope": "track_headers",
+    "steps": [
+     {
+      "role": "AXLayoutItem",
+      "index": {
+       "param": "track"
+      },
+      "depth": 1
+     },
+     {
+      "role": "AXCheckBox",
+      "label": "trackInputMonitoringButton"
+     }
+    ]
+   },
+   "paths": [
+    {
+     "kind": "ax_action",
+     "action": "AXPress",
+     "status": "unmeasured",
+     "evidence": null
+    }
+   ],
+   "fallback": {
+    "kind": "click",
+    "requires": [
+     "control_fully_visible",
+     "hit_test_owner_is_logic"
+    ],
+    "window_fit": "if_scroll_fails"
+   },
+   "readback": {
+    "attribute": "AXValue",
+    "expect": {
+     "param": "value"
+    }
+   }
+  },
+  "track.set_instrument": {
+   "summary": "Routed operation track.set_instrument; the Swift handler is not decomposed into registry paths yet.",
+   "used_by": [
+    "route:track.set_instrument"
+   ],
+   "preconditions": {
+    "frontmost": false,
+    "document_open": true
+   },
+   "find": null,
+   "paths": [
+    {
+     "kind": "ax_handler",
+     "status": "unmeasured",
+     "evidence": null
+    }
+   ],
+   "fallback": null,
+   "readback": null
+  },
+  "track.set_mute": {
+   "summary": "Track header checkbox (trackMuteButton); the caller states the wanted value, so a control already there is left alone.",
+   "atlas_selector": "trackHeaderMuteToggle",
+   "used_by": [
+    "route:track.set_mute",
+    "pipeline:Session.set_mutes"
+   ],
+   "preconditions": {
+    "frontmost": false,
+    "document_open": true
+   },
+   "find": {
+    "scope": "track_headers",
+    "steps": [
+     {
+      "role": "AXLayoutItem",
+      "index": {
+       "param": "track"
+      },
+      "depth": 1
+     },
+     {
+      "role": "AXCheckBox",
+      "label": "trackMuteButton"
+     }
+    ]
+   },
+   "paths": [
+    {
+     "kind": "ax_action",
+     "action": "AXPress",
+     "status": "unmeasured",
+     "evidence": null
+    },
+    {
+     "kind": "mcu",
+     "status": "unmeasured",
+     "evidence": null
+    },
+    {
+     "kind": "key_command",
+     "status": "unmeasured",
+     "evidence": null
+    }
+   ],
+   "fallback": {
+    "kind": "click",
+    "requires": [
+     "control_fully_visible",
+     "hit_test_owner_is_logic"
+    ],
+    "window_fit": "if_scroll_fails"
+   },
+   "readback": {
+    "attribute": "AXValue",
+    "expect": {
+     "param": "value"
+    }
+   }
+  },
+  "track.set_solo": {
+   "summary": "Track header checkbox (trackSoloButton); the caller states the wanted value, so a control already there is left alone.",
+   "atlas_selector": "trackHeaderSoloToggle",
+   "used_by": [
+    "route:track.set_solo"
+   ],
+   "preconditions": {
+    "frontmost": false,
+    "document_open": true
+   },
+   "find": {
+    "scope": "track_headers",
+    "steps": [
+     {
+      "role": "AXLayoutItem",
+      "index": {
+       "param": "track"
+      },
+      "depth": 1
+     },
+     {
+      "role": "AXCheckBox",
+      "label": "trackSoloButton"
+     }
+    ]
+   },
+   "paths": [
+    {
+     "kind": "ax_action",
+     "action": "AXPress",
+     "status": "unmeasured",
+     "evidence": null
+    },
+    {
+     "kind": "mcu",
+     "status": "unmeasured",
+     "evidence": null
+    },
+    {
+     "kind": "key_command",
+     "status": "unmeasured",
+     "evidence": null
+    }
+   ],
+   "fallback": {
+    "kind": "click",
+    "requires": [
+     "control_fully_visible",
+     "hit_test_owner_is_logic"
+    ],
+    "window_fit": "if_scroll_fails"
+   },
+   "readback": {
+    "attribute": "AXValue",
+    "expect": {
+     "param": "value"
+    }
+   }
+  },
+  "track.sort_verified": {
+   "summary": "Routed operation track.sort_verified; the Swift handler is not decomposed into registry paths yet.",
+   "used_by": [
+    "route:track.sort_verified"
+   ],
+   "preconditions": {
+    "frontmost": false,
+    "document_open": true
+   },
+   "find": null,
+   "paths": [
+    {
+     "kind": "ax_handler",
+     "status": "unmeasured",
+     "evidence": null
+    }
+   ],
+   "fallback": null,
+   "readback": null
+  },
+  "track.stack": {
+   "summary": "Routed operation track.stack; the Swift handler is not decomposed into registry paths yet.",
+   "used_by": [
+    "route:track.stack"
+   ],
+   "preconditions": {
+    "frontmost": false,
+    "document_open": true
+   },
+   "find": null,
+   "paths": [
+    {
+     "kind": "ax_handler",
+     "status": "unmeasured",
+     "evidence": null
+    }
+   ],
+   "fallback": null,
+   "readback": null
+  },
+  "track_stack.cancel": {
+   "summary": "Cancel the stack dialog.",
+   "used_by": [
+    "pipeline:locales.stack"
+   ],
+   "preconditions": {
+    "frontmost": true,
+    "document_open": true
+   },
+   "find": {
+    "scope": "track_stack_dialog",
+    "steps": [
+     {
+      "role": "AXButton",
+      "label": "cancelButton"
+     }
+    ]
+   },
+   "paths": [
+    {
+     "kind": "ax_action",
+     "action": "AXPress",
+     "status": "unmeasured",
+     "evidence": null
+    }
+   ],
+   "fallback": null,
+   "readback": {
+    "scope_present": {
+     "scope": "track_stack_dialog",
+     "present": false
+    }
+   }
+  },
+  "track_stack.create": {
+   "summary": "Create the stack.",
+   "used_by": [
+    "pipeline:locales.stack"
+   ],
+   "preconditions": {
+    "frontmost": true,
+    "document_open": true
+   },
+   "find": {
+    "scope": "track_stack_dialog",
+    "steps": [
+     {
+      "role": "AXButton",
+      "label": "createButton"
+     }
+    ]
+   },
+   "paths": [
+    {
+     "kind": "ax_action",
+     "action": "AXPress",
+     "status": "unmeasured",
+     "evidence": null
+    }
+   ],
+   "fallback": null,
+   "readback": {
+    "scope_present": {
+     "scope": "track_stack_dialog",
+     "present": false
+    }
+   }
+  },
+  "track_stack.select_summing": {
+   "summary": "Summing Stack radio (the short spelling is summingStackShortRadio).",
+   "used_by": [
+    "pipeline:locales.stack"
+   ],
+   "preconditions": {
+    "frontmost": true,
+    "document_open": true
+   },
+   "find": {
+    "scope": "track_stack_dialog",
+    "steps": [
+     {
+      "role": "AXRadioButton",
+      "label": "summingStackRadio"
+     }
+    ]
+   },
+   "paths": [
+    {
+     "kind": "ax_action",
+     "action": "AXPress",
+     "status": "unmeasured",
+     "evidence": null
+    }
+   ],
+   "fallback": null,
+   "readback": {
+    "attribute": "AXValue",
+    "expect": 1
+   }
+  },
+  "transport.capture_recording": {
+   "summary": "Routed operation transport.capture_recording; the Swift handler is not decomposed into registry paths yet.",
+   "used_by": [
+    "route:transport.capture_recording"
+   ],
+   "preconditions": {
+    "frontmost": false,
+    "document_open": true
+   },
+   "find": null,
+   "paths": [
+    {
+     "kind": "midi_key_command",
+     "status": "unmeasured",
+     "evidence": null,
+     "detail": {
+      "cc": 73,
+      "channel": 16,
+      "source": "MIDIKeyCommandsChannel.mappingTable"
+     }
+    },
+    {
+     "kind": "key_command",
+     "status": "unmeasured",
+     "evidence": null
+    }
+   ],
+   "fallback": null,
+   "readback": null
+  },
+  "transport.fast_forward": {
+   "summary": "Routed operation transport.fast_forward; the Swift handler is not decomposed into registry paths yet.",
+   "used_by": [
+    "route:transport.fast_forward"
+   ],
+   "preconditions": {
+    "frontmost": false,
+    "document_open": true
+   },
+   "find": null,
+   "paths": [
+    {
+     "kind": "key_command",
+     "status": "measured_ok",
+     "evidence": "legacy/transport.fast_forward#key_command",
+     "detail": {
+      "shortcut": ".key(47)",
+      "source": "CGEventChannel.keyMap"
+     }
+    }
+   ],
+   "fallback": null,
+   "readback": null
+  },
+  "transport.fast_forward_continuous": {
+   "summary": "Routed operation transport.fast_forward_continuous; the Swift handler is not decomposed into registry paths yet.",
+   "used_by": [
+    "route:transport.fast_forward_continuous"
+   ],
+   "preconditions": {
+    "frontmost": false,
+    "document_open": true
+   },
+   "find": null,
+   "paths": [
+    {
+     "kind": "mcu",
+     "status": "measured_ok",
+     "evidence": "legacy/transport.fast_forward_continuous#mcu"
+    }
+   ],
+   "fallback": null,
+   "readback": null
+  },
+  "transport.get_state": {
+   "summary": "Routed operation transport.get_state; the Swift handler is not decomposed into registry paths yet.",
+   "used_by": [
+    "route:transport.get_state"
+   ],
+   "preconditions": {
+    "frontmost": false,
+    "document_open": true
+   },
+   "find": null,
+   "paths": [
+    {
+     "kind": "ax_handler",
+     "status": "unmeasured",
+     "evidence": null
+    }
+   ],
+   "fallback": null,
+   "readback": null
+  },
+  "transport.get_tempo": {
+   "summary": "Routed operation transport.get_tempo; the Swift handler is not decomposed into registry paths yet.",
+   "used_by": [
+    "route:transport.get_tempo"
+   ],
+   "preconditions": {
+    "frontmost": false,
+    "document_open": true
+   },
+   "find": null,
+   "paths": [
+    {
+     "kind": "ax_handler",
+     "status": "unmeasured",
+     "evidence": null
+    }
+   ],
+   "fallback": null,
+   "readback": null
+  },
+  "transport.goto_position": {
+   "summary": "Routed operation transport.goto_position; the Swift handler is not decomposed into registry paths yet.",
+   "used_by": [
+    "route:transport.goto_position"
+   ],
+   "preconditions": {
+    "frontmost": false,
+    "document_open": true
+   },
+   "find": null,
+   "paths": [
+    {
+     "kind": "ax_handler",
+     "status": "unmeasured",
+     "evidence": null
+    },
+    {
+     "kind": "mcu",
+     "status": "unmeasured",
+     "evidence": null
+    },
+    {
+     "kind": "core_midi",
+     "status": "unmeasured",
+     "evidence": null
+    },
+    {
+     "kind": "key_command",
+     "status": "unmeasured",
+     "evidence": null,
+     "detail": {
+      "shortcut": ".key(44)",
+      "source": "CGEventChannel.keyMap"
+     }
+    }
+   ],
+   "fallback": null,
+   "readback": null
+  },
+  "transport.pause": {
+   "summary": "Routed operation transport.pause; the Swift handler is not decomposed into registry paths yet.",
+   "used_by": [
+    "route:transport.pause"
+   ],
+   "preconditions": {
+    "frontmost": false,
+    "document_open": true
+   },
+   "find": null,
+   "paths": [
+    {
+     "kind": "key_command",
+     "status": "measured_ok",
+     "evidence": "legacy/transport.pause#key_command",
+     "detail": {
+      "shortcut": ".keypad(65)",
+      "source": "CGEventChannel.keyMap"
+     }
+    }
+   ],
+   "fallback": null,
+   "readback": null
+  },
+  "transport.play": {
+   "summary": "Routed operation transport.play; the Swift handler is not decomposed into registry paths yet.",
+   "atlas_selector": "transportPlayButton",
+   "used_by": [
+    "route:transport.play"
+   ],
+   "preconditions": {
+    "frontmost": false,
+    "document_open": true
+   },
+   "find": null,
+   "paths": [
+    {
+     "kind": "ax_handler",
+     "status": "unmeasured",
+     "evidence": null
+    },
+    {
+     "kind": "applescript",
+     "status": "unmeasured",
+     "evidence": null
+    },
+    {
+     "kind": "mcu",
+     "status": "unmeasured",
+     "evidence": null
+    },
+    {
+     "kind": "core_midi",
+     "status": "unmeasured",
+     "evidence": null
+    },
+    {
+     "kind": "key_command",
+     "status": "unmeasured",
+     "evidence": null,
+     "detail": {
+      "shortcut": ".keypad(76)",
+      "source": "CGEventChannel.keyMap"
+     }
+    }
+   ],
+   "fallback": null,
+   "readback": null
+  },
+  "transport.record": {
+   "summary": "Routed operation transport.record; the Swift handler is not decomposed into registry paths yet.",
+   "used_by": [
+    "route:transport.record"
+   ],
+   "preconditions": {
+    "frontmost": false,
+    "document_open": true
+   },
+   "find": null,
+   "paths": [
+    {
+     "kind": "ax_handler",
+     "status": "unmeasured",
+     "evidence": null
+    },
+    {
+     "kind": "mcu",
+     "status": "unmeasured",
+     "evidence": null
+    },
+    {
+     "kind": "core_midi",
+     "status": "unmeasured",
+     "evidence": null
+    },
+    {
+     "kind": "key_command",
+     "status": "unmeasured",
+     "evidence": null,
+     "detail": {
+      "shortcut": ".key(15)",
+      "source": "CGEventChannel.keyMap"
+     }
+    },
+    {
+     "kind": "applescript",
+     "status": "unmeasured",
+     "evidence": null
+    }
+   ],
+   "fallback": null,
+   "readback": null
+  },
+  "transport.resume": {
+   "summary": "Routed operation transport.resume; the Swift handler is not decomposed into registry paths yet.",
+   "used_by": [
+    "route:transport.resume"
+   ],
+   "preconditions": {
+    "frontmost": false,
+    "document_open": true
+   },
+   "find": null,
+   "paths": [
+    {
+     "kind": "key_command",
+     "status": "unmeasured",
+     "evidence": null,
+     "detail": {
+      "shortcut": ".keypad(76)",
+      "source": "CGEventChannel.keyMap"
+     }
+    }
+   ],
+   "fallback": null,
+   "readback": null
+  },
+  "transport.rewind": {
+   "summary": "Routed operation transport.rewind; the Swift handler is not decomposed into registry paths yet.",
+   "used_by": [
+    "route:transport.rewind"
+   ],
+   "preconditions": {
+    "frontmost": false,
+    "document_open": true
+   },
+   "find": null,
+   "paths": [
+    {
+     "kind": "key_command",
+     "status": "measured_ok",
+     "evidence": "legacy/transport.rewind#key_command",
+     "detail": {
+      "shortcut": ".key(43)",
+      "source": "CGEventChannel.keyMap"
+     }
+    }
+   ],
+   "fallback": null,
+   "readback": null
+  },
+  "transport.rewind_continuous": {
+   "summary": "Routed operation transport.rewind_continuous; the Swift handler is not decomposed into registry paths yet.",
+   "used_by": [
+    "route:transport.rewind_continuous"
+   ],
+   "preconditions": {
+    "frontmost": false,
+    "document_open": true
+   },
+   "find": null,
+   "paths": [
+    {
+     "kind": "mcu",
+     "status": "measured_ok",
+     "evidence": "legacy/transport.rewind_continuous#mcu"
+    }
+   ],
+   "fallback": null,
+   "readback": null
+  },
+  "transport.set_cycle_range": {
+   "summary": "Routed operation transport.set_cycle_range; the Swift handler is not decomposed into registry paths yet.",
+   "used_by": [
+    "route:transport.set_cycle_range"
+   ],
+   "preconditions": {
+    "frontmost": false,
+    "document_open": true
+   },
+   "find": null,
+   "paths": [
+    {
+     "kind": "ax_handler",
+     "status": "unmeasured",
+     "evidence": null
+    }
+   ],
+   "fallback": null,
+   "readback": null
+  },
+  "transport.set_tempo": {
+   "summary": "Routed operation transport.set_tempo; the Swift handler is not decomposed into registry paths yet.",
+   "used_by": [
+    "route:transport.set_tempo"
+   ],
+   "preconditions": {
+    "frontmost": false,
+    "document_open": true
+   },
+   "find": null,
+   "paths": [
+    {
+     "kind": "ax_handler",
+     "status": "unmeasured",
+     "evidence": null
+    }
+   ],
+   "fallback": null,
+   "readback": null
+  },
+  "transport.stop": {
+   "summary": "Routed operation transport.stop; the Swift handler is not decomposed into registry paths yet.",
+   "atlas_selector": "transportPlayButton",
+   "used_by": [
+    "route:transport.stop"
+   ],
+   "preconditions": {
+    "frontmost": false,
+    "document_open": true
+   },
+   "find": null,
+   "paths": [
+    {
+     "kind": "key_command",
+     "status": "unmeasured",
+     "evidence": null,
+     "detail": {
+      "shortcut": ".keypad(82)",
+      "source": "CGEventChannel.keyMap"
+     }
+    },
+    {
+     "kind": "ax_handler",
+     "status": "unmeasured",
+     "evidence": null
+    },
+    {
+     "kind": "mcu",
+     "status": "unmeasured",
+     "evidence": null
+    },
+    {
+     "kind": "core_midi",
+     "status": "unmeasured",
+     "evidence": null
+    },
+    {
+     "kind": "applescript",
+     "status": "unmeasured",
+     "evidence": null
+    }
+   ],
+   "fallback": null,
+   "readback": null
+  },
+  "transport.stop_wind": {
+   "summary": "Routed operation transport.stop_wind; the Swift handler is not decomposed into registry paths yet.",
+   "used_by": [
+    "route:transport.stop_wind"
+   ],
+   "preconditions": {
+    "frontmost": false,
+    "document_open": true
+   },
+   "find": null,
+   "paths": [
+    {
+     "kind": "mcu",
+     "status": "measured_ok",
+     "evidence": "legacy/transport.stop_wind#mcu"
+    }
+   ],
+   "fallback": null,
+   "readback": null
+  },
+  "transport.toggle_autopunch": {
+   "summary": "Routed operation transport.toggle_autopunch; the Swift handler is not decomposed into registry paths yet.",
+   "used_by": [
+    "route:transport.toggle_autopunch"
+   ],
+   "preconditions": {
+    "frontmost": false,
+    "document_open": true
+   },
+   "find": null,
+   "paths": [
+    {
+     "kind": "ax_handler",
+     "status": "unmeasured",
+     "evidence": null
+    }
+   ],
+   "fallback": null,
+   "readback": null
+  },
+  "transport.toggle_count_in": {
+   "summary": "Routed operation transport.toggle_count_in; the Swift handler is not decomposed into registry paths yet.",
+   "used_by": [
+    "route:transport.toggle_count_in"
+   ],
+   "preconditions": {
+    "frontmost": false,
+    "document_open": true
+   },
+   "find": null,
+   "paths": [
+    {
+     "kind": "ax_handler",
+     "status": "unmeasured",
+     "evidence": null
+    },
+    {
+     "kind": "midi_key_command",
+     "status": "unmeasured",
+     "evidence": null,
+     "detail": {
+      "cc": 99,
+      "channel": 16,
+      "source": "MIDIKeyCommandsChannel.mappingTable"
+     }
+    },
+    {
+     "kind": "key_command",
+     "status": "unmeasured",
+     "evidence": null
+    }
+   ],
+   "fallback": null,
+   "readback": null
+  },
+  "transport.toggle_cycle": {
+   "summary": "Control-bar Cycle checkbox, by identifier; the caller states the wanted value (0 or 1).",
+   "used_by": [
+    "route:transport.toggle_cycle",
+    "pipeline:Session.select_all"
+   ],
+   "preconditions": {
+    "frontmost": false,
+    "document_open": true
+   },
+   "find": {
+    "scope": "project_window",
+    "steps": [
+     {
+      "role": "AXCheckBox",
+      "identifier": "controlBar/cycleButton"
+     }
+    ]
+   },
+   "paths": [
+    {
+     "kind": "ax_action",
+     "action": "AXPress",
+     "status": "unmeasured",
+     "evidence": null
+    },
+    {
+     "kind": "midi_key_command",
+     "status": "unmeasured",
+     "evidence": null,
+     "detail": {
+      "cc": 72,
+      "channel": 16,
+      "source": "MIDIKeyCommandsChannel.mappingTable"
+     }
+    },
+    {
+     "kind": "mcu",
+     "status": "unmeasured",
+     "evidence": null
+    },
+    {
+     "kind": "key_command",
+     "status": "unmeasured",
+     "evidence": null,
+     "detail": {
+      "shortcut": ".key(8)",
+      "source": "CGEventChannel.keyMap"
+     }
+    }
+   ],
+   "fallback": {
+    "kind": "click",
+    "requires": [
+     "control_fully_visible",
+     "hit_test_owner_is_logic"
+    ],
+    "window_fit": "if_scroll_fails"
+   },
+   "readback": {
+    "attribute": "AXValue",
+    "expect": {
+     "param": "value"
+    }
+   }
+  },
+  "transport.toggle_metronome": {
+   "summary": "Routed operation transport.toggle_metronome; the Swift handler is not decomposed into registry paths yet.",
+   "used_by": [
+    "route:transport.toggle_metronome"
+   ],
+   "preconditions": {
+    "frontmost": false,
+    "document_open": true
+   },
+   "find": null,
+   "paths": [
+    {
+     "kind": "ax_handler",
+     "status": "unmeasured",
+     "evidence": null
+    },
+    {
+     "kind": "midi_key_command",
+     "status": "unmeasured",
+     "evidence": null,
+     "detail": {
+      "cc": 98,
+      "channel": 16,
+      "source": "MIDIKeyCommandsChannel.mappingTable"
+     }
+    },
+    {
+     "kind": "mcu",
+     "status": "measured_ok",
+     "evidence": "legacy/transport.toggle_metronome#mcu"
+    },
+    {
+     "kind": "key_command",
+     "status": "unmeasured",
+     "evidence": null,
+     "detail": {
+      "shortcut": ".key(40)",
+      "source": "CGEventChannel.keyMap"
+     }
+    }
+   ],
+   "fallback": null,
+   "readback": null
+  },
+  "view.set_mixer_visibility": {
+   "summary": "Routed operation view.set_mixer_visibility; the Swift handler is not decomposed into registry paths yet.",
+   "used_by": [
+    "route:view.set_mixer_visibility"
+   ],
+   "preconditions": {
+    "frontmost": false,
+    "document_open": true
+   },
+   "find": null,
+   "paths": [
+    {
+     "kind": "ax_handler",
+     "status": "unmeasured",
+     "evidence": null
+    }
+   ],
+   "fallback": null,
+   "readback": null
+  },
+  "view.toggle_automation": {
+   "summary": "Routed operation view.toggle_automation; the Swift handler is not decomposed into registry paths yet.",
+   "used_by": [
+    "route:view.toggle_automation"
+   ],
+   "preconditions": {
+    "frontmost": false,
+    "document_open": true
+   },
+   "find": null,
+   "paths": [
+    {
+     "kind": "midi_key_command",
+     "status": "unmeasured",
+     "evidence": null,
+     "detail": {
+      "cc": 57,
+      "channel": 16,
+      "source": "MIDIKeyCommandsChannel.mappingTable"
+     }
+    },
+    {
+     "kind": "key_command",
+     "status": "unmeasured",
+     "evidence": null
+    }
+   ],
+   "fallback": null,
+   "readback": null
+  },
+  "view.toggle_inspector": {
+   "summary": "Routed operation view.toggle_inspector; the Swift handler is not decomposed into registry paths yet.",
+   "used_by": [
+    "route:view.toggle_inspector"
+   ],
+   "preconditions": {
+    "frontmost": false,
+    "document_open": true
+   },
+   "find": null,
+   "paths": [
+    {
+     "kind": "midi_key_command",
+     "status": "unmeasured",
+     "evidence": null,
+     "detail": {
+      "cc": 56,
+      "channel": 16,
+      "source": "MIDIKeyCommandsChannel.mappingTable"
+     }
+    },
+    {
+     "kind": "key_command",
+     "status": "unmeasured",
+     "evidence": null
+    }
+   ],
+   "fallback": null,
+   "readback": null
+  },
+  "view.toggle_library": {
+   "summary": "Routed operation view.toggle_library; the Swift handler is not decomposed into registry paths yet.",
+   "used_by": [
+    "route:view.toggle_library"
+   ],
+   "preconditions": {
+    "frontmost": false,
+    "document_open": true
+   },
+   "find": null,
+   "paths": [
+    {
+     "kind": "midi_key_command",
+     "status": "unmeasured",
+     "evidence": null,
+     "detail": {
+      "cc": 55,
+      "channel": 16,
+      "source": "MIDIKeyCommandsChannel.mappingTable"
+     }
+    },
+    {
+     "kind": "key_command",
+     "status": "unmeasured",
+     "evidence": null,
+     "detail": {
+      "shortcut": ".key(16)",
+      "source": "CGEventChannel.keyMap"
+     }
+    }
+   ],
+   "fallback": null,
+   "readback": null
+  },
+  "view.toggle_mixer": {
+   "summary": "Routed operation view.toggle_mixer; the Swift handler is not decomposed into registry paths yet.",
+   "used_by": [
+    "route:view.toggle_mixer"
+   ],
+   "preconditions": {
+    "frontmost": false,
+    "document_open": true
+   },
+   "find": null,
+   "paths": [
+    {
+     "kind": "midi_key_command",
+     "status": "unmeasured",
+     "evidence": null,
+     "detail": {
+      "cc": 50,
+      "channel": 16,
+      "source": "MIDIKeyCommandsChannel.mappingTable"
+     }
+    },
+    {
+     "kind": "key_command",
+     "status": "unmeasured",
+     "evidence": null,
+     "detail": {
+      "shortcut": ".key(7)",
+      "source": "CGEventChannel.keyMap"
+     }
+    }
+   ],
+   "fallback": null,
+   "readback": null
+  },
+  "view.toggle_piano_roll": {
+   "summary": "Routed operation view.toggle_piano_roll; the Swift handler is not decomposed into registry paths yet.",
+   "used_by": [
+    "route:view.toggle_piano_roll"
+   ],
+   "preconditions": {
+    "frontmost": false,
+    "document_open": true
+   },
+   "find": null,
+   "paths": [
+    {
+     "kind": "midi_key_command",
+     "status": "unmeasured",
+     "evidence": null,
+     "detail": {
+      "cc": 51,
+      "channel": 16,
+      "source": "MIDIKeyCommandsChannel.mappingTable"
+     }
+    },
+    {
+     "kind": "key_command",
+     "status": "unmeasured",
+     "evidence": null,
+     "detail": {
+      "shortcut": ".key(35)",
+      "source": "CGEventChannel.keyMap"
+     }
+    }
+   ],
+   "fallback": null,
+   "readback": null
+  },
+  "view.toggle_plugin_windows": {
+   "summary": "Routed operation view.toggle_plugin_windows; the Swift handler is not decomposed into registry paths yet.",
+   "used_by": [
+    "route:view.toggle_plugin_windows"
+   ],
+   "preconditions": {
+    "frontmost": false,
+    "document_open": true
+   },
+   "find": null,
+   "paths": [
+    {
+     "kind": "midi_key_command",
+     "status": "unmeasured",
+     "evidence": null,
+     "detail": {
+      "cc": 58,
+      "channel": 16,
+      "source": "MIDIKeyCommandsChannel.mappingTable"
+     }
+    },
+    {
+     "kind": "key_command",
+     "status": "unmeasured",
+     "evidence": null
+    }
+   ],
+   "fallback": null,
+   "readback": null
+  },
+  "view.toggle_score_editor": {
+   "summary": "Routed operation view.toggle_score_editor; the Swift handler is not decomposed into registry paths yet.",
+   "used_by": [
+    "route:view.toggle_score_editor"
+   ],
+   "preconditions": {
+    "frontmost": false,
+    "document_open": true
+   },
+   "find": null,
+   "paths": [
+    {
+     "kind": "midi_key_command",
+     "status": "unmeasured",
+     "evidence": null,
+     "detail": {
+      "cc": 59,
+      "channel": 16,
+      "source": "MIDIKeyCommandsChannel.mappingTable"
+     }
+    },
+    {
+     "kind": "key_command",
+     "status": "unmeasured",
+     "evidence": null,
+     "detail": {
+      "shortcut": ".key(45)",
+      "source": "CGEventChannel.keyMap"
+     }
+    }
+   ],
+   "fallback": null,
+   "readback": null
+  },
+  "view.toggle_smart_controls": {
+   "summary": "Routed operation view.toggle_smart_controls; the Swift handler is not decomposed into registry paths yet.",
+   "used_by": [
+    "route:view.toggle_smart_controls"
+   ],
+   "preconditions": {
+    "frontmost": false,
+    "document_open": true
+   },
+   "find": null,
+   "paths": [
+    {
+     "kind": "midi_key_command",
+     "status": "unmeasured",
+     "evidence": null,
+     "detail": {
+      "cc": 54,
+      "channel": 16,
+      "source": "MIDIKeyCommandsChannel.mappingTable"
+     }
+    },
+    {
+     "kind": "key_command",
+     "status": "unmeasured",
+     "evidence": null
+    }
+   ],
+   "fallback": null,
+   "readback": null
+  },
+  "view.toggle_step_editor": {
+   "summary": "Routed operation view.toggle_step_editor; the Swift handler is not decomposed into registry paths yet.",
+   "used_by": [
+    "route:view.toggle_step_editor"
+   ],
+   "preconditions": {
+    "frontmost": false,
+    "document_open": true
+   },
+   "find": null,
+   "paths": [
+    {
+     "kind": "midi_key_command",
+     "status": "unmeasured",
+     "evidence": null,
+     "detail": {
+      "cc": 48,
+      "channel": 16,
+      "source": "MIDIKeyCommandsChannel.mappingTable"
+     }
+    },
+    {
+     "kind": "key_command",
+     "status": "unmeasured",
+     "evidence": null
+    }
+   ],
+   "fallback": null,
+   "readback": null
+  }
+ }
+}

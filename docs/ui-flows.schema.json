@@ -1,0 +1,135 @@
+{
+ "$comment": "Structure of docs/ui-flows.json. Validated by Scripts/ui_flows/registry.py (type, enum, pattern, required, properties, additionalProperties, propertyNames, items, oneOf, $ref). Cross references are checked there too.",
+ "type": "object",
+ "required": ["schema", "logic", "ax_vocabulary", "pending_labels", "scopes", "flows"],
+ "additionalProperties": false,
+ "properties": {
+  "schema": {"enum": [1]},
+  "logic": {
+   "type": "object", "required": ["version", "build"], "additionalProperties": false,
+   "properties": {"version": {"type": "string"}, "build": {"type": "string"}}
+  },
+  "ax_vocabulary": {
+   "type": "object", "required": ["roles", "attributes", "actions"], "additionalProperties": false,
+   "properties": {
+    "roles": {"type": "array", "items": {"type": "string", "pattern": "^AX[A-Z]"}},
+    "attributes": {"type": "array", "items": {"type": "string", "pattern": "^AX[A-Z]"}},
+    "actions": {"type": "array", "items": {"type": "string", "pattern": "^AX[A-Z]"}}
+   }
+  },
+  "pending_labels": {
+   "type": "object",
+   "propertyNames": {"pattern": "^[a-z][A-Za-z0-9]+$"},
+   "additionalProperties": {
+    "type": "object", "required": ["variants", "seen_in"], "additionalProperties": false,
+    "properties": {
+     "variants": {"type": "object", "propertyNames": {"pattern": "^[a-z]{2}-[A-Z]{2}$"},
+                  "additionalProperties": {"type": "array", "items": {"type": "string"}}},
+     "seen_in": {"type": "string"}
+    }
+   }
+  },
+  "scopes": {
+   "type": "object",
+   "propertyNames": {"pattern": "^[a-z][a-z0-9_]+$"},
+   "additionalProperties": {"$ref": "#/definitions/scope"}
+  },
+  "flows": {
+   "type": "object",
+   "propertyNames": {"pattern": "^[a-z][a-z0-9_]*(\\.[a-z0-9_]+)+$"},
+   "additionalProperties": {"$ref": "#/definitions/flow"}
+  }
+ },
+ "definitions": {
+  "param": {"type": "object", "required": ["param"], "additionalProperties": false,
+            "properties": {"param": {"type": "string"}}},
+  "step": {
+   "type": "object", "additionalProperties": false,
+   "properties": {
+    "role": {"type": "string"},
+    "label": {"type": "string"},
+    "identifier": {"type": "string"},
+    "subrole": {"type": "string"},
+    "name": {"$ref": "#/definitions/param"},
+    "index": {"oneOf": [{"type": "integer"}, {"$ref": "#/definitions/param"}]},
+    "attribute": {"type": "string"},
+    "depth": {"type": "integer"}
+   }
+  },
+  "scope": {
+   "type": "object", "required": ["window", "steps", "snapshot_scope", "opened_by"], "additionalProperties": false,
+   "properties": {
+    "window": {"oneOf": [{"type": "null"}, {
+     "type": "object", "additionalProperties": false,
+     "properties": {"main": {"type": "boolean"}, "identifier": {"type": "string"},
+                    "title_label": {"type": "string"}, "subrole": {"type": "string"}}
+    }]},
+    "steps": {"type": "array", "items": {"$ref": "#/definitions/step"}},
+    "snapshot_scope": {"type": ["string", "null"]},
+    "opened_by": {"type": ["string", "null"]}
+   }
+  },
+  "find": {
+   "type": "object", "required": ["scope"], "additionalProperties": false,
+   "properties": {
+    "scope": {"type": "string"},
+    "steps": {"type": "array", "items": {"$ref": "#/definitions/step"}},
+    "menu": {"type": "array", "items": {"type": "string"}}
+   }
+  },
+  "expect": {"oneOf": [
+   {"type": ["string", "number", "boolean"]},
+   {"$ref": "#/definitions/param"},
+   {"type": "object", "required": ["label"], "additionalProperties": false, "properties": {"label": {"type": "string"}}}
+  ]},
+  "path": {
+   "type": "object", "required": ["kind", "status", "evidence"], "additionalProperties": false,
+   "properties": {
+    "kind": {"enum": ["osc", "mcu", "midi_key_command", "key_command", "core_midi", "applescript", "scripter",
+                      "ax_set_value", "ax_action", "ax_handler"]},
+    "status": {"enum": ["measured_ok", "measured_fail", "unmeasured"]},
+    "evidence": {"type": ["string", "null"]},
+    "action": {"type": "string"},
+    "attribute": {"type": "string"},
+    "value": {"$ref": "#/definitions/expect"},
+    "choose": {"enum": [true]},
+    "detail": {"type": "object"},
+    "note": {"type": "string"}
+   }
+  },
+  "flow": {
+   "type": "object",
+   "required": ["summary", "used_by", "preconditions", "find", "paths", "fallback", "readback"],
+   "additionalProperties": false,
+   "properties": {
+    "summary": {"type": "string"},
+    "atlas_selector": {"type": "string"},
+    "used_by": {"type": "array", "items": {"type": "string", "pattern": "^(route|pipeline):"}},
+    "preconditions": {
+     "type": "object", "required": ["frontmost", "document_open"], "additionalProperties": false,
+     "properties": {"frontmost": {"type": "boolean"}, "document_open": {"type": "boolean"}}
+    },
+    "find": {"oneOf": [{"type": "null"}, {"$ref": "#/definitions/find"}]},
+    "paths": {"type": "array", "items": {"$ref": "#/definitions/path"}},
+    "fallback": {"oneOf": [{"type": "null"}, {
+     "type": "object", "required": ["kind", "requires", "window_fit"], "additionalProperties": false,
+     "properties": {
+      "kind": {"enum": ["click"]},
+      "requires": {"type": "array", "items": {"enum": ["control_fully_visible", "hit_test_owner_is_logic"]}},
+      "window_fit": {"enum": ["if_scroll_fails", "never"]}
+     }
+    }]},
+    "readback": {"oneOf": [{"type": "null"}, {
+     "type": "object", "additionalProperties": false,
+     "properties": {
+      "find": {"$ref": "#/definitions/find"},
+      "attribute": {"type": "string"},
+      "expect": {"$ref": "#/definitions/expect"},
+      "scope_present": {"type": "object", "required": ["scope", "present"], "additionalProperties": false,
+                        "properties": {"scope": {"type": "string"}, "present": {"type": "boolean"}}}
+     }
+    }]}
+   }
+  }
+ }
+}
