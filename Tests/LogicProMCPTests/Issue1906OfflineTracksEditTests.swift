@@ -276,3 +276,50 @@ struct Issue1906OfflineTracksEditTests {
         #expect([UInt8](try Data(contentsOf: output)) == ours.bytes)
     }
 }
+
+@Suite("Issue1906 offline re-save scope")
+struct Issue1906OfflineResaveScopeTests {
+    typealias Edit = Issue1906OfflineTracksEditTests
+
+    @Test("Logic's re-save rewriting another channel's routing does not fail an unrelated fader edit")
+    func unrelatedRoutingChange() async throws {
+        let dir = try Issue1906OfflineEditorTests.tempDir()
+        let src = try Issue1906OfflineEditorTests.makeProject(in: dir, bytes: Edit.projectBytes())
+        let logic = Issue1906OfflineEditorTests.FakeLogic()
+        // The save re-routes Inst 1 and renames Inst 1's track: neither is what the edit asked for.
+        logic.resave = { bytes in
+            var d = try! LogicProjectData(bytes: bytes)
+            try! d.setOutput("Inst 1", to: "Bus 1")
+            try! d.setTrackColour("Inst 1", 9)
+            return d.bytes
+        }
+        let out = await OfflineProjectEditor.run(.init(source: src.path, destination: dir.appendingPathComponent("E.logicx").path,
+                                                       owned: false, operations: [.fader(channel: "Audio 1", decibels: -3)]),
+                                                 session: logic.session())
+        #expect(out.success, "\(out.json)")
+    }
+
+    @Test("the same re-save change on the edited channel is still a mismatch")
+    func targetedChannelChange() async throws {
+        let dir = try Issue1906OfflineEditorTests.tempDir()
+        let src = try Issue1906OfflineEditorTests.makeProject(in: dir, bytes: Edit.projectBytes())
+        let logic = Issue1906OfflineEditorTests.FakeLogic()
+        logic.resave = { bytes in
+            var d = try! LogicProjectData(bytes: bytes)
+            try! d.setTrackColour("Audio 1", 9)
+            return d.bytes
+        }
+        let out = await OfflineProjectEditor.run(.init(source: src.path, destination: dir.appendingPathComponent("E.logicx").path,
+                                                       owned: false, operations: [.output(channel: "Audio 1", destination: "Bus 1")]),
+                                                 session: logic.session())
+        #expect(!out.success && out.json["error"] as? String == "readback_mismatch")
+    }
+
+    @Test("resaveExpectation keeps requested values, fixed kinds and touched keys only")
+    func scope() {
+        let e = OfflineProjectEditor.resaveExpectation(
+            after: ["ch:A#0": "1", "route:A#0": "x", "route:B#0": "y", "sends:B#0": "z", "markers": "m"],
+            requested: ["output:A": "Bus 1"], touched: ["ch:A#0", "route:A#0"])
+        #expect(e == ["ch:A#0": "1", "route:A#0": "x", "markers": "m", "output:A": "Bus 1"])
+    }
+}

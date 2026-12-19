@@ -282,6 +282,18 @@ enum OfflineProjectEditor {
         return (values, touched)
     }
 
+    /// Routing, track-object and send keys Logic's own re-save may legitimately rewrite (index
+    /// words, stamps, normalised routes) on channels no edit targeted.
+    static let editScopedKeyKinds = ["route:", "track:", "sends:"]
+
+    /// What each Logic save must read back: every requested value, every key of the kinds the
+    /// editor has always held fixed, and the routing/track/send keys only of the channels an
+    /// edit touched. Our own write is still checked against every key before it is written.
+    static func resaveExpectation(after: [String: String], requested: [String: String], touched: Set<String>) -> [String: String] {
+        after.filter { k, _ in touched.contains(k) || !editScopedKeyKinds.contains(where: { k.hasPrefix($0) }) }
+            .merging(requested) { a, _ in a }
+    }
+
     /// What a `requested` or `state` key reads in `data`.
     static func observe(_ keys: some Sequence<String>, in data: LogicProjectData) -> [String: String] {
         let full = state(data)
@@ -473,7 +485,7 @@ enum OfflineProjectEditor {
             guard collateral.isEmpty else {
                 return refuse("invalid_params", "the edit would also change \(collateral.sorted().joined(separator: ", ")); nothing was written")
             }
-            expected = after.merging(want.values) { a, _ in a }
+            expected = resaveExpectation(after: after, requested: want.values, touched: want.touched)
         } catch {
             return refuse("invalid_params", "\(error)")
         }
