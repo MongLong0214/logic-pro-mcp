@@ -1264,6 +1264,95 @@ def dry_lock_dir():
     return Path(tempfile.mkdtemp(dir=base if base.is_dir() else None))
 
 
+class ScoreHostTests(unittest.TestCase):
+    """The score test runs on an empty Logic host: the fixture closes before it and reopens after."""
+
+    def setUp(self):
+        self.dir = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.dir, True)
+        self.env = mock.patch.dict(os.environ, {"LPM_FIXTURE_DIR": str(self.dir), "LPM_FOCUS_BIN": shutil.which("true")})
+        self.env.start()
+        self.addCleanup(self.env.stop)
+        self.copy = self.dir / "fx-release-pipeline-abc.logicx"
+        self.copy.mkdir()
+        (self.copy / P.FIXTURE_TOKEN).write_text("t", encoding="utf-8")
+        made = os.lstat(self.copy)
+        P.fixture_record().write_text(json.dumps({"path": str(self.copy), "identity": [made.st_dev, made.st_ino], "token": "t"}))
+        self.open_docs, self.calls = [str(self.copy)], []
+
+    def fake_run(self, argv, cwd=None, check=True, env=None, stdin=None):
+        argv = [str(a) for a in argv]
+        self.calls.append(argv)
+        out, code = "", 0
+        if argv[0] == "osascript":
+            script = argv[2]
+            if "count of documents" in script:
+                out = str(len(self.open_docs))
+            elif "path of front document" in script:
+                out, code = (self.open_docs[-1], 0) if self.open_docs else ("", 1)
+            elif "close" in script:
+                self.open_docs.clear()
+        elif argv[:3] == ["open", "-a", "Logic Pro"]:
+            self.open_docs.append(argv[3])
+        return subprocess.CompletedProcess(argv, code, out, "")
+
+    def patched(self):
+        stack = contextlib.ExitStack()
+        stack.enter_context(mock.patch.object(P, "run", side_effect=self.fake_run))
+        stack.enter_context(mock.patch.object(P, "sleep"))
+        return stack
+
+    def test_start_closes_fixture_unsaved_and_requires_empty_host(self):
+        with self.patched():
+            self.assertEqual(P.score_start()[0], "done")
+        self.assertEqual(self.open_docs, [])
+        self.assertTrue(any("saving no" in c[-1] for c in self.calls if c[0] == "osascript"))
+
+    def test_start_refuses_a_foreign_document(self):
+        self.open_docs.append("/elsewhere/Other.logicx")
+        with self.patched(), self.assertRaises(P.Stop):
+            P.score_start()
+        self.assertFalse(any("close" in c[-1] for c in self.calls if c[0] == "osascript"))
+
+    def test_restore_reopens_same_copy_and_focuses(self):
+        self.open_docs.clear()
+        with self.patched():
+            self.assertEqual(P.score_restore()[0], "done")
+        self.assertEqual(self.open_docs, [str(self.copy.resolve())])
+        self.assertIn([shutil.which("true")], self.calls)
+
+    def test_restore_refuses_when_the_score_test_left_a_document(self):
+        self.open_docs = ["/tmp/Untitled.logicx"]
+        with self.patched(), self.assertRaises(P.Stop):
+            P.score_restore()
+
+    def run_shim(self, *args, start_ok=True):
+        log = self.dir / "log"
+        fake = self.dir / "fake"
+        fake.mkdir(exist_ok=True)
+        (fake / "swift").write_text(f'#!/bin/bash\necho "swift $*" >> {log}\n')
+        (fake / "py").write_text(f'#!/bin/bash\necho "py $2" >> {log}\n[ "$2" != score-start ] || exit {0 if start_ok else 1}\n')
+        for f in ("swift", "py"):
+            (fake / f).chmod(0o755)
+        env = {**os.environ, "LPM_REAL_SWIFT": str(fake / "swift"), "LPM_PIPELINE_PYTHON": str(fake / "py"),
+               "LPM_PIPELINE_SCRIPT": "x", "LOGIC_PRO_MCP_RUN_LIVE_QA": "1"}
+        done = subprocess.run(["bash", str(SCRIPTS / "release-native-swift"), *args], env=env, capture_output=True, text=True)
+        return done.returncode, log.read_text().splitlines() if log.exists() else []
+
+    SCORE = r"^(?:LogicProMCPTests\.ScoreReopenTests/(?:compareReopenedRenders\(\)))(?:/|$)"
+
+    def test_shim_wraps_only_the_score_selector(self):
+        argv = ["test", "--no-parallel", "--xunit-output", "r.xml", "--filter", self.SCORE]
+        code, log = self.run_shim(*argv)
+        self.assertEqual((code, log), (0, ["py score-start", "swift " + " ".join(argv), "py score-restore"]))
+        code, log2 = self.run_shim("test", "--no-parallel", "--xunit-output", "r.xml", "--filter", "^Other/x$")
+        self.assertEqual(log2[len(log):], ["swift test --no-parallel --xunit-output r.xml --filter ^Other/x$"])
+
+    def test_shim_does_not_run_the_score_test_on_a_busy_host(self):
+        code, log = self.run_shim("test", "--no-parallel", "--xunit-output", "r.xml", "--filter", self.SCORE, start_ok=False)
+        self.assertEqual((code, log), (76, ["py score-start"]))
+
+
 class LaneLockTests(unittest.TestCase):
     """The shared lane lock is held around the native qualification only, and never taken twice."""
 

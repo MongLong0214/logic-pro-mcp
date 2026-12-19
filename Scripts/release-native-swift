@@ -1,0 +1,17 @@
+#!/bin/bash
+# swift for the release native: around the exact ScoreReopenTests live selector, close the pipeline's
+# fixture (empty Logic host), run the test, then reopen and refocus the fixture. Everything else is
+# passed straight to the real swift.
+set -u
+real=${LPM_REAL_SWIFT:?}
+score='ScoreReopenTests/(?:compareReopenedRenders\(\)))(?:/|$)'
+args=("$@")
+if [ "${1:-}" = test ] && [ "${LOGIC_PRO_MCP_RUN_LIVE_QA:-}" = 1 ] && [ "$#" -ge 6 ] &&
+   [ "${args[$# - 2]}" = --filter ] && [[ "${args[$# - 1]}" = *"$score" ]]; then
+  "$LPM_PIPELINE_PYTHON" "$LPM_PIPELINE_SCRIPT" score-start >&2 || exit 76
+  rc=0
+  "$real" "$@" || rc=$?
+  "$LPM_PIPELINE_PYTHON" "$LPM_PIPELINE_SCRIPT" score-restore >&2 || exit 76
+  exit "$rc"
+fi
+exec "$real" "$@"

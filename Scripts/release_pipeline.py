@@ -841,6 +841,71 @@ def prepare_logic():
     require_fixture_front()
 
 
+def logic_document_count():
+    got = run(["osascript", "-e", 'tell application "Logic Pro" to get count of documents'], check=False)
+    return got.stdout.strip() if got.returncode == 0 else None
+
+
+def owned_fixture():
+    """The fixture copy the ownership record proves is this pipeline's, else a Stop."""
+    try:
+        record = json.loads(fixture_record().read_text(encoding="utf-8"))
+        copy = Path(record["path"])
+    except (OSError, ValueError, KeyError, TypeError):
+        raise Stop("failed", f"fixture-record-unreadable: {fixture_record()}") from None
+    if not created_by_pipeline(record):
+        raise Stop("failed", f"foreign-fixture: {copy} is not the copy this pipeline created")
+    return copy.resolve()
+
+
+def score_start():
+    """ScoreReopenTests saves and reopens its own project; with the fixture open its new project stays
+    edited after the save. Close the pipeline's fixture unsaved and require an empty Logic host."""
+    copy = owned_fixture()
+    front = front_document_path()
+    if front is None or Path(front).resolve() != copy or logic_document_count() != "1":
+        raise Stop("failed", "score-host-not-fixture-only: the fixture copy is not Logic's sole document")
+    closed = run(["osascript", "-e", f'tell application "Logic Pro" to close (first document whose path is "{copy}") saving no'], check=False)
+    if closed.returncode != 0:
+        raise Stop("failed", f"logic-close-unsupported: {closed.stderr.strip()[:100]}")
+    for _ in range(10):
+        if logic_document_count() == "0":
+            return "done", "fixture closed; Logic host empty for the score test"
+        sleep(2)
+    raise Stop("failed", "score-host-not-empty: Logic still has a document after closing the fixture")
+
+
+def score_restore():
+    """Reopen the same fixture copy after the score test and give it Tracks focus again."""
+    copy, focus = owned_fixture(), os.environ.get("LPM_FOCUS_BIN")
+    if not focus:
+        raise Stop("failed", "set LPM_FOCUS_BIN to restore focus after the score test")
+    if logic_document_count() != "0":
+        raise Stop("failed", "score-left-document: Logic is not empty after the score test")
+    run(["open", "-a", "Logic Pro", str(copy)])
+    sleep(15)
+    for attempt in range(2):
+        front = front_document_path()
+        if front is not None and Path(front).resolve() == copy and run([focus], check=False).returncode == 0:
+            front = front_document_path()
+            if front is not None and Path(front).resolve() == copy and logic_document_count() == "1":
+                return "done", "fixture reopened and focused after the score test"
+        sleep(5)
+    raise Stop("failed", "fixture-not-front-document: the fixture copy did not come back focused after the score test")
+
+
+def score_wrapper_env():
+    """PATH and variables that put Scripts/release-native-swift in front of swift for one native run.
+    Nothing when there is no pipeline fixture: then no score orchestration is needed."""
+    real = shutil.which("swift")
+    if not real or not fixture_record().exists():
+        return {}
+    shim = Path(tempfile.mkdtemp(prefix="lpm-swift-"))
+    (shim / "swift").symlink_to(Path(__file__).resolve().parent / "release-native-swift")
+    return {"PATH": f"{shim}{os.pathsep}{os.environ.get('PATH', '')}", "LPM_REAL_SWIFT": real,
+            "LPM_PIPELINE_PYTHON": sys.executable, "LPM_PIPELINE_SCRIPT": str(Path(__file__).resolve())}
+
+
 def classify_native(output):
     """None for a test failure or an unknown one; else the environmental cause worth one retry."""
     if re.search(r"✘ Test|Test run with \d+ tests? .*failed|Test Case .* failed|with \d+ failures?", output):
@@ -860,8 +925,7 @@ def run_native(ctx, merge_sha, run_id, trusted, candidate, *, reuse_attempt=None
         args.append(f"--verify-pass={verify_attempt}")
     elif reuse_attempt is not None:
         args.append(f"--reuse-pass={reuse_attempt}")
-    done = run(args,
-               cwd=trusted, check=False, stdin=token + "\n")
+    done = run(args, cwd=trusted, check=False, stdin=token + "\n", env=score_wrapper_env())
     (ctx.work / f"native-{run_id}.log").write_text(done.stdout + done.stderr, encoding="utf-8")
     return done.returncode, done.stdout + done.stderr
 
@@ -1686,6 +1750,13 @@ def main(argv):
             outcome = (stop.status, stop.detail)
         emit("land-pr", *outcome)
         return 0 if outcome[0] in ("done", "skipped") else 1
+    if positional in (["score-start"], ["score-restore"]):
+        try:
+            outcome = (score_start if positional[0] == "score-start" else score_restore)()
+        except Stop as stop:
+            outcome = (stop.status, stop.detail)
+        emit(positional[0], *outcome)
+        return 0 if outcome[0] == "done" else 1
     if len(positional) != 1 or not SEMVER.match(positional[0]):
         print(__doc__, file=sys.stderr)
         return 2
