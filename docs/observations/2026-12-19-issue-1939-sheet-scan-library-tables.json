@@ -67,16 +67,27 @@
       "what": "AXRow and AXCell under the arrange window of a new default-template project with one instrument track, Library not shown (2026-12-20, JXA census to depth 20)",
       "axrow": 0,
       "axcell": 0
+    },
+    {
+      "what": "AXRow / AXCell under the arrange window of the R11 fixture project with the Library shown (2026-12-20, Logic 13.0 7801 fr-FR, macOS 26.3, AXUIElement walk to depth 40 by probe-1939-ax.swift)",
+      "axrow": 4,
+      "axcell": 36,
+      "elements": 575,
+      "walk_seconds": 0.059
     }
   ],
   "conclusion": "With the Library open the arrange window held 1441 AXRow and 5761 AXCell elements and one JXA census of the window took 14 to 19 s (none of either role with the Library not shown); v3.22.0 spent the whole 25 s set_tempo deadline in the sheet scan and ended State B. With the table subtrees skipped, set_tempo was State A in 0.7 s with the Library open; with the Library closed v3.22.0 was already State A in 0.6 s.",
   "limits": [
     "One Mac, one locale, one template. The 0.7 s reading was taken on a build that also carried the other #1939 patches (French labels, Unicode tempo digits), which do not touch the sheet scan.",
     "On 2026-12-20 the default template opened without the Library table on this machine, so the reading was not repeated on this branch alone; the unit tests in Issue1939SheetScanTableTests cover the walk itself.",
-    "A sheet published as a child of a row, cell, column, table, outline, list or browser would no longer be found. None was seen; Logic attaches sheets to windows."
+    "A sheet published as a child of a row, cell, column, table, outline, list or browser would no longer be found. None was seen; Logic attaches sheets to windows.",
+    "The 2026-12-20 capture on our Mac (R11 fixture, Library shown, macOS 26.3) found only 4 AXRow and 36 AXCell and a 0.06 s walk: the 1441-row Library table the reporter measured on the default template did not reproduce there, so the evidence file shows the surface and the walk, not the large-table timing."
   ],
   "supersedes": null,
   "canon_not_applicable": {
     "reason": "This record measures the size of Logic's accessibility tree and the time the server's own scan spends in it, not a string Logic ships; no label is read, cited or proved absent."
-  }
+  },
+  "evidence": [
+    "evidence/2026-12-20-fr-FR-arrange-window-library-census.json"
+  ]
 }

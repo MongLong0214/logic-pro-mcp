@@ -1,0 +1,93 @@
+{
+  "captures": [
+    {
+      "elements": 574,
+      "host": {
+        "app": "Logic Pro",
+        "build": "7801",
+        "captured": "2026-12-20T02:50:02Z",
+        "os": "Version 26.3 (Build 25D125)",
+        "ui_language": "fr-FR",
+        "version": "13.0"
+      },
+      "library_shown": true,
+      "max_depth": 9,
+      "method": "AXUIElement walk of the AXMainWindow of Logic Pro, AXChildren to depth 40, counting AXRole; reads only",
+      "roles": {
+        "AXButton": 151,
+        "AXCell": 36,
+        "AXCheckBox": 82,
+        "AXColumn": 8,
+        "AXGroup": 74,
+        "AXHandle": 3,
+        "AXImage": 1,
+        "AXLayoutArea": 8,
+        "AXLayoutItem": 14,
+        "AXList": 1,
+        "AXMenuButton": 13,
+        "AXPopUpButton": 15,
+        "AXRadioButton": 13,
+        "AXRadioGroup": 3,
+        "AXRow": 4,
+        "AXScrollArea": 4,
+        "AXScrollBar": 3,
+        "AXSlider": 72,
+        "AXSplitGroup": 3,
+        "AXSplitter": 4,
+        "AXStaticText": 15,
+        "AXTable": 1,
+        "AXTextField": 21,
+        "AXToolbar": 1,
+        "AXValueIndicator": 23,
+        "AXWindow": 1
+      },
+      "seconds": 0.09230196475982666,
+      "window_title": "QualFixtureR11 - Pistes"
+    },
+    {
+      "elements": 575,
+      "host": {
+        "app": "Logic Pro",
+        "build": "7801",
+        "captured": "2026-12-20T02:50:07Z",
+        "os": "Version 26.3 (Build 25D125)",
+        "ui_language": "fr-FR",
+        "version": "13.0"
+      },
+      "library_shown": true,
+      "max_depth": 9,
+      "method": "AXUIElement walk of the AXMainWindow of Logic Pro, AXChildren to depth 40, counting AXRole; reads only",
+      "roles": {
+        "AXButton": 151,
+        "AXCell": 36,
+        "AXCheckBox": 82,
+        "AXColumn": 8,
+        "AXGroup": 75,
+        "AXHandle": 3,
+        "AXImage": 1,
+        "AXLayoutArea": 8,
+        "AXLayoutItem": 14,
+        "AXList": 1,
+        "AXMenuButton": 13,
+        "AXPopUpButton": 15,
+        "AXRadioButton": 13,
+        "AXRadioGroup": 3,
+        "AXRow": 4,
+        "AXScrollArea": 4,
+        "AXScrollBar": 3,
+        "AXSlider": 72,
+        "AXSplitGroup": 3,
+        "AXSplitter": 4,
+        "AXStaticText": 15,
+        "AXTable": 1,
+        "AXTextField": 21,
+        "AXToolbar": 1,
+        "AXValueIndicator": 23,
+        "AXWindow": 1
+      },
+      "seconds": 0.05927896499633789,
+      "window_title": "QualFixtureR11 - Pistes"
+    }
+  ],
+  "note": "Two whole-window AX walks of the arrange window, 5 s apart, Library shown in both (the Show Library item was absent: already shown)."
+}
