@@ -197,6 +197,34 @@ extension AccessibilityChannel {
         return masked(before.slots) == masked(after.slots)
     }
 
+    /// What differs between two readings besides the target slot's bypass: the evidence a
+    /// readback_mismatch carries, so the changed strip part is named, not guessed.
+    static func insertBypassDifferences(_ before: InsertBypassReading, _ after: InsertBypassReading, slot: Int) -> [String: Any] {
+        var out: [String: Any] = [:]
+        if before.slotElements.count != after.slotElements.count
+            || !zip(before.slotElements, after.slotElements).allSatisfy({ CFEqual($0, $1) }) { out["slot_elements_changed"] = true }
+        if let b = before.control, let a = after.control { if !CFEqual(b, a) { out["control_changed"] = true } }
+        else { out["control_changed"] = true }
+        if before.sends != after.sends { out["sends_changed"] = true }
+        if before.output != after.output { out["output_changed"] = true }
+        let peers = zip(before.slots, after.slots).filter { b, a in
+            b.index != a.index || b.status != a.status || b.name != a.name || (b.index != slot && b.bypassed != a.bypassed)
+        }
+        if !peers.isEmpty || before.slots.count != after.slots.count {
+            out["slots_changed"] = peers.map { b, a -> [String: Any] in
+                ["index": b.index, "before": "\(b.status)|\(b.name ?? "nil")|\(b.bypassed.map { "\($0)" } ?? "nil")",
+                 "after": "\(a.status)|\(a.name ?? "nil")|\(a.bypassed.map { "\($0)" } ?? "nil")"]
+            }
+        }
+        if before.otherControls != after.otherControls {
+            let gone = before.otherControls.filter { !after.otherControls.contains($0) }
+            let new = after.otherControls.filter { !before.otherControls.contains($0) }
+            out["other_controls_before"] = Array(gone.prefix(8))
+            out["other_controls_after"] = Array(new.prefix(8))
+        }
+        return out
+    }
+
     /// `plugins.set_bypass_verified`: set one insert slot's bypass on the bound physical strip.
     /// The write is one AXPress on that slot's own toggle; the result is read back from the strip.
     static func insertBypassVerified(
@@ -308,6 +336,10 @@ extension AccessibilityChannel {
         let othersUnchanged = insertBypassOnlyTargetChanged(before, after, slot: slot)
             && confirm.map { $0.value == observed && insertBypassOnlyTargetChanged(before, $0, slot: slot) } == true
         extras["other_slots_sends_and_io_unchanged"] = othersUnchanged
+        if !othersUnchanged {
+            let differing = insertBypassOnlyTargetChanged(before, after, slot: slot) ? (confirm ?? after) : after
+            extras["strip_differences"] = insertBypassDifferences(before, differing, slot: slot)
+        }
         guard othersUnchanged, observed == desired else {
             extras["hint"] = othersUnchanged ? "The slot's bypass did not take the requested value."
                 : "Something other than this slot's bypass changed on the strip, or the slot is no longer the same element."
