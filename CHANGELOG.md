@@ -8,6 +8,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) 
 
 ## [Unreleased]
 
+- No caller-facing changes have landed after the v3.22.0 source candidate.
+
+---
+
+## [3.22.0] — 2026-12-19
+
 Verified on: Logic Pro 13.0 (7801), macOS 26.3 (25D125), release qualification of the tagged build on one Mac.
 Not verified: Logic Pro 12.x and earlier; Logic Pro in Apple Creator Studio; other macOS versions.
 
@@ -28,6 +34,11 @@ What you can now do:
 Changed:
 
 - Startup no longer exits when a channel or port fails to start; tools report the failure on each call. MIDI and OSC bring-up blocked threads of the Swift cooperative pool and could leave `initialize` unanswered on a loaded machine; bring-up now runs on dedicated executors, and `initialize` and `tools/list` are answered before hardware bring-up (#1911).
+
+Known limits in 3.22.0:
+
+- `offline_read` and `offline_edit` are verified by their own tests and two Logic re-open round trips, not by the release's live qualification gate: the gate has no Logic-saved project to hand `offline_read`, so it records an unmet precondition, and `offline_edit` writes, which the gate leaves out (#1910).
+- Song rebuild (#1749): passing the note-fit output folder straight to the rebuild refuses with `missing_midi_part` when a part was muted for having no transcribable notes; copy that part's MIDI from the front-end folder. Fixed in the next release.
 
 Fixes:
 
