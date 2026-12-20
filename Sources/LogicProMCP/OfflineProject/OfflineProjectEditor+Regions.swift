@@ -731,6 +731,9 @@ extension LogicProjectData {
         }
         guard let fmt, let data, fmt.3 > 0 else { throw Failure.outOfRange("the WAV has no fmt or data chunk") }
         guard fmt.0 == 1 else { throw Failure.outOfRange("only PCM WAV is imported (format tag \(fmt.0))") }
+        guard data.1 <= raw.count - data.0 else {
+            throw Failure.outOfRange("the WAV's data chunk claims \(data.1) bytes but the file holds \(raw.count - data.0) after its header (truncated or streamed)")
+        }
         return WAVInfo(size: raw.count, dataOffset: data.0, frames: data.1 / fmt.3, rate: fmt.2, channels: fmt.1, bits: fmt.4)
     }
 
