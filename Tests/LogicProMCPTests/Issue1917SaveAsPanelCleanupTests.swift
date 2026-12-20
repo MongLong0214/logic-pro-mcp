@@ -20,7 +20,17 @@ struct Issue1917SaveAsPanelCleanupTests {
         var escapeCloses = true
         var goToFolderOpens = false
         var focusPanel = true
+        /// How long each AX read takes, on the virtual clock (no real sleep, so load cannot change it).
         var axDelayMicros: UInt32 = 0
+        /// Virtual time since the fake was made; AX reads and save_as's pauses advance it.
+        private var elapsedNanos: UInt64 = 0
+        func advance(_ nanos: UInt64) { lock.withLock { elapsedNanos += nanos } }
+        var time: AccessibilityChannel.SaveAsTime {
+            AccessibilityChannel.SaveAsTime(
+                now: { [self] in .nanoseconds(Int64(lock.withLock { elapsedNanos })) },
+                sleep: { [self] in advance($0) }
+            )
+        }
         /// Window-list reads that fail after Save is pressed, as Logic's did live while writing.
         var windowsUnreadableAfterSave = 0
         /// AX reports the panel focused, but by the time the keystroke script looks, a document
@@ -107,7 +117,7 @@ struct Issue1917SaveAsPanelCleanupTests {
             b.makeLogicRuntime(
                 appElement: app,
                 attributeValueHandler: { [self] _, _ in
-                    if axDelayMicros > 0 { usleep(axDelayMicros) }
+                    if axDelayMicros > 0 { advance(UInt64(axDelayMicros) * 1_000) }
                     return nil
                 },
                 attributeValueResultHandler: { [self] element, attribute in
@@ -167,7 +177,8 @@ struct Issue1917SaveAsPanelCleanupTests {
         drive: Duration,
         cleanup: Duration
     ) async throws -> (envelope: [String: Any], success: Bool, seconds: Double) {
-        let start = ContinuousClock.now
+        let time = fake.time
+        let start = time.now()
         let result = await AccessibilityChannel.saveAsViaAXDialog(
             path: path,
             runtime: fake.runtime(),
@@ -176,12 +187,13 @@ struct Issue1917SaveAsPanelCleanupTests {
             sleepMicros: { _ in },
             driveBudget: drive,
             cleanupBudget: cleanup,
+            time: time,
             fileExists: { [fake] _ in fake.lock.withLock { fake.saved || fake.preexisting } },
             modificationDate: { [fake] _ in
                 fake.lock.withLock { fake.saved ? Date(timeIntervalSince1970: 2_000) : Date(timeIntervalSince1970: 1_000) }
             }
         )
-        let elapsed = ContinuousClock.now - start
+        let elapsed = time.now() - start
         let seconds = Double(elapsed.components.seconds) + Double(elapsed.components.attoseconds) / 1e18
         let envelope = try #require(sharedJSONObject(result.message))
         return (envelope, result.isSuccess, seconds)
