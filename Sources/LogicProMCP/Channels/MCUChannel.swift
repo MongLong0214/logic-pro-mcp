@@ -1459,12 +1459,14 @@ actor MCUChannel: Channel {
             }
             guard case .success(let message) = result else { return result }
             guard selectionProbeAttempted else { return result }
-            return .success(HonestContract.addExtras([
+            let probeExtras: [String: Any] = [
                 "selection_probe_attempted": true,
                 "selection_before": originalSelectedTrack.map { $0 as Any } ?? NSNull(),
                 "selection_probe_observed": observedSelectedTrack.map { $0 as Any } ?? NSNull(),
                 "selection_restored": selectionRestored ?? false,
-            ], into: message))
+            ]
+            return .success(Self.withProbeSelection(
+                message, probeExtras: probeExtras, restored: selectionRestored == true))
         }
     }
 
@@ -1497,6 +1499,19 @@ actor MCUChannel: Channel {
             hint: "\(operation) sent no strip toggle: \(reason). Another channel may still set it.",
             extras: extras
         ))
+    }
+
+    /// #1906: the Select probe moved the user's selection. A value that landed while the selection
+    /// stayed moved is not State A: it is State B `selection_not_restored`.
+    static func withProbeSelection(_ message: String, probeExtras: [String: Any], restored: Bool) -> String {
+        guard !restored,
+              var object = (try? JSONSerialization.jsonObject(with: Data(message.utf8))) as? [String: Any],
+              object["state"] as? String == "A" else {
+            return HonestContract.addExtras(probeExtras, into: message)
+        }
+        for key in ["success", "verified", "state", "reason"] { object.removeValue(forKey: key) }
+        return HonestContract.encodeStateB(
+            reason: .selectionNotRestored, extras: object.merging(probeExtras) { _, new in new })
     }
 
     /// Restore a probe's original selection without leaving `currentBank` stale. A successful

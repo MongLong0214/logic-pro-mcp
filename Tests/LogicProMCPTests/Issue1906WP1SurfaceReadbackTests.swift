@@ -31,6 +31,16 @@ private func wp1Decode(_ s: String) -> [String: Any] {
     #expect(!MCULCDIdentity.cellCanShow("GtrBss", name: "Bass Guitar"))
 }
 
+// Live 2026-12-19 (ko project): the 7-bit LCD drops Hangul, so "오디오 1" is drawn as "1".
+@Test func wp1LCDComparesTheNameAsTheLCDCanDrawIt() {
+    let cells = ["1", "2", "3", "4", "", "", "", ""]
+    #expect(MCULCDIdentity.verdict(trackName: "오디오 1", cells: cells, strip: 0) == .match)
+    #expect(MCULCDIdentity.verdict(trackName: "오디오 2", cells: cells, strip: 0) == .mismatch(observed: "1"))
+    #expect(MCULCDIdentity.verdict(trackName: "베이스", cells: ["", "", "", "", "", "", "", ""], strip: 0) == .unavailable)
+    #expect(MCULCDIdentity.verdict(trackName: "베이스", cells: cells, strip: 0) == .unavailable)
+    #expect(MCULCDIdentity.lcdProjection("킥 Kick  2") == "Kick 2")
+}
+
 @Test func wp1LCDDuplicateNamesAreAmbiguous() {
     let cells = ["Audio 1", "Audio 1", "", "", "", "", "", ""]
     #expect(MCULCDIdentity.verdict(trackName: "Audio 1", cells: cells, strip: 0) == .ambiguous)
@@ -48,12 +58,13 @@ private func wp1Decode(_ s: String) -> [String: Any] {
     #expect(MCULCDIdentity.verdict(trackName: nil, cells: cells, strip: 0) == .unavailable)
 }
 
-@Test func wp1LCDKoreanNameTruncates() {
-    // Locale-free: the cell is compared by characters, a Korean name the same as an English one.
-    let cells = ["베이스 기타 ", "", "", "", "", "", "", ""]
-    let fromRow = MCUChannel.bankWindowStrips("베이스 기타 더블" + String(repeating: " ", count: 46))
-    #expect(MCULCDIdentity.verdict(trackName: "베이스 기타 더블", cells: cells, strip: 0) == .match)
-    #expect(MCULCDIdentity.verdict(trackName: "베이스 기타 더블", cells: fromRow, strip: 0) == .match)
+@Test func wp1LCDKoreanNameHasNoDrawableIdentity() {
+    // The 7-bit LCD cannot draw Hangul (live 2026-12-19: "오디오 1" arrived as "1"), so a name
+    // with no ASCII left proves nothing; one with ASCII is compared on that part.
+    let cells = ["", "", "", "", "", "", "", ""]
+    #expect(MCULCDIdentity.verdict(trackName: "베이스 기타 더블", cells: cells, strip: 0) == .unavailable)
+    #expect(MCULCDIdentity.verdict(trackName: "베이스 Bass 2", cells: ["Bass 2", "", "", "", "", "", "", ""],
+                                   strip: 0) == .match)
 }
 
 // MARK: - MMC SysEx bytes and locate time
@@ -323,6 +334,28 @@ private func panChannel(knob: PanKnob, ring: Double?) async -> MCUChannel {
     #expect(obj["lcd_identity"] as? String == "match")
 }
 
+// Korean projects (LB-25): the LCD shows only the ASCII part of a name. "오디오 3" draws as "3" and
+// matches; a Hangul-only name has no LCD identity, so the strip is bound by the bank offset and the
+// Select probe's AX selection echo alone, and the write still goes out verified.
+@Test(arguments: [("오디오 3", "1      2      3      ", "match"), ("드럼", "              ", "unavailable")])
+func wp1VolumeOnAKoreanProjectBindsWithoutAnLCDName(name: String, row: String, verdict: String) async throws {
+    let transport = MockMCUTransport()
+    let helper = WriteFollowingAXReadback(volumes: [2: 0.5], sent: { await transport.sentBytes })
+    let base = helper.readback
+    let cache = StateCache()
+    await cache.updateMCUDisplayRow(upper: true, text: row + String(repeating: " ", count: 56 - row.count), offset: 0)
+    let readback = MCUChannel.AXReadback(
+        readVolume: base.readVolume, readPan: { _ in nil },
+        readSelectedTrack: base.readSelectedTrack, selectTrack: base.selectTrack,
+        readTrackName: { _ in name }
+    )
+    let channel = MCUChannel(transport: transport, cache: cache, axReadback: readback, sleep: { _ in })
+    let result = await channel.execute(operation: "mixer.set_volume", params: ["index": "2", "volume": "0.5"])
+    let obj = wp1Decode(result.message)
+    #expect(try #require(obj["verified"] as? Bool))
+    #expect(obj["lcd_identity"] as? String == verdict)
+}
+
 // MARK: - goto_position: MMC locate, read back on the MCU time display
 
 /// Logic at 120 BPM in 4/4, 960 ticks a beat, 4 divisions a beat, project start 01:00:00:00, end
@@ -484,4 +517,19 @@ private func seekChannel(_ logic: SeekLogic) async -> MCUChannel {
     let result = await router.route(operation: "transport.goto_position", params: ["position": "9.1.1.1"])
     #expect(result.isSuccess)
     #expect(await accessibility.executedOps.map(\.0) == ["transport.goto_position"])
+}
+
+// #1906: a strip toggle that left the user's selection moved is never State A.
+@Test(arguments: [true, false])
+func wp1StripToggleReportsWhetherTheSelectionWasRestored(restored: Bool) throws {
+    let landed = HonestContract.encodeStateA(extras: ["observed": true, "write_attempted": true])
+    let out = MCUChannel.withProbeSelection(
+        landed, probeExtras: ["selection_restored": restored, "selection_before": 0], restored: restored)
+    let obj = wp1Decode(out)
+    #expect(obj["state"] as? String == (restored ? "A" : "B"))
+    let reported = try #require(obj["selection_restored"] as? Bool)
+    if restored { #expect(reported) } else { #expect(!reported) }
+    let observed = try #require(obj["observed"] as? Bool)
+    #expect(observed)
+    if !restored { #expect(obj["reason"] as? String == "selection_not_restored") }
 }

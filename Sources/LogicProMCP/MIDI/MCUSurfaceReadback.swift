@@ -33,7 +33,7 @@ enum MCULCDIdentity: Equatable, Sendable {
 
     static func verdict(trackName: String?, cells: [String], strip: Int) -> MCULCDIdentity {
         guard let rawName = trackName else { return .unavailable }
-        let name = rawName.trimmingCharacters(in: .whitespaces)
+        let name = lcdProjection(rawName)
         guard !name.isEmpty, cells.indices.contains(strip) else { return .unavailable }
         let cell = cells[strip].trimmingCharacters(in: .whitespaces)
         guard !cell.isEmpty else { return .unavailable }
@@ -43,6 +43,15 @@ enum MCULCDIdentity: Equatable, Sendable {
             return !other.isEmpty && cellCanShow(other, name: name)
         }
         return others.isEmpty ? .match : .ambiguous
+    }
+
+    /// The MCU LCD is 7-bit ASCII. Logic drops characters it cannot draw, so a Korean
+    /// default name "오디오 1" reaches the cell as "1" (live 2026-12-19). Identity compares
+    /// against the name as the LCD can carry it; a name with nothing drawable is unavailable.
+    static func lcdProjection(_ name: String) -> String {
+        let drawable = String(name.unicodeScalars.filter { $0.isASCII && $0.value >= 0x20 && $0.value < 0x7F }
+            .map(Character.init))
+        return drawable.split(separator: " ", omittingEmptySubsequences: true).joined(separator: " ")
     }
 
     /// True when `cell` is how Logic could draw `name` in a seven-character cell.
