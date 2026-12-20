@@ -86,7 +86,7 @@ actor OSCChannel: Channel {
 
         /// The marker is the user's machine-wide switch. A test process never reads it: a test that
         /// builds a production server would otherwise advertise a real surface, and Logic answers a
-        /// surface it discovers with a connect alert that blocks whoever uses Logic next (LB-41).
+        /// surface it discovers with a connect alert that blocks whoever uses Logic next (LB-42).
         static func productionEnabled(isTestProcess: Bool, environment: [String: String], markerExists: () -> Bool) -> Bool {
             guard !isTestProcess else { return false }
             return environment["LOGIC_MCP_OSC_SURFACE"] == "1" || markerExists()
