@@ -13,6 +13,10 @@ private actor ChannelEQSurface: OSCSurfaceLink {
     private var cache: [String: OSCEcho] = [:]
     private var seq: UInt64 = 0
     private var page = 1
+    /// The next track step lands, but Logic sends its echo only later (on the next pause).
+    var lateTrackSteps = 0
+    private var latePushAt: Date?
+    func setLateTrackSteps(_ count: Int) { lateTrackSteps = count }
 
     init(tracks: [String], selected: Int, inserts: [[String]], silent: Set<String> = []) {
         self.tracks = tracks
@@ -53,7 +57,10 @@ private actor ChannelEQSurface: OSCSurfaceLink {
     func isConnected() async -> Bool { true }
     func sequence() async -> UInt64 { seq }
     func latest(_ address: String) async -> OSCEcho? { cache[address] }
-    func pause(milliseconds: Int) async { await Task.yield() }
+    func pause(milliseconds: Int) async {
+        if let due = latePushAt, Date() >= due { latePushAt = nil; push() }
+        await Task.yield()
+    }
 
     func send(_ address: String, _ arguments: [OSCArgument]) async -> Bool {
         switch address {
@@ -61,6 +68,12 @@ private actor ChannelEQSurface: OSCSurfaceLink {
         case "/3/track+": selected = min(tracks.count - 1, selected + 1)
         case "/3/track-": selected = max(0, selected - 1)
         default: break
+        }
+        if address.hasPrefix("/3/track"), lateTrackSteps > 0 {
+            lateTrackSteps -= 1
+            // Later than the whole step window (4 × 150 ms echo timeout + latency bound).
+            latePushAt = Date().addingTimeInterval(1.2)
+            return true
         }
         push()
         return true
@@ -315,6 +328,17 @@ struct Issue1906OSCParameterMapTests {
         let bands = try #require(body(result)["bands"] as? [[String: Any]])
         #expect(bands.count == 22)
         #expect(await fake.selectedTrack() == 0, "the selection was not walked back")
+    }
+
+    @Test("a track step Logic answers late is walked back by position, not left selected")
+    func lateTrackStepIsWalkedBack() async throws {
+        let fake = ChannelEQSurface(tracks: ["Drums", "Bass", "Keys"], selected: 0, inserts: [["Gain"], ["Channel EQ"], []])
+        await fake.setLateTrackSteps(1)
+        let result = await mapChannel(fake, headers: { await fake.headerNames() }).execute(
+            operation: "plugin.get_channel_eq_state_verified",
+            params: ["track": "1", "insert": "0", "plugin": "Channel EQ", "project_expected_path": mapProjectPath])
+        #expect(!result.isSuccess, "\(result.message)")
+        #expect(await fake.selectedTrack() == 0, "the late step left another track selected")
     }
 
     @Test("Channel EQ state with an address Logic never sent is an honest refusal")

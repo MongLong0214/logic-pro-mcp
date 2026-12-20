@@ -48,8 +48,9 @@ extension AccessibilityChannel {
     /// One classification of every strip child: an Audio FX insert, a positively identified
     /// non-insert (an assigned send group, or a slot-shaped row the shared enumerator set aside as
     /// the instrument slot), or anything else. True when "anything else" still carries an insert
-    /// row's open, list or bypass control in its description or title: it could be an insert whose
-    /// row is partly hidden, and slots after it would be renumbered onto it.
+    /// row's open or bypass control in its description or title: it could be an insert whose row is
+    /// partly hidden, and slots after it would be renumbered onto it. A list menu alone is not an
+    /// insert row: the automation-mode group carries one and nothing else.
     static func hasUnresolvedInsertRow(
         children: [AXUIElement], inserts: [AXLogicProElements.PluginInsertSlot],
         sendGroups: [AXUIElement], runtime: AXHelpers.Runtime
@@ -75,7 +76,12 @@ extension AccessibilityChannel {
             && !sendGroups.contains(where: { CFEqual($0, child) })
             && !AXLogicProElements.isOccupiedPluginSlotElement(child, runtime: runtime) {
             let labels = AXHelpers.getChildren(child, runtime: runtime).flatMap(insertRowLabels)
-            if !labels.isEmpty { return (offset, child, labels) }
+            // An insert row always carries its own editor (open) control or bypass toggle; a list
+            // menu alone is not one (Logic's automation-mode group carries only that menu).
+            let carriesSlotControl = labels.contains { label in
+                AXLocalePolicy.pluginSlotOpenControl.matches(label) || AXLocalePolicy.pluginBypassControl.matches(label)
+            }
+            if carriesSlotControl { return (offset, child, labels) }
         }
         return nil
     }

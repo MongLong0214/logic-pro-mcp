@@ -140,6 +140,12 @@ actor OSCChannel: Channel {
     /// Inverse presses of every selection / focus / parameter-page move this operation made,
     /// in order, so a refusal can walk Logic back to where it was.
     private var undo: [(page: Int, address: String, echo: String)] = []
+    /// The surface's track number before this operation's first track move, read fresh. `walkBack`
+    /// returns to it by position, so a step whose echo came late (and so was never recorded, or
+    /// whose inverse was dropped) cannot leave another track selected.
+    private var originTrackNumber: Int?
+    /// Sequence mark of the last track step Logic did not answer in time: it may still land.
+    private var unansweredTrackStep: UInt64?
     /// A step that had to move went unanswered: where Logic's selection is cannot be proved.
     private var navigationUnproved = false
     /// Sequence number when the current operation started: a no-op is only read from after it.
@@ -189,6 +195,8 @@ actor OSCChannel: Channel {
 
     func execute(operation: String, params: [String: String]) async -> ChannelResult {
         undo = []
+        originTrackNumber = nil
+        unansweredTrackStep = nil
         navigationUnproved = false
         operationStart = await link.sequence()
         focusMark = operationStart
@@ -204,7 +212,7 @@ actor OSCChannel: Channel {
         case "plugin.plan_parameter_changes": readOnly = true; result = await planParameterChanges(params)
         default: return refuse(operation, "OSC does not carry \(operation)")
         }
-        if readOnly, result.isSuccess, !undo.isEmpty || navigationUnproved {
+        if readOnly, result.isSuccess, !undo.isEmpty || navigationUnproved || originTrackNumber != nil {
             // A read hands Logic back as it found it even when it succeeds.
             guard await walkBack(), !navigationUnproved else {
                 return .error(HonestContract.encodeStateC(error: .readbackUnavailable,
@@ -214,7 +222,7 @@ actor OSCChannel: Channel {
             }
             return .success(Self.merging(["navigation_restored": true], into: result.message))
         }
-        guard !result.isSuccess, !undo.isEmpty || navigationUnproved else { return result }
+        guard !result.isSuccess, !undo.isEmpty || navigationUnproved || originTrackNumber != nil else { return result }
         // Anything but success hands Logic back as it was found: selection, plug-in focus and
         // parameter page. The report says whether that was proved.
         let restored = await walkBack() && !navigationUnproved
@@ -1103,6 +1111,7 @@ actor OSCChannel: Channel {
         await quiet(after: mark)
         if await landed(since: operationStart) { return (name, wantedNumber) }
         let currentNumber = await latestNumber("/3/track#").map { Int($0) }
+        if originTrackNumber == nil, await isFresh("/3/track#", since: mark) { originTrackNumber = currentNumber }
         if currentNumber == wantedNumber {
             // Probably already there, but Logic did not resend what it sent before: step away and
             // back so the name arrives fresh.
@@ -1384,13 +1393,16 @@ actor OSCChannel: Channel {
         if onPage != readOnPage { await showPage(readOnPage) }
         let pressedAt = Date()
         let echoWait = mustMove ? host.echoTimeoutMs * 4 + host.latencyBoundMs : host.echoTimeoutMs
-        guard await link.echo(waitingFor, after: mark, timeoutMs: echoWait) != nil else { return nil }
+        guard await link.echo(waitingFor, after: mark, timeoutMs: echoWait) != nil else {
+            if waitingFor == "/3/track#" { unansweredTrackStep = mark }
+            return nil
+        }
         if waitingFor == "/3/track#" {
             // A step lands as two datagrams: track# first, the name later. Adjacent names differ
             // (names are unique), so every step resends the name; the step is complete only when
             // its own name has arrived, never the previous step's late one.
             guard await link.echo("/3/trackname", after: mark, timeoutMs: echoWait + host.latencyBoundMs) != nil
-            else { return nil }
+            else { unansweredTrackStep = mark; return nil }
         }
         let remaining = Double(host.latencyBoundMs) - Date().timeIntervalSince(pressedAt) * 1_000
         if remaining > 0 { await link.pause(milliseconds: Int(remaining)) }
@@ -1404,7 +1416,20 @@ actor OSCChannel: Channel {
         while let move = undo.popLast() {
             if await press(move.address, onPage: move.page, waitingFor: move.echo, readOnPage: 3) == nil { proved = false }
         }
-        return proved
+        // The selection is restored by position, not only by replaying the recorded steps.
+        guard let origin = originTrackNumber else { return proved }
+        // A step Logic did not answer in time may still land: give it the full step window first.
+        if let step = unansweredTrackStep {
+            _ = await link.echo("/3/track#", after: step, timeoutMs: host.echoTimeoutMs * 4 + host.latencyBoundMs)
+        }
+        await quiet(after: await link.sequence())
+        for _ in 0..<256 {
+            guard let now = await latestNumber("/3/track#").map({ Int($0) }) else { return false }
+            if now == origin { return proved }
+            guard await press(now < origin ? "/3/track+" : "/3/track-", onPage: 3, waitingFor: "/3/track#",
+                              readOnPage: 3, mustMove: true) != nil else { return false }
+        }
+        return false
     }
 
     /// Waits until Logic has sent nothing for `quietMs`, at most `echoTimeoutMs` beyond `after`.
