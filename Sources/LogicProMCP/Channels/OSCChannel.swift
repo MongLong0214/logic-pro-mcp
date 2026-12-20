@@ -67,6 +67,11 @@ actor OSCChannel: Channel {
         /// Presses Connect on Logic's "OSC app … wants to connect" alert when it names this
         /// surface. nil: no such alert; false: it was there and did not go away.
         var pressConnectAlert: @Sendable () -> Bool? = { nil }
+        /// The app that owns the keyboard (the frontmost one), read live; nil when it did not read.
+        var frontmostApp: @Sendable () -> FrontmostApp? = { nil }
+        /// Asks the app with this pid to come to the front: no click, no key. False when it
+        /// could not be asked.
+        var activateApp: @Sendable (pid_t) -> Bool = { _ in false }
         /// Catalog facts for a plug-in parameter OSC can read back: display unit and tolerance.
         var parameterSpec: @Sendable (_ pluginID: String, _ paramKey: String) -> ParameterSpec? = OSCChannel.catalogParameterSpec
         /// How many Logic Pro processes run, and the version of the one when there is exactly one.
@@ -112,6 +117,18 @@ actor OSCChannel: Channel {
                 var runtime = ControlSurfaceSetup.Runtime.production()
                 runtime.sleep = { Thread.sleep(forTimeInterval: $0) }
                 return ControlSurfaceSetup.pressOSCConnectAlertIfShown(runtime: runtime)
+            },
+            frontmostApp: {
+                // The accessibility server's focused application, the app keystrokes go to. It
+                // answers only after this process has spoken to the window server.
+                _ = CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID)
+                guard let pid = ProcessUtils.focusedApplicationPID() else { return nil }
+                let app = NSRunningApplication(processIdentifier: pid)
+                return FrontmostApp(pid: pid, bundleID: app?.bundleIdentifier, name: app?.localizedName)
+            },
+            activateApp: { pid in
+                guard let app = NSRunningApplication(processIdentifier: pid), !app.isTerminated else { return false }
+                return ProcessUtils.runAppKit { app.activate() } ?? app.activate()
             },
             logicInstances: OSCChannel.runningLogicInstances,
             echoMaxAgeMs: 5_000
@@ -236,9 +253,29 @@ actor OSCChannel: Channel {
 
     // MARK: - Setup
 
+    struct FrontmostApp: Equatable, Sendable {
+        let pid: pid_t
+        let bundleID: String?
+        let name: String?
+
+        var label: String { name ?? bundleID ?? "pid \(pid)" }
+    }
+
+    /// The app in front before the setup advertised the surface, the app in front after it, and
+    /// whether the setup brought the first one back. Logic activates itself to show its connect
+    /// alert (LB-35), so the setup that caused that hands the foreground back.
+    struct FrontmostRestore: Equatable, Sendable {
+        let before: FrontmostApp?
+        let after: FrontmostApp?
+        let restoreAttempted: Bool
+        /// nil when the app in front before could not be read, so there was nothing to restore to.
+        let restored: Bool?
+    }
+
     enum SetupOutcome: Equatable, Sendable {
         /// `setupWindowClosed`: nil when Logic opened no Control Surface Setup window.
-        case connected(messages: UInt64, setupWindowClosed: Bool?, connectAlertPressed: Bool = false)
+        case connected(messages: UInt64, setupWindowClosed: Bool?, connectAlertPressed: Bool = false,
+                       frontmost: FrontmostRestore? = nil)
         case waitingForConnect
         case failed(String)
     }
@@ -247,6 +284,8 @@ actor OSCChannel: Channel {
     /// answers. The first time, Logic asks once to connect the surface and someone must confirm
     /// it; after that Logic re-binds by itself.
     func setUp(timeoutMs: Int = 20_000) async -> SetupOutcome {
+        // Read before anything is advertised: the connect alert brings Logic to the front.
+        let frontBefore = host.frontmostApp()
         host.enable()
         await startLink()
         guard started else { return .failed(startFailure ?? "OSC surface did not start") }
@@ -264,9 +303,10 @@ actor OSCChannel: Channel {
                     // the setup that caused it closes it.
                     await link.pause(milliseconds: host.latencyBoundMs)
                     // Only a window this setup caused is closed; one the user had open stays.
-                    return .connected(messages: now - before,
-                                      setupWindowClosed: setupWindowWasOpen ? nil : host.closeSetupWindow(),
-                                      connectAlertPressed: alertPressed)
+                    let closed = setupWindowWasOpen ? nil : host.closeSetupWindow()
+                    return .connected(messages: now - before, setupWindowClosed: closed,
+                                      connectAlertPressed: alertPressed,
+                                      frontmost: await restoreFrontmost(frontBefore))
                 }
                 // First connection: Logic asks whether this surface may connect. The setup was
                 // consented to, so it answers the alert itself (AX press, no mouse, no focus).
@@ -275,6 +315,27 @@ actor OSCChannel: Channel {
             }
         }
         return .waitingForConnect
+    }
+
+    /// Brings back the app that was in front before the setup when another one (Logic, raised by
+    /// its connect alert) is in front now, then reads the front app again to prove it.
+    /// nil when the front app read neither before nor after (nothing observed to report).
+    private func restoreFrontmost(_ before: FrontmostApp?) async -> FrontmostRestore? {
+        var now = host.frontmostApp()
+        guard let before else {
+            return now.map { FrontmostRestore(before: nil, after: $0, restoreAttempted: false, restored: nil) }
+        }
+        guard now?.pid != before.pid else {
+            return FrontmostRestore(before: before, after: now, restoreAttempted: false, restored: true)
+        }
+        if host.activateApp(before.pid) {
+            for _ in 0..<20 {
+                await link.pause(milliseconds: 50)
+                now = host.frontmostApp()
+                if now?.pid == before.pid { break }
+            }
+        }
+        return FrontmostRestore(before: before, after: now, restoreAttempted: true, restored: now?.pid == before.pid)
     }
 
     /// Turns the surface off: removes the persisted enable and closes the socket.

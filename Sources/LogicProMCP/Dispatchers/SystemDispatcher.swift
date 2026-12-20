@@ -116,19 +116,34 @@ struct SystemDispatcher: OperationTraceDispatching {
             ), isError: true)
         }
         switch await osc.setUp() {
-        case .connected(let messages, let setupWindowClosed, let connectAlertPressed):
+        case .connected(let messages, let setupWindowClosed, let connectAlertPressed, let frontmost):
+            var front: [String: Any] = [:]
+            if let frontmost {
+                front = ["frontmost_before": frontmost.before?.label ?? NSNull(),
+                         "frontmost_after": frontmost.after?.label ?? NSNull(),
+                         "frontmost_restore_attempted": frontmost.restoreAttempted,
+                         "frontmost_restored": frontmost.restored.map { $0 as Any } ?? NSNull()]
+            }
             guard setupWindowClosed != false else {
-                return toolTextResult(HonestContract.encodeStateB(reason: .readbackUnavailable, extras: [
+                return toolTextResult(HonestContract.encodeStateB(reason: .readbackUnavailable, extras: front.merging([
                     "surface": "osc", "messages_from_logic": messages, "setup_window_closed": false,
                     "hint": "Logic connected the surface but its Control Surface Setup window did not close.",
-                ]))
+                ]) { _, new in new }))
             }
-            return toolTextResult(HonestContract.encodeStateA(extras: [
+            guard frontmost?.restored != false else {
+                return toolTextResult(HonestContract.encodeStateB(reason: .readbackUnavailable, extras: front.merging([
+                    "surface": "osc", "messages_from_logic": messages, "connect_alert_pressed": connectAlertPressed,
+                    "setup_window_closed": setupWindowClosed.map { $0 as Any } ?? NSNull(),
+                    "hint": "Logic connected the surface, but it came to the front to show its connect alert and "
+                        + "\(frontmost?.before?.label ?? "the previous app") could not be brought back.",
+                ]) { _, new in new }))
+            }
+            return toolTextResult(HonestContract.encodeStateA(extras: front.merging([
                 "surface": "osc", "service_name": UDPOSCSurface.serviceName,
                 "messages_from_logic": messages, "verify_source": "osc_feedback",
                 "connect_alert_pressed": connectAlertPressed,
                 "setup_window_closed": setupWindowClosed.map { $0 as Any } ?? NSNull(),
-            ]))
+            ]) { _, new in new }))
         case .waitingForConnect:
             return toolTextResult(HonestContract.encodeStateC(
                 error: .readbackUnavailable,
