@@ -84,10 +84,19 @@ actor OSCChannel: Channel {
             .urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
             .appendingPathComponent("LogicProMCP/osc-surface-enabled")
 
+        /// The marker is the user's machine-wide switch. A test process never reads it: a test that
+        /// builds a production server would otherwise advertise a real surface, and Logic answers a
+        /// surface it discovers with a connect alert that blocks whoever uses Logic next (LB-41).
+        static func productionEnabled(isTestProcess: Bool, environment: [String: String], markerExists: () -> Bool) -> Bool {
+            guard !isTestProcess else { return false }
+            return environment["LOGIC_MCP_OSC_SURFACE"] == "1" || markerExists()
+        }
+
         static let production = Host(
             enabled: {
-                ProcessInfo.processInfo.environment["LOGIC_MCP_OSC_SURFACE"] == "1"
-                    || FileManager.default.fileExists(atPath: enableMarker.path)
+                productionEnabled(isTestProcess: MachineLockDirectory.testFrameworkIsLoaded(),
+                                  environment: ProcessInfo.processInfo.environment,
+                                  markerExists: { FileManager.default.fileExists(atPath: enableMarker.path) })
             },
             trackNames: { AXLogicProElements.trackNames() },
             boundStrip: {
