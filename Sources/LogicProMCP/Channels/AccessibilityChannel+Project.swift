@@ -1068,22 +1068,40 @@ extension AccessibilityChannel {
     /// The incident: the Save menu was pressed and nothing more was logged until the server's 303 s
     /// deadline, so nobody could say which step ate the time. Every step now logs its own duration,
     /// and every AX request made under the budget is refused once it is spent.
+    /// The time save_as reads and sleeps on: the wall clock in production, a virtual one in tests,
+    /// so what a budget allows does not depend on how loaded the machine is.
+    struct SaveAsTime: Sendable {
+        let now: @Sendable () -> Duration
+        let sleep: @Sendable (UInt64) async -> Void
+
+        static let wall: SaveAsTime = {
+            let origin = ContinuousClock.now
+            return SaveAsTime(
+                now: { ContinuousClock.now - origin },
+                sleep: { try? await Task.sleep(nanoseconds: $0) }
+            )
+        }()
+    }
+
     final class SaveAsClock: @unchecked Sendable {
         let phase: String
         let budget: Duration
-        private let start = ContinuousClock.now
-        private let deadline: ContinuousClock.Instant
+        private let time: SaveAsTime
+        private let start: Duration
+        private let deadline: Duration
         private let lock = NSLock()
-        private var last: ContinuousClock.Instant
+        private var last: Duration
         private var recorded: [[String: Any]] = []
         private(set) var currentStep = "start"
 
         /// No new request starts after `budget - guardBand`, so the one already in flight (an AX
         /// message waits at most 2.5 s; an AppleScript is capped at the time left) still ends
         /// inside `budget`. The band is 3 s, or a quarter of a small budget.
-        init(phase: String, budget: Duration) {
+        init(phase: String, budget: Duration, time: SaveAsTime = .wall) {
             self.phase = phase
             self.budget = budget
+            self.time = time
+            start = time.now()
             let band = min(Duration.seconds(3), budget / 4)
             deadline = start + budget - band
             last = start
@@ -1098,13 +1116,13 @@ extension AccessibilityChannel {
             return left >= 0.3 ? left : nil
         }
 
-        var expired: Bool { ContinuousClock.now >= deadline }
-        var remainingSeconds: Double { max(0, Self.seconds(deadline - ContinuousClock.now)) }
-        var elapsedMs: Int { Self.ms(ContinuousClock.now - start) }
+        var expired: Bool { time.now() >= deadline }
+        var remainingSeconds: Double { max(0, Self.seconds(deadline - time.now())) }
+        var elapsedMs: Int { Self.ms(time.now() - start) }
         var steps: [[String: Any]] { lock.withLock { recorded } }
 
         func mark(_ step: String, _ detail: String = "") {
-            let now = ContinuousClock.now
+            let now = time.now()
             let entry: [String: Any] = lock.withLock {
                 let stepMs = Self.ms(now - last)
                 last = now
@@ -1127,7 +1145,7 @@ extension AccessibilityChannel {
             let remaining = remainingSeconds
             guard remaining > 0 else { return }
             let capped = min(nanoseconds, UInt64(remaining * 1_000_000_000))
-            try? await Task.sleep(nanoseconds: capped)
+            await time.sleep(capped)
         }
 
         private static func seconds(_ d: Duration) -> Double {
@@ -1497,6 +1515,7 @@ extension AccessibilityChannel {
         sleepMicros: @Sendable (UInt32) -> Void = { usleep($0) },
         driveBudget: Duration = saveAsDriveBudget,
         cleanupBudget: Duration = saveAsCleanupBudget,
+        time: SaveAsTime = .wall,
         fileExists: @escaping @Sendable (String) -> Bool = { FileManager.default.fileExists(atPath: $0) },
         modificationDate: @escaping @Sendable (String) -> Date? = {
             (try? FileManager.default.attributesOfItem(atPath: $0)[.modificationDate]) as? Date
@@ -1535,7 +1554,7 @@ extension AccessibilityChannel {
             ))
         }
 
-        let clock = SaveAsClock(phase: "drive", budget: driveBudget)
+        let clock = SaveAsClock(phase: "drive", budget: driveBudget, time: time)
         clock.mark("frontmost_ready")
         // Every AX request in the drive is refused once the budget is spent (or the request is
         // cancelled), so no stuck panel can make a walk outlive the budget by more than the one
@@ -1592,7 +1611,7 @@ extension AccessibilityChannel {
 
         // Unstructured on purpose: a cancelled request must still close what it opened, and a
         // child task would inherit the cancellation and have every AX request refused.
-        let cleanupClock = SaveAsClock(phase: "cleanup", budget: cleanupBudget)
+        let cleanupClock = SaveAsClock(phase: "cleanup", budget: cleanupBudget, time: time)
         let cleanupRuntime = runtime.stopping(when: { [cleanupClock] in cleanupClock.expired })
         let dismissal = await Task {
             await closeSavePanels(runtime: cleanupRuntime, clock: cleanupClock)
