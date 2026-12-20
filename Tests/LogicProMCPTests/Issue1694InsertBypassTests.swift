@@ -79,6 +79,18 @@ private func flag(_ body: [String: Any], _ key: String) -> String {
         #expect(flag(body, "other_slots_sends_and_io_unchanged") == "false")
     }
 
+    /// #1906 P2 live: a mismatch names the strip part that changed alongside the bypass.
+    @Test func mismatchNamesTheChangedStripControl() async {
+        let strip = Strip()
+        strip.onPress = { index in strip.bypassed[index].toggle(); strip.io = ["0|s:AXSlider|s:Volume|-|n:90"] }
+        let body = await run(strip, bypassed: true)
+        #expect(state(body) == "B")
+        let diff = body["strip_differences"] as? [String: Any]
+        #expect(diff?["other_controls_before"] as? [String] == ["0|s:AXSlider|s:Volume|-|n:100"])
+        #expect(diff?["other_controls_after"] as? [String] == ["0|s:AXSlider|s:Volume|-|n:90"])
+        #expect(diff?["slots_changed"] == nil && diff?["sends_changed"] == nil)
+    }
+
     @Test func slotsSwappedBetweenReadsAreRefusedBeforeThePress() async {
         let strip = Strip()
         var reads = 0
