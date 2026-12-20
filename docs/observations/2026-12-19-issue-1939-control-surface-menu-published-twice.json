@@ -17,10 +17,10 @@
     "os": "macOS 27.0 (26A428)"
   },
   "reverify": {
-    "kind": "manual",
-    "command": "With no Mackie Control surface installed, call logic_system setup_control_surface with a release build of origin/main and with this change; with the setup window's New menu open, read its AX tree and compare, with CFEqual in a Swift probe, the AXMenu under the New menu button with the one under the button's group.",
-    "expected": "origin/main: State C ax_write_failed, the New > Install route did not open the device picker. The walk reaches one AXMenu under the button and under its group, and the two are the same element. This change: State A, the surface installed and MCU feedback observed.",
-    "cost": "Installs a Mackie Control surface in Logic's control surface setup; remove it afterwards to repeat the origin/main reading."
+    "kind": "script",
+    "command": "swift Scripts/observations/probe-1939-ax.swift cs /private/tmp/cs-menu.json",
+    "expected": "With Logic in fr-FR and no Setup window open: the walk lists two AXMenu paths, AXWindow/AXGroup[2]/AXMenuButton[1]/AXMenu[0] and AXWindow/AXGroup[2]/AXMenu[2], each CFEqual to the other, whose first item is `Installer…`; install_items_reached is 2. One AXMenu, or two that are not CFEqual, means Logic no longer publishes the alias.",
+    "cost": "~10 s with Logic open in fr-FR on any project; opens the Control Surface Setup window, presses its Nouveau menu button, cancels the menu and closes the window. Installs nothing."
   },
   "depends": [
     "Sources/LogicProMCP/Accessibility/ControlSurfaceSetup.swift:ControlSurfaceSetup.openMenuItem"
@@ -43,16 +43,29 @@
       "command": "setup_control_surface",
       "state": "A",
       "mcu_feedback_observed": true
+    },
+    {
+      "what": "Setup window with the Nouveau menu open, AX walk by probe-1939-ax.swift (2026-12-20, Logic 13.0 7801 fr-FR, macOS 26.3)",
+      "axmenu_paths": [
+        "AXWindow/AXGroup[2]/AXMenuButton[1]/AXMenu[0]",
+        "AXWindow/AXGroup[2]/AXMenu[2]"
+      ],
+      "same_element_by_CFEqual": true,
+      "install_items_reached": 2
     }
   ],
   "conclusion": "On v3.22.0 the census in openMenuItem(titled:) reached the Install item through two paths to one AXMenu and refused it as ambiguous, so setup_control_surface ended State C ax_write_failed. Skipping a candidate CFEqual to the one already found, the same call ended State A with MCU feedback observed.",
   "limits": [
     "One Mac, one locale. The State A reading was taken on a build that also carried the other #1939 patches, which do not touch openMenuItem.",
     "Not repeated on 2026-12-20: the surface is already installed on this machine, and removing it to re-run the origin/main reading was not done. ControlSurfaceSetupTests.installMenuPublishedTwiceIsNotAmbiguous covers the census shape.",
-    "Whether other locales publish the menu twice was not observed; the change only accepts an element identical to the one already found, so a second, different item with the same title is still refused."
+    "Whether other locales publish the menu twice was not observed; the change only accepts an element identical to the one already found, so a second, different item with the same title is still refused.",
+    "The 2026-12-20 capture was taken on macOS 26.3, not 27, on our Mac; it reads the AX tree only and did not re-run setup_control_surface."
   ],
   "supersedes": null,
   "canon_not_applicable": {
     "reason": "This record is about the shape of Logic's accessibility tree (one menu element reachable by two parents) and the server's census over it, not about a string Logic ships; no label is cited or proved absent."
-  }
+  },
+  "evidence": [
+    "evidence/2026-12-20-fr-FR-control-surface-new-menu-published-twice.json"
+  ]
 }
