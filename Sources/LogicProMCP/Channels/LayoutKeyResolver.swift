@@ -17,6 +17,15 @@ struct LayoutKeyResolver: Sendable {
     let typedCharacter: @Sendable (CGKeyCode) -> String?
     /// The current keyboard layout's id, for refusals.
     let layoutID: @Sendable () -> String?
+    /// When set, each resolution first takes this fresh snapshot of the layout (production).
+    var snapshot: (@Sendable () -> LayoutKeyResolver)? = nil
+
+    init(typedCharacter: @escaping @Sendable (CGKeyCode) -> String?, layoutID: @escaping @Sendable () -> String?,
+         snapshot: (@Sendable () -> LayoutKeyResolver)? = nil) {
+        self.typedCharacter = typedCharacter
+        self.layoutID = layoutID
+        self.snapshot = snapshot
+    }
 
     enum Resolution: Equatable {
         case key(CGKeyCode)
@@ -60,6 +69,7 @@ struct LayoutKeyResolver: Sendable {
     /// it still types it, otherwise the first main-block key that does. Refused when none does
     /// (digits on AZERTY need Shift; letters under a Hangul layout type jamo).
     func keyCode(for character: Character) -> Resolution {
+        if let snapshot { return snapshot().keyCode(for: character) }
         let wanted = String(character).lowercased()
         func types(_ code: CGKeyCode) -> Bool { typedCharacter(code)?.lowercased() == wanted }
         if let us = Self.usKeyCodes[Character(wanted)], types(us) { return .key(us) }
@@ -84,33 +94,52 @@ struct LayoutKeyResolver: Sendable {
 
     /// The current keyboard layout (`TISCopyCurrentKeyboardLayoutInputSource`) read with
     /// `UCKeyTranslate`. Under an input method this is the layout the method types through, the
-    /// one Logic matches key commands against.
+    /// one Logic matches key commands against. Each read takes one snapshot of the layout's key
+    /// map; TIS is read on the main thread when its run loop is serving, and never from two threads
+    /// at once (concurrent off-main TIS reads aborted the test process).
     static let production = LayoutKeyResolver(
-        typedCharacter: { translateOnCurrentLayout($0) },
-        layoutID: {
-            guard let source = TISCopyCurrentKeyboardLayoutInputSource()?.takeRetainedValue(),
-                  let raw = TISGetInputSourceProperty(source, kTISPropertyInputSourceID) else { return nil }
-            return Unmanaged<CFString>.fromOpaque(raw).takeUnretainedValue() as String
+        typedCharacter: { _ in nil }, layoutID: { nil },
+        snapshot: {
+            let current = currentLayoutSnapshot()
+            return LayoutKeyResolver(
+                typedCharacter: { code in current.data.flatMap { translate($0, code) } },
+                layoutID: { current.id }
+            )
         }
     )
 
-    static func translateOnCurrentLayout(_ keyCode: CGKeyCode) -> String? {
-        guard let source = TISCopyCurrentKeyboardLayoutInputSource()?.takeRetainedValue(),
-              let rawData = TISGetInputSourceProperty(source, kTISPropertyUnicodeKeyLayoutData) else {
-            return nil
+    private static let tisLock = NSLock()
+
+    private static func currentLayoutSnapshot() -> (id: String?, data: Data?) {
+        let read: () -> (id: String?, data: Data?) = {
+            guard let source = TISCopyCurrentKeyboardLayoutInputSource()?.takeRetainedValue() else {
+                return (nil, nil)
+            }
+            let id = TISGetInputSourceProperty(source, kTISPropertyInputSourceID)
+                .map { Unmanaged<CFString>.fromOpaque($0).takeUnretainedValue() as String }
+            let data = TISGetInputSourceProperty(source, kTISPropertyUnicodeKeyLayoutData)
+                .map { Unmanaged<CFData>.fromOpaque($0).takeUnretainedValue() as Data }
+            return (id, data)
         }
-        let data = Unmanaged<CFData>.fromOpaque(rawData).takeUnretainedValue()
-        guard let bytes = CFDataGetBytePtr(data) else { return nil }
-        let layout = UnsafeRawPointer(bytes).assumingMemoryBound(to: UCKeyboardLayout.self)
-        var deadKeyState: UInt32 = 0
-        var characters = [UniChar](repeating: 0, count: 4)
-        var length = 0
-        let status = UCKeyTranslate(
-            layout, UInt16(keyCode), UInt16(kUCKeyActionDown), 0, UInt32(LMGetKbdType()),
-            OptionBits(kUCKeyTranslateNoDeadKeysBit), &deadKeyState, characters.count, &length, &characters
-        )
-        guard status == noErr, length > 0 else { return nil }
-        return String(utf16CodeUnits: characters, count: length)
+        tisLock.lock()
+        defer { tisLock.unlock() }
+        return ProcessUtils.runAppKit(read) ?? read()
+    }
+
+    static func translate(_ layoutData: Data, _ keyCode: CGKeyCode) -> String? {
+        layoutData.withUnsafeBytes { raw -> String? in
+            guard let base = raw.baseAddress else { return nil }
+            let layout = base.assumingMemoryBound(to: UCKeyboardLayout.self)
+            var deadKeyState: UInt32 = 0
+            var characters = [UniChar](repeating: 0, count: 4)
+            var length = 0
+            let status = UCKeyTranslate(
+                layout, UInt16(keyCode), UInt16(kUCKeyActionDown), 0, UInt32(LMGetKbdType()),
+                OptionBits(kUCKeyTranslateNoDeadKeysBit), &deadKeyState, characters.count, &length, &characters
+            )
+            guard status == noErr, length > 0 else { return nil }
+            return String(utf16CodeUnits: characters, count: length)
+        }
     }
 
     /// The refusal failure name `KeyCommandInputSource` reports for a character the layout cannot
