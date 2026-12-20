@@ -37,7 +37,7 @@ struct Issue1906BypassTargetTests {
         #expect(failure["check"] as? String == "strip_not_live")
         #expect(failure["live_index_check"] as? String == "strip_not_in_mixer")
         #expect(failure["mixer_strip_count"] as? Int == 1)
-        #expect((object["hint"] as? String)?.contains("strip_not_live") == true)
+        #expect((object["hint"] as? String ?? "").contains("strip_not_live"))
         #expect(presses == 0)
     }
 
@@ -138,8 +138,9 @@ struct Issue1906BypassTargetTests {
         #expect(object["error"] as? String == "stale_target_reference")
         #expect(object["mixer_strip_name"] as? String == "B")
         #expect(object["mixer_position"] as? Int == 0)
-        #expect((object["hint"] as? String)?.contains("mixer_strip_ref") == true)
-        #expect(object["write_attempted"] as? Bool == false)
+        #expect((object["hint"] as? String ?? "").contains("mixer_strip_ref"))
+        let wrote = try #require(object["write_attempted"] as? Bool)
+        #expect(!wrote)
         #expect(s.fx.f.mutations.isEmpty)
     }
 
@@ -163,7 +164,7 @@ struct Issue1906BypassTargetTests {
             snapshot: await s.registry.currentSnapshot))
         let object = await bypass(reference.rawValue, slot: 1, s)
         #expect(object["error"] as? String == "stale_target_reference")
-        #expect((object["hint"] as? String)?.contains("slot 1 is not the slot of the insert reference (2)") == true)
+        #expect((object["hint"] as? String ?? "").contains("slot 1 is not the slot of the insert reference (2)"))
         #expect(s.fx.f.mutations.isEmpty)
     }
 }
