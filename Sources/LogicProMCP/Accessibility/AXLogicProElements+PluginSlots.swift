@@ -637,6 +637,21 @@ extension AXLogicProElements {
         return names
     }
 
+    /// Indices of the Arrange track headers Logic marks selected (AX read, no focus or click).
+    /// nil when any header's selection cannot be read.
+    static func selectedTrackIndices(runtime: Runtime = .production) -> [Int]? {
+        let headers = allTrackHeaders(runtime: runtime)
+        guard !headers.isEmpty else { return nil }
+        var selected: [Int] = []
+        for (index, header) in headers.enumerated() {
+            guard case .success(.some(let isSelected)) = AXHelpers.getAttributeResult(header,
+                    kAXSelectedAttribute as String, runtime: runtime.ax) as Result<Bool?, AXHelpers.AXStatusError>
+            else { return nil }
+            if isSelected { selected.append(index) }
+        }
+        return selected
+    }
+
     /// A host-normalized title cannot authorize an editor. It can still
     /// conceal a competing instance, even when a sibling has the exact title.
     private static func hasEditorTitleAlias(

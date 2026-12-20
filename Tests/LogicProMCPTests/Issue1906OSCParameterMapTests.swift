@@ -84,7 +84,8 @@ private let mapProjectPath = "/tmp/issue1906-osc-map.logicx"
 
 private func mapChannel(_ link: any OSCSurfaceLink, headers: @escaping @Sendable () async -> [Int: String]?,
                         logic: (count: Int, version: String?) = (1, "13.0"),
-                        frontDocument: String? = mapProjectPath, echoTimeoutMs: Int = 150) -> OSCChannel {
+                        frontDocument: String? = mapProjectPath, echoTimeoutMs: Int = 150,
+                        selectedTracks: (@Sendable () async -> [Int]?)? = nil) -> OSCChannel {
     OSCChannel(link: link, host: OSCChannel.Host(
         enabled: { true },
         trackNames: headers,
@@ -98,8 +99,27 @@ private func mapChannel(_ link: any OSCSurfaceLink, headers: @escaping @Sendable
             pluginID == "logic.stock.effect.compressor" && key == "threshold"
                 ? .init(displayName: "Threshold", unit: "%", tolerance: 1) : nil
         },
-        logicInstances: { logic }
+        logicInstances: { logic },
+        selectedTracks: selectedTracks,
+        arrangeSelectionSettleMs: 600
     ))
+}
+
+/// Arrange headers that show the selection the operation started on, then `lagging` for
+/// `lagReads` reads, then `settled` (Logic carries a surface step to the headers late, LB-44).
+private actor LaggingArrange {
+    private let lagging: [Int], settled: [Int]?, lagReads: Int
+    private let start: [Int]
+    private(set) var reads = 0
+    init(start: [Int], lagging: [Int], lagReads: Int, settled: [Int]?) {
+        self.start = start; self.lagging = lagging; self.lagReads = lagReads; self.settled = settled
+    }
+    func read() -> [Int]? {
+        reads += 1
+        if reads == 1 { return start }
+        if reads <= 1 + lagReads { return lagging }
+        return settled ?? lagging
+    }
 }
 
 private func paramRequest(plugin: String = "Compressor", param: String, value: Double? = nil,
@@ -134,6 +154,29 @@ struct Issue1906OSCParameterMapTests {
         #expect(map.lookup(["Ratio"]) == .ambiguous([.init(page: 2, slot: 1), .init(page: 3, slot: 5)]))
         let korean = PluginParamIndexMap(pluginName: "Compressor", pages: [1: [1: "어택", 2: "스레숄드"]])
         #expect(korean.lookup(["스레숄드"]) == .found(.init(page: 1, slot: 2)))
+    }
+
+    @Test("Logic's clamped last page shows a parameter twice: one parameter, not ambiguous (LB-43)")
+    func clampedLastPageIsOneParameter() {
+        // Compressor on Logic 13, read live (live1906/p2 osctee16.bin): page 2 is parameters 5…20.
+        let page1 = ["CirctTyp", "Thrs", "Ratio", "Attack", "Release", "Auto Rel", "Make Up", "AutoGain",
+                     "Knee", "Peak/RMS", "LimitrOn", "LimtThrs", "Distrton", "Mix", "SiChDetc", "State"]
+        let page2 = Array(page1[4...]) + ["Mode", "Freq", "Q", "Gain"]
+        func slots(_ names: [String]) -> [Int: String] {
+            Dictionary(uniqueKeysWithValues: names.enumerated().map { ($0.offset + 1, $0.element) })
+        }
+        var map = PluginParamIndexMap(pluginName: "Compressor (s/s)")
+        map.record(page: 1, names: slots(page1))
+        map.record(page: 2, names: slots(page2))
+        #expect(map.lookup(["Knee"]) == .found(.init(page: 1, slot: 9)))
+        #expect(map.lookup(["Freq"]) == .found(.init(page: 2, slot: 14)))
+        #expect(map.parameterIndex(of: .init(page: 2, slot: 5)) == 9)
+        #expect(map.parameterNames == page1 + ["Mode", "Freq", "Q", "Gain"])
+        // A page that does not repeat the previous one in order stays distinct parameters.
+        var other = PluginParamIndexMap(pluginName: "X")
+        other.record(page: 1, names: slots(page1))
+        other.record(page: 2, names: slots(page2.reversed()))
+        if case .ambiguous = other.lookup(["Knee"]) {} else { Issue.record("distinct pages must stay ambiguous") }
     }
 
     @Test("plug-in identity: Linear Phase EQ is never Channel EQ; a bypassed name still matches")
@@ -339,6 +382,30 @@ struct Issue1906OSCParameterMapTests {
             params: ["track": "1", "insert": "0", "plugin": "Channel EQ", "project_expected_path": mapProjectPath])
         #expect(!result.isSuccess, "\(result.message)")
         #expect(await fake.selectedTrack() == 0, "the late step left another track selected")
+    }
+
+    @Test("a read reports navigation restored only once the Arrange headers show the start selection (LB-44)")
+    func restoreWaitsForArrangeSelection() async throws {
+        for settles in [true, false] {
+            let fake = DelayedLogicSurface(tracks: ["Drums", "Bass"], selected: 1, inserts: [["Compressor"], []],
+                                           parameterPages: [["Knee"]])
+            let arrange = LaggingArrange(start: [1], lagging: [0], lagReads: 3, settled: settles ? [1] : nil)
+            let result = await mapChannel(fake, headers: { await fake.headerNames() },
+                                          selectedTracks: { await arrange.read() })
+                .execute(operation: "plugin.get_param_verified", params: paramRequest(param: "Knee"))
+            let json = body(result)
+            #expect(await fake.selectedTrack() == 1, "the surface did not walk back")
+            if settles {
+                #expect(result.isSuccess, "\(result.message)")
+                let restored = try #require(json["navigation_restored"] as? Bool)
+                #expect(restored)
+                #expect(await arrange.reads >= 5, "the restore was reported before the headers settled")
+            } else {
+                #expect(!result.isSuccess, "a stale Arrange selection was reported restored")
+                let restored = try #require(json["navigation_restored"] as? Bool)
+                #expect(!restored)
+            }
+        }
     }
 
     @Test("Channel EQ state with an address Logic never sent is an honest refusal")

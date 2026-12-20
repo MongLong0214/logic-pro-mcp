@@ -39,11 +39,41 @@ struct PluginParamIndexMap: Equatable, Sendable {
 
     var pageCount: Int { pages.keys.max() ?? 0 }
 
-    /// Every name on every page, in page and slot order.
+    /// Every parameter on the surface pages once, in page and slot order. A parameter Logic shows
+    /// again on its clamped last page (see `parameterIndex`) is listed once.
     var parameterNames: [String] {
-        pages.keys.sorted().flatMap { page in
-            (pages[page] ?? [:]).keys.sorted().compactMap { pages[page]?[$0] }
+        var seen = Set<Int>()
+        return pages.keys.sorted().flatMap { page in
+            (pages[page] ?? [:]).keys.sorted().compactMap { slot -> String? in
+                guard let name = pages[page]?[slot],
+                      seen.insert(parameterIndex(of: Location(page: page, slot: slot))).inserted else { return nil }
+                return name
+            }
         }
+    }
+
+    /// The plug-in parameter (1-based) a slot shows. Logic 13 pages by 16, but clamps the last
+    /// page to the plug-in's last 16 parameters: Compressor's 20 parameters show as 1…16 on
+    /// page 1 and 5…20 on page 2, so Knee (parameter 9) is page 1 slot 9 and page 2 slot 5, the
+    /// same parameter with the same value (live1906/p2 osctee16.bin, LB-43). A full page whose
+    /// leading names repeat the previous page's trailing names in order is that clamped page.
+    func parameterIndex(of location: Location) -> Int {
+        pageStart(location.page) + location.slot
+    }
+
+    /// Parameters before `page`'s first slot.
+    private func pageStart(_ page: Int) -> Int {
+        guard page > 1 else { return 0 }
+        let previous = pageStart(page - 1)
+        guard let current = pages[page], let before = pages[page - 1],
+              current.count == OSCChannel.parameterSlotCount else { return previous + OSCChannel.parameterSlotCount }
+        let shift = (1..<OSCChannel.parameterSlotCount).first { shift in
+            (1...(OSCChannel.parameterSlotCount - shift)).allSatisfy { slot in
+                guard let shown = current[slot], let earlier = before[slot + shift] else { return false }
+                return Self.normalized(shown) == Self.normalized(earlier)
+            }
+        }
+        return previous + (shift ?? OSCChannel.parameterSlotCount)
     }
 
     func lookup(_ names: [String]) -> Lookup {
@@ -55,6 +85,9 @@ struct PluginParamIndexMap: Equatable, Sendable {
             }
         }
         hits.sort { ($0.page, $0.slot) < ($1.page, $1.slot) }
+        // The same parameter shown on two pages is one target: its first slot.
+        var parameters = Set<Int>()
+        hits = hits.filter { parameters.insert(parameterIndex(of: $0)).inserted }
         switch hits.count {
         case 0: return .unknown
         case 1: return .found(hits[0])

@@ -79,6 +79,11 @@ actor OSCChannel: Channel {
         /// A cached echo older than this is not evidence for a read unless Logic sent it during the
         /// read or de-duplicated it on a page it just pushed.
         var echoMaxAgeMs: Int = 5_000
+        /// Indices of the Arrange track headers Logic marks selected (AX read; the closure answers
+        /// nil when unreadable). Without it the Arrange selection is not checked.
+        var selectedTracks: (@Sendable () async -> [Int]?)? = nil
+        /// How long Logic may take to carry a surface track step over to the Arrange selection.
+        var arrangeSelectionSettleMs: Int = 0
 
         static let enableMarker: URL = FileManager.default
             .urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
@@ -140,7 +145,9 @@ actor OSCChannel: Channel {
                 return ProcessUtils.runAppKit { app.activate() } ?? app.activate()
             },
             logicInstances: OSCChannel.runningLogicInstances,
-            echoMaxAgeMs: 5_000
+            echoMaxAgeMs: 5_000,
+            selectedTracks: { AXLogicProElements.selectedTrackIndices() },
+            arrangeSelectionSettleMs: 8_000
         )
     }
 
@@ -196,6 +203,9 @@ actor OSCChannel: Channel {
     private var maps: [String: PluginParamIndexMap] = [:]
     /// Sequence mark of the last parameter page move (or focus move) in this operation.
     private var pageMark: UInt64 = 0
+    /// The Arrange selection a walk-back must reach: the header of the surface's track when the
+    /// operation started (Logic's last word on where it is), else the headers read then.
+    private var arrangeSelectionBefore: [Int]?
 
     init(link: any OSCSurfaceLink = UDPOSCSurface(), host: Host = .production) {
         self.link = link
@@ -235,6 +245,11 @@ actor OSCChannel: Channel {
         operationStart = await link.sequence()
         focusMark = operationStart
         pageMark = operationStart
+        if let surfaceTrack = await latestNumber("/3/track#").map({ Int($0) }), surfaceTrack > 0 {
+            arrangeSelectionBefore = [surfaceTrack - 1]
+        } else {
+            arrangeSelectionBefore = await host.selectedTracks?()
+        }
         let result: ChannelResult
         var readOnly = false
         switch operation {
@@ -250,7 +265,7 @@ actor OSCChannel: Channel {
         }
         if readOnly, result.isSuccess, !undo.isEmpty || navigationUnproved || originTrackNumber != nil {
             // A read hands Logic back as it found it even when it succeeds.
-            guard await walkBack(), !navigationUnproved else {
+            guard await walkBack(), !navigationUnproved, await arrangeSelectionRestored() else {
                 return .error(HonestContract.encodeStateC(error: .readbackUnavailable,
                     hint: "the read succeeded but the surface's selection, plug-in focus or page could not be proved restored",
                     extras: ["operation": operation, "channel": ChannelID.osc.rawValue, "navigation_restored": false,
@@ -261,7 +276,8 @@ actor OSCChannel: Channel {
         guard !result.isSuccess, !undo.isEmpty || navigationUnproved || originTrackNumber != nil else { return result }
         // Anything but success hands Logic back as it was found: selection, plug-in focus and
         // parameter page. The report says whether that was proved.
-        let restored = await walkBack() && !navigationUnproved
+        var restored = await walkBack() && !navigationUnproved
+        if restored { restored = await arrangeSelectionRestored() }
         guard restored else {
             // Logic may be left on another track, plug-in or page: nothing else may act on it.
             return .error(HonestContract.encodeStateC(error: .readbackUnavailable,
@@ -1516,6 +1532,21 @@ actor OSCChannel: Channel {
                               readOnPage: 3, mustMove: true) != nil else { return false }
         }
         return false
+    }
+
+    /// The surface's track number coming back is not yet the Arrange selection: Logic 13 carries a
+    /// surface track step over to the Arrange headers seconds later (LB-44: after a walk-back to
+    /// track 3 the headers still showed track 4 selected for 1-4 s, then track 3). A restore is
+    /// reported only once the headers show the selection the operation started from.
+    private func arrangeSelectionRestored() async -> Bool {
+        guard let read = host.selectedTracks else { return true }
+        guard let before = arrangeSelectionBefore else { return false }
+        let deadline = Date().addingTimeInterval(Double(host.arrangeSelectionSettleMs) / 1_000)
+        while true {
+            if await read() == before { return true }
+            guard Date() < deadline else { return false }
+            await link.pause(milliseconds: 100)
+        }
     }
 
     /// Waits until Logic has sent nothing for `quietMs`, at most `echoTimeoutMs` beyond `after`.
