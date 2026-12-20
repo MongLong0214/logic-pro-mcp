@@ -325,7 +325,12 @@ def matches(name, wanted, text, entry=None):
 
 def strings_of(row, entry):
     required = _GUARD.evidence_scope(entry).get("attribute")
+    # #1939: only an attribute the product compares this label against can back it. A label that
+    # declares no `reads` gets no proposals; the guard would refuse them on arrival.
+    reads = entry.get("reads") or ()
     for attr in (required,) if required else _GUARD.LABEL_ATTRS:
+        if attr not in reads:
+            continue
         v = row.get(attr)
         if v:
             yield attr, v
