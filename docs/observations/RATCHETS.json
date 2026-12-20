@@ -97,6 +97,7 @@
         "mixerTrackStackSwitch",
         "noInputMenuLabel",
         "noOutputLabel",
+        "oscConnectAlertButton",
         "outputPopupBusSubmenuTitle",
         "outputPopupOutputSubmenuTitle",
         "physicalOutputLabelPrefix",
@@ -236,6 +237,7 @@
         "mixerTrackStackSwitch",
         "noInputMenuLabel",
         "noOutputLabel",
+        "oscConnectAlertButton",
         "outputPopupBusSubmenuTitle",
         "outputPopupOutputSubmenuTitle",
         "physicalOutputLabelPrefix",
@@ -371,6 +373,7 @@
         "noInputMenuLabel",
         "noOutputLabel",
         "nonInsertButtonText",
+        "oscConnectAlertButton",
         "outputPopupBusSubmenuTitle",
         "outputPopupOutputSubmenuTitle",
         "physicalOutputLabelPrefix",
@@ -509,6 +512,7 @@
         "mixerTrackStackSwitch",
         "noInputMenuLabel",
         "noOutputLabel",
+        "oscConnectAlertButton",
         "outputPopupBusSubmenuTitle",
         "outputPopupOutputSubmenuTitle",
         "physicalOutputLabelPrefix",
@@ -656,6 +660,7 @@
         "mixerTrackStackSwitch",
         "noInputMenuLabel",
         "noOutputLabel",
+        "oscConnectAlertButton",
         "outputPopupBusSubmenuTitle",
         "outputPopupOutputSubmenuTitle",
         "outputSlotHelpKeyword",
@@ -794,6 +799,7 @@
         "noInputMenuLabel",
         "noOutputLabel",
         "nonInsertButtonText",
+        "oscConnectAlertButton",
         "outputPopupBusSubmenuTitle",
         "outputPopupOutputSubmenuTitle",
         "physicalOutputLabelPrefix",
@@ -929,6 +935,7 @@
         "mixerTrackStackSwitch",
         "noInputMenuLabel",
         "noOutputLabel",
+        "oscConnectAlertButton",
         "outputPopupBusSubmenuTitle",
         "outputPopupOutputSubmenuTitle",
         "pluginFormatDualMono",
@@ -1078,6 +1085,7 @@
         "navigateMenuBar",
         "noInputMenuLabel",
         "noOutputLabel",
+        "oscConnectAlertButton",
         "outputPopupBusSubmenuTitle",
         "outputPopupOutputSubmenuTitle",
         "outputSlotHelpKeyword",
@@ -1228,6 +1236,7 @@
         "noInputMenuLabel",
         "noOutputLabel",
         "nonInsertButtonText",
+        "oscConnectAlertButton",
         "outputPopupBusSubmenuTitle",
         "outputPopupOutputSubmenuTitle",
         "pluginAutomationLabelExact",
@@ -1373,6 +1382,7 @@
         "noOutputLabel",
         "nonInsertButtonText",
         "okButton",
+        "oscConnectAlertButton",
         "outputPopupBusSubmenuTitle",
         "outputPopupOutputSubmenuTitle",
         "outputSlotHelpKeyword",
@@ -2135,6 +2145,15 @@
       "horizontalZoomSlider→가로 확대/축소",
       "keyCommandsControlSurfaceColumnTitle→控制介面",
       "midiImportTempoAlertText→Tempo-Informationen",
+      "oscConnectAlertButton→Conectar",
+      "oscConnectAlertButton→Connecter",
+      "oscConnectAlertButton→Connetti",
+      "oscConnectAlertButton→Se connecter",
+      "oscConnectAlertButton→Verbinden",
+      "oscConnectAlertButton→接続",
+      "oscConnectAlertButton→连接",
+      "oscConnectAlertButton→連接",
+      "oscConnectAlertButton→연결",
       "projectOrSectionMenuItem→Project or Section...",
       "projectOrSectionMenuItem→프로젝트 또는 섹션...",
       "projectPickerWindow→choose project",
@@ -2159,17 +2178,21 @@
     "unmeasured_coverage": {
       "de-DE": [
         "automationModeTrim",
+        "oscConnectAlertButton",
         "transportRecordArmExclusion"
       ],
       "en-US": [
+        "oscConnectAlertButton",
         "transportRecordArmExclusion"
       ],
       "es-ES": [
         "automationModeTrim",
+        "oscConnectAlertButton",
         "transportRecordArmExclusion"
       ],
       "fr-FR": [
         "automationModeTrim",
+        "oscConnectAlertButton",
         "sendLevelKnobHelpKeyword"
       ],
       "it-IT": [
@@ -2177,6 +2200,7 @@
         "inputSlotHelpKeyword",
         "inspectorChannelStripHelpPrefix",
         "midiEffectSlotHelpKeyword",
+        "oscConnectAlertButton",
         "outputSlotHelpKeyword",
         "sendLevelKnobHelpKeyword",
         "sendSlotHelpKeyword",
@@ -2185,16 +2209,19 @@
       ],
       "ja-JP": [
         "automationModeTrim",
+        "oscConnectAlertButton",
         "transportRecordArmExclusion"
       ],
       "ko-KR": [
-        "automationModeTrim"
+        "automationModeTrim",
+        "oscConnectAlertButton"
       ],
       "pt-BR": [
         "automationModeTrim",
         "inputSlotHelpKeyword",
         "inspectorChannelStripHelpPrefix",
         "midiEffectSlotHelpKeyword",
+        "oscConnectAlertButton",
         "outputSlotHelpKeyword",
         "sendLevelKnobHelpKeyword",
         "sendSlotHelpKeyword",
@@ -2202,6 +2229,7 @@
       ],
       "zh-CN": [
         "automationModeTrim",
+        "oscConnectAlertButton",
         "transportRecordArmExclusion"
       ],
       "zh-TW": [
@@ -2210,6 +2238,7 @@
         "inspectorChannelStripHelpPrefix",
         "midiEffectSlotHelpKeyword",
         "nonInsertButtonText",
+        "oscConnectAlertButton",
         "outputSlotHelpKeyword",
         "sendLevelKnobHelpKeyword",
         "sendOrIOControlLabel",
@@ -2222,84 +2251,74 @@
   "note": "What the ledger does not know, as SETS of identities. A member may leave; a new member fails CI. Sets rather than counts because a count is defeated by a swap — add one undocumented variant, document a different one, and the total is unchanged while the ledger knows strictly less about a new string. The guard also compares against the MERGE BASE, so raising the file in the same commit as the regression does not help. Raising requires a dated reason under `raised`. ADR-019 D8. Live: observations-status.py --unproven",
   "raised": {
     "cells_not_measured_on_current_version.de-DE": {
-      "date": "2026-12-18",
+      "date": "2026-12-20",
       "members": [
-        "mixerSoftwareInstrument",
-        "mixerStripTypeNumberLabel"
+        "oscConnectAlertButton"
       ],
-      "reason": "merge main into #1688 after canon rebuild: mixer strip labels not yet measured on the current Logic"
+      "reason": "#1906 OSC Connect alert button: rows derived from Logic.framework Localizable.strings `Connect` and confirmed in every locale; the alert itself is not yet observed live in each locale"
     },
     "cells_not_measured_on_current_version.en-US": {
-      "date": "2026-12-18",
+      "date": "2026-12-20",
       "members": [
-        "mixerSoftwareInstrument",
-        "mixerStripTypeNumberLabel"
+        "oscConnectAlertButton"
       ],
-      "reason": "merge main into #1688 after canon rebuild: mixer strip labels not yet measured on the current Logic"
+      "reason": "#1906 OSC Connect alert button: rows derived from Logic.framework Localizable.strings `Connect` and confirmed in every locale; the alert itself is not yet observed live in each locale"
     },
     "cells_not_measured_on_current_version.es-ES": {
-      "date": "2026-12-18",
+      "date": "2026-12-20",
       "members": [
-        "mixerSoftwareInstrument",
-        "mixerStripTypeNumberLabel"
+        "oscConnectAlertButton"
       ],
-      "reason": "merge main into #1688 after canon rebuild: mixer strip labels not yet measured on the current Logic"
+      "reason": "#1906 OSC Connect alert button: rows derived from Logic.framework Localizable.strings `Connect` and confirmed in every locale; the alert itself is not yet observed live in each locale"
     },
     "cells_not_measured_on_current_version.fr-FR": {
-      "date": "2026-12-18",
+      "date": "2026-12-20",
       "members": [
-        "mixerSoftwareInstrument",
-        "mixerStripTypeNumberLabel"
+        "oscConnectAlertButton"
       ],
-      "reason": "merge main into #1688 after canon rebuild: mixer strip labels not yet measured on the current Logic"
+      "reason": "#1906 OSC Connect alert button: rows derived from Logic.framework Localizable.strings `Connect` and confirmed in every locale; the alert itself is not yet observed live in each locale"
     },
     "cells_not_measured_on_current_version.it-IT": {
-      "date": "2026-12-18",
+      "date": "2026-12-20",
       "members": [
-        "mixerSoftwareInstrument",
-        "mixerStripTypeNumberLabel"
+        "oscConnectAlertButton"
       ],
-      "reason": "merge main into #1688 after canon rebuild: mixer strip labels not yet measured on the current Logic"
+      "reason": "#1906 OSC Connect alert button: rows derived from Logic.framework Localizable.strings `Connect` and confirmed in every locale; the alert itself is not yet observed live in each locale"
     },
     "cells_not_measured_on_current_version.ja-JP": {
-      "date": "2026-12-18",
+      "date": "2026-12-20",
       "members": [
-        "mixerSoftwareInstrument",
-        "mixerStripTypeNumberLabel"
+        "oscConnectAlertButton"
       ],
-      "reason": "merge main into #1688 after canon rebuild: mixer strip labels not yet measured on the current Logic"
+      "reason": "#1906 OSC Connect alert button: rows derived from Logic.framework Localizable.strings `Connect` and confirmed in every locale; the alert itself is not yet observed live in each locale"
     },
     "cells_not_measured_on_current_version.ko-KR": {
-      "date": "2026-12-18",
+      "date": "2026-12-20",
       "members": [
-        "mixerSoftwareInstrument",
-        "mixerStripTypeNumberLabel"
+        "oscConnectAlertButton"
       ],
-      "reason": "merge main into #1688 after canon rebuild: mixer strip labels not yet measured on the current Logic"
+      "reason": "#1906 OSC Connect alert button: rows derived from Logic.framework Localizable.strings `Connect` and confirmed in every locale; the alert itself is not yet observed live in each locale"
     },
     "cells_not_measured_on_current_version.pt-BR": {
-      "date": "2026-12-18",
+      "date": "2026-12-20",
       "members": [
-        "mixerSoftwareInstrument",
-        "mixerStripTypeNumberLabel"
+        "oscConnectAlertButton"
       ],
-      "reason": "merge main into #1688 after canon rebuild: mixer strip labels not yet measured on the current Logic"
+      "reason": "#1906 OSC Connect alert button: rows derived from Logic.framework Localizable.strings `Connect` and confirmed in every locale; the alert itself is not yet observed live in each locale"
     },
     "cells_not_measured_on_current_version.zh-CN": {
-      "date": "2026-12-18",
+      "date": "2026-12-20",
       "members": [
-        "mixerSoftwareInstrument",
-        "mixerStripTypeNumberLabel"
+        "oscConnectAlertButton"
       ],
-      "reason": "merge main into #1688 after canon rebuild: mixer strip labels not yet measured on the current Logic"
+      "reason": "#1906 OSC Connect alert button: rows derived from Logic.framework Localizable.strings `Connect` and confirmed in every locale; the alert itself is not yet observed live in each locale"
     },
     "cells_not_measured_on_current_version.zh-TW": {
-      "date": "2026-12-18",
+      "date": "2026-12-20",
       "members": [
-        "mixerSoftwareInstrument",
-        "mixerStripTypeNumberLabel"
+        "oscConnectAlertButton"
       ],
-      "reason": "merge main into #1688 after canon rebuild: mixer strip labels not yet measured on the current Logic"
+      "reason": "#1906 OSC Connect alert button: rows derived from Logic.framework Localizable.strings `Connect` and confirmed in every locale; the alert itself is not yet observed live in each locale"
     },
     "label_readings_from_a_superseded_build": {
       "date": "2026-11-17",
@@ -2796,72 +2815,89 @@
       "reason": "#1695 adds the documented ten-locale campaign captures with unresolved gaps. The Italian menu opener is measured and the dialog remains unverified."
     },
     "undocumented_variants": {
-      "date": "2026-12-11",
+      "date": "2026-12-20",
       "members": [
-        "createTrackStackMenuItem→Spurstapel erzeugen …"
+        "oscConnectAlertButton→Conectar",
+        "oscConnectAlertButton→Connecter",
+        "oscConnectAlertButton→Connetti",
+        "oscConnectAlertButton→Se connecter",
+        "oscConnectAlertButton→Verbinden",
+        "oscConnectAlertButton→接続",
+        "oscConnectAlertButton→连接",
+        "oscConnectAlertButton→連接",
+        "oscConnectAlertButton→연결"
       ],
-      "reason": "#1687: the track stack labels (Create Track Stack…, Flatten Stack, the sheet's Folder/Summing Stack radios, the Mixer Track Stack switch) are derived from Apple's rows for all ten locales; live use was read on Logic 13.0 (7801) in ko-KR, en and de-DE on 2026-12-11 (German menu draws U+0020 before the ellipsis), while the locale campaign that writes measured cells has not run for them."
+      "reason": "#1906 OSC Connect alert button: rows derived from Logic.framework Localizable.strings `Connect` and confirmed in every locale; the alert itself is not yet observed live in each locale"
     },
     "unmeasured_coverage.de-DE": {
-      "date": "2026-09-25",
+      "date": "2026-12-20",
       "members": [
-        "stemExportProgressWindowTitle"
+        "oscConnectAlertButton"
       ],
-      "reason": "#981: the ledger now credits a LabelSet member in a locale only when Apple ships it there up to case and nothing else. `stemExportProgressWindowTitle` (`Logic\\u00a0Pro`) was derived in the base through `normalize`, which turns a no-break space into a space, and the de-DE corpus of Logic 12.3 (6674) ships only that no-break spelling. Foundation's `caseInsensitiveCompare` does not equate U+00A0 with U+0020, trimmed or not (measured 2026-09-25 on this Mac), so the member as written does not match that string; the cell is unmeasured until a live reading shows what the running Logic displays."
+      "reason": "#1906 OSC Connect alert button: rows derived from Logic.framework Localizable.strings `Connect` and confirmed in every locale; the alert itself is not yet observed live in each locale"
     },
     "unmeasured_coverage.es-ES": {
-      "date": "2026-09-25",
+      "date": "2026-12-20",
       "members": [
-        "pluginMenuAudioUnits",
-        "stemExportProgressWindowTitle"
+        "oscConnectAlertButton"
       ],
-      "reason": "#981: the ledger now credits a LabelSet member in a locale only when Apple ships it there up to case and nothing else. `pluginMenuAudioUnits` (`Audio\\u00a0Units`), `stemExportProgressWindowTitle` (`Logic\\u00a0Pro`) were derived in the base through `normalize`, which turns a no-break space into a space, and the es-ES corpus of Logic 12.3 (6674) ships only those no-break spellings. Foundation's `caseInsensitiveCompare` does not equate U+00A0 with U+0020, trimmed or not (measured 2026-09-25 on this Mac), so the members as written do not match those strings; the cells are unmeasured until a live reading shows what the running Logic displays."
+      "reason": "#1906 OSC Connect alert button: rows derived from Logic.framework Localizable.strings `Connect` and confirmed in every locale; the alert itself is not yet observed live in each locale"
     },
     "unmeasured_coverage.fr-FR": {
-      "date": "2026-09-27",
+      "date": "2026-12-20",
       "members": [
-        "sendLevelKnobHelpKeyword",
-        "sendSlotHelpKeyword"
+        "oscConnectAlertButton"
       ],
-      "reason": "#291 R1: the four fr-FR QuickHelp titles these sets derive from -- INS_010_SendSlot, INS_011_SendLevelKnob, INS_012_InputSlot, INS_014_OutputSlot -- ship with a TRAILING U+00A0 (`Slot d’envoi\\u00a0`, `Slot de sortie\\u00a0`; read 2026-09-27 with Scripts/logic_canon.py's extract_quickhelp over Logic 12.3 (6674)), and the members drop it. `presence` compares after `normalize`, which trims the ends, and says each ships; the casefold ledger compares the raw value, as #981 decided, and does not. The four sets match by CONTAINMENT on the help string, whose composed form the corpus itself shows without the no-break space (`Slot de sortie. cliquez…`), so the member is the substring the product would look for -- but what a French Logic's AXHelp carries has not been read, and the ko-KR `Logic\\u00a0Pro` case shows Foundation does not equate U+00A0 with U+0020. The cells stay unmeasured until a French Logic is read (#291 R1 t3), rather than credited by a member nobody has matched."
+      "reason": "#1906 OSC Connect alert button: rows derived from Logic.framework Localizable.strings `Connect` and confirmed in every locale; the alert itself is not yet observed live in each locale"
     },
     "unmeasured_coverage.it-IT": {
-      "date": "2026-09-27",
+      "date": "2026-12-20",
       "members": [
-        "sendLevelKnobHelpKeyword",
-        "sendSlotHelpKeyword"
+        "oscConnectAlertButton"
       ],
-      "reason": "#291 R1, merged over #1028 (ADR-027 D6, audit B D1): it.lproj/QuickHelp.plist is the English file byte for byte, so the canon records it `not_localized` and neither the casefold ledger nor a derived LabelSet credits the English QuickHelp titles these two sets derive from (INS_010_SendSlot, INS_011_SendLevelKnob) as it-IT. On this branch alone the cells were `derived` from that English; they were never credited as measured. The #291 live run in it-IT (docs/observations/2026-09-27-it-IT-endpoints-and-send-slots.json, raw evidence docs/observations/evidence/2026-09-27-it-IT-endpoints-and-send-slots.json) found the send slots with these sets -- 19 before and 40 after one assignment, with one Send Level knob where the product and the independent walk both put the occupied slot, 11 checks passed -- but it records counts and the members it matched WITH (evidence tag 291e/label-sets), not the AXHelp string it read, so no row there can back a `measured` cell and the cells stay unmeasured until a reading that stores the string. The #1034 raise of the same date for this key named its own members; those are in the base now and remain in history."
+      "reason": "#1906 OSC Connect alert button: rows derived from Logic.framework Localizable.strings `Connect` and confirmed in every locale; the alert itself is not yet observed live in each locale"
     },
     "unmeasured_coverage.ko-KR": {
-      "date": "2026-09-25",
+      "date": "2026-12-20",
       "members": [
-        "stemExportProgressWindowTitle"
+        "oscConnectAlertButton"
       ],
-      "reason": "#981: the ledger now credits a LabelSet member in a locale only when Apple ships it there up to case and nothing else. `stemExportProgressWindowTitle` (`Logic\\u00a0Pro`) was derived in the base through `normalize`, which turns a no-break space into a space, and the ko-KR corpus of Logic 12.3 (6674) ships only that no-break spelling. Foundation's `caseInsensitiveCompare` does not equate U+00A0 with U+0020, trimmed or not (measured 2026-09-25 on this Mac), so the member as written does not match that string; the cell is unmeasured until a live reading shows what the running Logic displays."
+      "reason": "#1906 OSC Connect alert button: rows derived from Logic.framework Localizable.strings `Connect` and confirmed in every locale; the alert itself is not yet observed live in each locale"
     },
     "unmeasured_coverage.pt-BR": {
-      "date": "2026-09-27",
+      "date": "2026-12-20",
       "members": [
-        "sendLevelKnobHelpKeyword",
-        "sendSlotHelpKeyword"
+        "oscConnectAlertButton"
       ],
-      "reason": "#291 R1, merged over #1028 (ADR-027 D6, audit B D1): pt.lproj/QuickHelp.plist is the English file byte for byte, so the canon records it `not_localized` and neither the casefold ledger nor a derived LabelSet credits the English QuickHelp titles these two sets derive from (INS_010_SendSlot, INS_011_SendLevelKnob) as pt-BR. On this branch alone the cells were `derived` from that English; they were never credited as measured. The #291 live run in pt-BR (docs/observations/2026-09-27-pt-BR-endpoints-and-send-slots.json, raw evidence docs/observations/evidence/2026-09-27-pt-BR-endpoints-and-send-slots.json) found the send slots with these sets -- 19 before and 40 after one assignment, with one Send Level knob where the product and the independent walk both put the occupied slot, 11 checks passed -- but it records counts and the members it matched WITH (evidence tag 291e/label-sets), not the AXHelp string it read, so no row there can back a `measured` cell and the cells stay unmeasured until a reading that stores the string. The #1034 raise of the same date for this key named its own members; those are in the base now and remain in history."
+      "reason": "#1906 OSC Connect alert button: rows derived from Logic.framework Localizable.strings `Connect` and confirmed in every locale; the alert itself is not yet observed live in each locale"
     },
     "unmeasured_coverage.zh-CN": {
-      "date": "2026-09-27",
+      "date": "2026-12-20",
       "members": [
-        "transportContainerControlKeywords"
+        "oscConnectAlertButton"
       ],
-      "reason": "#1028 (ADR-027 D6, audit B D1): the only zh_CN credit for this label's `play` came from a .strings unit Apple ships as the English file row for row, which the canon now records `not_localized`. It was `derived`, never measured. Nothing in the product changed."
+      "reason": "#1906 OSC Connect alert button: rows derived from Logic.framework Localizable.strings `Connect` and confirmed in every locale; the alert itself is not yet observed live in each locale"
     },
     "unmeasured_coverage.zh-TW": {
-      "date": "2026-09-27",
+      "date": "2026-12-20",
       "members": [
-        "sendLevelKnobHelpKeyword",
-        "sendSlotHelpKeyword"
+        "oscConnectAlertButton"
       ],
-      "reason": "#291 R1, merged over #1028 (ADR-027 D6, audit B D1): zh_TW.lproj/QuickHelp.plist is the English file byte for byte, so the canon records it `not_localized` and neither the casefold ledger nor a derived LabelSet credits the English QuickHelp titles these two sets derive from (INS_010_SendSlot, INS_011_SendLevelKnob) as zh-TW. On this branch alone the cells were `derived` from that English; they were never credited as measured. The #291 live run in zh-TW (docs/observations/2026-09-27-zh-TW-endpoints-and-send-slots.json, raw evidence docs/observations/evidence/2026-09-27-zh-TW-endpoints-and-send-slots.json) found the send slots with these sets -- 19 before and 40 after one assignment, with one Send Level knob where the product and the independent walk both put the occupied slot, 11 checks passed -- but it records counts and the members it matched WITH (evidence tag 291e/label-sets), not the AXHelp string it read, so no row there can back a `measured` cell and the cells stay unmeasured until a reading that stores the string. The #1034 raise of the same date for this key named its own members; those are in the base now and remain in history."
+      "reason": "#1906 OSC Connect alert button: rows derived from Logic.framework Localizable.strings `Connect` and confirmed in every locale; the alert itself is not yet observed live in each locale"
+    },
+    "unmeasured_coverage.en-US": {
+      "date": "2026-12-20",
+      "members": [
+        "oscConnectAlertButton"
+      ],
+      "reason": "#1906 OSC Connect alert button: rows derived from Logic.framework Localizable.strings `Connect` and confirmed in every locale; the alert itself is not yet observed live in each locale"
+    },
+    "unmeasured_coverage.ja-JP": {
+      "date": "2026-12-20",
+      "members": [
+        "oscConnectAlertButton"
+      ],
+      "reason": "#1906 OSC Connect alert button: rows derived from Logic.framework Localizable.strings `Connect` and confirmed in every locale; the alert itself is not yet observed live in each locale"
     }
   },
   "schema": 2,

@@ -360,7 +360,7 @@ struct Issue1906OSCInventorySendTests {
         let gate = ConnectGate(alertShown: true)
         let fake = FakeSendSurface(tracks: ["Bass"], selected: 0, inserts: [[]], gate: gate)
         let outcome = await makeChannel(fake, gate: gate).setUp(timeoutMs: 2_000)
-        guard case .connected(_, _, let pressed) = outcome else {
+        guard case .connected(_, _, let pressed, _) = outcome else {
             Issue.record("expected connected, got \(outcome)")
             return
         }
@@ -389,5 +389,103 @@ struct Issue1906OSCInventorySendTests {
         #expect(AXLocalePolicy.oscConnectAlertButton.matches("연결"))
         #expect(!AXLocalePolicy.oscConnectAlertButton.matches("Don't Connect"))
         #expect(!AXLocalePolicy.oscConnectAlertButton.matches("연결 안 함"))
+    }
+}
+
+/// #1906 live 12-20 09:59 (LB-35): from a state with no OSC device, Logic activated itself to show
+/// its connect alert, so after a correct setup the front app had gone Finder -> Logic Pro. The setup
+/// reads the front app before advertising and, once the bind is proved and the Setup window closed,
+/// asks that app to come back (no click, no key) and reads the front app again.
+private final class FakeWorkspace: @unchecked Sendable {
+    private let lock = NSLock()
+    private var current: OSCChannel.FrontmostApp?
+    private(set) var activations: [pid_t] = []
+    let activationTakes: Bool
+    init(front: OSCChannel.FrontmostApp?, activationTakes: Bool = true) {
+        current = front
+        self.activationTakes = activationTakes
+    }
+    var front: OSCChannel.FrontmostApp? {
+        get { lock.withLock { current } }
+        set { lock.withLock { current = newValue } }
+    }
+    func activate(_ pid: pid_t, as app: OSCChannel.FrontmostApp) -> Bool {
+        lock.withLock {
+            activations.append(pid)
+            if activationTakes { current = app }
+        }
+        return true
+    }
+}
+
+private let finder = OSCChannel.FrontmostApp(pid: 501, bundleID: "com.apple.finder", name: "Finder")
+private let logicPro = OSCChannel.FrontmostApp(pid: 777, bundleID: "com.apple.logic10", name: "Logic Pro")
+
+private func setupChannel(_ fake: FakeSendSurface, gate: ConnectGate, workspace: FakeWorkspace) -> OSCChannel {
+    OSCChannel(link: fake, host: OSCChannel.Host(
+        enabled: { true }, trackNames: { await fake.headerNames() }, boundStrip: { nil }, frontDocumentPath: { nil },
+        enable: {}, pageSettleMs: 0, echoTimeoutMs: 40,
+        // Answering the alert is when Logic has taken the foreground.
+        pressConnectAlert: {
+            let pressed = gate.press()
+            if pressed == true { workspace.front = logicPro }
+            return pressed
+        },
+        frontmostApp: { workspace.front },
+        activateApp: { pid in workspace.activate(pid, as: pid == finder.pid ? finder : logicPro) }
+    ))
+}
+
+@Suite("#1906 live — OSC setup hands the foreground back")
+struct Issue1906OSCSetupFrontmostTests {
+    @Test("Logic raised by the connect alert is sent back behind the app that was in front")
+    func restoresTheFrontApp() async throws {
+        let gate = ConnectGate(alertShown: true), workspace = FakeWorkspace(front: finder)
+        let fake = FakeSendSurface(tracks: ["Bass"], selected: 0, inserts: [[]], gate: gate)
+        let outcome = await setupChannel(fake, gate: gate, workspace: workspace).setUp(timeoutMs: 2_000)
+        guard case .connected(_, _, let pressed, let frontmost?) = outcome else {
+            Issue.record("expected connected with a frontmost report, got \(outcome)"); return
+        }
+        #expect(pressed)
+        #expect(frontmost.before == finder)
+        #expect(frontmost.after == finder)
+        #expect(frontmost.restoreAttempted)
+        let restored = try #require(frontmost.restored)
+        #expect(restored)
+        #expect(workspace.activations == [finder.pid])
+    }
+
+    @Test("a re-bind that never moved the front app asks nothing")
+    func unchangedFrontAppIsLeftAlone() async throws {
+        // Logic already knows the surface: it answers with no alert to press.
+        let gate = ConnectGate(alertShown: true), workspace = FakeWorkspace(front: finder)
+        _ = gate.press()
+        let fake = FakeSendSurface(tracks: ["Bass"], selected: 0, inserts: [[]], gate: gate)
+        let outcome = await setupChannel(fake, gate: gate, workspace: workspace).setUp(timeoutMs: 2_000)
+        guard case .connected(_, _, _, let frontmost?) = outcome else {
+            Issue.record("expected connected with a frontmost report, got \(outcome)"); return
+        }
+        #expect(!frontmost.restoreAttempted)
+        let restored = try #require(frontmost.restored)
+        #expect(restored)
+        #expect(workspace.activations.isEmpty)
+    }
+
+    @Test("an activation that does not take is State B with both apps named")
+    func failedRestoreIsStateB() async throws {
+        let gate = ConnectGate(alertShown: true), workspace = FakeWorkspace(front: finder, activationTakes: false)
+        let fake = FakeSendSurface(tracks: ["Bass"], selected: 0, inserts: [[]], gate: gate)
+        let router = ChannelRouter()
+        await router.register(setupChannel(fake, gate: gate, workspace: workspace))
+        let result = await SystemDispatcher.setUpOSCSurface(router: router)
+        let json = try #require(sharedJSONObject(sharedToolText(result)))
+        #expect(json["state"] as? String == "B")
+        #expect(json["frontmost_before"] as? String == "Finder")
+        #expect(json["frontmost_after"] as? String == "Logic Pro")
+        let attempted = try #require(json["frontmost_restore_attempted"] as? Bool)
+        #expect(attempted)
+        let restored = try #require(json["frontmost_restored"] as? Bool)
+        #expect(!restored)
+        #expect(workspace.activations == [finder.pid])
     }
 }
