@@ -111,7 +111,12 @@ struct LayoutKeyResolver: Sendable {
     private static let tisLock = NSLock()
 
     private static func currentLayoutSnapshot() -> (id: String?, data: Data?) {
+        // The lock is taken by whichever thread reads, never held while waiting for the main
+        // thread: a caller holding it across `DispatchQueue.main.sync` deadlocks against a main
+        // thread that is itself resolving a key.
         let read: () -> (id: String?, data: Data?) = {
+            tisLock.lock()
+            defer { tisLock.unlock() }
             guard let source = TISCopyCurrentKeyboardLayoutInputSource()?.takeRetainedValue() else {
                 return (nil, nil)
             }
@@ -121,8 +126,6 @@ struct LayoutKeyResolver: Sendable {
                 .map { Unmanaged<CFData>.fromOpaque($0).takeUnretainedValue() as Data }
             return (id, data)
         }
-        tisLock.lock()
-        defer { tisLock.unlock() }
         return ProcessUtils.runAppKit(read) ?? read()
     }
 
