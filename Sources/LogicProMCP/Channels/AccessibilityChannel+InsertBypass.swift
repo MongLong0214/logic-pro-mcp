@@ -179,13 +179,27 @@ extension AccessibilityChannel {
             sends: sends, otherControls: others, output: output))
     }
 
+    /// The strip's "EQ" thumbnail button mirrors its Channel EQ insert: bypassing that insert flips
+    /// the button's value (measured live, ko Logic 13: 켬 -> 끔, #1906 P2 LB-40). That one row may
+    /// change its value, only when the target is Channel EQ; any other difference still refuses.
+    static func channelEQButtonFollowsTarget(_ before: InsertBypassReading, _ after: InsertBypassReading, slot: Int) -> Bool {
+        guard before.slots.first(where: { $0.index == slot })?.name == "Channel EQ",
+              before.otherControls.count == after.otherControls.count else { return false }
+        let changed = zip(before.otherControls, after.otherControls).filter { $0 != $1 }
+        guard changed.count == 1, let (b, a) = changed.first else { return false }
+        let bf = b.split(separator: "|", omittingEmptySubsequences: false)
+        let af = a.split(separator: "|", omittingEmptySubsequences: false)
+        return bf.count == 5 && af.count == 5 && bf[1] == "s:AXButton" && bf[2] == "s:EQ" && bf.dropLast() == af.dropLast()
+    }
+
     /// True when `after` is the same strip as `before` with every slot held by the same element,
     /// and nothing but the target slot's bypass differs.
     static func insertBypassOnlyTargetChanged(_ before: InsertBypassReading, _ after: InsertBypassReading, slot: Int) -> Bool {
         guard before.slotElements.count == after.slotElements.count,
               zip(before.slotElements, after.slotElements).allSatisfy({ CFEqual($0, $1) }),
               let beforeControl = before.control, let afterControl = after.control, CFEqual(beforeControl, afterControl),
-              before.sends == after.sends, before.otherControls == after.otherControls,
+              before.sends == after.sends,
+              before.otherControls == after.otherControls || channelEQButtonFollowsTarget(before, after, slot: slot),
               before.output == after.output, before.output != .unreadable else { return false }
         // Peer bypass must be read on both sides; nil is unproven, never equal.
         guard (before.slots + after.slots).allSatisfy({ $0.index == slot || $0.status == "empty" || $0.bypassed != nil }) else {
