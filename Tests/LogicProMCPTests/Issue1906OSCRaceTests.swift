@@ -163,6 +163,7 @@ actor DelayedLogicSurface: OSCSurfaceLink {
         }
         return echo
     }
+    func milliseconds() async -> Int { clock }
     func pause(milliseconds: Int) async {
         advance(max(1, milliseconds))
         await Task.yield()

@@ -170,7 +170,7 @@ actor OSCChannel: Channel {
     /// reports it so a slot that could not be proved says which names Logic sent for which page.
     private var slotSearch: [[String: Any]] = []
     private var slotSearchStop: String?
-    private var lastWriteAt = Date.distantPast
+    private var lastWriteAt: Int?
     /// Parameter index maps read from Logic's pages, by normalized surface plug-in name.
     private var maps: [String: PluginParamIndexMap] = [:]
     /// Sequence mark of the last parameter page move (or focus move) in this operation.
@@ -302,8 +302,8 @@ actor OSCChannel: Channel {
         guard started else { return .failed(startFailure ?? "OSC surface did not start") }
         let before = await link.sequence()
         let setupWindowWasOpen = host.setupWindowOpen()
-        let deadline = Date().addingTimeInterval(Double(timeoutMs) / 1_000)
-        while Date() < deadline {
+        let deadline = await link.milliseconds() + timeoutMs
+        while await link.milliseconds() < deadline {
             // bank- is view-only, and a no-op at the first bank; a press is what raises the alert.
             _ = await link.send("/1/bank-", [.float(1)])
             for _ in 0..<15 {
@@ -587,7 +587,7 @@ actor OSCChannel: Channel {
         func send(_ value: Double) async -> Double? {
             let before = await link.sequence()
             _ = await link.send(control, [.float(Float(value))])
-            lastWriteAt = Date()
+            lastWriteAt = await link.milliseconds()
             guard await link.echo(control, after: before, timeoutMs: host.echoTimeoutMs) != nil else { return nil }
             await quiet(after: before)
             return await latestNumber(control)
@@ -608,8 +608,9 @@ actor OSCChannel: Channel {
                                detail: "Logic holds \(echoed) after \(target) was written; the start value could not be restored",
                                extras: base)
         }
-        let remaining = Double(host.latencyBoundMs) - Date().timeIntervalSince(lastWriteAt) * 1_000
-        if remaining > 0 { await link.pause(milliseconds: Int(remaining)) }
+        let now = await link.milliseconds()
+        let remaining = lastWriteAt.map { host.latencyBoundMs - (now - $0) } ?? 0
+        if remaining > 0 { await link.pause(milliseconds: remaining) }
         await quiet(after: await link.sequence())
         guard let held = await latestNumber(control), abs(held - target) <= Self.controlEchoTolerance else {
             return unconfirmed(operation, identity: identity, detail: "\(control) changed after the write was read back", extras: base)
@@ -1297,11 +1298,11 @@ actor OSCChannel: Channel {
             let sent = min(1, max(0, norm))
             let before = await link.sequence()
             _ = await link.send(control, [.float(Float(sent))])
-            lastWriteAt = Date()
+            lastWriteAt = await link.milliseconds()
             // This write's own echo: the control value it sent, received after it.
-            let deadline = Date().addingTimeInterval(Double(host.echoTimeoutMs) / 1_000)
+            let deadline = await link.milliseconds() + host.echoTimeoutMs
             var echoed = false
-            while Date() < deadline {
+            while await link.milliseconds() < deadline {
                 if let echo = await link.latest(control), echo.sequence > before, let value = echo.arguments.first?.number {
                     if abs(value - sent) <= Self.controlEchoTolerance { echoed = true; break }
                 }
@@ -1408,8 +1409,9 @@ actor OSCChannel: Channel {
     /// write's own by then; an outside change in between is a conflict.
     private func confirm(_ operation: String, _ identity: [String: Any], _ base: [String: Any],
                          control: String, norm: Double, display: String, text: String, value: Double) async -> ChannelResult {
-        let remaining = Double(host.latencyBoundMs) - Date().timeIntervalSince(lastWriteAt) * 1_000
-        if remaining > 0 { await link.pause(milliseconds: Int(remaining)) }
+        let now = await link.milliseconds()
+        let remaining = lastWriteAt.map { host.latencyBoundMs - (now - $0) } ?? 0
+        if remaining > 0 { await link.pause(milliseconds: remaining) }
         await quiet(after: await link.sequence())
         guard let held = await latestNumber(control), abs(held - norm) <= Self.controlEchoTolerance,
               await latestText(display) == text else {
@@ -1436,7 +1438,7 @@ actor OSCChannel: Channel {
         let mark = await link.sequence()
         _ = await link.send(address, [.float(1)])
         if onPage != readOnPage { await showPage(readOnPage) }
-        let pressedAt = Date()
+        let pressedAt = await link.milliseconds()
         let echoWait = mustMove ? host.echoTimeoutMs * 4 + host.latencyBoundMs : host.echoTimeoutMs
         guard await link.echo(waitingFor, after: mark, timeoutMs: echoWait) != nil else {
             if waitingFor == "/3/track#" { unansweredTrackStep = mark }
@@ -1450,8 +1452,8 @@ actor OSCChannel: Channel {
             guard await link.echo("/3/trackname", after: mark, timeoutMs: echoWait + host.latencyBoundMs) != nil
             else { unansweredTrackStep = mark; return nil }
         }
-        let remaining = Double(host.latencyBoundMs) - Date().timeIntervalSince(pressedAt) * 1_000
-        if remaining > 0 { await link.pause(milliseconds: Int(remaining)) }
+        let remaining = host.latencyBoundMs - (await link.milliseconds() - pressedAt)
+        if remaining > 0 { await link.pause(milliseconds: remaining) }
         await quiet(after: mark)
         return mark
     }
@@ -1486,8 +1488,8 @@ actor OSCChannel: Channel {
         guard host.watchEditorWindows != nil else { return true }
         guard let watch = editorWatch, !editorWatchFailed else { return false }
         if focusPressed {
-            let deadline = Date().addingTimeInterval(Double(host.editorOpenMs) / 1_000)
-            while (await watch.opened() ?? 0) == 0, Date() < deadline { await link.pause(milliseconds: 50) }
+            let deadline = await link.milliseconds() + host.editorOpenMs
+            while (await watch.opened() ?? 0) == 0, await link.milliseconds() < deadline { await link.pause(milliseconds: 50) }
         }
         guard let opened = await watch.opened() else { return false }
         return opened == 0 ? true : await watch.closeOpened()
@@ -1504,12 +1506,12 @@ actor OSCChannel: Channel {
         guard let before = arrangeSelectionBefore else { return false }
         await noteSurfaceTrack()
         let expected = surfaceTrackHistory.count > 1 ? surfaceTrackHistory.map { [$0] } : [before]
-        let deadline = Date().addingTimeInterval(Double(host.arrangeSelectionSettleMs) / 1_000)
+        let deadline = await link.milliseconds() + host.arrangeSelectionSettleMs
         while true {
             await sampleArrange()
             if arrangeSamples.last == before, arrangeSamples.count >= expected.count,
                Array(arrangeSamples.suffix(expected.count)) == expected { return true }
-            guard Date() < deadline else { return false }
+            guard await link.milliseconds() < deadline else { return false }
             await link.pause(milliseconds: 50)
         }
     }
@@ -1539,16 +1541,16 @@ actor OSCChannel: Channel {
 
     /// Waits until Logic has sent nothing for `quietMs`, at most `echoTimeoutMs` beyond `after`.
     private func quiet(after mark: UInt64) async {
-        let deadline = Date().addingTimeInterval(Double(host.echoTimeoutMs + host.quietMs) / 1_000)
+        let deadline = await link.milliseconds() + host.echoTimeoutMs + host.quietMs
         var last = await link.sequence()
-        var lastChange = Date()
-        while Date() < deadline {
+        var lastChange = await link.milliseconds()
+        while await link.milliseconds() < deadline {
             await link.pause(milliseconds: max(1, host.quietMs / 4))
             let now = await link.sequence()
             if now != last {
                 last = now
-                lastChange = Date()
-            } else if Date().timeIntervalSince(lastChange) * 1_000 >= Double(host.quietMs) {
+                lastChange = await link.milliseconds()
+            } else if await link.milliseconds() - lastChange >= host.quietMs {
                 return
             }
         }
