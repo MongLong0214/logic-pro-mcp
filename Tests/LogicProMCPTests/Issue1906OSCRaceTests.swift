@@ -111,7 +111,7 @@ actor DelayedLogicSurface: OSCSurfaceLink {
                          after: delays.insertMs)
             }
             if !parameterPages.isEmpty {
-                schedule("/3/pluginname", [.string(inserts[selected][focused])], after: delays.trackNameMs)
+                schedule("/3/pluginname", [.string(inserts[selected][focused].isEmpty ? "" : inserts[selected][focused] + " (s/s)")], after: delays.trackNameMs)
                 schedule("/3/page#", [.string(String(parameterPage + 1))], after: delays.trackNumberMs)
                 let names = parameterPages[parameterPage]
                 for slot in 1...16 {
@@ -331,6 +331,9 @@ struct Issue1906OSCRaceTests {
         #expect(result.isSuccess, "\(result.message)")
         #expect(await !fake.sends("/3/mInsertEdit/11/1").isEmpty)
         #expect(await fake.sends("/2/slot").isEmpty)
+        #expect(OSCChannel.unbypassedName("*Compressor (s/s)") == "Compressor")
+        #expect(OSCChannel.unbypassedName("Channel EQ (m->s)") == "Channel EQ")
+        #expect(OSCChannel.unbypassedName("Gain (m)") == "Gain")
     }
 
     @Test("MAJOR 2: set_param finds the parameter on its page and writes it from Logic's echo")
