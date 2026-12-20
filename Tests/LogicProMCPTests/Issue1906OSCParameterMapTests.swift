@@ -470,11 +470,12 @@ struct Issue1906OSCLocateStepTests {
         let json = body(result)
         #expect(json["error"] as? String == "surface_not_applicable")
         #expect(json["osc_locate_step"] as? String == "parameter_slot")
-        #expect((json["hint"] as? String)?.hasPrefix("parameter_slot:") == true)
+        #expect((json["hint"] as? String ?? "").hasPrefix("parameter_slot:"))
         let pages = try #require(json["osc_parameter_pages"] as? [[String: Any]])
         #expect(pages.compactMap { $0["fresh_names"] as? [String] } == [["Attack", "Threshold"], ["Ratio"]])
-        #expect((json["osc_slot_search_stop"] as? String)?.contains("page+") == true)
-        #expect(json["navigation_restored"] as? Bool == true)
+        #expect((json["osc_slot_search_stop"] as? String ?? "").contains("page+"))
+        let restored = try #require(json["navigation_restored"] as? Bool)
+        #expect(restored)
     }
 
     @Test("an insert that is not the plug-in is refused at insert_identity")
@@ -484,6 +485,6 @@ struct Issue1906OSCLocateStepTests {
         let json = body(await mapChannel(fake, headers: { await fake.headerNames() })
             .execute(operation: "plugin.get_param_verified", params: paramRequest(param: "Knee")))
         #expect(json["osc_locate_step"] as? String == "insert_identity")
-        #expect((json["hint"] as? String)?.hasPrefix("insert_identity:") == true)
+        #expect((json["hint"] as? String ?? "").hasPrefix("insert_identity:"))
     }
 }
