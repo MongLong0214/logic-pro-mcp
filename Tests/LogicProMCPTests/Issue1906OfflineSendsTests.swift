@@ -160,52 +160,54 @@ struct Issue1906OfflineSendsTests {
     @Test("on a Logic 13 save, add and remove match logicxkit byte for byte (the fresh instance UUID masked)",
           .enabled(if: Edit.fixture != nil && Edit.oracleSource != nil))
     func oracle() throws {
-        let original = try OfflineProjectEditor.load(URL(fileURLWithPath: try #require(Edit.fixture)))
-        let routed = original.routedChannels()
-        let bus = try #require(routed.first { b in
-            b.label.hasPrefix("Bus ") && b.own.contains { $0 != 0 }
-                && routed.contains { $0.label.hasPrefix("Aux ") && $0.inUse && $0.input == b.own }
-        })
-        let busNumber = try #require(Int(bus.label.dropFirst(4)))
-        // A channel with no sends to add to, and one with sends to remove them all.
-        let bare = try #require(original.channels().first {
-            ($0.label.hasPrefix("Audio ") || $0.label.hasPrefix("Inst ")) && original.sends(owner: $0.owner).isEmpty
-        })
-        let sending = try #require(original.channels().first { !original.sends(owner: $0.owner).isEmpty })
+        try Issue1906OfflineTracksEditTests.eachFixture {
+            let original = try OfflineProjectEditor.load(URL(fileURLWithPath: try #require(Edit.fixture)))
+            let routed = original.routedChannels()
+            let bus = try #require(routed.first { b in
+                b.label.hasPrefix("Bus ") && b.own.contains { $0 != 0 }
+                    && routed.contains { $0.label.hasPrefix("Aux ") && $0.inUse && $0.input == b.own }
+            })
+            let busNumber = try #require(Int(bus.label.dropFirst(4)))
+            // A channel with no sends to add to, and one with sends to remove them all.
+            let bare = try #require(original.channels().first {
+                ($0.label.hasPrefix("Audio ") || $0.label.hasPrefix("Inst ")) && original.sends(owner: $0.owner).isEmpty
+            })
+            let sending = try #require(original.channels().first { !original.sends(owner: $0.owner).isEmpty })
 
-        var added = original
-        let slot = try added.addSend(bare.label, bus: busNumber, decibels: -6, mode: "pre fader", bypassed: true)
-        var removed = original
-        for s in original.sends(owner: sending.owner).map(\.slot).sorted(by: >) {
-            try removed.removeSend(sending.label, slot: s + 1)
+            var added = original
+            let slot = try added.addSend(bare.label, bus: busNumber, decibels: -6, mode: "pre fader", bypassed: true)
+            var removed = original
+            for s in original.sends(owner: sending.owner).map(\.slot).sorted(by: >) {
+                try removed.removeSend(sending.label, slot: s + 1)
+            }
+
+            let dir = try Base.tempDir()
+            let input = dir.appendingPathComponent("in")
+            let addOut = dir.appendingPathComponent("add"), removeOut = dir.appendingPathComponent("remove")
+            try Data(original.bytes).write(to: input)
+            let script = """
+            import sys
+            from logicxkit.logic.services.mixer.sends_write import add_send, remove_sends
+            d = open(sys.argv[1], 'rb').read()
+            a, _ = add_send(d, owner=int(sys.argv[4]), bus=int(sys.argv[5]), level_db=-6, mode='pre fader', bypass=True)
+            open(sys.argv[2], 'wb').write(a)
+            open(sys.argv[3], 'wb').write(remove_sends(d, owner=int(sys.argv[6])))
+            """
+            let p = Process()
+            p.executableURL = URL(fileURLWithPath: try #require(Edit.oracleSource))
+            p.arguments = ["-I", "-c", script, input.path, addOut.path, removeOut.path,
+                           "\(bare.owner)", "\(busNumber)", "\(sending.owner)"]
+            try p.run()
+            p.waitUntilExit()
+            try #require(p.terminationStatus == 0)
+
+            var theirs = [UInt8](try Data(contentsOf: addOut))
+            let new = try added.send(bare.label, slot: slot)
+            let mask = (new.record.payload + 44)..<(new.record.payload + 60)
+            try #require(theirs.count == added.bytes.count)
+            theirs.replaceSubrange(mask, with: added.bytes[mask])
+            #expect(theirs == added.bytes)
+            #expect([UInt8](try Data(contentsOf: removeOut)) == removed.bytes)
         }
-
-        let dir = try Base.tempDir()
-        let input = dir.appendingPathComponent("in")
-        let addOut = dir.appendingPathComponent("add"), removeOut = dir.appendingPathComponent("remove")
-        try Data(original.bytes).write(to: input)
-        let script = """
-        import sys
-        from logicxkit.logic.services.mixer.sends_write import add_send, remove_sends
-        d = open(sys.argv[1], 'rb').read()
-        a, _ = add_send(d, owner=int(sys.argv[4]), bus=int(sys.argv[5]), level_db=-6, mode='pre fader', bypass=True)
-        open(sys.argv[2], 'wb').write(a)
-        open(sys.argv[3], 'wb').write(remove_sends(d, owner=int(sys.argv[6])))
-        """
-        let p = Process()
-        p.executableURL = URL(fileURLWithPath: try #require(Edit.oracleSource))
-        p.arguments = ["-I", "-c", script, input.path, addOut.path, removeOut.path,
-                       "\(bare.owner)", "\(busNumber)", "\(sending.owner)"]
-        try p.run()
-        p.waitUntilExit()
-        try #require(p.terminationStatus == 0)
-
-        var theirs = [UInt8](try Data(contentsOf: addOut))
-        let new = try added.send(bare.label, slot: slot)
-        let mask = (new.record.payload + 44)..<(new.record.payload + 60)
-        try #require(theirs.count == added.bytes.count)
-        theirs.replaceSubrange(mask, with: added.bytes[mask])
-        #expect(theirs == added.bytes)
-        #expect([UInt8](try Data(contentsOf: removeOut)) == removed.bytes)
     }
 }

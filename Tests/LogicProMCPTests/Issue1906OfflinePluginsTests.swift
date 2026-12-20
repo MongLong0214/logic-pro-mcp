@@ -129,6 +129,18 @@ struct Issue1906OfflinePluginsTests {
         #expect(try P.dropMappingSlot(raw, index: 7) == raw)
     }
 
+    /// Logic's Smart Controls archives hold negative reals (a knob's -96 dB floor, a pan of -0.25);
+    /// their sign bit was read as an Int overflow and the whole archive refused. plistlib's bytes
+    /// for {"gain": -96.0, "n": -3, "pan": -0.25} read and write back unchanged.
+    @Test("a property list with negative reals reads and writes back as plistlib wrote it")
+    func negativeReals() throws {
+        let body = Self.hex("62706c6973743030d3010203040506546761696e516e5370616e23c05800000000000013fffffffffffffffd23bfd0000000000000080f14161a232c0000000000000101000000000000000700000000000000000000000000000035")
+        let plist = try BinaryPlist(body)
+        let gain = try #require(plist.value(plist.top, "gain"))
+        #expect(plist.nodes[gain] == .real(-96))
+        #expect(try plist.serialized() == body)
+    }
+
     // MARK: - Parse, edit, reparse
 
     @Test("read: a channel's insert slots with their plug-in names")
@@ -408,52 +420,55 @@ struct Issue1906OfflinePluginsTests {
     /// 6713ad3 installed. Nothing is masked: no fresh UUID is minted by these writes (a slot's
     /// instance id is SHA-256 of "owner:key" at the donor's measured offsets, in both), so the two
     /// files must be equal byte for byte.
-    static let fixture = ProcessInfo.processInfo.environment["LPM_LOGIC13_FIXTURE"]
+    static var fixture: String? { Issue1906OfflineTracksEditTests.fixture }
     static let oracleSource = ProcessInfo.processInfo.environment["LPM_LOGICXKIT_PYTHON"]
 
     @Test("on a Logic 13 save, insert, replace and remove match logicxkit byte for byte",
           .enabled(if: fixture != nil && oracleSource != nil))
     func oracle() throws {
-        let original = try OfflineProjectEditor.load(URL(fileURLWithPath: try #require(Self.fixture)))
-        let label = try #require(original.channels().first {
-            $0.label.hasPrefix("Audio ") && ((try? original.insertSlots($0.label).count) ?? 0) >= 2
-        }?.label)
-        let owner = try original.channel(label).owner
-        var ours = original
-        try ours.insertPlugin(channel: label, at: 2, plugin: "Chorus")
-        try ours.replacePlugin(channel: label, at: 1, plugin: "Limiter")
-        try ours.removePlugin(channel: label, at: 3)
-        _ = try LogicProjectData(bytes: ours.bytes)
+        try Issue1906OfflineTracksEditTests.eachFixture {
+            let original = try OfflineProjectEditor.load(URL(fileURLWithPath: try #require(Self.fixture)))
+            // a save with no audio channel of two plug-ins has nothing to compare; a channel that cannot be read fails
+            guard let label = try original.channels().first(where: {
+                try $0.label.hasPrefix("Audio ") && original.insertSlots($0.label).count >= 2
+            })?.label else { return }
+            let owner = try original.channel(label).owner
+            var ours = original
+            try ours.insertPlugin(channel: label, at: 2, plugin: "Chorus")
+            try ours.replacePlugin(channel: label, at: 1, plugin: "Limiter")
+            try ours.removePlugin(channel: label, at: 3)
+            _ = try LogicProjectData(bytes: ours.bytes)
 
-        let dir = try Issue1906OfflineEditorTests.tempDir()
-        let input = dir.appendingPathComponent("in"), output = dir.appendingPathComponent("out")
-        try Data(original.bytes).write(to: input)
-        let script = """
-        import sys
-        from logicxkit.logic.services.mixer.add_plugin import add_plugin
-        from logicxkit.logic.services.mixer.remove_plugin import remove_plugin
-        from logicxkit.logic.services.mixer.mixer import channel_formats
-        from logicxkit.logic.services.mixer.transplant import slot_class_version
-        from logicxkit.logic.services.mixer.plugin_library import load_library
-        from logicxkit.logic._add_plugin_cmd import _pick, _offsets
-        from logicxkit.logic._plugin_settings import replace_slot
-        from logicxkit.utils.data import data_dirs
-        lib = data_dirs('donors'); donors = load_library(lib)
-        d = open(sys.argv[1], 'rb').read(); o = int(sys.argv[3])
-        def pick(name):
-            return _pick(donors, name, channel_formats(d).get(o), slot_class_version(d))
-        p = pick('Chorus'); d, _ = add_plugin(d, o, p.raw, at=2, id_offsets=_offsets(d, p, lib), type_id=p.type_id)
-        p = pick('Limiter'); d, _ = replace_slot(d, o, 1, p, id_offsets=_offsets(d, p, lib))
-        d, _ = remove_plugin(d, o, 3)
-        open(sys.argv[2], 'wb').write(d)
-        """
-        let p = Process()
-        p.executableURL = URL(fileURLWithPath: try #require(Self.oracleSource))
-        p.arguments = ["-I", "-c", script, input.path, output.path, "\(owner)"]
-        try p.run()
-        p.waitUntilExit()
-        try #require(p.terminationStatus == 0)
-        #expect([UInt8](try Data(contentsOf: output)) == ours.bytes)
+            let dir = try Issue1906OfflineEditorTests.tempDir()
+            let input = dir.appendingPathComponent("in"), output = dir.appendingPathComponent("out")
+            try Data(original.bytes).write(to: input)
+            let script = """
+            import sys
+            from logicxkit.logic.services.mixer.add_plugin import add_plugin
+            from logicxkit.logic.services.mixer.remove_plugin import remove_plugin
+            from logicxkit.logic.services.mixer.mixer import channel_formats
+            from logicxkit.logic.services.mixer.transplant import slot_class_version
+            from logicxkit.logic.services.mixer.plugin_library import load_library
+            from logicxkit.logic._add_plugin_cmd import _pick, _offsets
+            from logicxkit.logic._plugin_settings import replace_slot
+            from logicxkit.utils.data import data_dirs
+            lib = data_dirs('donors'); donors = load_library(lib)
+            d = open(sys.argv[1], 'rb').read(); o = int(sys.argv[3])
+            def pick(name):
+                return _pick(donors, name, channel_formats(d).get(o), slot_class_version(d))
+            p = pick('Chorus'); d, _ = add_plugin(d, o, p.raw, at=2, id_offsets=_offsets(d, p, lib), type_id=p.type_id)
+            p = pick('Limiter'); d, _ = replace_slot(d, o, 1, p, id_offsets=_offsets(d, p, lib))
+            d, _ = remove_plugin(d, o, 3)
+            open(sys.argv[2], 'wb').write(d)
+            """
+            let p = Process()
+            p.executableURL = URL(fileURLWithPath: try #require(Self.oracleSource))
+            p.arguments = ["-I", "-c", script, input.path, output.path, "\(owner)"]
+            try p.run()
+            p.waitUntilExit()
+            try #require(p.terminationStatus == 0)
+            #expect([UInt8](try Data(contentsOf: output)) == ours.bytes)
+        }
     }
 
     /// The same oracle on a channel with plug-in automation (the T3 save: Inst 125's insert 5): an
@@ -462,50 +477,52 @@ struct Issue1906OfflinePluginsTests {
     @Test("on a Logic 13 save, automation lanes follow the slots as logicxkit moves them",
           .enabled(if: fixture != nil && oracleSource != nil))
     func oracleLanes() throws {
-        let original = try OfflineProjectEditor.load(URL(fileURLWithPath: try #require(Self.fixture)))
-        guard let hit = original.channels().lazy.compactMap({ c -> (String, Int)? in
-            guard let slots = try? original.insertSlots(c.label), slots.count >= 3, slots.count < 15,
-                  let lane = (try? original.automatedInserts(c.label))?.last, lane >= 3 else { return nil }
-            return (c.label, lane)
-        }).first else { return }
-        let (label, lane) = hit
-        let owner = try original.channel(label).owner
-        var ours = original
-        try ours.insertPlugin(channel: label, at: 2, plugin: "Chorus")
-        #expect(try ours.automatedInserts(label).last == lane + 1)
-        try ours.removePlugin(channel: label, at: 3)
-        #expect(try ours.automatedInserts(label).last == lane)
-        try ours.removePlugin(channel: label, at: lane)
-        #expect(try !ours.automatedInserts(label).contains(lane))
-        _ = try LogicProjectData(bytes: ours.bytes)
+        try Issue1906OfflineTracksEditTests.eachFixture {
+            let original = try OfflineProjectEditor.load(URL(fileURLWithPath: try #require(Self.fixture)))
+            guard let hit = original.channels().lazy.compactMap({ c -> (String, Int)? in
+                guard let slots = try? original.insertSlots(c.label), slots.count >= 3, slots.count < 15,
+                      let lane = (try? original.automatedInserts(c.label))?.last, lane >= 3 else { return nil }
+                return (c.label, lane)
+            }).first else { return }
+            let (label, lane) = hit
+            let owner = try original.channel(label).owner
+            var ours = original
+            try ours.insertPlugin(channel: label, at: 2, plugin: "Chorus")
+            #expect(try ours.automatedInserts(label).last == lane + 1)
+            try ours.removePlugin(channel: label, at: 3)
+            #expect(try ours.automatedInserts(label).last == lane)
+            try ours.removePlugin(channel: label, at: lane)
+            #expect(try !ours.automatedInserts(label).contains(lane))
+            _ = try LogicProjectData(bytes: ours.bytes)
 
-        let dir = try Issue1906OfflineEditorTests.tempDir()
-        let input = dir.appendingPathComponent("in"), output = dir.appendingPathComponent("out")
-        try Data(original.bytes).write(to: input)
-        let script = """
-        import sys
-        from logicxkit.logic.services.mixer.add_plugin import add_plugin
-        from logicxkit.logic.services.mixer.remove_plugin import remove_plugin
-        from logicxkit.logic.services.mixer.mixer import channel_formats
-        from logicxkit.logic.services.mixer.transplant import slot_class_version
-        from logicxkit.logic.services.mixer.plugin_library import load_library
-        from logicxkit.logic._add_plugin_cmd import _pick, _offsets
-        from logicxkit.utils.data import data_dirs
-        lib = data_dirs('donors'); donors = load_library(lib)
-        d = open(sys.argv[1], 'rb').read(); o = int(sys.argv[3]); lane = int(sys.argv[4])
-        p = _pick(donors, 'Chorus', channel_formats(d).get(o), slot_class_version(d))
-        d, _ = add_plugin(d, o, p.raw, at=2, id_offsets=_offsets(d, p, lib), type_id=p.type_id)
-        d, _ = remove_plugin(d, o, 3)
-        d, _ = remove_plugin(d, o, lane)
-        open(sys.argv[2], 'wb').write(d)
-        """
-        let p = Process()
-        p.executableURL = URL(fileURLWithPath: try #require(Self.oracleSource))
-        p.arguments = ["-I", "-c", script, input.path, output.path, "\(owner)", "\(lane)"]
-        try p.run()
-        p.waitUntilExit()
-        try #require(p.terminationStatus == 0)
-        #expect([UInt8](try Data(contentsOf: output)) == ours.bytes)
+            let dir = try Issue1906OfflineEditorTests.tempDir()
+            let input = dir.appendingPathComponent("in"), output = dir.appendingPathComponent("out")
+            try Data(original.bytes).write(to: input)
+            let script = """
+            import sys
+            from logicxkit.logic.services.mixer.add_plugin import add_plugin
+            from logicxkit.logic.services.mixer.remove_plugin import remove_plugin
+            from logicxkit.logic.services.mixer.mixer import channel_formats
+            from logicxkit.logic.services.mixer.transplant import slot_class_version
+            from logicxkit.logic.services.mixer.plugin_library import load_library
+            from logicxkit.logic._add_plugin_cmd import _pick, _offsets
+            from logicxkit.utils.data import data_dirs
+            lib = data_dirs('donors'); donors = load_library(lib)
+            d = open(sys.argv[1], 'rb').read(); o = int(sys.argv[3]); lane = int(sys.argv[4])
+            p = _pick(donors, 'Chorus', channel_formats(d).get(o), slot_class_version(d))
+            d, _ = add_plugin(d, o, p.raw, at=2, id_offsets=_offsets(d, p, lib), type_id=p.type_id)
+            d, _ = remove_plugin(d, o, 3)
+            d, _ = remove_plugin(d, o, lane)
+            open(sys.argv[2], 'wb').write(d)
+            """
+            let p = Process()
+            p.executableURL = URL(fileURLWithPath: try #require(Self.oracleSource))
+            p.arguments = ["-I", "-c", script, input.path, output.path, "\(owner)", "\(lane)"]
+            try p.run()
+            p.waitUntilExit()
+            try #require(p.terminationStatus == 0)
+            #expect([UInt8](try Data(contentsOf: output)) == ours.bytes)
+        }
     }
 }
 
