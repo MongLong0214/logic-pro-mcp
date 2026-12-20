@@ -905,18 +905,28 @@ enum OfflinePlugins {
     }
 
     static func stamp(_ donor: [UInt8], owner: Int, key: Int, fmt: Int?, idOffsets: [Int], typeID: Int?,
-                      bypass: Bool, first: Int) throws -> [UInt8] {
+                      bypass: Bool, first: Int, others: [[UInt8]] = []) throws -> [UInt8] {
         var b = donor
         if let fmt, typeID != nil || !findBlocks(Array(b[header...])).isEmpty { b = try setSlotFormat(b, fmt, typeID) }
         if bypass, header + bypassAt < b.count { b[header + bypassAt] = 1 }
         put16(&b, 14, owner)
         put16(&b, 18, key)
         if header + slotIndexAt < b.count { b[header + slotIndexAt] = UInt8(clamping: max(0, key - first)) }
-        let digest = Array(SHA256.hash(data: Data("\(owner):\(key)".utf8)))
-        for (i, off) in idOffsets.enumerated() where off >= 0 && off < b.count - header {
-            b[header + off] = digest[i % digest.count]
+        // The id is SHA-256("owner:key"); a slot moved down by an earlier insert at this key still
+        // carries that id, so a seed whose id another instance already holds takes a suffix.
+        let offs = idOffsets.filter { $0 >= 0 && $0 < b.count - header }
+        for attempt in 0..<64 {
+            let seed = attempt == 0 ? "\(owner):\(key)" : "\(owner):\(key):\(attempt)"
+            let digest = Array(SHA256.hash(data: Data(seed.utf8)))
+            for (i, off) in idOffsets.enumerated() where off >= 0 && off < b.count - header {
+                b[header + off] = digest[i % digest.count]
+            }
+            let taken = !offs.isEmpty && others.contains { o in
+                o.count == b.count && offs.allSatisfy { o[header + $0] == b[header + $0] }
+            }
+            if !taken { return b }
         }
-        return b
+        throw fail("no free instance id for the plug-in in slot key \(key)")
     }
 
     static func rekey(_ raw: [UInt8], _ key: Int, first: Int) throws -> [UInt8] {
@@ -1008,7 +1018,8 @@ enum OfflinePlugins {
         let stamped: [UInt8]
         do {
             stamped = try stamp(donor, owner: owner, key: key, fmt: atSlot ?? width, idOffsets: idOffsets,
-                                typeID: typeID, bypass: bypass, first: first)
+                                typeID: typeID, bypass: bypass, first: first,
+                                others: records(data).filter { $0.tagged(ucua) }.map(\.raw))
         } catch let e as LogicProjectData.Failure {
             if atSlot == nil || atSlot == width { throw e }
             throw fail("slot \(position) is ahead of the channel's Mono → Stereo plug-in, where the chain is mono: \(e)")
@@ -1062,7 +1073,8 @@ enum OfflinePlugins {
         try refusePastFifteenth(recs, ends: [owner: end], first: first)
         try refuseReachingMidi(recs, ends: [owner: end], first: first, base: base)
         let clone = try stamp(donor, owner: owner, key: key, fmt: channelFormats(recs)[owner], idOffsets: idOffsets,
-                              typeID: typeID, bypass: bypass, first: first)
+                              typeID: typeID, bypass: bypass, first: first,
+                              others: recs.filter { $0.tagged(ucua) && !($0.owner == owner && $0.key == key) }.map(\.raw))
         // before the owner's first satellite, else after its longest channel record
         var anchor = recs.firstIndex { $0.owner == owner && $0.tagged(ucua) }
         if anchor == nil {

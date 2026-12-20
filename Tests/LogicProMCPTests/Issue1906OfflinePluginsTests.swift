@@ -170,6 +170,19 @@ struct Issue1906OfflinePluginsTests {
         #expect(comp.name == "Compressor" && comp.position == 1 && comp.bypassed)
     }
 
+    @Test("insert twice at one slot: the moved instance keeps its id, the new one gets another")
+    func insertTwiceKeepsIDsDistinct() throws {
+        var d = try LogicProjectData(bytes: Self.projectBytes())
+        try d.insertPlugin(channel: "Audio 2", at: 1, plugin: "Chorus")
+        try d.insertPlugin(channel: "Audio 2", at: 1, plugin: "Chorus")
+        let offs = Self.donor("Chorus").idOffsets
+        #expect(!offs.isEmpty)
+        let slots = P.records(d.bytes).filter { $0.owner == 2 && $0.tagged(P.ucua) && P.slotHeader($0.payload) != nil }
+        #expect(slots.count == 2)
+        let ids = slots.map { r in offs.map { r.p($0) } }
+        #expect(ids[0] != ids[1])
+    }
+
     @Test("remove: the slots after it move up, its Smart Controls go, the range settles back")
     func remove() throws {
         let original = try LogicProjectData(bytes: Self.projectBytes())
