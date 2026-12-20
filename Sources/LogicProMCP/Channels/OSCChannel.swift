@@ -1215,6 +1215,19 @@ actor OSCChannel: Channel {
     /// and it is the header at the track number Logic reports with it. The name must be unique
     /// among the Arrange headers so a name match is the track itself.
     func selectTrack(index: Int?, expectedName: String?) async -> (name: String, number: Int)? {
+        let stepsBefore = undo.filter { $0.echo == "/3/track#" }.count
+        guard let selected = await stepTrack(index: index, expectedName: expectedName) else { return nil }
+        // Logic carries the step to the Arrange headers late (LB-44). Until the headers have shown
+        // it, a later walk-back cannot be checked against them: an unchanged header read would
+        // only mean the step had not arrived yet (live1906/p2 run20: [2] read, then [3], then [2]).
+        if undo.filter({ $0.echo == "/3/track#" }).count != stepsBefore || originTrackNumber != nil,
+           !(await arrangeSelectionShows([selected.number - 1])) {
+            navigationUnproved = true
+        }
+        return selected
+    }
+
+    private func stepTrack(index: Int?, expectedName: String?) async -> (name: String, number: Int)? {
         guard let headers = await host.trackNames() else { return nil }
         let name: String
         if let index {
@@ -1577,11 +1590,17 @@ actor OSCChannel: Channel {
     /// track 3 the headers still showed track 4 selected for 1-4 s, then track 3). A restore is
     /// reported only once the headers show the selection the operation started from.
     private func arrangeSelectionRestored() async -> Bool {
-        guard let read = host.selectedTracks else { return true }
+        guard host.selectedTracks != nil else { return true }
         guard let before = arrangeSelectionBefore else { return false }
+        return await arrangeSelectionShows(before)
+    }
+
+    /// The Arrange headers show `selection` within the settle bound (true without a header read).
+    private func arrangeSelectionShows(_ selection: [Int]) async -> Bool {
+        guard let read = host.selectedTracks else { return true }
         let deadline = Date().addingTimeInterval(Double(host.arrangeSelectionSettleMs) / 1_000)
         while true {
-            if await read() == before { return true }
+            if await read() == selection { return true }
             guard Date() < deadline else { return false }
             await link.pause(milliseconds: 100)
         }
