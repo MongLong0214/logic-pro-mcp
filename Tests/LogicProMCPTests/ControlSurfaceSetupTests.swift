@@ -179,6 +179,35 @@ import Testing
         #expect(selection() == nil)
     }
 
+    // MARK: - #1939 item 4: one menu reached by two paths
+    @Test("Install is found when the same AXMenu is published under the menu button and under its group",
+          arguments: AXLocalePolicy.controlSurfaceInstallMenuItem.labels)
+    func installMenuPublishedTwiceIsNotAmbiguous(title: String) {
+        let b = FakeAXRuntimeBuilder()
+        let app = b.element(0), group = b.element(1), button = b.element(2)
+        let menu = b.element(3), item = b.element(4), other = b.element(5)
+        let label = AXLocalePolicy.controlSurfaceInstallMenuItem
+        b.setRole(group, kAXGroupRole as String)
+        b.setRole(button, kAXMenuButtonRole as String)
+        b.setRole(menu, kAXMenuRole as String)
+        b.setRole(item, kAXMenuItemRole as String)
+        b.setAttribute(item, kAXTitleAttribute as String, title)
+        // The same menu element is a child of the pressed button AND of the button's group.
+        b.setChildren(app, [group])
+        b.setChildren(group, [button, menu])
+        b.setChildren(button, [menu])
+        b.setChildren(menu, [item])
+        let ax = b.makeAXRuntime(appElement: app)
+        let runtime = ControlSurfaceSetup.Runtime(
+            ax: ax, elements: AXLogicProElements.Runtime(logicProPID: { 4242 }, ax: ax))
+        #expect(ControlSurfaceSetup.openMenuItem(titled: label, runtime: runtime) == item)
+
+        // A DIFFERENT element with the same title is still ambiguity, even beside the alias.
+        b.setRole(other, kAXMenuItemRole as String)
+        b.setAttribute(other, kAXTitleAttribute as String, title)
+        b.setChildren(menu, [item, other])
+        #expect(ControlSurfaceSetup.openMenuItem(titled: label, runtime: runtime) == nil)
+    }
 
     @Test(arguments: ["AXTitle", "AXRole", "AXChildren"])
     func failedInstallCensusCannotPromoteAnotherMenu(_ fault: String) {
