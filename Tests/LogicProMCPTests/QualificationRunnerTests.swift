@@ -5449,6 +5449,24 @@ struct QualificationRunnerTests {
             readbackData: Data(#"{}"#.utf8),
             failureReason: nil
         )
+        let missingProjectPath = QualificationOperationResult(
+            operationID: OperationID.projectOfflineRead.rawValue,
+            tool: "logic_project",
+            command: "offline_read",
+            mutability: .readOnly,
+            requestID: "missing-project-path-request",
+            responseData: Data(#"{"state":"C","error":"invalid_params","write_attempted":false}"#.utf8),
+            isError: true,
+            state: "C",
+            error: "invalid_params",
+            hint: "offline_read requires an absolute .logicx project path",
+            writeAttempted: false,
+            readbackSource: "logic://system/health",
+            readbackRequestID: "missing-project-path-readback",
+            readbackData: Data(#"{}"#.utf8),
+            failureReason: nil
+        )
+        #expect(missingProjectPath.liveGateDisposition == .notExercisableWithoutPreconditions)
         let missingPluginWindow = QualificationOperationResult(
             operationID: OperationID.tracksScanPluginPresets.rawValue,
             tool: "logic_tracks",
