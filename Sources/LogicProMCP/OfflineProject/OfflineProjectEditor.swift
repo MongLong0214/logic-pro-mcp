@@ -721,7 +721,12 @@ enum OfflineProjectEditor {
             for case let .audioImport(_, _, wav, folder) in request.operations {
                 try fm.createDirectory(atPath: folder, withIntermediateDirectories: true)
                 let dest = URL(fileURLWithPath: folder).appendingPathComponent(URL(fileURLWithPath: wav).lastPathComponent.decomposedStringWithCanonicalMapping)
-                if !fm.fileExists(atPath: dest.path) { try fm.copyItem(atPath: wav, toPath: dest.path) }
+                if !fm.fileExists(atPath: dest.path) {
+                    try fm.copyItem(atPath: wav, toPath: dest.path)
+                } else if !fm.contentsEqual(atPath: dest.path, andPath: wav) {
+                    // The new region's file record describes `wav`; a different file under that name would play instead.
+                    throw LogicProjectData.Failure.outOfRange("the project's media folder already holds a different file named \(dest.lastPathComponent); rename the WAV before importing it")
+                }
             }
             try Data(edited.bytes).write(to: projectDataURL(target), options: .atomic)
             if request.destination != nil { recordOwned(target, ledger: ownershipLedger) }

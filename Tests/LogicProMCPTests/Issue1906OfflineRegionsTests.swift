@@ -158,6 +158,20 @@ struct Issue1906OfflineRegionsTests {
 
     // MARK: - Reading
 
+    @Test("a WAV whose data chunk claims more bytes than the file holds is refused")
+    func truncatedWAVRefused() throws {
+        func le(_ v: Int, _ n: Int) -> [UInt8] { (0..<n).map { UInt8((v >> (8 * $0)) & 0xFF) } }
+        func wav(dataSize: Int, actual: Int) -> [UInt8] {
+            let fmt = le(1, 2) + le(2, 2) + le(48000, 4) + le(48000 * 4, 4) + le(4, 2) + le(16, 2)
+            let body = Array("WAVE".utf8) + Array("fmt ".utf8) + le(16, 4) + fmt + Array("data".utf8) + le(dataSize, 4)
+                + [UInt8](repeating: 0, count: actual)
+            return Array("RIFF".utf8) + le(body.count, 4) + body
+        }
+        #expect(try LogicProjectData.wavInfo(wav(dataSize: 400, actual: 400)).frames == 100)
+        #expect(throws: LogicProjectData.Failure.self) { try LogicProjectData.wavInfo(wav(dataSize: 400, actual: 40)) }
+        #expect(throws: LogicProjectData.Failure.self) { try LogicProjectData.wavInfo(wav(dataSize: 0xFFFF_FFFF, actual: 40)) }
+    }
+
     @Test("every region is listed in container order, audio as read-only facts, aliases and key events marked")
     func readsRegions() throws {
         let d = try Self.data()
