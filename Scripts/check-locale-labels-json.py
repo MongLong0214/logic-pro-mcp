@@ -374,6 +374,23 @@ def provenance_problems(name, entry):
                        f"of this label's declared roles {declared}")
         if scope.get("attribute", attribute) != attribute:
             out.append(f"{name}: provenance for {variant!r} must use the scoped {scope['attribute']} attribute")
+        # #1939: a reading on an attribute the product never compares is not evidence for it. The
+        # fr-FR Record control was "measured" from the head of its AXHelp ("Enregistrement   R, …")
+        # while the finder reads AXTitle/AXDescription ("Enregistrer"), so the label could not match.
+        reads = entry.get("reads")
+        if not isinstance(reads, list) or not reads or any(a not in SIGHTING_ATTRS for a in reads):
+            out.append(f"{name}: has provenance but `reads` does not list the AX attributes the "
+                       f"product compares this label against (from {SIGHTING_ATTRS})")
+        elif attribute not in reads:
+            out.append(f"{name}: provenance for {variant!r} was read on {attribute!r}, but the product "
+                       f"compares this label against {reads} — measure it on the attribute the code reads")
+        # A word inside a help sentence is not a label. Against help, containment must land on whole
+        # words; the Korean `음소거` inside `…콘텐츠를 음소거하고…` is the shape this refuses.
+        if (attribute == "help" and label_mode == "contains"
+                and not token_in(str(block.get("observed", "")), variant)):
+            out.append(f"{name}: provenance for {variant!r} finds it inside the help text "
+                       f"{str(block.get('observed'))[:60]!r} only as part of a word — against help, "
+                       f"containment must match whole words")
         if not role or attribute not in SIGHTING_ATTRS:
             out.append(f"{name}: provenance for {variant!r} must name the `role` and the `attribute` "
                        f"it was read from — a string with no element is not a sighting")
@@ -467,6 +484,35 @@ def sighting(rec, text, role=None, attribute=None, mode="exact", path_contains=N
     caller needs to find the element again.
     """
     return sighting_value(rec, text, role, attribute, mode, path_contains, surfaces) is not None
+
+
+def _spaced_letter(ch):
+    """A letter or digit of a script that separates words with spaces (not Han or kana)."""
+    if not ch or not ch.isalnum():
+        return False
+    name = unicodedata.name(ch, "")
+    return not any(s in name for s in ("CJK", "HIRAGANA", "KATAKANA"))
+
+
+def token_in(value, text):
+    """Whether `text` occurs in `value` as whole words, case- and NFC-folded like `carries`.
+
+    A word boundary is needed only where both neighbours are spaced-script letters: Han and kana
+    have no spaces, so a CJK label inside a CJK sentence is a token by this rule.
+    """
+    label = unicodedata.normalize("NFC", text.strip()).casefold()
+    subject = unicodedata.normalize("NFC", value).casefold()
+    if not label:
+        return False
+    i = subject.find(label)
+    while i != -1:
+        left = subject[i - 1] if i > 0 else ""
+        right = subject[i + len(label)] if i + len(label) < len(subject) else ""
+        if not (_spaced_letter(left) and _spaced_letter(label[0])) and \
+                not (_spaced_letter(right) and _spaced_letter(label[-1])):
+            return True
+        i = subject.find(label, i + 1)
+    return False
 
 
 def carries(value, text, mode):
