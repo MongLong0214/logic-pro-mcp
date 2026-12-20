@@ -691,10 +691,9 @@ enum AXLocalePolicy {
         canonical: "Connect",
         variants: ["연결", "接続", "Verbinden", "Conectar", "Se connecter", "Connecter", "Connetti", "连接", "連接"],
         rationale: "The accepting button of Logic's \"OSC app … wants to connect to Logic Pro\" alert, raised the first"
-            + " time an OSC surface presses a control (#1906). en-US `Connect` per rosasynthesiz/logic-pro-mcp"
-            + " docs/osc.md (Logic 12.3); the other locales are NOT measured on this host. Matched exactly, so the"
-            + " refusing `Don't Connect` button never matches.",
-        derivedFrom: nil
+            + " time an OSC surface presses a control (#1906). The alert text and both buttons are rows of"
+            + " Logic.framework Localizable.strings. Matched exactly, so the refusing `Don’t Connect` button never matches.",
+        derivedFrom: "logic-canon://strings/Contents%2FFrameworks%2FLogic.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/en/Connect#value"
     )
 
     static let controlSurfaceAddButton = LabelSet(
