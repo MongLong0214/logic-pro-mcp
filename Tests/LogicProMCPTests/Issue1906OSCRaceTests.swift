@@ -67,7 +67,26 @@ actor DelayedLogicSurface: OSCSurfaceLink {
     func setDelays(_ value: Delays) { delays = value }
     /// Waits until Logic's datagram for `address` has landed (fixed sleeps race under load).
     func waitLanded(_ address: String) async {
-        for _ in 0..<2_000 where cache[address] == nil { try? await Task.sleep(nanoseconds: 1_000_000) }
+        for _ in 0..<2_000 where cache[address] == nil { advance(1) }
+    }
+
+    // Logic's delivery runs on a virtual clock that only the channel's own waits (`pause`, `echo`)
+    // move, so what has landed at each wait is the same on a loaded machine as on an idle one.
+    private var clock = 0
+    private var timerOrder = 0
+    private var timers: [(due: Int, order: Int, fire: () -> Void)] = []
+    private func after(_ ms: Int, _ fire: @escaping () -> Void) {
+        timerOrder += 1
+        timers.append((clock + ms, timerOrder, fire))
+    }
+    private func advance(_ ms: Int) {
+        let target = clock + ms
+        while let next = timers.filter({ $0.due <= target }).min(by: { ($0.due, $0.order) < ($1.due, $1.order) }) {
+            timers.removeAll { $0.order == next.order }
+            clock = max(clock, next.due)
+            next.fire()
+        }
+        clock = target
     }
     func setAutomation(_ norm: Double?) { automationNorm = norm }
     func headerNames() -> [Int: String] { Dictionary(uniqueKeysWithValues: tracks.enumerated().map { ($0, $1) }) }
@@ -87,10 +106,7 @@ actor DelayedLogicSurface: OSCSurfaceLink {
             heldDisplay = arguments
             return
         }
-        Task {
-            try? await Task.sleep(nanoseconds: UInt64(ms) * 1_000_000)
-            self.land(address, arguments)
-        }
+        after(ms) { self.land(address, arguments) }
     }
 
     private func land(_ address: String, _ arguments: [OSCArgument]) {
@@ -145,7 +161,16 @@ actor DelayedLogicSurface: OSCSurfaceLink {
         return echo
     }
     func pause(milliseconds: Int) async {
-        try? await Task.sleep(nanoseconds: UInt64(max(1, milliseconds)) * 1_000_000)
+        advance(max(1, milliseconds))
+        await Task.yield()
+    }
+    func echo(_ address: String, after sequence: UInt64, timeoutMs: Int) async -> OSCEcho? {
+        let deadline = clock + timeoutMs
+        while true {
+            if let value = await latest(address), value.sequence > sequence { return value }
+            if clock >= deadline { return nil }
+            await pause(milliseconds: 20)
+        }
     }
 
     func send(_ address: String, _ arguments: [OSCArgument]) async -> Bool {
@@ -165,10 +190,7 @@ actor DelayedLogicSurface: OSCSurfaceLink {
             }
             if let automation = automationNorm {
                 let track = selected
-                Task {
-                    try? await Task.sleep(nanoseconds: 30_000_000)
-                    self.automate(track: track, norm: automation)
-                }
+                after(30) { self.automate(track: track, norm: automation) }
             }
         default:
             if address.hasPrefix("/3/mInsertEdit/"), let row = Int(address.split(separator: "/")[2]),
@@ -180,10 +202,7 @@ actor DelayedLogicSurface: OSCSurfaceLink {
                 if !stuckBypassSlots.contains(12 - column) { bypassed[selected][12 - column].toggle() }
                 if let (first, second, delay) = linkedSlots, first == 12 - column {
                     let track = selected
-                    Task {
-                        try? await Task.sleep(nanoseconds: UInt64(delay) * 1_000_000)
-                        self.toggleLinked(track: track, slot: second)
-                    }
+                    after(delay) { self.toggleLinked(track: track, slot: second) }
                 }
             } else if address.hasPrefix("/3/par"), let slot = Int(address.dropFirst("/3/par".count)) {
                 let names = parameterPages[parameterPage]
@@ -211,7 +230,7 @@ actor DelayedLogicSurface: OSCSurfaceLink {
 let raceProjectPath = "/tmp/issue1906-osc-race.logicx"
 
 func raceChannel(_ fake: DelayedLogicSurface, strip: (name: String, inserts: [Int: String])? = nil,
-                 echoTimeoutMs: Int = 80) -> OSCChannel {
+                 echoTimeoutMs: Int = 80, editors: FakeEditorWindows? = nil) -> OSCChannel {
     OSCChannel(link: fake, host: OSCChannel.Host(
         enabled: { true },
         trackNames: { await fake.headerNames() },
@@ -224,8 +243,39 @@ func raceChannel(_ fake: DelayedLogicSurface, strip: (name: String, inserts: [In
         parameterSpec: { pluginID, key in
             pluginID == "logic.stock.effect.compressor" && key == "threshold"
                 ? .init(displayName: "Threshold", unit: "%", tolerance: 1) : nil
-        }
+        },
+        watchEditorWindows: editorHook(editors),
+        editorOpenMs: 200
     ))
+}
+
+private func editorHook(_ editors: FakeEditorWindows?) -> (@Sendable () async -> (any OSCEditorWindowWatch)?)? {
+    guard let editors else { return nil }
+    return { await editors.begin() }
+}
+
+/// Logic's plug-in editor windows: an insert focus press opens one (LB-45). `closes` false: the
+/// close button does nothing.
+actor FakeEditorWindows: OSCEditorWindowWatch {
+    private let fake: DelayedLogicSurface
+    private let closes: Bool
+    private var pressesAtStart = 0
+    private var closed = false
+    private(set) var closeCalls = 0
+    init(_ fake: DelayedLogicSurface, closes: Bool = true) { self.fake = fake; self.closes = closes }
+    func begin() async -> (any OSCEditorWindowWatch)? {
+        pressesAtStart = await fake.sends("/3/mInsertEdit/").count
+        closed = false
+        return self
+    }
+    func opened() async -> Int? {
+        closed ? 0 : (await fake.sends("/3/mInsertEdit/").count > pressesAtStart ? 1 : 0)
+    }
+    func closeOpened() async -> Bool {
+        closeCalls += 1
+        closed = closes
+        return closes
+    }
 }
 
 func raceParamParams(value: Double) -> [String: String] {
@@ -308,9 +358,9 @@ struct Issue1906OSCRaceTests {
                                        parameterPages: [["Attack", "Threshold"], ["Knee", "Ratio"]])
         let channel = raceChannel(fake)
         _ = await fake.send("/3", []) // Logic's last push: page 1 names
-        try? await Task.sleep(nanoseconds: 50_000_000)
+        await fake.pause(milliseconds: 50)
         _ = await fake.send("/3/page+", [.float(1)])
-        try? await Task.sleep(nanoseconds: 150_000_000)
+        await fake.pause(milliseconds: 150)
         await fake.setDelays(delays)
         let result = await channel.execute(operation: "plugin.set_param_verified", params: raceParamParams(value: 70))
         // Expected: the page-1 names that land inside the latency bound are the ones read.
@@ -334,6 +384,40 @@ struct Issue1906OSCRaceTests {
         #expect(OSCChannel.unbypassedName("*Compressor (s/s)") == "Compressor")
         #expect(OSCChannel.unbypassedName("Channel EQ (m->s)") == "Channel EQ")
         #expect(OSCChannel.unbypassedName("Gain (m)") == "Gain")
+    }
+
+    @Test("LB-45: the editor window an insert focus press opened is closed again; a stuck one is not reported restored")
+    func editorWindowOpenedByFocusIsClosed() async throws {
+        for closes in [true, false] {
+            let fake = DelayedLogicSurface(tracks: ["Bass", "Keys"], selected: 1,
+                                           inserts: [["Channel EQ", "Compressor"], ["Channel EQ", "Compressor"]],
+                                           parameterPages: [["Attack", "Threshold"], ["Knee", "Ratio"]])
+            let editors = FakeEditorWindows(fake, closes: closes)
+            var params = raceParamParams(value: 70)
+            params["insert"] = "1"
+            params.removeValue(forKey: "value")
+            params.removeValue(forKey: "unit")
+            params.removeValue(forKey: "mode")
+            let result = await raceChannel(fake, echoTimeoutMs: 150, editors: editors)
+                .execute(operation: "plugin.get_param_verified", params: params)
+            let json = (try? JSONSerialization.jsonObject(with: Data(result.message.utf8))) as? [String: Any] ?? [:]
+            #expect(await editors.closeCalls == 1, "\(result.message)")
+            let restored = try #require(json["editor_window_restored"] as? Bool, "\(closes) \(result.message)")
+            #expect(restored == closes)
+            #expect(result.isSuccess == closes, "\(result.message)")
+            #expect(await fake.selectedTrack() == 1)
+        }
+    }
+
+    @Test("an operation that opened no editor window closes nothing")
+    func noEditorWindowNothingClosed() async {
+        let fake = DelayedLogicSurface(tracks: ["Bass", "Keys"], selected: 0, inserts: [["Compressor"], ["Compressor"]],
+                                       parameterPages: [["Attack", "Threshold"]])
+        let editors = FakeEditorWindows(fake)
+        let result = await raceChannel(fake, echoTimeoutMs: 150, editors: editors)
+            .execute(operation: "plugin.set_param_verified", params: raceParamParams(value: 70))
+        #expect(result.isSuccess, "\(result.message)")
+        #expect(await editors.closeCalls == 0)
     }
 
     @Test("MAJOR 2: set_param finds the parameter on its page and writes it from Logic's echo")
