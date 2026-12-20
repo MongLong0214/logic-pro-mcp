@@ -311,7 +311,7 @@ struct Issue1906OSCParameterMapTests {
         let fake = DelayedLogicSurface(tracks: ["Bass"], selected: 0, inserts: [["Compressor"]],
                                        parameterPages: [["Attack"], ["Ratio", "Knee"]])
         _ = await fake.send("/3/insertbypass/12/1", [.float(1)]) // the insert is bypassed
-        try? await Task.sleep(nanoseconds: 30_000_000)
+        await fake.pause(milliseconds: 30)
         let result = await mapChannel(fake, headers: { await fake.headerNames() })
             .execute(operation: "plugin.get_param_verified", params: paramRequest(param: "Knee"))
         #expect(result.isSuccess, "\(result.message)")
