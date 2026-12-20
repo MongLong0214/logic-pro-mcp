@@ -241,47 +241,65 @@ struct Issue1906OfflineTracksEditTests {
 
     // MARK: - Logic-saved fixture, with logicxkit as the oracle (dev only)
 
-    /// `LPM_LOGIC13_FIXTURE`: a Logic 13 `.logicx`. `LPM_LOGICXKIT_PYTHON`: a Python >= 3.12 with logicxkit 6713ad3 installed.
-    static let fixture = ProcessInfo.processInfo.environment["LPM_LOGIC13_FIXTURE"]
+    /// `LPM_LOGIC13_FIXTURE`: a Logic 13 `.logicx`, or a directory of them (each oracle test runs on
+    /// every one). `LPM_LOGICXKIT_PYTHON`: a Python >= 3.12 with logicxkit 6713ad3 installed.
+    static let fixtures: [String] = {
+        guard let path = ProcessInfo.processInfo.environment["LPM_LOGIC13_FIXTURE"] else { return [] }
+        guard !path.hasSuffix(".logicx"), let names = try? FileManager.default.contentsOfDirectory(atPath: path) else { return [path] }
+        return names.filter { $0.hasSuffix(".logicx") }.sorted().map { (path as NSString).appendingPathComponent($0) }
+    }()
+    /// The fixture the running oracle test reads: each of `fixtures` in turn inside `eachFixture`.
+    @TaskLocal static var fixture: String? = fixtures.first
+
+    /// `body` once per fixture; a fixture's thrown error is recorded with its name and the next one runs.
+    static func eachFixture(_ body: () throws -> Void) throws {
+        for path in fixtures {
+            do { try $fixture.withValue(path) { try body() } } catch {
+                Issue.record("\((path as NSString).lastPathComponent): \(error)")
+            }
+        }
+    }
     static let oracleSource = ProcessInfo.processInfo.environment["LPM_LOGICXKIT_PYTHON"]
 
     @Test("on a Logic 13 save, rename, colour and output match logicxkit byte for byte",
           .enabled(if: fixture != nil && oracleSource != nil))
     func oracle() throws {
-        let bundle = URL(fileURLWithPath: try #require(Self.fixture))
-        let original = try OfflineProjectEditor.load(bundle)
-        let label = try #require(original.channels().first { (try? original.trackObject(forChannel: $0.label)) != nil }?.label)
-        let object = try original.trackObject(forChannel: label).objectID
-        let owner = try original.channel(label).owner
-        let bus = try #require(original.routedChannels().first { $0.label.hasPrefix("Bus ") && $0.own.contains { $0 != 0 } })
-        var ours = original
-        try ours.renameTrack(label, to: "Oracle 리드")
-        try ours.setTrackColour(label, 64)
-        try ours.setOutput(label, to: bus.label)
-        _ = try LogicProjectData(bytes: ours.bytes)
+        try Issue1906OfflineTracksEditTests.eachFixture {
+            let bundle = URL(fileURLWithPath: try #require(Self.fixture))
+            let original = try OfflineProjectEditor.load(bundle)
+            let label = try #require(original.channels().first { (try? original.trackObject(forChannel: $0.label)) != nil }?.label)
+            let object = try original.trackObject(forChannel: label).objectID
+            let owner = try original.channel(label).owner
+            let bus = try #require(original.routedChannels().first { $0.label.hasPrefix("Bus ") && $0.own.contains { $0 != 0 } })
+            var ours = original
+            try ours.renameTrack(label, to: "Oracle 리드")
+            try ours.setTrackColour(label, 64)
+            try ours.setOutput(label, to: bus.label)
+            _ = try LogicProjectData(bytes: ours.bytes)
 
-        let dir = try Base.tempDir()
-        let input = dir.appendingPathComponent("in"), output = dir.appendingPathComponent("out")
-        try Data(original.bytes).write(to: input)
-        // Escaped: Process hands argv over in the file-system representation, which decomposes Hangul.
-        let script = """
-        import sys
-        from logicxkit.logic.services.arrange.environment import rename_track, set_colour
-        from logicxkit.logic.services.mixer.routing import set_output
-        d = open(sys.argv[1], 'rb').read()
-        d = rename_track(d, int(sys.argv[3]), 'Oracle \\uB9AC\\uB4DC')
-        d = set_colour(d, int(sys.argv[3]), 64)
-        d = set_output(d, int(sys.argv[4]), int(sys.argv[5]))
-        open(sys.argv[2], 'wb').write(d)
-        """
-        let p = Process()
-        p.executableURL = URL(fileURLWithPath: try #require(Self.oracleSource))
-        p.arguments = ["-I", "-c", script, input.path, output.path,
-                       "\(object)", "\(owner)", "\(bus.owner)"]
-        try p.run()
-        p.waitUntilExit()
-        try #require(p.terminationStatus == 0)
-        #expect([UInt8](try Data(contentsOf: output)) == ours.bytes)
+            let dir = try Base.tempDir()
+            let input = dir.appendingPathComponent("in"), output = dir.appendingPathComponent("out")
+            try Data(original.bytes).write(to: input)
+            // Escaped: Process hands argv over in the file-system representation, which decomposes Hangul.
+            let script = """
+            import sys
+            from logicxkit.logic.services.arrange.environment import rename_track, set_colour
+            from logicxkit.logic.services.mixer.routing import set_output
+            d = open(sys.argv[1], 'rb').read()
+            d = rename_track(d, int(sys.argv[3]), 'Oracle \\uB9AC\\uB4DC')
+            d = set_colour(d, int(sys.argv[3]), 64)
+            d = set_output(d, int(sys.argv[4]), int(sys.argv[5]))
+            open(sys.argv[2], 'wb').write(d)
+            """
+            let p = Process()
+            p.executableURL = URL(fileURLWithPath: try #require(Self.oracleSource))
+            p.arguments = ["-I", "-c", script, input.path, output.path,
+                           "\(object)", "\(owner)", "\(bus.owner)"]
+            try p.run()
+            p.waitUntilExit()
+            try #require(p.terminationStatus == 0)
+            #expect([UInt8](try Data(contentsOf: output)) == ours.bytes)
+        }
     }
 }
 
