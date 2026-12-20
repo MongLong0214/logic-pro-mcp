@@ -280,9 +280,14 @@ actor AccessibilityChannel: Channel {
             libraryRuntime: LibraryAccessor.Runtime? = nil,
             menuActuators: MenuClickActuators? = nil,
             frontDocumentPath: FrontDocumentPathProvider? = nil,
-            runTempoFallback: @escaping @Sendable (String) -> Bool = { tempo in
-                AccessibilityChannel.runTempoFallbackScript(tempo: tempo)
-            }
+            // Activation for set_instrument / Library open; nil activates nothing. Production
+            // passes the real one (a test that relies on the defaults must never activate Logic).
+            activateLogicPro: (@Sendable () -> Bool)? = nil,
+            // Production passes the real script (System Events + Logic); a direct construction
+            // (tests) runs nothing.
+            runTempoFallback: @escaping @Sendable (String) -> Bool = { _ in false },
+            // Likewise the Set Locators dialog script.
+            runCycleRangeFallback: @escaping @Sendable (String, String) -> Bool = { _, _ in false }
         ) -> Runtime {
             Runtime(
                 isTrusted: isTrusted,
@@ -310,7 +315,10 @@ actor AccessibilityChannel: Channel {
                         )
                     }
                 },
-                setCycleRange: { AccessibilityChannel.defaultSetCycleRange(params: $0, runtime: logicRuntime) },
+                setCycleRange: {
+                    AccessibilityChannel.defaultSetCycleRange(
+                        params: $0, runtime: logicRuntime, runFallback: runCycleRangeFallback)
+                },
                 tracks: { AccessibilityChannel.defaultGetTracks(runtime: logicRuntime) },
                 trackStates: { AccessibilityChannel.defaultGetTrackStates(runtime: logicRuntime) },
                 trackStatesStopping: { stop in
@@ -371,7 +379,7 @@ actor AccessibilityChannel: Channel {
                 importMIDIFile: { await AccessibilityChannel.defaultImportMIDIFile(path: $0, runtime: logicRuntime) },
                 confirmNewTrackDialog: confirmNewTrackDialog,
                 canPostEvents: canPostEvents,
-                activateLogicPro: processRuntime.activateLogicPro,
+                activateLogicPro: activateLogicPro ?? { true },
                 libraryRuntime: libraryRuntime,
                 menuActuators: menuActuators,
                 frontDocumentPath: frontDocumentPath,
@@ -384,7 +392,10 @@ actor AccessibilityChannel: Channel {
 
         static let production = Runtime.axBacked(observationMouseRuntime: .production, libraryRuntime: .production,
                                                   menuActuators: .production,
-                                                  frontDocumentPath: liveFrontDocumentPath)
+                                                  frontDocumentPath: liveFrontDocumentPath,
+                                                  activateLogicPro: { ProcessUtils.Runtime.production.activateLogicPro() },
+                                                  runTempoFallback: { AccessibilityChannel.runTempoFallbackScript(tempo: $0) },
+                                                  runCycleRangeFallback: AccessibilityChannel.runCycleRangeFallbackScript)
     }
 
     /// #1565: what holds this actor now and what held it recently (`AXActorOccupancy`).
@@ -2252,7 +2263,8 @@ actor AccessibilityChannel: Channel {
             }
             axInventoryOperationInProgress = true
             defer { axInventoryOperationInProgress = false }
-            return await AccessibilityChannel.listLibrary(runtime: runtime.logicRuntime)
+            return await AccessibilityChannel.listLibrary(
+                runtime: runtime.logicRuntime, activate: runtime.activateLogicPro)
         case "library.scan_all":
             // Atomic actor-local ownership covers list plus both scanners. Each
             // can suspend while observing/opening Logic UI, so no second AX
@@ -2298,7 +2310,9 @@ actor AccessibilityChannel: Channel {
             let diskScanSnapshot = scans.lastDiskScan
             let staging = AccessibilityChannel.LibraryPanelStaging(
                 isPanelOpen: { rt in LibraryAccessor.isLibraryPanelOpen(runtime: rt) },
-                openPanel: { rt in await AccessibilityChannel.openLibraryPanelViaKeyCommand(runtime: rt) },
+                openPanel: { [activate = runtime.activateLogicPro] rt in
+                    await AccessibilityChannel.openLibraryPanelViaKeyCommand(runtime: rt, activate: activate)
+                },
                 resolvePathKind: { path in
                     if let panelRoot = panelScanSnapshot {
                         let panelResolution = LibraryAccessor.resolvePath(path, in: panelRoot)
@@ -2672,7 +2686,7 @@ actor AccessibilityChannel: Channel {
                 )
             }
             panelOpenAttempted = true
-            await Self.openLibraryPanelViaKeyCommand(runtime: runtime)
+            await Self.openLibraryPanelViaKeyCommand(runtime: runtime, activate: self.runtime.activateLogicPro)
             try? await Task.sleep(nanoseconds: 400_000_000)
             guard LibraryAccessor.isLibraryPanelOpen(runtime: runtime) else {
                 Log.info("scan_all: automatic panel open exhausted in \(Int(Date().timeIntervalSince(t0) * 1000))ms", subsystem: "ax")
@@ -2690,7 +2704,7 @@ actor AccessibilityChannel: Channel {
             return nil
         }()
         let channel = self
-        let probe = self.runtime.libraryTreeProbe?(runtime) ?? Self.buildLiveTreeProbe(runtime: runtime)
+        let probe = self.runtime.libraryTreeProbe?(runtime) ?? Self.buildLiveTreeProbe(runtime: runtime, library: self.runtime.libraryRuntime)
 
         // 150ms settle is empirically sufficient on Apple Silicon; 500ms was
         // overly conservative and pushed full Library scans past the client
@@ -2783,7 +2797,7 @@ actor AccessibilityChannel: Channel {
         var axNodeCount = 0
         var axAvailable = false
         if LibraryAccessor.isLibraryPanelOpen(runtime: runtime) {
-            let probe = self.runtime.libraryTreeProbe?(runtime) ?? Self.buildLiveTreeProbe(runtime: runtime)
+            let probe = self.runtime.libraryTreeProbe?(runtime) ?? Self.buildLiveTreeProbe(runtime: runtime, library: self.runtime.libraryRuntime)
             if let axRoot = await LibraryAccessor.enumerateTree(
                 maxDepth: 12, settleDelayMs: 150, probe: probe
             ) {
