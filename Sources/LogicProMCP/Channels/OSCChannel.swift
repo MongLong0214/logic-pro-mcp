@@ -23,9 +23,9 @@ import Foundation
 ///   control value (automation, another surface, a late echo) is a conflict, never a success.
 ///
 /// Surface pages (fixed address map of Logic's TouchOSC plug-in, see #1906):
-/// - `/2`: `slot+` / `slot-` move the plug-in focus along the selected strip's inserts.
 /// - `/3`: the selected strip. `trackname`, `track#`, `track+`/`track-`, `insertnameN` and
 ///   `insertbypass/(13-N)/1` for insert N in 1…12 (a bypassed name echoes with a `*` prefix),
+///   `mInsertEdit/(13-N)/1` makes insert N the focused plug-in,
 ///   and the focused plug-in: `pluginname`, `page#`, `page+`/`page-`, 16 `parnameN` / `parN`
 ///   (0…1) / `valueN` (display) slots.
 /// - `/4`: the selected strip's Channel EQ: per band `<b>frq`, `<b>q` and gain, each with a
@@ -443,7 +443,7 @@ actor OSCChannel: Channel {
             locateFailure = ("insert_identity", "insert \(target.insert) is not the only \(target.plugin.identity) on '\(selected.name)'", [:])
             return nil
         }
-        guard await focusPlugin(target.plugin) else {
+        guard await focusPlugin(target.plugin, insert: target.insert) else {
             locateFailure = ("plugin_focus", "the surface's plug-in focus could not be moved to insert \(target.insert)",
                              ["surface_plugin_name": await latestText("/3/pluginname") ?? NSNull()])
             return nil
@@ -496,7 +496,7 @@ actor OSCChannel: Channel {
         guard let surfaceName = await insertName(target.plugin, at: target.insert) else {
             return refuse(operation, "insert \(target.insert) is not the only \(target.plugin.identity) on '\(selected.name)'")
         }
-        guard await focusPlugin(target.plugin) else {
+        guard await focusPlugin(target.plugin, insert: target.insert) else {
             return refuse(operation, "the surface's plug-in focus could not be moved to insert \(target.insert)")
         }
         guard let location = await findParameterSlot(names: target.names, pluginName: surfaceName) else {
@@ -743,7 +743,7 @@ actor OSCChannel: Channel {
         guard let surfaceName = await insertName(base.plugin, at: base.insert) else {
             return refuse(operation, "insert \(base.insert) is not the only \(base.plugin.identity) on '\(selected.name)'")
         }
-        guard await focusPlugin(base.plugin) else {
+        guard await focusPlugin(base.plugin, insert: base.insert) else {
             return refuse(operation, "the surface's plug-in focus could not be moved to insert \(base.insert)")
         }
         guard let walk = await walkAllPages(pluginName: surfaceName) else {
@@ -881,36 +881,32 @@ actor OSCChannel: Channel {
         return false
     }
 
-    /// Moves the surface's plug-in focus until Logic reports, after the move, the plug-in's name.
-    private func focusPlugin(_ target: OSCPluginTarget) async -> Bool {
+    /// Moves the surface's plug-in focus to insert `insert` (0-based) and proves it by the plug-in
+    /// name Logic reports after the move. Logic 13's TouchOSC plug-in ignores `/2/slot±` (LB-39);
+    /// page 3 selects the edited insert with the `mInsertEdit` grid, column 1, row 13-N for insert
+    /// N in 1…12 — the same reversed rows as `insertbypass`.
+    private func focusPlugin(_ target: OSCPluginTarget, insert: Int) async -> Bool {
         await showPage(3)
         if let name = await latestText("/3/pluginname"), target.matches(surfaceName: name),
            await isFresh("/3/pluginname", since: operationStart) {
             return true
         }
-        for (direction, inverse) in [("/2/slot+", "/2/slot-"), ("/2/slot-", "/2/slot+")] {
-            var moved = 0
-            for _ in 0..<Self.insertSlotCount {
-                guard let mark = await press(direction, onPage: 2, waitingFor: "/3/pluginname", readOnPage: 3) else { break }
-                focusMark = mark
-                moved += 1
-                undo.append((2, inverse, "/3/pluginname"))
-                if let name = await latestText("/3/pluginname"), await isFresh("/3/pluginname", since: mark),
-                   target.matches(surfaceName: name) {
-                    return true
-                }
-            }
-            for _ in 0..<moved {
-                let mark = await press(inverse, onPage: 2, waitingFor: "/3/pluginname", readOnPage: 3)
-                if let mark { focusMark = mark }
-                undo.removeLast()
-                if let mark, let name = await latestText("/3/pluginname"), await isFresh("/3/pluginname", since: mark),
-                   target.matches(surfaceName: name) {
-                    return true
-                }
-            }
+        let before = await link.sequence()
+        if let mark = await press(Self.insertEditAddress(insert), onPage: 3, waitingFor: "/3/pluginname", readOnPage: 3) {
+            focusMark = mark
+            guard let name = await latestText("/3/pluginname"), await isFresh("/3/pluginname", since: mark) else { return false }
+            return target.matches(surfaceName: name)
         }
-        return false
+        // Logic de-duplicates: re-selecting the insert already in focus resends no name, so the
+        // name it last sent is still the focused one.
+        focusMark = before
+        guard let name = await latestText("/3/pluginname") else { return false }
+        return target.matches(surfaceName: name)
+    }
+
+    /// The page-3 grid cell that makes insert `slot` (0-based) the edited plug-in.
+    static func insertEditAddress(_ slot: Int) -> String {
+        "/3/mInsertEdit/\(insertSlotCount - slot)/1"
     }
 
     /// Finds the one parameter slot named `names` on the focused plug-in. Names are read only from

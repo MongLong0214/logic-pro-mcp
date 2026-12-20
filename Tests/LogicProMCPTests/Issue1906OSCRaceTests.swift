@@ -154,10 +154,6 @@ actor DelayedLogicSurface: OSCSurfaceLink {
         case "/2", "/3", "/4": page = Int(address.dropFirst()) ?? page
         case "/3/track+", "/4/track+": selected = min(tracks.count - 1, selected + 1)
         case "/3/track-", "/4/track-": selected = max(0, selected - 1)
-        case "/2/slot+":
-            if let next = inserts[selected].indices.first(where: { $0 > focused && !inserts[selected][$0].isEmpty }) { focused = next }
-        case "/2/slot-":
-            if let previous = inserts[selected].indices.last(where: { $0 < focused && !inserts[selected][$0].isEmpty }) { focused = previous }
         case "/3/page+": parameterPage = min(parameterPages.count - 1, parameterPage + 1)
         case "/3/page-": parameterPage = max(0, parameterPage - 1)
         case "/4/lofrq":
@@ -175,7 +171,12 @@ actor DelayedLogicSurface: OSCSurfaceLink {
                 }
             }
         default:
-            if address.hasPrefix("/3/insertbypass/"), let column = Int(address.split(separator: "/")[2]) {
+            if address.hasPrefix("/3/mInsertEdit/"), let row = Int(address.split(separator: "/")[2]),
+               (1...12).contains(row), !inserts[selected][12 - row].isEmpty {
+                // Logic 13 ignores /2/slot±; the page-3 edit grid (reversed rows) moves focus (LB-40).
+                if focused != 12 - row { parameterPage = 0 }
+                focused = 12 - row
+            } else if address.hasPrefix("/3/insertbypass/"), let column = Int(address.split(separator: "/")[2]) {
                 if !stuckBypassSlots.contains(12 - column) { bypassed[selected][12 - column].toggle() }
                 if let (first, second, delay) = linkedSlots, first == 12 - column {
                     let track = selected
@@ -317,6 +318,19 @@ struct Issue1906OSCRaceTests {
         #expect(await fake.parameter("Ratio") == nil, "Ratio was written as Threshold")
         let threshold = await fake.parameter("Threshold").map(DelayedLogicSurface.percent)
         #expect(threshold == "70")
+    }
+
+    @Test("LB-40: a plug-in on insert 1 is focused through the page-3 edit grid, never /2/slot±")
+    func pluginOnSecondInsertIsFocused() async {
+        let fake = DelayedLogicSurface(tracks: ["Bass", "Keys"], selected: 0,
+                                       inserts: [["Channel EQ", "Compressor"], ["Channel EQ", "Compressor"]],
+                                       parameterPages: [["Attack", "Threshold"], ["Knee", "Ratio"]])
+        var params = raceParamParams(value: 70)
+        params["insert"] = "1"
+        let result = await raceChannel(fake, echoTimeoutMs: 150).execute(operation: "plugin.set_param_verified", params: params)
+        #expect(result.isSuccess, "\(result.message)")
+        #expect(await !fake.sends("/3/mInsertEdit/11/1").isEmpty)
+        #expect(await fake.sends("/2/slot").isEmpty)
     }
 
     @Test("MAJOR 2: set_param finds the parameter on its page and writes it from Logic's echo")
