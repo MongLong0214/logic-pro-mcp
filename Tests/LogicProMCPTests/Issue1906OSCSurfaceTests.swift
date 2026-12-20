@@ -298,3 +298,12 @@ struct Issue1906OSCSurfaceTests {
         #expect(viaAX.message.contains("\"write_source\":\"ax\""))
     }
 }
+
+@Test("a test process never starts the real surface, even with the user's marker set")
+func issue1906TestProcessIgnoresSurfaceMarker() {
+    #expect(!OSCChannel.Host.productionEnabled(isTestProcess: true, environment: ["LOGIC_MCP_OSC_SURFACE": "1"], markerExists: { true }))
+    #expect(OSCChannel.Host.productionEnabled(isTestProcess: false, environment: [:], markerExists: { true }))
+    #expect(!OSCChannel.Host.productionEnabled(isTestProcess: false, environment: [:], markerExists: { false }))
+    #expect(MachineLockDirectory.testFrameworkIsLoaded())
+    #expect(!OSCChannel.Host.production.enabled())
+}
