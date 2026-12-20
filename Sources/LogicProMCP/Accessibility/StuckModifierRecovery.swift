@@ -114,8 +114,8 @@ enum StuckModifierRecovery {
     /// directly, but injected recovery tests do not constrain a replacement production poster.
     static func clearEvent(for keyCode: CGKeyCode) -> CGEvent? {
         let source = CGEventSource(stateID: .combinedSessionState)
-        guard let clear = CGEvent(
-            keyboardEventSource: source, virtualKey: keyCode, keyDown: false)
+        guard let clear = LayoutKeyResolver.keyEvent(
+            source: source, usKeyCode: keyCode, keyDown: false)
         else { return nil }
         clear.flags = CGEventFlags(rawValue: 0)
         return clear
