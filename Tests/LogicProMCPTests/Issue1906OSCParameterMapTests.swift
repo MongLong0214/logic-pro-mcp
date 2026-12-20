@@ -105,22 +105,18 @@ private func mapChannel(_ link: any OSCSurfaceLink, headers: @escaping @Sendable
     ))
 }
 
-/// Arrange headers that show the selection the operation started on, then `lagging` for
-/// `lagReads` reads, then `settled` (Logic carries a surface step to the headers late, LB-44).
+/// Arrange headers read in order from `script`; the last entry repeats (Logic carries a surface
+/// step to the headers late, LB-44).
 private actor LaggingArrange {
-    private let lagging: [Int], settled: [Int]?, lagReads: Int
-    private let start: [Int]
+    private let script: [[Int]]
     private(set) var reads = 0
-    init(start: [Int], lagging: [Int], lagReads: Int, settled: [Int]?) {
-        self.start = start; self.lagging = lagging; self.lagReads = lagReads; self.settled = settled
-    }
+    init(_ script: [[Int]]) { self.script = script }
     func read() -> [Int]? {
         reads += 1
-        if reads == 1 { return start }
-        if reads <= 1 + lagReads { return lagging }
-        return settled ?? lagging
+        return script[min(reads, script.count) - 1]
     }
 }
+
 
 private func paramRequest(plugin: String = "Compressor", param: String, value: Double? = nil,
                           unit: String? = OSCChannel.controlUnit, insert: Int = 0) -> [String: String] {
@@ -386,10 +382,17 @@ struct Issue1906OSCParameterMapTests {
 
     @Test("a read reports navigation restored only once the Arrange headers show the start selection (LB-44)")
     func restoreWaitsForArrangeSelection() async throws {
-        for settles in [true, false] {
+        // The headers still show the start selection after the step lands, then the target,
+        // then the start again (run20); a read of the start before the target is no proof.
+        let scripts: [(script: [[Int]], restored: Bool)] = [
+            ([[1], [1], [1], [1], [0], [0], [1]], true),
+            ([[1], [0], [0], [0]], false),
+            ([[1], [1]], false),
+        ]
+        for (script, settles) in scripts {
             let fake = DelayedLogicSurface(tracks: ["Drums", "Bass"], selected: 1, inserts: [["Compressor"], []],
                                            parameterPages: [["Knee"]])
-            let arrange = LaggingArrange(start: [1], lagging: [0], lagReads: 3, settled: settles ? [1] : nil)
+            let arrange = LaggingArrange(script)
             let result = await mapChannel(fake, headers: { await fake.headerNames() },
                                           selectedTracks: { await arrange.read() })
                 .execute(operation: "plugin.get_param_verified", params: paramRequest(param: "Knee"))
@@ -399,9 +402,9 @@ struct Issue1906OSCParameterMapTests {
                 #expect(result.isSuccess, "\(result.message)")
                 let restored = try #require(json["navigation_restored"] as? Bool)
                 #expect(restored)
-                #expect(await arrange.reads >= 5, "the restore was reported before the headers settled")
+                #expect(await arrange.reads >= script.count, "the restore was reported before the headers settled")
             } else {
-                #expect(!result.isSuccess, "a stale Arrange selection was reported restored")
+                #expect(!result.isSuccess, "a stale Arrange selection was reported restored: \(script)")
                 let restored = try #require(json["navigation_restored"] as? Bool)
                 #expect(!restored)
             }
