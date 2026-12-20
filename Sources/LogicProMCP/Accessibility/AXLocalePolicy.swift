@@ -2052,8 +2052,12 @@ enum AXLocalePolicy {
 
     static let transportRecordControl = LabelSet(
         canonical: "Record",
-        variants: ["녹음", "録音", "Aufnahme", "Grabar", "Enregistrement", "Registra", "Grava", "录音", "錄音"],
+        variants: ["녹음", "録音", "Aufnahme", "Grabar", "Enregistrement", "Enregistrer", "Registra", "Grava", "Gravar", "录音", "錄音", "錄製"],
         rationale: "Identifies the Record transport control; excluded by arm-tokens at the call site; read-only."
+            + " #1939: Logic 13.0 describes the control bar's Record checkbox `Enregistrer`, `Gravar` and `錄製`"
+            + " (fr-FR, pt-BR, zh-TW censuses of 2026-12-12, AXDescription). `Enregistrement` and `錄音` survive only"
+            + " as the head of that checkbox's AXHelp, which the finder does not read, so the `.exactStrict`"
+            + " description match found nothing in those languages. The 12.3 strings stay as Apple's row values."
             + " Apple's row is Localizable `StrTransportBtns|||Record`, the label the control bar draws:"
             + " it was read live on 2026-09-28 as `Enregistrement`, `Grava` and `錄音` on a French,"
             + " Portuguese and Traditional Chinese Logic 12.3. Until #1028 P1b the set held MALiveLoopsUI"
