@@ -52,6 +52,7 @@ def labels(_match="exact", **sets):
     rule the product does not have."""
     return {"schema": 2, "supported_locales": ["en-US", "ko-KR", "ja-JP"], "labels": {
         k: {"canonical": v[0], "variants": v[1], "rationale": "r", "match": _match,
+            "reads": ["title", "description", "help", "value"],
             "coverage": {"en-US": "unmeasured", "ko-KR": "unmeasured", "ja-JP": "unmeasured"}}
         for k, v in sets.items()}}
 
