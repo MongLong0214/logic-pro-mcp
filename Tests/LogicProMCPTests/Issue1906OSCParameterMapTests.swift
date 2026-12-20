@@ -397,11 +397,13 @@ struct Issue1906OSCParameterMapTests {
             #expect(await fake.selectedTrack() == 1, "the surface did not walk back")
             if settles {
                 #expect(result.isSuccess, "\(result.message)")
-                #expect(json["navigation_restored"] as? Bool == true)
+                let restored = try #require(json["navigation_restored"] as? Bool)
+                #expect(restored)
                 #expect(await arrange.reads >= 5, "the restore was reported before the headers settled")
             } else {
                 #expect(!result.isSuccess, "a stale Arrange selection was reported restored")
-                #expect(json["navigation_restored"] as? Bool == false)
+                let restored = try #require(json["navigation_restored"] as? Bool)
+                #expect(!restored)
             }
         }
     }
