@@ -271,6 +271,20 @@ extension Issue1694InsertBypassTests {
         #expect(AccessibilityChannel.hasUnresolvedInsertRow(children: [send], inserts: [], sendGroups: [], runtime: runtime))
     }
 
+    /// The automation-mode group carries a list menu (ko "목록") and no open or bypass control: it is
+    /// not an insert row, so it neither refuses the reading nor shifts the slots.
+    @Test func automationModeGroupWithListMenuOnlyIsNotAnInsertRow() {
+        let b = FakeAXRuntimeBuilder()
+        let group = b.element(1_694_030), menu = b.element(1_694_031)
+        b.setAttribute(group, kAXRoleAttribute as String, kAXGroupRole as String)
+        b.setAttribute(menu, kAXRoleAttribute as String, kAXButtonRole as String)
+        b.setAttribute(menu, kAXDescriptionAttribute as String, "목록")
+        b.setChildren(group, [menu])
+        let runtime = b.makeAXRuntime()
+        #expect(!AccessibilityChannel.hasUnresolvedInsertRow(children: [group], inserts: [], sendGroups: [], runtime: runtime))
+        #expect(AXLogicProElements.audioPluginInsertSlots(children: [group], runtime: runtime).isEmpty)
+    }
+
     /// IBV-02: a timeout that wins during the final transport read forbids the press.
     @Test func ibv02DeadlineWinningBeforeThePressMeansZeroPresses() async {
         final class Race: @unchecked Sendable { var timedOut = false }
