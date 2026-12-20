@@ -85,6 +85,16 @@ enum ControlsViewParameterReader {
         }
     }
 
+    /// The roles of the controls on the row named `label`, in row order (nil where a role did not
+    /// read), or nil when the row was not found. A `control_shape_unconfirmed` read reports these,
+    /// so the shape Logic actually draws is visible instead of only "not the measured one".
+    static func observedRowControlRoles(label: String, in window: AXUIElement,
+                                        runtime: AXHelpers.Runtime) -> [String?]? {
+        guard case let .success(controls) = ControlsViewBooleanParameterWriter.rowControls(
+            label: label, in: window, runtime: runtime) else { return nil }
+        return controls.map { try? text($0, kAXRoleAttribute as String, runtime: runtime) }
+    }
+
     private static func attribute(_ element: AXUIElement, _ name: String,
                                   runtime: AXHelpers.Runtime) throws -> AnyObject? {
         switch AXHelpers.getAttributeResult(element, name, runtime: runtime) as Result<AnyObject?, AXHelpers.AXStatusError> {

@@ -455,3 +455,36 @@ struct Issue1906BlockingWorkTests {
         #expect(!result.isSuccess)
     }
 }
+
+/// #1906 live 12-20: get_param_verified fell back from OSC with "the track, insert, plug-in focus or
+/// parameter slot could not be proved", which hid the step. The refusal names it, and for the slot
+/// search lists every page read with the names Logic sent for it and why the search stopped.
+@Suite("#1906 live — OSC parameter refusals name their step")
+struct Issue1906OSCLocateStepTests {
+    @Test("a name on no page is refused at parameter_slot with the pages that were read")
+    func slotSearchListsPages() async throws {
+        let fake = DelayedLogicSurface(tracks: ["Bass"], selected: 0, inserts: [["Compressor"]],
+                                       parameterPages: [["Attack", "Threshold"], ["Ratio"]])
+        let result = await mapChannel(fake, headers: { await fake.headerNames() })
+            .execute(operation: "plugin.get_param_verified", params: paramRequest(param: "Knee"))
+        let json = body(result)
+        #expect(json["error"] as? String == "surface_not_applicable")
+        #expect(json["osc_locate_step"] as? String == "parameter_slot")
+        #expect((json["hint"] as? String ?? "").hasPrefix("parameter_slot:"))
+        let pages = try #require(json["osc_parameter_pages"] as? [[String: Any]])
+        #expect(pages.compactMap { $0["fresh_names"] as? [String] } == [["Attack", "Threshold"], ["Ratio"]])
+        #expect((json["osc_slot_search_stop"] as? String ?? "").contains("page+"))
+        let restored = try #require(json["navigation_restored"] as? Bool)
+        #expect(restored)
+    }
+
+    @Test("an insert that is not the plug-in is refused at insert_identity")
+    func insertStepIsNamed() async {
+        let fake = DelayedLogicSurface(tracks: ["Bass"], selected: 0, inserts: [["Channel EQ"]],
+                                       parameterPages: [["Knee"]])
+        let json = body(await mapChannel(fake, headers: { await fake.headerNames() })
+            .execute(operation: "plugin.get_param_verified", params: paramRequest(param: "Knee")))
+        #expect(json["osc_locate_step"] as? String == "insert_identity")
+        #expect((json["hint"] as? String ?? "").hasPrefix("insert_identity:"))
+    }
+}

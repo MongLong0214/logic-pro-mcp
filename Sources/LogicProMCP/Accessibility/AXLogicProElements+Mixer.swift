@@ -9,13 +9,7 @@ enum AXMixerStripBinding {
         let strip: AXUIElement
         let document: String
 
-        var projectPath: String? {
-            guard let url = URL(string: document), url.isFileURL,
-                  url.host == nil || url.host == "" || url.host == "localhost",
-                  url.user == nil, url.password == nil, url.port == nil,
-                  url.query == nil, url.fragment == nil else { return nil }
-            return ProjectReferenceIssuance.canonicalObservedProjectPath(url.path)
-        }
+        var projectPath: String? { AXMixerStripBinding.projectPath(ofDocument: document) }
 
         func matches(_ other: Binding) -> Bool {
             CFEqual(window, other.window) && CFEqual(mixer, other.mixer) && CFEqual(strip, other.strip)
@@ -33,21 +27,49 @@ enum AXMixerStripBinding {
         }
 
         func currentIndex(runtime: AXLogicProElements.Runtime) -> Int? {
-            guard !Task.isCancelled,
-                  case .found(let currentWindow) = AXLogicProElements.arrangeWindowRead(runtime: runtime),
-                  CFEqual(window, currentWindow),
-                  let app = AXLogicProElements.appRoot(runtime: runtime),
+            if case .index(let index) = liveIndex(runtime: runtime) { return index }
+            return nil
+        }
+
+        /// Where this strip stands in its live Mixer, or the first proof of that which failed, by
+        /// name, with what it observed. `currentIndex` is this answer without the reason.
+        enum LiveIndex {
+            case index(Int)
+            case refused(check: String, observed: [String: Any])
+        }
+
+        func liveIndex(runtime: AXLogicProElements.Runtime) -> LiveIndex {
+            func refused(_ check: String, _ observed: [String: Any] = [:]) -> LiveIndex { .refused(check: check, observed: observed) }
+            guard !Task.isCancelled else { return refused("cancelled") }
+            switch AXLogicProElements.arrangeWindowRead(runtime: runtime) {
+            case .found(let currentWindow):
+                guard CFEqual(window, currentWindow) else { return refused("arrange_window_changed") }
+            case .absent: return refused("arrange_window_absent")
+            case .unreadable: return refused("arrange_window_unreadable")
+            }
+            guard let app = AXLogicProElements.appRoot(runtime: runtime),
                   case .success(.elements(let windows)) = AXHelpers.getAXUIElementArrayRead(
-                    app, kAXWindowsAttribute as String, runtime: runtime.ax),
-                  windows.contains(where: { CFEqual($0, window) }),
-                  case .success(.some(let currentDocument)) = AXLogicProElements.projectPickerDocumentRead(window, runtime: runtime),
-                  document.utf8.elementsEqual(currentDocument.utf8),
-                  case .found(let currentMixer) = currentMixerLookup(runtime: runtime),
-                  CFEqual(mixer, currentMixer),
-                  let enumeration = AXLogicProElements.mixerChannelStripsIfCompletelyRead(in: mixer, runtime: runtime.ax)
-            else { return nil }
+                    app, kAXWindowsAttribute as String, runtime: runtime.ax) else { return refused("app_windows_unreadable") }
+            guard windows.contains(where: { CFEqual($0, window) }) else { return refused("window_not_listed") }
+            guard case .success(.some(let currentDocument)) = AXLogicProElements.projectPickerDocumentRead(window, runtime: runtime) else {
+                return refused("document_unreadable")
+            }
+            guard document.utf8.elementsEqual(currentDocument.utf8) else { return refused("document_changed") }
+            switch currentMixerLookup(runtime: runtime) {
+            case .found(let currentMixer):
+                guard CFEqual(mixer, currentMixer) else { return refused("mixer_changed") }
+            case .childrenUnread: return refused("mixer_children_unread")
+            case .notFound: return refused("mixer_not_found")
+            }
+            guard let enumeration = AXLogicProElements.mixerChannelStripsIfCompletelyRead(in: mixer, runtime: runtime.ax) else {
+                return refused("mixer_census_incomplete")
+            }
             let matching = enumeration.strips.indices.filter { CFEqual(enumeration.strips[$0], strip) }
-            return matching.count == 1 ? matching[0] : nil
+            guard matching.count == 1 else {
+                return refused(matching.isEmpty ? "strip_not_in_mixer" : "strip_not_unique",
+                               ["matches": matching.count, "mixer_strip_count": enumeration.strips.count])
+            }
+            return .index(matching[0])
         }
 
         /// This binding, or — when Logic rebuilt the Mixer's elements since it was observed (an
@@ -56,18 +78,57 @@ enum AXMixerStripBinding {
         /// index + name identity). nil when that cannot be proved.
         func refreshed(index: Int, name: String, runtime: AXLogicProElements.Runtime) -> Binding? {
             if currentIndex(runtime: runtime) == index { return self }
-            guard !Task.isCancelled, !name.isEmpty,
-                  case .found(let liveWindow) = AXLogicProElements.arrangeWindowRead(runtime: runtime),
-                  case .success(.some(let liveDocument)) = AXLogicProElements.projectPickerDocumentRead(liveWindow, runtime: runtime),
-                  case .found(let liveMixer) = AXMixerStripBinding.currentMixerLookup(in: liveWindow, runtime: runtime),
-                  let enumeration = AXLogicProElements.mixerChannelStripsIfCompletelyRead(in: liveMixer, runtime: runtime.ax)
-            else { return nil }
-            let names = enumeration.strips.map { AXPluginInstanceIdentity.stripName($0, runtime: runtime.ax) }
-            guard let position = AXMixerStripBinding.relocatedIndex(heldDocument: document, liveDocument: liveDocument,
-                                                                   liveNames: names, index: index, name: name) else { return nil }
-            let candidate = Binding(window: liveWindow, mixer: liveMixer, strip: enumeration.strips[position], document: liveDocument)
-            return candidate.currentIndex(runtime: runtime) == position ? candidate : nil
+            guard case .bound(let candidate) = AXMixerStripBinding.liveStrip(
+                index: index, name: name, runtime: runtime,
+                acceptingDocument: { document.utf8.elementsEqual($0.utf8) }) else { return nil }
+            return candidate
         }
+    }
+
+    /// The canonical project path a window's AXDocument URL names, or nil when it names none.
+    static func projectPath(ofDocument document: String) -> String? {
+        guard let url = URL(string: document), url.isFileURL,
+              url.host == nil || url.host == "" || url.host == "localhost",
+              url.user == nil, url.password == nil, url.port == nil,
+              url.query == nil, url.fragment == nil else { return nil }
+        return ProjectReferenceIssuance.canonicalObservedProjectPath(url.path)
+    }
+
+    enum LiveStripLookup {
+        case bound(Binding)
+        /// The live Mixer read completely, but the strip at `index` is not the only one named so.
+        case notAtIndex(liveName: String?, sameNameCount: Int, mixerStripCount: Int)
+        /// Something the proof needs did not read (or the document is not the accepted one).
+        case unread(String)
+    }
+
+    /// The live Mixer strip at position `index` when it carries `name` and no other strip does,
+    /// in a front document `acceptingDocument` admits: the corroborated index + name identity.
+    static func liveStrip(
+        index: Int, name: String, runtime: AXLogicProElements.Runtime,
+        acceptingDocument: (String) -> Bool
+    ) -> LiveStripLookup {
+        guard !Task.isCancelled, !name.isEmpty else { return .unread("cancelled_or_unnamed") }
+        guard case .found(let liveWindow) = AXLogicProElements.arrangeWindowRead(runtime: runtime) else {
+            return .unread("arrange_window")
+        }
+        guard case .success(.some(let liveDocument)) = AXLogicProElements.projectPickerDocumentRead(liveWindow, runtime: runtime) else {
+            return .unread("document")
+        }
+        guard acceptingDocument(liveDocument) else { return .unread("document_not_the_project") }
+        guard case .found(let liveMixer) = currentMixerLookup(in: liveWindow, runtime: runtime) else { return .unread("mixer") }
+        guard let enumeration = AXLogicProElements.mixerChannelStripsIfCompletelyRead(in: liveMixer, runtime: runtime.ax) else {
+            return .unread("mixer_census")
+        }
+        let names = enumeration.strips.map { AXPluginInstanceIdentity.stripName($0, runtime: runtime.ax) }
+        guard let position = relocatedIndex(heldDocument: liveDocument, liveDocument: liveDocument,
+                                            liveNames: names, index: index, name: name) else {
+            if names.contains(where: { $0 == nil }) { return .unread("strip_names") }
+            return .notAtIndex(liveName: names.indices.contains(index) ? names[index] : nil,
+                               sameNameCount: names.filter { $0 == name }.count, mixerStripCount: names.count)
+        }
+        let candidate = Binding(window: liveWindow, mixer: liveMixer, strip: enumeration.strips[position], document: liveDocument)
+        return candidate.currentIndex(runtime: runtime) == position ? .bound(candidate) : .unread("strip_not_live")
     }
 
     /// The live position that carries a held strip's identity: same document, every live name

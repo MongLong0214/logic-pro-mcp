@@ -155,6 +155,10 @@ actor OSCChannel: Channel {
     private var closestReading: String?
     /// Sequence mark of the last plug-in focus move in this operation (operation start if none).
     private var focusMark: UInt64 = 0
+    /// What the last parameter-slot search saw, page by page, and why it stopped: the refusal
+    /// reports it so a slot that could not be proved says which names Logic sent for which page.
+    private var slotSearch: [[String: Any]] = []
+    private var slotSearchStop: String?
     private var lastWriteAt = Date.distantPast
     /// Parameter index maps read from Logic's pages, by normalized surface plug-in name.
     private var maps: [String: PluginParamIndexMap] = [:]
@@ -437,11 +441,52 @@ actor OSCChannel: Channel {
     /// Selects the track, proves the insert, focuses the plug-in and finds the parameter's slot.
     private func locate(_ operation: String, _ target: ParameterTarget, expectedTrackName: String?)
         async -> (selected: (name: String, number: Int), surfaceName: String, location: PluginParamIndexMap.Location)? {
-        guard let selected = await selectTrack(index: target.track, expectedName: expectedTrackName),
-              let surfaceName = await insertName(target.plugin, at: target.insert),
-              await focusPlugin(target.plugin),
-              let location = await findParameterSlot(names: target.names, pluginName: surfaceName) else { return nil }
+        locateFailure = nil
+        guard let selected = await selectTrack(index: target.track, expectedName: expectedTrackName) else {
+            locateFailure = ("track_selection", "the selected track could not be proved to be track \(target.track)", [:])
+            return nil
+        }
+        guard let surfaceName = await insertName(target.plugin, at: target.insert) else {
+            locateFailure = ("insert_identity", "insert \(target.insert) is not the only \(target.plugin.identity) on '\(selected.name)'", [:])
+            return nil
+        }
+        guard await focusPlugin(target.plugin) else {
+            locateFailure = ("plugin_focus", "the surface's plug-in focus could not be moved to insert \(target.insert)",
+                             ["surface_plugin_name": await latestText("/3/pluginname") ?? NSNull()])
+            return nil
+        }
+        guard let location = await findParameterSlot(names: target.names, pluginName: surfaceName) else {
+            locateFailure = ("parameter_slot", slotSearchSummary(target.names),
+                             ["osc_parameter_pages": slotSearch, "osc_slot_search_stop": slotSearchStop ?? NSNull()])
+            return nil
+        }
         return (selected, surfaceName, location)
+    }
+
+    /// The step `locate` stopped at: its name, a hint naming it, and what it observed.
+    private var locateFailure: (step: String, hint: String, observed: [String: Any])?
+
+    private func locateRefusal(_ operation: String) -> ChannelResult {
+        guard let failure = locateFailure else {
+            return refuse(operation, "the track, insert, plug-in focus or parameter slot could not be proved")
+        }
+        var extras: [String: Any] = ["operation": operation, "channel": ChannelID.osc.rawValue, "write_attempted": false,
+                                     "osc_locate_step": failure.step]
+        extras.merge(failure.observed) { _, new in new }
+        return .error(HonestContract.encodeStateC(error: .surfaceNotApplicable,
+                                                  hint: "\(failure.step): \(failure.hint)", extras: extras))
+    }
+
+    /// One line naming every page the slot search read, the names Logic sent for it, and why the
+    /// search stopped.
+    private func slotSearchSummary(_ names: [String]) -> String {
+        let pages = slotSearch.map { page -> String in
+            let number = page["page"].map { "\($0)" } ?? "?"
+            let seen = (page["fresh_names"] as? [String]) ?? []
+            return "page \(number): [\(seen.joined(separator: ", "))]"
+        }
+        return "no single surface parameter named \(names) was proved; read \(pages.isEmpty ? "no page" : pages.joined(separator: "; "))"
+            + "; stopped: \(slotSearchStop ?? "unknown")"
     }
 
     private func setParameter(_ params: [String: String]) async -> ChannelResult {
@@ -462,7 +507,9 @@ actor OSCChannel: Channel {
             return refuse(operation, "the surface's plug-in focus could not be moved to insert \(target.insert)")
         }
         guard let location = await findParameterSlot(names: target.names, pluginName: surfaceName) else {
-            return refuse(operation, "no single surface parameter named \(target.names) on \(target.plugin.identity)")
+            locateFailure = ("parameter_slot", slotSearchSummary(target.names),
+                             ["osc_parameter_pages": slotSearch, "osc_slot_search_stop": slotSearchStop ?? NSNull()])
+            return locateRefusal(operation)
         }
         let identity: [String: Any] = [
             "track_index": target.track, "track_name": selected.name, "insert_index": target.insert,
@@ -576,7 +623,7 @@ actor OSCChannel: Channel {
         guard let target = resolved else { return refuse(operation, reason) }
         if let refusal = await preflight(operation, params, write: false) { return refusal }
         guard let found = await locate(operation, target, expectedTrackName: params["expected_track_name"]) else {
-            return refuse(operation, "the track, insert, plug-in focus or parameter slot could not be proved")
+            return locateRefusal(operation)
         }
         let slot = found.location.slot
         let control = "/3/par\(slot)", display = "/3/value\(slot)"
@@ -880,6 +927,8 @@ actor OSCChannel: Channel {
     private func findParameterSlot(names: [String], pluginName: String) async -> PluginParamIndexMap.Location? {
         let key = PluginParamIndexMap.normalized(Self.unbypassedName(pluginName))
         pageMark = focusMark
+        slotSearch = []
+        slotSearchStop = nil
         if case .found(let hint) = maps[key]?.lookup(names), let current = await latestNumber("/3/page#").map({ Int($0) }),
            current != hint.page {
             var now = current
@@ -900,7 +949,10 @@ actor OSCChannel: Channel {
         // Names are read only after the last focus move: the previous plug-in's names do not count.
         for _ in 0..<Self.parameterPageLimit {
             guard let current = await latestNumber("/3/page#"), current > 1 else { break }
-            guard let mark = await press("/3/page-", onPage: 3, waitingFor: "/3/page#", readOnPage: 3) else { return nil }
+            guard let mark = await press("/3/page-", onPage: 3, waitingFor: "/3/page#", readOnPage: 3) else {
+                slotSearchStop = "page- toward page 1 was not answered with /3/page# (page \(Int(current)))"
+                return nil
+            }
             undo.append((3, "/3/page+", "/3/page#"))
             pageMark = mark
         }
@@ -920,16 +972,27 @@ actor OSCChannel: Channel {
             }
             // A matching name that Logic did not send for this page may be the previous page's.
             if stale {
-                guard index == 0, !freshened, await freshenPage() else { return nil }
+                guard index == 0, !freshened, await freshenPage() else {
+                    slotSearchStop = "a matching name on page \(index + 1) was not sent for that page and the page could not be resent"
+                    return nil
+                }
                 freshened = true
                 continue
             }
             let pageNumber = await latestNumber("/3/page#").map { Int($0) } ?? (index + 1)
+            slotSearch.append([
+                "page": pageNumber, "page_display": await latestText("/3/page#") ?? NSNull(),
+                "fresh_names": pageNames.sorted { $0.key < $1.key }.map(\.value), "hits": hits,
+            ])
             if !pageNames.isEmpty { learned.record(page: pageNumber, names: pageNames) }
             maps[key] = learned
             if hits.count == 1 { return .init(page: pageNumber, slot: hits[0]) }
-            if hits.count > 1 || index == Self.parameterPageLimit - 1 { return nil }
-            guard let mark = await press("/3/page+", onPage: 3, waitingFor: "/3/page#", readOnPage: 3) else { return nil }
+            if hits.count > 1 { slotSearchStop = "page \(pageNumber) has \(hits.count) slots with the name"; return nil }
+            if index == Self.parameterPageLimit - 1 { slotSearchStop = "page limit \(Self.parameterPageLimit) reached"; return nil }
+            guard let mark = await press("/3/page+", onPage: 3, waitingFor: "/3/page#", readOnPage: 3) else {
+                slotSearchStop = "page+ after page \(pageNumber) was not answered with /3/page# (last page, or Logic does not page this plug-in)"
+                return nil
+            }
             undo.append((3, "/3/page-", "/3/page#"))
             pageMark = mark
             index += 1

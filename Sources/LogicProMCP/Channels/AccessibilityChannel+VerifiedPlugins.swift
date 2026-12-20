@@ -4426,6 +4426,10 @@ extension AccessibilityChannel {
                 return .success(verifiedParameterEnvelope(extras: extras))
             case let .unavailable(status):
                 extras["parameter_read_status"] = status
+                if status == "control_shape_unconfirmed" {
+                    extras["observed_control_roles"] = ControlsViewParameterReader.observedRowControlRoles(
+                        label: controlsViewRowLabel, in: window, runtime: runtime.ax)?.map { $0 ?? "unread" } ?? NSNull()
+                }
                 typealias LocatorFailure = ControlsViewBooleanParameterWriter.LocatorFailure
                 if status == LocatorFailure.rowStructureInvalid.rawValue {
                     return .error(stateCWithPluginViewRestoration(error: .readbackUnavailable, extras: extras))
