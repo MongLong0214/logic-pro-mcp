@@ -158,6 +158,9 @@ extension LogicProjectData {
         guard let ref = seqs.first(where: { $0.slot == found.slot }) else {
             throw Failure.outOfRange("object \(like)'s sequence triple (slot \(found.slot)) is missing")
         }
+        guard found.index < 255 else {
+            throw Failure.outOfRange("object \(like)'s index-table place is 255; the next place does not fit the entry's byte")
+        }
         let index = found.index + 1
         let used = Set(Self.tableEntries(table).map(\.slot)).union(seqs.map(\.slot))
         var slot = TrackAdd.firstSlot
@@ -183,6 +186,9 @@ extension LogicProjectData {
         var marker = raw(markerSource)
         Self.put16(&marker, TrackAdd.slotAt, slot)
         let end = raw(ref.end)
+        guard end.count >= Self.recordHeader + TrackAdd.eventLength else {
+            throw Failure.outOfRange("object \(like)'s sequence end record is shorter than one event")
+        }
         var qsve = Array(end[..<Self.recordHeader]) + Array(end[(end.count - TrackAdd.eventLength)...])
         Self.put32(&qsve, 28, TrackAdd.eventLength)
         Self.put16(&qsve, TrackAdd.ownerAt, seqID)
@@ -258,8 +264,12 @@ extension LogicProjectData {
         return nil
     }
 
-    private static func stampEntry(_ g: inout [UInt8], _ kind: Int, _ id: Int, _ value: [UInt8], _ stride: Int) {
-        if let at = registryEntry(g, kind, id, stride) { g.replaceSubrange((at + 8)..<(at + 8 + value.count), with: value) }
+    static func stampEntry(_ g: inout [UInt8], _ kind: Int, _ id: Int, _ value: [UInt8], _ stride: Int) throws {
+        guard let at = registryEntry(g, kind, id, stride) else { return }
+        guard at + 8 + value.count <= g.count else {
+            throw Failure.outOfRange("gnoS: the entry for \(id) runs past the registry's end")
+        }
+        g.replaceSubrange((at + 8)..<(at + 8 + value.count), with: value)
     }
 
     /// The 60-bit v1 timestamp of `uuid` as the 8-byte `gnoS` stamp (recbuild `time_fields`).
@@ -280,7 +290,7 @@ extension LogicProjectData {
         var g = payload
         for (step, value) in [(TrackAdd.uuidStride, uuid), (TrackAdd.timeStride, timeFields(uuid))] {
             if registryEntry(g, TrackAdd.objectType, objectID, step) != nil {
-                stampEntry(&g, TrackAdd.objectType, objectID, value, step)
+                try stampEntry(&g, TrackAdd.objectType, objectID, value, step)
             } else {
                 guard let at = registryEntry(g, TrackAdd.objectType, top, step) else {
                     throw Failure.outOfRange("gnoS: no \(step)-byte registry entry for object \(top)")
@@ -292,7 +302,7 @@ extension LogicProjectData {
         for step in [TrackAdd.uuidStride, TrackAdd.timeStride] {
             let run = registryEntries(g, TrackAdd.slotType, step)
             if run.contains(where: { $0.id == slot }) {
-                stampEntry(&g, TrackAdd.slotType, slot, Array(slotValue(slot, slotUUID, step)[8...]), step)
+                try stampEntry(&g, TrackAdd.slotType, slot, Array(slotValue(slot, slotUUID, step)[8...]), step)
             } else {
                 guard let last = run.last else { throw Failure.outOfRange("gnoS: no slot-entry run to extend") }
                 if slot > last.id {
@@ -308,7 +318,7 @@ extension LogicProjectData {
                 }
             }
         }
-        for list in TrackAdd.listIDs { stampEntry(&g, TrackAdd.slotType, list, timeFields(freshUUID()), TrackAdd.timeStride) }
+        for list in TrackAdd.listIDs { try stampEntry(&g, TrackAdd.slotType, list, timeFields(freshUUID()), TrackAdd.timeStride) }
         return g
     }
 
