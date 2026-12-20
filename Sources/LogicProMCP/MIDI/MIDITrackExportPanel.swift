@@ -29,7 +29,7 @@ final class MIDITrackExportPanel {
                 let event: CGEvent?
                 switch spec.kind {
                 case .keyDown, .keyUp:
-                    event = CGEvent(keyboardEventSource: source, virtualKey: spec.keyCode, keyDown: spec.kind == .keyDown)
+                    event = LayoutKeyResolver.keyEvent(source: source, usKeyCode: spec.keyCode, keyDown: spec.kind == .keyDown)
                 case .flagsChanged:
                     event = CGEvent(source: source); event?.type = .flagsChanged
                 }
