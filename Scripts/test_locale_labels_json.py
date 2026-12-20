@@ -62,8 +62,10 @@ def _row(role, **attrs):
 
 def _entry(variants, provenance=None, coverage=None, cites=None, roles=None, idents=None,
            canonical="input slot", declared=("AXButton",), retired=None, attrs=None, absent=None,
-           match="contains"):
+           match="contains", reads=("title", "description", "help", "value", "identifier")):
     e = {"canonical": canonical, "variants": variants, "rationale": "r", "match": match}
+    if reads:
+        e["reads"] = list(reads)
     if declared:
         e["roles"] = list(declared)
     if retired:
@@ -1334,6 +1336,43 @@ def main():
                       env=dict(os.environ, LPM_OBSERVATIONS_DIR=tmp))
         case("the entry point refuses a records directory that cannot support the ledger",
              bad.returncode == 1, (bad.stdout + bad.stderr).strip()[:200])
+
+    # #1939: the attribute a variant was measured on must be one the product reads. The fr-FR Record
+    # entry as it shipped in v3.22.0: the head of the checkbox's AXHelp, while the finder reads
+    # AXTitle and AXDescription — whose value, in the same census row, is `Enregistrer`.
+    fr_help = "Enregistrement   R, Bouton Enregistrer\u00a0. enregistre sur la piste sélectionnée. "
+    guard.OBS = _ledger({"2026-09-05-fr": ("fr-FR", [_row("AXCheckBox", description="Enregistrer",
+                                                          help=fr_help)])})
+    rec = _entry(["Enregistrement"], {"Enregistrement": _prov(
+        record="2026-09-05-fr", locale="fr-FR", observed=fr_help, role="AXCheckBox",
+        attribute="help", match="contains")}, U, canonical="Record", declared=("AXCheckBox",),
+        reads=("title", "description"))
+    problems = guard.provenance_problems("syntheticUnderivedLabel", rec)
+    case("#1939: a Record variant read off AXHelp is refused when the product reads title/description",
+         any("was read on 'help'" in x for x in problems), problems)
+    fixed = _entry(["Enregistrer"], {"Enregistrer": _prov(
+        record="2026-09-05-fr", locale="fr-FR", observed="Enregistrer", role="AXCheckBox",
+        attribute="description", match="contains")}, U, canonical="Record", declared=("AXCheckBox",),
+        reads=("title", "description"))
+    problems = guard.provenance_problems("syntheticUnderivedLabel", fixed)
+    case("#1939: ...and the description the record carried is accepted", problems == [], problems)
+    undeclared = dict(fixed)
+    undeclared.pop("reads")
+    problems = guard.provenance_problems("syntheticUnderivedLabel", undeclared)
+    case("#1939: a label with provenance must declare `reads`",
+         any("`reads`" in x for x in problems), problems)
+    # A word inside a help sentence is not a token of it: `음소거` inside `음소거하고`.
+    ko_help = "프리 템포 녹음. 녹음하는 동안 기존 콘텐츠를 음소거하고 스마트 템포 분석을 수행합니다."
+    guard.OBS = _ledger({"2026-09-05-ko": ("ko-KR", [_row("AXCheckBox", help=ko_help)])})
+    mute = _entry(["음소거"], {"음소거": _prov(record="2026-09-05-ko", observed=ko_help,
+                                            role="AXCheckBox", attribute="help", match="contains")},
+                  U, canonical="Mute", declared=("AXCheckBox",))
+    problems = guard.provenance_problems("syntheticUnderivedLabel", mute)
+    case("containment against help must land on whole words",
+         any("part of a word" in x for x in problems), problems)
+    case("token_in: whole words, CJK without spaces",
+         guard.token_in("Bouton Mute . coupe", "mute") and not guard.token_in("Muted track", "mute")
+         and guard.token_in("点按被占用的插槽来打开该插件", "打开"), "")
 
     # The control, against the repository's own records.
     ok = _sp.run([sys.executable, os.path.join(here, "check-locale-labels-json.py")],
