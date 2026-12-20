@@ -212,6 +212,12 @@ actor OSCChannel: Channel {
     /// The Arrange selection a walk-back must reach: the header of the surface's track when the
     /// operation started (Logic's last word on where it is), else the headers read then.
     private var arrangeSelectionBefore: [Int]?
+    /// The surface's track numbers (as header indices) in the order this operation's steps left
+    /// them, starting with where it began. Logic replays this history on the Arrange headers.
+    private var surfaceTrackHistory: [Int] = []
+    /// The Arrange header selections read since the operation started, consecutive repeats dropped.
+    private var arrangeSamples: [[Int]] = []
+    private var arrangeSampler: Task<Void, Never>?
     /// Editor windows open when the operation started (nil: not watched or unreadable).
     private var editorWatch: (any OSCEditorWindowWatch)?
     private var editorWatchFailed = false
@@ -261,6 +267,9 @@ actor OSCChannel: Channel {
         } else {
             arrangeSelectionBefore = await host.selectedTracks?()
         }
+        surfaceTrackHistory = arrangeSelectionBefore?.count == 1 ? arrangeSelectionBefore! : []
+        startArrangeSampler()
+        defer { arrangeSampler?.cancel(); arrangeSampler = nil }
         focusPressed = false
         editorWatch = nil
         editorWatchFailed = false
@@ -1215,19 +1224,6 @@ actor OSCChannel: Channel {
     /// and it is the header at the track number Logic reports with it. The name must be unique
     /// among the Arrange headers so a name match is the track itself.
     func selectTrack(index: Int?, expectedName: String?) async -> (name: String, number: Int)? {
-        let stepsBefore = undo.filter { $0.echo == "/3/track#" }.count
-        guard let selected = await stepTrack(index: index, expectedName: expectedName) else { return nil }
-        // Logic carries the step to the Arrange headers late (LB-44). Until the headers have shown
-        // it, a later walk-back cannot be checked against them: an unchanged header read would
-        // only mean the step had not arrived yet (live1906/p2 run20: [2] read, then [3], then [2]).
-        if undo.filter({ $0.echo == "/3/track#" }).count != stepsBefore || originTrackNumber != nil,
-           !(await arrangeSelectionShows([selected.number - 1])) {
-            navigationUnproved = true
-        }
-        return selected
-    }
-
-    private func stepTrack(index: Int?, expectedName: String?) async -> (name: String, number: Int)? {
         guard let headers = await host.trackNames() else { return nil }
         let name: String
         if let index {
@@ -1536,6 +1532,7 @@ actor OSCChannel: Channel {
             if waitingFor == "/3/track#" { unansweredTrackStep = mark }
             return nil
         }
+        if waitingFor == "/3/track#" { await noteSurfaceTrack() }
         if waitingFor == "/3/track#" {
             // A step lands as two datagrams: track# first, the name later. Adjacent names differ
             // (names are unique), so every step resends the name; the step is complete only when
@@ -1562,6 +1559,7 @@ actor OSCChannel: Channel {
             _ = await link.echo("/3/track#", after: step, timeoutMs: host.echoTimeoutMs * 4 + host.latencyBoundMs)
         }
         await quiet(after: await link.sequence())
+        await noteSurfaceTrack()
         for _ in 0..<256 {
             guard let now = await latestNumber("/3/track#").map({ Int($0) }) else { return false }
             if now == origin { return proved }
@@ -1585,24 +1583,47 @@ actor OSCChannel: Channel {
         return opened == 0 ? true : await watch.closeOpened()
     }
 
-    /// The surface's track number coming back is not yet the Arrange selection: Logic 13 carries a
-    /// surface track step over to the Arrange headers seconds later (LB-44: after a walk-back to
-    /// track 3 the headers still showed track 4 selected for 1-4 s, then track 3). A restore is
-    /// reported only once the headers show the selection the operation started from.
+    /// The surface's track number coming back is not yet the Arrange selection: Logic 13 replays
+    /// the surface's track steps on the Arrange headers seconds later, one by one (LB-44: after
+    /// a get with steps 3→4→3→4→3 the headers showed 4, 3, 4, 3 about 2.5 s behind each step;
+    /// run20/run21). A header read equal to the start proves nothing while steps are still being
+    /// replayed, so a restore is reported only once the headers have replayed this operation's
+    /// whole step history and rest on the selection it started from.
     private func arrangeSelectionRestored() async -> Bool {
         guard host.selectedTracks != nil else { return true }
         guard let before = arrangeSelectionBefore else { return false }
-        return await arrangeSelectionShows(before)
-    }
-
-    /// The Arrange headers show `selection` within the settle bound (true without a header read).
-    private func arrangeSelectionShows(_ selection: [Int]) async -> Bool {
-        guard let read = host.selectedTracks else { return true }
+        await noteSurfaceTrack()
+        let expected = surfaceTrackHistory.count > 1 ? surfaceTrackHistory.map { [$0] } : [before]
         let deadline = Date().addingTimeInterval(Double(host.arrangeSelectionSettleMs) / 1_000)
         while true {
-            if await read() == selection { return true }
+            await sampleArrange()
+            if arrangeSamples.last == before, arrangeSamples.count >= expected.count,
+               Array(arrangeSamples.suffix(expected.count)) == expected { return true }
             guard Date() < deadline else { return false }
-            await link.pause(milliseconds: 100)
+            await link.pause(milliseconds: 50)
+        }
+    }
+
+    private func noteSurfaceTrack() async {
+        guard let number = await latestNumber("/3/track#").map({ Int($0) }), number > 0,
+              surfaceTrackHistory.last != number - 1 else { return }
+        surfaceTrackHistory.append(number - 1)
+    }
+
+    private func sampleArrange() async {
+        guard let read = host.selectedTracks, let now = await read(), arrangeSamples.last != now else { return }
+        arrangeSamples.append(now)
+    }
+
+    /// Reads the Arrange headers every 50 ms while the operation runs, so no replayed step is missed.
+    private func startArrangeSampler() {
+        arrangeSamples = []
+        guard host.selectedTracks != nil else { return }
+        arrangeSampler = Task { [weak self] in
+            while !Task.isCancelled {
+                await self?.sampleArrange()
+                try? await Task.sleep(nanoseconds: 50_000_000)
+            }
         }
     }
 

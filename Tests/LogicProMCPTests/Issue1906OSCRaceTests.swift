@@ -91,6 +91,9 @@ actor DelayedLogicSurface: OSCSurfaceLink {
     func setAutomation(_ norm: Double?) { automationNorm = norm }
     func headerNames() -> [Int: String] { Dictionary(uniqueKeysWithValues: tracks.enumerated().map { ($0, $1) }) }
     func selectedTrack() -> Int { selected }
+    /// Every track the surface selection rested on, starting with the first.
+    private(set) lazy var selectionHistory: [Int] = [selected]
+    private func noteSelection() { if selectionHistory.last != selected { selectionHistory.append(selected) } }
     func currentPage() -> Int { page }
     func currentParameterPage() -> Int { parameterPage }
     func norm(of track: Int) -> Double { eqNorm[track] }
@@ -177,8 +180,8 @@ actor DelayedLogicSurface: OSCSurfaceLink {
         sent.append(address)
         switch address {
         case "/2", "/3", "/4": page = Int(address.dropFirst()) ?? page
-        case "/3/track+", "/4/track+": selected = min(tracks.count - 1, selected + 1)
-        case "/3/track-", "/4/track-": selected = max(0, selected - 1)
+        case "/3/track+", "/4/track+": selected = min(tracks.count - 1, selected + 1); noteSelection()
+        case "/3/track-", "/4/track-": selected = max(0, selected - 1); noteSelection()
         case "/3/page+": parameterPage = min(parameterPages.count - 1, parameterPage + 1)
         case "/3/page-": parameterPage = max(0, parameterPage - 1)
         case "/4/lofrq":
