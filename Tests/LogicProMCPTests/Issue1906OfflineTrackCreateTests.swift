@@ -445,11 +445,13 @@ struct Issue1906OfflineTrackCreateTests {
 
     @Test("add and stack refusals: no free strip, no free Sub, inside a stack, cross-parent, last row; nothing written")
     func addRefusals() throws {
+        // no used Audio strip free: Logic's fresh channel goes in after the last Audio strip
         var noStub = try LogicProjectData(bytes: Self.addProjectBytes(freeAudio: false))
-        let a = noStub
-        let v412_0 = try #require(Self.reason { try noStub.createTrack(.audio, after: "Audio 1", name: "X") }?.contains("free Audio strip"))
-        #expect(v412_0)
-        #expect(noStub == a)
+        let audioBefore = noStub.routedChannels().filter { $0.label.hasPrefix("Audio ") }.count
+        try noStub.createTrack(.audio, after: "Audio 1", name: "X")
+        let added = try #require(noStub.arrangeRows(try noStub.arrangeRun()).first { $0.name == "X" })
+        #expect(added.label == "Audio \(audioBefore + 1)")
+        #expect(noStub.routedChannels().filter { $0.label.hasPrefix("Audio ") }.count == audioBefore + 1)
         var noSub = try LogicProjectData(bytes: Self.addProjectBytes(freeSub: false))
         let b = noSub
         let v416_0 = try #require(Self.reason { try noSub.createTrackStack(name: "S", members: ["Audio 1"]) }?.contains("free Sub strip"))
@@ -474,34 +476,36 @@ struct Issue1906OfflineTrackCreateTests {
     @Test("on a Logic 13 save, a reorder matches logicxkit's move_track byte for byte",
           .enabled(if: Edit.fixture != nil && Edit.oracleSource != nil))
     func oracle() throws {
-        let bundle = URL(fileURLWithPath: try #require(Edit.fixture))
-        let original = try OfflineProjectEditor.load(bundle)
-        let rows = original.arrangeRows(try original.arrangeRun())
-        let stacks = Set(LogicProjectData.trackStacks(rows).map(\.objectID))
-        // The first two top-level track rows that are no stack header, with a channel label each.
-        let plain = rows.dropLast().filter { $0.depth == 0 && $0.label != nil && !stacks.contains($0.objectID) }
-        try #require(plain.count >= 2)
-        let first = plain[0], second = plain[1]
-        var ours = original
-        try ours.moveTrack(try #require(second.label), before: try #require(first.label))
+        try Issue1906OfflineTracksEditTests.eachFixture {
+            let bundle = URL(fileURLWithPath: try #require(Edit.fixture))
+            let original = try OfflineProjectEditor.load(bundle)
+            let rows = original.arrangeRows(try original.arrangeRun())
+            let stacks = Set(LogicProjectData.trackStacks(rows).map(\.objectID))
+            // The first two top-level track rows that are no stack header, with a channel label each.
+            let plain = rows.dropLast().filter { $0.depth == 0 && $0.label != nil && !stacks.contains($0.objectID) }
+            try #require(plain.count >= 2)
+            let first = plain[0], second = plain[1]
+            var ours = original
+            try ours.moveTrack(try #require(second.label), before: try #require(first.label))
 
-        let dir = try Issue1906OfflineEditorTests.tempDir()
-        let input = dir.appendingPathComponent("in"), output = dir.appendingPathComponent("out")
-        try Data(original.bytes).write(to: input)
-        let script = """
-        import sys
-        from logicxkit.logic.services.arrange.reorder import move_track
-        d = open(sys.argv[1], 'rb').read()
-        d = move_track(d, int(sys.argv[3]), before=int(sys.argv[4]))
-        open(sys.argv[2], 'wb').write(d)
-        """
-        let p = Process()
-        p.executableURL = URL(fileURLWithPath: try #require(Edit.oracleSource))
-        p.arguments = ["-I", "-c", script, input.path, output.path, "\(second.objectID)", "\(first.objectID)"]
-        try p.run()
-        p.waitUntilExit()
-        try #require(p.terminationStatus == 0)
-        #expect([UInt8](try Data(contentsOf: output)) == ours.bytes)
+            let dir = try Issue1906OfflineEditorTests.tempDir()
+            let input = dir.appendingPathComponent("in"), output = dir.appendingPathComponent("out")
+            try Data(original.bytes).write(to: input)
+            let script = """
+            import sys
+            from logicxkit.logic.services.arrange.reorder import move_track
+            d = open(sys.argv[1], 'rb').read()
+            d = move_track(d, int(sys.argv[3]), before=int(sys.argv[4]))
+            open(sys.argv[2], 'wb').write(d)
+            """
+            let p = Process()
+            p.executableURL = URL(fileURLWithPath: try #require(Edit.oracleSource))
+            p.arguments = ["-I", "-c", script, input.path, output.path, "\(second.objectID)", "\(first.objectID)"]
+            try p.run()
+            p.waitUntilExit()
+            try #require(p.terminationStatus == 0)
+            #expect([UInt8](try Data(contentsOf: output)) == ours.bytes)
+        }
     }
 
     /// Runs `script` under the oracle Python with `args`; the written project's bytes.
@@ -556,73 +560,77 @@ struct Issue1906OfflineTrackCreateTests {
     @Test("on a Logic 13 save, audio and instrument adds and a duplicate match logicxkit's add_track but for minted UUIDs",
           .enabled(if: Edit.fixture != nil && Edit.oracleSource != nil))
     func oracleAdd() throws {
-        let bundle = URL(fileURLWithPath: try #require(Edit.fixture))
-        let original = try OfflineProjectEditor.load(bundle)
-        let rows = original.arrangeRows(try original.arrangeRun())
-        let stacks = Set(LogicProjectData.trackStacks(rows).map(\.objectID))
-        let anchor = try #require(rows.dropLast().first { $0.depth == 0 && $0.label != nil && !stacks.contains($0.objectID) })
-        var ours = original
-        try ours.createTrack(.audio, after: try #require(anchor.label), name: "Vox")
-        let newID = try #require(ours.arrangeRows(try ours.arrangeRun()).first { $0.name == "Vox" }).objectID
-        let script = """
-        import sys
-        \(Self.metaArgument)
-        from logicxkit.logic.services.arrange.addtrack import add_track
-        from logicxkit.logic.services.arrange.environment import object_record
-        from logicxkit.logic.services.stream.stream import project_records
-        d = open(sys.argv[1], 'rb').read()
-        pattern = object_record(project_records(d), int(sys.argv[6])) if sys.argv[6] != '0' else None
-        d, _ = add_track(d, name=sys.argv[5], after=int(sys.argv[4]), kind=sys.argv[7], track_count=count, pattern_object=pattern)
-        open(sys.argv[2], 'wb').write(d)
-        """
-        let theirs = try Self.logicxkit(script, original.bytes, [bundle.path, "\(anchor.objectID)", "Vox", "0", "audio"])
-        #expect(Self.sameButMinted(ours, theirs, newObject: newID))
+        try Issue1906OfflineTracksEditTests.eachFixture {
+            let bundle = URL(fileURLWithPath: try #require(Edit.fixture))
+            let original = try OfflineProjectEditor.load(bundle)
+            let rows = original.arrangeRows(try original.arrangeRun())
+            let stacks = Set(LogicProjectData.trackStacks(rows).map(\.objectID))
+            let anchor = try #require(rows.dropLast().first { $0.depth == 0 && $0.label != nil && !stacks.contains($0.objectID) })
+            var ours = original
+            try ours.createTrack(.audio, after: try #require(anchor.label), name: "Vox")
+            let newID = try #require(ours.arrangeRows(try ours.arrangeRun()).first { $0.name == "Vox" }).objectID
+            let script = """
+            import sys
+            \(Self.metaArgument)
+            from logicxkit.logic.services.arrange.addtrack import add_track
+            from logicxkit.logic.services.arrange.environment import object_record
+            from logicxkit.logic.services.stream.stream import project_records
+            d = open(sys.argv[1], 'rb').read()
+            pattern = object_record(project_records(d), int(sys.argv[6])) if sys.argv[6] != '0' else None
+            d, _ = add_track(d, name=sys.argv[5], after=int(sys.argv[4]), kind=sys.argv[7], track_count=count, pattern_object=pattern)
+            open(sys.argv[2], 'wb').write(d)
+            """
+            let theirs = try Self.logicxkit(script, original.bytes, [bundle.path, "\(anchor.objectID)", "Vox", "0", "audio"])
+            #expect(Self.sameButMinted(ours, theirs, newObject: newID))
 
-        // the duplicate of an audio track at the top level, if the save has one
-        if let source = rows.dropLast().first(where: { $0.depth == 0 && ($0.label ?? "").hasPrefix("Audio ") && !stacks.contains($0.objectID) }),
-           let label = source.label {
-            var dup = original
-            try dup.duplicateTrack(label, name: "Copy")
-            let dupID = try #require(dup.arrangeRows(try dup.arrangeRun()).first { $0.name == "Copy" }).objectID
-            let theirDup = try Self.logicxkit(script, original.bytes, [bundle.path, "\(source.objectID)", "Copy", "\(source.objectID)", "audio"])
-            #expect(Self.sameButMinted(dup, theirDup, newObject: dupID))
-        }
+            // the duplicate of an audio track at the top level, if the save has one
+            if let source = rows.dropLast().first(where: { $0.depth == 0 && ($0.label ?? "").hasPrefix("Audio ") && !stacks.contains($0.objectID) }),
+               let label = source.label {
+                var dup = original
+                try dup.duplicateTrack(label, name: "Copy")
+                let dupID = try #require(dup.arrangeRows(try dup.arrangeRun()).first { $0.name == "Copy" }).objectID
+                let theirDup = try Self.logicxkit(script, original.bytes, [bundle.path, "\(source.objectID)", "Copy", "\(source.objectID)", "audio"])
+                #expect(Self.sameButMinted(dup, theirDup, newObject: dupID))
+            }
 
-        // an instrument track, if the save has one to clone
-        if original.trackPattern(.softwareInstrument) != nil {
-            var inst = original
-            try inst.createTrack(.softwareInstrument, after: try #require(anchor.label), name: "Keys")
-            let keys = try #require(inst.arrangeRows(try inst.arrangeRun()).first { $0.name == "Keys" })
-            let owner = try inst.routedChannel(try #require(keys.label)).owner
-            let theirInst = try Self.logicxkit(script, original.bytes, [bundle.path, "\(anchor.objectID)", "Keys", "0", "instrument"])
-            #expect(Self.sameButMinted(inst, theirInst, newObject: keys.objectID, newOwner: owner))
+            // an instrument track, if the save has one to clone
+            if original.trackPattern(.softwareInstrument) != nil {
+                var inst = original
+                try inst.createTrack(.softwareInstrument, after: try #require(anchor.label), name: "Keys")
+                let keys = try #require(inst.arrangeRows(try inst.arrangeRun()).first { $0.name == "Keys" })
+                let owner = try inst.routedChannel(try #require(keys.label)).owner
+                let theirInst = try Self.logicxkit(script, original.bytes, [bundle.path, "\(anchor.objectID)", "Keys", "0", "instrument"])
+                #expect(Self.sameButMinted(inst, theirInst, newObject: keys.objectID, newOwner: owner))
+            }
         }
     }
 
     @Test("on a Logic 13 save with a free Sub strip, a folder stack matches logicxkit's create_stack but for minted UUIDs",
           .enabled(if: Edit.fixture != nil && Edit.oracleSource != nil))
     func oracleStack() throws {
-        let bundle = URL(fileURLWithPath: try #require(Edit.fixture))
-        let original = try OfflineProjectEditor.load(bundle)
-        let rows = original.arrangeRows(try original.arrangeRun())
-        let stacks = Set(LogicProjectData.trackStacks(rows).map(\.objectID))
-        let member = try #require(rows.dropLast().first { $0.depth == 0 && $0.label != nil && !stacks.contains($0.objectID) })
-        var ours = original
-        do {
-            try ours.createTrackStack(name: "Folder", members: [try #require(member.label)])
-        } catch Failure.outOfRange(let why) where why.contains("free Sub strip") {
-            return     // logicxkit would insert a Sub strip here; that path is not ported
+        try Issue1906OfflineTracksEditTests.eachFixture {
+            let bundle = URL(fileURLWithPath: try #require(Edit.fixture))
+            let original = try OfflineProjectEditor.load(bundle)
+            let rows = original.arrangeRows(try original.arrangeRun())
+            let stacks = Set(LogicProjectData.trackStacks(rows).map(\.objectID))
+            let member = try #require(rows.dropLast().first { $0.depth == 0 && $0.label != nil && !stacks.contains($0.objectID) })
+            var ours = original
+            do {
+                try ours.createTrackStack(name: "Folder", members: [try #require(member.label)])
+            } catch Failure.outOfRange(let why) where why.contains("free Sub strip") {
+                return     // logicxkit would insert a Sub strip here; that path is not ported
+            }
+            let newID = try #require(ours.arrangeRows(try ours.arrangeRun()).first { $0.name == "Folder" }).objectID
+            let script = """
+            import sys
+            \(Self.metaArgument)
+            from logicxkit.logic.services.arrange.stack_create import create_stack
+            d = open(sys.argv[1], 'rb').read()
+            d, _ = create_stack(d, name='Folder', members=[int(sys.argv[4])], track_count=count)
+            open(sys.argv[2], 'wb').write(d)
+            """
+            let theirs = try Self.logicxkit(script, original.bytes, [bundle.path, "\(member.objectID)"])
+            #expect(Self.sameButMinted(ours, theirs, newObject: newID))
         }
-        let newID = try #require(ours.arrangeRows(try ours.arrangeRun()).first { $0.name == "Folder" }).objectID
-        let script = """
-        import sys
-        \(Self.metaArgument)
-        from logicxkit.logic.services.arrange.stack_create import create_stack
-        d = open(sys.argv[1], 'rb').read()
-        d, _ = create_stack(d, name='Folder', members=[int(sys.argv[4])], track_count=count)
-        open(sys.argv[2], 'wb').write(d)
-        """
-        let theirs = try Self.logicxkit(script, original.bytes, [bundle.path, "\(member.objectID)"])
-        #expect(Self.sameButMinted(ours, theirs, newObject: newID))
     }
 }

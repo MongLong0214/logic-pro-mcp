@@ -25,8 +25,8 @@ if [ -z "$NOT_RUN" ] || [ ! -f "$NOT_RUN" ]; then
 fi
 HELPER="$(cd "$(dirname "$0")" && pwd -P)/ci-test-shard-manifest.py"
 
-# The #1906 oracle tests compare the offline editor with logicxkit on a Logic 13 save kept on this Mac.
-export LPM_LOGIC13_FIXTURE="${LPM_LOGIC13_FIXTURE:-$HOME/worktrees/lpm-1906p3-work/live/T1.logicx}"
+# The #1906 oracle tests compare the offline editor with logicxkit on every Logic 13 save in this directory.
+export LPM_LOGIC13_FIXTURE="${LPM_LOGIC13_FIXTURE:-$HOME/.hermes/cache/logic-cto/fixtures/logic13}"
 export LPM_LOGICXKIT_PYTHON="${LPM_LOGICXKIT_PYTHON:-$HOME/worktrees/research-1906/venv/bin/python}"
 
 filter="$(python3 "$HELPER" host-filter --not-run "$NOT_RUN")"

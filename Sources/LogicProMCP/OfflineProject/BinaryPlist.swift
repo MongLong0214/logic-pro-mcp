@@ -94,9 +94,10 @@ struct BinaryPlist {
             case 0x09: node = .bool(true)
             case 0x0F: node = .data([])
             case 0x22:
-                node = .real(Double(Float(bitPattern: UInt32(try BinaryPlist.be(try take(4), 0, 4)))))
-            case 0x23: node = .real(Double(bitPattern: UInt64(try BinaryPlist.be(try take(8), 0, 8))))
-            case 0x33: node = .date(Double(bitPattern: UInt64(try BinaryPlist.be(try take(8), 0, 8))))
+                node = .real(Double(Float(bitPattern: UInt32(BinaryPlist.bits(try take(4))))))
+            // A negative real or date has its sign bit set: the bits are unsigned, never a bounded Int.
+            case 0x23: node = .real(Double(bitPattern: BinaryPlist.bits(try take(8))))
+            case 0x33: node = .date(Double(bitPattern: BinaryPlist.bits(try take(8))))
             default:
                 switch high {
                 case 0x10:
@@ -159,6 +160,8 @@ struct BinaryPlist {
             return id
         }
     }
+
+    static func bits(_ b: [UInt8]) -> UInt64 { b.reduce(0) { $0 << 8 | UInt64($1) } }
 
     static func be(_ b: [UInt8], _ at: Int, _ n: Int) throws -> Int {
         guard at >= 0, n > 0, at + n <= b.count else { throw Malformed() }
