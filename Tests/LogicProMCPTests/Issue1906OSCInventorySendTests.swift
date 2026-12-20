@@ -471,6 +471,28 @@ struct Issue1906OSCSetupFrontmostTests {
         #expect(workspace.activations.isEmpty)
     }
 
+    @Test("an app the user switched to during the setup keeps the focus")
+    func userSwitchedAppIsNotActivatedAway() async throws {
+        let gate = ConnectGate(alertShown: true), workspace = FakeWorkspace(front: finder)
+        _ = gate.press()
+        let fake = FakeSendSurface(tracks: ["Bass"], selected: 0, inserts: [[]], gate: gate)
+        // Finder is in front when the setup starts; the user switches to Safari before Logic answers.
+        final class Reads: @unchecked Sendable { var count = 0 }
+        let reads = Reads(), safari = OSCChannel.FrontmostApp(pid: 900, bundleID: "com.apple.Safari", name: "Safari")
+        let channel = OSCChannel(link: fake, host: OSCChannel.Host(
+            enabled: { true }, trackNames: { await fake.headerNames() }, boundStrip: { nil }, frontDocumentPath: { nil },
+            enable: {}, pageSettleMs: 0, echoTimeoutMs: 40, pressConnectAlert: { gate.press() },
+            frontmostApp: { reads.count += 1; return reads.count == 1 ? finder : safari },
+            activateApp: { pid in workspace.activate(pid, as: finder) }
+        ))
+        let outcome = await channel.setUp(timeoutMs: 2_000)
+        guard case .connected(_, _, _, let frontmost?) = outcome else {
+            Issue.record("expected connected with a frontmost report, got \(outcome)"); return
+        }
+        #expect(!frontmost.restoreAttempted)
+        #expect(workspace.activations.isEmpty)
+    }
+
     @Test("an activation that does not take is State B with both apps named")
     func failedRestoreIsStateB() async throws {
         let gate = ConnectGate(alertShown: true), workspace = FakeWorkspace(front: finder, activationTakes: false)

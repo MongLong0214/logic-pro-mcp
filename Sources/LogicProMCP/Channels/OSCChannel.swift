@@ -328,6 +328,11 @@ actor OSCChannel: Channel {
         guard now?.pid != before.pid else {
             return FrontmostRestore(before: before, after: now, restoreAttempted: false, restored: true)
         }
+        // Only Logic (raised by its connect alert) is taken out of the front. Any other app in front
+        // now is one the user switched to during the setup, and it keeps the focus.
+        guard let bundle = now?.bundleID, LogicProTarget.knownVariants.contains(where: { $0.bundleID == bundle }) else {
+            return FrontmostRestore(before: before, after: now, restoreAttempted: false, restored: false)
+        }
         if host.activateApp(before.pid) {
             for _ in 0..<20 {
                 await link.pause(milliseconds: 50)

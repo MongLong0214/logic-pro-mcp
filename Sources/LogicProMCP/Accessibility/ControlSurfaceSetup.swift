@@ -663,7 +663,9 @@ enum ControlSurfaceSetup {
                     && AXLocalePolicy.oscConnectAlertButton.matches(AXHelpers.getTitle($0, runtime: runtime.ax))
             }
             guard buttons.count == 1, let connect = buttons.first else { return false }
-            _ = AXHelpers.performAction(connect, kAXPressAction as String, runtime: runtime.ax)
+            // Only a press the alert accepted can have answered it; an alert that closed after a
+            // failed press was answered by someone else (or Don't Connect), not by this setup.
+            guard AXHelpers.performAction(connect, kAXPressAction as String, runtime: runtime.ax) else { return false }
             for _ in 0..<10 {
                 runtime.sleep(0.2)
                 if !windows(runtime: runtime).contains(where: { isOwnOSCConnectAlert(texts: texts($0)) }) { return true }
