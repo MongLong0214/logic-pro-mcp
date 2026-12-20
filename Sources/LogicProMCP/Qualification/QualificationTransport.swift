@@ -871,6 +871,13 @@ struct QualificationOperationResult: Equatable, Sendable {
             guard error == "invalid_params" else { return nil }
             guard hint == "recommend_eq requires non-empty string 'path'" else { return nil }
             return "requires non-empty string 'path'"
+        case .projectOfflineRead:
+            // #1910: offline_read reads a Logic-saved project file the caller names. The live gate
+            // has no host-independent .logicx to hand it, so a missing path is an unmet operation
+            // precondition, counted apart from passes. Its read is covered by the offline editor tests.
+            guard error == "invalid_params" else { return nil }
+            guard hint == "offline_read requires an absolute .logicx project path" else { return nil }
+            return "requires an absolute .logicx project path"
         case .systemClearTraces:
             guard error == "invalid_params" else { return nil }
             guard hint == "clear_traces requires 'confirmed:true' because it destroys in-process diagnostic evidence"

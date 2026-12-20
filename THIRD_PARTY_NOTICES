@@ -7,6 +7,10 @@ https://github.com/phierceweb/logicxkit (revision 6713ad3)
 
 Parts of Sources/LogicProMCP/OfflineProject/ (files marked "Ported from logicxkit") are ported
 from logicxkit and modified. logicxkit is licensed under the Apache License, Version 2.0.
+Files containing ported code carry a header naming their logicxkit sources, including:
+
+  Sources/LogicProMCP/OfflineProject/OfflineProjectEditor+Regions.swift
+  Scripts/logicxkit-oracle.py (development-only test oracle that calls logicxkit)
 
 NOTICE
 ------
