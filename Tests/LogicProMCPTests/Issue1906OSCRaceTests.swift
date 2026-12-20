@@ -173,7 +173,7 @@ actor DelayedLogicSurface: OSCSurfaceLink {
         default:
             if address.hasPrefix("/3/mInsertEdit/"), let row = Int(address.split(separator: "/")[2]),
                (1...12).contains(row), !inserts[selected][12 - row].isEmpty {
-                // Logic 13 ignores /2/slot±; the page-3 edit grid (reversed rows) moves focus (LB-40).
+                // Logic 13 ignores /2/slot±; the page-3 edit grid (reversed rows) moves focus (LB-41).
                 if focused != 12 - row { parameterPage = 0 }
                 focused = 12 - row
             } else if address.hasPrefix("/3/insertbypass/"), let column = Int(address.split(separator: "/")[2]) {
@@ -320,7 +320,7 @@ struct Issue1906OSCRaceTests {
         #expect(threshold == "70")
     }
 
-    @Test("LB-40: a plug-in on insert 1 is focused through the page-3 edit grid, never /2/slot±")
+    @Test("LB-41: a plug-in on insert 1 is focused through the page-3 edit grid, never /2/slot±")
     func pluginOnSecondInsertIsFocused() async {
         let fake = DelayedLogicSurface(tracks: ["Bass", "Keys"], selected: 0,
                                        inserts: [["Channel EQ", "Compressor"], ["Channel EQ", "Compressor"]],

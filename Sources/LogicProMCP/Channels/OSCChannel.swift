@@ -1558,7 +1558,7 @@ actor OSCChannel: Channel {
     }
 
     /// The plug-in's name without the bypass mark and without the channel-format suffix Logic 13
-    /// appends in `/3/pluginname` ("Compressor (s/s)", LB-40); `insertnameN` carries neither.
+    /// appends in `/3/pluginname` ("Compressor (s/s)", LB-41); `insertnameN` carries neither.
     static func unbypassedName(_ name: String) -> String {
         let bare = name.hasPrefix("*") ? String(name.dropFirst()) : name
         guard let range = bare.range(of: #"\s*\((m|s)(\s*(/|->|→)\s*(m|s))?\)$"#, options: .regularExpression)
