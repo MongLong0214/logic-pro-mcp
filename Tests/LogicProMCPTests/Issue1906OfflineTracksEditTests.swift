@@ -263,12 +263,13 @@ struct Issue1906OfflineTracksEditTests {
         let dir = try Base.tempDir()
         let input = dir.appendingPathComponent("in"), output = dir.appendingPathComponent("out")
         try Data(original.bytes).write(to: input)
+        // Escaped: Process hands argv over in the file-system representation, which decomposes Hangul.
         let script = """
         import sys
         from logicxkit.logic.services.arrange.environment import rename_track, set_colour
         from logicxkit.logic.services.mixer.routing import set_output
         d = open(sys.argv[1], 'rb').read()
-        d = rename_track(d, int(sys.argv[3]), 'Oracle 리드')
+        d = rename_track(d, int(sys.argv[3]), 'Oracle \\uB9AC\\uB4DC')
         d = set_colour(d, int(sys.argv[3]), 64)
         d = set_output(d, int(sys.argv[4]), int(sys.argv[5]))
         open(sys.argv[2], 'wb').write(d)
