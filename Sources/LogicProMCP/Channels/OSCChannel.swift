@@ -84,6 +84,10 @@ actor OSCChannel: Channel {
         var selectedTracks: (@Sendable () async -> [Int]?)? = nil
         /// How long Logic may take to carry a surface track step over to the Arrange selection.
         var arrangeSelectionSettleMs: Int = 0
+        /// Starts watching Logic's plug-in editor windows; nil hook: windows are not checked.
+        var watchEditorWindows: (@Sendable () async -> (any OSCEditorWindowWatch)?)? = nil
+        /// How long Logic may take to open the editor after an insert focus press.
+        var editorOpenMs: Int = 0
 
         static let enableMarker: URL = FileManager.default
             .urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
@@ -147,7 +151,9 @@ actor OSCChannel: Channel {
             logicInstances: OSCChannel.runningLogicInstances,
             echoMaxAgeMs: 5_000,
             selectedTracks: { AXLogicProElements.selectedTrackIndices() },
-            arrangeSelectionSettleMs: 8_000
+            arrangeSelectionSettleMs: 8_000,
+            watchEditorWindows: { AXEditorWindowWatch() },
+            editorOpenMs: 1_500
         )
     }
 
@@ -206,6 +212,11 @@ actor OSCChannel: Channel {
     /// The Arrange selection a walk-back must reach: the header of the surface's track when the
     /// operation started (Logic's last word on where it is), else the headers read then.
     private var arrangeSelectionBefore: [Int]?
+    /// Editor windows open when the operation started (nil: not watched or unreadable).
+    private var editorWatch: (any OSCEditorWindowWatch)?
+    private var editorWatchFailed = false
+    /// An insert focus press moved focus in this operation: Logic may be opening an editor.
+    private var focusPressed = false
 
     init(link: any OSCSurfaceLink = UDPOSCSurface(), host: Host = .production) {
         self.link = link
@@ -250,6 +261,13 @@ actor OSCChannel: Channel {
         } else {
             arrangeSelectionBefore = await host.selectedTracks?()
         }
+        focusPressed = false
+        editorWatch = nil
+        editorWatchFailed = false
+        if let watch = host.watchEditorWindows {
+            editorWatch = await watch()
+            editorWatchFailed = editorWatch == nil
+        }
         let result: ChannelResult
         var readOnly = false
         switch operation {
@@ -263,29 +281,34 @@ actor OSCChannel: Channel {
         case "mixer.set_send_level_verified": result = await setSendLevel(params)
         default: return refuse(operation, "OSC does not carry \(operation)")
         }
-        if readOnly, result.isSuccess, !undo.isEmpty || navigationUnproved || originTrackNumber != nil {
+        let editorClosed = await closeOpenedEditors()
+        if result.isSuccess, !readOnly {
+            return .success(Self.merging(["editor_window_restored": editorClosed], into: result.message))
+        }
+        if readOnly, result.isSuccess, !undo.isEmpty || navigationUnproved || originTrackNumber != nil || !editorClosed {
             // A read hands Logic back as it found it even when it succeeds.
-            guard await walkBack(), !navigationUnproved, await arrangeSelectionRestored() else {
+            guard await walkBack(), !navigationUnproved, await arrangeSelectionRestored(), editorClosed else {
                 return .error(HonestContract.encodeStateC(error: .readbackUnavailable,
                     hint: "the read succeeded but the surface's selection, plug-in focus or page could not be proved restored",
                     extras: ["operation": operation, "channel": ChannelID.osc.rawValue, "navigation_restored": false,
-                             "fallback_unsafe": true, "write_attempted": false]))
+                             "editor_window_restored": editorClosed, "fallback_unsafe": true, "write_attempted": false]))
             }
-            return .success(Self.merging(["navigation_restored": true], into: result.message))
+            return .success(Self.merging(["navigation_restored": true, "editor_window_restored": true], into: result.message))
         }
-        guard !result.isSuccess, !undo.isEmpty || navigationUnproved || originTrackNumber != nil else { return result }
+        guard !result.isSuccess, !undo.isEmpty || navigationUnproved || originTrackNumber != nil || !editorClosed
+        else { return result }
         // Anything but success hands Logic back as it was found: selection, plug-in focus and
         // parameter page. The report says whether that was proved.
-        var restored = await walkBack() && !navigationUnproved
+        var restored = await walkBack() && !navigationUnproved && editorClosed
         if restored { restored = await arrangeSelectionRestored() }
         guard restored else {
             // Logic may be left on another track, plug-in or page: nothing else may act on it.
             return .error(HonestContract.encodeStateC(error: .readbackUnavailable,
                 hint: "The surface's selection, plug-in focus or page could not be proved restored after: \(result.message)",
                 extras: ["operation": operation, "channel": ChannelID.osc.rawValue, "navigation_restored": false,
-                         "fallback_unsafe": true, "write_attempted": !readOnly]))
+                         "editor_window_restored": editorClosed, "fallback_unsafe": true, "write_attempted": !readOnly]))
         }
-        return .error(Self.merging(["navigation_restored": true], into: result.message))
+        return .error(Self.merging(["navigation_restored": true, "editor_window_restored": true], into: result.message))
     }
 
     // MARK: - Setup
@@ -1000,6 +1023,7 @@ actor OSCChannel: Channel {
         let before = await link.sequence()
         if let mark = await press(Self.insertEditAddress(insert), onPage: 3, waitingFor: "/3/pluginname", readOnPage: 3) {
             focusMark = mark
+            focusPressed = true
             guard let name = await latestText("/3/pluginname"), await isFresh("/3/pluginname", since: mark) else { return false }
             return target.matches(surfaceName: name)
         }
@@ -1532,6 +1556,20 @@ actor OSCChannel: Channel {
                               readOnPage: 3, mustMove: true) != nil else { return false }
         }
         return false
+    }
+
+    /// Closes the editor windows this operation's insert focus press made Logic open (LB-45).
+    /// After a press, waits up to `editorOpenMs` for Logic to open it: the window lands after the
+    /// surface's echo. True when no window this operation opened is left.
+    private func closeOpenedEditors() async -> Bool {
+        guard host.watchEditorWindows != nil else { return true }
+        guard let watch = editorWatch, !editorWatchFailed else { return false }
+        if focusPressed {
+            let deadline = Date().addingTimeInterval(Double(host.editorOpenMs) / 1_000)
+            while (await watch.opened() ?? 0) == 0, Date() < deadline { await link.pause(milliseconds: 50) }
+        }
+        guard let opened = await watch.opened() else { return false }
+        return opened == 0 ? true : await watch.closeOpened()
     }
 
     /// The surface's track number coming back is not yet the Arrange selection: Logic 13 carries a
