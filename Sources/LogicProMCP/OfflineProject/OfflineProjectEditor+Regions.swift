@@ -508,14 +508,14 @@ extension LogicProjectData {
 
     // MARK: - Region duplicate (logicxkit midi_edit.copy_region / region_edit.split_region)
 
-    enum Registry {
+    enum RegionRegistry {
         static let tag = "gnoS", slotType = 0x17, listIDs = [4, 8], uuidStride = 24, timeStride = 16, maxID = 4096
         static let firstSlot = 20, slotStep = 4, maxSeqID = 512, seqIDAt = 8, fadesAt = 72, selectedAt = 15
         static let editedBit: UInt8 = 0x01
     }
 
     private func isEntryWord(_ p: [UInt8], _ at: Int, _ kind: Int) -> Bool {
-        at >= 0 && at + 8 <= p.count && Self.u32(p, at) == kind && Self.u32(p, at + 4) < Registry.maxID
+        at >= 0 && at + 8 <= p.count && Self.u32(p, at) == kind && Self.u32(p, at + 4) < RegionRegistry.maxID
     }
 
     /// Offsets of the longest chain (two or more) of `kind` entries exactly `stride` apart.
@@ -536,32 +536,10 @@ extension LogicProjectData {
         return best
     }
 
-    /// A version-1 UUID (time-based, as Logic mints), random clock sequence and multicast node.
-    static func freshUUID(now: Date = Date()) -> [UInt8] {
-        let t = UInt64((now.timeIntervalSince1970 + 12_219_292_800) * 10_000_000)
-        let low = UInt32(t & 0xFFFF_FFFF), mid = UInt16((t >> 32) & 0xFFFF), hi = UInt16((t >> 48) & 0x0FFF) | 0x1000
-        let clock = UInt16.random(in: 0...0x3FFF) | 0x8000
-        let node = UInt64.random(in: 0...0xFFFF_FFFF_FFFF) | (1 << 40)
-        var b: [UInt8] = []
-        b += [24, 16, 8, 0].map { UInt8((low >> $0) & 0xFF) }
-        b += [UInt8(mid >> 8), UInt8(mid & 0xFF), UInt8(hi >> 8), UInt8(hi & 0xFF), UInt8(clock >> 8), UInt8(clock & 0xFF)]
-        b += [40, 32, 24, 16, 8, 0].map { UInt8((node >> UInt64($0)) & 0xFF) }
-        return b
-    }
-
-    /// The UUID's 60-bit timestamp as the 16-byte registry entries keep it.
-    static func timeFields(_ u: [UInt8]) -> [UInt8] {
-        let low = (0..<4).reduce(0) { $0 << 8 | Int(u[$1]) }, mid = Int(u[4]) << 8 | Int(u[5]), hi = (Int(u[6]) << 8 | Int(u[7])) & 0x0FFF
-        var out = [UInt8](repeating: 0, count: 8)
-        put32(&out, 0, low)
-        out[4] = UInt8(mid & 0xFF); out[5] = UInt8(mid >> 8); out[6] = UInt8(hi & 0xFF); out[7] = UInt8(hi >> 8)
-        return out
-    }
-
     private static func slotValue(_ slot: Int, _ uuid: [UInt8], _ stride: Int) -> [UInt8] {
         var head = [UInt8](repeating: 0, count: 8)
-        put32(&head, 0, Registry.slotType); put32(&head, 4, slot)
-        return head + (stride == Registry.uuidStride ? uuid : timeFields(uuid))
+        put32(&head, 0, RegionRegistry.slotType); put32(&head, 4, slot)
+        return head + (stride == RegionRegistry.uuidStride ? uuid : timeFields(uuid))
     }
 
     /// The song record with a slot pair registered for a new region sequence, as Logic adds one
@@ -570,8 +548,8 @@ extension LogicProjectData {
     /// flat lists re-stamped.
     func registeringSlot(_ payload: [UInt8], slot: Int, uuid: [UInt8] = LogicProjectData.freshUUID()) throws -> [UInt8] {
         var g = payload
-        for width in [Registry.uuidStride, Registry.timeStride] {
-            let run = registryRun(g, kind: Registry.slotType, stride: width)
+        for width in [RegionRegistry.uuidStride, RegionRegistry.timeStride] {
+            let run = registryRun(g, kind: RegionRegistry.slotType, stride: width)
             guard let lastAt = run.last else { throw Failure.outOfRange("the song record holds no slot registry to extend; not duplicated") }
             if let at = run.first(where: { Self.u32(g, $0 + 4) == slot }) {
                 let v = Self.slotValue(slot, uuid, width)
@@ -587,8 +565,8 @@ extension LogicProjectData {
                 g.insert(contentsOf: Self.slotValue(slot, uuid, width), at: at)
             }
         }
-        for id in Registry.listIDs {
-            let run = registryRun(g, kind: Registry.slotType, stride: Registry.timeStride)
+        for id in RegionRegistry.listIDs {
+            let run = registryRun(g, kind: RegionRegistry.slotType, stride: RegionRegistry.timeStride)
             if let at = run.first(where: { Self.u32(g, $0 + 4) == id }) {
                 g.replaceSubrange((at + 8)..<(at + 16), with: Self.timeFields(Self.freshUUID()))
             }
@@ -614,15 +592,15 @@ extension LogicProjectData {
         }
         let seqs = sequences()
         let usedSlots = Set(seqs.map { Self.u16(bytes, $0.header.start + Markers.slotAt) })
-        var slot = Registry.firstSlot
-        while usedSlots.contains(slot) { slot += Registry.slotStep }
+        var slot = RegionRegistry.firstSlot
+        while usedSlots.contains(slot) { slot += RegionRegistry.slotStep }
         guard slot < 1024 else { throw Failure.outOfRange("no free sequence slot below 1024") }
-        let usedIDs = Set(seqs.map { Self.u32(bytes, $0.header.payload + Registry.seqIDAt) })
-        guard let seqID = (1..<Registry.maxSeqID).first(where: { !usedIDs.contains($0) }) else { throw Failure.outOfRange("no free sequence id") }
+        let usedIDs = Set(seqs.map { Self.u32(bytes, $0.header.payload + RegionRegistry.seqIDAt) })
+        guard let seqID = (1..<RegionRegistry.maxSeqID).first(where: { !usedIDs.contains($0) }) else { throw Failure.outOfRange("no free sequence id") }
         func raw(_ i: Int) -> [UInt8] { Array(bytes[records[i].start..<records[i].end]) }
         func slotted(_ b: [UInt8]) -> [UInt8] { var b = b; b[10] = UInt8(slot & 0xFF); b[11] = UInt8(slot >> 8); return b }
         var qesm = slotted(raw(qi))
-        Self.put32(&qesm, Self.recordHeader + Registry.seqIDAt, seqID)
+        Self.put32(&qesm, Self.recordHeader + RegionRegistry.seqIDAt, seqID)
         Self.put32(&qesm, nameEnd(src.header) - src.header.start + Regions.startAfterName, tick - Regions.barOne)
         let marker: [UInt8]? = qi + 1 < ei && records[qi + 1].tag == "karT" && records[qi + 1].payloadSize == 0 ? slotted(raw(qi + 1)) : nil
         guard let marker else { throw Failure.outOfRange("region \(which)'s sequence has no marker record to clone") }
@@ -635,10 +613,10 @@ extension LogicProjectData {
         guard let k = offsets.firstIndex(of: r.entryHead) else { throw Failure.outOfRange("region \(which)'s entry was not found") }
         var entry = evs[k].head + evs[k].lines.prefix(4).flatMap { $0 }
         Self.put32(&entry, Regions.tickAt, tick - Regions.barOne + Regions.entryBarOne)
-        entry[Regions.flagsAt] &= ~(Regions.loopBit | Registry.editedBit)
+        entry[Regions.flagsAt] &= ~(Regions.loopBit | RegionRegistry.editedBit)
         Self.put32(&entry, 28, Regions.maxTick)
-        entry[Registry.selectedAt] = 0
-        for i in Registry.fadesAt..<(Registry.fadesAt + 8) { entry[i] = 0 }
+        entry[RegionRegistry.selectedAt] = 0
+        for i in RegionRegistry.fadesAt..<(RegionRegistry.fadesAt + 8) { entry[i] = 0 }
         Self.put32(&entry, Regions.slotAt, slot)
         let newEvent: EventLines = (Array(entry[0..<16]), (1...4).map { Array(entry[(16 * $0)..<(16 * $0 + 16)]) })
         var placed = evs
@@ -647,7 +625,7 @@ extension LogicProjectData {
         // Where Logic's add puts a new region triple.
         let anchor = seqs.filter { Self.u16(bytes, $0.header.start + Markers.slotAt) < 1024 && $0.header.start > song.header.start }
             .compactMap { idx[$0.events.start] }.max() ?? ei
-        guard let gi = records.firstIndex(where: { $0.tag == Registry.tag }) else { throw Failure.outOfRange("the project has no song record") }
+        guard let gi = records.firstIndex(where: { $0.tag == RegionRegistry.tag }) else { throw Failure.outOfRange("the project has no song record") }
         var raws: [[UInt8]] = []
         for i in records.indices {
             var b = raw(i)
@@ -726,8 +704,8 @@ extension LogicProjectData {
         let regionSlots = Set(records.filter { $0.tag == Audio.regionTag }.map { Self.u16(bytes, $0.start + Markers.slotAt) }).sorted()
         let chain = files.map { (Self.u32(bytes, fileMagic($0) + Audio.ordinalAt), Self.u32(bytes, fileMagic($0) + Audio.linkAt)) }
         let wantChain = (0..<n).map { ($0 + 1, $0 + 1 < n ? 4 * ($0 + 1) : Audio.lastLink) }
-        let g = records.first { $0.tag == Registry.tag }.map { Array(bytes[$0.payload..<$0.end]) } ?? []
-        let registered = [Registry.uuidStride, Registry.timeStride].allSatisfy { audioRegistered(g, $0).own.map(\.1) == words }
+        let g = records.first { $0.tag == RegionRegistry.tag }.map { Array(bytes[$0.payload..<$0.end]) } ?? []
+        let registered = [RegionRegistry.uuidStride, RegionRegistry.timeStride].allSatisfy { audioRegistered(g, $0).own.map(\.1) == words }
         guard n > 0, entryWords == words, files.map({ Self.u16(bytes, $0.start + Markers.slotAt) }) == words, regionSlots == words,
               chain.map(\.0) == wantChain.map(\.0), chain.map(\.1) == wantChain.map(\.1), registered else {
             throw Failure.outOfRange("the project's audio regions are not in the layout Logic's own imports were measured on (file records, region records and entries numbered 0, 4, 8, ... in file order, at least one), so there is no Logic-saved audio block to clone; import it in Logic")
@@ -851,21 +829,21 @@ extension LogicProjectData {
         var entry = evs[k].head + evs[k].lines.prefix(4).flatMap { $0 }
         Self.put32(&entry, Regions.tickAt, tick - Regions.barOne + Regions.entryBarOne)
         entry[Regions.muteAt] &= ~Regions.muteBit
-        entry[Regions.flagsAt] &= ~(Regions.loopBit | Registry.editedBit)
+        entry[Regions.flagsAt] &= ~(Regions.loopBit | RegionRegistry.editedBit)
         Self.put32(&entry, 28, Regions.maxTick)
-        for i in Registry.fadesAt..<(Registry.fadesAt + 8) { entry[i] = 0 }
+        for i in RegionRegistry.fadesAt..<(RegionRegistry.fadesAt + 8) { entry[i] = 0 }
         Self.put32(&entry, Audio.entryOrdinalAt, 4 * ordinal)
         entry[Audio.entryPieceAt] = 0; entry[Audio.entryPieceAt + 1] = 0
-        entry[Registry.selectedAt] |= Audio.selectedBit
+        entry[RegionRegistry.selectedAt] |= Audio.selectedBit
         for i in evs.indices where evs[i].head[0] == UInt8(Regions.midiEntry) || evs[i].head[0] == UInt8(Regions.audioEntry) {
-            evs[i].head[Registry.selectedAt] &= ~Audio.selectedBit
+            evs[i].head[RegionRegistry.selectedAt] &= ~Audio.selectedBit
         }
         let newEvent: EventLines = (Array(entry[0..<16]), (1...4).map { Array(entry[(16 * $0)..<(16 * $0 + 16)]) })
         evs.insert(newEvent, at: evs.firstIndex { Self.tick($0.head) > Self.tick(newEvent.head) } ?? evs.count)
-        // Registry pair.
-        guard let gi = records.firstIndex(where: { $0.tag == Registry.tag }) else { throw Failure.outOfRange("the project has no song record") }
+        // RegionRegistry pair.
+        guard let gi = records.firstIndex(where: { $0.tag == RegionRegistry.tag }) else { throw Failure.outOfRange("the project has no song record") }
         var g = Array(bytes[records[gi].payload..<records[gi].end])
-        for (width, value) in [(Registry.uuidStride, uuid), (Registry.timeStride, Self.timeFields(uuid))] {
+        for (width, value) in [(RegionRegistry.uuidStride, uuid), (RegionRegistry.timeStride, Self.timeFields(uuid))] {
             guard let at = audioRegistered(g, width).next else { throw Failure.outOfRange("the song record holds no audio-region registry run to extend") }
             var head = [UInt8](repeating: 0, count: 8)
             Self.put32(&head, 0, Audio.registryKind); Self.put32(&head, 4, 4 * ordinal)

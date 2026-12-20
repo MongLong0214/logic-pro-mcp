@@ -322,9 +322,14 @@ def check_sources():
         labels = {normalized(s) for label in json.load(handle)["labels"].values()
                   for s in (label["canonical"], *label["variants"])}
     policy = root / "LogicProMCP/Accessibility"
+    # The offline editor reads and writes a closed project file and never touches Accessibility,
+    # so its strings are file-format tokens (chunk IDs, channel labels as stored), not UI labels.
+    offline = root / "LogicProMCP/OfflineProject"
     problems = []
     for path in sorted(root.rglob("*.swift")):
         if path in (policy / "AXLocalePolicy.swift", policy / "AXLocaleValues.swift"):
+            continue
+        if offline in path.parents:
             continue
         source = path.read_text(encoding="utf-8")
         for failure in source_problems(source, labels):
