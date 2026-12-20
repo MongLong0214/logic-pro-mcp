@@ -1597,7 +1597,8 @@
       "2026-11-29-logic13-focus-settle-times",
       "2026-11-29-logic13-toggle-rung-order",
       "2026-11-30-logic13-export-sidebar-rebuilds-on-volume-selection",
-      "2026-12-12-chord-track-actions-at-bar-five"
+      "2026-12-12-chord-track-actions-at-bar-five",
+      "2026-12-19-issue-1939-sheet-scan-library-tables"
     ],
     "records_from_a_superseded_build": [
       "2026-09-03-sort-settle-witness-accepts-prescroll-order",
@@ -2120,7 +2121,6 @@
       "fr-FR→plugin.controls_view",
       "fr-FR→plugin.native_view",
       "fr-FR→server.stdio_lifecycle",
-      "fr-FR→system.accessibility",
       "fr-FR→system.bundle",
       "fr-FR→system.preferences",
       "it-IT→editor.audio_track",
@@ -2481,11 +2481,11 @@
       "reason": "ko-KR re-read on 13.0 (7801)"
     },
     "manual_reverify": {
-      "date": "2026-12-13",
+      "date": "2026-12-20",
       "members": [
-        "2026-12-12-chord-track-actions-at-bar-five"
+        "2026-12-19-issue-1939-sheet-scan-library-tables"
       ],
-      "reason": "#1588. Replaying Create Chord and a context request needs supervised disposable projects. The passive child census cannot verify either action."
+      "reason": "#1939 item 3 (carried from external PR #1946): the reading is a timed transport.set_tempo on a French Logic 13.0 (7801) with the Library open, plus a sample(1) of the server; replay needs a live fr-FR Logic, a disposable project with the Library table shown, and two binaries. The unit tests in Issue1939SheetScanTableTests cover the walk itself."
     },
     "records_from_a_superseded_build": {
       "date": "2026-11-17",
