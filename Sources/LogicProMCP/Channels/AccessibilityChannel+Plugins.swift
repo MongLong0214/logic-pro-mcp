@@ -904,8 +904,8 @@ extension AccessibilityChannel {
 
     private static func undoLastLogicAction() -> Bool {
         let source = CGEventSource(stateID: .hidSystemState)
-        guard let down = CGEvent(keyboardEventSource: source, virtualKey: 6, keyDown: true),
-              let up = CGEvent(keyboardEventSource: source, virtualKey: 6, keyDown: false) else {
+        guard let down = LayoutKeyResolver.keyEvent(source: source, usKeyCode: 6, keyDown: true),
+              let up = LayoutKeyResolver.keyEvent(source: source, usKeyCode: 6, keyDown: false) else {
             return false
         }
         down.flags = .maskCommand
