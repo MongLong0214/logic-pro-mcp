@@ -7703,8 +7703,8 @@ extension AccessibilityChannel {
     private static func postCommandZToLogic() -> Bool {
         guard let pid = ProcessUtils.logicProPID() else { return false }
         guard let source = CGEventSource(stateID: .hidSystemState),
-              let down = CGEvent(keyboardEventSource: source, virtualKey: 0x06, keyDown: true),
-              let up = CGEvent(keyboardEventSource: source, virtualKey: 0x06, keyDown: false)
+              let down = LayoutKeyResolver.keyEvent(source: source, usKeyCode: 0x06, keyDown: true),
+              let up = LayoutKeyResolver.keyEvent(source: source, usKeyCode: 0x06, keyDown: false)
         else { return false }
         down.flags = .maskCommand
         up.flags = .maskCommand

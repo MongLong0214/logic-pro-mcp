@@ -67,10 +67,10 @@ private func makeCGEventRuntime(
 }
 
 @Test func testCGEventKeyStrokeMapsSupportedCharacters() {
-    #expect(CGEventChannel.keyStroke(for: "0") == .key(29))
-    #expect(CGEventChannel.keyStroke(for: "7") == .key(26))
-    #expect(CGEventChannel.keyStroke(for: ".") == .key(47))
-    #expect(CGEventChannel.keyStroke(for: ":") == .shift(41))
+    #expect(CGEventChannel.keyStroke(for: "0") == .init(keyCode: 29, flags: [], text: "0"))
+    #expect(CGEventChannel.keyStroke(for: "7") == .init(keyCode: 26, flags: [], text: "7"))
+    #expect(CGEventChannel.keyStroke(for: ".") == .init(keyCode: 47, flags: [], text: "."))
+    #expect(CGEventChannel.keyStroke(for: ":") == .init(keyCode: 41, flags: .maskShift, text: ":"))
     #expect(CGEventChannel.keyStroke(for: "V") == nil)
     #expect(CGEventChannel.Shortcut.option(12) == .init(keyCode: 12, flags: .maskAlternate))
 }
