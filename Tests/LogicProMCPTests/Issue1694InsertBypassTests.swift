@@ -91,6 +91,28 @@ private func flag(_ body: [String: Any], _ key: String) -> String {
         #expect(diff?["slots_changed"] == nil && diff?["sends_changed"] == nil)
     }
 
+    /// #1906 P2 live (LB-40): bypassing Channel EQ flips the strip's EQ thumbnail button; that is
+    /// the target's own effect, so it is State A. The same flip with another plug-in is not.
+    @Test func channelEQBypassMayFlipTheStripEQButtonOnly() async {
+        let strip = Strip()
+        strip.io = ["0|s:AXButton|s:EQ|-|s:켬", "0|s:AXSlider|s:Volume|-|n:100"]
+        strip.onPress = { index in
+            strip.bypassed[index].toggle()
+            strip.io[0] = strip.bypassed[index] ? "0|s:AXButton|s:EQ|-|s:끔" : "0|s:AXButton|s:EQ|-|s:켬"
+        }
+        let on = await run(strip, slot: 1, bypassed: true)
+        #expect(state(on) == "A" && flag(on, "bypassed") == "true")
+        let off = await run(strip, slot: 1, bypassed: false)
+        #expect(state(off) == "A" && flag(off, "bypassed") == "false")
+        let other = await run(strip, slot: 3, bypassed: true)
+        #expect(state(other) == "B")
+        strip.onPress = { index in
+            strip.bypassed[index].toggle(); strip.io = ["0|s:AXButton|s:EQ|-|s:끔", "0|s:AXSlider|s:Volume|-|n:90"]
+        }
+        let both = await run(strip, slot: 1, bypassed: true)
+        #expect(state(both) == "B")
+    }
+
     @Test func slotsSwappedBetweenReadsAreRefusedBeforeThePress() async {
         let strip = Strip()
         var reads = 0
