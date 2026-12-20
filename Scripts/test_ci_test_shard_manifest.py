@@ -467,6 +467,22 @@ class HostedNotRunRuleTests(XUnitFixture):
                 ("live", "release"),
             "LogicProMCPTests.testProductionKeyCmdTransportDefaultPacketSinkSmoke()":
                 ("live", "release"),
+            "LogicProMCPTests.Issue1906OfflinePluginsTests/factoryStripRefused()":
+                ("logic_host", None),
+            "LogicProMCPTests.Issue1906OfflinePluginsTests/oracle()":
+                ("logic_host", None),
+            "LogicProMCPTests.Issue1906OfflinePluginsTests/oracleLanes()":
+                ("logic_host", None),
+            "LogicProMCPTests.Issue1906OfflineSendsTests/oracle()":
+                ("logic_host", None),
+            "LogicProMCPTests.Issue1906OfflineTrackCreateTests/oracle()":
+                ("logic_host", None),
+            "LogicProMCPTests.Issue1906OfflineTrackCreateTests/oracleAdd()":
+                ("logic_host", None),
+            "LogicProMCPTests.Issue1906OfflineTrackCreateTests/oracleStack()":
+                ("logic_host", None),
+            "LogicProMCPTests.Issue1906OfflineTracksEditTests/oracle()":
+                ("logic_host", None),
         })
         self.assertEqual(
             {test_id for test_id, entry in entries.items() if entry.kind == "operator"},
