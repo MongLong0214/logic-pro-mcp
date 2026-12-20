@@ -892,4 +892,3 @@ extension LogicProjectData {
         self = next
     }
 }
-
