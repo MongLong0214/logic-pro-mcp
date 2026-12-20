@@ -49,6 +49,8 @@ enum BoundedProcessRunner {
     /// Installed by the test target: records an issue on the test that tried to spawn, so a
     /// blocked real-app call fails that test instead of passing silently.
     nonisolated(unsafe) static var blockedSpawnHandler: (@Sendable ([String]) -> Void)?
+    /// Tests run in parallel: the spawn record and the handler read are serialized.
+    private static let blockedSpawnLock = NSLock()
 
     /// A script that talks to Logic or drives the UI through System Events. A self-contained one
     /// (`return 1`, a compile error) touches no app and stays allowed in tests.
@@ -66,13 +68,16 @@ enum BoundedProcessRunner {
         spawnObserver?(executable, arguments)
         if isTestProcess, (executable as NSString).lastPathComponent == "osascript",
            arguments.contains(where: Self.addressesTheRealApp) {
-            blockedAppleScriptSpawns.append(arguments)
+            let handler: (@Sendable ([String]) -> Void)? = blockedSpawnLock.withLock {
+                blockedAppleScriptSpawns.append(arguments)
+                return blockedSpawnHandler
+            }
             let caller = Thread.callStackSymbols.dropFirst().prefix(20).joined(separator: "\n")
             FileHandle.standardError.write(Data(
                 "TEST-SPAWN-BLOCKED osascript in a test process; inject a fake runtime. Caller:\n\(caller)\n".utf8))
             // The product target cannot link the test framework, so with no handler installed
             // the whole test run stops here: no test can reach the real Logic and still pass.
-            guard let handler = blockedSpawnHandler else {
+            guard let handler else {
                 fatalError("A unit test tried to spawn osascript \(arguments.prefix(2)); inject a fake runtime.")
             }
             handler(arguments)
