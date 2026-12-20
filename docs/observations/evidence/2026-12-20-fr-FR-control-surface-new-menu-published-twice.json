@@ -1,0 +1,49 @@
+{
+  "host" : {
+    "app" : "Logic Pro",
+    "build" : "7801",
+    "captured" : "2026-12-20T02:50:08Z",
+    "os" : "Version 26.3 (Build 25D125)",
+    "ui_language" : "fr-FR",
+    "version" : "13.0"
+  },
+  "install_items_reached" : 2,
+  "menu_button_description" : "Nouveau",
+  "menu_button_path" : "AXWindow\/AXGroup[2]\/AXMenuButton[1]",
+  "menus_reached" : [
+    {
+      "cf_hash" : 1701851590,
+      "cfequal_to" : [
+        "AXWindow\/AXGroup[2]\/AXMenu[2]"
+      ],
+      "first_item_cfequal_to" : [
+        "AXWindow\/AXGroup[2]\/AXMenu[2]"
+      ],
+      "items" : [
+        "Installer…",
+        "Détecter pour tous les modèles",
+        "",
+        "Installation automatique"
+      ],
+      "path" : "AXWindow\/AXGroup[2]\/AXMenuButton[1]\/AXMenu[0]"
+    },
+    {
+      "cf_hash" : 1701851590,
+      "cfequal_to" : [
+        "AXWindow\/AXGroup[2]\/AXMenuButton[1]\/AXMenu[0]"
+      ],
+      "first_item_cfequal_to" : [
+        "AXWindow\/AXGroup[2]\/AXMenuButton[1]\/AXMenu[0]"
+      ],
+      "items" : [
+        "Installer…",
+        "Détecter pour tous les modèles",
+        "",
+        "Installation automatique"
+      ],
+      "path" : "AXWindow\/AXGroup[2]\/AXMenu[2]"
+    }
+  ],
+  "method" : "AXPress on the Setup window's AXMenuButton (AXDescription Nouveau), 1.5 s, then an AXChildren walk of the window to depth 12 listing every AXMenu with its path, CFHash and which other paths are CFEqual to it",
+  "window_title" : "Configuration de la surface de contrôle"
+}
