@@ -203,7 +203,7 @@ struct Issue1906OfflineTrackCreateTests {
 
     /// `projectBytes`' layout (Output on 553: uuid(551) would repeat Inst 1's uuid(295); channels in owner order, as Logic keeps them) plus what an add reads: a free used `Audio 3` strip, a free `Sub 2`,
     /// a sequence triple per track, the index table and the `gnoS` object and slot runs.
-    static func addProjectBytes(freeAudio: Bool = true, freeSub: Bool = true) -> [UInt8] {
+    static func addProjectBytes(freeAudio: Bool = true, freeSub: Bool = true, firstEndLength: Int = 16) -> [UInt8] {
         var gnos = [UInt8](repeating: 0, count: 920)
         LogicProjectData.put32(&gnos, 94, 40)
         gnos[210] = 1; LogicProjectData.put32(&gnos, 214, 1)
@@ -264,7 +264,7 @@ struct Issue1906OfflineTrackCreateTests {
             LogicProjectData.put16(&q, 242, -t.place)
             body += rec("qeSM", ver: 1, slot: t.slot, q)
             body += rec("karT", ver: 1, slot: t.slot, [])
-            body += rec("qSvE", owner: k + 1, ver: 1, slot: t.slot, [UInt8](repeating: 0x0F, count: 16))
+            body += rec("qSvE", owner: k + 1, ver: 1, slot: t.slot, [UInt8](repeating: 0x0F, count: k == 0 ? firstEndLength : 16))
         }
         var table: [UInt8] = []
         for t in slots {
@@ -285,6 +285,32 @@ struct Issue1906OfflineTrackCreateTests {
         head[4] = UInt8(2514 & 0xFF); head[5] = UInt8(2514 >> 8)
         LogicProjectData.put32(&head, 0x10, body.count)
         return head + body
+    }
+
+    @Test("malformed: a place of 255 refuses instead of trapping")
+    func planSequenceAtPlace255() throws {
+        var d = try LogicProjectData(bytes: Self.addProjectBytes())
+        let t = d.records[try d.indexTable()]
+        d.bytes[t.payload + 20] = 255
+        let why = Self.reason { _ = try d.planSequence(like: 40, objectID: 100) }
+        let reason = try #require(why)
+        #expect(reason.contains("255"))
+    }
+
+    @Test("malformed: a sequence end shorter than one event refuses instead of trapping")
+    func planSequenceShortEnd() throws {
+        let d = try LogicProjectData(bytes: Self.addProjectBytes(firstEndLength: 8))
+        let why = Self.reason { _ = try d.planSequence(like: 40, objectID: 100) }
+        let reason = try #require(why)
+        #expect(reason.contains("shorter than one event"))
+    }
+
+    @Test("malformed: a registry entry at the payload's end refuses instead of trapping")
+    func stampEntryPastEnd() throws {
+        var g = (0..<4).map { UInt8((0x14 >> (8 * $0)) & 0xFF) } + [40, 0, 0, 0]
+        let why = Self.reason { try LogicProjectData.stampEntry(&g, 0x14, 40, [UInt8](repeating: 1, count: 16), 24) }
+        let reason = try #require(why)
+        #expect(reason.contains("past the registry"))
     }
 
     static func indexEntries(_ d: LogicProjectData) throws -> [Int: (index: Int, slot: Int)] {
