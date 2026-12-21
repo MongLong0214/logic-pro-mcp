@@ -116,6 +116,49 @@ struct Issue1601GotoReadableDisplayTests {
         let typing = script.components(separatedBy: "keystroke \"a\" using command down")
         #expect(typing.count == 2)
         #expect(!(typing.last ?? "").prefix(40).contains("delay"))
-        #expect(script.contains("dialogPostReturnState does not start with \"OPEN\""))
+        #expect(script.contains("if dialogPostReturnState is \"CLOSED\" then exit repeat"))
+    }
+
+    /// Runs the production wait against a scripted sequence of state answers; no app is touched.
+    private func closeWait(_ states: [String]) throws -> String {
+        let answers = states.map { "\"\($0)\"" }.joined(separator: ", ")
+        let script = """
+        property answers : {\(answers)}
+        property reads : 0
+        on goToPositionDialogState(a, b, c, d)
+            set reads to reads + 1
+            if reads > (count of answers) then return last item of answers
+            return item reads of answers
+        end goToPositionDialogState
+        set {logicProcess, observedGoToPositionDialog, preLeafGoToPositionWindows, preLeafGoToPositionWindowCount} to {1, 1, {}, 1}
+        \(AccessibilityChannel.postReturnCloseWaitAppleScript)
+        return dialogPostReturnState & "|" & postReturnTrace
+        """
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/usr/bin/osascript")
+        process.arguments = ["-e", script]
+        let pipe = Pipe()
+        process.standardOutput = pipe
+        try process.run()
+        let data = pipe.fileHandleForReading.readDataToEndOfFile()
+        process.waitUntilExit()
+        return String(decoding: data, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    @Test("#1974: a failed or in-between read while the dialog closes does not end the wait", arguments: [
+        (["OPEN", "CLOSED"], "CLOSED|OPEN>CLOSED"),
+        (["UNREADABLE", "CLOSED"], "CLOSED|UNREADABLE>CLOSED"),
+        (["OPEN", "UNIDENTIFIED", "CLOSED"], "CLOSED|OPEN>UNIDENTIFIED>CLOSED"),
+    ])
+    func transientReadKeepsWaiting(states: [String], expected: String) throws {
+        #expect(try closeWait(states) == expected)
+    }
+
+    @Test("#1974: a dialog never observed closed is still not a success, and the trace says so", arguments: [
+        "OPEN", "UNREADABLE", "UNIDENTIFIED",
+    ])
+    func neverClosedStaysRefused(state: String) throws {
+        #expect(try closeWait([state]) == "\(state)|\(state) before_cleanup=\(state)")
+        #expect(!AccessibilityChannel.postReturnCloseWaitAppleScript.contains("keystroke"))
     }
 }
