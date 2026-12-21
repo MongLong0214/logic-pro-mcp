@@ -22,14 +22,16 @@ protocol OSCSurfaceLink: Sendable {
     /// The first value for `address` received after `sequence`, or nil on timeout.
     func echo(_ address: String, after sequence: UInt64, timeoutMs: Int) async -> OSCEcho?
     func pause(milliseconds: Int) async
+    /// Monotonic milliseconds on the clock `pause` and `echo` wait on; every deadline is read from it.
+    func milliseconds() async -> Int
 }
 
 extension OSCSurfaceLink {
     func echo(_ address: String, after sequence: UInt64, timeoutMs: Int) async -> OSCEcho? {
-        let deadline = Date().addingTimeInterval(Double(timeoutMs) / 1_000)
+        let deadline = await milliseconds() + timeoutMs
         while true {
             if let value = await latest(address), value.sequence > sequence { return value }
-            if Date() >= deadline { return nil }
+            if await milliseconds() >= deadline { return nil }
             await pause(milliseconds: 20)
         }
     }
@@ -37,6 +39,8 @@ extension OSCSurfaceLink {
     func pause(milliseconds: Int) async {
         try? await Task.sleep(nanoseconds: UInt64(milliseconds) * 1_000_000)
     }
+
+    func milliseconds() async -> Int { Int(DispatchTime.now().uptimeNanoseconds / 1_000_000) }
 }
 
 /// A TouchOSC "LogicPad" surface over UDP.
