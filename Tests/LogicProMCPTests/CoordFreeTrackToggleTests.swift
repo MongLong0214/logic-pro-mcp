@@ -2896,6 +2896,34 @@ extension CoordFreeTrackToggleTests {
         #expect(tis.selects.last == "select:\(FakeKeyCommandTIS.korean)")
     }
 
+    /// External report (Logic 13.0.1, PostEvent denied): mute and solo posted keys macOS discarded
+    /// and timed out. Without PostEvent the key rung refuses before selecting or posting anything.
+    @Test("mute and solo without PostEvent: State C post_event_denied, nothing selected or posted",
+          arguments: ["Mute", "Solo"])
+    func keyRungRefusesWithoutPostEvent(_ button: String) async throws {
+        let f = makeToggleFixture()
+        let key = KeyMouseRecorder()
+        var posted = 0
+        key.onKeyEvent = { _ in posted += 1 }
+        let base = key.runtime()
+        let denied = AXMouseHelper.Runtime(
+            postMouseEvent: base.postMouseEvent, postKeyEvent: base.postKeyEvent,
+            postUnicodeScalar: base.postUnicodeScalar, sleepMicros: base.sleepMicros,
+            postFlaggedKeyEvent: base.postFlaggedKeyEvent, prepareMouseClick: base.prepareMouseClick,
+            inputSource: base.inputSource, canPost: { false })
+        let channel = makeChannel(f, keyRuntime: denied)
+        let op = button == "Mute" ? "track.set_mute" : "track.set_solo"
+
+        let result = await channel.execute(operation: op, params: ["index": "0", "enabled": "true"])
+
+        #expect(!result.isSuccess)
+        let obj = object(result.message)
+        #expect(obj?["state"] as? String == "C")
+        #expect(obj?["error"] as? String == "post_event_denied")
+        #expect(obj?["write_attempted"] as? Bool == false)
+        #expect(posted == 0)
+    }
+
     /// Measured 2026-12-08: the arm chord Control-Shift-E was not observed under 2-Set Korean.
     @Test("arm under 2-Set Korean: the Control chord goes out under ABC, lands, and 2-Set Korean is restored")
     func armChordIsPostedUnderABC() async throws {
