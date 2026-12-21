@@ -141,6 +141,7 @@ actor ChannelRouter {
     /// #1906: the verified writes that try the OSC surface before Accessibility.
     static let oscFirstVerifiedOperations: Set<String> = [
         "plugin.set_param_verified", "plugin.set_eq_band_verified", "plugin.set_bypass_verified",
+        "plugin.get_param_verified", "plugin.get_channel_eq_state_verified",
     ]
 
     func channel(_ id: ChannelID) -> (any Channel)? {

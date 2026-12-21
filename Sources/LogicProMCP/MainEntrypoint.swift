@@ -468,6 +468,8 @@ enum MainEntrypoint {
                 payload["moved"] = drifts.filter { $0.status != .stable }
                     .map { "\($0.selectorID)=\($0.status)" }
                 payload["unmeasured"] = unmeasured.map { "\($0)" }.sorted()
+                payload["remeasure"] = AtlasQualification.remeasure(
+                    drifts: drifts, unmeasured: unmeasured)
             }
             // The EXIT CODE carries the verdict, not just the JSON. A probe that answers 0 while
             // printing `no_baselines` teaches a caller to read the text, and a caller reading text

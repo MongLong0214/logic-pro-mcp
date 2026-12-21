@@ -59,7 +59,9 @@ package struct QualificationRunner: Sendable {
         static func shippedTransport(
             uiObserver: @escaping @Sendable () -> QualificationUIObservation?
         ) -> QualificationTransport {
-            QualificationTransport(uiObserver: uiObserver, positionDisplay: .production)
+            QualificationTransport(
+                uiObserver: uiObserver, positionDisplay: .production,
+                trackGroupFocuser: QualificationStartingState.focusTrackGroup)
         }
     }
 

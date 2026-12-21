@@ -62,7 +62,7 @@ enum PermissionRequester {
             return 1
         }
 
-        write("Requesting Accessibility (System Settings > Privacy & Security > Accessibility)...\n")
+        write("Requesting Accessibility (\(PermissionGuidance.controlSettingsPath()))...\n")
         runtime.requestAccessibility()
         write("Requesting event posting (listed under Accessibility on current macOS)...\n")
         runtime.requestPostEvent()
@@ -95,7 +95,9 @@ enum PermissionRequester {
             the entry is "LogicProMCP" itself. Under a terminal, Cursor or VS Code it is the app that \
             launched the server (for example Terminal or Cursor).
             If a prompt did not appear, the entry may already exist as denied: enable LogicProMCP in \
-            System Settings > Privacy & Security > Accessibility and > Automation, then run this again.
+            \(PermissionGuidance.usesAppProtectionOverride()
+                ? PermissionGuidance.controlSettingsPath() + " and in System Settings > Privacy & Security > Automation"
+                : "System Settings > Privacy & Security > Accessibility and > Automation"), then run this again.
 
             """)
         return status.allGranted ? 0 : 1
