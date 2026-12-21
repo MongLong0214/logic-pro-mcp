@@ -234,7 +234,7 @@ struct LogicProjectData: Equatable {
         let eventCount: Int
     }
 
-    private func tempoTrack() -> (Record, [Event])? {
+    func tempoTrack() -> (Record, [Event])? {
         for s in sequences() {
             let p = s.events.payload
             guard s.events.payloadSize >= 32, Self.u32(bytes, p) == Tempo.eventType else { continue }
@@ -383,7 +383,7 @@ struct LogicProjectData: Equatable {
         let head: Int
     }
 
-    private func markerTrack() -> Record? {
+    func markerTrack() -> Record? {
         let seqs = sequences()
         for (k, s) in seqs.dropLast().enumerated() where s.events.payloadSize >= 16
             && Self.u16(bytes, s.events.payload) == Markers.trackType {
@@ -625,6 +625,20 @@ struct LogicProjectData: Equatable {
         var out = Array(next.bytes[0..<start]) + Array(next.bytes[end...])
         Self.put32(&out, 0x10, out.count - Self.bodyStart)
         self = try LogicProjectData(bytes: out)
+    }
+
+    /// The same project rebuilt from whole records (each header + payload, in stream order),
+    /// with the file header's total set to match. Used to insert a clone of a record Logic saved.
+    func reassembled(_ raws: [[UInt8]]) throws -> LogicProjectData {
+        var out = Array(bytes[0..<Self.bodyStart])
+        for r in raws { out += r }
+        Self.put32(&out, 0x10, out.count - Self.bodyStart)
+        return try LogicProjectData(bytes: out)
+    }
+
+    /// Writes bytes in place inside a record Logic saved; nothing changes length.
+    mutating func overwrite(at: Int, with new: [UInt8]) {
+        bytes.replaceSubrange(at..<(at + new.count), with: new)
     }
 
     // MARK: - Bytes
