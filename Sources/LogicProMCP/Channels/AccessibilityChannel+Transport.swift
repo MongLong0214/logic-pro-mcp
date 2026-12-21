@@ -603,7 +603,7 @@ extension AccessibilityChannel {
             )
             AXMouseHelper.doubleClick(at: center, runtime: mouseRuntime)
             Thread.sleep(forTimeInterval: 0.12)
-            AXMouseHelper.typeNumericString(tempoStr, runtime: mouseRuntime)
+            AXMouseHelper.typeNumericString(FieldNumber.text(tempoValue), runtime: mouseRuntime)
             Thread.sleep(forTimeInterval: 0.05)
             AXMouseHelper.pressReturn(runtime: mouseRuntime)
             // Reads at once and waits only while the tempo has not reached the typed value (the old
