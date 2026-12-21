@@ -8639,7 +8639,7 @@ func testIssue955PublicReadResolvesOccupiedInsertReference(_ contextEndsAfterRea
         #expect(fixture.controlsCheckboxPressCount.value == 0)
         #expect(fixture.currentSliderValue == 51)
         #expect(OperationRegistry.spec(tool: "logic_plugins", command: "get_param_verified")?.mutability == .readOnly)
-        #expect(ChannelRouter.routingTable["plugin.get_param_verified"] == [.accessibility])
+        #expect(ChannelRouter.routingTable["plugin.get_param_verified"] == [.osc, .accessibility])
         let oracle = try #require(SemanticOracleTable.byOperationID[.pluginsGetParamVerified])
         let actualResponse = try JSONSerialization.data(withJSONObject: object)
         let actualVerdict = try #require(oracle.evaluate(responseData: actualResponse, readbackData: Data()) as Bool?)

@@ -60,6 +60,12 @@ enum Log {
         FileHandle.standardError.write(Data(msg.utf8))
     }
 
+    /// `LOG_FILE`: every entry is also appended here, whatever `output` is. A test that closes the
+    /// server's stderr reads this to see the path the server took.
+    private static let fileCopy: Int32? = ProcessInfo.processInfo.environment["LOG_FILE"].flatMap {
+        let fd = open($0, O_WRONLY | O_CREAT | O_APPEND, 0o644); return fd >= 0 ? fd : nil
+    }
+
     /// Testable output sink. Default writes to stderr.
     static var output: @Sendable (String) -> Void {
         get { configLock.lock(); defer { configLock.unlock() }; return _output }
@@ -234,6 +240,7 @@ enum Log {
             entry = "[\(ts)] [\(level.rawValue)] [\(subsystem)] \(message) (\(filename):\(line))\n"
         }
         output(entry)
+        if let copy = fileCopy { _ = entry.withCString { write(copy, $0, strlen($0)) } }
     }
 
     private static func jsonLine(

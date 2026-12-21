@@ -129,7 +129,7 @@ extension PluginsDispatcher {
                       object["operation"] as? String == "logic_plugins.get_param_verified",
                       object["parameter_read_status"] as? String == "read",
                       object["observation_scope"] as? String == "current_insert_parameter",
-                      object["verify_source"] as? String == "ax_plugin_window",
+                      ["ax_plugin_window", "osc_echo"].contains(object["verify_source"] as? String ?? ""),
                       let write = object["write_attempted"], JSONInspector.isBoolean(write), (write as? Bool) == false,
                       identity?["plugin_id"] as? String == pluginID,
                       identity?["track_index"].flatMap(JSONInspector.number) == Double(readParams["track"] ?? ""),
@@ -150,6 +150,26 @@ extension PluginsDispatcher {
         }
         guard await contextIsCurrent() else { return contextLost() }
         return envelope()
+    }
+
+    /// #1906: the OSC surface plans against the plug-in's own parameter pages, which reach
+    /// parameters outside the catalog. Nil when OSC did not take the plan (not set up, not
+    /// applicable, not routed): the catalog plan below runs as before.
+    static func oscParameterPlan(changes: [Value], readParams: [String: String],
+                                 router: ChannelRouter) async -> ChannelResult? {
+        let rows = changes.map { ResourceHandlers.jsonObject($0) }
+        guard let data = try? JSONSerialization.data(withJSONObject: rows),
+              let text = String(data: data, encoding: .utf8) else { return nil }
+        var params = readParams
+        params["changes"] = text
+        let result = await router.route(operation: "plugin.plan_parameter_changes", params: params)
+        let object = decodedJSONObject(result.message) ?? [:]
+        guard object["verify_source"] as? String == "osc_echo"
+                || (object["channel"] as? String == ChannelID.osc.rawValue
+                    && object["error"] as? String != "surface_not_applicable") else {
+            return nil
+        }
+        return result
     }
 
     static func parameterPlanContextFailure(_ result: ChannelResult) -> ChannelResult {

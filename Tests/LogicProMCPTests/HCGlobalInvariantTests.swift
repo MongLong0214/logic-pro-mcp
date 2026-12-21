@@ -328,7 +328,7 @@ struct HCGlobalInvariantTests {
                 command: "mmc_locate",
                 params: ["bar": .int(1)],
                 operation: "transport.goto_position",
-                destinations: [.accessibility, .mcu, .coreMIDI, .cgEvent],
+                destinations: [.mcu, .accessibility, .coreMIDI, .cgEvent],
                 invariant: .minimumV1
             ),
 
@@ -478,9 +478,11 @@ struct HCGlobalInvariantTests {
                 // Bar-based MMC locate shares goto_position's observed-effect
                 // contract: it reads a live baseline, then performs exactly one
                 // primary seek carrying the complete requested position.
-                #expect(executedOps.count == 2, "mmc_locate bar must read a baseline then seek once")
-                #expect(executedOps.first?.0 == "transport.get_state")
-                #expect(executedOps.first?.1 == [:])
+                // #1906 WP1: the seek goes to MCU first; the baseline read stays on AX.
+                let baselineOps = await channels[.accessibility]?.executedOps ?? []
+                #expect(executedOps.count == 1, "mmc_locate bar must seek once")
+                #expect(baselineOps.first?.0 == "transport.get_state")
+                #expect(baselineOps.first?.1 == [:])
                 #expect(executedOps.last?.0 == routeCase.operation)
                 #expect(executedOps.last?.1 == ["position": "\(bar).1.1.1"])
                 continue

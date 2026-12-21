@@ -1176,7 +1176,7 @@ extension AccessibilityChannel {
         """
     }
 
-    private static func runCycleRangeFallbackScript(startPos: String, endPos: String) -> Bool {
+    static func runCycleRangeFallbackScript(startPos: String, endPos: String) -> Bool {
         let script = cycleRangeLocatorScript(startPos: startPos, endPos: endPos)
         guard case let .completed(output) = BoundedProcessRunner.run(
             executable: "/usr/bin/osascript",

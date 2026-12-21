@@ -319,10 +319,17 @@ struct Issue1565ShutdownReviewTests {
         process.standardInput = stdin
         process.standardOutput = stdout
         process.standardError = stderr.child
+        // stderr is closed below, so the server's log goes to a file too: on failure it shows the
+        // shutdown path that set the status.
+        let logFile = FileManager.default.temporaryDirectory
+            .appendingPathComponent("closed-stderr-\(UUID().uuidString).log").path
+        process.environment = ProcessInfo.processInfo.environment
+            .merging(["LOG_FILE": logFile, "LOG_LEVEL": "debug"]) { _, new in new }
         try process.run()
         defer {
             if process.isRunning { kill(process.processIdentifier, SIGKILL) }
             try? stdin.fileHandleForWriting.close()
+            try? FileManager.default.removeItem(atPath: logFile)
         }
         stdin.fileHandleForWriting.write(Self.initialize)
         let closedPID = process.processIdentifier
@@ -334,7 +341,8 @@ struct Issue1565ShutdownReviewTests {
         #expect(Self.exited(process))
         process.waitUntilExit()
         #expect(process.terminationReason == .exit, "killed by signal \(process.terminationStatus)")
-        #expect(process.terminationStatus == 0)
+        #expect(process.terminationStatus == 0,
+                "server log:\n\((try? String(contentsOfFile: logFile, encoding: .utf8)) ?? "<none>")")
     }
 
     // MARK: STDIO-002

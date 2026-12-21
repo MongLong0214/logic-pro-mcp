@@ -38,9 +38,9 @@ actor AppleScriptChannel: Channel {
             fileModificationDate: @escaping @Sendable (String) -> Date? = {
                 (try? FileManager.default.attributesOfItem(atPath: $0)[.modificationDate]) as? Date
             },
-            currentDocumentPath: @escaping @Sendable () async -> String? = {
-                await AppleScriptChannel.currentDocumentPath()
-            },
+            // Production passes the real read below; a direct construction (tests) reads nothing,
+            // because the real read is an Apple Event to Logic.
+            currentDocumentPath: @escaping @Sendable () async -> String? = { nil },
             leftoverModal: @escaping @Sendable () -> (name: String, kind: String)? = { nil }
         ) {
             self.isLogicProRunning = isLogicProRunning
@@ -77,6 +77,7 @@ actor AppleScriptChannel: Channel {
                     return .error("Unsupported transport action: \(action)")
                 }
             },
+            currentDocumentPath: { await AppleScriptChannel.currentDocumentPath() },
             leftoverModal: {
                 if let target = AXLogicProElements.blockingDialogTarget() {
                     return (target.info.title, target.info.role)
@@ -531,7 +532,8 @@ actor AppleScriptChannel: Channel {
         // document-path queries 20-55 s after the process was gone). Launching goes through
         // NSWorkspace, not this runner.
         guard logicPresent() else { return .error("Logic Pro is not running") }
-        return await Task.detached(priority: .userInitiated) {
+        // The script's process is waited for on a dedicated queue, never on the cooperative pool.
+        return await BlockingWork.run {
             let execution = BoundedProcessRunner.run(
                 executable: "/usr/bin/osascript",
                 arguments: appleScriptArguments(for: source),
@@ -544,7 +546,7 @@ actor AppleScriptChannel: Channel {
                 Log.error("AppleScript error: \(message)", subsystem: "appleScript")
             }
             return result
-        }.value
+        }
     }
 
     static func channelResult(forAppleScriptExecution execution: BoundedProcessRunner.Result) -> ChannelResult {

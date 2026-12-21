@@ -364,8 +364,9 @@ private func makeBankingChannel(
         params: ["index": "5", "enabled": "false"]
     )
 
-    #expect(panClockwise.isSuccess)
-    #expect(panCounterClockwise.isSuccess)
+    // #1906 WP1: no AX pan reading, so the closed V-Pot loop refuses and sends nothing.
+    #expect(!panClockwise.isSuccess)
+    #expect(!panCounterClockwise.isSuccess)
     #expect(master.isSuccess)
     #expect(solo.isSuccess)
     #expect(arm.isSuccess)
@@ -373,8 +374,6 @@ private func makeBankingChannel(
 
     let sent = await transport.sentBytes
     #expect(sent == [
-        MCUProtocol.encodeVPot(strip: 1, direction: .clockwise, speed: 7),
-        MCUProtocol.encodeVPot(strip: 2, direction: .counterClockwise, speed: 6),
         MCUProtocol.encodeFader(track: 8, value: 0.75),
         MCUProtocol.encodeButton(.solo, strip: 3, on: true),
         MCUProtocol.encodeButton(.solo, strip: 3, on: false),

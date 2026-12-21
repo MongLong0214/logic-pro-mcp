@@ -30,12 +30,20 @@ actor DelayedLogicSurface: OSCSurfaceLink {
     var sent: [String] = []
     /// When set, every `/4/lofrq` write is also moved by "automation" to this norm 30 ms later.
     var automationNorm: Double?
-    /// When set, every `/4/lofrq` write is first answered by this display text 5 ms later (a late
-    /// echo of an earlier write), and the write's own display follows after `displayMs`.
+    /// When set, every `/4/lofrq` write is first answered by this display text (a late echo of an
+    /// earlier write), landing with the write. The write's own display is held and lands right
+    /// after the channel has read the stale one: ordered by events, not by timers.
     var staleDisplay: String?
+    private var heldDisplay: [OSCArgument]?
     func setStaleDisplay(_ text: String?) { staleDisplay = text }
     /// Pressing the first slot's bypass also toggles the second, `delayMs` later.
     var linkedSlots: (Int, Int, Int)?
+    /// Parameters that snap every write to the nearest multiple of the step (a stepped control).
+    var steppedParameters: [String: Double] = [:]
+    func setStepped(_ name: String, step: Double) { steppedParameters[name] = step }
+    /// Insert slots whose bypass press Logic ignores.
+    var stuckBypassSlots: Set<Int> = []
+    func setStuckBypass(_ slot: Int) { stuckBypassSlots.insert(slot) }
     func linkSlots(_ first: Int, _ second: Int, delayMs: Int) { linkedSlots = (first, second, delayMs) }
     private var lastSent: [String: [OSCArgument]] = [:]
     private var cache: [String: OSCEcho] = [:]
@@ -94,6 +102,10 @@ actor DelayedLogicSurface: OSCSurfaceLink {
     private func schedule(_ address: String, _ arguments: [OSCArgument], after ms: Int) {
         guard lastSent[address] != arguments else { return }
         lastSent[address] = arguments
+        if staleDisplay != nil, address == "/4/lofrqval" {
+            heldDisplay = arguments
+            return
+        }
         after(ms) { self.land(address, arguments) }
     }
 
@@ -140,7 +152,14 @@ actor DelayedLogicSurface: OSCSurfaceLink {
     func stop() async {}
     func isConnected() async -> Bool { true }
     func sequence() async -> UInt64 { seq }
-    func latest(_ address: String) async -> OSCEcho? { cache[address] }
+    func latest(_ address: String) async -> OSCEcho? {
+        let echo = cache[address]
+        if address == "/4/lofrqval", let held = heldDisplay {
+            heldDisplay = nil
+            land(address, held)
+        }
+        return echo
+    }
     func milliseconds() async -> Int { clock }
     func pause(milliseconds: Int) async {
         advance(max(1, milliseconds))
@@ -162,7 +181,9 @@ actor DelayedLogicSurface: OSCSurfaceLink {
         case "/4/lofrq":
             eqNorm[selected] = arguments.first?.number ?? eqNorm[selected]
             if let stale = staleDisplay {
-                after(5) { self.land("/4/lofrqval", [.string(stale)]) }
+                // An earlier write's own display, still in flight, is released by this write.
+                if let held = heldDisplay { heldDisplay = nil; land("/4/lofrqval", held) }
+                land("/4/lofrqval", [.string(stale)])
             }
             if let automation = automationNorm {
                 let track = selected
@@ -170,14 +191,17 @@ actor DelayedLogicSurface: OSCSurfaceLink {
             }
         default:
             if address.hasPrefix("/3/insertbypass/"), let column = Int(address.split(separator: "/")[2]) {
-                bypassed[selected][12 - column].toggle()
+                if !stuckBypassSlots.contains(12 - column) { bypassed[selected][12 - column].toggle() }
                 if let (first, second, delay) = linkedSlots, first == 12 - column {
                     let track = selected
                     after(delay) { self.toggleLinked(track: track, slot: second) }
                 }
             } else if address.hasPrefix("/3/par"), let slot = Int(address.dropFirst("/3/par".count)) {
                 let names = parameterPages[parameterPage]
-                if slot <= names.count { parameterNorm[names[slot - 1]] = arguments.first?.number }
+                if slot <= names.count, let value = arguments.first?.number {
+                    let name = names[slot - 1]
+                    parameterNorm[name] = steppedParameters[name].map { (value / $0).rounded() * $0 } ?? value
+                }
             }
         }
         push()
