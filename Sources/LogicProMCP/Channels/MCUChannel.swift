@@ -871,7 +871,7 @@ actor MCUChannel: Channel {
     /// electrical centre is -0.5, so step r reads (r + 0.5) / 63.5 and Logic's centre (0) is 1/127.
     /// `readPan` must answer in this same contract, or a restore lands steps away from its target.
     static func panStep(_ value: Double) -> Int {
-        min(max(Int((value * 63.5 - 0.5).rounded()), -64), 63)
+        min(max(Int((value * 63.5).rounded(.down)), -64), 63)
     }
     /// How many V-Pot sends one set_pan may make before it gives up and lets AX set the value.
     static let panCorrectionBudget = 8
