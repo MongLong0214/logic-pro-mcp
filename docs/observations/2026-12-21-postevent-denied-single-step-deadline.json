@@ -1,0 +1,66 @@
+{
+ "schema": 3,
+ "id": "2026-12-21-postevent-denied-single-step-deadline",
+ "date": "2026-12-21",
+ "subject": "Single-step mutations without PostEvent, and pre-write AX walks against the 25 s deadline on a fresh project",
+ "question": "Without PostEvent, do rename, mute and solo refuse before any write, and does a set_volume or set_pan that cannot finish within its deadline report no write instead of an unknown effect?",
+ "verdict": "works",
+ "issues": [],
+ "surface": "system.accessibility",
+ "host": {
+  "app": "Logic Pro",
+  "version": "13.0",
+  "build": "7801",
+  "locale": "ko-KR",
+  "os": "macOS 26.3 (25D125)"
+ },
+ "reverify": {
+  "kind": "manual",
+  "command": "Build main and this branch with every CGEvent post discarded and CGPreflightPostEventAccess() answering false, then per operation: project.new, Finder frontmost, call it, read logic://tracks and logic://transport/state 30 s later.",
+  "expected": "Branch: rename, mute and solo State C post_event_denied with write_attempted false; a set_volume past its deadline State C operation_timeout with write_attempted false.",
+  "cost": "About 15 minutes inside the Aqua tmux through logic-run.sh; untitled projects closed without saving."
+ },
+ "depends": [
+  "Sources/LogicProMCP/Server/LogicProServer.swift:LogicProServer.runWithDeadline",
+  "Sources/LogicProMCP/Accessibility/AXMouseHelper.swift:AXMouseHelper.Runtime",
+  "Sources/LogicProMCP/Channels/AccessibilityChannel+Tracks.swift:AccessibilityChannel.defaultRenameTrack",
+  "Sources/LogicProMCP/Channels/AccessibilityChannel+Transport.swift:AccessibilityChannel.observeTempoModal",
+  "Sources/LogicProMCP/Accessibility/AXLogicProElements+Tracks.swift:AXLogicProElements.trackHeaderCandidates"
+ ],
+ "evidence": [
+  "evidence/2026-12-21-postevent-denied-single-step-deadline.replay.json",
+  "evidence/2026-12-21-postevent-denied-single-step-deadline.samples.json"
+ ],
+ "method": "Release 3.22.0 under Terminal on a fresh project.new with Finder frontmost, sampled with sample(1) during set_tempo; then origin/main a874ad44 and this branch, each built with every CGEvent post discarded and CGPreflightPostEventAccess() answering false (an Accessibility-granted principal without PostEvent could not be made without an admin prompt), driven by a real MCP client over stdio through logic-run.sh.",
+ "observations": [
+  {
+   "what": "release 3.22.0 set_tempo 96, sampled",
+   "result": "operation_timeout at 25 s with Logic at 99.6 % CPU; 3466 of 3466 samples in observeTempoModal -> findSheetDescendantLookup before any write; the tempo did not change and the worker held the AX actor 81.6 s"
+  },
+  {
+   "what": "this branch set_volume 0.5 about 4 s after project.new, sampled",
+   "result": "3450 of 3450 samples in trackHeaderCandidates; 25.5 s; State C operation_timeout, write_attempted false, later_effects_refused true"
+  },
+  {
+   "what": "main vs this branch, rename, mute, solo",
+   "result": "main: rename State B readback_mismatch in 12.6 s, mute and solo State C channels_exhausted in 20 s; branch: State C post_event_denied, write_attempted false, rename in 8.3 s, mute and solo in 4.6 s"
+  },
+  {
+   "what": "main vs this branch, set_volume and set_pan",
+   "result": "main: State B effect_unknown_after_timeout with write_attempted true; branch: State C operation_timeout with write_attempted false and effect_unknown false"
+  },
+  {
+   "what": "main vs this branch, set_tempo 96 in the simulated replay",
+   "result": "State A via slider-value-nudge, tempo 96 after 30 s, on both"
+  }
+ ],
+ "conclusion": "Without PostEvent the branch refuses rename, mute and solo before any write instead of posting discarded events. A set_volume or set_pan stalled before its first effect reports no write and admits none afterwards. The pre-write walks were slow only while Logic was busy after project.new: a later set_tempo returned State A.",
+ "limits": [
+  "PostEvent denial was simulated in the binary, not by TCC; one Logic 13.0 build 7801 host, ko-KR, no MCU connected.",
+  "The fix stops the walks at the deadline; it does not make set_volume succeed while Logic is still busy after project.new."
+ ],
+ "supersedes": null,
+ "canon_not_applicable": {
+  "reason": "This record measures routing, permission and deadline behaviour. It adds no Apple label vocabulary and claims no string-corpus value."
+ }
+}

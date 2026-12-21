@@ -96,6 +96,10 @@ enum AXMouseHelper {
         /// an ASCII-capable source and selects nothing, so a test runtime never selects a real
         /// input source; `.production` uses TIS.
         let inputSource: KeyCommandInputSource
+        /// Whether macOS lets this process post events at all (`CGPreflightPostEventAccess`).
+        /// A denied post is discarded silently, so every route that needs one asks this first and
+        /// refuses with `post_event_denied` instead of posting into nothing.
+        let canPost: @Sendable () -> Bool
 
         init(
             postMouseEvent: @escaping @Sendable (CGEventType, CGPoint, Int64) -> Bool,
@@ -104,8 +108,10 @@ enum AXMouseHelper {
             sleepMicros: @escaping @Sendable (useconds_t) -> Void,
             postFlaggedKeyEvent: @escaping @Sendable (CGKeyCode, CGEventFlags) -> Bool = { _, _ in false },
             prepareMouseClick: (@Sendable (CGPoint, Int64) -> PreparedMouseClick?)? = nil,
-            inputSource: KeyCommandInputSource = .unswitched
+            inputSource: KeyCommandInputSource = .unswitched,
+            canPost: @escaping @Sendable () -> Bool = { true }
         ) {
+            self.canPost = canPost
             self.inputSource = inputSource
             self.postMouseEvent = postMouseEvent
             self.prepareMouseClick = prepareMouseClick ?? { point, count in
@@ -168,6 +174,7 @@ enum AXMouseHelper {
 
         static let production = Runtime(
             postMouseEvent: { type, point, clickCount in
+                guard CGPreflightPostEventAccess(), OperationTraceContext.admitPhysicalEffect() else { return false }
                 let source = CGEventSource(stateID: .combinedSessionState)
                 guard let event = CGEvent(
                     mouseEventSource: source,
@@ -180,6 +187,7 @@ enum AXMouseHelper {
                 return true
             },
             postKeyEvent: { keyCode in
+                guard CGPreflightPostEventAccess(), OperationTraceContext.admitPhysicalEffect() else { return false }
                 let source = CGEventSource(stateID: .combinedSessionState)
                 guard let events = keyboardEvents(
                     source: source,
@@ -191,6 +199,7 @@ enum AXMouseHelper {
                 return true
             },
             postUnicodeScalar: { scalar in
+                guard CGPreflightPostEventAccess(), OperationTraceContext.admitPhysicalEffect() else { return false }
                 let source = CGEventSource(stateID: .combinedSessionState)
                 guard let down = LayoutKeyResolver.unicodeEvent(source: source, keyDown: true, units: [scalar]),
                       let up = LayoutKeyResolver.unicodeEvent(source: source, keyDown: false, units: [scalar])
@@ -201,6 +210,7 @@ enum AXMouseHelper {
             },
             sleepMicros: { usleep($0) },
             postFlaggedKeyEvent: { keyCode, flags in
+                guard CGPreflightPostEventAccess(), OperationTraceContext.admitPhysicalEffect() else { return false }
                 let source = CGEventSource(stateID: .combinedSessionState)
                 return postChord(
                     keyCode: keyCode,
@@ -219,6 +229,7 @@ enum AXMouseHelper {
                 )
             },
             prepareMouseClick: { point, clickCount in
+                guard CGPreflightPostEventAccess(), OperationTraceContext.admitPhysicalEffect() else { return nil }
                 let source = CGEventSource(stateID: .combinedSessionState)
                 guard let down = CGEvent(mouseEventSource: source, mouseType: .leftMouseDown,
                     mouseCursorPosition: point, mouseButton: .left),
@@ -229,7 +240,8 @@ enum AXMouseHelper {
                 return .init(postDown: { down.post(tap: .cghidEventTap); return true },
                              postUp: { up.post(tap: .cghidEventTap); return true })
             },
-            inputSource: .production
+            inputSource: .production,
+            canPost: { CGPreflightPostEventAccess() }
         )
     }
 

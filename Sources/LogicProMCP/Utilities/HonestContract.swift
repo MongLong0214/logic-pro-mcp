@@ -45,6 +45,12 @@ enum HonestContract {
         /// `readbackUnavailable` would say the attribute could not be read; here the fact the
         /// client must act on is the open modal, which the reply's `reconciled_modal_kind` names.
         case modalLeftOpen
+        /// The value landed, but only through a route that needs Logic frontmost (a synthetic key
+        /// command), so the click-free contract broke: Logic was activated (#1906).
+        case frontmostChanged
+        /// The value landed, but the user's track selection, moved to bind the strip, could not
+        /// be put back (#1906).
+        case selectionNotRestored
         /// The server deadline fired after the operation had already crossed its first write
         /// boundary (#1565). The write may still land after the reply, so this is neither a clean
         /// failure (State C) nor a confirmed success: the caller must re-verify with a read.
@@ -62,6 +68,8 @@ enum HonestContract {
             case .sagaReconciliationRequired: return "saga_reconciliation_required"
             case .sagaCancellationPending: return "saga_cancellation_pending"
             case .modalLeftOpen: return "modal_left_open"
+            case .frontmostChanged: return "frontmost_changed"
+            case .selectionNotRestored: return "selection_not_restored"
             case .effectUnknownAfterTimeout: return "effect_unknown_after_timeout"
             }
         }
@@ -256,6 +264,11 @@ enum HonestContract {
         case verifiedOpInProgress = "verified_op_in_progress"
         case mutatingOperationInProgress = "mutating_operation_in_progress"
         case operationTimeout = "operation_timeout"
+        /// The only route left for this operation posts synthetic mouse or keyboard events, and this
+        /// process may not post them (`CGPreflightPostEventAccess` is false). macOS would discard
+        /// every event silently, so the operation refuses before anything is pressed, clicked or
+        /// typed: `write_attempted` is false.
+        case postEventDenied = "post_event_denied"
         /// `track.set_instrument` could not stage the Logic Library panel: it
         /// was closed and the auto-open (⌘L / View > Show Library) did not make
         /// it appear before the bounded re-check. The patch was never attempted.
@@ -550,6 +563,7 @@ enum HonestContract {
         FailureError.verifiedOpInProgress.rawValue,
         FailureError.mutatingOperationInProgress.rawValue,
         FailureError.operationTimeout.rawValue,
+        FailureError.postEventDenied.rawValue,
         // #144: `project.save` on an untitled document fails fast as terminal
         // State C `unsupported_state` — no fallback channel can save a document
         // that has no on-disk path; the caller must use `project.save_as`.
