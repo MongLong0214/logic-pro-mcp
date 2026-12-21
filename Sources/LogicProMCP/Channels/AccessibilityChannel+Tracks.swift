@@ -3416,7 +3416,8 @@ extension AccessibilityChannel {
                     return base.postFlaggedKeyEvent(code, flags)
                 },
                 prepareMouseClick: base.prepareMouseClick,
-                inputSource: base.inputSource
+                inputSource: base.inputSource,
+                canPost: base.canPost
             )
         }
     }
@@ -3460,6 +3461,12 @@ extension AccessibilityChannel {
             pollMatched: (Int) -> Bool,
             postKey: () -> Void
         ) -> RungOutcome {
+            // Asked before focus, selection or input source is touched: a key macOS will discard
+            // must not cost a selection write, and the router must not wait on a key that never
+            // reaches Logic.
+            guard keyRuntime.canPost() else {
+                return .refused(postEventDeniedRefusal(index: index))
+            }
             if let refusal = syntheticKeyFocusRefusal(runtime: runtime) {
                 return .refused(refusal)
             }
@@ -4142,6 +4149,16 @@ extension AccessibilityChannel {
 
     /// #6 — refusal when Logic's keyboard focus is not known-safe for a synthetic
     /// global command key. The key was never posted.
+    static func postEventDeniedRefusal(index: Int) -> RungRefusal {
+        RungRefusal(
+            error: .postEventDenied,
+            hint: "track \(index): the remaining route is a synthetic key command, and this process may "
+                + "not post events (PostEvent is denied), so macOS would discard the key. Nothing was "
+                + "selected, pressed or posted.",
+            extras: terminalNoHumanExtras(["write_attempted": false, "events_posted": 0])
+        )
+    }
+
     static func unsafeFocusRefusal(reason: String, focus: String) -> RungRefusal {
         RungRefusal(
             error: .unsafeFocusForSyntheticKey,
@@ -4372,6 +4389,28 @@ extension AccessibilityChannel {
             }
         }
 
+        // The menu route types the name as synthetic keys. Without PostEvent macOS discards them
+        // and Logic is left with an open name editor this process cannot type into or escape, so
+        // the route is refused before the menu is opened.
+        guard mouseRuntime.canPost() else {
+            return .error(HonestContract.encodeStateC(
+                error: .postEventDenied,
+                hint: "The direct AX name write did not change track \(index)'s name, and the remaining "
+                    + "route (Track > Rename Track, then typed keys) needs PostEvent, which this process "
+                    + "does not have. The menu was not opened and no key was posted.",
+                extras: baseExtras.merging([
+                    "observed": observedTrackName() as Any? ?? NSNull(),
+                    "write_attempted": false,
+                    "events_posted": 0,
+                    "safe_to_retry": false,
+                    "terminal": true,
+                    "terminal_scope": "mcp_request_only",
+                    "human_intervention_required": false,
+                    "human_intervention_requests": 0,
+                    "human_dependent_transitions": 0,
+                ]) { _, new in new }
+            ))
+        }
         _ = ProcessUtils.activateLogicPro(runtime: processRuntime)
         guard selectTrackForRename(index: index, runtime: runtime) else {
             return .error(HonestContract.encodeStateC(
@@ -4412,12 +4451,27 @@ extension AccessibilityChannel {
         AXMouseHelper.pressEscape(runtime: mouseRuntime)
         usleep(50_000)
         let observed = observedTrackName()
-        return .success(HonestContract.encodeStateB(
-            reason: observed == nil ? .readbackUnavailable : .readbackMismatch,
+        // A name that reads back, and reads back as something other than the request, is a
+        // measured failure: Escape cancelled the editor and the track kept that name. It is
+        // State C, never `success: true`. Only an unreadable name leaves the outcome unknown.
+        guard let observed else {
+            return .success(HonestContract.encodeStateB(
+                reason: .readbackUnavailable,
+                extras: baseExtras.merging([
+                    "observed": NSNull(),
+                    "via": "track_menu",
+                    "write_attempted": true,
+                ]) { _, new in new }
+            ))
+        }
+        return .error(HonestContract.encodeStateC(
+            error: .readbackMismatch,
+            hint: "Track \(index) still reads \"\(observed)\" after the rename; the editor was cancelled.",
             extras: baseExtras.merging([
-                "observed": observed as Any? ?? NSNull(),
+                "observed": observed,
                 "via": "track_menu",
                 "write_attempted": true,
+                "safe_to_retry": true,
             ]) { _, new in new }
         ))
     }

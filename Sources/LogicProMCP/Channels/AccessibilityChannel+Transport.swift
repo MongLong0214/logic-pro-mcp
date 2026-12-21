@@ -601,53 +601,58 @@ extension AccessibilityChannel {
                 x: position.x + size.width / 2,
                 y: position.y + size.height / 2
             )
-            AXMouseHelper.doubleClick(at: center, runtime: mouseRuntime)
-            Thread.sleep(forTimeInterval: 0.12)
-            AXMouseHelper.typeNumericString(FieldNumber.text(tempoValue), runtime: mouseRuntime)
-            Thread.sleep(forTimeInterval: 0.05)
-            AXMouseHelper.pressReturn(runtime: mouseRuntime)
-            // Reads at once and waits only while the tempo has not reached the typed value (the old
-            // fixed 150 ms sleep came first); the bound is the same 150 ms.
-            // The observation counts only when the poll itself succeeded, that is when the value
-            // read as the typed tempo twice in a row. A value seen once and gone again leaves
-            // `landedValue` set but the poll false, and that is not a landing.
-            var landedValue: Double?
-            let landed = ReadbackPoll.until(bound: 150_000) {
-                if let value = AXHelpers.getValue(slider, runtime: runtime.ax) as? Double,
-                   abs(value - tempoValue) < 1.0 {
-                    landedValue = value
-                    return true
+            // The typed entry is synthetic mouse and key events. Without PostEvent macOS discards
+            // them, so the route is skipped and the AX increment and value routes below, which need
+            // no PostEvent, set the tempo instead.
+            if mouseRuntime.canPost() {
+                AXMouseHelper.doubleClick(at: center, runtime: mouseRuntime)
+                Thread.sleep(forTimeInterval: 0.12)
+                AXMouseHelper.typeNumericString(FieldNumber.text(tempoValue), runtime: mouseRuntime)
+                Thread.sleep(forTimeInterval: 0.05)
+                AXMouseHelper.pressReturn(runtime: mouseRuntime)
+                // Reads at once and waits only while the tempo has not reached the typed value (the old
+                // fixed 150 ms sleep came first); the bound is the same 150 ms.
+                // The observation counts only when the poll itself succeeded, that is when the value
+                // read as the typed tempo twice in a row. A value seen once and gone again leaves
+                // `landedValue` set but the poll false, and that is not a landing.
+                var landedValue: Double?
+                let landed = ReadbackPoll.until(bound: 150_000) {
+                    if let value = AXHelpers.getValue(slider, runtime: runtime.ax) as? Double,
+                       abs(value - tempoValue) < 1.0 {
+                        landedValue = value
+                        return true
+                    }
+                    return false
                 }
-                return false
-            }
-            if landed, let finalValue = landedValue {
-                return tempoSuccess(observed: finalValue, via: "slider", reread: { AXHelpers.getValue(slider, runtime: runtime.ax) as? Double })
-            }
+                if landed, let finalValue = landedValue {
+                    return tempoSuccess(observed: finalValue, via: "slider", reread: { AXHelpers.getValue(slider, runtime: runtime.ax) as? Double })
+                }
 
-            // OBSERVE BEFORE ESCAPE. The typed entry did not land, and one reason it does not land
-            // is that Logic answered with an alert. Escape is about to clear the edit field and may
-            // clear that alert with it, and every later scan would then see a clean Logic and
-            // license a State A on a write Logic refused. Refuse here, before the evidence is
-            // destroyed, and do not push further writes into a blocked Logic.
-            let typedEntryModal = observeTempoModalAfterWrite { observeTempoModal(runtime: runtime) }
-            if let blocker = typedEntryModal.refusalLabel {
-                return .error(HonestContract.encodeStateC(
-                    error: .readbackLostAfterWrite,
-                    hint: "The typed tempo entry did not commit and Logic's modal state blocked or defeated the readback, so no further write was attempted and the one already made is NOT confirmed.",
-                    extras: baseExtras.merging([
-                        "via": "slider",
-                        "write_attempted": true,
-                        "blocking_modal": blocker,
-                        "unreadable_reason": typedEntryModal.unreadableReason ?? "none",
-                        "blocker_present_before_write": modalBeforeWrite.observedBlocker,
-                        "blocker_scan_before_write": modalBeforeWrite.scanLabel,
-                        "safe_to_retry": false,
-                    ]) { _, new in new }
-                ))
-            }
+                // OBSERVE BEFORE ESCAPE. The typed entry did not land, and one reason it does not land
+                // is that Logic answered with an alert. Escape is about to clear the edit field and may
+                // clear that alert with it, and every later scan would then see a clean Logic and
+                // license a State A on a write Logic refused. Refuse here, before the evidence is
+                // destroyed, and do not push further writes into a blocked Logic.
+                let typedEntryModal = observeTempoModalAfterWrite { observeTempoModal(runtime: runtime) }
+                if let blocker = typedEntryModal.refusalLabel {
+                    return .error(HonestContract.encodeStateC(
+                        error: .readbackLostAfterWrite,
+                        hint: "The typed tempo entry did not commit and Logic's modal state blocked or defeated the readback, so no further write was attempted and the one already made is NOT confirmed.",
+                        extras: baseExtras.merging([
+                            "via": "slider",
+                            "write_attempted": true,
+                            "blocking_modal": blocker,
+                            "unreadable_reason": typedEntryModal.unreadableReason ?? "none",
+                            "blocker_present_before_write": modalBeforeWrite.observedBlocker,
+                            "blocker_scan_before_write": modalBeforeWrite.scanLabel,
+                            "safe_to_retry": false,
+                        ]) { _, new in new }
+                    ))
+                }
 
-            AXMouseHelper.pressEscape(runtime: mouseRuntime)
-            Thread.sleep(forTimeInterval: 0.05)
+                AXMouseHelper.pressEscape(runtime: mouseRuntime)
+                Thread.sleep(forTimeInterval: 0.05)
+            }
             let current = (AXHelpers.getValue(slider, runtime: runtime.ax) as? Double) ?? 0
             let delta = tempoValue - current
             let stepsInt = Int((abs(delta) / 10.0).rounded())

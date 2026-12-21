@@ -394,7 +394,7 @@ private final class ControlBarMouseRecorder: @unchecked Sendable {
     var onKeyEvent: ((CGKeyCode) -> Void)?
     var onUnicodeScalar: ((UniChar) -> Void)?
 
-    func runtime() -> AXMouseHelper.Runtime {
+    func runtime(canPost: Bool = true) -> AXMouseHelper.Runtime {
         AXMouseHelper.Runtime(
             postMouseEvent: { type, point, clickCount in
                 self.mouseEvents.append((type, point, clickCount))
@@ -413,7 +413,8 @@ private final class ControlBarMouseRecorder: @unchecked Sendable {
             },
             sleepMicros: { micros in
                 self.sleeps.append(micros)
-            }
+            },
+            canPost: { canPost }
         )
     }
 }
@@ -2804,6 +2805,29 @@ private func makeTempoSliderFixture(
     #expect(obj["error"] == nil)
 }
 
+@Test func testSetTempoWithoutPostEventSkipsTypedEntryAndLandsThroughAX() {
+    // External report (Logic 13.0.1, PostEvent denied): set_tempo posted a double-click and typed
+    // digits that macOS discarded. Without PostEvent no event may be posted at all; the AX
+    // increment route, which needs none, sets the tempo.
+    let builder = FakeAXRuntimeBuilder()
+    let fixture = makeTempoSliderFixture(builder: builder, tempoValue: 120.0)
+    let recorder = ControlBarMouseRecorder()
+    let result = AccessibilityChannel.defaultSetTempo(
+        params: ["tempo": "100"],
+        runtime: nudgeResponsiveLogicRuntime(builder, app: fixture.app),
+        mouseRuntime: recorder.runtime(canPost: false),
+        runFallback: { _ in Issue.record("no fallback expected"); return false }
+    )
+
+    #expect(result.isSuccess)
+    let obj = decodeAccessibilityJSON(result.message)
+    #expect((obj["verified"] as? Bool) == true)
+    #expect(obj["via"] as? String == "slider-increment")
+    #expect(recorder.mouseEvents.isEmpty)
+    #expect(recorder.keyEvents.isEmpty)
+    #expect(recorder.unicodeEvents.isEmpty)
+}
+
 @Test func testSetTempoValueNudgeLandsBelowTenBPMDetent() async {
     let builder = FakeAXRuntimeBuilder()
     let fixture = makeTempoSliderFixture(builder: builder, tempoValue: 130.0)
@@ -3786,12 +3810,97 @@ private func makeTempoSliderFixture(
     )
 
     let result = await channel.execute(operation: "track.rename", params: ["index": "0", "name": "Track Beta"])
-    #expect(result.isSuccess)
+    // A name that reads back unchanged is a measured failure, never `success: true` (external
+    // report: success=true with readback_mismatch while the track kept "Inst 1").
+    #expect(!result.isSuccess)
     let obj = decodeAccessibilityJSON(result.message)
-    #expect(!((obj["verified"] as? Bool)!))
-    #expect(obj["reason"] as? String == "readback_mismatch")
+    #expect(obj["success"] as? Bool == false)
+    #expect(obj["state"] as? String == "C")
+    #expect(obj["error"] as? String == "readback_mismatch")
     #expect(obj["via"] as? String == "track_menu")
     #expect(obj["observed"] as? String == "Deluxe Classic")
+}
+
+
+@Test func testAccessibilityChannelTrackRenameWithoutPostEventRefusesBeforeTheMenu() async {
+    let builder = FakeAXRuntimeBuilder()
+    let app = builder.element(570)
+    let window = builder.element(571)
+    let menuBar = builder.element(572)
+    let trackMenu = builder.element(573)
+    let renameItem = builder.element(574)
+    let trackList = builder.element(575)
+    let header = builder.element(576)
+    let nameField = builder.element(577)
+    let renameEditor = builder.element(578)
+    builder.setAttribute(renameEditor, kAXRoleAttribute as String, kAXTextFieldRole as String)
+
+    builder.setAttribute(app, kAXMainWindowAttribute as String, window)
+    builder.setAttribute(app, kAXMenuBarAttribute as String, menuBar)
+    builder.setChildren(window, [trackList])
+    builder.setAttribute(trackList, kAXRoleAttribute as String, kAXListRole as String)
+    builder.setAttribute(trackList, kAXIdentifierAttribute as String, "Track Headers")
+    builder.setChildren(trackList, [header])
+    builder.setAttribute(header, kAXRoleAttribute as String, kAXLayoutItemRole as String)
+    builder.setAttribute(header, kAXDescriptionAttribute as String, "Track 1 “Deluxe Classic”")
+    builder.setAttribute(header, kAXSelectedAttribute as String, false)
+    builder.setChildren(header, [nameField])
+    builder.setAttribute(nameField, kAXRoleAttribute as String, kAXTextFieldRole as String)
+    builder.setAttribute(nameField, kAXDescriptionAttribute as String, "Deluxe Classic")
+    builder.setAttribute(nameField, kAXValueAttribute as String, 0)
+
+    builder.setChildren(menuBar, [trackMenu])
+    builder.setAttribute(trackMenu, kAXTitleAttribute as String, "Track")
+    builder.setChildren(trackMenu, [renameItem])
+    builder.setAttribute(renameItem, kAXTitleAttribute as String, "Rename Track")
+
+    let mouseRecorder = ControlBarMouseRecorder()
+    let session = TrackRenameSession()
+    let logicRuntime = builder.makeLogicRuntime(
+        appElement: app,
+        // Retain the same AXPress-owned selection rung as the positive rename control.
+        setAttributeHandler: { element, attribute, value in
+            if attribute == kAXSelectedChildrenAttribute as String || attribute == kAXSelectedAttribute as String {
+                return false
+            }
+            builder.setAttribute(element, attribute, value)
+            return true
+        },
+        performActionHandler: { element, action in
+            if builder.elementID(element) == builder.elementID(header), action == kAXPressAction as String {
+                builder.setAttribute(header, kAXSelectedAttribute as String, true)
+                return true
+            }
+            if builder.elementID(element) == builder.elementID(renameItem), action == kAXPressAction as String {
+                session.editing = true
+                builder.setAttribute(app, kAXFocusedUIElementAttribute as String, renameEditor)
+                return true
+            }
+            return true
+        }
+    )
+    mouseRecorder.onKeyEvent = { keyCode in
+        guard session.editing, keyCode == 0x24 else { return }
+        builder.setAttribute(app, kAXFocusedUIElementAttribute as String, header)
+        session.editing = false
+    }
+    let channel = makeAXBackedAccessibilityChannel(
+        builder: builder,
+        app: app,
+        logicRuntime: logicRuntime,
+        trackRenameMouseRuntime: mouseRecorder.runtime(canPost: false)
+    )
+
+    let result = await channel.execute(operation: "track.rename", params: ["index": "0", "name": "Track Beta"])
+    #expect(!result.isSuccess)
+    let obj = decodeAccessibilityJSON(result.message)
+    #expect(obj["state"] as? String == "C")
+    #expect(obj["error"] as? String == "post_event_denied")
+    #expect(obj["write_attempted"] as? Bool == false)
+    #expect(obj["observed"] as? String == "Deluxe Classic")
+    #expect(!session.editing)
+    #expect(mouseRecorder.keyEvents.isEmpty)
+    #expect(mouseRecorder.unicodeEvents.isEmpty)
 }
 
 @Test func testAccessibilityChannelAXBackedTrackSelectFailsWhenVerifiedSelectionSettlesElsewhere() async {
