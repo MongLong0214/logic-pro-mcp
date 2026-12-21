@@ -1229,7 +1229,13 @@ extension AXLogicProElements {
     ) -> TrackHeaderCandidates {
         var candidates = TrackHeaderCandidates()
 
+        let deadline = OperationTraceContext.current?.deadline
         func visit(_ element: AXUIElement, remainingDepth: Int) {
+            // Measured on a fresh project (Logic 13.0, ~4 s after project.new, Logic near 100 % CPU):
+            // each AX message waited on Logic and this ~590-node walk outlasted set_volume's 25 s
+            // deadline (LB-48). Past the request's deadline the walk stops instead of holding the
+            // AX actor for a response that has already been sent.
+            if let deadline, ContinuousClock.now >= deadline { return }
             // #1606: the only reader of this walk takes the FIRST "Track Headers" list in tree
             // order when there is one and ignores every other candidate, so the nodes after it
             // cannot change the answer. Stop there unless an exposure observer needs the whole tree.
