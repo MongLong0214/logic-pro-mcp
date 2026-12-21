@@ -810,6 +810,9 @@ enum MainEntrypoint {
             withExtendedLifetime((hupSource, parentWatch)) {}
             return 0
         } catch {
+            // A start that fails because the shutdown is tearing it down is not a server failure:
+            // the shutdown owns the exit status, and returning 1 here would race it to `exit`.
+            if disconnect.isInProgress { await ClientDisconnect.parkUntilExit() }
             Log.error("Server failed: \(error)", subsystem: "main")
             return 1
         }
