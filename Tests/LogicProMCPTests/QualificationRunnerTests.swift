@@ -5158,7 +5158,7 @@ struct QualificationRunnerTests {
     }
 
 
-    @Test func productionAxisVocabularyCanonicalizesLocaleAndKeepsCreatorOutOfShipAxes() async throws {
+    @Test func productionAxisVocabularyCanonicalizesLocaleAndBindsTheCreatorShipAxis() async throws {
         let specs = [try #require(OperationRegistry.specs.first { $0.id == .systemHealth })]
         let observedLocale = QualificationTransport.qualificationLocaleIdentifier("ko_KR")
         let driveResult = Self.driveResult(
@@ -5186,21 +5186,19 @@ struct QualificationRunnerTests {
             ReleaseQualificationAttestation.self,
             from: Data(contentsOf: fixture.attestationURL)
         )
-        // Creator Studio is permanently out of ship scope (owner decision,
-        // ADR-001). A `--variant creator` run still canonicalizes the observed
-        // axis vocabulary ("creator_studio" -> "creator", "ko_KR" -> "ko-KR")
-        // for honest health reporting, but must NOT synthesize a promotable
-        // creator required-axis case: only the desktop ship axes populate the
-        // required matrix.
-        #expect(attestation.cases.first { $0.id == "creator/ko-KR/core/cold/empty" } == nil)
+        // Creator Studio is a ship variant (owner decision 2026-12-21). A
+        // `--variant creator` run canonicalizes the observed axis vocabulary
+        // ("creator_studio" -> "creator", "ko_KR" -> "ko-KR") and binds the
+        // observed creator axis; the matrix holds desktop and creator axes.
+        #expect(attestation.cases.first { $0.id == "creator/ko-KR/core/cold/empty" } != nil)
         let requiredAxisIDs = attestation.cases
             .filter { !$0.id.hasPrefix("in-process/") }
             .map(\.id)
         #expect(requiredAxisIDs == QualificationAxis.requiredCombinations.map(\.key))
-        #expect(requiredAxisIDs.allSatisfy { $0.hasPrefix("desktop/") })
+        #expect(requiredAxisIDs.contains { $0.hasPrefix("desktop/") })
+        #expect(requiredAxisIDs.contains { $0.hasPrefix("creator/") })
         // The observed operation case still records the canonicalized creator
-        // vocabulary — that is where canonicalization is asserted now that no
-        // creator aggregate axis case exists.
+        // vocabulary.
         let observedOperation = try #require(attestation.cases.first {
             $0.id == "in-process/\(OperationID.systemHealth.rawValue)"
         })
@@ -6528,10 +6526,10 @@ struct QualificationRunnerTests {
         #expect(attestation.fixture == .empty)
         #expect(json["cache"] as? String == "warm")
         #expect(attestation.waivers == waivers)
-        // 1 operation case (system.health) + the 2 desktop ship axes.
-        // The one non-observed ship axis (desktop/en-US) is covered by the
-        // per-axis waiver; the observed axis (desktop/ko-KR) passes.
-        #expect(attestation.total == 3)
+        // 1 operation case (system.health) + the 4 ship axes (desktop, creator
+        // × en-US, ko-KR). Non-observed axes are covered by per-axis waivers;
+        // the observed axis (desktop/ko-KR) passes.
+        #expect(attestation.total == 5)
         #expect(attestation.total == attestation.cases.count)
         let aggregateIDs = attestation.cases
             .filter { !$0.id.hasPrefix("in-process/") }
@@ -6581,11 +6579,11 @@ struct QualificationRunnerTests {
         #expect(aggregateCases.map(\.id) == QualificationAxis.requiredCombinations.map(\.key))
         #expect(attestation.cases.map(\.id).count == Set(attestation.cases.map(\.id)).count)
         #expect(aggregateCases.filter { $0.status == .passed }.isEmpty)
-        // Desktop-only ship matrix (2 axes): the observed axis (desktop/en-US)
-        // fails because mutating ops are not live-run, and the sole remaining
-        // ship axis (desktop/ko-KR) is not qualified (no waiver supplied).
+        // 4-axis ship matrix: the observed axis (desktop/en-US) fails because
+        // mutating ops are not live-run; the other three (desktop/ko-KR and both
+        // creator axes) are not qualified (no waiver supplied).
         #expect(aggregateCases.filter { $0.status == .failed }.count == 1)
-        #expect(aggregateCases.filter { $0.status == .notQualified }.count == 1)
+        #expect(aggregateCases.filter { $0.status == .notQualified }.count == 3)
         // Derive credit from the declared independent-readback scope, not oracle presence alone.
         let readOnlyCount = OperationRegistry.specs.filter { $0.mutability == .readOnly }.count
         let marked = Set(SemanticOracleTable.all
@@ -6814,9 +6812,9 @@ struct QualificationRunnerTests {
             from: Data(contentsOf: fixture.attestationURL)
         )
         #expect(attestation.cases.last == external)
-        // 1 operation case (specs.prefix(1)) + 2 desktop ship axes + 1 bound
+        // 1 operation case (specs.prefix(1)) + 4 ship axes + 1 bound
         // external case.
-        #expect(attestation.total == 4)
+        #expect(attestation.total == 6)
     }
 
     @Test func tamperedExternalCaseBindingRejectsQualification() async throws {
