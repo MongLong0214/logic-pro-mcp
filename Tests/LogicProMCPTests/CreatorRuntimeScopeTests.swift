@@ -1,11 +1,8 @@
 import Testing
 @testable import LogicProMCP
 
-/// The runtime must not select a variant the release matrix does not cover.
-///
-/// Creator Studio left product scope on 2026-07-17, and the ADR records it as
-/// permanently out of scope. #631 corrected the README's claim of supporting both; this is the
-/// other half — the code path that could still hand back Creator as the app to drive.
+/// Creator Studio is a supported variant (owner decision 2026-12-21). The doctor must select it
+/// when it is the only Logic installed, prefer desktop when both are, and say which it targets.
 @Suite struct CreatorRuntimeScopeTests {
     private static func app(_ path: String, _ bundleID: String?) -> SetupDoctor.LogicAppInfo {
         SetupDoctor.LogicAppInfo(
@@ -16,40 +13,52 @@ import Testing
         )
     }
 
-    @Test("Creator Studio alone is not selected as the app to drive")
-    func creatorAloneIsNotPreferred() {
-        let apps = [Self.app("/Applications/Logic Pro Creator Studio.app",
-                             LogicProVariant.creatorStudio.bundleID)]
-        // Before: fell through to the creatorStudio branch and returned it, so the doctor reported
-        // a version and the server proceeded against a variant nothing has qualified.
-        #expect(SetupDoctor.preferredLogicApp(apps) == nil)
-        #expect(SetupDoctor.unshippedVariantOnly(apps))
+    private static let desktop = app("/Applications/Logic Pro.app", LogicProVariant.desktop.bundleID)
+    private static let creator = app("/Applications/Logic Pro Creator Studio.app",
+                                     LogicProVariant.creatorStudio.bundleID)
+
+    @Test("only desktop: desktop is targeted and the installation check passes")
+    func onlyDesktop() {
+        #expect(SetupDoctor.preferredLogicApp([Self.desktop]) == Self.desktop)
+        let check = SetupDoctor.logicInstallationCheck(logicApps: [Self.desktop])
+        #expect(check.status == .pass)
+        #expect(check.evidence["variant"] == "desktop")
+        #expect(check.evidence["bundle_id"] == "com.apple.logic10")
+        #expect(check.evidence["second_copy"] == nil)
+        #expect(check.summary.hasPrefix("Logic Pro \(LogicProSupport.latestValidatedLogicVersion) "))
     }
 
-    @Test("an unrelated app is not selected either")
+    @Test("only Creator Studio: Creator Studio is targeted and the installation check passes")
+    func onlyCreatorStudio() {
+        #expect(SetupDoctor.preferredLogicApp([Self.creator]) == Self.creator)
+        let check = SetupDoctor.logicInstallationCheck(logicApps: [Self.creator])
+        #expect(check.status == .pass)
+        #expect(check.evidence["variant"] == "creator_studio")
+        #expect(check.evidence["bundle_id"] == "com.apple.mobilelogic")
+        #expect(check.evidence["path"] == "/Applications/Logic Pro Creator Studio.app")
+        #expect(check.evidence["reason"] == nil)
+        #expect(check.summary.hasPrefix("Logic Pro Creator Studio "))
+    }
+
+    @Test("both installed: desktop is preferred regardless of order, Creator listed as additional")
+    func bothPrefersDesktop() {
+        #expect(SetupDoctor.preferredLogicApp([Self.creator, Self.desktop]) == Self.desktop)
+        let check = SetupDoctor.logicInstallationCheck(logicApps: [Self.creator, Self.desktop])
+        #expect(check.status == .pass)
+        #expect(check.evidence["variant"] == "desktop")
+        #expect(check.evidence["second_copy"] == "present")
+        #expect(check.evidence["additional_variants"] == "com.apple.mobilelogic")
+    }
+
+    @Test("an unrelated app is never selected")
     func unrelatedAppIsNotPreferred() {
-        // The old catch-all was `?? apps.first`, which could return something that is not Logic.
-        let apps = [Self.app("/Applications/Not Logic.app", "com.example.other")]
-        #expect(SetupDoctor.preferredLogicApp(apps) == nil)
-        #expect(!SetupDoctor.unshippedVariantOnly(apps),
-                "no Creator present, so this is not the out-of-scope case")
-    }
-
-    @Test("desktop is still selected, and preferred over Creator when both are installed")
-    func desktopIsSelected() {
-        let desktop = Self.app("/Applications/Logic Pro.app", LogicProVariant.desktop.bundleID)
-        let creator = Self.app("/Applications/Logic Pro Creator Studio.app",
-                               LogicProVariant.creatorStudio.bundleID)
-        #expect(SetupDoctor.preferredLogicApp([desktop]) == desktop)
-        // Creator FIRST in the list: passing by array order is not enough.
-        #expect(SetupDoctor.preferredLogicApp([creator, desktop]) == desktop)
-        #expect(!SetupDoctor.unshippedVariantOnly([creator, desktop]))
-    }
-
-    @Test("nothing installed is not the out-of-scope case")
-    func emptyIsNotUnshipped() {
+        #expect(SetupDoctor.preferredLogicApp([Self.app("/Applications/Not Logic.app", "com.example.other")]) == nil)
         #expect(SetupDoctor.preferredLogicApp([]) == nil)
-        #expect(!SetupDoctor.unshippedVariantOnly([]))
     }
 
+    @Test("Creator Studio is a ship variant, so its axes are in the required matrix")
+    func creatorIsAShipVariant() {
+        #expect(QualificationAxis.shipVariants == [.desktop, .creatorStudio])
+        #expect(QualificationAxis.requiredCombinations.contains { $0.variant == .creatorStudio })
+    }
 }

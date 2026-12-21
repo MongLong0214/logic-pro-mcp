@@ -109,7 +109,7 @@ No merge or successor work is allowed until the committed exact-head gate is com
 
 ## 38. Qualification matrix reduced to desktop-only ship scope (2026-07-17)
 
-- Owner product decision: Logic Pro Creator Studio (`com.apple.mobilelogic`) is permanently out of scope — never installed, never supported. Desktop Logic Pro is the only ship surface.
+- Owner product decision: Logic Pro Creator Studio (`com.apple.mobilelogic`) is permanently out of scope — never installed, never supported. Desktop Logic Pro is the only ship surface. **REVOKED 2026-12-21, see §39.**
 - Modeling (grok-reviewed, Option A): the required same-artifact matrix is derived from an explicit `QualificationAxis.shipVariants = [.desktop]` allowlist → `desktop × {en-US, ko-KR}` = 2 required axes. Creator is NOT expressed as a perpetual waiver (waivers are for temporary inability on ship claims, never product scope). The `LogicVariant.creatorStudio` case remains as world-model/health-reporting truth; a contract test pins the exact 2-axis set so a variant re-entering or a locale dropping fails CI. Release workflow marker updated to `required-matrix-axes:2`.
 - Consequence: the ADR-001 live matrix is now 2 axes (desktop en/ko), both live-bound. PRD-020 (non-EN plugin-editor blocking) is the current blocker for the ko axis.
 
@@ -148,3 +148,11 @@ QUALIFICATION_* evidence/secrets.
 Nothing above is edited: it is a dated ledger and it was true on its dates. What changed is that the thing those contracts govern is gone. The qualification CLI, the attestation/waiver types, the managed fixtures under `Fixtures/qualification/`, `.github/qualification/waivers.json`, the `live-qualification-runner.py` skeleton and the release-workflow gates were all removed, and the `trusted-verifier` product with them.
 
 So R-REL / R-MATRIX / R-MUT / R-PROV / R-PUB / R-SEM are not OPEN debts any more; they have no subject. A future release gate would be new work with its own contracts, not a continuation of these. The paths cited in the entries above no longer resolve.
+
+---
+
+## 39. Creator Studio becomes a ship variant (2026-12-21)
+
+- Owner decision revokes §38: `QualificationAxis.shipVariants = [.desktop, .creatorStudio]` → 4 required axes (desktop, creator × en-US, ko-KR).
+- Doctor accepts a Creator-Studio-only install (`logic.installation` pass, `variant: creator_studio`); desktop is preferred when both exist. `unshipped_variant_only` is gone.
+- No host here has Creator Studio. Its axes report `not_qualified` ("required axis unavailable: different observed Logic variant") — no waiver, no evidence. An external tester (Creator Studio 13.0.1, macOS 27.3) verifies.
