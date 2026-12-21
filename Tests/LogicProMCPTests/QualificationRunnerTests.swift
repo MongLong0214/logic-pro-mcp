@@ -4770,6 +4770,8 @@ struct QualificationRunnerTests {
         expected.formUnion(QualificationTransport.playheadStepDirections.keys)
         expected.formUnion(QualificationTransport.playheadRestoreOperations)
         expected.formUnion(QualificationTransport.markerStagedRestoreMode.keys)
+        // #1906: the close-and-reopen recipes (offline_edit).
+        expected.formUnion(QualificationTransport.documentReopeningOperations)
         expected.formUnion([
             .tracksRename, .tracksSelect, .tracksDelete, .transportSetTempo,
             .navigateGotoMarker, .navigateCreateMarker, .systemExportSupportBundle,
@@ -5851,7 +5853,8 @@ struct QualificationRunnerTests {
             startingWindowFacts: QualificationStartingState.observeLogicWindows,
             // The shipped drive's display handling: Logic's default control bar shows bar and
             // beat only, and the transport, marker and bar cycles switch to Beats and give it back.
-            positionDisplay: .production
+            positionDisplay: .production,
+            trackGroupFocuser: QualificationStartingState.focusTrackGroup
         ).drive(.init(
             executableURL: Self.releaseExecutableURL,
             environment: ProcessInfo.processInfo.environment,
