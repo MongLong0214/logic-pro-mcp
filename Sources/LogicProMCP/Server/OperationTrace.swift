@@ -139,16 +139,16 @@ final class OperationTraceContext: @unchecked Sendable {
     /// (an AX write or action, a posted event, an MCU packet) asks this first. It answers false
     /// once the deadline has replied, so nothing starts after the response; once it has answered
     /// true the deadline can no longer reply and the worker owns the response. nil elsewhere.
-    let admitPhysicalEffect: (@Sendable () -> Bool)?
+    let physicalEffectAdmission: (@Sendable () -> Bool)?
 
     /// Whether the current operation may start a physical effect now. True outside a
     /// single-step mutation.
     static func admitPhysicalEffect() -> Bool {
-        current?.admitPhysicalEffect?() ?? true
+        current?.physicalEffectAdmission?() ?? true
     }
 
     /// Whether the current operation is a deadline-owned single-step mutation.
-    static var isSingleStepMutation: Bool { current?.admitPhysicalEffect != nil }
+    static var isSingleStepMutation: Bool { current?.physicalEffectAdmission != nil }
 
     init(
         parentTraceID: TraceID? = nil,
@@ -171,7 +171,7 @@ final class OperationTraceContext: @unchecked Sendable {
         self.claimDeadlineEffect = claimDeadlineEffect ?? inherited?.claimDeadlineEffect
         self.allowRouteAfterDeadlineEffect = allowRouteAfterDeadlineEffect
             ?? inherited?.allowRouteAfterDeadlineEffect
-        self.admitPhysicalEffect = admitPhysicalEffect ?? inherited?.admitPhysicalEffect
+        self.physicalEffectAdmission = admitPhysicalEffect ?? inherited?.physicalEffectAdmission
     }
 
     var traceID: TraceID? {

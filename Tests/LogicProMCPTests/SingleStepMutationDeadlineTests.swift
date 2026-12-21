@@ -1,4 +1,4 @@
-import ApplicationServices
+@preconcurrency import ApplicationServices
 import Foundation
 import MCP
 import Testing
@@ -33,24 +33,24 @@ struct SingleStepMutationDeadlineTests {
     private final class VirtualClock: @unchecked Sendable {
         private let lock = NSLock()
         private var instant = ContinuousClock.now
-        private var timers: [(due: ContinuousClock.Instant, fire: @Sendable () -> Void)] = []
+        private var timers: [(due: ContinuousClock.Instant, item: DispatchWorkItem)] = []
 
         var deadlineClock: LogicProServer.DeadlineClock {
             .init(now: { [self] in lock.withLock { instant } },
-                  schedule: { [self] due, fire in lock.withLock { timers.append((due, fire)) } })
+                  schedule: { [self] due, item in lock.withLock { timers.append((due, item)) } })
         }
 
         var hasTimer: Bool { lock.withLock { !timers.isEmpty } }
 
         func advance(seconds: Int) {
-            let due: [@Sendable () -> Void] = lock.withLock {
+            let due: [DispatchWorkItem] = lock.withLock {
                 instant = instant.advanced(by: .seconds(seconds))
                 let now = instant
-                let fired = timers.filter { $0.due <= now }.map(\.fire)
+                let fired = timers.filter { $0.due <= now }.map(\.item)
                 timers.removeAll { $0.due <= now }
                 return fired
             }
-            due.forEach { $0() }
+            for item in due where !item.isCancelled { item.perform() }
         }
     }
 
