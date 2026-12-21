@@ -15,7 +15,7 @@ struct SingleStepMutationDeadlineTests {
         private var entered = false
         func enterAndWait() async {
             lock.withLock { entered = true }
-            while !lock.withLock({ open }) { try? await Task.sleep(nanoseconds: 5_000_000) }
+            while !lock.withLock({ open }) { await Task.yield() }
         }
         var hasEntered: Bool { lock.withLock { entered } }
         func release() { lock.withLock { open = true } }
@@ -26,6 +26,32 @@ struct SingleStepMutationDeadlineTests {
         private var value = 0
         func increment() { lock.withLock { value += 1 } }
         var count: Int { lock.withLock { value } }
+    }
+
+    /// The deadline's clock: time moves only when the test advances it, and a due timer fires on
+    /// the advancing call. No test waits on wall time.
+    private final class VirtualClock: @unchecked Sendable {
+        private let lock = NSLock()
+        private var instant = ContinuousClock.now
+        private var timers: [(due: ContinuousClock.Instant, fire: @Sendable () -> Void)] = []
+
+        var deadlineClock: LogicProServer.DeadlineClock {
+            .init(now: { [self] in lock.withLock { instant } },
+                  schedule: { [self] due, fire in lock.withLock { timers.append((due, fire)) } })
+        }
+
+        var hasTimer: Bool { lock.withLock { !timers.isEmpty } }
+
+        func advance(seconds: Int) {
+            let due: [@Sendable () -> Void] = lock.withLock {
+                instant = instant.advanced(by: .seconds(seconds))
+                let now = instant
+                let fired = timers.filter { $0.due <= now }.map(\.fire)
+                timers.removeAll { $0.due <= now }
+                return fired
+            }
+            due.forEach { $0() }
+        }
     }
 
     private static func axRuntime(_ actions: Counter) -> (AXHelpers.Runtime, AXUIElement) {
@@ -39,9 +65,9 @@ struct SingleStepMutationDeadlineTests {
     }
 
     private static func poll(_ condition: @escaping @Sendable () -> Bool) async -> Bool {
-        for _ in 0..<1_000 {
+        for _ in 0..<1_000_000 {
             if condition() { return true }
-            try? await Task.sleep(nanoseconds: 5_000_000)
+            await Task.yield()
         }
         return condition()
     }
@@ -52,13 +78,20 @@ struct SingleStepMutationDeadlineTests {
         let (runtime, element) = Self.axRuntime(actions)
         let preWrite = Gate()
         let gate = LogicMutationGate()
-        let result = await LogicProServer.runWithDeadline(
-            tool: "logic_mixer", command: "set_volume", deadlineOverride: 0.05, mutationGate: gate
-        ) {
-            await preWrite.enterAndWait()
-            _ = AXHelpers.performAction(element, kAXIncrementAction as String, runtime: runtime)
-            return toolTextResult(HonestContract.encodeStateA())
+        let clock = VirtualClock()
+        let task = Task {
+            await LogicProServer.runWithDeadline(
+                tool: "logic_mixer", command: "set_volume", deadlineOverride: 25, mutationGate: gate,
+                deadlineClock: clock.deadlineClock
+            ) {
+                await preWrite.enterAndWait()
+                _ = AXHelpers.performAction(element, kAXIncrementAction as String, runtime: runtime)
+                return toolTextResult(HonestContract.encodeStateA())
+            }
         }
+        #expect(await Self.poll { preWrite.hasEntered && clock.hasTimer })
+        clock.advance(seconds: 26)
+        let result = await task.value
         preWrite.release()
 
         let body = try #require(sharedJSONObject(sharedToolText(result)))
@@ -76,10 +109,12 @@ struct SingleStepMutationDeadlineTests {
         let actions = Counter()
         let (runtime, element) = Self.axRuntime(actions)
         let draining = Gate()
-        let gate = LogicMutationGate(staleHolderTTL: 0.01, timedOutReclaimGrace: 0.01)
+        let gate = LogicMutationGate(staleHolderTTL: 0, timedOutReclaimGrace: 0)
+        let clock = VirtualClock()
         let task = Task {
             await LogicProServer.runWithDeadline(
-                tool: "logic_mixer", command: "set_volume", deadlineOverride: 0.05, mutationGate: gate
+                tool: "logic_mixer", command: "set_volume", deadlineOverride: 25, mutationGate: gate,
+                deadlineClock: clock.deadlineClock
             ) {
                 _ = AXHelpers.performAction(element, kAXIncrementAction as String, runtime: runtime)
                 await draining.enterAndWait()
@@ -90,8 +125,8 @@ struct SingleStepMutationDeadlineTests {
                     extras: ["write_attempted": true, "late_effect_admitted": late]))
             }
         }
-        #expect(await Self.poll { draining.hasEntered })
-        try await Task.sleep(nanoseconds: 200_000_000)
+        #expect(await Self.poll { draining.hasEntered && clock.hasTimer })
+        clock.advance(seconds: 81)
         // The deadline has passed and must not have replied or opened the gate.
         if case .acquired = gate.acquire(operation: "logic_mixer.set_pan") {
             Issue.record("a successor acquired the gate while the single-step worker was draining")
@@ -106,23 +141,32 @@ struct SingleStepMutationDeadlineTests {
         #expect(gate.currentOperation() == nil)
     }
 
-    @Test("a single-step mutation never routes through MCU")
-    func singleStepExcludesMCU() async {
-        let router = ChannelRouter()
-        let mcu = MockChannel(id: .mcu)
-        let ax = MockChannel(id: .accessibility)
-        await router.register(mcu)
-        await router.register(ax)
-        _ = await LogicProServer.runWithDeadline(
-            tool: "logic_mixer", command: "set_volume", deadlineOverride: 5, mutationGate: LogicMutationGate()
-        ) {
-            let routed = await OperationTraceWriteBoundaryArm.armed(nil) {
-                await router.route(operation: "mixer.set_volume", params: ["index": "0", "volume": "0.5"])
+    @Test("an MCU packet is the first effect: the deadline cannot reply after it, and a packet after the deadline is refused")
+    func mcuPacketOwnsTheResponse() async throws {
+        let packets = Counter()
+        let draining = Gate()
+        let clock = VirtualClock()
+        let task = Task {
+            await LogicProServer.runWithDeadline(
+                tool: "logic_tracks", command: "mute", deadlineOverride: 25,
+                mutationGate: LogicMutationGate(), deadlineClock: clock.deadlineClock
+            ) {
+                // The MCU channel sends through this same admission (MCUChannel.sendCommand).
+                if OperationTraceContext.admitPhysicalEffect() { packets.increment() }
+                await draining.enterAndWait()
+                let late = OperationTraceContext.admitPhysicalEffect()
+                if late { packets.increment() }
+                return toolTextResult(HonestContract.encodeStateB(
+                    reason: .readbackUnavailable, extras: ["write_attempted": true, "late": late]))
             }
-            return toolTextResult(routed.message)
         }
-        #expect(await mcu.executedOps.isEmpty)
-        #expect(await ax.executedOps.map(\.0) == ["mixer.set_volume"])
+        #expect(await Self.poll { draining.hasEntered && clock.hasTimer })
+        clock.advance(seconds: 30)
+        draining.release()
+        let body = try #require(sharedJSONObject(sharedToolText(await task.value)))
+        #expect(body["state"] as? String == "B")
+        #expect(body["late"] as? Bool == false)
+        #expect(packets.count == 1)
     }
 
     @Test("a written single-step mutation retires the track, mixer and transport observations")
@@ -149,5 +193,50 @@ struct SingleStepMutationDeadlineTests {
         #expect(!LogicProServer.isSingleStepMutation(tool: "logic_system", command: "saga_execute"))
         #expect(LogicProServer.isSingleStepMutation(tool: "logic_transport", command: "set_tempo"))
         #expect(LogicProServer.isSingleStepMutation(tool: "logic_tracks", command: "rename"))
+    }
+
+    /// window -> group -> group -> sheet when `deep`, window -> sheet otherwise.
+    private static func sheetFixture(deep: Bool) -> AXLogicProElements.Runtime {
+        let builder = FakeAXRuntimeBuilder()
+        let app = builder.element(9_700)
+        let window = builder.element(9_701)
+        let outer = builder.element(9_702)
+        let inner = builder.element(9_703)
+        let sheet = builder.element(9_704)
+        builder.setAttribute(app, kAXMainWindowAttribute as String, window)
+        builder.setAttribute(outer, kAXRoleAttribute as String, kAXGroupRole as String)
+        builder.setAttribute(inner, kAXRoleAttribute as String, kAXGroupRole as String)
+        builder.setAttribute(sheet, kAXRoleAttribute as String, kAXSheetRole as String)
+        if deep {
+            builder.setChildren(window, [outer])
+            builder.setChildren(outer, [inner])
+            builder.setChildren(inner, [sheet])
+        } else {
+            builder.setChildren(window, [sheet])
+        }
+        return builder.makeLogicRuntime(appElement: app, setAttributeHandler: nil, performActionHandler: nil)
+    }
+
+    @Test("LB-48: set_tempo's modal gate looks only where a sheet attaches; the full scan still walks the tree")
+    func tempoModalScanIsScopedToDirectChildren() {
+        let deep = Self.sheetFixture(deep: true)
+        #expect(AccessibilityChannel.readModalSignalsAndAlertTarget(runtime: deep).signals.sheetPresent,
+                "control: the general scan still finds a deep sheet")
+        let scoped = AccessibilityChannel.observeTempoModal(runtime: deep)
+        #expect(scoped.kind == .none)
+        #expect(scoped.complete, "a node below the direct children is outside the question, not unread")
+
+        let direct = AccessibilityChannel.observeTempoModal(runtime: Self.sheetFixture(deep: false))
+        #expect(direct.kind != .none)
+    }
+
+    @Test("a sheet walk past the operation deadline stops and says so instead of running on")
+    func sheetWalkStopsAtTheDeadline() {
+        let context = OperationTraceContext(deadline: ContinuousClock.now.advanced(by: .seconds(-1)))
+        let read = OperationTraceContext.$current.withValue(context) {
+            AccessibilityChannel.readModalSignalsAndAlertTarget(runtime: Self.sheetFixture(deep: true))
+        }
+        #expect(!read.modalObservationIsComplete)
+        #expect(read.unreadableReason?.wireReason == "deadline_reached")
     }
 }
