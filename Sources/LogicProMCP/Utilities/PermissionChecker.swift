@@ -505,3 +505,23 @@ enum PermissionChecker {
         }
     }
 }
+
+/// Where System Settings lists the permission that lets this server control other apps.
+/// macOS 27.3 moved it from Accessibility (now for assistive apps, with no + button) to
+/// System & App Protection Override. The 27.3 path is from Apple's release notes and is
+/// not verified by the maintainers.
+enum PermissionGuidance {
+    static func usesAppProtectionOverride(
+        _ os: OperatingSystemVersion = ProcessInfo.processInfo.operatingSystemVersion
+    ) -> Bool {
+        os.majorVersion > 27 || (os.majorVersion == 27 && os.minorVersion >= 3)
+    }
+
+    static func controlSettingsPath(
+        _ os: OperatingSystemVersion = ProcessInfo.processInfo.operatingSystemVersion
+    ) -> String {
+        usesAppProtectionOverride(os)
+            ? "System Settings > Privacy & Security > System & App Protection Override (macOS 27.3+, not verified by the maintainers)"
+            : "System Settings > Privacy & Security > Accessibility"
+    }
+}
