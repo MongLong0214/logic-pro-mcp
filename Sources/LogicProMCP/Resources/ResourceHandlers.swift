@@ -89,7 +89,8 @@ extension ResourceHandlers {
                     at: index,
                     cache: cache,
                     uri: uri,
-                    targetRegistry: targetRegistry
+                    targetRegistry: targetRegistry,
+                    router: router
                 )
             }
         }
@@ -126,7 +127,7 @@ extension ResourceHandlers {
             )
 
         case "logic://mixer":
-            return try await readMixer(cache: cache, uri: uri, targetRegistry: targetRegistry)
+            return try await readMixer(cache: cache, uri: uri, targetRegistry: targetRegistry, router: router)
 
         case "logic://markers":
             return try await readMarkers(cache: cache, uri: uri)

@@ -64,6 +64,14 @@ actor OSCChannel: Channel {
         var closeSetupWindow: @Sendable () -> Bool? = { nil }
         /// Whether Logic's Control Surface Setup window is open; one the user opened is left alone.
         var setupWindowOpen: @Sendable () -> Bool = { false }
+        /// Presses Connect on Logic's "OSC app … wants to connect" alert when it names this
+        /// surface. nil: no such alert; false: it was there and did not go away.
+        var pressConnectAlert: @Sendable () -> Bool? = { nil }
+        /// The app that owns the keyboard (the frontmost one), read live; nil when it did not read.
+        var frontmostApp: @Sendable () -> FrontmostApp? = { nil }
+        /// Asks the app with this pid to come to the front: no click, no key. False when it
+        /// could not be asked.
+        var activateApp: @Sendable (pid_t) -> Bool = { _ in false }
         /// Catalog facts for a plug-in parameter OSC can read back: display unit and tolerance.
         var parameterSpec: @Sendable (_ pluginID: String, _ paramKey: String) -> ParameterSpec? = OSCChannel.catalogParameterSpec
         /// How many Logic Pro processes run, and the version of the one when there is exactly one.
@@ -83,10 +91,19 @@ actor OSCChannel: Channel {
             .urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
             .appendingPathComponent("LogicProMCP/osc-surface-enabled")
 
+        /// The marker is the user's machine-wide switch. A test process never reads it: a test that
+        /// builds a production server would otherwise advertise a real surface, and Logic answers a
+        /// surface it discovers with a connect alert that blocks whoever uses Logic next (LB-42).
+        static func productionEnabled(isTestProcess: Bool, environment: [String: String], markerExists: () -> Bool) -> Bool {
+            guard !isTestProcess else { return false }
+            return environment["LOGIC_MCP_OSC_SURFACE"] == "1" || markerExists()
+        }
+
         static let production = Host(
             enabled: {
-                ProcessInfo.processInfo.environment["LOGIC_MCP_OSC_SURFACE"] == "1"
-                    || FileManager.default.fileExists(atPath: enableMarker.path)
+                productionEnabled(isTestProcess: MachineLockDirectory.testFrameworkIsLoaded(),
+                                  environment: ProcessInfo.processInfo.environment,
+                                  markerExists: { FileManager.default.fileExists(atPath: enableMarker.path) })
             },
             trackNames: { AXLogicProElements.trackNames() },
             boundStrip: {
@@ -112,6 +129,23 @@ actor OSCChannel: Channel {
                 return ControlSurfaceSetup.closeSetupWindowIfOpen(runtime: runtime)
             },
             setupWindowOpen: { ControlSurfaceSetup.setupWindowIsOpen(runtime: .production()) },
+            pressConnectAlert: {
+                var runtime = ControlSurfaceSetup.Runtime.production()
+                runtime.sleep = { Thread.sleep(forTimeInterval: $0) }
+                return ControlSurfaceSetup.pressOSCConnectAlertIfShown(runtime: runtime)
+            },
+            frontmostApp: {
+                // The accessibility server's focused application, the app keystrokes go to. It
+                // answers only after this process has spoken to the window server.
+                _ = CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID)
+                guard let pid = ProcessUtils.focusedApplicationPID() else { return nil }
+                let app = NSRunningApplication(processIdentifier: pid)
+                return FrontmostApp(pid: pid, bundleID: app?.bundleIdentifier, name: app?.localizedName)
+            },
+            activateApp: { pid in
+                guard let app = NSRunningApplication(processIdentifier: pid), !app.isTerminated else { return false }
+                return ProcessUtils.runAppKit { app.activate() } ?? app.activate()
+            },
             logicInstances: OSCChannel.runningLogicInstances,
             echoMaxAgeMs: 5_000,
             selectedTracks: { AXLogicProElements.selectedTrackIndices() },
@@ -139,8 +173,8 @@ actor OSCChannel: Channel {
     /// A sent 0…1 control value and Logic's echo of it agree to this much.
     static let controlEchoTolerance = 0.005
 
-    private let link: any OSCSurfaceLink
-    private let host: Host
+    let link: any OSCSurfaceLink
+    let host: Host
     private var started = false
     private var startFailure: String?
     /// Bringing the link up spawns ps, ipconfig and dns-sd; it runs beside the server's startup
@@ -159,7 +193,7 @@ actor OSCChannel: Channel {
     /// A step that had to move went unanswered: where Logic's selection is cannot be proved.
     private var navigationUnproved = false
     /// Sequence number when the current operation started: a no-op is only read from after it.
-    private var operationStart: UInt64 = 0
+    var operationStart: UInt64 = 0
     private var closestReading: String?
     /// Sequence mark of the last plug-in focus move in this operation (operation start if none).
     private var focusMark: UInt64 = 0
@@ -246,6 +280,8 @@ actor OSCChannel: Channel {
         case "plugin.get_param_verified": readOnly = true; result = await getParameter(params)
         case "plugin.get_channel_eq_state_verified": readOnly = true; result = await getChannelEQState(params)
         case "plugin.plan_parameter_changes": readOnly = true; result = await planParameterChanges(params)
+        case "plugin.get_inventory": readOnly = true; result = await getInventory(params)
+        case "mixer.set_send_level_verified": result = await setSendLevel(params)
         default: return refuse(operation, "OSC does not carry \(operation)")
         }
         let editorClosed = await closeOpenedEditors()
@@ -293,9 +329,29 @@ actor OSCChannel: Channel {
 
     // MARK: - Setup
 
+    struct FrontmostApp: Equatable, Sendable {
+        let pid: pid_t
+        let bundleID: String?
+        let name: String?
+
+        var label: String { name ?? bundleID ?? "pid \(pid)" }
+    }
+
+    /// The app in front before the setup advertised the surface, the app in front after it, and
+    /// whether the setup brought the first one back. Logic activates itself to show its connect
+    /// alert (LB-35), so the setup that caused that hands the foreground back.
+    struct FrontmostRestore: Equatable, Sendable {
+        let before: FrontmostApp?
+        let after: FrontmostApp?
+        let restoreAttempted: Bool
+        /// nil when the app in front before could not be read, so there was nothing to restore to.
+        let restored: Bool?
+    }
+
     enum SetupOutcome: Equatable, Sendable {
         /// `setupWindowClosed`: nil when Logic opened no Control Surface Setup window.
-        case connected(messages: UInt64, setupWindowClosed: Bool?)
+        case connected(messages: UInt64, setupWindowClosed: Bool?, connectAlertPressed: Bool = false,
+                       frontmost: FrontmostRestore? = nil)
         case waitingForConnect
         case failed(String)
     }
@@ -304,12 +360,15 @@ actor OSCChannel: Channel {
     /// answers. The first time, Logic asks once to connect the surface and someone must confirm
     /// it; after that Logic re-binds by itself.
     func setUp(timeoutMs: Int = 20_000) async -> SetupOutcome {
+        // Read before anything is advertised: the connect alert brings Logic to the front.
+        let frontBefore = host.frontmostApp()
         host.enable()
         await startLink()
         guard started else { return .failed(startFailure ?? "OSC surface did not start") }
         let before = await link.sequence()
         let setupWindowWasOpen = host.setupWindowOpen()
         let deadline = await link.milliseconds() + timeoutMs
+        var alertPressed = false
         while await link.milliseconds() < deadline {
             // bank- is view-only, and a no-op at the first bank; a press is what raises the alert.
             _ = await link.send("/1/bank-", [.float(1)])
@@ -320,13 +379,44 @@ actor OSCChannel: Channel {
                     // the setup that caused it closes it.
                     await link.pause(milliseconds: host.latencyBoundMs)
                     // Only a window this setup caused is closed; one the user had open stays.
-                    return .connected(messages: now - before,
-                                      setupWindowClosed: setupWindowWasOpen ? nil : host.closeSetupWindow())
+                    let closed = setupWindowWasOpen ? nil : host.closeSetupWindow()
+                    return .connected(messages: now - before, setupWindowClosed: closed,
+                                      connectAlertPressed: alertPressed,
+                                      frontmost: await restoreFrontmost(frontBefore))
                 }
+                // First connection: Logic asks whether this surface may connect. The setup was
+                // consented to, so it answers the alert itself (AX press, no mouse, no focus).
+                if !alertPressed, host.pressConnectAlert() == true { alertPressed = true }
                 await link.pause(milliseconds: 100)
             }
         }
         return .waitingForConnect
+    }
+
+    /// Brings back the app that was in front before the setup when another one (Logic, raised by
+    /// its connect alert) is in front now, then reads the front app again to prove it.
+    /// nil when the front app read neither before nor after (nothing observed to report).
+    private func restoreFrontmost(_ before: FrontmostApp?) async -> FrontmostRestore? {
+        var now = host.frontmostApp()
+        guard let before else {
+            return now.map { FrontmostRestore(before: nil, after: $0, restoreAttempted: false, restored: nil) }
+        }
+        guard now?.pid != before.pid else {
+            return FrontmostRestore(before: before, after: now, restoreAttempted: false, restored: true)
+        }
+        // Only Logic (raised by its connect alert) is taken out of the front. Any other app in front
+        // now is one the user switched to during the setup, and it keeps the focus.
+        guard let bundle = now?.bundleID, LogicProTarget.knownVariants.contains(where: { $0.bundleID == bundle }) else {
+            return FrontmostRestore(before: before, after: now, restoreAttempted: false, restored: false)
+        }
+        if host.activateApp(before.pid) {
+            for _ in 0..<20 {
+                await link.pause(milliseconds: 50)
+                now = host.frontmostApp()
+                if now?.pid == before.pid { break }
+            }
+        }
+        return FrontmostRestore(before: before, after: now, restoreAttempted: true, restored: now?.pid == before.pid)
     }
 
     /// Turns the surface off: removes the persisted enable and closes the socket.
@@ -1141,7 +1231,7 @@ actor OSCChannel: Channel {
     /// surface's selection. A position counts only when Logic sent the track name after that step
     /// and it is the header at the track number Logic reports with it. The name must be unique
     /// among the Arrange headers so a name match is the track itself.
-    private func selectTrack(index: Int?, expectedName: String?) async -> (name: String, number: Int)? {
+    func selectTrack(index: Int?, expectedName: String?) async -> (name: String, number: Int)? {
         guard let headers = await host.trackNames() else { return nil }
         let name: String
         if let index {
@@ -1222,7 +1312,7 @@ actor OSCChannel: Channel {
 
     /// Facts every operation proves before it sends anything: one Logic Pro, version 13, and the
     /// expected project saved and in front. A write also needs the duplicate-applyback mode.
-    private func preflight(_ operation: String, _ params: [String: String], write: Bool,
+    func preflight(_ operation: String, _ params: [String: String], write: Bool,
                            project: Bool = true) async -> ChannelResult? {
         let logic = host.logicInstances()
         guard logic.count > 0 else { return refuse(operation, "Logic Pro is not running") }
@@ -1279,7 +1369,7 @@ actor OSCChannel: Channel {
     /// Moves `control` (0…1) until Logic's `display` reads `target` within `tolerance`.
     /// Starts from the current position and widens its step, so the parameter is never thrown to
     /// an extreme it does not need to reach.
-    private func drive(operation: String, control: String, display: String, target: Double,
+    func drive(operation: String, control: String, display: String, target: Double,
                        tolerance: Double, unit: String, identity: [String: Any]) async -> ChannelResult {
         guard let startNorm = await latestNumber(control),
               let startText = await latestText(display),
@@ -1521,7 +1611,7 @@ actor OSCChannel: Channel {
         "unverified: Logic replays surface moves into the Arrange selection late (LB-44a)"
 
     /// Waits until Logic has sent nothing for `quietMs`, at most `echoTimeoutMs` beyond `after`.
-    private func quiet(after mark: UInt64) async {
+    func quiet(after mark: UInt64) async {
         let deadline = await link.milliseconds() + host.echoTimeoutMs + host.quietMs
         var last = await link.sequence()
         var lastChange = await link.milliseconds()
@@ -1537,24 +1627,24 @@ actor OSCChannel: Channel {
         }
     }
 
-    private func isFresh(_ address: String, since mark: UInt64) async -> Bool {
+    func isFresh(_ address: String, since mark: UInt64) async -> Bool {
         (await link.latest(address)?.sequence ?? 0) > mark
     }
 
-    private func showPage(_ number: Int, force: Bool = false) async {
+    func showPage(_ number: Int, force: Bool = false) async {
         guard force || page != number else { return }
         _ = await link.send("/\(number)", [])
         page = number
         await link.pause(milliseconds: host.pageSettleMs)
     }
 
-    private func latestText(_ address: String) async -> String? {
+    func latestText(_ address: String) async -> String? {
         guard let text = await link.latest(address)?.arguments.first?.text else { return nil }
         let trimmed = text.trimmingCharacters(in: .whitespaces)
         return trimmed.isEmpty ? nil : trimmed
     }
 
-    private func latestNumber(_ address: String) async -> Double? {
+    func latestNumber(_ address: String) async -> Double? {
         guard let argument = await link.latest(address)?.arguments.first else { return nil }
         return argument.number ?? argument.text.flatMap(OSCDisplayValue.number)
     }
@@ -1578,7 +1668,7 @@ actor OSCChannel: Channel {
 
     // MARK: - Envelopes
 
-    private func stateAExtras(_ operation: String, identity: [String: Any], extras: [String: Any]) -> [String: Any] {
+    func stateAExtras(_ operation: String, identity: [String: Any], extras: [String: Any]) -> [String: Any] {
         var result = extras
         result["operation"] = operation
         result["target_identity"] = identity
@@ -1587,7 +1677,7 @@ actor OSCChannel: Channel {
         return result
     }
 
-    private func refuse(_ operation: String, _ detail: String) -> ChannelResult {
+    func refuse(_ operation: String, _ detail: String) -> ChannelResult {
         .error(HonestContract.encodeStateC(
             error: .surfaceNotApplicable, hint: detail,
             extras: ["operation": operation, "channel": ChannelID.osc.rawValue, "write_attempted": false]
@@ -1596,7 +1686,7 @@ actor OSCChannel: Channel {
 
     /// The write was proved not to have changed anything it was not undone from: Accessibility
     /// may run next.
-    private func mismatch(_ operation: String, identity: [String: Any], detail: String, restored: Bool,
+    func mismatch(_ operation: String, identity: [String: Any], detail: String, restored: Bool,
                           extras: [String: Any] = [:]) -> ChannelResult {
         var fields = extras
         fields["operation"] = operation
@@ -1609,7 +1699,7 @@ actor OSCChannel: Channel {
 
     /// The write may have taken effect and its outcome is unknown: terminal, so no other channel
     /// acts on a state nobody has read.
-    private func unconfirmed(_ operation: String, identity: [String: Any], detail: String,
+    func unconfirmed(_ operation: String, identity: [String: Any], detail: String,
                              extras: [String: Any] = [:]) -> ChannelResult {
         var fields = extras
         fields["operation"] = operation
