@@ -355,7 +355,9 @@ enum PermissionChecker {
         // Tri-state (P1 honesty, G6-a): a timeout / spawn failure surfaces as
         // .notVerifiable, not a false denial. See `probeState`.
         let appleScriptTarget = LogicProTarget.appleScriptTarget()
-        let script = "\(appleScriptTarget.tellApplicationByBundleID) to return name"
+        // `id` is the bundle identifier, so the answer proves which app answered without
+        // assuming its display name.
+        let script = "\(appleScriptTarget.tellApplicationByBundleID) to return id"
         return probeState(
             from: BoundedProcessRunner.run(
                 executable: "/usr/bin/osascript",
@@ -363,7 +365,7 @@ enum PermissionChecker {
                 timeout: 1.0,
                 outputLimitBytes: 4 * 1024
             ),
-            expectedName: LogicProTarget.current.processName
+            expectedName: LogicProTarget.current.bundleID
         )
     }
 
