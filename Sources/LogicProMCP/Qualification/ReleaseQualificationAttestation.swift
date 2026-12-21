@@ -777,15 +777,14 @@ struct QualificationAxis: Codable, Equatable, Hashable, Sendable {
     /// Variants the product actually ships and therefore qualifies. This is
     /// an explicit allowlist, NOT `LogicVariant.allCases` — adding a variant
     /// to the enum (world model) must never auto-add it to the gate (ship
-    /// claims). Owner product decision (2026-07-17): Logic Pro Creator Studio
-    /// (`com.apple.mobilelogic`) is permanently out of scope and will not be
-    /// installed or supported; Desktop Logic Pro is the only ship surface.
-    /// Recorded in docs/adr/README.md (ADR-001) and the CHANGELOG. The
-    /// `LogicVariant.creatorStudio` case stays for honest health reporting
-    /// ("creator not installed") and bundle-id→variant misdetect tests.
-    /// Required matrix = ship claims; waivers are for temporary inability on
-    /// ship claims, never to express product scope.
-    static let shipVariants: [LogicVariant] = [.desktop]
+    /// claims). Owner decision 2026-12-21 revoked the 2026-07-17 "Creator
+    /// Studio permanently out of scope" decision: Logic Pro Creator Studio
+    /// (`com.apple.mobilelogic`) is a ship variant. No host this project runs
+    /// on has Creator Studio, so its axes report `not_qualified` ("required
+    /// axis unavailable: different observed Logic variant") until a host with
+    /// Creator Studio runs qualification — tester verification pending. No
+    /// waiver and no evidence is fabricated for them.
+    static let shipVariants: [LogicVariant] = [.desktop, .creatorStudio]
     static let shipLocales: [QualificationLocale] = [.enUS, .koKR]
 
     static let requiredCombinations: [QualificationAxis] = shipVariants.flatMap { variant in

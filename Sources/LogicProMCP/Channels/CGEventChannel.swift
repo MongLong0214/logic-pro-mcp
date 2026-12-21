@@ -843,8 +843,10 @@ actor CGEventChannel: Channel {
         guard !runtime.canPostEvents() else { return nil }
         return .error(HonestContract.encodeStateC(
             error: .permissionDenied,
-            hint: "This process is not authorized to post keyboard events (Privacy & Security, "
-                + "Accessibility), so macOS would discard them; no event was posted.",
+            hint: "This process is not authorized to post keyboard events ("
+                + (PermissionGuidance.usesAppProtectionOverride()
+                    ? PermissionGuidance.controlSettingsPath() : "Privacy & Security, Accessibility")
+                + "), so macOS would discard them; no event was posted.",
             extras: [
                 "operation": operation,
                 "method": "cgevent",
