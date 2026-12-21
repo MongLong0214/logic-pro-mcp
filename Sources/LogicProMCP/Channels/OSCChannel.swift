@@ -270,6 +270,10 @@ actor OSCChannel: Channel {
             }
             return .success(Self.merging(["navigation_restored": true, "editor_window_restored": true], into: result.message))
         }
+        if readOnly, result.isSuccess {
+            // Nothing was moved, so nothing needs restoring.
+            return .success(Self.merging(["navigation_restored": true], into: result.message))
+        }
         guard !result.isSuccess, !undo.isEmpty || navigationUnproved || originTrackNumber != nil || !editorClosed
         else { return result }
         // Anything but success hands Logic back as it was found: selection, plug-in focus and

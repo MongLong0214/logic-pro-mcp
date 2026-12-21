@@ -380,14 +380,14 @@ struct Issue1906OSCParameterMapTests {
             let label = "selected \(selected): \(result.message)"
             #expect(result.isSuccess, "\(label)")
             #expect(await fake.selectedTrack() == selected, "the surface did not walk back")
+            let restored = try #require(json["navigation_restored"] as? Bool, "\(label)")
+            #expect(restored != moves, "\(label)")
             if moves {
-                #expect(json["navigation_restored"] as? Bool == false, "\(label)")
                 #expect(json["state"] as? String == "B", "\(label)")
                 #expect(json["navigation_restore"] as? String == "unverified", "\(label)")
                 #expect(json["navigation_restore_reason"] as? String == OSCChannel.arrangeReplayReason, "\(label)")
                 #expect(json["arrange_selection_observed"] as? [Int] == [1], "\(label)")
             } else {
-                #expect(json["navigation_restored"] as? Bool != false, "\(label)")
                 #expect(json["state"] as? String == "A", "\(label)")
             }
         }
