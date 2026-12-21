@@ -16,6 +16,9 @@ going on would write something false:
     switch       locale-switch.sh: set the language, quit WITHOUT saving, relaunch on the fixture
     census       label-census.py run --write --confirm: read the menu bar and main window, prove the
                  locale, confirm unplaced strings against the installed Logic, file the records
+    atlas        LogicProMCP --probe-atlas-diff (LOGIC_MCP_ATLAS_BASELINES, else Tests/Fixtures/AX): print
+                 `REMEASURE <operation>` for each operation whose selector drifted or went unmeasured,
+                 put them in the RESULT JSON as `remeasure`, and HOLD while any remain or the diff could not run
     navigate     (--navigate) nav-census.py: open each surface the plan names, read it, put it back
     prune        census_pack.py prune --repoint: evidence a newer file of the same locale, kind and build
                  supersedes is deleted, and the readings citing its records are re-pointed (rule R2)
@@ -62,6 +65,7 @@ import os
 from pathlib import Path
 import re
 import shlex
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -527,6 +531,7 @@ class Campaign:
             self.refile(f"{py} Scripts/observations/label-census.py ingest {loc}")
         else:
             self.step("census", f"{py} Scripts/observations/label-census.py run {loc} --write --confirm --require-current")
+            self.atlas()
         # Regeneration may teach the policy a menu title that was missing when
         # the live probe ran. Keep the same inputs for the independent replay.
         navigation_labels = self.projection() if not self.dry_run else None
@@ -556,6 +561,62 @@ class Campaign:
         self.step("checks", "Scripts/observations/locale-checks.sh")
         self.gather(navigation_labels, text)
         return self.commit_checked(tree)
+
+    def atlas_inputs(self):
+        """The probe binary and baseline directory, or a reason naming what is missing.
+
+        LOGIC_MCP_ATLAS_BASELINES wins; otherwise the newest Tests/Fixtures/AX track-header and
+        control-bar documents for this locale's language are copied into a private directory.
+        """
+        binary = next((os.path.join(self.repo, ".build", kind, "LogicProMCP") for kind in ("release", "debug")
+                       if os.access(os.path.join(self.repo, ".build", kind, "LogicProMCP"), os.X_OK)), None)
+        if binary is None:
+            return None, None, "no LogicProMCP binary at .build/release/LogicProMCP (swift build -c release)"
+        baselines = os.environ.get("LOGIC_MCP_ATLAS_BASELINES")
+        if baselines:
+            return binary, baselines, None
+        fixtures = Path(self.repo, "Tests", "Fixtures", "AX")
+        language = self.locale.split("-")[0]
+        chosen = [sorted(fixtures.glob(f"logic-*-desktop-{language}-{scope}.json"))[-1:]
+                  for scope in ("track-headers", "control-bar")]
+        if not all(chosen):
+            return binary, None, (f"no atlas baselines for {self.locale}: set LOGIC_MCP_ATLAS_BASELINES "
+                                  f"(Tests/Fixtures/AX has no {language} track-headers and control-bar pair)")
+        directory = tempfile.mkdtemp(prefix="lpm-atlas-")
+        for [path] in chosen:
+            shutil.copy(path, directory)
+        return binary, directory, None
+
+    def atlas(self):
+        """#1921: diff the live UI against the atlas baselines and name the operations to re-measure.
+
+        The operations come from `AtlasQualification.remeasure` in the product, which reads the
+        selector -> operation table in UIDriftReport.swift; nothing here keeps its own copy.
+        A diff that could not run is a HOLD naming what is missing, never a silent PASS.
+        """
+        binary, baselines, missing = (None, None, None) if "atlas" in self.plan else self.atlas_inputs()
+        if missing:
+            self.out(f"== atlas: {missing}")
+            self.facts.update(atlas="not_run", atlas_missing=missing)
+            return
+        command = (f"LOGIC_MCP_ATLAS_BASELINES={shlex.quote(baselines)} {shlex.quote(binary)} --probe-atlas-diff"
+                   if binary else None)
+        text = self.step("atlas", command, ok=(0, 1))
+        start = text.find("{")
+        try:
+            probe = json.loads(text[start:]) if start >= 0 else {}
+        except ValueError:
+            probe = {}
+        self.facts["atlas"] = probe.get("outcome", "unreadable")
+        remeasure = probe.get("remeasure")
+        if self.facts["atlas"] != "diffed" or not isinstance(remeasure, dict):
+            if not self.dry_run:
+                self.facts["atlas_missing"] = (f"the atlas diff did not run ({self.facts['atlas']}"
+                                               + (f": {probe['reason']}" if probe.get("reason") else "") + ")")
+            return
+        self.facts["remeasure"] = sorted(remeasure)
+        for operation in sorted(remeasure):
+            self.out(f"REMEASURE {operation}  ({', '.join(remeasure[operation])})")
 
     def run(self):
         try:
@@ -595,6 +656,13 @@ class Campaign:
             return "HOLD"
         if self.facts.get("cells", {}).get("current") == 0:
             self.facts["reason"] = "no policy cell has a current live reading"
+            return "HOLD"
+        if self.facts.get("atlas_missing"):
+            self.facts["reason"] = self.facts["atlas_missing"]
+            return "HOLD"
+        if self.facts.get("remeasure"):
+            self.facts["reason"] = (f"{len(self.facts['remeasure'])} operation(s) need re-measurement "
+                                    f"after selector drift: " + ", ".join(self.facts["remeasure"]))
             return "HOLD"
         held = sum(self.facts.get("holds", {}).values())
         if held:

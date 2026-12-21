@@ -1608,6 +1608,7 @@
       "2026-11-29-logic13-toggle-rung-order",
       "2026-11-30-logic13-export-sidebar-rebuilds-on-volume-selection",
       "2026-12-12-chord-track-actions-at-bar-five",
+      "2026-12-19-issue-1939-control-surface-menu-published-twice",
       "2026-12-19-issue-1939-sheet-scan-library-tables"
     ],
     "records_from_a_superseded_build": [
@@ -2058,6 +2059,7 @@
       "2026-11-28-logic13-track-select-mixer-strip",
       "2026-11-29-logic13-focus-settle-times",
       "2026-11-30-logic13-export-sidebar-rebuilds-on-volume-selection",
+      "2026-12-19-issue-1939-control-surface-menu-published-twice",
       "2026-12-19-issue-1939-sheet-scan-library-tables"
     ],
     "schema_v1_records": [

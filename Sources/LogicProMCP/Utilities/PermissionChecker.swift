@@ -355,7 +355,9 @@ enum PermissionChecker {
         // Tri-state (P1 honesty, G6-a): a timeout / spawn failure surfaces as
         // .notVerifiable, not a false denial. See `probeState`.
         let appleScriptTarget = LogicProTarget.appleScriptTarget()
-        let script = "\(appleScriptTarget.tellApplicationByBundleID) to return name"
+        // `id` is the bundle identifier, so the answer proves which app answered without
+        // assuming its display name.
+        let script = "\(appleScriptTarget.tellApplicationByBundleID) to return id"
         return probeState(
             from: BoundedProcessRunner.run(
                 executable: "/usr/bin/osascript",
@@ -363,7 +365,7 @@ enum PermissionChecker {
                 timeout: 1.0,
                 outputLimitBytes: 4 * 1024
             ),
-            expectedName: LogicProTarget.current.processName
+            expectedName: LogicProTarget.current.bundleID
         )
     }
 
@@ -503,5 +505,25 @@ enum PermissionChecker {
         case .timedOut, .spawnFailed:
             return .notVerifiable
         }
+    }
+}
+
+/// Where System Settings lists the permission that lets this server control other apps.
+/// macOS 27.3 moved it from Accessibility (now for assistive apps, with no + button) to
+/// System & App Protection Override. The 27.3 path is from Apple's release notes and is
+/// not verified by the maintainers.
+enum PermissionGuidance {
+    static func usesAppProtectionOverride(
+        _ os: OperatingSystemVersion = ProcessInfo.processInfo.operatingSystemVersion
+    ) -> Bool {
+        os.majorVersion > 27 || (os.majorVersion == 27 && os.minorVersion >= 3)
+    }
+
+    static func controlSettingsPath(
+        _ os: OperatingSystemVersion = ProcessInfo.processInfo.operatingSystemVersion
+    ) -> String {
+        usesAppProtectionOverride(os)
+            ? "System Settings > Privacy & Security > System & App Protection Override (macOS 27.3+, not verified by the maintainers)"
+            : "System Settings > Privacy & Security > Accessibility"
     }
 }
