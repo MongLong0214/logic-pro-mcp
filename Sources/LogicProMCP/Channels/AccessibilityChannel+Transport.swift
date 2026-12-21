@@ -404,7 +404,9 @@ extension AccessibilityChannel {
     static func observeTempoModal(
         runtime: AXLogicProElements.Runtime = .production
     ) -> ModalObservation {
-        let read = readModalSignalsAndAlertTarget(runtime: runtime)
+        let read = $directSheetChildrenOnly.withValue(true) {
+            readModalSignalsAndAlertTarget(runtime: runtime)
+        }
         return ModalObservation(
             kind: ModalReconciliation.classify(read.signals),
             complete: read.modalObservationIsComplete,

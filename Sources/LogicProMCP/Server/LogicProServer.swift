@@ -905,7 +905,8 @@ actor LogicProServer {
                     mutationGate: sagaControlPath ? nil : mutationGate,
                     externallyManagedMutation: isSagaExecute,
                     livenessProbe: LogicLivenessProbe.liveWindowOnly,
-                    cpuObserver: LogicCPUObserver.shared
+                    cpuObserver: LogicCPUObserver.shared,
+                    observationCache: cache
                 ) {
                     // #1602: one pre-write blocking-dialog check for every write family whose
                     // dispatcher does not run its own (transport, tracks and project do).
@@ -1014,6 +1015,17 @@ actor LogicProServer {
         OperationRegistry.deadlineSeconds(tool: tool, command: command) ?? 25
     }
 
+    /// Mutations that make one bounded change and read it back. Their deadline admits effects
+    /// rather than abandoning them: recording and saga lifecycles keep their own semantics.
+    static let singleStepMutations: Set<String> = [
+        "logic_transport.set_tempo", "logic_mixer.set_volume", "logic_mixer.set_pan",
+        "logic_tracks.mute", "logic_tracks.solo", "logic_tracks.arm", "logic_tracks.rename",
+    ]
+
+    static func isSingleStepMutation(tool: String, command: String) -> Bool {
+        singleStepMutations.contains("\(tool).\(command)")
+    }
+
     static func sagaControlBypassesGlobalMutationGate(tool: String, command: String) -> Bool {
         sagaExecutionOwnsLifecycle(tool: tool, command: command) || tool == ToolID.logicSystem.rawValue
             && (command == "saga_execute" || command == "saga_cancel")
@@ -1032,7 +1044,8 @@ actor LogicProServer {
         mutationGateReclaimableAfterGrace: Bool = true,
         readOnlyPopulationRead: Bool = false,
         deadlineEffect: DeadlineEffectSnapshot? = nil,
-        liveness: LogicLiveness = .unavailable
+        liveness: LogicLiveness = .unavailable,
+        singleStep: Bool = false
     ) -> CallTool.Result {
         let operation = operationName(tool: tool, command: command)
         var extras: [String: Any] = [
@@ -1088,6 +1101,15 @@ actor LogicProServer {
                 extras["effect_unknown"] = false
                 timeoutHint = "\(operation) reached its deadline before its first routed write. No routed write can start after this response."
             }
+        }
+        if singleStep {
+            // The admission deadline won before any physical effect and refuses every later one,
+            // so Logic is unchanged and stays unchanged.
+            extras["write_attempted"] = false
+            extras["effect_unknown"] = false
+            extras["later_effects_refused"] = true
+            extras["safe_to_retry"] = true
+            timeoutHint = "\(operation) reached its \(Int(seconds))s deadline before its first physical effect. Nothing was written, and no effect can start after this response."
         }
         if readOnlyPopulationRead {
             // An exclusive read claim must not be mistaken for an unknown
@@ -1217,9 +1239,12 @@ actor LogicProServer {
         livenessProbe: (@Sendable () -> LogicLiveness)? = nil,
         // #1565: Logic's CPU around this call, from one cumulative counter; no wait. nil in tests.
         cpuObserver: LogicCPUObserver? = nil,
+        // Track and mixer observations a single-step mutation invalidates once it has written.
+        observationCache: StateCache? = nil,
         work: @escaping @Sendable () async -> CallTool.Result
     ) async -> CallTool.Result {
         let deadline = deadlineOverride ?? commandDeadlineSeconds(tool: tool, command: command)
+        let singleStep = isSingleStepMutation(tool: tool, command: command)
         let requestStart = ContinuousClock.now
         let operationDeadline = outerAbsoluteDeadline ?? requestStart.advanced(by: .seconds(deadline))
         let operation = operationName(tool: tool, command: command)
@@ -1254,7 +1279,10 @@ actor LogicProServer {
                 extras: ["write_attempted": false, "navigation_performed": false])
         }
         if (mutatingCommand || ownedObservationRead), let mutationGate {
-            switch mutationGate.acquire(operation: operation) {
+            // A single-step mutation that has started a physical effect drains under its own
+            // claim: no TTL or grace reclaim may hand Logic to a successor meanwhile.
+            switch mutationGate.acquire(operation: operation,
+                                        reclaimPolicy: singleStep ? .releaseOnly : .automatic) {
             case .contended(let contention):
                 return mutationInProgressResult(
                     tool: tool,
@@ -1273,7 +1301,8 @@ actor LogicProServer {
         let callerCancellation = PopulationCancellationHandle()
         return await withTaskCancellationHandler {
             await withCheckedContinuation { continuation in
-                let race = DeadlineRace()
+                let race = DeadlineRace(singleStep: singleStep,
+                                        admissionDeadline: singleStep ? operationDeadline : nil)
                 let timeoutHandle = DeadlineTimeoutHandle()
                 let deadlineEffectClaim: (@Sendable (String) -> Bool)?
                 let deadlineRoutePermission: (@Sendable () -> Bool)?
@@ -1303,7 +1332,8 @@ actor LogicProServer {
                     deadlineCap: deadlineCap,
                     cancellationRequested: { ownedObservationRead && callerCancellation.isCancelled },
                     claimDeadlineEffect: deadlineEffectClaim,
-                    allowRouteAfterDeadlineEffect: deadlineRoutePermission
+                    allowRouteAfterDeadlineEffect: deadlineRoutePermission,
+                    admitPhysicalEffect: singleStep ? { race.admitPhysicalEffect() } : nil
                 )
                 // #1565: observed before the work touches Logic, completed when the work returns,
                 // which may be after the deadline: abandoned work still loads Logic.
@@ -1317,6 +1347,11 @@ actor LogicProServer {
                         await work()
                     }
                     callerCancellation.clear()
+                    // Invalidate before the gate opens, so no reader or successor sees an
+                    // observation taken before this write as current.
+                    if singleStep, race.physicalEffectStarted {
+                        await observationCache?.invalidateMutatedObservations()
+                    }
                     if let heldClaim { heldMutationGate?.release(heldClaim) }
                     let didWin = race.resume(continuation, returning: result)
                     if didWin {
@@ -1338,14 +1373,17 @@ actor LogicProServer {
                             tool: tool,
                             command: command,
                             seconds: max(deadline, Self.secondsBetween(requestStart, instant)),
-                            mutationMayStillBeRunning: heldMutationGate != nil
-                                || externallyManagedMutation,
+                            // A single-step timeout wins only before its first physical effect, and
+                            // every later effect is refused: nothing it could still do changes Logic.
+                            mutationMayStillBeRunning: !singleStep
+                                && (heldMutationGate != nil || externallyManagedMutation),
                             mutationGateReclaimableAfterGrace: !externallyManagedMutation,
                             readOnlyPopulationRead: freshPopulationRead
                                 && commandParams["allow_ui_navigation"]?.boolValue != true,
                             deadlineEffect: mutatingCommand ? timeout.effect : nil,
                             liveness: livenessProbe?().atDeadline(arrival: cpuArrival, observer: cpuObserver)
-                                ?? .unavailable
+                                ?? .unavailable,
+                            singleStep: singleStep
                         )
                         continuation.resume(returning: result)
                         workTask.cancel()
@@ -1355,7 +1393,10 @@ actor LogicProServer {
                         // for the multi-minute stale-holder TTL. Epoch-guarded: if the
                         // work later returns and releases, that wins harmlessly first.
                         if let heldMutationGate, let heldClaim {
-                            heldMutationGate.markTimedOut(heldClaim)
+                            // A single-step timeout wins only before any physical effect, and
+                            // every later effect is refused, so the abandoned worker can no
+                            // longer write; its claim may be reclaimed after the grace.
+                            heldMutationGate.markTimedOut(heldClaim, force: singleStep)
                         }
                     }
                     timeoutHandle.set(timeoutTask)
@@ -1511,15 +1552,45 @@ actor LogicProServer {
         var lastStage: String?
     }
 
-    private final class DeadlineRace: @unchecked Sendable {
+    final class DeadlineRace: @unchecked Sendable {
         private let lock = NSLock()
         private var resumed = false
         private var effect = DeadlineEffectSnapshot()
+        /// Single-step mutation: the deadline is an ADMISSION deadline. The router boundary is
+        /// only a permission check; `write_attempted` starts at the first physical effect, and
+        /// once one has started the deadline cannot reply (the worker owns the response).
+        let singleStep: Bool
+        private var physicalStarted = false
+        private let admissionDeadline: ContinuousClock.Instant?
+        private let now: @Sendable () -> ContinuousClock.Instant
+
+        init(singleStep: Bool = false, admissionDeadline: ContinuousClock.Instant? = nil,
+             now: @escaping @Sendable () -> ContinuousClock.Instant = { .now }) {
+            self.singleStep = singleStep
+            self.admissionDeadline = admissionDeadline
+            self.now = now
+        }
+
+        var physicalEffectStarted: Bool { lock.withLock { physicalStarted } }
+
+        /// Called immediately before every physical effect of a single-step mutation.
+        func admitPhysicalEffect() -> Bool {
+            lock.lock()
+            defer { lock.unlock() }
+            // Past the deadline no NEW effect starts, even when an earlier one already made this
+            // worker the owner of the response: it then reads back and reports what it did.
+            guard !resumed, admissionDeadline.map({ now() < $0 }) ?? true else { return false }
+            physicalStarted = true
+            effect.writeAttempted = true
+            effect.lastStage = "physical_effect"
+            return true
+        }
 
         func claimEffect(_ stage: String) -> Bool {
             lock.lock()
             defer { lock.unlock() }
             guard !resumed else { return false }
+            if singleStep { return true }
             effect.writeAttempted = true
             effect.importStarted = effect.importStarted || stage == "midi_import_script"
             effect.lastStage = stage
@@ -1538,7 +1609,7 @@ actor LogicProServer {
         func claimTimeout() -> (didWin: Bool, effect: DeadlineEffectSnapshot) {
             lock.lock()
             defer { lock.unlock() }
-            guard !resumed else { return (false, effect) }
+            guard !resumed, !physicalStarted else { return (false, effect) }
             resumed = true
             return (true, effect)
         }

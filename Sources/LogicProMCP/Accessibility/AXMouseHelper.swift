@@ -174,7 +174,7 @@ enum AXMouseHelper {
 
         static let production = Runtime(
             postMouseEvent: { type, point, clickCount in
-                guard CGPreflightPostEventAccess() else { return false }
+                guard CGPreflightPostEventAccess(), OperationTraceContext.admitPhysicalEffect() else { return false }
                 let source = CGEventSource(stateID: .combinedSessionState)
                 guard let event = CGEvent(
                     mouseEventSource: source,
@@ -187,7 +187,7 @@ enum AXMouseHelper {
                 return true
             },
             postKeyEvent: { keyCode in
-                guard CGPreflightPostEventAccess() else { return false }
+                guard CGPreflightPostEventAccess(), OperationTraceContext.admitPhysicalEffect() else { return false }
                 let source = CGEventSource(stateID: .combinedSessionState)
                 guard let events = keyboardEvents(
                     source: source,
@@ -199,7 +199,7 @@ enum AXMouseHelper {
                 return true
             },
             postUnicodeScalar: { scalar in
-                guard CGPreflightPostEventAccess() else { return false }
+                guard CGPreflightPostEventAccess(), OperationTraceContext.admitPhysicalEffect() else { return false }
                 let source = CGEventSource(stateID: .combinedSessionState)
                 guard let down = LayoutKeyResolver.unicodeEvent(source: source, keyDown: true, units: [scalar]),
                       let up = LayoutKeyResolver.unicodeEvent(source: source, keyDown: false, units: [scalar])
@@ -210,7 +210,7 @@ enum AXMouseHelper {
             },
             sleepMicros: { usleep($0) },
             postFlaggedKeyEvent: { keyCode, flags in
-                guard CGPreflightPostEventAccess() else { return false }
+                guard CGPreflightPostEventAccess(), OperationTraceContext.admitPhysicalEffect() else { return false }
                 let source = CGEventSource(stateID: .combinedSessionState)
                 return postChord(
                     keyCode: keyCode,
@@ -229,7 +229,7 @@ enum AXMouseHelper {
                 )
             },
             prepareMouseClick: { point, clickCount in
-                guard CGPreflightPostEventAccess() else { return nil }
+                guard CGPreflightPostEventAccess(), OperationTraceContext.admitPhysicalEffect() else { return nil }
                 let source = CGEventSource(stateID: .combinedSessionState)
                 guard let down = CGEvent(mouseEventSource: source, mouseType: .leftMouseDown,
                     mouseCursorPosition: point, mouseButton: .left),

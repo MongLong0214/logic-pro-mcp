@@ -41,6 +41,8 @@ extension AccessibilityChannel {
         case descendantTraversalDepthCap
         case topLevelWindowModalReadFailed(AXHelpers.AXStatusError)
         case strayMenuReadFailed
+        /// The operation's deadline passed during the sheet walk; the walk stopped unfinished.
+        case deadlineReached
 
         var wireReason: String {
             switch self {
@@ -52,6 +54,7 @@ extension AccessibilityChannel {
             case .descendantTraversalDepthCap: return "descendant_traversal_depth_cap"
             case .topLevelWindowModalReadFailed: return "top_level_window_modal_read_failed"
             case .strayMenuReadFailed: return "stray_menu_read_failed"
+            case .deadlineReached: return "deadline_reached"
             }
         }
 
@@ -65,7 +68,8 @@ extension AccessibilityChannel {
             case .appRootUnavailable,
                  .axWindowsPayloadUninterpretable,
                  .descendantTraversalDepthCap,
-                 .strayMenuReadFailed:
+                 .strayMenuReadFailed,
+                 .deadlineReached:
                 return nil
             }
         }
@@ -77,7 +81,7 @@ extension AccessibilityChannel {
         /// both look identical in the receipt.
         var originatesInSheetScan: Bool {
             switch self {
-            case .windowSheetReadFailed, .descendantTraversalDepthCap:
+            case .windowSheetReadFailed, .descendantTraversalDepthCap, .deadlineReached:
                 return true
             case .mainWindowReadFailed, .axWindowsReadFailed, .topLevelWindowModalReadFailed,
                  .appRootUnavailable, .axWindowsPayloadUninterpretable, .strayMenuReadFailed:
@@ -1260,12 +1264,19 @@ extension AccessibilityChannel {
         return incompleteReason.map { .incomplete($0, incompleteDetail) } ?? .absent
     }
 
+    /// LB-48: on a fresh project the arrange window's AX tree is deep enough that the full
+    /// descendant walk outlasts a 25 s command deadline. A caller that needs only "is a sheet
+    /// attached to a window" (set_tempo's modal gate) scopes the lookup to where an AppKit sheet
+    /// attaches: the window's `AXSheets` and its direct children.
+    @TaskLocal static var directSheetChildrenOnly = false
+
     private static func firstSheetLookup(
         in window: AXUIElement,
         maxDepth: Int,
         runtime: AXHelpers.Runtime,
         site: ModalSheetScanFailureDetail.Site
     ) -> SheetLookup {
+        let maxDepth = directSheetChildrenOnly ? 1 : maxDepth
         // Live measurement on Logic shows `AXSheets` is unsupported (-25205,
         // zero elements) both while idle and while the mandatory New Track
         // sheet is visible; that sheet appears beneath the Tracks window's
@@ -1390,7 +1401,17 @@ extension AccessibilityChannel {
         ancestorPath: [ModalSheetScanFailureDetail.PathStep] = [],
         elementRole: String? = nil
     ) -> SheetLookup {
+        if let deadline = OperationTraceContext.current?.deadline, ContinuousClock.now >= deadline {
+            return .incomplete(
+                .deadlineReached,
+                ModalSheetScanFailureDetail(
+                    site: site, attribute: .depthCapped, subjectRole: elementRole, path: ancestorPath
+                )
+            )
+        }
         guard maxDepth > 0 else {
+            // In the direct-children scope a deeper node is outside the question, not unread.
+            if directSheetChildrenOnly { return .absent }
             return .incomplete(
                 .descendantTraversalDepthCap,
                 ModalSheetScanFailureDetail(
