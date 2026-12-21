@@ -1,15 +1,39 @@
 Third-party notices
+===================
 
-This product includes code ported from logicxkit
-(https://github.com/phierceweb/logicxkit), version 0.20.0, commit 6713ad3,
-licensed under the Apache License, Version 2.0. The ported code was modified
-(translated from Python to Swift and adapted). Files containing ported code
-carry a header naming their logicxkit sources:
+logicxkit
+---------
+https://github.com/phierceweb/logicxkit (revision 6713ad3)
+
+Parts of Sources/LogicProMCP/OfflineProject/ (files marked "Ported from logicxkit") are ported
+from logicxkit and modified. logicxkit is licensed under the Apache License, Version 2.0.
+Files containing ported code carry a header naming their logicxkit sources, including:
 
   Sources/LogicProMCP/OfflineProject/OfflineProjectEditor+Regions.swift
   Scripts/logicxkit-oracle.py (development-only test oracle that calls logicxkit)
 
-The full text of the Apache License, Version 2.0 follows.
+NOTICE
+------
+
+logicxkit
+Copyright 2026 Mike Farr
+
+This product includes software developed by Mike Farr.
+
+Licensed under the Apache License, Version 2.0 (the "License"); you may not use
+this file except in compliance with the License. You may obtain a copy of the
+License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+"Logic Pro", "Audio Units" and "Apple" are trademarks of Apple Inc. Other product
+and plug-in names are the trademarks of their respective owners. This project is
+not affiliated with, endorsed by, or sponsored by Apple Inc. or any plug-in vendor;
+their names appear only to identify the file formats and products this software
+reads.
+
+LICENSE
+-------
 
 
                                  Apache License
@@ -188,3 +212,28 @@ The full text of the Apache License, Version 2.0 follows.
       of your accepting any such warranty or additional liability.
 
    END OF TERMS AND CONDITIONS
+
+   APPENDIX: How to apply the Apache License to your work.
+
+      To apply the Apache License to your work, attach the following
+      boilerplate notice, with the fields enclosed by brackets "[]"
+      replaced with your own identifying information. (Don't include
+      the brackets!)  The text should be enclosed in the appropriate
+      comment syntax for the file format. We also recommend that a
+      file or class name and description of purpose be included on the
+      same "printed page" as the copyright notice for easier
+      identification within third-party archives.
+
+   Copyright [yyyy] [name of copyright owner]
+
+   Licensed under the Apache License, Version 2.0 (the "License");
+   you may not use this file except in compliance with the License.
+   You may obtain a copy of the License at
+
+       http://www.apache.org/licenses/LICENSE-2.0
+
+   Unless required by applicable law or agreed to in writing, software
+   distributed under the License is distributed on an "AS IS" BASIS,
+   WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+   See the License for the specific language governing permissions and
+   limitations under the License.
