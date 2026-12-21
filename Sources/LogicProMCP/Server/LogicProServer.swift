@@ -1026,13 +1026,14 @@ actor LogicProServer {
     /// inject a virtual clock so no test waits on wall time.
     struct DeadlineClock: Sendable {
         let now: @Sendable () -> ContinuousClock.Instant
-        let schedule: @Sendable (ContinuousClock.Instant, @escaping @Sendable () -> Void) -> Void
+        /// Runs the timer's work item at the instant unless it was cancelled first.
+        let schedule: @Sendable (ContinuousClock.Instant, DispatchWorkItem) -> Void
 
         static let system = DeadlineClock(
             now: { .now },
-            schedule: { instant, fire in
+            schedule: { instant, item in
                 DispatchQueue.global(qos: .userInitiated).asyncAfter(
-                    deadline: .now() + LogicProServer.secondsFromNow(until: instant), execute: fire)
+                    deadline: .now() + LogicProServer.secondsFromNow(until: instant), execute: item)
             }
         )
     }
@@ -1315,12 +1316,16 @@ actor LogicProServer {
             heldClaim = nil
         }
         let callerCancellation = PopulationCancellationHandle()
-        return await withTaskCancellationHandler {
-            await withCheckedContinuation { continuation in
+        return await withTaskCancellationHandler { () async -> CallTool.Result in
+            await withCheckedContinuation { (continuation: CheckedContinuation<CallTool.Result, Never>) -> Void in
                 let race = DeadlineRace(singleStep: singleStep,
                                         admissionDeadline: singleStep ? operationDeadline : nil,
                                         now: deadlineClock.now)
                 let timeoutHandle = DeadlineTimeoutHandle()
+                var physicalEffectAdmission: (@Sendable () -> Bool)?
+                if singleStep {
+                    physicalEffectAdmission = { race.admitPhysicalEffect() }
+                }
                 let deadlineEffectClaim: (@Sendable (String) -> Bool)?
                 let deadlineRoutePermission: (@Sendable () -> Bool)?
                 if mutatingCommand {
@@ -1350,7 +1355,7 @@ actor LogicProServer {
                     cancellationRequested: { ownedObservationRead && callerCancellation.isCancelled },
                     claimDeadlineEffect: deadlineEffectClaim,
                     allowRouteAfterDeadlineEffect: deadlineRoutePermission,
-                    admitPhysicalEffect: singleStep ? { race.admitPhysicalEffect() } : nil
+                    admitPhysicalEffect: physicalEffectAdmission
                 )
                 // #1565: observed before the work touches Logic, completed when the work returns,
                 // which may be after the deadline: abandoned work still loads Logic.
@@ -1417,9 +1422,7 @@ actor LogicProServer {
                         }
                     }
                     timeoutHandle.set(timeoutTask)
-                    deadlineClock.schedule(instant) {
-                        if !timeoutTask.isCancelled { timeoutTask.perform() }
-                    }
+                    deadlineClock.schedule(instant, timeoutTask)
                 }
                 scheduleTimeout(at: operationDeadline)
             }
@@ -1568,7 +1571,7 @@ actor LogicProServer {
         var lastStage: String?
     }
 
-    final class DeadlineRace: @unchecked Sendable {
+    private final class DeadlineRace: @unchecked Sendable {
         private let lock = NSLock()
         private var resumed = false
         private var effect = DeadlineEffectSnapshot()
