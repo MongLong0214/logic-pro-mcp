@@ -92,6 +92,7 @@ def fixture(fail_at=None, holds=None, dirty=False):
     # 15 characters, which the precheck reads as a live dialog source. The fixture must not depend on the
     # host OS, so it stubs the step (the dedicated pre-check cases below put it back, behind a fake pgrep).
     plan["precheck"] = "true"
+    plan["atlas"] = """echo '{"outcome":"diffed","remeasure":{}}'"""
     (scratch / "plan.json").write_text(json.dumps(plan), encoding="utf-8")
     return root, log, plan
 
@@ -440,6 +441,29 @@ plan["navigate"] = f"echo navigate >> {log}"
 result, facts, _l, _last = run(engine, root, plan, evidence="saved.json", navigate=True)
 case("replaying evidence cannot navigate without a live lock",
      result == "FAIL" and not logged(log), (facts, logged(log)))
+
+# ---- #1921: a drifted selector names the operations to re-measure ----------------------------------
+DRIFTED = ("""echo '{"outcome":"diffed","remeasure":{"mixer.set_volume":["trackHeaderVolumeFader=missing"],"""
+           """"transport.play":["controlBar=unmeasured"]}}'; exit 1""")
+root, log, plan = fixture()
+result, facts, _l, _last = run(engine, root, plan)
+case("a clean atlas diff names nothing", result == "PASS" and facts.get("remeasure") == [], facts)
+root, log, plan = fixture()
+plan["atlas"] = DRIFTED
+result, facts, lines, last = run(engine, root, plan)
+payload = json.loads(last.split(" ", 2)[2])
+case("a drifted selector is a HOLD naming its operations in the RESULT JSON",
+     result == "HOLD" and payload.get("remeasure") == ["mixer.set_volume", "transport.play"]
+     and "mixer.set_volume" in payload.get("reason", ""), payload)
+case("each operation to re-measure is printed above the RESULT line",
+     "REMEASURE mixer.set_volume  (trackHeaderVolumeFader=missing)" in lines
+     and "REMEASURE transport.play  (controlBar=unmeasured)" in lines, lines)
+for old, new, name in (("            self.atlas()\n", "", "campaign_no_atlas"),
+                       ('        if self.facts.get("remeasure"):\n', "        if False:\n", "campaign_atlas_no_hold")):
+    root, log, plan = fixture()
+    plan["atlas"] = DRIFTED
+    result, facts, _l, _last = run(mutated(old, new, name), root, plan)
+    case(f"MUTANT {name}: drifted operations go unreported as PASS", result == "PASS", (result, facts))
 
 # ---- the first failure stops the run, whichever step it is ------------------------------------------
 for step in STEPS:
