@@ -211,4 +211,31 @@ struct QualificationUIInvariantsTests {
             before: before, observe: { nil }, sleep: { _ in })
         #expect(found.contains { $0.contains("observation_unavailable") }, "\(found)")
     }
+
+    // MARK: document identity (a recipe that closed and reopened the same document)
+
+    @Test func theSameDocumentReopenedInANewWindowIsCleanByDocumentIdentity() {
+        // native-1962: offline_edit closed the fixture and Logic reopened it as window 96432.
+        let old = Self.cg(number: 96392, layer: 0, y: 30, width: 1920, height: 1050, name: "fx - 트랙")
+        let new = Self.cg(number: 96432, layer: 0, y: 30, width: 1920, height: 1050, name: "fx - 트랙")
+        let trackGroup = { (id: Int) in QualificationFocusIdentity(
+            element: Self.element(id), window: nil, role: "AXGroup", subrole: nil, description: "트랙",
+            windowTitle: "fx - 트랙") }
+        let before = Self.observe([old], focus: trackGroup(10))
+        let after = Self.observe([new], focus: trackGroup(11))
+        #expect(!QualificationUIInvariants.violations(before: before, after: after).isEmpty)
+        #expect(QualificationUIInvariants.violations(before: before, after: after, identity: .document).isEmpty)
+    }
+
+    @Test func documentIdentityStillReportsAMovedFocusAndAnExtraWindow() {
+        let doc = Self.cg(number: 1, layer: 0, name: "fx - 트랙")
+        let reopened = Self.cg(number: 2, layer: 0, name: "fx - 트랙")
+        let editor = Self.cg(number: 3, layer: 0, width: 300, height: 200, name: "Channel EQ")
+        let found = QualificationUIInvariants.violations(
+            before: Self.observe([doc]), after: Self.observe([reopened, editor], focus: Self.strip),
+            identity: .document)
+        #expect(found.contains { $0.contains("window_left_open") && $0.contains("Channel EQ") }, "\(found)")
+        #expect(found.contains { $0.contains("focus_moved") }, "\(found)")
+        #expect(!found.contains { $0.contains("window_closed") }, "\(found)")
+    }
 }
