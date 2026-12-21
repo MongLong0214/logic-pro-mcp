@@ -690,7 +690,7 @@ struct Issue1906OfflineRegionsTests {
         let env = ProcessInfo.processInfo.environment
         let home = FileManager.default.homeDirectoryForCurrentUser.path
         let python = env["LPM_LOGICXKIT_PYTHON"] ?? "\(home)/worktrees/research-1906/venv/bin/python"
-        let fixture = env["LPM_1906_FIXTURE"] ?? "\(home)/worktrees/lpm-1906p3-work/live/T3.logicx"
+        let fixture = env["LPM_1906_FIXTURE"] ?? "\(home)/.hermes/cache/logic-cto/fixtures/logic13/T3.logicx"
         let script = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
             .appendingPathComponent("Scripts/logicxkit-oracle.py").path
         guard FileManager.default.isExecutableFile(atPath: python), FileManager.default.fileExists(atPath: fixture),

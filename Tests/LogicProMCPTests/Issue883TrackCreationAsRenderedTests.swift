@@ -215,6 +215,7 @@ private final class OwnedSheetFixture: @unchecked Sendable {
     /// counts the new project's tracks, which it does only after a poll found no sheet.
     let sheetArrivesLate: Bool
     private var sheetArrived = false
+    private var windowChildrenReads = 0
     /// Set by a test whose Create press closes the sheet, as a real Create does.
     var sheetGoneByCreate = false
 
@@ -292,9 +293,15 @@ private final class OwnedSheetFixture: @unchecked Sendable {
             // come through their own seam, so without this the dead window still lists its children
             // and a scan of it reads as complete.
             childrenResultHandler: { [self] element in
-                if sheetArrivesLate, !sheetArrived, CFEqual(element, headers) {
-                    sheetArrived = true
-                    showSheet()
+                // The sheet arrives on the window's second children read: after the first poll looked and
+                // found none. (It used to arrive on the Track Headers list's read, which the modal scan no
+                // longer makes since #1939: lists are not walked for sheets.)
+                if sheetArrivesLate, !sheetArrived, CFEqual(element, window) {
+                    windowChildrenReads += 1
+                    if windowChildrenReads >= 2 {
+                        sheetArrived = true
+                        showSheet()
+                    }
                 }
                 if sheetDismissed, CFEqual(element, sheet) { return .failure(destroyed) }
                 if projectClosed, CFEqual(element, window) { return .failure(destroyed) }
