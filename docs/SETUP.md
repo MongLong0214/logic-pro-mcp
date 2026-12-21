@@ -78,6 +78,8 @@ If you use **Apple Creator Studio** Logic Pro (`com.apple.mobilelogic`), grant A
 
 `--check-permissions` and doctor readiness cover Accessibility, Automation for Logic Pro, Automation for System Events, and trusted PostEvent access. PostEvent is reported separately because CGEvent fallback paths need it; whether the Accessibility switch also covers it is not measured on macOS 27, so read the PostEvent line. The `TCC principal:` line names the process the results were measured for. Behaviour on macOS 27 is reported by users and has not been reproduced by the maintainers. See [Troubleshooting](TROUBLESHOOTING.md#which-process-needs-the-permission).
 
+On macOS 27.3 and later, Apple's release notes say the permission that lets an app control other apps moved to **System & App Protection Override**; the Accessibility pane is now for assistive apps, has no **+**, and may not list your principal. Make the principal's entry effective under System & App Protection Override instead. This path is not verified by the maintainers.
+
 Verify:
 
 ```bash
