@@ -460,7 +460,8 @@ enum AXHelpers {
         _ value: CFTypeRef,
         runtime: Runtime = .production
     ) -> Bool {
-        runtime.setAttributeValue(element, attribute, value)
+        guard OperationTraceContext.admitPhysicalEffect() else { return false }
+        return runtime.setAttributeValue(element, attribute, value)
     }
 
     /// Read AX's claim about whether an attribute is settable without
@@ -668,7 +669,8 @@ enum AXHelpers {
     /// Returns true on success.
     @discardableResult
     static func performAction(_ element: AXUIElement, _ action: String, runtime: Runtime = .production) -> Bool {
-        runtime.performAction(element, action)
+        guard OperationTraceContext.admitPhysicalEffect() else { return false }
+        return runtime.performAction(element, action)
     }
 
     /// Perform a named action without discarding the AXError reported by the
@@ -680,6 +682,7 @@ enum AXHelpers {
         _ action: String,
         runtime: Runtime = .production
     ) -> Result<Void, AXActionError> {
+        guard OperationTraceContext.admitPhysicalEffect() else { return .failure(.statusUnavailable) }
         if let perform = runtime.performActionResult {
             return perform(element, action).mapError(AXActionError.status)
         }

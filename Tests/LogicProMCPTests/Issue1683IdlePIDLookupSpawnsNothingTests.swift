@@ -111,3 +111,24 @@ func livePIDOfAnotherProgramIsNotLogic() {
     // This test process is alive but is not Logic, as a reused pid would be.
     #expect(!ProcessUtils.pid(getpid(), runsBundle: "com.apple.logic10"))
 }
+
+// A unit test must never reach the real Logic: osascript is refused in a test process.
+@Test func osascriptIsBlockedInsideTheTestProcess() {
+    installTestSpawnGuard
+    #expect(BoundedProcessRunner.isTestProcess)
+    let before = BoundedProcessRunner.blockedAppleScriptSpawns.count
+    var result: BoundedProcessRunner.Result?
+    // The spawning test fails: the guard records an issue on it, which this known-issue
+    // block requires to happen.
+    withKnownIssue {
+        result = BoundedProcessRunner.run(
+            executable: "/usr/bin/osascript",
+            arguments: ["-e", "tell application id \"com.apple.logic10\" to activate"], timeout: 1
+        )
+    }
+    #expect(result == .spawnFailed("osascript is blocked in test processes"))
+    #expect(BoundedProcessRunner.blockedAppleScriptSpawns.count == before + 1)
+    // A self-contained script touches no app and still runs.
+    #expect(!BoundedProcessRunner.addressesTheRealApp("return 1"))
+    #expect(BoundedProcessRunner.addressesTheRealApp("tell application \"System Events\" to keystroke \"a\""))
+}

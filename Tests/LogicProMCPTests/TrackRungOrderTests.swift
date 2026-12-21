@@ -394,7 +394,9 @@ struct TrackRungOrderTests {
         let rig = ToggleRig()
         rig.frontmost = false
         let result = rig.toggle("Mute", true)
-        #expect(result["state"] as? String == "A")
+        // #1906: activating Logic for the key breaks the click-free contract: never State A.
+        #expect(result["state"] as? String == "B")
+        #expect(result["reason"] as? String == "frontmost_changed")
         #expect(rig.activations == 1)
         let activate = rig.order.firstIndex(of: "activate")
         let key = rig.order.firstIndex(of: "key:\(AccessibilityChannel.trackMuteKeyCode)")
@@ -407,7 +409,9 @@ struct TrackRungOrderTests {
         // not, and the first of those activates; afterwards Logic reads frontmost again.
         rig.readScript = [true, false, false]
         let result = rig.toggle("Mute", true)
-        #expect(result["state"] as? String == "A")
+        // #1906: activating Logic for the key breaks the click-free contract: never State A.
+        #expect(result["state"] as? String == "B")
+        #expect(result["reason"] as? String == "frontmost_changed")
         #expect(rig.activations == 1)
         #expect(rig.keys == [AccessibilityChannel.trackMuteKeyCode])
     }
