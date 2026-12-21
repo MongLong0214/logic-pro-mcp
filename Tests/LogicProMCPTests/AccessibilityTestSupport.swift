@@ -1,5 +1,6 @@
 @preconcurrency import ApplicationServices
 import Foundation
+import Testing
 
 /// Supply the independently observed Arrange/strip identity required by verified plug-in paths.
 /// Older fixtures modelled only inserts; their unrelated slot assertions remain unchanged.
@@ -35,7 +36,15 @@ func addPluginTrackAssociation(
 }
 @testable import LogicProMCP
 
+/// A blocked osascript spawn fails the test that made it (the shared fixtures install this).
+let installTestSpawnGuard: Void = {
+    BoundedProcessRunner.blockedSpawnHandler = { arguments in
+        Issue.record("A unit test tried to spawn osascript \(arguments.prefix(2)); inject a fake runtime.")
+    }
+}()
+
 final class FakeAXRuntimeBuilder: @unchecked Sendable {
+    init() { installTestSpawnGuard }
     private var elements: [Int: AXUIElement] = [:]
     // Fixtures write attributes from detached tasks (late UI landings) while the
     // code under test reads them, so every access goes through this lock.
@@ -121,8 +130,10 @@ final class FakeAXRuntimeBuilder: @unchecked Sendable {
         performActionHandler: (@Sendable (AXUIElement, String) -> Bool)?,
         performActionResultHandler: (@Sendable (AXUIElement, String) -> Result<Void, AXHelpers.AXStatusError>)? = nil,
         elementAtPosition: (@Sendable (AXUIElement, CGPoint) -> Result<AXUIElement?, AXHelpers.AXStatusError>)? = nil,
-        executeAppleScript: @escaping @Sendable (String) async -> ChannelResult = {
-            await AppleScriptChannel.executeAppleScript($0)
+        executeAppleScript: @escaping @Sendable (String) async -> ChannelResult = { _ in
+            // Never the real AppleScript: it sends `tell application "Logic Pro"` and launches
+            // the real app from a unit test (2026-12-19). A test that needs it injects its own.
+            .error("AppleScript is not injected in this test fixture")
         }
     ) -> AXHelpers.Runtime {
         let batch: (@Sendable (AXUIElement, [String]) -> Result<[AnyObject], AXHelpers.AXStatusError>)?
@@ -242,8 +253,10 @@ final class FakeAXRuntimeBuilder: @unchecked Sendable {
         setAttributeHandler: (@Sendable (AXUIElement, String, CFTypeRef) -> Bool)?,
         performActionHandler: (@Sendable (AXUIElement, String) -> Bool)?,
         performActionResultHandler: (@Sendable (AXUIElement, String) -> Result<Void, AXHelpers.AXStatusError>)? = nil,
-        executeAppleScript: @escaping @Sendable (String) async -> ChannelResult = {
-            await AppleScriptChannel.executeAppleScript($0)
+        executeAppleScript: @escaping @Sendable (String) async -> ChannelResult = { _ in
+            // Never the real AppleScript: it sends `tell application "Logic Pro"` and launches
+            // the real app from a unit test (2026-12-19). A test that needs it injects its own.
+            .error("AppleScript is not injected in this test fixture")
         }
     ) -> AXLogicProElements.Runtime {
         AXLogicProElements.Runtime(

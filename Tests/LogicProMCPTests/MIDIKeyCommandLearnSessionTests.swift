@@ -10,7 +10,26 @@ final class MIDILearnFixture: @unchecked Sendable {
         case unreadable, selectionProvisional, armUnreadable
         case foreignRow, ignoredSelection, selectionConflict, armConflict, neverArmed
         case sheet, lostGate, replacedWindow, failedSend, wrongCC, timeout, staysArmed
+        /// Logic's real order: Learn is disabled until a key-command row is selected.
+        case enabledOnSelection
+        /// Default install: the column already lists the MCU preset ("Click (+6)"); the learn lands
+        /// as our CC label (`otherSurfaceLandsAsCC`) or as a higher count (`otherSurfaceCountGrows`),
+        /// or not at all (`otherSurfaceUnchanged`).
+        case otherSurfaceLandsAsCC, otherSurfaceCountGrows, otherSurfaceUnchanged
+        /// Live 2026-12-19: the press reports failure and AXValue flips a few settles later.
+        case pressFailsValueLate
+        /// Live 2026-12-19 trace: arming deselects the command row and the column turns into the
+        /// count with the new empty assignment ("Click (+6)" -> "8"); the CC lands
+        /// (`liveArm`) or never does (`liveArmNoCC`).
+        case liveArm, liveArmNoCC
+        /// Logic rebuilds the outline row (new row and cell elements, same content) on arm.
+        case rowReplacedOnArm
     }
+    private var pendingValue: (settles: Int, value: Int)?
+    private var preset: Bool {
+        [.otherSurfaceLandsAsCC, .otherSurfaceCountGrows, .otherSurfaceUnchanged, .liveArm, .liveArmNoCC].contains(fault)
+    }
+    private var liveArm: Bool { fault == .liveArm || fault == .liveArmNoCC }
     let builder = FakeAXRuntimeBuilder()
     private let fault: Fault
     private var owned = true
@@ -53,12 +72,13 @@ final class MIDILearnFixture: @unchecked Sendable {
         builder.setRole(assignment, kAXStaticTextRole as String)
         builder.setFrame(assignment, x: 500, y: 100, width: 180, height: 18)
         builder.setAttribute(assignment, kAXValueAttribute as String,
-                             fault == .occupied ? "CC 40 (127)" : fault == .provisional ? "1" : fault == .unreadable ? "?" : "")
+                             preset ? "Click (+6)" : fault == .occupied ? "CC 40 (127)" : fault == .provisional ? "1" : fault == .unreadable ? "?" : "")
         builder.setAttribute(outline, kAXSelectedRowsAttribute as String, [AXUIElement]())
         builder.setRole(learn, kAXCheckBoxRole as String)
         builder.setAttribute(learn, kAXTitleAttribute as String,
                              fault == .wrongButton ? "Learn by Key Label" : "Learn New Assignment")
-        builder.setAttribute(learn, kAXEnabledAttribute as String, fault != .disabled)
+        builder.setAttribute(learn, kAXEnabledAttribute as String,
+                             fault != .disabled && fault != .enabledOnSelection)
         builder.setAttribute(learn, kAXValueAttribute as String, fault == .alreadyArmed ? 1 : 0)
         builder.setChildren(window, [outline, learn])
         builder.setChildren(outline, [row, group])
@@ -83,6 +103,9 @@ final class MIDILearnFixture: @unchecked Sendable {
                 guard CFEqual(element, outline), key == (kAXSelectedRowsAttribute as String) else { return false }
                 selections += 1
                 if fault != .ignoredSelection { builder.setAttribute(element, key, value) }
+                if fault == .enabledOnSelection {
+                    builder.setAttribute(learn, kAXEnabledAttribute as String, true)
+                }
                 if fault == .selectionProvisional {
                     builder.setAttribute(assignment, kAXValueAttribute as String, "1")
                 }
@@ -95,7 +118,29 @@ final class MIDILearnFixture: @unchecked Sendable {
                 guard CFEqual(element, learn), action == (kAXPressAction as String) else { return false }
                 presses += 1
                 if fault != .neverArmed && !(fault == .staysArmed && armed) { armed.toggle() }
+                if fault == .pressFailsValueLate {
+                    pendingValue = (3, armed ? 1 : 0)
+                    if armed { builder.setAttribute(assignment, kAXValueAttribute as String, "1") }
+                    return false
+                }
                 builder.setAttribute(learn, kAXValueAttribute as String, armed ? 1 : 0)
+                if fault == .rowReplacedOnArm && armed {
+                    let newRow = builder.element(20), newName = builder.element(21), newValue = builder.element(22)
+                    builder.setRole(newRow, kAXRowRole as String)
+                    builder.setRole(newName, kAXCellRole as String)
+                    builder.setRole(newValue, kAXCellRole as String)
+                    builder.setChildren(newName, [command])
+                    builder.setChildren(newValue, [assignment])
+                    builder.setChildren(newRow, [newName, newValue])
+                    builder.setChildren(outline, [newRow, group])
+                    builder.setAttribute(outline, kAXSelectedRowsAttribute as String, [AXUIElement]())
+                    builder.setAttribute(assignment, kAXValueAttribute as String, "1")
+                }
+                if liveArm {
+                    builder.setAttribute(outline, kAXSelectedRowsAttribute as String, [AXUIElement]())
+                    builder.setAttribute(assignment, kAXValueAttribute as String, armed ? "8"
+                        : fault == .liveArm && !sends.isEmpty ? "CC 98 (127) (+7)" : "Click (+6)")
+                }
                 if !armed && fault == .clearedOnDisarm {
                     builder.setAttribute(assignment, kAXValueAttribute as String, "")
                 }
@@ -134,12 +179,33 @@ final class MIDILearnFixture: @unchecked Sendable {
                 }
                 sends.append(bytes)
                 if fault == .failedSend { throw CancellationError() }
-                builder.setAttribute(assignment, kAXValueAttribute as String, "1")
+                builder.setAttribute(assignment, kAXValueAttribute as String,
+                                     liveArm ? "8" : preset ? "Click (+6)" : "1")
             },
             settle: { [self] in
-                if !sends.isEmpty && fault != .timeout {
-                    builder.setAttribute(assignment, kAXValueAttribute as String,
-                                         fault == .wrongCC ? "CC 97 (127)" : "CC 98 (127)")
+                if let pending = pendingValue {
+                    if pending.settles <= 1 {
+                        builder.setAttribute(learn, kAXValueAttribute as String, pending.value)
+                        pendingValue = nil
+                    } else {
+                        pendingValue = (pending.settles - 1, pending.value)
+                    }
+                }
+                // A cleared-on-disarm row stays cleared: settling after the disarm must not
+                // bring the learned label back.
+                if !sends.isEmpty && fault != .timeout && !(fault == .clearedOnDisarm && !armed)
+                    && !(liveArm && !armed) {
+                    let landed: String
+                    switch fault {
+                    case .wrongCC: landed = "CC 97 (127)"
+                    case .otherSurfaceLandsAsCC: landed = "CC 98 (127) (+6)"
+                    case .otherSurfaceCountGrows: landed = "Click (+7)"
+                    case .liveArm: landed = "CC 98 (127) (+7)"
+                    case .liveArmNoCC: landed = "8"
+                    case .otherSurfaceUnchanged: landed = "Click (+6)"
+                    default: landed = "CC 98 (127)"
+                    }
+                    builder.setAttribute(assignment, kAXValueAttribute as String, landed)
                 }
             }
         ))
@@ -181,13 +247,79 @@ final class MIDILearnFixture: @unchecked Sendable {
         #expect(fixture.sends == [[0xBF, 98, 127]])
     }
 
-    @Test(arguments: MIDILearnFixture.Fault.allCases.filter { $0 != .none })
+    // Live 2026-12-19: Learn read AXEnabled=false with no selected row on every apply, so a
+    // first-read enabled check refused before the row selection that enables it.
+    @Test func learnDisabledBeforeSelectionIsEnabledBySelectingTheRow() async throws {
+        let fixture = MIDILearnFixture(.enabledOnSelection)
+        let outcome = await fixture.run(try #require(MIDIKeyCommandBindingCatalog.entries.first))
+        guard case .learnedAndObserved = outcome else {
+            Issue.record("Expected readback, got \(outcome)")
+            return
+        }
+        #expect(fixture.selections == 1)
+        #expect(fixture.presses == 2)
+        #expect(fixture.sends == [[0xBF, 98, 127]])
+    }
+
+    @Test(arguments: [MIDILearnFixture.Fault.otherSurfaceLandsAsCC, .liveArm, .rowReplacedOnArm])
+    func learnsBesideAnotherSurfacesAssignments(fault: MIDILearnFixture.Fault) async throws {
+        let fixture = MIDILearnFixture(fault)
+        let outcome = await fixture.run(try #require(MIDIKeyCommandBindingCatalog.entries.first))
+        guard case .learnedAndObserved = outcome else {
+            Issue.record("Expected readback for \(fault), got \(outcome)")
+            return
+        }
+        #expect(fixture.selections == 1)
+        #expect(fixture.presses == 2)
+        #expect(fixture.sends == [[0xBF, 98, 127]])
+    }
+
+    @Test func aPressReportedFailedWhoseValueFlipsLateIsArmed() async throws {
+        let fixture = MIDILearnFixture(.pressFailsValueLate)
+        let outcome = await fixture.run(try #require(MIDIKeyCommandBindingCatalog.entries.first))
+        guard case .learnedAndObserved = outcome else {
+            Issue.record("Expected readback, got \(outcome)")
+            return
+        }
+        #expect(fixture.presses == 2)
+        #expect(fixture.sends == [[0xBF, 98, 127]])
+    }
+
+    @Test func aValueThatNeverFlipsIsRefusedWithCleanupConfirmed() async throws {
+        let fixture = MIDILearnFixture(.neverArmed)
+        let outcome = await fixture.run(try #require(MIDIKeyCommandBindingCatalog.entries.first))
+        #expect(outcome == .failed(stage: "learn_arm", cleanupConfirmed: true, writeAttempted: true))
+        #expect(fixture.presses == 1)
+        #expect(fixture.sends.isEmpty)
+    }
+
+    // Arming alone adds an empty assignment, so a higher count is never our landing.
+    @Test(arguments: [MIDILearnFixture.Fault.otherSurfaceUnchanged, .otherSurfaceCountGrows, .liveArmNoCC])
+    func onlyOurCCLabelIsALanding(fault: MIDILearnFixture.Fault) async throws {
+        let fixture = MIDILearnFixture(fault)
+        let outcome = await fixture.run(try #require(MIDIKeyCommandBindingCatalog.entries.first))
+        #expect(outcome == .failed(stage: "learn_timeout", cleanupConfirmed: false, writeAttempted: true))
+        #expect(fixture.presses == 2)
+        #expect(fixture.sends == [[0xBF, 98, 127]])
+    }
+
+    @Test func learnStillDisabledAfterSelectionIsUnavailableWithoutAPress() async throws {
+        let fixture = MIDILearnFixture(.disabled)
+        let outcome = await fixture.run(try #require(MIDIKeyCommandBindingCatalog.entries.first))
+        #expect(outcome == .failed(stage: "learn_unavailable", cleanupConfirmed: false, writeAttempted: false))
+        #expect(fixture.selections == 1)
+        #expect(fixture.presses == 0)
+        #expect(fixture.sends.isEmpty)
+    }
+
+    @Test(arguments: MIDILearnFixture.Fault.allCases.filter { ![.none, .enabledOnSelection, .otherSurfaceLandsAsCC, .pressFailsValueLate, .liveArm, .rowReplacedOnArm].contains($0) })
     func neverCertifiesAnUncertainWrite(fault: MIDILearnFixture.Fault) async throws {
         let fixture = MIDILearnFixture(fault)
         let outcome = await fixture.run(try #require(MIDIKeyCommandBindingCatalog.entries.first))
         if case .learnedAndObserved = outcome { Issue.record("Unexpected proof for \(fault)") }
         switch fault {
-        case .wrongCC, .timeout, .failedSend, .staysArmed, .clearedOnDisarm:
+        case .wrongCC, .timeout, .failedSend, .staysArmed, .clearedOnDisarm, .otherSurfaceUnchanged,
+             .otherSurfaceCountGrows, .liveArmNoCC:
             #expect(fixture.sends == [[0xBF, 98, 127]])
             #expect(fixture.presses == 2)
         case .sheet, .lostGate, .replacedWindow, .neverArmed:

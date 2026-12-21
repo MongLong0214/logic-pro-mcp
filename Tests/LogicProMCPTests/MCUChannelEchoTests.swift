@@ -182,27 +182,17 @@ private func decodeJSON(_ s: String) -> [String: Any] {
     #expect(abs(resolvedObserved - target) <= 0.01)
 }
 
-@Test func testMCUSetPanReturnsStateBEchoTimeoutWhenNoFeedback() async {
-    // v3.1.3 (#1) — V-Pot LED-ring decoding (CC 0x30+strip) is now wired
-    // into StateCache via MCUFeedbackParser. With no feedback dispatched
-    // the poll window elapses and we surface State B `echo_timeout_<ms>ms`
-    // (the same envelope set_volume uses) instead of the legacy
-    // `readback_unavailable`. State A coverage lives in MCUVPotTests.
+@Test func testMCUSetPanWithoutAXReadingRefusesNonTerminally() async {
+    // #1906 WP1: no AX pan reading, no V-Pot turn.
     let transport = MockMCUTransport()
-    let cache = StateCache()
-    let channel = MCUChannel(transport: transport, cache: cache)
+    let channel = MCUChannel(transport: transport, cache: StateCache())
 
-    let result = await channel.execute(
-        operation: "mixer.set_pan",
-        params: ["index": "0", "pan": "-0.3"]
-    )
-    #expect(result.isSuccess)
+    let result = await channel.execute(operation: "mixer.set_pan", params: ["index": "0", "pan": "-0.3"])
+    #expect(!result.isSuccess)
     let obj = decodeJSON(result.message)
-    #expect(!((obj["verified"] as? Bool)!))
-    let reason = obj["reason"] as? String ?? ""
-    #expect(reason.hasPrefix("echo_timeout_"),
-            "expected echo_timeout_<ms>ms post-v3.1.3, got \(reason)")
+    #expect(obj["state"] as? String == "C")
     #expect(obj["track"] as? Int == 0)
+    #expect(await transport.sentBytes.isEmpty)
 }
 
 // v3.1.0 (Ralph-2 / C1) — stale cache regression guard. If the cache already

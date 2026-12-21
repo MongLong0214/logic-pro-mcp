@@ -1194,8 +1194,10 @@ private final class MarkerRenameSurface: @unchecked Sendable {
         markerDocument: String = "/projects/Fixture.logicx",
         postCommitArrangeDocument: String? = nil,
         rejectEditorValueWrite: Bool = false,
-        executeAppleScript: @escaping @Sendable (String) async -> ChannelResult = {
-            await AppleScriptChannel.executeAppleScript($0)
+        executeAppleScript: @escaping @Sendable (String) async -> ChannelResult = { _ in
+            // Never the real AppleScript: it sends `tell application "Logic Pro"` and launches
+            // the real app from a unit test (2026-12-19). A test that needs it injects its own.
+            .error("AppleScript is not injected in this test fixture")
         }
     ) {
         self.commitTarget = commitTarget
