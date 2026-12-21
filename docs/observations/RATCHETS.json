@@ -2486,10 +2486,9 @@
     "manual_reverify": {
       "date": "2026-12-20",
       "members": [
-        "2026-12-19-issue-1939-control-surface-menu-published-twice",
-        "2026-12-19-issue-1939-sheet-scan-library-tables"
+        "2026-12-19-issue-1939-control-surface-menu-published-twice"
       ],
-      "reason": "#1939 item 3. The reading needs a French Logic 13.0 with the Library table open on the default template, a disposable project and a sampled server; it was taken on the reporter's Mac and is not replayable in CI. Issue1939SheetScanTableTests covers the walk itself. #1939 item 4. Re-running the failing path needs a French Logic 13.0 with no Mackie Control surface installed (the reporter's Mac has one now) and a live setup window; not replayable in CI. ControlSurfaceSetupTests.installMenuPublishedTwiceIsNotAmbiguous covers the census shape."
+      "reason": "#1939 item 4. Re-running the failing path needs a French Logic 13.0 with no Mackie Control surface installed (the reporter's Mac has one now) and a live setup window; not replayable in CI. ControlSurfaceSetupTests.installMenuPublishedTwiceIsNotAmbiguous covers the census shape."
     },
     "records_from_a_superseded_build": {
       "date": "2026-11-17",
@@ -2868,10 +2867,9 @@
     "records_without_evidence": {
       "date": "2026-12-20",
       "members": [
-        "2026-12-19-issue-1939-control-surface-menu-published-twice",
-        "2026-12-19-issue-1939-sheet-scan-library-tables"
+        "2026-12-19-issue-1939-control-surface-menu-published-twice"
       ],
-      "reason": "#1939 item 3. The reading needs a French Logic 13.0 with the Library table open on the default template, a disposable project and a sampled server; it was taken on the reporter's Mac and is not replayable in CI. Issue1939SheetScanTableTests covers the walk itself. #1939 item 4. Re-running the failing path needs a French Logic 13.0 with no Mackie Control surface installed (the reporter's Mac has one now) and a live setup window; not replayable in CI. ControlSurfaceSetupTests.installMenuPublishedTwiceIsNotAmbiguous covers the census shape."
+      "reason": "#1939 item 4. Re-running the failing path needs a French Logic 13.0 with no Mackie Control surface installed (the reporter's Mac has one now) and a live setup window; not replayable in CI. ControlSurfaceSetupTests.installMenuPublishedTwiceIsNotAmbiguous covers the census shape."
     },
     "surfaces_without_records": {
       "date": "2026-12-12",
