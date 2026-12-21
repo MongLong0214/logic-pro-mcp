@@ -1,0 +1,18 @@
+{
+ "set_tempo_release_3_22_0": [
+  "3466 static AccessibilityChannel.observeTempoModal(runtime:)  (in LogicProMCP) + 60  [0x104d7f134]",
+  "3466 static AccessibilityChannel.readModalSignalsAndAlertTarget(runtime:mainWindow:)  (in LogicProMCP) + 264  [0x104afcd98]",
+  "3466 static AccessibilityChannel.firstSheetLookup(in:maxDepth:runtime:site:)  (in LogicProMCP) + 528  [0x104aff2b0]",
+  "3466 static AccessibilityChannel.findSheetDescendantLookup(in:maxDepth:runtime:site:ancestorPath:elementRole:)  (in LogicProMCP) + 1264  [0x104aff7e0]",
+  "3466 static AccessibilityChannel.findSheetDescendantLookup(in:maxDepth:runtime:site:ancestorPath:elementRole:)  (in LogicProMCP) + 1264  [0x104aff7e0]",
+  "3466 static AccessibilityChannel.findSheetDescendantLookup(in:maxDepth:runtime:site:ancestorPath:elementRole:)  (in LogicProMCP) + 1264  [0x104aff7e0]"
+ ],
+ "set_volume_fix_sim": [
+  "3450 specialized static AccessibilityChannel.defaultSetMixerValue(params:target:runtime:sliderBatch:sleep:uptime:)  (in LogicProMCP) + 2528  [0x1010b660c]  AccessibilityChannel+Mix",
+  "3450 AXTrackHeaderRailCache.headers(in:runtime:)  (in LogicProMCP) + 1080  [0x100fd5228]  AXTrackHeaderRailCache.swift:53",
+  "3450 visit #1 (_:remainingDepth:) in static AXLogicProElements.trackHeaderCandidates(in:maxDepth:runtime:observingExposure:)  (in LogicProMCP) + 3188  [0x100f916f4]  AXLogicProElem",
+  "3450 visit #1 (_:remainingDepth:) in static AXLogicProElements.trackHeaderCandidates(in:maxDepth:runtime:observingExposure:)  (in LogicProMCP) + 3188  [0x100f916f4]  AXLogicProElem",
+  "3450 visit #1 (_:remainingDepth:) in static AXLogicProElements.trackHeaderCandidates(in:maxDepth:runtime:observingExposure:)  (in LogicProMCP) + 3188  [0x100f916f4]  AXLogicProElem",
+  "3450 visit #1 (_:remainingDepth:) in static AXLogicProElements.trackHeaderCandidates(in:maxDepth:runtime:observingExposure:)  (in LogicProMCP) + 3188  [0x100f916f4]  AXLogicProElem"
+ ]
+}
