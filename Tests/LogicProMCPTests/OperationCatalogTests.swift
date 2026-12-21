@@ -223,7 +223,7 @@ struct OperationCatalogTests {
         .projectInspectSession: ["allow_ui_navigation", "domains", "scope", "snapshot_id"],
         .projectOrganizePlan: ["overrides", "snapshot_id"],
         .projectOfflineRead: ["midi_destination", "midi_region", "path"],
-        .projectOfflineEdit: ["confirmed", "destination", "edits", "owned", "source"],
+        .projectOfflineEdit: ["confirmed", "destination", "edits", "mode", "owned", "repair_plan", "source"],
         .midiSendNote: ["channel", "duration_ms", "note", "port", "velocity"],
         .midiSendChord: ["channel", "duration_ms", "notes", "port", "velocity"],
         .midiSendCC: ["channel", "controller", "port", "value"],
@@ -251,7 +251,8 @@ struct OperationCatalogTests {
         .tracksSetInstrument: ["category", "path", "preset"],
         .tracksScanLibrary: ["mode"],
         .tracksResolvePath: ["path"],
-        .tracksScanPluginPresets: ["submenuOpenDelayMs"],
+        .tracksScanPluginPresets: ["mode", "plugin", "submenuOpenDelayMs"],
+        .tracksListLibrary: ["mode"],
     ]
 
     private static func expectedAllowedParams(for spec: OperationSpec) -> Set<String> {
