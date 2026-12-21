@@ -13,6 +13,10 @@ private actor ChannelEQSurface: OSCSurfaceLink {
     private var cache: [String: OSCEcho] = [:]
     private var seq: UInt64 = 0
     private var page = 1
+    /// The next track step lands, but Logic sends its echo only later (on the next pause).
+    var lateTrackSteps = 0
+    private var latePushAt: Date?
+    func setLateTrackSteps(_ count: Int) { lateTrackSteps = count }
 
     init(tracks: [String], selected: Int, inserts: [[String]], silent: Set<String> = []) {
         self.tracks = tracks
@@ -53,7 +57,10 @@ private actor ChannelEQSurface: OSCSurfaceLink {
     func isConnected() async -> Bool { true }
     func sequence() async -> UInt64 { seq }
     func latest(_ address: String) async -> OSCEcho? { cache[address] }
-    func pause(milliseconds: Int) async { await Task.yield() }
+    func pause(milliseconds: Int) async {
+        if let due = latePushAt, Date() >= due { latePushAt = nil; push() }
+        await Task.yield()
+    }
 
     func send(_ address: String, _ arguments: [OSCArgument]) async -> Bool {
         switch address {
@@ -61,6 +68,12 @@ private actor ChannelEQSurface: OSCSurfaceLink {
         case "/3/track+": selected = min(tracks.count - 1, selected + 1)
         case "/3/track-": selected = max(0, selected - 1)
         default: break
+        }
+        if address.hasPrefix("/3/track"), lateTrackSteps > 0 {
+            lateTrackSteps -= 1
+            // Later than the whole step window (4 × 150 ms echo timeout + latency bound).
+            latePushAt = Date().addingTimeInterval(1.2)
+            return true
         }
         push()
         return true
@@ -71,7 +84,8 @@ private let mapProjectPath = "/tmp/issue1906-osc-map.logicx"
 
 private func mapChannel(_ link: any OSCSurfaceLink, headers: @escaping @Sendable () async -> [Int: String]?,
                         logic: (count: Int, version: String?) = (1, "13.0"),
-                        frontDocument: String? = mapProjectPath, echoTimeoutMs: Int = 150) -> OSCChannel {
+                        frontDocument: String? = mapProjectPath, echoTimeoutMs: Int = 150,
+                        selectedTracks: (@Sendable () async -> [Int]?)? = nil) -> OSCChannel {
     OSCChannel(link: link, host: OSCChannel.Host(
         enabled: { true },
         trackNames: headers,
@@ -85,9 +99,32 @@ private func mapChannel(_ link: any OSCSurfaceLink, headers: @escaping @Sendable
             pluginID == "logic.stock.effect.compressor" && key == "threshold"
                 ? .init(displayName: "Threshold", unit: "%", tolerance: 1) : nil
         },
-        logicInstances: { logic }
+        logicInstances: { logic },
+        selectedTracks: selectedTracks,
+        arrangeSelectionSettleMs: 600
     ))
 }
+
+/// Arrange headers that replay the surface's selection history late, one step per two reads
+/// (LB-44). `coalesce`: jump straight to the last step; `stuck`: never move off `stuck`.
+private actor ReplayArrange {
+    enum Mode { case replay, coalesce, stuck(Int) }
+    private let fake: DelayedLogicSurface
+    private let mode: Mode
+    private var reads = 0
+    init(_ fake: DelayedLogicSurface, _ mode: Mode) { self.fake = fake; self.mode = mode }
+    func read() async -> [Int]? {
+        reads += 1
+        let history = await fake.selectionHistory
+        switch mode {
+        case .replay: return [history[min(history.count - 1, reads / 2)]]
+        case .coalesce: return [reads < 6 ? history[0] : history[history.count - 1]]
+        case .stuck(let track): return [track]
+        }
+    }
+}
+
+
 
 private func paramRequest(plugin: String = "Compressor", param: String, value: Double? = nil,
                           unit: String? = OSCChannel.controlUnit, insert: Int = 0) -> [String: String] {
@@ -121,6 +158,29 @@ struct Issue1906OSCParameterMapTests {
         #expect(map.lookup(["Ratio"]) == .ambiguous([.init(page: 2, slot: 1), .init(page: 3, slot: 5)]))
         let korean = PluginParamIndexMap(pluginName: "Compressor", pages: [1: [1: "어택", 2: "스레숄드"]])
         #expect(korean.lookup(["스레숄드"]) == .found(.init(page: 1, slot: 2)))
+    }
+
+    @Test("Logic's clamped last page shows a parameter twice: one parameter, not ambiguous (LB-43)")
+    func clampedLastPageIsOneParameter() {
+        // Compressor on Logic 13, read live (live1906/p2 osctee16.bin): page 2 is parameters 5…20.
+        let page1 = ["CirctTyp", "Thrs", "Ratio", "Attack", "Release", "Auto Rel", "Make Up", "AutoGain",
+                     "Knee", "Peak/RMS", "LimitrOn", "LimtThrs", "Distrton", "Mix", "SiChDetc", "State"]
+        let page2 = Array(page1[4...]) + ["Mode", "Freq", "Q", "Gain"]
+        func slots(_ names: [String]) -> [Int: String] {
+            Dictionary(uniqueKeysWithValues: names.enumerated().map { ($0.offset + 1, $0.element) })
+        }
+        var map = PluginParamIndexMap(pluginName: "Compressor (s/s)")
+        map.record(page: 1, names: slots(page1))
+        map.record(page: 2, names: slots(page2))
+        #expect(map.lookup(["Knee"]) == .found(.init(page: 1, slot: 9)))
+        #expect(map.lookup(["Freq"]) == .found(.init(page: 2, slot: 14)))
+        #expect(map.parameterIndex(of: .init(page: 2, slot: 5)) == 9)
+        #expect(map.parameterNames == page1 + ["Mode", "Freq", "Q", "Gain"])
+        // A page that does not repeat the previous one in order stays distinct parameters.
+        var other = PluginParamIndexMap(pluginName: "X")
+        other.record(page: 1, names: slots(page1))
+        other.record(page: 2, names: slots(page2.reversed()))
+        if case .ambiguous = other.lookup(["Knee"]) {} else { Issue.record("distinct pages must stay ambiguous") }
     }
 
     @Test("plug-in identity: Linear Phase EQ is never Channel EQ; a bypassed name still matches")
@@ -255,7 +315,7 @@ struct Issue1906OSCParameterMapTests {
         let fake = DelayedLogicSurface(tracks: ["Bass"], selected: 0, inserts: [["Compressor"]],
                                        parameterPages: [["Attack"], ["Ratio", "Knee"]])
         _ = await fake.send("/3/insertbypass/12/1", [.float(1)]) // the insert is bypassed
-        try? await Task.sleep(nanoseconds: 30_000_000)
+        await fake.pause(milliseconds: 30)
         let result = await mapChannel(fake, headers: { await fake.headerNames() })
             .execute(operation: "plugin.get_param_verified", params: paramRequest(param: "Knee"))
         #expect(result.isSuccess, "\(result.message)")
@@ -315,6 +375,36 @@ struct Issue1906OSCParameterMapTests {
         let bands = try #require(body(result)["bands"] as? [[String: Any]])
         #expect(bands.count == 22)
         #expect(await fake.selectedTrack() == 0, "the selection was not walked back")
+    }
+
+    @Test("a track step Logic answers late is walked back by position, not left selected")
+    func lateTrackStepIsWalkedBack() async throws {
+        let fake = ChannelEQSurface(tracks: ["Drums", "Bass", "Keys"], selected: 0, inserts: [["Gain"], ["Channel EQ"], []])
+        await fake.setLateTrackSteps(1)
+        let result = await mapChannel(fake, headers: { await fake.headerNames() }).execute(
+            operation: "plugin.get_channel_eq_state_verified",
+            params: ["track": "1", "insert": "0", "plugin": "Channel EQ", "project_expected_path": mapProjectPath])
+        #expect(!result.isSuccess, "\(result.message)")
+        #expect(await fake.selectedTrack() == 0, "the late step left another track selected")
+    }
+
+    @Test("a read reports navigation restored only once the Arrange headers show the start selection (LB-44)")
+    func restoreWaitsForArrangeSelection() async throws {
+        let cases: [(mode: ReplayArrange.Mode, restored: Bool)] = [(.replay, true), (.coalesce, false), (.stuck(0), false)]
+        for (mode, settles) in cases {
+            let fake = DelayedLogicSurface(tracks: ["Drums", "Bass"], selected: 1, inserts: [["Compressor"], []],
+                                           parameterPages: [["Knee"]])
+            let arrange = ReplayArrange(fake, mode)
+            let result = await mapChannel(fake, headers: { await fake.headerNames() },
+                                          selectedTracks: { await arrange.read() })
+                .execute(operation: "plugin.get_param_verified", params: paramRequest(param: "Knee"))
+            let json = body(result)
+            #expect(await fake.selectedTrack() == 1, "the surface did not walk back")
+            #expect(await fake.selectionHistory.count >= 3, "the read did not step the surface away and back")
+            let restored = try #require(json["navigation_restored"] as? Bool, "\(result.message)")
+            #expect(restored == settles, "\(mode): \(result.message)")
+            #expect(result.isSuccess == settles)
+        }
     }
 
     @Test("Channel EQ state with an address Logic never sent is an honest refusal")
@@ -453,5 +543,38 @@ struct Issue1906BlockingWorkTests {
     func appleScriptWithoutLogic() async {
         let result = await AppleScriptChannel.executeAppleScript("return 1", logicPresent: { false })
         #expect(!result.isSuccess)
+    }
+}
+
+/// #1906 live 12-20: get_param_verified fell back from OSC with "the track, insert, plug-in focus or
+/// parameter slot could not be proved", which hid the step. The refusal names it, and for the slot
+/// search lists every page read with the names Logic sent for it and why the search stopped.
+@Suite("#1906 live — OSC parameter refusals name their step")
+struct Issue1906OSCLocateStepTests {
+    @Test("a name on no page is refused at parameter_slot with the pages that were read")
+    func slotSearchListsPages() async throws {
+        let fake = DelayedLogicSurface(tracks: ["Bass"], selected: 0, inserts: [["Compressor"]],
+                                       parameterPages: [["Attack", "Threshold"], ["Ratio"]])
+        let result = await mapChannel(fake, headers: { await fake.headerNames() })
+            .execute(operation: "plugin.get_param_verified", params: paramRequest(param: "Knee"))
+        let json = body(result)
+        #expect(json["error"] as? String == "surface_not_applicable")
+        #expect(json["osc_locate_step"] as? String == "parameter_slot")
+        #expect((json["hint"] as? String ?? "").hasPrefix("parameter_slot:"))
+        let pages = try #require(json["osc_parameter_pages"] as? [[String: Any]])
+        #expect(pages.compactMap { $0["fresh_names"] as? [String] } == [["Attack", "Threshold"], ["Ratio"]])
+        #expect((json["osc_slot_search_stop"] as? String ?? "").contains("page+"))
+        let restored = try #require(json["navigation_restored"] as? Bool)
+        #expect(restored)
+    }
+
+    @Test("an insert that is not the plug-in is refused at insert_identity")
+    func insertStepIsNamed() async {
+        let fake = DelayedLogicSurface(tracks: ["Bass"], selected: 0, inserts: [["Channel EQ"]],
+                                       parameterPages: [["Knee"]])
+        let json = body(await mapChannel(fake, headers: { await fake.headerNames() })
+            .execute(operation: "plugin.get_param_verified", params: paramRequest(param: "Knee")))
+        #expect(json["osc_locate_step"] as? String == "insert_identity")
+        #expect((json["hint"] as? String ?? "").hasPrefix("insert_identity:"))
     }
 }
