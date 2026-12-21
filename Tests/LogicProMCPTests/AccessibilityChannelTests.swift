@@ -2805,7 +2805,7 @@ private func makeTempoSliderFixture(
     #expect(obj["error"] == nil)
 }
 
-@Test func testSetTempoWithoutPostEventSkipsTypedEntryAndLandsThroughAX() {
+@Test func testSetTempoWithoutPostEventSkipsTypedEntryAndLandsThroughAX() throws {
     // External report (Logic 13.0.1, PostEvent denied): set_tempo posted a double-click and typed
     // digits that macOS discarded. Without PostEvent no event may be posted at all; the AX
     // increment route, which needs none, sets the tempo.
@@ -2821,7 +2821,7 @@ private func makeTempoSliderFixture(
 
     #expect(result.isSuccess)
     let obj = decodeAccessibilityJSON(result.message)
-    #expect((obj["verified"] as? Bool) == true)
+    #expect(try #require(obj["verified"] as? Bool))
     #expect(obj["via"] as? String == "slider-increment")
     #expect(recorder.mouseEvents.isEmpty)
     #expect(recorder.keyEvents.isEmpty)
@@ -3740,7 +3740,7 @@ private func makeTempoSliderFixture(
     #expect(mouseRecorder.keyEvents.contains(0x24))
 }
 
-@Test func testAccessibilityChannelTrackRenameReturnsReadbackMismatchWhenTrackMenuDoesNotChangeName() async {
+@Test func testAccessibilityChannelTrackRenameReturnsReadbackMismatchWhenTrackMenuDoesNotChangeName() async throws {
     let builder = FakeAXRuntimeBuilder()
     let app = builder.element(570)
     let window = builder.element(571)
@@ -3814,7 +3814,7 @@ private func makeTempoSliderFixture(
     // report: success=true with readback_mismatch while the track kept "Inst 1").
     #expect(!result.isSuccess)
     let obj = decodeAccessibilityJSON(result.message)
-    #expect(obj["success"] as? Bool == false)
+    #expect(!(try #require(obj["success"] as? Bool)))
     #expect(obj["state"] as? String == "C")
     #expect(obj["error"] as? String == "readback_mismatch")
     #expect(obj["via"] as? String == "track_menu")
@@ -3822,7 +3822,7 @@ private func makeTempoSliderFixture(
 }
 
 
-@Test func testAccessibilityChannelTrackRenameWithoutPostEventRefusesBeforeTheMenu() async {
+@Test func testAccessibilityChannelTrackRenameWithoutPostEventRefusesBeforeTheMenu() async throws {
     let builder = FakeAXRuntimeBuilder()
     let app = builder.element(570)
     let window = builder.element(571)
@@ -3896,7 +3896,7 @@ private func makeTempoSliderFixture(
     let obj = decodeAccessibilityJSON(result.message)
     #expect(obj["state"] as? String == "C")
     #expect(obj["error"] as? String == "post_event_denied")
-    #expect(obj["write_attempted"] as? Bool == false)
+    #expect(!(try #require(obj["write_attempted"] as? Bool)))
     #expect(obj["observed"] as? String == "Deluxe Classic")
     #expect(!session.editing)
     #expect(mouseRecorder.keyEvents.isEmpty)
