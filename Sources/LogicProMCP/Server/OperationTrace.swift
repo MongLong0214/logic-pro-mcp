@@ -135,6 +135,20 @@ final class OperationTraceContext: @unchecked Sendable {
     /// external effect. This is separate from the once-only trace arm: fallback
     /// and multi-route operations may reach more than one channel execution.
     let allowRouteAfterDeadlineEffect: (@Sendable () -> Bool)?
+    /// Single-step mutations (tempo, volume, pan, mute, solo, arm, rename): every physical effect
+    /// (an AX write or action, a posted event, an MCU packet) asks this first. It answers false
+    /// once the deadline has replied, so nothing starts after the response; once it has answered
+    /// true the deadline can no longer reply and the worker owns the response. nil elsewhere.
+    let admitPhysicalEffect: (@Sendable () -> Bool)?
+
+    /// Whether the current operation may start a physical effect now. True outside a
+    /// single-step mutation.
+    static func admitPhysicalEffect() -> Bool {
+        current?.admitPhysicalEffect?() ?? true
+    }
+
+    /// Whether the current operation is a deadline-owned single-step mutation.
+    static var isSingleStepMutation: Bool { current?.admitPhysicalEffect != nil }
 
     init(
         parentTraceID: TraceID? = nil,
@@ -144,7 +158,8 @@ final class OperationTraceContext: @unchecked Sendable {
         deadlineCap: ContinuousClock.Instant? = nil,
         cancellationRequested: @escaping @Sendable () -> Bool = { false },
         claimDeadlineEffect: (@Sendable (String) -> Bool)? = nil,
-        allowRouteAfterDeadlineEffect: (@Sendable () -> Bool)? = nil
+        allowRouteAfterDeadlineEffect: (@Sendable () -> Bool)? = nil,
+        admitPhysicalEffect: (@Sendable () -> Bool)? = nil
     ) {
         let inherited = OperationTraceContext.current
         self.parentTraceID = parentTraceID
@@ -156,6 +171,7 @@ final class OperationTraceContext: @unchecked Sendable {
         self.claimDeadlineEffect = claimDeadlineEffect ?? inherited?.claimDeadlineEffect
         self.allowRouteAfterDeadlineEffect = allowRouteAfterDeadlineEffect
             ?? inherited?.allowRouteAfterDeadlineEffect
+        self.admitPhysicalEffect = admitPhysicalEffect ?? inherited?.admitPhysicalEffect
     }
 
     var traceID: TraceID? {

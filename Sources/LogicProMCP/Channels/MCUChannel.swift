@@ -665,6 +665,7 @@ actor MCUChannel: Channel {
     /// Send bytes. For operations that need verification, caller checks StateCache after a short delay.
     /// This avoids actor deadlock from continuation-based verify-after-write.
     private func sendCommand(_ bytes: [UInt8]) async {
+        guard OperationTraceContext.admitPhysicalEffect() else { return }
         await transport.send(bytes)
     }
 

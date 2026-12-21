@@ -606,6 +606,19 @@ actor StateCache {
         advanceSectionRevision(.mixer)
     }
 
+    /// After a single-step mutation has written, every track, mixer and transport observation
+    /// taken before it is history, not the current state. The rows stay (their identities still
+    /// resolve targets) but stop counting as live until a fresh poll commits, and the revisions
+    /// advance so a poll that started before the write cannot commit over them.
+    func invalidateMutatedObservations() {
+        tracksFetchedAt = .distantPast
+        mixerFetchedAt = .distantPast
+        transport.lastUpdated = .distantPast
+        advanceSectionRevision(.transport)
+        advanceSectionRevision(.tracks)
+        advanceSectionRevision(.mixer)
+    }
+
     // MARK: - Write access (poller calls these)
 
     private func ensureTrackExists(at index: Int) {
