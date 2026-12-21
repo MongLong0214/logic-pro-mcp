@@ -1597,7 +1597,8 @@
       "2026-11-29-logic13-focus-settle-times",
       "2026-11-29-logic13-toggle-rung-order",
       "2026-11-30-logic13-export-sidebar-rebuilds-on-volume-selection",
-      "2026-12-12-chord-track-actions-at-bar-five"
+      "2026-12-12-chord-track-actions-at-bar-five",
+      "2026-12-21-postevent-denied-single-step-deadline"
     ],
     "records_from_a_superseded_build": [
       "2026-09-03-sort-settle-witness-accepts-prescroll-order",
@@ -2481,11 +2482,11 @@
       "reason": "ko-KR re-read on 13.0 (7801)"
     },
     "manual_reverify": {
-      "date": "2026-12-13",
+      "date": "2026-12-21",
       "members": [
-        "2026-12-12-chord-track-actions-at-bar-five"
+        "2026-12-21-postevent-denied-single-step-deadline"
       ],
-      "reason": "#1588. Replaying Create Chord and a context request needs supervised disposable projects. The passive child census cannot verify either action."
+      "reason": "PostEvent-denied replay used a binary that simulates the denial (no TCC principal with Accessibility granted and PostEvent denied could be built on the maintainer Mac without an admin prompt); re-run on a real denied principal (the macOS 27.3 tester) to close."
     },
     "records_from_a_superseded_build": {
       "date": "2026-11-17",
