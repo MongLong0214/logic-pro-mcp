@@ -9,16 +9,16 @@
  "coverage_values": ["measured", "derived", "identifier", "unmeasured", "retired"],
  "currency_classes": ["current", "superseded", "unknown_version", "unverified", "derived", "unmeasured", "retired"],
  "currency": {
-  "en-US": {"current": 175, "superseded": 11, "unknown_version": 0, "unverified": 0, "derived": 120, "unmeasured": 1, "retired": 1, "not_measured_on_current": 132},
-  "ko-KR": {"current": 173, "superseded": 7, "unknown_version": 0, "unverified": 0, "derived": 126, "unmeasured": 1, "retired": 1, "not_measured_on_current": 134},
-  "ja-JP": {"current": 164, "superseded": 1, "unknown_version": 0, "unverified": 0, "derived": 140, "unmeasured": 2, "retired": 1, "not_measured_on_current": 143},
-  "de-DE": {"current": 166, "superseded": 3, "unknown_version": 0, "unverified": 0, "derived": 136, "unmeasured": 2, "retired": 1, "not_measured_on_current": 141},
-  "es-ES": {"current": 167, "superseded": 2, "unknown_version": 0, "unverified": 0, "derived": 136, "unmeasured": 2, "retired": 1, "not_measured_on_current": 140},
-  "fr-FR": {"current": 164, "superseded": 1, "unknown_version": 0, "unverified": 0, "derived": 140, "unmeasured": 2, "retired": 1, "not_measured_on_current": 143},
-  "it-IT": {"current": 159, "superseded": 1, "unknown_version": 0, "unverified": 0, "derived": 138, "unmeasured": 9, "retired": 1, "not_measured_on_current": 148},
-  "pt-BR": {"current": 138, "superseded": 0, "unknown_version": 0, "unverified": 0, "derived": 161, "unmeasured": 8, "retired": 1, "not_measured_on_current": 169},
-  "zh-CN": {"current": 163, "superseded": 2, "unknown_version": 0, "unverified": 0, "derived": 140, "unmeasured": 2, "retired": 1, "not_measured_on_current": 144},
-  "zh-TW": {"current": 152, "superseded": 1, "unknown_version": 0, "unverified": 0, "derived": 143, "unmeasured": 11, "retired": 1, "not_measured_on_current": 155}
+  "en-US": {"current": 175, "superseded": 11, "unknown_version": 0, "unverified": 0, "derived": 120, "unmeasured": 2, "retired": 1, "not_measured_on_current": 133},
+  "ko-KR": {"current": 173, "superseded": 7, "unknown_version": 0, "unverified": 0, "derived": 126, "unmeasured": 2, "retired": 1, "not_measured_on_current": 135},
+  "ja-JP": {"current": 164, "superseded": 1, "unknown_version": 0, "unverified": 0, "derived": 140, "unmeasured": 3, "retired": 1, "not_measured_on_current": 144},
+  "de-DE": {"current": 166, "superseded": 3, "unknown_version": 0, "unverified": 0, "derived": 136, "unmeasured": 3, "retired": 1, "not_measured_on_current": 142},
+  "es-ES": {"current": 167, "superseded": 2, "unknown_version": 0, "unverified": 0, "derived": 136, "unmeasured": 3, "retired": 1, "not_measured_on_current": 141},
+  "fr-FR": {"current": 164, "superseded": 1, "unknown_version": 0, "unverified": 0, "derived": 140, "unmeasured": 3, "retired": 1, "not_measured_on_current": 144},
+  "it-IT": {"current": 159, "superseded": 1, "unknown_version": 0, "unverified": 0, "derived": 138, "unmeasured": 10, "retired": 1, "not_measured_on_current": 149},
+  "pt-BR": {"current": 138, "superseded": 0, "unknown_version": 0, "unverified": 0, "derived": 161, "unmeasured": 9, "retired": 1, "not_measured_on_current": 170},
+  "zh-CN": {"current": 163, "superseded": 2, "unknown_version": 0, "unverified": 0, "derived": 140, "unmeasured": 3, "retired": 1, "not_measured_on_current": 145},
+  "zh-TW": {"current": 152, "superseded": 1, "unknown_version": 0, "unverified": 0, "derived": 143, "unmeasured": 12, "retired": 1, "not_measured_on_current": 156}
  },
  "labels": {
   "allMIDITracksAsMIDIFileMenuItem": {
@@ -3195,6 +3195,13 @@
    "coverage_logic_build": {"en-US": "7801"},
    "coverage_record_sha256": {"en-US": "40eebb526fd2656cb191627970efd58d183352c3398af000aebed18b41477549"},
    "coverage_currency": {"en-US": "current", "ko-KR": "current", "ja-JP": "current", "de-DE": "current", "es-ES": "current", "fr-FR": "current", "it-IT": "current", "pt-BR": "current", "zh-CN": "current", "zh-TW": "current"}
+  },
+  "oscConnectAlertButton": {
+   "canonical": "Connect",
+   "variants": ["연결", "接続", "Verbinden", "Conectar", "Se connecter", "Connecter", "Connetti", "连接", "連接"],
+   "rationale": "The accepting button of Logic's \"OSC app … wants to connect to Logic Pro\" alert, raised the first",
+   "match": "exact",
+   "coverage": {"en-US": "unmeasured", "ko-KR": "unmeasured", "ja-JP": "unmeasured", "de-DE": "unmeasured", "es-ES": "unmeasured", "fr-FR": "unmeasured", "it-IT": "unmeasured", "pt-BR": "unmeasured", "zh-CN": "unmeasured", "zh-TW": "unmeasured"}
   },
   "outputPopupBusSubmenuTitle": {
    "canonical": "Bus",
