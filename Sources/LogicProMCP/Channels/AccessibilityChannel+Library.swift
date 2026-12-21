@@ -13,12 +13,13 @@ extension AccessibilityChannel {
         "No focused plugin window with a Setting dropdown was available; plugin.scan_presets terminated without scanning."
 
     static func listLibrary(
-        runtime: AXLogicProElements.Runtime = .production
+        runtime: AXLogicProElements.Runtime = .production,
+        activate: @escaping @Sendable () -> Bool = { true }
     ) async -> ChannelResult {
         var panelOpenAttempted = false
         if !LibraryAccessor.isLibraryPanelOpen(runtime: runtime) {
             panelOpenAttempted = true
-            await openLibraryPanelViaKeyCommand(runtime: runtime)
+            await openLibraryPanelViaKeyCommand(runtime: runtime, activate: activate)
             try? await Task.sleep(nanoseconds: 400_000_000)
         }
 
@@ -280,7 +281,11 @@ extension AccessibilityChannel {
     /// factory Library bundle on disk (no click, no mutation, full coverage).
     /// This AX probe is preserved for `{mode:"ax"}` (legacy clients and diff
     /// mode) and still carries its 2-level limitation.
-    static func buildLiveTreeProbe(runtime: AXLogicProElements.Runtime) -> TreeProbe {
+    static func buildLiveTreeProbe(
+        runtime: AXLogicProElements.Runtime, library: LibraryAccessor.Runtime? = nil
+    ) -> TreeProbe {
+        // The channel passes production; a direct call (tests) gets the inert mouse runtime.
+        let libraryRuntime = library ?? .inert(ax: runtime.ax)
         let logicPID = LogicProTarget.runningApplication()?.processIdentifier
         let detector = MutationDetector(runtime: runtime)
         return TreeProbe(
@@ -290,7 +295,7 @@ extension AccessibilityChannel {
                     return inv.categories
                 }
                 if path.count == 1 {
-                    guard LibraryAccessor.selectCategory(named: path[0], runtime: runtime) else {
+                    guard LibraryAccessor.selectCategory(named: path[0], runtime: runtime, library: libraryRuntime) else {
                         return nil
                     }
                     try? await Task.sleep(nanoseconds: 300_000_000)
@@ -656,7 +661,10 @@ extension AccessibilityChannel {
 
         static let production = LibraryPanelStaging(
             isPanelOpen: { rt in LibraryAccessor.isLibraryPanelOpen(runtime: rt) },
-            openPanel: { rt in await AccessibilityChannel.openLibraryPanelViaKeyCommand(runtime: rt) },
+            openPanel: { rt in
+                await AccessibilityChannel.openLibraryPanelViaKeyCommand(
+                    runtime: rt, activate: { ProcessUtils.activateLogicPro() })
+            },
             // Static call site has no instance cache; the channel wires a
             // cache-backed resolver at the dispatch site. Default = undecided.
             resolvePath: { _ in nil }
@@ -669,9 +677,11 @@ extension AccessibilityChannel {
     /// No verification here — the caller re-checks `isLibraryPanelOpen` after
     /// a settle. v3.6.x (#131/#135/#141), hardened for #222.
     static func openLibraryPanelViaKeyCommand(
-        runtime: AXLogicProElements.Runtime = .production
+        runtime: AXLogicProElements.Runtime = .production,
+        // Production passes the real activation; a direct call (tests) activates nothing.
+        activate: @Sendable () -> Bool = { true }
     ) async {
-        _ = ProcessUtils.activateLogicPro()
+        _ = activate()
         try? await Task.sleep(nanoseconds: 150_000_000)
         _ = await clickLibraryMenuItem(runtime: runtime)
     }
@@ -770,10 +780,14 @@ extension AccessibilityChannel {
         runtime: AXLogicProElements.Runtime = .production,
         staging: LibraryPanelStaging = .production,
         canPostEvents: @escaping @Sendable () -> Bool = { CGPreflightPostEventAccess() },
-        activateLogicPro: @escaping @Sendable () -> Bool = {
-            ProcessUtils.Runtime.production.activateLogicPro()
-        }
+        // The channel passes its runtime's activation; the default serves direct test calls only,
+        // which must never activate the real app.
+        activateLogicPro: @escaping @Sendable () -> Bool = { true },
+        // Likewise the Library's mouse runtime: the channel passes production, a direct call
+        // gets the inert one.
+        library: LibraryAccessor.Runtime? = nil
     ) async -> ChannelResult {
+        let libraryRuntime = library ?? .inert(ax: runtime.ax)
         // Resolve path-OR-legacy. Path wins when both provided.
         let pathParam = params["path"].flatMap { $0.isEmpty ? nil : $0 }
         let catParam = params["category"].flatMap { $0.isEmpty ? nil : $0 }
@@ -1101,7 +1115,7 @@ extension AccessibilityChannel {
         let navOutcome = await AccessibilityChannel.runWithDeadline(
             seconds: Self.setInstrumentLibraryNavigationDeadlineSeconds
         ) {
-            LibraryAccessor.selectPath(segments: pathSegments, runtime: runtime)
+            LibraryAccessor.selectPath(segments: pathSegments, runtime: runtime, library: libraryRuntime)
         }
         guard let didSelect = navOutcome else {
             // #222 — leave the Library panel in a known-open baseline before

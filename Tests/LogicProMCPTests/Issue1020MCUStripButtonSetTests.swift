@@ -474,7 +474,10 @@ struct Issue1020MCUStripButtonSetTests {
         for result in laterResults {
             let object = try setEnvelope(result)
             #expect(object["state"] as? String == "C")
-            #expect(object["error"] as? String == "bank_walk_unverified")
+            // set_pan's closed loop refuses earlier, on its own AX pan read (#1906); either way
+            // nothing is sent, which the byte count above pins.
+            let error = try #require(object["error"] as? String)
+            #expect(["bank_walk_unverified", "track_state_unreadable"].contains(error))
         }
     }
 

@@ -20,6 +20,8 @@ enum MIDIKeyCommandSetup {
         case unknownCommand = "unknown_command"
         case unreadable
         case ambiguous
+        /// Only another surface's assignments are listed; ours is absent, so apply learns beside them.
+        case otherSurfaceAssignment = "other_surface_assignment"
     }
 
     enum CheckResult: Equatable, Sendable {
@@ -129,7 +131,7 @@ enum MIDIKeyCommandSetup {
         }
 
         switch inspection {
-        case .missing:
+        case .missing, .otherSurfaceAssignment:
             guard runtime.permitsMutation() else {
                 return .failed(
                     stage: "ownership_lost",

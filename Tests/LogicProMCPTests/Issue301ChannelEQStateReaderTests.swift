@@ -15,7 +15,7 @@ struct Issue301ChannelEQStateReaderTests {
         #expect(spec.allowedParams.contains("project_expected_path"))
         #expect(!spec.allowedParams.contains("value"))
         #expect(!spec.allowedParams.contains("mode"))
-        #expect(ChannelRouter.routingTable["plugin.get_channel_eq_state_verified"] == [.accessibility])
+        #expect(ChannelRouter.routingTable["plugin.get_channel_eq_state_verified"] == [.osc, .accessibility])
     }
 
     @Test func publicReaderRefusesBareIndexWithoutRouting() async throws {

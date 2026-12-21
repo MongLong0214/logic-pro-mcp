@@ -1391,7 +1391,7 @@ struct CoordFreeTrackToggleTests {
         }
     }
 
-    @Test("frontmost settle: delayed frontmost stabilizes, activates once, then mute lands State A")
+    @Test("frontmost settle: delayed frontmost stabilizes, activates once, then mute lands as State B frontmost_changed")
     func delayedStableFrontmostAllowsSyntheticTrackKeyAfterOneActivation() async throws {
         let f = makeToggleFixture()
         let frontmost = FrontmostProbe(falseReads: 3)
@@ -1415,7 +1415,12 @@ struct CoordFreeTrackToggleTests {
 
         #expect(result.isSuccess)
         let obj = object(result.message)
-        #expect((obj?["state"] as? String)! == "A")
+        // #1906: Logic had to be activated for the key, so the click-free contract broke: State B.
+        #expect((obj?["state"] as? String)! == "B")
+        #expect(obj?["reason"] as? String == "frontmost_changed")
+        #expect(obj?["route"] as? String == "keyboard_key_command")
+        let frontmostChanged = try #require(obj?["frontmost_changed"] as? Bool)
+        #expect(frontmostChanged)
         #expect((obj?["action"] as? String)! == "keyboard-mute")
         #expect(key.keyEvents == [AccessibilityChannel.trackMuteKeyCode])
         #expect(activation.calls == 1)

@@ -2404,6 +2404,13 @@
       ],
       "reason": "#1906 OSC Connect alert button: rows derived from Logic.framework Localizable.strings `Connect` and confirmed in every locale; the alert itself is not yet observed live in each locale"
     },
+    "unmeasured_coverage.en-US": {
+      "date": "2026-12-20",
+      "members": [
+        "oscConnectAlertButton"
+      ],
+      "reason": "#1906 OSC Connect alert button: rows derived from Logic.framework Localizable.strings `Connect` and confirmed in every locale; the alert itself is not yet observed live in each locale"
+    },
     "unmeasured_coverage.es-ES": {
       "date": "2026-12-20",
       "members": [
@@ -2419,6 +2426,13 @@
       "reason": "#1906 OSC Connect alert button: rows derived from Logic.framework Localizable.strings `Connect` and confirmed in every locale; the alert itself is not yet observed live in each locale"
     },
     "unmeasured_coverage.it-IT": {
+      "date": "2026-12-20",
+      "members": [
+        "oscConnectAlertButton"
+      ],
+      "reason": "#1906 OSC Connect alert button: rows derived from Logic.framework Localizable.strings `Connect` and confirmed in every locale; the alert itself is not yet observed live in each locale"
+    },
+    "unmeasured_coverage.ja-JP": {
       "date": "2026-12-20",
       "members": [
         "oscConnectAlertButton"
@@ -2447,20 +2461,6 @@
       "reason": "#1906 OSC Connect alert button: rows derived from Logic.framework Localizable.strings `Connect` and confirmed in every locale; the alert itself is not yet observed live in each locale"
     },
     "unmeasured_coverage.zh-TW": {
-      "date": "2026-12-20",
-      "members": [
-        "oscConnectAlertButton"
-      ],
-      "reason": "#1906 OSC Connect alert button: rows derived from Logic.framework Localizable.strings `Connect` and confirmed in every locale; the alert itself is not yet observed live in each locale"
-    },
-    "unmeasured_coverage.en-US": {
-      "date": "2026-12-20",
-      "members": [
-        "oscConnectAlertButton"
-      ],
-      "reason": "#1906 OSC Connect alert button: rows derived from Logic.framework Localizable.strings `Connect` and confirmed in every locale; the alert itself is not yet observed live in each locale"
-    },
-    "unmeasured_coverage.ja-JP": {
       "date": "2026-12-20",
       "members": [
         "oscConnectAlertButton"

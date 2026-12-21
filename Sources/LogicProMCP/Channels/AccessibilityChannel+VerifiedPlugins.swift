@@ -496,6 +496,12 @@ extension AccessibilityChannel {
             raiseMixerWindow: { forceMixerWindowFront() },
             keyInputSource: .production
         )
+
+        /// Activates nothing and posts no event: for direct constructions in tests.
+        static let inert = Self(
+            activateLogic: { true }, postKeyEvent: { _, _, _ in false },
+            pressEscape: {}, raiseMixerWindow: { false }
+        )
     }
 
     static func ensureMixerAreaVisibleForInventory(
@@ -2215,7 +2221,9 @@ extension AccessibilityChannel {
     static func defaultSetParamVerified(
         params: [String: String],
         runtime: AXLogicProElements.Runtime = .production,
-        frontDocumentPath: FrontDocumentPathProvider = liveFrontDocumentPath,
+        // The channel passes the live read; a direct call (tests) reads nothing, because the
+        // live read is an Apple Event to Logic.
+        frontDocumentPath: FrontDocumentPathProvider = { nil },
         entryLookup: VerifiedPluginCatalog.EntryLookup = VerifiedPluginCatalog.productionEntryLookup,
         paramAliasLookup: VerifiedPluginCatalog.ParamAliasLookup = VerifiedPluginCatalog.canonicalParamKey,
         pluginWindowOpener: PluginWindowOpener? = nil,
@@ -2245,7 +2253,9 @@ extension AccessibilityChannel {
     static func defaultSetEQBandVerified(
         params: [String: String],
         runtime: AXLogicProElements.Runtime = .production,
-        frontDocumentPath: FrontDocumentPathProvider = liveFrontDocumentPath,
+        // The channel passes the live read; a direct call (tests) reads nothing, because the
+        // live read is an Apple Event to Logic.
+        frontDocumentPath: FrontDocumentPathProvider = { nil },
         entryLookup: VerifiedPluginCatalog.EntryLookup = VerifiedPluginCatalog.productionEntryLookup,
         pluginWindowOpener: PluginWindowOpener? = nil,
         pluginPopupMenuCleaner: PluginPopupMenuCleaner = livePluginPopupMenuCleaner,
@@ -6732,10 +6742,15 @@ extension AccessibilityChannel {
     static func defaultInsertVerified(
         params: [String: String],
         runtime: AXLogicProElements.Runtime = .production,
-        frontDocumentPath: FrontDocumentPathProvider = liveFrontDocumentPath,
-        insertDriver: PluginInsertDriver = liveExactSlotPopupInsert,
-        rollback: PluginInsertRollback = liveInsertRollback
+        // The channel passes the live read; a direct call (tests) reads nothing, because the
+        // live read is an Apple Event to Logic.
+        frontDocumentPath: FrontDocumentPathProvider = { nil },
+        insertDriver suppliedDriver: PluginInsertDriver? = nil,
+        rollback: PluginInsertRollback = liveInsertRollback,
+        // The channel passes production; a direct call (tests) gets inert actuators.
+        menuActuators: MenuClickActuators = .inert
     ) async -> ChannelResult {
+        let insertDriver = suppliedDriver ?? exactSlotPopupInsert(actuators: menuActuators)
         let operation = "logic_plugins.insert_verified"
 
         // Step 1 — schema.
@@ -7138,7 +7153,12 @@ extension AccessibilityChannel {
     ///      `.transientSetupFailure` (insert_setup_failed, retry-able), and an
     ///      unreadable pre-inventory refuses before slot actuation; unreadable post-inventory
     ///      is the retry-able `.readbackUnavailable` after the plugin leaf was chosen.
-    static let liveExactSlotPopupInsert: PluginInsertDriver = { track, insert, pluginID, searchQuery, runtime in
+    static let liveExactSlotPopupInsert: PluginInsertDriver = exactSlotPopupInsert(actuators: .production)
+
+    /// The live driver with its menu actuators injected: production activates Logic and posts
+    /// keys; a test passes `.inert`, so the real app is never touched (#1906).
+    static func exactSlotPopupInsert(actuators: MenuClickActuators) -> PluginInsertDriver {
+    return { track, insert, pluginID, searchQuery, runtime in
         var trace: [String: Any] = [
             "requested_track": track,
             "requested_insert": insert,
@@ -7149,7 +7169,7 @@ extension AccessibilityChannel {
         ]
 
         trace["go_to_position_closed"] = closeGoToPositionDialog(runtime: runtime)
-        trace["plugin_windows_hidden"] = await hideAllPluginWindows(runtime: runtime)
+        trace["plugin_windows_hidden"] = await hideAllPluginWindows(runtime: runtime, actuators: actuators)
         try? await Task.sleep(for: .milliseconds(150))
 
         let trackSelected = AXLogicProElements.selectTrackViaAX(
@@ -7475,6 +7495,7 @@ extension AccessibilityChannel {
         }
         return (.mountMismatch(observedName: postInventory[insert]?.name), trace)
     }
+    }
 
     // MARK: - insert_verified live driver helpers
 
@@ -7533,12 +7554,15 @@ extension AccessibilityChannel {
     /// prior attempt) cannot capture the subsequent Mix-menu click (R14 live root
     /// cause). Best-effort: returns whether the menu item was clicked.
     @discardableResult
-    private static func hideAllPluginWindows(runtime: AXLogicProElements.Runtime) async -> Bool {
+    private static func hideAllPluginWindows(
+        runtime: AXLogicProElements.Runtime, actuators: MenuClickActuators
+    ) async -> Bool {
         let result = await clickTopLevelMenuItemViaAXMenuClick(
             candidates: [AXLocalePolicy.hidePluginWindowsMenuPath],
             runtime: runtime,
             maxEnabledRetries: 1,
             focusBetweenAttempts: false,
+            actuators: actuators,
             permittingActuation: pluginOperationIsCurrent
         )
         return result.clicked
@@ -8511,7 +8535,7 @@ extension AccessibilityChannel {
     /// then click the Edit-menu undo item by localized prefix. Returns the click
     /// result's raw string ("ok"/"disabled"/"missing").
     static let liveUndoClick: @Sendable () async -> String = {
-        _ = await hideAllPluginWindows(runtime: .production)
+        _ = await hideAllPluginWindows(runtime: .production, actuators: .production)
         let menuResult = await clickEditUndoViaAXMenuClick()
         if menuResult == .ok || menuResult == .disabled {
             return menuResult.rawValue
