@@ -309,7 +309,7 @@ enum ArmKeyCommandSetup {
             + "did not read back: the input source reads \(KeyCommandInputSource.name(restore.after))."
     }
 
-    private static let optionKKeyCode: CGKeyCode = 40          // kVK_ANSI_K
+    private static let optionKKeyCode: CGKeyCode = LayoutKeyResolver.usKeyCodes["k"]!
     private static let optionFlag: CGEventFlags = .maskAlternate
     private static let escapeKeyCode: CGKeyCode = 53           // kVK_Escape
 

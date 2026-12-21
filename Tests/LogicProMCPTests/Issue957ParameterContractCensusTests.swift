@@ -120,8 +120,14 @@ struct Issue957ParameterContractCensusTests {
         // MockChannel does not. The channel's own entry point answers what the dispatcher passed, and
         // that answer is the outcome, never the mock's success (#1104 review R3, R3-01; supplementary
         // review SUP-02/06). The replay preserves the channel's refusal or validated progress.
-        if spec.tool == .logicPlugins, let accessibility = channels.first(where: { $0.id == .accessibility }),
-           let passed = await accessibility.executedOps.last?.1 {
+        // #1906: the OSC rung runs before Accessibility on the verified writes and receives the
+        // same parameters, so whichever verifying channel the mock router reached is replayed.
+        var verifying: MockChannel?
+        for channel in channels where [.osc, .accessibility].contains(channel.id) {
+            if verifying == nil, !(await channel.executedOps.isEmpty) { verifying = channel }
+        }
+        if spec.tool == .logicPlugins, let verifying,
+           let passed = await verifying.executedOps.last?.1 {
             guard let answer = await channelAnswer(command, passed) else {
                 Issue.record("No channel replay for plugins.\(command)")
                 return (toolInvalidParamsResult("channel replay unavailable"), false)

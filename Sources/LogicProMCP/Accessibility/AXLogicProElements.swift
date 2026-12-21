@@ -64,9 +64,14 @@ enum AXLogicProElements {
         }
 
         /// The same runtime with `ax` replaced by `ax.stoppingWhenCancelled()` (#1565 review).
-        func stoppingWhenCancelled() -> Runtime {
+        func stoppingWhenCancelled() -> Runtime { withAX(ax.stoppingWhenCancelled()) }
+
+        /// #1917: the same runtime with every AX request refused once `stop` answers true.
+        func stopping(when stop: @escaping @Sendable () -> Bool) -> Runtime { withAX(ax.stopping(when: stop)) }
+
+        private func withAX(_ ax: AXHelpers.Runtime) -> Runtime {
             Runtime(
-                logicProPID: logicProPID, ax: ax.stoppingWhenCancelled(),
+                logicProPID: logicProPID, ax: ax,
                 executeAppleScript: executeAppleScript,
                 executeAppleScriptWithTimeout: executeAppleScriptWithTimeout,
                 onScreenWindowList: onScreenWindowList, postPopupMenuEscape: postPopupMenuEscape,
@@ -82,8 +87,8 @@ enum AXLogicProElements {
 
         static let livePostPopupMenuEscape: @Sendable () -> Void = {
             let source = CGEventSource(stateID: .hidSystemState)
-            let down = CGEvent(keyboardEventSource: source, virtualKey: 53, keyDown: true)
-            let up = CGEvent(keyboardEventSource: source, virtualKey: 53, keyDown: false)
+            let down = LayoutKeyResolver.keyEvent(source: source, usKeyCode: 53, keyDown: true)
+            let up = LayoutKeyResolver.keyEvent(source: source, usKeyCode: 53, keyDown: false)
             down?.post(tap: .cghidEventTap)
             up?.post(tap: .cghidEventTap)
         }

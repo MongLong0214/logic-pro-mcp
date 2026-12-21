@@ -108,7 +108,11 @@ struct PluginsDispatcher: OperationTraceDispatching {
         // TrackDispatcher already does. Nil by default: the deterministic suite
         // never touches live AX; production wires the real reader at the
         // dispatch chokepoint.
-        liveTrackNames: (@Sendable () -> [Int: String]?)? = nil
+        liveTrackNames: (@Sendable () -> [Int: String]?)? = nil,
+        // The AX runtime the dispatcher reads live Logic through (set_bypass_verified re-finds a
+        // rebuilt Mixer strip). Production reads the running Logic; tests pass the runtime their
+        // channel uses, so the re-find sees the same elements the write will.
+        axRuntime: AXLogicProElements.Runtime = .production
     ) async -> CallTool.Result {
         if let projectFailure = await TargetRefResolver.validateProjectReference(
             params,
@@ -540,11 +544,18 @@ struct PluginsDispatcher: OperationTraceDispatching {
                     acceptedKinds: [.mixerStrip]) {
                 case .failure(let result): return result
                 case .success(let resolved):
-                    guard let physical = resolved.binding?.physicalMixerStrip, let reference = resolved.reference else {
+                    guard let held = resolved.binding?.physicalMixerStrip, let reference = resolved.reference,
+                          let descriptor = resolved.binding?.descriptor else {
                         return TargetRefResolver.staleTargetReferenceResult(params["target_ref"]?.stringValue, operation: operation)
                     }
                     resolvedReference = reference
                     resolvedFingerprint = resolved.binding?.observedFingerprint
+                    // Logic rebuilds the Mixer's elements (an editor opening, a redraw); the strip is
+                    // re-found live here so nobody has to show the Mixer again for the reference to work.
+                    guard let physical = held.refreshed(index: descriptor.trackIndex, name: descriptor.trackName,
+                                                        runtime: axRuntime) else {
+                        return TargetRefResolver.staleTargetReferenceResult(params["target_ref"]?.stringValue, operation: operation)
+                    }
                     return await withWriteBoundaryArmed(traceID) {
                         await AXMixerStripBinding.$current.withValue(physical) {
                             await routedTextResult(router, operation: "plugin.set_bypass_verified",
@@ -554,13 +565,30 @@ struct PluginsDispatcher: OperationTraceDispatching {
                 }
             }
             return await finalizeTrace(
-                TargetRefResolver.addEvidence(resolvedReference, fingerprint: resolvedFingerprint, to: result),
+                TargetRefResolver.addEvidence(resolvedReference, fingerprint: resolvedFingerprint,
+                                              to: Self.hcV2Refusal(result)),
                 traceID: traceID
             )
 
         default:
             return Self.unhandledCommandResult(command, label: "plugins")
         }
+    }
+
+    /// The verified plugin surface speaks HC v2, whose State C carries `verified:false` and
+    /// `hc_schema`. Shared refusals (stale target_ref, gate busy, channel State C) are built by the
+    /// v1 encoder; this lifts such a refusal to the v2 envelope and leaves every other result as is.
+    static func hcV2Refusal(_ result: CallTool.Result) -> CallTool.Result {
+        guard result.isError == true,
+              case .text(let text, _, _) = result.content.first,
+              let data = text.data(using: .utf8),
+              var object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              object["state"] as? String == "C", object["verified"] == nil else { return result }
+        object["verified"] = false
+        object["hc_schema"] = HonestContract.schemaVersionV2
+        guard let encoded = try? JSONSerialization.data(withJSONObject: object, options: [.sortedKeys]),
+              let json = String(data: encoded, encoding: .utf8) else { return result }
+        return toolTextResult(json, isError: true)
     }
 
     /// PRD-007: the registry is the single source of the index-binding tier —

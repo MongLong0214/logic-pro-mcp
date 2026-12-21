@@ -106,6 +106,44 @@ struct SystemDispatcher: OperationTraceDispatching {
     /// different configuration write: this one installs a device into Logic's control-surface setup
     /// and rebinds two MIDI ports, and a consent sentence that described the Key Commands window
     /// would be asking for permission to do something else.
+    /// #1906 Phase 2: enable and connect the OSC surface. Connected is proved by messages Logic
+    /// sent to it after this call, never by the advertisement alone.
+    static func setUpOSCSurface(router: ChannelRouter) async -> CallTool.Result {
+        guard let osc = await router.channel(.osc) as? OSCChannel else {
+            return toolTextResult(HonestContract.encodeStateC(
+                error: .portUnavailable, hint: "The OSC channel is not registered in this server.",
+                extras: ["surface": "osc", "write_attempted": false]
+            ), isError: true)
+        }
+        switch await osc.setUp() {
+        case .connected(let messages, let setupWindowClosed):
+            guard setupWindowClosed != false else {
+                return toolTextResult(HonestContract.encodeStateB(reason: .readbackUnavailable, extras: [
+                    "surface": "osc", "messages_from_logic": messages, "setup_window_closed": false,
+                    "hint": "Logic connected the surface but its Control Surface Setup window did not close.",
+                ]))
+            }
+            return toolTextResult(HonestContract.encodeStateA(extras: [
+                "surface": "osc", "service_name": UDPOSCSurface.serviceName,
+                "messages_from_logic": messages, "verify_source": "osc_feedback",
+                "setup_window_closed": setupWindowClosed.map { $0 as Any } ?? NSNull(),
+            ]))
+        case .waitingForConnect:
+            return toolTextResult(HonestContract.encodeStateC(
+                error: .readbackUnavailable,
+                hint: "The OSC surface \"\(UDPOSCSurface.serviceName)\" is advertised but Logic has not answered. "
+                    + "The first time, Logic shows \"OSC app 'TouchOSC' … wants to connect to Logic Pro\": click "
+                    + "Connect once, then run this again. Logic remembers the surface afterwards.",
+                extras: ["surface": "osc", "write_attempted": true, "human_intervention_required": true]
+            ), isError: true)
+        case .failed(let reason):
+            return toolTextResult(HonestContract.encodeStateC(
+                error: .portUnavailable, hint: reason,
+                extras: ["surface": "osc", "write_attempted": false]
+            ), isError: true)
+        }
+    }
+
     static func setupControlSurfaceConsentRequiredResult(_ params: [String: Value]) -> CallTool.Result? {
         guard params["consent"]?.stringValue != "true" else { return nil }
         return toolTextResult(HonestContract.encodeStateC(
@@ -447,7 +485,10 @@ struct SystemDispatcher: OperationTraceDispatching {
             setup_midi_key_commands -> { consent: "true", mode: "check" | "apply" } (check inspects only. \
             Apply can persist a missing metronome binding by sending CC 98 on channel 16. \
             Neither mode certifies the assignment source or enables routing). \
-            setup_control_surface -> { consent: "true" } (one-time consent-gated install of the \
+            setup_control_surface -> { consent: "true", surface?: "osc" | "osc_off" } (surface "osc" enables the #1906 OSC \
+            surface for click-free plug-in, Channel EQ and insert-bypass writes, Logic asks once to connect it, \
+            and "osc_off" turns it off again; \
+            otherwise: one-time consent-gated install of the \
             Mackie Control surface plus binding of both its MIDI ports to this server's port, \
             which is what makes MCU operations take effect; no mouse). \
             Saga work is ordered best-effort work with compensation; it does not promise \
@@ -992,6 +1033,17 @@ struct SystemDispatcher: OperationTraceDispatching {
             // installed, Logic silently discards every MCU message this server sends while
             // `system health` still reports the MCU channel ready.
             if let refusal = Self.setupControlSurfaceConsentRequiredResult(params) { return refusal }
+            if params["surface"]?.stringValue == "osc" {
+                return await Self.setUpOSCSurface(router: router)
+            }
+            if params["surface"]?.stringValue == "osc_off" {
+                guard let osc = await router.channel(.osc) as? OSCChannel else {
+                    return toolTextResult(HonestContract.encodeStateC(error: .portUnavailable,
+                        hint: "The OSC channel is not registered in this server.", extras: ["surface": "osc"]), isError: true)
+                }
+                await osc.disable()
+                return toolTextResult(HonestContract.encodeStateA(extras: ["surface": "osc", "enabled": false]))
+            }
             let csTraceID = await startTraceIfEnabled(command: command)
             if let failure = await router.startMCUForUse() {
                 return await finalizeTrace(toolTextResult(HonestContract.encodeStateC(

@@ -244,6 +244,15 @@ enum AXValueExtractors {
         return 1.0
     }
 
+    /// Logic's own volume grid: the mixer fader's `AXValue` is an integer in `0...233`
+    /// (measured; the taper points above are on it). Two contract values are the same volume
+    /// exactly when they name the same raw step, which is what an AX re-read can tell apart.
+    static let logicMixerFaderRawMax = 233.0
+
+    static func logicMixerFaderRawStep(_ contract: Double) -> Int {
+        Int((logicMixerFaderContractToPosition(contract) * logicMixerFaderRawMax).rounded())
+    }
+
     static func logicMixerFaderPositionToContract(_ position: Double) -> Double {
         let clamped = min(max(position, 0.0), 1.0)
         let points: [(position: Double, contract: Double)] = [

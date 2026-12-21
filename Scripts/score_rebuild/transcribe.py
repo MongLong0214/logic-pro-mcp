@@ -10,11 +10,14 @@ from .storage import key, put_json, read_json, require
 
 def _record(source, clock, lanes, details, markers):
     score = arrange.make(clock, lanes, markers)
-    if source.supplied and os.environ.get("LPM_MIDI_ASIS") != "1":
+    as_is = os.environ.get("LPM_MIDI_ASIS") == "1"
+    if source.supplied:
+        # As-is input keeps its notes but gets the same project shape as refined input: no stacks, silent parts muted.
         from . import refine
         score = replace(score, lines=tuple(
-            replace(refine.regularize(clock, line), stack="", muted=source.parts[line.part].muted)
+            replace(line if as_is else refine.regularize(clock, line), stack="", muted=source.parts[line.part].muted)
             for line in score.lines))
+    if source.supplied and not as_is:
         for line in score.lines:
             detail = details[line.part]
             detail["selection"]["densityRemoved"] = detail["n"] - len(line.rows)
@@ -81,8 +84,13 @@ def write(source, folder, fingerprint, emit=lambda *_: None):
                 alternatives = [inventory.events(m) for m in part.midi]
                 music, decision = engine.transcribe(inventory.decode(part.clip, engine.RATE),
                                                     part.role, alternatives)
-            # Abstain rather than invent a key or a long trigger for a non-tonal source.
-            require(music or part.muted or part.clip.peak == 0, "no_supported_notes")
+            # Abstain rather than invent a key or a long trigger for a non-tonal source. Supplied notes that the
+            # audio check rejects entirely leave the part with nothing to play: it is muted with reason
+            # no_transcribable_notes (it stays in the song, so D still scores its stem).
+            if not music and source.supplied and not part.muted and part.clip is not None:
+                decision = dict(decision or {}, reason="no_transcribable_notes")
+            else:
+                require(music or part.muted or part.clip.peak == 0, "no_supported_notes")
             result = dict(notes=[asdict(n) for n in music], decision=decision,
                           elapsed=time.monotonic() - start)
             put_json(item, dict(source=expected, check=key(result), take=result))
@@ -98,7 +106,22 @@ def write(source, folder, fingerprint, emit=lambda *_: None):
                    stemRms=part.clip.rms if part.clip else None, n=len(events), selection=decision, seconds=result["elapsed"])
         details.append(row)
         emit("transcription", row)
+    dropped = {row["part"] for row in details
+               if not row["n"] and (row["selection"] or {}).get("reason") == "no_transcribable_notes"}
+    if dropped:
+        source = replace(source, parts=tuple(replace(p, muted=True) if i in dropped else p
+                                             for i, p in enumerate(source.parts)))
+        for row in details:
+            if row["part"] in dropped:
+                row["muted"] = True
     score, measured = _record(source, clock, lanes, details, markers)
     record = dict(source=base, score=asdict(score), measurements=measured)
     put_json(folder / "performance.json", record)
     return score, measured
+
+
+def settle(song, measured):
+    """The song as transcribed: a part muted for no_transcribable_notes stays muted for every later stage."""
+    muted = {row["part"] for row in measured["instruments"] if row.get("muted")}
+    return replace(song, parts=tuple(replace(p, muted=True) if i in muted and not p.muted else p
+                                     for i, p in enumerate(song.parts)))

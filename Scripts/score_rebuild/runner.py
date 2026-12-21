@@ -1,5 +1,6 @@
 """Create and verify reusable local instruments and a separate edit exercise."""
 
+from collections import defaultdict
 from dataclasses import asdict, replace
 import math
 import os
@@ -7,8 +8,9 @@ from pathlib import Path
 
 import numpy as np
 
-from . import instruments, inventory, midi, probe, qualification, render, transcribe, voices
+from . import conform, instruments, inventory, midi, probe, qualification, render, transcribe, voices
 from .dynamics import editing_bank, layout, multisample
+from .notes import UNPITCHED
 from .storage import Refuse, digest, key, private_dir, publish, put_json, read_json, require
 
 
@@ -25,6 +27,8 @@ def revision():
     live = here.parent / "verify" / "live"
     return dict(
         code={f.name: digest(f) for f in sorted(here.glob("*.py"))},
+        norms={f.name: digest(f) for f in sorted((here.parent / "song_rebuild" / "norms").glob("*.*"))
+               if f.suffix in (".py", ".json")},
         hostCode={name: digest(live / name) for name in ("__init__.py", "cfbridge.py", "exclusive.py", "obs.py")},
         systemKit=digest(SYSTEM_KIT) if SYSTEM_KIT.is_file() else None,
         models={**MODELS, **NETWORKS},
@@ -88,6 +92,16 @@ def compress_kit(rows, zones):
     return tuple(result)
 
 
+def source_banks(lines):
+    """Draft banks of the build an as-is performance was fitted on (LPM_MIDI_BANKS = that build folder), or None."""
+    src = os.environ.get("LPM_MIDI_BANKS")
+    if os.environ.get("LPM_MIDI_ASIS") != "1" or not src:
+        return None
+    files = {line.name: program_files(Path(src) / "Draft", line) for line in lines}
+    require(all(b.is_dir() and m.is_file() for b, m in files.values()), "missing_source_bank")
+    return files
+
+
 def dynamics(song, score, folder, emit):
     """A completed part checkpoint retains the actual velocities and the bank together."""
     root = folder / "Draft"
@@ -97,11 +111,17 @@ def dynamics(song, score, folder, emit):
         if not lines:
             continue
         file = root / ("velocity-%03d.json" % i)
+        banks = source_banks(lines)
         token = key(dict(source=part.clip.sha if part.clip else None, clock=asdict(score.clock),
-                         lines=[asdict(v) for v in lines], asIs=os.environ.get("LPM_MIDI_ASIS") == "1"))
+                         lines=[asdict(v) for v in lines], asIs=os.environ.get("LPM_MIDI_ASIS") == "1",
+                         **({"banks": {k: digest(m) for k, (_, m) in banks.items()}} if banks else {})))
         if not file.exists():
             if part.muted:
                 bundle = [(line, editing_bank(line)) for line in lines]
+            elif banks:
+                # As-is notes fitted on another build's banks render on those banks: re-sampling the stem from the
+                # fitted velocities would split the layers differently and give the performance a different bank.
+                bundle = [(line, instruments.load(*banks[line.name])[0]) for line in lines]
             else:
                 bundle = list(_part(song, score, i, lines))
                 target = inventory.decode(part.clip, voices.RATE)
@@ -271,9 +291,26 @@ def programs(song, score, folder, emit):
         require(peak > 0, "silent_mix")
         scale = min(1.0, 0.89 / peak)
     mix = np.zeros((size, 2), "f")
-    exercise, plan = probe.design(score)
+    lifted = {}
+    for line in score.lines:
+        if song.supplied:
+            zones = fitted.get(line.name) or instruments.load(*program_files(root, line))[0]
+        else:
+            zones = [replace(z, wave=(z.wave * float(scale)).astype("f")) for z in instruments.load(*program_files(root, line))[0]]
+        new, record = lift(score.clock, line, zones)
+        if record["count"]:
+            lifted[line.name] = record
+    score = apply_lift(score, lifted)
+    picks = {}
+    for line in score.lines:
+        if line.role not in UNPITCHED:
+            pick = probe.choose(line, probe.voiced(instruments.load(*program_files(root, line))[0]))
+            if pick:
+                picks[line.name] = pick
+    exercise, plan = probe.design(score, picks=picks)
     scratch = np.zeros((round(exercise.clock.starts[-1] * voices.RATE), 2), "f")
     profiles = []
+    edit_lifted = {}
     for line, edited in zip(score.lines, exercise.lines):
         zones, _ = instruments.load(*program_files(root, line))
         if song.supplied:
@@ -304,6 +341,10 @@ def programs(song, score, folder, emit):
         profiles.append(report)
         if not line.muted:
             mix += sound
+        # A3 holds in the edit study too: a study note under -60 dBFS on the saved bank is lifted by the same rule.
+        edited, record = lift(exercise.clock, edited, actual)
+        if record["count"]:
+            edit_lifted[line.name] = record
         scratch += render.play(exercise.clock, edited, actual)[0]
     require(voices.amplitude(mix) < 0.97, "insufficient_headroom")
     return dict(
@@ -313,7 +354,53 @@ def programs(song, score, folder, emit):
         programs=profiles,
         forecastPeak=voices.amplitude(mix),
         edits=probe.measure(scratch, voices.RATE, plan),
+        lifted=lifted,
+        editLifted=edit_lifted,
+        **({"editPicks": picks} if picks else {}),
     )
+
+
+# A3 (owner criterion): every note must peak above -60 dBFS in its own render. When the level fit leaves a note
+# under that floor, only that note's velocity is raised, just past the floor (+0.5 dB margin), never deleted.
+A3_FLOOR = 0.001
+A3_TARGET = A3_FLOOR * 10 ** (0.5 / 20)
+
+
+def lift(clock, line, zones):
+    mapping = layout(zones)
+    counters = defaultdict(int)
+    rows, changed, gains = list(line.rows), [], []
+    for i, (a, b, k, v) in enumerate(line.rows):
+        cycle = counters[k] % len(mapping)
+        counters[k] += 1
+        frames = round(clock.seconds(b) * voices.RATE) - round(clock.seconds(a) * voices.RATE)
+
+        def peak(vel):
+            return voices.amplitude(render.note(zones[int(mapping[cycle, k, vel])], k, vel, frames)[:frames])
+
+        before = peak(v)
+        if before > A3_FLOOR:
+            continue
+        w = v
+        while w < 127 and peak(w) < A3_TARGET:
+            w += 1
+        rows[i] = (a, b, k, w)
+        changed.append([i, w])
+        gains.append(round(20 * math.log10(max(peak(w), 1e-12) / max(before, 1e-12)), 2))
+    return replace(line, rows=tuple(rows)), dict(count=len(changed), rows=changed, dB=gains)
+
+
+def apply_lift(score, lifted):
+    if not lifted:
+        return score
+    lines = []
+    for line in score.lines:
+        rows = list(line.rows)
+        for i, w in lifted.get(line.name, {}).get("rows", []):
+            a, b, k, _ = rows[i]
+            rows[i] = (a, b, k, w)
+        lines.append(replace(line, rows=tuple(rows)))
+    return replace(score, lines=tuple(lines))
 
 
 def prepare(song, folder, freeze, emit=lambda *_: None):
@@ -322,12 +409,7 @@ def prepare(song, folder, freeze, emit=lambda *_: None):
     put_json(folder / "settings.json", freeze)
     target = inventory.freeze_accompaniment(song, folder) if song.supplied else None
     original, report = transcribe.write(song, folder / "Transcription", key(freeze), emit)
-    score = dynamics(song, original, folder, emit)
-    report = dict(report, performance=key(asdict(score)), accompaniment=target)
-    put_json(
-        folder / "Score" / "performance.json",
-        dict(score=asdict(score), measurements=report, source=dict(input=song.digest, revision=key(freeze))),
-    )
+    score, a7 = conform.conform(dynamics(song, original, folder, emit), song)
     lines, reasons = qualification.vocabulary(score)
     require(not reasons, "invalid_draft")
     evidence = folder / "preview.json"
@@ -350,10 +432,23 @@ def prepare(song, folder, freeze, emit=lambda *_: None):
         forecast = programs(song, score, folder, emit)
         result = dict(checksum=key(forecast), forecast=forecast)
         put_json(evidence, result)
-    edit, plan = probe.design(score)
+    lifted = result["forecast"].get("lifted", {})
+    score = apply_lift(score, lifted)
+    for record in a7:
+        record["a3Lift"] = lifted.get(record["name"], dict(count=0, rows=[], dB=[]))
+        if record["before"] or record["a3Lift"]["count"]:
+            emit("a7", record)
+    put_json(folder / "a7.json", a7)
+    report = dict(report, performance=key(asdict(score)), accompaniment=target)
+    put_json(
+        folder / "Score" / "performance.json",
+        dict(score=asdict(score), measurements=report, source=dict(input=song.digest, revision=key(freeze))),
+    )
+    edit_lifted = result["forecast"].get("editLifted", {})
+    edit, plan = probe.design(score, edit_lifted, result["forecast"].get("editPicks"))
     for obj, label in ((score, "Arrangement"), (edit, "Edit Study")):
         publish(folder / (label + ".mid"), midi.smf(obj))
-    put_json(folder / "edit.json", dict(plan=plan, score=asdict(edit)))
+    put_json(folder / "edit.json", dict(plan=plan, score=asdict(edit), lifted=edit_lifted))
     put_json(folder / "summary.json", dict(qualification="pending_host", lines=lines, **report))
     inventory.verify(song)
     require(freeze == revision(), "settings_changed")

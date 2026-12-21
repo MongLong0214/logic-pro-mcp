@@ -8,7 +8,7 @@ import multiprocessing
 import sys
 import time
 
-from . import inventory, probe, proof, qualification, runner, unattended, midi
+from . import inventory, probe, proof, qualification, runner, transcribe, unattended, midi
 from .storage import (key, digest, data, prepare, private_dir, put_json, read_json,
                       regular, require, Refuse)
 
@@ -94,8 +94,10 @@ def corrections(report):
     return changes
 
 
-def audit_mix(folder, lines, report):
-    """Compare the reopened stereo output with the sum of its active post-fader solos."""
+def audit_mix(folder, lines, report, headroom=True):
+    """Compare the reopened stereo output with the sum of its active post-fader solos.
+    All files are 24-bit PCM, or all 32-bit float (pre-master bounces, which may exceed full scale: headroom=False,
+    the post-master mix is checked separately)."""
     import numpy as np
     import soundfile as sf
     from .storage import reading
@@ -110,7 +112,7 @@ def audit_mix(folder, lines, report):
         require(solos and mix.frames > 0 and all(
             f.format.startswith("WAV") and f.channels == 2 and f.frames == mix.frames
             and f.samplerate == mix.samplerate == 44100
-            and f.subtype == "PCM_24" for f in [mix, *solos]), "inconsistent_render_clock")
+            and f.subtype == mix.subtype in ("PCM_24", "FLOAT") for f in [mix, *solos]), "inconsistent_render_clock")
         peak = residual = 0.
         for offset in range(0, mix.frames, 65536):
             count = min(65536, mix.frames - offset)
@@ -123,7 +125,7 @@ def audit_mix(folder, lines, report):
                 block -= samples
             residual = max(residual, float(np.max(np.abs(block))))
     report.update(mixPeak=peak, mixResidualPeak=residual)
-    if peak >= .99999:
+    if headroom and peak >= .99999:
         report["failures"].append("mix_headroom")
     # Allow one quantization step per independently rounded PCM stream.
     if residual > (1 + len(solos)) * 2 ** -23:
@@ -172,7 +174,7 @@ def native(song, folder, score, refs):
     current = report["package"]
     tracks = midi.deliver(score, data(full / "reopened.mid"), folder / "MIDI")
     edits, receipt = _host(folder, "edits")
-    study, observations = probe.design(score)
+    study, observations = probe.design(score, read_json(folder / "edit.json").get("lifted"))
     unattended.verify_levels(study, {}, receipt.get("savedLevels"), receipt.get("reopenedLevels"))
     require(receipt["evidence"] == unattended.outputs(edits, study, "edits"), "edit_render_changed")
     edit_project = proof.package(edits / "Instrument Editing Study.logicx", study, assets)
@@ -215,6 +217,7 @@ def process(pair, out, freeze, offline, emit):
     with lease(folder):
         put_json(folder / "request.json", request)
         score, preview = runner.prepare(song, folder, freeze, emit)
+        song = transcribe.settle(song, read_json(folder / "Score" / "performance.json")["measurements"])
         if song.supplied:
             from dataclasses import replace
             from .storage import publish

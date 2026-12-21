@@ -14,8 +14,49 @@ from .voices import amplitude, hz, rms
 CASES = ("reference", "octave", "insert", "harmony", "chord", "soft", "loud", "moved")
 
 
-def design(original):
-    """An independent reference and third make the chord test falsifiable by subtraction."""
+PITCH = .015  # measure(): least direct-fundamental fraction of a pitched study note
+
+
+def _pitched(root, keys, ok):
+    """(shift, new, third) of the study around root; new is the closest unplayed key the bank voices (ok)."""
+    shift = 12 if root <= 84 else -12
+    within = [k for k in range(max(21, min(keys) - 12), min(108, max(keys) + 12) + 1)
+              if k not in keys and k != root + shift and ok(k)]
+    new = min(within, key=lambda k: abs(root - k)) if within else root + 2
+    third = root + 4 if root <= 92 else root - 4
+    return shift, new, third
+
+
+def voiced(zones):
+    """key -> True when the bank's own voice for key (velocity 88, first cycle) passes measure()'s pitch rule."""
+    from .dynamics import layout
+    from .render import note
+    from .voices import RATE
+    mapping = layout(zones)
+
+    def ok(key):
+        if not 0 <= key < 128 or mapping[0, key, 88] < 0:
+            return False
+        y = note(zones[int(mapping[0, key, 88])], key, 88, RATE // 2)
+        return float(_signature(y, key, RATE)[0] ** 2) >= PITCH
+    return ok
+
+
+def choose(line, ok):
+    """[root, new] for a pitched line when the default study (most common key) asks the bank for a note it cannot
+    voice: the most common key whose study notes all pass ok. None when the default passes or nothing does."""
+    keys = Counter(k for a, b, k, v in line.rows)
+    for rank, (root, _) in enumerate(keys.most_common()):
+        shift, new, third = _pitched(root, keys, ok)
+        if all(ok(k) for k in (root, root + shift, new, third)):
+            return None if rank == 0 and new == _pitched(root, keys, lambda k: True)[1] else [root, new]
+    return None
+
+
+def design(original, lifted=None, picks=None):
+    """An independent reference and third make the chord test falsifiable by subtraction.
+    lifted {line name: {"rows": [[index, velocity], ...]}}: A3 lifts of study notes (runner.programs, edit.json).
+    picks {line name: [root, new]}: study keys chosen by choose() on the line's bank (runner.programs, editPicks)."""
     clock = beat.Clock.make([500000] * (2 + 4 * len(original.lines)))
     lines, plan = [], []
     for index, line in enumerate(original.lines):
@@ -28,11 +69,10 @@ def design(original):
             new = next((k for k in (38, 42, 49, 54, 64, 70) if k not in keys), 51)
             third = 42 if root != 42 else 36
         else:
-            shift = 12 if root <= 84 else -12
-            within = [k for k in range(max(21, min(keys) - 12), min(108, max(keys) + 12) + 1)
-                      if k not in keys and k != root + shift]
-            new = min(within, key=lambda k: abs(root - k)) if within else root + 2
-            third = root + 4 if root <= 92 else root - 4
+            pick = (picks or {}).get(line.name)
+            root = pick[0] if pick else root
+            shift, new, third = _pitched(root, keys, lambda k: True)
+            new = pick[1] if pick else new
         made = []
         for slot, pitch in enumerate((root, root + shift, new, third, root, root, root, root)):
             on = start + slot * 2 * beat.PPQ + (beat.PPQ // 2 if slot == 7 else 0)
@@ -40,7 +80,11 @@ def design(original):
             for key in ((root, third) if slot == 4 else (pitch,)):
                 made.append((on, on + beat.PPQ, key, velocity))
         cc = ((0, 11, 127), (clock.end - 2, 11, 127))
-        lines.append(replace(line, rows=tuple(sorted(made)), cc=cc))
+        made = sorted(made)
+        for i, w in (lifted or {}).get(line.name, {}).get("rows", []):
+            a, b, k, _ = made[i]
+            made[i] = (a, b, k, w)
+        lines.append(replace(line, rows=tuple(made), cc=cc))
         plan.append(dict(name=line.name, start=clock.seconds(start), pitches=[root, root + shift, new, third],
                          steps=shift, kit=kit, newKey=new not in keys))
     return replace(original, clock=clock, lines=tuple(lines), markers=()), plan
@@ -100,7 +144,7 @@ def measure(pcm, rate, plan):
             direct = [float(b[0] ** 2) for b in bands]
             for s in bands[1:]:
                 color.append(float(sum(s * bands[0]) / max(1.e-9, np.linalg.norm(s) * np.linalg.norm(bands[0]))))
-            if min(direct) < .015:
+            if min(direct) < PITCH:
                 errors.append("pitch")
             if min(color) < .65:
                 errors.append("timbre")

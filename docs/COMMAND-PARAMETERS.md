@@ -128,6 +128,8 @@ Each command's accepted parameters and the registry's policy words for it. "Clos
 | `is_running` | none | none | closed | read_only | none | none | none | never_automatic | default_install |
 | `launch` | none | none | closed | mutating | l1 | none | readback_required | never_automatic | default_install |
 | `new` | none | none | closed | mutating | l1 | none | readback_required | never_automatic | default_install |
+| `offline_edit` | `confirmed`: boolean, `destination`, `edits`: array, `owned`, `source` | `source`; `edits`; `confirmed`; `destination` or `owned` | closed | mutating | l1 | none | readback_required | never_automatic | default_install |
+| `offline_read` | `midi_destination`, `midi_region`, `path` | `path`; if `midi_destination`: `midi_region`; if `midi_region`: `midi_destination` | closed | read_only | none | none | none | never_automatic | default_install |
 | `open` | `confirmed`: boolean, `path`: scalar | `path` | closed | mutating | l2 | none | readback_required | never_automatic | default_install |
 | `organize_plan` | `overrides`, `snapshot_id`: string | `snapshot_id` | closed | read_only | none | none | none | never_automatic | default_install |
 | `plan_session_repair` | `allow_create_aux`, `allow_replace_send`, `allow_stack_membership_change`, `digest`, `names`, `on_ambiguity`, `plan_id`, `policy`, `snapshot_id` | `plan_id` or `snapshot_id` and `policy` | closed | read_only | none | none | none | never_automatic | default_install |
@@ -154,7 +156,7 @@ Each command's accepted parameters and the registry's policy words for it. "Clos
 | `saga_preflight` | `idempotency_key`: string, `steps`: array | `idempotency_key`; `steps` | open | read_only | none | none | none | never_automatic | default_install |
 | `saga_status` | `idempotency_key`: string | `idempotency_key` | open | read_only | none | none | none | never_automatic | default_install |
 | `setup_arm_key` | `consent` | none | closed | mutating | none | none | readback_required | never_automatic | default_install |
-| `setup_control_surface` | `consent` | none | closed | mutating | none | none | readback_required | never_automatic | default_install |
+| `setup_control_surface` | `consent`, `surface` | none | closed | mutating | none | none | readback_required | never_automatic | default_install |
 | `setup_midi_key_commands` | `consent`: string (true), `mode`: string (check, apply) | `consent`; `mode` | closed | mutating | none | none | readback_required | never_automatic | default_install |
 
 ## `logic_tracks`

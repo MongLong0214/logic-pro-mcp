@@ -547,6 +547,7 @@ enum WorkflowSkillCatalog {
             "is_running", "get_regions",
             "export_plan", "export_run", "export_resume",
             "audit", "cleanup_plan", "inspect_session", "plan_session_repair", "apply_session_repair", "cleanup_apply", "organize_plan", "launch", "quit",
+            "offline_read", "offline_edit",
         ],
         "logic_system": [
             "health", "permissions", "refresh_cache", "export_support_bundle", "help",
