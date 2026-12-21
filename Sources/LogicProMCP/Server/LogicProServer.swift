@@ -1022,6 +1022,21 @@ actor LogicProServer {
         "logic_tracks.mute", "logic_tracks.solo", "logic_tracks.arm", "logic_tracks.rename",
     ]
 
+    /// The deadline's clock and timer. `.system` is the monotonic clock and a dispatch timer; tests
+    /// inject a virtual clock so no test waits on wall time.
+    struct DeadlineClock: Sendable {
+        let now: @Sendable () -> ContinuousClock.Instant
+        let schedule: @Sendable (ContinuousClock.Instant, @escaping @Sendable () -> Void) -> Void
+
+        static let system = DeadlineClock(
+            now: { .now },
+            schedule: { instant, fire in
+                DispatchQueue.global(qos: .userInitiated).asyncAfter(
+                    deadline: .now() + LogicProServer.secondsFromNow(until: instant), execute: fire)
+            }
+        )
+    }
+
     static func isSingleStepMutation(tool: String, command: String) -> Bool {
         singleStepMutations.contains("\(tool).\(command)")
     }
@@ -1241,11 +1256,12 @@ actor LogicProServer {
         cpuObserver: LogicCPUObserver? = nil,
         // Track and mixer observations a single-step mutation invalidates once it has written.
         observationCache: StateCache? = nil,
+        deadlineClock: DeadlineClock = .system,
         work: @escaping @Sendable () async -> CallTool.Result
     ) async -> CallTool.Result {
         let deadline = deadlineOverride ?? commandDeadlineSeconds(tool: tool, command: command)
         let singleStep = isSingleStepMutation(tool: tool, command: command)
-        let requestStart = ContinuousClock.now
+        let requestStart = deadlineClock.now()
         let operationDeadline = outerAbsoluteDeadline ?? requestStart.advanced(by: .seconds(deadline))
         let operation = operationName(tool: tool, command: command)
         let heldMutationGate: LogicMutationGate?
@@ -1302,7 +1318,8 @@ actor LogicProServer {
         return await withTaskCancellationHandler {
             await withCheckedContinuation { continuation in
                 let race = DeadlineRace(singleStep: singleStep,
-                                        admissionDeadline: singleStep ? operationDeadline : nil)
+                                        admissionDeadline: singleStep ? operationDeadline : nil,
+                                        now: deadlineClock.now)
                 let timeoutHandle = DeadlineTimeoutHandle()
                 let deadlineEffectClaim: (@Sendable (String) -> Bool)?
                 let deadlineRoutePermission: (@Sendable () -> Bool)?
@@ -1400,10 +1417,9 @@ actor LogicProServer {
                         }
                     }
                     timeoutHandle.set(timeoutTask)
-                    DispatchQueue.global(qos: .userInitiated).asyncAfter(
-                        deadline: .now() + Self.secondsFromNow(until: instant),
-                        execute: timeoutTask
-                    )
+                    deadlineClock.schedule(instant) {
+                        if !timeoutTask.isCancelled { timeoutTask.perform() }
+                    }
                 }
                 scheduleTimeout(at: operationDeadline)
             }

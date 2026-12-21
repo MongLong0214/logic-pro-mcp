@@ -445,16 +445,9 @@ actor ChannelRouter {
         debugRestriction: DebugOnlyChannel = ChannelRouter.debugOnlyChannel,
         debugPassOperations: Set<String> = ChannelRouter.debugPassOperations
     ) async -> ChannelResult {
-        guard let configuredChain = Self.routingTable[operation] else {
+        guard let tableChain = Self.routingTable[operation] else {
             return .error("Unknown operation: \(operation)")
         }
-        // A single-step mutation answers only after it has read its own effect back. An MCU
-        // packet has no delivery acknowledgement (MIDIReceived returns on submission), so Logic
-        // can apply it after the readback window and after the response: such a mutation never
-        // routes through MCU.
-        let tableChain = OperationTraceContext.isSingleStepMutation
-            ? configuredChain.filter { $0 != .mcu }
-            : configuredChain
 
         // Operations with empty chain don't need a channel.
         if tableChain.isEmpty {
