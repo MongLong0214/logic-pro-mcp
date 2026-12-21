@@ -5,7 +5,7 @@ Minimal install and Logic Pro integration guide for Logic Pro MCP v3.22.0.
 ## Requirements
 
 - macOS 14+
-- Logic Pro — **latest release prioritized (the release `AXLocalePolicy.currentLogicVersion` declares)**; works down to the 12.0.1 floor on a best-effort basis. Supported Mac variant: desktop **Logic Pro** (`com.apple.logic10`, `/Applications/Logic Pro.app`). Apple Creator Studio **Logic Pro Creator Studio** (`com.apple.mobilelogic`, `/Applications/Logic Pro Creator Studio.app`) is recognised, not supported; the two use different process names for System Events automation. Desktop **Logic Pro** is the only variant the release qualification matrix covers (`shipVariants = [.desktop]`), and the only one this release supports. Without `LOGIC_PRO_BUNDLE_ID` the server can still select Creator Studio: it targets the frontmost Logic; failing that a running one, then an installed one, desktop first in both. So a Creator Studio that is frontmost, or is the only Logic running, becomes the target, with no qualification evidence behind it. Set `LOGIC_PRO_BUNDLE_ID=com.apple.logic10` to keep the server on desktop Logic Pro.
+- Logic Pro — **latest release prioritized (the release `AXLocalePolicy.currentLogicVersion` declares)**; works down to the 12.0.1 floor on a best-effort basis. Supported Mac variants: desktop **Logic Pro** (`com.apple.logic10`, `/Applications/Logic Pro.app`) and Apple Creator Studio **Logic Pro Creator Studio** (`com.apple.mobilelogic`, `/Applications/Logic Pro Creator Studio.app`). Both are in the release qualification matrix (`shipVariants = [.desktop, .creatorStudio]`); Creator Studio is **not yet qualified on any host** (its axes report `not_qualified`, tester verification pending). The two use different process names for System Events automation. Without `LOGIC_PRO_BUNDLE_ID` the server targets the frontmost Logic; failing that a running one, then an installed one, desktop first in both. `LogicProMCP doctor` reports the targeted variant in `logic.installation` (`variant`, `bundle_id`).
 - Claude Code, Claude Desktop, Cursor, or another MCP client
 - Homebrew, or Command Line Tools with Swift if building from source
 
@@ -74,9 +74,11 @@ Open **System Settings -> Privacy & Security**:
 
 Grant **Accessibility** and **Automation** (to **Logic Pro** and to **System Events**) to one process: the **TCC principal** that `logic_system permissions`, called from the affected client, or `LogicProMCP --check-permissions` run the way that client runs it, names. It is the client app when the client lets the server inherit responsibility, and the LogicProMCP binary itself when the client disclaims it, so do not assume it is the launcher. Read the label from the client, keep entries that are already granted, add or enable the entry for that principal, and verify from the same client. The steps, including how to confirm locally that a `LogicProMCP` process was started by the affected client, and when to stop, are in [Troubleshooting](TROUBLESHOOTING.md#which-process-needs-the-permission).
 
-If you use **Apple Creator Studio** Logic Pro (`com.apple.mobilelogic`), grant Automation separately from desktop Logic Pro (`com.apple.logic10`). macOS treats them as distinct apps even though both appear as "Logic Pro".
+If you use **Logic Pro Creator Studio** (`com.apple.mobilelogic`), the same principal needs: **Accessibility**, **Automation → Logic Pro Creator Studio**, **Automation → System Events**, and PostEvent. macOS treats Creator Studio and desktop Logic Pro (`com.apple.logic10`) as distinct apps, so a grant for one does not cover the other. The server addresses Logic by bundle ID (`application id "com.apple.mobilelogic"`, and in System Events the process whose `bundle identifier` matches), never by display name, so with both installed only the selected variant is controlled.
 
 `--check-permissions` and doctor readiness cover Accessibility, Automation for Logic Pro, Automation for System Events, and trusted PostEvent access. PostEvent is reported separately because CGEvent fallback paths need it; whether the Accessibility switch also covers it is not measured on macOS 27, so read the PostEvent line. The `TCC principal:` line names the process the results were measured for. Behaviour on macOS 27 is reported by users and has not been reproduced by the maintainers. See [Troubleshooting](TROUBLESHOOTING.md#which-process-needs-the-permission).
+
+On macOS 27.3 and later, Apple's release notes say the permission that lets an app control other apps moved to **System & App Protection Override**; the Accessibility pane is now for assistive apps, has no **+**, and may not list your principal. Make the principal's entry effective under System & App Protection Override instead. This path is not verified by the maintainers.
 
 Verify:
 
@@ -89,13 +91,13 @@ LogicProMCP doctor
 
 ### Forcing a Logic Pro variant
 
-Without an override the server targets the frontmost Logic; failing that a running one, then an installed one, desktop first in both, so a frontmost or only-running Creator Studio becomes the target. To pin the desktop variant:
+Without an override the server targets the frontmost Logic; failing that a running one, then an installed one, desktop first in both, so a frontmost or only-running Creator Studio becomes the target. To pin the desktop variant when both are installed:
 
 ```bash
 LOGIC_PRO_BUNDLE_ID=com.apple.logic10 LogicProMCP
 ```
 
-Valid values: `com.apple.logic10` (desktop) and `com.apple.mobilelogic` (Creator Studio). Only desktop Logic Pro is qualified for this release. Forcing `com.apple.mobilelogic` points the server at Creator Studio anyway, with no qualification evidence behind it, and on a machine where Creator Studio is the only Logic installed, `LogicProMCP doctor` fails `logic.installation` with reason `unshipped_variant_only`.
+Valid values: `com.apple.logic10` (desktop) and `com.apple.mobilelogic` (Creator Studio). On a machine where Creator Studio is the only Logic installed, no override is needed: `LogicProMCP doctor` passes `logic.installation` with `variant: creator_studio`.
 
 ## Logic Pro Setup
 

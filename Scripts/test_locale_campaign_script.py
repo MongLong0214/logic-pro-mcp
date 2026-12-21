@@ -92,6 +92,7 @@ def fixture(fail_at=None, holds=None, dirty=False):
     # 15 characters, which the precheck reads as a live dialog source. The fixture must not depend on the
     # host OS, so it stubs the step (the dedicated pre-check cases below put it back, behind a fake pgrep).
     plan["precheck"] = "true"
+    plan["atlas"] = """echo '{"outcome":"diffed","remeasure":{}}'"""
     (scratch / "plan.json").write_text(json.dumps(plan), encoding="utf-8")
     return root, log, plan
 
@@ -440,6 +441,63 @@ plan["navigate"] = f"echo navigate >> {log}"
 result, facts, _l, _last = run(engine, root, plan, evidence="saved.json", navigate=True)
 case("replaying evidence cannot navigate without a live lock",
      result == "FAIL" and not logged(log), (facts, logged(log)))
+
+# ---- #1921: a drifted selector names the operations to re-measure ----------------------------------
+DRIFTED = ("""echo '{"outcome":"diffed","remeasure":{"mixer.set_volume":["trackHeaderVolumeFader=missing"],"""
+           """"transport.play":["controlBar=unmeasured"]}}'; exit 1""")
+root, log, plan = fixture()
+result, facts, _l, _last = run(engine, root, plan)
+case("a clean atlas diff names nothing", result == "PASS" and facts.get("remeasure") == [], facts)
+root, log, plan = fixture()
+plan["atlas"] = DRIFTED
+result, facts, lines, last = run(engine, root, plan)
+payload = json.loads(last.split(" ", 2)[2])
+case("a drifted selector is a HOLD naming its operations in the RESULT JSON",
+     result == "HOLD" and payload.get("remeasure") == ["mixer.set_volume", "transport.play"]
+     and "mixer.set_volume" in payload.get("reason", ""), payload)
+case("each operation to re-measure is printed above the RESULT line",
+     "REMEASURE mixer.set_volume  (trackHeaderVolumeFader=missing)" in lines
+     and "REMEASURE transport.play  (controlBar=unmeasured)" in lines, lines)
+for old, new, name in (("            self.atlas()\n", "", "campaign_no_atlas"),
+                       ('        if self.facts.get("remeasure"):\n', "        if False:\n", "campaign_atlas_no_hold")):
+    root, log, plan = fixture()
+    plan["atlas"] = DRIFTED
+    result, facts, _l, _last = run(mutated(old, new, name), root, plan)
+    case(f"MUTANT {name}: drifted operations go unreported as PASS", result == "PASS", (result, facts))
+
+for label, output in (("no baselines", """echo '{"outcome":"no_baselines","reason":"nothing captured"}'; exit 1"""),
+                      ("unreadable probe", "echo garbage")):
+    root, log, plan = fixture()
+    plan["atlas"] = output
+    result, facts, _l, _last = run(engine, root, plan)
+    case(f"an atlas diff that could not run ({label}) is a HOLD naming why, not a PASS",
+         result == "HOLD" and "atlas diff did not run" in facts.get("reason", ""), (result, facts))
+
+
+def atlas_inputs(locale, binary=True, fixtures=()):
+    repo = Path(tempfile.mkdtemp())
+    if binary:
+        (repo / ".build/release").mkdir(parents=True)
+        (repo / ".build/release/LogicProMCP").write_text("#!/bin/sh\n")
+        (repo / ".build/release/LogicProMCP").chmod(0o755)
+    (repo / "Tests/Fixtures/AX").mkdir(parents=True)
+    for name in fixtures:
+        (repo / "Tests/Fixtures/AX" / name).write_text("{}")
+    os.environ.pop("LOGIC_MCP_ATLAS_BASELINES", None)
+    return engine.Campaign(locale, repo=str(repo), plan={}, out=lambda _l: None).atlas_inputs()
+
+
+_b, _d, missing = atlas_inputs("ko-KR", binary=False)
+case("a missing probe binary names its path", missing and ".build/release/LogicProMCP" in missing, missing)
+_b, _d, missing = atlas_inputs("ja-JP", fixtures=("logic-13.0-desktop-ko-track-headers.json",))
+case("a locale with no repo baselines names LOGIC_MCP_ATLAS_BASELINES",
+     missing and "LOGIC_MCP_ATLAS_BASELINES" in missing, missing)
+binary, directory, missing = atlas_inputs("ko-KR", fixtures=(
+    "logic-12.x-desktop-ko-track-headers.json", "logic-13.0-desktop-ko-track-headers.json",
+    "logic-12.x-desktop-ko-control-bar.json", "logic-12.x-desktop-en-control-bar.json"))
+case("without the env var the repo's newest same-language baselines are used",
+     missing is None and binary.endswith(".build/release/LogicProMCP") and sorted(os.listdir(directory))
+     == ["logic-12.x-desktop-ko-control-bar.json", "logic-13.0-desktop-ko-track-headers.json"], (missing, directory))
 
 # ---- the first failure stops the run, whichever step it is ------------------------------------------
 for step in STEPS:

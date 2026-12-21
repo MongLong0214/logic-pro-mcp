@@ -82,8 +82,6 @@ actor OSCChannel: Channel {
         /// Indices of the Arrange track headers Logic marks selected (AX read; the closure answers
         /// nil when unreadable). Without it the Arrange selection is not checked.
         var selectedTracks: (@Sendable () async -> [Int]?)? = nil
-        /// How long Logic may take to carry a surface track step over to the Arrange selection.
-        var arrangeSelectionSettleMs: Int = 0
         /// Starts watching Logic's plug-in editor windows; nil hook: windows are not checked.
         var watchEditorWindows: (@Sendable () async -> (any OSCEditorWindowWatch)?)? = nil
         /// How long Logic may take to open the editor after an insert focus press.
@@ -151,7 +149,6 @@ actor OSCChannel: Channel {
             logicInstances: OSCChannel.runningLogicInstances,
             echoMaxAgeMs: 5_000,
             selectedTracks: { AXLogicProElements.selectedTrackIndices() },
-            arrangeSelectionSettleMs: 8_000,
             watchEditorWindows: { AXEditorWindowWatch() },
             editorOpenMs: 1_500
         )
@@ -212,12 +209,10 @@ actor OSCChannel: Channel {
     /// The Arrange selection a walk-back must reach: the header of the surface's track when the
     /// operation started (Logic's last word on where it is), else the headers read then.
     private var arrangeSelectionBefore: [Int]?
-    /// The surface's track numbers (as header indices) in the order this operation's steps left
-    /// them, starting with where it began. Logic replays this history on the Arrange headers.
-    private var surfaceTrackHistory: [Int] = []
-    /// The Arrange header selections read since the operation started, consecutive repeats dropped.
-    private var arrangeSamples: [[Int]] = []
-    private var arrangeSampler: Task<Void, Never>?
+    /// The last Arrange selection the restore check read (nil: unread or unreadable).
+    private var arrangeSelectionObserved: [Int]?
+    /// This operation pressed a surface track step.
+    private var surfaceTrackMoved = false
     /// Editor windows open when the operation started (nil: not watched or unreadable).
     private var editorWatch: (any OSCEditorWindowWatch)?
     private var editorWatchFailed = false
@@ -267,9 +262,8 @@ actor OSCChannel: Channel {
         } else {
             arrangeSelectionBefore = await host.selectedTracks?()
         }
-        surfaceTrackHistory = arrangeSelectionBefore?.count == 1 ? arrangeSelectionBefore! : []
-        startArrangeSampler()
-        defer { arrangeSampler?.cancel(); arrangeSampler = nil }
+        arrangeSelectionObserved = nil
+        surfaceTrackMoved = false
         focusPressed = false
         editorWatch = nil
         editorWatchFailed = false
@@ -296,13 +290,25 @@ actor OSCChannel: Channel {
         }
         if readOnly, result.isSuccess, !undo.isEmpty || navigationUnproved || originTrackNumber != nil || !editorClosed {
             // A read hands Logic back as it found it even when it succeeds.
-            guard await walkBack(), !navigationUnproved, await arrangeSelectionRestored(), editorClosed else {
+            guard await walkBack(), !navigationUnproved, editorClosed else {
                 return .error(HonestContract.encodeStateC(error: .readbackUnavailable,
                     hint: "the read succeeded but the surface's selection, plug-in focus or page could not be proved restored",
                     extras: ["operation": operation, "channel": ChannelID.osc.rawValue, "navigation_restored": false,
                              "editor_window_restored": editorClosed, "fallback_unsafe": true, "write_attempted": false]))
             }
+            guard await arrangeSelectionRestored() else {
+                // The value was read; only the Arrange selection's return is unproved.
+                return .success(Self.merging(arrangeUnverified().merging([
+                    "success": true, "verified": false, "state": "B",
+                    "reason": HonestContract.UncertainReason.readbackUnavailable.rawValue,
+                    "editor_window_restored": true, "fallback_unsafe": true, "write_attempted": false,
+                ]) { _, new in new }, into: result.message))
+            }
             return .success(Self.merging(["navigation_restored": true, "editor_window_restored": true], into: result.message))
+        }
+        if readOnly, result.isSuccess {
+            // Nothing was moved, so nothing needs restoring.
+            return .success(Self.merging(["navigation_restored": true], into: result.message))
         }
         guard !result.isSuccess, !undo.isEmpty || navigationUnproved || originTrackNumber != nil || !editorClosed
         else { return result }
@@ -314,8 +320,9 @@ actor OSCChannel: Channel {
             // Logic may be left on another track, plug-in or page: nothing else may act on it.
             return .error(HonestContract.encodeStateC(error: .readbackUnavailable,
                 hint: "The surface's selection, plug-in focus or page could not be proved restored after: \(result.message)",
-                extras: ["operation": operation, "channel": ChannelID.osc.rawValue, "navigation_restored": false,
-                         "editor_window_restored": editorClosed, "fallback_unsafe": true, "write_attempted": !readOnly]))
+                extras: arrangeUnverified().merging(["operation": operation, "channel": ChannelID.osc.rawValue,
+                         "navigation_restored": false, "editor_window_restored": editorClosed,
+                         "fallback_unsafe": true, "write_attempted": !readOnly]) { _, new in new }))
         }
         return .error(Self.merging(["navigation_restored": true, "editor_window_restored": true], into: result.message))
     }
@@ -1526,6 +1533,7 @@ actor OSCChannel: Channel {
                        mustMove: Bool = false) async -> UInt64? {
         await showPage(onPage)
         let mark = await link.sequence()
+        if address == "/3/track+" || address == "/3/track-" { surfaceTrackMoved = true }
         _ = await link.send(address, [.float(1)])
         if onPage != readOnPage { await showPage(readOnPage) }
         let pressedAt = await link.milliseconds()
@@ -1534,7 +1542,6 @@ actor OSCChannel: Channel {
             if waitingFor == "/3/track#" { unansweredTrackStep = mark }
             return nil
         }
-        if waitingFor == "/3/track#" { await noteSurfaceTrack() }
         if waitingFor == "/3/track#" {
             // A step lands as two datagrams: track# first, the name later. Adjacent names differ
             // (names are unique), so every step resends the name; the step is complete only when
@@ -1561,7 +1568,6 @@ actor OSCChannel: Channel {
             _ = await link.echo("/3/track#", after: step, timeoutMs: host.echoTimeoutMs * 4 + host.latencyBoundMs)
         }
         await quiet(after: await link.sequence())
-        await noteSurfaceTrack()
         for _ in 0..<256 {
             guard let now = await latestNumber("/3/track#").map({ Int($0) }) else { return false }
             if now == origin { return proved }
@@ -1585,49 +1591,24 @@ actor OSCChannel: Channel {
         return opened == 0 ? true : await watch.closeOpened()
     }
 
-    /// The surface's track number coming back is not yet the Arrange selection: Logic 13 replays
-    /// the surface's track steps on the Arrange headers seconds later, one by one (LB-44: after
-    /// a get with steps 3→4→3→4→3 the headers showed 4, 3, 4, 3 about 2.5 s behind each step;
-    /// run20/run21). A header read equal to the start proves nothing while steps are still being
-    /// replayed, so a restore is reported only once the headers have replayed this operation's
-    /// whole step history and rest on the selection it started from.
+    /// Logic replays surface track steps into the Arrange selection seconds later, even from an
+    /// earlier operation, so no reading or quiet window proves it restored (LB-44a). Only an
+    /// operation that never stepped the surface track has nothing to restore.
     private func arrangeSelectionRestored() async -> Bool {
-        guard host.selectedTracks != nil else { return true }
-        guard let before = arrangeSelectionBefore else { return false }
-        await noteSurfaceTrack()
-        let expected = surfaceTrackHistory.count > 1 ? surfaceTrackHistory.map { [$0] } : [before]
-        let deadline = await link.milliseconds() + host.arrangeSelectionSettleMs
-        while true {
-            await sampleArrange()
-            if arrangeSamples.last == before, arrangeSamples.count >= expected.count,
-               Array(arrangeSamples.suffix(expected.count)) == expected { return true }
-            guard await link.milliseconds() < deadline else { return false }
-            await link.pause(milliseconds: 50)
-        }
+        guard let read = host.selectedTracks else { return true }
+        arrangeSelectionObserved = await read()
+        return !surfaceTrackMoved
     }
 
-    private func noteSurfaceTrack() async {
-        guard let number = await latestNumber("/3/track#").map({ Int($0) }), number > 0,
-              surfaceTrackHistory.last != number - 1 else { return }
-        surfaceTrackHistory.append(number - 1)
+    private func arrangeUnverified() -> [String: Any] {
+        ["navigation_restored": false, "navigation_restore": "unverified",
+         "arrange_selection_expected": arrangeSelectionBefore.map { $0 as Any } ?? NSNull(),
+         "arrange_selection_observed": arrangeSelectionObserved.map { $0 as Any } ?? NSNull(),
+         "navigation_restore_reason": Self.arrangeReplayReason]
     }
 
-    private func sampleArrange() async {
-        guard let read = host.selectedTracks, let now = await read(), arrangeSamples.last != now else { return }
-        arrangeSamples.append(now)
-    }
-
-    /// Reads the Arrange headers every 50 ms while the operation runs, so no replayed step is missed.
-    private func startArrangeSampler() {
-        arrangeSamples = []
-        guard host.selectedTracks != nil else { return }
-        arrangeSampler = Task { [weak self] in
-            while !Task.isCancelled {
-                await self?.sampleArrange()
-                try? await Task.sleep(nanoseconds: 50_000_000)
-            }
-        }
-    }
+    static let arrangeReplayReason =
+        "unverified: Logic replays surface moves into the Arrange selection late (LB-44a)"
 
     /// Waits until Logic has sent nothing for `quietMs`, at most `echoTimeoutMs` beyond `after`.
     func quiet(after mark: UInt64) async {

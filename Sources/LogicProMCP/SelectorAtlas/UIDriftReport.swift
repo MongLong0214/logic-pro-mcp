@@ -58,6 +58,11 @@ private let operationsBySelector: [SelectorID: [OperationID]] = [
     .projectSaveFilenameField: [.projectSaveAs],
 ]
 
+/// The operations `id`'s drift puts at risk, read from the one table above.
+func operations(affectedBy id: SelectorID) -> [OperationID] {
+    operationsBySelector[id] ?? []
+}
+
 func drift(
     previous: [SelectorID: Double],
     current: [SelectorID: Double],

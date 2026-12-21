@@ -25,7 +25,7 @@ Found a bug? [Open an issue](https://github.com/MongLong0214/logic-pro-mcp/issue
 |------|-------|
 | Server version | 3.22.0 (`ServerConfig.serverVersion`) |
 | Release state | **Current published stable**: [`v3.22.0`](https://github.com/MongLong0214/logic-pro-mcp/releases/tag/v3.22.0) (Homebrew, MCP registry, GitHub) |
-| Logic Pro | Desktop Logic Pro (`com.apple.logic10`). The current version is declared once, in `AXLocalePolicy.currentLogicVersion`, and `LogicProSupport.latestValidatedLogicVersion` is derived from it (Logic 13.0 build 7801 is what `docs/canon/MANIFEST.json` pins today); the supported floor is 12.0.1 (`minimumSupportedLogicVersion`), best effort. Apple Creator Studio's Logic Pro is recognized, not supported |
+| Logic Pro | Desktop Logic Pro (`com.apple.logic10`). The current version is declared once, in `AXLocalePolicy.currentLogicVersion`, and `LogicProSupport.latestValidatedLogicVersion` is derived from it (Logic 13.0 build 7801 is what `docs/canon/MANIFEST.json` pins today); the supported floor is 12.0.1 (`minimumSupportedLogicVersion`), best effort. Logic Pro Creator Studio (`com.apple.mobilelogic`) is supported; not yet qualified on a Creator Studio host (verification pending) |
 | macOS | 14 or later (`Package.swift`: `.macOS(.v14)`) |
 | Architecture | Release package is universal (`arm64` and `x86_64`, `LogicProMCP-macOS-universal.tar.gz`) |
 | Source build | Swift 6 toolchain (`swift-tools-version: 6.0`) |
@@ -155,7 +155,7 @@ Claude Desktop can start the same configured server twice (chat and Code/Cowork)
 
 Grant these to the process macOS evaluates for the server, the **TCC principal** that `logic_system permissions` or `LogicProMCP --check-permissions` names when run from your client (the client app, or the `LogicProMCP` binary itself when the client disclaims responsibility), in System Settings, Privacy & Security:
 
-- **Accessibility**
+- **Accessibility** (on macOS 27.3 and later, **System & App Protection Override**; the Accessibility pane there cannot add the app. Not verified by the maintainers)
 - **Automation** for **Logic Pro** and for **System Events**
 - **PostEvent** (keyboard-event posting). It is checked and reported separately, because the CGEvent paths need it
 
@@ -166,7 +166,7 @@ LogicProMCP --check-permissions   # prints status, exits non-zero if not ready
 LogicProMCP doctor                # full read-only readiness report
 ```
 
-macOS grants belong to the principal, so run these from the client that will launch the server and see [Troubleshooting](docs/TROUBLESHOOTING.md#which-process-needs-the-permission). Creator Studio's Logic Pro is a distinct app to macOS and needs its own Automation grant. To keep the server on desktop Logic Pro, set `LOGIC_PRO_BUNDLE_ID=com.apple.logic10`.
+macOS grants belong to the principal, so run these from the client that will launch the server and see [Troubleshooting](docs/TROUBLESHOOTING.md#which-process-needs-the-permission). Creator Studio's Logic Pro is a distinct app to macOS and needs its own Automation grant. When both are installed the server prefers desktop; set `LOGIC_PRO_BUNDLE_ID` to pin one.
 
 Other CLI flags (from `LogicProMCP --help`): `--version`, `--help`, `lifecycle <install|update|uninstall> [--json]` (read-only plan), and `--qualify` (live qualification run against the packaged binary; with `--mutate-open-project` it writes to the project Logic has open).
 
@@ -326,7 +326,7 @@ Internals:
 - Operations on the Logic 13.0 not-qualified list above have not been exercised end to end there.
 - Logic 12.2+ does not accept the legacy Key Commands `.plist` import, so Key Commands mapped operations stay `unattended_unavailable`.
 - `system.setup_arm_key` refuses for `it-IT`, `pt-BR` and `zh-TW` until their Key Commands spelling is proven.
-- Apple Creator Studio is not covered by the qualification matrix.
+- Logic Pro Creator Studio is in the qualification matrix but not yet qualified: its axes report `not_qualified` until a Creator Studio host runs qualification.
 
 ## Development
 
