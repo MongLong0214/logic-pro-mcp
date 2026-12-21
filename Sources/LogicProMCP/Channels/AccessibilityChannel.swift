@@ -2197,6 +2197,7 @@ actor AccessibilityChannel: Channel {
             _ = runtime.transportState()
             return await AccessibilityChannel.gotoPositionViaBarSlider(
                 params: params, runtime: runtime.logicRuntime,
+                activateLogic: runtime.activateLogicPro,
                 observeFrontmost: runtime.logicRuntime.observeFrontmost
             )
 
