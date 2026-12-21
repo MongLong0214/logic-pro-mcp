@@ -2336,7 +2336,8 @@ actor AccessibilityChannel: Channel {
         case "project.bounce_pcm":
             // #1695: the dispatcher's PCM contract, run by the dialog-driving helper.
             let channelParams = params
-            return await Task.detached { ProjectBounce.runHelper(channelParams) }.value
+            // The helper process is waited for on a dedicated queue, never on the cooperative pool.
+            return await BlockingWork.run { ProjectBounce.runHelper(channelParams) }
         case "project.bounce":
             return await AccessibilityChannel.openBounceDialogViaMenu()
 

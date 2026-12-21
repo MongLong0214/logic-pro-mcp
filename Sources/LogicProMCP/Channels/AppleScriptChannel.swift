@@ -531,7 +531,8 @@ actor AppleScriptChannel: Channel {
         // document-path queries 20-55 s after the process was gone). Launching goes through
         // NSWorkspace, not this runner.
         guard logicPresent() else { return .error("Logic Pro is not running") }
-        return await Task.detached(priority: .userInitiated) {
+        // The script's process is waited for on a dedicated queue, never on the cooperative pool.
+        return await BlockingWork.run {
             let execution = BoundedProcessRunner.run(
                 executable: "/usr/bin/osascript",
                 arguments: appleScriptArguments(for: source),
@@ -544,7 +545,7 @@ actor AppleScriptChannel: Channel {
                 Log.error("AppleScript error: \(message)", subsystem: "appleScript")
             }
             return result
-        }.value
+        }
     }
 
     static func channelResult(forAppleScriptExecution execution: BoundedProcessRunner.Result) -> ChannelResult {

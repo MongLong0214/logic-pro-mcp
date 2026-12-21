@@ -1,0 +1,580 @@
+import Foundation
+import Testing
+@testable import LogicProMCP
+
+/// Logic's surface with every Channel EQ control on page 4, sent at once and de-duplicated.
+private actor ChannelEQSurface: OSCSurfaceLink {
+    var tracks: [String]
+    var selected: Int
+    var inserts: [[String]]
+    /// Page-4 display addresses Logic never sends (an address map that does not match).
+    var silent: Set<String> = []
+    private var lastSent: [String: [OSCArgument]] = [:]
+    private var cache: [String: OSCEcho] = [:]
+    private var seq: UInt64 = 0
+    private var page = 1
+    /// The next track step lands, but Logic sends its echo only later (on the next pause).
+    var lateTrackSteps = 0
+    private var latePushAt: Date?
+    func setLateTrackSteps(_ count: Int) { lateTrackSteps = count }
+
+    init(tracks: [String], selected: Int, inserts: [[String]], silent: Set<String> = []) {
+        self.tracks = tracks
+        self.selected = selected
+        self.inserts = inserts.map { $0 + Array(repeating: "", count: 12 - $0.count) }
+        self.silent = silent
+    }
+
+    func headerNames() -> [Int: String] { Dictionary(uniqueKeysWithValues: tracks.enumerated().map { ($0, $1) }) }
+    func selectedTrack() -> Int { selected }
+
+    private func emit(_ address: String, _ arguments: [OSCArgument]) {
+        guard !silent.contains(address), lastSent[address] != arguments else { return }
+        lastSent[address] = arguments
+        seq += 1
+        cache[address] = OSCEcho(sequence: seq, arguments: arguments)
+    }
+
+    private func push() {
+        switch page {
+        case 3:
+            emit("/3/trackname", [.string(tracks[selected])])
+            emit("/3/track#", [.string(String(selected + 1))])
+            for slot in 0..<12 { emit("/3/insertname\(slot + 1)", [.string(inserts[selected][slot])]) }
+        case 4:
+            emit("/4/trackname", [.string(tracks[selected])])
+            emit("/4/track#", [.string(String(selected + 1))])
+            for (index, row) in OSCChannel.channelEQStateAddresses.enumerated() {
+                emit(row.control, [.float(Float(index) / 32)])
+                emit(row.display, [.string(String(100 + index + selected))])
+            }
+        default: break
+        }
+    }
+
+    func start() async throws {}
+    func stop() async {}
+    func isConnected() async -> Bool { true }
+    func sequence() async -> UInt64 { seq }
+    func latest(_ address: String) async -> OSCEcho? { cache[address] }
+    func pause(milliseconds: Int) async {
+        if let due = latePushAt, Date() >= due { latePushAt = nil; push() }
+        await Task.yield()
+    }
+
+    func send(_ address: String, _ arguments: [OSCArgument]) async -> Bool {
+        switch address {
+        case "/3", "/4": page = Int(address.dropFirst()) ?? page
+        case "/3/track+": selected = min(tracks.count - 1, selected + 1)
+        case "/3/track-": selected = max(0, selected - 1)
+        default: break
+        }
+        if address.hasPrefix("/3/track"), lateTrackSteps > 0 {
+            lateTrackSteps -= 1
+            // Later than the whole step window (4 × 150 ms echo timeout + latency bound).
+            latePushAt = Date().addingTimeInterval(1.2)
+            return true
+        }
+        push()
+        return true
+    }
+}
+
+private let mapProjectPath = "/tmp/issue1906-osc-map.logicx"
+
+private func mapChannel(_ link: any OSCSurfaceLink, headers: @escaping @Sendable () async -> [Int: String]?,
+                        logic: (count: Int, version: String?) = (1, "13.0"),
+                        frontDocument: String? = mapProjectPath, echoTimeoutMs: Int = 150,
+                        selectedTracks: (@Sendable () async -> [Int]?)? = nil) -> OSCChannel {
+    OSCChannel(link: link, host: OSCChannel.Host(
+        enabled: { true },
+        trackNames: headers,
+        boundStrip: { nil },
+        frontDocumentPath: { frontDocument },
+        enable: {},
+        pageSettleMs: 20,
+        echoTimeoutMs: echoTimeoutMs,
+        quietMs: 40,
+        parameterSpec: { pluginID, key in
+            pluginID == "logic.stock.effect.compressor" && key == "threshold"
+                ? .init(displayName: "Threshold", unit: "%", tolerance: 1) : nil
+        },
+        logicInstances: { logic },
+        selectedTracks: selectedTracks,
+        arrangeSelectionSettleMs: 600
+    ))
+}
+
+/// Arrange headers that replay the surface's selection history late, one step per two reads
+/// (LB-44). `coalesce`: jump straight to the last step; `stuck`: never move off `stuck`.
+private actor ReplayArrange {
+    enum Mode { case replay, coalesce, stuck(Int) }
+    private let fake: DelayedLogicSurface
+    private let mode: Mode
+    private var reads = 0
+    init(_ fake: DelayedLogicSurface, _ mode: Mode) { self.fake = fake; self.mode = mode }
+    func read() async -> [Int]? {
+        reads += 1
+        let history = await fake.selectionHistory
+        switch mode {
+        case .replay: return [history[min(history.count - 1, reads / 2)]]
+        case .coalesce: return [reads < 6 ? history[0] : history[history.count - 1]]
+        case .stuck(let track): return [track]
+        }
+    }
+}
+
+
+
+private func paramRequest(plugin: String = "Compressor", param: String, value: Double? = nil,
+                          unit: String? = OSCChannel.controlUnit, insert: Int = 0) -> [String: String] {
+    var params = ["track": "0", "insert": String(insert), "plugin": plugin, "param": param,
+                  "mode": "duplicate_applyback", "project_expected_path": mapProjectPath]
+    if let value { params["value"] = String(value) }
+    if let unit { params["unit"] = unit }
+    return params
+}
+
+private func body(_ result: ChannelResult) -> [String: Any] {
+    (try? JSONSerialization.jsonObject(with: Data(result.message.utf8))) as? [String: Any] ?? [:]
+}
+
+@Suite("#1906 WP2 — OSC parameter index map, echo reads and plans")
+struct Issue1906OSCParameterMapTests {
+    // MARK: Index map and identity fixtures
+
+    @Test("the index map finds a name on its page, reports duplicates and unknown names")
+    func indexMapLookup() {
+        var map = PluginParamIndexMap(pluginName: "*Compressor")
+        map.record(page: 1, names: [1: "Attack", 2: "Threshold", 3: " "])
+        map.record(page: 2, names: [1: "Ratio", 2: "Make Up"])
+        #expect(map.pluginName == "Compressor")
+        #expect(map.pageCount == 2)
+        #expect(map.parameterNames == ["Attack", "Threshold", "Ratio", "Make Up"])
+        #expect(map.lookup(["threshold"]) == .found(.init(page: 1, slot: 2)))
+        #expect(map.lookup(["MAKEUP"]) == .found(.init(page: 2, slot: 2)))
+        #expect(map.lookup(["Knee"]) == .unknown)
+        map.record(page: 3, names: [5: "Ratio"])
+        #expect(map.lookup(["Ratio"]) == .ambiguous([.init(page: 2, slot: 1), .init(page: 3, slot: 5)]))
+        let korean = PluginParamIndexMap(pluginName: "Compressor", pages: [1: [1: "어택", 2: "스레숄드"]])
+        #expect(korean.lookup(["스레숄드"]) == .found(.init(page: 1, slot: 2)))
+    }
+
+    @Test("Logic's clamped last page shows a parameter twice: one parameter, not ambiguous (LB-43)")
+    func clampedLastPageIsOneParameter() {
+        // Compressor on Logic 13, read live (live1906/p2 osctee16.bin): page 2 is parameters 5…20.
+        let page1 = ["CirctTyp", "Thrs", "Ratio", "Attack", "Release", "Auto Rel", "Make Up", "AutoGain",
+                     "Knee", "Peak/RMS", "LimitrOn", "LimtThrs", "Distrton", "Mix", "SiChDetc", "State"]
+        let page2 = Array(page1[4...]) + ["Mode", "Freq", "Q", "Gain"]
+        func slots(_ names: [String]) -> [Int: String] {
+            Dictionary(uniqueKeysWithValues: names.enumerated().map { ($0.offset + 1, $0.element) })
+        }
+        var map = PluginParamIndexMap(pluginName: "Compressor (s/s)")
+        map.record(page: 1, names: slots(page1))
+        map.record(page: 2, names: slots(page2))
+        #expect(map.lookup(["Knee"]) == .found(.init(page: 1, slot: 9)))
+        #expect(map.lookup(["Freq"]) == .found(.init(page: 2, slot: 14)))
+        #expect(map.parameterIndex(of: .init(page: 2, slot: 5)) == 9)
+        #expect(map.parameterNames == page1 + ["Mode", "Freq", "Q", "Gain"])
+        // A page that does not repeat the previous one in order stays distinct parameters.
+        var other = PluginParamIndexMap(pluginName: "X")
+        other.record(page: 1, names: slots(page1))
+        other.record(page: 2, names: slots(page2.reversed()))
+        if case .ambiguous = other.lookup(["Knee"]) {} else { Issue.record("distinct pages must stay ambiguous") }
+    }
+
+    @Test("plug-in identity: Linear Phase EQ is never Channel EQ; a bypassed name still matches")
+    func pluginIdentity() throws {
+        let channelEQ = try #require(OSCPluginTarget(requested: "Channel EQ"))
+        #expect(channelEQ.matches(surfaceName: "Channel EQ"))
+        #expect(channelEQ.matches(surfaceName: "*Channel EQ"))
+        #expect(!channelEQ.matches(surfaceName: "Linear Phase EQ"))
+        let linear = try #require(OSCPluginTarget(requested: "Linear Phase EQ"))
+        #expect(linear.pluginID == nil)
+        #expect(linear.matches(surfaceName: "Linear Phase EQ"))
+        #expect(!linear.matches(surfaceName: "Channel EQ"))
+        #expect(OSCPluginTarget(requested: "  ") == nil)
+        for name in ["Sampler", "ChromaVerb", "logic.stock.effect.chromaverb"] {
+            #expect(PluginParamIndexMaps.pageAccessUnverified(try #require(OSCPluginTarget(requested: name))), "\(name)")
+        }
+        #expect(!PluginParamIndexMaps.pageAccessUnverified(channelEQ))
+    }
+
+    @Test("OSC wire fixtures: a parameter write and a parameter name decode byte for byte")
+    func wireFixtures() throws {
+        let write = OSCCodec.encode(OSCMessage(address: "/3/par2", arguments: [.float(0.25)]))
+        #expect(Array(write) == Array("/3/par2\0".utf8) + Array(",f\0\0".utf8) + [0x3E, 0x80, 0x00, 0x00])
+        let name = Data("/3/parname1\0".utf8) + Data(",s\0\0".utf8) + Data("Threshold\0\0\0".utf8)
+        #expect(try OSCCodec.decode(name) == [OSCMessage(address: "/3/parname1", arguments: [.string("Threshold")])])
+        let page = OSCCodec.encode(OSCMessage(address: "/3/page#", arguments: [.string("2")]))
+        #expect(try OSCCodec.decode(page).first?.arguments.first?.text == "2")
+    }
+
+    @Test("every Channel EQ band and parameter with a display unit has a page-4 address")
+    func everyEQBandHasAnAddress() {
+        let rows = OSCChannel.channelEQStateAddresses
+        // 8 frequencies, 8 Qs and the six gain bands; the cut bands' order has no display unit.
+        #expect(rows.count == 22)
+        #expect(Set(rows.map(\.control)).count == rows.count)
+        #expect(Set(rows.map(\.display)).count == rows.count)
+        for entry in ChannelEQBandCatalog.parameters where entry.displayUnit != nil {
+            #expect(OSCChannel.eqAddresses(band: entry.bandName, parameter: entry.parameterName) != nil, "\(entry.displayName)")
+        }
+    }
+
+    // MARK: Echo cache staleness
+
+    @Test("an echo counts when pushed, de-duplicated on a pushed page or within the bound; else stale or absent")
+    func echoStaleness() {
+        let now = Date()
+        let old = OSCEcho(sequence: 3, arguments: [.float(0.5)], receivedAt: now.addingTimeInterval(-10))
+        let recent = OSCEcho(sequence: 3, arguments: [.float(0.5)], receivedAt: now.addingTimeInterval(-1))
+        #expect(OSCChannel.classify(nil, since: 0, pagePushed: true, maxAgeMs: 5_000, now: now) == .noEcho)
+        #expect(OSCChannel.classify(old, since: 2, pagePushed: false, maxAgeMs: 5_000, now: now) == .value(old, .pushed))
+        #expect(OSCChannel.classify(old, since: 5, pagePushed: true, maxAgeMs: 5_000, now: now) == .value(old, .deduplicatedUnchanged))
+        #expect(OSCChannel.classify(recent, since: 5, pagePushed: false, maxAgeMs: 5_000, now: now) == .value(recent, .cached))
+        #expect(OSCChannel.classify(old, since: 5, pagePushed: false, maxAgeMs: 5_000, now: now) == .stale(ageMs: 10_000))
+    }
+
+    // MARK: set / get beyond the catalog
+
+    @Test("a parameter outside the catalog on page 2 is written from Logic's echo and the map is learned")
+    func writeAnyParameter() async throws {
+        let fake = DelayedLogicSurface(tracks: ["Bass"], selected: 0, inserts: [["Compressor"]],
+                                       parameterPages: [["Attack", "Threshold"], ["Ratio", "Knee"]])
+        let channel = mapChannel(fake, headers: { await fake.headerNames() })
+        let result = await channel.execute(operation: "plugin.set_param_verified", params: paramRequest(param: "Knee", value: 0.3))
+        #expect(result.isSuccess, "\(result.message)")
+        let json = body(result)
+        #expect(json["state"] as? String == "A")
+        #expect(json["verify_source"] as? String == "osc_echo")
+        let identity = try #require(json["target_identity"] as? [String: Any])
+        #expect(identity["surface_parameter_page"] as? Int == 2)
+        #expect(identity["surface_parameter_slot"] as? Int == 2)
+        let knee = try #require(await fake.parameter("Knee"))
+        #expect(abs(knee - 0.3) < 0.005)
+        #expect(await fake.parameter("Ratio") == nil)
+        let map = try #require(await channel.learnedMap("Compressor"))
+        #expect(map.lookup(["Attack"]) == .found(.init(page: 1, slot: 1)))
+        #expect(map.lookup(["Knee"]) == .found(.init(page: 2, slot: 2)))
+    }
+
+    @Test("a non-catalog plug-in (Linear Phase EQ) is addressed by its surface name")
+    func nonCatalogPlugin() async {
+        let fake = DelayedLogicSurface(tracks: ["Bass"], selected: 0, inserts: [["Linear Phase EQ"]],
+                                       parameterPages: [["Low Cut", "Gain"]])
+        let result = await mapChannel(fake, headers: { await fake.headerNames() })
+            .execute(operation: "plugin.set_param_verified", params: paramRequest(plugin: "Linear Phase EQ", param: "Gain", value: 0.7, unit: nil))
+        #expect(result.isSuccess, "\(result.message)")
+        #expect(abs((await fake.parameter("Gain") ?? 0) - 0.7) < 0.005)
+    }
+
+    @Test("Korean parameter names are matched as Logic shows them")
+    func koreanNames() async {
+        let fake = DelayedLogicSurface(tracks: ["베이스"], selected: 0, inserts: [["Compressor"]],
+                                       parameterPages: [["어택", "스레숄드"]])
+        let result = await mapChannel(fake, headers: { await fake.headerNames() })
+            .execute(operation: "plugin.set_param_verified", params: paramRequest(param: "어택", value: 0.2))
+        #expect(result.isSuccess, "\(result.message)")
+        #expect(abs((await fake.parameter("어택") ?? 0) - 0.2) < 0.005)
+    }
+
+    @Test("a parameter on no OSC page is refused before any value is sent")
+    func parameterNotOnAnyPage() async {
+        let fake = DelayedLogicSurface(tracks: ["Bass"], selected: 0, inserts: [["Compressor"]],
+                                       parameterPages: [["Attack"], ["Ratio"]])
+        let result = await mapChannel(fake, headers: { await fake.headerNames() })
+            .execute(operation: "plugin.set_param_verified", params: paramRequest(param: "Sidechain Filter", value: 0.5))
+        #expect(body(result)["error"] as? String == "surface_not_applicable")
+        #expect(!HonestContract.isTerminalStateC(result.message))
+        #expect(await fake.sends("/3/par").isEmpty)
+        #expect(await fake.currentParameterPage() == 0, "the page walk was not walked back")
+    }
+
+    @Test("Sampler and ChromaVerb have no measured pages: refused with nothing sent", arguments: ["Sampler", "ChromaVerb"])
+    func unverifiedPlugins(_ plugin: String) async {
+        let fake = DelayedLogicSurface(tracks: ["Bass"], selected: 0, inserts: [[plugin]], parameterPages: [["Mix"]])
+        let result = await mapChannel(fake, headers: { await fake.headerNames() })
+            .execute(operation: "plugin.set_param_verified", params: paramRequest(plugin: plugin, param: "Mix", value: 0.5))
+        #expect(body(result)["error"] as? String == "surface_not_applicable")
+        #expect((body(result)["hint"] as? String ?? body(result)["message"] as? String ?? result.message).contains("unverified"))
+        #expect(await fake.sent.isEmpty)
+    }
+
+    @Test("a control value outside 0…1 is refused before anything is sent")
+    func controlRange() async {
+        let fake = DelayedLogicSurface(tracks: ["Bass"], selected: 0, inserts: [["Compressor"]], parameterPages: [["Knee"]])
+        let result = await mapChannel(fake, headers: { await fake.headerNames() })
+            .execute(operation: "plugin.set_param_verified", params: paramRequest(param: "Knee", value: 1.5))
+        #expect(body(result)["error"] as? String == "surface_not_applicable")
+        #expect(await fake.sent.isEmpty)
+    }
+
+    @Test("get_param reads the echoed value, names the bypassed insert and restores the page")
+    func readFromEcho() async throws {
+        let fake = DelayedLogicSurface(tracks: ["Bass"], selected: 0, inserts: [["Compressor"]],
+                                       parameterPages: [["Attack"], ["Ratio", "Knee"]])
+        _ = await fake.send("/3/insertbypass/12/1", [.float(1)]) // the insert is bypassed
+        await fake.pause(milliseconds: 30)
+        let result = await mapChannel(fake, headers: { await fake.headerNames() })
+            .execute(operation: "plugin.get_param_verified", params: paramRequest(param: "Knee"))
+        #expect(result.isSuccess, "\(result.message)")
+        let json = body(result)
+        #expect(json["operation"] as? String == "logic_plugins.get_param_verified")
+        #expect(json["parameter_read_status"] as? String == "read")
+        #expect(json["raw_unit"] as? String == OSCChannel.controlUnit)
+        #expect(abs((json["observed_raw"] as? Double ?? -1) - 0.5) < 0.005)
+        let flag1 = try #require(json["write_attempted"] as? Bool)
+        #expect(!flag1)
+        let flag2 = try #require(json["navigation_restored"] as? Bool)
+        #expect(flag2)
+        let identity = try #require(json["target_identity"] as? [String: Any])
+        let flag3 = try #require(identity["insert_bypassed"] as? Bool)
+        #expect(flag3)
+        #expect(await fake.currentParameterPage() == 0)
+        #expect(await fake.sends("/3/par").isEmpty, "a read wrote a value")
+    }
+
+    // MARK: Plans
+
+    @Test("plan: known names are diffed from the echo, unknown names reported, nothing written")
+    func planAgainstMap() async throws {
+        let fake = DelayedLogicSurface(tracks: ["Bass"], selected: 0, inserts: [["Compressor"]],
+                                       parameterPages: [["Attack", "Threshold"], ["Ratio", "Knee"]])
+        let changes = #"[{"param":"Ratio","value":0.5,"unit":"osc_control"},{"param":"Bogus","value":1,"unit":"osc_control"},{"param":"Attack","value":0.9,"unit":"osc_control"}]"#
+        var params = paramRequest(param: "-")
+        params["param"] = nil
+        params["unit"] = nil
+        params["changes"] = changes
+        let result = await mapChannel(fake, headers: { await fake.headerNames() })
+            .execute(operation: "plugin.plan_parameter_changes", params: params)
+        #expect(result.isSuccess, "\(result.message)")
+        let json = body(result)
+        #expect(json["state"] as? String == "B")
+        let flag4 = try #require(json["complete"] as? Bool)
+        #expect(!flag4)
+        let flag5 = try #require(json["application_authorized"] as? Bool)
+        #expect(!flag5)
+        let entries = try #require(json["entries"] as? [[String: Any]])
+        let status = Dictionary(uniqueKeysWithValues: entries.map { ($0["param"] as? String ?? "", $0["status"] as? String ?? "") })
+        #expect(status == ["Ratio": "unchanged", "Bogus": "unknown_parameter", "Attack": "change"])
+        #expect(json["index_map_parameters"] as? [String] == ["Attack", "Threshold", "Ratio", "Knee"])
+        #expect(await fake.sends("/3/par").isEmpty)
+        #expect(await fake.currentParameterPage() == 0)
+    }
+
+    // MARK: Channel EQ state
+
+    @Test("Channel EQ state reads all 22 controls from the echo")
+    func channelEQState() async throws {
+        let fake = ChannelEQSurface(tracks: ["Drums", "Bass"], selected: 0, inserts: [["Gain"], ["Channel EQ"]])
+        let result = await mapChannel(fake, headers: { await fake.headerNames() }).execute(
+            operation: "plugin.get_channel_eq_state_verified",
+            params: ["track": "1", "insert": "0", "plugin": "Channel EQ", "project_expected_path": mapProjectPath])
+        #expect(result.isSuccess, "\(result.message)")
+        let bands = try #require(body(result)["bands"] as? [[String: Any]])
+        #expect(bands.count == 22)
+        #expect(await fake.selectedTrack() == 0, "the selection was not walked back")
+    }
+
+    @Test("a track step Logic answers late is walked back by position, not left selected")
+    func lateTrackStepIsWalkedBack() async throws {
+        let fake = ChannelEQSurface(tracks: ["Drums", "Bass", "Keys"], selected: 0, inserts: [["Gain"], ["Channel EQ"], []])
+        await fake.setLateTrackSteps(1)
+        let result = await mapChannel(fake, headers: { await fake.headerNames() }).execute(
+            operation: "plugin.get_channel_eq_state_verified",
+            params: ["track": "1", "insert": "0", "plugin": "Channel EQ", "project_expected_path": mapProjectPath])
+        #expect(!result.isSuccess, "\(result.message)")
+        #expect(await fake.selectedTrack() == 0, "the late step left another track selected")
+    }
+
+    @Test("a read reports navigation restored only once the Arrange headers show the start selection (LB-44)")
+    func restoreWaitsForArrangeSelection() async throws {
+        let cases: [(mode: ReplayArrange.Mode, restored: Bool)] = [(.replay, true), (.coalesce, false), (.stuck(0), false)]
+        for (mode, settles) in cases {
+            let fake = DelayedLogicSurface(tracks: ["Drums", "Bass"], selected: 1, inserts: [["Compressor"], []],
+                                           parameterPages: [["Knee"]])
+            let arrange = ReplayArrange(fake, mode)
+            let result = await mapChannel(fake, headers: { await fake.headerNames() },
+                                          selectedTracks: { await arrange.read() })
+                .execute(operation: "plugin.get_param_verified", params: paramRequest(param: "Knee"))
+            let json = body(result)
+            #expect(await fake.selectedTrack() == 1, "the surface did not walk back")
+            #expect(await fake.selectionHistory.count >= 3, "the read did not step the surface away and back")
+            let restored = try #require(json["navigation_restored"] as? Bool, "\(result.message)")
+            #expect(restored == settles, "\(mode): \(result.message)")
+            #expect(result.isSuccess == settles)
+        }
+    }
+
+    @Test("Channel EQ state with an address Logic never sent is an honest refusal")
+    func channelEQStateNoEcho() async throws {
+        let fake = ChannelEQSurface(tracks: ["Bass"], selected: 0, inserts: [["Channel EQ"]], silent: ["/4/hislvgainval"])
+        let result = await mapChannel(fake, headers: { await fake.headerNames() }).execute(
+            operation: "plugin.get_channel_eq_state_verified",
+            params: ["track": "0", "insert": "0", "plugin": "Channel EQ", "project_expected_path": mapProjectPath])
+        let json = body(result)
+        #expect(!result.isSuccess)
+        #expect(json["osc_read_status"] as? String == "no_echo")
+        let flag6 = try #require(json["write_attempted"] as? Bool)
+        #expect(!flag6)
+    }
+
+    @Test("Channel EQ state and band writes refuse a Linear Phase EQ insert")
+    func linearPhaseIsNotChannelEQ() async {
+        let fake = ChannelEQSurface(tracks: ["Bass"], selected: 0, inserts: [["Linear Phase EQ"]])
+        let channel = mapChannel(fake, headers: { await fake.headerNames() })
+        let state = await channel.execute(operation: "plugin.get_channel_eq_state_verified",
+            params: ["track": "0", "insert": "0", "plugin": "Channel EQ", "project_expected_path": mapProjectPath])
+        let write = await channel.execute(operation: "plugin.set_eq_band_verified", params: [
+            "track": "0", "insert": "0", "band": "Peak 1", "parameter": "Frequency", "value": "250", "unit": "Hz",
+            "mode": "duplicate_applyback", "project_expected_path": mapProjectPath])
+        #expect(body(state)["error"] as? String == "surface_not_applicable")
+        #expect(body(write)["error"] as? String == "surface_not_applicable")
+    }
+
+    // MARK: Host edge cases
+
+    @Test("no Logic, two Logics, Logic 12, an untitled or another project: refused before anything is sent", arguments: [
+        ("Logic not running", 0, "13.0", mapProjectPath as String?),
+        ("two Logic processes", 2, "13.0", mapProjectPath),
+        ("Logic 12.3", 1, "12.3", mapProjectPath),
+        ("unknown version", 1, nil, mapProjectPath),
+        ("untitled project", 1, "13.1", nil),
+        ("another project in front", 1, "13.1", "/tmp/other.logicx"),
+    ] as [(String, Int, String?, String?)])
+    func hostGates(_ name: String, _ count: Int, _ version: String?, _ document: String?) async throws {
+        for operation in ["plugin.set_param_verified", "plugin.get_param_verified", "plugin.plan_parameter_changes",
+                          "plugin.get_channel_eq_state_verified"] {
+            let fake = DelayedLogicSurface(tracks: ["Bass"], selected: 0, inserts: [["Channel EQ"]], parameterPages: [["Gain"]])
+            var params = paramRequest(plugin: "Channel EQ", param: "Gain", value: 0.5)
+            params["changes"] = #"[{"param":"Gain","value":0.5,"unit":"osc_control"}]"#
+            let result = await mapChannel(fake, headers: { await fake.headerNames() },
+                                          logic: (count, version), frontDocument: document).execute(operation: operation, params: params)
+            let json = body(result)
+            #expect(json["error"] as? String == "surface_not_applicable", "\(name) \(operation)")
+            let flag7 = try #require(json["success"] as? Bool)
+            #expect(!flag7, "\(name) \(operation)")
+            #expect(json["state"] as? String == "C", "\(name) \(operation)")
+            #expect(await fake.sent.isEmpty, "\(name) \(operation)")
+        }
+    }
+
+    @Test("Logic 13.x passes the version gate; other majors do not")
+    func versionGate() {
+        #expect(OSCChannel.supportsLogicVersion("13.0"))
+        #expect(OSCChannel.supportsLogicVersion("13.1.2"))
+        #expect(!OSCChannel.supportsLogicVersion("12.3.1"))
+        #expect(!OSCChannel.supportsLogicVersion("130.0"))
+        #expect(!OSCChannel.supportsLogicVersion(nil))
+    }
+
+    @Test("bypass reaches every insert slot through its own address", arguments: Array(0..<12))
+    func bypassEverySlot(_ slot: Int) async {
+        let names = (0..<12).map { "Gain \($0)" }
+        let fake = DelayedLogicSurface(tracks: ["Bass"], selected: 0, inserts: [names])
+        let strip = (name: "Bass", inserts: Dictionary(uniqueKeysWithValues: names.enumerated().map { ($0, $1) }))
+        let result = await raceChannel(fake, strip: strip, echoTimeoutMs: 150)
+            .execute(operation: "plugin.set_bypass_verified", params: ["slot": String(slot), "bypassed": "true"])
+        #expect(result.isSuccess, "slot \(slot): \(result.message)")
+        #expect(await fake.isBypassed(track: 0, slot: slot))
+        #expect(await fake.sends("/3/insertbypass/") == [OSCChannel.insertBypassAddress(slot: slot)])
+    }
+
+    @Test("a stepped parameter that snaps away from the request is a readback mismatch and the start value is put back")
+    func steppedParameterMismatch() async throws {
+        let fake = DelayedLogicSurface(tracks: ["Bass"], selected: 0, inserts: [["Compressor"]], parameterPages: [["Knee"]])
+        await fake.setStepped("Knee", step: 0.25)
+        let result = await mapChannel(fake, headers: { await fake.headerNames() })
+            .execute(operation: "plugin.set_param_verified", params: paramRequest(param: "Knee", value: 0.7))
+        #expect(!result.isSuccess)
+        let json = body(result)
+        #expect(json["error"] as? String == "readback_mismatch", "\(result.message)")
+        let flag8 = try #require(json["write_attempted"] as? Bool)
+        #expect(flag8)
+        let flag9 = try #require(json["restored"] as? Bool)
+        #expect(flag9)
+        #expect(abs((await fake.parameter("Knee") ?? 0) - 0.5) < 0.005, "the start value was restored")
+    }
+
+    @Test("a bypass press Logic ignores is a readback mismatch, not success")
+    func ignoredBypassMismatch() async throws {
+        let fake = DelayedLogicSurface(tracks: ["Bass"], selected: 0, inserts: [["Gain"]])
+        await fake.setStuckBypass(0)
+        let result = await raceChannel(fake, strip: (name: "Bass", inserts: [0: "Gain"]), echoTimeoutMs: 150)
+            .execute(operation: "plugin.set_bypass_verified", params: ["slot": "0", "bypassed": "true"])
+        #expect(!result.isSuccess)
+        let json = body(result)
+        #expect(["readback_mismatch", "readback_unavailable"].contains(json["error"] as? String ?? ""), "\(result.message)")
+        let flag10 = try #require(json["success"] as? Bool)
+        #expect(!flag10)
+        #expect(await !fake.isBypassed(track: 0, slot: 0))
+    }
+
+    @Test("bypass is refused while Logic is not running")
+    func bypassNeedsLogic() async {
+        let fake = DelayedLogicSurface(tracks: ["Bass"], selected: 0, inserts: [["Gain"]])
+        let result = await mapChannel(fake, headers: { await fake.headerNames() }, logic: (0, nil))
+            .execute(operation: "plugin.set_bypass_verified", params: ["slot": "0", "bypassed": "true"])
+        #expect(body(result)["error"] as? String == "surface_not_applicable")
+        #expect(await fake.sent.isEmpty)
+    }
+}
+
+@Suite("#1906 follow-up — blocking work stays off the cooperative pool")
+struct Issue1906BlockingWorkTests {
+    @Test("blocking work runs on the dedicated queue")
+    func runsOnDedicatedQueue() async {
+        let label = await BlockingWork.run { BlockingWork.currentQueueLabel() }
+        #expect(label == "logic-pro-mcp.blocking-process")
+    }
+
+    @Test("many blocked waits do not hold up other async work")
+    func blockedWaitsDoNotStallThePool() async {
+        let blockers = (0..<32).map { _ in Task { await BlockingWork.run { Thread.sleep(forTimeInterval: 0.5); return true } } }
+        let started = Date()
+        let other = await Task { 1 + 1 }.value
+        #expect(other == 2)
+        #expect(Date().timeIntervalSince(started) < 0.4, "async work waited behind blocked threads")
+        for blocker in blockers { _ = await blocker.value }
+    }
+
+    @Test("AppleScript with no Logic answers without spawning anything")
+    func appleScriptWithoutLogic() async {
+        let result = await AppleScriptChannel.executeAppleScript("return 1", logicPresent: { false })
+        #expect(!result.isSuccess)
+    }
+}
+
+/// #1906 live 12-20: get_param_verified fell back from OSC with "the track, insert, plug-in focus or
+/// parameter slot could not be proved", which hid the step. The refusal names it, and for the slot
+/// search lists every page read with the names Logic sent for it and why the search stopped.
+@Suite("#1906 live — OSC parameter refusals name their step")
+struct Issue1906OSCLocateStepTests {
+    @Test("a name on no page is refused at parameter_slot with the pages that were read")
+    func slotSearchListsPages() async throws {
+        let fake = DelayedLogicSurface(tracks: ["Bass"], selected: 0, inserts: [["Compressor"]],
+                                       parameterPages: [["Attack", "Threshold"], ["Ratio"]])
+        let result = await mapChannel(fake, headers: { await fake.headerNames() })
+            .execute(operation: "plugin.get_param_verified", params: paramRequest(param: "Knee"))
+        let json = body(result)
+        #expect(json["error"] as? String == "surface_not_applicable")
+        #expect(json["osc_locate_step"] as? String == "parameter_slot")
+        #expect((json["hint"] as? String ?? "").hasPrefix("parameter_slot:"))
+        let pages = try #require(json["osc_parameter_pages"] as? [[String: Any]])
+        #expect(pages.compactMap { $0["fresh_names"] as? [String] } == [["Attack", "Threshold"], ["Ratio"]])
+        #expect((json["osc_slot_search_stop"] as? String ?? "").contains("page+"))
+        let restored = try #require(json["navigation_restored"] as? Bool)
+        #expect(restored)
+    }
+
+    @Test("an insert that is not the plug-in is refused at insert_identity")
+    func insertStepIsNamed() async {
+        let fake = DelayedLogicSurface(tracks: ["Bass"], selected: 0, inserts: [["Channel EQ"]],
+                                       parameterPages: [["Knee"]])
+        let json = body(await mapChannel(fake, headers: { await fake.headerNames() })
+            .execute(operation: "plugin.get_param_verified", params: paramRequest(param: "Knee")))
+        #expect(json["osc_locate_step"] as? String == "insert_identity")
+        #expect((json["hint"] as? String ?? "").hasPrefix("insert_identity:"))
+    }
+}
