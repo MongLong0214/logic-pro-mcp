@@ -624,6 +624,10 @@ enum ControlSurfaceSetup {
                     item, kAXTitleAttribute, runtime: runtime.ax)
                 guard case .success(let text) = title else { return nil }
                 if label.matches(text) {
+                    // Logic 13 (fr-FR, 2026-12-19): a pressed window-menu button publishes its
+                    // AXMenu twice, as the button's child and as the button group's child, so the
+                    // census reaches the SAME item by two paths. That alias is not ambiguity.
+                    if let candidate, CFEqual(candidate, item) { continue }
                     guard candidate == nil else { return nil }
                     candidate = item
                 }
