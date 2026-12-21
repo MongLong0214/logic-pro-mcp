@@ -664,9 +664,22 @@ actor MCUChannel: Channel {
 
     /// Send bytes. For operations that need verification, caller checks StateCache after a short delay.
     /// This avoids actor deadlock from continuation-based verify-after-write.
-    private func sendCommand(_ bytes: [UInt8]) async {
-        guard OperationTraceContext.admitPhysicalEffect() else { return }
+    /// Sends one packet unless the request's admission refuses it (a single-step mutation past its
+    /// deadline). Returns whether it was sent; `write_attempted` follows this, never the attempt.
+    @discardableResult
+    private func sendCommand(_ bytes: [UInt8]) async -> Bool {
+        guard OperationTraceContext.admitPhysicalEffect() else { return false }
         await transport.send(bytes)
+        return true
+    }
+
+    /// The State C for a first packet the admission refused: nothing was sent.
+    private static func admissionRefusal(operation: String, track: Int) -> ChannelResult {
+        .error(HonestContract.encodeStateC(
+            error: .operationTimeout,
+            hint: "\(operation): the request's deadline passed before the first MCU packet; nothing was sent.",
+            extras: ["operation": operation, "channel": "MCU", "track": track,
+                     "write_attempted": false, "safe_to_retry": true]))
     }
 
     // MARK: - Diagnostic snapshot
@@ -763,7 +776,9 @@ actor MCUChannel: Channel {
             // is disconnected.
             let sendAt = Date()
             let bytes = MCUProtocol.encodeFader(track: strip, value: value)
-            await self.sendCommand(bytes)
+            guard await self.sendCommand(bytes) else {
+                return Self.admissionRefusal(operation: operation, track: track)
+            }
             // Poll the feedback parser's echo write into StateCache. Confirmed
             // fresh echo → State A. Timeout / stale-only → State B
             // `echo_timeout_<ms>ms`.
@@ -848,7 +863,9 @@ actor MCUChannel: Channel {
             let speed: UInt8 = max(1, min(15, UInt8(abs(value) * 15)))
             let direction: MCUProtocol.VPotDirection = value >= 0 ? .clockwise : .counterClockwise
             let bytes = MCUProtocol.encodeVPot(strip: strip, direction: direction, speed: speed)
-            await self.sendCommand(bytes)
+            guard await self.sendCommand(bytes) else {
+                return Self.admissionRefusal(operation: operation, track: track)
+            }
             // v3.1.3 (#1) — V-Pot LED-ring CC 0x30..0x37 echoes the absolute
             // pan position back from Logic. MCUFeedbackParser writes the
             // decoded pan into StateCache; pollPanEcho polls until a fresh
@@ -935,9 +952,14 @@ actor MCUChannel: Channel {
     /// bank-left walk and one bank-right, Logic auto-repeated both held bank buttons and redrew the
     /// LCD upper row between two windows every ~30 ms (443 SysEx frames in 3 s) from one TX triple
     /// per press; sending the release gave one redraw per press.
-    private func pressButton(_ function: MCUProtocol.ButtonFunction, strip: Int = 0) async {
+    /// One admission covers the press AND its release: a press without its release is a held
+    /// button (#862), so once the press is admitted the release always follows.
+    @discardableResult
+    private func pressButton(_ function: MCUProtocol.ButtonFunction, strip: Int = 0) async -> Bool {
+        guard OperationTraceContext.admitPhysicalEffect() else { return false }
         await transport.send(MCUProtocol.encodeButton(function, strip: strip, on: true))
         await transport.send(MCUProtocol.encodeButton(function, strip: strip, on: false))
+        return true
     }
 
     private func sendTransport(_ command: MCUProtocol.TransportCommand) async -> ChannelResult {
@@ -1269,7 +1291,9 @@ actor MCUChannel: Channel {
                     }
                 }
 
-                await self.pressButton(function, strip: strip)
+                guard await self.pressButton(function, strip: strip) else {
+                    return Self.admissionRefusal(operation: operation, track: track)
+                }
                 extras["write_attempted"] = true
                 var observed: Bool?
                 for attempt in 0..<Self.stripButtonReadbackPollBudget {
