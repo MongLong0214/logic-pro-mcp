@@ -176,10 +176,24 @@ enum QualificationUIInvariants {
 
     /// Absolute rules (no baseline needed) plus the delta against `before`. Every string starts
     /// with `ui_invariant:`.
+    /// How a window and the focus are matched between the baseline and the reading after.
+    enum WindowIdentity: Sendable {
+        /// By window-server number and AX element: the same window, not a look-alike.
+        case windowServer
+        /// By what the window shows (layer, title, frame) and the focus by role, subrole,
+        /// description and window title. Only for a recipe that verifiably closed and reopened
+        /// the same document, which gives back that document in a new window.
+        case document
+    }
+
     static func violations(
         before: QualificationUIObservation,
-        after: QualificationUIObservation
+        after: QualificationUIObservation,
+        identity: WindowIdentity = .windowServer
     ) -> [String] {
+        if identity == .document {
+            return documentViolations(before: before, after: after)
+        }
         var found: [String] = []
         for (number, facts) in after.menuLayerWindows.sorted(by: { $0.key < $1.key }) {
             found.append("ui_invariant: logic_menu_layer_101_open(window \(number), \(facts.summary))")
@@ -236,6 +250,69 @@ enum QualificationUIInvariants {
         return found
     }
 
+    /// `violations` with windows and focus matched by document identity. The absolute rules
+    /// (menu, modal, unreadable reads) are the same; a window counts as left open or closed only
+    /// when no window showing the same thing is on the other side.
+    private static func documentViolations(
+        before: QualificationUIObservation,
+        after: QualificationUIObservation
+    ) -> [String] {
+        func axKey(_ window: QualificationAXWindowFacts) -> String {
+            "\(window.title ?? "")|\(window.subrole ?? "")|\(window.frame.map { "\($0)" } ?? "-")"
+        }
+        func focusKey(_ focus: QualificationFocusIdentity?) -> String? {
+            focus.map { "\($0.role ?? "")|\($0.subrole ?? "")|\($0.description ?? "")|\($0.windowTitle ?? "")" }
+        }
+        /// Each `after` entry consumes one equal `before` entry; what is left on each side differs.
+        func unmatched<T>(_ left: [T], _ right: [T], key: (T) -> String) -> [T] {
+            var pool = right.map(key)
+            return left.filter { item in
+                if let index = pool.firstIndex(of: key(item)) { pool.remove(at: index); return false }
+                return true
+            }
+        }
+        // The window-server rules on unchanged numbers are the ordinary ones; the delta rules
+        // are replaced below, so strip both sides of anything the number delta would report.
+        let neutral = { (o: QualificationUIObservation) in
+            QualificationUIObservation(
+                menuLayerWindows: o.menuLayerWindows, modalLayerWindows: o.modalLayerWindows,
+                windows: [:], axWindows: [], axWindowsRead: o.axWindowsRead,
+                windowListRead: o.windowListRead, focus: nil, focusStatus: o.focusStatus,
+                unreadable: o.unreadable)
+        }
+        var found = violations(before: neutral(before), after: neutral(after))
+        for window in after.axWindows where window.modal == true {
+            found.append("ui_invariant: modal_present(AXModal window \"\(window.title ?? "")\")")
+        }
+        if before.windowListRead, after.windowListRead {
+            let left = after.windows.values.filter { !after.isReadHelpTagTwin($0) }.map(\.summary)
+            let right = before.windows.values.filter { !before.isReadHelpTagTwin($0) }.map(\.summary)
+            for summary in unmatched(left, right, key: { $0 }).sorted() {
+                found.append("ui_invariant: window_left_open(document window, \(summary))")
+            }
+            for summary in unmatched(right, left, key: { $0 }).sorted() {
+                found.append("ui_invariant: window_closed(document window, \(summary))")
+            }
+        }
+        if before.axWindowsRead, after.axWindowsRead {
+            let left = after.axWindows.filter { !$0.helpTag }
+            let right = before.axWindows.filter { !$0.helpTag }
+            for window in unmatched(left, right, key: axKey) {
+                found.append(
+                    "ui_invariant: window_left_open(AX \"\(window.title ?? "")\" subrole \(window.subrole ?? "-"))")
+            }
+            for window in unmatched(right, left, key: axKey) {
+                found.append(
+                    "ui_invariant: window_closed(AX \"\(window.title ?? "")\" subrole \(window.subrole ?? "-"))")
+            }
+        }
+        if after.focusStatus == 0, before.focusStatus == 0, focusKey(after.focus) != focusKey(before.focus) {
+            found.append(
+                "ui_invariant: focus_moved(\(before.focus?.summary ?? "none") -> \(after.focus?.summary ?? "none"))")
+        }
+        return found
+    }
+
     // MARK: baseline
 
     /// The baseline is read before anything is sent, so re-reading it cannot hide an effect of the
@@ -267,14 +344,15 @@ enum QualificationUIInvariants {
         observe: () -> QualificationUIObservation?,
         sleep: (TimeInterval) -> Void = { Thread.sleep(forTimeInterval: $0) },
         interval: TimeInterval = settleInterval,
-        limit: TimeInterval = settleLimit
+        limit: TimeInterval = settleLimit,
+        identity: WindowIdentity = .windowServer
     ) -> [String] {
         var waited: TimeInterval = 0
         while true {
             guard let after = observe() else {
                 return ["ui_invariant: observation_unavailable(Logic is not running or its windows cannot be read)"]
             }
-            let found = violations(before: before, after: after)
+            let found = violations(before: before, after: after, identity: identity)
             if found.isEmpty || waited >= limit { return found }
             sleep(interval)
             waited += interval

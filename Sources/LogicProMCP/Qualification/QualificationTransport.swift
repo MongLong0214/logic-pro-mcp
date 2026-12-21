@@ -1661,11 +1661,17 @@ struct QualificationTransport: Sendable {
     /// (`withPositionDisplay`). The live drive always sets it; a transport built without it leaves
     /// Logic's display alone.
     let positionDisplay: QualificationPositionDisplay?
+    /// Puts the keyboard back on the arrange view's track group after a recipe reopened the
+    /// fixture document (a reopened project's window takes focus on its track contents, not on
+    /// the track group the run started from). Answers nil once it is there, else why not. The
+    /// live drive always sets it; without it a reopening recipe cannot restore focus and fails.
+    let trackGroupFocuser: (@Sendable () -> String?)?
 
     init(
         uiObserver: @escaping @Sendable () -> QualificationUIObservation?,
         startingWindowFacts: (@Sendable () -> QualificationStartingWindowFacts)? = nil,
         positionDisplay: QualificationPositionDisplay? = nil,
+        trackGroupFocuser: (@Sendable () -> String?)? = nil,
         handshakeTimeout: TimeInterval = 45,
         requestTimeout: TimeInterval = 10,
         shutdownGrace: TimeInterval = 1,
@@ -1706,6 +1712,7 @@ struct QualificationTransport: Sendable {
         self.uiSettleSleep = uiSettleSleep
         self.startingWindowFacts = startingWindowFacts
         self.positionDisplay = positionDisplay
+        self.trackGroupFocuser = trackGroupFocuser
     }
 
     /// Environment the same-artifact qualification drives the server with.
@@ -2442,8 +2449,14 @@ struct QualificationTransport: Sendable {
                     guard let uiBefore else {
                         return "ui_invariant: \(spec.id.rawValue): baseline observation unavailable"
                     }
+                    // A recipe that closes and reopens the fixture (verified as the same file)
+                    // gives back the same document in a new window, so windows and focus are
+                    // compared by what they show, not by window-server number or AX element.
+                    let identity: QualificationUIInvariants.WindowIdentity =
+                        Self.documentReopeningOperations.contains(spec.id) && phaseBRecord != nil
+                        ? .document : .windowServer
                     let found = QualificationUIInvariants.settledViolations(
-                        before: uiBefore, observe: uiObserver, sleep: uiSettleSleep)
+                        before: uiBefore, observe: uiObserver, sleep: uiSettleSleep, identity: identity)
                     return found.isEmpty
                         ? nil
                         : "\(spec.id.rawValue): " + found.joined(separator: "; ")
@@ -4224,6 +4237,12 @@ struct QualificationTransport: Sendable {
         return path
     }
 
+    /// Operations whose Phase B recipe closes the fixture and reopens the same file. Their
+    /// UI invariant compares by document (`QualificationUIInvariants.WindowIdentity.document`);
+    /// the recipe itself verifies the reopened document is the fixture file and puts the keyboard
+    /// back on the track group.
+    static let documentReopeningOperations: Set<OperationID> = [.projectOfflineEdit]
+
     /// #1906 Phase B for `project.offline_edit`.
     ///
     /// The editor refuses while Logic holds any document, so the cycle closes the fixture (saving
@@ -4335,6 +4354,20 @@ struct QualificationTransport: Sendable {
         guard restored.tempo == preTempo, !fm.fileExists(atPath: work.path) else {
             throw QualificationTransportError.protocolViolation(
                 "phase_b.restore_readback: tempo is \(restored.tempo), expected \(preTempo)")
+        }
+        // The restore is the same document reopened: Logic's current document is the fixture file.
+        let reopened = try fixtureProjectFilePath(session, id: step(), phase: "phase_b.restore_document")
+        guard URL(fileURLWithPath: reopened).standardizedFileURL == URL(fileURLWithPath: fixture).standardizedFileURL else {
+            throw QualificationTransportError.protocolViolation(
+                "phase_b.restore_document: Logic reopened \(reopened), not the fixture \(fixture)")
+        }
+        // Reopening lands the keyboard on the track contents; the run started on the track group.
+        guard let trackGroupFocuser else {
+            throw QualificationTransportError.protocolViolation(
+                "phase_b.restore_focus: this transport cannot put the keyboard back on the track group")
+        }
+        if let reason = trackGroupFocuser() {
+            throw QualificationTransportError.protocolViolation("phase_b.restore_focus: \(reason)")
         }
         return (
             QualificationMutationRestoreRecord(

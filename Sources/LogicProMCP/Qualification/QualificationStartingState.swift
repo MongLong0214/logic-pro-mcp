@@ -160,6 +160,52 @@ enum QualificationStartingState {
             && AXLocalePolicy.arrangeWindowTitleSuffix.containsNormalized(focus.description)
     }
 
+    /// Puts the keyboard on the main window's track group (`isTrackGroup`) and reads it back.
+    /// Nil once the focused element reads as that group; otherwise the reason. Used only to give
+    /// back the canonical starting focus after a recipe reopened the fixture document.
+    @Sendable static func focusTrackGroup() -> String? {
+        guard let pid = LogicProTarget.runningApplication()?.processIdentifier else {
+            return "Logic application not found by the running-application lookup"
+        }
+        let app = AXUIElementCreateApplication(pid)
+        func attribute(_ element: AXUIElement, _ name: String) -> AnyObject? {
+            var value: AnyObject?
+            return AXUIElementCopyAttributeValue(element, name as CFString, &value) == .success ? value : nil
+        }
+        func string(_ element: AXUIElement, _ name: String) -> String? { attribute(element, name) as? String }
+        guard let raw = attribute(app, kAXMainWindowAttribute as String),
+              CFGetTypeID(raw) == AXUIElementGetTypeID() else { return "Logic has no main window" }
+        var queue: [AXUIElement] = [raw as! AXUIElement]
+        var groups: [AXUIElement] = []
+        var seen = 0
+        while !queue.isEmpty, seen < 20_000 {
+            let element = queue.removeFirst()
+            seen += 1
+            if string(element, kAXRoleAttribute as String) == (kAXGroupRole as String),
+               AXLocalePolicy.arrangeWindowTitleSuffix.containsNormalized(
+                   string(element, kAXDescriptionAttribute as String)) {
+                groups.append(element)
+            }
+            if let children = attribute(element, kAXChildrenAttribute as String) as? [AXUIElement] {
+                queue.append(contentsOf: children)
+            }
+        }
+        guard !groups.isEmpty else { return "no track group in the main window" }
+        // The innermost group is the arrange view's own; the outer ones share its label.
+        for group in groups.reversed() {
+            AXUIElementSetAttributeValue(group, kAXFocusedAttribute as CFString, kCFBooleanTrue)
+            for _ in 0..<8 {
+                usleep(100_000)
+                if let focused = attribute(app, kAXFocusedUIElementAttribute as String),
+                   CFGetTypeID(focused) == AXUIElementGetTypeID(),
+                   CFEqual(focused, group) {
+                    return nil
+                }
+            }
+        }
+        return "the keyboard did not land on any of \(groups.count) track groups"
+    }
+
     // MARK: production reader
 
     /// Logic's keyboard owner and main window. The window server is listed BEFORE the first AX
