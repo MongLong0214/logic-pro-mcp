@@ -204,7 +204,7 @@ private final class PanKnob: @unchecked Sendable {
                 step = min(max(step, -64), 63)
             }
             seen = sent.count
-            return Double(step) / 64
+            return AXValueExtractors.headerPanContract(raw: Double(step), range: .init(min: -64, max: 63))!
         }
     }
 }
@@ -232,7 +232,7 @@ private func panChannel(knob: PanKnob, ring: Double?) async -> MCUChannel {
     let obj = wp1Decode(result.message)
     #expect(result.isSuccess)
     #expect(try #require(obj["verified"] as? Bool))
-    #expect(MCUChannel.panStep(try #require(obj["observed"] as? Double)) == 32)
+    #expect(MCUChannel.panStep(try #require(obj["observed"] as? Double)) == MCUChannel.panStep(0.5))
     #expect(obj["verify_source"] as? String == "ax_readback")
     #expect((obj["vpot_sends"] as? Int ?? 0) >= 3)   // 15 + 15 + 2
     // The strip was bound by the Select probe before the first turn.
@@ -532,4 +532,20 @@ func wp1StripToggleReportsWhetherTheSelectionWasRestored(restored: Bool) throws 
     let observed = try #require(obj["observed"] as? Bool)
     #expect(observed)
     if !restored { #expect(obj["reason"] as? String == "selection_not_restored") }
+}
+
+/// Native #1972: restoring pan to Logic's centre (contract 1/127) from +7 stopped at +1, which the
+/// qualification re-read as 3/127, because the loop mapped the request with x64 instead of the contract.
+@Test func wp1PanRestoreToCentreLandsOnRawZero() async throws {
+    let transport = MockMCUTransport()
+    let knob = PanKnob(step: 7, transport: transport)
+    let before = await knob.read()
+    let channel = await panChannel(knob: knob, ring: before)
+    let result = await channel.execute(operation: "mixer.set_pan", params: ["index": "0", "pan": "\(1.0 / 127)"])
+    #expect(result.isSuccess)
+    let observed = try #require(wp1Decode(result.message)["observed"] as? Double)
+    #expect(abs(observed - 1.0 / 127) < 1e-12)
+    #expect(MCUChannel.panStep(3.0 / 127) == 1)
+    #expect(MCUChannel.panStep(1.0 / 127) == 0)
+    #expect(MCUChannel.panStep(1) == 63 && MCUChannel.panStep(-1) == -64)
 }
