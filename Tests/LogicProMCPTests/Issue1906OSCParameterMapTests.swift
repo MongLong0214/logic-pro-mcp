@@ -100,30 +100,9 @@ private func mapChannel(_ link: any OSCSurfaceLink, headers: @escaping @Sendable
                 ? .init(displayName: "Threshold", unit: "%", tolerance: 1) : nil
         },
         logicInstances: { logic },
-        selectedTracks: selectedTracks,
-        arrangeSelectionSettleMs: 600
+        selectedTracks: selectedTracks
     ))
 }
-
-/// Arrange headers that replay the surface's selection history late, one step per two reads
-/// (LB-44). `coalesce`: jump straight to the last step; `stuck`: never move off `stuck`.
-private actor ReplayArrange {
-    enum Mode { case replay, coalesce, stuck(Int) }
-    private let fake: DelayedLogicSurface
-    private let mode: Mode
-    private var reads = 0
-    init(_ fake: DelayedLogicSurface, _ mode: Mode) { self.fake = fake; self.mode = mode }
-    func read() async -> [Int]? {
-        reads += 1
-        let history = await fake.selectionHistory
-        switch mode {
-        case .replay: return [history[min(history.count - 1, reads / 2)]]
-        case .coalesce: return [reads < 6 ? history[0] : history[history.count - 1]]
-        case .stuck(let track): return [track]
-        }
-    }
-}
-
 
 
 private func paramRequest(plugin: String = "Compressor", param: String, value: Double? = nil,
@@ -388,22 +367,29 @@ struct Issue1906OSCParameterMapTests {
         #expect(await fake.selectedTrack() == 0, "the late step left another track selected")
     }
 
-    @Test("a read reports navigation restored only once the Arrange headers show the start selection (LB-44)")
-    func restoreWaitsForArrangeSelection() async throws {
-        let cases: [(mode: ReplayArrange.Mode, restored: Bool)] = [(.replay, true), (.coalesce, false), (.stuck(0), false)]
-        for (mode, settles) in cases {
-            let fake = DelayedLogicSurface(tracks: ["Drums", "Bass"], selected: 1, inserts: [["Compressor"], []],
+    @Test("a read that stepped the surface track never reports the Arrange selection restored (#1906 P2, LB-44a)")
+    func movedSurfaceIsUnverified() async throws {
+        // selected 1, target 0: the surface steps. selected 0: the target is already there.
+        for (selected, moves) in [(1, true), (0, false)] {
+            let fake = DelayedLogicSurface(tracks: ["Drums", "Bass"], selected: selected, inserts: [["Compressor"], []],
                                            parameterPages: [["Knee"]])
-            let arrange = ReplayArrange(fake, mode)
             let result = await mapChannel(fake, headers: { await fake.headerNames() },
-                                          selectedTracks: { await arrange.read() })
+                                          selectedTracks: { [selected] })
                 .execute(operation: "plugin.get_param_verified", params: paramRequest(param: "Knee"))
             let json = body(result)
-            #expect(await fake.selectedTrack() == 1, "the surface did not walk back")
-            #expect(await fake.selectionHistory.count >= 3, "the read did not step the surface away and back")
-            let restored = try #require(json["navigation_restored"] as? Bool, "\(result.message)")
-            #expect(restored == settles, "\(mode): \(result.message)")
-            #expect(result.isSuccess == settles)
+            let label = "selected \(selected): \(result.message)"
+            #expect(result.isSuccess, "\(label)")
+            #expect(await fake.selectedTrack() == selected, "the surface did not walk back")
+            if moves {
+                #expect(json["navigation_restored"] as? Bool == false, "\(label)")
+                #expect(json["state"] as? String == "B", "\(label)")
+                #expect(json["navigation_restore"] as? String == "unverified", "\(label)")
+                #expect(json["navigation_restore_reason"] as? String == OSCChannel.arrangeReplayReason, "\(label)")
+                #expect(json["arrange_selection_observed"] as? [Int] == [1], "\(label)")
+            } else {
+                #expect(json["navigation_restored"] as? Bool != false, "\(label)")
+                #expect(json["state"] as? String == "A", "\(label)")
+            }
         }
     }
 
