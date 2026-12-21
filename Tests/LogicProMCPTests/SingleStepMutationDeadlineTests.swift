@@ -96,10 +96,10 @@ struct SingleStepMutationDeadlineTests {
 
         let body = try #require(sharedJSONObject(sharedToolText(result)))
         #expect(body["error"] as? String == "operation_timeout")
-        #expect(body["write_attempted"] as? Bool == false)
-        #expect(body["effect_unknown"] as? Bool == false)
-        #expect(body["later_effects_refused"] as? Bool == true)
-        #expect(body["safe_to_retry"] as? Bool == true)
+        #expect(!(try #require(body["write_attempted"] as? Bool)))
+        #expect(!(try #require(body["effect_unknown"] as? Bool)))
+        #expect(try #require(body["later_effects_refused"] as? Bool))
+        #expect(try #require(body["safe_to_retry"] as? Bool))
         #expect(await Self.poll { gate.currentOperation() == nil })
         #expect(actions.count == 0)
     }
@@ -136,7 +136,7 @@ struct SingleStepMutationDeadlineTests {
 
         let body = try #require(sharedJSONObject(sharedToolText(result)))
         #expect(body["state"] as? String == "B")
-        #expect(body["late_effect_admitted"] as? Bool == false)
+        #expect(!(try #require(body["late_effect_admitted"] as? Bool)))
         #expect(actions.count == 1)
         #expect(gate.currentOperation() == nil)
     }
@@ -165,7 +165,7 @@ struct SingleStepMutationDeadlineTests {
         draining.release()
         let body = try #require(sharedJSONObject(sharedToolText(await task.value)))
         #expect(body["state"] as? String == "B")
-        #expect(body["late"] as? Bool == false)
+        #expect(!(try #require(body["late"] as? Bool)))
         #expect(packets.count == 1)
     }
 

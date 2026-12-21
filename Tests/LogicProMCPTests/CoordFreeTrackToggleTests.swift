@@ -2920,7 +2920,7 @@ extension CoordFreeTrackToggleTests {
         let obj = object(result.message)
         #expect(obj?["state"] as? String == "C")
         #expect(obj?["error"] as? String == "post_event_denied")
-        #expect(obj?["write_attempted"] as? Bool == false)
+        #expect(!(try #require(obj?["write_attempted"] as? Bool)))
         #expect(posted == 0)
     }
 
