@@ -59,7 +59,26 @@ actor DelayedLogicSurface: OSCSurfaceLink {
     func setDelays(_ value: Delays) { delays = value }
     /// Waits until Logic's datagram for `address` has landed (fixed sleeps race under load).
     func waitLanded(_ address: String) async {
-        for _ in 0..<2_000 where cache[address] == nil { try? await Task.sleep(nanoseconds: 1_000_000) }
+        for _ in 0..<2_000 where cache[address] == nil { advance(1) }
+    }
+
+    // Logic's delivery runs on a virtual clock that only the channel's own waits (`pause`, `echo`)
+    // move, so what has landed at each wait is the same on a loaded machine as on an idle one.
+    private var clock = 0
+    private var timerOrder = 0
+    private var timers: [(due: Int, order: Int, fire: () -> Void)] = []
+    private func after(_ ms: Int, _ fire: @escaping () -> Void) {
+        timerOrder += 1
+        timers.append((clock + ms, timerOrder, fire))
+    }
+    private func advance(_ ms: Int) {
+        let target = clock + ms
+        while let next = timers.filter({ $0.due <= target }).min(by: { ($0.due, $0.order) < ($1.due, $1.order) }) {
+            timers.removeAll { $0.order == next.order }
+            clock = max(clock, next.due)
+            next.fire()
+        }
+        clock = target
     }
     func setAutomation(_ norm: Double?) { automationNorm = norm }
     func headerNames() -> [Int: String] { Dictionary(uniqueKeysWithValues: tracks.enumerated().map { ($0, $1) }) }
@@ -75,10 +94,7 @@ actor DelayedLogicSurface: OSCSurfaceLink {
     private func schedule(_ address: String, _ arguments: [OSCArgument], after ms: Int) {
         guard lastSent[address] != arguments else { return }
         lastSent[address] = arguments
-        Task {
-            try? await Task.sleep(nanoseconds: UInt64(ms) * 1_000_000)
-            self.land(address, arguments)
-        }
+        after(ms) { self.land(address, arguments) }
     }
 
     private func land(_ address: String, _ arguments: [OSCArgument]) {
@@ -125,8 +141,10 @@ actor DelayedLogicSurface: OSCSurfaceLink {
     func isConnected() async -> Bool { true }
     func sequence() async -> UInt64 { seq }
     func latest(_ address: String) async -> OSCEcho? { cache[address] }
+    func milliseconds() async -> Int { clock }
     func pause(milliseconds: Int) async {
-        try? await Task.sleep(nanoseconds: UInt64(max(1, milliseconds)) * 1_000_000)
+        advance(max(1, milliseconds))
+        await Task.yield()
     }
 
     func send(_ address: String, _ arguments: [OSCArgument]) async -> Bool {
@@ -144,27 +162,18 @@ actor DelayedLogicSurface: OSCSurfaceLink {
         case "/4/lofrq":
             eqNorm[selected] = arguments.first?.number ?? eqNorm[selected]
             if let stale = staleDisplay {
-                Task {
-                    try? await Task.sleep(nanoseconds: 5_000_000)
-                    self.land("/4/lofrqval", [.string(stale)])
-                }
+                after(5) { self.land("/4/lofrqval", [.string(stale)]) }
             }
             if let automation = automationNorm {
                 let track = selected
-                Task {
-                    try? await Task.sleep(nanoseconds: 30_000_000)
-                    self.automate(track: track, norm: automation)
-                }
+                after(30) { self.automate(track: track, norm: automation) }
             }
         default:
             if address.hasPrefix("/3/insertbypass/"), let column = Int(address.split(separator: "/")[2]) {
                 bypassed[selected][12 - column].toggle()
                 if let (first, second, delay) = linkedSlots, first == 12 - column {
                     let track = selected
-                    Task {
-                        try? await Task.sleep(nanoseconds: UInt64(delay) * 1_000_000)
-                        self.toggleLinked(track: track, slot: second)
-                    }
+                    after(delay) { self.toggleLinked(track: track, slot: second) }
                 }
             } else if address.hasPrefix("/3/par"), let slot = Int(address.dropFirst("/3/par".count)) {
                 let names = parameterPages[parameterPage]
@@ -286,9 +295,9 @@ struct Issue1906OSCRaceTests {
                                        parameterPages: [["Attack", "Threshold"], ["Knee", "Ratio"]])
         let channel = raceChannel(fake)
         _ = await fake.send("/3", []) // Logic's last push: page 1 names
-        try? await Task.sleep(nanoseconds: 50_000_000)
+        await fake.pause(milliseconds: 50)
         _ = await fake.send("/3/page+", [.float(1)])
-        try? await Task.sleep(nanoseconds: 150_000_000)
+        await fake.pause(milliseconds: 150)
         await fake.setDelays(delays)
         let result = await channel.execute(operation: "plugin.set_param_verified", params: raceParamParams(value: 70))
         // Expected: the page-1 names that land inside the latency bound are the ones read.

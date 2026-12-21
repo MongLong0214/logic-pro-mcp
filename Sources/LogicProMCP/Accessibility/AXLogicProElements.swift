@@ -87,8 +87,8 @@ enum AXLogicProElements {
 
         static let livePostPopupMenuEscape: @Sendable () -> Void = {
             let source = CGEventSource(stateID: .hidSystemState)
-            let down = CGEvent(keyboardEventSource: source, virtualKey: 53, keyDown: true)
-            let up = CGEvent(keyboardEventSource: source, virtualKey: 53, keyDown: false)
+            let down = LayoutKeyResolver.keyEvent(source: source, usKeyCode: 53, keyDown: true)
+            let up = LayoutKeyResolver.keyEvent(source: source, usKeyCode: 53, keyDown: false)
             down?.post(tap: .cghidEventTap)
             up?.post(tap: .cghidEventTap)
         }
