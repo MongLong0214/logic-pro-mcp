@@ -71,6 +71,12 @@ actor CGEventChannel: Channel {
         /// post, and `postToPid` returns nothing to say so. The default is the permissive one, like
         /// the #440 defaults; `.production` asks the system.
         let canPostEvents: @Sendable () -> Bool
+        /// #1939: post one character as a Unicode scalar to Logic. nil posts a typed character as
+        /// its key (`postKeyEvent`); `.production` posts Unicode.
+        let postUnicodeCharacter: (@Sendable (Character, pid_t) -> Bool)?
+        /// #1939: the current keyboard layout a character key command is resolved against
+        /// (`LayoutKeyResolver`). The default is a U.S. layout; `.production` reads TIS.
+        let layoutKeys: LayoutKeyResolver
 
         /// The two #440 fields default to an already-frontmost Logic so existing
         /// callers that construct a Runtime for an unrelated reason keep
@@ -97,8 +103,12 @@ actor CGEventChannel: Channel {
             inputSourceSettleMicros: useconds_t = CGEventChannel.inputSourceSwitchSettleMicros,
             onScreenWindowList: @escaping @Sendable () -> [[String: Any]]? = { nil },
             focusedApplicationPID: @escaping @Sendable () -> pid_t? = { nil },
-            canPostEvents: @escaping @Sendable () -> Bool = { true }
+            canPostEvents: @escaping @Sendable () -> Bool = { true },
+            layoutKeys: LayoutKeyResolver = .us,
+            postUnicodeCharacter: (@Sendable (Character, pid_t) -> Bool)? = nil
         ) {
+            self.layoutKeys = layoutKeys
+            self.postUnicodeCharacter = postUnicodeCharacter
             self.isLogicProRunning = isLogicProRunning
             self.logicProPID = logicProPID
             self.postKeyEvent = postKeyEvent
@@ -134,7 +144,18 @@ actor CGEventChannel: Channel {
             layoutIsEnabled: { CGEventChannel.isEnabledInputSource(id: $0) },
             onScreenWindowList: AXLogicProElements.Runtime.liveOnScreenWindowList,
             focusedApplicationPID: { ProcessUtils.focusedApplicationPID() },
-            canPostEvents: { CGPreflightPostEventAccess() }
+            canPostEvents: { CGPreflightPostEventAccess() },
+            layoutKeys: .production,
+            postUnicodeCharacter: { character, pid in
+                guard let source = CGEventSource(stateID: .hidSystemState) else { return false }
+                let units = Array(String(character).utf16)
+                guard let down = LayoutKeyResolver.unicodeEvent(source: source, keyDown: true, units: units),
+                      let up = LayoutKeyResolver.unicodeEvent(source: source, keyDown: false, units: units)
+                else { return false }
+                down.postToPid(pid)
+                up.postToPid(pid)
+                return true
+            }
         )
     }
 
@@ -254,6 +275,15 @@ actor CGEventChannel: Channel {
     struct Shortcut: Sendable, Equatable {
         let keyCode: CGKeyCode
         let flags: CGEventFlags
+        /// #1939: a character typed into a dialog, posted as a Unicode scalar where the runtime can
+        /// (`Runtime.postUnicodeCharacter`), so no keyboard layout changes it. nil for key commands.
+        var text: Character? = nil
+
+        init(keyCode: CGKeyCode, flags: CGEventFlags, text: Character? = nil) {
+            self.keyCode = keyCode
+            self.flags = flags
+            self.text = text
+        }
 
         static func key(_ code: CGKeyCode) -> Shortcut {
             Shortcut(keyCode: code, flags: [])
@@ -291,14 +321,8 @@ actor CGEventChannel: Channel {
 
         /// The 26 letter keys (HIToolbox `kVK_ANSI_A` ... `kVK_ANSI_Z`) and the letter each types
         /// on a U.S. layout, which is the letter the key map means (#1039 review R1).
-        static let usLetters: [CGKeyCode: String] = ([
-            kVK_ANSI_A: "a", kVK_ANSI_B: "b", kVK_ANSI_C: "c", kVK_ANSI_D: "d", kVK_ANSI_E: "e",
-            kVK_ANSI_F: "f", kVK_ANSI_G: "g", kVK_ANSI_H: "h", kVK_ANSI_I: "i", kVK_ANSI_J: "j",
-            kVK_ANSI_K: "k", kVK_ANSI_L: "l", kVK_ANSI_M: "m", kVK_ANSI_N: "n", kVK_ANSI_O: "o",
-            kVK_ANSI_P: "p", kVK_ANSI_Q: "q", kVK_ANSI_R: "r", kVK_ANSI_S: "s", kVK_ANSI_T: "t",
-            kVK_ANSI_U: "u", kVK_ANSI_V: "v", kVK_ANSI_W: "w", kVK_ANSI_X: "x", kVK_ANSI_Y: "y",
-            kVK_ANSI_Z: "z",
-        ] as [Int: String]).reduce(into: [CGKeyCode: String]()) { $0[CGKeyCode($1.key)] = $1.value }
+        static let usLetters: [CGKeyCode: String] = LayoutKeyResolver.usCharacters
+            .filter { $0.value.isLetter }.mapValues { String($0) }
         static let letterKeyCodes = Set(usLetters.keys)
 
         /// A letter key with no Command, Control or Option: the key an input method turns into its
@@ -618,22 +642,13 @@ actor CGEventChannel: Channel {
 
     // MARK: - Event Posting
 
+    /// A character typed into the Go To Position dialog. It carries the character, which the
+    /// production runtime posts as Unicode (#1939: on AZERTY the U.S. digit keys type `à`, `&`...).
+    /// The key code is the U.S. position, kept for runtimes that post keys only.
     static func keyStroke(for character: Character) -> Shortcut? {
-        switch character {
-        case "0": return .key(29)
-        case "1": return .key(18)
-        case "2": return .key(19)
-        case "3": return .key(20)
-        case "4": return .key(21)
-        case "5": return .key(23)
-        case "6": return .key(22)
-        case "7": return .key(26)
-        case "8": return .key(28)
-        case "9": return .key(25)
-        case ".": return .key(47)
-        case ":": return .shift(41)
-        default: return nil
-        }
+        guard "0123456789.:".contains(character),
+              let code = LayoutKeyResolver.usKeyCodes[character == ":" ? ";" : character] else { return nil }
+        return Shortcut(keyCode: code, flags: character == ":" ? .maskShift : [], text: character)
     }
 
     /// One event `performKeyEvent` posts.
@@ -684,7 +699,7 @@ actor CGEventChannel: Channel {
             let event: CGEvent?
             switch spec.kind {
             case .keyDown, .keyUp:
-                event = CGEvent(keyboardEventSource: source, virtualKey: spec.keyCode, keyDown: spec.kind == .keyDown)
+                event = LayoutKeyResolver.keyEvent(source: source, usKeyCode: spec.keyCode, keyDown: spec.kind == .keyDown)
             case .flagsChanged:
                 event = CGEvent(source: source)
                 event?.type = .flagsChanged
@@ -772,6 +787,14 @@ actor CGEventChannel: Channel {
             extras["input_source_after"] = restore.after?.id as Any? ?? NSNull()
         }
         let hint: String
+        if let switchFailure, switchFailure.hasPrefix(LayoutKeyResolver.cannotTypePrefix) {
+            let character = switchFailure.dropFirst(LayoutKeyResolver.cannotTypePrefix.count)
+            extras["reason"] = "keyboard_layout_cannot_type_key"
+            hint = "The current keyboard layout types '\(character)' on no unmodified key, so the key "
+                + "command bound to '\(character)' cannot be posted without running another command "
+                + "(#1939). No event was posted."
+            return .error(HonestContract.encodeStateC(error: .notSupported, hint: hint, extras: extras))
+        }
         if let source {
             let name = source.id ?? "unnamed"
             let why: String
@@ -972,17 +995,18 @@ actor CGEventChannel: Channel {
     }
 
     private func postShortcutSequence(_ sequence: [Shortcut], pid: pid_t) -> Bool {
-        guard let first = sequence.first, runtime.postKeyEvent(first.keyCode, first.flags, pid) else {
-            return false
+        for (index, shortcut) in sequence.enumerated() {
+            if index > 0 { runtime.sleepMicros(20_000) }
+            guard post(shortcut, pid: pid) else { return false }
         }
+        return !sequence.isEmpty
+    }
 
-        for shortcut in sequence.dropFirst() {
-            runtime.sleepMicros(20_000)
-            guard runtime.postKeyEvent(shortcut.keyCode, shortcut.flags, pid) else {
-                return false
-            }
+    /// A typed character goes out as Unicode when the runtime can; a key command as its key.
+    private func post(_ shortcut: Shortcut, pid: pid_t) -> Bool {
+        if let text = shortcut.text, let postUnicode = runtime.postUnicodeCharacter {
+            return postUnicode(text, pid)
         }
-
-        return true
+        return runtime.postKeyEvent(shortcut.keyCode, shortcut.flags, pid)
     }
 }
