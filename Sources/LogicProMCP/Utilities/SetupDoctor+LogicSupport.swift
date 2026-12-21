@@ -69,7 +69,7 @@ extension SetupDoctor {
 
 
     static func logicVariantDisplayName(for bundleID: String?) -> String {
-        bundleID == LogicProVariant.creatorStudio.bundleID ? "Logic Pro Creator Studio" : "Logic Pro"
+        LogicProVariantPolicy.processName(forBundleID: bundleID)
     }
 
 

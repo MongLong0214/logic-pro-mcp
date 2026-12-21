@@ -124,7 +124,40 @@ import Testing
     let appleScript = LogicProTarget.appleScriptTarget(runtime: runtime)
     #expect(appleScript.tellApplicationByBundleID == "tell application id \"com.apple.mobilelogic\"")
     #expect(appleScript.activateByBundleID == "tell application id \"com.apple.mobilelogic\" to activate")
-    #expect(appleScript.systemEventsProcessTarget == "process \"Logic Pro Creator Studio\"")
+    #expect(appleScript.systemEventsProcessTarget
+        == "(first application process whose bundle identifier is \"com.apple.mobilelogic\")")
+}
+
+/// Both variants installed and running: the selected variant's bundle ID, and only it, is what
+/// every AppleScript fragment addresses, so the other app is never controlled.
+@Test func logicProTargetBothInstalledAddressesOnlyTheSelectedBundleID() {
+    let installed: @Sendable (String) -> URL? = { id in
+        id == "com.apple.logic10" ? URL(fileURLWithPath: "/Applications/Logic Pro.app")
+            : id == "com.apple.mobilelogic" ? URL(fileURLWithPath: "/Applications/Logic Pro Creator Studio.app")
+            : nil
+    }
+    for (frontmost, expected, other) in [
+        (String?.none, "com.apple.logic10", "com.apple.mobilelogic"),
+        ("com.apple.mobilelogic", "com.apple.mobilelogic", "com.apple.logic10"),
+        ("com.apple.logic10", "com.apple.logic10", "com.apple.mobilelogic"),
+    ] {
+        let runtime = LogicProTarget.Runtime(
+            forcedBundleID: { nil },
+            frontmostBundleID: { frontmost },
+            runningApplications: { _ in [] },
+            installedApplicationURL: installed
+        )
+        LogicProTarget.invalidateCache()
+        #expect(LogicProTarget.resolveUncached(runtime: runtime).bundleID == expected)
+        let script = LogicProTarget.appleScriptTarget(runtime: runtime)
+        for fragment in [script.tellApplicationByBundleID, script.activateByBundleID,
+                         script.quitByBundleID, script.systemEventsProcessTarget] {
+            #expect(fragment.contains("\"\(expected)\""), "\(fragment)")
+            #expect(!fragment.contains(other), "\(fragment)")
+            #expect(!fragment.contains("process \""), "addressed by name: \(fragment)")
+        }
+    }
+    LogicProTarget.invalidateCache()
 }
 
 @Test func logicProTargetForcedUnknownBundleDoesNotInventDesktopProcessName() {
