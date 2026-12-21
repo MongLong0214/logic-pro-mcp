@@ -4770,6 +4770,8 @@ struct QualificationRunnerTests {
         expected.formUnion(QualificationTransport.playheadStepDirections.keys)
         expected.formUnion(QualificationTransport.playheadRestoreOperations)
         expected.formUnion(QualificationTransport.markerStagedRestoreMode.keys)
+        // #1906: the close-and-reopen recipes (offline_edit).
+        expected.formUnion(QualificationTransport.documentReopeningOperations)
         expected.formUnion([
             .tracksRename, .tracksSelect, .tracksDelete, .transportSetTempo,
             .navigateGotoMarker, .navigateCreateMarker, .systemExportSupportBundle,
