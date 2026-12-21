@@ -128,7 +128,7 @@ Each command's accepted parameters and the registry's policy words for it. "Clos
 | `is_running` | none | none | closed | read_only | none | none | none | never_automatic | default_install |
 | `launch` | none | none | closed | mutating | l1 | none | readback_required | never_automatic | default_install |
 | `new` | none | none | closed | mutating | l1 | none | readback_required | never_automatic | default_install |
-| `offline_edit` | `confirmed`: boolean, `destination`, `edits`: array, `owned`, `source` | `source`; `edits`; `confirmed`; `destination` or `owned` | closed | mutating | l1 | none | readback_required | never_automatic | default_install |
+| `offline_edit` | `confirmed`: boolean, `destination`, `edits`: array, `mode`, `owned`, `repair_plan`, `source` | `source`; `confirmed`; `destination` or `owned`; `edits` or `mode` | closed | mutating | l1 | none | readback_required | never_automatic | default_install |
 | `offline_read` | `midi_destination`, `midi_region`, `path` | `path`; if `midi_destination`: `midi_region`; if `midi_region`: `midi_destination` | closed | read_only | none | none | none | never_automatic | default_install |
 | `open` | `confirmed`: boolean, `path`: scalar | `path` | closed | mutating | l2 | none | readback_required | never_automatic | default_install |
 | `organize_plan` | `overrides`, `snapshot_id`: string | `snapshot_id` | closed | read_only | none | none | none | never_automatic | default_install |
@@ -171,13 +171,13 @@ Each command's accepted parameters and the registry's policy words for it. "Clos
 | `create_instrument` | none | none | closed | mutating | none | none | readback_required | never_automatic | default_install |
 | `delete` | `expected_name`, `index`: integer, `project_ref`, `target_ref`, `track`: integer | `index` or `track` or `target_ref`; `expected_name` or `target_ref` | closed | mutating | none | accepts_stable_target | readback_required | never_automatic | default_install |
 | `duplicate` | `expected_name`, `index`: integer, `project_ref`, `target_ref`, `track`: integer | `index` or `track` or `target_ref`; `expected_name` or `target_ref` | closed | mutating | none | accepts_stable_target | none | never_automatic | default_install |
-| `list_library` | none | none | closed | read_only | none | none | none | never_automatic | default_install |
+| `list_library` | `mode` | none | closed | read_only | none | none | none | never_automatic | default_install |
 | `mute` | `enabled`: booleanLike, `index`: integer, `project_ref`, `target_ref`, `track`: integer | `index` or `track` or `target_ref` | closed | mutating | none | accepts_stable_target | readback_required | never_automatic | default_install |
 | `record_sequence` | `bar`: integer, `instrument`, `instrument_path`, `notes`: string, `target_expected_name`: string, `target_track`: integer, `tempo`: number | `notes`; if `target_expected_name`: `target_track`; if `target_track`: `target_expected_name` | closed | mutating | none | none | readback_required | never_automatic | default_install |
 | `rename` | `index`: integer, `name`: scalar, `project_ref`, `target_ref`, `track`: integer | `index` or `track` or `target_ref`; `name` | closed | mutating | none | accepts_stable_target | readback_required | never_automatic | default_install |
 | `resolve_path` | `path`: scalar | `path` | closed | read_only | none | none | none | never_automatic | default_install |
 | `scan_library` | `mode` | none | closed | read_only | none | none | none | never_automatic | default_install |
-| `scan_plugin_presets` | `submenuOpenDelayMs`: integer | none | closed | read_only | none | none | none | never_automatic | default_install |
+| `scan_plugin_presets` | `mode`, `plugin`, `submenuOpenDelayMs`: integer | none | closed | read_only | none | none | none | never_automatic | default_install |
 | `select` | `index`: integer, `name`, `project_ref`, `target_ref`, `track`: integer | `index` or `track` or `name` or `target_ref` | closed | mutating | none | accepts_stable_target | readback_required | never_automatic | default_install |
 | `set_automation` | `index`: integer, `mode`: scalar (read, write, touch, latch, trim), `project_ref`, `target_ref`, `track`: integer | `index` or `track` or `target_ref`; `mode` | closed | mutating | none | accepts_stable_target | readback_required | never_automatic | default_install |
 | `set_input_monitoring` | `enabled`: booleanLike, `expected_name`, `index`: integer, `project_ref`, `target_ref`, `track`: integer | `index` or `track` or `target_ref`; `enabled`; `expected_name` or `target_ref` | closed | mutating | none | accepts_stable_target | readback_required | never_automatic | default_install |
