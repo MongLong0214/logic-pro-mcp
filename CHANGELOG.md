@@ -8,6 +8,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) 
 
 ## [Unreleased]
 
+- No caller-facing changes have landed after the v3.22.1 source candidate.
+
+---
+
+## [3.22.1] — 2026-12-22
+
 - **Logic Pro Creator Studio is supported** (owner decision 2026-12-21, revoking 2026-07-17). `LogicProMCP doctor` passes `logic.installation` on a Creator-Studio-only Mac (`variant: creator_studio`) and prefers desktop when both are installed; `unshipped_variant_only` is removed. `shipVariants` is `[.desktop, .creatorStudio]` (4 required axes); Creator axes report `not_qualified` until a Creator Studio host runs qualification.
 
 ---

@@ -23,7 +23,7 @@ Found a bug? [Open an issue](https://github.com/MongLong0214/logic-pro-mcp/issue
 
 | Item | Value |
 |------|-------|
-| Server version | 3.22.0 (`ServerConfig.serverVersion`) |
+| Server version | 3.22.1 (`ServerConfig.serverVersion`), not yet published |
 | Release state | **Current published stable**: [`v3.22.0`](https://github.com/MongLong0214/logic-pro-mcp/releases/tag/v3.22.0) (Homebrew, MCP registry, GitHub) |
 | Logic Pro | Desktop Logic Pro (`com.apple.logic10`). The current version is declared once, in `AXLocalePolicy.currentLogicVersion`, and `LogicProSupport.latestValidatedLogicVersion` is derived from it (Logic 13.0 build 7801 is what `docs/canon/MANIFEST.json` pins today); the supported floor is 12.0.1 (`minimumSupportedLogicVersion`), best effort. Logic Pro Creator Studio (`com.apple.mobilelogic`) is supported; not yet qualified on a Creator Studio host (verification pending) |
 | macOS | 14 or later (`Package.swift`: `.macOS(.v14)`) |
@@ -33,7 +33,7 @@ Found a bug? [Open an issue](https://github.com/MongLong0214/logic-pro-mcp/issue
 | Read resources | 19 static resources: health, transport, Tempo List, tracks, mixer, markers, project info/audit/cleanup plan, MIDI ports, MCU state, library inventory, stock plugins and instruments, Session Players, workflow skills |
 | Resource templates | 12 templates: operation catalog, per-track, region, mixer strip, plug-in and instrument lookup/search, Session Player, session plan, workflow lookup/search |
 
-`v3.22.0` is the current published stable on Homebrew, the MCP registry and GitHub. The Formula and `server.json` name it, and the installer URLs below pin it. The 3.22.0 installer line is also in [docs/SETUP.md](docs/SETUP.md).
+`v3.22.0` is the current published stable on Homebrew, the MCP registry and GitHub. The source is at 3.22.1, which is not published yet. The Formula and `server.json` name it, and the installer URLs below pin it. The 3.22.0 installer line is also in [docs/SETUP.md](docs/SETUP.md).
 
 ## Install
 
