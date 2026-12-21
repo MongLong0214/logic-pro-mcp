@@ -2968,11 +2968,11 @@ extension AccessibilityChannel {
     /// With the target track exclusively selected, pressing it flips that
     /// track-header Mute checkbox (live-verified on Logic 12.3); AXPress on the
     /// checkbox itself is a no-op.
-    static let trackMuteKeyCode: CGKeyCode = 46
+    static let trackMuteKeyCode: CGKeyCode = LayoutKeyResolver.usKeyCodes["m"]!  // U.S. position; posted at the current layout's key
 
     /// `kVK_ANSI_S` (1) — Logic's default "Solo selected tracks" key command.
     /// AXPress on the track-header Solo checkbox is a live no-op on Logic 12.3.
-    static let trackSoloKeyCode: CGKeyCode = 1
+    static let trackSoloKeyCode: CGKeyCode = LayoutKeyResolver.usKeyCodes["s"]!  // U.S. position; posted at the current layout's key
 
     /// Frontmost and key-window conditions are polled this far apart and accepted on this many
     /// consecutive positive reads. The bounds below are the fixed waits these polls replaced.
@@ -3063,7 +3063,7 @@ extension AccessibilityChannel {
 
     /// `kVK_ANSI_R` (15) — bare 'r' IS transport Record. NEVER post it for arm
     /// (it would start recording instead of toggling record-enable).
-    static let transportRecordKeyCode: CGKeyCode = 15
+    static let transportRecordKeyCode: CGKeyCode = LayoutKeyResolver.usKeyCodes["r"]!  // U.S. position; posted at the current layout's key
 
     /// Default key CHORD for the record-ARM key command: Ctrl+Shift+E
     /// (`kVK_ANSI_E` (14) + control + shift). Live-confirmed target: Logic's
@@ -3071,7 +3071,7 @@ extension AccessibilityChannel {
     /// SELECTED track (distinct from transport Record). It ships UNASSIGNED, so
     /// the operator assigns it to this chord (or overrides via
     /// `LOGIC_PRO_MCP_ARM_KEYCODE` / `LOGIC_PRO_MCP_ARM_KEY_MODIFIERS`).
-    static let defaultArmKeyCode: CGKeyCode = 14
+    static let defaultArmKeyCode: CGKeyCode = LayoutKeyResolver.usKeyCodes["e"]!  // U.S. position; posted at the current layout's key
     static let defaultArmModifiers: CGEventFlags = [.maskControl, .maskShift]
 
     /// Environment override keys for the record-arm chord.
@@ -4080,6 +4080,17 @@ extension AccessibilityChannel {
                 ? " The input source reads \(restore.originalID) again."
                 : " Selecting \(restore.originalID) back did not read back: the input source reads "
                     + "\(KeyCommandInputSource.name(restore.after))."
+        }
+        if let failure = refusal.failure, failure.hasPrefix(LayoutKeyResolver.cannotTypePrefix) {
+            let character = failure.dropFirst(LayoutKeyResolver.cannotTypePrefix.count)
+            extras["reason"] = "keyboard_layout_cannot_type_key"
+            return RungRefusal(
+                error: .notSupported,
+                hint: "track \(index): key command not posted. The current keyboard layout types '\(character)' "
+                    + "on no unmodified key, so the key command bound to it cannot be posted (#1939). The "
+                    + "invocation terminated.",
+                extras: terminalNoHumanExtras(extras)
+            )
         }
         let why = refusal.source == nil
             ? "The active input source did not read, so whether the key would reach Logic as a letter is unknown."
@@ -5345,11 +5356,11 @@ extension AccessibilityChannel {
     static func sendReturnKey() {
         guard let src = CGEventSource(stateID: .hidSystemState) else { return }
         let returnVK: CGKeyCode = 0x24
-        if let down = CGEvent(keyboardEventSource: src, virtualKey: returnVK, keyDown: true) {
+        if let down = LayoutKeyResolver.keyEvent(source: src, usKeyCode: returnVK, keyDown: true) {
             down.post(tap: .cghidEventTap)
         }
         usleep(20_000)
-        if let up = CGEvent(keyboardEventSource: src, virtualKey: returnVK, keyDown: false) {
+        if let up = LayoutKeyResolver.keyEvent(source: src, usKeyCode: returnVK, keyDown: false) {
             up.post(tap: .cghidEventTap)
         }
     }

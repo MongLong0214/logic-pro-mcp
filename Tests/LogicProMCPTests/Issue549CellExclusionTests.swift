@@ -13,7 +13,8 @@ import Testing
 /// The fix narrows `findSheetDescendantLookup`'s `.failure` branch: a children-read failure on a
 /// node whose ALREADY-KNOWN role is `kAXCellRole` (a role that structurally cannot host an
 /// `AXSheet`) now reports `.absent` for that node instead of poisoning the whole scan to
-/// `.unreadable`. These tests prove: (1) the reproduction is actually fixed, (2) the narrowing is
+/// `.unreadable`. Since #1939 the scan does not descend into an AXCell at all, so the cell's
+/// children are never read; the verdicts below are unchanged. These tests prove: (1) the reproduction is actually fixed, (2) the narrowing is
 /// exactly one role wide and does not casually swallow a role that COULD host a sheet, (3) a real
 /// sheet elsewhere in the same tree is still found — the narrowing must never blind the scan, and
 /// (4) a node whose role this scan never read — the window root, the only such node — still poisons,
@@ -54,7 +55,9 @@ struct Issue549CellExclusionTests {
 
         let read = AccessibilityChannel.readModalSignalsAndAlertTarget(runtime: runtime)
 
-        #expect(childrenReads.current() > 0, "the AXCell's AXChildren failure seam must fire, or this test proves nothing")
+        // Since #1939 (tables, lists, rows and cells are not walked by the sheet scan),
+        // the AXCell's failing AXChildren is never read at all: the strongest form of exclusion.
+        #expect(childrenReads.current() == 0, "an AXCell is not descended into by the modal scan")
         #expect(read.unreadableReason == nil, "an AXCell that cannot host a sheet must not poison the scan verdict")
         #expect(read.sheetScanFailureDetail == nil)
         #expect(!read.signals.sheetPresent)
@@ -140,8 +143,8 @@ struct Issue549CellExclusionTests {
         let read = AccessibilityChannel.readModalSignalsAndAlertTarget(runtime: runtime)
 
         #expect(
-            childrenReads.current() > 0,
-            "the failing AXCell subtree must actually be visited before the sheet is found, or this test proves nothing about narrowing safety"
+            childrenReads.current() == 0,
+            "the failing AXCell subtree is not walked, and the sheet beside it is still found"
         )
         #expect(read.signals.sheetPresent)
         #expect(read.unreadableReason == nil)

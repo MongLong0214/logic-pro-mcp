@@ -97,10 +97,12 @@
         "mixerTrackStackSwitch",
         "noInputMenuLabel",
         "noOutputLabel",
+        "nonInsertButtonText",
         "outputPopupBusSubmenuTitle",
         "outputPopupOutputSubmenuTitle",
         "physicalOutputLabelPrefix",
         "pluginAutomationLabelExact",
+        "pluginAutomationLabelSubstring",
         "pluginEditorBypassControl",
         "pluginFormatDualMono",
         "pluginFormatMonoToStereo",
@@ -126,6 +128,7 @@
         "stemExportProgressWindowTitle",
         "stepInputKeyboardWindowTitle",
         "stereoOutputLabel",
+        "subdivisionSliderLabel",
         "summingStackRadio",
         "systemOverloadAlertText",
         "trackHiddenViewControl",
@@ -199,6 +202,7 @@
         "eventListColumnStatus",
         "eventListColumnTrack",
         "eventListColumnValue",
+        "eventListFilterNotes",
         "eventPositionAsTimeMenuItem",
         "flattenStackMenuItem",
         "folderStackRadio",
@@ -318,6 +322,7 @@
         "controlSurfaceOutputPortLabel",
         "createTrackStackMenuItem",
         "cycleRangeEnd",
+        "cycleRangeLabel",
         "cycleRangeStart",
         "deleteTracksPrimaryButton",
         "editRepeatMenuItem",
@@ -375,8 +380,10 @@
         "outputPopupOutputSubmenuTitle",
         "physicalOutputLabelPrefix",
         "pluginAutomationLabelExact",
+        "pluginAutomationLabelSubstring",
         "pluginFormatDualMono",
         "pluginFormatMonoToStereo",
+        "pluginFormatStereo",
         "pluginMenuAudioUnits",
         "pluginMenuAudioUnitsManufacturerItem",
         "pluginMenuUtility",
@@ -398,8 +405,10 @@
         "sliderSendHint",
         "stemExportProgressWindowTitle",
         "stepInputKeyboardWindowTitle",
+        "subdivisionSliderLabel",
         "summingStackRadio",
         "systemOverloadAlertText",
+        "tickSliderLabel",
         "trackHiddenViewControl",
         "trackHideControl",
         "trackTypeBus",
@@ -509,12 +518,14 @@
         "mixerTrackStackSwitch",
         "noInputMenuLabel",
         "noOutputLabel",
+        "nonInsertButtonText",
         "outputPopupBusSubmenuTitle",
         "outputPopupOutputSubmenuTitle",
         "physicalOutputLabelPrefix",
         "pluginAutomationLabelExact",
         "pluginFormatDualMono",
         "pluginFormatMonoToStereo",
+        "pluginFormatStereo",
         "pluginMenuAudioUnits",
         "pluginMenuAudioUnitsManufacturerItem",
         "pluginMenuUtility",
@@ -538,6 +549,7 @@
         "stepInputKeyboardWindowTitle",
         "summingStackRadio",
         "systemOverloadAlertText",
+        "tickSliderLabel",
         "trackHiddenViewControl",
         "trackHideControl",
         "trackRecordButton",
@@ -645,6 +657,7 @@
         "midiCommandToggleFormat",
         "midiCommandUndo",
         "midiEffectSlotHelpKeyword",
+        "midiImportTempoAlertText",
         "mixerAppendTracksForSelectedStrips",
         "mixerCreateAuxiliaryChannelStrip",
         "mixerMenuHideDirection",
@@ -661,6 +674,7 @@
         "outputSlotHelpKeyword",
         "physicalOutputLabelPrefix",
         "pluginAutomationLabelExact",
+        "pluginAutomationLabelSubstring",
         "pluginFormatDualMono",
         "pluginFormatMonoToStereo",
         "pluginMenuAudioUnits",
@@ -675,6 +689,7 @@
         "quantizeModePopupValue",
         "recordArmKeyCommandName",
         "regionBarsSentence",
+        "regionHelpKeyword",
         "sendLevelKnobHelpKeyword",
         "sendOrIOControlLabel",
         "sendSlotHelpKeyword",
@@ -685,6 +700,7 @@
         "sliderSendHint",
         "stemExportProgressWindowTitle",
         "stepInputKeyboardWindowTitle",
+        "subdivisionSliderLabel",
         "summingStackRadio",
         "systemOverloadAlertText",
         "trackHiddenViewControl",
@@ -741,6 +757,7 @@
         "controlSurfaceOutputPortLabel",
         "createTrackStackMenuItem",
         "cycleRangeEnd",
+        "cycleRangeLabel",
         "cycleRangeStart",
         "deleteTracksPrimaryButton",
         "editRepeatMenuItem",
@@ -782,6 +799,7 @@
         "midiCommandToggleFormat",
         "midiCommandUndo",
         "midiImportDeclineTempoButton",
+        "midiImportTempoAlertText",
         "mixerAppendTracksForSelectedStrips",
         "mixerCreateAuxiliaryChannelStrip",
         "mixerMenuHideDirection",
@@ -798,8 +816,10 @@
         "outputPopupOutputSubmenuTitle",
         "physicalOutputLabelPrefix",
         "pluginAutomationLabelExact",
+        "pluginAutomationLabelSubstring",
         "pluginFormatDualMono",
         "pluginFormatMonoToStereo",
+        "pluginFormatStereo",
         "pluginMenuAudioUnits",
         "pluginMenuAudioUnitsManufacturerItem",
         "pluginMenuUtility",
@@ -812,6 +832,7 @@
         "recordArmKeyCommandName",
         "regionBarsSentence",
         "regionHelpKeyword",
+        "regionKindAudio",
         "sendLevelKnobHelpKeyword",
         "sendOrIOControlLabel",
         "setLocatorsMenuItem",
@@ -822,11 +843,13 @@
         "stemExportProgressWindowTitle",
         "stepInputKeyboardWindowTitle",
         "stereoOutputLabel",
+        "subdivisionSliderLabel",
         "summingStackRadio",
         "systemOverloadAlertText",
         "tickSliderLabel",
         "trackHiddenViewControl",
         "trackHideControl",
+        "trackMuteButton",
         "trackTypeBus",
         "trackTypeExternalMIDI",
         "trackTypeGMDevice",
@@ -878,6 +901,7 @@
         "controlSurfaceOutputPortLabel",
         "createTrackStackMenuItem",
         "cycleRangeEnd",
+        "cycleRangeLabel",
         "cycleRangeStart",
         "deleteTracksPrimaryButton",
         "editRepeatMenuItem",
@@ -918,6 +942,7 @@
         "midiCommandToggleFormat",
         "midiCommandUndo",
         "midiImportDeclineTempoButton",
+        "midiImportTempoAlertText",
         "mixerAppendTracksForSelectedStrips",
         "mixerCreateAuxiliaryChannelStrip",
         "mixerMenuHideDirection",
@@ -931,8 +956,10 @@
         "noOutputLabel",
         "outputPopupBusSubmenuTitle",
         "outputPopupOutputSubmenuTitle",
+        "pluginAutomationLabelSubstring",
         "pluginFormatDualMono",
         "pluginFormatMonoToStereo",
+        "pluginFormatStereo",
         "pluginMenuAudioUnits",
         "pluginMenuAudioUnitsManufacturerItem",
         "pluginMenuUtility",
@@ -955,10 +982,13 @@
         "stemExportProgressWindowTitle",
         "stepInputKeyboardWindowTitle",
         "stereoOutputLabel",
+        "subdivisionSliderLabel",
         "summingStackRadio",
         "systemOverloadAlertText",
+        "tickSliderLabel",
         "trackHiddenViewControl",
         "trackHideControl",
+        "trackMuteButton",
         "trackTypeExternalMIDI",
         "trackTypeGMDevice",
         "transportAutopunchControl",
@@ -1009,6 +1039,7 @@
         "controlSurfaceSettingsMenuItem",
         "createTrackStackMenuItem",
         "cycleRangeEnd",
+        "cycleRangeLabel",
         "cycleRangeStart",
         "deleteTracksPrimaryButton",
         "editRepeatMenuItem",
@@ -1065,6 +1096,7 @@
         "midiImportCommitButton",
         "midiImportDeclineTempoButton",
         "midiImportPanelTitle",
+        "midiImportTempoAlertText",
         "mixerAppendTracksForSelectedStrips",
         "mixerCreateAuxiliaryChannelStrip",
         "mixerMenuHideDirection",
@@ -1083,6 +1115,7 @@
         "outputSlotHelpKeyword",
         "physicalOutputLabelPrefix",
         "pluginAutomationLabelExact",
+        "pluginAutomationLabelSubstring",
         "pluginFormatDualMono",
         "pluginFormatMonoToStereo",
         "pluginFormatStereo",
@@ -1100,6 +1133,8 @@
         "quantizeModePopupValue",
         "recordArmKeyCommandName",
         "regionBarsSentence",
+        "regionHelpKeyword",
+        "regionKindAudio",
         "sendLevelKnobHelpKeyword",
         "sendOrIOControlLabel",
         "sendSlotHelpKeyword",
@@ -1113,6 +1148,7 @@
         "stemExportDismissButton",
         "stemExportProgressWindowTitle",
         "stepInputKeyboardWindowTitle",
+        "subdivisionSliderLabel",
         "summingStackRadio",
         "systemOverloadAlertText",
         "trackHiddenViewControl",
@@ -1174,6 +1210,7 @@
         "controlSurfaceSetupWindowTitle",
         "createTrackStackMenuItem",
         "cycleRangeEnd",
+        "cycleRangeLabel",
         "cycleRangeStart",
         "deleteTracksPrimaryButton",
         "editRepeatMenuItem",
@@ -1216,6 +1253,7 @@
         "midiCommandToggleFormat",
         "midiCommandUndo",
         "midiImportDeclineTempoButton",
+        "midiImportTempoAlertText",
         "mixerAppendTracksForSelectedStrips",
         "mixerCreateAuxiliaryChannelStrip",
         "mixerMenuHideDirection",
@@ -1231,8 +1269,10 @@
         "outputPopupBusSubmenuTitle",
         "outputPopupOutputSubmenuTitle",
         "pluginAutomationLabelExact",
+        "pluginAutomationLabelSubstring",
         "pluginFormatDualMono",
         "pluginFormatMonoToStereo",
+        "pluginFormatStereo",
         "pluginMenuAudioUnits",
         "pluginMenuAudioUnitsManufacturerItem",
         "pluginMenuUtility",
@@ -1241,9 +1281,11 @@
         "projectChooserEmptyProjectLabel",
         "projectChooserWindowTitle",
         "projectPickerWindow",
+        "quantizeModePopupValue",
         "recordArmKeyCommandName",
         "regionBarsSentence",
         "regionHelpKeyword",
+        "regionKindAudio",
         "savePanelWindowTitle",
         "sendLevelKnobHelpKeyword",
         "sendOrIOControlLabel",
@@ -1262,6 +1304,7 @@
         "tempoSliderLabel",
         "trackHiddenViewControl",
         "trackHideControl",
+        "trackMuteButton",
         "trackTypeExternalMIDI",
         "trackTypeGMDevice",
         "transportAutopunchControl",
@@ -1311,6 +1354,7 @@
         "controlSurfacesMenuItem",
         "createTrackStackMenuItem",
         "cycleRangeEnd",
+        "cycleRangeLabel",
         "cycleRangeStart",
         "deleteTracksPrimaryButton",
         "editRepeatMenuItem",
@@ -1360,6 +1404,7 @@
         "midiCommandUndo",
         "midiEffectSlotHelpKeyword",
         "midiImportDeclineTempoButton",
+        "midiImportTempoAlertText",
         "mixerAppendTracksForSelectedStrips",
         "mixerCreateAuxiliaryChannelStrip",
         "mixerMenuHideDirection",
@@ -1377,8 +1422,10 @@
         "outputPopupOutputSubmenuTitle",
         "outputSlotHelpKeyword",
         "pluginAutomationLabelExact",
+        "pluginAutomationLabelSubstring",
         "pluginFormatDualMono",
         "pluginFormatMonoToStereo",
+        "pluginFormatStereo",
         "pluginMenuAudioUnits",
         "pluginMenuAudioUnitsManufacturerItem",
         "pluginMenuUtility",
@@ -1392,6 +1439,8 @@
         "quantizeModePopupValue",
         "recordArmKeyCommandName",
         "regionBarsSentence",
+        "regionHelpKeyword",
+        "regionKindAudio",
         "regionKindDrummer",
         "sendLevelKnobHelpKeyword",
         "sendOrIOControlLabel",
@@ -1548,7 +1597,8 @@
       "2026-11-29-logic13-focus-settle-times",
       "2026-11-29-logic13-toggle-rung-order",
       "2026-11-30-logic13-export-sidebar-rebuilds-on-volume-selection",
-      "2026-12-12-chord-track-actions-at-bar-five"
+      "2026-12-12-chord-track-actions-at-bar-five",
+      "2026-12-19-issue-1939-sheet-scan-library-tables"
     ],
     "records_from_a_superseded_build": [
       "2026-09-03-sort-settle-witness-accepts-prescroll-order",
@@ -1997,7 +2047,8 @@
       "2026-11-28-logic13-toggle-after-name-field-focus",
       "2026-11-28-logic13-track-select-mixer-strip",
       "2026-11-29-logic13-focus-settle-times",
-      "2026-11-30-logic13-export-sidebar-rebuilds-on-volume-selection"
+      "2026-11-30-logic13-export-sidebar-rebuilds-on-volume-selection",
+      "2026-12-19-issue-1939-sheet-scan-library-tables"
     ],
     "schema_v1_records": [
       "2026-09-03-sort-settle-witness-accepts-prescroll-order",
@@ -2071,7 +2122,6 @@
       "fr-FR→plugin.controls_view",
       "fr-FR→plugin.native_view",
       "fr-FR→server.stdio_lifecycle",
-      "fr-FR→system.accessibility",
       "fr-FR→system.bundle",
       "fr-FR→system.preferences",
       "it-IT→editor.audio_track",
@@ -2154,6 +2204,8 @@
       "transportAutopunchControl→Auto-Punch",
       "transportAutopunchControl→自動錄音",
       "transportKeywordFalseFriends→live loop 그리드 보기/가리기",
+      "transportMetronomeControl→クリック",
+      "transportMetronomeControl→클릭",
       "undoPluginInsertMenuItem→채널 스트립에 플러그인 삽입"
     ],
     "unmeasured_coverage": {
@@ -2222,84 +2274,113 @@
   "note": "What the ledger does not know, as SETS of identities. A member may leave; a new member fails CI. Sets rather than counts because a count is defeated by a swap — add one undocumented variant, document a different one, and the total is unchanged while the ledger knows strictly less about a new string. The guard also compares against the MERGE BASE, so raising the file in the same commit as the regression does not help. Raising requires a dated reason under `raised`. ADR-019 D8. Live: observations-status.py --unproven",
   "raised": {
     "cells_not_measured_on_current_version.de-DE": {
-      "date": "2026-12-18",
+      "date": "2026-12-20",
       "members": [
-        "mixerSoftwareInstrument",
-        "mixerStripTypeNumberLabel"
+        "nonInsertButtonText",
+        "pluginAutomationLabelSubstring",
+        "subdivisionSliderLabel"
       ],
-      "reason": "merge main into #1688 after canon rebuild: mixer strip labels not yet measured on the current Logic"
+      "reason": "#1939: provenance read on an attribute the product does not compare (AXHelp, a menu title, a slider title) was removed; these cells and variants need a re-measure on the attribute the code reads"
     },
     "cells_not_measured_on_current_version.en-US": {
-      "date": "2026-12-18",
+      "date": "2026-12-20",
       "members": [
-        "mixerSoftwareInstrument",
-        "mixerStripTypeNumberLabel"
+        "eventListFilterNotes"
       ],
-      "reason": "merge main into #1688 after canon rebuild: mixer strip labels not yet measured on the current Logic"
+      "reason": "#1939: provenance read on an attribute the product does not compare (AXHelp, a menu title, a slider title) was removed; these cells and variants need a re-measure on the attribute the code reads"
     },
     "cells_not_measured_on_current_version.es-ES": {
-      "date": "2026-12-18",
+      "date": "2026-12-20",
       "members": [
-        "mixerSoftwareInstrument",
-        "mixerStripTypeNumberLabel"
+        "cycleRangeLabel",
+        "pluginAutomationLabelSubstring",
+        "pluginFormatStereo",
+        "subdivisionSliderLabel",
+        "tickSliderLabel"
       ],
-      "reason": "merge main into #1688 after canon rebuild: mixer strip labels not yet measured on the current Logic"
+      "reason": "#1939: provenance read on an attribute the product does not compare (AXHelp, a menu title, a slider title) was removed; these cells and variants need a re-measure on the attribute the code reads"
     },
     "cells_not_measured_on_current_version.fr-FR": {
-      "date": "2026-12-18",
+      "date": "2026-12-20",
       "members": [
-        "mixerSoftwareInstrument",
-        "mixerStripTypeNumberLabel"
+        "nonInsertButtonText",
+        "pluginFormatStereo",
+        "tickSliderLabel"
       ],
-      "reason": "merge main into #1688 after canon rebuild: mixer strip labels not yet measured on the current Logic"
+      "reason": "#1939: provenance read on an attribute the product does not compare (AXHelp, a menu title, a slider title) was removed; these cells and variants need a re-measure on the attribute the code reads"
     },
     "cells_not_measured_on_current_version.it-IT": {
-      "date": "2026-12-18",
+      "date": "2026-12-20",
       "members": [
-        "mixerSoftwareInstrument",
-        "mixerStripTypeNumberLabel"
+        "midiImportTempoAlertText",
+        "pluginAutomationLabelSubstring",
+        "regionHelpKeyword",
+        "subdivisionSliderLabel"
       ],
-      "reason": "merge main into #1688 after canon rebuild: mixer strip labels not yet measured on the current Logic"
+      "reason": "#1939: provenance read on an attribute the product does not compare (AXHelp, a menu title, a slider title) was removed; these cells and variants need a re-measure on the attribute the code reads"
     },
     "cells_not_measured_on_current_version.ja-JP": {
-      "date": "2026-12-18",
+      "date": "2026-12-20",
       "members": [
-        "mixerSoftwareInstrument",
-        "mixerStripTypeNumberLabel"
+        "cycleRangeLabel",
+        "midiImportTempoAlertText",
+        "pluginAutomationLabelSubstring",
+        "pluginFormatStereo",
+        "regionKindAudio",
+        "subdivisionSliderLabel",
+        "trackMuteButton"
       ],
-      "reason": "merge main into #1688 after canon rebuild: mixer strip labels not yet measured on the current Logic"
+      "reason": "#1939: provenance read on an attribute the product does not compare (AXHelp, a menu title, a slider title) was removed; these cells and variants need a re-measure on the attribute the code reads"
     },
     "cells_not_measured_on_current_version.ko-KR": {
-      "date": "2026-12-18",
+      "date": "2026-12-20",
       "members": [
-        "mixerSoftwareInstrument",
-        "mixerStripTypeNumberLabel"
+        "cycleRangeLabel",
+        "midiImportTempoAlertText",
+        "pluginAutomationLabelSubstring",
+        "pluginFormatStereo",
+        "subdivisionSliderLabel",
+        "tickSliderLabel",
+        "trackMuteButton"
       ],
-      "reason": "merge main into #1688 after canon rebuild: mixer strip labels not yet measured on the current Logic"
+      "reason": "#1939: provenance read on an attribute the product does not compare (AXHelp, a menu title, a slider title) was removed; these cells and variants need a re-measure on the attribute the code reads"
     },
     "cells_not_measured_on_current_version.pt-BR": {
-      "date": "2026-12-18",
+      "date": "2026-12-20",
       "members": [
-        "mixerSoftwareInstrument",
-        "mixerStripTypeNumberLabel"
+        "cycleRangeLabel",
+        "midiImportTempoAlertText",
+        "pluginAutomationLabelSubstring",
+        "regionHelpKeyword",
+        "regionKindAudio",
+        "subdivisionSliderLabel"
       ],
-      "reason": "merge main into #1688 after canon rebuild: mixer strip labels not yet measured on the current Logic"
+      "reason": "#1939: provenance read on an attribute the product does not compare (AXHelp, a menu title, a slider title) was removed; these cells and variants need a re-measure on the attribute the code reads"
     },
     "cells_not_measured_on_current_version.zh-CN": {
-      "date": "2026-12-18",
+      "date": "2026-12-20",
       "members": [
-        "mixerSoftwareInstrument",
-        "mixerStripTypeNumberLabel"
+        "cycleRangeLabel",
+        "midiImportTempoAlertText",
+        "pluginAutomationLabelSubstring",
+        "pluginFormatStereo",
+        "quantizeModePopupValue",
+        "regionKindAudio",
+        "trackMuteButton"
       ],
-      "reason": "merge main into #1688 after canon rebuild: mixer strip labels not yet measured on the current Logic"
+      "reason": "#1939: provenance read on an attribute the product does not compare (AXHelp, a menu title, a slider title) was removed; these cells and variants need a re-measure on the attribute the code reads"
     },
     "cells_not_measured_on_current_version.zh-TW": {
-      "date": "2026-12-18",
+      "date": "2026-12-20",
       "members": [
-        "mixerSoftwareInstrument",
-        "mixerStripTypeNumberLabel"
+        "cycleRangeLabel",
+        "midiImportTempoAlertText",
+        "pluginAutomationLabelSubstring",
+        "pluginFormatStereo",
+        "regionHelpKeyword",
+        "regionKindAudio"
       ],
-      "reason": "merge main into #1688 after canon rebuild: mixer strip labels not yet measured on the current Logic"
+      "reason": "#1939: provenance read on an attribute the product does not compare (AXHelp, a menu title, a slider title) was removed; these cells and variants need a re-measure on the attribute the code reads"
     },
     "label_readings_from_a_superseded_build": {
       "date": "2026-11-17",
@@ -2401,11 +2482,11 @@
       "reason": "ko-KR re-read on 13.0 (7801)"
     },
     "manual_reverify": {
-      "date": "2026-12-13",
+      "date": "2026-12-20",
       "members": [
-        "2026-12-12-chord-track-actions-at-bar-five"
+        "2026-12-19-issue-1939-sheet-scan-library-tables"
       ],
-      "reason": "#1588. Replaying Create Chord and a context request needs supervised disposable projects. The passive child census cannot verify either action."
+      "reason": "#1939 item 3. The reading needs a French Logic 13.0 with the Library table open on the default template, a disposable project and a sampled server; it was taken on the reporter's Mac and is not replayable in CI. Issue1939SheetScanTableTests covers the walk itself."
     },
     "records_from_a_superseded_build": {
       "date": "2026-11-17",
@@ -2782,11 +2863,11 @@
       "reason": "ko-KR re-read on 13.0 (7801)"
     },
     "records_without_evidence": {
-      "date": "2026-11-30",
+      "date": "2026-12-20",
       "members": [
-        "2026-11-30-logic13-export-sidebar-rebuilds-on-volume-selection"
+        "2026-12-19-issue-1939-sheet-scan-library-tables"
       ],
-      "reason": "#1553: admit exactly the named Logic 13.0 build 7801 / ko-KR observation (the export panel's sidebar replacing its row elements when the volume row is selected in List view) as a manual-reverification gap. Its evidence files stay in the author's cache; replay needs a live Logic 13 and a disposable project copy. No other build, locale or browser view is claimed."
+      "reason": "#1939 item 3. The reading needs a French Logic 13.0 with the Library table open on the default template, a disposable project and a sampled server; it was taken on the reporter's Mac and is not replayable in CI. Issue1939SheetScanTableTests covers the walk itself."
     },
     "surfaces_without_records": {
       "date": "2026-12-12",
@@ -2796,11 +2877,12 @@
       "reason": "#1695 adds the documented ten-locale campaign captures with unresolved gaps. The Italian menu opener is measured and the dialog remains unverified."
     },
     "undocumented_variants": {
-      "date": "2026-12-11",
+      "date": "2026-12-20",
       "members": [
-        "createTrackStackMenuItem→Spurstapel erzeugen …"
+        "transportMetronomeControl→クリック",
+        "transportMetronomeControl→클릭"
       ],
-      "reason": "#1687: the track stack labels (Create Track Stack…, Flatten Stack, the sheet's Folder/Summing Stack radios, the Mixer Track Stack switch) are derived from Apple's rows for all ten locales; live use was read on Logic 13.0 (7801) in ko-KR, en and de-DE on 2026-12-11 (German menu draws U+0020 before the ellipsis), while the locale campaign that writes measured cells has not run for them."
+      "reason": "#1939: provenance read on an attribute the product does not compare (AXHelp, a menu title, a slider title) was removed; these cells and variants need a re-measure on the attribute the code reads"
     },
     "unmeasured_coverage.de-DE": {
       "date": "2026-09-25",

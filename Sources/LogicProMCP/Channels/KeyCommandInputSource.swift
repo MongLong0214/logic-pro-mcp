@@ -25,6 +25,9 @@ struct KeyCommandInputSource: Sendable {
     let layoutIsEnabled: @Sendable (String) -> Bool
     let sleepMicros: @Sendable (useconds_t) -> Void
     let settleMicros: useconds_t
+    /// #1939: the current keyboard layout. A key that is not switched is posted only when this
+    /// layout types its character; the posting primitive moves it to that layout's key.
+    let layoutKeys: LayoutKeyResolver
 
     init(
         currentInputSource: @escaping @Sendable () -> Reading?,
@@ -33,8 +36,10 @@ struct KeyCommandInputSource: Sendable {
         layoutLetter: @escaping @Sendable (String, CGKeyCode) -> String?,
         layoutIsEnabled: @escaping @Sendable (String) -> Bool,
         sleepMicros: @escaping @Sendable (useconds_t) -> Void,
-        settleMicros: useconds_t = CGEventChannel.inputSourceSwitchSettleMicros
+        settleMicros: useconds_t = CGEventChannel.inputSourceSwitchSettleMicros,
+        layoutKeys: LayoutKeyResolver = .us
     ) {
+        self.layoutKeys = layoutKeys
         self.currentInputSource = currentInputSource
         self.asciiCapableLayoutID = asciiCapableLayoutID
         self.selectInputSource = selectInputSource
@@ -52,7 +57,8 @@ struct KeyCommandInputSource: Sendable {
             layoutLetter: runtime.layoutLetter,
             layoutIsEnabled: runtime.layoutIsEnabled,
             sleepMicros: runtime.sleepMicros,
-            settleMicros: runtime.inputSourceSettleMicros
+            settleMicros: runtime.inputSourceSettleMicros,
+            layoutKeys: runtime.layoutKeys
         )
     }
 
@@ -155,6 +161,9 @@ struct KeyCommandInputSource: Sendable {
         _ body: () throws -> T
     ) rethrows -> Outcome<T> {
         guard Self.needsASCIILayout(keyCode, flags: flags, includeControlChords: includeControlChords) else {
+            if let failure = layoutRefusal(keyCode) {
+                return .refused(Refusal(source: currentInputSource(), failure: failure, restore: nil))
+            }
             return .posted(try body(), .notALetter)
         }
         // Held from the first source read, the ASCII fast path included, through the post and the
@@ -166,6 +175,9 @@ struct KeyCommandInputSource: Sendable {
             return .refused(Refusal(source: nil, failure: nil, restore: nil))
         }
         guard !source.isASCIICapable else {
+            if let failure = layoutRefusal(keyCode) {
+                return .refused(Refusal(source: source, failure: failure, restore: nil))
+            }
             return .posted(try body(), .asciiSource(id: source.id))
         }
         switch switchToASCIICapableLayout(from: source, keyCode: keyCode) {
@@ -227,6 +239,14 @@ struct KeyCommandInputSource: Sendable {
             ? Restore(after: reading, originalID: originalID)
             : restore(originalID)
         return .refused(failure: selected ? "switch_not_verified" : "select_failed", restore: restore)
+    }
+
+    /// #1939: `layout_cannot_type:<character>` when the current keyboard layout types this key's
+    /// character on no unmodified main-block key (digits on AZERTY), else nil. A key that is not a
+    /// character key (Return, keypad, arrows) is never refused here.
+    func layoutRefusal(_ keyCode: CGKeyCode) -> String? {
+        guard case let .refused(character, _) = layoutKeys.keyCode(forUSPosition: keyCode) else { return nil }
+        return LayoutKeyResolver.cannotTypePrefix + String(character)
     }
 
     /// Select the user's source again and read whether it is current.
