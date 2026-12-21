@@ -56,6 +56,12 @@ class Schema(unittest.TestCase):
             "pending label already in ui-labels": lambda d: d["pending_labels"].update(
                 fileMenuBar={"variants": {"ko-KR": ["x"]}, "seen_in": "x"}),
             "AX path without find": lambda d: d["flows"]["track.focus"].update(find=None),
+            "evidence from another flow": lambda d: d["flows"]["transport.rewind"]["paths"][0].update(
+                evidence="legacy/transport.pause#key_command"),
+            "status the evidence contradicts": lambda d: d["flows"]["transport.pause"]["paths"][0].update(
+                status="measured_fail"),
+            "route tag for a row that does not exist": lambda d: d["flows"]["track.focus"]["used_by"].append(
+                "route:no.such_op"),
         }
         for name, change in cases.items():
             with self.subTest(name):
@@ -98,7 +104,7 @@ class RoutingTable(unittest.TestCase):
 class Evidence(unittest.TestCase):
     def test_the_newest_record_sets_the_path_status(self):
         registry = mutated(lambda d: None)
-        base = {"flow": "track.focus", "path": 0, "kind": "ax_action", "logic_version": "13.0", "logic_build": "7801",
+        base = {"flow": "track.focus", "path": 0, "kind": "ax_action", "logic_version": "12.0", "logic_build": "6100",
                 "locale": "ko-KR", "source": "measure.py"}
         registry.evidence["a"] = {**base, "id": "a", "outcome": "fail", "date": "2027-01-01"}
         registry.evidence["b"] = {**base, "id": "b", "outcome": "ok", "date": "2027-01-02"}

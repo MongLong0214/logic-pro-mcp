@@ -1,9 +1,5 @@
 {
  "schema": 1,
- "logic": {
-  "version": "13.0",
-  "build": "7801"
- },
  "ax_vocabulary": {
   "roles": [
    "AXApplication",
@@ -39,6 +35,7 @@
    "AXSystemDialog",
    "AXTabGroup",
    "AXTable",
+   "AXTextArea",
    "AXTextField",
    "AXToolbar",
    "AXWindow"
@@ -51,6 +48,7 @@
    "AXEdited",
    "AXEnabled",
    "AXFocused",
+   "AXFocusedUIElement",
    "AXFocusedWindow",
    "AXFrontmost",
    "AXHelp",
@@ -64,6 +62,7 @@
    "AXMenuItemMarkChar",
    "AXMinValue",
    "AXModal",
+   "AXOrientation",
    "AXParent",
    "AXPosition",
    "AXRole",
@@ -86,6 +85,10 @@
    "AXPress",
    "AXRaise",
    "AXScrollToVisible"
+  ],
+  "values": [
+   "AXHorizontalOrientation",
+   "AXVerticalOrientation"
   ]
  },
  "pending_labels": {
@@ -140,6 +143,7 @@
   "createMarkerForSelectionMenuItem": {
    "variants": {
     "ko-KR": [
+     "리전 선택 범위에 대한 마커 생성",
      "리전/마키의 선택 범위에 대한 마커 생성"
     ]
    },
@@ -2862,6 +2866,11 @@
    "find": null,
    "paths": [
     {
+     "kind": "mcu",
+     "status": "unmeasured",
+     "evidence": null
+    },
+    {
      "kind": "ax_handler",
      "status": "unmeasured",
      "evidence": null
@@ -3825,6 +3834,11 @@
    "find": null,
    "paths": [
     {
+     "kind": "osc",
+     "status": "unmeasured",
+     "evidence": null
+    },
+    {
      "kind": "ax_handler",
      "status": "unmeasured",
      "evidence": null
@@ -3845,6 +3859,11 @@
    "find": null,
    "paths": [
     {
+     "kind": "osc",
+     "status": "unmeasured",
+     "evidence": null
+    },
+    {
      "kind": "ax_handler",
      "status": "unmeasured",
      "evidence": null
@@ -3864,6 +3883,11 @@
    },
    "find": null,
    "paths": [
+    {
+     "kind": "osc",
+     "status": "unmeasured",
+     "evidence": null
+    },
     {
      "kind": "ax_handler",
      "status": "unmeasured",
@@ -5083,12 +5107,12 @@
    "find": null,
    "paths": [
     {
-     "kind": "ax_handler",
+     "kind": "mcu",
      "status": "unmeasured",
      "evidence": null
     },
     {
-     "kind": "mcu",
+     "kind": "ax_handler",
      "status": "unmeasured",
      "evidence": null
     }
@@ -5124,13 +5148,13 @@
    },
    "paths": [
     {
-     "kind": "ax_action",
-     "action": "AXPress",
+     "kind": "mcu",
      "status": "unmeasured",
      "evidence": null
     },
     {
-     "kind": "mcu",
+     "kind": "ax_action",
+     "action": "AXPress",
      "status": "unmeasured",
      "evidence": null
     },
@@ -5293,13 +5317,13 @@
    },
    "paths": [
     {
-     "kind": "ax_action",
-     "action": "AXPress",
+     "kind": "mcu",
      "status": "unmeasured",
      "evidence": null
     },
     {
-     "kind": "mcu",
+     "kind": "ax_action",
+     "action": "AXPress",
      "status": "unmeasured",
      "evidence": null
     },
@@ -5352,13 +5376,13 @@
    },
    "paths": [
     {
-     "kind": "ax_action",
-     "action": "AXPress",
+     "kind": "mcu",
      "status": "unmeasured",
      "evidence": null
     },
     {
-     "kind": "mcu",
+     "kind": "ax_action",
+     "action": "AXPress",
      "status": "unmeasured",
      "evidence": null
     },
@@ -5713,17 +5737,17 @@
    "find": null,
    "paths": [
     {
-     "kind": "ax_handler",
-     "status": "unmeasured",
-     "evidence": null
-    },
-    {
      "kind": "applescript",
      "status": "unmeasured",
      "evidence": null
     },
     {
      "kind": "mcu",
+     "status": "unmeasured",
+     "evidence": null
+    },
+    {
+     "kind": "ax_handler",
      "status": "unmeasured",
      "evidence": null
     },
@@ -5757,12 +5781,17 @@
    "find": null,
    "paths": [
     {
-     "kind": "ax_handler",
+     "kind": "mcu",
      "status": "unmeasured",
      "evidence": null
     },
     {
-     "kind": "mcu",
+     "kind": "applescript",
+     "status": "unmeasured",
+     "evidence": null
+    },
+    {
+     "kind": "ax_handler",
      "status": "unmeasured",
      "evidence": null
     },
@@ -5779,11 +5808,6 @@
       "shortcut": ".key(15)",
       "source": "CGEventChannel.keyMap"
      }
-    },
-    {
-     "kind": "applescript",
-     "status": "unmeasured",
-     "evidence": null
     }
    ],
    "fallback": null,
@@ -5910,6 +5934,11 @@
    "find": null,
    "paths": [
     {
+     "kind": "mcu",
+     "status": "unmeasured",
+     "evidence": null
+    },
+    {
      "kind": "key_command",
      "status": "unmeasured",
      "evidence": null,
@@ -5920,11 +5949,6 @@
     },
     {
      "kind": "ax_handler",
-     "status": "unmeasured",
-     "evidence": null
-    },
-    {
-     "kind": "mcu",
      "status": "unmeasured",
      "evidence": null
     },
@@ -6038,6 +6062,11 @@
    },
    "paths": [
     {
+     "kind": "mcu",
+     "status": "unmeasured",
+     "evidence": null
+    },
+    {
      "kind": "ax_action",
      "action": "AXPress",
      "status": "unmeasured",
@@ -6052,11 +6081,6 @@
       "channel": 16,
       "source": "MIDIKeyCommandsChannel.mappingTable"
      }
-    },
-    {
-     "kind": "mcu",
-     "status": "unmeasured",
-     "evidence": null
     },
     {
      "kind": "key_command",
@@ -6095,6 +6119,11 @@
    "find": null,
    "paths": [
     {
+     "kind": "mcu",
+     "status": "measured_ok",
+     "evidence": "legacy/transport.toggle_metronome#mcu"
+    },
+    {
      "kind": "ax_handler",
      "status": "unmeasured",
      "evidence": null
@@ -6108,11 +6137,6 @@
       "channel": 16,
       "source": "MIDIKeyCommandsChannel.mappingTable"
      }
-    },
-    {
-     "kind": "mcu",
-     "status": "measured_ok",
-     "evidence": "legacy/transport.toggle_metronome#mcu"
     },
     {
      "kind": "key_command",

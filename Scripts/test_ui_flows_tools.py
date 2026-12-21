@@ -11,9 +11,9 @@ from Scripts.ui_flows import measure, worklist
 from Scripts.ui_flows import registry as registry_module
 from Scripts.ui_flows.registry import Registry
 from Scripts.ui_flows.tree import TreeBackend, toggle
-from Scripts.test_ui_flows_executor import SCREEN, control, project, raw
+from Scripts.test_ui_flows_executor import SCREEN, ax_first, control, project, raw
 
-REGISTRY = registry_module.load()
+REGISTRY = ax_first(registry_module.load())
 LABELS = json.loads(registry_module.LABELS.read_text(encoding="utf-8"))
 CONTEXT = measure.Context("13.0", "7801", "ko-KR", "2027-01-05")
 FIXTURES = registry_module.REPO / "Tests" / "Fixtures" / "AX"
@@ -64,7 +64,7 @@ class Measure(unittest.TestCase):
         self.assertEqual(registry_module.apply_evidence(registry), 2)
         self.assertEqual([p["status"] for p in registry.flows["track.set_mute"]["paths"]],
                          ["measured_ok", "measured_ok", "unmeasured"])
-        self.assertEqual(registry_module.check(registry), [])
+        self.assertEqual(registry_module.reference_errors(registry), [])
 
     def test_a_path_that_does_nothing_is_recorded_as_a_failure(self):
         window = project()

@@ -1,20 +1,17 @@
 {
  "$comment": "Structure of docs/ui-flows.json. Validated by Scripts/ui_flows/registry.py (type, enum, pattern, required, properties, additionalProperties, propertyNames, items, oneOf, $ref). Cross references are checked there too.",
  "type": "object",
- "required": ["schema", "logic", "ax_vocabulary", "pending_labels", "scopes", "flows"],
+ "required": ["schema", "ax_vocabulary", "pending_labels", "scopes", "flows"],
  "additionalProperties": false,
  "properties": {
   "schema": {"enum": [1]},
-  "logic": {
-   "type": "object", "required": ["version", "build"], "additionalProperties": false,
-   "properties": {"version": {"type": "string"}, "build": {"type": "string"}}
-  },
   "ax_vocabulary": {
    "type": "object", "required": ["roles", "attributes", "actions"], "additionalProperties": false,
    "properties": {
     "roles": {"type": "array", "items": {"type": "string", "pattern": "^AX[A-Z]"}},
     "attributes": {"type": "array", "items": {"type": "string", "pattern": "^AX[A-Z]"}},
-    "actions": {"type": "array", "items": {"type": "string", "pattern": "^AX[A-Z]"}}
+    "actions": {"type": "array", "items": {"type": "string", "pattern": "^AX[A-Z]"}},
+    "values": {"type": "array", "items": {"type": "string", "pattern": "^AX[A-Z]"}}
    }
   },
   "pending_labels": {

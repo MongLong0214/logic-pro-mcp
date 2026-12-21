@@ -9,7 +9,17 @@ from Scripts.ui_flows.backend import Rect
 from Scripts.ui_flows.executor import is_visible, real_windows, resolve, run
 from Scripts.ui_flows.tree import FINDER_PID, Node, TreeBackend, scroll_area, toggle
 
-REGISTRY = registry_module.load()
+
+
+def ax_first(registry):
+    """track.set_mute with its AX rung first. These tests drive the executor through a fixed rung
+    order; the routing table's order is RoutingTable.swift's to change and route_errors' to check."""
+    paths = registry.flows["track.set_mute"]["paths"]
+    paths.sort(key=lambda p: p["kind"] not in registry_module.AX_KINDS)
+    return registry
+
+
+REGISTRY = ax_first(registry_module.load())
 SCREEN = Rect(0, 25, 1728, 1054)
 SIZES = {"800x600": (800, 600), "1024x774": (1024, 774), "full screen": (SCREEN.w, SCREEN.h)}
 ROW, CONTENT = 64, (2400, 60 * 64)

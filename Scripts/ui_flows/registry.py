@@ -196,6 +196,12 @@ def reference_errors(registry: Registry) -> list[str]:
                 errors.append(f"{where}: a measured path names its evidence and an unmeasured one names none")
             elif path.get("evidence") and path["evidence"] not in registry.evidence:
                 errors.append(f"{where}: evidence {path['evidence']} is not in ui-flows-evidence.jsonl")
+            elif path.get("evidence"):
+                record = registry.evidence[path["evidence"]]
+                if (record["flow"], record["kind"]) != (flow_id, path["kind"]):
+                    errors.append(f"{where}: evidence {record['id']} measured {record['flow']} {record['kind']}")
+                elif (path["status"] == "measured_ok") != (record["outcome"] == "ok"):
+                    errors.append(f"{where}: status {path['status']} contradicts evidence outcome {record['outcome']}")
         if flow.get("fallback") and not find:
             errors.append(f"{flow_id}: a click fallback needs find")
         readback = flow.get("readback")
@@ -215,6 +221,11 @@ def reference_errors(registry: Registry) -> list[str]:
             present = readback.get("scope_present")
             if present and present["scope"] not in registry.scopes:
                 errors.append(f"{flow_id}: readback names unknown scope {present['scope']}")
+    table = routes()
+    for flow_id, flow in registry.flows.items():
+        for use in flow["used_by"]:
+            if use.startswith("route:") and use[len("route:"):] not in table:
+                errors.append(f"{flow_id}: used_by {use} names no routing-table row")
     for record in registry.evidence.values():
         missing = EVIDENCE_KEYS - set(record)
         if missing:
@@ -257,7 +268,9 @@ def route_errors(registry: Registry, source: Path = ROUTES) -> list[str]:
             errors.append(f"routing table row {op} has no flow; run registry sync-routes")
             continue
         want = [CHANNEL_KIND[c] for c in channels]
-        have = [k for k in route_kinds(flow["paths"]) if k != "osc"]
+        # OSC is outside UI_CHANNELS: a flow may carry an OSC path the row lacks, but a row that
+        # routes through OSC must have it, in its place.
+        have = [k for k in route_kinds(flow["paths"]) if k != "osc" or "osc" in want]
         if have != want:
             errors.append(f"{op}: paths {have} disagree with the routing table {want}")
     for flow_id, flow in registry.flows.items():
@@ -276,6 +289,27 @@ def stub(op: str, channels: list[str]) -> dict:
         "fallback": None,
         "readback": None,
     }
+
+
+def reconcile(paths: list[dict], channels: list[str]) -> tuple[list[dict], dict[int, int]]:
+    """Paths in the routing table's rung order; a rung the flow lacks gets an unmeasured stub.
+
+    Paths keep their data and AX paths keep their order inside the AX rung. Kinds the row does
+    not name stay, after the routed ones, for check to report. Returns the old->new index map.
+    """
+    buckets: dict[str, list[int]] = {}
+    for i, path in enumerate(paths):
+        buckets.setdefault("ax_handler" if path["kind"] in AX_KINDS else path["kind"], []).append(i)
+    order: list[int | dict] = []
+    for kind in dict.fromkeys(CHANNEL_KIND[c] for c in channels):
+        order += buckets.pop(kind, None) or [{"kind": kind, "status": "unmeasured", "evidence": None}]
+    order += [i for rest in buckets.values() for i in rest]
+    new = [paths[o] if isinstance(o, int) else o for o in order]
+    return new, {o: n for n, o in enumerate(order) if isinstance(o, int)}
+
+
+def write_evidence(records: list[dict], path: Path = EVIDENCE) -> None:
+    path.write_text("".join(json.dumps(r, ensure_ascii=False) + "\n" for r in records), encoding="utf-8")
 
 
 def check(registry: Registry) -> list[str]:
@@ -311,13 +345,26 @@ def apply_evidence(registry: Registry) -> int:
 
 def main(argv: list[str]) -> int:
     command = argv[1] if len(argv) > 1 else "check"
+    if command not in ("check", "sync-routes", "apply-evidence"):
+        print("usage: python3 -m Scripts.ui_flows.registry [check|sync-routes|apply-evidence]", file=sys.stderr)
+        return 2
     registry = load()
     if command == "sync-routes":
         added = [op for op in ui_routes() if op not in registry.flows]
         for op in added:
             registry.flows[op] = stub(op, ui_routes()[op])
+        reordered = []
+        for op, channels in ui_routes().items():
+            flow = registry.flows[op]
+            flow["paths"], moved = reconcile(flow["paths"], channels)
+            if any(o != n for o, n in moved.items()) or len(moved) != len(flow["paths"]):
+                reordered.append(op)
+                for record in registry.evidence.values():
+                    if record["flow"] == op and record.get("path") is not None:
+                        record["path"] = moved[record["path"]]
         write(registry.doc)
-        print(f"added {len(added)} stub flows: {added}")
+        write_evidence(list(registry.evidence.values()))
+        print(f"added {len(added)} stub flows: {added}; reordered {len(reordered)}: {reordered}")
         return 0
     if command == "apply-evidence":
         print(f"updated {apply_evidence(registry)} paths")
