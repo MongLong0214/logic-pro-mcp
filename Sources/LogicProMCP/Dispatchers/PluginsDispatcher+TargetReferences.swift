@@ -126,6 +126,78 @@ extension PluginsDispatcher {
         )
     }
 
+    /// A `trk_` track_ref (as logic://tracks issues it) plus `insert` names the same insert as
+    /// that insert's own `plugin_insert_ref`. Resolve the track reference with every track guard,
+    /// read that track's inventory, issue the insert reference exactly as get_inventory does, and
+    /// hand the request on with it, so the insert-reference path and all its guards run unchanged.
+    /// Insert references, unknown and stale references are left for that path to judge.
+    static func substituteTrackInsertReference(
+        _ params: inout [String: Value],
+        operation: String,
+        router: ChannelRouter,
+        cache: StateCache,
+        targetRegistry: TargetRegistry?
+    ) async -> CallTool.Result? {
+        guard FeatureFlags.adr002TargetRef, let targetRegistry,
+              let raw = params["target_ref"]?.stringValue?.trimmingCharacters(in: .whitespacesAndNewlines),
+              let binding = await targetRegistry.resolve(TargetReference(rawValue: raw)) else { return nil }
+        switch binding.kind {
+        case .track:
+            break
+        case .mixerStrip:
+            // A Mixer ordinal is not an Arrange index; plug-in reads address the Arrange track.
+            return TargetRefResolver.staleTargetReferenceResult(raw, operation: operation,
+                hint: "target_ref is a mix_ Mixer strip reference; plug-in reads take the trk_ track_ref "
+                    + "with insert, or the insert's plugin_insert_ref from get_inventory")
+        case .project, .pluginInsert:
+            return nil
+        }
+        guard let insert = intParamOrNil(params, keys: ["insert"]), insert >= 0 else {
+            return toolInvalidParamsResult("A trk_ target_ref needs insert (Int >= 0); or pass the insert's plugin_insert_ref from get_inventory")
+        }
+        let track: TargetRefResolver.Resolved
+        switch await TargetRefResolver.resolveMutationIndex(
+            params, targetRegistry: targetRegistry, cache: cache, operation: operation,
+            indexKeys: ["track"], invalidIndexResult: toolInvalidParamsResult("target_ref required"),
+            acceptedKinds: [.track]
+        ) {
+        case .failure(let result): return result
+        case .success(let resolved): track = resolved
+        }
+        // logic://tracks issues track refs without a project identity. Bind it from the same cache,
+        // as logic://project does, so the inventory's native project read corroborates that
+        // document instead of treating it as newly observed and retiring the track ref.
+        _ = await ProjectReferenceIssuance.issue(
+            cached: await cache.getProject(), registry: targetRegistry,
+            snapshot: await targetRegistry.currentSnapshot
+        )
+        let snapshot = await targetRegistry.currentSnapshot
+        let inventory = await addInventoryTargetReferences(
+            to: await routedTextResult(router, operation: "plugin.get_inventory",
+                                       params: ["track": String(track.index)]),
+            cache: cache, targetRegistry: targetRegistry, targetSnapshot: snapshot
+        )
+        var object: [String: Any] = [:]
+        if case .text(let text, _, _) = inventory.content.first { object = decodedJSONObject(text) ?? [:] }
+        let plugins = object["plugins"] as? [[String: Any]] ?? []
+        guard let insertRef = plugins.first(where: { $0["insert"] as? Int == insert })?["plugin_insert_ref"] as? String,
+              let insertBinding = await targetRegistry.resolve(TargetReference(rawValue: insertRef)),
+              insertBinding.kind == .pluginInsert,
+              insertBinding.descriptor == binding.descriptor else {
+            var extras: [String: Any] = [:]
+            if let error = object["error"] as? String { extras["inventory_error"] = error }
+            return TargetRefResolver.staleTargetReferenceResult(raw, operation: operation,
+                hint: "No complete inventory of the referenced track issued a reference for insert \(insert)",
+                extras: extras)
+        }
+        // The inventory can observe a different document; the track ref must survive that read.
+        guard await targetRegistry.resolve(binding.reference) != nil else {
+            return TargetRefResolver.staleTargetReferenceResult(raw, operation: operation)
+        }
+        params["target_ref"] = .string(insertRef)
+        return nil
+    }
+
     static func applyPluginInsertBinding(
         _ resolved: TargetRefResolver.Resolved,
         params: [String: Value],
