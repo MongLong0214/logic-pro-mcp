@@ -87,12 +87,14 @@ private final class AXMouseHelperRecorder: @unchecked Sendable {
     let recorder = AXMouseHelperRecorder()
     let runtime = recorder.runtime()
 
-    AXMouseHelper.typeNumericString("12x.-", runtime: runtime)
+    AXMouseHelper.typeNumericString("12x.,-", runtime: runtime)
     AXMouseHelper.pressReturn(runtime: runtime)
     AXMouseHelper.pressEscape(runtime: runtime)
 
-    #expect(recorder.keyEvents == [0x12, 0x13, 0x2F, 0x1B, 0x24, 0x35])
-    #expect(recorder.sleeps == [15_000, 15_000, 15_000, 15_000])
+    // Digits and separators go out as Unicode scalars, never as layout-dependent key codes.
+    #expect(recorder.unicodeEvents == Array("12.,-".utf16))
+    #expect(recorder.keyEvents == [0x24, 0x35])
+    #expect(recorder.sleeps == [15_000, 15_000, 15_000, 15_000, 15_000])
 }
 
 @Test func axMouseHelperTextTypingInjectsUnicodeScalars() {

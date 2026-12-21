@@ -1,0 +1,82 @@
+{
+  "schema": 3,
+  "id": "2026-12-19-issue-1939-sheet-scan-library-tables",
+  "date": "2026-12-19",
+  "subject": "Time the modal sheet scan spends in the arrange window's table subtrees when the Library is open",
+  "question": "With the Library open on the default template, where does transport.set_tempo spend its deadline, and does skipping AXRow/AXCell/AXColumn/AXTable/AXOutline/AXList/AXBrowser subtrees in findSheetDescendantLookup bring it back under the deadline?",
+  "verdict": "works",
+  "issues": [
+    1939
+  ],
+  "surface": "system.accessibility",
+  "host": {
+    "app": "Logic Pro",
+    "version": "13.0",
+    "build": "7801",
+    "locale": "fr-FR",
+    "os": "macOS 27.0 (26A428)"
+  },
+  "reverify": {
+    "kind": "manual",
+    "command": "On a French Logic 13.0 with the default template and the Library open, call logic_transport set_tempo with a release build of origin/main and with this change, timing each call; sample the server process during the origin/main call; count AXRow and AXCell under the arrange window with a JXA walk.",
+    "expected": "origin/main: the call ends State B effect_unknown_after_timeout at its 25 s deadline and the sample shows the time in findSheetDescendantLookup under observeTempoModal. This change: State A in about 0.7 s. With the Library closed both binaries finish in under a second.",
+    "cost": "A disposable project, the Library open, two set_tempo calls per binary and one sample of the server process."
+  },
+  "depends": [
+    "Sources/LogicProMCP/Channels/AccessibilityChannel+ModalReconcile.swift:AccessibilityChannel.findSheetDescendantLookup"
+  ],
+  "method": "Logic Pro 13.0 (7801), French UI, AZERTY layout, macOS 27, default template with the Library open, one disposable project. transport.set_tempo was called with a release build of v3.22.0 (ffbb0c0, same Sources as origin/main eb8b667) and with the same build plus this change (measured together with the other #1939 patches on 2026-12-19). The server process was sampled with sample(1) during the v3.22.0 call. A JXA walk of the arrange window through System Events counted AXRow and AXCell elements and timed one whole-window census; that timing is of the JXA census, not of the server's own walk. On 2026-12-20 the same count was taken with the Library not shown.",
+  "observations": [
+    {
+      "what": "AXRow elements under the arrange window, Library open",
+      "count": 1441
+    },
+    {
+      "what": "AXCell elements under the arrange window, Library open",
+      "count": 5761
+    },
+    {
+      "what": "one JXA census of the whole arrange window (System Events), Library open",
+      "seconds_min": 14,
+      "seconds_max": 19
+    },
+    {
+      "binary": "v3.22.0",
+      "library": "open",
+      "command": "set_tempo",
+      "state": "B",
+      "reason": "effect_unknown_after_timeout",
+      "deadline_seconds": 25,
+      "sampled_in": "observeTempoModal > readModalSignalsAndAlertTarget > findSheetDescendantLookup"
+    },
+    {
+      "binary": "v3.22.0",
+      "library": "closed",
+      "command": "set_tempo",
+      "state": "A",
+      "seconds": 0.6
+    },
+    {
+      "binary": "this change",
+      "library": "open",
+      "command": "set_tempo",
+      "state": "A",
+      "seconds": 0.7
+    },
+    {
+      "what": "AXRow and AXCell under the arrange window of a new default-template project with one instrument track, Library not shown (2026-12-20, JXA census to depth 20)",
+      "axrow": 0,
+      "axcell": 0
+    }
+  ],
+  "conclusion": "With the Library open the arrange window held 1441 AXRow and 5761 AXCell elements and one JXA census of the window took 14 to 19 s (none of either role with the Library not shown); v3.22.0 spent the whole 25 s set_tempo deadline in the sheet scan and ended State B. With the table subtrees skipped, set_tempo was State A in 0.7 s with the Library open; with the Library closed v3.22.0 was already State A in 0.6 s.",
+  "limits": [
+    "One Mac, one locale, one template. The 0.7 s reading was taken on a build that also carried the other #1939 patches (French labels, Unicode tempo digits), which do not touch the sheet scan.",
+    "On 2026-12-20 the default template opened without the Library table on this machine, so the reading was not repeated on this branch alone; the unit tests in Issue1939SheetScanTableTests cover the walk itself.",
+    "A sheet published as a child of a row, cell, column, table, outline, list or browser would no longer be found. None was seen; Logic attaches sheets to windows."
+  ],
+  "supersedes": null,
+  "canon_not_applicable": {
+    "reason": "This record measures the size of Logic's accessibility tree and the time the server's own scan spends in it, not a string Logic ships; no label is read, cited or proved absent."
+  }
+}
