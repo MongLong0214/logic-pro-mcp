@@ -548,4 +548,5 @@ func wp1StripToggleReportsWhetherTheSelectionWasRestored(restored: Bool) throws 
     #expect(MCUChannel.panStep(3.0 / 127) == 1)
     #expect(MCUChannel.panStep(1.0 / 127) == 0)
     #expect(MCUChannel.panStep(1) == 63 && MCUChannel.panStep(-1) == -64)
+    #expect(MCUChannel.panStep(0) == 0)   // a request for centre lands on Logic's centre step, not -1
 }
