@@ -465,6 +465,40 @@ for old, new, name in (("            self.atlas()\n", "", "campaign_no_atlas"),
     result, facts, _l, _last = run(mutated(old, new, name), root, plan)
     case(f"MUTANT {name}: drifted operations go unreported as PASS", result == "PASS", (result, facts))
 
+for label, output in (("no baselines", """echo '{"outcome":"no_baselines","reason":"nothing captured"}'; exit 1"""),
+                      ("unreadable probe", "echo garbage")):
+    root, log, plan = fixture()
+    plan["atlas"] = output
+    result, facts, _l, _last = run(engine, root, plan)
+    case(f"an atlas diff that could not run ({label}) is a HOLD naming why, not a PASS",
+         result == "HOLD" and "atlas diff did not run" in facts.get("reason", ""), (result, facts))
+
+
+def atlas_inputs(locale, binary=True, fixtures=()):
+    repo = Path(tempfile.mkdtemp())
+    if binary:
+        (repo / ".build/release").mkdir(parents=True)
+        (repo / ".build/release/LogicProMCP").write_text("#!/bin/sh\n")
+        (repo / ".build/release/LogicProMCP").chmod(0o755)
+    (repo / "Tests/Fixtures/AX").mkdir(parents=True)
+    for name in fixtures:
+        (repo / "Tests/Fixtures/AX" / name).write_text("{}")
+    os.environ.pop("LOGIC_MCP_ATLAS_BASELINES", None)
+    return engine.Campaign(locale, repo=str(repo), plan={}, out=lambda _l: None).atlas_inputs()
+
+
+_b, _d, missing = atlas_inputs("ko-KR", binary=False)
+case("a missing probe binary names its path", missing and ".build/release/LogicProMCP" in missing, missing)
+_b, _d, missing = atlas_inputs("ja-JP", fixtures=("logic-13.0-desktop-ko-track-headers.json",))
+case("a locale with no repo baselines names LOGIC_MCP_ATLAS_BASELINES",
+     missing and "LOGIC_MCP_ATLAS_BASELINES" in missing, missing)
+binary, directory, missing = atlas_inputs("ko-KR", fixtures=(
+    "logic-12.x-desktop-ko-track-headers.json", "logic-13.0-desktop-ko-track-headers.json",
+    "logic-12.x-desktop-ko-control-bar.json", "logic-12.x-desktop-en-control-bar.json"))
+case("without the env var the repo's newest same-language baselines are used",
+     missing is None and binary.endswith(".build/release/LogicProMCP") and sorted(os.listdir(directory))
+     == ["logic-12.x-desktop-ko-control-bar.json", "logic-13.0-desktop-ko-track-headers.json"], (missing, directory))
+
 # ---- the first failure stops the run, whichever step it is ------------------------------------------
 for step in STEPS:
     root, log, plan = fixture(fail_at=step)
