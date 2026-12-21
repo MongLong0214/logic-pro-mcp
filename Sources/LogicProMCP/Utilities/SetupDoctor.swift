@@ -691,7 +691,7 @@ enum SetupDoctor {
             return ""
         case .systemSettings:
             if id == "permissions.accessibility" {
-                return "System Settings > Privacy & Security > Accessibility"
+                return PermissionGuidance.controlSettingsPath()
             }
             if id == "permissions.automation_logic_pro" {
                 return "System Settings > Privacy & Security > Automation > Logic Pro"
