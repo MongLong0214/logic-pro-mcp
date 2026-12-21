@@ -206,7 +206,8 @@ struct AtlasQualificationTests {
             Issue.record("expected a diff, got \(outcome)"); return
         }
         let list = AtlasQualification.remeasure(drifts: drifts, unmeasured: unmeasured)
-        #expect(list["mixer.set_volume"]?.contains { $0.hasPrefix("trackHeaderVolumeFader=") } == true)
+        let volume = try #require(list["mixer.set_volume"])
+        #expect(volume.contains { $0.hasPrefix("trackHeaderVolumeFader=") })
         #expect(list["tracks.mute"] == nil)
 
         let same = AtlasQualification.outcome(armed: true, pairs: try pairs())
