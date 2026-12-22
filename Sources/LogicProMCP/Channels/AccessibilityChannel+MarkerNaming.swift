@@ -172,18 +172,17 @@ extension AccessibilityChannel {
         }
     }
 
-    private static func markerEditControl(
+    /// The control that puts the selected marker's text into editing. Logic 13 publishes it as a
+    /// checkbox (measured on 13.0, ko-KR: AXCheckBox `편집`, off, and no AXButton of that name),
+    /// earlier builds as a button. Looking for the button alone wrote no name on Logic 13.
+    static func markerEditControl(
         in window: AXUIElement,
         runtime: AXHelpers.Runtime
     ) -> AXUIElement? {
-        AXHelpers.findAllDescendants(
-            of: window,
-            role: kAXButtonRole,
-            maxDepth: 8,
-            runtime: runtime
-        ).first {
-            AXLocalePolicy.markerListEditMenuButton.matches(
-                AXHelpers.getDescription($0, runtime: runtime))
+        AXHelpers.findAllDescendants(of: window, role: kAXButtonRole, maxDepth: 8, runtime: runtime).first {
+            AXLocalePolicy.markerListEditMenuButton.matches(AXHelpers.getDescription($0, runtime: runtime))
+        } ?? AXHelpers.findAllDescendants(of: window, role: kAXCheckBoxRole, maxDepth: 8, runtime: runtime).first {
+            AXLocalePolicy.markerListEditMenuButton.matches(AXHelpers.getDescription($0, runtime: runtime))
         }
     }
 }

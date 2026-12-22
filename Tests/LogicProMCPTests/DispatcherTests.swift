@@ -92,7 +92,8 @@ private func parseDispatcherObject(_ raw: String) -> [String: Any]? {
         command: "select",
         params: ["name": .string("vocal")],
         router: router,
-        cache: cache
+        cache: cache,
+        liveTrackNames: sharedLiveTrackNames([0: "Bass"])
     )
     expectStateC(missingTrack, error: "element_not_found", operation: "track.select")
 
@@ -2274,7 +2275,8 @@ func testTransportDispatcherStillnessRefusalsBeforeTheKeyAreStateC(
         command: "select",
         params: ["name": .string("lead")],
         router: indexRouter,
-        cache: cache
+        cache: cache,
+        liveTrackNames: sharedLiveTrackNames([0: "Kick", 1: "Lead Vocal"])
     )
 
     #expect(!indexResult.isError!)
@@ -2302,7 +2304,8 @@ func testTransportDispatcherStillnessRefusalsBeforeTheKeyAreStateC(
         command: "select",
         params: ["name": .string("vocal")],
         router: router,
-        cache: cache
+        cache: cache,
+        liveTrackNames: sharedLiveTrackNames([0: "Bass"])
     )
 
     #expect(missingParamResult.isError!)
@@ -4257,15 +4260,14 @@ func testProjectDispatcherLaunchReconcilesTimeoutOnlyWithObservedRunningState(_ 
     let router = ChannelRouter()
     let mcu = MockChannel(id: .mcu)
     let keyCmd = MockChannel(id: .midiKeyCommands)
-    let ax = MockChannel(id: .accessibility)
+    let ax = MockChannel(id: .accessibility, successByOperation: ["nav.get_markers": sharedMarkersJSON([
+        MarkerState(id: 1, name: "Verse", position: "9.1.1.1"),
+        MarkerState(id: 2, name: "Chorus", position: "17.1.1.1"),
+    ])])
     await router.register(mcu)
     await router.register(keyCmd)
     await router.register(ax)
     let cache = StateCache()
-    await cache.updateMarkers([
-        MarkerState(id: 1, name: "Verse", position: "9.1.1.1"),
-        MarkerState(id: 2, name: "Chorus", position: "17.1.1.1"),
-    ])
 
     let gotoBarResult = await NavigateDispatcher.handle(
         command: "goto_bar",
@@ -4347,14 +4349,17 @@ func testProjectDispatcherLaunchReconcilesTimeoutOnlyWithObservedRunningState(_ 
     // the baseline transport.get_state read stays on AX.
     expectExecutedOps(mcuOps, equals: [
         ("transport.goto_position", ["position": "12.1.1.1"]),
-        // v3.1.10: both index- and name-based goto_marker resolve from cache and route via
+        // v3.1.10: both index- and name-based goto_marker resolve from the list and route via
         // transport.goto_position using the marker's `position` string (chorus at 17.1.1.1).
         ("transport.goto_position", ["position": "17.1.1.1"]),
         ("transport.goto_position", ["position": "17.1.1.1"]),
     ])
     expectExecutedOps(axOps, equals: [
         ("transport.get_state", [:]),
+        // Each goto_marker reads the list itself before it reads the playhead.
+        ("nav.get_markers", [:]),
         ("transport.get_state", [:]),
+        ("nav.get_markers", [:]),
         ("transport.get_state", [:]),
         ("nav.open_marker_list", [:]),
         ("nav.get_markers", [:]),
@@ -4370,9 +4375,7 @@ func testProjectDispatcherLaunchReconcilesTimeoutOnlyWithObservedRunningState(_ 
         ("nav.set_zoom_level", ["level": "5"]),
     ])
     expectExecutedOps(keyCmdOps, equals: [
-        // v3.1.10 — `nav.goto_marker` keycmd path is reserved for the
-        // cold-cache fallback (cache empty, index supplied). Cached path
-        // routes to AX `transport.goto_position` (see axOps above).
+        // goto_marker never reaches the `nav.goto_marker` keycmd.
         ("nav.zoom_to_fit", [:]),
     ])
 }

@@ -532,6 +532,8 @@ extension AccessibilityChannel {
         }
     }
 
+    /// The menu item is pressed through AX: no activation, click or key. An item Logic reports as
+    /// disabled is refused.
     static func defaultOpenMarkerList(
         runtime: AXLogicProElements.Runtime = .production
     ) async -> ChannelResult {
@@ -567,11 +569,13 @@ extension AccessibilityChannel {
                 ]
             ))
         }
-        let menuResult = await pressMarkerMenuItem(.openList)
+        let menuResult = clickMenuItem(
+            AXLocalePolicy.openMarkerListMenuItem, in: AXLocalePolicy.navigateMenuBar, runtime: runtime)
         guard menuResult.isSuccess else {
             return .error(HonestContract.encodeStateC(
                 error: .elementNotFound,
-                hint: "Navigate > Open Marker List was not found or could not be pressed."
+                hint: "Navigate > Open Marker List was not found or could not be pressed.",
+                extras: ["menu_press_error": menuResult.message]
             ))
         }
         for _ in 0..<20 {
@@ -589,6 +593,14 @@ extension AccessibilityChannel {
                             "write_attempted": true,
                         ]
                     ))
+                }
+                // The window appears before its rows can be read, and a caller reading at once was
+                // told the list was unreadable (measured 2026-12-22, 1 open of 11).
+                for _ in 0..<20 {
+                    if case .success = AXLogicProElements.enumerateMarkersFromListWindow(
+                        binding.window, runtime: runtime.ax
+                    ) { break }
+                    usleep(50_000)
                 }
                 return .success(HonestContract.encodeStateA(extras: [
                     "operation": "nav.open_marker_list",
@@ -632,11 +644,14 @@ extension AccessibilityChannel {
         // here, immediately before the press; it is written back below. See
         // AccessibilityChannel+RegionSelectionRestore.swift.
         let regionSelectionBefore = regionSelectionReading(runtime: runtime)
-        let menuResult = await pressMarkerMenuItem(.create)
+        let menuResult = clickMenuItem(
+            AXLocalePolicy.createMarkerMenuItem, in: AXLocalePolicy.navigateMenuBar, runtime: runtime)
         guard menuResult.isSuccess else {
             return .error(HonestContract.encodeStateC(
                 error: .elementNotFound,
-                hint: "Navigate > Create Marker was not found or could not be pressed."
+                hint: "Navigate > Create Marker was not found or could not be pressed. If Logic Pro is in the "
+                    + "background, bring it to the front, then call create_marker again.",
+                extras: ["menu_press_error": menuResult.message]
             ))
         }
 
@@ -878,88 +893,6 @@ extension AccessibilityChannel {
             kCFBooleanTrue,
             runtime: runtime
         )
-    }
-
-    enum MarkerMenuAction {
-        case openList
-        case create
-    }
-
-    /// Kept internal so the #519 menu-locale regression tests can assert the exact generated
-    /// AppleScript (label coverage, canonical-first ordering, the Escape-on-error path) without
-    /// invoking Logic Pro. Pure text generation — no execution.
-    static func markerMenuActuationScript(_ action: MarkerMenuAction) -> String {
-        let target = LogicProTarget.appleScriptTarget()
-        let itemLabelSet: AXLocalePolicy.LabelSet
-        switch action {
-        case .openList:
-            itemLabelSet = AXLocalePolicy.openMarkerListMenuItem
-        case .create:
-            itemLabelSet = AXLocalePolicy.createMarkerMenuItem
-        }
-        let focusBlock: String
-        switch action {
-        case .create:
-            // The arrange window's title suffix is localized, so it is resolved from the same
-            // LabelSet the rest of this file uses. It was an English/Korean literal pair, which
-            // made this script fail outright on a Japanese Logic and surface as a missing menu item.
-            let arrangeResolution = AppleScriptMenuResolution.windowWithTitleSuffix(
-                AXLocalePolicy.arrangeWindowTitleSuffix,
-                variableName: "targetWindow",
-                notFoundError: "ARRANGE_WINDOW_NOT_FOUND"
-            )
-            focusBlock = """
-                \(arrangeResolution)
-                set value of attribute "AXMain" of targetWindow to true
-                perform action "AXRaise" of targetWindow
-                delay 0.1
-            """
-        case .openList:
-            focusBlock = ""
-        }
-        // #519: resolve the Navigate bar/item names from AXLocalePolicy's LabelSets instead of
-        // hard-coding one EN/KO literal each — see AppleScriptMenuResolution for why.
-        let barResolution = AppleScriptMenuResolution.menuBarItem(
-            AXLocalePolicy.navigateMenuBar,
-            variableName: "barName",
-            notFoundError: "NAVIGATE_MENU_BAR_NOT_FOUND"
-        )
-        let itemResolution = AppleScriptMenuResolution.menuItem(
-            itemLabelSet,
-            under: "menu bar item barName of menu bar 1",
-            variableName: "itemName",
-            notFoundError: "NAVIGATE_MENU_ITEM_NOT_FOUND"
-        )
-        return """
-        \(target.activateByBundleID)
-        tell application "System Events"
-            tell \(target.systemEventsProcessTarget)
-                set frontmost to true
-        \(focusBlock)
-                \(barResolution)
-                click menu bar item barName of menu bar 1
-                delay 0.1
-                -- #346: once the menu is open, ANY failure (item missing on a
-                -- wrong locale, or disabled) must Escape it before erroring so
-                -- the Navigate menu is never left open (wedging Logic).
-                try
-                    \(itemResolution)
-                    set targetItem to menu item itemName of menu 1 of menu bar item barName of menu bar 1
-                    if enabled of targetItem is false then error "menu item disabled"
-                    click targetItem
-                on error errMsg
-                    key code 53
-                    delay 0.1
-                    error errMsg
-                end try
-            end tell
-        end tell
-        return "clicked"
-        """
-    }
-
-    private static func pressMarkerMenuItem(_ action: MarkerMenuAction) async -> ChannelResult {
-        await AppleScriptChannel.executeAppleScript(markerMenuActuationScript(action))
     }
 
     private static func focusArrangeWindow(runtime: AXLogicProElements.Runtime) -> Bool {

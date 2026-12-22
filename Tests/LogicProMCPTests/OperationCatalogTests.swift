@@ -21,6 +21,12 @@ private actor CatalogSelectorProbeChannel: Channel {
 
     func execute(operation: String, params: [String: String]) async -> ChannelResult {
         recorded.append(Invocation(operation: operation, params: params))
+        if operation == "nav.get_markers" {
+            return .success(sharedMarkersJSON([
+                MarkerState(id: 1, name: "Marker 1", position: "1.1.1.1"),
+                MarkerState(id: 7, name: "Marker 7", position: "7.1.1.1"),
+            ]))
+        }
         return .success(HonestContract.encodeStateA(extras: ["operation": operation]))
     }
 
@@ -369,10 +375,6 @@ struct OperationCatalogTests {
         await cache.updateTracks((0...8).map {
             TrackState(id: $0, name: "Track \($0)", type: .audio)
         })
-        await cache.updateMarkers([
-            MarkerState(id: 1, name: "Marker 1", position: "1.1.1.1"),
-            MarkerState(id: 7, name: "Marker 7", position: "7.1.1.1"),
-        ])
         let params = try #require(
             Self.validSelectorParams(operationID: spec.id, key: key, value: value),
             "\(spec.id.rawValue).\(key) requires an explicit valid-selector fixture"

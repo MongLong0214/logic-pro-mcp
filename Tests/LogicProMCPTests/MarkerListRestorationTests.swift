@@ -373,4 +373,62 @@ import Testing
         #expect(screen.presses == 0, "a list with no proven origin project was closed: \(body)")
         #expect(body["marker_list_closed"] == nil, "\(body)")
     }
+
+    /// The list is opened this way: an AX press on the menu item and nothing else. A
+    /// disabled item is refused, because a press on one reports success and does nothing.
+    @Test(arguments: [true, false])
+    func openingPressesOnlyAnEnabledMenuItem(enabled: Bool) async throws {
+        let screen = Screen(listOpen: false)
+        let builder = screen.builder
+        let bar = builder.element(20), navigate = builder.element(21)
+        let menu = builder.element(22), item = builder.element(23)
+        builder.setAttribute(screen.app, kAXMenuBarAttribute as String, bar)
+        for (element, role) in [(bar, kAXMenuBarRole), (navigate, kAXMenuBarItemRole),
+                                (menu, kAXMenuRole), (item, kAXMenuItemRole)] {
+            builder.setAttribute(element, kAXRoleAttribute as String, role as String)
+        }
+        builder.setAttribute(navigate, kAXTitleAttribute as String, AXLocalePolicy.navigateMenuBar.canonical)
+        builder.setAttribute(item, kAXTitleAttribute as String, AXLocalePolicy.openMarkerListMenuItem.canonical)
+        builder.setAttribute(item, kAXEnabledAttribute as String, enabled)
+        builder.setChildren(bar, [navigate])
+        builder.setChildren(navigate, [menu])
+        builder.setChildren(menu, [item])
+        let runtime = builder.makeLogicRuntime(
+            appElement: screen.app, setAttributeHandler: nil,
+            performActionHandler: { element, action in
+                guard CFEqual(element, item), action == kAXPressAction as String else { return false }
+                screen.setWindows([screen.arrange, screen.list])
+                return true
+            }
+        )
+
+        let result = await AccessibilityChannel.defaultOpenMarkerList(runtime: runtime)
+
+        let data = try #require(result.message.data(using: .utf8))
+        let body = try #require(try JSONSerialization.jsonObject(with: data) as? [String: Any])
+        #expect(body["state"] as? String == (enabled ? "A" : "C"))
+        #expect(screen.windowCount == (enabled ? 2 : 1))
+        // Empties the shared ledger the open recorded into.
+        if enabled { _ = await AccessibilityChannel.releaseMarkerList(runtime: runtime) }
+    }
+
+    /// Logic 13's Marker List: the edit control is a checkbox named exactly `편집`, beside a menu button
+    /// of that name and the `마커 편집` text-area toggle.
+    @Test func theNameEditorIsOpenedByLogic13sCheckbox() throws {
+        let builder = FakeAXRuntimeBuilder()
+        let window = builder.element(1)
+        let controls: [(Int, String, String)] = [
+            (2, kAXMenuButtonRole as String, "편집"), (3, kAXCheckBoxRole as String, "마커 편집"),
+            (4, kAXButtonRole as String, "새로운 마커 생성"), (5, kAXCheckBoxRole as String, "편집"),
+        ]
+        for (id, role, description) in controls {
+            builder.setAttribute(builder.element(id), kAXRoleAttribute as String, role)
+            builder.setAttribute(builder.element(id), kAXDescriptionAttribute as String, description)
+        }
+        builder.setChildren(window, controls.map { builder.element($0.0) })
+
+        let found = try #require(AccessibilityChannel.markerEditControl(in: window, runtime: builder.makeAXRuntime()))
+
+        #expect(CFEqual(found, builder.element(5)))
+    }
 }

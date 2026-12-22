@@ -97,6 +97,12 @@ func sharedLiveTrackNames(_ names: [Int: String]) -> @Sendable () -> [Int: Strin
     { names }
 }
 
+/// What `nav.get_markers` answers when the Marker List reads back `markers`.
+func sharedMarkersJSON(_ markers: [MarkerState]) -> String {
+    // Encoding a value of plain strings and integers cannot fail.
+    String(decoding: (try? JSONEncoder().encode(markers)) ?? Data(), as: UTF8.self)
+}
+
 /// Extract text from a CallTool.Result, supporting both .text and .resource content types.
 func sharedToolText(_ result: CallTool.Result) -> String {
     guard let first = result.content.first else { return "" }

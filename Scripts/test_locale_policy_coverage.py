@@ -611,6 +611,7 @@ class PolicyCoverage(unittest.TestCase):
         for path, role, label in (
             ("Accessibility/ControlSurfaceSetup.swift", '"AXMenuButton"', "controlSurfaceNewMenuButton"),
             ("Channels/AccessibilityChannel+MarkerNaming.swift", "kAXButtonRole", "markerListEditMenuButton"),
+            ("Channels/AccessibilityChannel+MarkerNaming.swift", "kAXCheckBoxRole", "markerListEditMenuButton"),
             ("Projects/ProjectStemExportPanelDriver.swift", "kAXMenuItemRole", "exportMenuItem"),
         ):
             with self.subTest(path=path):

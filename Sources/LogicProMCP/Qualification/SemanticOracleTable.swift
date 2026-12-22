@@ -2158,10 +2158,10 @@ enum SemanticOracleTable {
     )
 
     // MCUChannel `executeSetMasterVolume` → encodeStateA(extras). The master fader
-    // has NO AX track-header equivalent (#142), so an MCU echo on strip 8 is the
-    // ONLY readback and State A gates on `abs(observed − value) <= 2.0/16383.0`
-    // (14-bit echo resolution; MCUChannel.swift line 509). That handler tolerance
-    // is pinned as `.numericNear(observed, requested, 2/16383)` — a genuine
+    // has NO AX track-header equivalent (#142), so its MCU echo is the
+    // ONLY readback and State A requires the echo to name the requested step of
+    // Logic's 0...233 fader grid. The widest such step is 0.008 of the contract
+    // (0.2 over 25 steps), pinned as `.numericNear(observed, requested, 0.008)` — a genuine
     // request↔echo bound (observed is the decoded MCU echo, requested the input) —
     // alongside the constant `track:"master"` (a STRING, not an index — uniquely
     // marks the master-strip write) and `readback_source:"mcu_echo"`.
@@ -2170,7 +2170,7 @@ enum SemanticOracleTable {
         semantics: [
             .valueEquals(key: "track", expected: .string("master")),
             .valueEquals(key: "readback_source", expected: .string("mcu_echo")),
-            .numericNear(keyA: "observed", keyB: "requested", within: .absolute(2.0 / 16383.0)),
+            .numericNear(keyA: "observed", keyB: "requested", within: .absolute(0.008)),
             .numericRange(key: "requested", min: 0, max: 1),
         ]
     )
@@ -2625,7 +2625,7 @@ enum SemanticOracleTable {
         ]
     )
 
-    // NavigateDispatcher `goto_marker` resolves the target marker from cache and
+    // NavigateDispatcher `goto_marker` resolves the target marker from a fresh list read and
     // routes `transport.goto_position` with its `position`, then runs
     // `finalizeGotoPositionResult` — so the verified State A is the same
     // `requested == observed` (the marker's position landed on the playhead) plus

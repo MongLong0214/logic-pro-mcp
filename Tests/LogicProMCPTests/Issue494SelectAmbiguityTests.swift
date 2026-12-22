@@ -37,7 +37,8 @@ func issue494SelectByAmbiguousNameFailsClosed() async throws {
         command: "select",
         params: ["name": .string("Studio Grand")],
         router: router,
-        cache: cache
+        cache: cache,
+        liveTrackNames: sharedLiveTrackNames([1: "Studio Grand", 4: "Studio Grand"])
     )
 
     let isError = try #require(result.isError as Bool?)
@@ -81,7 +82,8 @@ func issue494SelectByUniqueNameKeepsStateA() async throws {
         command: "select",
         params: ["name": .string("Studio Grand")],
         router: router,
-        cache: cache
+        cache: cache,
+        liveTrackNames: sharedLiveTrackNames([7: "Studio Grand"])
     )
 
     let isError = try #require(result.isError as Bool?)
