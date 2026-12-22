@@ -437,6 +437,24 @@ class MasterBus(unittest.TestCase):
         assert edit_gate(e[:1],['Bass'])==[] and edit_gate(e,['Bass','Keys','Drums'])==['Keys','missing:Drums'] and edit_gate([],['Bass'])==['missing:Bass']
 
 
+class FxAttempt(unittest.TestCase):
+    def test_attempt_folder_is_the_one_its_session_and_readers_use(self):
+        # The front's take may be Host/balanced/<id> (a fader pass ran); the FX attempt must still be Host/arrangement/<id>.
+        from Scripts.score_rebuild.storage import check_dir, private_dir
+        src = (PIPE / 'live_fx.py').read_text()
+        line = next(x for x in src.splitlines() if x.startswith('root='))
+        for take in ('arrangement', 'balanced'):
+            with tempfile.TemporaryDirectory() as t:
+                folder = Path(t).resolve() / 'build'
+                for d in (folder, folder / 'Host', folder / 'Host' / take, folder / 'Host' / take / '1'):
+                    d.mkdir(mode=0o700)
+                ns = dict(private_dir=private_dir, folder=folder, origin=folder / 'Host' / take / '1', attempt='2')
+                exec(line, ns)
+                self.assertEqual(ns['root'], check_dir(folder / 'Host' / 'arrangement' / '2'))  # one_session(folder, 'arrangement', attempt)
+        self.assertIn("u.one_session(folder,'arrangement',attempt)", src)
+        self.assertIn("folder/'Host/arrangement/*/fx.json'", (PIPE / 'run.py').read_text())
+
+
 class LaneEnv(unittest.TestCase):
     def test_live_ops_carry_the_logic_run_label_check_owner_compares(self):
         import live_op
