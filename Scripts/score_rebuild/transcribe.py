@@ -3,6 +3,8 @@ from dataclasses import asdict, replace
 import os
 import time
 
+import numpy as np
+
 from . import arrange, beat, inventory, meter, performance, polyphony, rhythm
 from .notes import UNPITCHED
 from .storage import key, put_json, read_json, require
@@ -32,6 +34,18 @@ def _record(source, clock, lanes, details, markers):
                        measures=len(clock.tempi), performance=key(asdict(score)))
 
 
+def _sum(parts, rate):
+    """All stems together: what may leak into any one of them."""
+    total = np.zeros((0, 2), "f")
+    for part in parts:
+        if part.clip is not None:
+            x = inventory.decode(part.clip, rate)
+            if len(x) > len(total):
+                total = np.pad(total, ((0, len(x) - len(total)), (0, 0)))
+            total[:len(x)] += x
+    return total
+
+
 def write(source, folder, fingerprint, emit=lambda *_: None):
     """One immutable receipt per completed part. A crash leaves the completed parts reusable."""
     from .notes import Note
@@ -53,7 +67,7 @@ def write(source, folder, fingerprint, emit=lambda *_: None):
         put_json(conductor, dict(source=base, check=key(pulse), clock=pulse))
     require(clock.starts[-1] >= source.mix.seconds - 1.e-6, "short_pulse_map")
     emit("clock", dict(bars=len(clock.tempi), bpm=clock.bpm))
-    details, lanes = [], []
+    details, lanes, total = [], [], None
     for i, part in enumerate(source.parts):
         item = folder / ("source-%03d.json" % i)
         expected = dict(**base, index=i, audio=part.clip.sha if part.clip else None, midi=[v.sha for v in part.midi])
@@ -77,8 +91,13 @@ def write(source, folder, fingerprint, emit=lambda *_: None):
                 if part.muted:
                     music, decision = refine.edit_only(source.supplied[i], part.role, source.mix.seconds)
                 else:
-                    music, decision = refine.repair(inventory.decode(part.clip, refine.RATE),
-                                                    part.role, source.supplied[i])
+                    stem = inventory.decode(part.clip, refine.RATE)
+                    if total is None:
+                        total = _sum(source.parts, refine.RATE)
+                    rest = total[:len(stem)].copy()
+                    rest -= stem[:len(rest)]
+                    music, decision = refine.repair(stem, part.role, source.supplied[i], rest)
+                    del stem, rest
             else:
                 engine = rhythm if part.role in UNPITCHED else polyphony
                 alternatives = [inventory.events(m) for m in part.midi]

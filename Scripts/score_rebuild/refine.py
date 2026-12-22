@@ -1,4 +1,4 @@
-"""Use supplied MIDI as the performance. Audio can corroborate or trim each event."""
+"""Use supplied MIDI as the performance. A note goes only when its stem shows it is not there."""
 
 from collections import Counter, defaultdict
 import json
@@ -11,7 +11,7 @@ import numpy as np
 from scipy.ndimage import gaussian_filter1d, median_filter
 from scipy.signal import find_peaks
 
-from . import arrange, inventory, performance, polyphony
+from . import arrange, inventory, performance, polyphony, sounding
 from .beat import PPQ
 from .notes import UNPITCHED, Note
 from .storage import Refuse, digest, key, require
@@ -222,8 +222,18 @@ def bass_pitch(note, strength, fund):
     return candidate
 
 
-def repair(x, role, supplied):
-    """Measure attacks at 5 ms and pitched decay at 10 ms, retaining the original clock in seconds."""
+# Part types whose rule was right on known truth (docs, "Which supplied notes stay"); the others keep key and end as supplied.
+OCTAVE = frozenset(("bass", "guitar", "keyboard", "synth"))
+ENDS = frozenset(("guitar", "keyboard", "strings", "effects"))
+VOICES = {"guitar": 6, "bass": 1, "lead": 1, "drums": 5, "percussion": 4,
+          "woodwinds": 5, "strings": 5, "synth": 5, "keyboard": 5, "effects": 5}
+
+
+def repair(x, role, supplied, others=None):
+    """Keep every supplied note the stem does not show to be absent. x, others: this stem and the sum of the other stems at RATE.
+
+    Attacks are measured at 5 ms and only place a note's start; whether it stays, its octave and its end are for sounding.py.
+    CANDIDATE rule until the freeze of #1749."""
     kit = role in UNPITCHED
     slow = role in ("strings", "synth", "effects")
     duration = len(x) / RATE
@@ -234,13 +244,9 @@ def repair(x, role, supplied):
     if not kit:
         fund, strength = polyphony._partials(x, role == "bass")
     proposals = []
-    last_pick = {}
     for index, n in enumerate(supplied):
         if not arrange.legal(role, n.key) or n.velocity <= 1 or n.start >= duration:
             counts["invalid"] += 1
-            continue
-        if not kit and n.stop - n.start < 0.018:
-            counts["noise"] += 1
             continue
         i = int(np.searchsorted(hits, n.start))
         near = min(hits[max(0, i - 1) : i + 1], key=lambda t: abs(t - n.start), default=None)
@@ -248,85 +254,64 @@ def repair(x, role, supplied):
         start = float(near) if attack else n.start
         stop = min(duration, max(n.stop, start + (0.065 if kit else 0.055)))
         if stop <= start:
+            counts["invalid"] += 1
             continue
+        key = n.key
         if role == "bass" and attack:
             end = min(n.stop, supplied[index + 1].start) if index + 1 < len(supplied) else n.stop
             if end > n.start:
                 key = bass_pitch(replace(n, stop=end), strength, fund)
-                if key != n.key:
-                    n = replace(n, key=key)
-                    counts["pitchCorrections"] += 1
+                counts["pitchCorrections"] += key != n.key
         if kit:
-            span = x[int(start * RATE) : int(min(duration, start + 0.055) * RATE)]
-            energy = float(np.max(abs(span), initial=0))
-            if energy < 0.0001 or (not attack and n.velocity < 48):
-                counts["ghost"] += 1
-                continue
+            energy = float(np.max(abs(x[int(start * RATE) : int(min(duration, start + 0.055) * RATE)]), initial=0))
         else:
             a = round(start * 100)
-            power = strength[:, n.key]
-            before = power[max(0, a - 12) : max(0, a - 2)]
-            level = power[a : round(stop * 100)]
-            energy = float(np.max(level[:28 if slow else 12], initial=0))
-            prior = float(np.median(before)) if len(before) else 0.0
-            # A quiet new attack can be authentic. Require evidence of decay or
-            # absence before discarding a note without an independent transient.
-            # Slow envelopes can bloom inside the preceding chord's decay.
-            # Keep a sustained strike supported by audible pitched energy
-            # even if a broadband transient cannot pinpoint the attack.
-            sustain = slow and len(level) >= 16 and n.velocity >= 56 and energy > 0.4 * prior
-            if sustain and np.all(np.diff(level[:28]) <= 0):
-                sustain = False
-            if not attack and (energy < 0.00007 or (not sustain and energy <= 1.12 * prior)):
-                counts["ghost"] += 1
-                continue
-            if role == "guitar":
-                # A pick on a different string can coincide with the tail of
-                # this pitch. Keep quiet restrikes with their own energy rise.
-                if n.key in last_pick:
-                    previous, peak = last_pick[n.key]
-                    if (0 <= n.start - previous.stop <= .25 and n.stop - n.start <= .16
-                            and n.velocity <= .6 * previous.velocity and energy <= .2 * peak
-                            and energy <= max(.00007, 1.5 * prior)):
-                        counts["ghost"] += 1
-                        continue
-                last_pick[n.key] = n, energy
-            low = level < 0.235 * np.maximum.accumulate(level)
-            edges = np.diff(np.r_[0, low, 0])
-            for left, right in zip(np.flatnonzero(edges > 0), np.flatnonzero(edges < 0)):
-                if left >= 6 and right - left >= 7:
-                    stop = float(a + left) * 0.01
-                    counts["trimmed"] += 1
-                    break
-        proposals.append((Note(start, stop, n.key, n.velocity), energy))
-    if role == "bass":
-        # Resolve competing pitches before monophonic release clipping. A
-        # shared broadband transient alone cannot identify the sounding key.
-        winners = []
-        for pair in sorted(proposals):
-            n, energy = pair
-            if winners and n.start - winners[-1][0].start < 0.035:
-                old, previous = winners[-1]
-                if (energy + 0.0001) * n.velocity > (previous + 0.0001) * old.velocity:
-                    winners[-1] = pair
-                counts["competing"] += 1
-            else:
-                winners.append(pair)
-        proposals = winners
+            energy = float(np.max(strength[a : round(stop * 100), key][:28 if slow else 12], initial=0))
+        proposals.append((Note(start, stop, key, n.velocity), energy))
     observed = performance.velocities([(n.start, n.stop, n.key, e) for n, e in proposals])
-    adjusted = [
-        replace(n, velocity=round(0.75 * n.velocity + 0.25 * v.velocity))
-        for (n, _), v in zip(proposals, observed)
-    ]
-    limit = {"woodwinds": 5, "strings": 5, "synth": 5, "keyboard": 5, "effects": 5}.get(role)
-    result = performance.tidy(adjusted, role, duration, voice_limit=limit)
-    return result, dict(
-        method="refine",
-        supplied=len(supplied),
-        emitted=len(result),
-        collisions=len(adjusted) - len(result),
-        **counts,
-    )
+    judged = sounding.sounding(x, others, role, [(n.start, n.stop, n.key) for n, _ in proposals],
+                               octave=role in OCTAVE, ends=role in ENDS)
+    kept = []
+    for (n, _), v, (keep, stop, undecided, key) in zip(proposals, observed, judged):
+        if not keep:
+            counts["absent"] += 1
+            continue
+        counts["undecided"] += undecided
+        counts["octaveDown"] += key != n.key
+        counts["shortened"] += stop < n.stop - 0.02
+        kept.append(Note(n.start, max(stop, n.start + 0.02), int(key), round(0.75 * n.velocity + 0.25 * v.velocity)))
+    result = _fit_voices(kept, VOICES.get(role, 10), counts)
+    return result, dict(method="refine", supplied=len(supplied), emitted=len(result),
+                        **{k: int(v) for k, v in counts.items() if v})
+
+
+def _fit_voices(notes, most, counts):
+    """What a score line can hold: one key sounds once at a time, and no more voices than the line has. The older note yields to a
+    new strike of its key and, on one voice, to any later note; otherwise the quietest yields."""
+    out, live = [], {}
+    for n in sorted(notes, key=lambda e: (e.start, -e.velocity, e.key)):
+        live = {k: i for k, i in live.items() if out[i].stop > n.start}
+        cut = [n.key] if n.key in live else []
+        if not cut and len(live) >= most:
+            weakest = min(live.values(), key=lambda j: out[j].velocity)
+            together = n.start - out[weakest].start < 0.035
+            if (most > 1 or together) and out[weakest].velocity >= n.velocity:
+                counts["voiceLimit"] += 1
+                continue
+            cut = list(live) if most == 1 else [out[weakest].key]
+            counts["voiceLimit"] += len(cut)
+        for k in cut:
+            i = live.pop(k)
+            old = out[i]
+            if n.start - old.start < 0.005:      # two strikes of one moment
+                out[i] = None
+                if old.key == n.key:
+                    n = replace(n, stop=max(old.stop, n.stop), velocity=max(old.velocity, n.velocity))
+            else:
+                out[i] = replace(old, stop=n.start)
+        live[n.key] = len(out)
+        out.append(n)
+    return sorted(n for n in out if n is not None)
 
 
 def regularize(clock, line):
@@ -360,20 +345,5 @@ def regularize(clock, line):
         tier = min(127, max(8, (velocity + 4) // 8 * 8))
         groups[on // clock.bar].append((on, end, key, tier))
 
-    # Measure density across the sounding span. A short fill may be much
-    # busier than its surrounding phrase. Keep the boundaries so thinning
-    # cannot shrink the span, then share the budget across occupied bars.
     rows = [row for group in groups.values() for row in group]
-    limit = {"woodwinds": 12, "strings": 15, "effects": 18, "synth": 18}.get(line.role)
-    if limit and rows:
-        first = min(rows, key=lambda r: (r[0], -r[3]))
-        last = max(rows, key=lambda r: (r[1], r[3]))
-        budget = limit * max(clock.bar, last[1] - first[0]) // clock.bar
-        if len(rows) > budget:
-            ranked = []
-            for group in groups.values():
-                for rank, row in enumerate(sorted(group, key=lambda r: -r[3])):
-                    priority = -1 if row in (first, last) else rank
-                    ranked.append((priority, -row[3], row))
-            rows = [row for _, _, row in sorted(ranked)[:budget]]
     return replace(line, rows=tuple(sorted(rows)), cc=line.cc)

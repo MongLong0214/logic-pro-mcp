@@ -99,10 +99,10 @@ mix sample rate outside the project. Its digest is in `summary.json`.
 This reference may exceed unity. Keep it out of the playback path.
 
 The reader converts the global tempo map to elapsed seconds before replacing
-the grid. It checks supplied notes against energy rises and pitched decays,
-keeps short GM hits, and drops out-of-range keys and control data. It never
-switches to a generated transcription. Check the per-part decisions in
-`summary.json`, especially for quiet attacks or dense chord changes.
+the grid. It asks each stem whether it sounds the supplied note (see
+[Which supplied notes stay](#which-supplied-notes-stay)), and drops
+out-of-range keys and control data. It never switches to a generated
+transcription. Check the per-part decisions in `summary.json`.
 For monophonic bass, `pitchCorrections` counts changes of one or two
 semitones in either direction or one octave down. Only attacks confirmed
 by the stem are eligible. After the first 30 ms, the command checks at
@@ -151,14 +151,39 @@ one 24-bit quantization step per active solo plus one for the mix fails
 with `nonadditive_output`. Check for missing parts, audible guides or
 shared output processing before relying on the level measurements.
 
-To reduce sustained tails, the command limits keyboard, strings, synth,
-woodwind and effects parts to five simultaneous notes. It allows an average of 12 woodwind,
-15 string and 18 synth or effects attacks per measure from the first attack
-through the last release, counting at least one measure. A dense fill can
-use space left by quieter measures. Above that average the command keeps
-the boundaries and favors stronger notes across the occupied measures.
-Inspect wide chords and fast runs because these limits can remove intentional
-notes.
+A score line holds one bass note, six guitar notes and five simultaneous notes
+of keyboard, strings, synth, woodwind and effects parts. On one voice a later
+note ends the earlier one; otherwise the quietest yields. `voiceLimit` counts
+these cuts. Inspect wide chords, because the limit can remove notes that sound.
+
+### Which supplied notes stay
+
+This rule is a candidate until the freeze of #1749. The stem decides by what
+sounds, not by an attack: a tied note, a repeated note without a new attack
+and a long decay stay.
+
+- **Presence.** A note is dropped (`absent`) only when its own partials, those
+  no other kept note covers, carry no more in its time than keys nobody
+  supplied, although a quiet note of this part would have stood out there. The
+  other stems' leak is measured and taken off first. What cannot be judged
+  stays and is counted as `undecided`. A drum hit needs a rise at its time;
+  which drum it is, is not judged.
+- **Octave** (bass, guitar, keyboard, synth). A note goes an octave down
+  (`octaveDown`) only when the lower key's odd partials stand out and its even
+  partials are no stronger than in this part's undoubled notes. A played
+  octave stays.
+- **End** (guitar, keyboard, strings, effects). A looped recording holds its
+  level until the note ends, so the end has to carry the whole decay. The
+  written end moves (`shortened`) to where the pitch is shown to stop.
+
+On exact renders with known notes, the rule lost 1.2% of the true notes; the
+earlier attack rule lost 19.9%. It still keeps 48% of the false notes. Most of
+those lie 12, 19 or 24 semitones above a sounding note, or are a wrong drum on
+a true hit, where the stem's power cannot tell. Guitar, strings, brass,
+woodwinds and effects drop fewer than 80% of the false notes that can be told.
+Of the octave changes 97% were right, and a third of the wrong octaves was
+found. The octave and end rules are off for the other part types, because they
+failed there or had too few cases.
 
 ### Use already fitted MIDI as-is
 
