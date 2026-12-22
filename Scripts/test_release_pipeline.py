@@ -7,6 +7,7 @@ no test here drives Logic Pro, GitHub or the network.
 """
 import contextlib
 import importlib.util
+import io
 import json
 import os
 import shutil
@@ -376,6 +377,30 @@ def cp(code=0, out="", err=""):
     return subprocess.CompletedProcess([], code, out, err)
 
 
+class FailureCauseTests(unittest.TestCase):
+    KILLED = "heavy: KILLED: process tree memory 14.20 GB > limit 14 GB: swift test"
+
+    def test_the_exit_code_comes_with_the_last_line(self):
+        self.assertEqual(P.failure_cause(cp(7, "", "first\nlast\n")), "exit 7: last")
+        self.assertEqual(P.failure_cause(cp(7)), "exit 7")
+
+    def test_a_killed_step_reports_the_kill_not_the_unrelated_last_line(self):
+        for done in (cp(137, "unrelated\n", self.KILLED), cp(137, f"{self.KILLED}\nunrelated\n")):
+            with self.subTest(done=done):
+                self.assertEqual(P.failure_cause(done), f"exit 137: {self.KILLED}")
+
+    def test_run_keeps_the_cause_behind_a_long_argument(self):
+        with self.assertRaises(P.Stop) as caught:
+            P.run(["sh", "-c", f"echo '{self.KILLED}' >&2; echo unrelated; exit 9 #" + "x" * 300])
+        self.assertTrue(caught.exception.detail.endswith(f"exit 9: {self.KILLED}"), caught.exception.detail)
+
+    def test_the_result_line_does_not_cut_a_failure(self):
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            P.emit("cut", "failed", "x" * 300 + self.KILLED)
+        self.assertIn(self.KILLED, out.getvalue())
+
+
 class HoldAndTagTests(unittest.TestCase):
     def run_stage(self, release_result, remote=None):
         sha, calls = "b" * 40, []
@@ -411,6 +436,12 @@ class HoldAndTagTests(unittest.TestCase):
         self.assertEqual(status, "held")
         self.assertIn("external review open", detail)
         self.assertNotIn("qualification output", detail)
+
+    def test_a_killed_release_sh_is_reported_with_its_exit_code_and_the_kill(self):
+        (status, detail), _ = self.run_stage(cp(137, "unrelated\n", FailureCauseTests.KILLED + " " + "x" * 200 + "END\n"))
+        self.assertEqual(status, "failed")
+        self.assertIn(f"exit 137: {FailureCauseTests.KILLED}", detail)
+        self.assertTrue(detail.endswith("END"), detail)
 
     def test_a_tag_for_another_sha_is_refused(self):
         (status, detail), _ = self.run_stage(cp(0), remote=("t" * 40, "c" * 40))

@@ -30,6 +30,7 @@ import Testing
             defaultPosition: Bool = false,
             transportShape: String = "live_full",
             gotoReply: String = "ok",
+            barRefusal: String = "",
             displayMode: String? = nil
         ) throws {
             directory = FileManager.default.temporaryDirectory
@@ -57,6 +58,7 @@ import Testing
             }
             script = script.replacingOccurrences(of: "transport_shape=live_full", with: "transport_shape=\(transportShape)")
             script = script.replacingOccurrences(of: "goto_reply=ok", with: "goto_reply=\(gotoReply)")
+            script = script.replacingOccurrences(of: "bar_refusal=''", with: "bar_refusal='\(barRefusal)'")
             try Data(script.utf8).write(to: executableURL)
             if let displayMode {
                 try Data((displayMode + "\n").utf8).write(to: directory.appendingPathComponent("display-mode"))
@@ -116,6 +118,8 @@ import Testing
         # error, `dialog_submission_attempted`). `submitted_unknown` is the same move with the
         # submission indeterminate.
         goto_reply=ok
+        # A non-empty `bar_refusal` refuses every bar write with that error text.
+        bar_refusal=''
         # What else the resource can publish for the position: `cache` (the live read failed and the
         # cache answers, StateReaders.swift:98), `unverified` (a live source flagged unverified) and
         # `prefix` (a readback that stops at bar and beat, AXValueExtractors.swift:754).
@@ -251,6 +255,7 @@ import Testing
               *'"command":"goto_bar"'*|*'"command":"goto_position"'*)
                 to=$(param_int bar); by_position=false
                 if [ -n "$to" ]; then
+                    if [ -n "$bar_refusal" ]; then refuse "$bar_refusal"; continue; fi
                     if [ "$bar_overshoot" = true ]; then to=$((to + 1)); bar_overshoot=false; fi
                     printf 'goto_bar %s\n' "$to" >> writes
                     echo 1 > beat
@@ -410,6 +415,19 @@ import Testing
 
         #expect(observed?.mutationRestore == nil, "the overshoot must refuse the cycle: \(fixture.writes)")
         #expect(fixture.bar == 1, "the playhead is back where it started: bar \(fixture.bar.map(String.init) ?? "unread"), writes \(fixture.writes)")
+    }
+
+    /// The refusal carries the operation's whole reply: the end of a long one is where the branch
+    /// that refused is named, and a cut reply hid it on 12-22.
+    @Test(arguments: [OperationID.navigateGotoBar, .transportGotoPosition])
+    func aRefusedMoveCarriesTheWholeReply(operation: OperationID) throws {
+        let error = String(repeating: "x", count: 700) + "_refusing_branch"
+        let fixture = try Fixture(listOpenInitially: true, barRefusal: error)
+        defer { fixture.remove() }
+        let refusal: String = try drive(fixture, operation)?.mutationRestoreRefusal ?? "no refusal"
+
+        #expect(refusal.contains("refused the real request"), "\(refusal)")
+        #expect(refusal.contains(error), "\(refusal)")
     }
 
     /// Positive control: a list that stays open gives fresh reads throughout, and the cycle stages,

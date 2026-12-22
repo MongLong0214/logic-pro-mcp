@@ -352,8 +352,8 @@ enum QualificationLiveGateVerdict {
         }
     }
 
-    /// The recipe refusal, the typed error and the hint the operation answered with, bounded so a
-    /// gate line stays readable.
+    /// The recipe refusal, the typed error and the hint the operation answered with, whole:
+    /// the live gate writes no other record of why an operation failed.
     static func observedDetail(_ result: QualificationOperationResult) -> String? {
         var parts: [String] = []
         if let refusal = result.mutationRestoreRefusal { parts.append("recipe refusal: \(refusal)") }
@@ -367,8 +367,7 @@ enum QualificationLiveGateVerdict {
         if let reason = result.reason { parts.append("reason: \(reason)") }
         if let hint = result.hint { parts.append("hint: \(hint)") }
         guard !parts.isEmpty else { return nil }
-        let joined = parts.joined(separator: "; ")
-        return joined.count > 600 ? String(joined.prefix(600)) + "..." : joined
+        return parts.joined(separator: "; ")
     }
 
     private static func mutatingVerdict(_ result: QualificationOperationResult) -> QualificationOperationVerdict {
