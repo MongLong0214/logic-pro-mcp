@@ -563,6 +563,16 @@ class NativeFormat(unittest.TestCase):
         self.assertEqual(order, sorted(order))
 
 
+class AsWritten(unittest.TestCase):
+    def test_velocities_are_projected_only_when_something_was_fitted(self):
+        import stage_notefit as S
+        rows = [(0, 960, 60, 37), (960, 1920, 62, 101)]
+        self.assertEqual(S.apply_vel(rows, (0., 0.), None, 'guitar'), rows)
+        self.assertEqual(S.apply_vel(rows, (0., 0.), {}, 'bass'), rows)
+        self.assertNotEqual(S.apply_vel(rows, (0., 0.), {0: 90}, 'bass'), rows)
+        self.assertEqual(S.AS_WRITTEN, {'guitar', 'synth'})
+
+
 class LaneEnv(unittest.TestCase):
     def test_live_ops_carry_the_logic_run_label_check_owner_compares(self):
         import live_op

@@ -29,6 +29,9 @@ def objective(P,rows,rel,ref,mix,keep,search,win):
     _,lag,g=fit(ref,raw)
     return float(np.mean([cells(x,shift(y,lag)*10**(g/20),note_spans(P.bars[j]),m,k) for x,y,j,m,k in zip(ref,raw,search,mix,keep)])),lag,g
 
+# Guitar and synth keep their written note lengths and velocities: four search bars did not carry either choice to the other bars.
+# Frozen 2026-12-22 as no harm on one held-out song, not as a gain; synth could not be tested there (#1749).
+AS_WRITTEN=frozenset({'guitar','synth'})
 def velocity_fit(P,rows,rel,ref,keep,search,lag,g):
     """Per-note KL-NNLS on search bars with fixed single-note templates. Returns {row index: fitted velocity (or 0 = delete)}."""
     B=[P.bars[j] for j in search];t0=[b['start'] for b in B];t1=[b['start']+b['frames']/SR_ for b in B]
@@ -59,6 +62,7 @@ def curve(rows,fitted):
 def apply_vel(rows,cv,fitted=None,family='synth'):
     """Smooth curve for every note; a search-bar note's own fit only pulls it SHRINK of the way (<= MAXDEV);
     then projection onto the A7 velocity norms (feasible by construction)."""
+    if not fitted:return [tuple(r) for r in rows]   # nothing fitted: the written velocities, not their projection
     s,c,mu=cv if len(cv)==3 else (0.,0.,0.);keep=[];vel=[]
     for i,(a,b,k,v) in enumerate(rows):
         c0=v+s*(v-mu)+c
@@ -175,7 +179,7 @@ def main():
             sref=[ref[j] for j in search];smx=[mx[j] for j in search]
             keep=[stem_only([cuts(st,[P.bars[j]])[0] for st in stems],mx[j]) for j in search]
             win=[(P.bars[j]['start']-.05,P.bars[j]['start']+P.bars[j]['frames']/SR_) for j in search]
-            alphas=(0.,) if r in UNPITCHED else ALPHAS;modes=('none','onset','bar') if r=='keyboard' else ('none',);grid={}
+            alphas=(0.,) if r in UNPITCHED or r in AS_WRITTEN else ALPHAS;modes=('none','onset','bar') if r=='keyboard' else ('none',);grid={}
             def ev_(rm,mode,rel):
                 e,lag,g=objective(P,sounding(rm,pedal(rm,mode,P.bar)),rel,sref,smx,keep,search,win);return e+prior(rows0,rm),e,lag,g
             cap,ngaps=release_cap(stem_a,gaps_off(rows0,P.clock),[(a,b+.05) for a,b in win],SR_)
@@ -186,7 +190,7 @@ def main():
                     for rel in rels:grid[mode,al,rel]=ev_(rows,mode,rel)
             (mode,al,rel),(e,e0,lag,g)=min(grid.items(),key=lambda kv:kv[1][0])
             rows=legato(rows0,al,P.bar)
-            fitted=velocity_fit(P,sounding(rows,pedal(rows,mode,P.bar)),rel,sref,keep,search,lag,g)
+            fitted={} if r in AS_WRITTEN else velocity_fit(P,sounding(rows,pedal(rows,mode,P.bar)),rel,sref,keep,search,lag,g)
             cv=curve(rows,fitted) if fitted else (0.,0.)
             # re-choose the release AFTER the velocity snap (with and without the fitted velocities)
             final={}
