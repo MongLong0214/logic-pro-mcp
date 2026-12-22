@@ -4,6 +4,7 @@ from itertools import groupby
 import re
 import time
 
+from Scripts import ui_flows
 from .storage import require
 
 
@@ -256,7 +257,7 @@ def create_submix(s, name, members):
     after = read_headers(s)
     require(after[first][1] and after[:first] + after[first + 1 :] == before, "stack_children_changed")
     main = s.rows()[0][first]
-    require(s.v(s.get(main, "RadioButton", "포커스 있음"), "Value") == 1, "stack_focus_changed")
+    require(s.v(s.get(main, "RadioButton", ui_flows.find("track_focus")["title"]), "Value") == 1, "stack_focus_changed")
     s.menu("트랙", "트랙 이름 변경")
 
     def rename_field():
