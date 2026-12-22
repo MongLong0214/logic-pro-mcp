@@ -114,6 +114,25 @@ def master_trim(m):
     """Level change Logic's Limiter applies below its ceiling: Output Level is a post-gain (LB-18: Gain 0 / Output -1 dB
     is a flat -1.00 dB), so the net is ceil+gain; the master runs Gain +1 to make that 0 dB."""
     return m['ceil']+m['gain']
+def edit_gate(edits,names):
+    """Edit-study failures; an active part without its study row was never judged, so it fails."""
+    return [e['name'] for e in edits if e['failures']]+['missing:'+n for n in sorted(set(names)-{e['name'] for e in edits})]
+def master_gate(run,fx,premaster):
+    """Post-master mix: headroom + master Limiter GR (levels/additivity are pre-master). Absent evidence fails, it never skips the
+    check: a front flagged premaster, or a run whose plan put a Limiter on the output, must have a full-length 'Mix Master.wav'."""
+    pre,sr=sf.read(str(run/'Mix.wav'),always_2d=True);peak=float(np.abs(pre).max());m=fx.get('master');f=run/'Mix Master.wav';bad=[]
+    if abs(peak-fx['mixPeak'])>1e-6:bad.append('mix_peak_changed')
+    if not f.exists():
+        if premaster or m:bad.append('master_missing')
+        if peak>=.99999:bad.append('mix_headroom')
+        return None,bad
+    if not m:return None,bad+['master_unverified']
+    post,s2=sf.read(str(f),always_2d=True)
+    if s2!=sr or post.shape!=pre.shape:return None,bad+['master_length']
+    g=gr_stats(pre,post,sr,trim_db=master_trim(m));g['peak']=float(np.abs(post).max())
+    if not(math.isfinite(g['peak']) and math.isfinite(g['maxDb'])) or g['peak']<=0:g['failures'].append('master_unreadable')
+    if g['peak']>=.99999:g['failures'].append('mix_headroom')
+    return g,bad+g['failures']
 def gr_stats(pre,post,sr,frame_s=.01,trim_db=0.):
     """Per 10 ms frame: GR = 20*log10(peak(pre)/peak(post)), frames with pre peak above -80 dBFS. -> dict(maxDb, pctOver05, failures).
     trim_db: a constant output level after the limiter (Logic's Limiter Output Level, e.g. -1) is removed first; it is gain,

@@ -54,7 +54,9 @@ class Song:
             y, _ = sf.read(GOLD / f'native-{r}.flac'); sf.write(self.render / f'{name}.wav', y, sr)
             self.parts[r] = dict(name=name, line=line, stem=self.song / 'stems' / f'{name}.wav',
                                  stemRms=float(np.sqrt(np.mean(stem ** 2))))
-        (self.folder / 'audit.json').write_text(json.dumps(dict(failures=[], edits=[], host=dict(arrangement='Host/arrangement/native'))))
+        edits = [dict(name=v['name'], failures=[]) for v in self.parts.values()]
+        (self.folder / 'audit.json').write_text(json.dumps(dict(failures=[], edits=edits, host=dict(arrangement='Host/arrangement/native'))))
+        (self.folder / 'preview.json').write_text(json.dumps(dict(forecast={})))
         (self.folder / 'Score').mkdir(); (self.folder / 'Score/performance.json').write_text(json.dumps(dict(score=self.sj)))
 
     def load(self, folder, song_dir):
@@ -177,6 +179,7 @@ class Stages(unittest.TestCase):
 
     def attempt(self, failures=()):
         run = self.s.folder / 'Host/arrangement/1'; shutil.copytree(self.s.render, run)
+        mix = np.zeros((4410, 2), 'f'); mix[0] = .8; sf.write(run / 'Mix.wav', mix, 44100, subtype='FLOAT')
         (run / 'fx.json').write_text(json.dumps(dict(mixPeak=.8, mixResidualPeak=.01, failures=list(failures))))
         return run
 
@@ -403,8 +406,28 @@ class MasterBus(unittest.TestCase):
         pre = np.full((44100, 2), .1); post = pre.copy(); post[:441] *= 10 ** (-1.5 / 20)
         g = common.gr_stats(pre, post, 44100, trim_db=common.master_trim(L.MASTER))
         self.assertAlmostEqual(g['maxDb'], 1.5); self.assertEqual(g['failures'], [])
-        src = (PIPE / 'stage_score.py').read_text()
-        self.assertIn("trim_db=master_trim(fx['master'])", src)
+        self.assertIn('trim_db=master_trim(m)', (PIPE / 'common.py').read_text())
+        self.assertIn('master_gate(run,fx,', (PIPE / 'stage_score.py').read_text())
+
+    def test_a_missing_or_partial_master_fails_instead_of_skipping(self):
+        import soundfile as sf
+        from common import master_gate,edit_gate
+        x=np.full((44100,2),.5);x[1000:1200]=1.2;M=dict(ceil=-1.,gain=1.)
+        def go(post=None,pre=x,m=M,flag=True,peak=None):
+            with tempfile.TemporaryDirectory() as t:
+                t=Path(t);sf.write(t/'Mix.wav',pre,44100,subtype='FLOAT')
+                if post is not None:sf.write(t/'Mix Master.wav',post,44100,subtype='FLOAT')
+                return master_gate(t,dict(mixPeak=float(np.abs(pre).max()) if peak is None else peak,master=m),flag)[1]
+        ok=np.minimum(x,.9)
+        assert go(ok)==[]                                                  # 2.5 dB on 1% of frames
+        assert go()==['master_missing','mix_headroom'] and go(pre=x/2)==['master_missing']
+        assert go(pre=x/2,flag=False)==['master_missing']                  # the plan had a Limiter
+        assert go(pre=x/2,m=None,flag=False)==[] and go(m=None,flag=False)==['mix_headroom']
+        assert 'mix_headroom' in go(np.minimum(x,1.)) and go(np.minimum(x,.8))==['master_gr']
+        assert go(ok[:-441])==['master_length'] and go(ok,m=None)==['master_unverified'] and go(ok,peak=.9)==['mix_peak_changed']
+        e=[dict(name='Bass',failures=[]),dict(name='Keys',failures=['x'])]
+        assert edit_gate(e[:1],['Bass'])==[] and edit_gate(e,['Bass','Keys','Drums'])==['Keys','missing:Drums'] and edit_gate([],['Bass'])==['missing:Bass']
+
 
 class LaneEnv(unittest.TestCase):
     def test_live_ops_carry_the_logic_run_label_check_owner_compares(self):

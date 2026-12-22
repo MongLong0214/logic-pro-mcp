@@ -150,7 +150,9 @@ def arrangement(song, folder, score, refs, assets, kind, targets):
     if report["reopen"]["markersInExport"] != len(score.markers):
         report["failures"].append("missing_arrangement_markers")
     if song.supplied:
-        audit_mix(full, score.lines, report)
+        audit_mix(full, score.lines, report, headroom=not runner.premaster(folder))
+        if runner.premaster(folder) and report["mixPeak"] < 0.97:
+            report["failures"].append("premaster_mismatch")
     report.update(channelLevels=result["reopenedLevels"],
                   routing=dict(arrangement=routing(score, result)), package=current,
                   project=project.name, silence=silence.peak, host=dict(arrangement=str(full.relative_to(folder))))
