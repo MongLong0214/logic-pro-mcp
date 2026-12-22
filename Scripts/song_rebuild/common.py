@@ -120,6 +120,10 @@ def edit_gate(edits,names):
 # Failures another bounce of the same plan or a level step cannot change: the run stops at the first one.
 STRUCTURAL=('mix_missing','mix_unreadable','mix_peak_changed','master_missing','master_unreadable','master_length','master_unverified',
             'master_not_in_plan','nonadditive_output')
+def same_plan(a,b):
+    """The same settings on every strip and the master: another bounce would repeat this one (predictedGR is only a report)."""
+    strip=lambda p:{r:{k:x for k,x in q.items() if k!='predictedGR'} for r,q in p.items()}
+    return strip(a)==strip(b)
 def structural(ac):
     return [f for f in ac['mixFailures'] if f in STRUCTURAL]
 def master_gate(run,fx,plan):
