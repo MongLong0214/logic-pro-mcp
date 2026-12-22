@@ -81,8 +81,10 @@ private final class ChordFake: @unchecked Sendable {
             if Task.isCancelled || (startAfterFirstReading && positionReads > 1) { return nil }
             return self.compactDisplay || (self.transportStarted && !self.keys.isEmpty) ? nil : self.position }, move: { [self] next in
             // The real move is a script that types: one input of the call, started only past the real check.
-            guard ScriptedKeys.refusalBeforeStart(
-                "key code 36", guarded: asking, activate: { true }, sleepMicros: { _ in }) == nil else { return false }
+            if let cause = ScriptedKeys.refusalBeforeStart(
+                "key code 36", guarded: asking, activate: { true }, sleepMicros: { _ in }) {
+                return ScriptedKeys.refused(sent: 0, cause: cause).isSuccess
+            }
             InputCutOff.sent(true)
             timeline.append("script")
             moves.append(next)
