@@ -641,6 +641,11 @@ jobs:
           SHARDS: ${{ needs.test-shards.result }}
         run: |
           set -euo pipefail
+          for job in RELEASE TEST_BUILD SHARDS; do
+            if [ "${!job}" = cancelled ]; then
+              echo "No macOS runner came for $job (cancelled by GitHub). No test ran; rerun failed jobs." | tee -a "$GITHUB_STEP_SUMMARY" >&2
+            fi
+          done
           test "$SCOPE" = success
           test "$RELEASE" = success
           test "$TEST_BUILD" = success
@@ -768,6 +773,11 @@ jobs:
           RUN_ID: ${{ github.run_id }}
         run: |
           set -euo pipefail
+          # A macOS job GitHub cancels in an uncancelled run got no runner within 15 minutes.
+          # Say so; it is not a test failure. Still not a pass.
+          if [ "$RELEASE_BUILD" = cancelled ]; then
+            echo "No macOS runner came for release-build (cancelled by GitHub). No test ran; rerun failed jobs." | tee -a "$GITHUB_STEP_SUMMARY" >&2
+          fi
           test "$RELEASE_BUILD" = success
           # Exit 3 from the consumer means "no native result yet" (no status, or pending, for
           # this attempt): keep this job (and so the run) active until the maintainer's
