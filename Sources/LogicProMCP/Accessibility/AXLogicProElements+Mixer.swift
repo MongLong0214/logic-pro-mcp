@@ -616,9 +616,23 @@ extension AXLogicProElements {
                   let fader = findVolumeFader(in: strip, runtime: runtime.ax),
                   let raw = AXValueExtractors.extractSliderValue(fader, runtime: runtime.ax),
                   let level = AXValueExtractors.extractValueDescription(fader, runtime: runtime.ax) else { return nil }
-            return .init(name: name, raw: raw, level: level)
+            return .init(name: name, raw: raw, level: level, isMaster: isMasterStrip(strip, runtime: runtime.ax))
         }
         return faders.count == strips.count ? faders : nil
+    }
+
+    /// The Master strip is the only one with a Dim button (all ten locales of the 2026-12-12 Mixer
+    /// censuses). Its name proves nothing: any track can be called Master. Nor does the button's
+    /// text alone, because an output slot shows a name the user can give in I/O Labels; so the
+    /// strip must also have no slider but its fader, where every strip with an output has a pan knob.
+    static func isMasterStrip(_ strip: AXUIElement, runtime: AXHelpers.Runtime) -> Bool {
+        guard let children = childrenIfRead(strip, runtime: runtime) else { return false }
+        let roles = children.map { AXHelpers.getRole($0, runtime: runtime) }
+        guard !roles.contains(where: { $0 == nil }), roles.filter({ $0 == kAXSliderRole as String }).count == 1 else { return false }
+        return zip(children, roles).filter { child, role in
+            role == kAXButtonRole as String && AXHelpers.getDescription(child, runtime: runtime)
+                .map { AXLocalePolicy.masterStripDimButton.matches($0, mode: .exact) } == true
+        }.count == 1
     }
 
     private struct MixerAreaCandidate {

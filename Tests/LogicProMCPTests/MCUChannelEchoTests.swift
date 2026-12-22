@@ -143,7 +143,7 @@ private func decodeJSON(_ s: String) -> [String: Any] {
     let obj = decodeJSON(result.message)
     #expect((obj["verified"] as? Bool)!)
     #expect(obj["strip"] as? String == "Master")
-    #expect(obj["readback_source"] as? String == "mcu_echo")
+    #expect(obj["readback_source"] as? String == "ax_strip_fader")
     let observed = obj["observed"] as? Double
     let resolvedObserved = try! #require(observed)
     #expect(abs(resolvedObserved - target) <= 0.01)

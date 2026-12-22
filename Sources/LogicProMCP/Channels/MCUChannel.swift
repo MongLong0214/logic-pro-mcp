@@ -186,6 +186,8 @@ actor MCUChannel: Channel {
         let name: String
         let raw: Double
         let level: String
+        /// Logic's Master strip, by its own controls (`isMasterStrip`), never by its name.
+        var isMaster = false
     }
 
     struct AXReadback: Sendable {
@@ -1021,75 +1023,75 @@ actor MCUChannel: Channel {
             return Self.invalidParams("Invalid MCU parameters for \(operation)", operation: operation)
         }
         let timeoutMs = Self.echoTimeoutMs
-        // Logic maps this fader to the Master strip, and to output 1-2 when the project has none
-        // (control surfaces guide, Mackie Control faders). The echo does not say which, so the strip
-        // is the one whose own fader moved.
-        guard let before = await axReadback?.readStripFaders() else {
-            return .error(HonestContract.encodeStateC(error: .readbackUnavailable,
-                hint: "\(operation) sent nothing: the Mixer strips and their faders could not be read, so the strip "
-                    + "this fader moves could not be named. Show the Mixer.",
+        func refused(_ hint: String) -> ChannelResult {
+            .error(HonestContract.encodeStateC(error: .readbackUnavailable, hint: "\(operation) sent nothing: \(hint)",
                 extras: ["operation": operation, "requested": value, "write_attempted": false]))
         }
-        // v3.1.0 (Ralph-2 / C1) — same send-time freshness check as per-strip
-        // set_volume so a cached master value can't mascarade as a fresh
-        // echo on a re-send with the same target.
-        let sendAt = Date()
+        // Logic maps this fader to the Master strip (control surfaces guide, Mackie Control faders).
+        // It has to be on show before the write: a hidden one would move unseen.
+        guard let before = await axReadback?.readStripFaders() else {
+            return refused("the Mixer strips and their faders could not be read. Show the Mixer.")
+        }
+        let masters = before.indices.filter { before[$0].isMaster }
+        guard masters.count == 1, let master = masters.first else {
+            return refused("\(masters.count) Master strips are shown in the Mixer, so the strip this fader moves is not "
+                + "settled. Show Logic's Master strip: All or Tracks view, with the Master/VCA filter on.")
+        }
         let targetStep = AXValueExtractors.logicMixerFaderRawStep(value)
-        var observed: Double?
+        func landed(_ strip: StripFader) -> Double {
+            AXValueExtractors.logicMixerFaderPositionToContract(strip.raw / AXValueExtractors.logicMixerFaderRawMax)
+        }
+        // Send-time freshness, as for per-strip set_volume: a cached echo is not an answer to this write.
+        let sendAt = Date()
+        var extras: [String: Any] = [
+            "operation": operation, "requested": value, "strip": before[master].name, "level": before[master].level,
+            "observed": landed(before[master]), "strips_moved": [String](), "readback_source": "ax_strip_fader",
+            "write_attempted": false,
+        ]
+        if Int(before[master].raw) == targetStep {
+            return .success(HonestContract.encodeStateA(extras: extras))
+        }
+        extras["write_attempted"] = true
+        var echoed: Double?
+        var after: [StripFader]?
         var sendValue = value
         var corrections = 0
-        var moved: [StripFader] = []
         while true {
             let sentAt = Date()
             await transport.send(MCUProtocol.encodeFader(track: 8, value: sendValue))
             // The master fader echoes on channel 8 of the pitch-bend stream, per
             // MCU spec, into a slot no track strip writes.
-            guard let echo = await pollFaderEcho(
-                .master, target: value, timeoutMs: timeoutMs, requireFreshAfter: sentAt
-            ) else { break }
-            observed = echo
-            moved = []
-            if let after = await axReadback?.readStripFaders(), after.map(\.name) == before.map(\.name) {
-                moved = zip(before, after).filter { $0.raw != $1.raw }.map(\.1)
-            }
+            echoed = await pollFaderEcho(.master, target: value, timeoutMs: timeoutMs, requireFreshAfter: sentAt)
+            after = await axReadback?.readStripFaders()
+            // The same strips in the same places, or the reading says nothing about this write.
+            if after?.map(\.name) != before.map(\.name) || after?.map(\.isMaster) != before.map(\.isMaster) { after = nil }
+            // Without Logic's echo nothing is sent again.
+            guard echoed != nil, let strip = after?[master] else { break }
             // The strip's own fader says where the write landed: Logic echoed the target's step for
             // a fader that stood one step lower (0.75789, 2026-12-23). As for a track fader (#1914),
             // a landing a step or two short is moved again by the difference.
-            let landed = moved.count == 1
-                ? AXValueExtractors.logicMixerFaderPositionToContract(moved[0].raw / AXValueExtractors.logicMixerFaderRawMax)
-                : echo
-            let stepError = targetStep - AXValueExtractors.logicMixerFaderRawStep(landed)
+            let stepError = targetStep - Int(strip.raw)
             if stepError == 0 || abs(stepError) > Self.volumeGridCorrectionMaxSteps
                 || corrections == Self.volumeGridCorrectionBudget { break }
             corrections += 1
-            sendValue = min(max(sendValue + (value - landed), 0.0), 1.0)
+            sendValue = min(max(sendValue + (value - landed(strip)), 0.0), 1.0)
         }
-        let strip = moved.count == 1 ? moved[0] : nil
-        var extras: [String: Any] = [
-            "operation": operation,
-            "requested": value,
-            "observed": observed ?? NSNull(),
-            "strip": strip?.name ?? NSNull(),
-            "level": strip?.level ?? NSNull(),
-            "strips_moved": moved.map(\.name),
-            "readback_source": "mcu_echo",
-            "write_attempted": true,
-        ]
+        let moved = after.map { after in after.indices.filter { after[$0].raw != before[$0].raw } } ?? []
+        extras["observed"] = after.map { landed($0[master]) } ?? NSNull()
+        extras["level"] = after?[master].level ?? NSNull()
+        extras["strips_moved"] = after == nil ? NSNull() : moved.map { before[$0].name }
         for (k, v) in await mcuConnectionExtras(snapshotNow: sendAt) { extras[k] = v }
         if corrections > 0 { extras["grid_corrections"] = corrections }
-        guard observed != nil else {
+        guard echoed != nil else {
             return .success(HonestContract.encodeStateB(reason: .echoTimeout(ms: timeoutMs), extras: extras))
         }
-        guard let strip else {
-            extras["hint"] = moved.isEmpty
-                ? "No strip was seen to move: it was already there, is not shown in the Mixer, or the strips did not read again."
-                : "More than one strip's fader moved, so the one this write moved cannot be named."
+        guard let after else {
             return .success(HonestContract.encodeStateB(reason: .readbackUnavailable, extras: extras))
         }
-        if Int(strip.raw) == targetStep {
-            return .success(HonestContract.encodeStateA(extras: extras))
+        guard moved.allSatisfy({ $0 == master }), Int(after[master].raw) == targetStep else {
+            return .success(HonestContract.encodeStateB(reason: .readbackMismatch, extras: extras))
         }
-        return .success(HonestContract.encodeStateB(reason: .readbackMismatch, extras: extras))
+        return .success(HonestContract.encodeStateA(extras: extras))
     }
 
     /// The only way a momentary MCU button press is sent: Note On velocity 127, then velocity 0.

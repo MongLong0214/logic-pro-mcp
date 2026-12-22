@@ -3547,6 +3547,14 @@ enum AXLocalePolicy {
         alsoDerivedFrom: ["logic-canon://strings/Contents%2FFrameworks%2FLogic.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/en/Stereo%20Output#value"]
     )
 
+    /// The Dim button, which only the Mixer's Master strip has.
+    static let masterStripDimButton = LabelSet(
+        canonical: "dim",
+        variants: ["ディム", "dimmen", "atenuar", "diminuição", "衰减", "變暗"],
+        rationale: "Tells the Master strip from a track named Master; read-only.",
+        derivedFrom: "logic-canon://strings/Contents%2FFrameworks%2FMAMixer.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/en/dim#value"
+    )
+
     /// The output slot's description when the strip is routed nowhere (#291).
     ///
     /// Measured en 2026-09-11 on the output experiment: `No Output` is a real destination Logic
@@ -4410,6 +4418,7 @@ enum AXLocalePolicy {
         regionKindMidi,
         regionKindAudio,
         outputSlotHelpKeyword,
+        masterStripDimButton,
         inputSlotHelpKeyword,
         sendSlotHelpKeyword,
         sendLevelKnobHelpKeyword,
