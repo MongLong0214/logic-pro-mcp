@@ -1434,7 +1434,7 @@ extension AccessibilityChannel {
         // Every dialog-route result describes the same menu actuation, including clean post-leaf
         // fallthrough. Attach its evidence before choosing State B or C.
         var dialogRouteExtras = baseExtras
-        if case let .failed(classification) = dialogResult {
+        if case let .failed(classification, _) = dialogResult {
             dialogRouteExtras.merge(classification.menuActuationReceiptFields) { _, new in new }
         }
         // #942. The fourteen results that returned without observing the menu are followed by one
@@ -1442,7 +1442,7 @@ extension AccessibilityChannel {
         // receipt carries what was read, sent and read again. The refusal each result reaches is
         // untouched: `dialog_cleanup`, `menu_state`, `safe_to_retry` and `fallback_unsafe` still
         // say what the script observed, and this object says what the parent observed after it.
-        if case let .failed(classification) = dialogResult,
+        if case let .failed(classification, _) = dialogResult,
            classification.requiresPostLeafScreenSettlement {
             let settlement = settlePostLeafScreen(
                 baseline: postLeafBaseline, runtime: runtime, policy: .current, sleepMicros: sleepMicros
@@ -1458,7 +1458,7 @@ extension AccessibilityChannel {
                     .merging(observedPreparation.diagnosticExtras) { _, new in new }
             ))
         }
-        if case let .failed(classification) = dialogResult,
+        if case let .failed(classification, scriptResult) = dialogResult,
            classification.requiresFallbackSuppression {
             // A normal global-input result or a dead child after a durable UI/input boundary leaves
             // the target indeterminate, so another position actuator remains unsafe. The boundary
@@ -1481,6 +1481,7 @@ extension AccessibilityChannel {
                 "human_intervention_requests": 0,
                 "human_dependent_transitions": 0,
             ]) { _, new in new }
+            if let scriptResult { extras["dialog_script_result"] = scriptResult }
             switch classification.globalInputEvidence {
             case .attempted:
                 extras["dialog_input_attempted"] = true
@@ -1524,7 +1525,7 @@ extension AccessibilityChannel {
                 extras: extras
             ))
         }
-        if case let .failed(classification) = dialogResult,
+        if case let .failed(classification, _) = dialogResult,
            classification.requiresUnsafeUIRefusal {
             // The normal script proved no Return was sent, but could not prove that the menu or
             // dialog closed. Do not let an unknown focus target receive any later position write.
@@ -1556,7 +1557,7 @@ extension AccessibilityChannel {
             ))
         }
 
-        if case let .failed(classification) = dialogResult {
+        if case let .failed(classification, _) = dialogResult {
             dialogRouteExtras["dialog_route_outcome"] = classification.diagnosticLabel
         }
 
@@ -1760,6 +1761,31 @@ extension AccessibilityChannel {
     static func gotoPositionViaDialogAppleScript(bar: Int) -> String {
         gotoPositionViaDialogAppleScript(position: "\(bar).1.1.1")
     }
+
+    /// Observes how the dialog ends after Return, and sends nothing while it does.
+    ///
+    /// Only CLOSED ends the wait. The state handler proves the window exists and then reads its
+    /// name, subrole and AXModal one by one, so a dialog closing between those reads answers
+    /// UNREADABLE, and a window list caught mid-close answers UNIDENTIFIED. The wait used to stop
+    /// at the first answer that was not OPEN, which reported a normal close as a failed submission
+    /// (#1974). `postReturnTrace` keeps every change of state; the read taken after the bound says
+    /// whether the dialog closed by itself before cleanup pressed anything.
+    static let postReturnCloseWaitAppleScript = """
+    -- A normal Return reply is not proof Logic consumed it: observe this exact modal, for at most
+    -- 40 reads 0.05 s apart (#1601), before returning OK.
+    set dialogPostReturnState to my goToPositionDialogState(logicProcess, observedGoToPositionDialog, preLeafGoToPositionWindows, preLeafGoToPositionWindowCount)
+    set postReturnTrace to dialogPostReturnState
+    repeat 40 times
+        if dialogPostReturnState is "CLOSED" then exit repeat
+        delay 0.05
+        set previousPostReturnState to dialogPostReturnState
+        set dialogPostReturnState to my goToPositionDialogState(logicProcess, observedGoToPositionDialog, preLeafGoToPositionWindows, preLeafGoToPositionWindowCount)
+        if dialogPostReturnState is not previousPostReturnState then set postReturnTrace to postReturnTrace & ">" & dialogPostReturnState
+    end repeat
+    if dialogPostReturnState is not "CLOSED" then
+        set postReturnTrace to postReturnTrace & " before_cleanup=" & (my goToPositionDialogState(logicProcess, observedGoToPositionDialog, preLeafGoToPositionWindows, preLeafGoToPositionWindowCount))
+    end if
+    """
 
     /// The optional ledger is owned by the Swift parent, not by `osascript`. The child advances it
     /// immediately *before* each irreversible UI boundary so a timeout cannot erase the fact that
@@ -2426,22 +2452,12 @@ extension AccessibilityChannel {
                 keystroke return
             on error errMsg
                 \(PostLeafCleanupSite.returnError.appleScript)
-                return "DIALOG_SUBMISSION_ISSUED: Return may have been sent (" & errMsg & ")"
+                return "DIALOG_SUBMISSION_ISSUED: return_error: Return may have been sent (" & errMsg & ")"
             end try
-            -- A normal Return reply is not proof Logic consumed it. Observe this exact modal before
-            -- returning OK; if it survived, clean it only after recording the submission boundary.
-            set dialogPostReturnState to my goToPositionDialogState(logicProcess, observedGoToPositionDialog, preLeafGoToPositionWindows, preLeafGoToPositionWindowCount)
-            -- #1601: the dialog closes after Return; observe that transition instead of
-            -- sleeping a fixed 0.2 s before the single read. Bounded at 2 s, and only while the
-            -- read says this exact dialog is still open.
-            repeat 40 times
-                if dialogPostReturnState does not start with "OPEN" then exit repeat
-                delay 0.05
-                set dialogPostReturnState to my goToPositionDialogState(logicProcess, observedGoToPositionDialog, preLeafGoToPositionWindows, preLeafGoToPositionWindowCount)
-            end repeat
-                if dialogPostReturnState is not "CLOSED" then
+            \(postReturnCloseWaitAppleScript)
+            if dialogPostReturnState is not "CLOSED" then
                 \(PostLeafCleanupSite.postReturnState.appleScript)
-                return "DIALOG_SUBMISSION_ISSUED: dialog was not observed closed after Return"
+                return "DIALOG_SUBMISSION_ISSUED: post_return_state: dialog was not observed closed after Return (" & postReturnTrace & ")"
             end if
         end tell
         return "OK"
@@ -3091,7 +3107,8 @@ extension AccessibilityChannel {
 
     private enum GotoPositionDialogRouteResult {
         case driven(String)
-        case failed(GotoPositionDialogResultClassification)
+        /// `scriptResult` is the script's own words, kept so the receipt names the branch that ended it.
+        case failed(GotoPositionDialogResultClassification, scriptResult: String? = nil)
     }
 
     /// The absence of a path is not one state. A result that leaves no dialog for this run to own
@@ -3161,10 +3178,10 @@ extension AccessibilityChannel {
                     // closed was still reported `could_not_be_closed`. Carry it. The refusal itself
                     // is deliberately unchanged -- the pass establishes nothing about a dialog.
                     if reconciledMenuClosed {
-                        return .failed(classification.withReconciledMenuClosed())
+                        return .failed(classification.withReconciledMenuClosed(), scriptResult: output)
                     }
                 }
-                return .failed(classification)
+                return .failed(classification, scriptResult: output)
             }
         case .error:
             // Do this even when PID discovery fails. The durable checkpoint records whether the

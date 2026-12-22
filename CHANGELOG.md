@@ -14,7 +14,33 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) 
 
 ## [3.22.1] — 2026-12-22
 
-- **Logic Pro Creator Studio is supported** (owner decision 2026-12-21, revoking 2026-07-17). `LogicProMCP doctor` passes `logic.installation` on a Creator-Studio-only Mac (`variant: creator_studio`) and prefers desktop when both are installed; `unshipped_variant_only` is removed. `shipVariants` is `[.desktop, .creatorStudio]` (4 required axes); Creator axes report `not_qualified` until a Creator Studio host runs qualification.
+Verified on: Logic Pro 13.0 (7801), macOS 26.3 (25D125), release qualification of the tagged build on one Mac.
+Not verified: Logic Pro 12.x and earlier; control of Logic Pro in Apple Creator Studio; other macOS versions, including macOS 27.
+
+What you can now do:
+
+- Transport play/stop/record, cycle, metronome, track select/mute/solo/arm, volume, pan and position moves go through the MCU control surface first, so they need no click and work with Logic in the background (#1906, #1936).
+- Read and write plug-in parameters, Channel EQ bands and insert bypass over the optional OSC surface, on any insert slot; list a track's plug-ins and set a send level over the same surface (#1937, #1940).
+- Edit a closed `.logicx` project without opening Logic: regions (quantize, move, rename, duplicate), MIDI and WAV import, markers and tempo points, track name, colour, routing, sends, sort, create, duplicate and folder stacks, plug-in insert/replace/remove, and save-as, new-from-template and session repair (#1941, #1942, #1943).
+- Use Logic Pro Creator Studio as a target: `doctor` accepts a Creator-Studio-only Mac, and Logic is always addressed by bundle ID. Control of Creator Studio has not been qualified by us (#1964).
+
+Fixes:
+
+- Moving the playhead no longer reports an unconfirmed move when the Go To Position dialog closes while its state is being read; the wait keeps reading until the dialog is closed, for at most 2 s, and sends nothing (#1974).
+- A write that times out no longer lands later. For tempo, volume, pan, mute, solo, arm and rename, nothing new is written after the deadline, and an operation that already started reports its own result (#1971).
+- Without permission to post keyboard events, routes that need them are refused at once with `post_event_denied` instead of timing out. A rename that did not take effect is no longer reported as a success (#1971).
+- Typing and shortcuts follow the current keyboard layout: `set_tempo 97` on AZERTY no longer sets 970, and mute/solo no longer open another command (#1944).
+- French, Traditional Chinese and Brazilian Portuguese labels that were taken from the wrong attribute are corrected (#1945).
+- `set_tempo` no longer walks the whole Library table looking for a sheet (#1946), and control-surface setup accepts a menu that Logic publishes twice (#1947). Both by @Adopo.
+- The OSC advertiser no longer outlives the server (#1940).
+- On macOS 27.3 and later, permission guidance names System & App Protection Override (#1968).
+
+Known limits in 3.22.1:
+
+- After an OSC plug-in read that had to move to another track, the result is reported as unverified (State B): Logic follows the track selection a few seconds late, so the restore cannot be confirmed.
+- These closed-project edits are covered by tests but were not checked in a live Logic session: sends, plug-in insert/replace/remove, save-as, new-from-template and session repair. Deleting a track is refused. The OSC send level was not run live either.
+- Volume and pan can be refused right after a new project is created, while Logic is busy. Nothing is written in that case.
+- `logic://tracks` always reports `complete: false`, because hidden tracks cannot be ruled out.
 
 ---
 
