@@ -269,14 +269,18 @@ import Testing
 @Test func testCoverageGateFailsClosedAndUsesWritableProfilePath() throws {
     let workflow = try scriptContents(".github/workflows/ci.yml")
     let gate = try scriptContents("Scripts/ci-coverage-gate.sh")
+    let shards = try scriptContents("Scripts/ci-run-test-shards.sh")
 
     #expect(workflow.contains("set -euo pipefail"))
+    #expect(shards.contains("set -euo pipefail"))
     #expect(workflow.contains("PROFRAW_DIR=\"$RUNNER_TEMP/logicpromcp-build-profraw\""))
-    #expect(workflow.contains("PROFRAW_DIR=\"$RUNNER_TEMP/logicpromcp-profraw-$SHARD\""))
+    #expect(shards.contains("PROFRAW_DIR=\"$RUNNER_TEMP/logicpromcp-profraw-$SHARD\""))
     #expect(workflow.contains("export LLVM_PROFILE_FILE=\"$PROFRAW_DIR/%m-%p.profraw\""))
-    #expect(workflow.contains("COVERAGE_LOG=\"$out/test.log\""))
+    #expect(shards.contains("export LLVM_PROFILE_FILE=\"$PROFRAW_DIR/%m-%p.profraw\""))
+    #expect(shards.contains("COVERAGE_LOG=\"$out/test.log\""))
     #expect(workflow.contains("swift build --build-tests --enable-code-coverage"))
-    #expect(workflow.contains("swift test --skip-build --enable-code-coverage"))
+    #expect(workflow.contains("bash Scripts/ci-run-test-shards.sh"))
+    #expect(shards.contains("swift test --skip-build --enable-code-coverage"))
     #expect(workflow.contains("bash Scripts/ci-coverage-gate.sh"))
     #expect(workflow.contains("defaults:"))
     #expect(workflow.contains("shell: bash"))
@@ -294,7 +298,9 @@ import Testing
     #expect(workflow.contains(nativeWaitReadsExitCode))
     #expect(!workflow.replacingOccurrences(of: nativeWaitReadsExitCode, with: "").contains(forbidden))
     #expect(!gate.contains(forbidden))
+    #expect(!shards.contains(forbidden))
     #expect(!workflow.contains("lets transient instrumentation flakes"))
+    #expect(!shards.contains("lets transient instrumentation flakes"))
 }
 
 /// The marker rename's Edit button must be resolved by DESCRIPTION.
