@@ -9,7 +9,7 @@ from stock_trials import RATE as SR
 from notefit.sampler import STEPS
 
 N, HOP, BANDS = 512, 256, 48      # 23 ms windows, 12 ms apart
-NOTES, CAP, QUIET, SHORT = 5, 12., 4., .025
+NOTES, CAP, REACH, SHORT = 5, 12., 25., .025
 HOLDS = np.array([0, .06, .12, .25, .5, 1., 2.])
 RELEASES = np.array([.01, .025, .06, .15, .4, 1., 2.5])
 
@@ -44,6 +44,8 @@ class Reading:
         self.S = np.concatenate(self.S); self.P = np.concatenate(self.P, 1); self.T = np.concatenate(self.T, 1); self.C = np.concatenate(self.C, 1)
         self.block = np.unique(np.concatenate(self.block), return_inverse=True)[1]
         self.quiet = np.percentile(self.S, 5, axis=0) + 1e-12; self.done = {}
+        H = self.P.sum(0) if total else np.zeros_like(self.S)   # where the part itself could sound, held on; elsewhere there is only bleed
+        self.use = (H > H.max(1, keepdims=True) * 10 ** -(REACH / 10)) & (H > 0)
 
     def loss(self, hold, release, rounds=12):
         """Per block: (summed dB distance, cells)."""
@@ -53,7 +55,7 @@ class Reading:
         tot = X.sum((1, 2)) + 1e-20; M = np.tensordot(g, X, 1); g *= S.sum() / max(M.sum(), 1e-20)
         for _ in range(rounds):
             R = S / (np.tensordot(g, X, 1) + f + 1e-14); g *= np.tensordot(X, R, 2) / tot; f *= np.minimum(R.mean(0), 1.5)
-        M = np.tensordot(g, X, 1) + f; use = np.maximum(S, M) > QUIET * self.quiet
+        M = np.tensordot(g, X, 1) + f; use = self.use
         d = np.minimum(np.abs(10 * np.log10((S + 1e-14) / (M + 1e-14))), CAP) * use; n = self.block.max() + 1
         self.done[k] = np.bincount(self.block, d.sum(1), n), np.bincount(self.block, use.sum(1).astype(float), n); return self.done[k]
 
@@ -79,6 +81,6 @@ def read(play_held, stem, clock, rows, spans, draws=200):
     r.update(holdRange=[float(h0), float(h1)], releaseRange=[float(q0), float(q1)], distance=float(a.sum() / b.sum()), why='', best=[h, q])
     if h >= HOLDS[-1]:return dict(r, hold='held', why='the stem holds as long as can be read; release not readable')
     if h1 - h0 <= max(.06, .25 * h):r['hold'] = h
-    if q1 / q0 <= 1.5 or q1 <= SHORT:r['release'] = q
+    if (q1 / q0 <= 1.5 or q1 <= SHORT) and q < 4:r['release'] = q
     if r['hold'] is None or r['release'] is None:r['why'] = 'the search bars do not settle it'
     return r
