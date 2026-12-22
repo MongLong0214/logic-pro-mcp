@@ -7,8 +7,8 @@ from stock_distance import level_features,bands,power,db,component,lufs
 MASK_DB=40.;FLOOR_DB=-80.
 # Veto exemption (CEO, 2026-12-23), both conditions: the part's scoring input is shown to be the same (common.part_input, by hash), and no end
 # of its family interval (d0) is further from 0 than this. Measured on 66 unchanged parts of 8 songs, exact render against Logic's bounce
-# (largest 1.3447e-5); fixed at this number, no margin. One velocity step on one note can be smaller, so the size alone never excuses a loss.
-CALC_ERROR=.0000134
+# (largest 1.3447e-5); frozen at this number, never raised again, also when a later control is larger. One velocity step on one note can be smaller, so the size alone never excuses a loss.
+CALC_ERROR=.00001345
 # Scorer revision (scorer_id is this file's hash). common-clock (2026-12-22): stem and render start together and run on one clock, so
 # they are compared as they are. v3.22.1 shifted each part by the lag of its best waveform match within +-50 ms; on pitched parts that
 # is a wrong wave cycle, up to 49 ms off, and it hid real timing errors. A real delay of a recording is to be repaired, never matched away.
