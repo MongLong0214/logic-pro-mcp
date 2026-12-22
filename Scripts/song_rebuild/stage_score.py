@@ -23,8 +23,7 @@ audit=json.loads((folder/'audit.json').read_text())
 AC=dict(frontEndFailures=audit['failures'],edits=len(audit.get('edits',[])),editFailures=edit_gate(audit.get('edits',[]),[p['name'] for p in parts.values()]),
         mixPeak=fx['mixPeak'],mixResidualPeak=fx['mixResidualPeak'],mixFailures=fx['failures'],levels=levels,
         levelFailures=[r for r,v in levels.items() if abs(v)>.5])
-fc=json.loads((folder/'preview.json').read_text())['forecast']
-m,bad=master_gate(run,fx,fc.get('premaster') is True,json.loads(planf.read_text()))
+m,bad=master_gate(run,fx,json.loads(planf.read_text()))
 if m:AC['master']=m
 AC['mixFailures']=sorted({*AC['mixFailures'],*bad})
 AC['levelFailures']+=[r for r,v in levels.items() if not math.isfinite(v)]

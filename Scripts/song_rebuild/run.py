@@ -68,6 +68,8 @@ for i in range(8):
       sh(*HEAVY,SPY,'-B',P/'stage_score.py',folder,song,run,out,plan)
       res=json.loads((run/'score.json').read_text());(out/f'score-{i}.json').write_text(json.dumps(res,indent=1))
     ac=res['AC'];lv=ac['levels'];pk=ac['mixPeak']
+    from common import structural
+    if structural(ac):print('stopped: structural failure',structural(ac),flush=True);break
     if not ac['mixFailures'] and all(abs(v)<=.5 for v in lv.values()):break
     if not (out/f'plan-{i+1}.json').exists():sh(*HEAVY,SPY,'-B',P/'stage_level.py',plan,run,out/f'plan-{i+1}.json')
 sh(*HEAVY,SPY,'-B',P/'d11.py',folder,run,check=False)
