@@ -338,7 +338,7 @@ struct InputGuardTests {
         for (source, count) in sources {
             let lines = ScriptedKeys.guarding(source).split(whereSeparator: \.isNewline)
                 .map { $0.trimmingCharacters(in: .whitespaces) }
-            let keys = lines.indices.filter { lines[$0].hasPrefix("key code") || lines[$0].hasPrefix("keystroke") }
+            let keys = lines.indices.filter { ScriptedKeys.holdsKeys(lines[$0]) }
             #expect(keys.count == count)
             #expect(keys.allSatisfy { lines[$0 - 1] == "my lpmBeforeKey()" })
             #expect(ScriptedKeys.uncheckedKey(in: source) == nil)
