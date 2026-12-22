@@ -88,5 +88,36 @@ class Fader(unittest.TestCase):
             Strip(step=9).run(.61)
 
 
+class Unity(unittest.TestCase):
+    """A fresh strip's default level goes to 0 dB on the same slider: disabled for good, one step per write."""
+
+    def reset(self, s, earlier):
+        s.log = mock.Mock()
+        with mock.patch.object(ex, "readings", s.readings), mock.patch.object(ex, "write_level", s.write), \
+             s.clock(), mock.patch.object(ex, "note", lambda *a: None):
+            ex.set_unity(s, None, "Texture", "FX", earlier)
+        return s
+
+    def test_disabled_strip_is_walked_to_unity(self):
+        for raw, label in ((176., "0.3 dB"), (164., "-0.9 dB")):
+            s = Strip()
+            s.raw = s.shown = raw
+            self.reset(s, (raw, label))
+            self.assertEqual((s.raw, s.writes), (173., abs(raw - 173)))
+            self.assertEqual(s.log.call_args[0][1]["after"], (173., "0.0 dB"))
+
+    def test_refusals_name_the_strip_and_both_readings(self):
+        for raw, earlier, why in ((176., (175., "0.2 dB"), "unexpected default level"), (190., (190., "1.7 dB"), "unexpected default level")):
+            s = Strip()
+            s.raw = s.shown = raw
+            with self.assertRaisesRegex(RuntimeError, why + ".*channel fader Texture: previous .* now .*" + str(raw)):
+                self.reset(s, earlier)
+            self.assertEqual(s.writes, 0)
+        s = Strip(stuck=True)
+        s.raw = s.shown = 176.
+        with self.assertRaisesRegex(RuntimeError, "did not move toward 173.0 on Texture: previous .*176.0.* now .*176.0"):
+            self.reset(s, (176., "0.3 dB"))
+
+
 if __name__ == "__main__":
     unittest.main()

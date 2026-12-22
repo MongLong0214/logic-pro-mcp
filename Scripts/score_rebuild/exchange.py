@@ -659,35 +659,16 @@ def level_agrees(reading):
     return db is not None and abs(db) <= 1.0 and (reading[0] - 173) * db > 0
 
 
-def enabled_slider(s, w, key, voice, limit=10.0, every=0.25, clock=time.monotonic, sleep=time.sleep):
-    # Right after a Sampler swap the inspector level slider can stay AXEnabled=false for a while
-    # (b9e7d1d3: 42 s) while its value and label already read fine; wait a bounded time for it.
-    start = clock()
-    attempt = 0
-    while True:
-        element, previous = readings(s, w, key, voice)
-        enabled = s.v(element, "Enabled")
-        attempt += 1
-        note("slider poll", key, attempt, dict(enabled=enabled, role=s.v(element, "Role"),
-                                               strip=s.v(s.el(element, "Parent"), "Title")))
-        if enabled:
-            return element, previous
-        ensure(clock() - start < limit, "slider disabled after %g s" % limit)
-        sleep(every)
-
-
 def set_unity(s, w, key, voice, earlier):
-    element, previous = enabled_slider(s, w, key, voice)
-    ensure(
-        previous == earlier and previous[0] != 173.0 and abs(previous[0] - 173.0) <= 9.0,
-        "unexpected default level",
-    )
-    ensure(level_label(previous[1]) is not None, "label unparsed")
-    ensure(level_agrees(previous), "raw and dB conflict")
-    after = write_level(s, w, key, voice, element, previous, 173.0)
-    ensure(after == (173.0, "0.0 dB"), "unity not observed " + str(after))
-    s.log("fresh instrument level", dict(key=key, before=previous, after=after, voice=voice))
-    note("new strip unity", key, previous, after)
+    """Bring a fresh strip's default level to unity, step by step (walk_level); Logic may report the slider disabled meanwhile."""
+    _, now = steady_level(s, w, key, voice)
+    seen = "channel fader %s: previous %s now %s" % (key, earlier, now)
+    ensure(now == earlier and now[0] != 173.0 and abs(now[0] - 173.0) <= 9.0, "unexpected default level, " + seen)
+    ensure(level_agrees(now), "raw and dB conflict, " + seen)
+    after = walk_level(s, w, key, voice, now, 173.0)
+    ensure(after == (173.0, "0.0 dB"), "unity not observed, channel fader %s: previous %s now %s" % (key, now, after))
+    s.log("fresh instrument level", dict(key=key, before=now, after=after, voice=voice))
+    note("new strip unity", key, now, after)
 
 
 def write_level(s, w, key, voice, element, previous, raw):
