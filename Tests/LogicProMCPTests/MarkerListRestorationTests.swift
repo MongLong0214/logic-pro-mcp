@@ -443,6 +443,9 @@ import Testing
         /// Runs when the menu item is pressed, before Logic binds the window, and when the window has it.
         var whilePressed: @Sendable (NamingScreen) -> Void = { _ in }
         var whenBound: @Sendable (NamingScreen) -> Void = { _ in }
+        /// Runs before a press on the Catch switch takes effect, and after it.
+        var beforeCatchSwitches: @Sendable (NamingScreen) -> Void = { _ in }
+        var afterCatchSwitched: @Sendable (NamingScreen) -> Void = { _ in }
         /// Runs once Catch is off and the editor is focused.
         var whenEditing: @Sendable (NamingScreen) -> Void = { _ in }
 
@@ -548,6 +551,9 @@ import Testing
 
         private func press(_ element: AXUIElement) -> Result<Void, AXHelpers.AXStatusError> {
             if CFEqual(element, item) { openTextWindow(); return .success(()) }
+            let switchesCatch = CFEqual(element, catching)
+            if switchesCatch { beforeCatchSwitches(self) }
+            defer { if switchesCatch { afterCatchSwitched(self) } }
             return lock.withLock {
                 if CFEqual(element, close) {
                     builder.setAttribute(app, kAXWindowsAttribute as String, [arrange, list])
@@ -724,6 +730,20 @@ import Testing
         #expect(body["name_write_failure_stage"] as? String == "bound_text")
         #expect(!(try #require(body["write_attempted"] as? Bool)))
         #expect(screen.stored == Self.threeMarkers)
+        #expect(!screen.textWindowIsOpen)
+    }
+
+    /// The window still holds another marker when Catch goes off, and the playhead is back before
+    /// anyone looks: measured in 5 of 8 trips that were over before the press.
+    @Test func aPlayheadThatMovesAroundTheCatchSwitchStopsTheWrite() async throws {
+        let screen = threeMarkerScreen(catches: true)
+        screen.beforeCatchSwitches = { if $0.catches { $0.movePlayhead(bar: 10) } }
+        screen.afterCatchSwitched = { if !$0.catches { $0.movePlayhead(bar: 1) } }
+        let body = try await screen.rename(0)
+        #expect(body["state"] as? String == "C", "\(body)")
+        #expect(body["name_write_failure_stage"] as? String == "bound_text")
+        #expect(screen.stored == Self.threeMarkers)
+        #expect(screen.catches, "the switch is put back")
         #expect(!screen.textWindowIsOpen)
     }
 
