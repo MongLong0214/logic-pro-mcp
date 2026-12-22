@@ -102,6 +102,7 @@ import Testing
         #expect(body["state"] as? String == "A")
         #expect(body["observed_marker_position"] as? String == "98.1.1.1")
         #expect(try #require(body["playhead_restored"] as? Bool))
+        #expect(body["playhead_restored_to"] as? String == "beat", "the control bar showed nothing finer")
         #expect(await logic.listed == ["Marker 1@1.1.1.1", "Marker 2@94.1.1.1", "Bridge@98.1.1.1"])
         #expect(await logic.playhead == "97.3")
     }
@@ -124,7 +125,20 @@ import Testing
         #expect(body["error"] as? String == "marker_already_exists")
         #expect(body["existing_marker_name"] as? String == "Chorus")
         #expect(body["existing_marker_position"] as? String == "40.1.1.1")
+        let hint = try #require(body["hint"] as? String)
+        #expect(hint.contains("between two bars") == (beat != 1), "only on the first beat is the bar known")
         #expect(await !logic.operations.contains("nav.create_marker"))
+    }
+
+    /// The text below the first line would become the marker's notes.
+    @Test(arguments: ["Verse\nsoft", "Verse\rsoft", "Verse\u{2028}soft", "Verse\u{2029}soft"])
+    func aNameOfTwoLinesIsRefusedBeforeAnythingIsOpened(name: String) async throws {
+        let logic = Logic([(1, nil)], playhead: (20, 1))
+        let created = try await call("create_marker", ["name": .string(name)], on: logic)
+        #expect(created["error"] as? String == "invalid_params")
+        let renamed = try await call("rename_marker", ["index": .int(0), "name": .string(name)], on: logic)
+        #expect(renamed["error"] as? String == "invalid_params")
+        #expect(await logic.operations.isEmpty)
     }
 
     @Test func duringPlaybackTheMarkerIsMadeAndNotNamed() async throws {

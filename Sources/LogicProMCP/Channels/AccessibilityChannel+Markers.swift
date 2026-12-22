@@ -822,7 +822,8 @@ extension AccessibilityChannel {
                 ]) { _, new in new }
             ))
         }
-        if let stage = writeMarkerName(name, toMarker: index, of: before, in: window, runtime: runtime) {
+        let failedStage = writeMarkerName(name, toMarker: index, of: before, in: window, runtime: runtime)
+        if let stage = failedStage, stage != markerNameOutcomeUnknown {
             let unproved = stage == "target_unproved"
             extras["name_write_failure_stage"] = stage
             extras["target_position"] = target.position
@@ -837,6 +838,12 @@ extension AccessibilityChannel {
             ))
         }
         extras["write_attempted"] = true
+        if let failedStage {
+            extras["name_write_failure_stage"] = failedStage
+            extras["safe_to_retry"] = false
+            extras["hint"] = "Logic answered the write with an error and its text could not be read afterwards, so the "
+                + "name may have been written. Read logic://markers before renaming again."
+        }
         usleep(200_000)
 
         guard let stablePosition,
@@ -874,6 +881,8 @@ extension AccessibilityChannel {
                 extras: extras
             ))
         }
+        // The list has the name, so an unread outcome of the write is known after all.
+        for key in ["name_write_failure_stage", "safe_to_retry", "hint"] { extras[key] = nil }
         return .success(HonestContract.encodeStateA(extras: extras))
     }
 

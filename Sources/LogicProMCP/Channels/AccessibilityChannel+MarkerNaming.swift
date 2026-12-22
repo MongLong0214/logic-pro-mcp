@@ -98,6 +98,9 @@ extension AccessibilityChannel {
             && shown.lexicographicallyPrecedes(parts(next.position).prefix(shown.count))
     }
 
+    /// The write was answered with an error and the editor's text could not be read afterwards.
+    static let markerNameOutcomeUnknown = "editor_value_unknown"
+
     private static func playheadIsInside(
         marker index: Int, of markers: [MarkerState], runtime: AXLogicProElements.Runtime
     ) -> Bool {
@@ -108,7 +111,8 @@ extension AccessibilityChannel {
 
     /// Writes `name` as the first paragraph of marker `index`; Logic lists that paragraph as the name
     /// and keeps the ones below it as the marker's notes, which stay. Nil when it was written,
-    /// otherwise the step that did not hold, and then nothing was written.
+    /// otherwise the step that did not hold, and then nothing was written; after
+    /// `markerNameOutcomeUnknown` it may have been.
     static func writeMarkerName(
         _ name: String,
         toMarker index: Int,
@@ -167,13 +171,18 @@ extension AccessibilityChannel {
         let read = DispatchTime.now().uptimeNanoseconds
         guard playheadIsInside(marker: index, of: markers, runtime: runtime) else { return "target_unproved" }
         let proved = DispatchTime.now().uptimeNanoseconds
-        let written = AXHelpers.setAttribute(
-            editor, kAXValueAttribute, (name + text.drop { !$0.isNewline }) as CFString, runtime: runtime.ax
-        )
+        let renamed = name + text.drop { !$0.isNewline }
+        let accepted = AXHelpers.setAttribute(editor, kAXValueAttribute, renamed as CFString, runtime: runtime.ax)
         let done = DispatchTime.now().uptimeNanoseconds
-        Log.info("marker_name written=\(written) playhead_read_us=\((proved - read) / 1000) "
+        Log.info("marker_name accepted=\(accepted) playhead_read_us=\((proved - read) / 1000) "
             + "write_us=\((done - proved) / 1000)", subsystem: "ax")
-        return written ? nil : "editor_value"
+        if accepted { return nil }
+        // Logic can answer an error to something it did, so the text decides.
+        let now = settled { () -> String? in
+            AXHelpers.getAttribute(editor, kAXValueAttribute, runtime: runtime.ax)
+        }
+        if now == renamed { return nil }
+        return now == text ? "editor_value" : markerNameOutcomeUnknown
     }
 
     private static func markerTextAreaToggle(

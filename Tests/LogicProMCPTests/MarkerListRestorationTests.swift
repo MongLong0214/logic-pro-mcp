@@ -452,6 +452,10 @@ import Testing
         var toggleAnswers: [(status: AXError, worked: Bool)] = []
         var toggleIsOnButUnreadFor = 0
         var editLabelUnreadFor = 0
+        /// How Logic answers the write of the text: accepted, or an error with one of three outcomes.
+        enum TextWrite: Sendable { case accepted, errorButWritten, errorNotWritten, errorThenTextUnread, errorThenAllUnread }
+        var textWrite = TextWrite.accepted
+        private var textUnreadable = false
         /// Runs once the editor is open and focused, which is after the target was first proved.
         var whenOpen: @Sendable (NamingScreen) -> Void = { _ in }
 
@@ -544,8 +548,16 @@ import Testing
             let unread = FlakyRead(element: toggle, attribute: kAXValueAttribute as String, times: toggleIsOnButUnreadFor)
             let runtime = builder.makeLogicRuntime(
                 appElement: app,
-                attributeValueHandler: {
-                    late.fails($0, $1, counting: true) || unread.fails($0, $1, counting: true) ? .some(nil) : nil
+                attributeValueHandler: { [self] element, attribute in
+                    let unreadable = lock.withLock { textUnreadable ? textWrite : .accepted }
+                    if unreadable != .accepted, CFEqual(element, editor), attribute == kAXValueAttribute as String {
+                        return .some(nil)
+                    }
+                    if unreadable == .errorThenAllUnread, CFEqual(element, table), attribute == "AXRows" {
+                        return .some(nil)
+                    }
+                    return late.fails(element, attribute, counting: true)
+                        || unread.fails(element, attribute, counting: true) ? .some(nil) : nil
                 },
                 setAttributeHandler: { [self] element, attribute, value in
                     guard CFEqual(element, editor) else { return true }
@@ -557,7 +569,12 @@ import Testing
                         }
                     } else if attribute == kAXValueAttribute as String {
                         let text = (value as? String) ?? ""
-                        lock.withLock { texts[underPlayhead] = text; refresh() }
+                        return lock.withLock {
+                            if textWrite != .errorNotWritten { texts[underPlayhead] = text; refresh() }
+                            textUnreadable = textWrite == .errorThenTextUnread || textWrite == .errorThenAllUnread
+                            if textWrite == .errorThenAllUnread { builder.setChildren(table, []) }
+                            return textWrite == .accepted
+                        }
                     }
                     return true
                 },
@@ -633,6 +650,34 @@ import Testing
         let body = try await screen.rename()
         #expect(body["state"] as? String == "A")
         #expect(screen.stored == ["Verse\nsecond line\nthird line", "마커 ##"])
+    }
+
+    /// Logic can answer an error to a write it made, so the text read afterwards decides.
+    @Test func aWriteAnsweredWithAnErrorIsJudgedByTheText() async throws {
+        let written = threeMarkerScreen()
+        written.textWrite = .errorButWritten
+        #expect(try await written.rename()["state"] as? String == "A")
+
+        let notWritten = threeMarkerScreen()
+        notWritten.textWrite = .errorNotWritten
+        let refusal = try await notWritten.rename()
+        #expect(refusal["state"] as? String == "C")
+        #expect(refusal["name_write_failure_stage"] as? String == "editor_value")
+        #expect(!(try #require(refusal["write_attempted"] as? Bool)))
+
+        let listed = threeMarkerScreen()
+        listed.textWrite = .errorThenTextUnread
+        let confirmed = try await listed.rename()
+        #expect(confirmed["state"] as? String == "A", "the list shows the name")
+        #expect(confirmed["hint"] == nil)
+
+        let unknown = threeMarkerScreen()
+        unknown.textWrite = .errorThenAllUnread
+        let body = try await unknown.rename()
+        #expect(try #require(body["write_attempted"] as? Bool))
+        #expect(!(try #require(body["safe_to_retry"] as? Bool)))
+        #expect(body["name_write_failure_stage"] as? String == "editor_value_unknown")
+        #expect(body["state"] as? String == "B")
     }
 
     // MARK: - The text goes to the marker under the playhead

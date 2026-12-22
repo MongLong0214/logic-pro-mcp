@@ -227,9 +227,9 @@ struct NavigateDispatcher: OperationTraceDispatching {
         case "create_marker":
             let providedName = stringParam(params, "name")
             if providedName.count > 250
-                || providedName.rangeOfCharacter(from: .controlCharacters) != nil {
+                || !isOneLineMarkerName(providedName) {
                 return toolInvalidParamsResult(
-                    "create_marker 'name' must be at most 250 characters and contain no control characters",
+                    "create_marker 'name' must be one line of at most 250 characters without control characters",
                     extras: ["operation": "nav.create_marker"]
                 )
             }
@@ -279,9 +279,9 @@ struct NavigateDispatcher: OperationTraceDispatching {
                 )
             }
             guard name.count <= 250,
-                  name.rangeOfCharacter(from: .controlCharacters) == nil else {
+                  isOneLineMarkerName(name) else {
                 return toolInvalidParamsResult(
-                    "rename_marker 'name' must be at most 250 characters and contain no control characters",
+                    "rename_marker 'name' must be one line of at most 250 characters without control characters",
                     extras: ["operation": "nav.rename_marker"]
                 )
             }
@@ -478,14 +478,18 @@ struct NavigateDispatcher: OperationTraceDispatching {
         traceID: TraceID?
     ) async -> CallTool.Result {
         let beforeMarkers = await liveMarkers(router: router, cache: cache).markers
-        if let beforeMarkers, let existing = markerWhereANewOneWouldGo(
+        if let beforeMarkers, let (existing, onItsBar) = markerWhereANewOneWouldGo(
             beforeMarkers, transport: await TransportDispatcher.liveTransportState(router: router, cache: cache)
         ) {
             return toolStateCResult(
                 .markerAlreadyExists,
-                hint: "Create Marker places the marker on the bar nearest to the playhead, and there is one already: "
-                    + "'\(existing.name)' at \(existing.position). Nothing was created or changed. Move the playhead "
-                    + "to the bar the new marker belongs on, or rename the existing one.",
+                hint: onItsBar
+                    ? "The bar the playhead is on already has a marker, '\(existing.name)' at \(existing.position). "
+                        + "Nothing was created or changed. Put the playhead on another bar, or rename that marker."
+                    : "The playhead is between two bars and one of them has a marker, '\(existing.name)' at "
+                        + "\(existing.position). Create Marker rounds to the nearest bar, so it might make none or a "
+                        + "second one there. Nothing was created or changed. Put the playhead on the first beat of "
+                        + "the bar the new marker belongs on.",
                 extras: [
                     "operation": "nav.create_marker", "write_attempted": false, "marker_may_exist": false,
                     "existing_marker_index": existing.id, "existing_marker_name": existing.name,
@@ -545,10 +549,11 @@ struct NavigateDispatcher: OperationTraceDispatching {
             let step = honestContractExtras(from: naming.message)
             extras["name_applied"] = channelResultIsVerified(naming)
             extras["name_write_attempted"] = step["write_attempted"] ?? NSNull()
-            for key in ["name_write_failure_stage", "playhead_moved", "playhead_restored", "playhead_position"] {
+            for key in ["name_write_failure_stage", "playhead_moved", "playhead_restored", "playhead_restored_to",
+                        "playhead_position"] {
                 if let value = step[key] { extras[key] = value }
             }
-            if !naming.isSuccess { extras["name_error"] = step["hint"] ?? naming.message }
+            if !channelResultIsVerified(naming) { extras["name_error"] = step["hint"] ?? naming.message }
         }
 
         let createdMarker = insertedMarker(in: afterMarkers, since: beforeMarkers)
@@ -616,7 +621,13 @@ struct NavigateDispatcher: OperationTraceDispatching {
         } ?? candidates.first
     }
 
-    /// The marker already on the bar Create Marker would use.
+    /// Logic takes the first line of a marker's text as its name and the rest as notes.
+    private static func isOneLineMarkerName(_ name: String) -> Bool {
+        name.rangeOfCharacter(from: .controlCharacters) == nil && !name.contains(where: \.isNewline)
+    }
+
+    /// The marker already on a bar Create Marker might use, and whether the playhead is on that bar's
+    /// first beat, which leaves no doubt about the bar.
     ///
     /// Measured on Logic 13.0 in 4/4: the new marker goes to the bar NEAREST to the playhead. On an
     /// existing marker nothing is created; a quarter note or more away from it, a second marker is
@@ -625,14 +636,15 @@ struct NavigateDispatcher: OperationTraceDispatching {
     /// the playhead has moved on by the time of the press, so nothing is concluded.
     private static func markerWhereANewOneWouldGo(
         _ markers: [MarkerState], transport: TransportState?
-    ) -> MarkerState? {
+    ) -> (marker: MarkerState, onItsBar: Bool)? {
         guard let transport, !transport.isPlaying, !transport.isRecording,
               let shown = transport.positionReadback?.value.split(separator: ".").compactMap({ Int($0) }),
               shown.count >= 2 else { return nil }
-        let bars = shown[1] == 1 ? [shown[0]] : [shown[0], shown[0] + 1]
+        let onABar = shown[1] == 1
+        let bars = onABar ? [shown[0]] : [shown[0], shown[0] + 1]
         return markers.first { marker in
             marker.positionSource == .parser && bars.contains { marker.position == "\($0).1.1.1" }
-        }
+        }.map { ($0, onABar) }
     }
 
     /// Renames marker `index`. Logic's marker text belongs to the marker under the playhead, so when
@@ -663,7 +675,8 @@ struct NavigateDispatcher: OperationTraceDispatching {
               let target = refusal["target_position"] as? String,
               let transport = await TransportDispatcher.liveTransportState(router: router, cache: cache),
               !transport.isPlaying, !transport.isRecording,
-              let home = transport.positionReadback?.value else { return first }
+              let homeRead = transport.positionReadback else { return first }
+        let home = homeRead.value
 
         _ = await movePlayhead(to: target) { target.hasPrefix($0) }
         let result = await route("nav.rename_marker", rename)
@@ -678,6 +691,9 @@ struct NavigateDispatcher: OperationTraceDispatching {
         }
         let moved: [String: Any] = [
             "playhead_moved": true, "playhead_restored": now == home, "playhead_position": now ?? NSNull(),
+            // The control bar may show bar and beat only; the playhead is then at the start of that beat.
+            "playhead_restored_to": now == home
+                ? homeRead.observedComponents.last.map { $0.rawValue as Any } ?? NSNull() : NSNull(),
         ]
         // A playhead left elsewhere is a side effect of this request, so it is no clean success.
         if channelResultIsVerified(result), now != home {
