@@ -18,7 +18,9 @@ APP = Path("/Applications/Logic Pro.app")
 CONSUMERS = {"product-validation": "Require complete product producers",
              "native-logic-e2e": "Require successful exact-artifact native Logic qualification",
              "build": "Product validation must pass"}
-PRODUCERS = {"change-scope", "release-build", "test-build", "linux-listing", "canon-locales"}
+SHARDS = {f"test-shards ({index})" for index in range(4)}
+MACOS = {"test-build"} | SHARDS
+PRODUCERS = {"change-scope", "release-build", "linux-listing", "canon-locales"} | MACOS
 
 
 def require(condition, reason):
@@ -55,12 +57,13 @@ def attempt_jobs(pages, run_id, attempt, head):
 def check_cancellations(pages, run_id, attempt, head):
     jobs = attempt_jobs(pages, run_id, attempt, head)
     require(set(jobs) == PRODUCERS | set(CONSUMERS), "incomplete or unexpected job set")
-    require(all(jobs[name]["conclusion"] == "success" for name in PRODUCERS - {"test-build"}),
+    require(all(jobs[name]["conclusion"] == "success" for name in PRODUCERS - MACOS),
             "producer did not succeed")
-    # The coverage compile and every shard now share one runner. A started
-    # test-build must succeed even if the aggregate was never assigned.
-    cancelled = unassigned(jobs["test-build"], "macos-15")
-    require(cancelled or jobs["test-build"]["conclusion"] == "success", "test-build did not pass")
+    # A started macOS job (the coverage compile or a shard) must succeed even if the aggregate
+    # was never assigned.
+    cancelled = any(unassigned(jobs[name], "macos-15") for name in MACOS)
+    require(all(unassigned(jobs[name], "macos-15") or jobs[name]["conclusion"] == "success" for name in MACOS),
+            "test-build or a shard did not pass")
     aggregate_cancelled = unassigned(jobs["product-validation"], "ubuntu-latest")
     require(cancelled or aggregate_cancelled, "no unassigned cancellation")
     # These steps check predecessor results before coverage or native validation can begin.
@@ -117,14 +120,14 @@ def verify_carry(work, run_id, attempt, origin, *, live=False):
         scope = active["change-scope"]
         require(scope["status"] == "completed" and scope["conclusion"] == "success"
                 and timestamp(scope["completed_at"]) < started, "scope cannot be carried on this attempt")
-    # On integration runs test-build now requires a successful release. Its
-    # runner assignment proves that dependency even before all four shards finish.
-    if "test-build" in active:
-        build = active["test-build"]
-        passed = build["status"] == "completed" and build["conclusion"] == "success"
-        if (passed or build["status"] == "in_progress") and build["runner_id"] and timestamp(build["started_at"]) >= started:
+    # Each integration shard requires a successful release. A shard's runner
+    # assignment proves that dependency even before the other shards finish.
+    for name in sorted(SHARDS & active.keys()):
+        shard = active[name]
+        passed = shard["status"] == "completed" and shard["conclusion"] == "success"
+        if (passed or shard["status"] == "in_progress") and shard["runner_id"] and timestamp(shard["started_at"]) >= started:
             return
-        require(passed and timestamp(build["completed_at"]) < started, "test-build cannot be carried")
+        require(passed and timestamp(shard["completed_at"]) < started, "a shard cannot be carried")
     # A retry of just native and build has no new shard. Its running native
     # consumer and a successful prior aggregate establish artifact provenance.
     # Reusing a PASS separately requires the original installation commitment.
