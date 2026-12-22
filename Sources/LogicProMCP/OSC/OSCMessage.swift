@@ -162,12 +162,12 @@ private extension Data {
 }
 
 /// Reads the number out of a value Logic renders on the surface ("250", "1.20k", "-3.0 dB",
-/// "2.500sec", "-∞"). kHz becomes Hz and seconds become milliseconds so a reading compares
+/// "2.500sec", "-∞", and "-oo dB" for a silent send). kHz becomes Hz and seconds become milliseconds so a reading compares
 /// directly with a request in the base unit. Returns nil when there is no number.
 enum OSCDisplayValue {
     static func number(_ text: String) -> Double? {
         let trimmed = text.trimmingCharacters(in: .whitespaces)
-        if trimmed.hasPrefix("-∞") || trimmed.hasPrefix("-inf") { return -.infinity }
+        if ["-∞", "-inf", "-oo"].contains(where: trimmed.hasPrefix) { return -.infinity }
         guard let range = trimmed.range(of: #"[-+]?\d+(?:[.,]\d+)?"#, options: .regularExpression),
               let value = Double(trimmed[range].replacingOccurrences(of: ",", with: ".")) else {
             return nil

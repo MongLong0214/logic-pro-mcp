@@ -47,6 +47,8 @@ actor OSCChannel: Channel {
         /// Name and occupied insert names (by physical slot index) of the strip bound by the
         /// dispatcher in `AXMixerStripBinding.current` (AX read).
         var boundStrip: @Sendable () async -> (name: String, inserts: [Int: String])?
+        /// The send slots of that strip as its Mixer shows them (AX read); nil: unreadable.
+        var boundSends: @Sendable () async -> [SendSlotObservation]? = { nil }
         var frontDocumentPath: @Sendable () async -> String?
         /// The document the Arrange window shows, as the Accessibility inventory names it (AX read).
         var project: @Sendable () async -> AXPluginTrackBinding.ProjectObservation? = { nil }
@@ -115,6 +117,9 @@ actor OSCChannel: Channel {
                       let name = AXPluginInstanceIdentity.stripName(binding.strip, runtime: .production),
                       let slots = AXLogicProElements.pluginSlots(in: binding.strip) else { return nil }
                 return (name, Dictionary(slots.map { ($0.index, $0.name) }) { first, _ in first })
+            },
+            boundSends: {
+                AXMixerStripBinding.current.flatMap { AXLogicProElements.sendSlotObservations(in: $0.strip) }
             },
             frontDocumentPath: { await AppleScriptChannel.currentDocumentPath() },
             project: {

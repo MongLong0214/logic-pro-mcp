@@ -59,11 +59,15 @@
     {
       "what": "bypass cell of an empty insert slot",
       "result": "0, the value a bypassed insert has"
+    },
+    {
+      "what": "a send to the stereo output, created in the Mixer at minus infinity (matrix of 2026-12-22 18:01)",
+      "result": "/3/sendname1 \"\" and /3/sendval1 \"-oo dB\"; the Mixer lists it as send slot 1 behind an empty slot 0; on tracks without a send /3/sendname1 is \"--\" and /3/sendval1 \"\""
     }
   ],
   "conclusion": "Logic marks an empty slot with a placeholder text, not with an empty string. A reader that knows only the empty string takes an empty insert slot for an occupied one.",
   "limits": [
-    "No project with a send was captured, so the send placeholder is known only from strips without sends.",
+    "One send, to the stereo output, was captured; a send to a bus and two sends on one track were not.",
     "Whether a value display uses a placeholder of its own was not seen: empty ones read \"\".",
     "One Logic 13.0 build 7801 host, ko-KR."
   ],

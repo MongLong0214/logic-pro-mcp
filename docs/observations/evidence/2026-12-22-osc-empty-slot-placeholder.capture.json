@@ -614,5 +614,119 @@
     ]
    }
   ]
- }
+ },
+ "send_to_stereo_output": [
+  {
+   "t_s": 0.0,
+   "dir": "to_logic",
+   "messages": [
+    [
+     "/3/track-",
+     1.0
+    ]
+   ]
+  },
+  {
+   "t_s": 0.002,
+   "dir": "from_logic",
+   "messages": [
+    [
+     "/3/track#",
+     "2"
+    ],
+    [
+     "/3/trackname",
+     "오디오 2"
+    ]
+   ]
+  },
+  {
+   "t_s": 0.477,
+   "dir": "to_logic",
+   "messages": [
+    [
+     "/3/track-",
+     1.0
+    ]
+   ]
+  },
+  {
+   "t_s": 0.482,
+   "dir": "from_logic",
+   "messages": [
+    [
+     "/3/sendname1",
+     ""
+    ],
+    [
+     "/3/sendval1",
+     "-oo dB"
+    ],
+    [
+     "/3/track#",
+     "1"
+    ],
+    [
+     "/3/trackname",
+     "오디오 1"
+    ]
+   ]
+  },
+  {
+   "t_s": 0.949,
+   "dir": "to_logic",
+   "messages": [
+    [
+     "/3/track+",
+     1.0
+    ]
+   ]
+  },
+  {
+   "t_s": 0.954,
+   "dir": "from_logic",
+   "messages": [
+    [
+     "/3/sendname1",
+     "--"
+    ],
+    [
+     "/3/sendval1",
+     ""
+    ],
+    [
+     "/3/track#",
+     "2"
+    ],
+    [
+     "/3/trackname",
+     "오디오 2"
+    ]
+   ]
+  },
+  {
+   "t_s": 1.425,
+   "dir": "to_logic",
+   "messages": [
+    [
+     "/3/track+",
+     1.0
+    ]
+   ]
+  },
+  {
+   "t_s": 1.429,
+   "dir": "from_logic",
+   "messages": [
+    [
+     "/3/track#",
+     "3"
+    ],
+    [
+     "/3/trackname",
+     "Deluxe Classic"
+    ]
+   ]
+  }
+ ]
 }

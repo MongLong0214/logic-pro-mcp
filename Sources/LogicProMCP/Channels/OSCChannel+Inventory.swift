@@ -101,16 +101,28 @@ extension OSCChannel {
         guard let strip = await host.boundStrip() else {
             return refuse(operation, "the bound Mixer strip's name could not be read")
         }
+        guard let slots = await host.boundSends() else {
+            return refuse(operation, "the sends of '\(strip.name)' could not be read in the Mixer")
+        }
+        guard let slot = slots.first(where: { $0.ordinal == ordinal }), slot.state != .observedEmpty else {
+            return refuse(operation, "send \(ordinal) on '\(strip.name)' is empty")
+        }
         guard let selected = await selectTrack(index: nil, expectedName: strip.name) else {
             return refuse(operation, selectionRefusal ?? "the selected track could not be proved to be '\(strip.name)'")
         }
         await showPage(3)
-        let n = ordinal + 1
-        let control = "/3/sendlevel\(n)", display = "/3/sendval\(n)"
-        guard let sendName = await latestText("/3/sendname\(n)") else {
-            return refuse(operation, "send \(ordinal) on '\(selected.name)' is empty or was not reported")
+        var shown: [Int: Double] = [:]
+        for n in 1...Self.sendSlotCount {
+            if let level = await latestText("/3/sendval\(n)").flatMap(OSCDisplayValue.number) { shown[n] = level }
         }
-        let identity: [String: Any] = ["track_name": selected.name, "send_ordinal": ordinal, "send_name": sendName]
+        guard let n = Self.surfaceSend(of: slot, among: slots, shown: shown) else {
+            return refuse(operation, "send \(ordinal) on '\(selected.name)' could not be told apart on the surface: "
+                + "it shows \(shown.count) send(s), and not exactly one at \(slot.levelDescription ?? "an unread level")")
+        }
+        let control = "/3/sendlevel\(n)", display = "/3/sendval\(n)"
+        // A send to the stereo output has no name on the surface.
+        let identity: [String: Any] = ["track_name": selected.name, "send_ordinal": ordinal, "surface_send": n,
+                                       "send_name": await latestText("/3/sendname\(n)") ?? NSNull()]
         guard let currentText = await latestText(display), let current = OSCDisplayValue.number(currentText) else {
             return refuse(operation, "Logic has not reported the level of send \(ordinal)")
         }
@@ -125,6 +137,16 @@ extension OSCChannel {
                                tolerance: 0.05, unit: "dB", identity: identity)
         }
         return await silenceSend(operation, control: control, display: display, identity: identity, currentText: currentText)
+    }
+
+    /// The surface's number for a Mixer send slot. The surface numbers occupied sends only, while the
+    /// Mixer's ordinal counts empty slots too, so the number is not derived from it: both must show
+    /// the same count of sends, and exactly one on the surface the level the Mixer shows for this one.
+    static func surfaceSend(of slot: SendSlotObservation, among slots: [SendSlotObservation], shown: [Int: Double]) -> Int? {
+        guard slots.filter({ $0.state != .observedEmpty }).count == shown.count,
+              let level = slot.levelDescription.flatMap(OSCDisplayValue.number) else { return nil }
+        let matches = shown.filter { sameLevel($0.value, level) }.map(\.key)
+        return matches.count == 1 ? matches[0] : nil
     }
 
     /// -∞ is the control's bottom: one write of 0 and the display must then read -∞.
@@ -229,8 +251,10 @@ extension OSCChannel {
         }
         var sends: [[String: Any]] = []
         for n in 1...sendSlotCount {
-            guard let name = values["/3/sendname\(n)"]?.arguments.first?.text,
-                  !name.trimmingCharacters(in: .whitespaces).isEmpty else { continue }
+            // A send is there when it shows a level; one to the stereo output has no name.
+            guard ["/3/sendname\(n)", "/3/sendval\(n)"].contains(where: {
+                !(values[$0]?.arguments.first?.text ?? "").trimmingCharacters(in: .whitespaces).isEmpty
+            }) else { continue }
             sends.append(["ordinal": n - 1, "name": entry("/3/sendname\(n)"),
                           "level_norm": entry("/3/sendlevel\(n)"), "level_display": entry("/3/sendval\(n)")])
         }
