@@ -133,6 +133,13 @@ def complete(c, formula, server, readme, pin=PIN):
     return P.metadata_complete(c, formula, server, readme, pin)
 
 
+class QualificationSummaryAttachTests(unittest.TestCase):
+    def test_a_release_without_the_summary_of_its_qualification_is_refused(self):
+        with self.assertRaises(P.Stop) as caught:
+            P.attach_qualification_summary(P.Ctx("v9.9.9", False, root=Path(tempfile.mkdtemp())))
+        self.assertIn("no qualification summary", caught.exception.detail)
+
+
 class CutTests(unittest.TestCase):
     def test_changelog_cut_refuses_an_empty_unreleased(self):
         for body in ("", "- No caller-facing changes have landed after the v1.2.0 source candidate.\n"):
@@ -502,8 +509,10 @@ esac
         (tmp / "work/Scripts/release.sh").write_text((SCRIPTS / "release.sh").read_text())
         (tmp / "work/Scripts/release-verify-candidate.py").write_text(self.STUB_VERIFIER)
         (tmp / "work/Scripts/release-qualify.sh").write_text(f'#!/bin/sh\ntouch "{tmp}/qualified"\nexit {qualifier_exit}\n')
+        (tmp / "work/Scripts/qualification_summary.py").write_text(
+            "import sys\nif sys.argv[1] == 'build':\n    open(sys.argv[sys.argv.index('--out') + 1], 'w').write('{}')\n")
         (tmp / "work/Package.resolved").write_text("{}")
-        (tmp / "work/.gitignore").write_text(".release-hold\n")
+        (tmp / "work/.gitignore").write_text(".release-hold\n.build/\n")
         (tmp / "bin").mkdir()
         (tmp / "bin/gh").write_text(self.STUB_GH)
         (tmp / "bin/gh").chmod(0o755)

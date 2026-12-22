@@ -161,6 +161,14 @@ test "$CANDIDATE_SHA" = "$(shasum -a 256 "$CANDIDATE_DIR/LogicProMCP" | awk '{pr
 python3 Scripts/release-verify-candidate.py package \
   --directory "$CANDIDATE_DIR" --version "$VERSION" --source-sha "$QUALIFIED" \
   --expected-manifest-sha "$MANIFEST_SHA" > "$EVIDENCE_DIR/package-after.json"
+# The qualification summary of this native run (#816). It must belong to the binary just qualified;
+# the publish-verify stage of release_pipeline.py attaches it to the release and checks it again.
+python3 Scripts/qualification_summary.py build --binary "$CANDIDATE_DIR/LogicProMCP" --commit "$QUALIFIED" \
+  --out "$EVIDENCE_DIR/QUALIFICATION-SUMMARY.json"
+python3 Scripts/qualification_summary.py check --summary "$EVIDENCE_DIR/QUALIFICATION-SUMMARY.json" \
+  --binary "$CANDIDATE_DIR/LogicProMCP" --commit "$QUALIFIED"
+mkdir -p "$REPO_ROOT/.build/qualification-summary"
+cp "$EVIDENCE_DIR/QUALIFICATION-SUMMARY.json" "$REPO_ROOT/.build/qualification-summary/$VERSION.json"
 
 git fetch --quiet origin main --tags
 require_clean_main

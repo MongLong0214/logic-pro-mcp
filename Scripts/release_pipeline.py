@@ -1187,7 +1187,26 @@ def stage_publish_verify(ctx):
         gh_json(["api", f"repos/{REPO}/actions/runs/{first['id']}"])))
     if ended["conclusion"] != "success":
         raise Stop("failed", f"tag run {ended['id']} ended {ended['conclusion']}")
-    return "done", f"run {ended['id']}; archive sha256 {verify_release(ctx)[:12]} = SHA256SUMS"
+    sha = verify_release(ctx)
+    attach_qualification_summary(ctx)
+    return "done", f"run {ended['id']}; archive sha256 {sha[:12]} = SHA256SUMS; qualification summary attached"
+
+
+def attach_qualification_summary(ctx):
+    """Upload the summary release.sh wrote for this version, after it is checked against the published binary (#816)."""
+    summary = ctx.root / ".build" / "qualification-summary" / f"{ctx.version}.json"
+    if not summary.is_file():
+        raise Stop("failed", "no qualification summary from release.sh for this version")
+    with tempfile.TemporaryDirectory() as tmp:
+        gh(["release", "download", ctx.version, "-R", REPO, "--dir", tmp, "-p", "LogicProMCP"])
+        checked = run([sys.executable, str(ROOT / "Scripts" / "qualification_summary.py"), "check",
+                       "--summary", str(summary), "--binary", str(Path(tmp) / "LogicProMCP"),
+                       "--commit", remote_tag(ctx)[1]], cwd=str(ctx.root), check=False)
+        if checked.returncode != 0:
+            raise Stop("failed", f"qualification summary does not belong to the published binary: {last_line(checked)}"[:160])
+        upload = Path(tmp) / "QUALIFICATION-SUMMARY.json"
+        shutil.copy(summary, upload)
+        gh(["release", "upload", ctx.version, "-R", REPO, str(upload), "--clobber"])
 
 
 # ---------------------------------------------------------------- 7. metadata
