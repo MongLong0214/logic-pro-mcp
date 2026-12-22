@@ -1,0 +1,106 @@
+"""Logic's Sampler and note clock, computed. No template, no fitted curve, no per-song number.
+
+Each law was read from Logic 13 bounces and is proved by subtraction (docs/logic-sampler-laws.md): 66 parts of eight songs
+leave only the rounding of the 24-bit file. The generated tracks fix the settings the laws belong to: Env 1 (Amp) velocity 30 dB,
+Amp Velocity Curve -10, attack 0 ms, sustain 100 %, Poly 16, one forward loop or none per zone, no crossfade, 44.1 kHz."""
+import numpy as np
+from scipy.signal import resample_poly
+from stock_trials import portion, RATE as SR
+
+HR = 44100
+UNIT = 1 / 65536      # tick: Logic keeps time in ticks (960 per beat) with 16 binary places, rounded up
+ORIGIN = 40           # beats Logic counts before bar 1, at the first tempo
+GRID = 128            # samples between two readings of the release table
+STEPS = 66            # the release table: one step per dB, then silence
+POLYPHONY = 16
+
+
+def beat_us(us):
+    """Microseconds per beat as Logic keeps them: bpm with 4 decimals; within 0.0001 of a whole hundredth it is that hundredth."""
+    k = round(6e11 / us); whole = 100 * round(k / 100)
+    return 6e11 / (whole if abs(k - whole) <= 1 else k)
+
+
+class Clock:
+    """Tick -> output sample. A note starts and ends on a whole sample, rounded down; so does every change of tempo."""
+
+    def __init__(self, tempi, meter):
+        self.bar = meter * 960
+        self.tick = [beat_us(u) * HR / 1e6 / 960 for u in tempi]
+        self.start = [(ORIGIN * 960 * self.tick[0]) % 1]
+        for a, b in zip(self.tick, self.tick[1:]):
+            end = self.start[-1] + self.bar * a
+            self.start.append(end if a == b else float(np.floor(end + UNIT * a)))   # equal tempi in a row are one tempo
+
+    def seconds(self, tick):
+        return self.sample(tick) / HR
+
+    def sample(self, tick):
+        i = min(int(tick // self.bar), len(self.tick) - 1)
+        return int(np.floor(self.start[i] + (tick - i * self.bar + UNIT) * self.tick[i]))
+
+
+def gain(velocity):
+    return 10 ** (-1.5 * (127 - velocity) / (127 + velocity))   # -30 dB x (127 - v) / (127 + v)
+
+
+def release_samples(seconds):
+    """Note-off to silence: 66 dB at 20 dB per release time. Release never gets shorter than 4 ms, also when it shows 0 ms."""
+    return int(STEPS / 20 * int(max(seconds, .004) * HR + 1e-6))
+
+
+def level(t, length):
+    """Release gain t samples after note-off: a table of 1 dB steps with straight lines between them."""
+    return np.where(t < length, np.interp(t * STEPS / length, np.arange(STEPS + 1), 10 ** (-np.arange(STEPS + 1) / 20)), 0.)
+
+
+def envelope(on, off, length, phase=0):
+    """Gain of the samples on .. off+length-1. The table is read where the bounce sample is phase (mod 128), straight lines between."""
+    at = np.arange(((off - phase) // GRID + 1) * GRID + phase, off + length, GRID)
+    return np.interp(np.arange(on, off + length), np.r_[off, at, off + length], np.r_[1., level(at - off, length), 0.])
+
+
+def sample(zone, wave, key, frames):
+    """The zone's recording from its start; a loop repeats exactly while the note sounds, also through the release."""
+    if key != zone.root:raise ValueError('transposed note: not measured')   # every key of a generated bank has its own recording
+    i = np.arange(frames)
+    if zone.loop:
+        a, b = zone.loop; i = np.where(i >= b, a + (i - a) % (b - a), i)
+    out = np.zeros((frames,) + wave.shape[1:]); ok = i < len(wave) - 1; out[ok] = wave[i[ok]]
+    return out
+
+
+def render(clock, rows, zones, layout, size, release=0., phase=0, window=None, mono=False):
+    """rows (start tick, end tick, key, velocity) -> what Logic bounces for this part, before the file's rounding."""
+    waves = {}; out = np.zeros(size if mono else (size, 2)); length = release_samples(release); sounding = []
+    for a, b, key, velocity in sorted(rows):
+        on, off = clock.sample(a), clock.sample(b)
+        sounding = [e for e in sounding if e > on] + [off + length]
+        if len(sounding) > POLYPHONY:raise ValueError('more than 16 voices: which one Logic drops is not measured')
+        if window and not any(on < w1 and off + length > w0 for w0, w1 in window):continue
+        z = int(layout[0, key, velocity]); wave = waves.get(z)
+        if wave is None:wave = waves[z] = (zones[z].wave.mean(1) if mono else zones[z].wave).astype('float64')
+        env = envelope(on, off, length, phase) * gain(velocity)
+        y = sample(zones[z], wave, key, len(env)); y = y * (env if mono else env[:, None]); n = min(len(y), size - on)
+        if n > 0:out[on:on + n] += y[:n]
+    return out
+
+
+class Part:
+    """One part of a build for the note fit: bars of its original notes, play(rows, release) at the scorer's rate."""
+
+    def __init__(self, folder, line, lj, sj, nb):
+        from Scripts.score_rebuild import instruments
+        from Scripts.score_rebuild.dynamics import layout
+        from notefit.core import program_files
+        self.line, self.lj, self.sj, self.nb = line, lj, sj, nb
+        self.clock = Clock(sj['clock']['tempi'], sj['clock']['meter'])
+        self.zones, _ = instruments.load(*program_files(folder, line)); self.map = layout(self.zones)
+        if len(self.map) != 1:raise ValueError('round robin: not measured')
+        self.bar = self.clock.bar; self.bars = [portion(lj, sj, j) for j in range(nb)]
+        self.size = round(sum(sj['clock']['tempi']) * sj['clock']['meter'] / 1e6 * HR)
+
+    def play(self, rows, release=0., window=None):
+        """window: [(t0, t1), ...] seconds; only notes sounding in one of them are rendered."""
+        w = [(int(a * HR), int(b * HR) + 1) for a, b in window] if window else None
+        return resample_poly(render(self.clock, rows, self.zones, self.map, self.size, release, window=w, mono=True), 1, HR // SR).astype('f')

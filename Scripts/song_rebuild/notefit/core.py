@@ -1,6 +1,5 @@
 """Analysis-by-synthesis note fit against the part's own sampler (no song constants).
-Templates: score_rebuild.render (offline Sampler of the selected stock patch) -- provisional until Logic-rendered
-templates exist. Domain: D-v1.1 (40 ERB-like bands x 256-hop frames, floor max(mix-40 dB, -80 dBFS))."""
+Renderer: notefit/sampler.py. Domain: D-v1.1 (40 ERB-like bands x 256-hop frames, floor max(mix-40 dB, -80 dBFS))."""
 import math,json
 from pathlib import Path
 from dataclasses import replace
@@ -14,7 +13,6 @@ from Scripts.score_rebuild.voices import RATE as HR
 
 GRID=240                     # 1/16 note at 960 PPQ
 ALPHAS=(0,.25,.5,.75,1.)     # legato fraction of the gap to the next onset
-RELEASES=(.0057,.05,.15,.4,1.,1.5,2.,3.,4.)  # sampler release, seconds (offline default 252 frames = 5.7 ms)
 SIGMA=math.log(4)            # log-normal duration prior width
 PRIOR=.5                     # dB of D0 per unit squared z of the duration prior
 MAX_EXT=2                    # never extend a note by more than 2 bars
@@ -117,25 +115,6 @@ def program_files(folder,line):
     cand=[snap/i.name,snap/'Instruments'/i.name];inst=next((c for c in cand if c.exists()),cand[0])
     mp=next((c for c in (snap/'Mappings'/m.name,snap/m.name,m) if c.exists()),m)
     return inst,mp
-
-class Part:
-    def __init__(self,folder,clock,line,lj,sj,nb):
-        self.line,self.lj,self.sj,self.nb,self.clock=line,lj,sj,nb,clock
-        self.zones,_=instruments.load(*program_files(folder,line));self.map=layout(self.zones)
-        self.bar=sj['clock']['meter']*960
-        self.bars=[portion(lj,sj,j) for j in range(nb)]   # reference note spans stay the ORIGINAL ones
-        self.size=round(clock.starts[-1]*HR)
-    def play(self,rows,release=RELEASES[0],window=None):
-        """Offline render at 22.05 kHz mono. window=[(t0,t1),...] seconds renders only notes sounding in one of them."""
-        out=np.zeros(self.size,'f');cnt={};rel=max(1,round(release*HR))
-        for a,b,k,v in rows:
-            c=cnt.get(k,0);cnt[k]=c+1
-            s=round(self.clock.seconds(a)*HR);e=round(self.clock.seconds(b)*HR)
-            if window and not any(s<=w1*HR and e+rel>=w0*HR for w0,w1 in window):continue
-            z=self.zones[int(self.map[c%len(self.map),k,v])]
-            y=render.note(z,k,v,max(1,e-s),release=rel).mean(1);n=min(len(y),self.size-s)
-            if n>0:out[s:s+n]+=y[:n]
-        return resample_poly(out,SR,HR)
 
 def cells(x,y,notes,mix,keep=None):
     """D-v1.1 d0 (dv11.measure, masked) with optional stem-only exclusion: cells where keep is False are set to the floor on both sides."""

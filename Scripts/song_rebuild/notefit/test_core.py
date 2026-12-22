@@ -62,33 +62,4 @@ class T(unittest.TestCase):
         self.assertFalse(unchanged(rows,[(0,480,40,81),rows[1]],[],0.))   # velocity changed
         self.assertFalse(unchanged(rows,rows,[(0,960)],0.))               # pedal added
         self.assertFalse(unchanged(rows,rows,[],.144))                    # release changed
-    def test_r0_calibration_bisects_to_the_zero_crossing_and_env_sets_it(self):
-        import os
-        from notefit.calib_r0 import bisect
-        from notefit.templates import r0_setting
-        self.assertAlmostEqual(bisect(lambda r:20*np.log10(r/.0134)),.0134,delta=.0005)
-        old=os.environ.pop('NOTEFIT_R0',None)
-        try:
-            self.assertEqual(r0_setting(),.005)
-            os.environ['NOTEFIT_R0']='0.011';self.assertEqual(r0_setting(),.011)
-        finally:
-            os.environ.pop('NOTEFIT_R0',None)
-            if old is not None:os.environ['NOTEFIT_R0']=old
-    def test_r0_is_calibrated_by_default_and_override_wins(self):
-        from notefit.calib_r0 import choose
-        calls=[]
-        def cal():calls.append(1);return .0134,{'drums':0.}
-        self.assertEqual(choose(None,cal,[]),dict(R0=.0134,source='calibrated',perRole={'drums':0.}));self.assertEqual(len(calls),1)
-        self.assertEqual(choose('0.011',cal,['missing.wav']),dict(R0=.011,source='override'));self.assertEqual(len(calls),1)
-        with self.assertRaises(SystemExit):choose('',cal,['Drums.wav'])
-    def test_rule5_proof_and_note_fit_take_r0_from_the_same_resolver(self):
-        import inspect
-        from pathlib import Path
-        from notefit import calib_r0
-        here=Path(calib_r0.__file__).resolve().parent
-        fit=(here.parent/'stage_notefit.py').read_text();proof=(here/'validate_templates.py').read_text()
-        self.assertIn('calib_r0.resolve(folder,song_dir,native,TPL)',fit)
-        self.assertIn('calib_r0.resolve(folder,sys.argv[4],sys.argv[5],man)',proof)
-        self.assertNotIn('calib_r0.choose(',fit+proof)   # no second R0 path
-        self.assertIn('native',inspect.signature(calib_r0.resolve).parameters)
 if __name__=='__main__':unittest.main()

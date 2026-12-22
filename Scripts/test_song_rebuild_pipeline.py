@@ -1,5 +1,5 @@
 """Offline tests for the song rebuild pipeline (Scripts/song_rebuild). No Logic: the live stages (live_fx.py,
-templates_live.py, the logic-run lease in front.py/live_op.py) are only compiled and their offline refusals exercised.
+the logic-run lease in front.py/live_op.py) are only compiled and their offline refusals exercised.
 Fixtures are the small synthetic files in Scripts/song_rebuild/fixtures/golden."""
 import importlib, json, os, py_compile, runpy, shutil, subprocess, sys, tempfile, unittest
 from pathlib import Path
@@ -179,23 +179,6 @@ class Common(unittest.TestCase):
             names = {n.id for n in ast.walk(ast.parse((PIPE / f).read_text())) if isinstance(n, ast.Name)}
             self.assertFalse(names & {'shift', 'calibration', 'align', 'fit', 'lag', 'roll'}, f)
 
-    def test_template_sustain_continues_a_looped_zone_past_the_template_hold(self):
-        from notefit import templates as TT
-        HR = TT.HR; hn = HR; t = np.arange(int(1.5 * HR)) / HR
-        w = (np.sin(2 * np.pi * 220 * t) * np.where(t < 1, 1., np.exp(-(t - 1) * 20))).astype('f')
-        def bank(loop):
-            b = object.__new__(TT.Bank); z = type('Z', (), dict(loop=(0, 10) if loop else None, soft=0, hard=0))()
-            b.zones = [z]; b.map = np.zeros((1, 128, 128), int); b.hold = {(60, 0): 1.}; b.T = {(60, 0): (w, 100)}
-            b.coef = np.zeros(3); b.miss = 0; return b
-        frames = 3 * HR; tail = int(TT.tail_s(0.) * HR) + 1
-        y = bank(True).note(60, 100, frames, 0.)
-        self.assertEqual(len(y), frames + tail)
-        np.testing.assert_array_equal(y[:hn - int(TT.XFADE_S * HR)], w[:hn - int(TT.XFADE_S * HR)])
-        rms = lambda a: float(np.sqrt(np.mean(a ** 2)))
-        self.assertAlmostEqual(rms(y[2 * HR:3 * HR]), rms(w[hn - HR // 2:hn]), delta=.05)  # sustain held, not decayed
-        u = bank(False).note(60, 100, frames, 0.)
-        np.testing.assert_array_equal(u, w[:frames + tail])  # unlooped zone: the rendered sample as is (it ends on its own)
-
     def test_scorer_id_is_the_dv11_file_hash(self):
         import hashlib
         self.assertEqual(common.scorer_id(), hashlib.sha256((PIPE / 'dv11.py').read_bytes()).hexdigest())
@@ -368,7 +351,7 @@ class LiveGuards(unittest.TestCase):
         self.t = tmpdir(self)
 
     def test_live_scripts_compile(self):
-        for f in ('live_fx.py', 'templates_live.py', 'front.py', 'run.py', 'precheck.py'):
+        for f in ('live_fx.py', 'front.py', 'run.py', 'precheck.py'):
             py_compile.compile(str(PIPE / f), doraise=True, cfile=os.path.join(str(self.t), f + 'c'))
 
     def test_owner_away_overrides_only_the_idle_reading(self):
@@ -705,41 +688,52 @@ class Sync(unittest.TestCase):
             self.assertNotIn('worktrees', body, dst); self.assertNotIn('.hermes', body, dst)
 
 
-class TemplatesLiveDry(unittest.TestCase):
-    """templates_live.py DRY=1 on a synthetic build: a part the request drops still gets its pad, and a template clock
-    shorter than the song clock still exports (song cc dropped, no off_midi_grid). Bank loading is stubbed (one RR slot)."""
-    SONG_BARS = 40
-    STUB = ("import sys,runpy,numpy as np;from Scripts.score_rebuild import instruments,dynamics;"
-            "instruments.load=lambda *a:([None],None);dynamics.layout=lambda z:np.zeros((1,128,128));"
-            "sys.argv=sys.argv[1:];runpy.run_path(sys.argv[0],run_name='__main__')")
+class LogicSampler(unittest.TestCase):
+    """notefit/sampler.py against Logic's own bounce: subtracting the two leaves the rounding of the 24-bit file."""
+    F = PIPE / 'fixtures/sampler'
 
-    def dry(self):
-        from dataclasses import asdict
-        from Scripts.score_rebuild.beat import Clock
-        from Scripts.score_rebuild.storage import key
-        t = tmpdir(self); end = self.SONG_BARS * 3840
-        line = lambda part, role, name, ch, rows, cc: dict(part=part, role=role, voice='', name=name, region=name + ' Part', stack='',
-                                                          channel=ch, rows=rows, cc=cc, muted=False, compressed=False)
-        score = dict(clock=asdict(Clock.make([500000] * self.SONG_BARS, 4)), markers=[],
-                     lines=[line(0, 'bass', 'Bass', 0, [[160, 2640, 38, 80], [end - 3840, end - 1920, 40, 90]], [[0, 11, 127], [end - 960, 11, 127]]),
-                            line(9, 'woodwinds', 'Woodwinds', 6, [[3840, 7680, 72, 70]], [[0, 11, 127], [end - 960, 11, 100]])])
-        f = t / 'build'; (f / 'Score').mkdir(parents=True)
-        (f / 'Score/performance.json').write_text(json.dumps(dict(score=score, measurements=dict(performance=key(score)), source={})))
-        (f / 'Arrangement.mid').write_bytes(b'MThd')  # DRY prints its size only
-        bass = dict(track='Bass', templates=dict(count=1, hold_s=1.0, tail_s=1.0, notes=[dict(pitch=36, velocity=127)]))  # no velocity_ladder
-        req = t / 'live-request.json'; req.write_text(json.dumps(dict(templates=dict(parts=dict(bass=bass), validation=dict(notes=[])))))
-        r = subprocess.run([sys.executable, '-B', '-c', self.STUB, str(PIPE / 'templates_live.py'), str(f), str(req)],
-                           capture_output=True, text=True, env=env(DRY='1'))
-        self.assertEqual(r.returncode, 0, r.stderr[-800:])
-        return r.stdout
+    def setUp(self):
+        from types import SimpleNamespace
+        from notefit import sampler
+        self.S = sampler; self.d = read(self.F / 'part.json'); self.take, _ = sf.read(self.F / 'logic.flac', always_2d=True)
+        self.zones = [SimpleNamespace(root=z['root'], loop=z['loop'], wave=sf.read(self.F / z['file'], always_2d=True)[0]) for z in self.d['zones']]
+        self.map = np.full((1, 128, 128), -1)
+        for i, z in enumerate(self.d['zones']): self.map[0, z['low']:z['high'] + 1, z['soft']:z['hard'] + 1] = i
+        self.clock = sampler.Clock(self.d['tempi'], self.d['meter'])
 
-    def test_subset_dropped_part_keeps_pad(self):
-        self.assertIn("'woodwinds': 1", self.dry())
+    def left(self, **change):
+        a = self.d['first']; y = self.S.render(self.clock, self.d['rows'], self.zones, self.map, a + len(self.take), **change)[a:]
+        return 10 * np.log10(np.mean((self.take - y) ** 2)), np.abs(self.take - y).max()
 
-    def test_short_template_clock_drops_song_cc(self):
-        out = self.dry()
-        self.assertLess(int(out.split(' bars ', 1)[1].split()[0]), self.SONG_BARS, out); self.assertIn('import bytes', out)
+    def test_logic_bounce_is_reproduced_to_the_file_rounding(self):
+        rms, worst = self.left()
+        self.assertLess(rms, -140); self.assertLess(worst, 2e-6)   # 24-bit rounding is -143 dBFS rms; loud note ends keep up to -115 dBFS peak (cause not measured)
 
+    def test_every_law_is_needed(self):
+        S = self.S
+        self.assertGreater(self.left(phase=-12)[0], -110)                              # grid of the release table
+        for name, value in (('ORIGIN', 0), ('GRID', 1), ('beat_us', lambda us: us), ('gain', lambda v: (v / 127) ** 2)):
+            with self.subTest(name), mock.patch.object(S, name, value):
+                clock = self.clock; self.clock = S.Clock(self.d['tempi'], self.d['meter'])
+                self.assertGreater(self.left()[0], -120); self.clock = clock
+
+    def test_clock(self):
+        S = self.S
+        self.assertAlmostEqual(6e7 / S.beat_us(344828), 173.9998); self.assertAlmostEqual(6e7 / S.beat_us(850944), 70.51)
+        same = S.Clock([344828] * 100, 4); self.assertEqual(same.sample(99 * 3840), int(.5612 + 99 * 4 * 60 / 173.9998 * 44100))  # one tempo: no rounding per bar
+        up = S.Clock([500000, 400000], 4); self.assertEqual(up.start[1] % 1, 0)
+
+    def test_release_lengths_and_table(self):
+        S = self.S
+        self.assertEqual([S.release_samples(x) for x in (0, .004, .144, 1.351)], [580, 580, 20955, 196610])
+        self.assertAlmostEqual(20 * np.log10(S.level(np.array([580 / 66 * 10.]), 580)[0]), -10, places=6); self.assertEqual(S.level(np.array([580]), 580)[0], 0)
+
+    def test_what_was_not_measured_is_refused(self):
+        S = self.S; z = self.zones[0]
+        with self.assertRaisesRegex(ValueError, 'transposed'): S.sample(z, z.wave, z.root + 1, 10)
+        k, v = self.d['rows'][0][2:]
+        with self.assertRaisesRegex(ValueError, '16 voices'):
+            S.render(self.clock, [(960 + 2 * i, 9600, k, v) for i in range(17)], self.zones, self.map, 1000000)
 
 
 class PackageFiles(unittest.TestCase):

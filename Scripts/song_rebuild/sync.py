@@ -47,7 +47,6 @@ FILES = [
     ('pipeline', 'ownercheck.py', 'ownercheck.py', []),
     ('pipeline', 'frontwatch.py', 'frontwatch.py', []),
     ('pipeline', 'diag_at.py', 'diag_at.py', []),
-    ('pipeline', 'templates_live.py', 'templates_live.py', []),
     ('pipeline', 'live_op.py', 'live_op.py', [
         (r"LOG=Path\.home\(\)/'[^']*/logic-run\.log'", "LOG=Path(os.environ.get('LPM_COORD_DIR','.'))/'logic-run.log'"),
         (r"a=\['heavy',str\(Path\.home\(\)/'[^']*/logic-run\.sh'\),", "a=[*os.environ.get('LPM_HEAVY','').split(),os.environ['LPM_LOGIC_RUN'],")]),
@@ -61,11 +60,9 @@ FILES = [
         (r"\(Path\(__file__\)\.resolve\(\)\.parents\[1\]/'[^']*/dv11\.py'\)", "(Path(__file__).resolve().parent/'dv11.py')")]),
     ('pipeline', 'notefit/core.py', 'notefit/core.py', [
         (r"\(Path\.home\(\)/'[^']*/norms\.json'\)", "(Path(__file__).resolve().parents[1]/'norms/norms.json')")]),
-    ('pipeline', 'notefit/templates.py', 'notefit/templates.py', []),
+    ('pipeline', 'notefit/sampler.py', 'notefit/sampler.py', []),
     ('pipeline', 'notefit/limiter.py', 'notefit/limiter.py', []),
-    ('pipeline', 'notefit/template_request.py', 'notefit/template_request.py', []),
     ('pipeline', 'notefit/test_core.py', 'notefit/test_core.py', []),
-    ('pipeline', 'notefit/validate_templates.py', 'notefit/validate_templates.py', []),
     ('scorer', 'dv11.py', 'dv11.py', []),
     ('norms', 'norms.json', 'norms/norms.json', []),
     ('norms', 'check_midi.py', 'norms/check_midi.py', [

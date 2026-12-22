@@ -1,0 +1,28 @@
+# How Logic turns our MIDI into sound
+
+The note fit computes what Logic's Sampler will bounce (`Scripts/song_rebuild/notefit/sampler.py`). These are the laws it uses, read from bounces of
+Logic Pro 13 and checked by subtraction. They belong to the settings of the projects we generate: Sampler Env 1 (Amp) attack 0 ms, sustain 100 %,
+velocity 30 dB, Amp Velocity Curve -10, polyphony 16, one recording per key and velocity range, 44.1 kHz.
+
+Guide sentences are from Apple's [Logic Pro Instruments](https://support.apple.com/guide/logicpro/welcome/mac) and
+[Logic Pro User Guide](https://support.apple.com/guide/logicpro/welcome/mac).
+
+| Step | Law | Evidence |
+|---|---|---|
+| Tempo | Kept as bpm with 4 decimals. Within 0.0001 of a whole hundredth it is that hundredth (70.5099 is played as 70.51). | 173.9998 over 187 s: 661 of 661 note starts exact; the file's 173.999791 misses 130. Hundredths: four bars in two songs. |
+| Clock | Time runs in ticks (960 per beat) with 16 binary places, rounded up. It starts 40 beats before bar 1, at the first tempo; the bounce starts on the whole sample before bar 1. | The start fraction falls into the window read from the notes in all five songs tried. Of the 22 events nearest below a whole sample, those up to 0.9986 / 65536 tick go up, those from 1.127 / 65536 stay down. |
+| Tempo change, note start, note end | On a whole sample, rounded down. Bars of equal tempo in a row are one tempo. | 66 parts below. |
+| Zone | The recording whose key and velocity range holds the note. No key is transposed in a generated bank. | Bank files; transposition is refused by the renderer. |
+| Level | -30 dB x (127 - v) / (127 + v). "Vel slider: Set the sensitivity of amplitude envelope modulation in response to incoming velocity data." (Use Sampler envelopes) | 27 velocities, within 0.01 dB, same in all parts and songs. |
+| Sound | The recording 1:1 from its start. "Forward: Playback cycles from the loop start point to the loop end point while you hold a key" (Zone parameters); the loop is exact and goes on through the release. | Held notes of 1.8 s subtract to the file rounding. |
+| Release | Down 66 dB, 20 dB per release time, in a table of 1 dB steps with straight lines between them, then silence. The time is never below 4 ms, also when 0 ms is shown. | 0 ms: 580 samples; 144 ms: 20955; 1351 ms: 196610. |
+| Release grid | The table is read every 128 samples, with straight lines in between. | Reading it 12 samples off leaves 34 dB more. |
+| Same key again during the release | Both notes sound; nothing is cut. | More than 1000 cases in eight songs. |
+| File | 24-bit is the float output rounded down. | 99.99 % of samples. |
+
+## Proof
+
+The dry bounces of eight songs, 66 parts, minus the computed parts: -144 to -210 dBFS rms in every part (24-bit rounding alone is -143 dBFS where a part
+sounds, less over its silences). Four of the songs were not used to find the Sampler laws; one of them (constant tempo) corrected the rule for equal tempi, and
+near-sample events of all songs gave the 1/65536 tick. Loud note ends keep single samples up to -115 dBFS; their cause is not measured.
+`fixtures/sampler` holds 12 notes of one part; the tests subtract them and show that each law is needed.

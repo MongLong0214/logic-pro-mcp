@@ -19,6 +19,7 @@ from stock_meter import uncertainty
 from Scripts.score_rebuild.notes import UNPITCHED
 from Scripts.score_rebuild.dynamics import VELOCITY
 from notefit.core import *
+from notefit.sampler import Part
 sys.path.insert(0,str(Path(__file__).resolve().parent));from dv11 import measure,stem_path,level_gain
 SR_=22050
 CHECK=Path(__file__).resolve().parent/'norms/check_midi.py'
@@ -133,13 +134,10 @@ def read_panel(path):
     return {r:v['search'] for r,v in d.items()}
 
 import os
-TPL=os.environ.get('NOTEFIT_TEMPLATES');ONLY=set(filter(None,os.environ.get('NOTEFIT_ONLY','').split(',')))
+ONLY=set(filter(None,os.environ.get('NOTEFIT_ONLY','').split(',')))
 PLAN=json.loads(Path(os.environ['NOTEFIT_PLAN']).read_text()) if os.environ.get('NOTEFIT_PLAN') else None
 FXRUN=Path(os.environ['NOTEFIT_FXRUN']) if os.environ.get('NOTEFIT_FXRUN') else None
-if TPL:
-    from notefit import templates as TT
-    RELEASES=tuple(float(x) for x in os.environ.get('NOTEFIT_RELEASES','0,0.046,0.144,1.351').split(','))   # values the Logic slider can set
-    TT.CAL.update(C=3.,R0=TT.r0_setting())   # R0: NOTEFIT_R0 from notefit/calib_r0.py (per build, Logic baseline); release_cal.json: env dB(t) = -20 t/R  (k=20, p=1) on Logic release-ladder bounces
+RELEASES=(0,.046,.144,1.351)   # seconds, values the Logic slider can set
 CAND=dict(x.split('=',1) for x in filter(None,os.environ.get('NOTEFIT_CAND','').split(',')))
 def cand_rows(path,sj,clock):
     """Candidate MIDI (absolute seconds via its own tempo map) -> score ticks on this song's clock; GM drums channel kept as-is."""
@@ -162,15 +160,10 @@ def main():
     mixa=audio(song_dir/'Mix.wav');stems=[audio(p) for p in sorted((song_dir/'stems').glob('*.wav'))]
     lines={l.role:l for l in score.lines if l.role in parts};res={};ev={};allrows={}
     (out/'MIDI').mkdir(parents=True,exist_ok=True)
-    r0=None
-    if TPL:   # template model: release-0 tail R0 from this build's own Logic baseline (NOTEFIT_R0 overrides)
-        from notefit import calib_r0
-        r0=calib_r0.resolve(folder,song_dir,native,TPL)
-        print('R0',json.dumps(r0),flush=True)
     (out/'MIDI'/'banks-from').write_text(str(folder.resolve()))  # run.py renders this MIDI on these banks
     for r,p in parts.items():
         if r in CAND:p['line']=dict(p['line'],candRows=cand_rows(CAND[r],sj,score.clock))
-        P=(TT.TPart(TPL,folder,score.clock,lines[r],p['line'],sj,nb) if TPL else Part(folder,score.clock,lines[r],p['line'],sj,nb));rows0=[tuple(x) for x in p['line'].get('candRows',p['line']['rows'])]
+        P=Part(folder,lines[r],p['line'],sj,nb);rows0=[tuple(x) for x in p['line'].get('candRows',p['line']['rows'])]
         stem_a=audio(p['stem']);ref=cuts(stem_a,P.bars);mx=cuts(mixa,P.bars)
         search=base[r] if r in base else panel(ref)[0];held=[j for j in range(nb) if j not in search]
         info=dict(search=search,notes=len(rows0))
@@ -184,7 +177,7 @@ def main():
             def ev_(rm,mode,rel):
                 e,g=objective(P,sounding(rm,pedal(rm,mode,P.bar)),rel,sref,smx,keep,search,win);return e+prior(rows0,rm),e,g
             cap,ngaps=release_cap(stem_a,gaps_off(rows0,P.clock),[(a,b+.05) for a,b in win],SR_)
-            rels=sorted({x for x in RELEASES if x<=cap} or {min(RELEASES)}) if TPL else sorted({x for x in RELEASES if x<cap}|{round(cap,3)})
+            rels=sorted({x for x in RELEASES if x<=cap} or {min(RELEASES)})
             for mode in modes:
                 for al in alphas:
                     rows=legato(rows0,al,P.bar)
@@ -235,7 +228,7 @@ def main():
                 return y
             ev[r]['pred0']=bar_rows(P,fx(P.play(rows0)),ref,mx,search,trust);ev[r]['pred1']=bar_rows(P,fx(P.play(sounding(new,iv),rel)),ref,mx,search,trust)
         if FXRUN:ev[r]['fx']=bar_rows(P,audio(FXRUN/(p['name']+'.wav')),ref,mx,search,trust)
-        info['templateMisses']=getattr(getattr(P,'bank',None),'miss',None);res[r]=info;print(r,json.dumps({k:v for k,v in info.items() if k not in('grid','A')}),'A rc',chk.returncode,flush=True)
+        res[r]=info;print(r,json.dumps({k:v for k,v in info.items() if k not in('grid','A')}),'A rc',chk.returncode,flush=True)
         allrows[r]=dict(release=rel,rows=new,pedal=iv);(out/'notefit-rows.json').write_text(json.dumps(allrows))
     (out/'MIDI'/'unfitted.json').write_text(json.dumps([r for r,i in res.items() if 'skipped' in i]))  # run.py leaves these parts as they are
     held={r:v['held'] for r,v in ev.items()};nat={r:v['native'] for r,v in ev.items()}
@@ -254,7 +247,7 @@ def main():
     meta=dict(label='offline estimate (not pass/fail; predictions to be checked against a Logic bounce)',
               scorer_sha256=hashlib.sha256((Path(__file__).resolve().parent/'dv11.py').read_bytes()).hexdigest(),
               reference_build=f'{folder.parent.name[:8]}/{folder.name[:8]}',native_run=native.name,active_bars=E['native']['active'],
-              renderer=('Logic templates '+TPL) if TPL else 'score_rebuild.render offline Sampler (provisional, not Logic templates)',fxRun=FXRUN.name if FXRUN else None,releases=list(RELEASES),fitted=sorted(ONLY) if ONLY else 'all',r0=r0)
+              renderer='notefit/sampler.py',fxRun=FXRUN.name if FXRUN else None,releases=list(RELEASES),fitted=sorted(ONLY) if ONLY else 'all')
     (out/'notefit.json').write_text(json.dumps(dict(meta=meta,parts=res,eval=E),indent=1));print(json.dumps(E),flush=True)
 
 if __name__=='__main__':main()
