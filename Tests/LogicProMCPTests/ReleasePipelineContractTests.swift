@@ -286,7 +286,7 @@ import Testing
     let validation = try #require(ci.range(of: "\n  product-validation:\n"))
     let job = ci[validation.upperBound...].components(separatedBy: "\n  native-logic-e2e:")[0]
     #expect(job.contains("runs-on: ubuntu-latest\n"))
-    #expect(ci.components(separatedBy: "runs-on: macos-15\n").count - 1 == 2)
+    #expect(ci.components(separatedBy: "runs-on: macos-15\n").count - 1 == 3)
     #expect(!ci.contains("runs-on: macos-15-intel"))
     #expect(!ci.contains("'macos-15-intel'"))
     #expect(ci.contains("lipo -archs .build/release/LogicProMCP"))
