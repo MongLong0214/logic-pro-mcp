@@ -896,7 +896,8 @@ enum WorkflowSkillCatalog {
             prerequisites: [
                 "Logic Pro 12.2-compatible project is open",
                 "Mixer is visible to Accessibility",
-                "Target track and insert slot are explicit",
+                "Target is explicit: `track` is the index in logic://tracks, never a position in the Mixer; or pass the strip's mixer_strip_ref from logic://mixer as `target_ref`",
+                "Insert slot is explicit",
                 "Caller accepts L2 confirmation for insert-chain mutation",
             ],
             allowedTools: ["logic_mixer"],
