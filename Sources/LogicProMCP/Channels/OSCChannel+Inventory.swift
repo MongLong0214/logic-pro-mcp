@@ -132,11 +132,44 @@ extension OSCChannel {
                 extras: ["operation": operation, "channel": ChannelID.osc.rawValue, "target_identity": identity,
                          "write_attempted": false, "observed_display": currentText]))
         }
-        if target.isFinite {
-            return await drive(operation: operation, control: control, display: display, target: target,
-                               tolerance: 0.05, unit: "dB", identity: identity)
+        guard let startNorm = await latestNumber(control) else {
+            return refuse(operation, "Logic has not reported the level control of send \(ordinal)")
         }
-        return await silenceSend(operation, control: control, display: display, identity: identity, currentText: currentText)
+        let result = target.isFinite
+            ? await drive(operation: operation, control: control, display: display, target: target,
+                          tolerance: 0.05, unit: "dB", identity: identity)
+            : await silenceSend(operation, control: control, display: display, identity: identity, currentText: currentText)
+        guard result.isSuccess else { return result }
+        // Equal levels singled the surface send out, and equal levels can be a coincidence. The Mixer
+        // decides whose send was written: the addressed one shows the new level, the others are as before.
+        if await mixerSends({ after in
+            after.count == slots.count && zip(slots, after).allSatisfy { old, new in
+                old.ordinal == ordinal
+                    ? new.ordinal == ordinal && new.levelDescription.flatMap(OSCDisplayValue.number).map { Self.sameLevel($0, target) } == true
+                    : new == old
+            }
+        }) {
+            return .success(Self.merging(["mixer_send_confirmed": true], into: result.message))
+        }
+        let before = await link.sequence()
+        _ = await link.send(control, [.float(Float(startNorm))])
+        _ = await link.echo(control, after: before, timeoutMs: host.echoTimeoutMs)
+        await quiet(after: before)
+        let detail = "wrong send slot: surface send \(n) took the level, but the Mixer does not show it on send \(ordinal) alone"
+        guard await latestText(display) == currentText, await mixerSends({ $0 == slots }) else {
+            return unconfirmed(operation, identity: identity, detail: detail + "; the start levels could not be proved restored")
+        }
+        return mismatch(operation, identity: identity, detail: detail, restored: true)
+    }
+
+    /// Whether the strip's Mixer sends come to satisfy `holds`, read through AX for at most 1 s.
+    private func mixerSends(_ holds: ([SendSlotObservation]) -> Bool) async -> Bool {
+        let deadline = await link.milliseconds() + 1_000
+        while true {
+            if let sends = await host.boundSends(), holds(sends) { return true }
+            if await link.milliseconds() >= deadline { return false }
+            await link.pause(milliseconds: 25)
+        }
     }
 
     /// The surface's number for a Mixer send slot. The surface numbers occupied sends only, while the

@@ -14,11 +14,18 @@ private actor FakeSendSurface: OSCSurfaceLink {
     private let sendCount: [Int]
     /// Logic 13's Mixer shows an empty send slot before the occupied ones (live 2026-12-22).
     var mixerLeadsWithEmptySlot = false
+    /// The Mixer keeps showing this: the surface's send belongs to something else.
+    private var mixerHeld: [SendSlotObservation]?
+    func detachMixer(of name: String) { mixerHeld = mixerSends(of: name) }
+    /// Sends of a track the surface does not report.
+    private var unreported: Set<Int> = []
+    func hideFromSurface(send: Int) { unreported.insert(send) }
     func leadWithEmptySlot() { mixerLeadsWithEmptySlot = true }
     func setNorm(track: Int, send: Int, _ norm: Double) { sendNorm[track][send] = norm }
 
     /// The strip's send slots as the Mixer shows them.
     func mixerSends(of name: String) -> [SendSlotObservation]? {
+        if let mixerHeld { return mixerHeld }
         guard let track = tracks.firstIndex(of: name) else { return nil }
         let empty = mixerLeadsWithEmptySlot ? 1 : 0
         let occupied = (0..<sendCount[track]).map { send in
@@ -85,7 +92,7 @@ private actor FakeSendSurface: OSCSurfaceLink {
         for n in 0..<8 {
             emit("/3/sendname\(n + 1)", [.string(sendNames[selected][n])])
             emit("/3/sendlevel\(n + 1)", [.float(Float(sendNorm[selected][n]))])
-            if !displayFrozen { emit("/3/sendval\(n + 1)", [.string(n < sendCount[selected] ? Self.db(sendNorm[selected][n]) : "")]) }
+            if !displayFrozen { emit("/3/sendval\(n + 1)", [.string(n < sendCount[selected] && !unreported.contains(n) ? Self.db(sendNorm[selected][n]) : "")]) }
         }
     }
 
@@ -302,6 +309,36 @@ struct Issue1906OSCInventorySendTests {
         #expect(OSCChannel.surfaceSend(of: slots[2], among: slots, shown: [1: -6, 2: -6]) == nil, "two at one level")
         #expect(OSCChannel.surfaceSend(of: slots[2], among: slots, shown: [1: -6]) == nil, "the counts differ")
         #expect(OSCChannel.surfaceSend(of: slots[2], among: slots, shown: [1: -7, 2: -8]) == nil)
+    }
+
+    @Test("the wanted send is not on the surface and another one shows its level: nothing is written")
+    func unreportedSendIsNotReplacedByAnother() async throws {
+        let fake = FakeSendSurface(tracks: ["Bass"], selected: 0, inserts: [[]], sends: [["Bus 1", "Bus 2"]])
+        await fake.hideFromSurface(send: 1)
+        let result = await makeChannel(fake, strip: ("Bass", [:]))
+            .execute(operation: "mixer.set_send_level_verified", params: sendParams(ordinal: 1, level: "-6"))
+        #expect(envelope(result)["error"] as? String == "surface_not_applicable", "\(result.message)")
+        let wrote = try #require(envelope(result)["write_attempted"] as? Bool)
+        #expect(!wrote)
+        #expect(await fake.levelWrites().isEmpty)
+        #expect(await fake.norm(track: 0, send: 0) == 0.5)
+    }
+
+    @Test("a write the Mixer does not show on the addressed send is put back and never State A", arguments: ["-6", "-∞"])
+    func writeOnAnotherSendIsUndone(_ level: String) async throws {
+        let fake = FakeSendSurface(tracks: ["Bass"], selected: 0, inserts: [[]], sends: [["Bus 1", "Bus 2"]])
+        await fake.setNorm(track: 0, send: 0, 0.4)
+        await fake.detachMixer(of: "Bass")
+        let result = await makeChannel(fake, strip: ("Bass", [:]))
+            .execute(operation: "mixer.set_send_level_verified", params: sendParams(ordinal: 1, level: level))
+        let json = envelope(result)
+        #expect(!result.isSuccess, "\(result.message)")
+        #expect(json["error"] as? String == "readback_mismatch")
+        #expect((json["hint"] as? String ?? "").hasPrefix("wrong send slot"))
+        let restored = try #require(json["restored"] as? Bool)
+        #expect(restored)
+        #expect(await fake.norm(track: 0, send: 0) == 0.4)
+        #expect(await fake.norm(track: 0, send: 1) == 0.5)
     }
 
     @Test("two sends at one level cannot be told apart: refused before any write")
