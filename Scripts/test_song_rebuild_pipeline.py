@@ -467,6 +467,28 @@ class RepeatedPlan(unittest.TestCase):
         self.assertLess(src.index("'stage_level.py'"), src.index('if same_plan('))
 
 
+class RunAlone(unittest.TestCase):
+    def test_run_starts_with_an_empty_import_path_and_resumes_from_a_score(self):
+        with tempfile.TemporaryDirectory() as t:
+            t = Path(t).resolve(); out = t / 'out'; folder = out / 'Build/rev/id'; (folder / 'Host/arrangement/7').mkdir(parents=True)
+            (out / 'MIDI').mkdir(); (t / 'song/stems').mkdir(parents=True)
+            (folder / 'audit.json').write_text(json.dumps(dict(failures=[], edits=[], host=dict(arrangement='Host/balanced/1'))))
+            plan = dict(bass=dict(post=0.0, ceil=-1.0, gain=0.0))
+            for i in (0, 1):
+                (out / f'plan-{i}.json').write_text(json.dumps(plan))
+            ac = dict(passes=False, mixFailures=['mix_headroom'], levels=dict(bass=0.0), mixPeak=1.2)
+            (out / 'score-0.json').write_text(json.dumps(dict(run='7', AC=ac, D=dict(passes=True))))
+            e = {k: x for k, x in os.environ.items() if k != 'PYTHONPATH'}
+            for path in ({}, dict(PYTHONPATH='')):
+                (out / 'report.json').unlink(missing_ok=True)
+                r = subprocess.run([sys.executable, '-B', str(PIPE / 'run.py'), str(t / 'song'), str(out)], cwd=t,
+                                   env=dict(e, LPM_COORD_DIR=str(t), LPM_HEAVY='', **path), capture_output=True, text=True)
+                self.assertEqual(r.returncode, 0, r.stderr[-800:])
+                self.assertIn('resume 0 7', r.stdout)
+                self.assertIn('stopped: the next plan is identical', r.stdout)
+                self.assertFalse(json.loads((out / 'report.json').read_text())['PASS'])
+
+
 class LaneEnv(unittest.TestCase):
     def test_live_ops_carry_the_logic_run_label_check_owner_compares(self):
         import live_op
