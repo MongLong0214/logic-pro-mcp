@@ -19,6 +19,8 @@ from notefit.sampler import Part
 sys.path.insert(0,str(Path(__file__).resolve().parent));from dv11 import measure,stem_path,level_gain
 SR_=22050
 CHECK=Path(__file__).resolve().parent/'norms/check_midi.py'
+READ_RELEASE={'bass','drums','guitar','keyboard'}   # part types whose release is read back right (docs/logic-sampler-laws.md); others keep the original
+KEEP={'percussion'}                                 # neither value ever settles: both stay as written
 FAMILY=dict(bass='bass',drums='drums',percussion='drums',guitar='guitar',keyboard='keys',synth='synth',woodwinds='lead',strings='strings',brass='lead',fx='synth')
 
 def lengthen(rows,hold,clock,cap=None):
@@ -135,7 +137,7 @@ def main():
                 a=P.clock.seconds(j*P.bar);b=P.clock.seconds((j+1)*P.bar) if j+1<nb else len(stem_a)/SR_
                 if spans and spans[-1][1]==a:spans[-1]=(spans[-1][0],b)
                 else:spans.append((a,b))
-            info['read']=q=ends.read(P.held,stem_a,P.clock,rows0,spans);hold=ends.HOLDS[-1] if q['hold']=='held' else q['hold'] or 0.;rel=q['release'] or 0.
+            info['read']=q=ends.read(P.held,stem_a,P.clock,rows0,spans);hold=0. if r in KEEP else float(ends.HOLDS[-1]) if q['hold']=='held' else q['hold'] or 0.;rel=q['release'] or 0. if r in READ_RELEASE else 0.
         new=lengthen(rows0,hold,P.clock,VOICE_CAP.get(r))
         try:P.play(new,rel)
         except ValueError as e:   # what Logic drops beyond 16 voices is not measured: such a release cannot be predicted

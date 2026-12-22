@@ -33,3 +33,8 @@ With these laws a part's stem says two things about its notes: how long they are
 time). `Scripts/song_rebuild/notefit/ends.py` reads both, on the search bars only, from the power of all notes together; the level of each note is solved on the
 way. The other bars and the song's score are not used. When the search bars do not settle a number, the part keeps its written length or its original release.
 Velocities stay as written: in a generated bank they choose the recording, not only the level. Only notes reach Logic; a pedal in the MIDI is not imported.
+
+Limits, from known holds and releases put into the parts of three songs with the other stems 25 dB and 15 dB down as bleed: the hold is used for every part but
+percussion, the release only for bass, drums, guitar and keyboard. Percussion never settles and keeps both as written. Of the synth's settled releases at 25 dB only
+15 of 21 were right (within a factor 1.25), so a synth keeps its original release. Strings, woodwinds, brass and effects were not tested and keep theirs too.
+The reading takes the written notes as complete. On the real stems of the three songs nothing settled, and every part stayed as written.
