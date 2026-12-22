@@ -1677,7 +1677,7 @@ struct SemanticOracleMutationTests {
         // COUNT: tracks.delete rejects a zero count-delta (nothing was deleted).
         let delete = try #require(SemanticOracleTable.byOperationID[.tracksDelete])
         let noDecrement: Bool = delete.evaluate(
-            responseData: Data(#"{"success":true,"verified":true,"state":"A","menu_clicked":"트랙 삭제","track_count_before":3,"requested_delta":-1,"track_count_after":3,"observed_delta":0}"#.utf8),
+            responseData: Data(#"{"success":true,"verified":true,"state":"A","verify_source":"track_names_in_order","track_count_before":3,"requested_delta":-1,"track_count_after":3,"observed_delta":0}"#.utf8),
             readbackData: Data("{}".utf8)) == true
         #expect(!noDecrement, "tracks.delete accepted a zero count-delta")
         // COUNT/TYPE: create_audio rejects a create that produced a drummer track.

@@ -46,9 +46,9 @@ private func writeAttempted(_ result: CallTool.Result) -> Bool? {
 @Test func testDeleteWithoutExpectedNameRequiresCorroboration() async throws {
     let router = ChannelRouter()
     let mcu = VerifiedSelectMockChannel(id: .mcu)
-    let keyCmd = MockChannel(id: .midiKeyCommands)
+    let ax = MockChannel(id: .accessibility)
     await router.register(mcu)
-    await router.register(keyCmd)
+    await router.register(ax)
 
     let result = await TrackDispatcher.handle(
         command: "delete",
@@ -66,15 +66,15 @@ private func writeAttempted(_ result: CallTool.Result) -> Bool? {
     // Proof of no side effect: nothing was routed at all — not even the
     // `track.select` that precedes the delete.
     let mcuOps = await mcu.executedOps
-    let keyCmdOps = await keyCmd.executedOps
+    let axOps = await ax.executedOps
     #expect(mcuOps.isEmpty, "corroboration must fail BEFORE any routed op")
-    #expect(keyCmdOps.isEmpty, "track.delete must never be routed")
+    #expect(axOps.isEmpty, "track.delete must never be routed")
 }
 
 @Test func testDeleteCorroborationRequiredHintNamesBothRoutes() async throws {
     let router = ChannelRouter()
     await router.register(VerifiedSelectMockChannel(id: .mcu))
-    await router.register(MockChannel(id: .midiKeyCommands))
+    await router.register(MockChannel(id: .accessibility))
 
     let result = await TrackDispatcher.handle(
         command: "delete",
@@ -95,9 +95,9 @@ private func writeAttempted(_ result: CallTool.Result) -> Bool? {
 @Test func testDeleteWithMismatchedExpectedNameFailsClosed() async throws {
     let router = ChannelRouter()
     let mcu = VerifiedSelectMockChannel(id: .mcu)
-    let keyCmd = MockChannel(id: .midiKeyCommands)
+    let ax = MockChannel(id: .accessibility)
     await router.register(mcu)
-    await router.register(keyCmd)
+    await router.register(ax)
 
     // The caller believes index 2 is "Drums"; the live surface says "Bass"
     // (someone reordered the tracks out of band). This is the exact wrong-target
@@ -120,17 +120,17 @@ private func writeAttempted(_ result: CallTool.Result) -> Bool? {
     #expect(object?["observed_track_name"] as? String == "Bass")
 
     let mcuOps = await mcu.executedOps
-    let keyCmdOps = await keyCmd.executedOps
+    let axOps = await ax.executedOps
     #expect(mcuOps.isEmpty, "no write may be attempted on identity mismatch")
-    #expect(keyCmdOps.isEmpty, "the wrong track must NOT be deleted")
+    #expect(axOps.isEmpty, "the wrong track must NOT be deleted")
 }
 
 @Test func testDeleteWithUnreadableLiveHeaderFailsClosed() async throws {
     let router = ChannelRouter()
     let mcu = VerifiedSelectMockChannel(id: .mcu)
-    let keyCmd = MockChannel(id: .midiKeyCommands)
+    let ax = MockChannel(id: .accessibility)
     await router.register(mcu)
-    await router.register(keyCmd)
+    await router.register(ax)
 
     let result = await TrackDispatcher.handle(
         command: "delete",
@@ -149,9 +149,9 @@ private func writeAttempted(_ result: CallTool.Result) -> Bool? {
     #expect(object?["reason"] as? String == "header_unreadable")
 
     let mcuOps = await mcu.executedOps
-    let keyCmdOps = await keyCmd.executedOps
+    let axOps = await ax.executedOps
     #expect(mcuOps.isEmpty)
-    #expect(keyCmdOps.isEmpty)
+    #expect(axOps.isEmpty)
 }
 
 @Test func testDeleteWithAmbiguousLiveNameFailsClosed() async throws {
@@ -161,9 +161,9 @@ private func writeAttempted(_ result: CallTool.Result) -> Bool? {
     // the caller is pushed to the only binding that survives a swap: target_ref.
     let router = ChannelRouter()
     let mcu = VerifiedSelectMockChannel(id: .mcu)
-    let keyCmd = MockChannel(id: .midiKeyCommands)
+    let ax = MockChannel(id: .accessibility)
     await router.register(mcu)
-    await router.register(keyCmd)
+    await router.register(ax)
 
     let result = await TrackDispatcher.handle(
         command: "delete",
@@ -184,17 +184,17 @@ private func writeAttempted(_ result: CallTool.Result) -> Bool? {
     #expect(hint.contains("target_ref"), "ambiguity's only real escape is a stable ref, got: \(hint)")
 
     let mcuOps = await mcu.executedOps
-    let keyCmdOps = await keyCmd.executedOps
+    let axOps = await ax.executedOps
     #expect(mcuOps.isEmpty)
-    #expect(keyCmdOps.isEmpty)
+    #expect(axOps.isEmpty)
 }
 
 @Test func testDeleteWithUniqueMatchingNameProceeds() async {
     let router = ChannelRouter()
     let mcu = VerifiedSelectMockChannel(id: .mcu)
-    let keyCmd = MockChannel(id: .midiKeyCommands)
+    let ax = MockChannel(id: .accessibility)
     await router.register(mcu)
-    await router.register(keyCmd)
+    await router.register(ax)
 
     let result = await TrackDispatcher.handle(
         command: "delete",
@@ -208,22 +208,22 @@ private func writeAttempted(_ result: CallTool.Result) -> Bool? {
 
     // The pre-existing index write path is untouched: select-then-delete.
     let mcuOps = await mcu.executedOps
-    let keyCmdOps = await keyCmd.executedOps
+    let axOps = await ax.executedOps
     #expect(mcuOps.count == 1)
     #expect(mcuOps[0].0 == "track.select")
     #expect(mcuOps[0].1 == ["index": "2"])
-    #expect(keyCmdOps.count == 1)
-    #expect(keyCmdOps[0].0 == "track.delete")
+    #expect(axOps.count == 1)
+    #expect(axOps[0].0 == "track.delete")
     // The corroboration param is a binding proof, not a write param — it must
     // not leak into the routed channel params.
-    #expect(keyCmdOps[0].1["expected_name"] == nil)
+    #expect(axOps[0].1["expected_name"] == nil)
 }
 
 @Test func testDeleteExpectedNameIsTrimmedBeforeComparison() async {
     let router = ChannelRouter()
     await router.register(VerifiedSelectMockChannel(id: .mcu))
-    let keyCmd = MockChannel(id: .midiKeyCommands)
-    await router.register(keyCmd)
+    let ax = MockChannel(id: .accessibility)
+    await router.register(ax)
 
     let result = await TrackDispatcher.handle(
         command: "delete",
@@ -234,17 +234,17 @@ private func writeAttempted(_ result: CallTool.Result) -> Bool? {
     )
 
     #expect(!(result.isError!), "trimmed comparison matches the F5 path's semantics")
-    let keyCmdOps = await keyCmd.executedOps
-    #expect(keyCmdOps.count == 1)
+    let axOps = await ax.executedOps
+    #expect(axOps.count == 1)
 }
 
 @Test func testDeleteWithBlankExpectedNameRequiresCorroboration() async {
     // A blank string is not a corroboration — it must be treated as absent
     // rather than compared (and certainly never matched against a blank header).
     let router = ChannelRouter()
-    let keyCmd = MockChannel(id: .midiKeyCommands)
+    let ax = MockChannel(id: .accessibility)
     await router.register(VerifiedSelectMockChannel(id: .mcu))
-    await router.register(keyCmd)
+    await router.register(ax)
 
     let result = await TrackDispatcher.handle(
         command: "delete",
@@ -256,8 +256,8 @@ private func writeAttempted(_ result: CallTool.Result) -> Bool? {
 
     #expect(result.isError!)
     #expect(corroborationErrorCode(result) == "index_binding_corroboration_required")
-    let keyCmdOps = await keyCmd.executedOps
-    #expect(keyCmdOps.isEmpty)
+    let axOps = await ax.executedOps
+    #expect(axOps.isEmpty)
 }
 
 // MARK: - tracks.duplicate / tracks.set_instrument (seed set)
@@ -265,9 +265,9 @@ private func writeAttempted(_ result: CallTool.Result) -> Bool? {
 @Test func testDuplicateWithoutExpectedNameRequiresCorroboration() async {
     let router = ChannelRouter()
     let mcu = VerifiedSelectMockChannel(id: .mcu)
-    let keyCmd = MockChannel(id: .midiKeyCommands)
+    let ax = MockChannel(id: .accessibility)
     await router.register(mcu)
-    await router.register(keyCmd)
+    await router.register(ax)
 
     let result = await TrackDispatcher.handle(
         command: "duplicate",
@@ -280,17 +280,17 @@ private func writeAttempted(_ result: CallTool.Result) -> Bool? {
     #expect(result.isError!)
     #expect(corroborationErrorCode(result) == "index_binding_corroboration_required")
     let mcuOps = await mcu.executedOps
-    let keyCmdOps = await keyCmd.executedOps
+    let axOps = await ax.executedOps
     #expect(mcuOps.isEmpty)
-    #expect(keyCmdOps.isEmpty)
+    #expect(axOps.isEmpty)
 }
 
 @Test func testDuplicateWithUniqueMatchingNameProceeds() async {
     let router = ChannelRouter()
     let mcu = VerifiedSelectMockChannel(id: .mcu)
-    let keyCmd = MockChannel(id: .midiKeyCommands)
+    let ax = MockChannel(id: .accessibility)
     await router.register(mcu)
-    await router.register(keyCmd)
+    await router.register(ax)
 
     let result = await TrackDispatcher.handle(
         command: "duplicate",
@@ -302,18 +302,18 @@ private func writeAttempted(_ result: CallTool.Result) -> Bool? {
 
     #expect(!(result.isError!))
     let mcuOps = await mcu.executedOps
-    let keyCmdOps = await keyCmd.executedOps
+    let axOps = await ax.executedOps
     #expect(mcuOps.count == 1)
     #expect(mcuOps[0].0 == "track.select")
-    #expect(keyCmdOps.count == 1)
-    #expect(keyCmdOps[0].0 == "track.duplicate")
+    #expect(axOps.count == 1)
+    #expect(axOps[0].0 == "track.duplicate")
 }
 
 @Test func testDuplicateWithMismatchedExpectedNameFailsClosed() async throws {
     let router = ChannelRouter()
-    let keyCmd = MockChannel(id: .midiKeyCommands)
+    let ax = MockChannel(id: .accessibility)
     await router.register(VerifiedSelectMockChannel(id: .mcu))
-    await router.register(keyCmd)
+    await router.register(ax)
 
     let result = await TrackDispatcher.handle(
         command: "duplicate",
@@ -327,8 +327,8 @@ private func writeAttempted(_ result: CallTool.Result) -> Bool? {
     #expect(corroborationErrorCode(result) == "target_identity_mismatch")
     let v1 = try #require(writeAttempted(result))
     #expect(!v1)
-    let keyCmdOps = await keyCmd.executedOps
-    #expect(keyCmdOps.isEmpty)
+    let axOps = await ax.executedOps
+    #expect(axOps.isEmpty)
 }
 
 @Test func testSetInstrumentWithoutExpectedNameRequiresCorroboration() async {
@@ -580,9 +580,9 @@ private func writeAttempted(_ result: CallTool.Result) -> Bool? {
     // proofs with two error vocabularies for one failure. Exactly one wins.
     let router = ChannelRouter()
     let mcu = VerifiedSelectMockChannel(id: .mcu)
-    let keyCmd = MockChannel(id: .midiKeyCommands)
+    let ax = MockChannel(id: .accessibility)
     await router.register(mcu)
-    await router.register(keyCmd)
+    await router.register(ax)
 
     let result = await TrackDispatcher.handle(
         command: "delete",
@@ -600,6 +600,6 @@ private func writeAttempted(_ result: CallTool.Result) -> Bool? {
     #expect(corroborationErrorCode(result) == "invalid_params")
     let v1 = try #require(writeAttempted(result))
     #expect(!v1)
-    let keyCmdOps = await keyCmd.executedOps
-    #expect(keyCmdOps.isEmpty)
+    let axOps = await ax.executedOps
+    #expect(axOps.isEmpty)
 }

@@ -51,7 +51,7 @@ struct RecordSequenceRelocationTrackObservation: @unchecked Sendable {
 
     /// The import is expected to append one track, which intentionally retires the baseline
     /// population shape. This narrower comparison is only for that owned append transition; later
-    /// copy/paste boundaries must use `hasSamePhysicalIdentity` and current-index renewal.
+    /// the move boundary must use `hasSamePhysicalIdentity` and current-index renewal.
     func hasSameIssuedCarrier(as other: Self) -> Bool {
         if let testIdentity, let otherIdentity = other.testIdentity {
             return testIdentity == otherIdentity
@@ -164,8 +164,8 @@ extension TrackDispatcher {
         }
         // Opt-in GM Device relocation: Logic 12.4 imports every SMF onto a new GM Device /
         // External MIDI lane regardless of program changes or the selected track. When the
-        // caller names an existing Software Instrument track, the imported region is copied
-        // onto it (never cut, so a failed paste cannot lose the take). The index is
+        // caller names an existing Software Instrument track, the imported region is moved
+        // onto it. The index is
         // corroborated by name, like delete/duplicate/set_instrument.
         let relocationTarget: (index: Int, expectedName: String)?
         if params["target_track"] != nil || params["target_expected_name"] != nil {
@@ -476,7 +476,7 @@ extension TrackDispatcher {
                     "failure_stage": "relocation_preimport",
                     "target_track": relocationTarget.index,
                     "target_expected_name": relocationTarget.expectedName,
-                    "hint": "The exact target population changed after playhead preparation, so record_sequence did not import or paste.",
+                    "hint": "The exact target population changed after playhead preparation, so record_sequence did not import.",
                 ], isError: true)
             }
         }
@@ -487,6 +487,19 @@ extension TrackDispatcher {
             preImportRegions = regions
         case .failure:
             preImportRegions = nil
+        }
+        // The take starts at bar 1, whatever `bar` is, and Logic deletes or cuts what lies under a moved region.
+        // This looks at the regions in view; the move itself looks at all of them.
+        if let relocationTarget, let occupied = preImportRegions?.first(where: {
+            $0.trackIndex == relocationTarget.index && $0.startBar <= recordSequenceExpectedEndBar(for: events, requestedBar: bar)
+        }) {
+            return jsonToolTextResult([
+                "success": false, "verified": false, "write_attempted": preparationWriteAttempted,
+                "error": "target_bars_occupied", "failure_stage": "relocation_preimport",
+                "target_track": relocationTarget.index, "target_expected_name": relocationTarget.expectedName,
+                "occupied_by": occupied.name, "occupied_start_bar": occupied.startBar,
+                "hint": "The take covers bar 1 to its last note, and the target track already has a region there, which Logic would delete or cut. Nothing was imported. So a second take on the same track is refused as well, whatever its 'bar' is: use a track that is empty up to the end of the take.",
+            ], isError: true)
         }
 
         // v3.1.2 (P0-2) — verify track creation against LIVE AX, not the
@@ -560,7 +573,7 @@ extension TrackDispatcher {
             let reason = (inner["reason"] as? String) ?? "import_unverified"
             let audibilityDowngrade = reason == HonestContract.UncertainReason.importedAsGMDevice.rawValue
             if audibilityDowngrade, let relocationTarget, let relocationBaseline {
-                return await relocateGMDeviceImport(
+                return await relocateImport(
                     importDetail: inner,
                     target: relocationTarget,
                     baseline: relocationBaseline,
@@ -604,6 +617,26 @@ extension TrackDispatcher {
             }
             failure.merge(displayModeFields) { current, _ in current }
             return jsonToolTextResult(failure, isError: true)
+        }
+
+        // The import can also land on a new Software Instrument track (measured on Logic 13.0). A caller who
+        // named a target gets the take there, not a success on another track.
+        if let relocationTarget, let relocationBaseline {
+            return await relocateImport(
+                importDetail: importMessageJSON(importResult.message) ?? [:],
+                target: relocationTarget,
+                baseline: relocationBaseline,
+                tracksBefore: tracksBefore,
+                requestedBar: bar,
+                events: events,
+                router: router,
+                cache: cache,
+                traceID: traceID,
+                relocationTrackInventory: relocationTrackInventory,
+                targetStripReading: targetStripReading,
+                readRegions: readRegions,
+                settleReadback: settleReadback
+            )
         }
 
         // Re-read live AX to confirm the new track index. Import handler has
@@ -714,16 +747,13 @@ extension TrackDispatcher {
         ], isError: true)
     }
 
-    /// Copies a single-lane GM Device import onto a caller-named Software Instrument track.
+    /// Moves an import that made one new track onto a caller-named Software Instrument track.
     ///
-    /// Measured on Logic 12.4 (build 6707): File > Import > MIDI File always creates a new GM Device
-    /// lane, even with a GM program change in the file and a Software Instrument track selected.
-    /// Selecting a track selects its regions, so select source > copy > select target > playhead at
-    /// bar 1 > paste puts the region on the target at the same bars (the bar offset is inside the
-    /// region, as for the import itself). Copy, not cut: until the paste is read back, the take
-    /// stays on the GM lane, so no failure below can lose it. The GM lane is never deleted here;
-    /// the result names it so the caller can remove it with a corroborated `tracks.delete`.
-    private static func relocateGMDeviceImport(
+    /// File > Import > MIDI File always makes a new track: a GM Device lane, even with a GM program change in
+    /// the file and a Software Instrument track selected (measured on 12.4), or an instrument track (13.0). Edit > Move > To Focused Track takes
+    /// the region off that External MIDI lane at the same bars (measured on 13.0). The lane is never deleted
+    /// here; the result names it so the caller can remove it with a corroborated `tracks.delete`.
+    private static func relocateImport(
         importDetail: [String: Any],
         target: (index: Int, expectedName: String),
         baseline: [RecordSequenceRelocationTrackObservation],
@@ -745,7 +775,7 @@ extension TrackDispatcher {
                 "success": false, "verified": false, "error": "target_inventory_unreadable",
                 "failure_stage": "relocation_postimport",
                 "write_attempted": true,
-                "hint": "The imported take remains in Logic, but the exact post-import track population could not be read; nothing was copied or pasted.",
+                "hint": "The imported take remains in Logic, but the exact post-import track population could not be read; nothing was moved.",
             ], isError: true)
         }
         let tracksAfter = afterImport.count
@@ -755,9 +785,10 @@ extension TrackDispatcher {
             "bar": requestedBar,
             "note_count": events.count,
             "method": "smf_import",
-            "relocation": "gm_device_to_instrument_copy",
-            "gm_device_lane_index": gmLane,
-            "gm_device_lane_name": gmLaneName,
+            "relocation": "import_moved_to_target",
+            "imported_track_index": gmLane,
+            "imported_track_name": gmLaneName,
+            "imported_as_gm_device": !gmLanes.isEmpty,
             "target_track_index": target.index,
             "target_track_name": target.expectedName,
             "expected_start_bar": 1,
@@ -779,21 +810,19 @@ extension TrackDispatcher {
             payload["human_dependent_transitions"] = 0
             payload["safe_to_retry"] = false
             payload["automatic_precondition_attempts_exhausted"] = true
-            payload["hint"] = hint + " The imported take is still on GM Device lane \(gmLane) ('\(gmLaneName)')."
+            payload["hint"] = hint + (extras["move_attempted"] == nil ? " The imported take is still on track \(gmLane) ('\(gmLaneName)')." : "")
             return jsonToolTextResult(payload, isError: true)
         }
 
-        // Only the shape that was measured is supported: one new lane, recognisably GM Device,
-        // appended after the existing tracks, with the target still where the preflight saw it.
-        guard gmLanes.count == 1,
+        // Only the shape that was measured is supported: one new track, appended after the existing ones,
+        // with the target still where the preflight saw it.
+        guard gmLanes.count <= 1,
               tracksAfter == tracksBefore + 1,
               relocationInventoryIsOwnedAppend(baseline: baseline, current: afterImport),
-              afterImport.last?.index == gmLane,
-              afterImport.last?.type == .externalMIDI,
-              !AccessibilityChannel.gmDeviceLanesAmongNewTracks(names: [gmLaneName], beforeCount: 0).isEmpty else {
+              afterImport.last?.index == gmLane else {
             return failure(
                 "relocation_unsupported", stage: "relocation_preflight",
-                hint: "Relocation supports exactly one new GM Device lane (single MIDI channel); observed lanes \(gmLanes) and \(tracksAfter - tracksBefore) new track(s).",
+                hint: "Moving the take needs exactly one new track at the end (single MIDI channel); observed \(tracksAfter - tracksBefore) new track(s).",
                 extras: ["gm_device_lanes": gmLanes]
             )
         }
@@ -812,141 +841,59 @@ extension TrackDispatcher {
         ) else {
             return failure(
                 "unreadable_readback", stage: "relocation_source",
-                hint: "No MIDI region could be read on the GM Device lane, so nothing was copied."
+                hint: "No MIDI region could be read on the imported track, so nothing was moved."
             )
         }
-        let regionsBeforePaste: [RegionInfo]
-        if case .success(let regions, complete: true) = readRegions() {
-            regionsBeforePaste = regions
-        } else {
-            return failure(
-                "unreadable_readback", stage: "relocation_source",
-                hint: "The pre-paste region census did not cover the whole arrangement, so a paste could not be told apart from other changes."
-            )
+        guard sourceRegion.startBar == 1, sourceRegion.endBar == expectedEndBar else {
+            var observed = recordSequenceRegionFields(sourceRegion, prefix: "observed_")
+            observed["observed_track_index"] = gmLane
+            return failure("timing_mismatch", stage: "relocation_source",
+                           hint: "The imported region's bars do not match the notes, so nothing was moved.", extras: observed)
         }
-
-        let selectSource = await withWriteBoundaryArmed(
-            traceID,
-            deadlineStage: "relocation_select_source"
-        ) {
-            await router.route(operation: "track.select", params: ["index": String(gmLane)])
-        }
-        guard channelResultIsVerified(selectSource) else {
-            return failure("select_failed", stage: "relocation_select_source",
-                           hint: "Could not verify exclusive selection of the GM Device lane: \(selectSource.message).")
-        }
-        guard let copyBoundary = relocationTrackInventory(),
-              relocationInventoriesMatch(afterImport, copyBoundary),
-              relocationInventoryConfirmsExclusiveSelection(copyBoundary, selectedIndex: gmLane) else {
-            return failure(
-                "source_changed", stage: "relocation_copy_boundary",
-                hint: "The exact GM Device source was no longer the sole selected track immediately before copy; nothing was copied."
-            )
-        }
-        let copy = await withWriteBoundaryArmed(traceID, deadlineStage: "relocation_copy") {
-            await router.route(operation: "edit.copy")
-        }
-        guard copy.isSuccess else {
-            return failure("copy_failed", stage: "relocation_copy", hint: "Copy was not delivered: \(copy.message).")
-        }
-        let selectTarget = await withWriteBoundaryArmed(
-            traceID,
-            deadlineStage: "relocation_select_target"
-        ) {
+        let selectTarget = await withWriteBoundaryArmed(traceID, deadlineStage: "relocation_select_target") {
             await router.route(operation: "track.select", params: ["index": String(target.index)])
         }
         guard channelResultIsVerified(selectTarget) else {
             return failure("select_failed", stage: "relocation_select_target",
-                           hint: "Could not verify exclusive selection of target track \(target.index): \(selectTarget.message). Nothing was pasted.")
+                           hint: "Could not verify exclusive selection of target track \(target.index): \(selectTarget.message). Nothing was moved.")
         }
-
-        // The import already left the playhead at bar 1; confirm it rather than assume it.
-        let beforePosition = await TransportDispatcher.liveTransportState(router: router, cache: cache)
-        if TransportDispatcher.gotoPositionUnchangedResult(
-            requestedPosition: "1.1.1.1", beforeTransport: beforePosition
-        ) == nil {
-            let routedGoto = await withWriteBoundaryArmed(
-                traceID,
-                deadlineStage: "relocation_playhead"
-            ) {
-                await router.route(operation: "transport.goto_position", params: ["bar": "1"])
-            }
-            let gotoResult = await TransportDispatcher.finalizeGotoPositionResult(
-                routedGoto, requestedPosition: "1.1.1.1", beforeTransport: beforePosition,
-                router: router, cache: cache, requireAllComponents: true
-            )
-            guard !(gotoResult.isError ?? false) else {
-                return failure("playhead_unverified", stage: "relocation_playhead",
-                               hint: "The playhead could not be verified at bar 1, so nothing was pasted.")
-            }
-        }
-
-        // This is the final decision read before paste. Source selection, copy, target selection,
-        // and an optional seek all yield. Any replacement/reorder/type/name/population drift, or an
-        // unconfirmed target selection, closes the boundary without consuming the clipboard.
-        guard let pasteBoundary = relocationTrackInventory(),
-              relocationInventoriesMatch(afterImport, pasteBoundary),
-              pasteBoundary.indices.contains(target.index),
-              pasteBoundary[target.index].name.utf8.elementsEqual(target.expectedName.utf8),
-              pasteBoundary[target.index].type == baseline[target.index].type else {
-            return failure(
-                "target_changed", stage: "relocation_paste_boundary",
-                hint: "The exact selected Software Instrument target changed or could not be renewed immediately before paste. Nothing was pasted."
-            )
-        }
-        guard relocationInventoryConfirmsExclusiveSelection(
-            pasteBoundary, selectedIndex: target.index
-        ) else {
-            return failure(
-                "target_changed", stage: "relocation_paste_boundary",
-                hint: "The exact Software Instrument target was not the sole selected track immediately before paste. Nothing was pasted."
-            )
-        }
-
         // The target is now the sole selected track, so its inspector strip is the one to read.
-        guard targetIsSoftwareInstrument(pasteBoundary[target.index], stripReading: targetStripReading) else {
+        guard let renewed = relocationTrackInventory(), relocationInventoriesMatch(afterImport, renewed),
+              relocationInventoryConfirmsExclusiveSelection(renewed, selectedIndex: target.index),
+              targetIsSoftwareInstrument(renewed[target.index], stripReading: targetStripReading) else {
             return failure(
-                "target_changed", stage: "relocation_paste_boundary",
-                hint: "The selected target was not confirmed as a Software Instrument immediately before paste. Nothing was pasted."
+                "target_changed", stage: "relocation_move_boundary",
+                hint: "The target was not read again as the same, sole selected Software Instrument track. Nothing was moved."
             )
         }
 
-        let paste = await withWriteBoundaryArmed(traceID, deadlineStage: "relocation_paste") {
-            await router.route(operation: "edit.paste")
+        // Logic's own Edit > Move > To Focused Track. The channel proves region and track again right before
+        // its one press and reads every region afterwards; the clipboard is not involved.
+        let move = await withWriteBoundaryArmed(traceID, deadlineStage: "relocation_move") {
+            await router.route(operation: "edit.move_to_focused_track", params: [
+                "from_track": String(gmLane), "region": sourceRegion.name,
+                "to_track": String(target.index), "to_track_name": target.expectedName,
+            ])
         }
-        guard paste.isSuccess else {
-            return failure("paste_failed", stage: "relocation_paste", hint: "Paste was not delivered: \(paste.message).")
-        }
-
-        guard let pasted = await pollStableRegionReadback(
-            readRegions: readRegions, settleReadback: settleReadback,
-            match: { regions in
-                guard let added = exactSingleRegionAddition(
-                    before: regionsBeforePaste, after: regions
-                ), added.trackIndex == target.index else { return nil }
-                return added
-            }
-        ) else {
-            return failure("paste_unverified", stage: "relocation_verify",
-                           hint: "The bounded readback did not prove exactly one new region on target track \(target.index) while preserving every prior region; no further write was issued.")
-        }
-        guard pasted.startBar == sourceRegion.startBar, pasted.endBar == sourceRegion.endBar,
-              pasted.startBar == 1, pasted.endBar == expectedEndBar else {
-            var observed = recordSequenceRegionFields(pasted, prefix: "observed_")
-            observed["observed_track_index"] = pasted.trackIndex
-            return failure("timing_mismatch", stage: "relocation_verify",
-                           hint: "A region was pasted on track \(target.index) but its bars do not match the import.",
-                           extras: observed)
+        guard channelResultIsVerified(move) else {
+            return move.isSuccess
+                ? failure("move_unverified", stage: "relocation_move",
+                          hint: "The move was sent once and the regions do not prove it; it is not sent again: \(move.message)",
+                          extras: ["move_attempted": true])
+                : failure("move_failed", stage: "relocation_move", hint: "The region was not moved: \(move.message).")
         }
 
-        var payload = base.merging(recordSequenceRegionFields(pasted)) { _, new in new }
+        var moved = sourceRegion
+        moved.trackIndex = target.index
+        var payload = base.merging(recordSequenceRegionFields(moved)) { _, new in new }
         payload["success"] = true
         payload["verified"] = true
-        payload["verify_source"] = "ax_region_delta"
+        payload["verify_source"] = "arrange_regions"
         payload["recorded_to_track"] = target.index
         payload["instrument"] = "existing_target_track"
-        payload["gm_device_lane_retained"] = true
-        payload["cleanup_hint"] = "The original take is still on GM Device lane \(gmLane). Remove it with logic_tracks delete { index: \(gmLane), expected_name: \"\(gmLaneName)\" } once satisfied."
+        payload["imported_track_retained"] = true
+        payload["cleanup_hint"] = "Track \(gmLane) (\"\(gmLaneName)\") is empty now. Remove it with logic_tracks delete and "
+            + (renewed.filter { $0.name == gmLaneName }.count == 1 ? "{ index: \(gmLane), expected_name: \"\(gmLaneName)\" }." : "a name of its own first: logic_tracks rename { index: \(gmLane), name: ... }; another track has the same name.")
         return jsonToolTextResult(payload)
     }
 
@@ -1041,31 +988,6 @@ extension TrackDispatcher {
         }
     }
 
-    private static func exactSingleRegionAddition(
-        before: [RegionInfo],
-        after: [RegionInfo]
-    ) -> RegionInfo? {
-        var remaining = Dictionary(
-            before.map { (recordSequenceRegionKey($0), 1) },
-            uniquingKeysWith: +
-        )
-        var added: [RegionInfo] = []
-        for region in after {
-            let key = recordSequenceRegionKey(region)
-            if let count = remaining[key], count > 0 {
-                if count == 1 {
-                    remaining.removeValue(forKey: key)
-                } else {
-                    remaining[key] = count - 1
-                }
-            } else {
-                added.append(region)
-            }
-        }
-        guard remaining.isEmpty, added.count == 1 else { return nil }
-        return added[0]
-    }
-
     /// Reads regions until `match` finds something, giving Logic's AX tree the same settle budget
     /// as the import verification.
     private static func pollRegionReadback(
@@ -1077,37 +999,6 @@ extension TrackDispatcher {
         for attempt in 0..<attempts {
             if case .success(let regions, _) = readRegions(), let found = match(regions) {
                 return found
-            }
-            if attempt < attempts - 1 {
-                await settleReadback()
-            }
-        }
-        return nil
-    }
-
-    /// A relocation success is stronger than finding one matching AX snapshot: Logic can expose
-    /// the expected paste before a second selected lane finishes redrawing. Require the same
-    /// complete whole-arrangement population twice with a settle boundary between the reads.
-    private static func pollStableRegionReadback(
-        attempts: Int = 10,
-        readRegions: @Sendable () -> RecordSequenceRegionReadback,
-        settleReadback: @Sendable () async -> Void,
-        match: ([RegionInfo]) -> RegionInfo?
-    ) async -> RegionInfo? {
-        var previousPopulation: [String: Int]?
-        for attempt in 0..<attempts {
-            if case .success(let regions, complete: true) = readRegions(),
-               let found = match(regions) {
-                let population = Dictionary(
-                    regions.map { (recordSequenceRegionKey($0), 1) },
-                    uniquingKeysWith: +
-                )
-                if previousPopulation == population {
-                    return found
-                }
-                previousPopulation = population
-            } else {
-                previousPopulation = nil
             }
             if attempt < attempts - 1 {
                 await settleReadback()

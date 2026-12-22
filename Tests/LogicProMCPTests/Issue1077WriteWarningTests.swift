@@ -33,6 +33,7 @@ private final class WriteWarning: @unchecked Sendable {
     private var due = false
     private var menuOpen = false
     private var mainWindowReads = 0
+    private var writeSeen = false
     private var escapes = 0
     let shape: Shape
     let arrival: Arrival
@@ -68,6 +69,7 @@ private final class WriteWarning: @unchecked Sendable {
         defer { lock.unlock() }
         modeReadsSincePress = 0
         mainWindowReads = 0
+        writeSeen = true
         switch arrival {
         case .none: break
         case .onPress: raiseLocked()
@@ -100,7 +102,7 @@ private final class WriteWarning: @unchecked Sendable {
             menuOpen = false
             raiseLocked()
         }
-        guard let limit = mainWindowReadsThatSucceed else { return true }
+        guard writeSeen, let limit = mainWindowReadsThatSucceed else { return true }
         return mainWindowReads <= limit
     }
 
@@ -246,10 +248,14 @@ private func makeDeleteAX(_ warning: WriteWarning) -> AXLogicProElements.Runtime
     builder.setAttribute(headers, kAXRoleAttribute as String, kAXListRole as String)
     builder.setAttribute(headers, kAXIdentifierAttribute as String, "Track Headers")
     builder.setAttribute(header, kAXRoleAttribute as String, kAXLayoutItemRole as String)
+    builder.setAttribute(header, kAXTitleAttribute as String, "Audio 1")
+    builder.setAttribute(header, kAXSelectedAttribute as String, true)
     builder.setChildren(menuBar, [trackMenu])
     builder.setAttribute(trackMenu, kAXTitleAttribute as String, AXLocalePolicy.trackMenuBar.canonical)
     builder.setChildren(trackMenu, [deleteItem])
+    builder.setMenuRoles(bar: menuBar, menu: trackMenu, items: [deleteItem])
     builder.setAttribute(deleteItem, kAXTitleAttribute as String, AXLocalePolicy.deleteTrackMenuItem.canonical)
+    builder.setAttribute(deleteItem, kAXEnabledAttribute as String, true)
     builder.setAttribute(dialog, kAXModalAttribute as String, true)
     builder.setAttribute(dialog, kAXSubroleAttribute as String, kAXDialogSubrole as String)
     builder.setAttribute(ok, kAXRoleAttribute as String, kAXButtonRole as String)
@@ -298,7 +304,7 @@ private func makeDeleteAX(_ warning: WriteWarning) -> AXLogicProElements.Runtime
 }
 
 private func deleteTrack(_ warning: WriteWarning) async -> [String: Any] {
-    let result = await AccessibilityChannel.defaultDeleteTrack(runtime: makeDeleteAX(warning))
+    let result = await AccessibilityChannel.defaultDeleteTrack(index: 0, name: "Audio 1", runtime: makeDeleteAX(warning))
     return (try? JSONSerialization.jsonObject(with: Data(result.message.utf8))) as? [String: Any] ?? [:]
 }
 

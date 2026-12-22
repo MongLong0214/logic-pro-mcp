@@ -375,14 +375,6 @@ actor CGEventChannel: Channel {
         "transport.goto_position":    .key(44),         // Go to Position: Slash
 
         // Editing
-        "edit.undo":                  .cmd(6),          // Undo: Command-Z
-        "edit.redo":                  .cmdShift(6),     // Redo: Shift-Command-Z
-        "edit.cut":                   .cmd(7),          // Cut: Command-X
-        "edit.copy":                  .cmd(8),          // Copy: Command-C
-        "edit.paste":                 .cmd(9),          // Paste: Command-V
-        "edit.select_all":            .cmd(0),          // Select All: Command-A
-        "edit.split":                 .cmd(17),         // Split Regions/Events at Playhead Position: Command-T
-        "edit.join":                  .cmd(38),         // Join Regions/Notes: Command-J
         // edit.quantize posts nothing: its `value` names a grid, and Apple's Q (Quantize Selected
         // Regions/Cells/Events) applies whatever quantize value Logic holds, which no key can set.
         // Measured 2026-10-03: Q changed the region's quantize parameter on one press in German
@@ -402,8 +394,6 @@ actor CGEventChannel: Channel {
         // Tracks
         "track.create_audio":         .cmdOption(0),    // New Audio Track: Option-Command-A
         "track.create_instrument":    .cmdOption(1),    // New Software Instrument Track: Option-Command-S
-        "track.duplicate":            .cmd(2),          // New Track with Duplicate Settings: Command-D
-        "track.delete":               .cmd(51),         // Delete Track: Command-Delete
 
         // Navigation
         "nav.zoom_to_fit":            .key(6),          // Toggle Zoom to Fit Selection or All Contents: Z

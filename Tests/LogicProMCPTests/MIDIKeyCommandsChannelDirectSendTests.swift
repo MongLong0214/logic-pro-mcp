@@ -419,15 +419,15 @@ private func requireTerminalPartialSend(
 @Test func testKeycmdMappingTableLookupStillWorks() async throws {
     let (channel, transport) = try await makeStartedChannel()
 
-    // edit.undo (CC 30) — pure mapping-table path, unchanged by T6.
-    let result = await channel.execute(operation: "edit.undo", params: [:])
+    // edit.bounce_in_place (CC 37) — pure mapping-table path, unchanged by T6.
+    let result = await channel.execute(operation: "edit.bounce_in_place", params: [:])
     #expect(result.isSuccess)
 
     let sent = await transport.sentBytes
     // Original mappingTable behaviour: CC + release, both on ch 16 (status 0xBF).
     #expect(sent.count == 2)
-    #expect(sent[0] == [0xBF, 30, 0x7F])
-    #expect(sent[1] == [0xBF, 30, 0x00])
+    #expect(sent[0] == [0xBF, 37, 0x7F])
+    #expect(sent[1] == [0xBF, 37, 0x00])
 
     // Envelope should still mark this as the legacy keycmd path, not the
     // new direct-send path.

@@ -2433,9 +2433,9 @@ func testTransportDispatcherStillnessRefusalsBeforeTheKeyAreStateC(
     // intentionally rejected by both gates.
     let successRouter = ChannelRouter()
     let mcu = VerifiedSelectMockChannel(id: .mcu)
-    let keyCmd = MockChannel(id: .midiKeyCommands)
+    let ax = MockChannel(id: .accessibility)
     await successRouter.register(mcu)
-    await successRouter.register(keyCmd)
+    await successRouter.register(ax)
     let cache = StateCache()
 
     // PRD-007: delete/duplicate are `.corroborated`, so reaching the selection
@@ -2459,18 +2459,18 @@ func testTransportDispatcherStillnessRefusalsBeforeTheKeyAreStateC(
     #expect(!deleteResult.isError!)
     #expect(!duplicateResult.isError!)
     let mcuOps = await mcu.executedOps
-    let keyCmdOps = await keyCmd.executedOps
+    let axOps = await ax.executedOps
     expectExecutedOps(mcuOps, equals: [
         ("track.select", ["index": "2"]),
         ("track.select", ["index": "2"]),
     ])
-    expectExecutedOps(keyCmdOps, equals: [
-        ("track.delete", [:]),
-        ("track.duplicate", [:]),
+    expectExecutedOps(axOps, equals: [
+        ("track.delete", ["index": "2", "name": "Bass"]),
+        ("track.duplicate", ["index": "2", "name": "Bass"]),
     ])
 
     let failureRouter = ChannelRouter()
-    await failureRouter.register(keyCmd)
+    await failureRouter.register(ax)
     // PRD-007: corroborate index 9 so this still exercises the SELECT-failure
     // path it was written for. Without it the call would fail closed earlier on
     // the binding proof and this assertion would pass for the wrong reason.
@@ -2551,8 +2551,8 @@ actor VerifiedSelectMockChannel: Channel {
 
 @Test func testTrackDispatcherDeleteRequiresExplicitIndex() async {
     let router = ChannelRouter()
-    let keyCmd = MockChannel(id: .midiKeyCommands)
-    await router.register(keyCmd)
+    let ax = MockChannel(id: .accessibility)
+    await router.register(ax)
 
     let result = await TrackDispatcher.handle(
         command: "delete",
@@ -2563,13 +2563,13 @@ actor VerifiedSelectMockChannel: Channel {
 
     #expect(result.isError!)
     #expect(dispatcherText(result).contains("explicit 'index'"))
-    #expect(await keyCmd.executedOps.isEmpty)
+    #expect(await ax.executedOps.isEmpty)
 }
 
 @Test func testTrackDispatcherDuplicateRequiresExplicitIndex() async {
     let router = ChannelRouter()
-    let keyCmd = MockChannel(id: .midiKeyCommands)
-    await router.register(keyCmd)
+    let ax = MockChannel(id: .accessibility)
+    await router.register(ax)
 
     let result = await TrackDispatcher.handle(
         command: "duplicate",
@@ -2580,7 +2580,7 @@ actor VerifiedSelectMockChannel: Channel {
 
     #expect(result.isError!)
     #expect(dispatcherText(result).contains("explicit 'index'"))
-    #expect(await keyCmd.executedOps.isEmpty)
+    #expect(await ax.executedOps.isEmpty)
 }
 
 @Test func testTrackDispatcherMuteRequiresExplicitIndex() async {
@@ -3352,15 +3352,6 @@ func testArmOnlyNeverForwardsSuccessfulChannelAfterLostSelection(_ lost: Int) as
 
 @Test func testEditDispatcherRoutesPrimaryCommands() async {
     let cases: [(command: String, operation: String)] = [
-        ("undo", "edit.undo"),
-        ("redo", "edit.redo"),
-        ("cut", "edit.cut"),
-        ("copy", "edit.copy"),
-        ("paste", "edit.paste"),
-        ("delete", "edit.delete"),
-        ("select_all", "edit.select_all"),
-        ("split", "edit.split"),
-        ("join", "edit.join"),
         ("bounce_in_place", "edit.bounce_in_place"),
         ("normalize", "edit.normalize"),
         // #1692: duplicate routes to Accessibility (Edit > Repeat > Once) with a named scope; see
@@ -3487,10 +3478,6 @@ func testEditDispatcherQuantizeCarriesTheExactValidAlias(_ input: String) async 
     let keyCmd = StaticResultChannel(
         id: .midiKeyCommands,
         results: [
-            "edit.select_all": .success(HonestContract.encodeStateB(
-                reason: .readbackUnavailable,
-                extras: ["method": "midi_key_command"]
-            )),
             "edit.quantize": .success(HonestContract.encodeStateB(
                 reason: .readbackUnavailable,
                 extras: ["method": "midi_key_command"]
@@ -3500,9 +3487,9 @@ func testEditDispatcherQuantizeCarriesTheExactValidAlias(_ input: String) async 
     await router.register(keyCmd)
     await router.register(StaticResultChannel(
         id: .accessibility,
-        results: ["edit.quantize": .success(HonestContract.encodeStateB(
-            reason: .readbackUnavailable, extras: ["method": "region_inspector"]
-        ))]
+        results: Dictionary(uniqueKeysWithValues: ["edit.quantize", "edit.select_all"].map {
+            ($0, .success(HonestContract.encodeStateB(reason: .readbackUnavailable, extras: [:])))
+        })
     ))
     let cache = StateCache()
 

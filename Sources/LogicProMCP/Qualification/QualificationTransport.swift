@@ -5412,13 +5412,8 @@ struct QualificationTransport: Sendable {
 
     /// #373 Phase B for `edit.undo` and `edit.redo`.
     ///
-    /// These are the clearest case the whole mode exists for. Measured 2026-09-14: `edit.undo`
-    /// reverses a track rename and reports **State B** for it —
-    /// `reason: noop_unobservable`, `verify_source: ax_edit_menu_entry`, with the detail that "the
-    /// Edit menu names the same entry before and after, so this surface cannot separate a stack
-    /// that moved from one that did not". The operation is right to refuse: the menu entry genuinely
-    /// cannot tell it. `logic://tracks` can, and supplying the confirmation the operation could not
-    /// obtain is precisely what a Phase B recipe is.
+    /// `logic://tracks` is read independently of the operation, which judges itself by its own reading of
+    /// the tracks, the Mixer strips and the regions.
     ///
     /// The cycle manufactures its own undoable edit rather than undoing whatever the operator did
     /// last. Pressing undo against an unknown stack top is not a qualification; it is an edit to

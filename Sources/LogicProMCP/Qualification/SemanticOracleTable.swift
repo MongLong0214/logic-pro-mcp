@@ -441,9 +441,8 @@ enum SemanticOracleTable {
             + "envelope; the running-state check is the verification but the response body is "
             + "prose, not a verified-write envelope",
         .tracksDuplicate:
-            "VerificationPolicy.none — routes [.midiKeyCommands, .cgEvent] (no accessibility "
-            + "channel handles track.duplicate), and both emit send-only State B "
-            + "send_only_no_readback; there is no topology read-back and no State A",
+            "AX route [.accessibility] (one press of Logic's Track menu item); it can answer State A from its "
+            + "own readback of the track names, but no independent semantic oracle checks that readback yet",
         .midiSendNote:
             "send-only VerificationPolicy.none — routes [.coreMIDI], whose handler emits State B "
             + "send_only_no_readback; a raw MIDI note send has no read-back and no State A",
@@ -485,47 +484,35 @@ enum SemanticOracleTable {
         .midiMMCRecord:
             "send-only VerificationPolicy.none — routes mmc.record_strobe to [.coreMIDI]; the MMC "
             + "record SysEx is echo-less (State B send_only_no_readback), so no State A exists",
-        // B4 audit: the 13 send-only edit ops. Every one routes ONLY to
-        // [.midiKeyCommands, .cgEvent] (RoutingTable) — a blind CC key command
-        // (MIDIKeyCommandsChannel) or a CGEvent keystroke (CGEventChannel) — and
-        // BOTH channels emit State B (send_only_no_readback / readback_unavailable)
-        // with no edit read-back, so no State A exists. Kept explicit so their
-        // absence from the B4 increment is a reviewed decision, not a gap.
-        // (edit.toggle_step_input is NOT here: its [.accessibility, …] chain reaches
-        // a genuine State A — it is B4-covered, not excluded.)
+        // The Edit menu commands can answer State A from their own readback of the regions (Undo and
+        // Redo: of the tracks, the Mixer and the regions).
         .editUndo:
-            "send-only — routes [.midiKeyCommands, .cgEvent] (blind CC key command / Cmd+Z "
-            + "keystroke); both channels emit State B send_only_no_readback with no undo "
-            + "read-back, so there is no State A to verify",
+            "AX route [.accessibility] (one press of Logic's Edit menu item); it can answer State A from its "
+            + "own readback, but no independent semantic oracle checks that readback yet",
         .editRedo:
-            "send-only — routes [.midiKeyCommands, .cgEvent] (blind CC key command / Cmd+Shift+Z "
-            + "keystroke); the keystroke is echo-less (State B send_only_no_readback), so no State A",
+            "AX route [.accessibility] (one press of Logic's Edit menu item); it can answer State A from its "
+            + "own readback, but no independent semantic oracle checks that readback yet",
         .editCut:
-            "send-only — routes [.midiKeyCommands, .cgEvent] (blind CC key command / Cmd+X "
-            + "keystroke); the clipboard cut has no arrange read-back and emits State B "
-            + "send_only_no_readback, so no State A exists",
+            "AX route [.accessibility] (one press of Logic's Edit menu item); it can answer State A from its "
+            + "own readback, but no independent semantic oracle checks that readback yet",
         .editCopy:
-            "send-only — routes [.midiKeyCommands, .cgEvent] (blind CC key command / Cmd+C "
-            + "keystroke); a copy is echo-less (State B send_only_no_readback), so no State A",
+            "AX route [.accessibility] (one press of Logic's Edit menu item); it can answer State A from its "
+            + "own readback, but no independent semantic oracle checks that readback yet",
         .editPaste:
-            "send-only — routes [.midiKeyCommands, .cgEvent] (blind CC key command / Cmd+V "
-            + "keystroke); the paste has no arrange read-back and emits State B "
-            + "send_only_no_readback, so no State A exists",
+            "AX route [.accessibility] (one press of Logic's Edit menu item); it can answer State A from its "
+            + "own readback, but no independent semantic oracle checks that readback yet",
         .editDelete:
-            "send-only — routes [.midiKeyCommands, .cgEvent] (blind CC key command; CGEvent posts "
-            + "no keystroke, as Apple's U.S. preset binds none to a plain delete); the delete has "
-            + "no arrange read-back and emits State B "
-            + "send_only_no_readback, so no State A exists",
+            "AX route [.accessibility] (one press of Logic's Edit menu item); it can answer State A from its "
+            + "own readback, but no independent semantic oracle checks that readback yet",
         .editSelectAll:
-            "send-only — routes [.midiKeyCommands, .cgEvent] (blind CC key command / Cmd+A "
-            + "keystroke); the dispatcher maps its unverified State B to isError, and neither "
-            + "channel reads the selection back, so no State A exists",
+            "AX route [.accessibility] (one press of Logic's Edit menu item); it can answer State A from its "
+            + "own readback, but no independent semantic oracle checks that readback yet",
         .editSplit:
-            "send-only — routes [.midiKeyCommands, .cgEvent] (blind CC key command / Cmd+T "
-            + "keystroke); the split is echo-less (State B send_only_no_readback), so no State A",
+            "AX route [.accessibility] (one press of Logic's Edit menu item); it can answer State A from its "
+            + "own readback, but no independent semantic oracle checks that readback yet",
         .editJoin:
-            "send-only — routes [.midiKeyCommands, .cgEvent] (blind CC key command / Cmd+J "
-            + "keystroke); the join is echo-less (State B send_only_no_readback), so no State A",
+            "AX route [.accessibility] (one press of Logic's Edit menu item); it can answer State A from its "
+            + "own readback, but no independent semantic oracle checks that readback yet",
         .editQuantize:
             "send-only — routes [.midiKeyCommands, .cgEvent] (blind CC key command / Q "
             + "keystroke); the dispatcher maps its unverified State B to isError, and neither "
@@ -2955,15 +2942,10 @@ enum SemanticOracleTable {
         semantics: createTrackSemantics()
     )
 
-    // AccessibilityChannel+Tracks `defaultDeleteTrack` → encodeStateA (chain
-    // [.accessibility, …]; fallbacks are send-only State B). State A is reached ONLY
-    // when the live AX header count DECREASED (`currentCount < beforeCount`), so
-    // `observed_delta` (= after − before) is ≤ −1 — the genuine "the track count
-    // was reduced" invariant, pinned as a `.numericRange(max: -1)` so a delete that
-    // did not reduce the count cannot pass. `requested_delta:-1` is the delete
-    // intent; `menu_clicked` records the menu item that fired. (There is no
-    // `verification_source` constant on this path — the count-delta IS the
-    // verification, carried by the envelope + the delta range.)
+    // AccessibilityChannel+Tracks `defaultDeleteTrack` → encodeStateA (chain [.accessibility]).
+    // State A is reached ONLY when the names in order show that exactly the requested track went (for
+    // an open track stack: it and the tracks right below it), so `observed_delta` (= after − before)
+    // is ≤ −1, `verify_source` names that proof and `deleted_tracks` lists the names.
     static let tracksDelete = SafeMutationOracle.oracle(
         .tracksDelete,
         semantics: [
@@ -2971,7 +2953,7 @@ enum SemanticOracleTable {
             .numericRange(key: "observed_delta", min: -10_000, max: -1),
             .typedField(key: "track_count_before", type: .number),
             .typedField(key: "track_count_after", type: .number),
-            .typedField(key: "menu_clicked", type: .string),
+            .valueEquals(key: "verify_source", expected: .string("track_names_in_order")),
         ]
     )
 

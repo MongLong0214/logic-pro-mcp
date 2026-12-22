@@ -52,7 +52,7 @@ private actor RecordingChannel: Channel {
 @Suite(.serialized)
 struct TargetRefResolutionTests {
     // Every op touched here has `.accessibility` first in its routing chain
-    // except track.set_automation (.mcu) and track.duplicate (.midiKeyCommands),
+    // except track.set_automation (.mcu),
     // so recorders on this union observe every routed write.
     private static let recorderIDs: [ChannelID] =
         [.accessibility, .mcu, .midiKeyCommands, .cgEvent, .scripter]

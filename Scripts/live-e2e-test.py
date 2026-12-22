@@ -2821,9 +2821,9 @@ def main():
     T("mixer.set_volume dispatches (MCU-only channel)", r,
       lambda _: len(tool_text(r)) > 0 and ("MCU" in tool_text(r) or "mixer" in tool_text(r) or not is_error(r)))
 
-    # edit.undo: MIDIKeyCommands primary, CGEvent fallback
+    # edit.undo: one press of Logic's Edit menu item
     r = call_tool(client, "logic_edit", "undo")
-    T("edit.undo routes through fallback chain", r, lambda _: len(tool_text(r)) > 0)
+    T("edit.undo answers", r, lambda _: len(tool_text(r)) > 0)
 
     # transport.play: MCU, CoreMIDI, CGEvent chain
     r = call_tool(client, "logic_transport", "play")

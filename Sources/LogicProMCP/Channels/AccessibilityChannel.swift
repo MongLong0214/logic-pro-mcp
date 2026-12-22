@@ -2140,10 +2140,22 @@ actor AccessibilityChannel: Channel {
             }
             return await AccessibilityChannel.defaultDuplicateRegions(scope: scope, runtime: runtime.logicRuntime)
 
-        case "edit.undo":
-            return await AccessibilityChannel.defaultUndoOrRedo(redo: false)
-        case "edit.redo":
-            return await AccessibilityChannel.defaultUndoOrRedo(redo: true)
+        case "edit.move_to_focused_track":
+            guard let move = RegionMove(params) else {
+                return .error(HonestContract.encodeStateC(error: .invalidParams, hint: "\(operation) needs 'from_track', 'region', 'to_track' and 'to_track_name'"))
+            }
+            return await AccessibilityChannel.runRegionEdit(.moveToFocusedTrack, move: move, runtime: runtime.logicRuntime)
+        case "edit.undo", "edit.redo":
+            return await AccessibilityChannel.runUndo(redo: operation == "edit.redo", runtime: runtime.logicRuntime)
+        case "edit.cut", "edit.copy", "edit.paste", "edit.delete", "edit.select_all", "edit.split", "edit.join":
+            let live = ProcessUtils.Runtime.production
+            return await AccessibilityChannel.runRegionEdit(
+                RegionEditCommand(rawValue: String(operation.dropFirst("edit.".count)))!,
+                runtime: runtime.logicRuntime,
+                processRuntime: .init(logicProPID: live.logicProPID, fallbackLogicProPID: live.fallbackLogicProPID,
+                                      logicProRunning: live.logicProRunning, activateLogicPro: runtime.activateLogicPro,
+                                      logicIsFrontmost: { ProcessUtils.logicIsTheFocusedApplication() }, logicProBundleURL: live.logicProBundleURL)
+            )
 
         case "transport.play":
             return runtime.toggleTransportButton("Play")
@@ -2434,9 +2446,16 @@ actor AccessibilityChannel: Channel {
             return await AccessibilityChannel.trackStack(params: params, runtime: runtime.logicRuntime)
 
         case "track.delete":
-            return await AccessibilityChannel.defaultDeleteTrack(
-                runtime: runtime.logicRuntime
-            )
+            guard let index = params["index"].flatMap(Int.init), let name = params["name"] else {
+                return .error(HonestContract.encodeStateC(error: .invalidParams, hint: "track.delete needs 'index' and 'name'"))
+            }
+            return await AccessibilityChannel.defaultDeleteTrack(index: index, name: name, runtime: runtime.logicRuntime)
+
+        case "track.duplicate":
+            guard let index = params["index"].flatMap(Int.init), let name = params["name"] else {
+                return .error(HonestContract.encodeStateC(error: .invalidParams, hint: "track.duplicate needs 'index' and 'name'"))
+            }
+            return await AccessibilityChannel.defaultDuplicateTrack(index: index, name: name, runtime: runtime.logicRuntime)
 
         // MARK: - Mixer reads
         case "mixer.get_state":

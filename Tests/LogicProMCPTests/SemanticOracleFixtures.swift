@@ -1403,7 +1403,7 @@ enum SemanticOracleFixtures {
         // defaultDeleteTrack State A: count decreased by 1 (observed_delta -1).
         .tracksDelete: SemanticOracleFixture(
             response: """
-                {"success":true,"verified":true,"state":"A","menu_clicked":"트랙 삭제",\
+                {"success":true,"verified":true,"state":"A","verify_source":"track_names_in_order",\
                 "track_count_before":3,"requested_delta":-1,"track_count_after":2,"observed_delta":-1}
                 """,
             readback: "{}"

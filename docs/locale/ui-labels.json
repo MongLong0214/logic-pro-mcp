@@ -9,16 +9,16 @@
  "coverage_values": ["measured", "derived", "identifier", "unmeasured", "retired"],
  "currency_classes": ["current", "superseded", "unknown_version", "unverified", "derived", "unmeasured", "retired"],
  "currency": {
-  "en-US": {"current": 175, "superseded": 11, "unknown_version": 0, "unverified": 0, "derived": 120, "unmeasured": 2, "retired": 1, "not_measured_on_current": 133},
-  "ko-KR": {"current": 173, "superseded": 7, "unknown_version": 0, "unverified": 0, "derived": 126, "unmeasured": 2, "retired": 1, "not_measured_on_current": 135},
-  "ja-JP": {"current": 164, "superseded": 1, "unknown_version": 0, "unverified": 0, "derived": 140, "unmeasured": 3, "retired": 1, "not_measured_on_current": 144},
-  "de-DE": {"current": 166, "superseded": 3, "unknown_version": 0, "unverified": 0, "derived": 136, "unmeasured": 3, "retired": 1, "not_measured_on_current": 142},
-  "es-ES": {"current": 167, "superseded": 2, "unknown_version": 0, "unverified": 0, "derived": 136, "unmeasured": 3, "retired": 1, "not_measured_on_current": 141},
-  "fr-FR": {"current": 164, "superseded": 1, "unknown_version": 0, "unverified": 0, "derived": 140, "unmeasured": 3, "retired": 1, "not_measured_on_current": 144},
-  "it-IT": {"current": 159, "superseded": 1, "unknown_version": 0, "unverified": 0, "derived": 138, "unmeasured": 10, "retired": 1, "not_measured_on_current": 149},
-  "pt-BR": {"current": 138, "superseded": 0, "unknown_version": 0, "unverified": 0, "derived": 161, "unmeasured": 9, "retired": 1, "not_measured_on_current": 170},
-  "zh-CN": {"current": 163, "superseded": 2, "unknown_version": 0, "unverified": 0, "derived": 140, "unmeasured": 3, "retired": 1, "not_measured_on_current": 145},
-  "zh-TW": {"current": 152, "superseded": 1, "unknown_version": 0, "unverified": 0, "derived": 143, "unmeasured": 12, "retired": 1, "not_measured_on_current": 156}
+  "en-US": {"current": 175, "superseded": 11, "unknown_version": 0, "unverified": 0, "derived": 120, "unmeasured": 1, "retired": 1, "not_measured_on_current": 132},
+  "ko-KR": {"current": 173, "superseded": 7, "unknown_version": 0, "unverified": 0, "derived": 126, "unmeasured": 1, "retired": 1, "not_measured_on_current": 134},
+  "ja-JP": {"current": 164, "superseded": 1, "unknown_version": 0, "unverified": 0, "derived": 140, "unmeasured": 2, "retired": 1, "not_measured_on_current": 143},
+  "de-DE": {"current": 166, "superseded": 3, "unknown_version": 0, "unverified": 0, "derived": 136, "unmeasured": 2, "retired": 1, "not_measured_on_current": 141},
+  "es-ES": {"current": 167, "superseded": 2, "unknown_version": 0, "unverified": 0, "derived": 136, "unmeasured": 2, "retired": 1, "not_measured_on_current": 140},
+  "fr-FR": {"current": 164, "superseded": 1, "unknown_version": 0, "unverified": 0, "derived": 140, "unmeasured": 2, "retired": 1, "not_measured_on_current": 143},
+  "it-IT": {"current": 159, "superseded": 1, "unknown_version": 0, "unverified": 0, "derived": 138, "unmeasured": 9, "retired": 1, "not_measured_on_current": 148},
+  "pt-BR": {"current": 138, "superseded": 0, "unknown_version": 0, "unverified": 0, "derived": 161, "unmeasured": 8, "retired": 1, "not_measured_on_current": 169},
+  "zh-CN": {"current": 163, "superseded": 2, "unknown_version": 0, "unverified": 0, "derived": 140, "unmeasured": 2, "retired": 1, "not_measured_on_current": 144},
+  "zh-TW": {"current": 152, "superseded": 1, "unknown_version": 0, "unverified": 0, "derived": 143, "unmeasured": 11, "retired": 1, "not_measured_on_current": 155}
  },
  "labels": {
   "allMIDITracksAsMIDIFileMenuItem": {
@@ -1139,6 +1139,22 @@
    "coverage_record_sha256": {"en-US": "147affbc1de61f7bb9bfb2ed1605163c8d28794d23c3a32f8264a4b027693426"},
    "coverage_currency": {"en-US": "current", "ko-KR": "current", "ja-JP": "current", "de-DE": "current", "es-ES": "current", "fr-FR": "current", "it-IT": "current", "pt-BR": "current", "zh-CN": "current", "zh-TW": "current"}
   },
+  "editBounceOrJoinMenuItem": {
+   "canonical": "Bounce or Join",
+   "variants": ["바운스 또는 결합", "Bouncen oder verbinden", "Bounce o unir", "Bounce ou joindre", "Esegui bounce o unisci", "バウンスまたは結合", "Renderizar ou Unir", "并轨或接合", "併軌或結合"],
+   "rationale": "Edit menu submenu holding Join. Read off the Logic 13.0 (7801) navigation-free menu censuses of 2026-12-12 in all ten languages; its identifier names the dispatcher, not the item, so the title is what tells it from its neighbours.",
+   "match": "exact",
+   "coverage": {"en-US": "derived", "ko-KR": "derived", "ja-JP": "derived", "de-DE": "derived", "es-ES": "derived", "fr-FR": "derived", "it-IT": "derived", "pt-BR": "derived", "zh-CN": "derived", "zh-TW": "derived"},
+   "coverage_derived": {"en-US": "strings:en:ships_up_to_case:Bounce or Join", "ko-KR": "strings:ko:ships_up_to_case:바운스 또는 결합", "ja-JP": "strings:ja:ships_up_to_case:バウンスまたは結合", "de-DE": "strings:de:ships_up_to_case:Bouncen oder verbinden", "es-ES": "strings:es:ships_up_to_case:Bounce o unir", "fr-FR": "strings:fr:ships_up_to_case:Bounce ou joindre", "it-IT": "strings:it:ships_up_to_case:Esegui bounce o unisci", "pt-BR": "strings:pt:ships_up_to_case:Renderizar ou Unir", "zh-CN": "strings:zh_CN:ships_up_to_case:并轨或接合", "zh-TW": "strings:zh_TW:ships_up_to_case:併軌或結合"}
+  },
+  "editJoinMenuItem": {
+   "canonical": "Join",
+   "variants": ["결합", "Verbinden", "Unir", "Relier", "Unisci", "結合", "接合"],
+   "rationale": "Leaf of Edit > Bounce or Join: joins the selected regions, not Join per Tracks. Read off the Logic 13.0 (7801) navigation-free menu censuses of 2026-12-12 in all ten languages; its identifier names the dispatcher, not the item, so the title is what tells it from its neighbours.",
+   "match": "exact",
+   "coverage": {"en-US": "derived", "ko-KR": "derived", "ja-JP": "derived", "de-DE": "derived", "es-ES": "derived", "fr-FR": "derived", "it-IT": "derived", "pt-BR": "derived", "zh-CN": "derived", "zh-TW": "derived"},
+   "coverage_derived": {"en-US": "nibstrings:en:ships_up_to_case:Join", "ko-KR": "strings:ko:ships_up_to_case:결합", "ja-JP": "quickhelp:ja:ships_up_to_case:結合", "de-DE": "strings:de:ships_up_to_case:Verbinden", "es-ES": "strings:es:ships_up_to_case:Unir", "fr-FR": "strings:fr:ships_up_to_case:Relier", "it-IT": "strings:it:ships_up_to_case:Unisci", "pt-BR": "strings:pt:ships_up_to_case:Unir", "zh-CN": "strings:zh_CN:ships_up_to_case:接合", "zh-TW": "strings:zh_TW:ships_up_to_case:結合"}
+  },
   "editMenuBar": {
    "canonical": "Edit",
    "variants": ["편집", "編集", "Bearbeiten", "Edición", "Édition", "Modifica", "Editar", "编辑", "編輯"],
@@ -1181,6 +1197,22 @@
    "match": "exact",
    "coverage": {"en-US": "derived", "ko-KR": "derived", "ja-JP": "derived", "de-DE": "derived", "es-ES": "derived", "fr-FR": "derived", "it-IT": "derived", "pt-BR": "derived", "zh-CN": "derived", "zh-TW": "derived"},
    "coverage_derived": {"en-US": "strings:en:ships_up_to_case:Once", "ko-KR": "strings:ko:ships_up_to_case:한 번", "ja-JP": "strings:ja:ships_up_to_case:1回", "de-DE": "strings:de:ships_up_to_case:Einmal", "es-ES": "strings:es:ships_up_to_case:Una vez", "fr-FR": "strings:fr:ships_up_to_case:Une fois", "it-IT": "strings:it:ships_up_to_case:Una volta", "pt-BR": "strings:pt:ships_up_to_case:Uma Vez", "zh-CN": "strings:zh_CN:ships_up_to_case:一次", "zh-TW": "niblabels:zh_TW:ships_up_to_case:1 次"}
+  },
+  "editSplitAtPlayheadMenuItem": {
+   "canonical": "Regions at Playhead",
+   "variants": ["리전을 재생헤드에서", "Region(en) an Abspielposition", "Pasajes por cursor de reproducción", "Régions à l’emplacement de la tête de lecture", "Regioni alla testina di riproduzione", "リージョンを再生ヘッド位置で", "Regiões no Cursor de Reprodução", "播放头处的片段", "播放磁頭處的區段"],
+   "rationale": "Leaf of Edit > Split: splits the selected regions at the playhead. Read off the Logic 13.0 (7801) navigation-free menu censuses of 2026-12-12 in all ten languages; its identifier names the dispatcher, not the item, so the title is what tells it from its neighbours.",
+   "match": "exact",
+   "coverage": {"en-US": "derived", "ko-KR": "derived", "ja-JP": "derived", "de-DE": "derived", "es-ES": "derived", "fr-FR": "derived", "it-IT": "derived", "pt-BR": "derived", "zh-CN": "derived", "zh-TW": "derived"},
+   "coverage_derived": {"en-US": "strings:en:ships_up_to_case:Regions at Playhead", "ko-KR": "strings:ko:ships_up_to_case:리전을 재생헤드에서", "ja-JP": "strings:ja:ships_up_to_case:リージョンを再生ヘッド位置で", "de-DE": "strings:de:ships_up_to_case:Region(en) an Abspielposition", "es-ES": "strings:es:ships_up_to_case:Pasajes por cursor de reproducción", "fr-FR": "strings:fr:ships_up_to_case:Régions à l’emplacement de la tête de lecture", "it-IT": "strings:it:ships_up_to_case:Regioni alla testina di riproduzione", "pt-BR": "strings:pt:ships_up_to_case:Regiões no Cursor de Reprodução", "zh-CN": "strings:zh_CN:ships_up_to_case:播放头处的片段", "zh-TW": "strings:zh_TW:ships_up_to_case:播放磁頭處的區段"}
+  },
+  "editSplitMenuItem": {
+   "canonical": "Split",
+   "variants": ["분할", "Teilen", "Div.", "Scinder", "Suddividi", "分割", "Dividir", "拆分", "分段"],
+   "rationale": "Edit menu submenu holding Regions at Playhead. Read off the Logic 13.0 (7801) navigation-free menu censuses of 2026-12-12 in all ten languages; its identifier names the dispatcher, not the item, so the title is what tells it from its neighbours.",
+   "match": "exact",
+   "coverage": {"en-US": "derived", "ko-KR": "derived", "ja-JP": "derived", "de-DE": "derived", "es-ES": "derived", "fr-FR": "derived", "it-IT": "derived", "pt-BR": "derived", "zh-CN": "derived", "zh-TW": "derived"},
+   "coverage_derived": {"en-US": "nibstrings:en:ships_up_to_case:Split", "ko-KR": "strings:ko:ships_up_to_case:분할", "ja-JP": "strings:ja:ships_up_to_case:分割", "de-DE": "strings:de:ships_up_to_case:Split", "es-ES": "strings:es:ships_up_to_case:Div.", "fr-FR": "strings:fr:ships_up_to_case:Div.", "it-IT": "strings:it:ships_up_to_case:Suddividi", "pt-BR": "strings:pt:ships_up_to_case:Div.", "zh-CN": "quickhelp:zh_CN:ships_up_to_case:分段", "zh-TW": "strings:zh_TW:ships_up_to_case:分段"}
   },
   "eventListColumnChannel": {
    "canonical": "Ch",
@@ -2162,22 +2194,6 @@
    "coverage_derived": {"ja-JP": "quickhelp:ja:ships_up_to_case:リージョン/セルを所定の場所にバウンス", "es-ES": "quickhelp:es:ships_up_to_case:Bounce de pasajes/celdas in situ", "fr-FR": "strings:fr:ships_up_to_case:Bounce des régions/cellules à leur place", "it-IT": "strings:it:ships_up_to_case:Esegui il bounce delle regioni/celle in posizione", "pt-BR": "strings:pt:ships_up_to_case:Renderiza as regiões/células in loco", "zh-CN": "strings:zh_CN:ships_up_to_case:原位并轨片段/单元格", "zh-TW": "strings:zh_TW:ships_up_to_case:在原處與區段/輸入格併軌"},
    "coverage_currency": {"en-US": "current", "ko-KR": "current", "de-DE": "current"}
   },
-  "midiCommandCopy": {
-   "canonical": "Copy",
-   "variants": ["복사", "コピー", "Kopieren", "Copiar", "Copier", "Copia", "拷贝", "拷貝"],
-   "rationale": "Localized search text for the fixed MIDI Key Commands check. A matching label cannot identify the source port.",
-   "match": "exact",
-   "coverage": {"en-US": "derived", "ko-KR": "derived", "ja-JP": "derived", "de-DE": "derived", "es-ES": "derived", "fr-FR": "derived", "it-IT": "derived", "pt-BR": "derived", "zh-CN": "derived", "zh-TW": "derived"},
-   "coverage_derived": {"en-US": "niblabels:en:ships_up_to_case:Copy", "ko-KR": "niblabels:ko:ships_up_to_case:복사", "ja-JP": "niblabels:ja:ships_up_to_case:コピー", "de-DE": "niblabels:de:ships_up_to_case:Kopieren", "es-ES": "niblabels:es:ships_up_to_case:Copiar", "fr-FR": "niblabels:fr:ships_up_to_case:Copier", "it-IT": "niblabels:it:ships_up_to_case:Copia", "pt-BR": "niblabels:pt:ships_up_to_case:Copiar", "zh-CN": "niblabels:zh_CN:ships_up_to_case:拷贝", "zh-TW": "niblabels:zh_TW:ships_up_to_case:拷貝"}
-  },
-  "midiCommandCut": {
-   "canonical": "Cut",
-   "variants": ["오려두기", "カット", "Schneiden", "Cortar", "Couper", "Taglia", "剪切", "剪下"],
-   "rationale": "Localized search text for the fixed MIDI Key Commands check. A matching label cannot identify the source port.",
-   "match": "exact",
-   "coverage": {"en-US": "derived", "ko-KR": "derived", "ja-JP": "derived", "de-DE": "derived", "es-ES": "derived", "fr-FR": "derived", "it-IT": "derived", "pt-BR": "derived", "zh-CN": "derived", "zh-TW": "derived"},
-   "coverage_derived": {"en-US": "niblabels:en:ships_up_to_case:Cut", "ko-KR": "niblabels:ko:ships_up_to_case:오려두기", "ja-JP": "niblabels:ja:ships_up_to_case:カット", "de-DE": "strings:de:ships_up_to_case:Schneiden", "es-ES": "niblabels:es:ships_up_to_case:Cortar", "fr-FR": "niblabels:fr:ships_up_to_case:Couper", "it-IT": "niblabels:it:ships_up_to_case:Taglia", "pt-BR": "niblabels:pt:ships_up_to_case:Cortar", "zh-CN": "niblabels:zh_CN:ships_up_to_case:剪切", "zh-TW": "niblabels:zh_TW:ships_up_to_case:剪下"}
-  },
   "midiCommandCycleMode": {
    "canonical": "Cycle Mode",
    "variants": ["사이클 모드", "サイクルモード", "Cycle-Modus", "Modo ciclo", "Mode Cycle", "Modalità ciclo", "Modo de Repetição", "循环模式", "循環模式"],
@@ -2185,30 +2201,6 @@
    "match": "exact",
    "coverage": {"en-US": "derived", "ko-KR": "derived", "ja-JP": "derived", "de-DE": "derived", "es-ES": "derived", "fr-FR": "derived", "it-IT": "derived", "pt-BR": "derived", "zh-CN": "derived", "zh-TW": "derived"},
    "coverage_derived": {"en-US": "quickhelp:en:ships_up_to_case:Cycle Mode", "ko-KR": "quickhelp:ko:ships_up_to_case:사이클 모드", "ja-JP": "quickhelp:ja:ships_up_to_case:サイクルモード", "de-DE": "quickhelp:de:ships_up_to_case:Cycle-Modus", "es-ES": "quickhelp:es:ships_up_to_case:Modo ciclo", "fr-FR": "strings:fr:ships_up_to_case:Mode Cycle", "it-IT": "strings:it:ships_up_to_case:Modalità ciclo", "pt-BR": "strings:pt:ships_up_to_case:Modo de Repetição", "zh-CN": "quickhelp:zh_CN:ships_up_to_case:循环模式", "zh-TW": "strings:zh_TW:ships_up_to_case:循環模式"}
-  },
-  "midiCommandJoin": {
-   "canonical": "Join Regions/Notes",
-   "variants": ["리전/노트 결합", "リージョン/ノートを結合", "Regionen/Noten verbinden", "Unir pasajes/notas", "Joindre les régions/notes", "Unisci regioni/note", "Unir Regiões/Notas", "接合片段/音符", "結合區段/音符"],
-   "rationale": "Localized search text for the fixed MIDI Key Commands check. A matching label cannot identify the source port.",
-   "match": "exact",
-   "coverage": {"en-US": "derived", "ko-KR": "derived", "ja-JP": "derived", "de-DE": "derived", "es-ES": "derived", "fr-FR": "derived", "it-IT": "derived", "pt-BR": "derived", "zh-CN": "derived", "zh-TW": "derived"},
-   "coverage_derived": {"en-US": "strings:en:ships_up_to_case:Join Regions/Notes", "ko-KR": "strings:ko:ships_up_to_case:리전/노트 결합", "ja-JP": "strings:ja:ships_up_to_case:リージョン/ノートを結合", "de-DE": "strings:de:ships_up_to_case:Regionen/Noten verbinden", "es-ES": "strings:es:ships_up_to_case:Unir pasajes/notas", "fr-FR": "strings:fr:ships_up_to_case:Joindre les régions/notes", "it-IT": "strings:it:ships_up_to_case:Unisci regioni/note", "pt-BR": "strings:pt:ships_up_to_case:Unir Regiões/Notas", "zh-CN": "strings:zh_CN:ships_up_to_case:接合片段/音符", "zh-TW": "strings:zh_TW:ships_up_to_case:結合區段/音符"}
-  },
-  "midiCommandPaste": {
-   "canonical": "Paste",
-   "variants": ["붙여넣기", "ペースト", "Einsetzen", "Pegar", "Coller", "Incolla", "Colar", "粘贴", "貼上"],
-   "rationale": "Localized search text for the fixed MIDI Key Commands check. A matching label cannot identify the source port.",
-   "match": "exact",
-   "coverage": {"en-US": "derived", "ko-KR": "derived", "ja-JP": "derived", "de-DE": "derived", "es-ES": "derived", "fr-FR": "derived", "it-IT": "derived", "pt-BR": "derived", "zh-CN": "derived", "zh-TW": "derived"},
-   "coverage_derived": {"en-US": "niblabels:en:ships_up_to_case:Paste", "ko-KR": "niblabels:ko:ships_up_to_case:붙여넣기", "ja-JP": "niblabels:ja:ships_up_to_case:ペースト", "de-DE": "niblabels:de:ships_up_to_case:Einsetzen", "es-ES": "niblabels:es:ships_up_to_case:Pegar", "fr-FR": "niblabels:fr:ships_up_to_case:Coller", "it-IT": "niblabels:it:ships_up_to_case:Incolla", "pt-BR": "niblabels:pt:ships_up_to_case:Colar", "zh-CN": "niblabels:zh_CN:ships_up_to_case:粘贴", "zh-TW": "niblabels:zh_TW:ships_up_to_case:貼上"}
-  },
-  "midiCommandRedo": {
-   "canonical": "Redo",
-   "variants": ["실행 복귀", "やり直す", "Wiederholen", "Rehacer", "Rétablir", "Ripristina", "Refazer", "重做"],
-   "rationale": "Localized search text for the fixed MIDI Key Commands check. A matching label cannot identify the source port.",
-   "match": "exact",
-   "coverage": {"en-US": "derived", "ko-KR": "derived", "ja-JP": "derived", "de-DE": "derived", "es-ES": "derived", "fr-FR": "derived", "it-IT": "derived", "pt-BR": "derived", "zh-CN": "derived", "zh-TW": "derived"},
-   "coverage_derived": {"en-US": "niblabels:en:ships_up_to_case:Redo", "ko-KR": "niblabels:ko:ships_up_to_case:실행 복귀", "ja-JP": "niblabels:ja:ships_up_to_case:やり直す", "de-DE": "niblabels:de:ships_up_to_case:Wiederholen", "es-ES": "niblabels:es:ships_up_to_case:Rehacer", "fr-FR": "niblabels:fr:ships_up_to_case:Rétablir", "it-IT": "niblabels:it:ships_up_to_case:Ripristina", "pt-BR": "niblabels:pt:ships_up_to_case:Refazer", "zh-CN": "niblabels:zh_CN:ships_up_to_case:重做", "zh-TW": "niblabels:zh_TW:ships_up_to_case:重做"}
   },
   "midiCommandRegionEnd": {
    "canonical": "Set Region/Event/Marquee End to Playhead Position",
@@ -2234,22 +2226,6 @@
    "coverage": {"en-US": "derived", "ko-KR": "derived", "ja-JP": "derived", "de-DE": "derived", "es-ES": "derived", "fr-FR": "derived", "it-IT": "derived", "pt-BR": "derived", "zh-CN": "derived", "zh-TW": "derived"},
    "coverage_derived": {"en-US": "strings:en:ships_up_to_case:Set Region/Event/Marquee Start to Playhead Position", "ko-KR": "strings:ko:ships_up_to_case:리전/이벤트/마키 시작점을 재생헤드 위치로 설정", "ja-JP": "strings:ja:ships_up_to_case:リージョン/イベント/マーキーの開始位置を再生ヘッドの位置に設定", "de-DE": "strings:de:ships_up_to_case:Region/Event/Marquee-Start auf Abspielposition setzen", "es-ES": "strings:es:ships_up_to_case:Establecer el inicio de pasaje/evento/marquesina en la posición del cursor de reproducción", "fr-FR": "strings:fr:ships_up_to_case:Régler le début de la région/l’évènement/la sélection sur la tête de lecture", "it-IT": "strings:it:ships_up_to_case:Imposta inizio regione/evento/selezione a cornice sulla posizione della testina di riproduzione", "pt-BR": "strings:pt:ships_up_to_case:Definir Início da Região/Evento/Marquee na Posição do Cursor de Reprodução", "zh-CN": "strings:zh_CN:ships_up_to_case:将片段/事件/选取框开头设定到播放头位置", "zh-TW": "strings:zh_TW:ships_up_to_case:將區段/事件/跑馬燈起點設為播放磁頭位置"}
   },
-  "midiCommandSelectAll": {
-   "canonical": "Select All",
-   "variants": ["전체 선택", "すべてを選択", "Alle auswählen", "Seleccionar todo", "Tout sélec.", "Seleziona tutto", "Selecionar Tudo", "全选", "全選"],
-   "rationale": "Localized search text for the fixed MIDI Key Commands check. A matching label cannot identify the source port.",
-   "match": "exact",
-   "coverage": {"en-US": "derived", "ko-KR": "derived", "ja-JP": "derived", "de-DE": "derived", "es-ES": "derived", "fr-FR": "derived", "it-IT": "derived", "pt-BR": "derived", "zh-CN": "derived", "zh-TW": "derived"},
-   "coverage_derived": {"en-US": "niblabels:en:ships_up_to_case:Select All", "ko-KR": "niblabels:ko:ships_up_to_case:전체 선택", "ja-JP": "niblabels:ja:ships_up_to_case:すべてを選択", "de-DE": "quickhelp:de:ships_up_to_case:Select All", "es-ES": "niblabels:es:ships_up_to_case:Seleccionar todo", "fr-FR": "strings:fr:ships_up_to_case:Tout sélec.", "it-IT": "niblabels:it:ships_up_to_case:Seleziona tutto", "pt-BR": "niblabels:pt:ships_up_to_case:Selecionar Tudo", "zh-CN": "niblabels:zh_CN:ships_up_to_case:全选", "zh-TW": "niblabels:zh_TW:ships_up_to_case:全選"}
-  },
-  "midiCommandSplit": {
-   "canonical": "Split Regions/Events at Playhead Position",
-   "variants": ["재생헤드 위치에 있는 리전/이벤트 분할", "リージョン/イベントを再生ヘッド位置で分割", "Regionen/Events an Abspielposition teilen", "Dividir pasajes/eventos en la posición del cursor de reproducción", "Scinder les régions/évènements à la tête de lecture", "Suddividi regioni/eventi nella posizione della testina di riproduzione", "Dividir Regiões/Eventos na Posição do Cursor de Reprodução", "在播放头位置拆分片段/事件", "在播放磁頭位置分割區段/事件"],
-   "rationale": "Localized search text for the fixed MIDI Key Commands check. A matching label cannot identify the source port.",
-   "match": "exact",
-   "coverage": {"en-US": "derived", "ko-KR": "derived", "ja-JP": "derived", "de-DE": "derived", "es-ES": "derived", "fr-FR": "derived", "it-IT": "derived", "pt-BR": "derived", "zh-CN": "derived", "zh-TW": "derived"},
-   "coverage_derived": {"en-US": "strings:en:ships_up_to_case:Split Regions/Events at Playhead Position", "ko-KR": "strings:ko:ships_up_to_case:재생헤드 위치에 있는 리전/이벤트 분할", "ja-JP": "strings:ja:ships_up_to_case:リージョン/イベントを再生ヘッド位置で分割", "de-DE": "strings:de:ships_up_to_case:Regionen/Events an Abspielposition teilen", "es-ES": "strings:es:ships_up_to_case:Dividir pasajes/eventos en la posición del cursor de reproducción", "fr-FR": "strings:fr:ships_up_to_case:Scinder les régions/évènements à la tête de lecture", "it-IT": "strings:it:ships_up_to_case:Suddividi regioni/eventi nella posizione della testina di riproduzione", "pt-BR": "strings:pt:ships_up_to_case:Dividir Regiões/Eventos na Posição do Cursor de Reprodução", "zh-CN": "strings:zh_CN:ships_up_to_case:在播放头位置拆分片段/事件", "zh-TW": "strings:zh_TW:ships_up_to_case:在播放磁頭位置分割區段/事件"}
-  },
   "midiCommandToggleFormat": {
    "canonical": "Toggle %@",
    "variants": ["토글 %@", "%@を切り替え", "%@ ein/aus", "Activar/desactivar %@", "Activer/Désactiver %@", "Attiva/disattiva %@", "Alternar %@", "开关%@", "切換 %@"],
@@ -2257,14 +2233,6 @@
    "match": "exact",
    "coverage": {"en-US": "derived", "ko-KR": "derived", "ja-JP": "derived", "de-DE": "derived", "es-ES": "derived", "fr-FR": "derived", "it-IT": "derived", "pt-BR": "derived", "zh-CN": "derived", "zh-TW": "derived"},
    "coverage_derived": {"en-US": "strings:en:ships_up_to_case:Toggle %@", "ko-KR": "strings:ko:ships_up_to_case:토글 %@", "ja-JP": "strings:ja:ships_up_to_case:%@を切り替え", "de-DE": "strings:de:ships_up_to_case:%@ ein/aus", "es-ES": "strings:es:ships_up_to_case:Activar/desactivar %@", "fr-FR": "strings:fr:ships_up_to_case:Activer/Désactiver %@", "it-IT": "strings:it:ships_up_to_case:Attiva/disattiva %@", "pt-BR": "strings:pt:ships_up_to_case:Alternar %@", "zh-CN": "strings:zh_CN:ships_up_to_case:开关%@", "zh-TW": "strings:zh_TW:ships_up_to_case:切換 %@"}
-  },
-  "midiCommandUndo": {
-   "canonical": "Undo",
-   "variants": ["실행 취소", "取り消す", "Widerrufen", "Deshacer", "Annuler", "Annulla", "Desfazer", "撤销", "還原"],
-   "rationale": "Localized search text for the fixed MIDI Key Commands check. A matching label cannot identify the source port.",
-   "match": "exact",
-   "coverage": {"en-US": "derived", "ko-KR": "derived", "ja-JP": "derived", "de-DE": "derived", "es-ES": "derived", "fr-FR": "derived", "it-IT": "derived", "pt-BR": "derived", "zh-CN": "derived", "zh-TW": "derived"},
-   "coverage_derived": {"en-US": "niblabels:en:ships_up_to_case:Undo", "ko-KR": "niblabels:ko:ships_up_to_case:실행 취소", "ja-JP": "niblabels:ja:ships_up_to_case:取り消す", "de-DE": "niblabels:de:ships_up_to_case:Widerrufen", "es-ES": "niblabels:es:ships_up_to_case:Deshacer", "fr-FR": "niblabels:fr:ships_up_to_case:Annuler", "it-IT": "niblabels:it:ships_up_to_case:Annulla", "pt-BR": "niblabels:pt:ships_up_to_case:Desfazer", "zh-CN": "niblabels:zh_CN:ships_up_to_case:撤销", "zh-TW": "niblabels:zh_TW:ships_up_to_case:還原"}
   },
   "midiEffectSlotHelpKeyword": {
    "canonical": "midi effect slot",
@@ -3074,6 +3042,14 @@
    "coverage_record_sha256": {"en-US": "35627a78ac05b5b7c7b983a6e4e32edcc1c418f140977cdc5bde67221b956940"},
    "coverage_currency": {"en-US": "current", "ko-KR": "current", "ja-JP": "current", "de-DE": "current", "es-ES": "current", "fr-FR": "current", "it-IT": "current", "pt-BR": "current", "zh-CN": "current", "zh-TW": "current"}
   },
+  "newTrackWithDuplicateSettingsMenuItem": {
+   "canonical": "New Track With Duplicate Settings",
+   "variants": ["설정을 복제한 새로운 트랙", "Neue Spur (Einstellung duplizieren)", "Nueva pista con ajustes duplicados", "Nouvelle piste avec une copie des réglages", "Nuova traccia con impostazioni duplicate", "設定の複製を使った新規トラック", "Nova Pista com Ajustes Duplicados", "使用重复设置新建轨道", "套用重複設定新增音軌"],
+   "rationale": "Leaf of Track > Other: a new track with the selected track's settings and no content. Read off the Logic 13.0 (7801) navigation-free menu censuses of 2026-12-12 in all ten languages; its identifier names the dispatcher, not the item, so the title is what tells it from its neighbours.",
+   "match": "exact",
+   "coverage": {"en-US": "derived", "ko-KR": "derived", "ja-JP": "derived", "de-DE": "derived", "es-ES": "derived", "fr-FR": "derived", "it-IT": "derived", "pt-BR": "derived", "zh-CN": "derived", "zh-TW": "derived"},
+   "coverage_derived": {"en-US": "quickhelp:en:ships_up_to_case:New Track With Duplicate Settings", "ko-KR": "strings:ko:ships_up_to_case:설정을 복제한 새로운 트랙", "ja-JP": "quickhelp:ja:ships_up_to_case:設定の複製を使った新規トラック", "de-DE": "strings:de:ships_up_to_case:Neue Spur (Einstellung duplizieren)", "es-ES": "quickhelp:es:ships_up_to_case:Nueva pista con ajustes duplicados", "fr-FR": "strings:fr:ships_up_to_case:Nouvelle piste avec une copie des réglages", "it-IT": "strings:it:ships_up_to_case:Nuova traccia con impostazioni duplicate", "pt-BR": "strings:pt:ships_up_to_case:Nova Pista com Ajustes Duplicados", "zh-CN": "quickhelp:zh_CN:ships_up_to_case:使用重复设置新建轨道", "zh-TW": "strings:zh_TW:ships_up_to_case:套用重複設定新增音軌"}
+  },
   "noInputMenuLabel": {
    "canonical": "No Input",
    "variants": ["입력 없음", "Kein Eingang", "Sin entrada", "Pas d’entrée", "Nessun input", "Sem Entrada", "没有输入", "沒有輸入項目"],
@@ -3201,7 +3177,8 @@
    "variants": ["연결", "接続", "Verbinden", "Conectar", "Se connecter", "Connecter", "Connetti", "连接", "連接"],
    "rationale": "The accepting button of Logic's \"OSC app … wants to connect to Logic Pro\" alert, raised the first",
    "match": "exact",
-   "coverage": {"en-US": "unmeasured", "ko-KR": "unmeasured", "ja-JP": "unmeasured", "de-DE": "unmeasured", "es-ES": "unmeasured", "fr-FR": "unmeasured", "it-IT": "unmeasured", "pt-BR": "unmeasured", "zh-CN": "unmeasured", "zh-TW": "unmeasured"}
+   "coverage": {"en-US": "derived", "ko-KR": "derived", "ja-JP": "derived", "de-DE": "derived", "es-ES": "derived", "fr-FR": "derived", "it-IT": "derived", "pt-BR": "derived", "zh-CN": "derived", "zh-TW": "derived"},
+   "coverage_derived": {"en-US": "strings:en:ships_up_to_case:Connect", "ko-KR": "strings:ko:ships_up_to_case:연결", "ja-JP": "strings:ja:ships_up_to_case:接続", "de-DE": "strings:de:ships_up_to_case:Verbinden", "es-ES": "strings:es:ships_up_to_case:Conectar", "fr-FR": "strings:fr:ships_up_to_case:Se connecter", "it-IT": "strings:it:ships_up_to_case:Connetti", "pt-BR": "strings:pt:ships_up_to_case:Conectar", "zh-CN": "strings:zh_CN:ships_up_to_case:连接", "zh-TW": "strings:zh_TW:ships_up_to_case:連接"}
   },
   "outputPopupBusSubmenuTitle": {
    "canonical": "Bus",
@@ -4933,6 +4910,14 @@
    "coverage_derived": {"ko-KR": "strings:ko:ships_up_to_case:틱", "ja-JP": "strings:ja:ships_up_to_case:tick", "es-ES": "strings:es:ships_up_to_case:tic", "fr-FR": "strings:fr:ships_up_to_case:tic"},
    "coverage_currency": {"en-US": "current", "de-DE": "current", "it-IT": "current", "pt-BR": "current", "zh-CN": "current", "zh-TW": "current"}
   },
+  "toFocusedTrackMenuItem": {
+   "canonical": "To Focused Track",
+   "variants": ["포커스된 트랙으로", "フォーカストラックへ", "Zur ausgewählten Spur", "A la pista activa", "Vers la piste active", "Sulla traccia in evidenza", "Para a Pista em Foco", "到聚焦轨道", "至焦點音軌"],
+   "rationale": "Edit > Move leaf that puts the selected region on the focused track. ko pressed on Logic 13.0 (7801), 2026-12-22 and 2026-12-23.",
+   "match": "exact",
+   "coverage": {"en-US": "derived", "ko-KR": "derived", "ja-JP": "derived", "de-DE": "derived", "es-ES": "derived", "fr-FR": "derived", "it-IT": "derived", "pt-BR": "derived", "zh-CN": "derived", "zh-TW": "derived"},
+   "coverage_derived": {"en-US": "strings:en:ships_up_to_case:To Focused Track", "ko-KR": "strings:ko:ships_up_to_case:포커스된 트랙으로", "ja-JP": "strings:ja:ships_up_to_case:フォーカストラックへ", "de-DE": "strings:de:ships_up_to_case:Zur ausgewählten Spur", "es-ES": "strings:es:ships_up_to_case:A la pista activa", "fr-FR": "strings:fr:ships_up_to_case:Vers la piste active", "it-IT": "strings:it:ships_up_to_case:Sulla traccia in evidenza", "pt-BR": "strings:pt:ships_up_to_case:Para a Pista em Foco", "zh-CN": "strings:zh_CN:ships_up_to_case:到聚焦轨道", "zh-TW": "strings:zh_TW:ships_up_to_case:至焦點音軌"}
+  },
   "toPlayheadMenuItem": {
    "canonical": "To Playhead",
    "variants": ["재생헤드로", "Für Abspielposition", "再生ヘッド位置に", "Al cursor de reproducción", "Vers la tête de lecture", "Sulla testina di riproduzione", "Para o Cursor de Reprodução", "到播放头", "至播放磁頭"],
@@ -5143,6 +5128,14 @@
    "coverage_record_sha256": {"en-US": "147affbc1de61f7bb9bfb2ed1605163c8d28794d23c3a32f8264a4b027693426", "pt-BR": "3228fa2a3d4014f64b03665d77774e38fd5d90fa2cb6eb57dc87758549434a42"},
    "coverage_derived": {"ko-KR": "niblabels:ko:ships_up_to_case:음소거", "ja-JP": "niblabels:ja:ships_up_to_case:ミュート", "it-IT": "niblabels:it:ships_up_to_case:Muto", "zh-CN": "niblabels:zh_CN:ships_up_to_case:静音"},
    "coverage_currency": {"en-US": "current", "de-DE": "current", "es-ES": "current", "fr-FR": "current", "pt-BR": "current", "zh-TW": "current"}
+  },
+  "trackOtherMenuItem": {
+   "canonical": "Other",
+   "variants": ["기타", "Andere", "Otros", "Autre", "Altro", "その他", "Outras", "其他"],
+   "rationale": "Track menu submenu holding the duplicate commands. Read off the Logic 13.0 (7801) navigation-free menu censuses of 2026-12-12 in all ten languages; its identifier names the dispatcher, not the item, so the title is what tells it from its neighbours.",
+   "match": "exact",
+   "coverage": {"en-US": "derived", "ko-KR": "derived", "ja-JP": "derived", "de-DE": "derived", "es-ES": "derived", "fr-FR": "derived", "it-IT": "derived", "pt-BR": "derived", "zh-CN": "derived", "zh-TW": "derived"},
+   "coverage_derived": {"en-US": "nibstrings:en:ships_up_to_case:Other", "ko-KR": "strings:ko:ships_up_to_case:기타", "ja-JP": "strings:ja:ships_up_to_case:その他", "de-DE": "strings:de:ships_up_to_case:Andere", "es-ES": "strings:es:ships_up_to_case:Otros", "fr-FR": "strings:fr:ships_up_to_case:Autre", "it-IT": "niblabels:it:ships_up_to_case:Altro", "pt-BR": "strings:pt:ships_up_to_case:Outras", "zh-CN": "strings:zh_CN:ships_up_to_case:其他", "zh-TW": "strings:zh_TW:ships_up_to_case:其他"}
   },
   "trackRecordButton": {
    "canonical": "Record",

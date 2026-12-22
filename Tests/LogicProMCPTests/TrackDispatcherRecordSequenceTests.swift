@@ -25,6 +25,8 @@ private actor RecordingMockChannel: Channel {
     let gotoResult: ChannelResult?
     var transportReadbacks: [ChannelResult]
     var trackSelectResults: [ChannelResult]
+    let moveResult: ChannelResult
+    var moveParams: [String: String]?
     var operations: [String] = []
     var rawGotoResult: ChannelResult?
 
@@ -32,7 +34,9 @@ private actor RecordingMockChannel: Channel {
          gotoRuntime: AXLogicProElements.Runtime? = nil, dialogOutput: String? = nil,
          gotoResult: ChannelResult? = nil,
          transportReadbacks: [ChannelResult] = [],
-         trackSelectResults: [ChannelResult] = [.success(HonestContract.encodeStateA())]) {
+         trackSelectResults: [ChannelResult] = [.success(HonestContract.encodeStateA())],
+         moveResult: ChannelResult = .success(HonestContract.encodeStateA())) {
+        self.moveResult = moveResult
         self.id = id
         self.importResult = importResult
         self.gotoRuntime = gotoRuntime
@@ -67,6 +71,10 @@ private actor RecordingMockChannel: Channel {
             return trackSelectResults.count > 1
                 ? trackSelectResults.removeFirst()
                 : trackSelectResults[0]
+        }
+        if operation == "edit.move_to_focused_track" {
+            moveParams = params
+            return moveResult
         }
         if operation == "midi.import_file" {
             importCalls += 1
@@ -971,10 +979,13 @@ private func gmDowngradeEnvelope() -> String {
     )
 }
 
-private func relocationRouter() async throws -> (ChannelRouter, RecordingMockChannel, RecordingMockChannel) {
+private func relocationRouter(
+    importEnvelope: String = gmDowngradeEnvelope(),
+    moveResult: ChannelResult = .success(HonestContract.encodeStateA())
+) async throws -> (ChannelRouter, RecordingMockChannel, RecordingMockChannel) {
     let ax = RecordingMockChannel(
-        id: .accessibility, importResult: .success(gmDowngradeEnvelope()),
-        transportReadbacks: [try recordSequencePosition("1.1.1.1")]
+        id: .accessibility, importResult: .success(importEnvelope),
+        transportReadbacks: [try recordSequencePosition("1.1.1.1")], moveResult: moveResult
     )
     let keys = RecordingMockChannel(id: .cgEvent, importResult: .error("keystroke channel never imports"))
     let router = ChannelRouter()
@@ -1075,7 +1086,7 @@ private struct PhysicalRelocationFixture {
     }
 }
 
-private final class PhysicalRelocationCopyBoundaryBox: @unchecked Sendable {
+private final class PhysicalRelocationUnreadableShapeBox: @unchecked Sendable {
     private let lock = NSLock()
     private let fixture: PhysicalRelocationFixture
     private var call = 0
@@ -1093,13 +1104,13 @@ private final class PhysicalRelocationCopyBoundaryBox: @unchecked Sendable {
             case 2:
                 return fixture.inventory(includeGM: true)
             default:
-                return fixture.inventory(includeGM: true, selectedIndex: 1, unreadableShapeIndex: 1)
+                return fixture.inventory(includeGM: true, selectedIndex: 0, unreadableShapeIndex: 1)
             }
         }
     }
 }
 
-private final class PhysicalRelocationPasteBoundaryBox: @unchecked Sendable {
+private final class PhysicalRelocationRecycledCarrierBox: @unchecked Sendable {
     private let lock = NSLock()
     private let fixture: PhysicalRelocationFixture
     private var call = 0
@@ -1116,8 +1127,6 @@ private final class PhysicalRelocationPasteBoundaryBox: @unchecked Sendable {
                 return fixture.inventory(includeGM: false)
             case 2:
                 return fixture.inventory(includeGM: true)
-            case 3:
-                return fixture.inventory(includeGM: true, selectedIndex: 1)
             default:
                 return fixture.inventory(includeGM: true, selectedIndex: 0, changedStackShapeIndex: 0)
             }
@@ -1305,10 +1314,6 @@ private func unknownHeaderRelocationInventories() -> SequentialRelocationInvento
             relocationTrack(1, "GM Device 1", .externalMIDI, identity: "gm"),
         ],
         [
-            relocationTrack(0, "Deluxe Classic", .unknown, identity: "target", selected: false),
-            relocationTrack(1, "GM Device 1", .externalMIDI, identity: "gm", selected: true),
-        ],
-        [
             relocationTrack(0, "Deluxe Classic", .unknown, identity: "target", selected: true),
             relocationTrack(1, "GM Device 1", .externalMIDI, identity: "gm", selected: false),
         ],
@@ -1316,18 +1321,17 @@ private func unknownHeaderRelocationInventories() -> SequentialRelocationInvento
 }
 
 @Test(arguments: [true, false])
-func testRecordSequenceRelocatesToAnUnknownHeaderTargetOnInspectorStripEvidence(_ stripHoldsAtPaste: Bool) async throws {
+func testRecordSequenceRelocatesToAnUnknownHeaderTargetOnInspectorStripEvidence(_ stripHolds: Bool) async throws {
     let cache = StateCache()
     await cache.updateDocumentState(true)
     let (router, ax, keys) = try await relocationRouter()
 
     let gmRegion = makeRegion(name: "MIDI Region", trackIndex: 1, startBar: 1, endBar: 2)
-    let pasted = makeRegion(name: "MIDI Region", trackIndex: 0, startBar: 1, endBar: 2)
     let trackCounts = SequentialIntBox([1, 2])
     let inventories = unknownHeaderRelocationInventories()
-    let strips = StripReadingBox(stripHoldsAtPaste ? [.instrumentFamily] : [.instrumentFamily, .undetermined])
+    let strips = StripReadingBox(stripHolds ? [.instrumentFamily] : [.instrumentFamily, .undetermined])
     let regionReads = SequentialRegionReadBox([
-        .success([]), .success([gmRegion]), .success([gmRegion]), .success([gmRegion, pasted]),
+        .success([]), .success([gmRegion]),
     ])
 
     let result = await TrackDispatcher.handleRecordSequenceSMF(
@@ -1346,21 +1350,22 @@ func testRecordSequenceRelocatesToAnUnknownHeaderTargetOnInspectorStripEvidence(
         settleReadback: {}
     )
 
-    let keyOps = await keys.operations
-    // Read once at preflight and once again at the paste boundary, with the target selected.
+    let moved = await ax.operations.contains("edit.move_to_focused_track")
+    #expect(await keys.operations.isEmpty)
+    // Read once at preflight and once again with the target selected.
     #expect(strips.names == ["Deluxe Classic", "Deluxe Classic"])
-    if stripHoldsAtPaste {
+    if stripHolds {
         #expect(!(try #require(result.isError as Bool?)), "got: \(sharedToolText(result))")
         let object = recordSequenceJSONObject(result)
         #expect(try #require(object["verified"] as? Bool))
         #expect(object["recorded_to_track"] as? Int == 0)
-        #expect(keyOps == ["edit.copy", "edit.paste"])
+        #expect(moved)
     } else {
         #expect(try #require(result.isError))
         let object = recordSequenceJSONObject(result)
         #expect(object["error"] as? String == "target_changed")
-        #expect(object["failure_stage"] as? String == "relocation_paste_boundary")
-        #expect(keyOps == ["edit.copy"], "nothing may be pasted once the strip no longer vouches for the target")
+        #expect(object["failure_stage"] as? String == "relocation_move_boundary")
+        #expect(!moved, "nothing may be moved once the strip no longer vouches for the target")
     }
     #expect(await ax.importCalls == 1)
 }
@@ -1485,6 +1490,23 @@ func testRecordSequenceRelocatesToAnUnknownHeaderTargetOnInspectorStripEvidence(
     #expect(await keys.operations.isEmpty)
 }
 
+/// Seen live on 13.0: the region already on the target was gone after the move.
+@Test func testRecordSequenceRelocationDoesNotImportOverARegionOnTheTarget() async throws {
+    let cache = StateCache()
+    await cache.updateDocumentState(true)
+    let (router, ax, _) = try await relocationRouter()
+    let result = await TrackDispatcher.handleRecordSequenceSMF(
+        params: ["notes": minimalNoteSpec(), "target_track": .int(0), "target_expected_name": .string("Deluxe Classic")],
+        router: router, cache: cache, trackHeaderCount: { 1 }, trackNameAt: relocationTrackName,
+        relocationTrackInventory: { [relocationTrack(0, "Deluxe Classic", .softwareInstrument)] },
+        readRegions: { .success([makeRegion(name: "Old", trackIndex: 0, startBar: 1, endBar: 9)]) },
+        settleReadback: {}
+    )
+    #expect(try #require(result.isError))
+    #expect(recordSequenceJSONObject(result)["error"] as? String == "target_bars_occupied")
+    #expect(await ax.importCalls == 0)
+}
+
 @Test func testRecordSequenceRelocationRequiresExpectedName() async throws {
     let cache = StateCache()
     await cache.updateDocumentState(true)
@@ -1505,35 +1527,34 @@ func testRecordSequenceRelocatesToAnUnknownHeaderTargetOnInspectorStripEvidence(
     #expect(await ax.importCalls == 0)
 }
 
-@Test func testRecordSequenceRelocatesGMDeviceImportByCopyAndVerifiesTarget() async throws {
+/// Before: an import that landed on a new instrument track was a verified success there, and the named target
+/// got nothing (seen live on 13.0).
+@Test(arguments: [true, false])
+func testRecordSequenceRelocatesImportByMoveAndVerifiesTarget(gm: Bool) async throws {
     let cache = StateCache()
     await cache.updateDocumentState(true)
-    let (router, ax, keys) = try await relocationRouter()
+    let (router, ax, keys) = try await relocationRouter(
+        importEnvelope: gm ? gmDowngradeEnvelope() : HonestContract.encodeStateA(extras: ["track_count_before": 1, "track_count_after": 2]))
+    let lane = gm ? relocationTrack(1, "GM Device 1", .externalMIDI, identity: "gm", selected: false)
+        : relocationTrack(1, "Studio Grand", .unknown, identity: "gm", selected: false)
 
     let gmRegion = makeRegion(name: "MIDI Region", trackIndex: 1, startBar: 1, endBar: 2)
-    let pasted = makeRegion(name: "MIDI Region", trackIndex: 0, startBar: 1, endBar: 2)
     let trackCounts = SequentialIntBox([1, 2])
     let inventories = SequentialRelocationInventoryBox([
         [relocationTrack(0, "Deluxe Classic", .softwareInstrument, identity: "target")],
         [relocationTrack(0, "Deluxe Classic", .softwareInstrument, identity: "target")],
         [
             relocationTrack(0, "Deluxe Classic", .softwareInstrument, identity: "target"),
-            relocationTrack(1, "GM Device 1", .externalMIDI, identity: "gm"),
-        ],
-        [
-            relocationTrack(0, "Deluxe Classic", .softwareInstrument, identity: "target", selected: false),
-            relocationTrack(1, "GM Device 1", .externalMIDI, identity: "gm", selected: true),
+            lane,
         ],
         [
             relocationTrack(0, "Deluxe Classic", .softwareInstrument, identity: "target", selected: true),
-            relocationTrack(1, "GM Device 1", .externalMIDI, identity: "gm", selected: false),
+            lane,
         ],
     ])
     let regionReads = SequentialRegionReadBox([
         .success([]),                   // pre-import snapshot
         .success([gmRegion]),           // source region on the GM lane
-        .success([gmRegion]),           // target snapshot before paste
-        .success([gmRegion, pasted]),   // after paste
     ])
 
     let result = await TrackDispatcher.handleRecordSequenceSMF(
@@ -1557,185 +1578,35 @@ func testRecordSequenceRelocatesToAnUnknownHeaderTargetOnInspectorStripEvidence(
     #expect(try #require(object["success"] as? Bool))
     #expect(try #require(object["verified"] as? Bool))
     #expect(object["recorded_to_track"] as? Int == 0)
-    #expect(object["gm_device_lane_index"] as? Int == 1)
-    #expect(object["relocation"] as? String == "gm_device_to_instrument_copy")
-    #expect(object["verify_source"] as? String == "ax_region_delta")
-    #expect(try #require(object["gm_device_lane_retained"] as? Bool))
+    #expect(object["imported_track_index"] as? Int == 1)
+    #expect(object["relocation"] as? String == "import_moved_to_target")
+    #expect(object["verify_source"] as? String == "arrange_regions")
+    #expect(try #require(object["imported_track_retained"] as? Bool))
 
     #expect(await ax.importCalls == 1)
-    #expect(await ax.operations.filter { $0 == "track.select" }.count == 2)
-    let keyOps = await keys.operations
-    #expect(keyOps == ["edit.copy", "edit.paste"])
-    #expect(!keyOps.contains("edit.cut"))
-}
-
-@Test func testRecordSequenceRelocationRefusesUnverifiedSourceSelectionBeforeCopy() async throws {
-    let cache = StateCache()
-    await cache.updateDocumentState(true)
-    let ax = RecordingMockChannel(
-        id: .accessibility,
-        importResult: .success(gmDowngradeEnvelope()),
-        transportReadbacks: [try recordSequencePosition("1.1.1.1")],
-        trackSelectResults: [.success(HonestContract.encodeStateB(reason: .retryExhausted))]
-    )
-    let keys = RecordingMockChannel(id: .cgEvent, importResult: .error("keystroke channel never imports"))
-    let router = ChannelRouter()
-    await router.register(ax)
-    await router.register(keys)
-
-    let gmRegion = makeRegion(name: "MIDI Region", trackIndex: 1, startBar: 1, endBar: 2)
-    let trackCounts = SequentialIntBox([1, 2])
-    let inventories = SequentialRelocationInventoryBox([
-        [relocationTrack(0, "Deluxe Classic", .softwareInstrument, identity: "target")],
-        [relocationTrack(0, "Deluxe Classic", .softwareInstrument, identity: "target")],
-        [
-            relocationTrack(0, "Deluxe Classic", .softwareInstrument, identity: "target"),
-            relocationTrack(1, "GM Device 1", .externalMIDI, identity: "gm"),
-        ],
-    ])
-    let regionReads = SequentialRegionReadBox([
-        .success([]),
-        .success([gmRegion]),
-        .success([gmRegion]),
-    ])
-
-    let result = await TrackDispatcher.handleRecordSequenceSMF(
-        params: [
-            "notes": minimalNoteSpec(),
-            "target_track": .int(0),
-            "target_expected_name": .string("Deluxe Classic"),
-        ],
-        router: router,
-        cache: cache,
-        trackHeaderCount: { trackCounts.next() },
-        trackNameAt: relocationTrackName,
-        relocationTrackInventory: { inventories.next() },
-        readRegions: { regionReads.next() },
-        settleReadback: {}
-    )
-
-    #expect(try #require(result.isError))
-    let object = recordSequenceJSONObject(result)
-    #expect(object["error"] as? String == "select_failed")
-    #expect(object["failure_stage"] as? String == "relocation_select_source")
-    #expect(!(try #require(object["verified"] as? Bool)))
-    #expect(try #require(object["write_attempted"] as? Bool))
-    #expect(try #require(object["terminal"] as? Bool))
-    #expect(object["terminal_scope"] as? String == "mcp_request_only")
-    #expect(!(try #require(object["human_intervention_required"] as? Bool)))
-    #expect(object["human_intervention_requests"] as? Int == 0)
-    #expect(object["human_dependent_transitions"] as? Int == 0)
-    #expect(await ax.importCalls == 1)
-    #expect((await ax.operations).filter { $0 == "track.select" }.count == 1)
+    #expect(await ax.operations.filter { $0 == "track.select" }.count == 1)
+    // Before: Copy, a second track selection, the playhead at bar 1, and Paste, all through the clipboard.
+    #expect(await ax.moveParams == ["from_track": "1", "region": "MIDI Region", "to_track": "0", "to_track_name": "Deluxe Classic"])
+    let sent = await ax.operations
+    #expect(!sent.contains("edit.copy"))
+    #expect(!sent.contains("edit.paste"))
     #expect(await keys.operations.isEmpty)
 }
 
-@Test func testRecordSequenceRelocationRefusesChangedSourceSelectionAtCopyBoundary() async throws {
+@Test func testRecordSequenceRelocationRefusesUnreadablePhysicalShapeBeforeTheMove() async throws {
     let cache = StateCache()
     await cache.updateDocumentState(true)
-    let (router, ax, keys) = try await relocationRouter()
-
-    let gmRegion = makeRegion(name: "MIDI Region", trackIndex: 1, startBar: 1, endBar: 2)
-    let pasted = makeRegion(name: "MIDI Region", trackIndex: 0, startBar: 1, endBar: 2)
-    let trackCounts = SequentialIntBox([1, 2])
-    let inventories = SequentialRelocationInventoryBox([
-        [relocationTrack(0, "Deluxe Classic", .softwareInstrument, identity: "target")],
-        [relocationTrack(0, "Deluxe Classic", .softwareInstrument, identity: "target")],
-        [
-            relocationTrack(0, "Deluxe Classic", .softwareInstrument, identity: "target"),
-            relocationTrack(1, "GM Device 1", .externalMIDI, identity: "gm"),
-        ],
-        [
-            relocationTrack(0, "Deluxe Classic", .softwareInstrument, identity: "target", selected: true),
-            relocationTrack(1, "GM Device 1", .externalMIDI, identity: "gm", selected: true),
-        ],
-    ])
-    let regionReads = SequentialRegionReadBox([
-        .success([]),
-        .success([gmRegion]),
-        .success([gmRegion]),
-        .success([gmRegion, pasted]),
-    ])
-
-    let result = await TrackDispatcher.handleRecordSequenceSMF(
-        params: [
-            "notes": minimalNoteSpec(),
-            "target_track": .int(0),
-            "target_expected_name": .string("Deluxe Classic"),
-        ],
-        router: router,
-        cache: cache,
-        trackHeaderCount: { trackCounts.next() },
-        trackNameAt: relocationTrackName,
-        relocationTrackInventory: { inventories.next() },
-        readRegions: { regionReads.next() },
-        settleReadback: {}
-    )
-
-    #expect(try #require(result.isError))
-    let object = recordSequenceJSONObject(result)
-    #expect(object["error"] as? String == "source_changed")
-    #expect(object["failure_stage"] as? String == "relocation_copy_boundary")
-    #expect((await ax.operations).filter { $0 == "track.select" }.count == 1)
-    #expect(await keys.operations.isEmpty)
-}
-
-@Test func testRecordSequenceRelocationRefusesUnreadablePhysicalShapeBeforeCopy() async throws {
-    let cache = StateCache()
-    await cache.updateDocumentState(true)
-    let (router, ax, keys) = try await relocationRouter()
+    let (router, ax, _) = try await relocationRouter()
     let fixture = PhysicalRelocationFixture()
     let initial = fixture.inventory(includeGM: false)
     let initialBinding = try #require(initial.first?.physicalBinding)
     #expect(initialBinding.matches(initialBinding))
     #expect(initialBinding.currentIndex() == 0)
-    let inventories = PhysicalRelocationCopyBoundaryBox(fixture)
+    let inventories = PhysicalRelocationUnreadableShapeBox(fixture)
     let gmRegion = makeRegion(name: "MIDI Region", trackIndex: 1, startBar: 1, endBar: 2)
     let regionReads = SequentialRegionReadBox([
         .success([]),
         .success([gmRegion]),
-        .success([gmRegion]),
-    ])
-
-    let result = await TrackDispatcher.handleRecordSequenceSMF(
-        params: [
-            "notes": minimalNoteSpec(),
-            "target_track": .int(0),
-            "target_expected_name": .string("Deluxe Classic"),
-        ],
-        router: router,
-        cache: cache,
-        trackHeaderCount: { 1 },
-        trackNameAt: relocationTrackName,
-        relocationTrackInventory: { inventories.next() },
-        readRegions: { regionReads.next() },
-        settleReadback: {}
-    )
-
-    #expect(try #require(result.isError))
-    let object = recordSequenceJSONObject(result)
-    #expect(object["error"] as? String == "source_changed")
-    #expect(object["failure_stage"] as? String == "relocation_copy_boundary")
-    #expect(await ax.importCalls == 1)
-    #expect((await ax.operations).filter { $0 == "track.select" }.count == 1)
-    #expect(!(await keys.operations).contains("edit.copy"))
-    #expect(!(await keys.operations).contains("edit.paste"))
-    #expect(fixture.builder.setCalls.isEmpty && fixture.builder.actionCalls.isEmpty)
-}
-
-@Test func testRecordSequenceRelocationRefusesRecycledPhysicalCarrierBeforePaste() async throws {
-    let cache = StateCache()
-    await cache.updateDocumentState(true)
-    let (router, ax, keys) = try await relocationRouter()
-    let fixture = PhysicalRelocationFixture()
-    let inventories = PhysicalRelocationPasteBoundaryBox(fixture)
-    let gmRegion = makeRegion(name: "MIDI Region", trackIndex: 1, startBar: 1, endBar: 2)
-    let pasted = makeRegion(name: "MIDI Region", trackIndex: 0, startBar: 1, endBar: 2)
-    let regionReads = SequentialRegionReadBox([
-        .success([]),
-        .success([gmRegion]),
-        .success([gmRegion]),
-        .success([gmRegion, pasted]),
     ])
 
     let result = await TrackDispatcher.handleRecordSequenceSMF(
@@ -1756,14 +1627,53 @@ func testRecordSequenceRelocatesToAnUnknownHeaderTargetOnInspectorStripEvidence(
     #expect(try #require(result.isError))
     let object = recordSequenceJSONObject(result)
     #expect(object["error"] as? String == "target_changed")
-    #expect(object["failure_stage"] as? String == "relocation_paste_boundary")
+    #expect(object["failure_stage"] as? String == "relocation_move_boundary")
     #expect(await ax.importCalls == 1)
-    #expect((await ax.operations).filter { $0 == "track.select" }.count == 2)
-    #expect(await keys.operations == ["edit.copy"])
-    #expect(fixture.builder.setCalls.isEmpty && fixture.builder.actionCalls.isEmpty)
+    #expect((await ax.operations).filter { $0 == "track.select" }.count == 1)
+    #expect(!(await ax.operations).contains("edit.move_to_focused_track"))
+    #expect(fixture.builder.setCalls.isEmpty)
+    #expect(fixture.builder.actionCalls.isEmpty)
 }
 
-@Test func testRecordSequenceRelocationRefusesUnverifiedTargetSelectionBeforePaste() async throws {
+@Test func testRecordSequenceRelocationRefusesRecycledPhysicalCarrierBeforeTheMove() async throws {
+    let cache = StateCache()
+    await cache.updateDocumentState(true)
+    let (router, ax, _) = try await relocationRouter()
+    let fixture = PhysicalRelocationFixture()
+    let inventories = PhysicalRelocationRecycledCarrierBox(fixture)
+    let gmRegion = makeRegion(name: "MIDI Region", trackIndex: 1, startBar: 1, endBar: 2)
+    let regionReads = SequentialRegionReadBox([
+        .success([]),
+        .success([gmRegion]),
+    ])
+
+    let result = await TrackDispatcher.handleRecordSequenceSMF(
+        params: [
+            "notes": minimalNoteSpec(),
+            "target_track": .int(0),
+            "target_expected_name": .string("Deluxe Classic"),
+        ],
+        router: router,
+        cache: cache,
+        trackHeaderCount: { 1 },
+        trackNameAt: relocationTrackName,
+        relocationTrackInventory: { inventories.next() },
+        readRegions: { regionReads.next() },
+        settleReadback: {}
+    )
+
+    #expect(try #require(result.isError))
+    let object = recordSequenceJSONObject(result)
+    #expect(object["error"] as? String == "target_changed")
+    #expect(object["failure_stage"] as? String == "relocation_move_boundary")
+    #expect(await ax.importCalls == 1)
+    #expect((await ax.operations).filter { $0 == "track.select" }.count == 1)
+    #expect(!(await ax.operations).contains("edit.move_to_focused_track"))
+    #expect(fixture.builder.setCalls.isEmpty)
+    #expect(fixture.builder.actionCalls.isEmpty)
+}
+
+@Test func testRecordSequenceRelocationRefusesUnverifiedTargetSelectionBeforeTheMove() async throws {
     let cache = StateCache()
     await cache.updateDocumentState(true)
     let ax = RecordingMockChannel(
@@ -1771,7 +1681,6 @@ func testRecordSequenceRelocatesToAnUnknownHeaderTargetOnInspectorStripEvidence(
         importResult: .success(gmDowngradeEnvelope()),
         transportReadbacks: [try recordSequencePosition("1.1.1.1")],
         trackSelectResults: [
-            .success(HonestContract.encodeStateA()),
             .success(HonestContract.encodeStateB(reason: .readbackMismatch)),
         ]
     )
@@ -1781,7 +1690,6 @@ func testRecordSequenceRelocatesToAnUnknownHeaderTargetOnInspectorStripEvidence(
     await router.register(keys)
 
     let gmRegion = makeRegion(name: "MIDI Region", trackIndex: 1, startBar: 1, endBar: 2)
-    let pasted = makeRegion(name: "MIDI Region", trackIndex: 0, startBar: 1, endBar: 2)
     let trackCounts = SequentialIntBox([1, 2])
     let inventories = SequentialRelocationInventoryBox([
         [relocationTrack(0, "Deluxe Classic", .softwareInstrument, identity: "target")],
@@ -1790,16 +1698,10 @@ func testRecordSequenceRelocatesToAnUnknownHeaderTargetOnInspectorStripEvidence(
             relocationTrack(0, "Deluxe Classic", .softwareInstrument, identity: "target"),
             relocationTrack(1, "GM Device 1", .externalMIDI, identity: "gm"),
         ],
-        [
-            relocationTrack(0, "Deluxe Classic", .softwareInstrument, identity: "target", selected: false),
-            relocationTrack(1, "GM Device 1", .externalMIDI, identity: "gm", selected: true),
-        ],
     ])
     let regionReads = SequentialRegionReadBox([
         .success([]),
         .success([gmRegion]),
-        .success([gmRegion]),
-        .success([gmRegion, pasted]),
     ])
 
     let result = await TrackDispatcher.handleRecordSequenceSMF(
@@ -1821,130 +1723,17 @@ func testRecordSequenceRelocatesToAnUnknownHeaderTargetOnInspectorStripEvidence(
     let object = recordSequenceJSONObject(result)
     #expect(object["error"] as? String == "select_failed")
     #expect(object["failure_stage"] as? String == "relocation_select_target")
-    #expect((await ax.operations).filter { $0 == "track.select" }.count == 2)
-    #expect(await keys.operations == ["edit.copy"])
+    #expect((await ax.operations).filter { $0 == "track.select" }.count == 1)
+    #expect(!(await ax.operations).contains("edit.move_to_focused_track"))
 }
 
-@Test func testRecordSequenceRelocationRejectsExtraPasteDelta() async throws {
+@Test(arguments: [true, false])
+func testRecordSequenceRelocationReportsAMoveThatIsNotProved(_ sent: Bool) async throws {
     let cache = StateCache()
     await cache.updateDocumentState(true)
-    let (router, _, keys) = try await relocationRouter()
-
-    let gmRegion = makeRegion(name: "MIDI Region", trackIndex: 1, startBar: 1, endBar: 2)
-    let pasted = makeRegion(name: "MIDI Region", trackIndex: 0, startBar: 1, endBar: 2)
-    let spill = makeRegion(name: "Clipboard Spill", trackIndex: 1, startBar: 1, endBar: 2)
-    let trackCounts = SequentialIntBox([1, 2])
-    let inventories = SequentialRelocationInventoryBox([
-        [relocationTrack(0, "Deluxe Classic", .softwareInstrument, identity: "target")],
-        [relocationTrack(0, "Deluxe Classic", .softwareInstrument, identity: "target")],
-        [
-            relocationTrack(0, "Deluxe Classic", .softwareInstrument, identity: "target"),
-            relocationTrack(1, "GM Device 1", .externalMIDI, identity: "gm"),
-        ],
-        [
-            relocationTrack(0, "Deluxe Classic", .softwareInstrument, identity: "target", selected: false),
-            relocationTrack(1, "GM Device 1", .externalMIDI, identity: "gm", selected: true),
-        ],
-        [
-            relocationTrack(0, "Deluxe Classic", .softwareInstrument, identity: "target", selected: true),
-            relocationTrack(1, "GM Device 1", .externalMIDI, identity: "gm", selected: false),
-        ],
-    ])
-    let regionReads = SequentialRegionReadBox([
-        .success([]),
-        .success([gmRegion]),
-        .success([gmRegion]),
-        .success([gmRegion, pasted, spill]),
-    ])
-
-    let result = await TrackDispatcher.handleRecordSequenceSMF(
-        params: [
-            "notes": minimalNoteSpec(),
-            "target_track": .int(0),
-            "target_expected_name": .string("Deluxe Classic"),
-        ],
-        router: router,
-        cache: cache,
-        trackHeaderCount: { trackCounts.next() },
-        trackNameAt: relocationTrackName,
-        relocationTrackInventory: { inventories.next() },
-        readRegions: { regionReads.next() },
-        settleReadback: {}
-    )
-
-    #expect(try #require(result.isError))
-    let object = recordSequenceJSONObject(result)
-    #expect(object["error"] as? String == "paste_unverified")
-    #expect(object["failure_stage"] as? String == "relocation_verify")
-    #expect(try #require(object["terminal"] as? Bool))
-    #expect(!(try #require(object["human_intervention_required"] as? Bool)))
-    #expect(!(try #require(object["safe_to_retry"] as? Bool)))
-    #expect(try #require(object["automatic_precondition_attempts_exhausted"] as? Bool))
-    let hint = try #require(object["hint"] as? String)
-    #expect(!hint.localizedCaseInsensitiveContains("check all selected tracks"))
-    #expect(!hint.localizedCaseInsensitiveContains("retry"))
-    #expect(await keys.operations == ["edit.copy", "edit.paste"])
-}
-
-@Test func testRecordSequenceRelocationRejectsExtraPasteDeltaAfterExpectedRegionAppears() async throws {
-    let cache = StateCache()
-    await cache.updateDocumentState(true)
-    let (router, _, keys) = try await relocationRouter()
-
-    let gmRegion = makeRegion(name: "MIDI Region", trackIndex: 1, startBar: 1, endBar: 2)
-    let pasted = makeRegion(name: "MIDI Region", trackIndex: 0, startBar: 1, endBar: 2)
-    let spill = makeRegion(name: "Clipboard Spill", trackIndex: 1, startBar: 1, endBar: 2)
-    let trackCounts = SequentialIntBox([1, 2])
-    let inventories = SequentialRelocationInventoryBox([
-        [relocationTrack(0, "Deluxe Classic", .softwareInstrument, identity: "target")],
-        [relocationTrack(0, "Deluxe Classic", .softwareInstrument, identity: "target")],
-        [
-            relocationTrack(0, "Deluxe Classic", .softwareInstrument, identity: "target"),
-            relocationTrack(1, "GM Device 1", .externalMIDI, identity: "gm"),
-        ],
-        [
-            relocationTrack(0, "Deluxe Classic", .softwareInstrument, identity: "target", selected: false),
-            relocationTrack(1, "GM Device 1", .externalMIDI, identity: "gm", selected: true),
-        ],
-        [
-            relocationTrack(0, "Deluxe Classic", .softwareInstrument, identity: "target", selected: true),
-            relocationTrack(1, "GM Device 1", .externalMIDI, identity: "gm", selected: false),
-        ],
-    ])
-    let regionReads = SequentialRegionReadBox([
-        .success([]),
-        .success([gmRegion]),
-        .success([gmRegion]),
-        .success([gmRegion, pasted]),
-        .success([gmRegion, pasted, spill]),
-    ])
-
-    let result = await TrackDispatcher.handleRecordSequenceSMF(
-        params: [
-            "notes": minimalNoteSpec(),
-            "target_track": .int(0),
-            "target_expected_name": .string("Deluxe Classic"),
-        ],
-        router: router,
-        cache: cache,
-        trackHeaderCount: { trackCounts.next() },
-        trackNameAt: relocationTrackName,
-        relocationTrackInventory: { inventories.next() },
-        readRegions: { regionReads.next() },
-        settleReadback: {}
-    )
-
-    #expect(try #require(result.isError))
-    let object = recordSequenceJSONObject(result)
-    #expect(object["error"] as? String == "paste_unverified")
-    #expect(object["failure_stage"] as? String == "relocation_verify")
-    #expect(await keys.operations == ["edit.copy", "edit.paste"])
-}
-
-@Test func testRecordSequenceRelocationRefusesIncompletePrePasteRegionCensus() async throws {
-    let cache = StateCache()
-    await cache.updateDocumentState(true)
-    let (router, _, keys) = try await relocationRouter()
+    let (router, ax, keys) = try await relocationRouter(moveResult: sent
+        ? .success(HonestContract.encodeStateB(reason: .readbackMismatch))
+        : .error(HonestContract.encodeStateC(error: .selectionNotExclusive, hint: "nothing sent")))
 
     let gmRegion = makeRegion(name: "MIDI Region", trackIndex: 1, startBar: 1, endBar: 2)
     let trackCounts = SequentialIntBox([1, 2])
@@ -1954,106 +1743,6 @@ func testRecordSequenceRelocatesToAnUnknownHeaderTargetOnInspectorStripEvidence(
         [
             relocationTrack(0, "Deluxe Classic", .softwareInstrument, identity: "target"),
             relocationTrack(1, "GM Device 1", .externalMIDI, identity: "gm"),
-        ],
-    ])
-    let regionReads = SequentialRegionReadBox([
-        .success([]),
-        .success([gmRegion]),
-        .success([gmRegion], complete: false),
-    ])
-
-    let result = await TrackDispatcher.handleRecordSequenceSMF(
-        params: [
-            "notes": minimalNoteSpec(),
-            "target_track": .int(0),
-            "target_expected_name": .string("Deluxe Classic"),
-        ],
-        router: router,
-        cache: cache,
-        trackHeaderCount: { trackCounts.next() },
-        trackNameAt: relocationTrackName,
-        relocationTrackInventory: { inventories.next() },
-        readRegions: { regionReads.next() },
-        settleReadback: {}
-    )
-
-    #expect(try #require(result.isError))
-    let object = recordSequenceJSONObject(result)
-    #expect(object["error"] as? String == "unreadable_readback")
-    #expect(object["failure_stage"] as? String == "relocation_source")
-    #expect(await keys.operations.isEmpty)
-}
-
-@Test func testRecordSequenceRelocationRefusesIncompletePostPasteRegionCensus() async throws {
-    let cache = StateCache()
-    await cache.updateDocumentState(true)
-    let (router, _, keys) = try await relocationRouter()
-
-    let gmRegion = makeRegion(name: "MIDI Region", trackIndex: 1, startBar: 1, endBar: 2)
-    let pasted = makeRegion(name: "MIDI Region", trackIndex: 0, startBar: 1, endBar: 2)
-    let trackCounts = SequentialIntBox([1, 2])
-    let inventories = SequentialRelocationInventoryBox([
-        [relocationTrack(0, "Deluxe Classic", .softwareInstrument, identity: "target")],
-        [relocationTrack(0, "Deluxe Classic", .softwareInstrument, identity: "target")],
-        [
-            relocationTrack(0, "Deluxe Classic", .softwareInstrument, identity: "target"),
-            relocationTrack(1, "GM Device 1", .externalMIDI, identity: "gm"),
-        ],
-        [
-            relocationTrack(0, "Deluxe Classic", .softwareInstrument, identity: "target", selected: false),
-            relocationTrack(1, "GM Device 1", .externalMIDI, identity: "gm", selected: true),
-        ],
-        [
-            relocationTrack(0, "Deluxe Classic", .softwareInstrument, identity: "target", selected: true),
-            relocationTrack(1, "GM Device 1", .externalMIDI, identity: "gm", selected: false),
-        ],
-    ])
-    let regionReads = SequentialRegionReadBox([
-        .success([]),
-        .success([gmRegion]),
-        .success([gmRegion]),
-        .success([gmRegion, pasted], complete: false),
-    ])
-
-    let result = await TrackDispatcher.handleRecordSequenceSMF(
-        params: [
-            "notes": minimalNoteSpec(),
-            "target_track": .int(0),
-            "target_expected_name": .string("Deluxe Classic"),
-        ],
-        router: router,
-        cache: cache,
-        trackHeaderCount: { trackCounts.next() },
-        trackNameAt: relocationTrackName,
-        relocationTrackInventory: { inventories.next() },
-        readRegions: { regionReads.next() },
-        settleReadback: {}
-    )
-
-    #expect(try #require(result.isError))
-    let object = recordSequenceJSONObject(result)
-    #expect(object["error"] as? String == "paste_unverified")
-    #expect(object["failure_stage"] as? String == "relocation_verify")
-    #expect(await keys.operations == ["edit.copy", "edit.paste"])
-}
-
-@Test func testRecordSequenceRelocationFailsClosedWhenPasteDoesNotAppear() async throws {
-    let cache = StateCache()
-    await cache.updateDocumentState(true)
-    let (router, _, keys) = try await relocationRouter()
-
-    let gmRegion = makeRegion(name: "MIDI Region", trackIndex: 1, startBar: 1, endBar: 2)
-    let trackCounts = SequentialIntBox([1, 2])
-    let inventories = SequentialRelocationInventoryBox([
-        [relocationTrack(0, "Deluxe Classic", .softwareInstrument, identity: "target")],
-        [relocationTrack(0, "Deluxe Classic", .softwareInstrument, identity: "target")],
-        [
-            relocationTrack(0, "Deluxe Classic", .softwareInstrument, identity: "target"),
-            relocationTrack(1, "GM Device 1", .externalMIDI, identity: "gm"),
-        ],
-        [
-            relocationTrack(0, "Deluxe Classic", .softwareInstrument, identity: "target", selected: false),
-            relocationTrack(1, "GM Device 1", .externalMIDI, identity: "gm", selected: true),
         ],
         [
             relocationTrack(0, "Deluxe Classic", .softwareInstrument, identity: "target", selected: true),
@@ -2079,19 +1768,21 @@ func testRecordSequenceRelocatesToAnUnknownHeaderTargetOnInspectorStripEvidence(
 
     #expect(try #require(result.isError))
     let object = recordSequenceJSONObject(result)
-    #expect(object["error"] as? String == "paste_unverified")
+    #expect(object["error"] as? String == (sent ? "move_unverified" : "move_failed"))
+    #expect(!(try #require(object["safe_to_retry"] as? Bool)))
     #expect(!(try #require(object["verified"] as? Bool)))
     let hint = try #require(object["hint"] as? String)
-    #expect(hint.contains("still on GM Device lane 1"))
+    #expect(hint.contains("still on track 1") == !sent)
     #expect(object["recorded_to_track"] == nil)
-    #expect(!(await keys.operations).contains("edit.cut"))
+    #expect(await ax.operations.filter { $0 == "edit.move_to_focused_track" }.count == 1)
+    #expect(await keys.operations.isEmpty)
 }
 
 @Test(arguments: ["replaced", "reordered", "type_changed", "selection_changed"])
-func testRecordSequenceRelocationRenewsExactTargetImmediatelyBeforePaste(_ mode: String) async throws {
+func testRecordSequenceRelocationRenewsExactTargetImmediatelyBeforeTheMove(_ mode: String) async throws {
     let cache = StateCache()
     await cache.updateDocumentState(true)
-    let (router, _, keys) = try await relocationRouter()
+    let (router, ax, _) = try await relocationRouter()
 
     let baseline = [
         relocationTrack(0, "Deluxe Classic", .softwareInstrument, identity: "target"),
@@ -2122,17 +1813,11 @@ func testRecordSequenceRelocationRenewsExactTargetImmediatelyBeforePaste(_ mode:
             imported[1], imported[2],
         ]
     }
-    let sourceSelected = imported.enumerated().map { index, observation in
-        relocationTrack(
-            index, observation.name, observation.type, identity: observation.testIdentity,
-            selected: index == 2
-        )
-    }
     let inventories = SequentialRelocationInventoryBox([
-        baseline, baseline, imported, sourceSelected, changed,
+        baseline, baseline, imported, changed,
     ])
     let gmRegion = makeRegion(name: "MIDI Region", trackIndex: 2, startBar: 1, endBar: 2)
-    let regionReads = SequentialRegionReadBox([.success([]), .success([gmRegion]), .success([gmRegion])])
+    let regionReads = SequentialRegionReadBox([.success([]), .success([gmRegion])])
 
     let result = await TrackDispatcher.handleRecordSequenceSMF(
         params: [
@@ -2152,7 +1837,6 @@ func testRecordSequenceRelocationRenewsExactTargetImmediatelyBeforePaste(_ mode:
     #expect(try #require(result.isError))
     let object = recordSequenceJSONObject(result)
     #expect(object["error"] as? String == "target_changed")
-    #expect(object["failure_stage"] as? String == "relocation_paste_boundary")
-    #expect(!(await keys.operations).contains("edit.paste"))
-    #expect(!(await keys.operations).contains("edit.cut"))
+    #expect(object["failure_stage"] as? String == "relocation_move_boundary")
+    #expect(!(await ax.operations).contains("edit.move_to_focused_track"))
 }

@@ -313,7 +313,7 @@ private func waitUntil(
     let keyCmd = MockChannel(id: .midiKeyCommands)
     await router.register(keyCmd)
 
-    let result = await router.route(operation: "edit.undo")
+    let result = await router.route(operation: "edit.bounce_in_place")
     #expect(result.isSuccess)
 
     let ops = await keyCmd.executedOps
@@ -327,7 +327,7 @@ private func waitUntil(
     await router.register(keyCmd)
     await router.register(cgEvent)
 
-    let result = await router.route(operation: "edit.undo")
+    let result = await router.route(operation: "edit.bounce_in_place")
     #expect(result.isSuccess)
 
     let keyCmdOps = await keyCmd.executedOps
@@ -630,7 +630,7 @@ private func decodeRouterJSON(_ text: String) -> [String: Any] {
     await router.register(keyCmd)
     await router.register(cgEvent)
 
-    let result = await router.route(operation: "edit.undo")
+    let result = await router.route(operation: "edit.bounce_in_place")
     #expect(result.isSuccess)
 
     let keyCmdOps = await keyCmd.executedOps

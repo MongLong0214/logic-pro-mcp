@@ -108,6 +108,14 @@ extension AccessibilityChannel {
             coversWholeArrangement && !layoutTraversalIncomplete && layoutItemsWithUnreadableHelp == 0
         }
 
+        /// Every header, region and help text in the tree read, wherever the window is scrolled, and no
+        /// folded stack hides tracks. Measured on Logic 13.0: with 2 of 24 headers in the window, all 24 and
+        /// all 21 regions were in the tree with their selection. For reads made with `keepingOutOfView`.
+        var readsWholeTree: Bool {
+            trackHeaderCount > 0 && trackHeadersWithStackVisibilityGaps == 0
+                && !layoutTraversalIncomplete && layoutItemsWithUnreadableHelp == 0
+        }
+
         /// Conditional coverage of the observed arrangement: every exposed header was in view,
         /// its stack visibility was readable/noncollapsed, and no found region was dropped.
         /// These local checks still do not establish hidden-track or virtualized-population coverage.
@@ -287,11 +295,24 @@ extension AccessibilityChannel {
         runtime: AXLogicProElements.Runtime = .production,
         requiringCompleteTraversal: Bool = false,
         requiringWholePage: Bool = false,
+        keepingOutOfView: Bool = false,
         in boundWindow: AXUIElement? = nil
     ) -> Result<RegionEnumerationResult, RegionEnumerationError> {
         guard let window = boundWindow ?? AXLogicProElements.mainWindow(runtime: runtime) else {
             return .failure(RegionEnumerationError("Cannot locate Logic Pro main window"))
         }
+        return trackContent(in: window, runtime: runtime).flatMap {
+            enumerateRegionItems(
+                in: window, content: $0, requiringCompleteTraversal: requiringCompleteTraversal,
+                requiringWholePage: requiringWholePage, keepingOutOfView: keepingOutOfView, runtime: runtime
+            )
+        }
+    }
+
+    /// The Tracks area's own content group, the parent of every region element.
+    static func trackContent(
+        in window: AXUIElement, runtime: AXLogicProElements.Runtime
+    ) -> Result<AXUIElement, RegionEnumerationError> {
         let candidates = AXHelpers.findAllDescendants(
             of: window, role: kAXGroupRole, maxDepth: 14, runtime: runtime.ax
         )
@@ -321,17 +342,14 @@ extension AccessibilityChannel {
                 "Track Content group not found (scanned \(candidates.count) AXGroups; landmarks: \(detailed)). Recovery hint: ensure the Tracks arrange area is visible and not replaced by a modal, editor, or plugin window."
             ))
         }
-
-        return enumerateRegionItems(
-            in: window, content: content, requiringCompleteTraversal: requiringCompleteTraversal,
-            requiringWholePage: requiringWholePage, runtime: runtime
-        )
+        return .success(content)
     }
 
     /// An owner-bound observation must enumerate the exact workspace its uniqueness check retained.
     static func enumerateRegionItems(
         in window: AXUIElement, content: AXUIElement, requiringCompleteTraversal: Bool,
-        requiringWholePage: Bool = false, eventRows: EventListReadbackCollector.CensusRows? = nil,
+        requiringWholePage: Bool = false, keepingOutOfView: Bool = false,
+        eventRows: EventListReadbackCollector.CensusRows? = nil,
         runtime: AXLogicProElements.Runtime
     ) -> Result<RegionEnumerationResult, RegionEnumerationError> {
         // #1728 review: a population claim reads the rail with the status-preserving reader bound
@@ -403,7 +421,7 @@ extension AccessibilityChannel {
             let help = (try? helpRead.get()) ?? ""
             let isRegion = AXLocalePolicy.regionHelpKeyword.containsAny(in: help)
             guard isRegion else { nonRegionCount += 1; continue }
-            guard isVisibleArrangeRegion(item, within: window, runtime: runtime.ax) else {
+            guard keepingOutOfView || isVisibleArrangeRegion(item, within: window, runtime: runtime.ax) else {
                 regionItemsOutsideViewport += 1
                 continue
             }

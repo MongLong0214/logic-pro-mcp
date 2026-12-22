@@ -458,12 +458,16 @@ private func makeDeleteTrackFixture(
     builder.setAttribute(trackList, kAXIdentifierAttribute as String, "Track Headers")
     builder.setChildren(trackList, [trackHeader])
     builder.setAttribute(trackHeader, kAXRoleAttribute as String, kAXLayoutItemRole as String)
+    builder.setAttribute(trackHeader, kAXTitleAttribute as String, "Audio 1")
+    builder.setAttribute(trackHeader, kAXSelectedAttribute as String, true)
     builder.setChildren(menuBar, [trackMenu])
     builder.setAttribute(trackMenu, kAXTitleAttribute as String, menuTitle)
     builder.setAttribute(trackMenu, kAXSelectedAttribute as String, false)
     builder.setChildren(trackMenu, itemElements)
+    builder.setMenuRoles(bar: menuBar, menu: trackMenu, items: itemElements)
     for (element, title) in zip(itemElements, itemTitles) {
         builder.setAttribute(element, kAXTitleAttribute as String, title)
+        builder.setAttribute(element, kAXEnabledAttribute as String, true)
     }
 
     let titlesByID = Dictionary(uniqueKeysWithValues: zip(itemElements, itemTitles).map {
@@ -3301,12 +3305,12 @@ private func makeTempoSliderFixture(
         itemTitles: ["Delete Unused Tracks", "Delete Track"]
     )
 
-    let result = await AccessibilityChannel.defaultDeleteTrack(runtime: fixture.runtime)
+    let result = await AccessibilityChannel.defaultDeleteTrack(index: 0, name: "Audio 1", runtime: fixture.runtime)
 
     try #require(result.isSuccess, "English-only Track menu must resolve Delete Track, got: \(result.message)")
     let object = decodeAccessibilityJSON(result.message)
     #expect((object["verified"] as? Bool)!)
-    #expect(object["menu_clicked"] as? String == "Delete Track")
+    #expect(object["track_name"] as? String == "Audio 1")
     #expect(fixture.session.pressedTitles == ["Delete Track"])
 }
 
@@ -3316,12 +3320,12 @@ private func makeTempoSliderFixture(
         itemTitles: ["트랙 삭제"]
     )
 
-    let result = await AccessibilityChannel.defaultDeleteTrack(runtime: fixture.runtime)
+    let result = await AccessibilityChannel.defaultDeleteTrack(index: 0, name: "Audio 1", runtime: fixture.runtime)
 
     try #require(result.isSuccess, "Korean-only 트랙 menu must resolve 트랙 삭제, got: \(result.message)")
     let object = decodeAccessibilityJSON(result.message)
     #expect((object["verified"] as? Bool)!)
-    #expect(object["menu_clicked"] as? String == "트랙 삭제")
+    #expect(object["track_name"] as? String == "Audio 1")
     #expect(fixture.session.pressedTitles == ["트랙 삭제"])
 }
 
@@ -3331,7 +3335,7 @@ private func makeTempoSliderFixture(
         itemTitles: ["Delete Unused Tracks"]
     )
 
-    let result = await AccessibilityChannel.defaultDeleteTrack(runtime: fixture.runtime)
+    let result = await AccessibilityChannel.defaultDeleteTrack(index: 0, name: "Audio 1", runtime: fixture.runtime)
 
     #expect(!result.isSuccess)
     let object = decodeAccessibilityJSON(result.message)
@@ -3341,7 +3345,7 @@ private func makeTempoSliderFixture(
     // so the hint says WHICH leaf was looked for without claiming that pair is the whole search.
     #expect(
         object["hint"] as? String ==
-            "Track > Delete Track menu item not found / not pressable"
+            "track.delete sent nothing: Track > Delete Track was not found"
     )
     #expect(fixture.session.pressedTitles.isEmpty)
 }
