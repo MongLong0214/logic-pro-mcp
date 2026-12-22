@@ -432,107 +432,457 @@ import Testing
         #expect(CFEqual(found, builder.element(5)))
     }
 
-    /// Logic 13's marker name editor, in which the edit control and the focus take a few reads to
-    /// settle. `neverFocuses` keeps the text area from ever taking the focus. `toggleAnswers` are AX's
-    /// answers to the first presses of the text-area toggle; `true` beside one means it worked anyway.
-    private func renameOnASlowEditor(
-        neverFocuses: Bool = false, toggleAnswers: [(status: AXError, worked: Bool)] = [],
-        toggleIsOnButUnreadFor unreadLooks: Int = 0
-    ) async -> (result: AccessibilityChannel.MarkerRenameWriteResult, name: String?, presses: Int, togglePresses: Int) {
-        final class Counts: @unchecked Sendable {
-            let lock = NSLock()
-            var focusWrites = 0
-            var editPresses = 0
-            var togglePresses = 0
-        }
-        let builder = FakeAXRuntimeBuilder(), counts = Counts()
-        let window = builder.element(1), toggle = builder.element(2), edit = builder.element(3), editor = builder.element(4)
-        for (element, role, description) in [(toggle, kAXCheckBoxRole as String, "마커 편집"),
-                                             (edit, kAXCheckBoxRole as String, "편집"),
-                                             (editor, kAXTextAreaRole as String, "")] {
-            builder.setAttribute(element, kAXRoleAttribute as String, role)
-            builder.setAttribute(element, kAXDescriptionAttribute as String, description)
-        }
-        builder.setAttribute(toggle, kAXValueAttribute as String, unreadLooks > 0 ? 1 : 0)
-        builder.setAttribute(edit, kAXValueAttribute as String, 0)
-        builder.setChildren(window, [toggle, edit, editor])
-        let late = FlakyRead(element: edit, attribute: kAXDescriptionAttribute as String, times: 4)
-        let unread = FlakyRead(element: toggle, attribute: kAXValueAttribute as String, times: unreadLooks)
-        let runtime = builder.makeLogicRuntime(
-            attributeValueHandler: {
-                late.fails($0, $1, counting: true) || unread.fails($0, $1, counting: true) ? .some(nil) : nil
-            },
-            setAttributeHandler: { element, attribute, value in
-                if CFEqual(element, editor), attribute == kAXFocusedAttribute as String {
-                    let writes = counts.lock.withLock { () -> Int in counts.focusWrites += 1; return counts.focusWrites }
-                    if writes >= 3, !neverFocuses { builder.setAttribute(editor, attribute, true) }
-                } else if CFEqual(element, editor), attribute == kAXValueAttribute as String {
-                    builder.setAttribute(editor, attribute, (value as? String) ?? "")
-                }
-                return true
-            },
-            performActionHandler: { _, _ in true },
-            performActionResultHandler: { element, _ in
-                if CFEqual(element, toggle) {
-                    let press = counts.lock.withLock { () -> Int in counts.togglePresses += 1; return counts.togglePresses }
-                    let answer = press <= toggleAnswers.count ? toggleAnswers[press - 1] : (.success, true)
-                    if answer.1 {
-                        let on = (builder.makeAXRuntime().attributeValue(toggle, kAXValueAttribute as String) as? NSNumber)?.boolValue == true
-                        builder.setAttribute(toggle, kAXValueAttribute as String, on ? 0 : 1)
-                    }
-                    if answer.0 != .success { return .failure(AXHelpers.AXStatusError(raw: answer.0.rawValue)) }
-                }
-                if CFEqual(element, edit) {
-                    let presses = counts.lock.withLock { () -> Int in counts.editPresses += 1; return counts.editPresses }
-                    builder.setAttribute(edit, kAXValueAttribute as String, presses % 2)
-                }
-                return .success(())
+    /// Logic 13's Marker List with its text editor. As measured on 13.0, the editor shows and takes the
+    /// text of the marker under the playhead, whatever row is selected; an automatic name is stored
+    /// as `마커 ##`; and the list shows the first paragraph.
+    private final class NamingScreen: @unchecked Sendable {
+        let builder = FakeAXRuntimeBuilder()
+        private let lock = NSRecursiveLock()
+        private let bars: [Int]
+        private let controlBar: FakeControlBar
+        private let app: AXUIElement, arrange: AXUIElement, list: AXUIElement, table: AXUIElement
+        private let toggle: AXUIElement, edit: AXUIElement, editor: AXUIElement
+        private var texts: [String]
+        private var head = (bar: 1, beat: 1, playing: false)
+        private var focusWrites = 0
+        private var togglePresses = 0
+        private var editPresses = 0
+        var focusesNeeded = 1
+        /// AX's answers to the first presses of the text-area toggle; `true` means it worked anyway.
+        var toggleAnswers: [(status: AXError, worked: Bool)] = []
+        var toggleIsOnButUnreadFor = 0
+        var editLabelUnreadFor = 0
+        /// How Logic answers the write of the text: accepted, or an error with one of three outcomes.
+        enum TextWrite: Sendable { case accepted, errorButWritten, errorNotWritten, errorThenTextUnread, errorThenAllUnread }
+        var textWrite = TextWrite.accepted
+        private var textUnreadable = false
+        /// Runs once the editor is open and focused, which is after the target was first proved.
+        var whenOpen: @Sendable (NamingScreen) -> Void = { _ in }
+
+        init(bars: [Int], texts: [String]) {
+            self.bars = bars
+            self.texts = texts
+            app = builder.element(1); arrange = builder.element(2); list = builder.element(3); table = builder.element(4)
+            toggle = builder.element(5); edit = builder.element(6); editor = builder.element(7)
+            controlBar = FakeControlBar(builder, base: 50)
+            builder.setAttribute(app, kAXMainWindowAttribute as String, arrange)
+            builder.setAttribute(app, kAXWindowsAttribute as String, [arrange, list])
+            for (window, title) in [(arrange, "P - 트랙"), (list, "P - 마커 목록")] {
+                builder.setAttribute(window, kAXRoleAttribute as String, kAXWindowRole as String)
+                builder.setAttribute(window, kAXTitleAttribute as String, title)
+                builder.setAttribute(window, kAXDocumentAttribute as String, "/P.logicx")
             }
-        )
-        let result = await AccessibilityChannel.renameSelectedMarker("Verse", in: window, runtime: runtime)
-        let name = builder.makeAXRuntime().attributeValue(editor, kAXValueAttribute as String) as? String
-        return (result, name, counts.lock.withLock { counts.editPresses }, counts.lock.withLock { counts.togglePresses })
+            let controls: [(AXUIElement, String, String)] = [
+                (table, kAXTableRole as String, ""), (toggle, kAXCheckBoxRole as String, "마커 편집"),
+                (edit, kAXCheckBoxRole as String, "편집"), (editor, kAXTextAreaRole as String, ""),
+            ]
+            for (element, role, name) in controls {
+                builder.setAttribute(element, kAXRoleAttribute as String, role)
+                builder.setAttribute(element, kAXDescriptionAttribute as String, name)
+                builder.setAttribute(element, kAXValueAttribute as String, 0)
+            }
+            var rows: [AXUIElement] = []
+            for index in bars.indices {
+                let row = builder.element(100 + index)
+                builder.setAttribute(row, kAXRoleAttribute as String, kAXRowRole as String)
+                var cells: [AXUIElement] = []
+                for column in 0..<3 {
+                    let cell = builder.element(1000 + index * 10 + column)
+                    builder.setAttribute(cell, kAXRoleAttribute as String, kAXCellRole as String)
+                    builder.setChildren(cell, [builder.element(5000 + index * 10 + column)])
+                    cells.append(cell)
+                }
+                builder.setChildren(row, cells)
+                rows.append(row)
+            }
+            builder.setAttribute(table, "AXRows", rows)
+            builder.setChildren(table, rows)
+            builder.setChildren(arrange, [controlBar.bar])
+            builder.setChildren(list, [table, toggle, edit, editor])
+            refresh()
+        }
+
+        private var underPlayhead: Int { bars.lastIndex { $0 <= head.bar } ?? 0 }
+
+        private func refresh() {
+            for index in bars.indices {
+                let name = texts[index].prefix { !$0.isNewline }.replacingOccurrences(of: "##", with: "\(index + 1)")
+                builder.setAttribute(
+                    builder.element(5001 + index * 10), kAXDescriptionAttribute as String, "\(bars[index]) 1 1 1 ")
+                builder.setAttribute(builder.element(5002 + index * 10), kAXDescriptionAttribute as String, name)
+            }
+            builder.setAttribute(editor, kAXValueAttribute as String, texts[underPlayhead])
+            controlBar.show(bar: head.bar, beat: head.beat, playing: head.playing)
+        }
+
+        func movePlayhead(bar: Int, beat: Int = 1, playing: Bool = false) {
+            lock.withLock { head = (bar, beat, playing); refresh() }
+        }
+
+        var stored: [String] { lock.withLock { texts } }
+        var togglePressCount: Int { lock.withLock { togglePresses } }
+        var editPressCount: Int { lock.withLock { editPresses } }
+        var editorIsOpen: Bool { isOn(edit) }
+        private func isOn(_ box: AXUIElement) -> Bool {
+            (builder.attributeValue(box, kAXValueAttribute as String) as? NSNumber)?.boolValue == true
+        }
+
+        private func press(_ element: AXUIElement) -> Result<Void, AXHelpers.AXStatusError> {
+            lock.withLock {
+                var answer: (status: AXError, worked: Bool) = (.success, true)
+                if CFEqual(element, toggle) {
+                    if togglePresses < toggleAnswers.count { answer = toggleAnswers[togglePresses] }
+                    togglePresses += 1
+                } else if CFEqual(element, edit) {
+                    editPresses += 1
+                } else { return .success(()) }
+                if answer.worked { builder.setAttribute(element, kAXValueAttribute as String, isOn(element) ? 0 : 1) }
+                return answer.status == .success
+                    ? .success(()) : .failure(AXHelpers.AXStatusError(raw: answer.status.rawValue))
+            }
+        }
+
+        func rename(_ index: Int = 0, to name: String = "Verse") async throws -> [String: Any] {
+            if toggleIsOnButUnreadFor > 0 { builder.setAttribute(toggle, kAXValueAttribute as String, 1) }
+            let late = FlakyRead(element: edit, attribute: kAXDescriptionAttribute as String, times: editLabelUnreadFor)
+            let unread = FlakyRead(element: toggle, attribute: kAXValueAttribute as String, times: toggleIsOnButUnreadFor)
+            let runtime = builder.makeLogicRuntime(
+                appElement: app,
+                attributeValueHandler: { [self] element, attribute in
+                    let unreadable = lock.withLock { textUnreadable ? textWrite : .accepted }
+                    if unreadable != .accepted, CFEqual(element, editor), attribute == kAXValueAttribute as String {
+                        return .some(nil)
+                    }
+                    if unreadable == .errorThenAllUnread, CFEqual(element, table), attribute == "AXRows" {
+                        return .some(nil)
+                    }
+                    return late.fails(element, attribute, counting: true)
+                        || unread.fails(element, attribute, counting: true) ? .some(nil) : nil
+                },
+                setAttributeHandler: { [self] element, attribute, value in
+                    guard CFEqual(element, editor) else { return true }
+                    if attribute == kAXFocusedAttribute as String {
+                        let focused = lock.withLock { () -> Bool in focusWrites += 1; return focusWrites >= focusesNeeded }
+                        if focused {
+                            builder.setAttribute(editor, attribute, true)
+                            whenOpen(self)
+                        }
+                    } else if attribute == kAXValueAttribute as String {
+                        let text = (value as? String) ?? ""
+                        return lock.withLock {
+                            if textWrite != .errorNotWritten { texts[underPlayhead] = text; refresh() }
+                            textUnreadable = textWrite == .errorThenTextUnread || textWrite == .errorThenAllUnread
+                            if textWrite == .errorThenAllUnread { builder.setChildren(table, []) }
+                            return textWrite == .accepted
+                        }
+                    }
+                    return true
+                },
+                performActionHandler: { [self] element, _ in
+                    if case .success = press(element) { return true }
+                    return false
+                },
+                performActionResultHandler: { [self] element, _ in press(element) }
+            )
+            let result = await AccessibilityChannel.defaultRenameMarker(
+                params: ["index": String(index), "name": name], runtime: runtime)
+            return try #require(try JSONSerialization.jsonObject(with: Data(result.message.utf8)) as? [String: Any])
+        }
     }
 
-    @Test func theNameIsWrittenWhenTheEditorTakesAMomentToSettle() async {
-        let outcome = await renameOnASlowEditor()
-        #expect(outcome.result == .attempted)
-        #expect(outcome.name == "Verse")
-        #expect(outcome.presses == 2, "one press opens the editor and one ends the editing")
+    private static let threeMarkers = ["마커 ##", "마커 ##", "Outro"]
+    private func threeMarkerScreen() -> NamingScreen { NamingScreen(bars: [1, 9, 17], texts: Self.threeMarkers) }
+
+    @Test func theNameIsWrittenWhenTheEditorTakesAMomentToSettle() async throws {
+        let screen = threeMarkerScreen()
+        screen.focusesNeeded = 3
+        screen.editLabelUnreadFor = 4
+        let body = try await screen.rename()
+        #expect(body["state"] as? String == "A")
+        #expect(screen.stored == ["Verse", "마커 ##", "Outro"])
+        #expect(screen.editPressCount == 2, "one press opens the editor and one ends the editing")
     }
 
     /// A checkbox that is on must not be pressed because its value did not read for a moment.
-    @Test func aCheckboxWhoseValueDoesNotReadIsNotPressed() async {
-        let outcome = await renameOnASlowEditor(toggleIsOnButUnreadFor: 2)
-        #expect(outcome.result == .attempted)
-        #expect(outcome.togglePresses == 0)
+    @Test func aCheckboxWhoseValueDoesNotReadIsNotPressed() async throws {
+        let screen = threeMarkerScreen()
+        screen.toggleIsOnButUnreadFor = 2
+        let body = try await screen.rename()
+        #expect(body["state"] as? String == "A")
+        #expect(screen.togglePressCount == 0)
     }
 
     /// The control found was replaced before the press reached it.
-    @Test func aRefusedPressIsTriedAgainOnTheControlThatIsThereNow() async {
-        let outcome = await renameOnASlowEditor(toggleAnswers: [(.invalidUIElement, false), (.failure, false)])
-        #expect(outcome.result == .attempted)
-        #expect(outcome.name == "Verse")
-        #expect(outcome.togglePresses == 3)
+    @Test func aRefusedPressIsTriedAgainOnTheControlThatIsThereNow() async throws {
+        let screen = threeMarkerScreen()
+        screen.toggleAnswers = [(.invalidUIElement, false), (.failure, false)]
+        let body = try await screen.rename()
+        #expect(body["state"] as? String == "A")
+        #expect(screen.togglePressCount == 3)
     }
 
-    @Test func aPressThatWorkedAlthoughItWasRefusedIsNotUndone() async {
+    @Test func aPressThatWorkedAlthoughItWasRefusedIsNotUndone() async throws {
         // Logic 13.0's own answer to the press that turned the toggle on.
-        let outcome = await renameOnASlowEditor(toggleAnswers: [(.attributeUnsupported, true)])
-        #expect(outcome.result == .attempted)
-        #expect(outcome.togglePresses == 1)
+        let screen = threeMarkerScreen()
+        screen.toggleAnswers = [(.attributeUnsupported, true)]
+        let body = try await screen.rename()
+        #expect(body["state"] as? String == "A")
+        #expect(screen.togglePressCount == 1)
     }
 
-    @Test func aPressThatIsAlwaysRefusedReportsTheAXStatus() async {
-        let outcome = await renameOnASlowEditor(toggleAnswers: Array(repeating: (.failure, false), count: 40))
-        #expect(outcome.result.failureStage == "text_area_toggle_press -25200")
-        #expect(outcome.name == nil)
+    @Test func aNameThatCannotBeWrittenSaysWhichStepFailed() async throws {
+        let refused = threeMarkerScreen()
+        refused.toggleAnswers = Array(repeating: (.failure, false), count: 40)
+        let refusal = try await refused.rename()
+        #expect(refusal["name_write_failure_stage"] as? String == "text_area_toggle_press -25200")
+        #expect(refused.stored == Self.threeMarkers)
+        let unfocused = threeMarkerScreen()
+        unfocused.focusesNeeded = .max
+        let body = try await unfocused.rename()
+        #expect(body["name_write_failure_stage"] as? String == "editor_focus")
+        #expect(unfocused.stored == Self.threeMarkers)
+        #expect(!unfocused.editorIsOpen)
     }
 
-    @Test func aNameThatCannotBeWrittenSaysWhichStepFailed() async {
-        let outcome = await renameOnASlowEditor(neverFocuses: true)
-        #expect(outcome.result.failureStage == "editor_focus")
-        #expect(outcome.name == nil)
+    /// The paragraphs below the name are the marker's notes.
+    @Test func theNotesBelowTheNameAreKept() async throws {
+        let screen = NamingScreen(bars: [1, 9], texts: ["Old\nsecond line\nthird line", "마커 ##"])
+        let body = try await screen.rename()
+        #expect(body["state"] as? String == "A")
+        #expect(screen.stored == ["Verse\nsecond line\nthird line", "마커 ##"])
+    }
+
+    /// Logic can answer an error to a write it made, so the text read afterwards decides.
+    @Test func aWriteAnsweredWithAnErrorIsJudgedByTheText() async throws {
+        let written = threeMarkerScreen()
+        written.textWrite = .errorButWritten
+        #expect(try await written.rename()["state"] as? String == "A")
+
+        let notWritten = threeMarkerScreen()
+        notWritten.textWrite = .errorNotWritten
+        let refusal = try await notWritten.rename()
+        #expect(refusal["state"] as? String == "C")
+        #expect(refusal["name_write_failure_stage"] as? String == "editor_value")
+        #expect(!(try #require(refusal["write_attempted"] as? Bool)))
+
+        let listed = threeMarkerScreen()
+        listed.textWrite = .errorThenTextUnread
+        let confirmed = try await listed.rename()
+        #expect(confirmed["state"] as? String == "A", "the list shows the name")
+        #expect(confirmed["hint"] == nil)
+
+        let unknown = threeMarkerScreen()
+        unknown.textWrite = .errorThenAllUnread
+        let body = try await unknown.rename()
+        #expect(try #require(body["write_attempted"] as? Bool))
+        #expect(!(try #require(body["safe_to_retry"] as? Bool)))
+        #expect(body["name_write_failure_stage"] as? String == "editor_value_unknown")
+        #expect(body["state"] as? String == "B")
+    }
+
+    // MARK: - The text goes to the marker under the playhead
+
+    @Test func aMarkerThePlayheadIsNotInIsNotRenamed() async throws {
+        let screen = threeMarkerScreen()
+        screen.movePlayhead(bar: 10, beat: 3)
+        let body = try await screen.rename(0)
+        #expect(body["state"] as? String == "C")
+        #expect(body["name_write_failure_stage"] as? String == "target_unproved")
+        #expect(body["target_position"] as? String == "1.1.1.1")
+        #expect(screen.stored == Self.threeMarkers)
+        #expect(screen.editPressCount == 0)
+    }
+
+    /// The editor is open on the target, and then the playhead leaves it or playback starts. The other
+    /// marker has an automatic name too, so its text looks the same.
+    @Test(arguments: [(10, false), (1, true)])
+    func aPlayheadThatLeavesTheTargetBeforeTheWriteStopsIt(bar: Int, playing: Bool) async throws {
+        let screen = threeMarkerScreen()
+        screen.whenOpen = { $0.movePlayhead(bar: bar, playing: playing) }
+        let body = try await screen.rename(0)
+        #expect(body["state"] as? String == "C")
+        #expect(body["name_write_failure_stage"] as? String == "target_unproved")
+        #expect(!(try #require(body["write_attempted"] as? Bool)))
+        #expect(screen.stored == Self.threeMarkers)
+        #expect(screen.editPressCount == 2, "the editor was opened and is closed again")
+        #expect(!screen.editorIsOpen)
+    }
+
+    @Test func oneOfTwoMarkersAtAPositionIsNotRenamed() async throws {
+        let texts = ["마커 ##", "Verse 1", "마커 ##"]
+        let screen = NamingScreen(bars: [1, 1, 9], texts: texts)
+        let body = try await screen.rename(1, to: "Bridge")
+        #expect(body["state"] as? String == "C")
+        #expect(body["error"] as? String == "ambiguous_target_name")
+        #expect(screen.stored == texts)
+    }
+
+    @Test func thePlayheadIsInsideAMarkerUntilTheNextOneStarts() {
+        let markers = ["1.1.1.1", "9.1.1.1", "17.1.3.1", "25.1.1.1"].enumerated().map {
+            MarkerState(id: $0.offset, name: "M\($0.offset)", position: $0.element, positionSource: .parser)
+        }
+        func inside(_ index: Int, _ shown: String?, playing: Bool = false, recording: Bool = false) -> Bool {
+            var transport = TransportState()
+            transport.isPlaying = playing
+            transport.isRecording = recording
+            if let shown {
+                let count = shown.split(separator: ".").count
+                transport.positionReadback = TransportPositionReadback(
+                    value: shown, observedComponents: Array(TransportPositionComponent.allCases.prefix(count)))
+            }
+            return AccessibilityChannel.playheadIsInside(marker: index, of: markers, transport: transport)
+        }
+        #expect(inside(1, "9.1"))
+        #expect(inside(1, "16.4"))
+        #expect(!inside(1, "8.4"))
+        #expect(!inside(0, "9.1"))
+        // Marker 2 starts inside beat 17.1, which bar and beat alone cannot place.
+        #expect(!inside(1, "17.1"))
+        #expect(!inside(2, "17.1"))
+        #expect(inside(2, "17.1.3.1"))
+        #expect(inside(2, "17.2"))
+        #expect(inside(3, "300.1"))
+        #expect(!inside(1, "9.1", playing: true))
+        #expect(!inside(1, "9.1", recording: true))
+        #expect(!inside(1, nil))
+        #expect(!inside(1, "9"))
+    }
+
+    /// A marker made in front of them renumbers the automatic names; that is no change. A typed name
+    /// that is different, or an automatic one with another number than its row's, is.
+    @Test func renumberedAutomaticNamesAreNoChange() {
+        func marker(_ id: Int, _ name: String, _ bar: Int) -> MarkerState {
+            MarkerState(id: id, name: name, position: "\(bar).1.1.1", positionSource: .parser)
+        }
+        let before = [marker(0, "마커 1", 1), marker(1, "Verse", 9), marker(2, "마커 3", 17)]
+        let after = [marker(0, "마커 1", 1), marker(2, "Verse", 9), marker(3, "마커 4", 17)]
+        #expect(AccessibilityChannel.markerChanges(from: before, to: after).isEmpty)
+        var renamed = after
+        renamed[1].name = "Chorus"
+        let changed = AccessibilityChannel.markerChanges(from: before, to: renamed)
+        #expect(changed.count == 1)
+        #expect(changed.first?["name_before"] as? String == "Verse")
+        renamed = after
+        renamed[2].name = "마커 9"
+        #expect(AccessibilityChannel.markerChanges(from: before, to: renamed).count == 1)
+    }
+
+    // MARK: - A list longer than its window
+
+    /// 26 markers in a window that shows 20. As on Logic 13.0, the cells of a row out of view answer
+    /// -25200 and the scroll bar moves the window. `changesAfterScroll` replaces the last row then.
+    private final class LongList: @unchecked Sendable {
+        let builder: FakeAXRuntimeBuilder
+        let window: AXUIElement, table: AXUIElement, bar: AXUIElement
+        let rows: [AXUIElement]
+        private let labelRow: [CFHashCode: Int]
+        private let lock = NSLock()
+        private var position = 1.0
+        private(set) var writes: [Double] = []
+        private let changesAfterScroll: Bool
+        var scrollPosition: Double { lock.withLock { position } }
+
+        init(changesAfterScroll: Bool = false) {
+            let builder = FakeAXRuntimeBuilder()
+            let window = builder.element(1), table = builder.element(2), bar = builder.element(3)
+            let area = builder.element(4)
+            var labels: [CFHashCode: Int] = [:]
+            var rows: [AXUIElement] = []
+            for index in 0..<26 {
+                let row = builder.element(100 + index)
+                builder.setAttribute(row, kAXRoleAttribute as String, kAXRowRole as String)
+                let cells = [nil, "\(index + 1) 1 1 1 ", "M\(index)"].enumerated().map { offset, text -> AXUIElement in
+                    let cell = builder.element(1000 + index * 10 + offset)
+                    builder.setAttribute(cell, kAXRoleAttribute as String, kAXCellRole as String)
+                    if let text {
+                        let label = builder.element(5000 + index * 10 + offset)
+                        builder.setAttribute(label, kAXDescriptionAttribute as String, text)
+                        builder.setChildren(cell, [label])
+                        labels[CFHash(label)] = index
+                    }
+                    return cell
+                }
+                builder.setChildren(row, cells)
+                rows.append(row)
+            }
+            self.changesAfterScroll = changesAfterScroll
+            self.builder = builder
+            self.window = window
+            self.table = table
+            self.bar = bar
+            self.rows = rows
+            labelRow = labels
+            builder.setAttribute(table, kAXRoleAttribute as String, kAXTableRole as String)
+            builder.setAttribute(table, "AXRows", rows)
+            builder.setAttribute(table, kAXParentAttribute as String, area)
+            builder.setChildren(table, rows)
+            builder.setAttribute(bar, kAXRoleAttribute as String, kAXScrollBarRole as String)
+            builder.setAttribute(bar, kAXOrientationAttribute as String, kAXVerticalOrientationValue as String)
+            builder.setChildren(area, [table, bar])
+            builder.setChildren(window, [area])
+        }
+
+        private var firstInView: Int { lock.withLock { Int((position * 6).rounded()) } }
+
+        func read() -> Result<AXLogicProElements.MarkerListInventory, AXLogicProElements.MarkerListReadFailure> {
+            let runtime = builder.makeAXRuntime(
+                attributeValueHandler: { [self] element, attribute in
+                    if CFEqual(element, bar), attribute == kAXValueAttribute as String {
+                        return NSNumber(value: scrollPosition)
+                    }
+                    if CFEqual(element, table), attribute == "AXVisibleRows" {
+                        return Array(rows[firstInView..<(firstInView + 20)]) as CFArray
+                    }
+                    return nil
+                },
+                attributeValueResultHandler: { [self] element, attribute in
+                    guard attribute == kAXDescriptionAttribute as String, let row = labelRow[CFHash(element)],
+                          !(firstInView..<(firstInView + 20)).contains(row) else { return nil }
+                    return .failure(AXHelpers.AXStatusError(raw: AXError.failure.rawValue))
+                },
+                setAttributeHandler: { [self] element, attribute, value in
+                    guard CFEqual(element, bar), attribute == kAXValueAttribute as String,
+                          let value = value as? NSNumber else { return false }
+                    lock.withLock { position = value.doubleValue; writes.append(value.doubleValue) }
+                    if changesAfterScroll {
+                        builder.setAttribute(table, "AXRows", Array(rows.dropLast()) + [builder.element(999)])
+                    }
+                    return true
+                },
+                performActionHandler: nil
+            )
+            return AXLogicProElements.markerListInventoryFromListWindowWithReadFailure(window, runtime: runtime)
+        }
+    }
+
+    @Test func rowsOutOfViewAreReadByScrollingAndTheListIsPutBack() throws {
+        let list = LongList()
+        let inventory = try list.read().get()
+        #expect(inventory.markers.map(\.name) == (0..<26).map { "M\($0)" })
+        #expect(inventory.markers.map(\.id) == Array(0..<26))
+        #expect(list.scrollPosition == 1)
+        #expect(list.writes == [0, 1])
+    }
+
+    @Test func aReadThatMayNotScrollNamesTheRowsItCouldNotRead() {
+        let list = LongList()
+        let result = AXLogicProElements.$markerListMayScroll.withValue(false) { list.read() }
+        guard case .failure(let failure) = result else {
+            Issue.record("a partial list was returned as the whole list")
+            return
+        }
+        #expect(failure.unreadRows == Array(0..<6))
+        #expect(list.writes.isEmpty)
+    }
+
+    @Test func aListThatChangesBetweenTwoWindowsIsNotPutTogether() {
+        let list = LongList(changesAfterScroll: true)
+        guard case .failure(let failure) = list.read() else {
+            Issue.record("rows of two different lists were joined")
+            return
+        }
+        #expect(failure.origin == .corroboration)
+        #expect(list.scrollPosition == 1)
     }
 
     // MARK: - One request, one marker
@@ -617,7 +967,7 @@ import Testing
             }
         )
 
-        let result = await AccessibilityChannel.defaultCreateMarker(params: ["name": "Verse"], runtime: runtime)
+        let result = await AccessibilityChannel.defaultCreateMarker(runtime: runtime)
 
         let body = try #require(try JSONSerialization.jsonObject(with: Data(result.message.utf8)) as? [String: Any])
         return state.lock.withLock { (body, state.menuPresses, state.otherPresses) }
@@ -627,7 +977,6 @@ import Testing
         let outcome = try await createMarker(.refusedButCreated)
         #expect(outcome.body["state"] as? String == "B", "the caller of the channel verifies the marker")
         #expect(outcome.body["marker_count_after_channel"] as? Int == 2)
-        #expect(outcome.otherPresses > 0, "the name step ran on the new marker")
         #expect(outcome.menuPresses == 1)
     }
 
@@ -650,11 +999,11 @@ import Testing
         #expect(outcome.menuPresses == 1)
     }
 
-    @Test func withoutANewMarkerNoExistingMarkerIsRenamed() async throws {
+    @Test func anAcceptedPressThatMadeNoMarkerSaysSo() async throws {
         let outcome = try await createMarker(.acceptedNoMarker)
         #expect(outcome.body["state"] as? String == "B")
-        #expect(outcome.body["name_write_failure_stage"] as? String == "no_new_marker")
-        #expect(outcome.otherPresses == 0, "the selected marker is one the caller never named")
+        #expect(outcome.body["marker_count_before_channel"] as? Int == 1)
+        #expect(outcome.body["marker_count_after_channel"] as? Int == 1)
         #expect(outcome.menuPresses == 1)
     }
 }

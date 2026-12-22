@@ -2122,12 +2122,15 @@ extension AccessibilityChannel {
             case .failure(let failure):
                 return .error(HonestContract.encodeStateC(
                     error: .readbackUnavailable,
-                    hint: "Marker List rows could not be read.",
+                    hint: failure.unreadRows.isEmpty
+                        ? "Marker List rows could not be read."
+                        : "The Marker List is longer than its window and the rows out of view could not be read. "
+                            + "Make the window taller, or use logic_navigate capture_markers.",
                     extras: [
                         "reason": "marker_list_rows_unreadable",
                         "marker_read_failure_site": failure.site.rawValue,
                         "marker_read_status": failure.status.diagnosticLabel,
-                    ]
+                    ].merging(failure.unreadRowExtras) { _, new in new }
                 ))
             }
         }

@@ -364,8 +364,11 @@ private actor SequencedMarkersChannel: Channel {
             guard !markerSnapshots.isEmpty else {
                 return .error("missing marker snapshot")
             }
-            let next = markerSnapshots.removeFirst()
+            // The last list stays: a named create reads it again after the name.
+            let next = markerSnapshots.count > 1 ? markerSnapshots.removeFirst() : markerSnapshots[0]
             return .success(encodeDispatcherJSON(next))
+        case "nav.rename_marker":
+            return .success(HonestContract.encodeStateA(extras: ["write_attempted": true]))
         default:
             return .error("unexpected operation: \(operation)")
         }
@@ -4363,7 +4366,9 @@ func testProjectDispatcherLaunchReconcilesTimeoutOnlyWithObservedRunningState(_ 
         ("transport.get_state", [:]),
         ("nav.open_marker_list", [:]),
         ("nav.get_markers", [:]),
-        ("nav.create_marker", ["name": "Bridge"]),
+        // Where the marker would go is read before anything is created.
+        ("transport.get_state", [:]),
+        ("nav.create_marker", [:]),
         // nav.delete_marker moved to the AX rung: the keycmd path only works after a manual MIDI
         // Learn, so on a default install it deleted nothing while reporting a readback problem.
         ("nav.delete_marker", ["index": "1"]),
@@ -4453,7 +4458,7 @@ func testProjectDispatcherLaunchReconcilesTimeoutOnlyWithObservedRunningState(_ 
     #expect(object["observed_marker_name"] as? String == "Marker 1")
     #expect(await cache.getMarkers().count == 2)
     #expect(await markersAX.executedOps.map(\.0) == [
-        "nav.open_marker_list", "nav.get_markers", "nav.create_marker", "nav.get_markers",
+        "nav.open_marker_list", "nav.get_markers", "transport.get_state", "nav.create_marker", "nav.get_markers",
     ])
 }
 
