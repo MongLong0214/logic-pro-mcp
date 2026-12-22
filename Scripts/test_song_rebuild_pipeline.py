@@ -197,7 +197,7 @@ class Stages(unittest.TestCase):
 
     def test_stage_score_reports_levels_and_d(self):
         self.fit(); run = self.attempt()
-        run_stage('stage_score.py', [self.s.folder, self.s.song, run, self.out], self.s)
+        run_stage('stage_score.py', [self.s.folder, self.s.song, run, self.out, self.out / 'plan-0.json'], self.s)
         res = read(run / 'score.json')
         self.assertEqual(read(run / 'parts.json'), {'bass': 'Bass', 'keys': 'Keys'})
         ac, d = res['AC'], res['D']
@@ -216,7 +216,7 @@ class Stages(unittest.TestCase):
             seen.append(lj.get('tag')); return orig(sj, lj, nb)
         with mock.patch.dict(os.environ, LPM_MIDI_BANKS=str(refb)), mock.patch.object(common, 'bars_of', spy):
             self.fit(); run = self.attempt()
-            run_stage('stage_score.py', [self.s.folder, self.s.song, run, self.out], self.s)
+            run_stage('stage_score.py', [self.s.folder, self.s.song, run, self.out, self.out / 'plan-0.json'], self.s)
         self.assertEqual(seen, ['reference'] * 4)  # 2 parts x (stage_fit, stage_score)
         self.assertEqual(read(run / 'score.json')['D']['referenceBuild'], 'reference')
 
@@ -227,12 +227,12 @@ class Stages(unittest.TestCase):
         def spy(ref, full, bars, search, mix, lag=None):
             out = orig(ref, full, bars, search, mix, lag=lag); got[len(got)] = (lag, out[1]); return out
         with mock.patch.object(common, 'rows', spy):
-            run_stage('stage_score.py', [self.s.folder, self.s.song, run, self.out], self.s)
+            run_stage('stage_score.py', [self.s.folder, self.s.song, run, self.out, self.out / 'plan-0.json'], self.s)
         self.assertEqual(got[0], (7, 7))  # bass: the stored baseline lag, not a lag refitted on the attempt
 
     def level(self, failures):
         self.fit(); run = self.attempt(failures)
-        run_stage('stage_score.py', [self.s.folder, self.s.song, run, self.out], self.s)
+        run_stage('stage_score.py', [self.s.folder, self.s.song, run, self.out, self.out / 'plan-0.json'], self.s)
         r = script('stage_level.py', self.out / 'plan-0.json', run, self.out / 'plan-1.json')
         self.assertEqual(r.returncode, 0, r.stderr)
         return read(self.out / 'plan-1.json'), json.loads(r.stdout)
@@ -410,21 +410,29 @@ class MasterBus(unittest.TestCase):
         self.assertIn('master_gate(run,fx,', (PIPE / 'stage_score.py').read_text())
 
     def test_a_missing_or_partial_master_fails_instead_of_skipping(self):
-        import soundfile as sf
+        import numpy as np,soundfile as sf
         from common import master_gate,edit_gate
         x=np.full((44100,2),.5);x[1000:1200]=1.2;M=dict(ceil=-1.,gain=1.)
-        def go(post=None,pre=x,m=M,flag=True,peak=None):
+        def go(post=None,pre=x,plan=M,fx=0,flag=True,peak=None):
             with tempfile.TemporaryDirectory() as t:
-                t=Path(t);sf.write(t/'Mix.wav',pre,44100,subtype='FLOAT')
-                if post is not None:sf.write(t/'Mix Master.wav',post,44100,subtype='FLOAT')
-                return master_gate(t,dict(mixPeak=float(np.abs(pre).max()) if peak is None else peak,master=m),flag)[1]
-        ok=np.minimum(x,.9)
-        assert go(ok)==[]                                                  # 2.5 dB on 1% of frames
-        assert go()==['master_missing','mix_headroom'] and go(pre=x/2)==['master_missing']
-        assert go(pre=x/2,flag=False)==['master_missing']                  # the plan had a Limiter
-        assert go(pre=x/2,m=None,flag=False)==[] and go(m=None,flag=False)==['mix_headroom']
+                t=Path(t)
+                for n,y in (('Mix.wav',pre),('Mix Master.wav',post)):
+                    if isinstance(y,bytes):(t/n).write_bytes(y)
+                    elif y is not None:sf.write(t/n,y,44100,subtype='FLOAT')
+                p=float(np.abs(pre).max()) if peak is None and isinstance(pre,np.ndarray) else peak or 0.
+                return master_gate(t,dict(mixPeak=p,master=plan if fx==0 else fx),flag,dict(_master=plan) if plan else {})[1]
+        ok=np.minimum(x,.9);q=x/2
+        # the plan has a Limiter: 'Mix Master.wav' is judged, and must exist, be readable, full length and made by that Limiter
+        assert go(ok)==[]
+        assert go()==['master_missing'] and go(b'RIFF')==['master_unreadable'] and go(ok*0)==['master_unreadable'] and go(ok[:-441])==['master_length']
         assert 'mix_headroom' in go(np.minimum(x,1.)) and go(np.minimum(x,.8))==['master_gr']
-        assert go(ok[:-441])==['master_length'] and go(ok,m=None)==['master_unverified'] and go(ok,peak=.9)==['mix_peak_changed']
+        assert go(ok,fx=None)==['master_unverified'] and go(ok,fx=dict(ceil=0.,gain=1.))==['master_unverified'] and go(ok,peak=.9)==['mix_peak_changed']
+        # no Limiter in the plan: the final mix itself is judged at the same peak limit
+        assert go(pre=q,plan=None,flag=False)==[] and go(plan=None,flag=False)==['mix_headroom'] and go(pre=np.full((99,2),1.),plan=None,flag=False)==['mix_headroom']
+        assert go(pre=None,plan=None,flag=False)==['mix_missing'] and go(pre=b'RIFF',plan=None,flag=False)==['mix_unreadable'] and go(pre=q*0,plan=None,flag=False)==['mix_unreadable'] and go(pre=q*np.nan,plan=None,flag=False)==['mix_unreadable']
+        assert go(pre=q,plan=None)==['premaster_without_limiter']
+        # which file exists never decides
+        assert go(q,pre=q,plan=None,flag=False)==['master_not_in_plan']
         e=[dict(name='Bass',failures=[]),dict(name='Keys',failures=['x'])]
         assert edit_gate(e[:1],['Bass'])==[] and edit_gate(e,['Bass','Keys','Drums'])==['Keys','missing:Drums'] and edit_gate([],['Bass'])==['missing:Bass']
 
