@@ -35,6 +35,10 @@ class Clock:
     def seconds(self, tick):
         return self.sample(tick) / HR
 
+    def tick_at(self, seconds):
+        i = max(int(np.searchsorted(self.start, seconds * HR, side='right')) - 1, 0)
+        return int(round(i * self.bar + (seconds * HR - self.start[i]) / self.tick[i]))
+
     def sample(self, tick):
         i = min(int(tick // self.bar), len(self.tick) - 1)
         return int(np.floor(self.start[i] + (tick - i * self.bar + UNIT) * self.tick[i]))
@@ -75,10 +79,11 @@ def render(clock, rows, zones, layout, size, release=0., phase=0, window=None, m
     waves = {}; out = np.zeros(size if mono else (size, 2)); length = release_samples(release); sounding = []
     for a, b, key, velocity in sorted(rows):
         on, off = clock.sample(a), clock.sample(b)
-        sounding = [e for e in sounding if e > on] + [off + length]
+        z = int(layout[0, key, velocity]); end = off + length if zones[z].loop else min(off + length, on + len(zones[z].wave))
+        sounding = [e for e in sounding if e > on] + [end]   # a recording without a loop gives its voice back when it is over (LB-15)
         if len(sounding) > POLYPHONY:raise ValueError('more than 16 voices: which one Logic drops is not measured')
         if window and not any(on < w1 and off + length > w0 for w0, w1 in window):continue
-        z = int(layout[0, key, velocity]); wave = waves.get(z)
+        wave = waves.get(z)
         if wave is None:wave = waves[z] = (zones[z].wave.mean(1) if mono else zones[z].wave).astype('float64')
         env = envelope(on, off, length, phase) * gain(velocity)
         y = sample(zones[z], wave, key, len(env)); y = y * (env if mono else env[:, None]); n = min(len(y), size - on)
@@ -104,3 +109,10 @@ class Part:
         """window: [(t0, t1), ...] seconds; only notes sounding in one of them are rendered."""
         w = [(int(a * HR), int(b * HR) + 1) for a, b in window] if window else None
         return resample_poly(render(self.clock, rows, self.zones, self.map, self.size, release, window=w, mono=True), 1, HR // SR).astype('f')
+
+    def held(self, row, start, stop):
+        """One note alone, held on without an end, start..stop seconds, at the scorer's rate."""
+        a, b, key, velocity = row; i = int(start * SR) * (HR // SR); out = np.zeros(int(stop * SR) * (HR // SR) + 64 - i); on = self.clock.sample(a) - i
+        z = self.zones[int(self.map[0, key, velocity])]; y = sample(z, z.wave.mean(1), key, len(out) - on) * gain(velocity)
+        out[max(on, 0):] = y[max(-on, 0):]
+        return resample_poly(out, 1, HR // SR)

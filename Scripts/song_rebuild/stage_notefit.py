@@ -1,11 +1,8 @@
-"""Note fit (analysis-by-synthesis against the part's own sampler), fit on SEARCH bars only.
-Per pitched part: legato (keys also: sustain pedal none/onset/bar) fraction (note-off pulled toward the next onset on the 1/16 grid, log-normal prior around the
-original length) x sampler release, chosen by the D-v1.1 d0 on search bars with stem-only cells (sum stems > mix +6 dB)
-excluded. Every part: per-note KL-NNLS activations with fixed templates on search-bar notes -> velocity curve
-(linear in velocity, shrunk to identity, kept only if the search objective improves), snapped to 16 steps.
-Writes revised MIDI + notefit.json, then evaluates offline D-v1.1 on held bars.
-argv: folder song_dir native_run_dir out_dir [panel.json|baseline.json]
-Scoring = Analysis/maskcheck/dv11.measure with maskcheck.py's score() (reference D-v1.1 scorer)."""
+"""Note fit: how long the notes of each part last, read from its stem on the SEARCH bars (notefit/ends.py), nothing chosen by score.
+A part gets one hold (time past the written note ends) and one release (the Sampler's); onsets, keys and velocities stay as written.
+What the search bars do not settle stays as written too. Writes the MIDI, release.json and notefit.json, then predicts D-v1.1 on the
+other bars with the exact Sampler (notefit/sampler.py).
+argv: folder song_dir native_run_dir out_dir [panel.json|baseline.json]"""
 import sys,json,math,subprocess
 from pathlib import Path
 import numpy as np, mido
@@ -13,78 +10,42 @@ import common
 from common import panel
 from stock_distance import lufs
 from Scripts.score_rebuild import unattended
-from stock_trials import audio,cuts,note_spans
-from stock_distance import bands,power
+from stock_trials import audio,cuts,note_spans,portion
 from stock_meter import uncertainty
-from Scripts.score_rebuild.notes import UNPITCHED
-from Scripts.score_rebuild.dynamics import VELOCITY
-from notefit.core import *
+from Scripts.score_rebuild.refine import VOICE_CAP
+from notefit import ends
+from notefit.core import unchanged
 from notefit.sampler import Part
 sys.path.insert(0,str(Path(__file__).resolve().parent));from dv11 import measure,stem_path,level_gain
 SR_=22050
 CHECK=Path(__file__).resolve().parent/'norms/check_midi.py'
 FAMILY=dict(bass='bass',drums='drums',percussion='drums',guitar='guitar',keyboard='keys',synth='synth',woodwinds='lead',strings='strings',brass='lead',fx='synth')
 
-def objective(P,rows,rel,ref,mix,keep,search,win):
-    raw=cuts(P.play(rows,rel,win),[P.bars[j] for j in search])
-    g=level_gain(ref,raw)
-    return float(np.mean([cells(x,y*10**(g/20),note_spans(P.bars[j]),m,k) for x,y,j,m,k in zip(ref,raw,search,mix,keep)])),g
-
-# Guitar and synth keep their written note lengths and velocities: four search bars did not carry either choice to the other bars.
-# Frozen 2026-12-22 as no harm on one held-out song, not as a gain; synth could not be tested there (#1749).
-AS_WRITTEN=frozenset({'guitar','synth'})
-def velocity_fit(P,rows,rel,ref,keep,search,g):
-    """Per-note KL-NNLS on search bars with fixed single-note templates. Returns {row index: fitted velocity (or 0 = delete)}."""
-    B=[P.bars[j] for j in search];t0=[b['start'] for b in B];t1=[b['start']+b['frames']/SR_ for b in B]
-    idx=[i for i,(a,b,k,v) in enumerate(rows) if any(P.clock.seconds(a)<e and P.clock.seconds(b)+rel+.5>s for s,e in zip(t0,t1))]
-    if len(idx)<3:return {}
-    def feat(x):
-        return np.concatenate([bands(power(y*10**(g/20)),40)[kk] for y,kk in zip(cuts(x,B),keep)])
-    V=np.concatenate([bands(power(x),40)[kk] for x,kk in zip(ref,keep)])
-    T=np.array([feat(P.play([rows[i]],rel,list(zip(t0,t1)))) for i in idx])
-    alive=T.sum(1)>0;w=np.zeros(len(idx))
-    if alive.sum()<3:return {}
-    w[alive]=nnls_kl(V,T[alive],l1=1e-3*float(np.median(T[alive].sum(1))))
-    r=np.sqrt(np.maximum(w,0));med=float(np.median(r[alive & (r>0)])) if (r[alive]>0).any() else 1.
-    out={}
-    for i,ri,al in zip(idx,r,alive):
-        if not al:continue
-        out[i]=0 if ri<1e-2*med else vel_of_gain(VELOCITY[rows[i][3]]*ri/med)
-    return out
-
-def curve(rows,fitted):
-    """Velocity map v' = v + s*(v - mean) + c, shrunk to identity by 0.5 (smoothness / few search notes)."""
-    pts=[(rows[i][3],v) for i,v in fitted.items() if v>0]
-    if len(pts)<4:return 0.,0.
-    x,y=np.array(pts,float).T;A=np.c_[x-x.mean(),np.ones_like(x)]
-    (s,c),*_=np.linalg.lstsq(A,y-x,rcond=None)
-    return .5*float(s),.5*float(c),float(x.mean())
-
-def apply_vel(rows,cv,fitted=None,family='synth'):
-    """Smooth curve for every note; a search-bar note's own fit only pulls it SHRINK of the way (<= MAXDEV);
-    then projection onto the A7 velocity norms (feasible by construction)."""
-    if not fitted:return [tuple(r) for r in rows]   # nothing fitted: the written velocities, not their projection
-    s,c,mu=cv if len(cv)==3 else (0.,0.,0.);keep=[];vel=[]
+def lengthen(rows,hold,clock,cap=None):
+    """Written ends + hold seconds. A note yields where the front end would cut it: at the next strike of its key and, beyond the part's
+    voices, at a new onset (score_rebuild.refine.as_is; the earliest note goes first). Never shorter than written."""
+    if not hold:return [tuple(r) for r in rows]
+    rows=sorted(tuple(r) for r in rows);end=[]
+    for a,b,k,v in rows:end.append(clock.tick_at(clock.seconds(b)+hold))
     for i,(a,b,k,v) in enumerate(rows):
-        c0=v+s*(v-mu)+c
-        if fitted and i in fitted:
-            if fitted[i]==0:continue
-            c0+=float(np.clip(SHRINK*(fitted[i]-c0),-MAXDEV,MAXDEV))
-        keep.append((a,b,k));vel.append(c0)
-    return [(a,b,k,v) for (a,b,k),v in zip(keep,project(vel,family))] if keep else []
+        again=[r[0] for r in rows if r[2]==k and r[0]>a]
+        if again:end[i]=min(end[i],min(again))
+    if cap:
+        for i,(a,b,k,v) in enumerate(rows):
+            on=[j for j in range(i) if rows[j][0]<a<end[j]]
+            for j in on[:max(0,len(on)+sum(r[0]==a for r in rows)-cap)]:end[j]=a
+    return [(a,max(b,e),k,v) for (a,b,k,v),e in zip(rows,end)]
 
-def write_mid(path,rows,lj,sj,iv=()):
+def write_mid(path,rows,lj,sj):
     mf=mido.MidiFile(ticks_per_beat=960);tr=mido.MidiTrack();mf.tracks.append(tr);bar=sj['clock']['meter']*960
     ev=[];last=None
     for i,t in enumerate(sj['clock']['tempi']):
         if t!=last:ev.append((i*bar,-1,'tempo',t));last=t
-    ev+=[(d,-2,'cc',127) for d,u in iv]+[(u,-3,'cc',0) for d,u in iv]
     ev+=[(b,0,k,0) for a,b,k,v in rows]+[(a,1,k,v) for a,b,k,v in rows]
     ev.sort(key=lambda e:(e[0],e[1]));tr.append(mido.MetaMessage('track_name',name=lj['name']));now=0;ch=lj['channel']
     for tick,on,k,v in ev:
         d=tick-now;now=tick
         if on==-1:tr.append(mido.MetaMessage('set_tempo',tempo=int(v),time=d))
-        elif on in(-2,-3):tr.append(mido.Message('control_change',channel=ch,control=64,value=v,time=d))
         else:tr.append(mido.Message('note_on' if on else 'note_off',channel=ch,note=int(k),velocity=int(v) if on else 0,time=d))
     mf.save(path)
 
@@ -137,7 +98,6 @@ import os
 ONLY=set(filter(None,os.environ.get('NOTEFIT_ONLY','').split(',')))
 PLAN=json.loads(Path(os.environ['NOTEFIT_PLAN']).read_text()) if os.environ.get('NOTEFIT_PLAN') else None
 FXRUN=Path(os.environ['NOTEFIT_FXRUN']) if os.environ.get('NOTEFIT_FXRUN') else None
-RELEASES=(0,.046,.144,1.351)   # seconds, values the Logic slider can set
 CAND=dict(x.split('=',1) for x in filter(None,os.environ.get('NOTEFIT_CAND','').split(',')))
 def cand_rows(path,sj,clock):
     """Candidate MIDI (absolute seconds via its own tempo map) -> score ticks on this song's clock; GM drums channel kept as-is."""
@@ -157,7 +117,7 @@ def main():
     folder,song_dir,native,out=map(Path,sys.argv[1:5]);base=read_panel(sys.argv[5] if len(sys.argv)>5 else None)
     if common.made_as_is(folder):raise SystemExit(f'original notes unknown: {folder} was itself made from as-is notes; fit on the original build')
     score,sj,nb,parts=load_parts(folder,song_dir)
-    mixa=audio(song_dir/'Mix.wav');stems=[audio(p) for p in sorted((song_dir/'stems').glob('*.wav'))]
+    mixa=audio(song_dir/'Mix.wav')
     lines={l.role:l for l in score.lines if l.role in parts};res={};ev={};allrows={}
     (out/'MIDI').mkdir(parents=True,exist_ok=True)
     (out/'MIDI'/'banks-from').write_text(str(folder.resolve()))  # run.py renders this MIDI on these banks
@@ -167,57 +127,33 @@ def main():
         stem_a=audio(p['stem']);ref=cuts(stem_a,P.bars);mx=cuts(mixa,P.bars)
         search=base[r] if r in base else panel(ref)[0];held=[j for j in range(nb) if j not in search]
         info=dict(search=search,notes=len(rows0))
-        if ONLY and r not in ONLY:search_fit=False
-        else:search_fit=bool(search)
-        if search_fit:
-            sref=[ref[j] for j in search];smx=[mx[j] for j in search]
-            keep=[stem_only([cuts(st,[P.bars[j]])[0] for st in stems],mx[j]) for j in search]
-            win=[(P.bars[j]['start']-.05,P.bars[j]['start']+P.bars[j]['frames']/SR_) for j in search]
-            alphas=(0.,) if r in UNPITCHED or r in AS_WRITTEN else ALPHAS;modes=('none','onset','bar') if r=='keyboard' else ('none',);grid={}
-            def ev_(rm,mode,rel):
-                e,g=objective(P,sounding(rm,pedal(rm,mode,P.bar)),rel,sref,smx,keep,search,win);return e+prior(rows0,rm),e,g
-            cap,ngaps=release_cap(stem_a,gaps_off(rows0,P.clock),[(a,b+.05) for a,b in win],SR_)
-            rels=sorted({x for x in RELEASES if x<=cap} or {min(RELEASES)})
-            for mode in modes:
-                for al in alphas:
-                    rows=legato(rows0,al,P.bar)
-                    for rel in rels:grid[mode,al,rel]=ev_(rows,mode,rel)
-            (mode,al,rel),(e,e0,g)=min(grid.items(),key=lambda kv:kv[1][0])
-            rows=legato(rows0,al,P.bar)
-            fitted={} if r in AS_WRITTEN else velocity_fit(P,sounding(rows,pedal(rows,mode,P.bar)),rel,sref,keep,search,g)
-            cv=curve(rows,fitted) if fitted else (0.,0.)
-            # re-choose the release AFTER the velocity snap (with and without the fitted velocities)
-            final={}
-            for tag,rm in (('fitted',apply_vel(rows,cv,fitted,FAMILY.get(r,'synth'))),('snap',apply_vel(rows,(0.,0.),None,FAMILY.get(r,'synth')))):
-                for rl in rels:final[tag,rl]=(ev_(rm,mode,rl)[0],rm)
-            (tag,rel),(ef,new)=min(final.items(),key=lambda kv:kv[1][0]);used=tag=='fitted'
-            info.update(releaseCap=cap,capGaps=ngaps,alpha=al,release=rel,pedal=mode,searchObjective={'native-offline':grid['none',alphas[0],rels[0]][0],'grid':e,'final':ef},
-                        velocityCurve=list(cv) if used else None,velocityUsed=used,
-                        grid={f'{m}/{a}/{b}':round(v[0],3) for (m,a,b),v in grid.items()})
+        hold,rel=0.,0.
+        if ONLY and r not in ONLY or not search:info.update(skipped='not fitted (no search bars or not in NOTEFIT_ONLY)')
         else:
-            rel=RELEASES[0];new=list(rows0);mode='none';info.update(skipped='not fitted (no search bars or not in NOTEFIT_ONLY)')
-        # A must pass: fall back to fitted durations with original velocities, then to the original notes
-        mid=out/'MIDI'/(p['name']+'.mid');fallback=None
-        for tag,cand_ in (('fit',new),('original-velocity',None),('original',list(rows0))):
-            if cand_ is None:
-                o={(a,k):v for a,b,k,v in rows0};cand_=[(a,b,k,o.get((a,k),v)) for a,b,k,v in legato(rows0,info.get('alpha',0.),P.bar)]
-            iv=pedal(cand_,mode,P.bar);write_mid(mid,cand_,p['line'],sj,iv)
+            spans=[]
+            for j in sorted(search):
+                a=P.clock.seconds(j*P.bar);b=P.clock.seconds((j+1)*P.bar) if j+1<nb else len(stem_a)/SR_
+                if spans and spans[-1][1]==a:spans[-1]=(spans[-1][0],b)
+                else:spans.append((a,b))
+            info['read']=q=ends.read(P.held,stem_a,P.clock,rows0,spans);hold=ends.HOLDS[-1] if q['hold']=='held' else q['hold'] or 0.;rel=q['release'] or 0.
+        new=lengthen(rows0,hold,P.clock,VOICE_CAP.get(r))
+        try:P.play(new,rel)
+        except ValueError as e:   # what Logic drops beyond 16 voices is not measured: such a release cannot be predicted
+            info['releaseNotUsed']=[rel,str(e)];rel=0.
+        mid=out/'MIDI'/(p['name']+'.mid')
+        for used,cand_ in (('read',new),('original',list(rows0))):   # the MIDI must stay editable (norms/check_midi.py)
+            write_mid(mid,cand_,p['line'],sj)
             chk=subprocess.run([sys.executable,'-I',str(CHECK),str(mid),'--family',FAMILY.get(r,'synth'),'--json'],capture_output=True,text=True)
             if chk.returncode==0:new=cand_;break
-            fallback=tag
-        info['A']=dict(rc=chk.returncode,fallbackFrom=fallback,used=tag,out=chk.stdout[-3000:]+chk.stderr[-500:])
-        n0={(a,k):(b,v) for a,b,k,v in rows0};n1={(a,k):(b,v) for a,b,k,v in new}
-        common_=[x for x in n0 if x in n1];dv=[n1[x][1]-n0[x][1] for x in common_];dl=[(n1[x][0]-n0[x][0])/GRID for x in common_]
-        info.update(deleted=len(n0)-len(common_),added=0,onsetShifted=0,
-                    velocityDelta=dict(mean=float(np.mean(dv)) if dv else 0.,absMean=float(np.mean(np.abs(dv))) if dv else 0.,changed=int(np.count_nonzero(dv))),
-                    durationDelta16=dict(mean=float(np.mean(dl)) if dl else 0.,extended=int(np.count_nonzero(dl)),median_ratio=float(np.median([(n1[x][0]-x[0])/(n0[x][0]-x[0]) for x in common_])) if common_ else 1.))
+        long=[(n[1]-n[0])/(o[1]-o[0]) for o,n in zip(sorted(rows0),new)]
+        info.update(hold=float(hold),release=float(rel),A=dict(rc=chk.returncode,used=used,out=chk.stdout[-3000:]+chk.stderr[-500:]),lengthened=sum(x>1 for x in long),medianLength=float(np.median(long)) if long else 1.)
         # offline held eval as in common.rows: level matched per render, no time shift
         trust=search or list(range(nb))
         nat=audio(native/(p['name']+'.wav'))
         ev[r]=dict(held=held,native=bar_rows(P,nat,ref,mx,search,trust),
                    offline0=bar_rows(P,P.play(rows0),ref,mx,search,trust),
-                   offline1=bar_rows(P,P.play(sounding(new,iv),rel),ref,mx,search,trust))
-        if unchanged(rows0,new,iv,rel,RELEASES[0]):ev[r]['offline1']=ev[r]['native'];info['unchanged']=True  # live = native render
+                   offline1=bar_rows(P,P.play(new,rel),ref,mx,search,trust))
+        if unchanged(rows0,new,rel):ev[r]['offline1']=ev[r]['native'];info['unchanged']=True  # live = native render
         if PLAN:
             from common import shelf
             q=PLAN[r]
@@ -226,11 +162,12 @@ def main():
                 y=shelf(x,q['shelf'])*10**(q.get('eq',0.)/20)
                 if q.get('ceil') is not None:y=np.clip(y*10**((q['gain'] or 0.)/20),-10**(q['ceil']/20),10**(q['ceil']/20))
                 return y
-            ev[r]['pred0']=bar_rows(P,fx(P.play(rows0)),ref,mx,search,trust);ev[r]['pred1']=bar_rows(P,fx(P.play(sounding(new,iv),rel)),ref,mx,search,trust)
+            ev[r]['pred0']=bar_rows(P,fx(P.play(rows0)),ref,mx,search,trust);ev[r]['pred1']=bar_rows(P,fx(P.play(new,rel)),ref,mx,search,trust)
         if FXRUN:ev[r]['fx']=bar_rows(P,audio(FXRUN/(p['name']+'.wav')),ref,mx,search,trust)
-        res[r]=info;print(r,json.dumps({k:v for k,v in info.items() if k not in('grid','A')}),'A rc',chk.returncode,flush=True)
-        allrows[r]=dict(release=rel,rows=new,pedal=iv);(out/'notefit-rows.json').write_text(json.dumps(allrows))
+        res[r]=info;print(r,json.dumps({k:v for k,v in info.items() if k!='A'}),'A rc',chk.returncode,flush=True)
+        allrows[r]=dict(release=rel,rows=new);(out/'notefit-rows.json').write_text(json.dumps(allrows))
     (out/'MIDI'/'unfitted.json').write_text(json.dumps([r for r,i in res.items() if 'skipped' in i]))  # run.py leaves these parts as they are
+    (out/'MIDI'/'release.json').write_text(json.dumps({r:i['release'] for r,i in res.items() if i['release']}))  # run.py sets the Sampler's Release; Logic takes the nearest step
     held={r:v['held'] for r,v in ev.items()};nat={r:v['native'] for r,v in ev.items()}
     (out/'bars.json').write_text(json.dumps(ev))
     E=dict(native=stats(nat,nat,held,nb),offlineRevised_vs_offlineOriginal=stats({r:v['offline0'] for r,v in ev.items()},{r:v['offline1'] for r,v in ev.items()},held,nb),
@@ -247,7 +184,7 @@ def main():
     meta=dict(label='offline estimate (not pass/fail; predictions to be checked against a Logic bounce)',
               scorer_sha256=hashlib.sha256((Path(__file__).resolve().parent/'dv11.py').read_bytes()).hexdigest(),
               reference_build=f'{folder.parent.name[:8]}/{folder.name[:8]}',native_run=native.name,active_bars=E['native']['active'],
-              renderer='notefit/sampler.py',fxRun=FXRUN.name if FXRUN else None,releases=list(RELEASES),fitted=sorted(ONLY) if ONLY else 'all')
+              renderer='notefit/sampler.py',fxRun=FXRUN.name if FXRUN else None,fitted=sorted(ONLY) if ONLY else 'all')
     (out/'notefit.json').write_text(json.dumps(dict(meta=meta,parts=res,eval=E),indent=1));print(json.dumps(E),flush=True)
 
 if __name__=='__main__':main()

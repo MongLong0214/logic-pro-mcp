@@ -26,3 +26,10 @@ The dry bounces of eight songs, 66 parts, minus the computed parts: -144 to -210
 sounds, less over its silences). Four of the songs were not used to find the Sampler laws; one of them (constant tempo) corrected the rule for equal tempi, and
 near-sample events of all songs gave the 1/65536 tick. Loud note ends keep single samples up to -115 dBFS; their cause is not measured.
 `fixtures/sampler` holds 12 notes of one part; the tests subtract them and show that each law is needed.
+
+## What the note fit reads from a stem
+
+With these laws a part's stem says two things about its notes: how long they are held past the written end, and how fast they fall afterwards (20 dB per release
+time). `Scripts/song_rebuild/notefit/ends.py` reads both, on the search bars only, from the power of all notes together; the level of each note is solved on the
+way. The other bars and the song's score are not used. When the search bars do not settle a number, the part keeps its written length or its original release.
+Velocities stay as written: in a generated bank they choose the recording, not only the level. Only notes reach Logic; a pedal in the MIDI is not imported.

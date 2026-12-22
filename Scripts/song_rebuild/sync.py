@@ -61,6 +61,7 @@ FILES = [
     ('pipeline', 'notefit/core.py', 'notefit/core.py', [
         (r"\(Path\.home\(\)/'[^']*/norms\.json'\)", "(Path(__file__).resolve().parents[1]/'norms/norms.json')")]),
     ('pipeline', 'notefit/sampler.py', 'notefit/sampler.py', []),
+    ('pipeline', 'notefit/ends.py', 'notefit/ends.py', []),
     ('pipeline', 'notefit/limiter.py', 'notefit/limiter.py', []),
     ('pipeline', 'notefit/test_core.py', 'notefit/test_core.py', []),
     ('scorer', 'dv11.py', 'dv11.py', []),

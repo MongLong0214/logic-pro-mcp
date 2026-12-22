@@ -9,6 +9,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) 
 ## [Unreleased]
 
 - Song rebuild (#1749): notes fitted on a build are played on that build's own programs, one gain per part, instead of a re-levelled kit. The A–C result fails when the final mix, its Limiter settings or an edit-study row is missing; it no longer skips the check.
+- Song rebuild (#1749): the note fit computes what Logic's Sampler plays (`docs/logic-sampler-laws.md`) and reads two numbers per part from its stem, how long notes are held and how fast they fall. Fitted velocities, a choice of lengths and releases by score, and the keyboard pedal are gone.
+- Fixed (#1749): the note fit could predict a sustain pedal that the rebuilt project never plays, because only notes are imported. Only predictions for the keyboard parts of Song 1 and 67e74358 were affected; no score of a real bounce, and none of the four target songs.
 
 ---
 

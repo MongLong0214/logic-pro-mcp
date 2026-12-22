@@ -620,16 +620,6 @@ class NativeFormat(unittest.TestCase):
         self.assertEqual(order, sorted(order))
 
 
-class AsWritten(unittest.TestCase):
-    def test_velocities_are_projected_only_when_something_was_fitted(self):
-        import stage_notefit as S
-        rows = [(0, 960, 60, 37), (960, 1920, 62, 101)]
-        self.assertEqual(S.apply_vel(rows, (0., 0.), None, 'guitar'), rows)
-        self.assertEqual(S.apply_vel(rows, (0., 0.), {}, 'bass'), rows)
-        self.assertNotEqual(S.apply_vel(rows, (0., 0.), {0: 90}, 'bass'), rows)
-        self.assertEqual(S.AS_WRITTEN, {'guitar', 'synth'})
-
-
 class LaneEnv(unittest.TestCase):
     def test_live_ops_carry_the_logic_run_label_check_owner_compares(self):
         import live_op
@@ -734,6 +724,50 @@ class LogicSampler(unittest.TestCase):
         k, v = self.d['rows'][0][2:]
         with self.assertRaisesRegex(ValueError, '16 voices'):
             S.render(self.clock, [(960 + 2 * i, 9600, k, v) for i in range(17)], self.zones, self.map, 1000000)
+
+
+class NoteEnds(unittest.TestCase):
+    """notefit/ends.py: hold and release put into a part with the exact Sampler are read back from its sound."""
+    F = PIPE / "fixtures/sampler"; setUp = LogicSampler.setUp
+
+    def part(self):
+        P = object.__new__(self.S.Part); P.clock, P.zones, P.map = self.clock, self.zones, self.map; P.bar = self.clock.bar; return P
+
+    def read(self, hold, release, noise=0.):
+        import stage_notefit as F
+        from notefit import ends
+        P = self.part(); keys = sorted({(r[2], r[3]) for r in self.d['rows']}); rng = np.random.default_rng(5); rows = []; t = 960
+        while t < 4 * P.bar - 1900:
+            k, v = keys[rng.integers(len(keys))]; n = int(rng.integers(200, 700)); rows.append((t, t + n, k, v)); t += n + int(rng.integers(100, 1500))
+        size = self.clock.sample(4 * P.bar - 1) + 1
+        y = self.S.render(self.clock, F.lengthen(rows, hold, self.clock), self.zones, self.map, size, release, mono=True)
+        x = self.S.resample_poly(y, 1, 2); x = x + noise * np.sqrt(np.mean(x ** 2)) * rng.standard_normal(len(x))
+        return ends.read(P.held, x, self.clock, rows, [(0., len(x) / 22050)], draws=40)
+
+    def test_known_hold_and_release_are_read_back_and_told_apart(self):
+        for hold, release in ((0., .144), (.25, .046), (.25, .5)):
+            with self.subTest(hold=hold, release=release):
+                r = self.read(hold, release, noise=.01)
+                self.assertAlmostEqual(r['hold'], hold, delta=.03); self.assertLess(abs(np.log(r['release'] / release)), np.log(1.25))
+
+    def test_nothing_is_guessed(self):
+        from notefit import ends
+        P = self.part(); k, v = self.d['rows'][0][2:]
+        r = ends.read(P.held, np.zeros(22050 * 4), self.clock, [(960, 1920, k, v)] * 1, [(0., 4.)])
+        self.assertIsNone(r['hold']); self.assertIsNone(r['release']); self.assertIn('fewer than 5 notes', r['why'])
+
+    def test_a_longer_note_yields_where_the_front_end_cuts_it(self):
+        import stage_notefit as F
+        rows = [(0, 480, 40, 80), (960, 1440, 40, 80), (1920, 2400, 43, 80)]
+        out = F.lengthen(rows, 10., self.clock)
+        self.assertEqual(out[0], (0, 960, 40, 80)); self.assertGreater(out[1][1], 1920)          # next strike of the same key
+        self.assertEqual(F.lengthen(rows, 10., self.clock, cap=1)[1], (960, 1920, 40, 80))      # one voice
+        self.assertEqual(F.lengthen(rows, 0., self.clock), rows)
+
+    def test_onsets_keys_and_velocities_never_change(self):
+        import stage_notefit as F
+        out = F.lengthen(self.d['rows'], .3, self.clock)
+        self.assertEqual([(a, k, v) for a, b, k, v in out], [(a, k, v) for a, b, k, v in sorted(map(tuple, self.d['rows']))])
 
 
 class PackageFiles(unittest.TestCase):
