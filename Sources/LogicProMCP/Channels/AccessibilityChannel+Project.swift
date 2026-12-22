@@ -1899,7 +1899,7 @@ extension AccessibilityChannel {
     /// Locale-resolved menu click (#519). Same gate as the literal overload: an item whose
     /// `AXEnabled` does not read `true` is refused rather than pressed, because a press on a disabled
     /// item reports success.
-    private static func clickMenuItem(
+    static func clickMenuItem(
         _ item: AXLocalePolicy.LabelSet,
         in menuBar: AXLocalePolicy.LabelSet,
         runtime: AXLogicProElements.Runtime = .production

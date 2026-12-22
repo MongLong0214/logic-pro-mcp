@@ -100,10 +100,16 @@ struct NavigateDispatcher: OperationTraceDispatching {
             let traceID = await startTraceIfEnabled(command: command)
             let (freshMarkers, listExtras) = await acquireMarkers(router: router, cache: cache, traceID: traceID)
             guard let markers = freshMarkers else {
+                // The one cause the caller can clear: Logic did not accept the menu press where it was.
+                let pressRefused = (listExtras["marker_list_open_response"] as? String)
+                    .flatMap(decodedJSONObject)?["menu_press_error"] != nil
                 return await finalizeTrace(toolStateCResult(
                     .readbackUnavailable,
                     hint: "goto_marker terminated without navigation: the Marker List could not be read, so "
-                        + "the marker's current position is unknown.",
+                        + "the marker's current position is unknown."
+                        + (pressRefused ? " Logic did not accept Navigate > Open Marker List in its current "
+                            + "state. Open the Marker List once and leave it open, or bring Logic Pro to the "
+                            + "front, then call goto_marker again." : ""),
                     extras: listExtras.merging([
                         "operation": "nav.goto_marker", "write_attempted": false, "terminal": true,
                         "terminal_scope": "mcp_request_only", "human_intervention_required": false,
@@ -167,7 +173,35 @@ struct NavigateDispatcher: OperationTraceDispatching {
             if let requestedIndex {
                 target = markers.first(where: { $0.id == requestedIndex })
             } else {
-                target = markers.first(where: { $0.name.localizedCaseInsensitiveContains(name) })
+                // A name picks a marker only when it picks one: the marker called exactly that, or
+                // the only one containing it.
+                let exact = markers.filter { $0.name == name }
+                let matches = exact.count == 1
+                    ? exact : markers.filter { $0.name.localizedCaseInsensitiveContains(name) }
+                if matches.count > 1 {
+                    let candidates: [[String: Any]] = matches.map {
+                        ["index": $0.id, "name": $0.name, "position": $0.position]
+                    }
+                    return await finalizeTrace(toolStateCResult(
+                        .ambiguousTargetName,
+                        hint: "'\(name)' matches more than one marker, so this MCP request "
+                            + "terminated before the playhead moved.",
+                        extras: listExtras.merging([
+                            "operation": "nav.goto_marker",
+                            "requested_name": name,
+                            "ambiguous_marker_indices": matches.map(\.id).sorted(),
+                            "ambiguous_markers": candidates,
+                            "write_attempted": false,
+                            "safe_to_retry": false,
+                            "terminal": true,
+                            "terminal_scope": "mcp_request_only",
+                            "human_intervention_required": false,
+                            "human_intervention_requests": 0,
+                            "human_dependent_transitions": 0,
+                        ]) { _, authoritative in authoritative }
+                    ), traceID: traceID)
+                }
+                target = matches.first
             }
             if let target { return await routeMarkerTarget(target) }
             var extras = listExtras.merging([
@@ -400,7 +434,8 @@ struct NavigateDispatcher: OperationTraceDispatching {
 
     /// The markers as Logic lists them now, and what this request did to the Marker List to read
     /// them. Logic 12.2 and later publish markers only through that list, so a closed one is
-    /// opened for the read and closed again, as `create_marker` does.
+    /// opened for the read and closed again. Going to a marker needs nothing else from the screen,
+    /// so the list is opened without bringing Logic to the front.
     private static func acquireMarkers(
         router: ChannelRouter,
         cache: StateCache,
@@ -408,9 +443,9 @@ struct NavigateDispatcher: OperationTraceDispatching {
     ) async -> (markers: [MarkerState]?, listExtras: [String: Any]) {
         if let markers = await liveMarkers(router: router, cache: cache) { return (markers, [:]) }
         let openResult = await withWriteBoundaryArmed(traceID) {
-            await router.route(operation: "nav.open_marker_list")
+            await router.route(operation: "nav.open_marker_list", params: ["keep_front_app": "true"])
         }
-        guard openResult.isSuccess else { return (nil, [:]) }
+        guard openResult.isSuccess else { return (nil, ["marker_list_open_response": openResult.message]) }
         let openedByThisRequest = honestContractExtras(from: openResult.message)["already_open"] as? Bool == false
         let markers = await liveMarkers(router: router, cache: cache)
         guard openedByThisRequest else { return (markers, [:]) }

@@ -84,5 +84,6 @@ ev.check("1704/the-staging-arm-ran",
          "the project started with no armed track and row 1 was armed before the call",
          f"before_arm={before_arm} arm_state={reading['arm_state']}", None)
 
-ev.write()
-print(__doc__)
+out = ev.write()
+print(out)
+sys.exit(0 if E.is_clean(out) else 1)

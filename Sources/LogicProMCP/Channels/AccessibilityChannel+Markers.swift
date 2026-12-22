@@ -532,8 +532,13 @@ extension AccessibilityChannel {
         }
     }
 
+    /// The default press is AppleScript that brings Logic to the front and clicks through the menu
+    /// bar, for callers that need Logic in front anyway. With `keepingFrontApp` the menu item is
+    /// pressed through AX instead: no activation, click or key, and an item Logic reports as
+    /// disabled is refused rather than retried the other way.
     static func defaultOpenMarkerList(
-        runtime: AXLogicProElements.Runtime = .production
+        runtime: AXLogicProElements.Runtime = .production,
+        keepingFrontApp: Bool = false
     ) async -> ChannelResult {
         if AXLogicProElements.findMarkerListWindow(runtime: runtime) != nil {
             return .success(HonestContract.encodeStateA(extras: [
@@ -567,11 +572,14 @@ extension AccessibilityChannel {
                 ]
             ))
         }
-        let menuResult = await pressMarkerMenuItem(.openList)
+        let menuResult = keepingFrontApp
+            ? clickMenuItem(AXLocalePolicy.openMarkerListMenuItem, in: AXLocalePolicy.navigateMenuBar, runtime: runtime)
+            : await pressMarkerMenuItem(.openList)
         guard menuResult.isSuccess else {
             return .error(HonestContract.encodeStateC(
                 error: .elementNotFound,
-                hint: "Navigate > Open Marker List was not found or could not be pressed."
+                hint: "Navigate > Open Marker List was not found or could not be pressed.",
+                extras: ["menu_press_error": menuResult.message]
             ))
         }
         for _ in 0..<20 {

@@ -2508,6 +2508,9 @@ actor AccessibilityChannel: Channel {
             // supported at all is #908.
             return runtime.markers()
         case "nav.open_marker_list":
+            if params["keep_front_app"] == "true" {
+                return await Self.defaultOpenMarkerList(runtime: runtime.logicRuntime, keepingFrontApp: true)
+            }
             return await runtime.openMarkerList()
         case "nav.release_marker_list":
             return await Self.releaseMarkerList(runtime: runtime.logicRuntime)

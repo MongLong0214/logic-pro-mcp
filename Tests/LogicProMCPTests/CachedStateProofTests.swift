@@ -178,6 +178,23 @@ struct CachedStateProofTests {
 
     // MARK: - Markers
 
+    @Test func gotoMarkerSaysWhatToDoWhenLogicRefusesTheMenuPress() async throws {
+        let router = ChannelRouter()
+        await router.register(MockChannel(id: .accessibility, failWith: HonestContract.encodeStateC(
+            error: .elementNotFound, extras: ["menu_press_error": "AXEnabled is false"]
+        )))
+
+        let result = await NavigateDispatcher.handle(
+            command: "goto_marker", params: ["name": .string("Verse")], router: router, cache: StateCache()
+        )
+
+        let body = try #require(sharedJSONObject(sharedToolText(result)))
+        #expect(body["error"] as? String == "readback_unavailable")
+        let hint = try #require(body["hint"] as? String)
+        #expect(hint.contains("Open the Marker List once"))
+        #expect(hint.contains("bring Logic Pro to the front"))
+    }
+
     @Test(arguments: [["name": Value.string("Verse")], ["index": Value.int(0)]])
     func gotoMarkerUsesTheListedPositionNotTheCachedOne(params: [String: Value]) async throws {
         let router = ChannelRouter()
@@ -194,6 +211,45 @@ struct CachedStateProofTests {
         let released = try #require(names.firstIndex(of: "nav.release_marker_list"))
         let moved = try #require(names.firstIndex(of: "transport.goto_position"))
         #expect(released < moved, "the list this request opened is closed before the playhead moves")
+        let open = try #require(ops.first { $0.0 == "nav.open_marker_list" })
+        #expect(open.1 == ["keep_front_app": "true"], "going to a marker does not take the front application")
+    }
+
+    private func goToMarker(
+        _ name: String, among markers: [MarkerState]
+    ) async -> (body: [String: Any], positions: [String]) {
+        let router = ChannelRouter()
+        let ax = MockChannel(id: .accessibility, successByOperation: ["nav.get_markers": sharedMarkersJSON(markers)])
+        await router.register(ax)
+        let result = await NavigateDispatcher.handle(
+            command: "goto_marker", params: ["name": .string(name)], router: router, cache: StateCache()
+        )
+        let positions = await ax.executedOps.compactMap { $0.1["position"] }
+        return (sharedJSONObject(sharedToolText(result)) ?? [:], positions)
+    }
+
+    @Test func gotoMarkerPrefersTheExactNameOverALongerOne() async {
+        let outcome = await goToMarker("Verse", among: [
+            MarkerState(id: 0, name: "Verse 2", position: "17.1.1.1"),
+            MarkerState(id: 1, name: "Verse", position: "9.1.1.1"),
+        ])
+        #expect(outcome.positions == ["9.1.1.1"])
+    }
+
+    @Test(arguments: [["Verse 1", "Verse 2"], ["Verse", "Verse"]])
+    func gotoMarkerRefusesANameSeveralMarkersMatch(names: [String]) async throws {
+        let outcome = await goToMarker("Verse", among: [
+            MarkerState(id: 0, name: names[0], position: "9.1.1.1"),
+            MarkerState(id: 1, name: names[1], position: "17.1.1.1"),
+            MarkerState(id: 2, name: "Chorus", position: "25.1.1.1"),
+        ])
+        #expect(outcome.positions.isEmpty)
+        #expect(outcome.body["error"] as? String == "ambiguous_target_name")
+        #expect(outcome.body["ambiguous_marker_indices"] as? [Int] == [0, 1])
+        let candidates = try #require(outcome.body["ambiguous_markers"] as? [[String: Any]])
+        #expect(candidates.compactMap { $0["name"] as? String } == names)
+        #expect(candidates.compactMap { $0["position"] as? String } == ["9.1.1.1", "17.1.1.1"])
+        #expect(!(try #require(outcome.body["write_attempted"] as? Bool)))
     }
 
     @Test func gotoMarkerDoesNotMoveWhenTheListCannotBeRead() async throws {

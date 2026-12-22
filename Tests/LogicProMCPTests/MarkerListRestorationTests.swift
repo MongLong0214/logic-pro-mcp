@@ -373,4 +373,42 @@ import Testing
         #expect(screen.presses == 0, "a list with no proven origin project was closed: \(body)")
         #expect(body["marker_list_closed"] == nil, "\(body)")
     }
+
+    /// `goto_marker` opens the list this way: an AX press on the menu item and nothing else. A
+    /// disabled item is refused, because a press on one reports success and does nothing.
+    @Test(arguments: [true, false])
+    func openingWithoutTheFrontAppPressesOnlyAnEnabledMenuItem(enabled: Bool) async throws {
+        let screen = Screen(listOpen: false)
+        let builder = screen.builder
+        let bar = builder.element(20), navigate = builder.element(21)
+        let menu = builder.element(22), item = builder.element(23)
+        builder.setAttribute(screen.app, kAXMenuBarAttribute as String, bar)
+        for (element, role) in [(bar, kAXMenuBarRole), (navigate, kAXMenuBarItemRole),
+                                (menu, kAXMenuRole), (item, kAXMenuItemRole)] {
+            builder.setAttribute(element, kAXRoleAttribute as String, role as String)
+        }
+        builder.setAttribute(navigate, kAXTitleAttribute as String, AXLocalePolicy.navigateMenuBar.canonical)
+        builder.setAttribute(item, kAXTitleAttribute as String, AXLocalePolicy.openMarkerListMenuItem.canonical)
+        builder.setAttribute(item, kAXEnabledAttribute as String, enabled)
+        builder.setChildren(bar, [navigate])
+        builder.setChildren(navigate, [menu])
+        builder.setChildren(menu, [item])
+        let runtime = builder.makeLogicRuntime(
+            appElement: screen.app, setAttributeHandler: nil,
+            performActionHandler: { element, action in
+                guard CFEqual(element, item), action == kAXPressAction as String else { return false }
+                screen.setWindows([screen.arrange, screen.list])
+                return true
+            }
+        )
+
+        let result = await AccessibilityChannel.defaultOpenMarkerList(runtime: runtime, keepingFrontApp: true)
+
+        let data = try #require(result.message.data(using: .utf8))
+        let body = try #require(try JSONSerialization.jsonObject(with: data) as? [String: Any])
+        #expect(body["state"] as? String == (enabled ? "A" : "C"))
+        #expect(screen.windowCount == (enabled ? 2 : 1))
+        // Empties the shared ledger the open recorded into.
+        if enabled { _ = await AccessibilityChannel.releaseMarkerList(runtime: runtime) }
+    }
 }
