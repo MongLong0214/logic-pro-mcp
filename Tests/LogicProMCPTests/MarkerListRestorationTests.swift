@@ -433,14 +433,17 @@ import Testing
     }
 
     /// Logic 13's marker name editor, in which the edit control and the focus take a few reads to
-    /// settle. `neverFocuses` keeps the text area from ever taking the focus.
-    private func renameOnASlowEditor(neverFocuses: Bool = false) async -> (
-        result: AccessibilityChannel.MarkerRenameWriteResult, name: String?, presses: Int
-    ) {
+    /// settle. `neverFocuses` keeps the text area from ever taking the focus. `toggleAnswers` are AX's
+    /// answers to the first presses of the text-area toggle; `true` beside one means it worked anyway.
+    private func renameOnASlowEditor(
+        neverFocuses: Bool = false, toggleAnswers: [(status: AXError, worked: Bool)] = [],
+        toggleIsOnButUnreadFor unreadLooks: Int = 0
+    ) async -> (result: AccessibilityChannel.MarkerRenameWriteResult, name: String?, presses: Int, togglePresses: Int) {
         final class Counts: @unchecked Sendable {
             let lock = NSLock()
             var focusWrites = 0
             var editPresses = 0
+            var togglePresses = 0
         }
         let builder = FakeAXRuntimeBuilder(), counts = Counts()
         let window = builder.element(1), toggle = builder.element(2), edit = builder.element(3), editor = builder.element(4)
@@ -450,12 +453,15 @@ import Testing
             builder.setAttribute(element, kAXRoleAttribute as String, role)
             builder.setAttribute(element, kAXDescriptionAttribute as String, description)
         }
-        builder.setAttribute(toggle, kAXValueAttribute as String, 0)
+        builder.setAttribute(toggle, kAXValueAttribute as String, unreadLooks > 0 ? 1 : 0)
         builder.setAttribute(edit, kAXValueAttribute as String, 0)
         builder.setChildren(window, [toggle, edit, editor])
         let late = FlakyRead(element: edit, attribute: kAXDescriptionAttribute as String, times: 4)
+        let unread = FlakyRead(element: toggle, attribute: kAXValueAttribute as String, times: unreadLooks)
         let runtime = builder.makeLogicRuntime(
-            attributeValueHandler: { late.fails($0, $1, counting: true) ? .some(nil) : nil },
+            attributeValueHandler: {
+                late.fails($0, $1, counting: true) || unread.fails($0, $1, counting: true) ? .some(nil) : nil
+            },
             setAttributeHandler: { element, attribute, value in
                 if CFEqual(element, editor), attribute == kAXFocusedAttribute as String {
                     let writes = counts.lock.withLock { () -> Int in counts.focusWrites += 1; return counts.focusWrites }
@@ -465,18 +471,27 @@ import Testing
                 }
                 return true
             },
-            performActionHandler: { element, _ in
-                if CFEqual(element, toggle) { builder.setAttribute(toggle, kAXValueAttribute as String, 1) }
+            performActionHandler: { _, _ in true },
+            performActionResultHandler: { element, _ in
+                if CFEqual(element, toggle) {
+                    let press = counts.lock.withLock { () -> Int in counts.togglePresses += 1; return counts.togglePresses }
+                    let answer = press <= toggleAnswers.count ? toggleAnswers[press - 1] : (.success, true)
+                    if answer.1 {
+                        let on = (builder.makeAXRuntime().attributeValue(toggle, kAXValueAttribute as String) as? NSNumber)?.boolValue == true
+                        builder.setAttribute(toggle, kAXValueAttribute as String, on ? 0 : 1)
+                    }
+                    if answer.0 != .success { return .failure(AXHelpers.AXStatusError(raw: answer.0.rawValue)) }
+                }
                 if CFEqual(element, edit) {
                     let presses = counts.lock.withLock { () -> Int in counts.editPresses += 1; return counts.editPresses }
                     builder.setAttribute(edit, kAXValueAttribute as String, presses % 2)
                 }
-                return true
+                return .success(())
             }
         )
         let result = await AccessibilityChannel.renameSelectedMarker("Verse", in: window, runtime: runtime)
         let name = builder.makeAXRuntime().attributeValue(editor, kAXValueAttribute as String) as? String
-        return (result, name, counts.lock.withLock { counts.editPresses })
+        return (result, name, counts.lock.withLock { counts.editPresses }, counts.lock.withLock { counts.togglePresses })
     }
 
     @Test func theNameIsWrittenWhenTheEditorTakesAMomentToSettle() async {
@@ -484,6 +499,33 @@ import Testing
         #expect(outcome.result == .attempted)
         #expect(outcome.name == "Verse")
         #expect(outcome.presses == 2, "one press opens the editor and one ends the editing")
+    }
+
+    /// A checkbox that is on must not be pressed because its value did not read for a moment.
+    @Test func aCheckboxWhoseValueDoesNotReadIsNotPressed() async {
+        let outcome = await renameOnASlowEditor(toggleIsOnButUnreadFor: 2)
+        #expect(outcome.result == .attempted)
+        #expect(outcome.togglePresses == 0)
+    }
+
+    /// The control found was replaced before the press reached it.
+    @Test func aRefusedPressIsTriedAgainOnTheControlThatIsThereNow() async {
+        let outcome = await renameOnASlowEditor(toggleAnswers: [(.invalidUIElement, false), (.failure, false)])
+        #expect(outcome.result == .attempted)
+        #expect(outcome.name == "Verse")
+        #expect(outcome.togglePresses == 3)
+    }
+
+    @Test func aPressThatWorkedAlthoughItWasRefusedIsNotUndone() async {
+        let outcome = await renameOnASlowEditor(toggleAnswers: [(.cannotComplete, true)])
+        #expect(outcome.result == .attempted)
+        #expect(outcome.togglePresses == 1)
+    }
+
+    @Test func aPressThatIsAlwaysRefusedReportsTheAXStatus() async {
+        let outcome = await renameOnASlowEditor(toggleAnswers: Array(repeating: (.failure, false), count: 40))
+        #expect(outcome.result.failureStage == "text_area_toggle_press -25200")
+        #expect(outcome.name == nil)
     }
 
     @Test func aNameThatCannotBeWrittenSaysWhichStepFailed() async {
