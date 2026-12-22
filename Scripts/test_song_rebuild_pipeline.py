@@ -736,6 +736,37 @@ class LogicSampler(unittest.TestCase):
             S.render(self.clock, [(960 + 2 * i, 9600, k, v) for i in range(17)], self.zones, self.map, 1000000)
 
 
+class MetreChange(unittest.TestCase):
+    """A one-beat pickup, two bars of 4/4 at 120, two of 6/8 at 100, one of 3/4."""
+    METER = [[1, 4], [4, 4], [4, 4], [6, 8], [6, 8], [3, 4]]; TEMPI = [500000] * 3 + [600000] * 3
+    BARS = [0, 960, 4800, 8640, 11520, 14400, 17280]
+
+    def test_bars_start_where_their_own_metre_puts_them(self):
+        from notefit.sampler import Clock
+        c = Clock(self.TEMPI, self.METER)
+        self.assertEqual(c.bars, self.BARS)
+        self.assertEqual([round(c.seconds(t), 3) for t in self.BARS], [0, .5, 2.5, 4.5, 6.3, 8.1, 9.9])
+        self.assertEqual([c.tick_at(c.seconds(t)) for t in range(0, 17280, 777)], list(range(0, 17280, 777)))
+        same, four = Clock([500000] * 6, self.METER), Clock([500000] * 6, 4)   # at one tempo the metre moves no note
+        self.assertEqual([same.sample(t) for t in range(0, 17280, 101)], [four.sample(t) for t in range(0, 17280, 101)])
+
+    def test_a_note_is_cut_on_the_real_bar_line_and_the_file_keeps_the_tempo_there(self):
+        import mido, stage_notefit as N
+        from stock_trials import portion
+        rows = [(8640 - 480, 8640 + 480, 60, 90)]
+        starts = [0, .5, 2.5, 4.5, 6.3, 8.1, 9.9]
+        sj = dict(clock=dict(tempi=self.TEMPI, meter=self.METER, starts=starts)); lj = dict(role='bass', name='Bass', channel=0, rows=rows)
+        cut = [portion(lj, sj, i) for i in range(6)]
+        self.assertEqual([len(b['events']) for b in cut], [0, 0, 2, 2, 0, 0])
+        self.assertEqual([round(b['frames'] / 22050, 3) for b in cut], [.5, 2, 2, 1.8, 1.8, 1.8])
+        with tempfile.TemporaryDirectory() as d:
+            p = Path(d) / 'x.mid'; N.write_mid(p, rows, lj, sj); t = 0; tempo = []
+            for e in mido.MidiFile(p).tracks[0]:
+                t += e.time
+                if e.type == 'set_tempo':tempo.append((t, e.tempo))
+            self.assertEqual(tempo, [(0, 500000), (8640, 600000)]); self.assertEqual(N.cand_rows(p, sj, None), rows)
+
+
 class NoteEnds(unittest.TestCase):
     """notefit/ends.py: hold and release put into a part with the exact Sampler are read back from its sound."""
     F = PIPE / "fixtures/sampler"; setUp = LogicSampler.setUp

@@ -10,7 +10,7 @@ import common
 from common import panel
 from stock_distance import lufs
 from Scripts.score_rebuild import unattended
-from stock_trials import audio,cuts,note_spans,portion
+from stock_trials import audio,bar_ticks,cuts,note_spans,portion
 from Scripts.score_rebuild.arrange import VOICES
 from Scripts.score_rebuild.conform import _voices
 from notefit import ends
@@ -39,10 +39,10 @@ def lengthen(rows,hold,clock,cap=None):
     return [(a,max(b,e),k,v) for (a,b,k,v),e in zip(rows,end)]
 
 def write_mid(path,rows,lj,sj):
-    mf=mido.MidiFile(ticks_per_beat=960);tr=mido.MidiTrack();mf.tracks.append(tr);bar=sj['clock']['meter']*960
+    mf=mido.MidiFile(ticks_per_beat=960);tr=mido.MidiTrack();mf.tracks.append(tr);bars=bar_ticks(sj['clock']['meter'],len(sj['clock']['tempi']))
     ev=[];last=None
     for i,t in enumerate(sj['clock']['tempi']):
-        if t!=last:ev.append((i*bar,-1,'tempo',t));last=t
+        if t!=last:ev.append((bars[i],-1,'tempo',t));last=t
     ev+=[(b,0,k,0) for a,b,k,v in rows]+[(a,1,k,v) for a,b,k,v in rows]
     ev.sort(key=lambda e:(e[0],e[1]));tr.append(mido.MetaMessage('track_name',name=lj['name']));now=0;ch=lj['channel']
     for tick,on,k,v in ev:
@@ -90,10 +90,10 @@ FXRUN=Path(os.environ['NOTEFIT_FXRUN']) if os.environ.get('NOTEFIT_FXRUN') else 
 CAND=dict(x.split('=',1) for x in filter(None,os.environ.get('NOTEFIT_CAND','').split(',')))
 def cand_rows(path,sj,clock):
     """Candidate MIDI (absolute seconds via its own tempo map) -> score ticks on this song's clock; GM drums channel kept as-is."""
-    c=sj['clock'];bar=c['meter']*960;out=[];on={}
+    c=sj['clock'];bars=bar_ticks(c['meter'],len(c['tempi']));out=[];on={}
     def tick(t):
         i=max(0,min(len(c['starts'])-1,int(np.searchsorted(c['starts'],t,side='right'))-1))
-        return max(0,int(round(i*bar+(t-c['starts'][i])/(c['tempi'][i]*1e-6)*960)))
+        return max(0,int(round(bars[i]+(t-c['starts'][i])/(c['tempi'][i]*1e-6)*960)))
     t=0.
     for m in mido.MidiFile(path):
         t+=m.time
@@ -121,7 +121,7 @@ def main():
         else:
             spans=[]
             for j in sorted(search):
-                a=P.clock.seconds(j*P.bar);b=P.clock.seconds((j+1)*P.bar) if j+1<nb else len(stem_a)/SR_
+                a=P.clock.seconds(P.clock.bars[j]);b=P.clock.seconds(P.clock.bars[j+1]) if j+1<nb else len(stem_a)/SR_
                 if spans and spans[-1][1]==a:spans[-1]=(spans[-1][0],b)
                 else:spans.append((a,b))
             info['read']=q=ends.read(P.held,stem_a,P.clock,rows0,spans);hold=0. if r in KEEP else float(ends.HOLDS[-1]) if q['hold']=='held' else q['hold'] or 0.;rel=q['release'] or 0. if r in READ_RELEASE else 0.

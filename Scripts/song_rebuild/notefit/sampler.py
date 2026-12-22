@@ -3,9 +3,10 @@
 Each law was read from Logic 13 bounces and is proved by subtraction (docs/logic-sampler-laws.md): 66 parts of eight songs
 leave only the rounding of the 24-bit file. The generated tracks fix the settings the laws belong to: Env 1 (Amp) velocity 30 dB,
 Amp Velocity Curve -10, attack 0 ms, sustain 100 %, Poly 16, one forward loop or none per zone, no crossfade, 44.1 kHz."""
+from bisect import bisect_right
 import numpy as np
 from scipy.signal import resample_poly
-from stock_trials import portion, RATE as SR
+from stock_trials import bar_ticks, portion, RATE as SR
 
 HR = 44100
 UNIT = 1 / 65536      # tick: Logic keeps time in ticks (960 per beat) with 16 binary places, rounded up
@@ -26,11 +27,11 @@ class Clock:
     """Tick -> output sample. A note starts and ends on a whole sample, rounded down; so does every change of tempo."""
 
     def __init__(self, tempi, meter):
-        self.bar = meter * 960
+        self.bars = bar_ticks(meter, len(tempi)); self.bar = self.bars[1]
         self.tick = [beat_us(u) * HR / 1e6 / 960 for u in tempi]
         self.start = [(ORIGIN * 960 * self.tick[0]) % 1]
-        for a, b in zip(self.tick, self.tick[1:]):
-            end = self.start[-1] + self.bar * a
+        for a, b, t0, t1 in zip(self.tick, self.tick[1:], self.bars, self.bars[1:]):
+            end = self.start[-1] + (t1 - t0) * a
             self.start.append(end if a == b else float(np.floor(end + UNIT * a)))   # equal tempi in a row are one tempo
 
     def seconds(self, tick):
@@ -38,11 +39,11 @@ class Clock:
 
     def tick_at(self, seconds):
         i = max(int(np.searchsorted(self.start, seconds * HR, side='right')) - 1, 0)
-        return int(round(i * self.bar + (seconds * HR - self.start[i]) / self.tick[i]))
+        return int(round(self.bars[i] + (seconds * HR - self.start[i]) / self.tick[i]))
 
     def sample(self, tick):
-        i = min(int(tick // self.bar), len(self.tick) - 1)
-        return int(np.floor(self.start[i] + (tick - i * self.bar + UNIT) * self.tick[i]))
+        i = min(bisect_right(self.bars, tick), len(self.tick)) - 1
+        return int(np.floor(self.start[i] + (tick - self.bars[i] + UNIT) * self.tick[i]))
 
 
 def gain(velocity):
@@ -121,8 +122,8 @@ class Part:
         self.clock = Clock(sj['clock']['tempi'], sj['clock']['meter'])
         self.zones, _ = instruments.load(*program_files(folder, line)); self.map = layout(self.zones)
         if len(self.map) != 1:raise ValueError('round robin: not measured')
-        self.bar = self.clock.bar; self.bars = [portion(lj, sj, j) for j in range(nb)]
-        self.size = round(sum(sj['clock']['tempi']) * sj['clock']['meter'] / 1e6 * HR)
+        self.bars = [portion(lj, sj, j) for j in range(nb)]
+        self.size = round(sum(u * (b - a) for u, a, b in zip(sj['clock']['tempi'], self.clock.bars, self.clock.bars[1:])) / 960 / 1e6 * HR)
 
     def play(self, rows, release=0., window=None):
         """window: [(t0, t1), ...] seconds; only notes sounding in one of them are rendered."""
