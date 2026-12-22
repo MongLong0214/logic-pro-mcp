@@ -56,7 +56,6 @@ class Song:
                                  stemRms=float(np.sqrt(np.mean(stem ** 2))))
         edits = [dict(name=v['name'], failures=[]) for v in self.parts.values()]
         (self.folder / 'audit.json').write_text(json.dumps(dict(failures=[], edits=edits, host=dict(arrangement='Host/arrangement/native'))))
-        (self.folder / 'preview.json').write_text(json.dumps(dict(forecast={})))
         (self.folder / 'Score').mkdir(); (self.folder / 'Score/performance.json').write_text(json.dumps(dict(score=self.sj)))
 
     def load(self, folder, song_dir):
@@ -413,14 +412,14 @@ class MasterBus(unittest.TestCase):
         import numpy as np,soundfile as sf
         from common import master_gate,edit_gate
         x=np.full((44100,2),.5);x[1000:1200]=1.2;M=dict(ceil=-1.,gain=1.)
-        def go(post=None,pre=x,plan=M,fx=0,flag=True,peak=None):
+        def go(post=None,pre=x,plan=M,fx=0,peak=None):
             with tempfile.TemporaryDirectory() as t:
                 t=Path(t)
                 for n,y in (('Mix.wav',pre),('Mix Master.wav',post)):
                     if isinstance(y,bytes):(t/n).write_bytes(y)
                     elif y is not None:sf.write(t/n,y,44100,subtype='FLOAT')
                 p=float(np.abs(pre).max()) if peak is None and isinstance(pre,np.ndarray) else peak or 0.
-                return master_gate(t,dict(mixPeak=p,master=plan if fx==0 else fx),flag,dict(_master=plan) if plan else {})[1]
+                return master_gate(t,dict(mixPeak=p,master=plan if fx==0 else fx),dict(_master=plan) if plan else {})[1]
         ok=np.minimum(x,.9);q=x/2
         # the plan has a Limiter: 'Mix Master.wav' is judged, and must exist, be readable, full length and made by that Limiter
         assert go(ok)==[]
@@ -428,11 +427,12 @@ class MasterBus(unittest.TestCase):
         assert 'mix_headroom' in go(np.minimum(x,1.)) and go(np.minimum(x,.8))==['master_gr']
         assert go(ok,fx=None)==['master_unverified'] and go(ok,fx=dict(ceil=0.,gain=1.))==['master_unverified'] and go(ok,peak=.9)==['mix_peak_changed']
         # no Limiter in the plan: the final mix itself is judged at the same peak limit
-        assert go(pre=q,plan=None,flag=False)==[] and go(plan=None,flag=False)==['mix_headroom'] and go(pre=np.full((99,2),1.),plan=None,flag=False)==['mix_headroom']
-        assert go(pre=None,plan=None,flag=False)==['mix_missing'] and go(pre=b'RIFF',plan=None,flag=False)==['mix_unreadable'] and go(pre=q*0,plan=None,flag=False)==['mix_unreadable'] and go(pre=q*np.nan,plan=None,flag=False)==['mix_unreadable']
-        assert go(pre=q,plan=None)==['premaster_without_limiter']
+        assert go(pre=q,plan=None)==[] and go(plan=None)==['mix_headroom'] and go(pre=np.full((99,2),1.),plan=None)==['mix_headroom']
+        assert go(pre=None,plan=None)==['mix_missing'] and go(pre=b'RIFF',plan=None)==['mix_unreadable'] and go(pre=q*0,plan=None)==['mix_unreadable'] and go(pre=q*np.nan,plan=None)==['mix_unreadable']
+        from common import structural   # a missing file stops the run; headroom and levels go to the next level step
+        assert structural(dict(mixFailures=go()))==['master_missing'] and structural(dict(mixFailures=['mix_headroom','master_gr']))==[]
         # which file exists never decides
-        assert go(q,pre=q,plan=None,flag=False)==['master_not_in_plan']
+        assert go(q,pre=q,plan=None)==['master_not_in_plan']
         e=[dict(name='Bass',failures=[]),dict(name='Keys',failures=['x'])]
         assert edit_gate(e[:1],['Bass'])==[] and edit_gate(e,['Bass','Keys','Drums'])==['Keys','missing:Drums'] and edit_gate([],['Bass'])==['missing:Bass']
 

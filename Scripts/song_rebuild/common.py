@@ -117,7 +117,12 @@ def master_trim(m):
 def edit_gate(edits,names):
     """Edit-study failures; an active part without its study row was never judged, so it fails."""
     return [e['name'] for e in edits if e['failures']]+['missing:'+n for n in sorted(set(names)-{e['name'] for e in edits})]
-def master_gate(run,fx,premaster,plan):
+# Failures another bounce of the same plan or a level step cannot change: the run stops at the first one.
+STRUCTURAL=('mix_missing','mix_unreadable','mix_peak_changed','master_missing','master_unreadable','master_length','master_unverified',
+            'master_not_in_plan','nonadditive_output')
+def structural(ac):
+    return [f for f in ac['mixFailures'] if f in STRUCTURAL]
+def master_gate(run,fx,plan):
     """Headroom verdict on the final Logic mix. The PLAN decides which file is judged, never which file happens to exist:
     with a master Limiter ('_master') it is 'Mix Master.wav' (headroom + Limiter GR), without one it is 'Mix.wav' itself, at the same
     peak limit. Missing, unreadable or contradicting evidence fails. Levels and additivity are judged pre-master elsewhere."""
@@ -131,7 +136,6 @@ def master_gate(run,fx,premaster,plan):
     peak=float(np.abs(pre).max())
     if abs(peak-fx['mixPeak'])>1e-6:bad.append('mix_peak_changed')
     if not m:
-        if premaster:bad.append('premaster_without_limiter')
         if fx.get('master') or (run/'Mix Master.wav').exists():bad.append('master_not_in_plan')
         if peak>=.99999:bad.append('mix_headroom')
         return None,bad
