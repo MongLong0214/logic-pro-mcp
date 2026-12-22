@@ -666,6 +666,7 @@ extension AccessibilityChannel {
         let requestedName = params["name"]
         var nameApplied: Bool? = nil
         var nameWriteAttempted: Bool? = nil
+        var nameWriteFailureStage: String? = nil
         if let requestedName, !requestedName.isEmpty,
            let currentWindow = AXLogicProElements.findMarkerListWindow(runtime: runtime) {
             let write = await renameSelectedMarker(
@@ -674,6 +675,7 @@ extension AccessibilityChannel {
                 runtime: runtime
             )
             nameWriteAttempted = write.writeAttempted
+            nameWriteFailureStage = write.failureStage
             if !write.writeAttempted {
                 nameApplied = false
             }
@@ -706,6 +708,9 @@ extension AccessibilityChannel {
             }
             if let nameWriteAttempted {
                 extras["name_write_attempted"] = nameWriteAttempted
+            }
+            if let nameWriteFailureStage {
+                extras["name_write_failure_stage"] = nameWriteFailureStage
             }
         }
         return .success(HonestContract.encodeStateB(
@@ -810,7 +815,7 @@ extension AccessibilityChannel {
         guard write.writeAttempted else {
             return .error(HonestContract.encodeStateC(
                 error: write.failureError ?? .axWriteFailed,
-                hint: "The selected marker name write could not be attempted",
+                hint: "The selected marker name write could not be attempted (\(write.failureStage ?? "unknown"))",
                 extras: extras
             ))
         }
