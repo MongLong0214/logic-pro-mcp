@@ -104,7 +104,27 @@ extension AXLogicProElements {
             && markerListBinding(runtime: runtime) == nil
     }
 
-    private static func titleScopedMarkerListWindows(
+    /// The project's Marker List windows. Its Marker Text window has the same title and is left out.
+    private static func titleScopedMarkerListWindows(runtime: Runtime) -> [AXUIElement] {
+        windowsTitledMarkerList(runtime: runtime).filter { !isMarkerTextWindow($0, runtime: runtime) }
+    }
+
+    /// The Marker Text windows of the project in front.
+    static func markerTextWindows(runtime: Runtime = .production) -> [AXUIElement] {
+        windowsTitledMarkerList(runtime: runtime).filter { isMarkerTextWindow($0, runtime: runtime) }
+    }
+
+    /// Whether a window titled as a Marker List is Navigate > Open Marker Text's. Measured on Logic
+    /// 13.0: both are titled "<project> - Marker List"; the text window has a text area, no table and
+    /// no menu buttons. A list whose table is not built yet still has its menu buttons.
+    static func isMarkerTextWindow(_ window: AXUIElement, runtime: Runtime) -> Bool {
+        func has(_ role: String) -> Bool {
+            AXHelpers.findDescendant(of: window, role: role, maxDepth: 4, runtime: runtime.ax) != nil
+        }
+        return !has(kAXTableRole) && !has(kAXMenuButtonRole) && has(kAXTextAreaRole)
+    }
+
+    private static func windowsTitledMarkerList(
         runtime: Runtime
     ) -> [AXUIElement] {
         guard let app = appRoot(runtime: runtime) else { return [] }
@@ -309,6 +329,7 @@ extension AXLogicProElements {
         return windows.contains { window in
             guard let title = AXHelpers.getTitle(window, runtime: runtime.ax) else { return false }
             return AXLocalePolicy.markerListWindowSuffixes.contains { title.hasSuffix($0) }
+                && !isMarkerTextWindow(window, runtime: runtime)
         }
     }
 

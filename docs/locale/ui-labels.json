@@ -9,16 +9,16 @@
  "coverage_values": ["measured", "derived", "identifier", "unmeasured", "retired"],
  "currency_classes": ["current", "superseded", "unknown_version", "unverified", "derived", "unmeasured", "retired"],
  "currency": {
-  "en-US": {"current": 175, "superseded": 11, "unknown_version": 0, "unverified": 0, "derived": 120, "unmeasured": 2, "retired": 1, "not_measured_on_current": 133},
-  "ko-KR": {"current": 173, "superseded": 7, "unknown_version": 0, "unverified": 0, "derived": 126, "unmeasured": 2, "retired": 1, "not_measured_on_current": 135},
-  "ja-JP": {"current": 164, "superseded": 1, "unknown_version": 0, "unverified": 0, "derived": 140, "unmeasured": 3, "retired": 1, "not_measured_on_current": 144},
-  "de-DE": {"current": 166, "superseded": 3, "unknown_version": 0, "unverified": 0, "derived": 136, "unmeasured": 3, "retired": 1, "not_measured_on_current": 142},
-  "es-ES": {"current": 167, "superseded": 2, "unknown_version": 0, "unverified": 0, "derived": 136, "unmeasured": 3, "retired": 1, "not_measured_on_current": 141},
-  "fr-FR": {"current": 164, "superseded": 1, "unknown_version": 0, "unverified": 0, "derived": 140, "unmeasured": 3, "retired": 1, "not_measured_on_current": 144},
-  "it-IT": {"current": 159, "superseded": 1, "unknown_version": 0, "unverified": 0, "derived": 138, "unmeasured": 10, "retired": 1, "not_measured_on_current": 149},
-  "pt-BR": {"current": 138, "superseded": 0, "unknown_version": 0, "unverified": 0, "derived": 161, "unmeasured": 9, "retired": 1, "not_measured_on_current": 170},
-  "zh-CN": {"current": 163, "superseded": 2, "unknown_version": 0, "unverified": 0, "derived": 140, "unmeasured": 3, "retired": 1, "not_measured_on_current": 145},
-  "zh-TW": {"current": 152, "superseded": 1, "unknown_version": 0, "unverified": 0, "derived": 143, "unmeasured": 12, "retired": 1, "not_measured_on_current": 156}
+  "en-US": {"current": 175, "superseded": 11, "unknown_version": 0, "unverified": 0, "derived": 122, "unmeasured": 1, "retired": 1, "not_measured_on_current": 134},
+  "ko-KR": {"current": 173, "superseded": 7, "unknown_version": 0, "unverified": 0, "derived": 128, "unmeasured": 1, "retired": 1, "not_measured_on_current": 136},
+  "ja-JP": {"current": 164, "superseded": 1, "unknown_version": 0, "unverified": 0, "derived": 142, "unmeasured": 2, "retired": 1, "not_measured_on_current": 145},
+  "de-DE": {"current": 166, "superseded": 3, "unknown_version": 0, "unverified": 0, "derived": 138, "unmeasured": 2, "retired": 1, "not_measured_on_current": 143},
+  "es-ES": {"current": 167, "superseded": 2, "unknown_version": 0, "unverified": 0, "derived": 138, "unmeasured": 2, "retired": 1, "not_measured_on_current": 142},
+  "fr-FR": {"current": 164, "superseded": 1, "unknown_version": 0, "unverified": 0, "derived": 142, "unmeasured": 2, "retired": 1, "not_measured_on_current": 145},
+  "it-IT": {"current": 159, "superseded": 1, "unknown_version": 0, "unverified": 0, "derived": 140, "unmeasured": 9, "retired": 1, "not_measured_on_current": 150},
+  "pt-BR": {"current": 138, "superseded": 0, "unknown_version": 0, "unverified": 0, "derived": 163, "unmeasured": 8, "retired": 1, "not_measured_on_current": 171},
+  "zh-CN": {"current": 163, "superseded": 2, "unknown_version": 0, "unverified": 0, "derived": 142, "unmeasured": 2, "retired": 1, "not_measured_on_current": 146},
+  "zh-TW": {"current": 152, "superseded": 1, "unknown_version": 0, "unverified": 0, "derived": 145, "unmeasured": 11, "retired": 1, "not_measured_on_current": 157}
  },
  "labels": {
   "allMIDITracksAsMIDIFileMenuItem": {
@@ -565,6 +565,14 @@
    "coverage_record_sha256": {"en-US": "9e896616ec0d5e8855adf614958fcbd65cdd20a0759341da1b8150f8992f370e", "pt-BR": "d8e0c6e45cb2b38262479da0452e35a3b3d97946d6f6609d80eb0d38ae3bb941"},
    "coverage_derived": {"zh-TW": "niblabels:zh_TW:ships_up_to_case:取消"},
    "coverage_currency": {"en-US": "current", "ko-KR": "current", "ja-JP": "current", "de-DE": "current", "es-ES": "current", "fr-FR": "current", "it-IT": "current", "pt-BR": "current", "zh-CN": "current"}
+  },
+  "catchPlayheadToggle": {
+   "canonical": "Catch Playhead",
+   "variants": ["재생헤드 캐치", "再生ヘッドをキャッチします", "Abspielposition folgen", "Seguir cursor al reproducir", "Capturer la tête de lecture", "Segui testina di riproduzione", "Seguir o cursor de reprodução", "跟随播放头", "抓取播放磁頭"],
+   "rationale": "The Marker Text window's Catch checkbox, read by AXDescription; `재생헤드 캐치` was read there on ",
+   "match": "exact",
+   "coverage": {"en-US": "derived", "ko-KR": "derived", "ja-JP": "derived", "de-DE": "derived", "es-ES": "derived", "fr-FR": "derived", "it-IT": "derived", "pt-BR": "derived", "zh-CN": "derived", "zh-TW": "derived"},
+   "coverage_derived": {"en-US": "strings:en:ships_up_to_case:Catch Playhead", "ko-KR": "strings:ko:ships_up_to_case:재생헤드 캐치", "ja-JP": "strings:ja:ships_up_to_case:再生ヘッドをキャッチします", "de-DE": "strings:de:ships_up_to_case:Abspielposition folgen", "es-ES": "strings:es:ships_up_to_case:Seguir cursor al reproducir", "fr-FR": "strings:fr:ships_up_to_case:Capturer la tête de lecture", "it-IT": "strings:it:ships_up_to_case:Segui testina di riproduzione", "pt-BR": "strings:pt:ships_up_to_case:Seguir o cursor de reprodução", "zh-CN": "strings:zh_CN:ships_up_to_case:跟随播放头", "zh-TW": "strings:zh_TW:ships_up_to_case:抓取播放磁頭"}
   },
   "chordEditorBassNone": {
    "canonical": "None",
@@ -2057,14 +2065,6 @@
    "coverage_derived": {"pt-BR": "strings:pt:ships_up_to_case:Marcador"},
    "coverage_currency": {"en-US": "current", "ko-KR": "current", "ja-JP": "current", "de-DE": "current", "es-ES": "current", "fr-FR": "current", "it-IT": "current", "zh-CN": "current", "zh-TW": "current"}
   },
-  "markerEditToggle": {
-   "canonical": "Edit Marker",
-   "variants": ["마커 편집", "マーカーを編集", "Marker bearbeiten", "edición de marcador", "Modifier le marqueur", "Modifica marcatore", "Editar Marcador", "编辑标记", "剪輯標記"],
-   "rationale": "The marker-list text-area toggle, read by AXDescription. Derived on 2026-09-16 ",
-   "match": "exact",
-   "coverage": {"en-US": "derived", "ko-KR": "derived", "ja-JP": "derived", "de-DE": "derived", "es-ES": "derived", "fr-FR": "derived", "it-IT": "derived", "pt-BR": "derived", "zh-CN": "derived", "zh-TW": "derived"},
-   "coverage_derived": {"en-US": "strings:en:ships_up_to_case:Edit Marker", "ko-KR": "strings:ko:ships_up_to_case:마커 편집", "ja-JP": "strings:ja:ships_up_to_case:マーカーを編集", "de-DE": "strings:de:ships_up_to_case:Marker bearbeiten", "es-ES": "strings:es:ships_up_to_case:edición de marcador", "fr-FR": "strings:fr:ships_up_to_case:Modifier le marqueur", "it-IT": "strings:it:ships_up_to_case:Modifica marcatore", "pt-BR": "strings:pt:ships_up_to_case:Editar Marcador", "zh-CN": "strings:zh_CN:ships_up_to_case:编辑标记", "zh-TW": "strings:zh_TW:ships_up_to_case:剪輯標記"}
-  },
   "markerListDeleteMenuItem": {
    "canonical": "Delete",
    "variants": ["削除", "삭제", "Löschen", "Suprimir", "Supprimer", "Elimina", "刪除"],
@@ -3196,12 +3196,21 @@
    "coverage_record_sha256": {"en-US": "40eebb526fd2656cb191627970efd58d183352c3398af000aebed18b41477549"},
    "coverage_currency": {"en-US": "current", "ko-KR": "current", "ja-JP": "current", "de-DE": "current", "es-ES": "current", "fr-FR": "current", "it-IT": "current", "pt-BR": "current", "zh-CN": "current", "zh-TW": "current"}
   },
+  "openMarkerTextMenuItem": {
+   "canonical": "Open Marker Text",
+   "variants": ["마커 텍스트 열기", "マーカーテキストを開く", "Marker-Text öffnen", "Abrir texto de marcador", "Ouvrir le texte des marqueurs", "Apri testo marcatore", "Abrir Texto do Marcador", "打开标记文本", "打開標記文字"],
+   "rationale": "Navigate menu entry that opens the separate Marker Text window; pressed on Logic 13.0 in Korean on ",
+   "match": "exact",
+   "coverage": {"en-US": "derived", "ko-KR": "derived", "ja-JP": "derived", "de-DE": "derived", "es-ES": "derived", "fr-FR": "derived", "it-IT": "derived", "pt-BR": "derived", "zh-CN": "derived", "zh-TW": "derived"},
+   "coverage_derived": {"en-US": "quickhelp:en:ships_up_to_case:Open Marker Text", "ko-KR": "quickhelp:ko:ships_up_to_case:마커 텍스트 열기", "ja-JP": "quickhelp:ja:ships_up_to_case:マーカーテキストを開く", "de-DE": "quickhelp:de:ships_up_to_case:Marker-Text öffnen", "es-ES": "quickhelp:es:ships_up_to_case:Abrir texto de marcador", "fr-FR": "strings:fr:ships_up_to_case:Ouvrir le texte des marqueurs", "it-IT": "strings:it:ships_up_to_case:Apri testo marcatore", "pt-BR": "strings:pt:ships_up_to_case:Abrir Texto do Marcador", "zh-CN": "quickhelp:zh_CN:ships_up_to_case:打开标记文本", "zh-TW": "strings:zh_TW:ships_up_to_case:打開標記文字"}
+  },
   "oscConnectAlertButton": {
    "canonical": "Connect",
    "variants": ["연결", "接続", "Verbinden", "Conectar", "Se connecter", "Connecter", "Connetti", "连接", "連接"],
    "rationale": "The accepting button of Logic's \"OSC app … wants to connect to Logic Pro\" alert, raised the first",
    "match": "exact",
-   "coverage": {"en-US": "unmeasured", "ko-KR": "unmeasured", "ja-JP": "unmeasured", "de-DE": "unmeasured", "es-ES": "unmeasured", "fr-FR": "unmeasured", "it-IT": "unmeasured", "pt-BR": "unmeasured", "zh-CN": "unmeasured", "zh-TW": "unmeasured"}
+   "coverage": {"en-US": "derived", "ko-KR": "derived", "ja-JP": "derived", "de-DE": "derived", "es-ES": "derived", "fr-FR": "derived", "it-IT": "derived", "pt-BR": "derived", "zh-CN": "derived", "zh-TW": "derived"},
+   "coverage_derived": {"en-US": "strings:en:ships_up_to_case:Connect", "ko-KR": "strings:ko:ships_up_to_case:연결", "ja-JP": "strings:ja:ships_up_to_case:接続", "de-DE": "strings:de:ships_up_to_case:Verbinden", "es-ES": "strings:es:ships_up_to_case:Conectar", "fr-FR": "strings:fr:ships_up_to_case:Se connecter", "it-IT": "strings:it:ships_up_to_case:Connetti", "pt-BR": "strings:pt:ships_up_to_case:Conectar", "zh-CN": "strings:zh_CN:ships_up_to_case:连接", "zh-TW": "strings:zh_TW:ships_up_to_case:連接"}
   },
   "outputPopupBusSubmenuTitle": {
    "canonical": "Bus",

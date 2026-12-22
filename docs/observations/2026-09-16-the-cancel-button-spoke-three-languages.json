@@ -41,15 +41,6 @@
         "kind": "code",
         "path": "Sources/LogicProMCP/Channels/AccessibilityChannel+Tracks.swift"
       }
-    },
-    {
-      "ref": "logic-canon://strings/Contents%2FFrameworks%2FLogic.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/en/Edit%20Marker%23und#value",
-      "value": "Edit Marker",
-      "used_for": "the marker-list text-area toggle, compared inline against two languages before this",
-      "binding": {
-        "kind": "code",
-        "path": "Sources/LogicProMCP/Accessibility/AXLocalePolicy.swift"
-      }
     }
   ],
   "observations": [
