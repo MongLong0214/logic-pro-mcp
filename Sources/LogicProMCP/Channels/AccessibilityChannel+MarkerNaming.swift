@@ -3,15 +3,35 @@ import Foundation
 
 extension AccessibilityChannel {
     enum MarkerRenameWriteResult: Sendable, Equatable {
-        case notAttempted(HonestContract.FailureError)
+        /// Nothing was written; `stage` names the step that did not hold.
+        case notAttempted(HonestContract.FailureError, stage: String)
         case attempted
 
         var writeAttempted: Bool { self == .attempted }
 
         var failureError: HonestContract.FailureError? {
-            guard case .notAttempted(let error) = self else { return nil }
+            guard case .notAttempted(let error, _) = self else { return nil }
             return error
         }
+
+        var failureStage: String? {
+            guard case .notAttempted(_, let stage) = self else { return nil }
+            return stage
+        }
+    }
+
+    /// The first answer of `read`, asked again every 50 ms for at most half a second.
+    private static func settled<Value>(_ read: () -> Value?) -> Value? {
+        for attempt in 1...10 {
+            if let value = read() { return value }
+            if attempt < 10 { usleep(50_000) }
+        }
+        return nil
+    }
+
+    private static func isOn(_ control: AXUIElement, runtime: AXHelpers.Runtime) -> Bool {
+        let value: NSNumber? = AXHelpers.getAttribute(control, kAXValueAttribute, runtime: runtime)
+        return value?.boolValue == true
     }
 
     static func renameSelectedMarker(
@@ -26,52 +46,43 @@ extension AccessibilityChannel {
             runtime: runtime.ax
         )
         let raised = AXHelpers.performAction(window, kAXRaiseAction, runtime: runtime.ax)
-        guard madeMain || raised else { return .notAttempted(.axWriteFailed) }
+        guard madeMain || raised else { return .notAttempted(.axWriteFailed, stage: "window") }
         usleep(100_000)
 
-        guard let showControl = markerTextAreaToggle(in: window, runtime: runtime.ax) else {
-            return .notAttempted(.axWriteFailed)
+        // Logic rebuilds this window after a marker is created and again after each press, and a read
+        // in between finds no control or one it has just replaced. So every step below is looked up
+        // again until it holds, within one bound, instead of once after a fixed pause: on Logic 13.0
+        // the single lookups wrote the name in one run and gave up twice in the next.
+        guard let showControl = settled({ markerTextAreaToggle(in: window, runtime: runtime.ax) }) else {
+            return .notAttempted(.axWriteFailed, stage: "text_area_toggle")
         }
-        let showValue: NSNumber? = AXHelpers.getAttribute(
-            showControl,
-            kAXValueAttribute,
-            runtime: runtime.ax
-        )
-        if showValue?.boolValue != true {
+        if !isOn(showControl, runtime: runtime.ax) {
             guard AXHelpers.performAction(showControl, kAXPressAction, runtime: runtime.ax) else {
-                return .notAttempted(.axWriteFailed)
+                return .notAttempted(.axWriteFailed, stage: "text_area_toggle_press")
             }
-            usleep(100_000)
         }
 
-        guard let editControl = markerEditControl(in: window, runtime: runtime.ax),
-              AXHelpers.performAction(editControl, kAXPressAction, runtime: runtime.ax) else {
-            return .notAttempted(.axWriteFailed)
+        guard let editControl = settled({ markerEditControl(in: window, runtime: runtime.ax) }) else {
+            return .notAttempted(.axWriteFailed, stage: "edit_control")
         }
-        usleep(100_000)
+        // On Logic 13 the control is a checkbox that is on while the name is being edited; pressing it
+        // then would end the editing.
+        if !isOn(editControl, runtime: runtime.ax) {
+            guard AXHelpers.performAction(editControl, kAXPressAction, runtime: runtime.ax) else {
+                return .notAttempted(.axWriteFailed, stage: "edit_control_press")
+            }
+        }
 
-        let textAreas = AXHelpers.findAllDescendants(
-            of: window,
-            role: kAXTextAreaRole,
-            maxDepth: 8,
-            runtime: runtime.ax
-        )
-        guard let editor = textAreas.first,
-              AXHelpers.setAttribute(
-                editor,
-                kAXFocusedAttribute,
-                kCFBooleanTrue,
-                runtime: runtime.ax
-              ) else {
-            return .notAttempted(.axWriteFailed)
+        let focusedEditor = settled { () -> AXUIElement? in
+            guard let editor = AXHelpers.findAllDescendants(
+                of: window, role: kAXTextAreaRole, maxDepth: 8, runtime: runtime.ax
+            ).first, AXHelpers.setAttribute(
+                editor, kAXFocusedAttribute, kCFBooleanTrue, runtime: runtime.ax
+            ) else { return nil }
+            let focused: NSNumber? = AXHelpers.getAttribute(editor, kAXFocusedAttribute, runtime: runtime.ax)
+            return focused?.boolValue == true ? editor : nil
         }
-        usleep(50_000)
-        let focused: NSNumber? = AXHelpers.getAttribute(
-            editor,
-            kAXFocusedAttribute,
-            runtime: runtime.ax
-        )
-        guard focused?.boolValue == true else { return .notAttempted(.axWriteFailed) }
+        guard let editor = focusedEditor else { return .notAttempted(.axWriteFailed, stage: "editor_focus") }
 
         if AXHelpers.setAttribute(
             editor,
@@ -79,16 +90,17 @@ extension AccessibilityChannel {
             name as CFString,
             runtime: runtime.ax
         ) {
-            _ = AXHelpers.performAction(editControl, kAXPressAction, runtime: runtime.ax)
+            let commit = markerEditControl(in: window, runtime: runtime.ax) ?? editControl
+            _ = AXHelpers.performAction(commit, kAXPressAction, runtime: runtime.ax)
             usleep(200_000)
             return .attempted
         }
 
         guard let windowTitle = AXHelpers.getTitle(window, runtime: runtime.ax) else {
-            return .notAttempted(.axWriteFailed)
+            return .notAttempted(.axWriteFailed, stage: "window_title")
         }
         guard markerWindows(named: windowTitle, runtime: runtime).count == 1 else {
-            return .notAttempted(.axWriteFailed)
+            return .notAttempted(.axWriteFailed, stage: "window_title")
         }
         let escapedName = AppleScriptSafety.escapeForScript(name)
         let escapedWindowTitle = AppleScriptSafety.escapeForScript(windowTitle)
@@ -138,7 +150,7 @@ extension AccessibilityChannel {
         if !result.isSuccess,
            HonestContract.stateCErrorCode(result.message)
             == HonestContract.FailureError.systemEventsAutomationDenied.rawValue {
-            return .notAttempted(.systemEventsAutomationDenied)
+            return .notAttempted(.systemEventsAutomationDenied, stage: "keystrokes")
         }
         usleep(200_000)
         return .attempted

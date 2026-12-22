@@ -431,4 +431,64 @@ import Testing
 
         #expect(CFEqual(found, builder.element(5)))
     }
+
+    /// Logic 13's marker name editor, in which the edit control and the focus take a few reads to
+    /// settle. `neverFocuses` keeps the text area from ever taking the focus.
+    private func renameOnASlowEditor(neverFocuses: Bool = false) async -> (
+        result: AccessibilityChannel.MarkerRenameWriteResult, name: String?, presses: Int
+    ) {
+        final class Counts: @unchecked Sendable {
+            let lock = NSLock()
+            var focusWrites = 0
+            var editPresses = 0
+        }
+        let builder = FakeAXRuntimeBuilder(), counts = Counts()
+        let window = builder.element(1), toggle = builder.element(2), edit = builder.element(3), editor = builder.element(4)
+        for (element, role, description) in [(toggle, kAXCheckBoxRole as String, "마커 편집"),
+                                             (edit, kAXCheckBoxRole as String, "편집"),
+                                             (editor, kAXTextAreaRole as String, "")] {
+            builder.setAttribute(element, kAXRoleAttribute as String, role)
+            builder.setAttribute(element, kAXDescriptionAttribute as String, description)
+        }
+        builder.setAttribute(toggle, kAXValueAttribute as String, 0)
+        builder.setAttribute(edit, kAXValueAttribute as String, 0)
+        builder.setChildren(window, [toggle, edit, editor])
+        let late = FlakyRead(element: edit, attribute: kAXDescriptionAttribute as String, times: 4)
+        let runtime = builder.makeLogicRuntime(
+            attributeValueHandler: { late.fails($0, $1, counting: true) ? .some(nil) : nil },
+            setAttributeHandler: { element, attribute, value in
+                if CFEqual(element, editor), attribute == kAXFocusedAttribute as String {
+                    let writes = counts.lock.withLock { () -> Int in counts.focusWrites += 1; return counts.focusWrites }
+                    if writes >= 3, !neverFocuses { builder.setAttribute(editor, attribute, true) }
+                } else if CFEqual(element, editor), attribute == kAXValueAttribute as String {
+                    builder.setAttribute(editor, attribute, (value as? String) ?? "")
+                }
+                return true
+            },
+            performActionHandler: { element, _ in
+                if CFEqual(element, toggle) { builder.setAttribute(toggle, kAXValueAttribute as String, 1) }
+                if CFEqual(element, edit) {
+                    let presses = counts.lock.withLock { () -> Int in counts.editPresses += 1; return counts.editPresses }
+                    builder.setAttribute(edit, kAXValueAttribute as String, presses % 2)
+                }
+                return true
+            }
+        )
+        let result = await AccessibilityChannel.renameSelectedMarker("Verse", in: window, runtime: runtime)
+        let name = builder.makeAXRuntime().attributeValue(editor, kAXValueAttribute as String) as? String
+        return (result, name, counts.lock.withLock { counts.editPresses })
+    }
+
+    @Test func theNameIsWrittenWhenTheEditorTakesAMomentToSettle() async {
+        let outcome = await renameOnASlowEditor()
+        #expect(outcome.result == .attempted)
+        #expect(outcome.name == "Verse")
+        #expect(outcome.presses == 2, "one press opens the editor and one ends the editing")
+    }
+
+    @Test func aNameThatCannotBeWrittenSaysWhichStepFailed() async {
+        let outcome = await renameOnASlowEditor(neverFocuses: true)
+        #expect(outcome.result.failureStage == "editor_focus")
+        #expect(outcome.name == nil)
+    }
 }
