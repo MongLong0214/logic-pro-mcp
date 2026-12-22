@@ -128,7 +128,7 @@ extension AccessibilityChannel {
         saving: Bool?, runtime: AXLogicProElements.Runtime, environment: ProjectCommandEnvironment = .init()
     ) async -> ChannelResult {
         var quit = ProjectCommand(operation: "project.quit", path: nil, runtime: runtime, environment: environment)
-        guard let pid = runtime.logicProPID(), let first = readOpenProjects(runtime: runtime) else {
+        guard let pid = runtime.logicProPID(), let first = await quit.settledProjects() else {
             return quit.refuse(.readbackUnavailable, "Logic's open projects could not be read.", nil)
         }
         let undecided = first.projects.filter { $0.unsaved != false || environment.isProvisional($0.path, pid) }
@@ -154,7 +154,7 @@ extension AccessibilityChannel {
             return quit.refuse(.unsupportedState, "Logic has unsaved changes; it was not asked to quit.", open)
         }
         guard !Task.isCancelled else { return quit.refuse(.cancelled, "The request was cancelled.", open) }
-        if let busy = quit.refuseWhileBusy(open) { return busy }
+        if let busy = await quit.refuseWhileBusy(open) { return busy }
         let accepted = environment.terminate(pid)
         for _ in 0..<environment.resultReads where !Task.isCancelled {
             switch runtime.logicProPID() {
@@ -177,7 +177,7 @@ extension AccessibilityChannel {
 
         func save() async -> ChannelResult {
             let project: OpenProject, open: OpenProjects
-            switch target() {
+            switch await target() {
             case .refused(let result): return result
             case .ready(let named, let all): (project, open) = (named, all)
             }
@@ -203,7 +203,7 @@ extension AccessibilityChannel {
 
         func close(saving: Bool?) async -> ChannelResult {
             let project: OpenProject, open: OpenProjects
-            switch target() {
+            switch await target() {
             case .refused(let result): return result
             case .ready(let named, let all): (project, open) = (named, all)
             }
@@ -247,8 +247,17 @@ extension AccessibilityChannel {
 
         private enum Target { case ready(OpenProject, OpenProjects), refused(ChannelResult) }
 
-        private func target() -> Target {
-            guard let open = readOpenProjects(runtime: runtime) else {
+        /// The open projects, read again for up to 2 s: a window that opens or closes does not read for a moment.
+        func settledProjects() async -> OpenProjects? {
+            for _ in 0..<20 where !Task.isCancelled {
+                if let open = readOpenProjects(runtime: runtime) { return open }
+                await environment.pause()
+            }
+            return nil
+        }
+
+        private func target() async -> Target {
+            guard let open = await settledProjects() else {
                 return .refused(refuse(.readbackUnavailable, "Logic's open projects could not be read.", nil))
             }
             guard let path else {
@@ -274,24 +283,44 @@ extension AccessibilityChannel {
         }
 
         /// Closing a document while a command of Logic is still running on it, such as a bounce or its panel,
-        /// crashes Logic 13.0 and takes the unsaved changes of every open project with it. Such a command
-        /// shows a modal dialog, so this is asked right before each command. What cannot be read counts as
-        /// running. Nothing is cancelled here.
-        func refuseWhileBusy(_ open: OpenProjects) -> ChannelResult? {
-            let census = AXLogicProElements.dialogCensus(runtime: runtime)
-            guard census.reason.isBlocked else {
-                return readOpenProjects(runtime: runtime) == nil
-                    ? refuse(.readbackUnavailable, "Whether Logic is bouncing or has a dialog open could not be read.", open) : nil
+        /// crashes Logic 13.0 and takes the unsaved changes of every open project with it. So this is asked
+        /// right before each command. What cannot be read counts as running. Nothing is cancelled here.
+        ///
+        /// The dialog alone does not tell: measured, a stem export ran 3.5 s before its dialog appeared and
+        /// 0.7 s after it had gone. Logic switches File > Bounce > Project or Section off for all of that
+        /// time, and leaves it on in the background and while playing. Without a project it is off too.
+        func refuseWhileBusy(_ open: OpenProjects) async -> ChannelResult? {
+            var unread = false
+            for _ in 0..<20 where !Task.isCancelled {
+                let census = AXLogicProElements.dialogCensus(runtime: runtime)
+                guard !census.reason.isBlocked else {
+                    return refuse(census.reason.namesAnActualDialog ? .unsupportedState : .readbackUnavailable,
+                        census.info?.whatToDo ?? "Whether Logic has a dialog open could not be read (\(census.reason.rawValue)).", open)
+                }
+                let item = AXLogicProElements.menuItem(
+                    labelPath: [AXLocalePolicy.fileMenuBar, AXLocalePolicy.bounceMenuItem, AXLocalePolicy.projectOrSectionMenuItem],
+                    runtime: runtime)
+                var bounceIsOn: Bool?
+                if let item, case .success(let read) = AXHelpers.getAttributeResult(
+                    item, kAXEnabledAttribute as String, runtime: runtime.ax
+                ) as Result<Bool?, AXHelpers.AXStatusError> { bounceIsOn = read }
+                let now = readOpenProjects(runtime: runtime)
+                if let now, now.projects.isEmpty || bounceIsOn == true { return nil }
+                unread = now == nil || bounceIsOn == nil
+                await environment.pause()
             }
-            return refuse(census.reason.namesAnActualDialog ? .unsupportedState : .readbackUnavailable,
-                census.info?.whatToDo ?? "Whether Logic has a dialog open could not be read (\(census.reason.rawValue)).", open)
+            guard !unread else {
+                return refuse(.readbackUnavailable, "Whether Logic is bouncing or has a dialog open could not be read.", open)
+            }
+            return refuse(.unsupportedState, "Logic is busy with a bounce, an export or a dialog: it has switched File > Bounce off. "
+                + "Wait until it has finished, or cancel it in Logic.", open)
         }
 
         /// Sends the command, and refuses only on an answer that proves nothing was done. Any other answer,
         /// a time-out included, counts as sent: the caller reads the result from Logic.
         private func send(_ command: String, _ open: OpenProjects) async -> ChannelResult? {
             guard !Task.isCancelled else { return refuse(.cancelled, "The request was cancelled.", open) }
-            if let busy = refuseWhileBusy(open) { return busy }
+            if let busy = await refuseWhileBusy(open) { return busy }
             let tell = LogicProTarget.appleScriptTarget().tellApplicationByBundleID
             let app = tell.replacingOccurrences(of: "tell application id", with: "application id")
             // `tell` would launch a Logic that has quit since the read.
