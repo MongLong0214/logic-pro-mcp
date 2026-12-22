@@ -640,7 +640,10 @@ extension AccessibilityChannel {
         return (label, source.index, source.pair.source, source, observed.effects)
     }
 
-    struct OriginalHeaderSourceRenewal: Sendable {
+    /// Immutable, and a class only for its size: as a value it is about 950 bytes and most routing
+    /// proofs carry one, which made one debug frame of `getCheckedRoutingDestination` 381 KB of the
+    /// 544 KB stack its thread has.
+    final class OriginalHeaderSourceRenewal: Sendable {
         let pair: HeldSelectionAssociation.Pair
         let index: Int
         let original: AXMixerStripBinding.Binding
@@ -648,7 +651,18 @@ extension AccessibilityChannel {
         let observation: HeldSelectionAssociation
         /// The actual partial header/strip pairs observed by this owned read.
         /// Empty in older/manual witnesses; never inferred from labels or rows.
-        var observedPairs: [HeldSelectionAssociation.Pair] = []
+        let observedPairs: [HeldSelectionAssociation.Pair]
+
+        init(pair: HeldSelectionAssociation.Pair, index: Int, original: AXMixerStripBinding.Binding,
+             originalTrack: AXTrackBinding.Binding, observation: HeldSelectionAssociation,
+             observedPairs: [HeldSelectionAssociation.Pair] = []) {
+            self.pair = pair
+            self.index = index
+            self.original = original
+            self.originalTrack = originalTrack
+            self.observation = observation
+            self.observedPairs = observedPairs
+        }
 
         func focusedOriginalHeaderBaseline(runtime: AXLogicProElements.Runtime)
             -> HeldSelectionAssociation.OriginalHeaderFocusBaseline? {
@@ -657,7 +671,7 @@ extension AccessibilityChannel {
         }
 
         func sourceForOriginalHeader(_ prior: HeldSelectionAssociation.Pair,
-            runtime: AXLogicProElements.Runtime) -> Self? {
+            runtime: AXLogicProElements.Runtime) -> OriginalHeaderSourceRenewal? {
             guard permits(runtime: runtime), observation.effects.restoration == "restored",
                   prior.track.currentIndex(in: observation) != nil, CFEqual(prior.strip.window, original.window),
                   CFEqual(prior.strip.mixer, pair.strip.mixer),
