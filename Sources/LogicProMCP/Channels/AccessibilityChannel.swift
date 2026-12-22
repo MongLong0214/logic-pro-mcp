@@ -283,10 +283,8 @@ actor AccessibilityChannel: Channel {
             // Activation for set_instrument / Library open; nil activates nothing. Production
             // passes the real one (a test that relies on the defaults must never activate Logic).
             activateLogicPro: (@Sendable () -> Bool)? = nil,
-            // Production passes the real script (System Events + Logic); a direct construction
-            // (tests) runs nothing.
-            runTempoFallback: @escaping @Sendable (String) -> Bool = { _ in false },
-            // Likewise the Set Locators dialog script.
+            // Production passes the real Set Locators dialog script (System Events + Logic); a direct
+            // construction (tests) runs nothing.
             runCycleRangeFallback: @escaping @Sendable (String, String) -> Bool = { _, _ in false }
         ) -> Runtime {
             Runtime(
@@ -305,16 +303,7 @@ actor AccessibilityChannel: Channel {
                 toggleStepInputKeyboard: {
                     AccessibilityChannel.defaultToggleStepInputKeyboard(runtime: logicRuntime)
                 },
-                setTempo: { params in
-                    AccessibilityChannel.withFocusRestored(runtime: logicRuntime) {
-                        AccessibilityChannel.defaultSetTempo(
-                            params: params,
-                            runtime: logicRuntime,
-                            mouseRuntime: controlBarMouseRuntime,
-                            runFallback: runTempoFallback
-                        )
-                    }
-                },
+                setTempo: { AccessibilityChannel.defaultSetTempo(params: $0, runtime: logicRuntime) },
                 setCycleRange: {
                     AccessibilityChannel.defaultSetCycleRange(
                         params: $0, runtime: logicRuntime, runFallback: runCycleRangeFallback)
@@ -394,7 +383,6 @@ actor AccessibilityChannel: Channel {
                                                   menuActuators: .production,
                                                   frontDocumentPath: liveFrontDocumentPath,
                                                   activateLogicPro: { ProcessUtils.Runtime.production.activateLogicPro() },
-                                                  runTempoFallback: { AccessibilityChannel.runTempoFallbackScript(tempo: $0) },
                                                   runCycleRangeFallback: AccessibilityChannel.runCycleRangeFallbackScript)
     }
 

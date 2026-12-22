@@ -380,7 +380,7 @@ private func workflowStep(_ workflow: String, named name: String) -> String? {
     #expect(api.contains("exposes 10 tools, 19 static resources, and 12 resource templates"))
     #expect(api.contains("| `toggle_cycle` | — | text | Accessibility → MIDIKeyCommands → MCU → CGEvent |"))
     #expect(api.contains("| `toggle_autopunch` | — | State A/B/C contract envelope | Accessibility |"))
-    #expect(api.contains("| `set_tempo` | `{ tempo: number }` (5–999, matches Logic's actual accepted range) | text | Accessibility |"))
+    #expect(api.contains("| `set_tempo` | `{ tempo: number }` (5–990, Logic's own range; rounded to 0.001) | text | Accessibility |"))
     #expect(api.contains("`set_automation`"))
     // #1077: the MCU write now reads Logic's modal set after the press, and the page says what the
     // reply reports about it; the old one-line "no readback echo" contract went with that change.

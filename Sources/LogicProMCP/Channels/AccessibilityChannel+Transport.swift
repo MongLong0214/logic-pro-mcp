@@ -438,294 +438,186 @@ extension AccessibilityChannel {
         return reading
     }
 
+    /// Tempo in whole thousandths of a BPM, the finest step of Logic's controls. The control bar reads
+    /// 99.999 as 99.9990005, so tempos are compared and counted as integers.
+    private static func thousandths(_ bpm: Double) -> Int { Int((bpm * 1_000).rounded()) }
+
+    /// The next step from one tempo to another in thousandths, nil when there. Always toward the target
+    /// and never past it, so it never leaves Logic's range.
+    static func tempoStep(from value: Int, to target: Int) -> Int? {
+        let rest = target - value
+        return [10_000, 1_000, 100, 10, 1].first { abs(rest) >= $0 }.map { rest > 0 ? $0 : -$0 }
+    }
+
+    /// Sets the project tempo on Logic's own controls, without mouse, typing or focus.
+    ///
+    /// Measured on Logic 13.0 (2026-12-22), with another app in front too: on the control bar's
+    /// tempo slider AXIncrement and AXDecrement move 10 BPM and one AXValue write moves 1 BPM toward
+    /// the written value; its AXValue reads the exact tempo. Fractions are only reachable in the
+    /// Tempo List, where each digit is a slider of its own (`TempoMapAX.fractionSegments`).
+    ///
+    /// The Tempo List is read before the first write, for whole numbers too: with two tempo events the
+    /// control bar shows the new tempo and keeps showing it, the map stays as it was, and Logic's alert
+    /// comes up only after the reading (measured 2026-12-23). Every step is followed by a reading; a
+    /// step that does not bring the tempo closer ends the request with what was read. State A also
+    /// needs the Tempo List to show the tempo, and a complete modal reading that is clean. A request with
+    /// more than three decimals gets the nearest thousandth, and `observed` is what the project holds.
     static func defaultSetTempo(
         params: [String: String],
-        runtime: AXLogicProElements.Runtime = .production,
-        mouseRuntime: AXMouseHelper.Runtime = .production,
-        runFallback: @escaping @Sendable (String) -> Bool = runTempoFallbackScript
+        runtime: AXLogicProElements.Runtime = .production
     ) -> ChannelResult {
-        guard let tempoStr = params["bpm"] ?? params["tempo"], let tempoValue = Double(tempoStr) else {
+        guard let text = params["bpm"] ?? params["tempo"], let target = Double(text) else {
             return .error(HonestContract.encodeStateC(
                 error: .invalidParams,
                 hint: "transport.set_tempo requires 'tempo' or 'bpm' (Double)"
             ))
         }
-        guard tempoValue >= 5.0 && tempoValue <= 990.0 else {
+        guard TransportDispatcher.supportedTempoRange.contains(target) else {
             return .error(HonestContract.encodeStateC(
                 error: .invalidParams,
-                hint: "tempo \(tempoStr) out of slider range (5.0 .. 990.0)",
-                extras: ["requested": tempoValue]
+                hint: "tempo \(text) out of slider range (5.0 .. 990.0)",
+                extras: ["requested": target]
             ))
         }
+        let slider: AXUIElement
+        switch AXLogicProElements.tempoSliderLookup(runtime: runtime) {
+        // #1677 review: a refused Control Bar lookup (ambiguous, cut off, unreadable) is not "no slider".
+        case .refused(let reason): return controlBarRefusal(operation: "transport.set_tempo", reason: reason)
+        case .absent: return tempoControlMissing(requested: target, runtime: runtime)
+        case .found(let element): slider = element
+        }
+        func read() -> Double? { AXHelpers.getValue(slider, runtime: runtime.ax) as? Double }
+        let goal = thousandths(target)
 
-        let baseExtras: [String: Any] = ["requested": tempoValue]
-
-        // WHY A MODAL READ GATES EVERY SUCCESS HERE. Each success branch below verifies by reading
-        // the SAME tempo field it just typed into, and a field holding the typed text is not the
-        // same fact as Logic having applied it. Measured live 2026-09-14 on Logic 12.3: with TWO
-        // tempo events in the project, typing 144 left the field reading 144, the tempo map
-        // unchanged at 120 on both rows, and a modal `경고` alert on screen saying
-        // "여러 개의 템포 이벤트가 발견되었습니다! 템포를 더 편집하려면 템포 목록 편집기를
-        // 사용하십시오." — Logic refused the edit and said so, and this operation answered
-        // State A `verified: true`. With ONE tempo event the same call moves the map and raises no
-        // alert, so the refusal is specific and observable.
-        //
-        // THE RULE IS NOT "A MODAL APPEARED BECAUSE OF ME". A first attempt at this gate compared
-        // the classified kind before and after the write and refused on a difference, which a
-        // review took apart in three places and each one was right: an UNREADABLE scan classifies
-        // as `.none` — every signal defaults false — so the original false State A survived
-        // whenever the after-read failed; a kind CHANGE (`strayMenu` -> `informationalAlert`) is not
-        // evidence that this write caused anything; and one informational alert REPLACED by another
-        // compares equal and slips through. Inferring causation from a kind delta cannot be made
-        // sound.
-        //
-        // So the claim is narrowed to one this function can actually support: **State A requires a
-        // COMPLETE modal read that is clean.** A blocker present at all — whoever raised it — means
-        // the field cannot be read as the project's tempo, and an INCOMPLETE read means we do not
-        // know. Both refuse. The before-reading survives only to annotate the response with whether
-        // the blocker predates this call, which is useful to a caller and is not load-bearing.
-        let modalBeforeWrite: ModalObservation = observeTempoModal(runtime: runtime)
-
-        /// A complete, clean read is the only thing that licenses State A here.
-        func tempoSuccess(
-            observed firstObserved: Double,
-            via: String,
-            reread: () -> Double?
-        ) -> ChannelResult {
-            let after = observeTempoModalAfterWrite { observeTempoModal(runtime: runtime) }
-            var observed = firstObserved
-            var refusalLabel = after.refusalLabel
-            // The value was read before the scan. After a rescan wait it must be read again from
-            // the same control and still match, or the wait may have hidden a revert.
-            if refusalLabel == nil && after.rescans > 0 {
-                if let fresh = reread(), abs(fresh - tempoValue) < 1.0 {
-                    observed = fresh
-                } else {
-                    refusalLabel = "tempo_changed_during_modal_rescan"
-                }
-            }
-            if let refusal = refusalLabel {
-                // `readback_lost_after_write`, NOT `ax_write_failed`. A review put it exactly: the
-                // stronger code asserts the write itself did not succeed, and that is not what was
-                // observed. What was observed is that the write was attempted and the outcome
-                // cannot be read — Logic may or may not have applied it. State C keeps the
-                // fail-closed posture (`success: false`), which matters more than the distinction
-                // between "failed" and "unverified" when a caller might otherwise carry on as
-                // though the tempo changed; the error code carries the distinction instead.
-                return .error(HonestContract.encodeStateC(
-                    error: .readbackLostAfterWrite,
-                    hint: "Logic's modal state blocked or defeated the readback, so the tempo field's value is not evidence the tempo changed and this write is NOT confirmed. A project with more than one tempo event refuses this edit with an alert and directs the caller to the Tempo List editor.",
-                    extras: baseExtras.merging([
-                        "observed_field_value": observed,
-                        "via": via,
-                        "write_attempted": true,
-                        "blocking_modal": refusal,
-                        "unreadable_reason": after.unreadableReason ?? "none",
-                        // Annotation, not a causal claim: this says whether a blocker was already
-                        // OBSERVED before the write, and nothing about what raised it. It must not
-                        // be `refusalLabel != nil`, which is also true when the BEFORE scan merely
-                        // failed to read — that would report a blocker nobody saw.
-                        "blocker_present_before_write": modalBeforeWrite.observedBlocker,
-                        "blocker_scan_before_write": modalBeforeWrite.scanLabel,
-                        "safe_to_retry": false,
-                    ]) { _, new in new }
-                ))
-            }
-            return .success(HonestContract.encodeStateA(
-                extras: baseExtras.merging(["observed": observed, "via": via]) { _, new in new }
-            ))
+        guard let start = read() else {
+            return tempoFailure(.readbackUnavailable, "The tempo could not be read, so nothing was written.",
+                                requested: target, observed: nil, attempted: false)
+        }
+        let modalBefore = observeTempoModal(runtime: runtime)
+        if modalBefore.observedBlocker, let blocker = modalBefore.refusalLabel {
+            return tempoFailure(.unsupportedState, "A Logic dialog is up, so nothing was written.",
+                                requested: target, observed: start, attempted: false, extras: ["blocking_modal": blocker])
         }
 
-        // #1677 review: a refused Control Bar lookup (ambiguous, cut off, unreadable) is not "no
-        // slider"; it must not open the keyboard route either.
-        let tempoLookup = AXLogicProElements.tempoSliderLookup(runtime: runtime)
-        if case .refused(let reason) = tempoLookup {
-            return controlBarRefusal(operation: "transport.set_tempo", reason: reason)
+        let list: TempoMapAX.OpenedList
+        do { list = try TempoMapAX.openOnlyEvent(runtime: runtime) } catch TempoMapAX.WriteFailure.eventIndexOutOfRange(_, let count) {
+            return tempoFailure(.notSupported,
+                "The project has \(count) tempo events, and set_tempo sets the tempo of a project with one. Nothing was written. Change the events in Logic's Tempo List.",
+                requested: target, observed: start, attempted: false, extras: ["tempo_events": count])
+        } catch {
+            return tempoFailure(.unsupportedState,
+                "Logic's Tempo List could not be read, so it is not known whether the project has one tempo event. Nothing was written. \(error)",
+                requested: target, observed: start, attempted: false)
         }
-        if let slider = tempoLookup.element {
-            guard let position = AXHelpers.getPosition(slider, runtime: runtime.ax),
-                  let size = AXHelpers.getSize(slider, runtime: runtime.ax) else {
-                // This slider exposes no geometry, so the value is written directly and there is no
-                // readback. State B is the answer for that — `readback_unavailable` — but State B
-                // also asserts `success: true`, "the write landed but read-back couldn't confirm",
-                // and TWO things had to be checked before that assertion was earned.
-                //
-                // First, the AX calls' own results. They used to be discarded: `setAttribute`
-                // returns whether the write was accepted and `performAction` whether the confirm
-                // was, and ignoring both meant answering "the write landed" after AX had said it
-                // did not. That failure IS establishable here, so it is reported as one —
-                // `ax_write_failed`, not `readback_lost_after_write`, because nothing was lost:
-                // the write was refused outright.
-                //
-                // Second, Logic's modal state. With a blocker up, nothing establishes the write
-                // landed and the readback cannot establish it either — the same overclaim this
-                // change exists to remove, one branch over. State B survives only when the write
-                // was accepted AND Logic is otherwise clean.
-                let wrote = AXHelpers.setAttribute(
-                    slider, kAXValueAttribute, tempoStr as CFTypeRef, runtime: runtime.ax
-                )
-                let confirmed = AXHelpers.performAction(slider, kAXConfirmAction, runtime: runtime.ax)
-                if !wrote || !confirmed {
-                    return .error(HonestContract.encodeStateC(
-                        error: .axWriteFailed,
-                        hint: "This slider exposes no geometry, so the value is written directly — and AX refused that write, so nothing landed. This is distinct from a write whose outcome could not be read.",
-                        extras: baseExtras.merging([
-                            "via": "slider-direct",
-                            "write_attempted": true,
-                            "ax_value_write_accepted": wrote,
-                            "ax_confirm_accepted": confirmed,
-                            "safe_to_retry": true,
-                        ]) { _, new in new }
-                    ))
-                }
-                let directBlocker = observeTempoModalAfterWrite { observeTempoModal(runtime: runtime) }
-                if let blocker = directBlocker.refusalLabel {
-                    return .error(HonestContract.encodeStateC(
-                        error: .readbackLostAfterWrite,
-                        hint: "This slider exposes no geometry, so the value was written directly and confirmed by nothing; Logic's modal state then blocked or defeated the readback, so the write is NOT confirmed.",
-                        extras: baseExtras.merging([
-                            "via": "slider-direct",
-                            "write_attempted": true,
-                            "blocking_modal": blocker,
-                            "unreadable_reason": directBlocker.unreadableReason ?? "none",
-                            "blocker_present_before_write": modalBeforeWrite.observedBlocker,
-                            "blocker_scan_before_write": modalBeforeWrite.scanLabel,
-                            "safe_to_retry": false,
-                        ]) { _, new in new }
-                    ))
-                }
-                return .success(HonestContract.encodeStateB(
-                    reason: .readbackUnavailable,
-                    extras: baseExtras.merging(["via": "slider-direct"]) { _, new in new }
-                ))
-            }
-            let center = CGPoint(
-                x: position.x + size.width / 2,
-                y: position.y + size.height / 2
-            )
-            // The typed entry is synthetic mouse and key events. Without PostEvent macOS discards
-            // them, so the route is skipped and the AX increment and value routes below, which need
-            // no PostEvent, set the tempo instead.
-            if mouseRuntime.canPost() {
-                AXMouseHelper.doubleClick(at: center, runtime: mouseRuntime)
-                Thread.sleep(forTimeInterval: 0.12)
-                AXMouseHelper.typeNumericString(FieldNumber.text(tempoValue), runtime: mouseRuntime)
-                Thread.sleep(forTimeInterval: 0.05)
-                AXMouseHelper.pressReturn(runtime: mouseRuntime)
-                // Reads at once and waits only while the tempo has not reached the typed value (the old
-                // fixed 150 ms sleep came first); the bound is the same 150 ms.
-                // The observation counts only when the poll itself succeeded, that is when the value
-                // read as the typed tempo twice in a row. A value seen once and gone again leaves
-                // `landedValue` set but the poll false, and that is not a landing.
-                var landedValue: Double?
-                let landed = ReadbackPoll.until(bound: 150_000) {
-                    if let value = AXHelpers.getValue(slider, runtime: runtime.ax) as? Double,
-                       abs(value - tempoValue) < 1.0 {
-                        landedValue = value
-                        return true
-                    }
-                    return false
-                }
-                if landed, let finalValue = landedValue {
-                    return tempoSuccess(observed: finalValue, via: "slider", reread: { AXHelpers.getValue(slider, runtime: runtime.ax) as? Double })
-                }
-
-                // OBSERVE BEFORE ESCAPE. The typed entry did not land, and one reason it does not land
-                // is that Logic answered with an alert. Escape is about to clear the edit field and may
-                // clear that alert with it, and every later scan would then see a clean Logic and
-                // license a State A on a write Logic refused. Refuse here, before the evidence is
-                // destroyed, and do not push further writes into a blocked Logic.
-                let typedEntryModal = observeTempoModalAfterWrite { observeTempoModal(runtime: runtime) }
-                if let blocker = typedEntryModal.refusalLabel {
-                    return .error(HonestContract.encodeStateC(
-                        error: .readbackLostAfterWrite,
-                        hint: "The typed tempo entry did not commit and Logic's modal state blocked or defeated the readback, so no further write was attempted and the one already made is NOT confirmed.",
-                        extras: baseExtras.merging([
-                            "via": "slider",
-                            "write_attempted": true,
-                            "blocking_modal": blocker,
-                            "unreadable_reason": typedEntryModal.unreadableReason ?? "none",
-                            "blocker_present_before_write": modalBeforeWrite.observedBlocker,
-                            "blocker_scan_before_write": modalBeforeWrite.scanLabel,
-                            "safe_to_retry": false,
-                        ]) { _, new in new }
-                    ))
-                }
-
-                AXMouseHelper.pressEscape(runtime: mouseRuntime)
-                Thread.sleep(forTimeInterval: 0.05)
-            }
-            let current = (AXHelpers.getValue(slider, runtime: runtime.ax) as? Double) ?? 0
-            let delta = tempoValue - current
-            let stepsInt = Int((abs(delta) / 10.0).rounded())
-            if stepsInt > 0 {
-                let action = delta > 0 ? kAXIncrementAction : kAXDecrementAction
-                for _ in 0..<stepsInt {
-                    _ = AXHelpers.performAction(slider, action, runtime: runtime.ax)
-                }
-            }
-            if let afterIncrement = AXHelpers.getValue(slider, runtime: runtime.ax) as? Double {
-                if abs(afterIncrement - tempoValue) < 1.0 {
-                    return tempoSuccess(observed: afterIncrement, via: "slider-increment", reread: { AXHelpers.getValue(slider, runtime: runtime.ax) as? Double })
-                }
-
-                // Logic treats a numeric AXValue write as a one-BPM nudge. The
-                // coarse step leaves at most five BPM, so ten writes are bounded.
-                var observed = afterIncrement
-                for _ in 0..<10 {
-                    let previous = observed
-                    guard AXHelpers.setAttribute(
-                        slider,
-                        kAXValueAttribute,
-                        NSNumber(value: tempoValue),
-                        runtime: runtime.ax
-                    ) else { break }
-                    Thread.sleep(forTimeInterval: 0.02)
-                    guard let next = AXHelpers.getValue(slider, runtime: runtime.ax) as? Double else { break }
-                    observed = next
-                    if abs(observed - tempoValue) < 1.0 {
-                        return tempoSuccess(observed: observed, via: "slider-value-nudge", reread: { AXHelpers.getValue(slider, runtime: runtime.ax) as? Double })
-                    }
-                    if observed == previous { break }
-                }
-                return .error(HonestContract.encodeStateC(
-                    error: .readbackMismatch,
-                    hint: "typed tempo entry did not commit and the slider's coarse and exact value fallbacks did not converge",
-                    extras: baseExtras.merging([
-                        "observed": observed,
-                        "via": "slider-value-nudge",
-                        "write_attempted": true,
-                        "safe_to_retry": true
-                    ]) { _, new in new }
-                ))
-            }
+        defer { list.restore() }
+        guard let mapped = list.tempo(), thousandths(mapped) == thousandths(start) else {
+            return tempoFailure(.unsupportedState,
+                "The control bar's tempo is not the one in Logic's Tempo List, so nothing was written.",
+                requested: target, observed: list.tempo(), attempted: false, extras: ["control_bar_tempo": start])
+        }
+        if thousandths(mapped) == goal {
+            return .success(HonestContract.encodeStateA(extras: [
+                "requested": target, "observed": mapped, "via": "none", "write_attempted": false, "unchanged": true,
+            ]))
         }
 
-        let tempoLandmarks = tempoControlLandmarks(runtime: runtime)
-        let missingHint = tempoControlMissingHint(landmarks: tempoLandmarks)
-        let missingExtras = baseExtras.merging(tempoLandmarks) { _, new in new }
-
-        if shouldAttemptTempoFallback(landmarks: tempoLandmarks) && runFallback(tempoStr) {
-            return .error(HonestContract.encodeStateC(
-                error: .readbackUnavailable,
-                hint: "tempo fallback executed but no tempo readback was available; the effect remains unknown and this MCP request terminated.",
-                extras: missingExtras.merging([
-                    "via": "keyboard-fallback",
-                    "write_attempted": true,
-                    "safe_to_retry": false,
-                    "automatic_readback_attempts_exhausted": true,
-                    "terminal": true,
-                    "terminal_scope": "mcp_request_only",
-                    "human_intervention_required": false,
-                    "human_intervention_requests": 0,
-                    "human_dependent_transitions": 0,
-                ]) { _, new in new }
-            ))
+        var value = thousandths(start)
+        var via = "slider-increment"
+        var sent = 0, unread = false
+        steps: while let size = tempoStep(from: value, to: goal) {
+            let action = size > 0 ? kAXIncrementAction : kAXDecrementAction
+            switch abs(size) {
+            case 10_000:
+                _ = AXHelpers.performAction(slider, action, runtime: runtime.ax)
+            case 1_000:
+                _ = AXHelpers.setAttribute(slider, kAXValueAttribute, NSNumber(value: target), runtime: runtime.ax)
+            default:
+                // After a write the row shows the old tempo, is gone, and is right again after 19 to 89 ms
+                // (24 steps, Logic 13.0). It is looked up anew each time; waiting sends nothing.
+                var found: AXUIElement?
+                _ = ReadbackPoll.until(bound: 500_000, step: 10_000, confirm: false) {
+                    guard let now = list.decimal(abs(size) == 100 ? 1 : abs(size) == 10 ? 2 : 3),
+                          thousandths(now.tempo) == value else { return false }
+                    found = now.element
+                    return true
+                }
+                guard let digit = found else {
+                    unread = sent > 0
+                    break steps
+                }
+                via = "tempo-list"
+                _ = AXHelpers.performAction(digit, action, runtime: runtime.ax)
+            }
+            sent += 1
+            // Each step must read as expected before the next one goes out; nothing is sent a second time.
+            var seen: Int?
+            _ = ReadbackPoll.until(bound: 500_000, confirm: false) {
+                seen = read().map(thousandths)
+                return seen == value + size
+            }
+            guard seen == value + size else {
+                unread = seen == nil
+                break steps
+            }
+            value += size
         }
+        let progress: [String: Any] = [
+            "via": via, "steps_sent": sent, "last_confirmed": Double(value) / 1_000,
+            "control_bar_tempo": read() as Any? ?? NSNull(),
+        ]
+
+        // OBSERVE BEFORE ANSWERING: a project with more than one tempo event refuses the edit with an alert.
+        let after = observeTempoModalAfterWrite { observeTempoModal(runtime: runtime) }
+        if let refusal = after.refusalLabel {
+            return tempoFailure(.readbackLostAfterWrite,
+                "Logic's modal state blocked or defeated the readback, so the tempo is NOT confirmed. The dialog was left as it is.",
+                requested: target, observed: read(), attempted: sent > 0, extras: progress.merging([
+                    "blocking_modal": refusal,
+                    "unreadable_reason": after.unreadableReason ?? "none",
+                    "blocker_present_before_write": modalBefore.observedBlocker,
+                    "blocker_scan_before_write": modalBefore.scanLabel,
+                ]) { _, new in new })
+        }
+        // The list, not the control: the control can show a tempo that the project does not have.
+        var landed: Double?
+        _ = ReadbackPoll.until(bound: 500_000, confirm: false) {
+            landed = list.tempo()
+            return landed.map { thousandths($0) == goal } ?? false
+        }
+        guard let final = landed, !unread else {
+            return .success(HonestContract.encodeStateB(reason: .readbackUnavailable, extras: progress.merging([
+                "requested": target, "observed": landed as Any? ?? NSNull(),
+                "write_attempted": sent > 0, "safe_to_retry": false,
+            ]) { _, new in new }))
+        }
+        guard thousandths(final) == goal else {
+            return tempoFailure(.readbackMismatch, "Logic's tempo stopped short of the requested value; nothing more was sent.",
+                                requested: target, observed: final, attempted: sent > 0, extras: progress)
+        }
+        return .success(HonestContract.encodeStateA(extras: [
+            "requested": target, "observed": final, "via": via, "write_attempted": true, "steps_sent": sent,
+        ]))
+    }
+
+    private static func tempoFailure(
+        _ error: HonestContract.FailureError, _ hint: String, requested: Double, observed: Double?,
+        attempted: Bool, extras: [String: Any] = [:]
+    ) -> ChannelResult {
+        .error(HonestContract.encodeStateC(error: error, hint: hint, extras: extras.merging([
+            "requested": requested,
+            "observed": observed as Any? ?? NSNull(),
+            "write_attempted": attempted,
+            "safe_to_retry": !attempted,
+        ]) { mine, _ in mine }))
+    }
+
+    private static func tempoControlMissing(requested: Double, runtime: AXLogicProElements.Runtime) -> ChannelResult {
+        let landmarks = tempoControlLandmarks(runtime: runtime)
         return .error(HonestContract.encodeStateC(
             error: .elementNotFound,
-            hint: missingHint,
-            extras: missingExtras.merging([
+            hint: tempoControlMissingHint(landmarks: landmarks),
+            extras: landmarks.merging([
+                "requested": requested,
                 "write_attempted": false,
                 "safe_to_retry": false,
                 "automatic_tempo_lookup_exhausted": true,
@@ -789,15 +681,6 @@ extension AccessibilityChannel {
         return "automatic tempo lookup terminated because no eligible tempo control was found in the observed Logic controls."
     }
 
-    private static func shouldAttemptTempoFallback(landmarks: [String: Any]) -> Bool {
-        let dialogPresent = landmarks["dialog_present"] as? Bool ?? false
-        let trackHeaderCount = landmarks["track_header_count"] as? Int ?? 0
-        let controlBarFound = landmarks["control_bar_found"] as? Bool ?? false
-        let transportBarFound = landmarks["transport_bar_found"] as? Bool ?? false
-
-        return !dialogPresent && trackHeaderCount > 0 && (controlBarFound || transportBarFound)
-    }
-
     private static func tempoLandmarkStrings(
         in root: AXUIElement?,
         role: String,
@@ -830,38 +713,6 @@ extension AccessibilityChannel {
         runtime: AXHelpers.Runtime
     ) -> [String] {
         tempoLandmarkStrings(in: root, role: kAXCheckBoxRole, runtime: runtime)
-    }
-
-    static func runTempoFallbackScript(tempo: String) -> Bool {
-        let logicProAppleScript = LogicProTarget.appleScriptTarget()
-        let script = """
-        tell application "System Events"
-            tell \(logicProAppleScript.systemEventsProcessTarget)
-                set frontmost to true
-                delay 0.2
-                -- Open Tempo & Project Settings (⌥+⌘+T)
-                key code 17 using {command down, option down}
-                delay 0.4
-                -- The tempo input field should be focused; type new value
-                keystroke "\(tempo)"
-                delay 0.1
-                key code 36
-                delay 0.2
-                key code 53
-            end tell
-        end tell
-        """
-        // 5s hard cap — script intent is < 1.5s, anything longer means Logic
-        // is unresponsive (modal dialog stuck, focus lost, etc.).
-        guard case let .completed(output) = BoundedProcessRunner.run(
-            executable: "/usr/bin/osascript",
-            arguments: ["-e", script],
-            timeout: 5.0,
-            outputLimitBytes: 4 * 1024
-        ) else {
-            return false
-        }
-        return output.exitCode == 0
     }
 
     static func defaultSetCycleRange(

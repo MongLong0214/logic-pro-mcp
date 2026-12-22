@@ -641,8 +641,7 @@ private func makeAXBackedAccessibilityChannel(
     ),
     processRuntime: ProcessUtils.Runtime = makeProcessRuntime(),
     confirmNewTrackDialog: @escaping @Sendable () -> Void = {},
-    canPostEvents: @escaping @Sendable () -> Bool = { true },
-    runTempoFallback: @escaping @Sendable (String) -> Bool = { _ in false }
+    canPostEvents: @escaping @Sendable () -> Bool = { true }
 ) -> AccessibilityChannel {
     let runtime = AccessibilityChannel.Runtime.axBacked(
         isTrusted: { isTrusted },
@@ -653,8 +652,7 @@ private func makeAXBackedAccessibilityChannel(
         trackToggleKeyRuntime: trackToggleKeyRuntime,
         processRuntime: processRuntime,
         confirmNewTrackDialog: confirmNewTrackDialog,
-        canPostEvents: canPostEvents,
-        runTempoFallback: runTempoFallback
+        canPostEvents: canPostEvents
     )
     return AccessibilityChannel(runtime: runtime)
 }
@@ -1831,17 +1829,6 @@ private final class MarkerWindowReadSequence: @unchecked Sendable {
     #expect(toggleResult.isSuccess)
     #expect(builder.actionCalls.contains { $0.elementID == builder.elementID(cycle) && $0.action == kAXPressAction as String })
 
-    // set_tempo locates the tempo AXSlider. In this fixture the slider has no
-    // AX position/size, so defaultSetTempo takes the geometry-free "slider-direct"
-    // branch (blind setAttribute + confirm, readback unavailable) → State B. The
-    // slider-increment mismatch path (#189) is exercised hermetically in
-    // testSetTempoSliderIncrementMismatchFailsClosed below.
-    let tempoResult = await channel.execute(operation: "transport.set_tempo", params: ["tempo": "132.0"])
-    #expect(tempoResult.isSuccess)
-    #expect(!tempoResult.message.contains("element_not_found"))
-    #expect(tempoResult.message.contains("\"requested\":132"))
-    #expect(tempoResult.message.contains("\"via\":\"slider-direct\""))
-
     let cycleMissing = await channel.execute(operation: "transport.set_cycle_range", params: [:])
     #expect(!cycleMissing.isSuccess)
     #expect(cycleMissing.message.contains("\"error\":\"invalid_params\""))
@@ -2512,8 +2499,7 @@ private final class MarkerWindowReadSequence: @unchecked Sendable {
 
     let missingTransportChannel = makeAXBackedAccessibilityChannel(
         builder: builder,
-        app: app,
-        runTempoFallback: { _ in false }
+        app: app
     )
     let missingTransport = await missingTransportChannel.execute(operation: "transport.get_state", params: [:])
     #expect(!missingTransport.isSuccess)
@@ -2587,7 +2573,7 @@ private final class MarkerWindowReadSequence: @unchecked Sendable {
     #expect(pressFailureObject["human_dependent_transitions"] as? Int == 0)
 }
 
-@Test func testAccessibilityChannelAXBackedTempoFallbackCanBeInjected() async throws {
+@Test func testSetTempoWithoutATempoSliderSaysWhatTheControlBarHolds() async throws {
     let builder = FakeAXRuntimeBuilder()
     let app = builder.element(160)
     let window = builder.element(161)
@@ -2611,27 +2597,24 @@ private final class MarkerWindowReadSequence: @unchecked Sendable {
 
     let channel = makeAXBackedAccessibilityChannel(
         builder: builder,
-        app: app,
-        runTempoFallback: { tempo in tempo == "126" }
-    )
+        app: app)
 
     let result = await channel.execute(operation: "transport.set_tempo", params: ["tempo": "126"])
     #expect(!result.isSuccess)
-    #expect(result.message.contains("\"error\":\"readback_unavailable\""))
-    #expect(result.message.contains("\"via\":\"keyboard-fallback\""))
+    #expect(result.message.contains("\"error\":\"element_not_found\""))
     #expect(result.message.contains("\"requested\":126"))
     #expect(result.message.contains("\"track_header_count\":1"))
     #expect(result.message.contains("\"control_bar_found\":true"))
     #expect(result.message.contains("\"control_bar_slider_descriptions\":[\"Bar\"]"))
     let object = decodeAccessibilityJSON(result.message)
-    #expect(try #require(object["write_attempted"] as? Bool))
+    let attempted = try #require(object["write_attempted"] as? Bool)
+    #expect(!attempted)
     #expect(!(try #require(object["safe_to_retry"] as? Bool)))
     #expect(try #require(object["terminal"] as? Bool))
     #expect(object["terminal_scope"] as? String == "mcp_request_only")
     #expect(!(try #require(object["human_intervention_required"] as? Bool)))
     #expect(object["human_intervention_requests"] as? Int == 0)
     #expect(object["human_dependent_transitions"] as? Int == 0)
-    #expect(try #require(object["automatic_readback_attempts_exhausted"] as? Bool))
     let hint = try #require(object["hint"] as? String)
     #expect(hint.localizedCaseInsensitiveContains("terminated"))
     for request in ["focus", "dismiss", "retry", "click", "run "] {
@@ -2724,13 +2707,19 @@ private final class MarkerWindowReadSequence: @unchecked Sendable {
 
 // MARK: - #189 set_tempo slider-increment fail-closed
 
-/// Build a control-bar tempo slider that HAS AX geometry, so defaultSetTempo
-/// takes the doubleClick/type path (no-op under the fake mouse runtime), the
-/// typed entry "doesn't commit" (value unchanged), and it falls to the
-/// slider-increment fallback — the exact #189 path.
+/// What a test's own press handler was asked to press; the builder records only presses it handles itself.
+private final class Presses: @unchecked Sendable {
+    private let lock = NSLock()
+    private var all: [AXUIElement] = []
+    func add(_ element: AXUIElement) { lock.withLock { all.append(element) } }
+    var elements: [AXUIElement] { lock.withLock { all } }
+}
+
+/// A control bar with a tempo slider, and the Tempo List with these events; none leaves the list out.
 private func makeTempoSliderFixture(
     builder: FakeAXRuntimeBuilder,
-    tempoValue: Double
+    tempoValue: Double,
+    events: [Double]? = nil
 ) -> (app: AXUIElement, slider: AXUIElement) {
     let app = builder.element(7100)
     let window = builder.element(7101)
@@ -2749,13 +2738,43 @@ private func makeTempoSliderFixture(
     builder.setAttribute(tempoSlider, kAXPositionAttribute as String, AXValueCreate(.cgPoint, &point)!)
     var size = CGSize(width: 60, height: 18)
     builder.setAttribute(tempoSlider, kAXSizeAttribute as String, AXValueCreate(.cgSize, &size)!)
+    builder.setRole(window, kAXWindowRole as String)
+    builder.setAttribute(window, kAXModalAttribute as String, false)
+    builder.setAttribute(app, kAXWindowsAttribute as String, [window])
+    let events = events ?? [tempoValue]
+    guard !events.isEmpty else { return (app, tempoSlider) }
+    var next = 7_200
+    func made(_ role: String, _ description: String? = nil, _ children: [AXUIElement] = []) -> AXUIElement {
+        let element = builder.element(next)
+        next += 1
+        builder.setRole(element, role)
+        if let description { builder.setAttribute(element, kAXDescriptionAttribute as String, description) }
+        builder.setChildren(element, children)
+        return element
+    }
+    let group = kAXGroupRole as String, cell = kAXCellRole as String
+    let rows = events.enumerated().map { index, tempo in
+        let digits = (0..<String(format: "%.4f", tempo).count - 1).map { made(kAXSliderRole as String, "Segment \($0)") }
+        let shown = builder.element(7_290 + index)
+        builder.setRole(shown, group)
+        builder.setAttribute(shown, kAXDescriptionAttribute as String, String(format: "%.4f", tempo))
+        builder.setChildren(shown, digits)
+        return made(kAXRowRole as String, nil, [
+            made(cell, nil, [made(group, "\(index + 1) 1 1 1 ")]),
+            made(cell, nil, [shown]),
+            made(cell, nil, [made(group, "01:00:0\(index):00.00")]),
+        ])
+    }
+    let table = made(kAXTableRole as String, nil, rows)
+    builder.setAttribute(table, kAXRowsAttribute as String, rows)
+    let count = made(kAXStaticTextRole as String, "항목 수")
+    builder.setAttribute(count, kAXValueAttribute as String, "\(events.count)개의 이벤트")
+    builder.setChildren(window, [controlBar, table, count])
     return (app, tempoSlider)
 }
 
 @Test func testSetTempoSliderIncrementMismatchFailsClosed() async {
-    // #189 regression: when typed entry doesn't commit and the 10-BPM increment
-    // fallback CANNOT land the requested tempo, set_tempo must fail closed with
-    // State C `readback_mismatch` — NEVER report success on a readback mismatch.
+    // #189: a slider that does not move is one step and State C `readback_mismatch`, never success.
     let builder = FakeAXRuntimeBuilder()
     let fixture = makeTempoSliderFixture(builder: builder, tempoValue: 120.0)
     let runtime = builder.makeLogicRuntime(
@@ -2775,10 +2794,10 @@ private func makeTempoSliderFixture(
     let obj = decodeAccessibilityJSON(result.message)
     #expect(!((obj["success"] as? Bool)!))
     #expect(obj["error"] as? String == "readback_mismatch")
-    #expect(obj["via"] as? String == "slider-value-nudge")
+    #expect(obj["via"] as? String == "slider-increment")
     #expect((obj["requested"] as? Double) == 96)
     #expect((obj["observed"] as? Double) == 120)
-    #expect((obj["safe_to_retry"] as? Bool)!)
+    #expect(!((obj["safe_to_retry"] as? Bool)!))
     // The bug was a State B success envelope; assert it is gone.
     #expect(obj["reason"] == nil)
 }
@@ -2792,7 +2811,12 @@ private func makeTempoSliderFixture(
     let channel = makeAXBackedAccessibilityChannel(
         builder: builder,
         app: fixture.app,
-        logicRuntime: nudgeResponsiveLogicRuntime(builder, app: fixture.app)
+        logicRuntime: builder.makeLogicRuntime(appElement: fixture.app, setAttributeHandler: nil, performActionHandler: { element, _ in
+            guard element == fixture.slider else { return true }
+            builder.setAttribute(element, kAXValueAttribute as String, NSNumber(value: 130.0))
+            builder.setAttribute(builder.element(7_290), kAXDescriptionAttribute as String, "130.0000")
+            return true
+        })
     )
 
     let result = await channel.execute(operation: "transport.set_tempo", params: ["tempo": "130"])
@@ -2805,29 +2829,6 @@ private func makeTempoSliderFixture(
     #expect((obj["requested"] as? Double) == 130)
     #expect((obj["observed"] as? Double) == 130)
     #expect(obj["error"] == nil)
-}
-
-@Test func testSetTempoWithoutPostEventSkipsTypedEntryAndLandsThroughAX() throws {
-    // External report (Logic 13.0.1, PostEvent denied): set_tempo posted a double-click and typed
-    // digits that macOS discarded. Without PostEvent no event may be posted at all; the AX
-    // increment route, which needs none, sets the tempo.
-    let builder = FakeAXRuntimeBuilder()
-    let fixture = makeTempoSliderFixture(builder: builder, tempoValue: 120.0)
-    let recorder = ControlBarMouseRecorder()
-    let result = AccessibilityChannel.defaultSetTempo(
-        params: ["tempo": "100"],
-        runtime: nudgeResponsiveLogicRuntime(builder, app: fixture.app),
-        mouseRuntime: recorder.runtime(canPost: false),
-        runFallback: { _ in Issue.record("no fallback expected"); return false }
-    )
-
-    #expect(result.isSuccess)
-    let obj = decodeAccessibilityJSON(result.message)
-    #expect(try #require(obj["verified"] as? Bool))
-    #expect(obj["via"] as? String == "slider-increment")
-    #expect(recorder.mouseEvents.isEmpty)
-    #expect(recorder.keyEvents.isEmpty)
-    #expect(recorder.unicodeEvents.isEmpty)
 }
 
 @Test func testSetTempoValueNudgeLandsBelowTenBPMDetent() async {
@@ -2847,6 +2848,8 @@ private func makeTempoSliderFixture(
                 attribute,
                 NSNumber(value: current.doubleValue + direction)
             )
+            builder.setAttribute(builder.element(7_290), kAXDescriptionAttribute as String,
+                                 String(format: "%.4f", current.doubleValue + direction))
             return true
         },
         performActionHandler: nil
@@ -2862,47 +2865,9 @@ private func makeTempoSliderFixture(
     #expect(result.isSuccess)
     let obj = decodeAccessibilityJSON(result.message)
     #expect((obj["verified"] as? Bool)!)
-    #expect(obj["via"] as? String == "slider-value-nudge")
+    #expect(obj["via"] as? String == "slider-increment")
     #expect((obj["requested"] as? Double) == 128)
     #expect((obj["observed"] as? Double) == 128)
-}
-
-@Test func testSetTempoTypedValueSeenOnceAndGoneIsNotStateA() async {
-    // TEMPO-01: the typed entry read as the requested tempo once and then went back to 120, so it
-    // never landed. The poll says so (false), and the answer must follow the poll, not the value it
-    // saw on the way: the fallbacks run and, finding 120, fail closed.
-    final class Phase: @unchecked Sendable { var returned = false; var served = false }
-    let phase = Phase()
-    let builder = FakeAXRuntimeBuilder()
-    let fixture = makeTempoSliderFixture(builder: builder, tempoValue: 120.0)
-    let recorder = ControlBarMouseRecorder()
-    recorder.onKeyEvent = { if $0 == 0x24 { phase.returned = true } }
-    let runtime = builder.makeLogicRuntime(
-        appElement: fixture.app,
-        attributeValueHandler: { element, attribute in
-            guard CFEqual(element, fixture.slider), attribute == kAXValueAttribute as String,
-                  phase.returned, !phase.served else { return nil }
-            phase.served = true
-            return .some(NSNumber(value: 144.0) as AnyObject)
-        },
-        setAttributeHandler: { _, _, _ in false },
-        performActionHandler: { _, _ in true }
-    )
-    let channel = makeAXBackedAccessibilityChannel(
-        builder: builder,
-        app: fixture.app,
-        logicRuntime: runtime,
-        controlBarMouseRuntime: recorder.runtime()
-    )
-
-    let result = await channel.execute(operation: "transport.set_tempo", params: ["tempo": "144"])
-
-    #expect(phase.served)
-    #expect(!result.isSuccess)
-    let obj = decodeAccessibilityJSON(result.message)
-    #expect(obj["state"] as? String != "A")
-    #expect(obj["error"] as? String == "readback_mismatch")
-    #expect((obj["observed"] as? Double) == 120)
 }
 
 @Test func testAccessibilityChannelImportMIDIFileReturnsErrorWhenTrackCountDoesNotIncrease() async throws {
@@ -3192,8 +3157,6 @@ private func makeTempoSliderFixture(
     let app = builder.element(700)
     let window = builder.element(701)
     let transport = builder.element(702)
-    final class FallbackBox: @unchecked Sendable { var called = false }
-    let fallbackBox = FallbackBox()
     builder.setAttribute(app, kAXMainWindowAttribute as String, window)
     builder.setChildren(window, [transport])
     builder.setAttribute(transport, kAXRoleAttribute as String, kAXGroupRole as String)
@@ -3201,12 +3164,7 @@ private func makeTempoSliderFixture(
 
     let channel = makeAXBackedAccessibilityChannel(
         builder: builder,
-        app: app,
-        runTempoFallback: { _ in
-            fallbackBox.called = true
-            return true
-        }
-    )
+        app: app)
 
     let result = await channel.execute(operation: "transport.set_tempo", params: ["tempo": "126"])
     #expect(!result.isSuccess)
@@ -3232,7 +3190,6 @@ private func makeTempoSliderFixture(
     #expect(!((object["dialog_present"] as? Bool)!))
     #expect((object["transport_slider_descriptions"] as? [String]) == [])
     #expect((object["control_bar_checkbox_labels"] as? [String]) == [])
-    #expect(!(fallbackBox.called))
 }
 
 @Test func testAccessibilityChannelCreateInstrumentVerifiesTrackCountIncrease() async {
@@ -6497,7 +6454,12 @@ private func makeTempoFixtureWithAlert(
                 builder.setAttribute(fixture.app, kAXWindowsAttribute as String, [alert, window])
                 return true
             },
-            performActionHandler: { _, _ in true }
+            performActionHandler: { element, _ in
+                if element == fixture.slider {
+                    builder.setAttribute(fixture.app, kAXWindowsAttribute as String, [alert, window])
+                }
+                return true
+            }
         )
     )
 
@@ -6521,21 +6483,11 @@ private func makeTempoFixtureWithAlert(
     #expect(ChannelRouter.v2RoutingTable["transport.set_tempo"] == [ChannelID.accessibility])
     #expect(obj["state"] as? String == "C")
     #expect((obj["write_attempted"] as? Bool)!)
-    // The field's reading is REPORTED, under a name that says it is the field's and not the
-    // project's. Dropping it would hide what the operation actually saw.
-    #expect((obj["observed_field_value"] as? Double) == 144)
-    #expect(obj["observed"] == nil)
     #expect(obj["verified"] == nil)
 }
 
-@Test func testSetTempoRefusesWhileAnyBlockerIsUpAndSaysItWasAlreadyThere() async {
-    // A first version of this gate compared the classified modal kind before and after the write
-    // and refused on a difference. A review took that apart and each objection held: an UNREADABLE
-    // scan classifies as `.none`, so the original false State A survived whenever the after-read
-    // failed; a kind CHANGE is not evidence this write caused anything; and one informational
-    // alert replaced by another compares equal and slips through. Causation cannot be inferred
-    // from a kind delta, so it is not claimed. What IS claimed: while a blocker is up, the tempo
-    // field cannot be read as the project's tempo — whoever raised it.
+@Test func testSetTempoWritesNothingWhileABlockerIsUp() async {
+    // While a blocker is up the tempo cannot be read as the project's, so nothing is written.
     let builder = FakeAXRuntimeBuilder()
     let fixture = makeTempoFixtureWithAlert(builder: builder, tempoValue: 120.0, alertPresent: true)
     let channel = makeAXBackedAccessibilityChannel(
@@ -6548,197 +6500,360 @@ private func makeTempoFixtureWithAlert(
 
     let obj = decodeAccessibilityJSON(result.message)
     #expect(!result.isSuccess)
-    #expect(obj["error"] as? String == "readback_lost_after_write")
-    #expect(obj["blocking_modal"] as? String == "informational_alert")
-    // The annotation earns its place here: the caller can tell this blocker predates the call, so
-    // the thing to do is clear it rather than hunt for what this write broke.
-    #expect((obj["blocker_present_before_write"] as? Bool)!)
-    #expect(obj["blocker_scan_before_write"] as? String == "complete")
-    #expect(obj["verified"] == nil)
+    #expect(obj["error"] as? String == "unsupported_state")
+    #expect(!((obj["write_attempted"] as? Bool)!))
+    #expect((builder.attributeValue(fixture.slider, kAXValueAttribute as String) as? NSNumber)?.doubleValue == 120)
 }
 
-@Test func testSetTempoDirectWriteReportsAnAXRefusalAsAWriteFailure() async {
-    // A review found the geometry-free branch discarding both AX results and then answering State B
-    // — `success: true`, "the write landed". When AX itself refuses the write, that is a failure the
-    // code CAN establish, so it is reported as one, and as `ax_write_failed` rather than
-    // `readback_lost_after_write`: nothing was lost to read, the write was refused outright.
+/// Measured on Logic 13.0: with two events the control bar shows a whole number that the map did not take.
+@Test("several tempo events are refused before anything is written", arguments: ["130", "121", "120.5"])
+func testSetTempoRefusesSeveralTempoEvents(tempo: String) async {
     let builder = FakeAXRuntimeBuilder()
-    let app = builder.element(7400)
-    let window = builder.element(7401)
-    let controlBar = builder.element(7402)
-    let slider = builder.element(7403)
-
-    builder.setAttribute(app, kAXMainWindowAttribute as String, window)
-    builder.setAttribute(window, kAXRoleAttribute as String, kAXWindowRole as String)
-    builder.setAttribute(window, kAXModalAttribute as String, false)
-    builder.setChildren(window, [controlBar])
-    builder.setAttribute(controlBar, kAXRoleAttribute as String, kAXGroupRole as String)
-    builder.setAttribute(controlBar, kAXDescriptionAttribute as String, "Control Bar")
-    builder.setChildren(controlBar, [slider])
-    builder.setAttribute(slider, kAXRoleAttribute as String, kAXSliderRole as String)
-    builder.setAttribute(slider, kAXDescriptionAttribute as String, "Tempo")
-    builder.setAttribute(slider, kAXValueAttribute as String, NSNumber(value: 120.0))
-    builder.setAttribute(app, kAXWindowsAttribute as String, [window])
-
+    let fixture = makeTempoSliderFixture(builder: builder, tempoValue: 120.0, events: [120, 120])
     let channel = makeAXBackedAccessibilityChannel(
         builder: builder,
-        app: app,
-        logicRuntime: builder.makeLogicRuntime(
-            appElement: app,
-            // AX refuses the write. Logic is otherwise clean, so nothing else can explain a refusal.
-            setAttributeHandler: { _, _, _ in false },
-            performActionHandler: { _, _ in true }
-        )
+        app: fixture.app,
+        logicRuntime: nudgeResponsiveLogicRuntime(builder, app: fixture.app)
     )
 
-    let result = await channel.execute(operation: "transport.set_tempo", params: ["tempo": "144"])
+    let result = await channel.execute(operation: "transport.set_tempo", params: ["tempo": tempo])
 
     let obj = decodeAccessibilityJSON(result.message)
     #expect(!result.isSuccess)
-    #expect(obj["state"] as? String == "C")
-    #expect(obj["error"] as? String == "ax_write_failed")
-    #expect(obj["via"] as? String == "slider-direct")
-    #expect(!((obj["ax_value_write_accepted"] as? Bool)!))
-    // Retryable, unlike the blocked-readback refusal: the caller can simply ask again.
-    #expect((obj["safe_to_retry"] as? Bool)!)
+    #expect(obj["error"] as? String == "not_supported")
+    #expect(obj["tempo_events"] as? Int == 2)
+    #expect(!((obj["write_attempted"] as? Bool)!))
+    #expect(builder.setCalls.isEmpty)
+    #expect(builder.actionCalls.isEmpty)
+    #expect((builder.attributeValue(fixture.slider, kAXValueAttribute as String) as? NSNumber)?.doubleValue == 120)
 }
 
-@Test func testSetTempoDirectWriteReportsAConfirmRefusalToo() async {
-    // The other leg of the same gate, which a review noted was implemented by the `||` but not
-    // separately pinned: AX accepts the VALUE and refuses the CONFIRM. An unconfirmed value is not
-    // a landed tempo, and a test that only covered the write leg would stay green if the gate were
-    // narrowed to `!wrote`.
+/// The reading of 2026-12-23: the control bar shows 130, the map is at 120, and no alert is up yet.
+@Test func testSetTempoDoesNotBelieveTheControlBarOverTheTempoList() async {
     let builder = FakeAXRuntimeBuilder()
-    let app = builder.element(7500)
-    let window = builder.element(7501)
-    let controlBar = builder.element(7502)
-    let slider = builder.element(7503)
-
-    builder.setAttribute(app, kAXMainWindowAttribute as String, window)
-    builder.setAttribute(window, kAXRoleAttribute as String, kAXWindowRole as String)
-    builder.setAttribute(window, kAXModalAttribute as String, false)
-    builder.setChildren(window, [controlBar])
-    builder.setAttribute(controlBar, kAXRoleAttribute as String, kAXGroupRole as String)
-    builder.setAttribute(controlBar, kAXDescriptionAttribute as String, "Control Bar")
-    builder.setChildren(controlBar, [slider])
-    builder.setAttribute(slider, kAXRoleAttribute as String, kAXSliderRole as String)
-    builder.setAttribute(slider, kAXDescriptionAttribute as String, "Tempo")
-    builder.setAttribute(slider, kAXValueAttribute as String, NSNumber(value: 120.0))
-    builder.setAttribute(app, kAXWindowsAttribute as String, [window])
-
+    let fixture = makeTempoSliderFixture(builder: builder, tempoValue: 120.0)
     let channel = makeAXBackedAccessibilityChannel(
         builder: builder,
-        app: app,
-        logicRuntime: builder.makeLogicRuntime(
-            appElement: app,
-            setAttributeHandler: { _, _, _ in true },
-            performActionHandler: { _, _ in false }
-        )
+        app: fixture.app,
+        logicRuntime: nudgeResponsiveLogicRuntime(builder, app: fixture.app)
     )
 
-    let result = await channel.execute(operation: "transport.set_tempo", params: ["tempo": "144"])
+    let written = await channel.execute(operation: "transport.set_tempo", params: ["tempo": "130"])
+    let after = decodeAccessibilityJSON(written.message)
+    #expect((builder.attributeValue(fixture.slider, kAXValueAttribute as String) as? NSNumber)?.doubleValue == 130)
+    #expect(!written.isSuccess)
+    #expect(after["error"] as? String == "readback_mismatch")
+    #expect((after["observed"] as? Double) == 120)
+    #expect((after["control_bar_tempo"] as? Double) == 130)
 
-    let obj = decodeAccessibilityJSON(result.message)
-    #expect(!result.isSuccess)
-    #expect(obj["error"] as? String == "ax_write_failed")
-    #expect((obj["ax_value_write_accepted"] as? Bool)!)
-    #expect(!((obj["ax_confirm_accepted"] as? Bool)!))
+    // The control goes on showing 130; asking for it again is not "already there".
+    let again = decodeAccessibilityJSON(
+        await channel.execute(operation: "transport.set_tempo", params: ["tempo": "130"]).message)
+    #expect(again["error"] as? String == "unsupported_state")
+    #expect(!((again["write_attempted"] as? Bool)!))
 }
 
-@Test func testSetTempoDirectWriteDoesNotClaimSuccessWhileABlockerIsUp() async {
-    // The third refusal site, which a review found still asserting success. A tempo slider with no
-    // AX geometry takes the direct-write path, which writes and then returns State B — and State B
-    // means `success: true`, "the write landed but read-back couldn't confirm". Nothing on this
-    // path establishes that it landed, and with a blocker up the readback cannot establish it
-    // either. Same overclaim as the original defect, one branch over.
+/// A tempo below 100 has fewer digits in the Tempo List; the tenths are counted from the right.
+@Test("tenths are found whatever the number of whole digits", arguments: [(120.0, 4), (97.0, 3), (8.0, 2)])
+func testSetTempoFindsTheTenths(start: Double, digit: Int) async {
     let builder = FakeAXRuntimeBuilder()
-    let app = builder.element(7300)
-    let window = builder.element(7301)
-    let controlBar = builder.element(7302)
-    let slider = builder.element(7303)
-    let alert = builder.element(7304)
-    let alertButton = builder.element(7305)
-
-    builder.setAttribute(app, kAXMainWindowAttribute as String, window)
-    builder.setAttribute(window, kAXRoleAttribute as String, kAXWindowRole as String)
-    builder.setAttribute(window, kAXModalAttribute as String, false)
-    builder.setChildren(window, [controlBar])
-    builder.setAttribute(controlBar, kAXRoleAttribute as String, kAXGroupRole as String)
-    builder.setAttribute(controlBar, kAXDescriptionAttribute as String, "Control Bar")
-    builder.setChildren(controlBar, [slider])
-    builder.setAttribute(slider, kAXRoleAttribute as String, kAXSliderRole as String)
-    builder.setAttribute(slider, kAXDescriptionAttribute as String, "Tempo")
-    builder.setAttribute(slider, kAXValueAttribute as String, NSNumber(value: 120.0))
-    // No AXPosition / AXSize: this is what sends the operation down the direct-write path.
-    builder.setAttribute(alert, kAXRoleAttribute as String, kAXWindowRole as String)
-    builder.setAttribute(alert, kAXSubroleAttribute as String, kAXDialogSubrole as String)
-    builder.setAttribute(alert, kAXModalAttribute as String, true)
-    builder.setChildren(alert, [alertButton])
-    builder.setAttribute(alertButton, kAXRoleAttribute as String, kAXButtonRole as String)
-    builder.setAttribute(alertButton, kAXTitleAttribute as String, "확인")
-    builder.setAttribute(app, kAXWindowsAttribute as String, [alert, window])
-
+    let presses = Presses()
+    let fixture = makeTempoSliderFixture(builder: builder, tempoValue: start)
+    let shown = builder.element(7_290)
+    let tenths = builder.makeAXRuntime().children(shown)[digit]
     let channel = makeAXBackedAccessibilityChannel(
         builder: builder,
-        app: app,
-        logicRuntime: builder.makeLogicRuntime(
-            appElement: app,
-            setAttributeHandler: { _, _, _ in true },
-            performActionHandler: { _, _ in true }
-        )
+        app: fixture.app,
+        logicRuntime: builder.makeLogicRuntime(appElement: fixture.app, setAttributeHandler: nil, performActionHandler: { element, action in
+            presses.add(element)
+            guard element == tenths, action == kAXIncrementAction as String,
+                  let now = builder.attributeValue(fixture.slider, kAXValueAttribute as String) as? Double else { return true }
+            builder.setAttribute(fixture.slider, kAXValueAttribute as String, NSNumber(value: now + 0.1))
+            builder.setAttribute(shown, kAXDescriptionAttribute as String, String(format: "%.4f", now + 0.1))
+            return true
+        })
     )
 
-    let result = await channel.execute(operation: "transport.set_tempo", params: ["tempo": "144"])
+    let result = await channel.execute(operation: "transport.set_tempo", params: ["tempo": "\(start + 0.2)"])
 
     let obj = decodeAccessibilityJSON(result.message)
-    #expect(!result.isSuccess)
-    #expect(obj["state"] as? String == "C")
-    #expect(obj["error"] as? String == "readback_lost_after_write")
-    #expect(obj["via"] as? String == "slider-direct")
-    #expect(obj["blocking_modal"] as? String == "informational_alert")
-    // The defect's signature was `success: true`. Assert it is gone rather than only asserting the
-    // new fields, which a branch that still claimed success could also carry.
-    #expect(!((obj["success"] as? Bool)!))
+    #expect(obj["state"] as? String == "A")
+    #expect(abs(((obj["observed"] as? Double) ?? 0) - (start + 0.2)) < 0.0005)
+    #expect(presses.elements == [tenths, tenths])
+    #expect(builder.setCalls.isEmpty)
 }
 
-@Test func testSetTempoRefusesBeforeEscapeCanClearTheEvidence() async {
-    // A review found this hole and no test covered it: when the typed entry does not commit, the
-    // old order pressed Escape FIRST and scanned for a modal afterwards. Escape can clear the very
-    // alert that is the evidence, and every later scan then sees a clean Logic and licenses State A
-    // on a write Logic refused. This fixture makes the alert vanish the moment Escape is pressed,
-    // so only an observation taken BEFORE it can see anything.
+/// Logic's tempo controls as measured on Logic 13.0, in thousandths: 10 BPM and 1 BPM on the control bar,
+/// 0.1, 0.01 and 0.001 in the Tempo List, the range 5 to 990 where a step outside changes nothing.
+@Test func testTempoStepsReachEveryTargetInsideTheRange() {
+    let edges = [5_000, 5_001, 5_999, 9_500, 9_999, 10_000, 97_000, 98_999, 99_000, 99_001, 99_999, 100_000, 100_001,
+                 100_999, 120_000, 120_500, 133_250, 500_005, 989_001, 989_999, 990_000]
+    let spread = (0..<400).map { (5_000 + $0 * 374_761 % 985_001, 5_000 + $0 * 668_265 % 985_001) }
+    for (start, target) in edges.flatMap({ start in edges.map { (start, $0) } }) + spread {
+        var value = start, steps = 0
+        while let step = AccessibilityChannel.tempoStep(from: value, to: target), steps < 200 {
+            #expect([1, 10, 100, 1_000, 10_000].contains(abs(step)))
+            #expect((5_000...990_000).contains(value + step), "\(start) to \(target): \(value) by \(step)")
+            #expect(abs(target - value - step) < abs(target - value), "\(start) to \(target): \(value) by \(step)")
+            value += step
+            steps += 1
+        }
+        #expect(value == target, "\(start) to \(target) ended at \(value)")
+        if abs(target - start) == 1 { #expect(steps == 1) }
+        #expect(steps <= 98 + 4 * 9, "\(start) to \(target) took \(steps)")
+    }
+}
+
+/// The same through the operation, with the digits Logic hides and brings back, first the requests that
+/// failed on Logic 13.0 on 2026-12-23.
+@Test("every step goes toward the target and stays in Logic's range", arguments: [
+    (5.0, 120.5), (5.0, 9.5), (990.0, 97.5), (990.0, 133.25), (97.0, 99.999), (99.999, 100.0), (100.999, 99.0),
+    (100.0, 99.0), (99.0, 100.0), (100.0, 120.5), (120.0, 5.0),
+    (5.0, 5.001), (5.001, 5.0), (100.0, 99.999), (989.999, 990.0), (990.0, 989.999), (999.0 / 100, 10.001), (120.5, 990.0), (9.999, 10.0), (120.0, 127.659574),
+])
+func testSetTempoStepsTowardTheTarget(start: Double, target: Double) async {
+    final class Path: @unchecked Sendable { var values: [Int] = [] }
+    let path = Path()
     let builder = FakeAXRuntimeBuilder()
-    let fixture = makeTempoFixtureWithAlert(builder: builder, tempoValue: 120.0, alertPresent: true)
-    let window = builder.element(7101)
+    let fixture = makeTempoSliderFixture(builder: builder, tempoValue: start)
+    let shown = builder.element(7_290)
+    let now: @Sendable () -> Int = {
+        Int((((builder.attributeValue(fixture.slider, kAXValueAttribute as String) as? Double) ?? 0) * 1_000).rounded())
+    }
+    let move: @Sendable (Int) -> Void = { by in
+        let next = now() + by
+        path.values.append(next)
+        guard (5_000...990_000).contains(next) else { return }
+        let text = String(format: "%.4f", Double(next) / 1_000)
+        // The control bar keeps a Float.
+        builder.setAttribute(fixture.slider, kAXValueAttribute as String, NSNumber(value: Double(Float(Double(next) / 1_000))))
+        builder.setAttribute(shown, kAXDescriptionAttribute as String, text)
+        builder.setChildren(shown, (0..<text.count - 1).map { index in
+            let digit = builder.element(7_400 + index)
+            builder.setRole(digit, kAXSliderRole as String)
+            builder.setAttribute(digit, kAXDescriptionAttribute as String, "Segment \(index)")
+            return digit
+        })
+    }
     let channel = makeAXBackedAccessibilityChannel(
         builder: builder,
         app: fixture.app,
         logicRuntime: builder.makeLogicRuntime(
             appElement: fixture.app,
-            setAttributeHandler: { _, _, _ in false },
-            performActionHandler: { _, _ in true }
-        ),
-        controlBarMouseRuntime: AXMouseHelper.Runtime(
-            postMouseEvent: { _, _, _ in true },
-            // Escape (key code 53) clears the alert, exactly as it can live. Anything that reads
-            // the modal state after this point sees a clean Logic.
-            postKeyEvent: { code in
-                if code == 53 {
-                    builder.setAttribute(fixture.app, kAXWindowsAttribute as String, [window])
-                }
+            setAttributeHandler: { element, _, value in
+                guard element == fixture.slider, let wanted = (value as? NSNumber)?.doubleValue else { return true }
+                move(wanted * 1_000 > Double(now()) ? 1_000 : -1_000)
                 return true
             },
-            postUnicodeScalar: { _ in true },
-            sleepMicros: { _ in }
+            performActionHandler: { element, action in
+                let sign = action == kAXIncrementAction as String ? 1 : -1
+                if element == fixture.slider { move(sign * 10_000); return true }
+                let row = builder.makeAXRuntime().children(shown)
+                if let index = row.firstIndex(of: element), let size = [3: 100, 2: 10, 1: 1][row.count - index] {
+                    move(sign * size)
+                }
+                return true
+            }
         )
     )
 
-    let result = await channel.execute(operation: "transport.set_tempo", params: ["tempo": "144"])
+    let result = await channel.execute(operation: "transport.set_tempo", params: ["tempo": "\(target)"])
+
+    let goal = Int((target * 1_000).rounded()), first = Int((start * 1_000).rounded())
+    let obj = decodeAccessibilityJSON(result.message)
+    #expect(obj["state"] as? String == "A", "\(result.message)")
+    #expect(Int((((obj["observed"] as? Double) ?? 0) * 1_000).rounded()) == goal)
+    #expect(path.values.last == goal)
+    #expect(path.values.allSatisfy { $0 >= min(first, goal) && $0 <= max(first, goal) }, "\(path.values)")
+}
+
+/// The second step lands elsewhere, or the control cannot be read after it: nothing follows it.
+@Test("a step that does not read as expected is the last one", arguments: [true, false])
+func testSetTempoStopsAtTheFirstUnexpectedReading(readable: Bool) async {
+    let builder = FakeAXRuntimeBuilder()
+    let presses = Presses()
+    let fixture = makeTempoSliderFixture(builder: builder, tempoValue: 120.0)
+    let channel = makeAXBackedAccessibilityChannel(
+        builder: builder,
+        app: fixture.app,
+        logicRuntime: builder.makeLogicRuntime(appElement: fixture.app, setAttributeHandler: nil, performActionHandler: { element, _ in
+            presses.add(element)
+            guard element == fixture.slider else { return true }
+            let first = (builder.attributeValue(element, kAXValueAttribute as String) as? Double) == 120
+            if first || readable {
+                builder.setAttribute(element, kAXValueAttribute as String, NSNumber(value: first ? 130.0 : 133.0))
+                builder.setAttribute(builder.element(7_290), kAXDescriptionAttribute as String, first ? "130.0000" : "133.0000")
+            } else {
+                builder.removeAttribute(element, kAXValueAttribute as String)
+            }
+            return true
+        })
+    )
+
+    let result = await channel.execute(operation: "transport.set_tempo", params: ["tempo": "160"])
+
+    let obj = decodeAccessibilityJSON(result.message)
+    #expect(obj["state"] as? String == (readable ? "C" : "B"))
+    #expect(obj["steps_sent"] as? Int == 2)
+    #expect((obj["last_confirmed"] as? Double) == 130)
+    #expect((obj["requested"] as? Double) == 160)
+    #expect((obj["observed"] as? Double) == (readable ? 133 : 130))
+    #expect(presses.elements == [fixture.slider, fixture.slider])
+}
+
+/// Measured on Logic 13.0: right after a whole step the event's row cannot be read, then it still shows the old tempo.
+/// When the row stays away the whole step is not taken back or repeated, and the answer is State B.
+@Test("the row is waited for before the first decimal", arguments: [true, false])
+func testSetTempoWaitsForTheRowBeforeTheFirstDecimal(comesBack: Bool) async {
+    final class Reads: @unchecked Sendable { var left = 0 }
+    let presses = Presses()
+    let reads = Reads()
+    let builder = FakeAXRuntimeBuilder()
+    let fixture = makeTempoSliderFixture(builder: builder, tempoValue: 120.0)
+    let shown = builder.element(7_290)
+    let tenths = builder.makeAXRuntime().children(shown)[4]
+    let channel = makeAXBackedAccessibilityChannel(
+        builder: builder,
+        app: fixture.app,
+        logicRuntime: builder.makeLogicRuntime(
+            appElement: fixture.app,
+            attributeValueHandler: { element, attribute in
+                guard element == shown, attribute == kAXDescriptionAttribute as String, reads.left > 0 else { return AnyObject??.none }
+                guard comesBack else { return .some(nil) }
+                reads.left -= 1
+                return reads.left > 3 ? .some(nil) : .some("120.0000" as NSString)
+            },
+            setAttributeHandler: nil,
+            performActionHandler: { element, _ in
+                presses.add(element)
+                if element == fixture.slider {
+                    builder.setAttribute(element, kAXValueAttribute as String, NSNumber(value: 130.0))
+                    builder.setAttribute(shown, kAXDescriptionAttribute as String, "130.0000")
+                    reads.left = 6
+                } else if element == tenths {
+                    #expect(reads.left == 0)
+                    builder.setAttribute(fixture.slider, kAXValueAttribute as String, NSNumber(value: 130.1))
+                    builder.setAttribute(shown, kAXDescriptionAttribute as String, "130.1000")
+                }
+                return true
+            }
+        )
+    )
+
+    let result = await channel.execute(operation: "transport.set_tempo", params: ["tempo": "130.1"])
+
+    let obj = decodeAccessibilityJSON(result.message)
+    guard comesBack else {
+        #expect(obj["state"] as? String == "B", "\(result.message)")
+        #expect(obj["steps_sent"] as? Int == 1)
+        #expect((obj["last_confirmed"] as? Double) == 130)
+        #expect(presses.elements == [fixture.slider])
+        return
+    }
+    #expect(obj["state"] as? String == "A", "\(result.message)")
+    #expect(obj["steps_sent"] as? Int == 2)
+    #expect((obj["observed"] as? Double) == 130.1)
+    #expect(presses.elements == [fixture.slider, tenths])
+}
+
+/// The write went out and the Tempo List cannot be read any more: not confirmed, not repeated.
+@Test func testSetTempoIsStateBWhenTheTempoListIsGoneAfterTheWrite() async {
+    let builder = FakeAXRuntimeBuilder()
+    let presses = Presses()
+    let fixture = makeTempoSliderFixture(builder: builder, tempoValue: 120.0)
+    let window = builder.element(7101), bar = builder.element(7102)
+    let channel = makeAXBackedAccessibilityChannel(
+        builder: builder,
+        app: fixture.app,
+        logicRuntime: builder.makeLogicRuntime(appElement: fixture.app, setAttributeHandler: nil, performActionHandler: { element, _ in
+            presses.add(element)
+            guard element == fixture.slider else { return true }
+            builder.setAttribute(element, kAXValueAttribute as String, NSNumber(value: 130.0))
+            builder.setChildren(window, [bar])
+            return true
+        })
+    )
+
+    let result = await channel.execute(operation: "transport.set_tempo", params: ["tempo": "130"])
+
+    let obj = decodeAccessibilityJSON(result.message)
+    #expect(obj["state"] as? String == "B")
+    #expect(obj["reason"] as? String == "readback_unavailable")
+    #expect((obj["control_bar_tempo"] as? Double) == 130)
+    #expect((obj["write_attempted"] as? Bool)!)
+    #expect(presses.elements == [fixture.slider])
+}
+
+/// The playhead stands in the second event's range, where the control shows the requested tempo.
+@Test func testSetTempoSecondEventsTempoIsNotTheProjects() async {
+    let builder = FakeAXRuntimeBuilder()
+    let fixture = makeTempoSliderFixture(builder: builder, tempoValue: 110.0, events: [120, 110])
+    let channel = makeAXBackedAccessibilityChannel(builder: builder, app: fixture.app)
+
+    let result = await channel.execute(operation: "transport.set_tempo", params: ["tempo": "110"])
+
+    let obj = decodeAccessibilityJSON(result.message)
+    #expect(!result.isSuccess)
+    #expect(obj["tempo_events"] as? Int == 2)
+    #expect(!((obj["write_attempted"] as? Bool)!))
+}
+
+/// A dialog that comes up after the write is named and left to its owner, one or two of them.
+@Test("a dialog after the write stays open", arguments: [1, 2])
+func testSetTempoLeavesADialogAfterTheWriteAlone(dialogs: Int) async {
+    let builder = FakeAXRuntimeBuilder()
+    let presses = Presses()
+    let fixture = makeTempoFixtureWithAlert(builder: builder, tempoValue: 120.0, alertPresent: false)
+    let window = builder.element(7101), second = builder.element(7_195), button = builder.element(7_196)
+    builder.setRole(second, kAXWindowRole as String)
+    builder.setAttribute(second, kAXSubroleAttribute as String, kAXDialogSubrole as String)
+    builder.setAttribute(second, kAXModalAttribute as String, true)
+    builder.setChildren(second, [button])
+    builder.setRole(button, kAXButtonRole as String)
+    builder.setAttribute(button, kAXTitleAttribute as String, "확인")
+    let shown = (dialogs == 1 ? [fixture.alert] : [fixture.alert, second]) + [window]
+    let channel = makeAXBackedAccessibilityChannel(
+        builder: builder,
+        app: fixture.app,
+        logicRuntime: builder.makeLogicRuntime(
+            appElement: fixture.app,
+            setAttributeHandler: { _, _, _ in true },
+            performActionHandler: { element, _ in
+                presses.add(element)
+                guard element == fixture.slider else { return true }
+                builder.setAttribute(fixture.slider, kAXValueAttribute as String, NSNumber(value: 130.0))
+                builder.setAttribute(fixture.app, kAXWindowsAttribute as String, shown)
+                return true
+            }
+        )
+    )
+
+    let result = await channel.execute(operation: "transport.set_tempo", params: ["tempo": "130"])
 
     let obj = decodeAccessibilityJSON(result.message)
     #expect(!result.isSuccess)
     #expect(obj["error"] as? String == "readback_lost_after_write")
-    #expect(obj["blocking_modal"] as? String == "informational_alert")
+    #expect(obj["blocking_modal"] is String)
+    #expect(presses.elements == [fixture.slider])
+}
+
+/// The old code answered 120 to 120.5 as verified, within one BPM, when nothing had moved.
+@Test("without the Tempo List nothing is written", arguments: ["130", "120.5"])
+func testSetTempoWritesNothingWithoutTheTempoList(tempo: String) async {
+    let builder = FakeAXRuntimeBuilder()
+    let fixture = makeTempoSliderFixture(builder: builder, tempoValue: 120.0, events: [])
+    let channel = makeAXBackedAccessibilityChannel(
+        builder: builder,
+        app: fixture.app,
+        logicRuntime: nudgeResponsiveLogicRuntime(builder, app: fixture.app)
+    )
+
+    let result = await channel.execute(operation: "transport.set_tempo", params: ["tempo": tempo])
+
+    let obj = decodeAccessibilityJSON(result.message)
+    #expect(!result.isSuccess)
+    #expect(!((obj["write_attempted"] as? Bool)!))
+    #expect((builder.attributeValue(fixture.slider, kAXValueAttribute as String) as? NSNumber)?.doubleValue == 120)
 }
 
 @Test func testSetTempoRefusesWhenTheModalScanCannotComplete() async {
@@ -6753,7 +6868,7 @@ private func makeTempoFixtureWithAlert(
     builder.setAttribute(unreadable, kAXRoleAttribute as String, kAXWindowRole as String)
     builder.setAttribute(unreadable, kAXSubroleAttribute as String, kAXDialogSubrole as String)
     // No AXModal value at all: the read fails rather than answering false.
-    builder.setAttribute(fixture.app, kAXWindowsAttribute as String, [unreadable])
+    builder.setAttribute(fixture.app, kAXWindowsAttribute as String, [unreadable, builder.element(7101)])
     let channel = makeAXBackedAccessibilityChannel(
         builder: builder,
         app: fixture.app,
@@ -7003,87 +7118,12 @@ private struct Issue1097Rail {
 private final class TempoScanScript: @unchecked Sendable {
     private let lock = NSLock()
     private var calls = 0
-    private(set) var escapes = 0
     /// Returns the 1-based count of this read.
     func next() -> Int { lock.lock(); defer { lock.unlock() }; calls += 1; return calls }
-    func noteEscape() { lock.lock(); escapes += 1; lock.unlock() }
-    var escapeCount: Int { lock.lock(); defer { lock.unlock() }; return escapes }
     var count: Int { lock.lock(); defer { lock.unlock() }; return calls }
     private var failed = 0
     func noteFailure() { lock.lock(); failed += 1; lock.unlock() }
     var failures: Int { lock.lock(); defer { lock.unlock() }; return failed }
-}
-
-@Test(arguments: [true, false])
-func testSetTempoKeepsABlockerSeenAlongsideAnUnreadableWindow(unreadableFirst: Bool) async {
-    // TEMPO-01: the post-write scan sees an alert, then a later window's AXModal read fails. The
-    // sighting must stand (State C, no Escape, no fallback write) even if the alert has gone by
-    // the time a rescan would run.
-    let builder = FakeAXRuntimeBuilder()
-    let fixture = makeTempoFixtureWithAlert(builder: builder, tempoValue: 120.0, alertPresent: true)
-    let window = builder.element(7101)
-    let unreadable = builder.element(7196)
-    builder.setAttribute(unreadable, kAXRoleAttribute as String, kAXWindowRole as String)
-    builder.setAttribute(fixture.app, kAXWindowsAttribute as String, [fixture.alert, window, unreadable])
-    let script = TempoScanScript()
-    let fallbackWrites = TempoScanScript()
-    let channel = makeAXBackedAccessibilityChannel(
-        builder: builder,
-        app: fixture.app,
-        logicRuntime: builder.makeLogicRuntime(
-            appElement: fixture.app,
-            attributeValueHandler: { element, attribute in
-                // Before the typed write: readable. After it: this window fails AXModal, and once
-                // it has failed the alert is gone.
-                if element == unreadable, attribute == (kAXModalAttribute as String) {
-                    if script.count == 0 { return .some(kCFBooleanFalse) }
-                    script.noteFailure()
-                    return AnyObject??.none
-                }
-                if element == fixture.app, attribute == (kAXWindowsAttribute as String) {
-                    if script.failures > 0 { return .some([window] as CFArray) }
-                    // The tempo lookup needs the alert-first order; the post-write scan sees
-                    // the unreadable window first when that is the case under test.
-                    if unreadableFirst, script.count > 0 {
-                        return .some([unreadable, fixture.alert, window] as CFArray)
-                    }
-                }
-                return AnyObject??.none
-            },
-            setAttributeHandler: { element, attribute, _ in
-                if element == fixture.slider, attribute == (kAXValueAttribute as String) {
-                    fallbackWrites.noteFailure()
-                }
-                return false
-            },
-            performActionHandler: { element, action in
-                if element == fixture.slider,
-                   action == (kAXIncrementAction as String) || action == (kAXDecrementAction as String) {
-                    fallbackWrites.noteFailure()
-                }
-                return true
-            }
-        ),
-        controlBarMouseRuntime: AXMouseHelper.Runtime(
-            postMouseEvent: { _, _, _ in true },
-            postKeyEvent: { code in
-                if code == 53 { script.noteEscape() } else { _ = script.next() }
-                return true
-            },
-            postUnicodeScalar: { _ in _ = script.next(); return true },
-            sleepMicros: { _ in }
-        )
-    )
-
-    let result = await channel.execute(operation: "transport.set_tempo", params: ["tempo": "144"])
-
-    let obj = decodeAccessibilityJSON(result.message)
-    #expect(!result.isSuccess)
-    #expect(obj["state"] as? String == "C")
-    #expect(obj["blocking_modal"] as? String != nil)
-    #expect(obj["blocking_modal"] as? String != "unreadable_modal_scan")
-    #expect(script.escapeCount == 0)
-    #expect(fallbackWrites.failures == 0)
 }
 
 @Test func testSetTempoRefusesWhenTheTempoRevertsDuringTheRescan() async {
@@ -7130,5 +7170,6 @@ func testSetTempoKeepsABlockerSeenAlongsideAnUnreadableWindow(unreadableFirst: B
     let obj = decodeAccessibilityJSON(result.message)
     #expect(!result.isSuccess)
     #expect(obj["state"] as? String == "C")
-    #expect(obj["blocking_modal"] as? String == "tempo_changed_during_modal_rescan")
+    #expect(obj["error"] as? String == "readback_mismatch")
+    #expect((obj["observed"] as? Double) == 120)
 }

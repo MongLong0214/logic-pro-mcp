@@ -147,7 +147,7 @@ enum TempoMapAX {
         var description: String {
             switch self {
             case let .invalidTarget(target):
-                return "Tempo target \(target) is not a whole BPM in Logic's supported 5...999 range."
+                return "Tempo target \(target) is not a whole BPM in Logic's supported 5...990 range."
             case let .eventIndexOutOfRange(index, count):
                 return "Tempo event index \(index) is out of range for \(count) event(s)."
             case let .ambiguousPosition(position, matches):
@@ -315,6 +315,62 @@ enum TempoMapAX {
         let snapshot = try inventory(in: window, runtime: runtime.ax).snapshot
         guard permittingWindow(window) else { throw ReadRefusal.tempoListWindowCustodyLost }
         return snapshot
+    }
+
+    /// The Tempo List of a project with exactly one tempo event, open for this request.
+    struct OpenedList {
+        /// What moves the event's tempo by 0.1, 0.01 or 0.001 (place 1, 2, 3); rows are rebuilt after each write.
+        /// Measured on Logic 13.0: 120 has seven digits and the fifth moves it by 0.1, 97 has six and the fourth does.
+        /// With the tempo the same reading showed.
+        let decimal: (Int) -> (element: AXUIElement, tempo: Double)?
+        /// The event's tempo as the list shows it now: the project's tempo, which the control bar's need not be.
+        let tempo: () -> Double?
+        /// Puts the List Editors pane back as it was found.
+        let restore: () -> Void
+    }
+
+    /// Shows the Tempo List of the main window when it is not shown already. Refuses a project with more tempo events:
+    /// there the control bar takes a tempo that the map does not (Logic 13.0, 2026-12-23).
+    static func openOnlyEvent(runtime: AXLogicProElements.Runtime = .production) throws -> OpenedList {
+        func only() throws -> (segments: [AXUIElement], tempo: Double)? {
+            guard let window = try findTempoListWindow(runtime: runtime) else { return nil }
+            let pass = try inventoryPass(in: window, runtime: runtime.ax)
+            let count = pass.tempoGroups.count
+            guard count < 2 else { throw WriteFailure.eventIndexOutOfRange(index: 0, count: count) }
+            guard count == 1, let segments = tempoSegments(pass.tempoGroups[0], runtime: runtime.ax) else { return nil }
+            return (segments, pass.snapshot.events[0].tempo)
+        }
+        func opened(_ restore: @escaping () -> Void) -> OpenedList {
+            OpenedList(decimal: { place in ((try? only()) ?? nil).map { ($0.segments[$0.segments.count - 4 + place], $0.tempo) } },
+                       tempo: { ((try? only()) ?? nil)?.tempo }, restore: restore)
+        }
+        /// One answer from one complete reading; nil while the list is not there or still being built.
+        var failure: Error = WriteFailure.tempoControlUnavailable
+        func answer() throws -> Bool {
+            do { return try only() != nil } catch let several as WriteFailure { throw several } catch {
+                failure = error
+                return false
+            }
+        }
+        if try answer() { return opened({}) }
+
+        guard let restore = AXLogicProElements.showTempoTab(runtime: runtime) else {
+            throw WriteFailure.tempoControlUnavailable
+        }
+        // Logic builds the table after the tab is on; a read in between fails and is repeated.
+        var result: Result<Bool, Error> = .success(false)
+        _ = ReadbackPoll.until(bound: 1_500_000, step: 30_000, confirm: false) {
+            result = Result { try answer() }
+            if case .success(false) = result { return false }
+            return true
+        }
+        do {
+            guard try result.get() else { throw failure }
+        } catch {
+            restore()
+            throw error
+        }
+        return opened(restore)
     }
 
     /// Sets one existing event by row index and verifies the result.
@@ -822,13 +878,19 @@ enum TempoMapAX {
     /// whole-BPM control is the fourth slider. Bind all seven ordered segments afresh on
     /// each forward and inverse step. A malformed row must never fall back to another write.
     private static func tempoControl(_ group: AXUIElement, runtime: AXHelpers.Runtime) -> AXUIElement? {
+        guard let segments = tempoSegments(group, runtime: runtime), segments.count == 7 else { return nil }
+        return segments[3]
+    }
+
+    private static func tempoSegments(_ group: AXUIElement, runtime: AXHelpers.Runtime) -> [AXUIElement]? {
         guard case .success(let children) = AXHelpers.childrenResult(group, runtime: runtime) else { return nil }
-        guard children.count == 7 else { return nil }
+        // One to three whole digits and four decimals.
+        guard (5...7).contains(children.count) else { return nil }
         for (index, child) in children.enumerated() {
             guard AXHelpers.getRole(child, runtime: runtime) == kAXSliderRole as String,
                   AXHelpers.getDescription(child, runtime: runtime) == "Segment \(index)" else { return nil }
         }
-        return children[3]
+        return children
     }
 
     private static func converge(

@@ -15,7 +15,7 @@ struct TransportDispatcher: OperationTraceDispatching {
         10_000_000, 20_000_000, 40_000_000, 80_000_000, 130_000_000, 130_000_000,
         130_000_000, 130_000_000, 130_000_000, 130_000_000, 170_000_000, 100_000_000,
     ]
-    static let supportedTempoRange: ClosedRange<Double> = 5.0...999.0
+    static let supportedTempoRange: ClosedRange<Double> = 5.0...990.0
     /// #1692: the highest bar goto_position, goto_bar and record_sequence accept. Measured on Logic 13.0
     /// (7801) in ko on 2026-12-12: the playhead never goes past the project end (a 128-bar project lands
     /// every request past it at 129.1), and the project end itself stops at 12 hours of project time
@@ -26,7 +26,7 @@ struct TransportDispatcher: OperationTraceDispatching {
 
     static let tool = Tool(
         name: "logic_transport",
-        description: "Control Logic Pro transport. Commands: play, stop, record, pause, rewind, fast_forward, rewind_continuous, fast_forward_continuous, toggle_cycle, toggle_metronome, set_tempo, goto_position, set_cycle_range, toggle_count_in, toggle_autopunch. Params: set_tempo -> { tempo: Float } (5.0-999.0); goto_position -> { bar: Int (1..43201) } or { position: String } where String is bar.beat.sub.tick (e.g. \"9.1.1.1\") or HH:MM:SS:FF SMPTE (e.g. \"00:00:08:12\"); set_cycle_range -> { start: Int, end: Int } (UNSUPPORTED/best-effort: Logic 12.x exposes no numeric cycle-locator fields, so this fails closed with State C not_implemented and CANNOT verify a write); rewind/fast_forward move the playhead one bar and stop; rewind_continuous/fast_forward_continuous start winding (MCU Rewind/Forward buttons) that keeps going until stop; others -> {}.",
+        description: "Control Logic Pro transport. Commands: play, stop, record, pause, rewind, fast_forward, rewind_continuous, fast_forward_continuous, toggle_cycle, toggle_metronome, set_tempo, goto_position, set_cycle_range, toggle_count_in, toggle_autopunch. Params: set_tempo -> { tempo: Float } (5.0-990.0); goto_position -> { bar: Int (1..43201) } or { position: String } where String is bar.beat.sub.tick (e.g. \"9.1.1.1\") or HH:MM:SS:FF SMPTE (e.g. \"00:00:08:12\"); set_cycle_range -> { start: Int, end: Int } (UNSUPPORTED/best-effort: Logic 12.x exposes no numeric cycle-locator fields, so this fails closed with State C not_implemented and CANNOT verify a write); rewind/fast_forward move the playhead one bar and stop; rewind_continuous/fast_forward_continuous start winding (MCU Rewind/Forward buttons) that keeps going until stop; others -> {}.",
         inputSchema: commandParamsToolSchema(commandDescription: "Transport command to execute")
     )
 
@@ -164,12 +164,10 @@ struct TransportDispatcher: OperationTraceDispatching {
                     "set_tempo requires numeric 'tempo' or 'bpm'"
                 )
             }
-            // Logic Pro's tempo range is 5..990 BPM; the schema documents 20..999.
-            // Accept a slightly-wider 5..999 to match Logic's actual behavior,
-            // reject anything clearly absurd so a typo doesn't silently pass.
+            // Logic's range: Apple's guide says 5 to 990, and so do the tempo slider's ends (Logic 13.0).
             guard Self.supportedTempoRange.contains(tempo) else {
                     return toolInvalidParamsResult(
-                        "set_tempo 'tempo' must be in 5..999 (got \(tempo))"
+                        "set_tempo 'tempo' must be in 5..990 (got \(tempo))"
                     )
             }
             let traceID = await startTraceIfEnabled(command: command)

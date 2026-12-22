@@ -1209,11 +1209,11 @@ enum SemanticOracleFixtures {
                 """,
             readback: "{}"
         ),
-        // defaultSetTempo (via slider): observed 119.7 within 1.0 BPM of requested 120.
+        // defaultSetTempo: observed is the control bar's own reading of the requested tempo.
         .transportSetTempo: SemanticOracleFixture(
             response: """
                 {"success":true,"verified":true,"state":"A",\
-                "requested":120.0,"observed":119.7,"via":"slider"}
+                "requested":120.0,"observed":120.0,"via":"slider-increment"}
                 """,
             readback: "{}"
         ),

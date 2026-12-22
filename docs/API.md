@@ -144,7 +144,7 @@ Track objects do **not** carry a sample rate. Sample rate is a project/transport
 | `toggle_count_in` | — | text / contract envelope | routed transport fallback chain |
 | `toggle_autopunch` | — | State A/B/C contract envelope | Accessibility |
 | `set_cycle_range` | `{ start, end }` | fails closed: current Logic builds expose no verifiable numeric cycle-locator automation path, so it returns State C (`not_implemented` / `readback_unavailable`) rather than claim an unverified success | Accessibility (attempted) |
-| `set_tempo` | `{ tempo: number }` (5–999, matches Logic's actual accepted range) | text | Accessibility |
+| `set_tempo` | `{ tempo: number }` (5–990, Logic's own range; rounded to 0.001) | text | Accessibility |
 | `goto_position` | `{ bar: number }` or `{ position: string }` | text / contract envelope | Accessibility -> MIDIKeyCommands -> MMC |
 
 For `toggle_cycle`, the MCU fallback sends the Cycle button without activating Logic.

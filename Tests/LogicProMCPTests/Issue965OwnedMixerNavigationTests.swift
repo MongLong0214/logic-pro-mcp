@@ -148,7 +148,7 @@ struct Issue965OwnedMixerNavigationTests {
                 controlBarMouseRuntime: deniedMouse, trackRenameMouseRuntime: deniedMouse,
                 trackToggleKeyRuntime: deniedMouse, observationMouseRuntime: observationMouse,
                 processRuntime: process, confirmNewTrackDialog: { Issue.record("no Return") },
-                canPostEvents: { true }, runTempoFallback: { _ in Issue.record("no fallback"); return false }))
+                canPostEvents: { true }))
         }
     }
 

@@ -2541,21 +2541,16 @@ enum SemanticOracleTable {
         semantics: []
     )
 
-    // AccessibilityChannel+Transport `defaultSetTempo` → encodeStateA. All three
-    // State-A branches (`via` = slider / slider-increment / slider-value-nudge)
-    // gate on `abs(observed − requested) < 1.0` (the hardcoded 1-BPM convergence
-    // tolerance) and emit `requested` (the input BPM) + `observed` (the slider AX
-    // read). Pinned as `.numericNear(observed, requested, 1.0)` — a genuine
-    // request↔readback bound (the oracle's `<=` is a hair looser than the handler's
-    // strict `<`, which cannot false-pass a realistic verified write). `requested`
-    // is domain-pinned to Logic's 5..990 tempo range (handler guard), and `via` is
-    // the write-path enum (which slider strategy landed).
+    // AccessibilityChannel+Transport `defaultSetTempo` → encodeStateA. State A
+    // needs the Tempo List's own reading within 0.0005 BPM of the request, pinned here
+    // as `.numericNear`. `requested` is domain-pinned to Logic's 5..990 tempo range
+    // (handler guard), and `via` names the control that was moved.
     static let transportSetTempo = SafeMutationOracle.oracle(
         .transportSetTempo,
         semantics: [
-            .numericNear(keyA: "observed", keyB: "requested", within: .absolute(1.0)),
+            .numericNear(keyA: "observed", keyB: "requested", within: .absolute(0.0005)),
             .numericRange(key: "requested", min: 5, max: 990),
-            .enumMember(key: "via", allowed: ["slider", "slider-increment", "slider-value-nudge"]),
+            .enumMember(key: "via", allowed: ["none", "slider-increment", "tempo-list"]),
         ]
     )
 
