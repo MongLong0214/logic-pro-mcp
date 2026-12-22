@@ -113,8 +113,29 @@ struct Issue1906OfflineEditorTests {
         return bundle
     }
 
+    /// The one folder this test process writes under. It is removed when the process exits; a run
+    /// that crashes leaves this folder and nothing else.
+    private static let tempRoot = FileManager.default.temporaryDirectory
+        .appendingPathComponent("lpm-1906-\(ProcessInfo.processInfo.processIdentifier)-\(UUID().uuidString)")
+    /// 0 once the removal is registered: nothing hands out a path under the root before it is.
+    private static let tempRootRemoval: Int32 = atexit { try? FileManager.default.removeItem(at: Issue1906OfflineEditorTests.tempRoot) }
+
+    static func tempPath(_ name: String) -> URL {
+        precondition(tempRootRemoval == 0, "the temporary root is not registered for removal")
+        try? FileManager.default.createDirectory(at: tempRoot, withIntermediateDirectories: true)
+        return tempRoot.appendingPathComponent(name)
+    }
+
+    @Test("everything these suites write is under one folder that is removed when the process exits")
+    func temporaryFilesShareOneRemovedRoot() throws {
+        let paths = [try Self.tempDir(), try Self.tempDir(), FakeLogic().ledger]
+        #expect(Set(paths).count == 3)
+        #expect(paths.allSatisfy { $0.deletingLastPathComponent().path == Self.tempRoot.path })
+        #expect(Self.tempRootRemoval == 0)
+    }
+
     static func tempDir() throws -> URL {
-        let d = FileManager.default.temporaryDirectory.appendingPathComponent("lpm-1906-\(UUID().uuidString)")
+        let d = tempPath(UUID().uuidString)
         try FileManager.default.createDirectory(at: d, withIntermediateDirectories: true)
         return d
     }
@@ -249,7 +270,7 @@ struct Issue1906OfflineEditorTests {
         var saveFails = false
         var closeFails = false
         var frontNeverArrives = false
-        let ledger = FileManager.default.temporaryDirectory.appendingPathComponent("lpm-1906-ledger-\(UUID().uuidString).txt")
+        let ledger = Issue1906OfflineEditorTests.tempPath("ledger-\(UUID().uuidString).txt")
 
         func session() -> OfflineProjectEditor.Session {
             .init(
