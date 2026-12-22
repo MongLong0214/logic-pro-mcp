@@ -215,7 +215,7 @@ final class UDPOSCSurface: OSCSurfaceLink, @unchecked Sendable {
             lastReceive = Date()
             for message in messages {
                 receiveCount += 1
-                cache[message.address] = OSCEcho(sequence: receiveCount, arguments: message.arguments, receivedAt: Date())
+                cache[message.address] = OSCEcho(sequence: receiveCount, arguments: message.stateArguments, receivedAt: Date())
             }
         }
     }

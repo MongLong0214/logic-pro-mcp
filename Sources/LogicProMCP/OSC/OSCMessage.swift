@@ -28,6 +28,25 @@ enum OSCArgument: Equatable, Sendable {
 struct OSCMessage: Equatable, Sendable {
     let address: String
     let arguments: [OSCArgument]
+
+    /// What this message says about the surface's state. Logic 13 fills a slot that holds nothing
+    /// with a placeholder: "--" for an insert, plug-in or send name and "-" for a parameter name
+    /// (captured from the LogicTouch surface, #1906). Those become "", the empty value every reader
+    /// already knows. Any other address keeps its text: a track may really be named "--".
+    var stateArguments: [OSCArgument] {
+        guard case .string(let text)? = arguments.first, let placeholder = Self.emptyPlaceholder(address),
+              text.trimmingCharacters(in: .whitespaces) == placeholder else { return arguments }
+        return [.string("")] + arguments.dropFirst()
+    }
+
+    private static func emptyPlaceholder(_ address: String) -> String? {
+        guard let last = address.split(separator: "/").last.map(String.init) else { return nil }
+        switch last.trimmingCharacters(in: .decimalDigits) {
+        case "insertname", "pluginname", "sendname": return "--"
+        case "parname": return "-"
+        default: return nil
+        }
+    }
 }
 
 enum OSCCodecError: Error, Equatable {

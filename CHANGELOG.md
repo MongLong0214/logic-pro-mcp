@@ -8,7 +8,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) 
 
 ## [Unreleased]
 
-- No caller-facing changes have landed after the v3.22.1 source candidate.
+Fixes:
+
+- The OSC surface reads Logic's placeholder for an empty slot (`--` for an insert, plug-in or send name, `-` for a parameter name) as empty. Before, a strip with an empty insert slot was refused, so insert bypass and the plug-in list always fell back to Accessibility. Covered by tests with messages captured from Logic 13.0; not yet run live over OSC.
 
 ---
 
@@ -20,7 +22,7 @@ Not verified: Logic Pro 12.x and earlier; control of Logic Pro in Apple Creator 
 What you can now do:
 
 - Transport play/stop/record, cycle, metronome, track select/mute/solo/arm, volume, pan and position moves go through the MCU control surface first, so they need no click and work with Logic in the background (#1906, #1936).
-- Read and write plug-in parameters, Channel EQ bands and insert bypass over the optional OSC surface, on any insert slot; list a track's plug-ins and set a send level over the same surface (#1937, #1940).
+- Read and write plug-in parameters and read a Channel EQ's state over the optional OSC surface (#1937, #1940). Insert bypass, the plug-in list, Channel EQ band writes and send levels have an OSC route too, but none of them has completed over OSC in a live Logic session: 3.22.1 refuses bypass and the plug-in list over OSC when the strip has an empty insert slot and runs them through Accessibility instead, and the other two were never driven live.
 - Edit a closed `.logicx` project without opening Logic: regions (quantize, move, rename, duplicate), MIDI and WAV import, markers and tempo points, track name, colour, routing, sends, sort, create, duplicate and folder stacks, plug-in insert/replace/remove, and save-as, new-from-template and session repair (#1941, #1942, #1943).
 - Use Logic Pro Creator Studio as a target: `doctor` accepts a Creator-Studio-only Mac, and Logic is always addressed by bundle ID. Control of Creator Studio has not been qualified by us (#1964).
 

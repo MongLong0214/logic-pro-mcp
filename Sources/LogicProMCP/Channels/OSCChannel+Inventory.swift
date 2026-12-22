@@ -29,7 +29,7 @@ extension OSCChannel {
         var names: [String?] = []
         var active: [Double?] = []
         for slot in 0..<Self.insertSlotCount {
-            // Raw text: an empty slot reports "", which `latestText` folds into "not reported".
+            // Untrimmed text: an empty slot is "" (Logic's "--" is folded on receipt), which `latestText` folds into "not reported".
             names.append(await link.latest("/3/insertname\(slot + 1)")?.arguments.first?.text)
             active.append(await latestNumber(Self.insertBypassAddress(slot: slot)))
         }
