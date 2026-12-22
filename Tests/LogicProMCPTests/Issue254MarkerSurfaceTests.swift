@@ -18,7 +18,8 @@ private final class Issue254WindowReadSequence: @unchecked Sendable {
     func next(main: AXUIElement, unboundMarkerList: AXUIElement) -> [AXUIElement] {
         lock.withLock {
             reads += 1
-            return reads < 3 ? [main] : [main, unboundMarkerList]
+            // The list search looks twice and the unbound-list check once before the legacy read.
+            return reads < 4 ? [main] : [main, unboundMarkerList]
         }
     }
 
@@ -132,7 +133,7 @@ private final class Issue254WindowReadSequence: @unchecked Sendable {
     )
 
     #expect(!result.isSuccess)
-    #expect(windows.count == 5)
+    #expect(windows.count == 6)
     #expect(envelope["reason"] as? String == "marker_list_identity_unverified")
     #expect(envelope["operation"] as? String == "nav.get_markers")
     #expect(envelope["failure_stage"] as? String == "marker_list_identity_unverified")
