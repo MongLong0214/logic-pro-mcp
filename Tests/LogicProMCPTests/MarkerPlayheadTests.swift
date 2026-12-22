@@ -133,7 +133,12 @@ import Testing
         #expect(body["existing_marker_name"] as? String == "Chorus")
         #expect(body["existing_marker_position"] as? String == "40.1.1.1")
         let hint = try #require(body["hint"] as? String)
-        #expect(hint.contains("between two bars") == (beat != 1), "only on the first beat is the bar known")
+        let betweenBars = hint.contains("between two bars")
+        if beat == 1 {
+            #expect(!betweenBars, "on the first beat the bar is known")
+        } else {
+            #expect(betweenBars, "past the first beat the bar is not known")
+        }
         #expect(await !logic.operations.contains("nav.create_marker"))
     }
 

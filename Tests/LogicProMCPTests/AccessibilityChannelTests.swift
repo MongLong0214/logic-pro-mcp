@@ -1173,6 +1173,9 @@ private final class MarkerRenameSurface: @unchecked Sendable {
     private let nameTexts: [AXUIElement]
     private let editButton: AXUIElement
     let editor: AXUIElement
+    private let textWindow: AXUIElement
+    private let closeButton: AXUIElement
+    private let openTextItem: AXUIElement
     private let commitTarget: Int
     private let postCommitOrder: [Int]
     private let dropReadbackAfterCommit: Bool
@@ -1202,7 +1205,11 @@ private final class MarkerRenameSurface: @unchecked Sendable {
         table = builder.element(7_103)
         editButton = builder.element(7_104)
         editor = builder.element(7_105)
-        let toggle = builder.element(7_106)
+        textWindow = builder.element(7_106)
+        closeButton = builder.element(7_108)
+        let catching = builder.element(7_107)
+        let menuBar = builder.element(7_150), navigate = builder.element(7_151), menu = builder.element(7_152)
+        openTextItem = builder.element(7_153)
 
         builder.setAttribute(app, kAXMainWindowAttribute as String, arrange)
         builder.setAttribute(app, kAXWindowsAttribute as String, [arrange, window])
@@ -1213,9 +1220,24 @@ private final class MarkerRenameSurface: @unchecked Sendable {
         builder.setAttribute(window, kAXTitleAttribute as String, "\(projectTitle) - Marker List")
         builder.setAttribute(window, kAXDocumentAttribute as String, markerDocument)
         builder.setAttribute(table, kAXRoleAttribute as String, kAXTableRole as String)
-        builder.setAttribute(toggle, kAXRoleAttribute as String, kAXCheckBoxRole as String)
-        builder.setAttribute(toggle, kAXDescriptionAttribute as String, "Edit Marker")
-        builder.setAttribute(toggle, kAXValueAttribute as String, true)
+        // Logic titles the Marker Text window as it titles the Marker List.
+        builder.setAttribute(textWindow, kAXRoleAttribute as String, kAXWindowRole as String)
+        builder.setAttribute(textWindow, kAXTitleAttribute as String, "\(projectTitle) - Marker List")
+        builder.setAttribute(textWindow, kAXCloseButtonAttribute as String, closeButton)
+        builder.setAttribute(catching, kAXRoleAttribute as String, kAXCheckBoxRole as String)
+        builder.setAttribute(catching, kAXDescriptionAttribute as String, "Catch Playhead")
+        builder.setAttribute(catching, kAXValueAttribute as String, 0)
+        builder.setAttribute(app, kAXMenuBarAttribute as String, menuBar)
+        for (element, role) in [(menuBar, kAXMenuBarRole), (navigate, kAXMenuBarItemRole),
+                                (menu, kAXMenuRole), (openTextItem, kAXMenuItemRole)] {
+            builder.setAttribute(element, kAXRoleAttribute as String, role as String)
+        }
+        builder.setAttribute(navigate, kAXTitleAttribute as String, AXLocalePolicy.navigateMenuBar.canonical)
+        builder.setAttribute(openTextItem, kAXTitleAttribute as String, AXLocalePolicy.openMarkerTextMenuItem.canonical)
+        builder.setAttribute(openTextItem, kAXEnabledAttribute as String, true)
+        builder.setChildren(menuBar, [navigate])
+        builder.setChildren(navigate, [menu])
+        builder.setChildren(menu, [openTextItem])
         builder.setAttribute(editButton, kAXRoleAttribute as String, kAXCheckBoxRole as String)
         builder.setAttribute(editButton, kAXValueAttribute as String, 0)
         builder.setAttribute(editButton, kAXDescriptionAttribute as String, "Edit")
@@ -1250,7 +1272,8 @@ private final class MarkerRenameSurface: @unchecked Sendable {
         nameTexts = builtNameTexts
         builder.setAttribute(table, "AXRows", builtRows)
         builder.setChildren(table, builtRows)
-        builder.setChildren(window, [table, toggle, editButton, editor])
+        builder.setChildren(window, [table])
+        builder.setChildren(textWindow, [catching, editButton, editor])
     }
 
     func makeRuntime(
@@ -1273,6 +1296,11 @@ private final class MarkerRenameSurface: @unchecked Sendable {
                 return true
             },
             performActionHandler: { [self] element, action in
+                if CFEqual(element, openTextItem) {
+                    builder.setAttribute(app, kAXWindowsAttribute as String, [arrange, window, textWindow])
+                } else if CFEqual(element, closeButton) {
+                    builder.setAttribute(app, kAXWindowsAttribute as String, [arrange, window])
+                }
                 guard builder.elementID(element) == builder.elementID(editButton),
                       action == (kAXPressAction as String) else { return true }
                 editPressCount += 1
