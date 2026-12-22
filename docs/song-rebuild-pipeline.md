@@ -98,6 +98,8 @@ accompaniment. It is an upper bound and not part of PASS.
 
 ## Checks that run by themselves
 
+- `golden.py` decides whether a bar is quiet on the level-matched render; the live scorer (`common.rows`) on the render as
+  bounced. The golden values hold for the first.
 - `golden.py` re-scores the committed fixture in `fixtures/golden` and must reproduce `expected.json` exactly; run.py
   runs it before every score, so a changed scorer stops the run. Last-bit float results depend on the numpy/scipy
   build, so values are stored per stack; a scorer interpreter with an unrecorded stack fails until `golden.py --write`.

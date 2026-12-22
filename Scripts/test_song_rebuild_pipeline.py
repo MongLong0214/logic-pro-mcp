@@ -536,7 +536,8 @@ class RunAlone(unittest.TestCase):
             ac = dict(passes=False, mixFailures=['mix_headroom'], levels=dict(bass=0.0), mixPeak=1.2)
             (out / 'score-0.json').write_text(json.dumps(dict(run='7', AC=ac, D=dict(passes=True))))
             e = {k: x for k, x in os.environ.items() if k != 'PYTHONPATH'}
-            for path in ({}, dict(PYTHONPATH='')):
+            other = dict(LPM_MIDI_ASIS='1', LPM_MIDI_BANKS=str(t / 'another-build'), LPM_MIDI_UNFITTED='bass')  # left in the caller's shell
+            for path in ({}, dict(PYTHONPATH=''), other):
                 (out / 'report.json').unlink(missing_ok=True)
                 r = subprocess.run([sys.executable, '-B', str(PIPE / 'run.py'), str(t / 'song'), str(out)], cwd=t,
                                    env=dict(e, LPM_COORD_DIR=str(t), LPM_HEAVY='', **path), capture_output=True, text=True)
