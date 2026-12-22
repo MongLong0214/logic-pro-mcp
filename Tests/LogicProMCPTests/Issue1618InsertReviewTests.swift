@@ -153,7 +153,7 @@ struct Issue1618InsertReviewTests {
 
     private func run(
         _ f: Fixture, plugin: String, slot: String? = nil,
-        pressing after: [Row], undo: Bool = true, undos: Undos = Undos(),
+        pressing after: [Row], undos: Undos = Undos(),
         beforePress: @escaping () -> Void = {}
     ) async -> [String: Any] {
         var params = ["track": "0", "plugin_name": plugin]
@@ -161,7 +161,7 @@ struct Issue1618InsertReviewTests {
         let result = await AccessibilityChannel.defaultInsertPlugin(
             params: params, runtime: f.runtime,
             selectPlugin: { _, _, _, _ in f.set(after); return .selected(.pressed(leaf: "Mono")) },
-            rollback: { undos.count += 1; return undo }, readbackTimeoutMs: 50, beforePress: beforePress)
+            rollback: { _ in undos.count += 1; return .pressed }, readbackTimeoutMs: 50, beforePress: beforePress)
         return (try? JSONSerialization.jsonObject(with: Data(result.message.utf8))) as? [String: Any] ?? [:]
     }
 
@@ -200,7 +200,7 @@ struct Issue1618InsertReviewTests {
             observeHost: f.runtime.observeHost)
         let result = await AccessibilityChannel.defaultInsertPlugin(
             params: ["track": "0", "plugin_name": "ChromaVerb", "expected_input_bus": "1"],
-            runtime: runtime, rollback: { false }, readbackTimeoutMs: 10)
+            runtime: runtime, rollback: { _ in .refused("test") }, readbackTimeoutMs: 10)
         let body = try #require(sharedJSONObject(result.message))
         #expect(body["state"] as? String == "C")
         #expect(body["menu_failure"] as? String == "receiver_unverified")
@@ -226,7 +226,7 @@ struct Issue1618InsertReviewTests {
                 if scenario == "rebuilt" { f.rebuildTarget() }
                 if scenario == "rebuiltRenamed" { f.rebuildTarget(named: "Audio 2") }
                 return .selected(.pressed(leaf: "Stereo"))
-            }, rollback: { undos.count += 1; return true }, readbackTimeoutMs: 10,
+            }, rollback: { _ in undos.count += 1; return .pressed }, readbackTimeoutMs: 10,
             beforePress: {
                 if scenario == "changed" { f.input("Bus 2") }
                 if scenario == "rebuiltBeforePress" { f.rebuildTarget() }
@@ -316,35 +316,23 @@ struct Issue1618InsertReviewTests {
         #expect(r["post_insert_editor_windows_opened"] == nil)
     }
 
-    // #1713 — measured on Logic 13.0 (7801) ko: a new instrument track takes its patch's name, and
-    // the fixture already held one, so the Mixer read ["오디오 1", "오디오 2", "Deluxe Classic",
-    // "Deluxe Classic", "Studio Grand", "Stereo Out", "Master"]. A same-named strip elsewhere does
-    // not make the pressed strip a different one.
-    @Test(arguments: [false, true])
-    func aSecondStripWithTheSameNamePreservesTheMountButRefusesEditorCleanup(_ collision: Bool) async throws {
-        let f = Fixture(rows: [.occupied("Channel EQ"), .empty], secondStripNamed: collision ? "Audio 1" : "Audio 2")
+    @Test func aVerifiedInsertBesideAnotherStripReadsItsNameAndLeavesNoEditor() async throws {
+        let f = Fixture(rows: [.occupied("Channel EQ"), .empty], secondStripNamed: "Audio 2")
         let r = await run(f, plugin: "Gain", pressing: [.occupied("Channel EQ"), .occupied("Gain")])
         #expect(r["state"] as? String == "A")
-        let inverse = try #require(r["inverse"] as? [String: Any])
-        #expect(inverse["command"] as? String == "remove_plugin")
+        #expect((r["inverse"] as? [String: Any])?["command"] as? String == "remove_plugin")
         #expect(f.siblingNameReads.value > 0)
-        #expect(AXPluginInstanceIdentity.stripName(f.strip, runtime: f.runtime.ax) == "Audio 1")
-        if !collision {
-            #expect(r["post_insert_editor_windows_opened"] as? Int == 0)
-            #expect(r["post_insert_editor_cleanup_reason"] == nil)
-            return
-        }
-        #expect(r["post_insert_editor_cleanup_reason"] as? String == "target_not_stable")
-        #expect(try !flag(r, "post_insert_editor_cleanup_observed"))
+        #expect(r["post_insert_editor_windows_opened"] as? Int == 0)
+        #expect(r["post_insert_editor_cleanup_reason"] == nil)
     }
 
     @Test func aDifferentStripWithTheSameNameAtTheOrdinalLeavesTheEditorOpen() async throws {
-        let f = Fixture(rows: [.occupied("Channel EQ"), .empty], secondStripNamed: "Audio 1")
+        let f = Fixture(rows: [.occupied("Channel EQ"), .empty], secondStripNamed: "Audio 2")
         let after: [Row] = [.occupied("Channel EQ"), .occupied("Gain")]
         let result = await AccessibilityChannel.defaultInsertPlugin(
             params: ["track": "0", "plugin_name": "Gain"], runtime: f.runtime,
             selectPlugin: { _, _, _, _ in f.set(after); f.replaceTargetWithSecondStrip(); return .selected(.pressed(leaf: "Mono")) },
-            rollback: { true }, readbackTimeoutMs: 50, beforePress: {})
+            rollback: { _ in .pressed }, readbackTimeoutMs: 50, beforePress: {})
         let r = (try? JSONSerialization.jsonObject(with: Data(result.message.utf8))) as? [String: Any] ?? [:]
         #expect(r["state"] as? String == "A")
         #expect(r["post_insert_editor_cleanup_reason"] as? String == "target_not_stable")
@@ -357,10 +345,11 @@ struct Issue1618InsertReviewTests {
         let f = Fixture(rows: [.occupied("Channel EQ"), .empty, .empty])
         let undos = Undos()
         let r = await run(f, plugin: "Gain", slot: "1",
-                          pressing: [.occupied("Channel EQ"), .occupied("Compressor"), .empty], undo: true, undos: undos)
+                          pressing: [.occupied("Channel EQ"), .occupied("Compressor"), .empty], undos: undos)
         #expect(r["state"] as? String == "B")
         #expect(undos.count == 1)
         #expect(try !flag(r, "rollback_succeeded"))  // the posted undo did not change the fake
+        #expect((r["left_on_strip"] as? [Any])?.compactMap { $0 as? String } == ["Channel EQ", "Compressor"])
     }
 
     @Test func aMountAtAnotherSlotPostsNoUndo() async throws {

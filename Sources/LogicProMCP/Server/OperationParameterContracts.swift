@@ -220,13 +220,14 @@ extension OperationRegistry {
                                          "count": index(1)],
                                 required: [["direction"]]),
             "mixer.remove_plugin": .init(params: [
-                "track": index(), "slot": index(),
+                "track": index(), "slot": index(), "target_ref": targetRef, "project_ref": projectRef,
                 "plugin_name": .enforced(.string, .string("Gain")),
                 "confirmed": .enforced(.boolean, .bool(false)),
-            ], required: [["track"], ["slot"], ["plugin_name"]]),
+            ], required: [["track", "target_ref"], ["slot"], ["plugin_name"]]),
             "mixer.insert_plugin": .init(params: [
                 "expected_input_bus": index(1),
                 "track": index(), "track_index": index(), "index": index(),
+                "target_ref": targetRef, "project_ref": projectRef,
                 "slot": index(), "insert": index(),
                 "plugin_name": .unconstrained("read as text; one alias that does not read as text is skipped for the next",
                                               sample: .string("Gain")),
@@ -237,10 +238,7 @@ extension OperationRegistry {
                 "confirmed": .enforced(.boolean, .bool(false)),
                 "configuration": .unconstrained("read as text and checked by the channel against the strip's menu"),
                 "channel_configuration": .unconstrained("read as text and checked by the channel against the strip's menu"),
-            ], required: [["track", "track_index", "index"], ["plugin_name", "plugin", "name"]]),
-            "mixer.set_plugin_param": .init(params: [
-                "track": index(), "insert": index(0), "param": index(), "value": .enforced(.number, .double(0.5)),
-            ], required: [["track"], ["insert"], ["param"], ["value"]]),
+            ], required: [["track", "track_index", "index", "target_ref"], ["plugin_name", "plugin", "name"]]),
             "mixer.set_output_verified": .init(params: [
                 "index": index(), "track": index(), "target_ref": targetRef, "project_ref": projectRef,
                 "destination": .enforced(.object, .object(["kind": "bus", "number": .int(1)])),
@@ -586,10 +584,12 @@ extension OperationRegistry {
                            ["value"], ["mode"], ["project_expected_path"]]),
 
             // logic_project
-            "project.quit": .init(params: ["confirmed": .enforced(.boolean, .bool(false))], required: []),
+            "project.save": .init(params: ["path": .enforced(.scalar, .string("/tmp/lpm-957.logicx")), "project_ref": projectRef], required: []),
+            "project.quit": .init(params: ["confirmed": .enforced(.boolean, .bool(false)), "saving": .enforced(.string, .string("no"))], required: []),
             "project.close": .init(params: [
                 "confirmed": .enforced(.boolean, .bool(false)),
-                "saving": .unconstrained("read as text with yes as the default"),
+                "path": .enforced(.scalar, .string("/tmp/lpm-957.logicx")), "project_ref": projectRef,
+                "saving": .enforced(.string, .string("no")),
             ], required: []),
             "project.open": .init(params: ["confirmed": .enforced(.boolean, .bool(false)), "path": .enforced(.scalar, .string("/tmp/lpm-957.logicx"))],
                                   required: [["path"]]),

@@ -396,8 +396,6 @@ actor CGEventChannel: Channel {
         "view.toggle_score_editor":   .key(45),         // Show/Hide Score Editor: N
 
         // Project
-        "project.save":               .cmd(1),          // Save: Command-S
-        "project.close":              .cmdOption(13),   // Close Project: Option-Command-W
 
         // Tracks
         "track.create_audio":         .cmdOption(0),    // New Audio Track: Option-Command-A

@@ -109,8 +109,7 @@ private func makeAppleScriptRuntime(
     openRecorder: OpenFileRecorder = OpenFileRecorder(),
     transportRecorder: TransportActionRecorder = TransportActionRecorder(),
     fileExists: @escaping @Sendable (String) -> Bool = { _ in true },
-    fileModificationDate: @escaping @Sendable (String) -> Date? = { _ in Date.distantFuture },
-    currentDocumentPath: @escaping @Sendable () async -> String? = { nil }
+    fileModificationDate: @escaping @Sendable (String) -> Date? = { _ in Date.distantFuture }
 ) -> AppleScriptChannel.Runtime {
     AppleScriptChannel.Runtime(
         isLogicProRunning: { isRunning },
@@ -127,8 +126,7 @@ private func makeAppleScriptRuntime(
             await transportRecorder.run(action)
         },
         fileExists: fileExists,
-        fileModificationDate: fileModificationDate,
-        currentDocumentPath: currentDocumentPath
+        fileModificationDate: fileModificationDate
     )
 }
 
@@ -587,9 +585,6 @@ private func requireTerminalPathUnavailableReceipt(
         .success("/Users/x/Song.logicx\u{001F}Song"),
         .success("\u{001F}Untitled 18"),
     ])
-    // #144: a titled front document keeps `project.save` on the healthy path
-    // that fires `save front document` (the untitled fail-fast is covered
-    // separately in testAppleScriptSaveOnUntitledDocumentFailsFast).
     let channel = AppleScriptChannel(
         runtime: .init(
             isLogicProRunning: { true },
@@ -602,48 +597,25 @@ private func requireTerminalPathUnavailableReceipt(
             },
             executeTransportAction: { _ in .success("OK") },
             fileExists: { $0 == "/tmp/export.logicx" },
-            fileModificationDate: { _ in Date.distantFuture },
-            currentDocumentPath: { "/Users/x/Song.logicx" }
+            fileModificationDate: { _ in Date.distantFuture }
         )
     )
 
     let newProject = await channel.execute(operation: "project.new", params: [:])
-    let saveProject = await channel.execute(operation: "project.save", params: [:])
     let saveAsProject = await channel.execute(
         operation: "project.save_as",
         params: ["path": "/tmp/export.logicx"]
     )
-    let closeDefault = await channel.execute(operation: "project.close", params: [:])
-    let closeAsk = await channel.execute(operation: "project.close", params: ["saving": "ask"])
-    let closeNo = await channel.execute(operation: "project.close", params: ["saving": "no"])
 
     #expect(newProject.isSuccess)
-    #expect(saveProject.isSuccess)
     #expect(saveAsProject.isSuccess)
-    #expect(closeDefault.isSuccess)
-    #expect(!closeAsk.isSuccess)
-    #expect(closeNo.isSuccess)
-
-    let closeAskBody = try #require(JSONSerialization.jsonObject(
-        with: Data(closeAsk.message.utf8), options: []
-    ) as? [String: Any])
-    #expect(closeAskBody["error"] as? String == "invalid_params")
-    let closeAskTerminal = try #require(closeAskBody["terminal"] as? Bool)
-    #expect(closeAskTerminal)
-    #expect(closeAskBody["human_intervention_requests"] as? Int == 0)
-    #expect(closeAskBody["human_dependent_transitions"] as? Int == 0)
-    let closeAskWriteAttempted = try #require(closeAskBody["write_attempted"] as? Bool)
-    #expect(!closeAskWriteAttempted)
 
     let scripts = await recorder.snapshot()
-    #expect(scripts.count == 5)
+    #expect(scripts.count == 2)
     #expect(scripts[0].contains("click menu item 1 of menu 1 of menu bar item 3"))
     #expect(scripts[0].contains("return name of window 1"))
-    #expect(scripts[1].contains("save front document"))
-    #expect(scripts[2].contains("save front document in (POSIX file"))
-    #expect(scripts[2].contains("/tmp/export.logicx"))
-    #expect(scripts[3].contains("close front document saving yes"))
-    #expect(scripts[4].contains("close front document saving no"))
+    #expect(scripts[1].contains("save front document in (POSIX file"))
+    #expect(scripts[1].contains("/tmp/export.logicx"))
 }
 
 @Test func testAppleScriptSaveAsRejectsAbsoluteTraversalBeforeScript() async {
@@ -754,24 +726,6 @@ private func requireTerminalPathUnavailableReceipt(
     #expect(pause.message.contains("Unsupported AppleScript operation"))
 }
 
-@Test func testAppleScriptExecutePropagatesScriptErrors() async {
-    let recorder = AppleScriptRecorder()
-    await recorder.setResult(.error("AppleScript error: boom"))
-    // #144: titled document so the save reaches the script (and propagates its
-    // error) rather than short-circuiting on the untitled fail-fast.
-    let channel = AppleScriptChannel(
-        runtime: makeAppleScriptRuntime(
-            scriptRecorder: recorder,
-            fileModificationDate: { _ in nil },
-            currentDocumentPath: { "/Users/x/Song.logicx" }
-        )
-    )
-
-    let result = await channel.execute(operation: "project.save", params: [:])
-    #expect(!result.isSuccess)
-    #expect(result.message.contains("boom"))
-}
-
 @Test func testAppleScriptStartAndStopDoNotThrow() async throws {
     let channel = AppleScriptChannel(runtime: makeAppleScriptRuntime())
     try await channel.start()
@@ -781,35 +735,6 @@ private func requireTerminalPathUnavailableReceipt(
 @Test func testAppleScriptEscapeJSONEscapesControlCharacters() {
     let escaped = AppleScriptChannel.escapeJSON("Quote\" Slash\\ New\nLine\rCarriage\tTab")
     #expect(escaped == "Quote\\\" Slash\\\\ New\\nLine\\rCarriage\\tTab")
-}
-
-@Test func testAppleScriptExecuteReturnsInjectedJSONResult() async {
-    let recorder = AppleScriptRecorder()
-    await recorder.setResult(.success("{\"result\":\"hello\"}"))
-    // #144: titled document on the healthy save path, but with a stale mtime
-    // that does NOT advance past saveStartedAt — so the verdict stays the
-    // honest State B this test asserts (script fired-but-unconfirmed), not the
-    // untitled fail-fast (which would be State C and never fire the script).
-    let stale = Date(timeIntervalSince1970: 1_000)
-    let channel = AppleScriptChannel(
-        runtime: makeAppleScriptRuntime(
-            scriptRecorder: recorder,
-            fileModificationDate: { _ in stale },
-            currentDocumentPath: { "/Users/x/Song.logicx" }
-        )
-    )
-
-    let result = await channel.execute(operation: "project.save", params: [:])
-
-    #expect(result.isSuccess)
-    // v3.1.1 (P2-2) — `project.save` is a mutating op so the response is now
-    // wrapped in HC State B. The original `{"result":"hello"}` payload is
-    // preserved verbatim inside the `raw` field of the envelope.
-    #expect(result.message.contains("\"success\":true"))
-    #expect(result.message.contains("\"verified\":false"))
-    #expect(result.message.contains("\"operation\":\"project.save\""))
-    #expect(result.message.contains("\"method\":\"applescript\""))
-    #expect(result.message.contains("\"raw\":\"{\\\"result\\\":\\\"hello\\\"}\""))
 }
 
 @Test func testAppleScriptExecuteAppleScriptSurfacesCompileErrors() async {
@@ -873,94 +798,6 @@ private func requireTerminalPathUnavailableReceipt(
         from: .success("{\"result\":\"\"}")
     )
     #expect(parsed == nil)
-}
-
-// MARK: - #144 — project.save fail-fast on untitled document
-
-/// The untitled fail-fast must return State C `unsupported_state` BEFORE the
-/// blocking `save front document` script is ever fired — proving the modal
-/// Save-sheet hang is impossible. We assert the recorder captured ZERO scripts.
-@Test func testAppleScriptSaveOnUntitledDocumentFailsFastWithoutFiringScript() async throws {
-    let recorder = AppleScriptRecorder()
-    let channel = AppleScriptChannel(
-        runtime: makeAppleScriptRuntime(
-            scriptRecorder: recorder,
-            currentDocumentPath: { nil } // untitled: no on-disk path
-        )
-    )
-
-    let result = await channel.execute(operation: "project.save", params: [:])
-
-    #expect(!result.isSuccess)
-    let obj = try JSONSerialization.jsonObject(
-        with: Data(result.message.utf8), options: []
-    ) as! [String: Any]
-    let success = try #require(obj["success"] as? Bool)
-    #expect(!success)
-    #expect(obj["error"] as? String == "unsupported_state")
-    let hint = try #require(obj["hint"] as? String)
-    #expect(hint.contains("untitled"))
-    #expect(hint.contains("save_as"))
-    #expect(obj["operation"] as? String == "project.save")
-
-    // The decisive assertion: NO save script was fired, so Logic's modal Save
-    // sheet can never appear and the AppleEvent can never block.
-    let scripts = await recorder.snapshot()
-    #expect(scripts.isEmpty)
-}
-
-/// An empty-string document path (the AppleScript `""`-untitled signal) is the
-/// same untitled case and must also fail fast without firing the script.
-@Test func testAppleScriptSaveOnEmptyPathDocumentFailsFast() async throws {
-    let recorder = AppleScriptRecorder()
-    let channel = AppleScriptChannel(
-        runtime: makeAppleScriptRuntime(
-            scriptRecorder: recorder,
-            currentDocumentPath: { "   " } // whitespace-only == untitled
-        )
-    )
-
-    let result = await channel.execute(operation: "project.save", params: [:])
-
-    #expect(!result.isSuccess)
-    #expect(result.message.contains("unsupported_state"))
-    let scripts = await recorder.snapshot()
-    #expect(scripts.isEmpty)
-}
-
-/// A titled document MUST proceed to fire `save front document` (the healthy
-/// verified-save path stays unchanged) — the fail-fast only fires when untitled.
-@Test func testAppleScriptSaveOnTitledDocumentFiresSaveScript() async throws {
-    let recorder = AppleScriptRecorder()
-    let channel = AppleScriptChannel(
-        runtime: makeAppleScriptRuntime(
-            scriptRecorder: recorder,
-            currentDocumentPath: { "/Users/x/Song.logicx" }
-        )
-    )
-
-    let result = await channel.execute(operation: "project.save", params: [:])
-
-    #expect(result.isSuccess)
-    let scripts = await recorder.snapshot()
-    let savedScript = try #require(scripts.first)
-    #expect(savedScript.contains("save front document"))
-}
-
-/// Deterministic, side-effect-free helper: nil / empty / whitespace → State C;
-/// any real path → nil (proceed). Each assertion can genuinely fail.
-@Test func testUntitledSaveFailFast_deterministicTriState() throws {
-    #expect(AppleScriptChannel.untitledSaveFailFast(documentPath: nil) != nil)
-    #expect(AppleScriptChannel.untitledSaveFailFast(documentPath: "") != nil)
-    #expect(AppleScriptChannel.untitledSaveFailFast(documentPath: "  \n ") != nil)
-    // Titled → no fail-fast (proceed to the verified-save path).
-    #expect(AppleScriptChannel.untitledSaveFailFast(documentPath: "/Users/x/A.logicx") == nil)
-
-    // The State C it builds is the typed, terminal envelope the router surfaces.
-    let failFast = try #require(AppleScriptChannel.untitledSaveFailFast(documentPath: nil))
-    #expect(!failFast.isSuccess)
-    #expect(HonestContract.isTerminalStateC(failFast.message))
-    #expect(HonestContract.stateCErrorCode(failFast.message) == "unsupported_state")
 }
 
 // MARK: - #144 (B) — project.new observed_name enrichment

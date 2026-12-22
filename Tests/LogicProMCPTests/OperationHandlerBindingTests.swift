@@ -123,7 +123,7 @@ struct OperationHandlerBindingTests {
 
         #expect(TrackDispatcher.notExposedCommands == ["set_color"])
         #expect(MixerDispatcher.notExposedCommands == [
-            "set_send", "set_output", "set_input", "toggle_eq", "reset_strip", "bypass_plugin",
+            "set_send", "set_output", "set_input", "toggle_eq", "reset_strip", "bypass_plugin", "set_plugin_param",
         ])
         #expect(TrackDispatcher.notExposedCommands.isDisjoint(with: TrackDispatcher.handledCommands))
         #expect(MixerDispatcher.notExposedCommands.isDisjoint(with: MixerDispatcher.handledCommands))

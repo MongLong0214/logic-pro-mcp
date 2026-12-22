@@ -220,7 +220,7 @@ extension Issue982UnreadChildrenTests {
     final class RecordedActuations: @unchecked Sendable {
         var activations = 0
         var keys: [(key: CGKeyCode, pid: pid_t)] = []
-        /// Activations, Escapes and window raises after key 7. The menu retry that follows the
+        /// Activations and window raises after key 7. The menu retry that follows the
         /// key starts with an activation, so a nonzero count means the reveal went on.
         var actuationsAfterKey = 0
     }
@@ -239,7 +239,6 @@ extension Issue982UnreadChildrenTests {
                 onKey()
                 return true
             },
-            pressEscape: { if !recorded.keys.isEmpty { recorded.actuationsAfterKey += 1 } },
             raiseMixerWindow: {
                 if !recorded.keys.isEmpty { recorded.actuationsAfterKey += 1 }
                 return true
@@ -322,7 +321,6 @@ extension Issue982UnreadChildrenTests {
                 if recorded.activations == 2 { b.setAttribute(f.app,kAXWindowsAttribute as String,[AXUIElement]()) }
                 return true
             },postKeyEvent: { _,_,_ in Issue.record("Key after window loss"); return false },
-            pressEscape: { Issue.record("Escape after window loss") },
             raiseMixerWindow: { Issue.record("Raise after window loss"); return false })
         let observed = await AccessibilityChannel.ensureMixerAreaVisibleForInventory(runtime:runtime,actuators:actuators)
         #expect(observed.mixer == nil)

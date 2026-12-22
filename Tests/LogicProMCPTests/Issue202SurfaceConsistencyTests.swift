@@ -33,6 +33,7 @@ struct Issue202SurfaceConsistencyTests {
             ("mixer.toggle_eq", await mixer("toggle_eq")),
             ("mixer.reset_strip", await mixer("reset_strip")),
             ("mixer.bypass_plugin", await mixer("bypass_plugin")),
+            ("mixer.set_plugin_param", await mixer("set_plugin_param")),
             ("track.set_color", await track("set_color")),
         ]
         for (operation, result) in cases {

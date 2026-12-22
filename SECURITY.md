@@ -69,7 +69,8 @@ This prevents raw MCP callers from steering the AX open panel toward arbitrary u
 ### AppleScript injection prevention
 
 - `project.open` uses `NSWorkspace.open(URL)` instead of AppleScript string interpolation. No user-controlled string reaches a script template.
-- `project.close` / `project.save_as` / verification scripts interpolate the already-validated path and additionally strip `\n`, `\r` after escaping `\\` and `"`.
+- `project.save` / `project.close` interpolate the path Logic itself reports for the matching open project, with `\` and `"` escaped.
+- `project.save_as` / verification scripts interpolate the already-validated path and additionally strip `\n`, `\r` after escaping `\\` and `"`.
 - `ServerConfig.logicProProcessName` and `logicProBundleID` are escaped before interpolation in `ProcessUtils.logicProPIDViaSystemEvents` and `PermissionChecker.runAutomationProbeViaShell`.
 - `PermissionChecker` invokes `/usr/bin/osascript -e <script>` directly — no shell, no nested quoting.
 

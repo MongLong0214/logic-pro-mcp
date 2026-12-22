@@ -988,14 +988,14 @@ enum SemanticOracleFixtures {
                 """,
             readback: "{}"
         ),
-        // MCUChannel.executeSetMasterVolume: track "master" (string), MCU echo.
+        // MCUChannel.executeSetMasterVolume: MCU echo, and the strip whose fader moved.
         // observed is 14-bit-echo-quantized ≈ requested (0.5001 vs 0.5, within
         // 2/16383 ≈ 0.000122) — near, deliberately not equal.
         .mixerSetMasterVolume: SemanticOracleFixture(
             response: """
                 {"success":true,"verified":true,"state":"A",\
-                "requested":0.5,"observed":0.5001,"track":"master",\
-                "readback_source":"mcu_echo"}
+                "operation":"mixer.set_master_volume","requested":0.5,"observed":0.5001,"strip":"Master",\
+                "readback_source":"ax_strip_fader"}
                 """,
             readback: "{}"
         ),
@@ -1325,14 +1325,27 @@ enum SemanticOracleFixtures {
         // dispatcher/channel handler). Readback is unused (no B3 oracle
         // cross-checks), so it is a bare `{}`.
 
-        // AppleScriptChannel.verifiedSaveResult State A: mtime advanced past the
-        // save start, so document_path + observed_mtime are present.
+        // AccessibilityChannel.saveProject State A: newer file and no unsaved changes.
         .projectSave: SemanticOracleFixture(
             response: """
                 {"success":true,"verified":true,"state":"A","operation":"project.save",\
-                "method":"applescript","verify_source":"file_mtime","raw":"saved",\
-                "document_path":"/Users/qualification/Demo.logicx",\
-                "observed_mtime":"1970-01-01T00:00:02Z","previous_mtime":"1970-01-01T00:00:01Z"}
+                "method":"apple_event","verify_source":"file_mtime","unsaved_changes":false,\
+                "document_path":"/Users/qualification/Demo.logicx","observed_mtime":"1970-01-01T00:00:02Z"}
+                """,
+            readback: "{}"
+        ),
+        .projectClose: SemanticOracleFixture(
+            response: """
+                {"success":true,"verified":true,"state":"A","operation":"project.close",\
+                "method":"apple_event","document_path":"/Users/qualification/Demo.logicx",\
+                "unsaved_changes_before":false,"saved":false,"still_open":[]}
+                """,
+            readback: "{}"
+        ),
+        .projectQuit: SemanticOracleFixture(
+            response: """
+                {"success":true,"verified":true,"state":"A","operation":"project.quit",\
+                "method":"apple_event","process_gone":true}
                 """,
             readback: "{}"
         ),

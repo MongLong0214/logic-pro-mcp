@@ -159,11 +159,11 @@ private let neverCalledDriver: AccessibilityChannel.PluginInsertDriver = { _, _,
 /// Deterministic fake rollback so the gate's rollback reporting is hermetic (no
 /// live Logic / AppleScript). Defaults to a confirmed-removal result.
 private func fakeRollback(
-    attempted: Bool = true, succeeded: Bool = true, retries: Int = 0
+    attempted: Bool = true, succeeded: Bool = true
 ) -> AccessibilityChannel.PluginInsertRollback {
     { _, _, _, _ in
         AccessibilityChannel.RollbackResult(
-            attempted: attempted, succeeded: succeeded, retries: retries, lastClickResult: "ok"
+            undo: attempted ? .pressed : .refused("test"), succeeded: succeeded, leftOnStrip: nil
         )
     }
 }
@@ -337,7 +337,7 @@ private func insertParams(
     // keep trying fallback strategies and later report State A with residue left
     // in the project.
     let rollback = AccessibilityChannel.RollbackResult(
-        attempted: true, succeeded: false, retries: 2, lastClickResult: "ok"
+        undo: .pressed, succeeded: false, leftOnStrip: ["Third Party FX"]
     )
     let fake = FakeInsertDriver(
         outcome: .rollbackFailed(
@@ -355,10 +355,10 @@ private func insertParams(
     #expect(obj["observed_plugin_name"] as? String == "Third Party FX")
     #expect((obj["rollback_attempted"] as? Bool)!)
     #expect(!((obj["rollback_succeeded"] as? Bool)!))
-    #expect(obj["rollback_retries"] as? Int == 2)
+    #expect(obj["left_on_strip"] as? [String] == ["Third Party FX"])
     #expect((obj["write_attempted"] as? Bool)!)
     let recoveryAction = try #require(obj["recovery_action"] as? String)
-    #expect(recoveryAction.contains("automatic rollback exhausted"))
+    #expect(recoveryAction.contains("the one rollback attempt ended"))
     #expect(recoveryAction.contains("removal of the partial effect was not confirmed"))
     #expect(!recoveryAction.contains("observed partial effect remains"))
     #expect(recoveryAction.contains("operation terminated with no further writes"))
@@ -420,14 +420,13 @@ private func insertParams(
     )
     let obj = await runInsert(
         insertParams(insert: "0"), runtime: runtime, driver: fake.driver,
-        rollback: fakeRollback(attempted: true, succeeded: true, retries: 1)
+        rollback: fakeRollback(attempted: true, succeeded: true)
     )
     #expect(obj["state"] as? String == "C")
     #expect(obj["error"] as? String == "insert_landed_at_different_slot")
     #expect(obj["observed_slot"] as? Int == 6)
     #expect((obj["rollback_attempted"] as? Bool)!)
     #expect((obj["rollback_succeeded"] as? Bool)!)
-    #expect(obj["rollback_retries"] as? Int == 1)
     #expect((obj["write_attempted"] as? Bool)!)
 }
 
@@ -441,7 +440,7 @@ private func insertParams(
     )
     let obj = await runInsert(
         insertParams(insert: "0"), runtime: runtime, driver: fake.driver,
-        rollback: fakeRollback(attempted: true, succeeded: false, retries: 4)
+        rollback: fakeRollback(attempted: true, succeeded: false)
     )
     #expect(obj["error"] as? String == "insert_landed_at_different_slot")
     #expect((obj["rollback_attempted"] as? Bool)!)
@@ -613,7 +612,7 @@ func testInsertVerifiedRefusesUnreadChildrenAsUnread(mixerUnread: Bool, mixerByI
 }
 
 // MARK: - verifiedUndoPluginInsert removal-confirmation honesty (P2 Issue 2)
-// Hermetic: an injected `undoClick` (no live AppleScript) + a fake inventory.
+// Hermetic: an injected undo + a fake inventory.
 
 @Test func testVerifiedUndoUnverifiableStrayNeverReportsSuccess() async {
     // A non-allowlisted stray mounted (plugin_id resolves to nil) and was reported
@@ -625,7 +624,7 @@ func testInsertVerifiedRefusesUnreadChildrenAsUnread(mixerUnread: Bool, mixerByI
     }
     let result = await AccessibilityChannel.verifiedUndoPluginInsert(
         track: 0, strayPluginID: nil, straySlot: nil, runtime: runtime,
-        maxRetries: 2, undoClick: { "ok" }
+        undo: { _ in .pressed }
     )
     #expect(!(result.succeeded), "unverifiable removal must never report succeeded:true")
 }
@@ -638,7 +637,7 @@ func testInsertVerifiedRefusesUnreadChildrenAsUnread(mixerUnread: Bool, mixerByI
     }
     let result = await AccessibilityChannel.verifiedUndoPluginInsert(
         track: 0, strayPluginID: nil, straySlot: 0, runtime: runtime,
-        maxRetries: 1, undoClick: { "ok" }
+        undo: { _ in .pressed }
     )
     #expect(!(result.succeeded), "a slot still occupied after undo is not a confirmed removal")
 }
@@ -649,7 +648,7 @@ func testInsertVerifiedRefusesUnreadChildrenAsUnread(mixerUnread: Bool, mixerByI
     let runtime = makeMixerFixture(b) { b in [addEmptySlot(b, 720)] } // slot 0 empty
     let result = await AccessibilityChannel.verifiedUndoPluginInsert(
         track: 0, strayPluginID: nil, straySlot: 0, runtime: runtime,
-        maxRetries: 1, undoClick: { "ok" }
+        undo: { _ in .pressed }
     )
     #expect(result.succeeded, "an emptied slot is a confirmed removal")
     #expect(result.attempted)
@@ -661,7 +660,7 @@ func testInsertVerifiedRefusesUnreadChildrenAsUnread(mixerUnread: Bool, mixerByI
     let runtime = makeMixerFixture(b) { b in [addEmptySlot(b, 730)] } // no Gain present
     let result = await AccessibilityChannel.verifiedUndoPluginInsert(
         track: 0, strayPluginID: "logic.stock.effect.gain", straySlot: nil, runtime: runtime,
-        maxRetries: 1, undoClick: { "ok" }
+        undo: { _ in .pressed }
     )
     #expect(result.succeeded)
 }
@@ -673,7 +672,7 @@ func testInsertVerifiedRefusesUnreadChildrenAsUnread(mixerUnread: Bool, mixerByI
     let runtime = makeMixerFixture(b) { b in [addOccupiedSlot(b, 740, name: "Compressor")] }
     let result = await AccessibilityChannel.verifiedUndoPluginInsert(
         track: 0, strayPluginID: nil, straySlot: 0, strayName: "Roland TR-909",
-        runtime: runtime, maxRetries: 1, undoClick: { "ok" }
+        runtime: runtime, undo: { _ in .pressed }
     )
     #expect(result.succeeded, "slot name differs from the stray → removal confirmed by name (P1-1)")
 }
@@ -686,7 +685,7 @@ func testInsertVerifiedRefusesUnreadChildrenAsUnread(mixerUnread: Bool, mixerByI
     let counter = ClickCounter()
     let result = await AccessibilityChannel.verifiedUndoPluginInsert(
         track: 0, strayPluginID: nil, straySlot: nil, runtime: runtime,
-        maxRetries: 4, undoClick: { counter.bump(); return "ok" }
+        undo: { _ in counter.bump(); return .pressed }
     )
     #expect(!(result.succeeded))
     #expect(counter.count == 1, "unverifiable removal must click Undo at most once (no blind re-undo)")
@@ -742,23 +741,6 @@ func testInsertVerifiedRefusesUnreadChildrenAsUnread(mixerUnread: Bool, mixerByI
 
 // MARK: - #425: coordinate-free slot-popup navigation
 
-private let slotPopupOpenCustomAction = AccessibilityChannel.slotPopupOpenCustomAction
-
-@Test func testSlotPopupOpenCustomActionMatchesLiveAXMeasurement() {
-    let action = AccessibilityChannel.slotPopupOpenCustomAction
-    let metadataLines = action.components(separatedBy: "\n")
-
-    #expect(action.utf8.count == 70)
-    #expect(!action.hasPrefix("\""))
-    #expect(!action.hasSuffix("\""))
-    #expect(action.contains("\n"))
-    #expect(!action.contains("\\n"))
-    #expect(action.hasPrefix("Name:Open plug-in menu with legacy plug-ins"))
-    #expect(metadataLines.count == 3)
-    #expect(metadataLines[0] == "Name:Open plug-in menu with legacy plug-ins")
-    #expect(metadataLines[1] == "Target:0x0")
-    #expect(metadataLines[2] == "Selector:(null)")
-}
 
 /// Captures calls that pass through the injected AX action runtime seam. The
 /// tests run sequentially, so this deliberately lightweight recorder is safe.
@@ -904,13 +886,10 @@ private struct SlotPopupInsertFixture {
     let actions: AXActionRecorder
     let selectionBindingReadFailure: SelectionBindingReadFailure
     let slotOccupier: SlotOccupier
-    let slotReplacer: SlotOccupier
-    let replacementSlotID: Int
     let nonFormatSubmenuItemIDs: [Int]
     let nonTerminalFormatEntryID: Int?
     let searchFieldID: Int
     let leftoverMenuItemID: Int?
-    let coordinateFallbackClick: () -> Bool
     var editorClosePresses = MutableBox(0)
 }
 
@@ -930,7 +909,6 @@ enum Late1417Editor {
 /// status code.
 private func makeSlotPopupInsertFixture(
     popupAppearsAfterSlotOpen: Bool = true,
-    popupInitiallyVisible: Bool = false,
     slotOpenResult: Bool = true,
     includeCategory: Bool = false,
     includeNonMatchingLeaf: Bool = false,
@@ -940,6 +918,7 @@ private func makeSlotPopupInsertFixture(
     leafPickResult: Bool = true,
     mountGainOnLeafPick: Bool = false,
     occupySlotOnWindowRaise: Bool = false,
+    occupySlotAtBaseline: Bool = false,
     includeNonFormatSubmenu: Bool = false,
     includeNonTerminalFormatEntry: Bool = false,
     leftoverNeighbourMenuVisible: Bool = false,
@@ -1117,7 +1096,6 @@ private func makeSlotPopupInsertFixture(
     // The leftover menu is present from the start: that is what makes it "already open".
     var initialAppChildren: [AXUIElement] = [window]
     if let leftoverMenu { initialAppChildren.append(leftoverMenu) }
-    if popupInitiallyVisible { initialAppChildren.append(popupMenu) }
     b.setChildren(app, initialAppChildren)
 
     let slotKey = b.elementID(slot)
@@ -1131,7 +1109,7 @@ private func makeSlotPopupInsertFixture(
     let actions = AXActionRecorder()
     let pickAction = kAXPickAction as String
     // The AX tree can hand back a DIFFERENT element for the same still-empty slot. Anything the
-    // driver learned about the old element — notably whether it exposes the custom opener — was
+    // driver learned about the old element was
     // never about this one.
     let replacementSlot = b.element(9030)
     let slotReplacer = SlotOccupier {
@@ -1195,12 +1173,12 @@ private func makeSlotPopupInsertFixture(
     let groupRoleReads = MutableBox(0)
     let bindingReadFailure = SelectionBindingReadFailure()
     let popupOpened = SlotPopupOpenedState()
-    if popupInitiallyVisible { popupOpened.markOpened() }
     let runtime = b.makeLogicRuntime(
         appElement: app,
         attributeValueHandler: { element, attribute in
-            if failFirstGroupAtBaseline, CFEqual(element, app), attribute == kAXFocusedUIElementAttribute as String {
-                missingFirstGroup?.value = true
+            if CFEqual(element, app), attribute == kAXFocusedUIElementAttribute as String {
+                if failFirstGroupAtBaseline { missingFirstGroup?.value = true }
+                if occupySlotAtBaseline { slotOccupier.occupy() }
             }
             return nil
         },
@@ -1279,9 +1257,9 @@ private func makeSlotPopupInsertFixture(
                action == (kAXRaiseAction as String) {
                 slotOccupier.occupy()
             }
-            if elementID == slotKey, action == slotPopupOpenCustomAction {
-                // These changes occur strictly AFTER action enumeration and its final
-                // pre-opener binding/empty-slot checks, while the popup remains readable.
+            if elementID == slotKey, action == kAXPressAction as String {
+                // These changes occur strictly AFTER the final
+                // pre-press binding/empty-slot checks, while the popup remains readable.
                 popupOpened.markOpened()
                 switch postOpenerDrift {
                 case .occupiedSlot: slotOccupier.occupy()
@@ -1318,17 +1296,10 @@ private func makeSlotPopupInsertFixture(
         actions: actions,
         selectionBindingReadFailure: bindingReadFailure,
         slotOccupier: slotOccupier,
-        slotReplacer: slotReplacer,
-        replacementSlotID: b.elementID(replacementSlot),
         nonFormatSubmenuItemIDs: [nonFormatEntryA, nonFormatEntryB].compactMap { $0 }.map(b.elementID),
         nonTerminalFormatEntryID: nonTerminalFormatEntry.map(b.elementID),
         searchFieldID: b.elementID(searchField),
         leftoverMenuItemID: leftoverItem.map(b.elementID),
-        coordinateFallbackClick: {
-            popupOpened.markOpened()
-            b.setChildren(app, leftoverMenu.map { [window, $0, popupMenu] } ?? [window, popupMenu])
-            return true
-        },
         editorClosePresses: editorClosePresses
     )
 }
@@ -1343,18 +1314,6 @@ private func runRealInsert(runtime: AXLogicProElements.Runtime, insert: Int = 0)
         frontDocumentPath: { coordFreeExpectedPath }
     )
     return try! JSONSerialization.jsonObject(with: result.message.data(using: .utf8)!) as! [String: Any]
-}
-
-private func run425Insert(
-    fixture: SlotPopupInsertFixture,
-    slotOpenActions: [String],
-    coordinateFallbackResult: Bool = false
-) async -> [String: Any] {
-    await AccessibilityChannel.withSlotPopupOpenActionNamesForTests(slotOpenActions) {
-        await AccessibilityChannel.withForceCoordinateActuationForTests(coordinateFallbackResult) {
-            await runRealInsert(runtime: fixture.runtime)
-        }
-    }
 }
 
 // R1108-02: exercise the real wrong-slot outcome handling and production rollback
@@ -1399,13 +1358,12 @@ func testPlugin1108WrongSlotRollbackVerifiesOriginalMixerDespiteGlobalSwitch(_ u
     let rollback: AccessibilityChannel.PluginInsertRollback = { track, pluginID, slot, runtime in
         return await AccessibilityChannel.verifiedUndoPluginInsert(
             track: track, strayPluginID: pluginID, straySlot: slot,
-            runtime: runtime, maxRetries: 1,
-            undoClick: {
+            runtime: runtime, undo: { _ in
                 undoCalls.bump()
                 if undoRemovesOriginal {
                     b.setChildren(originalStrip, [originalName, originalEmptySlot])
                 }
-                return "ok"
+                return .pressed
             }
         )
     }
@@ -1430,7 +1388,7 @@ func testPlugin1108WrongSlotRollbackVerifiesOriginalMixerDespiteGlobalSwitch(_ u
     if undoRemovesOriginal { #expect(!stillMounted) } else { #expect(stillMounted) }
     if !undoRemovesOriginal {
         let recoveryAction = try #require(obj["recovery_action"] as? String)
-        #expect(recoveryAction.contains("automatic rollback exhausted"))
+        #expect(recoveryAction.contains("the one rollback attempt ended"))
         #expect(recoveryAction.contains("removal of the partial effect was not confirmed"))
         #expect(!recoveryAction.contains("observed partial effect remains"))
         #expect(recoveryAction.contains("operation terminated with no further writes"))
@@ -1438,7 +1396,7 @@ func testPlugin1108WrongSlotRollbackVerifiesOriginalMixerDespiteGlobalSwitch(_ u
     }
 }
 
-// R1108-03: every mode changes only after the actual custom opener dispatch.
+// R1108-03: every mode changes only after the slot press.
 // Direct, direct-format and recursive-format paths must all guard terminal AXPick.
 @Test(arguments: ["direct", "format", "recursive_format"],
       [PostOpenerDrift.nameReadFailure, .occupiedSlot, .replacementSlot])
@@ -1449,8 +1407,8 @@ private func testPlugin1108PostOpenerDriftRefusesTerminalPick(_ branch: String, 
         mountGainOnLeafPick: true,
         postOpenerDrift: drift
     )
-    let obj = await run425Insert(fixture: fixture, slotOpenActions: [slotPopupOpenCustomAction])
-    #expect(fixture.actions.count(elementID: fixture.slotItemID, action: slotPopupOpenCustomAction) == 1,
+    let obj = await runRealInsert(runtime: fixture.runtime)
+    #expect(fixture.actions.count(elementID: fixture.slotItemID, action: kAXPressAction as String) == 1,
             "the mutation must occur after—not instead of—the popup opener")
     #expect(fixture.actions.calls.filter { $0.action == kAXPickAction as String }.isEmpty,
             "no plug-in or terminal format leaf may be picked after target drift")
@@ -1471,9 +1429,9 @@ func testPlugin1108StablePostOpenerTargetStillPicksAndCertifies(_ branch: String
         includeFormatLeaf: branch != "direct",
         mountGainOnLeafPick: true
     )
-    let obj = await run425Insert(fixture: fixture, slotOpenActions: [slotPopupOpenCustomAction])
+    let obj = await runRealInsert(runtime: fixture.runtime)
     #expect(obj["state"] as? String == "A")
-    #expect(fixture.actions.count(elementID: fixture.slotItemID, action: slotPopupOpenCustomAction) == 1)
+    #expect(fixture.actions.count(elementID: fixture.slotItemID, action: kAXPressAction as String) == 1)
     #expect(fixture.actions.count(elementID: fixture.leafItemID, action: kAXPickAction as String) == 1)
     #expect(fixture.actions.calls.filter { $0.action == kAXPickAction as String }.count == 1)
     let trace = try #require(obj["select_trace"] as? [String: Any])
@@ -1485,7 +1443,7 @@ func testPlugin1108StablePostOpenerTargetStillPicksAndCertifies(_ branch: String
 @Test(arguments: [nil, .nameReadFailure, .occupiedSlot, .replacementSlot] as [PostOpenerDrift?])
 private func testPlugin1108TerminalGuardReportsOnlyItsObservedSlotFacts(_ drift: PostOpenerDrift?) async throws {
     let fixture = makeSlotPopupInsertFixture(mountGainOnLeafPick: true, postOpenerDrift: drift)
-    let obj = await run425Insert(fixture: fixture, slotOpenActions: [slotPopupOpenCustomAction])
+    let obj = await runRealInsert(runtime: fixture.runtime)
     let trace = try #require(obj["select_trace"] as? [String: Any])
     let resolved = try #require(trace["slot_commit_target_resolved"] as? Bool)
     if drift == .nameReadFailure {
@@ -1507,7 +1465,7 @@ private func testPlugin1108TerminalGuardReportsOnlyItsObservedSlotFacts(_ drift:
 
 @Test func testPlugin1107InsertWaitsForSameBindingAfterTransientSelectionRead() async throws {
     let fixture = makeSlotPopupInsertFixture(mountGainOnLeafPick: true, failBindingReadOnceAfterSelection: true)
-    let obj = await run425Insert(fixture: fixture, slotOpenActions: [slotPopupOpenCustomAction])
+    let obj = await runRealInsert(runtime: fixture.runtime)
     #expect(obj["state"] as? String == "A")
     let trace = try #require(obj["select_trace"] as? [String: Any])
     let bindingStable = try #require(trace["target_binding_stable_after_selection"] as? Bool)
@@ -1517,62 +1475,33 @@ private func testPlugin1108TerminalGuardReportsOnlyItsObservedSlotFacts(_ drift:
 
 @Test func testPlugin1107InsertRaisesAcquiredMixerWindowNotAnotherMixer() async throws {
     let fixture = makeSlotPopupInsertFixture(mountGainOnLeafPick: true, includeOtherMixerWindow: true)
-    let obj = await run425Insert(fixture: fixture, slotOpenActions: [slotPopupOpenCustomAction])
+    let obj = await runRealInsert(runtime: fixture.runtime)
     #expect(obj["state"] as? String == "A")
     #expect(fixture.actions.contains(elementID: fixture.ownerWindowID, action: kAXRaiseAction as String))
     #expect(!fixture.actions.contains(elementID: fixture.otherWindowID, action: kAXRaiseAction as String),
             "global discovery of another Mixer must not redirect the acquired slot's foreground window")
 }
 
-@Test func testPlugin425SlotOpenCustomActionFailureProceedsWhenPopupIsObserved() async throws {
+@Test func testPlugin425SlotPressErrorProceedsWhenPopupIsObserved() async throws {
     let fixture = makeSlotPopupInsertFixture(
         slotOpenResult: false, mountGainOnLeafPick: true
     )
-    let obj = await run425Insert(
-        fixture: fixture, slotOpenActions: [slotPopupOpenCustomAction]
-    )
+    let obj = await runRealInsert(runtime: fixture.runtime)
 
     let state = try #require(obj["state"] as? String)
     #expect(state == "A")
-    #expect(fixture.actions.contains(elementID: fixture.slotItemID, action: slotPopupOpenCustomAction))
-    let trace = try #require(obj["select_trace"] as? [String: Any])
-    let fallbackTaken = try #require(trace["slot_popup_open_fallback_taken"] as? Bool)
-    #expect(!fallbackTaken)
-}
-
-@Test func testPlugin425SlotOpenFailsClosedWhenActionEnumerationFails() async throws {
-    let fixture = makeSlotPopupInsertFixture(mountGainOnLeafPick: true)
-    let obj = await AccessibilityChannel.withSlotPopupOpenCustomActionEnumerationResultForTests(
-        .enumerationFailed
-    ) {
-        await AccessibilityChannel.withCoordinateActuationForTests(fixture.coordinateFallbackClick) {
-            await runRealInsert(runtime: fixture.runtime)
-        }
-    }
-
-    let state = try #require(obj["state"] as? String)
-    #expect(state == "C")
-    let stage = try #require(obj["setup_stage"] as? String)
-    #expect(stage == "slot_action_enumeration_failed")
-    #expect(!fixture.actions.touched(elementID: fixture.slotItemID))
-    let trace = try #require(obj["select_trace"] as? [String: Any])
-    let fallbackTaken = try #require(trace["slot_popup_open_fallback_taken"] as? Bool)
-    #expect(!fallbackTaken)
-    let slotOpenAction = try #require(trace["slot_popup_open_action"] as? String)
-    #expect(slotOpenAction == "action_enumeration_failed")
+    #expect(fixture.actions.contains(elementID: fixture.slotItemID, action: kAXPressAction as String))
 }
 
 @Test func testPlugin425SlotOpenSuccessFailsClosedWhenPopupIsNotObserved() async throws {
     let fixture = makeSlotPopupInsertFixture(popupAppearsAfterSlotOpen: false)
-    let obj = await run425Insert(
-        fixture: fixture, slotOpenActions: [slotPopupOpenCustomAction]
-    )
+    let obj = await runRealInsert(runtime: fixture.runtime)
 
     let state = try #require(obj["state"] as? String)
     #expect(state == "C")
     let stage = try #require(obj["setup_stage"] as? String)
     #expect(stage == "slot_popup_menu_not_found")
-    #expect(fixture.actions.contains(elementID: fixture.slotItemID, action: slotPopupOpenCustomAction))
+    #expect(fixture.actions.contains(elementID: fixture.slotItemID, action: kAXPressAction as String))
 }
 
 @Test func testPlugin425AttachedCategoryDiscoveryDoesNotNeedCategoryPick() async throws {
@@ -1580,9 +1509,7 @@ private func testPlugin1108TerminalGuardReportsOnlyItsObservedSlotFacts(_ drift:
         includeCategory: true,
         mountGainOnLeafPick: true
     )
-    let obj = await run425Insert(
-        fixture: fixture, slotOpenActions: [slotPopupOpenCustomAction]
-    )
+    let obj = await runRealInsert(runtime: fixture.runtime)
 
     let state = try #require(obj["state"] as? String)
     #expect(state == "A")
@@ -1601,9 +1528,7 @@ private func testPlugin1108TerminalGuardReportsOnlyItsObservedSlotFacts(_ drift:
         mountGainOnLeafPick: true,
         occupySlotOnWindowRaise: true
     )
-    let obj = await run425Insert(
-        fixture: fixture, slotOpenActions: [slotPopupOpenCustomAction]
-    )
+    let obj = await runRealInsert(runtime: fixture.runtime)
 
     let state = try #require(obj["state"] as? String)
     #expect(state == "C")
@@ -1623,9 +1548,7 @@ private func testPlugin1108TerminalGuardReportsOnlyItsObservedSlotFacts(_ drift:
         includeNonMatchingLeaf: true,
         mountGainOnLeafPick: true
     )
-    let obj = await run425Insert(
-        fixture: fixture, slotOpenActions: [slotPopupOpenCustomAction]
-    )
+    let obj = await runRealInsert(runtime: fixture.runtime)
 
     let state = try #require(obj["state"] as? String)
     #expect(state == "A")
@@ -1643,9 +1566,7 @@ private func testPlugin1108TerminalGuardReportsOnlyItsObservedSlotFacts(_ drift:
         includeNonMatchingLeafFormatMenu: true,
         mountGainOnLeafPick: true
     )
-    let obj = await run425Insert(
-        fixture: fixture, slotOpenActions: [slotPopupOpenCustomAction]
-    )
+    let obj = await runRealInsert(runtime: fixture.runtime)
 
     let state = try #require(obj["state"] as? String)
     #expect(state == "A")
@@ -1665,9 +1586,7 @@ private func testPlugin1108TerminalGuardReportsOnlyItsObservedSlotFacts(_ drift:
         includeFormatNamedCategoryEntry: true,
         mountGainOnLeafPick: true
     )
-    let obj = await run425Insert(
-        fixture: fixture, slotOpenActions: [slotPopupOpenCustomAction]
-    )
+    let obj = await runRealInsert(runtime: fixture.runtime)
 
     let state = try #require(obj["state"] as? String)
     #expect(state == "A")
@@ -1685,9 +1604,7 @@ private func testPlugin1108TerminalGuardReportsOnlyItsObservedSlotFacts(_ drift:
         leafPickResult: false,
         mountGainOnLeafPick: true
     )
-    let obj = await run425Insert(
-        fixture: fixture, slotOpenActions: [slotPopupOpenCustomAction]
-    )
+    let obj = await runRealInsert(runtime: fixture.runtime)
 
     let state = try #require(obj["state"] as? String)
     #expect(state == "A")
@@ -1698,9 +1615,7 @@ private func testPlugin1108TerminalGuardReportsOnlyItsObservedSlotFacts(_ drift:
 
 @Test func testPlugin425LeafPickSuccessWithoutInventoryDiffFailsClosed() async throws {
     let fixture = makeSlotPopupInsertFixture(leafPickResult: true)
-    let obj = await run425Insert(
-        fixture: fixture, slotOpenActions: [slotPopupOpenCustomAction]
-    )
+    let obj = await runRealInsert(runtime: fixture.runtime)
 
     let state = try #require(obj["state"] as? String)
     #expect(state == "C")
@@ -1716,7 +1631,7 @@ private func testPlugin1108TerminalGuardReportsOnlyItsObservedSlotFacts(_ drift:
 // second poll and its editor closed; with no mount, an editor that appears is not this insert's.
 @Test func testPlugin1417LateMountAtTheTargetSlotIsConfirmedAndItsEditorClosed() async throws {
     let fixture = makeSlotPopupInsertFixture(leafPickResult: true, late1417Editor: .mountsLateWithItsEditor)
-    let obj = await run425Insert(fixture: fixture, slotOpenActions: [slotPopupOpenCustomAction])
+    let obj = await runRealInsert(runtime: fixture.runtime)
 
     #expect(try #require(obj["state"] as? String) == "A")
     let trace = try #require(obj["select_trace"] as? [String: Any])
@@ -1751,7 +1666,7 @@ func testIssue862LegacyReadbackStaysWithTheAcquiredMixer(_ change: String) async
             b.setAttribute(app, kAXMainWindowAttribute as String, main)
             b.setAttribute(app, kAXWindowsAttribute as String, [main, b.element(9070)])
             return .selected(.pressed(leaf: "Stereo"))
-        }, rollback: { Issue.record("No global undo after a target change"); return false }, readbackTimeoutMs: 40)
+        }, rollback: { _ in Issue.record("No global undo after a target change"); return .refused("test") }, readbackTimeoutMs: 40)
     let receipt = try #require(sharedJSONObject(result.message))
     #expect(picked.value == 1)
     #expect(fixture.editorClosePresses.value == (change == "replacedStrip" ? 1 : 0))
@@ -1768,7 +1683,7 @@ func testIssue862LegacyReadbackStaysWithTheAcquiredMixer(_ change: String) async
 func testIssue862FailedEarlierGroupCannotShiftTheTarget(_ phase: String, _ route: String) async throws {
     let fault = MutableBox(phase == "preflight"), failures = MutableBox(0)
     let f = makeSlotPopupInsertFixture(missingFirstGroup: fault,
-        failFirstGroupAtBaseline: route == "legacy" && phase == "actuation", failedGroupReads: failures)
+        failFirstGroupAtBaseline: phase == "actuation", failedGroupReads: failures)
     let b = f.builder, slot = b.element(9006), picked = MutableBox(0)
     let first = addOccupiedSlot(b, 9082, name: "Compressor"), last = addOccupiedSlot(b, 9083, name: "Gain")
     // A failed row before the target shifts it. After it, the same failure
@@ -1790,18 +1705,12 @@ func testIssue862FailedEarlierGroupCannotShiftTheTarget(_ phase: String, _ route
                 #expect(!fault.value)
                 fault.value = true
                 return .selected(.pressed(leaf: "Stereo"))
-            }, rollback: { Issue.record("Partial inventory cannot authorize undo"); return false },
+            }, rollback: { _ in Issue.record("Partial inventory cannot authorize undo"); return .refused("test") },
             readbackTimeoutMs: 40)
         receipt = try #require(sharedJSONObject(result.message))
         #expect(picked.value == (phase == "readback" ? 1 : 0))
     } else {
-        receipt = await AccessibilityChannel.withSlotPopupOpenActionNamesForTests([slotPopupOpenCustomAction]) {
-            await AccessibilityChannel.withSlotPopupOpenActionEnumerationHookForTests {
-                if phase == "actuation" { fault.value = true }
-            } operation: {
-                await runRealInsert(runtime: f.runtime, insert: requested)
-            }
-        }
+        receipt = await runRealInsert(runtime: f.runtime, insert: requested)
         let didPick = f.actions.contains(elementID: f.leafItemID, action: kAXPickAction as String)
         if phase == "readback" { #expect(didPick) }
         else { #expect(!didPick) }
@@ -1856,7 +1765,7 @@ func testIssue862AmbiguousStripCannotAuthorizePostInsertCleanup(_ collision: Str
         receipt = try #require(sharedJSONObject(result.message))
         #expect(receipt["state"] as? String == (collision == "unreadable" ? "B" : "A"))
     } else {
-        let result = await run425Insert(fixture: fixture, slotOpenActions: [slotPopupOpenCustomAction])
+        let result = await runRealInsert(runtime: fixture.runtime)
         #expect(fixture.actions.contains(elementID: fixture.leafItemID, action: kAXPickAction as String))
         #expect(result["state"] as? String == (collision == "unreadable" ? "C" : "A"))
         receipt = try #require(result["select_trace"] as? [String: Any])
@@ -1908,7 +1817,7 @@ func testIssue862LegacyCleanupUsesNameFieldAndRecognizesChannelEQAlias(_ hasAlia
 
 @Test func testPlugin1417TimeoutWithoutAMountClosesNoEditorAndReportsIt() async throws {
     let fixture = makeSlotPopupInsertFixture(leafPickResult: true, late1417Editor: .foreignEditorWithoutMount)
-    let obj = await run425Insert(fixture: fixture, slotOpenActions: [slotPopupOpenCustomAction])
+    let obj = await runRealInsert(runtime: fixture.runtime)
 
     #expect(try #require(obj["error"] as? String) == "operation_timeout")
     #expect(fixture.editorClosePresses.value == 0)
@@ -1917,57 +1826,12 @@ func testIssue862LegacyCleanupUsesNameFieldAndRecognizesChannelEQAlias(_ hasAlia
     #expect(try #require(trace["post_insert_new_windows_left_open"] as? Int) == 1)
 }
 
-@Test func testPlugin425SlotOpenFallsBackToCoordinateClickWhenCustomActionIsAbsent() async throws {
-    let fixture = makeSlotPopupInsertFixture(
-        popupInitiallyVisible: false, mountGainOnLeafPick: true
-    )
-    let obj = await AccessibilityChannel.withSlotPopupOpenActionNamesForTests([]) {
-        await AccessibilityChannel.withCoordinateActuationForTests(fixture.coordinateFallbackClick) {
-            await runRealInsert(runtime: fixture.runtime)
-        }
-    }
-
-    let state = try #require(obj["state"] as? String)
-    #expect(state == "A")
-    #expect(!fixture.actions.touched(elementID: fixture.slotItemID))
-    let trace = try #require(obj["select_trace"] as? [String: Any])
-    let fallbackTaken = try #require(trace["slot_popup_open_fallback_taken"] as? Bool)
-    #expect(fallbackTaken)
-    let slotOpenAction = try #require(trace["slot_popup_open_action"] as? String)
-    #expect(slotOpenAction == "coordinate_fallback")
-}
-
-@Test func testPlugin425CoordinateFallbackFailsClosedWhenSlotBecomesOccupiedDuringEnumeration() async throws {
-    let fixture = makeSlotPopupInsertFixture(mountGainOnLeafPick: true)
-    let slotOccupier = fixture.slotOccupier
-    let obj = await AccessibilityChannel.withSlotPopupOpenActionNamesForTests([]) {
-        await AccessibilityChannel.withSlotPopupOpenActionEnumerationHookForTests {
-            slotOccupier.occupy()
-        } operation: {
-            await AccessibilityChannel.withCoordinateActuationForTests(fixture.coordinateFallbackClick) {
-                await runRealInsert(runtime: fixture.runtime)
-            }
-        }
-    }
-
-    let state = try #require(obj["state"] as? String)
-    #expect(state == "C")
-    let stage = try #require(obj["setup_stage"] as? String)
-    #expect(stage == "target_slot_no_longer_empty")
-    let writeAttempted = try #require(obj["write_attempted"] as? Bool)
-    #expect(!writeAttempted)
-    #expect(!fixture.actions.touched(elementID: fixture.slotItemID))
-    #expect(!fixture.actions.touched(elementID: fixture.leafItemID))
-}
-
 @Test func testPlugin425NeverNavigatesAPopupThatWasAlreadyOpen() async throws {
     // A menu left open by a neighbouring slot passes the geometric anchor test — slots sit ~17px
     // apart while the bands are ±96px and ~500px. Only "it appeared after we actuated" separates it
     // from ours, and navigating the wrong one mounts the plug-in on somebody else's slot.
     let fixture = makeSlotPopupInsertFixture(mountGainOnLeafPick: true, leftoverNeighbourMenuVisible: true)
-    let obj = await AccessibilityChannel.withSlotPopupOpenActionNamesForTests([slotPopupOpenCustomAction]) {
-        await runRealInsert(runtime: fixture.runtime)
-    }
+    let obj = await runRealInsert(runtime: fixture.runtime)
     let leftoverID = try #require(fixture.leftoverMenuItemID)
     #expect(!fixture.actions.touched(elementID: leftoverID))
     // and the run still did its real work, so this is not an absence caused by nothing happening
@@ -1980,9 +1844,7 @@ func testIssue862LegacyCleanupUsesNameFieldAndRecognizesChannelEQAlias(_ hasAlia
     // property end-to-end through the real driver, where the pop-up carries a search field: a whole
     // successful insert must not set a single attribute on any pop-up element.
     let fixture = makeSlotPopupInsertFixture(mountGainOnLeafPick: true)
-    let obj = await AccessibilityChannel.withSlotPopupOpenActionNamesForTests([slotPopupOpenCustomAction]) {
-        await runRealInsert(runtime: fixture.runtime)
-    }
+    let obj = await runRealInsert(runtime: fixture.runtime)
     #expect(try #require(obj["state"] as? String) == "A")
     #expect(!fixture.actions.touched(elementID: fixture.searchFieldID))
     // Selection precedes the popup and uses AXSelectedChildren on the acquired track rail.
@@ -2000,12 +1862,10 @@ func testIssue862LegacyCleanupUsesNameFieldAndRecognizesChannelEQAlias(_ hasAlia
     // A "Mono" entry that owns a submenu is a category wearing a format name. It satisfies the
     // format-label check, so only the terminal requirement keeps AXPick off it.
     let fixture = makeSlotPopupInsertFixture(mountGainOnLeafPick: true, includeNonTerminalFormatEntry: true)
-    let obj = await AccessibilityChannel.withSlotPopupOpenActionNamesForTests([slotPopupOpenCustomAction]) {
-        await runRealInsert(runtime: fixture.runtime)
-    }
+    let obj = await runRealInsert(runtime: fixture.runtime)
     // Same reasoning: show the flow reached the pick, so "the category was untouched" is a result
     // rather than a consequence of nothing having happened.
-    #expect(fixture.actions.contains(elementID: fixture.slotItemID, action: slotPopupOpenCustomAction))
+    #expect(fixture.actions.contains(elementID: fixture.slotItemID, action: kAXPressAction as String))
     let entryID = try #require(fixture.nonTerminalFormatEntryID)
     #expect(!fixture.actions.touched(elementID: entryID))
     // No terminal format leaf exists here, so nothing may be picked and no insert may be claimed.
@@ -2018,14 +1878,12 @@ func testIssue862LegacyCleanupUsesNameFieldAndRecognizesChannelEQAlias(_ hasAlia
     // not mean that menu is a channel-format chooser. Entering it and picking whatever sits first
     // would actuate a target nothing identified.
     let fixture = makeSlotPopupInsertFixture(mountGainOnLeafPick: true, includeNonFormatSubmenu: true)
-    let obj = await AccessibilityChannel.withSlotPopupOpenActionNamesForTests([slotPopupOpenCustomAction]) {
-        await runRealInsert(runtime: fixture.runtime)
-    }
+    let obj = await runRealInsert(runtime: fixture.runtime)
     // An absence assertion proves nothing if the flow never got there, so prove it did: the slot was
     // opened and the exact Gain entry — not anything inside the foreign submenu — was picked.
     // The slot really was opened, so the refusals below are results rather than a run that did
     // nothing.
-    #expect(fixture.actions.contains(elementID: fixture.slotItemID, action: slotPopupOpenCustomAction))
+    #expect(fixture.actions.contains(elementID: fixture.slotItemID, action: kAXPressAction as String))
     // Nothing inside the foreign submenu may be actuated...
     for id in fixture.nonFormatSubmenuItemIDs {
         #expect(!fixture.actions.touched(elementID: id))
@@ -2038,40 +1896,10 @@ func testIssue862LegacyCleanupUsesNameFieldAndRecognizesChannelEQAlias(_ hasAlia
     #expect(try #require(obj["state"] as? String) != "A")
 }
 
-@Test func testPlugin425FailsClosedWhenTheSlotElementIsReplacedDuringEnumeration() async throws {
-    // Whether the custom opener is present was read from ONE element. If the AX tree hands back a
-    // different element for the same still-empty slot, that answer was never about the element we
-    // are about to drive — so the attempt must refuse rather than actuate on an unexamined element.
-    let fixture = makeSlotPopupInsertFixture(mountGainOnLeafPick: true)
-    let replacer = fixture.slotReplacer
-    let obj = await AccessibilityChannel.withSlotPopupOpenActionNamesForTests([slotPopupOpenCustomAction]) {
-        await AccessibilityChannel.withSlotPopupOpenActionEnumerationHookForTests {
-            replacer.occupy()
-        } operation: {
-            await runRealInsert(runtime: fixture.runtime)
-        }
-    }
-
-    let state = try #require(obj["state"] as? String)
-    #expect(state == "C")
-    let stage = try #require(obj["setup_stage"] as? String)
-    #expect(stage == "target_slot_element_replaced")
-    let writeAttempted = try #require(obj["write_attempted"] as? Bool)
-    #expect(!writeAttempted)
-    #expect(!fixture.actions.touched(elementID: fixture.slotItemID))
-    #expect(!fixture.actions.touched(elementID: fixture.replacementSlotID))
-}
-
-@Test func testPlugin425CustomSlotOpenFailsClosedWhenSlotBecomesOccupiedDuringEnumeration() async throws {
-    let fixture = makeSlotPopupInsertFixture(mountGainOnLeafPick: true)
-    let slotOccupier = fixture.slotOccupier
-    let obj = await AccessibilityChannel.withSlotPopupOpenActionNamesForTests([slotPopupOpenCustomAction]) {
-        await AccessibilityChannel.withSlotPopupOpenActionEnumerationHookForTests {
-            slotOccupier.occupy()
-        } operation: {
-            await runRealInsert(runtime: fixture.runtime)
-        }
-    }
+@Test func testPlugin425SlotThatFillsRightBeforeThePressIsNotPressed() async throws {
+    // After the inventory and the first slot check, right before the press.
+    let fixture = makeSlotPopupInsertFixture(mountGainOnLeafPick: true, occupySlotAtBaseline: true)
+    let obj = await runRealInsert(runtime: fixture.runtime)
 
     let state = try #require(obj["state"] as? String)
     #expect(state == "C")
@@ -2219,8 +2047,7 @@ private final class AXPressLogBox: @unchecked Sendable {
         straySlot: 0,
         strayName: "Gain",
         runtime: emptyLogicRuntimeForRollbackTests(),
-        maxRetries: 4,
-        undoClick: { clicks.bump(); return "not_ours" }
+        undo: { _ in clicks.bump(); return .refused("not_ours") }
     )
 
     // The properties that protect the user's work: the entry was looked at once, nothing was
@@ -2230,7 +2057,7 @@ private final class AXPressLogBox: @unchecked Sendable {
     // gone and removal confirms on its own; that says nothing about the refusal.
     #expect(clicks.count == 1)
     #expect(!result.attempted)
-    #expect(result.lastClickResult == "not_ours")
+    #expect(result.undo == .refused("not_ours"))
 }
 
 /// The positive twin: when the entry IS ours, the rollback proceeds, so the refusal above is a
@@ -2243,8 +2070,7 @@ private final class AXPressLogBox: @unchecked Sendable {
         straySlot: 0,
         strayName: "Gain",
         runtime: emptyLogicRuntimeForRollbackTests(),
-        maxRetries: 4,
-        undoClick: { clicks.bump(); return "ok" }
+        undo: { _ in clicks.bump(); return .pressed }
     )
 
     #expect(clicks.count >= 1)
@@ -2278,24 +2104,18 @@ private func emptyLogicRuntimeForRollbackTests() -> AXLogicProElements.Runtime {
 @Test func testPlugin475ProjectSwitchedMidInsertIsNotCertified() async throws {
     let fixture = makeSlotPopupInsertFixture(mountGainOnLeafPick: true)
     let reads = AXPressLogBox()
-    // #472 made the slot-open path require the custom action; without this seam the insert bails
-    // before the write and this test would pass for the wrong reason.
-    let result = await AccessibilityChannel.withSlotPopupOpenActionNamesForTests(
-        [slotPopupOpenCustomAction]
-    ) {
-        await AccessibilityChannel.defaultInsertVerified(
-            params: [
-                "track": "0", "insert": "0", "plugin": "Gain",
-                "mode": "duplicate_applyback", "project_expected_path": coordFreeExpectedPath,
-            ],
-            runtime: fixture.runtime,
-            frontDocumentPath: {
-                // The gate's read matches; the post-write re-read finds a different document.
-                reads.bump()
-                return reads.count == 1 ? coordFreeExpectedPath : "/Users/me/Music/Something Else.logicx"
-            }
-        )
-    }
+    let result = await AccessibilityChannel.defaultInsertVerified(
+        params: [
+            "track": "0", "insert": "0", "plugin": "Gain",
+            "mode": "duplicate_applyback", "project_expected_path": coordFreeExpectedPath,
+        ],
+        runtime: fixture.runtime,
+        frontDocumentPath: {
+            // The gate's read matches; the post-write re-read finds a different document.
+            reads.bump()
+            return reads.count == 1 ? coordFreeExpectedPath : "/Users/me/Music/Something Else.logicx"
+        }
+    )
     let obj = try! JSONSerialization.jsonObject(with: result.message.data(using: .utf8)!) as! [String: Any]
 
     #expect(try #require(obj["state"] as? String) == "C")
@@ -2309,11 +2129,7 @@ private func emptyLogicRuntimeForRollbackTests() -> AXLogicProElements.Runtime {
 /// than a path that can never reach State A.
 @Test func testPlugin475UnchangedProjectStillCertifies() async throws {
     let fixture = makeSlotPopupInsertFixture(mountGainOnLeafPick: true)
-    let obj = await AccessibilityChannel.withSlotPopupOpenActionNamesForTests(
-        [slotPopupOpenCustomAction]
-    ) {
-        await runRealInsert(runtime: fixture.runtime)
-    }
+    let obj = await runRealInsert(runtime: fixture.runtime)
     #expect(try #require(obj["state"] as? String) == "A")
 }
 

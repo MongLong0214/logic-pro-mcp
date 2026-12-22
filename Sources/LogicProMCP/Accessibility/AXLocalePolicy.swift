@@ -3532,20 +3532,27 @@ enum AXLocalePolicy {
 
     /// The output slot's description when the strip goes to the main output (#291).
     ///
-    /// Measured en 2026-09-04 and ko-KR the same day: the ko slot was described `Stereo Output` in
-    /// English while its help was Korean. That is not a gap in the reading — Apple's own row leaves
-    /// the value in English for ko and ja and translates it for the other seven, which is exactly
-    /// what this set carries. Matched whole (`.exact`), never as a prefix: `Output` alone is the
-    /// PHYSICAL prefix below, and `Stereo Output` must not classify as one.
+    /// Two of Apple's rows. Logic 13.0 describes the slot with `Stereo Out`: all ten locales read
+    /// on 2026-12-12 (the `mixer-channel_strips` censuses), ko-KR again on 2026-12-23. Logic 12 used
+    /// `Stereo Output`, whose value stays English in ko and ja. Matched whole (`.exact`), never as a
+    /// prefix: `Output` alone is the PHYSICAL prefix below, and neither may classify as one.
     static let stereoOutputLabel = LabelSet(
-        canonical: "Stereo Output",
-        variants: ["Stereo-Ausgabe", "Salida estéreo", "Sortie stéréo", "Uscita stereo", "Saída Estéreo",
-                   "立体声输出", "立體聲輸出"],
+        canonical: "Stereo Out",
+        variants: ["스테레오 출력", "ステレオ出力", "Stereo-Ausgang", "Salida estéreo", "Sortie stéréo",
+                   "Uscita stereo", "Saída Estéreo", "立体声输出", "立體聲輸出", "Stereo Output", "Stereo-Ausgabe"],
         rationale: "Classifies an output slot description as the main stereo output; read-only"
-            + " classifier consumed by the routing graph. Ten locales derived on 2026-09-27 from"
-            + " Apple's row, which keeps English for ko and ja. Checked offline by"
+            + " classifier consumed by the routing graph. Both rows are Apple's, checked offline by"
             + " Scripts/check-labelsets-are-derived.py.",
-        derivedFrom: "logic-canon://strings/Contents%2FFrameworks%2FLogic.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/en/Stereo%20Output#value"
+        derivedFrom: "logic-canon://strings/Contents%2FFrameworks%2FLogic.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/en/Stereo%20Out#value",
+        alsoDerivedFrom: ["logic-canon://strings/Contents%2FFrameworks%2FLogic.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/en/Stereo%20Output#value"]
+    )
+
+    /// The Dim button, which only the Mixer's Master strip has.
+    static let masterStripDimButton = LabelSet(
+        canonical: "dim",
+        variants: ["ディム", "dimmen", "atenuar", "diminuição", "衰减", "變暗"],
+        rationale: "Tells the Master strip from a track named Master; read-only.",
+        derivedFrom: "logic-canon://strings/Contents%2FFrameworks%2FMAMixer.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/en/dim#value"
     )
 
     /// The output slot's description when the strip is routed nowhere (#291).
@@ -3939,7 +3946,6 @@ enum AXLocalePolicy {
     )
 
     static let showMixerMenuPath = MenuPath(bar: viewMenuBar, item: showMixerMenuItem)
-    static let hidePluginWindowsMenuPath = MenuPath(bar: windowMenuBar, item: hideAllPluginWindowsMenuItem)
     static let showStepInputKeyboardMenuPath = MenuPath(
         bar: windowMenuBar,
         item: showStepInputKeyboardMenuItem,
@@ -4412,6 +4418,7 @@ enum AXLocalePolicy {
         regionKindMidi,
         regionKindAudio,
         outputSlotHelpKeyword,
+        masterStripDimButton,
         inputSlotHelpKeyword,
         sendSlotHelpKeyword,
         sendLevelKnobHelpKeyword,

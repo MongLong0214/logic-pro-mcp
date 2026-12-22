@@ -56,8 +56,6 @@ struct Issue1029CGEventKeystrokeTests {
         .init(operation: "view.toggle_score_editor", keyCode: 45, flags: [],
               appleRow: "Show/Hide Score Editor | N",
               killsRestoring: ".cmdOption(35) Option-Command-P = New Session Player SI Track"),
-        .init(operation: "project.close", keyCode: 13, flags: [.maskCommand, .maskAlternate],
-              appleRow: "Close Project | Option-Command-W", killsRestoring: ".cmd(13) Command-W = Close Window"),
         .init(operation: "edit.bounce_in_place", keyCode: 11, flags: .maskControl,
               appleRow: "Bounce Regions/Cells in Place | Control-B",
               killsRestoring: ".cmdOption(11) Option-Command-B = Time Stretch Region Length to Nearest Bar"),

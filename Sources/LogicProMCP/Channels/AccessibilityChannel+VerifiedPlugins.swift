@@ -480,12 +480,11 @@ extension AccessibilityChannel {
     }
 
     /// The actions the menu-click reveal takes outside its AX runtime. Production by default. A
-    /// test injects all four, so the reveal's branches after an actuation (#982) run without
+    /// test injects all three, so the reveal's branches after an actuation (#982) run without
     /// activating, keying or raising the running Logic.
     struct MenuClickActuators: Sendable {
         let activateLogic: @Sendable () -> Bool
         let postKeyEvent: @Sendable (CGKeyCode, CGEventFlags, pid_t) -> Bool
-        let pressEscape: @Sendable () -> Void
         let raiseMixerWindow: @Sendable () -> Bool
         /// The layout switch the reveal key X goes through. `.unswitched` by default, so a test's
         /// actuators never select a real input source.
@@ -494,7 +493,6 @@ extension AccessibilityChannel {
         static let production = Self(
             activateLogic: { ProcessUtils.Runtime.production.activateLogicPro() },
             postKeyEvent: { CGEventChannel.Runtime.production.postKeyEvent($0, $1, $2) },
-            pressEscape: { AXMouseHelper.pressEscape() },
             raiseMixerWindow: { forceMixerWindowFront() },
             keyInputSource: .production
         )
@@ -502,7 +500,7 @@ extension AccessibilityChannel {
         /// Activates nothing and posts no event: for direct constructions in tests.
         static let inert = Self(
             activateLogic: { true }, postKeyEvent: { _, _, _ in false },
-            pressEscape: {}, raiseMixerWindow: { false }
+            raiseMixerWindow: { false }
         )
     }
 
@@ -6056,40 +6054,19 @@ extension AccessibilityChannel {
             return .noPopupObserved
         }
 
-        // An unreadable first count used to end the cleanup here, and a menu the operation had just
-        // opened stayed on screen (#1016 review). The AX cancel needs no count to be aimed: it acts
-        // only on elements AX itself reports as menus. The Escape below is different -- it goes to
-        // whatever has focus -- so it is still never typed unless some reading counted a popup.
+        // The cancel needs no count to be aimed: it acts only on elements AX itself reports as menus.
         let cancelledMenus = cancelVisibleLogicPopupMenusViaAX(runtime: runtime)
-        let afterCancelCount = logicOwnedPopupMenuWindowCount(runtime: runtime)
-        if afterCancelCount == 0 {
+        var remainingPopupCount = logicOwnedPopupMenuWindowCount(runtime: runtime)
+        for _ in 0..<10 where remainingPopupCount != 0 {
+            Thread.sleep(forTimeInterval: 0.05)
+            remainingPopupCount = logicOwnedPopupMenuWindowCount(runtime: runtime)
+        }
+        guard let remainingPopupCount else { return .popupCountUnavailable }
+        if remainingPopupCount == 0 {
             return firstPopupCount != nil || cancelledMenus > 0 ? .dismissed : .noPopupObserved
         }
-        guard let initialPopupCount = firstPopupCount ?? afterCancelCount else {
-            return .popupCountUnavailable
-        }
-        guard pluginOperationIsCurrent() else {
-            return .couldNotDismiss(initialPopupCount: initialPopupCount,
-                remainingPopupCount: afterCancelCount ?? initialPopupCount)
-        }
-        runtime.postPopupMenuEscape()
-
-        for attempt in 0..<3 {
-            guard let remainingPopupCount = logicOwnedPopupMenuWindowCount(runtime: runtime) else {
-                return .popupCountUnavailable
-            }
-            if remainingPopupCount == 0 {
-                return .dismissed
-            }
-            if attempt < 2 {
-                Thread.sleep(forTimeInterval: 0.05)
-            }
-        }
-        guard let remainingPopupCount = logicOwnedPopupMenuWindowCount(runtime: runtime) else {
-            return .popupCountUnavailable
-        }
         return .couldNotDismiss(
-            initialPopupCount: initialPopupCount,
+            initialPopupCount: firstPopupCount ?? remainingPopupCount,
             remainingPopupCount: remainingPopupCount
         )
     }
@@ -6747,12 +6724,9 @@ extension AccessibilityChannel {
         // The channel passes the live read; a direct call (tests) reads nothing, because the
         // live read is an Apple Event to Logic.
         frontDocumentPath: FrontDocumentPathProvider = { nil },
-        insertDriver suppliedDriver: PluginInsertDriver? = nil,
-        rollback: PluginInsertRollback = liveInsertRollback,
-        // The channel passes production; a direct call (tests) gets inert actuators.
-        menuActuators: MenuClickActuators = .inert
+        insertDriver: PluginInsertDriver = liveExactSlotPopupInsert,
+        rollback: PluginInsertRollback = liveInsertRollback
     ) async -> ChannelResult {
-        let insertDriver = suppliedDriver ?? exactSlotPopupInsert(actuators: menuActuators)
         let operation = "logic_plugins.insert_verified"
 
         // Step 1 — schema.
@@ -6950,10 +6924,6 @@ extension AccessibilityChannel {
                     "observed_plugin_id": observedID,
                     "observed_plugin_name": observedName ?? NSNull(),
                     "observed_slot": observedSlot,
-                    "rollback_attempted": rollbackResult.attempted,
-                    "rollback_succeeded": rollbackResult.succeeded,
-                    "rollback_retries": rollbackResult.retries,
-                    "rollback_last_click": rollbackResult.lastClickResult,
                     "select_trace": trace,
                     "what_was_attempted": "insert \(pluginID) at the requested slot \(insert) via the exact slot popup",
                     "what_was_observed": "the exact slot popup flow placed \(pluginID) at slot \(observedSlot), not the requested slot \(insert)",
@@ -6962,8 +6932,9 @@ extension AccessibilityChannel {
                 ]
                 // When automatic rollback cannot confirm removal, the stray plug-in
                 // remains an observed partial effect and this target is terminal.
+                extras.merge(rollbackResult.fields) { $1 }
                 if !rollbackResult.succeeded {
-                    extras["recovery_action"] = "automatic rollback exhausted; removal of the partial effect was not confirmed at slot \(observedSlot); the operation terminated with no further writes to this target"
+                    extras["recovery_action"] = "the one rollback attempt ended; removal of the partial effect was not confirmed at slot \(observedSlot); the operation terminated with no further writes to this target"
                 }
                 return .error(HonestContract.encodeV2StateC(
                     error: .insertLandedAtDifferentSlot,
@@ -7033,25 +7004,21 @@ extension AccessibilityChannel {
         case let .rollbackFailed(slot, observedID, observedName, rollbackResult):
             return .error(HonestContract.encodeV2StateC(
                 error: .rollbackFailed,
-                extras: [
+                extras: rollbackResult.fields.merging([
                     "operation": operation,
                     "target_identity": identity,
                     "observed_plugin_id": observedID ?? NSNull(),
                     "observed_plugin_name": observedName ?? NSNull(),
                     "observed_slot": slot ?? NSNull(),
-                    "rollback_attempted": rollbackResult.attempted,
-                    "rollback_succeeded": rollbackResult.succeeded,
-                    "rollback_retries": rollbackResult.retries,
-                    "rollback_last_click": rollbackResult.lastClickResult,
                     "select_trace": trace,
                     "what_was_attempted": "roll back a stray exact-slot popup insert before continuing",
                     "what_was_observed": "automatic rollback could not confirm removal of the previously observed plugin mutation",
                     "recovery_action": slot.map {
-                        "automatic rollback exhausted at insert slot \($0); removal of the partial effect was not confirmed; the operation terminated with no further writes to this target"
-                    } ?? "automatic rollback exhausted; removal of the partial effect was not confirmed; the operation terminated with no further writes to this target",
+                        "the one rollback attempt ended at insert slot \($0); removal of the partial effect was not confirmed; the operation terminated with no further writes to this target"
+                    } ?? "the one rollback attempt ended; removal of the partial effect was not confirmed; the operation terminated with no further writes to this target",
                     "safe_to_retry": false,
                     "write_attempted": true,
-                ]
+                ]) { $1 }
             ))
 
         case let .postCommitTimeout(strategy):
@@ -7113,35 +7080,16 @@ extension AccessibilityChannel {
 
     // MARK: - insert_verified live drivers
 
-    /// Logic's empty insert slot exposes this custom action verbatim, including
-    /// the metadata lines. It opens the legacy-inclusive plug-in popup even
-    /// though the AX call can report `cannotComplete` after opening it.
-    static let slotPopupOpenCustomAction =
-        "Name:Open plug-in menu with legacy plug-ins\nTarget:0x0\nSelector:(null)"
-
-    /// The custom-action enumeration outcome. Only an explicit successful
-    /// enumeration that omits the action may use the coordinate compatibility
-    /// path; an unreadable enumeration must fail closed before any write.
-    enum SlotPopupOpenCustomActionEnumerationResult: Sendable {
-        case enumeratedAndPresent
-        case enumeratedAndAbsent
-        case enumerationFailed
-    }
-
     /// Production exact-slot popup insert driver. Drives the target insert slot's
     /// own popup menu and returns a structured outcome plus a `select_trace`
     /// diagnostic dict. This is the default path that uses coordinate-free AX
     /// actions; `defaultInsertVerified` is unit-tested against an injected fake.
     ///
     /// Sequence:
-    ///   0. hide any stray plugin windows (a front plugin window from a prior
-    ///      attempt steals the menu — R14 live: AXPress menu nav opened the track
-    ///      instrument window instead of the requested slot popup);
     ///   1. select the target track and verify `AXSelected` readback;
     ///   2. raise the mixer/main window and read the full pre-insert inventory;
-    ///   3. locate the requested filtered insert slot and invoke its discovered
-    ///      custom action to open that slot's popup (coordinate fallback only when
-    ///      the action is absent);
+    ///   3. locate the requested filtered insert slot and press it (AXPress). Whether
+    ///      that opened the popup is read from the menu, never from AX's answer;
     ///   4. prove the popup is anchored to the target slot, then choose the stock
     ///      plugin by exact leaf title from that anchored popup (direct/recursive
     ///      discovery), not by localized category names;
@@ -7155,12 +7103,7 @@ extension AccessibilityChannel {
     ///      `.transientSetupFailure` (insert_setup_failed, retry-able), and an
     ///      unreadable pre-inventory refuses before slot actuation; unreadable post-inventory
     ///      is the retry-able `.readbackUnavailable` after the plugin leaf was chosen.
-    static let liveExactSlotPopupInsert: PluginInsertDriver = exactSlotPopupInsert(actuators: .production)
-
-    /// The live driver with its menu actuators injected: production activates Logic and posts
-    /// keys; a test passes `.inert`, so the real app is never touched (#1906).
-    static func exactSlotPopupInsert(actuators: MenuClickActuators) -> PluginInsertDriver {
-    return { track, insert, pluginID, searchQuery, runtime in
+    static let liveExactSlotPopupInsert: PluginInsertDriver = { track, insert, pluginID, searchQuery, runtime in
         var trace: [String: Any] = [
             "requested_track": track,
             "requested_insert": insert,
@@ -7171,8 +7114,6 @@ extension AccessibilityChannel {
         ]
 
         trace["go_to_position_closed"] = closeGoToPositionDialog(runtime: runtime)
-        trace["plugin_windows_hidden"] = await hideAllPluginWindows(runtime: runtime, actuators: actuators)
-        try? await Task.sleep(for: .milliseconds(150))
 
         let trackSelected = AXLogicProElements.selectTrackViaAX(
             at: track, runtime: runtime, heldHeader: authorizedPluginTrack?.header,
@@ -7192,7 +7133,6 @@ extension AccessibilityChannel {
                 trace
             )
         }
-        try? await Task.sleep(for: .milliseconds(150))
 
         if let target = authorizedPluginTrack {
             let stable = await AXPluginTrackBinding.waitUntilStable(target, runtime: runtime)
@@ -7206,7 +7146,6 @@ extension AccessibilityChannel {
         guard raised else {
             return (.transientSetupFailure(stage: "target_mixer_window_unavailable"), trace)
         }
-        try? await Task.sleep(for: .milliseconds(150))
 
         let preSnapshot = fullStripInventory(track: track, runtime: runtime)
         trace["pre_inventory_readable"] = (preSnapshot != nil)
@@ -7226,14 +7165,13 @@ extension AccessibilityChannel {
         }
         trace["target_slot_found"] = true
 
-        // One element must carry BOTH the authorisation and the actuation. Enumerating the custom
-        // action on one resolution and acting on a later one authorised an element that is not the
-        // element being driven: if the AX tree replaces the still-empty slot in between, the
-        // replacement may expose the action, or have an unreadable action list — the case the
-        // three-state enumeration exists to refuse — and would be actuated anyway.
-        //
-        // So re-resolve as late as possible, prove it is still the empty slot the attempt was
-        // authorised to use, and from here on read and act only through `slot`.
+        // Anything already open belongs to someone else; only a menu that appears after we actuate
+        // can be evidence that WE opened this slot's pop-up.
+        guard let preexistingMenus = visibleSlotPopupMenus(runtime: runtime) else {
+            return (.transientSetupFailure(stage: "popup_snapshot_unreadable"), trace)
+        }
+        trace["slot_popup_preexisting_menus"] = preexistingMenus.count
+        // Resolved last, and from here on read and pressed only through `slot`.
         guard let slot = liveInsertSlot(track: track, insert: insert, runtime: runtime),
               slot.isEmpty else {
             return (.transientSetupFailure(stage: "target_slot_no_longer_empty"), trace)
@@ -7244,74 +7182,29 @@ extension AccessibilityChannel {
             trace["target_slot_frame"] = ["x": position.x, "y": position.y,
                                           "width": size.width, "height": size.height]
         }
-        // Anything already open belongs to someone else; only a menu that appears after we actuate
-        // can be evidence that WE opened this slot's pop-up.
-        guard let preexistingMenus = visibleSlotPopupMenus(runtime: runtime) else {
-            return (.transientSetupFailure(stage: "popup_snapshot_unreadable"), trace)
-        }
-        trace["slot_popup_preexisting_menus"] = preexistingMenus.count
-        let authorisation = slotPopupOpenCustomActionEnumerationResult(on: slot.element, runtime: runtime.ax)
-
-        // Enumeration is a read and takes time, so the slot may be occupied by the time we act.
-        // Re-read it — but require the SAME element, not merely an empty one: a replacement element
-        // was never the subject of `authorisation`, and it may expose the custom action or refuse to
-        // enumerate at all. Occupancy and identity are reported separately so the receipt says which
-        // one refused.
-        guard let fresh = liveInsertSlot(track: track, insert: insert, runtime: runtime) else {
-            return (.transientSetupFailure(stage: "target_slot_no_longer_empty"), trace)
-        }
-        guard fresh.isEmpty else {
-            return (.transientSetupFailure(stage: "target_slot_no_longer_empty"), trace)
-        }
-        guard CFEqual(fresh.element, slot.element) else {
-            return (.transientSetupFailure(stage: "target_slot_element_replaced"), trace)
-        }
-
         guard pluginOperationIsCurrent() else {
             return (.transientSetupFailure(stage: "operation_ended", safeToRetry: false), trace)
         }
-        switch authorisation {
-        case .enumeratedAndPresent:
-            // Live evidence: this can return `cannotComplete` (-25204) even when it opens the popup.
-            // Dispatch it through the same runtime seam as AXPress, and let the observed popup poll
-            // below make the decision.
-            _ = AXHelpers.performAction(slot.element, slotPopupOpenCustomAction, runtime: runtime.ax)
-            trace["slot_popup_open_fallback_taken"] = false
-            trace["slot_popup_open_action"] = "custom_action"
-            trace["slot_popup_open_action_enumeration"] = "present"
-        case .enumeratedAndAbsent:
-            // Compatibility path for builds that do not expose the measured custom action. Recorded
-            // deliberately: a coordinate fallback is never reported as the coordinate-free path.
-            trace["slot_popup_open_fallback_taken"] = true
-            trace["slot_popup_open_action"] = "coordinate_fallback"
-            trace["slot_popup_open_action_enumeration"] = "absent"
-            switch clickElementCenterOutcome(slot.element, runtime: runtime.ax) {
-            case .posted:
-                break
-            case .noTargetPoint:
-                // Nothing was created or posted, so the envelope must not claim a write.
-                return (.transientSetupFailure(stage: "target_slot_click_failed", actuated: false), trace)
-            case .postFailed:
-                return (.transientSetupFailure(stage: "target_slot_click_failed", actuated: true), trace)
-            }
-        case .enumerationFailed:
-            // An AX read failure does not prove that this build lacks the custom action, so it must
-            // not downgrade to the coordinate write path.
-            trace["slot_popup_open_fallback_taken"] = false
-            trace["slot_popup_open_action"] = "action_enumeration_failed"
-            trace["slot_popup_open_action_enumeration"] = "failed"
-            trace["slot_popup_open_setup_stage"] = "slot_action_enumeration_failed"
-            return (.transientSetupFailure(stage: "slot_action_enumeration_failed"), trace)
-        }
-        try? await Task.sleep(for: .milliseconds(250))
+        _ = AXHelpers.performAction(slot.element, kAXPressAction as String, runtime: runtime.ax)
 
         guard let rootMenu = await pollSlotPopupMenu(
             runtime: runtime, timeoutMs: 1_200, excluding: preexistingMenus
         ) else {
-            if pluginOperationIsCurrent() { AXMouseHelper.pressEscape() }
+            // What the press opened, if anything, is not known: count Logic's popups and close them.
+            trace.merge(pluginPopupMenuStateFields(livePluginPopupMenuCleaner(runtime))) { _, new in new }
             return (.transientSetupFailure(stage: "slot_popup_menu_not_found", actuated: true), trace)
         }
         trace["slot_popup_menu_found"] = true
+        // Closes only the menu this attempt opened. AX's answer is recorded, it proves nothing.
+        func cancelOwnMenu() {
+            let canCancel = pluginOperationIsCurrent()
+            trace["slot_popup_cancel_attempted"] = canCancel
+            if canCancel {
+                trace["slot_popup_cancel_returned"] = AXHelpers.performAction(
+                    rootMenu, kAXCancelAction as String, runtime: runtime.ax
+                )
+            }
+        }
         if let position = AXHelpers.getPosition(rootMenu, runtime: runtime.ax),
            let size = AXHelpers.getSize(rootMenu, runtime: runtime.ax) {
             trace["slot_popup_frame"] = ["x": position.x, "y": position.y,
@@ -7323,7 +7216,7 @@ extension AccessibilityChannel {
         )
         trace["slot_popup_anchor_verified"] = anchorVerified
         guard anchorVerified else {
-            if pluginOperationIsCurrent() { AXMouseHelper.pressEscape() }
+            cancelOwnMenu()
             return (.transientSetupFailure(stage: "slot_popup_not_anchored_to_target_slot", actuated: true), trace)
         }
 
@@ -7361,20 +7254,12 @@ extension AccessibilityChannel {
             }
         ) else {
             if commitTargetRefused {
-                // Cancel only the menu this attempt observed after its opener. A target failure
-                // cannot authorize a global Escape or claim the popup is gone from AX's return.
-                let canCancel = pluginOperationIsCurrent()
-                trace["slot_popup_cancel_attempted"] = canCancel
-                if canCancel {
-                    trace["slot_popup_cancel_returned"] = AXHelpers.performAction(
-                        rootMenu, kAXCancelAction as String, runtime: runtime.ax
-                    )
-                }
+                cancelOwnMenu()
                 return (.transientSetupFailure(
                     stage: "target_slot_changed_before_plugin_commit", actuated: true, safeToRetry: false
                 ), trace)
             }
-            if pluginOperationIsCurrent() { AXMouseHelper.pressEscape() }
+            cancelOwnMenu()
             return (.transientSetupFailure(stage: "plugin_exact_leaf_not_found", actuated: true), trace)
         }
         trace["strategies_attempted"] = pluginClick.strategies
@@ -7458,10 +7343,7 @@ extension AccessibilityChannel {
                 track: track, strayPluginID: stray.pluginID, straySlot: stray.slot,
                 strayName: stray.name, runtime: runtime
             )
-            trace["stray_rollback_succeeded"] = rollback.succeeded
-            trace["stray_rollback_attempted"] = rollback.attempted
-            trace["stray_rollback_retries"] = rollback.retries
-            trace["stray_rollback_last_click"] = rollback.lastClickResult
+            for (key, value) in rollback.fields { trace["stray_\(key)"] = value }
             guard rollback.succeeded else {
                 return (
                     .rollbackFailed(
@@ -7496,7 +7378,6 @@ extension AccessibilityChannel {
             )
         }
         return (.mountMismatch(observedName: postInventory[insert]?.name), trace)
-    }
     }
 
     // MARK: - insert_verified live driver helpers
@@ -7551,25 +7432,6 @@ extension AccessibilityChannel {
         return false
     }
 
-    /// Hide every open plug-in window via "Window > Hide All Plug-in Windows" so a
-    /// stray front plugin window (e.g. a track instrument window left open by a
-    /// prior attempt) cannot capture the subsequent Mix-menu click (R14 live root
-    /// cause). Best-effort: returns whether the menu item was clicked.
-    @discardableResult
-    private static func hideAllPluginWindows(
-        runtime: AXLogicProElements.Runtime, actuators: MenuClickActuators
-    ) async -> Bool {
-        let result = await clickTopLevelMenuItemViaAXMenuClick(
-            candidates: [AXLocalePolicy.hidePluginWindowsMenuPath],
-            runtime: runtime,
-            maxEnabledRetries: 1,
-            focusBetweenAttempts: false,
-            actuators: actuators,
-            permittingActuation: pluginOperationIsCurrent
-        )
-        return result.clicked
-    }
-
     private static func clickTopLevelMenuItemViaAXMenuClick(
         candidates: [AXLocalePolicy.MenuPath],
         runtime: AXLogicProElements.Runtime,
@@ -7602,7 +7464,7 @@ extension AccessibilityChannel {
                     runtime: runtime.ax
                 ) else {
                     guard permittingActuation() else { return (itemFound,false,attempt) }
-                    actuators.pressEscape()
+                    _ = AXHelpers.performAction(barItem, kAXCancelAction as String, runtime: runtime.ax)
                     continue
                 }
                 itemFound = true
@@ -7610,14 +7472,14 @@ extension AccessibilityChannel {
                 if let enabled: Bool = AXHelpers.getAttribute(item, kAXEnabledAttribute, runtime: runtime.ax),
                    enabled == false {
                     guard permittingActuation() else { return (itemFound,false,attempt) }
-                    actuators.pressEscape()
+                    _ = AXHelpers.performAction(barItem, kAXCancelAction as String, runtime: runtime.ax)
                     continue
                 }
 
                 // ADR-001 coordinate ban: activate the menu ITEM via AXPress, like
                 // the menu-bar OPEN above — the former element-derived
                 // clickElementCenter rung is removed. AXPress reports success
-                // synchronously; on failure the Escape + retry hygiene below still
+                // synchronously; on failure the cancel + retry hygiene below still
                 // runs, the mixer-reveal consumer falls back to the non-coordinate
                 // cgevent key-7 channel, and the hide-plugin-windows consumer is
                 // explicitly best-effort — so no feature is degraded.
@@ -7626,7 +7488,7 @@ extension AccessibilityChannel {
                     return (true, true, attempt)
                 }
                 guard permittingActuation() else { return (itemFound,false,attempt) }
-                actuators.pressEscape()
+                _ = AXHelpers.performAction(barItem, kAXCancelAction as String, runtime: runtime.ax)
             }
 
             if focusBetweenAttempts {
@@ -7665,82 +7527,6 @@ extension AccessibilityChannel {
         runtime: AXHelpers.Runtime
     ) -> AXUIElement? {
         AXLocalePolicy.findMenuItem(under: menuBarItem, matching: labels, mode: mode, runtime: runtime)
-    }
-
-    /// Outcome of a menu-item probe/click.
-    private enum MenuItemScriptResult: String {
-        case ok
-        case disabled
-        case missing
-        /// The Edit menu offered an Undo entry, but it does not describe our plug-in insert. Nothing
-        /// was pressed: undoing it would revert the user's work.
-        case notOurs = "not_ours"
-    }
-
-    private static func clickEditUndoViaAXMenuClick(
-        runtime: AXLogicProElements.Runtime = .production
-    ) async -> MenuItemScriptResult {
-        _ = ProcessUtils.Runtime.production.activateLogicPro()
-        for candidate in [AXLocalePolicy.editUndoMenuPath] {
-            guard let barItem = menuBarItem(matching: candidate.bar, runtime: runtime) else {
-                continue
-            }
-            if !openMenuBarItem(barItem, runtime: runtime.ax) {
-                continue
-            }
-            try? await Task.sleep(for: .milliseconds(120))
-            guard let item = menuItem(
-                matching: candidate.item,
-                mode: candidate.itemMode,
-                under: barItem,
-                runtime: runtime.ax
-            ) else {
-                AXMouseHelper.pressEscape()
-                continue
-            }
-            // Only undo OUR insert. The template match above finds whatever sits on top of the stack,
-            // and pressing that undoes the user's last action when it is not ours. Measured live:
-            // Logic offers "Undo Insert Plug-in in Channel Strip" for our own write, and entries such
-            // as "Undo selected Channel Strips" for things we must not touch.
-            let offered: String = AXHelpers.getAttribute(
-                item, kAXTitleAttribute, runtime: runtime.ax
-            ) ?? ""
-            guard AXLocalePolicy.undoPluginInsertMenuItem.containsAny(in: offered) else {
-                Log.warn(
-                    "rollback refused: Edit menu offers \(offered.isEmpty ? "an unreadable entry" : "'\(offered)'"), not our plug-in insert",
-                    subsystem: "ax"
-                )
-                AXMouseHelper.pressEscape()
-                return .notOurs
-            }
-            if let enabled: Bool = AXHelpers.getAttribute(
-                item, kAXEnabledAttribute, runtime: runtime.ax
-            ), enabled == false {
-                AXMouseHelper.pressEscape()
-                return .disabled
-            }
-            // ADR-001 coordinate ban: AXPress the Undo menu item (same conversion
-            // as the menu-bar open above); the coordinate-free Cmd+Z fallback in
-            // the caller still covers an AXPress failure, so no feature is degraded.
-            if AXHelpers.performAction(item, kAXPressAction as String, runtime: runtime.ax) {
-                return .ok
-            }
-            AXMouseHelper.pressEscape()
-        }
-        return .missing
-    }
-
-    private static func postCommandZToLogic() -> Bool {
-        guard let pid = ProcessUtils.logicProPID() else { return false }
-        guard let source = CGEventSource(stateID: .hidSystemState),
-              let down = LayoutKeyResolver.keyEvent(source: source, usKeyCode: 0x06, keyDown: true),
-              let up = LayoutKeyResolver.keyEvent(source: source, usKeyCode: 0x06, keyDown: false)
-        else { return false }
-        down.flags = .maskCommand
-        up.flags = .maskCommand
-        down.postToPid(pid)
-        up.postToPid(pid)
-        return true
     }
 
     /// Force the mixer-bearing window to the AX front (`AXMain` + `AXFocused`
@@ -7813,72 +7599,6 @@ extension AccessibilityChannel {
         } while Date() < deadline
         return nil
     }
-
-    /// Enumerates the custom popup opener on this specific slot. Action discovery
-    /// is separate from action execution because the latter can report failure
-    /// after the popup is already open.
-    private static func slotPopupOpenCustomActionEnumerationResult(
-        on element: AXUIElement,
-        runtime: AXHelpers.Runtime
-    ) -> SlotPopupOpenCustomActionEnumerationResult {
-        #if DEBUG
-        if let result = slotPopupOpenCustomActionEnumerationResultForTests {
-            slotPopupOpenActionEnumerationHookForTests?()
-            return result
-        }
-        #endif
-        _ = runtime // action enumeration has no existing runtime hook.
-        var actionNames: CFArray?
-        guard AXUIElementCopyActionNames(element, &actionNames) == .success,
-              let actionNames,
-              let actions = actionNames as? [String] else {
-            return .enumerationFailed
-        }
-        return actions.contains(slotPopupOpenCustomAction)
-            ? .enumeratedAndPresent
-            : .enumeratedAndAbsent
-    }
-
-    #if DEBUG
-    /// Test-only action-enumeration override. The action itself is still
-    /// dispatched through `AXHelpers.performAction` and the shared fake runtime.
-    @TaskLocal static var slotPopupOpenCustomActionEnumerationResultForTests:
-        SlotPopupOpenCustomActionEnumerationResult?
-
-    /// Test-only hook that runs after a deterministic enumeration result and
-    /// before the selected slot-opening write. It models live UI drift in the
-    /// otherwise unobservable AX action-enumeration interval.
-    @TaskLocal static var slotPopupOpenActionEnumerationHookForTests: (@Sendable () -> Void)?
-
-    static func withSlotPopupOpenCustomActionEnumerationResultForTests<Result>(
-        _ result: SlotPopupOpenCustomActionEnumerationResult,
-        operation: () async throws -> Result
-    ) async rethrows -> Result {
-        try await $slotPopupOpenCustomActionEnumerationResultForTests.withValue(
-            result, operation: operation
-        )
-    }
-
-    static func withSlotPopupOpenActionEnumerationHookForTests<Result>(
-        _ hook: @escaping @Sendable () -> Void,
-        operation: () async throws -> Result
-    ) async rethrows -> Result {
-        try await $slotPopupOpenActionEnumerationHookForTests.withValue(hook, operation: operation)
-    }
-
-    /// Retained action-name test seam for present/absent compatibility fixtures.
-    static func withSlotPopupOpenActionNamesForTests<Result>(
-        _ actionNames: [String],
-        operation: () async throws -> Result
-    ) async rethrows -> Result {
-        let result: SlotPopupOpenCustomActionEnumerationResult = actionNames.contains(slotPopupOpenCustomAction)
-            ? .enumeratedAndPresent
-            : .enumeratedAndAbsent
-        return try await withSlotPopupOpenCustomActionEnumerationResultForTests(
-            result, operation: operation
-        )
-    }
-    #endif
 
     /// Every currently visible plug-in pop-up, so a caller can tell a menu that was already there
     /// from one its own actuation opened.
@@ -8248,91 +7968,6 @@ extension AccessibilityChannel {
         return enabled == true
     }
 
-    #if DEBUG
-    /// Test seam for the documented absent-custom-action coordinate fallback. When
-    /// set, the retained coordinate primitives return this value without posting a
-    /// real CGEvent. It is never compiled into release.
-    @TaskLocal static var forceCoordinateActuationForTests: Bool?
-
-    /// A test-only coordinate-click effect. This is invoked only after the
-    /// fallback reaches `clickElementCenter`, so fixtures can model an observable
-    /// consequence of the coordinate click without a real CGEvent.
-    private struct CoordinateActuationTestEffect: @unchecked Sendable {
-        let perform: () -> Bool
-    }
-
-    @TaskLocal private static var coordinateActuationTestEffect: CoordinateActuationTestEffect?
-
-    static func withForceCoordinateActuationForTests<Result>(
-        _ value: Bool,
-        operation: () async throws -> Result
-    ) async rethrows -> Result {
-        try await $forceCoordinateActuationForTests.withValue(value, operation: operation)
-    }
-
-    static func withCoordinateActuationForTests<Result>(
-        _ effect: @escaping () -> Bool,
-        operation: () async throws -> Result
-    ) async rethrows -> Result {
-        try await $coordinateActuationTestEffect.withValue(
-            CoordinateActuationTestEffect(perform: effect), operation: operation
-        )
-    }
-    #endif
-
-    /// Outcome of a coordinate click, distinguishing "we never posted anything" from "we posted and
-    /// the post failed". The Honest Contract must not claim a write for the former.
-    enum CoordinateClickOutcome {
-        case posted
-        case noTargetPoint
-        case postFailed
-    }
-
-    private static func clickElementCenterOutcome(
-        _ element: AXUIElement, runtime: AXHelpers.Runtime
-    ) -> CoordinateClickOutcome {
-        #if DEBUG
-        if let coordinateActuationTestEffect { return coordinateActuationTestEffect.perform() ? .posted : .postFailed }
-        if let forceCoordinateActuationForTests { return forceCoordinateActuationForTests ? .posted : .postFailed }
-        #endif
-        guard let center = elementCenter(element, runtime: runtime) else { return .noTargetPoint }
-        let source = CGEventSource(stateID: .combinedSessionState)
-        guard let down = CGEvent(mouseEventSource: source, mouseType: .leftMouseDown, mouseCursorPosition: center, mouseButton: .left),
-              let up = CGEvent(mouseEventSource: source, mouseType: .leftMouseUp, mouseCursorPosition: center, mouseButton: .left)
-        else { return .postFailed }
-        guard pluginOperationIsCurrent() else { return .noTargetPoint }
-        down.post(tap: .cghidEventTap)
-        up.post(tap: .cghidEventTap)
-        return .posted
-    }
-
-    @discardableResult
-    private static func clickElementCenter(_ element: AXUIElement, runtime: AXHelpers.Runtime) -> Bool {
-        #if DEBUG
-        if let coordinateActuationTestEffect { return coordinateActuationTestEffect.perform() }
-        if let forceCoordinateActuationForTests { return forceCoordinateActuationForTests }
-        #endif
-        guard let center = elementCenter(element, runtime: runtime) else { return false }
-        let source = CGEventSource(stateID: .combinedSessionState)
-        if let down = CGEvent(mouseEventSource: source, mouseType: .leftMouseDown, mouseCursorPosition: center, mouseButton: .left),
-           let up = CGEvent(mouseEventSource: source, mouseType: .leftMouseUp, mouseCursorPosition: center, mouseButton: .left) {
-            down.post(tap: .cghidEventTap)
-            up.post(tap: .cghidEventTap)
-            return true
-        }
-        return false
-    }
-
-    /// Screen centre of an element, or nil when its frame is degenerate (the
-    /// R12 frameless-leaf failure mode: a (0, screen-bottom) / zero-size rect is
-    /// rejected so we never misclick at the screen corner).
-    private static func elementCenter(_ element: AXUIElement, runtime: AXHelpers.Runtime) -> CGPoint? {
-        guard let pos = AXHelpers.getPosition(element, runtime: runtime),
-              let size = AXHelpers.getSize(element, runtime: runtime),
-              size.width > 1, size.height > 1 else { return nil }
-        return CGPoint(x: pos.x + size.width / 2, y: pos.y + size.height / 2)
-    }
-
     /// One readable, occupied insert slot observed during a strip inventory pass:
     /// physical slot index → (canonical plugin id, display name).
     struct InventoryEntry: Sendable {
@@ -8457,12 +8092,10 @@ extension AccessibilityChannel {
 
     /// Close a leftover "위치로 이동" / "Go To Position" floating dialog (a prior
     /// AX side effect) so it cannot steal focus / keep the Mix menu disabled.
-    /// Best-effort via AX + CGEvent only: click Cancel/close if present, otherwise
-    /// Escape. Returns whether a matching dialog was found.
+    /// Best-effort: presses its Cancel or close button. Returns whether a matching dialog was found.
     @discardableResult
     static func closeGoToPositionDialog(
-        runtime: AXLogicProElements.Runtime,
-        escape: @Sendable () -> Void = { AXMouseHelper.pressEscape() }
+        runtime: AXLogicProElements.Runtime
     ) -> Bool {
         guard let app = AXLogicProElements.appRoot(runtime: runtime) else { return false }
         let windows: [AXUIElement] = AXHelpers.getAttribute(
@@ -8491,8 +8124,7 @@ extension AccessibilityChannel {
             // records that there was a choice. Measured on the real dialog there is exactly one
             // (its children are Cancel and OK), so the census returns that one and the behaviour is
             // unchanged — the difference is that the single candidate is now a checked fact rather
-            // than an assumption. A second one falls through to the close-button and Escape paths
-            // below, which is the existing fail-open-to-a-safer-route behaviour, not a new refusal.
+            // than an assumption. A second one falls through to the close button below.
             let cancelCensus = AXLocalePolicy.censusDescendant(
                 of: window,
                 role: kAXButtonRole as String,
@@ -8501,8 +8133,7 @@ extension AccessibilityChannel {
                 runtime: runtime.ax
             )
             if let cancel = cancelCensus.element {
-                // ADR-001 coordinate ban: dismiss via AXPress only (Escape remains
-                // the terminal non-coordinate fallback below).
+                // ADR-001 coordinate ban: dismiss via AXPress only.
                 if AXHelpers.performAction(cancel, kAXPressAction as String, runtime: runtime.ax) {
                     continue
                 }
@@ -8517,41 +8148,23 @@ extension AccessibilityChannel {
             }) {
                 // ADR-001 coordinate ban: AXPress only; no element-derived click.
                 _ = AXHelpers.performAction(close, kAXPressAction as String, runtime: runtime.ax)
-            } else {
-                escape()
             }
         }
         return found
     }
 
-    /// Honest outcome of a verified rollback attempt.
+    /// Outcome of rolling back a stray insert: what was pressed, whether the strip then read without
+    /// the stray, and the plug-ins the strip shows now (nil when it does not read).
     struct RollbackResult: Sendable {
-        let attempted: Bool
+        let undo: PluginInsertUndo
         let succeeded: Bool
-        let retries: Int
-        let lastClickResult: String
-    }
+        let leftOnStrip: [String]?
 
-    /// Live per-attempt undo action: hide plug-in windows (so the undo lands on
-    /// the global Edit menu, not a focused plugin window that would swallow it)
-    /// then click the Edit-menu undo item by localized prefix. Returns the click
-    /// result's raw string ("ok"/"disabled"/"missing").
-    static let liveUndoClick: @Sendable () async -> String = {
-        _ = await hideAllPluginWindows(runtime: .production, actuators: .production)
-        let menuResult = await clickEditUndoViaAXMenuClick()
-        if menuResult == .ok || menuResult == .disabled {
-            return menuResult.rawValue
+        var attempted: Bool { undo == .pressed }
+        var fields: [String: Any] {
+            ["rollback_attempted": attempted, "rollback_succeeded": succeeded, "rollback_undo": undo.label,
+             "left_on_strip": leftOnStrip ?? NSNull()]
         }
-        // A refusal must not fall through to the blind Cmd+Z below: we already read the entry and
-        // it was not ours, so sending the shortcut would undo the user's work anyway and make the
-        // check pointless.
-        if menuResult == .notOurs {
-            return menuResult.rawValue
-        }
-        if postCommandZToLogic() {
-            return "ok"
-        }
-        return menuResult.rawValue
     }
 
     /// Removal-confirmation tristate for a readback snapshot: true (verified
@@ -8579,74 +8192,30 @@ extension AccessibilityChannel {
         return nil  // both unknown → unverifiable
     }
 
-    /// Roll back a stray plugin insert and CONFIRM removal by CONDITION-based
-    /// readback. R16 live: the old click-only undo reported `ok` but the plugin
-    /// persisted. P1-2 safety: this clicks Edit-menu Undo at most ONCE per
-    /// confirmed-still-present state, then condition-polls for the stray to leave
-    /// — it never re-clicks Undo on an ambiguous/mid-settle snapshot (a blind
-    /// retry could undo a PRIOR user action and corrupt real data). A retry's
-    /// next Undo only fires when the stray is still DEFINITIVELY present.
-    ///
-    /// `undoClick` is the injectable per-attempt undo action (hide plug-in windows
-    /// + send Undo), returning "ok"/"disabled"/"missing". Production wires the
-    /// live AX/CGEvent path; tests inject a canned result so the honesty-critical
-    /// removal-confirmation is exercised hermetically.
+    /// Rolls back a stray plug-in insert: one press of Edit > Undo, then the strip is read until the
+    /// stray is gone. Never a second press, which could undo the user's own last action.
     static func verifiedUndoPluginInsert(
         track: Int,
         strayPluginID: String?,
         straySlot: Int?,
         strayName: String? = nil,
         runtime: AXLogicProElements.Runtime,
-        maxRetries: Int = 4,
-        undoClick: @Sendable () async -> String = liveUndoClick
+        undo: @Sendable (AXLogicProElements.Runtime) async -> PluginInsertUndo = undoPluginInsert
     ) async -> RollbackResult {
-        var attempted = false
-        var lastClick = "missing"
-        for attempt in 0..<maxRetries {
-            let clickRaw = await undoClick()
-            lastClick = clickRaw
-            if clickRaw == "ok" { attempted = true }
-
-            // CONDITION-poll for the stray to leave (P1-2): wait until a readable
-            // snapshot CONFIRMS removal, rather than settling on the first readable
-            // (mid-settle) snapshot. Success only on a confirmed-gone snapshot.
-            let poll = await pollStripInventoryUntil(
-                track: track, runtime: runtime, timeoutMs: 1_500
-            ) { inv in
-                strayRemovalConfirmed(
-                    in: inv, strayPluginID: strayPluginID, straySlot: straySlot, strayName: strayName
-                ) == true
-            }
-            if poll.satisfied != nil {
-                return RollbackResult(
-                    attempted: attempted, succeeded: true,
-                    retries: attempt, lastClickResult: lastClick
-                )
-            }
-
-            // Removal not confirmed within the window. Only retry the Undo when the
-            // last readable snapshot shows the stray DEFINITIVELY STILL PRESENT
-            // (confirmed == false). An unverifiable (nil) or unreadable snapshot
-            // must NOT trigger another Undo — a blind retry risks undoing a prior
-            // user action (P1-2 data-safety). Also stop if the menu had nothing to
-            // undo / was missing.
-            let stillDefinitelyPresent = poll.lastReadable.map { inv in
-                strayRemovalConfirmed(
-                    in: inv, strayPluginID: strayPluginID, straySlot: straySlot, strayName: strayName
-                ) == false
-            } ?? false
-            // `not_ours` joins the stop list: the entry on top of the stack is not our insert, and
-            // re-reading the menu cannot change that. Retrying would only keep opening the Edit menu
-            // against the user's stack.
-            if !stillDefinitelyPresent
-                || clickRaw == "disabled" || clickRaw == "missing" || clickRaw == "not_ours" {
-                break
-            }
+        func onStrip(_ inventory: [Int: InventoryEntry]?) -> [String]? {
+            inventory.map { $0.sorted { $0.key < $1.key }.map { $0.value.name ?? "unread" } }
         }
-        return RollbackResult(
-            attempted: attempted, succeeded: false,
-            retries: maxRetries, lastClickResult: lastClick
-        )
+        let pressed = await undo(runtime)
+        guard pressed == .pressed else {
+            return RollbackResult(undo: pressed, succeeded: false,
+                                  leftOnStrip: onStrip(fullStripInventory(track: track, runtime: runtime)))
+        }
+        let poll = await pollStripInventoryUntil(track: track, runtime: runtime, timeoutMs: 1_500) { inv in
+            strayRemovalConfirmed(
+                in: inv, strayPluginID: strayPluginID, straySlot: straySlot, strayName: strayName) == true
+        }
+        return RollbackResult(undo: pressed, succeeded: poll.satisfied != nil,
+                              leftOnStrip: onStrip(poll.satisfied ?? poll.lastReadable))
     }
 
     // MARK: - Helpers

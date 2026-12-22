@@ -822,8 +822,6 @@ OPS = [
     ("track.duplicate", "logic_tracks", "duplicate", {}, None, both(names_operation("track.duplicate", tracks_by(+1)), carries_source_settings), {"tracks", "structure", "sliders", "boxes:*", "regions_selected", "undo_title"}, setup_duplicate),
     ("track.delete", "logic_tracks", "delete", {}, None, names_operation("track.delete", tracks_by(-1)), {"tracks", "structure", "sliders", "boxes:*", "regions_selected", "undo_title"}, setup_selected_track),
     # The project: save, then close. Close is last, since nothing reads after it.
-    ("project.save", "logic_project", "save", {}, None, saved, {"windows", "undo_title"}, setup_mtime, post_mtime),
-    ("project.close", "logic_project", "close", {"confirmed": True, "saving": "no"}, None, project_closed, {"windows", "boxes:*", "tracks", "bar", "structure", "sliders", "regions", "regions_selected", "undo_title"}, setup_close, post_closed),
 ]
 
 

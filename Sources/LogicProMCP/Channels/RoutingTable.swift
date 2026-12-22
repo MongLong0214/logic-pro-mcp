@@ -307,16 +307,14 @@ extension ChannelRouter {
         // create an ambiguous document after this route rejects.
         "project.new":                [.accessibility],
         "project.open":               [.appleScript],
-        // #110: AppleScript-first — the direct `save front document` is the
-        // reliable writer and lets the channel verify the .logicx package was
-        // (re)written on disk (export/bounce prerequisite). KeyCmd/CGEvent
-        // remain as fallbacks (e.g. AppleScript automation denied).
-        "project.save":               [.appleScript, .midiKeyCommands, .cgEvent],
+        // One route: a command addressed to the document with the named path, sent once. A key, a menu
+        // item or an AppleScript "front document" acts on whatever is in front by then.
+        "project.save":               [.accessibility],
         // An AppleScript fallback can create the target bundle and then time
         // out behind Creator Studio's Save AXDialog, turning one operation into
         // a partial write. The exact AX route owns the whole interaction.
         "project.save_as":            [.accessibility],
-        "project.close":              [.appleScript, .cgEvent],
+        "project.close":              [.accessibility],
         "project.get_info":           [.accessibility],
         "project.get_tempo_map":      [.accessibility],
         "project.bounce":             [.accessibility, .midiKeyCommands, .cgEvent],
@@ -325,7 +323,7 @@ extension ChannelRouter {
         "project.bounce_pcm":         [.accessibility],
         "project.is_running":         [],
         "project.launch":             [.appleScript],
-        "project.quit":               [.appleScript],
+        "project.quit":               [.accessibility],
 
         // Views — MIDIKeyCommands primary
         // An explicit final state is AX-only: a blind key fallback cannot express it.

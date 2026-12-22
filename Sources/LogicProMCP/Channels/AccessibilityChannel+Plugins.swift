@@ -68,15 +68,15 @@ extension AccessibilityChannel {
         params: [String: String],
         runtime: AXLogicProElements.Runtime = .production,
         selectPlugin: ((PluginInsertSpec, AXUIElement, String?, AXHelpers.Runtime) async -> MenuSelectionOutcome)? = nil,
-        rollback: () -> Bool = undoLastLogicAction,
+        rollback: (AXLogicProElements.Runtime) async -> PluginInsertUndo = undoPluginInsert,
         readbackTimeoutMs: Int = 2_000,
         beforePress: () -> Void = {}
     ) async -> ChannelResult {
-        guard let trackRaw = params["track"] ?? params["track_index"] ?? params["index"],
-              let track = Int(trackRaw), track >= 0 else {
+        let requestedTrack = (params["track"] ?? params["track_index"] ?? params["index"]).flatMap(Int.init)
+        guard AXMixerStripBinding.current != nil || (requestedTrack ?? -1) >= 0 else {
             return .error(HonestContract.encodeStateC(
                 error: .invalidParams,
-                hint: "insert_plugin requires explicit 'track' (Int >= 0)"
+                hint: "insert_plugin requires explicit 'track' (Int >= 0) or a 'target_ref'"
             ))
         }
         let expectedBus = params["expected_input_bus"].flatMap(Int.init)
@@ -132,11 +132,6 @@ extension AccessibilityChannel {
                 hint: "Cannot locate visible mixer for insert_plugin"
             ))
         }
-        // #290: this operation indexes the strip list by ORDINAL, so it may only do so when that
-        // list was read whole. A child whose role would not read is dropped by the filter and every
-        // later strip moves down one — a request for track 0 then inserts into physical strip 1, and
-        // no readback catches it because the readback reads the same shifted list. Resolve exactly,
-        // or refuse.
         // #982: a Mixer whose children did not read is refused for that reason, not reported as a
         // Mixer too small for the requested track or as no Mixer at all.
         guard let mixer = mixerLookup.mixer,
@@ -145,18 +140,16 @@ extension AccessibilityChannel {
                 error: .elementNotFound,
                 hint: "refusing insert_plugin: the mixer's children did not read, so no strip can be "
                     + "addressed. They are unknown, not absent.",
-                extras: ["track": track, "mixer_children_unread": true, "write_attempted": false]
+                extras: ["track": requestedTrack ?? NSNull(), "mixer_children_unread": true, "write_attempted": false]
             ))
         }
         guard enumeration.unreadableChildren == 0 else {
             return .error(HonestContract.encodeStateC(
                 error: .elementNotFound,
                 hint: "refusing insert_plugin: \(enumeration.unreadableChildren) mixer child(ren) "
-                    + "would not report a role, so the strip at index \(track) cannot be trusted to "
-                    + "be the strip for that track — a dropped child shifts every later ordinal and "
-                    + "no readback can catch the wrong target.",
+                    + "would not report a role, so the strips cannot be told apart.",
                 extras: [
-                    "track": track,
+                    "track": requestedTrack ?? NSNull(),
                     "visible_strips": enumeration.strips.count,
                     "unreadable_mixer_children": enumeration.unreadableChildren,
                     "write_attempted": false,
@@ -164,14 +157,21 @@ extension AccessibilityChannel {
             ))
         }
         let strips = enumeration.strips
-        guard track < strips.count else {
+        var unproved = ""
+        guard let target = AXPluginTrackBinding.requestedStrip(
+            track: requestedTrack ?? -1, mixer: mixer, runtime: runtime, onRefusal: { unproved = $0 }),
+              strips.indices.contains(target.index), CFEqual(strips[target.index], target.strip) else {
             return .error(HonestContract.encodeStateC(
                 error: .elementNotFound,
-                hint: "track index out of range for visible mixer",
-                extras: ["track": track, "visible_strips": strips.count]
+                hint: "refusing insert_plugin: \(AXPluginTrackBinding.unprovedStripHint)",
+                extras: ["track": requestedTrack ?? NSNull(), "strip_unproved_reason": unproved,
+                         "visible_strips": strips.count, "write_attempted": false]
             ))
         }
-        let strip = strips[track]
+        // `track` is what the caller named; `position` is where its strip stands now, for the reads
+        // that compare the whole strip list with the one at the press.
+        let track: Any = requestedTrack ?? NSNull(), position = target.index
+        let strip = target.strip
         guard var slots = verifiedInsertSlots(in: strip, runtime: runtime.ax) else {
             return .error(HonestContract.encodeStateC(
                 error: .elementNotFound,
@@ -266,7 +266,7 @@ extension AccessibilityChannel {
         }
         func currentStrips() -> [AXUIElement]? {
             guard ownsMixer(), let census = AXLogicProElements.stripEnumeration(in: mixer, runtime: runtime.ax),
-                  census.unreadableChildren == 0, census.strips.indices.contains(track) else { return nil }
+                  census.unreadableChildren == 0, census.strips.indices.contains(position) else { return nil }
             return census.strips
         }
         // A send can create a strip between inventory and insertion. Prove the
@@ -281,15 +281,15 @@ extension AccessibilityChannel {
         func receiverIsCurrent() -> Bool {
             guard let expectedBus else { return true }
             guard let current = currentStrips() else { return false }
-            if !CFEqual(current[track], receiver) {
+            if !CFEqual(current[position], receiver) {
                 guard selectionPressed, current.count == strips.count,
-                      current.indices.allSatisfy({ $0 == track || CFEqual(current[$0], strips[$0]) }),
-                      let name = stripNames[track],
-                      AXHelpers.getDescription(current[track], runtime: runtime.ax)?.utf8.elementsEqual(name.utf8) == true
+                      current.indices.allSatisfy({ $0 == position || CFEqual(current[$0], strips[$0]) }),
+                      let name = stripNames[position],
+                      AXHelpers.getDescription(current[position], runtime: runtime.ax)?.utf8.elementsEqual(name.utf8) == true
                 else { return false }
-                receiver = current[track]
+                receiver = current[position]
             }
-            for (index, peer) in current.enumerated() where index != track {
+            for (index, peer) in current.enumerated() where index != position {
                 let input = AXLogicProElements.inputSlotReading(in: peer, runtime: runtime.ax)
                 if input == .unreadable || busNumber(feeding: input) == expectedBus { return false }
             }
@@ -298,7 +298,7 @@ extension AccessibilityChannel {
             return zip(current, final).allSatisfy { CFEqual($0, $1) }
         }
         func stableOrdinal() -> [AXUIElement]? {
-            guard stripNames[track] != nil, let current = currentStrips(),
+            guard stripNames[position] != nil, let current = currentStrips(),
                   current.map({ AXHelpers.getDescription($0, runtime: runtime.ax) }) == stripNames else { return nil }
             return current
         }
@@ -308,8 +308,8 @@ extension AccessibilityChannel {
                 lostReceiver = true
                 return nil
             }
-            guard let current = currentStrips(), expectedBus == nil || CFEqual(current[track], receiver),
-                  let rows = verifiedInsertSlots(in: current[track], runtime: runtime.ax),
+            guard let current = currentStrips(), expectedBus == nil || CFEqual(current[position], receiver),
+                  let rows = verifiedInsertSlots(in: current[position], runtime: runtime.ax),
                   !rows.contains(where: { $0.readStatus == .unclassified }), ownsMixer() else { return nil }
             return rows.map(InsertSlotSnapshot.init)
         }
@@ -320,7 +320,7 @@ extension AccessibilityChannel {
         let preInsertWindows = insertEditorWindowBaseline(runtime: runtime)
         beforePress()
         func currentSlot() -> AXLogicProElements.PluginInsertSlot? {
-            guard let current = currentStrips(), CFEqual(current[track], strip),
+            guard let current = currentStrips(), CFEqual(current[position], strip),
                   let fresh = verifiedInsertSlots(in: strip, runtime: runtime.ax),
                   fresh.map(InsertSlotSnapshot.init) == baseline else { return nil }
             if appendStub == nil { return fresh.indices.contains(slotIndex) ? fresh[slotIndex] : nil }
@@ -347,7 +347,6 @@ extension AccessibilityChannel {
             ))
         }
         _ = AXHelpers.performAction(targetSlot.element, kAXPressAction, runtime: runtime.ax)
-        try? await Task.sleep(for: .milliseconds(250))
         guard ownsMixer(), pluginOperationIsCurrent() else {
             return .error(HonestContract.encodeStateC(
                 error: .elementNotFound, hint: "Lost the Mixer document or operation before plug-in selection",
@@ -355,6 +354,7 @@ extension AccessibilityChannel {
             ))
         }
         func maySelect() -> Bool {
+            guard ownsMixer(), pluginOperationIsCurrent() else { return false }
             guard expectedBus != nil else { return true }
             guard !lostReceiver, receiverIsCurrent(), let slot = currentSlot(),
                   slot.isEmpty, CFEqual(slot.element, targetSlot.element) else {
@@ -426,6 +426,7 @@ extension AccessibilityChannel {
         let observed = afterSnapshot.flatMap { $0.indices.contains(slotIndex) ? $0[slotIndex].name : nil }
         var extras: [String: Any] = [
             "track": track,
+            "mixer_strip_index": position,
             "slot": slotIndex,
             "plugin_name": spec.canonicalName,
             "observed_plugin_name": observed ?? NSNull(),
@@ -435,6 +436,10 @@ extension AccessibilityChannel {
             // request back instead of the choice would hide the entire behaviour this fix adds.
             "menu_leaf_chosen": menuLeafChosen(selection),
         ]
+        // The press did nothing that shows: its menu may still be open.
+        if observed == nil {
+            extras.merge(pluginPopupMenuStateFields(livePluginPopupMenuCleaner(runtime))) { _, new in new }
+        }
         // The whole chain of this strip is read back, with each row's read status: inserting must not
         // have moved, replaced or hidden any plug-in that was already there. An unreadable row is not
         // an empty one, and an unreadable row cannot show it is unchanged.
@@ -461,11 +466,11 @@ extension AccessibilityChannel {
             // strip, so only now may the editor it opened be closed. The editor is matched by the
             // REQUESTED plug-in's full name, never by what a slot read back, and only while this
             // ordinal still names the same strip in an unchanged Mixer strip list.
-            if stableOrdinal() != nil {
+            if let requestedTrack, stableOrdinal() != nil {
                 // #1618 — the call that undoes this insert, only while the ordinal still names the strip.
                 extras["inverse"] = [
                     "tool": "logic_mixer", "command": "remove_plugin",
-                    "params": ["track": track, "slot": slotIndex, "plugin_name": spec.canonicalName,
+                    "params": ["track": requestedTrack, "slot": slotIndex, "plugin_name": spec.canonicalName,
                                "confirmed": true] as [String: Any],
                 ] as [String: Any]
             }
@@ -473,7 +478,7 @@ extension AccessibilityChannel {
             // could identify a sibling. Only editor and focus actions need
             // the extra uniqueness proof.
             func stillOwnsEditor() -> Bool {
-                guard let stripName = editorNames[track],
+                guard let stripName = editorNames[position],
                       let current = stableOrdinal(),
                       zip(current, editorNames).allSatisfy({ strip, original in
                           guard let name = AXPluginInstanceIdentity.stripName(strip, runtime: runtime.ax) else { return false }
@@ -484,14 +489,14 @@ extension AccessibilityChannel {
                               stripName.trimmingCharacters(in: .whitespacesAndNewlines)
                       }).count == 1 else { return false }
                 let canonical = VerifiedPluginCatalog.pluginID(forObservedName: spec.canonicalName)
-                return insertEditorHasUniqueSlot(in: current[track], index: slotIndex, runtime: runtime.ax) { name in
+                return insertEditorHasUniqueSlot(in: current[position], index: slotIndex, runtime: runtime.ax) { name in
                     spec.matches(name) || (canonical != nil && VerifiedPluginCatalog.pluginID(forObservedName: name) == canonical)
                 } && ownsMixer() && pluginOperationIsCurrent()
             }
             if stillOwnsEditor() {
                 extras.merge(closeEditorsOpenedByInsert(
                     since: preInsertWindows, pluginID: spec.canonicalName,
-                    trackName: editorNames[track], observedPluginName: spec.canonicalName,
+                    trackName: editorNames[position], observedPluginName: spec.canonicalName,
                     targetIsCurrent: stillOwnsEditor,
                     runtime: runtime
                 )) { $1 }
@@ -506,46 +511,36 @@ extension AccessibilityChannel {
             return .success(HonestContract.encodeStateA(extras: extras))
         }
         extras["requested_plugin_name"] = spec.canonicalName
-        // #872 — the rollback is CONFIRMED, not assumed, and an undo is posted only when the chain
-        // differs from the pre-insert one in exactly the targeted slot and nowhere else. A global
-        // Cmd+Z cannot tell this insert from another change, so any other difference (an extra
-        // plug-in, a mount elsewhere) or an unreadable row posts nothing and says why. It succeeded
-        // only when the undo reported success AND a complete snapshot equals the pre-insert chain.
-        let undoReason: String? = {
-            switch outcome {
-            case .wrongPluginAtTarget:
-                guard readChain() == afterSnapshot, pluginOperationIsCurrent() else { return "chain_unreadable" }
-                return nil
-            case .unchanged: return "chain_unchanged"
-            case .unexpectedChange: return "unexpected_chain_change"
-            case .unreadable: return "chain_unreadable"
-            case .mounted: return "chain_unchanged"
-            }
-        }()
-        extras["rollback_attempted"] = undoReason == nil
-        if let undoReason {
-            extras["rollback_not_attempted_reason"] = undoReason
-            if undoReason != "chain_unchanged" { extras["chain_change_reason"] = undoReason }
-        } else {
-            let rollbackPosted = rollback()
-            var restored = false
-            var snapshotAfterRollback: [InsertSlotSnapshot]?
+        // One undo, and only when the chain differs from the pre-insert one in exactly the targeted
+        // slot: any other difference is not shown to be this insert's. The chain read afterwards says
+        // whether it worked, and `left_on_strip` what is there now.
+        var undo = PluginInsertUndo.refused("chain_unchanged")
+        switch outcome {
+        case .wrongPluginAtTarget:
+            let unchangedSinceRead = readChain() == afterSnapshot && pluginOperationIsCurrent()
+            undo = unchangedSinceRead ? await rollback(runtime) : .refused("chain_unreadable")
+        case .unchanged, .mounted: break
+        case .unexpectedChange: undo = .refused("unexpected_chain_change")
+        case .unreadable: undo = .refused("chain_unreadable")
+        }
+        switch undo {
+        case .refused(let reason):
+            extras["rollback_attempted"] = false
+            extras["rollback_not_attempted_reason"] = reason
+            if outcome == .unexpectedChange || outcome == .unreadable { extras["chain_change_reason"] = reason }
+        case .pressed:
             let deadline = Date().addingTimeInterval(Double(readbackTimeoutMs) / 1000.0)
+            func restored() -> Bool { afterSnapshot.map { chainRestored(before: baseline, after: $0) } == true }
             repeat {
-                snapshotAfterRollback = readChain()
-                if let snapshotAfterRollback, chainRestored(before: baseline, after: snapshotAfterRollback) {
-                    restored = true
-                    break
-                }
+                afterSnapshot = readChain()
+                if restored() { break }
                 try? await Task.sleep(for: .milliseconds(100))
             } while Date() < deadline
-            extras["rollback_action_posted"] = rollbackPosted
-            extras["rollback_observed_plugin_name"] = snapshotAfterRollback.flatMap {
-                slotIndex < $0.count ? $0[slotIndex].name : nil
-            } ?? NSNull()
+            extras["rollback_attempted"] = true
             extras["rollback_verify_source"] = "ax_plugin_slot"
-            extras["rollback_succeeded"] = rollbackPosted && restored
+            extras["rollback_succeeded"] = restored()
         }
+        extras["left_on_strip"] = afterSnapshot.map { $0.map { $0.name.map { $0 as Any } ?? NSNull() } } ?? NSNull()
         if observed == nil {
             return .success(HonestContract.encodeStateB(
                 reason: .readbackUnavailable,
@@ -612,28 +607,24 @@ extension AccessibilityChannel {
     /// Every audio insert row on one strip with its read status; nil when the strip did not read or
     /// any row could not be classified.
     static func pluginSlotSnapshot(
-        track: Int, runtime: AXLogicProElements.Runtime
+        position: Int, runtime: AXLogicProElements.Runtime
     ) -> [InsertSlotSnapshot]? {
         guard let mixer = AXLogicProElements.getMixerArea(runtime: runtime),
               let strips = AXLogicProElements.mixerChannelStrips(in: mixer, runtime: runtime.ax),
-              track < strips.count,
-              let slots = verifiedInsertSlots(in: strips[track], runtime: runtime.ax),
+              position < strips.count,
+              let slots = verifiedInsertSlots(in: strips[position], runtime: runtime.ax),
               !slots.contains(where: { $0.readStatus == .unclassified })
         else { return nil }
         return slots.map(InsertSlotSnapshot.init)
     }
 
-    /// The live target-stability check of the legacy ordinal model: this ordinal still names a strip
-    /// with the captured name, and no other strip carries that name.
-    /// #1713 — strip names are not unique: a new software-instrument track is named after its
-    /// default patch, so a project that already holds one has two strips named "Deluxe Classic"
-    /// (measured, Logic 13.0 ko). The strip is the target while the whole Mixer strip list reads as
-    /// it did at the press: nothing added, removed or reordered, and the ordinal names the strip. The
-    /// AX element cannot be the proof: the first insert on a strip replaces it (measured, ko).
+    /// Whether the whole Mixer strip list still reads as it did at the press, so that `position` is
+    /// still the pressed strip. The AX element cannot say so: the first insert on a strip replaces it
+    /// (measured, ko).
     static func stripStillTheTarget(
-        track: Int, name: String?, names: [String?], runtime: AXLogicProElements.Runtime
+        position: Int, name: String?, names: [String?], runtime: AXLogicProElements.Runtime
     ) -> Bool {
-        guard let name, track < names.count, names[track] == name,
+        guard let name, position < names.count, names[position] == name,
               let mixer = AXLogicProElements.getMixerArea(runtime: runtime),
               let strips = AXLogicProElements.mixerChannelStrips(in: mixer, runtime: runtime.ax)
         else { return false }
@@ -700,7 +691,7 @@ extension AccessibilityChannel {
         case .rootMenuNotFound:
             return "the plug-in menu never opened: the slot was pressed and no menu carrying the "
                 + "audio plug-in library was found"
-        case .noPathWalked:
+        case .noPathWalked(let attempts):
             let offered = menuLeafOffered(outcome)
             if !offered.isEmpty {
                 return "\(spec.canonicalName) was found, but this strip offers "
@@ -708,6 +699,9 @@ extension AccessibilityChannel {
                     + "the CHANNEL CONFIGURATION, which belongs to the strip and not to the request. "
                     + "Name one with 'configuration' to choose; this operation will not pick a "
                     + "channel layout on your behalf"
+            }
+            if case .pressRefused = attempts.last {
+                return "the insert target changed while its menu was open; nothing was pressed in the menu"
             }
             return "no configured menu path matched: none of "
                 + spec.menuPaths.map { $0.joined(separator: " > ") }.joined(separator: " | ")
@@ -736,7 +730,7 @@ extension AccessibilityChannel {
         runtime: AXHelpers.Runtime,
         beforeSelection: () -> Bool
     ) async -> MenuSelectionOutcome {
-        guard let rootMenu = findAudioPluginRootMenu(in: app, runtime: runtime) else {
+        guard let rootMenu = await pollMenu({ findAudioPluginRootMenu(in: app, runtime: runtime) }) else {
             return .rootMenuNotFound
         }
         var attempts: [MenuPathOutcome] = []
@@ -746,6 +740,8 @@ extension AccessibilityChannel {
             )
             attempts.append(outcome)
             if case .pressed = outcome { return .selected(outcome) }
+            // The target changed: another path would press into the same changed target.
+            if case .pressRefused = outcome { break }
         }
         return .noPathWalked(attempts)
     }
@@ -763,7 +759,19 @@ extension AccessibilityChannel {
         case submenuNeverAppeared(String)
         /// The leaf menu was reached and read; `offered` is what it actually contained.
         case leafMissing(wanted: String, offered: [String])
+        /// The target changed before the press; nothing was pressed.
         case pressRefused(leaf: String)
+    }
+
+    /// Reads until the menu is there; an opening menu takes a moment to reach the AX tree.
+    static func pollMenu(_ read: () -> AXUIElement?) async -> AXUIElement? {
+        let deadline = Date().addingTimeInterval(1.5)
+        var menu = read()
+        while menu == nil, Date() < deadline {
+            try? await Task.sleep(for: .milliseconds(50))
+            menu = read()
+        }
+        return menu
     }
 
     /// The item to press in a leaf menu, given what the caller preferred.
@@ -818,13 +826,8 @@ extension AccessibilityChannel {
             guard let item = menuItem(named: segment, in: menu, runtime: runtime) else {
                 return .segmentMissing(segment)
             }
-            if AXHelpers.getChildren(item, runtime: runtime).first(where: {
-                (AXHelpers.getRole($0, runtime: runtime) ?? "") == (kAXMenuRole as String)
-            }) == nil {
-                guard beforeSelection(), pluginOperationIsCurrent() else { return .pressRefused(leaf: segment) }
-                _ = AXHelpers.performAction(item, kAXPressAction, runtime: runtime)
-                try? await Task.sleep(for: .milliseconds(200))
-            }
+            // The whole tree is in AX once the root is open, so a category is read and never pressed:
+            // an entry without a submenu is a plug-in, and pressing it would insert it.
             guard let submenu = AXHelpers.getChildren(item, runtime: runtime).first(where: {
                 (AXHelpers.getRole($0, runtime: runtime) ?? "") == (kAXMenuRole as String)
             }) else {
@@ -840,9 +843,10 @@ extension AccessibilityChannel {
               let leaf = menuItem(named: wanted, in: menu, runtime: runtime) else {
             return .leafMissing(wanted: preferred, offered: offered)
         }
-        return beforeSelection() && pluginOperationIsCurrent() && AXHelpers.performAction(leaf, kAXPressAction, runtime: runtime)
-            ? .pressed(leaf: wanted)
-            : .pressRefused(leaf: wanted)
+        guard beforeSelection(), pluginOperationIsCurrent() else { return .pressRefused(leaf: wanted) }
+        // AX can answer an error to a press Logic carried out. The strip says what happened.
+        _ = AXHelpers.performAction(leaf, kAXPressAction, runtime: runtime)
+        return .pressed(leaf: wanted)
     }
 
     static func menuItem(
@@ -902,17 +906,46 @@ extension AccessibilityChannel {
         return nil
     }
 
-    private static func undoLastLogicAction() -> Bool {
-        let source = CGEventSource(stateID: .hidSystemState)
-        guard let down = LayoutKeyResolver.keyEvent(source: source, usKeyCode: 6, keyDown: true),
-              let up = LayoutKeyResolver.keyEvent(source: source, usKeyCode: 6, keyDown: false) else {
-            return false
-        }
-        down.flags = .maskCommand
-        up.flags = .maskCommand
-        down.post(tap: .cghidEventTap)
-        up.post(tap: .cghidEventTap)
-        return true
+    /// What became of the one undo a wrong insert is allowed.
+    enum PluginInsertUndo: Equatable, Sendable {
+        /// The entry was pressed once. Only the insert chain read afterwards says whether it worked.
+        case pressed
+        /// Nothing was pressed, and why.
+        case refused(String)
+
+        var label: String { if case .refused(let reason) = self { reason } else { "pressed" } }
     }
 
+    /// Presses Edit > Undo once, when the opened menu shows a plug-in insert on top of the undo
+    /// stack. Anything else there is the user's. Read only while the menu is open: the title of a
+    /// closed menu can name an older action (LB-79).
+    static func undoPluginInsert(runtime: AXLogicProElements.Runtime) async -> PluginInsertUndo {
+        let path = AXLocalePolicy.editUndoMenuPath, ax = runtime.ax
+        guard let menuBar = AXLogicProElements.getMenuBar(runtime: runtime),
+              let edit = AXLocalePolicy.findMenuBarItem(in: menuBar, matching: path.bar, runtime: ax) else {
+            return .refused("edit_menu_unreadable")
+        }
+        func isOpen() -> Bool { AXHelpers.getAttribute(edit, kAXSelectedAttribute as String, runtime: ax) as Bool? == true }
+        func insertEntry() -> AXUIElement? {
+            guard isOpen(),
+                  let item = AXLocalePolicy.findMenuItem(under: edit, matching: path.item, mode: path.itemMode, runtime: ax),
+                  let title = AXHelpers.getTitle(item, runtime: ax),
+                  AXLocalePolicy.undoPluginInsertMenuItem.containsAny(in: title),
+                  AXHelpers.getAttribute(item, kAXEnabledAttribute, runtime: ax) as Bool? == true else { return nil }
+            return item
+        }
+        if !isOpen() { _ = AXHelpers.performAction(edit, kAXPressAction, runtime: ax) }
+        let deadline = Date().addingTimeInterval(1)
+        var entry = insertEntry()
+        while entry == nil, Date() < deadline {
+            try? await Task.sleep(for: .milliseconds(50))
+            entry = insertEntry()
+        }
+        guard let entry else {
+            if isOpen() { _ = AXHelpers.performAction(edit, kAXCancelAction as String, runtime: ax) }
+            return .refused("undo_entry_is_not_a_plugin_insert")
+        }
+        _ = AXHelpers.performAction(entry, kAXPressAction, runtime: ax)
+        return .pressed
+    }
 }

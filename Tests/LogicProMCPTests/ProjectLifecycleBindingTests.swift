@@ -1,0 +1,367 @@
+import ApplicationServices
+import Foundation
+@testable import LogicProMCP
+import Testing
+
+/// A Logic with open projects, as measured on 13.0: each window publishes its own `AXDocument`, a command
+/// goes to the document it names whichever is in front, and quitting closes unchanged projects and then
+/// asks about the first changed one.
+final class ProjectLogicModel: @unchecked Sendable {
+    struct Project { let path: String; var unsaved: Bool; var pathReads = true; var windows = 1; var provisional = false }
+
+    private(set) var projects: [Project]
+    var front: Int
+    /// Runs once, after the product's last read and before Logic takes the command or the quit.
+    var beforeCommand: ((ProjectLogicModel) -> Void)?
+    /// Runs once, right before Logic takes a close, after every other event of the same script.
+    var beforeClose: ((ProjectLogicModel) -> Void)?
+    /// Logic answers too late; by default it has done what was asked.
+    var answerTimesOut = false
+    var commandDoesNothing = false
+    var windowsFailAfterCommand = false
+    var pid: pid_t? = 4242
+    private(set) var saved: [String] = [], closed: [String] = [], discarded: [String] = [], deleted: [String] = []
+    private(set) var commands = 0, quits = 0
+    private(set) var prompt = false
+    private var written: [String: Date] = [:]
+    private var clock = 1_000.0
+    private let builder = FakeAXRuntimeBuilder()
+    private let app: AXUIElement
+
+    init(_ projects: [Project], front: Int = 0) {
+        self.projects = projects
+        self.front = front
+        app = builder.element(1)
+        builder.setAttribute(builder.element(300), kAXSubroleAttribute as String, kAXDialogSubrole as String)
+    }
+
+    var open: [Int] { projects.indices.filter { !closed.contains(projects[$0].path) } }
+
+    func save(_ index: Int) {
+        saved.append(projects[index].path)
+        projects[index].unsaved = false
+        clock += 1
+        written[projects[index].path] = Date(timeIntervalSince1970: clock)
+    }
+
+    func close(_ index: Int, saving: Bool) {
+        if projects[index].unsaved { if saving { save(index) } else { discarded.append(projects[index].path) } }
+        closed.append(projects[index].path)
+        if projects[index].provisional { deleted.append(projects[index].path) }
+        if front == index { front = open.first ?? 0 }
+    }
+
+    func change(_ index: Int) { projects[index].unsaved = true }
+    func add(_ project: Project) { projects.append(project); front = projects.count - 1 }
+    func modificationDate(_ path: String) -> Date? { deleted.contains(path) ? nil : written[path] ?? Date(timeIntervalSince1970: 1_000) }
+    func isProvisional(_ path: String) -> Bool { projects.contains { $0.path == path && $0.provisional } }
+
+    func takeCommand() {
+        beforeCommand?(self)
+        beforeCommand = nil
+    }
+
+    func requestQuit() {
+        takeCommand()
+        quits += 1
+        for index in open where !projects[index].unsaved { close(index, saving: false) }
+        if open.isEmpty { pid = nil } else { prompt = true }
+    }
+
+    /// Logic's answer to a script that addresses documents by path.
+    func answer(_ source: String) -> ChannelResult {
+        takeCommand()
+        commands += 1
+        for line in source.split(separator: "\n").map({ $0.trimmingCharacters(in: .whitespaces) }) {
+            guard let specifier = line.range(of: "(first document whose path is \""),
+                  let end = line.range(of: "\")", options: .backwards) else { continue }
+            let path = String(line[specifier.upperBound..<end.lowerBound])
+                .replacingOccurrences(of: "\\\"", with: "\"").replacingOccurrences(of: "\\\\", with: "\\")
+            guard let index = open.first(where: { projects[$0].path == path }) else {
+                return .error("AppleScript error: 1:9: execution error: document 1 whose path = \"\(path)\". (-1719)")
+            }
+            if line.hasPrefix("close ") {
+                beforeClose?(self)
+                beforeClose = nil
+            }
+            if line.hasPrefix("if modified of") {
+                if projects[index].unsaved { return .success("{\"result\":\"unsaved changes\"}") }
+            } else if commandDoesNothing {
+                continue
+            } else if line.hasPrefix("save ") {
+                save(index)
+            } else if line.hasSuffix("saving ask"), projects[index].unsaved {
+                prompt = true
+                return .error("AppleScript error: timedOut")
+            } else if line.hasPrefix("close ") {
+                close(index, saving: line.hasSuffix("saving yes"))
+            }
+        }
+        return answerTimesOut ? .error("AppleScript error: timedOut") : .success("{\"result\":\"\"}")
+    }
+
+    var runtime: AXLogicProElements.Runtime {
+        let base = builder.makeLogicRuntime(
+            appElement: app,
+            attributeValueResultHandler: { [self] element, attribute in read(element, attribute) },
+            setAttributeHandler: nil,
+            performActionHandler: { _, _ in false }
+        )
+        return AXLogicProElements.Runtime(
+            logicProPID: { [self] in pid }, ax: base.ax, executeAppleScript: { [self] in answer($0) })
+    }
+
+    private func read(_ element: AXUIElement, _ attribute: String) -> Result<AnyObject?, AXHelpers.AXStatusError>? {
+        let failed = Result<AnyObject?, AXHelpers.AXStatusError>.failure(.init(raw: AXError.cannotComplete.rawValue))
+        if CFEqual(element, app), attribute == kAXWindowsAttribute as String {
+            if windowsFailAfterCommand, commands > 0 { return failed }
+            if !open.isEmpty { builder.setAttribute(app, kAXMainWindowAttribute as String, builder.element(100 + 10 * front)) }
+            var windows = prompt ? [builder.element(300)] : []
+            for index in open {
+                for window in 0..<projects[index].windows {
+                    // Only the first window shows the edited mark.
+                    let element = builder.element(100 + 10 * index + window), button = builder.element(500 + 10 * index + window)
+                    builder.setAttribute(element, kAXCloseButtonAttribute as String, button)
+                    builder.setAttribute(button, kAXEditedAttribute as String, window == 0 && projects[index].unsaved)
+                    windows.append(element)
+                }
+            }
+            return .success(windows as NSArray)
+        }
+        guard attribute == kAXDocumentAttribute as String else { return nil }
+        for index in projects.indices {
+            for window in 0..<projects[index].windows where CFEqual(element, builder.element(100 + 10 * index + window)) {
+                guard projects[index].pathReads else { return failed }
+                return .success(URL(fileURLWithPath: projects[index].path, isDirectory: true).absoluteString as NSString)
+            }
+        }
+        return nil
+    }
+
+    /// Runs one operation the way the router does, on every route the table gives it.
+    func run(_ operation: String, path: String? = nil, saving: String? = nil) async -> [String: Any] {
+        let router = ChannelRouter()
+        for id in [ChannelID.accessibility, .appleScript, .midiKeyCommands, .cgEvent] {
+            await router.register(ProjectLogicModelChannel(id: id, logic: self))
+        }
+        var params: [String: String] = [:]
+        params["path"] = path; params["saving"] = saving
+        let result = await router.route(operation: operation, params: params)
+        return ((try? JSONSerialization.jsonObject(with: Data(result.message.utf8))) as? [String: Any]) ?? ["text": result.message]
+    }
+}
+
+private let songA = "/Volumes/lpm/a/Same.logicx", songB = "/Volumes/lpm/b/Same.logicx"
+
+@Suite("save, close and quit act on the project the caller means, once")
+struct ProjectLifecycleBindingTests {
+    @Test("a project behind another one of the same name is served, the one in front is left alone",
+          arguments: ["project.save", "project.close"])
+    func otherProjectInFront(operation: String) async {
+        let logic = ProjectLogicModel([.init(path: songA, unsaved: true), .init(path: songB, unsaved: true)], front: 1)
+        let result = await logic.run(operation, path: songA, saving: "yes")
+        #expect(logic.saved == [songA] && logic.discarded.isEmpty)
+        #expect(logic.closed == (operation == "project.close" ? [songA] : []))
+        #expect(result["state"] as? String == "A")
+        #expect(result["document_path"] as? String == songA)
+    }
+
+    @Test("another project comes to the front after the last read", arguments: ["project.save", "project.close"])
+    func frontChangesBeforeCommand(operation: String) async {
+        let logic = ProjectLogicModel([.init(path: songA, unsaved: true), .init(path: songB, unsaved: true)])
+        logic.beforeCommand = { $0.front = 1 }
+        let result = await logic.run(operation, path: songA, saving: "yes")
+        #expect(logic.saved == [songA] && logic.discarded.isEmpty)
+        #expect(logic.closed == (operation == "project.close" ? [songA] : []))
+        #expect(result["state"] as? String == "A")
+    }
+
+    @Test("an answer that timed out counts as sent: the result is read, nothing is sent again")
+    func timedOutAnswerIsNotRepeated() async {
+        let close = ProjectLogicModel([.init(path: songA, unsaved: false), .init(path: songB, unsaved: false)])
+        close.answerTimesOut = true
+        let closed = await close.run("project.close", path: songA, saving: "no")
+        #expect(close.closed == [songA])
+        #expect(closed["state"] as? String == "A")
+
+        let save = ProjectLogicModel([.init(path: songA, unsaved: true)])
+        save.answerTimesOut = true
+        let saved = await save.run("project.save", path: songA)
+        #expect(save.saved == [songA])
+        #expect(saved["state"] as? String == "A")
+    }
+
+    @Test("a command without a visible effect is unknown and sent once", arguments: ["project.save", "project.close"])
+    func noEffect(operation: String) async throws {
+        let logic = ProjectLogicModel([.init(path: songA, unsaved: true)])
+        logic.commandDoesNothing = true
+        logic.answerTimesOut = true
+        let result = await logic.run(operation, path: songA, saving: "no")
+        #expect(logic.commands == 1)
+        #expect(result["state"] as? String == "B")
+        let safeToRetry = try #require(result["safe_to_retry"] as? Bool)
+        #expect(!safeToRetry)
+    }
+
+    @Test("a result that cannot be read is unknown and nothing is sent again", arguments: ["project.save", "project.close"])
+    func unreadableResult(operation: String) async throws {
+        let logic = ProjectLogicModel([.init(path: songA, unsaved: false), .init(path: songB, unsaved: false)])
+        logic.windowsFailAfterCommand = true
+        let result = await logic.run(operation, path: songA, saving: "no")
+        #expect(logic.commands == 1 && logic.saved.count + logic.closed.count == 1)
+        #expect(result["state"] as? String == "B")
+        let safeToRetry = try #require(result["safe_to_retry"] as? Bool)
+        #expect(!safeToRetry)
+    }
+
+    @Test("the caller's spelling of a path finds the project, and Logic gets its own",
+          arguments: ["가나 é 'q", "b \"q\" c\\d", "back\\", "x (-1719)"])
+    func pathSpelling(folder: String) async throws {
+        let root = URL(fileURLWithPath: "/private/tmp/lpm-\(UUID().uuidString)")
+        let own = root.path + "/real/\(folder)/노래 é.logicx"
+        try FileManager.default.createDirectory(atPath: own, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        try FileManager.default.createSymbolicLink(at: root.appendingPathComponent("link"), withDestinationURL: root.appendingPathComponent("real"))
+        let spellings = [own.precomposedStringWithCanonicalMapping, own.decomposedStringWithCanonicalMapping,
+                         String(own.dropFirst("/private".count)), own.replacingOccurrences(of: "/real/", with: "/link/")]
+        for given in spellings {
+            let logic = ProjectLogicModel([.init(path: own, unsaved: true), .init(path: songB, unsaved: true)], front: 1)
+            let saved = await logic.run("project.save", path: given)
+            #expect(logic.saved == [own] && saved["state"] as? String == "A")
+            let closed = await logic.run("project.close", path: given, saving: "no")
+            #expect(logic.closed == [own] && closed["state"] as? String == "A")
+        }
+    }
+
+    @Test("a project that is not open is refused with nothing sent", arguments: ["project.save", "project.close"])
+    func notOpen(operation: String) async {
+        let logic = ProjectLogicModel([.init(path: songB, unsaved: true)])
+        let result = await logic.run(operation, path: songA, saving: "no")
+        #expect(logic.commands == 0 && logic.saved.isEmpty && logic.closed.isEmpty)
+        #expect(result["state"] as? String == "C")
+        #expect(result["front_project"] as? String == songB)
+    }
+
+    @Test("a project that closes before the command arrives is refused", arguments: ["project.save", "project.close"])
+    func closesBeforeCommand(operation: String) async {
+        let logic = ProjectLogicModel([.init(path: songA, unsaved: false), .init(path: songB, unsaved: true)])
+        logic.beforeCommand = { $0.close(0, saving: false) }
+        let result = await logic.run(operation, path: songA, saving: "no")
+        #expect(logic.saved.isEmpty && logic.closed == [songA])
+        #expect(result["state"] as? String == "C")
+    }
+
+    @Test("a path that does not read is refused", arguments: ["project.save", "project.close"])
+    func unreadablePath(operation: String) async {
+        let logic = ProjectLogicModel([.init(path: songA, unsaved: true, pathReads: false)])
+        let result = await logic.run(operation, path: songA, saving: "no")
+        #expect(logic.saved.isEmpty && logic.closed.isEmpty && logic.discarded.isEmpty)
+        #expect(result["state"] as? String == "C")
+    }
+
+    @Test("no project named and none opened or read by this session")
+    func noProjectMeant() async {
+        let logic = ProjectLogicModel([.init(path: songA, unsaved: true)])
+        let result = await logic.run("project.close", saving: "no")
+        #expect(logic.closed.isEmpty)
+        #expect(result["error"] as? String == "project_path_required")
+        #expect(result["front_project"] as? String == songA)
+    }
+
+    @Test("unsaved changes need an explicit saving value, whichever window shows them")
+    func savingIsExplicit() async throws {
+        let logic = ProjectLogicModel([.init(path: songA, unsaved: true, windows: 2)])
+        let refused = await logic.run("project.close", path: songA)
+        #expect(refused["state"] as? String == "C")
+        #expect(logic.commands == 0 && logic.closed.isEmpty)
+
+        let kept = await logic.run("project.close", path: songA, saving: "yes")
+        #expect(logic.saved == [songA] && logic.closed == [songA])
+        #expect(kept["state"] as? String == "A")
+        let written = try #require(kept["saved"] as? Bool)
+        #expect(written)
+
+        let dropped = ProjectLogicModel([.init(path: songA, unsaved: true)])
+        _ = await dropped.run("project.close", path: songA, saving: "no")
+        #expect(dropped.saved.isEmpty && dropped.discarded == [songA])
+    }
+
+    @Test("a project that changes after the last read is not closed without a saving value")
+    func changesBeforeClose() async throws {
+        let logic = ProjectLogicModel([.init(path: songA, unsaved: false)])
+        logic.beforeClose = { $0.change(0) }
+        let result = await logic.run("project.close", path: songA)
+        #expect(logic.saved.isEmpty && logic.closed.isEmpty && logic.discarded.isEmpty)
+        #expect(logic.commands == 1 && logic.prompt)
+        #expect(result["state"] as? String == "B")
+        let dialogOpen = try #require(result["dialog_open"] as? Bool)
+        #expect(dialogOpen)
+        let safeToRetry = try #require(result["safe_to_retry"] as? Bool)
+        #expect(!safeToRetry)
+
+        let unchanged = ProjectLogicModel([.init(path: songA, unsaved: false), .init(path: songB, unsaved: true)], front: 1)
+        let closed = await unchanged.run("project.close", path: songA)
+        #expect(unchanged.closed == [songA] && closed["state"] as? String == "A")
+    }
+
+    @Test("a project never saved under a name is not lost: Logic deletes its file on closing", arguments: [true, false])
+    func provisionalProject(unsaved: Bool) async throws {
+        let logic = ProjectLogicModel([.init(path: songA, unsaved: unsaved, provisional: true)])
+        for (operation, saving) in [("project.save", nil), ("project.close", nil), ("project.close", "yes"),
+                                    ("project.quit", nil), ("project.quit", "yes")] {
+            let result = await logic.run(operation, path: songA, saving: saving)
+            #expect(result["state"] as? String == "C", "\(operation) \(saving ?? "-")")
+            #expect(logic.commands == 0 && logic.quits == 0 && logic.deleted.isEmpty)
+        }
+        let discarded = await logic.run("project.close", path: songA, saving: "no")
+        #expect(discarded["state"] as? String == "A")
+        let fileKept = try #require(discarded["file_kept"] as? Bool)
+        #expect(!fileKept)
+    }
+
+    @Test("only a file without a saved-as record that this Logic made counts as provisional")
+    func provisionalFile() throws {
+        typealias Environment = AccessibilityChannel.ProjectCommandEnvironment
+        let project = FileManager.default.temporaryDirectory.appendingPathComponent("lpm-\(UUID().uuidString).logicx")
+        try FileManager.default.createDirectory(at: project.appendingPathComponent("Resources"), withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: project) }
+        func write(_ information: [String: Any]) throws {
+            try PropertyListSerialization.data(fromPropertyList: information, format: .binary, options: 0)
+                .write(to: project.appendingPathComponent("Resources/ProjectInformation.plist"))
+        }
+        let before = Date().addingTimeInterval(-60), after = Date().addingTimeInterval(60)
+        #expect(!Environment.readIsProvisional(project.path, logicLaunched: before))
+        try write(["LastSavedFrom": "Logic Pro 13.0 (7801)"])
+        #expect(Environment.readIsProvisional(project.path, logicLaunched: before))
+        #expect(Environment.readIsProvisional(project.path, logicLaunched: nil))
+        #expect(!Environment.readIsProvisional(project.path, logicLaunched: after))
+        try write(["LastSavedFrom": "Logic Pro 13.0 (7801)", "HasProjectFolder": false])
+        #expect(!Environment.readIsProvisional(project.path, logicLaunched: before))
+    }
+
+    @Test("quit refuses unsaved changes unless told, then closes each changed project once")
+    func quit() async {
+        let projects: [ProjectLogicModel.Project] = [.init(path: songA, unsaved: false), .init(path: songB, unsaved: true)]
+        let refusing = ProjectLogicModel(projects)
+        let refused = await refusing.run("project.quit")
+        #expect(refused["state"] as? String == "C")
+        #expect(refusing.quits == 0 && refusing.closed.isEmpty)
+
+        let told = ProjectLogicModel(projects)
+        let done = await told.run("project.quit", saving: "yes")
+        #expect(told.saved == [songB] && told.discarded.isEmpty && told.quits == 1)
+        #expect(done["state"] as? String == "A")
+    }
+
+    @Test("a changed project that opens after the check is not discarded by quit")
+    func projectOpensBeforeQuit() async throws {
+        let logic = ProjectLogicModel([.init(path: songA, unsaved: false)])
+        logic.beforeCommand = { $0.add(.init(path: songB, unsaved: true)) }
+        let result = await logic.run("project.quit", saving: "no")
+        #expect(logic.quits == 1 && logic.discarded.isEmpty && logic.saved.isEmpty)
+        #expect(logic.open.count == 1)
+        #expect(result["state"] as? String == "B")
+        let safeToRetry = try #require(result["safe_to_retry"] as? Bool)
+        #expect(!safeToRetry)
+    }
+}

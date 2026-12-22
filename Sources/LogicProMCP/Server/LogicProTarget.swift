@@ -251,7 +251,6 @@ enum LogicProVariant: String, Sendable {
 struct LogicProAppleScriptTarget: Sendable, Equatable {
     let tellApplicationByBundleID: String
     let activateByBundleID: String
-    let quitByBundleID: String
     /// System Events target, addressed by bundle identifier, never by display name: with desktop
     /// Logic Pro and Creator Studio both running, a name could resolve to the other app.
     let systemEventsProcessTarget: String
@@ -508,7 +507,6 @@ struct LogicProTarget: Sendable, Equatable {
         return LogicProAppleScriptTarget(
             tellApplicationByBundleID: tellApplicationByBundleID,
             activateByBundleID: "\(tellApplicationByBundleID) to activate",
-            quitByBundleID: "\(tellApplicationByBundleID) to quit",
             systemEventsProcessTarget:
                 "(first application process whose bundle identifier is \"\(escapedLogicProBundleID)\")"
         )

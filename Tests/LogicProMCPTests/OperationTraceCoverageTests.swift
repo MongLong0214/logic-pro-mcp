@@ -1045,8 +1045,6 @@ private func operationTraceCoverageParams(
         return ["ordinal": .int(1), "level_db": .string("-6"), "expected_current": .string("-∞")]
     case .mixerSetSendModeVerified:
         return ["ordinal": .int(1), "mode": .string("pre_fader"), "expected_current": .string("post_fader")]
-    case .mixerSetPluginParam:
-        return ["track": .int(0), "insert": .int(0), "param": .int(0), "value": .double(0.5)]
     case .mixerRemovePlugin:
         return ["track": .int(0), "slot": .int(0), "plugin_name": .string("Gain"), "confirmed": .bool(true)]
     case .mixerInsertPlugin:

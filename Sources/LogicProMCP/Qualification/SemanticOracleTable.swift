@@ -101,12 +101,6 @@ enum SemanticOracleTable {
     /// Each was derived by READING its dispatcher/channel handler and pinning
     /// what its `encodeStateA` / `encodeV2StateA` envelope actually emits (cited
     /// per oracle below). NOT the whole mutating surface — an explicit increment.
-    ///
-    /// mixer.set_plugin_param is DELIBERATELY ABSENT: it routes to `[.scripter]`,
-    /// whose handler emits only State B (`readback_unavailable`,
-    /// `scripter_send_only`) — a send-only write that never reaches State A, so it
-    /// has no verified envelope to pin and cannot be an honest B1 oracle. It stays
-    /// uncovered until a State-B honest-contract oracle class exists.
     static let phaseB1MutatingOperationIDs: Set<OperationID> = [
         .mixerSetVolume, .mixerSetPan, .mixerSetMasterVolume,
         .tracksSelect, .tracksRename, .tracksMute, .tracksSolo, .tracksArm,
@@ -169,16 +163,15 @@ enum SemanticOracleTable {
     /// DELIBERATELY ABSENT (audited, no verifiable State A — see
     /// `structurallyUnverifiedMutatingOperationIDs`): project.new / project.open
     /// (AppleScript lifecycle → honest State B readback_unavailable, never A),
-    /// project.close (VerificationPolicy.none, same State-B ceiling), project.launch
-    /// / project.quit (a prose success string gated on a running-state poll, not an
+    /// project.launch (a prose success string gated on a running-state poll, not an
     /// HC envelope), tracks.duplicate (VerificationPolicy.none, send-only), and the
     /// send-only midi surface (send_*/mmc_play/mmc_stop/mmc_record/play_sequence/
     /// step_input/create_virtual_port — every one routes to a send-only channel that
     /// emits State B send_only_no_readback with no read-back).
     static let phaseB3MutatingOperationIDs: Set<OperationID> = [
-        // project (2 lifecycle ops — standalone bounce joined later, see postClosure (#1695);
-        // new/open/close/launch/quit reach no State A; save_as is envelope-only)
-        .projectSave, .projectSaveAs,
+        // project (4 lifecycle ops — standalone bounce joined later, see postClosure (#1695);
+        // new/open/launch reach no State A; save_as is envelope-only)
+        .projectSave, .projectSaveAs, .projectClose, .projectQuit,
         // tracks (6 — the 4 create_* + delete + record_sequence topology writes)
         .tracksCreateAudio, .tracksCreateInstrument, .tracksCreateDrummer,
         .tracksCreateExternalMIDI, .tracksDelete, .tracksRecordSequence,
@@ -378,21 +371,6 @@ enum SemanticOracleTable {
             "live 2026-08-30 evidence establishes the Channel EQ raw AXValue ranges and "
             + "one-step increment-walk behavior only; no end-to-end write/readback round "
             + "trip has been run, so a State-A fixture would claim qualification not yet earned",
-        .mixerSetPluginParam:
-            // #856 reworded. "There is no State A to verify" described OUR ROUTING, which is the
-            // same sentence #373 rejected elsewhere as a label for an operation nobody had routed —
-            // it says where the code goes, not what the world allows, and read that way the
-            // exclusion looks like work someone could finish. The reason is about the TARGET.
-            // `ScripterChannel` sends a MIDI CC on channel 16 to a Scripter instance the operator
-            // inserted by hand, and what that CC reaches is a controller assignment the operator
-            // made in Scripter's own UI. The product neither creates that assignment nor can
-            // enumerate it, so it cannot say WHICH parameter it just moved; a readback on this plane
-            // could only report that something changed. That is unverifiable by construction, not
-            // pending work, and no amount of readback plumbing on our side changes it.
-            "unverifiable by construction — the Scripter plane sends a MIDI CC on channel 16 whose "
-            + "destination is a controller assignment the OPERATOR made by hand in Scripter's UI, "
-            + "which this product neither creates nor can enumerate, so it cannot name the parameter "
-            + "it moved and any readback could only say that something changed",
         // B2 audit: these four transport/navigate ops route ONLY to send-only
         // channels and their handlers can never reach State A. Kept explicit so
         // their absence from the B2 increment is a reviewed decision, not a gap.
@@ -426,20 +404,11 @@ enum SemanticOracleTable {
             "AppleScript lifecycle write — chain [.appleScript]; openProjectViaWorkspace returns "
             + "a plain 'Opened: <path>' success that wrapMutatingResult wraps as State B "
             + "readback_unavailable. No State A envelope exists",
-        .projectClose:
-            "VerificationPolicy.none — chain [.appleScript, .cgEvent]; the close script success "
-            + "is wrapped by wrapMutatingResult as State B readback_unavailable, so there is no "
-            + "State A to verify",
         .projectLaunch:
             "ProjectDispatcher.runLifecycleScript returns a prose success string "
             + "('Logic Pro launched') gated on a running-state poll, NOT an HonestContract "
             + "State-A envelope — there is no state/verified/success envelope to compose a "
             + "verified-write oracle from",
-        .projectQuit:
-            "ProjectDispatcher.runLifecycleScript returns a prose success string "
-            + "('Logic Pro quit') gated on a running-state poll, NOT an HonestContract State-A "
-            + "envelope; the running-state check is the verification but the response body is "
-            + "prose, not a verified-write envelope",
         .tracksDuplicate:
             "VerificationPolicy.none — routes [.midiKeyCommands, .cgEvent] (no accessibility "
             + "channel handles track.duplicate), and both emit send-only State B "
@@ -630,6 +599,8 @@ enum SemanticOracleTable {
         navigateSetZoom,
         // #373 Phase B3 — project/tracks/system/midi verified-write oracles.
         projectSave,
+        projectClose,
+        projectQuit,
         projectSaveAs,
         tracksCreateAudio,
         tracksCreateInstrument,
@@ -2157,19 +2128,13 @@ enum SemanticOracleTable {
         ]
     )
 
-    // MCUChannel `executeSetMasterVolume` → encodeStateA(extras). The master fader
-    // has NO AX track-header equivalent (#142), so its MCU echo is the
-    // ONLY readback and State A requires the echo to name the requested step of
-    // Logic's 0...233 fader grid. The widest such step is 0.008 of the contract
-    // (0.2 over 25 steps), pinned as `.numericNear(observed, requested, 0.008)` — a genuine
-    // request↔echo bound (observed is the decoded MCU echo, requested the input) —
-    // alongside the constant `track:"master"` (a STRING, not an index — uniquely
-    // marks the master-strip write) and `readback_source:"mcu_echo"`.
+    // MCUChannel `executeSetMasterVolume` → encodeStateA(extras): the Master strip's own fader stands on
+    // the requested step of Logic's 0...233 grid, whose widest step is 0.008 of the contract (0.2 over 25 steps).
     static let mixerSetMasterVolume = SafeMutationOracle.oracle(
         .mixerSetMasterVolume,
         semantics: [
-            .valueEquals(key: "track", expected: .string("master")),
-            .valueEquals(key: "readback_source", expected: .string("mcu_echo")),
+            .valueEquals(key: "operation", expected: .string("mixer.set_master_volume")),
+            .valueEquals(key: "readback_source", expected: .string("ax_strip_fader")),
             .numericNear(keyA: "observed", keyB: "requested", within: .absolute(0.008)),
             .numericRange(key: "requested", min: 0, max: 1),
         ]
@@ -2820,10 +2785,8 @@ enum SemanticOracleTable {
     //
     // project
 
-    // AppleScriptChannel `verifiedSaveResult` (chain [.appleScript, …]; the
-    // midiKeyCommands/cgEvent fallbacks are send-only State B, so this is the
-    // ONLY State-A shape). State A is reached ONLY when the `.logicx` package mtime
-    // advanced past the save start (`wroteThisSave`), which requires a non-empty
+    // AccessibilityChannel `saveProject` (one route, one command by path). State A is reached ONLY when the `.logicx` package mtime
+    // advanced and Logic shows no unsaved changes, which requires a non-empty
     // `document_path` and a readable `observed_mtime` — so those are present in
     // every State A. `verify_source:"file_mtime"` is the hardcoded honest-read
     // marker (the mtime advance IS the verification), and `operation`/`method` are
@@ -2834,10 +2797,30 @@ enum SemanticOracleTable {
         .projectSave,
         semantics: [
             .valueEquals(key: "operation", expected: .string("project.save")),
-            .valueEquals(key: "method", expected: .string("applescript")),
+            .valueEquals(key: "method", expected: .string("apple_event")),
             .valueEquals(key: "verify_source", expected: .string("file_mtime")),
             .typedField(key: "document_path", type: .string),
             .typedField(key: "observed_mtime", type: .string),
+        ]
+    )
+
+    // State A is reached only when the named project is no longer open.
+    static let projectClose = SafeMutationOracle.oracle(
+        .projectClose,
+        semantics: [
+            .valueEquals(key: "operation", expected: .string("project.close")),
+            .valueEquals(key: "method", expected: .string("apple_event")),
+            .typedField(key: "document_path", type: .string),
+            .typedField(key: "still_open", type: .array),
+        ]
+    )
+
+    // State A is reached only when the process that was asked to quit is gone.
+    static let projectQuit = SafeMutationOracle.oracle(
+        .projectQuit,
+        semantics: [
+            .valueEquals(key: "operation", expected: .string("project.quit")),
+            .valueEquals(key: "process_gone", expected: .bool(true)),
         ]
     )
 

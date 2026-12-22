@@ -2374,6 +2374,14 @@ actor AccessibilityChannel: Channel {
         // MARK: - Project lifecycle via AX
         case "project.new":
             return await AccessibilityChannel.createEmptyProjectFromQualifiedState(runtime: runtime.logicRuntime)
+        case "project.save":
+            return await AccessibilityChannel.saveProject(path: params["path"], runtime: runtime.logicRuntime)
+        case "project.close":
+            return await AccessibilityChannel.closeProject(
+                path: params["path"], saving: params["saving"].map { $0 == "yes" }, runtime: runtime.logicRuntime)
+        case "project.quit":
+            return await AccessibilityChannel.quitLogic(
+                saving: params["saving"].map { $0 == "yes" }, runtime: runtime.logicRuntime)
         case "project.save_as":
             guard let path = params["path"] else {
                 return .error("Missing 'path' parameter for project.save_as")
@@ -2602,7 +2610,7 @@ actor AccessibilityChannel: Channel {
         case "plugin.insert_verified":
             return await AccessibilityChannel.defaultInsertVerified(
                 params: params, runtime: runtime.logicRuntime,
-                frontDocumentPath: runtime.frontDocumentPath ?? { nil }, menuActuators: runtime.menuActuators ?? .inert)
+                frontDocumentPath: runtime.frontDocumentPath ?? { nil })
         case "plugin.set_bypass_verified":
             return await AccessibilityChannel.insertBypassVerified(params: params, runtime: runtime.logicRuntime)
 

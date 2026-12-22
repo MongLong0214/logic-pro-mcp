@@ -626,7 +626,7 @@ struct SemanticOracleCensusTests {
         #expect(mutatingOracles == SemanticOracleTable.coveredMutatingOperationIDs)
         #expect(SemanticOracleTable.phaseB1MutatingOperationIDs.count == 13)  // #1693 tracks.set_input_monitoring
         #expect(SemanticOracleTable.phaseB2MutatingOperationIDs.count == 16)
-        #expect(SemanticOracleTable.phaseB3MutatingOperationIDs.count == 14)
+        #expect(SemanticOracleTable.phaseB3MutatingOperationIDs.count == 16)
         #expect(SemanticOracleTable.phaseB4MutatingOperationIDs.count == 6)
         // B1, B2, B3 and B4 are PAIRWISE-DISJOINT increments — no op claimed twice.
         let increments = [
@@ -928,13 +928,6 @@ struct SemanticOracleCensusTests {
         let covered = Set(SemanticOracleTable.byOperationID.keys)
             .intersection(SemanticOracleTable.mutatingSpecIDs)
         #expect(covered.count < SemanticOracleTable.mutatingSpecIDs.count)
-        // mixer.set_plugin_param is the canonical structurally-excluded case: it is
-        // a send-only State-B write (Scripter), so it has no State A to verify and
-        // deliberately carries no verified-write oracle.
-        #expect(!covered.contains(.mixerSetPluginParam))
-        #expect(SemanticOracleTable.mutatingSpecIDs.contains(.mixerSetPluginParam))
-        // And it is honestly accounted for in the exclusion map, not left implicit.
-        #expect(SemanticOracleTable.structurallyUnverifiedMutatingOperationIDs[.mixerSetPluginParam] != nil)
     }
 
     /// FIX 5 — the structural-exclusion allowlist is EXPLICIT: every entry is a
@@ -944,7 +937,6 @@ struct SemanticOracleCensusTests {
     @Test func structuralExclusionsAreExplicitDisjointAndReasoned() {
         let exclusions = SemanticOracleTable.structurallyUnverifiedMutatingOperationIDs
         #expect(!exclusions.isEmpty)
-        #expect(exclusions[.mixerSetPluginParam] != nil)
         // These B2 send-only ops still cannot reach State A. toggle_view now has
         // a separate explicit Mixer mode; its legacy omitted mode remains send-only.
         for id in [
@@ -956,12 +948,12 @@ struct SemanticOracleCensusTests {
         #expect(exclusions[.navigateDeleteMarker] == nil)
         #expect(SemanticOracleTable.coveredMutatingOperationIDs.contains(.navigateDeleteMarker))
         // The B3 audited exclusions: project lifecycle ops with no State A
-        // (new/open/close State-B ceiling, launch/quit prose), the send-only
+        // (new/open State-B ceiling, launch prose), the send-only
         // tracks.duplicate, and the send-only midi surface (a representative
-        // subset — the generic loop below validates all 38 entries).
+        // subset — the generic loop below validates every entry).
         for id in [
-            OperationID.projectNew, .projectOpen, .projectClose,
-            .projectLaunch, .projectQuit, .tracksDuplicate,
+            OperationID.projectNew, .projectOpen,
+            .projectLaunch, .tracksDuplicate,
             .midiSendNote, .midiSendChord, .midiSendCC, .midiSendProgramChange,
             .midiSendPitchBend, .midiSendAftertouch, .midiSendSysEx,
             .midiPlaySequence, .midiStepInput, .midiCreateVirtualPort,
