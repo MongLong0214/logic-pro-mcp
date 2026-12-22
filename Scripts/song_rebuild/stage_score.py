@@ -20,14 +20,17 @@ held={r:base[r]['held'] for r in parts};quiet={r:[x['quiet'] for x in base[r]['r
 D=aggregate({r:base[r]['rows'] for r in parts},new,held,quiet,nb)
 D.update(label='Logic bounce',scorer=scorer_id(),referenceBuild=reference_build(folder).name,nativeRun=next(iter(base.values())).get('baselineRun') or Path(json.loads((folder/'audit.json').read_text())['host']['arrangement']).name,run=run.name,activeBars=D['active'])
 audit=json.loads((folder/'audit.json').read_text())
-AC=dict(frontEndFailures=audit['failures'],edits=len(audit.get('edits',[])),editFailures=[e['name'] for e in audit.get('edits',[]) if e['failures']],
+AC=dict(frontEndFailures=audit['failures'],edits=len(audit.get('edits',[])),editFailures=edit_gate(audit.get('edits',[]),[p['name'] for p in parts.values()]),
         mixPeak=fx['mixPeak'],mixResidualPeak=fx['mixResidualPeak'],mixFailures=fx['failures'],levels=levels,
         levelFailures=[r for r,v in levels.items() if abs(v)>.5])
-if (run/'Mix Master.wav').exists():   # post-master mix: headroom + master Limiter GR only (levels/additivity are pre-master)
-    pre,sr=sf.read(str(run/'Mix.wav'),always_2d=True);post,_=sf.read(str(run/'Mix Master.wav'),always_2d=True)
-    AC['master']=gr_stats(pre,post,sr,trim_db=master_trim(fx['master']));AC['master'].update(peak=float(np.abs(post).max()))
-    if AC['master']['peak']>=.99999:AC['master']['failures'].append('mix_headroom')
-    AC['mixFailures']=AC['mixFailures']+AC['master']['failures']
+fc=json.loads((folder/'preview.json').read_text())['forecast']
+m,bad=master_gate(run,fx,fc.get('premaster') is True)
+if m:AC['master']=m
+AC['mixFailures']=sorted({*AC['mixFailures'],*bad})
+AC['levelFailures']+=[r for r,v in levels.items() if not math.isfinite(v)]
+# A family whose interval cannot be computed was not judged: no pass.
+D['unjudged']=[r for r in parts if not all(math.isfinite(x) for x in D['family'].get(r,[math.nan]))]
+D['passes']=bool(D['passes'] and not D['unjudged'])
 AC['passes']=not(AC['frontEndFailures'] or AC['editFailures'] or AC['mixFailures'] or AC['levelFailures'])
 res=dict(run=run.name,AC=AC,D=D)
 (run/'parts.json').write_text(json.dumps({r:p['name'] for r,p in parts.items()}))

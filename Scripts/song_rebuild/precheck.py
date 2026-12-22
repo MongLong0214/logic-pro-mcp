@@ -23,7 +23,7 @@ def forecast_failures(folder):
         if q.get('muted'):continue
         if q.get('silentVoices'):out.append(f"{q.get('name')} silentVoices {q['silentVoices']}")
         if q.get('quietestNotePeak') is not None and q['quietestNotePeak']<=FLOOR:out.append(f"{q.get('name')} note below -60 dBFS ({q['quietestNotePeak']:.5f})")
-    if fc.get('forecastPeak') is not None and fc['forecastPeak']>=.97:out.append(f"forecastPeak {fc['forecastPeak']:.3f}")
+    if not fc.get('premaster') and fc.get('forecastPeak') is not None and fc['forecastPeak']>=.97:out.append(f"forecastPeak {fc['forecastPeak']:.3f}")
     return out
 def fail(why):print('not-ready: '+' '.join(str(why).split())[:160],flush=True);sys.exit(1)
 def main():

@@ -468,5 +468,33 @@ class TestRoundTrip(unittest.TestCase):
         self.assertTrue(all(b[0] - a[0] >= 2 * grid.bar for a, b in zip(tags, tags[1:])))
 
 
+import os  # noqa: E402
+from types import SimpleNamespace as N  # noqa: E402
+from unittest import mock  # noqa: E402
+from Scripts.score_rebuild import runner, voices  # noqa: E402
+from Scripts.score_rebuild.dynamics import Zone  # noqa: E402
+
+
+class SourceProgramGain(unittest.TestCase):
+    def test_one_gain_per_part_at_stem_level(self):
+        t=np.arange(voices.RATE)/voices.RATE
+        zones=[Zone(60,0,127,1,64,0,None,np.column_stack([.2*np.sin(900*t)]*2).astype('f')),Zone(60,0,127,65,127,0,None,np.column_stack([.7*np.sin(1300*t)]*2).astype('f'))]
+        lines=[N(name=n,part=i,muted=False,compressed=False,role='bass') for i,n in enumerate(('A','B'))]
+        song=N(mix=N(seconds=1.),parts=[N(clip=N(rms=.6)),N(clip=N(rms=.05))]);score=N(clock=N(starts=[0.,1.]),lines=lines)
+        with mock.patch.dict(os.environ,LPM_MIDI_ASIS='1',LPM_MIDI_BANKS='/x'),mock.patch.object(runner.instruments,'load',lambda *a:(zones,None)),\
+             mock.patch.object(runner.render,'play',lambda c,l,z:(z[0].wave+z[1].wave,None)):
+            peak,banks,gains=runner.balance(song,score,Path('/r'))
+        for i,l in enumerate(lines):
+            for a,b in zip(zones,banks[l.name]):np.testing.assert_allclose(b.wave,a.wave*gains[l.name],atol=1e-6)
+            self.assertAlmostEqual(voices.rms(sum(z.wave for z in banks[l.name])),song.parts[i].clip.rms,4)
+        self.assertGreater(peak,1.)
+    def test_gain_stops_at_sample_full_scale(self):
+        w=np.zeros((voices.RATE,2),'f');w[::4000]=.9;z=[Zone(60,0,127,1,127,0,None,w)];l=N(name='A',part=0,muted=False,compressed=False,role='drums')
+        song=N(mix=N(seconds=1.),parts=[N(clip=N(rms=.9))]);score=N(clock=N(starts=[0.,1.]),lines=[l])
+        with mock.patch.dict(os.environ,LPM_MIDI_ASIS='1',LPM_MIDI_BANKS='/x'),mock.patch.object(runner.instruments,'load',lambda *a:(z,None)),mock.patch.object(runner.render,'play',lambda c,l,z:(z[0].wave,None)):
+            _,banks,g=runner.balance(song,score,Path('/r'))
+        self.assertAlmostEqual(voices.amplitude(banks['A'][0].wave),.999,5);np.testing.assert_allclose(banks['A'][0].wave,w*g['A'],atol=1e-6)
+
+
 if __name__ == "__main__":
     unittest.main()
