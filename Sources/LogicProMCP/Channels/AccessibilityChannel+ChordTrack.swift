@@ -594,6 +594,13 @@ extension AccessibilityChannel {
             guard let create = headerButton() else {
                 return await refuse(.readbackUnavailable, "A unique Create Chord control is required.")
             }
+            // Before the display or the playhead changes: a covered button would be refused after both.
+            guard let place = frame(create, runtime: runtime) else {
+                return await refuse(.readbackUnavailable, "The Create Chord control has no readable place.")
+            }
+            if let cause = mouse.refusalBeforeMoving(clickAt: CGPoint(x: place.midX, y: place.midY)) {
+                return await refuse(.logicNotFrontmost, "Nothing was sent: \(cause).")
+            }
             var observed = drive.position()
             if observed == nil {
                 guard !Task.isCancelled, drive.frontmost(), sameWindow() else {

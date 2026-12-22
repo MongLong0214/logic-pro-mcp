@@ -63,6 +63,8 @@ private final class ChordFake: @unchecked Sendable {
             positionReads += 1
             if Task.isCancelled || (startAfterFirstReading && positionReads > 1) { return nil }
             return self.compactDisplay || (self.transportStarted && !self.keys.isEmpty) ? nil : self.position }, move: { [self] next in
+            // The real move is a script that types: one input of the call.
+            guard InputCutOff.sent(InputCutOff.admits(nil)) else { return false }
             moves.append(next)
             if fault == .restore && moves.count > 1 { return false }
             position = fault == .wrongPosition && moves.count == 1 ? "8.1.1.1" : next
@@ -320,6 +322,41 @@ private func write(_ fake: ChordFake, _ params: [String: String]) async -> Chann
 
 @Suite("Issue1588 chord track")
 struct Issue1588ChordTrackTests {
+    /// Another app's window lies over the Create button: from the start, or once the playhead has moved.
+    @Test(arguments: [false, true])
+    func aCoveredButtonIsNotClicked(afterTheMove: Bool) async throws {
+        let fake = ChordFake()
+        let asking = InputGuard(
+            pointRefusal: { _ in !afterTheMove || !fake.moves.isEmpty ? "a window of Other is on top" : nil },
+            keyRefusal: { nil })
+        let log = InputCutOff()
+        let result = await InputCutOff.$current.withValue(log) {
+            await AccessibilityChannel.defaultWriteChord(
+                params: ["bar": "5", "root": "C", "quality": "major"], runtime: fake.runtime(),
+                mouse: fake.mouse().guarded(by: asking), drive: fake.drive(), canPostEvents: { true }, sleep: { _ in })
+        }
+        let answer = try #require(InputCutOff.answer(result.message, for: log.seen))
+        let body = try #require(sharedJSONObject(answer.text))
+        #expect(fake.clicks.isEmpty)
+        #expect(fake.keys.isEmpty)
+        #expect(!fake.shown)
+        #expect(fake.groups.isEmpty)
+        if afterTheMove {
+            #expect(fake.moves == ["5.1.1.1"])
+            #expect(log.seen.sent == 1)
+            #expect(body["state"] as? String == "B")
+            let retry = try #require(body["safe_to_retry"] as? Bool)
+            #expect(!retry)
+        } else {
+            #expect(fake.moves.isEmpty)
+            #expect(fake.position == "2.3.1.1")
+            #expect(fake.displayRestores == 0)
+            #expect(log.seen.sent == 0)
+            #expect(body["state"] as? String == "C")
+            #expect(body["error"] as? String == "logic_not_frontmost")
+        }
+    }
+
     @Test("expected names follow Logic's measured readback")
     func expectedNames() throws {
         let dSlashFs = try #require(AccessibilityChannel.parseChordRequest(["bar": "5", "root": "D", "quality": "major", "bass": "F#"]))

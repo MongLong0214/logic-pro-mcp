@@ -100,6 +100,8 @@ enum AXMouseHelper {
         /// A denied post is discarded silently, so every route that needs one asks this first and
         /// refuses with `post_event_denied` instead of posting into nothing.
         let canPost: @Sendable () -> Bool
+        /// The check in front of every event; nil in a test runtime that has none.
+        let asking: InputGuard?
 
         init(
             postMouseEvent: @escaping @Sendable (CGEventType, CGPoint, Int64) -> Bool,
@@ -109,8 +111,10 @@ enum AXMouseHelper {
             postFlaggedKeyEvent: @escaping @Sendable (CGKeyCode, CGEventFlags) -> Bool = { _, _ in false },
             prepareMouseClick: (@Sendable (CGPoint, Int64) -> PreparedMouseClick?)? = nil,
             inputSource: KeyCommandInputSource = .unswitched,
-            canPost: @escaping @Sendable () -> Bool = { true }
+            canPost: @escaping @Sendable () -> Bool = { true },
+            asking: InputGuard? = nil
         ) {
+            self.asking = asking
             self.canPost = canPost
             self.inputSource = inputSource
             self.postMouseEvent = postMouseEvent
@@ -202,7 +206,23 @@ enum AXMouseHelper {
                         postUp: { held.release() && click.postUp() })
                 },
                 inputSource: base.inputSource,
-                canPost: base.canPost)
+                canPost: base.canPost,
+                asking: asking)
+        }
+
+        /// Asked before an operation moves something (the playhead, the selection) for an input that
+        /// would then be refused: nil when a click at `point` and a key would reach Logic now. Logic has
+        /// up to a second to take the keyboard. A refusal counts as one of the call.
+        func refusalBeforeMoving(clickAt point: CGPoint? = nil) -> String? {
+            guard let asking else { return nil }
+            var cause = asking.keyRefusal()
+            for _ in 0..<20 where cause != nil {
+                sleepMicros(50_000)
+                cause = asking.keyRefusal()
+            }
+            if cause == nil, let point { cause = asking.pointRefusal(point) }
+            _ = InputCutOff.admits(cause)
+            return cause
         }
 
         private final class HeldButton: @unchecked Sendable {

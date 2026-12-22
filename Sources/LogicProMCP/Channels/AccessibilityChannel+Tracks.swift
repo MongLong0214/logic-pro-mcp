@@ -4437,6 +4437,13 @@ extension AccessibilityChannel {
             ))
         }
         _ = ProcessUtils.activateLogicPro(runtime: processRuntime)
+        if let cause = mouseRuntime.refusalBeforeMoving() {
+            return .error(HonestContract.encodeStateC(
+                error: .logicNotFrontmost,
+                hint: "The name was not typed and no track was selected: \(cause).",
+                extras: baseExtras.merging(["write_attempted": false, "events_posted": 0]) { _, new in new }
+            ))
+        }
         guard selectTrackForRename(index: index, runtime: runtime) else {
             return .error(HonestContract.encodeStateC(
                 error: .axWriteFailed,
