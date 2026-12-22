@@ -436,6 +436,8 @@ jobs:
           if [ "$asset_count" -gt 0 ]; then
             gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --dir existing
           fi
+          # release_pipeline.py adds this one after publishing and checks it itself (#816).
+          rm -f existing/QUALIFICATION-SUMMARY.json
           if ! python3 Scripts/release-verify-candidate.py assets \
               --expected-directory expected --actual-directory existing --allow-missing-actual; then
             echo "::error::unexpected release asset or existing release asset differs"
@@ -448,6 +450,7 @@ jobs:
           done
           mkdir published
           gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --dir published
+          rm -f published/QUALIFICATION-SUMMARY.json
           python3 Scripts/release-verify-candidate.py assets \
             --expected-directory expected --actual-directory published
 
