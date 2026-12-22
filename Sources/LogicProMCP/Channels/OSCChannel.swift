@@ -212,6 +212,8 @@ actor OSCChannel: Channel {
     /// Sequence number when the current operation started: a no-op is only read from after it.
     var operationStart: UInt64 = 0
     private var closestReading: String?
+    /// The insert this operation focused on the surface.
+    private var focusedInsert: Int?
     /// Sequence mark of the last plug-in focus move in this operation (operation start if none).
     private var focusMark: UInt64 = 0
     /// What the last parameter-slot search saw, page by page, and why it stopped: the refusal
@@ -281,6 +283,7 @@ actor OSCChannel: Channel {
         originTrackNumber = nil
         unansweredTrackStep = nil
         operationStart = await link.sequence()
+        focusedInsert = nil
         focusMark = operationStart
         pageMark = operationStart
         surfaceTrackMoved = false
@@ -802,8 +805,8 @@ actor OSCChannel: Channel {
         }
         let slot = found.location.slot
         let control = "/3/par\(slot)", display = "/3/value\(slot)"
-        let pushed = await parameterPagePushed(since: pageMark)
-        let controlReading = Self.classify(await link.latest(control), since: pageMark, pagePushed: pushed,
+        let nameFresh = await isFresh("/3/parname\(slot)", since: pageMark)
+        let controlReading = Self.classify(await link.latest(control), since: pageMark, pagePushed: nameFresh,
                                            maxAgeMs: host.echoMaxAgeMs)
         guard case .value(let controlEcho, let basis) = controlReading, let controlValue = controlEcho.arguments.first?.number else {
             if case .stale(let age) = controlReading {
@@ -818,7 +821,7 @@ actor OSCChannel: Channel {
             observed = controlValue
         case .display:
             guard let displayText, let number = OSCDisplayValue.number(displayText),
-                  case .value = Self.classify(await link.latest(display), since: pageMark, pagePushed: pushed,
+                  case .value = Self.classify(await link.latest(display), since: pageMark, pagePushed: nameFresh,
                                               maxAgeMs: host.echoMaxAgeMs) else {
                 return readRefusal(operation, status: "no_echo", detail: "Logic has not reported a readable \(display)")
             }
@@ -1034,20 +1037,33 @@ actor OSCChannel: Channel {
         }
         var map = PluginParamIndexMap(pluginName: pluginName)
         var readings: [PluginParamIndexMap.Location: SlotReading] = [:]
-        for index in 0..<Self.parameterPageLimit {
+        var refreshed = false
+        var index = 0
+        while index < Self.parameterPageLimit {
             let pageNumber = await latestNumber("/3/page#").map { Int($0) } ?? (index + 1)
             var names: [Int: String] = [:]
-            let pushed = await parameterPagePushed(since: mark)
+            var anyFresh = false, allFresh = true
             for slot in 1...Self.parameterSlotCount {
-                if let name = await latestText("/3/parname\(slot)") { names[slot] = name }
+                let fresh = await isFresh("/3/parname\(slot)", since: mark)
+                if fresh { anyFresh = true }
+                if let name = await latestText("/3/parname\(slot)") {
+                    names[slot] = name
+                    if !fresh { allFresh = false }
+                }
+            }
+            // The first page can be made to come again whole; a later one follows a page press.
+            if index == 0, !allFresh, !refreshed, await freshenPage() {
+                refreshed = true
+                mark = pageMark
+                continue
             }
             // A page Logic did not push is not read: its names may be the previous page's.
-            guard pushed || names.isEmpty else {
-                if index == 0, await freshenPage() { mark = pageMark; continue }
+            guard anyFresh || names.isEmpty else {
                 return nil
             }
             map.record(page: pageNumber, names: names)
             for (slot, _) in names {
+                let pushed = await isFresh("/3/parname\(slot)", since: mark)
                 let control = Self.classify(await link.latest("/3/par\(slot)"), since: mark, pagePushed: pushed,
                                             maxAgeMs: host.echoMaxAgeMs)
                 if case .value(let echo, _) = control {
@@ -1058,24 +1074,16 @@ actor OSCChannel: Channel {
             guard let moved = await press("/3/page+", onPage: 3, waitingFor: "/3/page#", readOnPage: 3) else { break }
             undo.append((3, "/3/page-", "/3/page#"))
             mark = moved
+            index += 1
         }
         maps[PluginParamIndexMap.normalized(map.pluginName)] = map
         return (map, readings)
     }
 
-    /// Logic answered for the parameter page shown since `mark`. Logic sends only what changed, all of
-    /// it in that one answer, so a name or value missing from it is still the one it last sent: a
-    /// neighbour track with the same plug-in changes nothing but the plug-in's format or values.
-    private func parameterPagePushed(since mark: UInt64) async -> Bool {
-        if await isFresh("/3/pluginname", since: mark) { return true }
-        if await isFresh("/3/page#", since: mark) { return true }
-        // No page or focus press was answered: what the operation's own track message left standing.
-        guard mark == focusMark else { return false }
-        return await isFresh("/3/trackname", since: operationStart)
-    }
-
-    /// Moves a page away and back so Logic resends the current page. False when the plug-in has a
-    /// single page, so nothing can be made fresh.
+    /// Makes Logic resend the shown parameter page. Names count only when they arrive again: Logic
+    /// sends nothing it sent before, so a name it left out may be unchanged, or lost on the way.
+    /// A page away and back does it; a plug-in with one page is left for an empty insert slot, which
+    /// blanks every name, and focused again (LB-57).
     private func freshenPage() async -> Bool {
         for (away, back) in [("/3/page+", "/3/page-"), ("/3/page-", "/3/page+")] {
             guard await press(away, onPage: 3, waitingFor: "/3/page#", readOnPage: 3) != nil else { continue }
@@ -1085,7 +1093,22 @@ actor OSCChannel: Channel {
             pageMark = mark
             return true
         }
-        return false
+        guard let insert = focusedInsert, let name = await latestText("/3/pluginname") else { return false }
+        var empty: Int?
+        for slot in 0..<Self.insertSlotCount where slot != insert && empty == nil {
+            if await link.latest("/3/insertname\(slot + 1)") != nil, await latestText("/3/insertname\(slot + 1)") == nil { empty = slot }
+        }
+        guard let empty else { return false }
+        focusPressed = true
+        guard await press(Self.insertEditAddress(empty), onPage: 3, waitingFor: "/3/pluginname", readOnPage: 3, mustMove: true) != nil
+        else { return false }
+        undo.append((3, Self.insertEditAddress(insert), "/3/pluginname"))
+        guard let mark = await press(Self.insertEditAddress(insert), onPage: 3, waitingFor: "/3/pluginname", readOnPage: 3, mustMove: true),
+              await latestText("/3/pluginname") == name else { return false }
+        undo.removeLast()
+        focusMark = mark
+        pageMark = mark
+        return true
     }
 
     /// Moves the surface's plug-in focus to insert `insert` (0-based) and proves it by the plug-in
@@ -1094,6 +1117,7 @@ actor OSCChannel: Channel {
     /// N in 1…12 — the same reversed rows as `insertbypass`.
     private func focusPlugin(_ target: OSCPluginTarget, insert: Int) async -> Bool {
         await showPage(3)
+        focusedInsert = insert
         if let name = await latestText("/3/pluginname"), target.matches(surfaceName: name),
            await isFresh("/3/pluginname", since: operationStart) {
             return true
@@ -1137,7 +1161,7 @@ actor OSCChannel: Channel {
                 now = await latestNumber("/3/page#").map { Int($0) } ?? now
             }
             if now == hint.page, let name = await latestText("/3/parname\(hint.slot)"),
-               await parameterPagePushed(since: pageMark),
+               await isFresh("/3/parname\(hint.slot)", since: pageMark),
                Set(names.map(PluginParamIndexMap.normalized)).contains(PluginParamIndexMap.normalized(name)) {
                 return hint
             }
@@ -1159,15 +1183,15 @@ actor OSCChannel: Channel {
         while index < Self.parameterPageLimit {
             var hits: [Int] = []
             var stale = false
-            let pushed = await parameterPagePushed(since: pageMark)
             var pageNames: [Int: String] = [:]
             for slot in 1...Self.parameterSlotCount {
                 guard let name = await latestText("/3/parname\(slot)") else { continue }
-                if pushed { pageNames[slot] = name }
+                let fresh = await isFresh("/3/parname\(slot)", since: pageMark)
+                if fresh { pageNames[slot] = name }
                 guard wanted.contains(PluginParamIndexMap.normalized(name)) else { continue }
-                if pushed { hits.append(slot) } else { stale = true }
+                if fresh { hits.append(slot) } else { stale = true }
             }
-            // A matching name on a page Logic did not answer for may be the previous page's.
+            // A matching name that Logic did not send for this page may be the previous page's.
             if stale {
                 guard index == 0, !freshened, await freshenPage() else {
                     slotSearchStop = "a matching name on page \(index + 1) was not sent for that page and the page could not be resent"

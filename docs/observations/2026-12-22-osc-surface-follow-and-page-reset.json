@@ -52,16 +52,21 @@
     },
     {
       "what": "answers to 740 track, page and insert presses in 21 captures, page 3",
-      "result": "38681 changed values and 0 repeats of a value already sent. 728 answers came in one datagram; after the other 12, a separate connect or quit message followed 2.6 s or more later"
+      "result": "38681 changed values and 0 repeats of a value already sent. An answer longer than about 3040 bytes is cut in address order and goes on in a second datagram (5 times, between value7 and value8), so names and values can arrive apart"
     },
     {
       "what": "a track step between two tracks whose shown insert is Gain (m/m) and Gain (s/s)",
       "result": "pluginname, par1 and value1 are sent; parname1, unchanged, is not (6 times)"
+    },
+    {
+      "what": "the focused insert left for an empty insert slot and focused again, 14 round trips on strips with one and with three inserts",
+      "result": "14 of 14: the empty slot blanks every parameter name, and the return sends every name of the plug-in again"
     }
   ],
   "conclusion": "The Arrange selection follows the surface at once, so a fresh AX read proves a walk back. An unanswered press moved nothing and needs the page sent again. The shelf Q controls hold only multiples of 1/52.",
   "limits": [
     "Tracks 3 and 4 of a four-track project; larger projects were not timed.",
+    "A name missing from an answer may be unchanged or lost; the surface has no sequence number, so nothing here tells the two apart.",
     "Earlier notes that the selection follows seconds late read logic://tracks, a 3 s poll cache; they are withdrawn, not reproduced.",
     "One Logic 13.0 build 7801 host, ko-KR."
   ],

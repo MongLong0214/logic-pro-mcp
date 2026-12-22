@@ -342,6 +342,38 @@ struct Issue1906OSCParameterMapTests {
         }
     }
 
+    @Test("values arrive, a changed name is lost: the write goes to the slot Logic names again, never to the remembered one")
+    func lostNameIsAskedForAgain() async throws {
+        let fake = DelayedLogicSurface(tracks: ["Bass", "Keys"], selected: 0, inserts: [["Gain"], ["Gain"]], parameterPages: [["Gain", "Balance"]])
+        let channel = mapChannel(fake, headers: { await fake.headerNames() })
+        _ = await channel.execute(operation: "plugin.get_param_verified", params: paramRequest(plugin: "Gain", param: "Gain"))
+        // The two parameters trade places, and the answer that says so arrives without its names.
+        await fake.setParameterPages([["Balance", "Gain"]])
+        await fake.loseNames(inAnswers: 1)
+        let result = await channel.execute(operation: "plugin.set_param_verified", params: paramRequest(plugin: "Gain", param: "Gain", value: 0.3))
+        #expect(result.isSuccess, "\(result.message)")
+        #expect(abs((await fake.parameter("Gain") ?? 0) - 0.3) < 0.005)
+        #expect(await fake.parameter("Balance") == nil, "the write went to the slot the lost name was remembered at")
+    }
+
+    @Test("names that never arrive again: read and write are refused, and nothing is written")
+    func namesLostForGoodAreRefused() async throws {
+        let fake = DelayedLogicSurface(tracks: ["Bass", "Keys"], selected: 0, inserts: [["Gain"], ["Gain"]], parameterPages: [["Gain", "Balance"]])
+        let channel = mapChannel(fake, headers: { await fake.headerNames() })
+        _ = await channel.execute(operation: "plugin.get_param_verified", params: paramRequest(plugin: "Gain", param: "Gain"))
+        await fake.setParameterPages([["Balance", "Gain"]])
+        await fake.loseNames(inAnswers: .max)
+        for operation in ["plugin.set_param_verified", "plugin.get_param_verified"] {
+            let result = await channel.execute(operation: operation, params: paramRequest(plugin: "Gain", param: "Gain", value: 0.3))
+            let json = body(result)
+            #expect(json["error"] as? String == "surface_not_applicable", "\(result.message)")
+            let wrote = try #require(json["write_attempted"] as? Bool)
+            #expect(!wrote)
+        }
+        #expect(await fake.sends("/3/par").isEmpty)
+        #expect(await fake.selectedTrack() == 0)
+    }
+
     // MARK: Plans
 
     @Test("plan: known names are diffed from the echo, unknown names reported, nothing written")

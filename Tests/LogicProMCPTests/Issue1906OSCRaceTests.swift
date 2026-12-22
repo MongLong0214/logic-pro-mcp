@@ -98,6 +98,10 @@ actor DelayedLogicSurface: OSCSurfaceLink {
     func currentParameterPage() -> Int { parameterPage }
     func norm(of track: Int) -> Double { eqNorm[track] }
     /// The project changes the value; Logic tells the surface when it next answers for the page.
+    /// Answers whose changed parameter names never arrive, while the rest of the answer does.
+    private var answersLosingNames = 0
+    func loseNames(inAnswers count: Int) { answersLosingNames = count }
+    func setParameterPages(_ pages: [[String]]) { parameterPages = pages }
     func setParameter(_ name: String, _ norm: Double) { parameterNorm[name] = norm }
     func parameter(_ name: String) -> Double? { parameterNorm[name] }
     func isBypassed(track: Int, slot: Int) -> Bool { bypassed[track][slot] }
@@ -134,11 +138,16 @@ actor DelayedLogicSurface: OSCSurfaceLink {
             if !parameterPages.isEmpty {
                 schedule("/3/pluginname", [.string(inserts[selected][focused].isEmpty ? "" : inserts[selected][focused] + " (s/s)")], after: delays.trackNameMs)
                 schedule("/3/page#", [.string(String(parameterPage + 1))], after: delays.trackNumberMs)
-                let names = parameterPages[parameterPage]
+                // An empty insert slot can be focused too, and blanks every parameter (LB-57).
+                let names = inserts[selected][focused].isEmpty ? [] : parameterPages[parameterPage]
+                let namesChange = (1...16).contains { lastSent["/3/parname\($0)"] != [.string($0 <= names.count ? names[$0 - 1] : "")] }
+                let loseNames = namesChange && answersLosingNames > 0
+                if loseNames { answersLosingNames -= 1 }
                 for slot in 1...16 {
                     let name = slot <= names.count ? names[slot - 1] : ""
+                    if loseNames { lastSent["/3/parname\(slot)"] = [.string(name)] }
                     schedule("/3/parname\(slot)", [.string(name)], after: delays.parameterNameMs)
-                    let norm = parameterNorm[name] ?? 0.5
+                    let norm = name.isEmpty ? 0 : parameterNorm[name] ?? 0.5
                     schedule("/3/par\(slot)", [.float(Float(norm))], after: delays.controlMs)
                     schedule("/3/value\(slot)", [.string(name.isEmpty ? "" : Self.percent(norm))], after: delays.displayMs)
                 }
@@ -200,7 +209,7 @@ actor DelayedLogicSurface: OSCSurfaceLink {
             }
         default:
             if address.hasPrefix("/3/mInsertEdit/"), let row = Int(address.split(separator: "/")[2]),
-               (1...12).contains(row), !inserts[selected][12 - row].isEmpty {
+               (1...12).contains(row) {
                 // Logic 13 ignores /2/slot±; the page-3 edit grid (reversed rows) moves focus (LB-41).
                 if focused != 12 - row { parameterPage = 0 }
                 focused = 12 - row
