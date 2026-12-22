@@ -12,6 +12,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) 
 - `set_master_volume` can be confirmed on Logic 13. Logic answers with the position on its own fader grid, and the old comparison accepted only the exact bytes sent, so every write was reported unverified after 500 ms. A fader that lands a step or two short is moved again.
 - `create_marker { name }` writes the name on Logic 13. The control that opens the marker text is a checkbox there, and only a button was looked for, so markers kept their default name.
 - `logic_tracks select { name }` looks the name up in the live track headers, not in the last poll, and refuses with nothing sent when they cannot be read. After any select bound to a name or `target_ref`, the row's name is read again; `delete` and `duplicate` refuse when another track has moved into the row.
+- `create_marker` no longer brings Logic to the front or clicks through the menu bar: both menu items are pressed through Accessibility, and a disabled item is refused.
 - `goto_marker` reads the Marker List for the request instead of using cached positions. A closed list is opened for the read and closed again, without bringing Logic to the front; if it cannot be read, the playhead does not move. A name that matches several markers is refused with the candidates, unless exactly one has that exact name.
 
 ---

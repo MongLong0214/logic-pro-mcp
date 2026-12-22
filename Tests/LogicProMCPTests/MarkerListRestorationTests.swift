@@ -374,10 +374,10 @@ import Testing
         #expect(body["marker_list_closed"] == nil, "\(body)")
     }
 
-    /// `goto_marker` opens the list this way: an AX press on the menu item and nothing else. A
+    /// The list is opened this way: an AX press on the menu item and nothing else. A
     /// disabled item is refused, because a press on one reports success and does nothing.
     @Test(arguments: [true, false])
-    func openingWithoutTheFrontAppPressesOnlyAnEnabledMenuItem(enabled: Bool) async throws {
+    func openingPressesOnlyAnEnabledMenuItem(enabled: Bool) async throws {
         let screen = Screen(listOpen: false)
         let builder = screen.builder
         let bar = builder.element(20), navigate = builder.element(21)
@@ -402,7 +402,7 @@ import Testing
             }
         )
 
-        let result = await AccessibilityChannel.defaultOpenMarkerList(runtime: runtime, keepingFrontApp: true)
+        let result = await AccessibilityChannel.defaultOpenMarkerList(runtime: runtime)
 
         let data = try #require(result.message.data(using: .utf8))
         let body = try #require(try JSONSerialization.jsonObject(with: data) as? [String: Any])

@@ -254,7 +254,7 @@ try:
                    lambda seen: len(seen) > 2 and LOGIC not in seen, watch.seen,
                    ["com.apple.finder", LOGIC, LOGIC],
                    "Logic is never the front application while the list is opened, read and closed",
-                   mutation="route nav.open_marker_list without keep_front_app")
+                   mutation="open the list with an activating AppleScript")
     ev.check("1983/the-list-is-closed-again",
              body.get("marker_list_closed") is True and sorted(windows()) == sorted(before_windows),
              "the response says the list was closed and Logic's windows are the ones from before",

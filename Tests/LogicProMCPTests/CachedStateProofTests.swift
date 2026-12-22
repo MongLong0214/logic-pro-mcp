@@ -251,8 +251,6 @@ struct CachedStateProofTests {
         let released = try #require(names.firstIndex(of: "nav.release_marker_list"))
         let moved = try #require(names.firstIndex(of: "transport.goto_position"))
         #expect(released < moved, "the list this request opened is closed before the playhead moves")
-        let open = try #require(ops.first { $0.0 == "nav.open_marker_list" })
-        #expect(open.1 == ["keep_front_app": "true"], "going to a marker does not take the front application")
     }
 
     private func goToMarker(

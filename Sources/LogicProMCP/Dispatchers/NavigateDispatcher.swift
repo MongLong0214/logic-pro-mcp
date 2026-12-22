@@ -434,8 +434,7 @@ struct NavigateDispatcher: OperationTraceDispatching {
 
     /// The markers as Logic lists them now, and what this request did to the Marker List to read
     /// them. Logic 12.2 and later publish markers only through that list, so a closed one is
-    /// opened for the read and closed again. Going to a marker needs nothing else from the screen,
-    /// so the list is opened without bringing Logic to the front.
+    /// opened for the read and closed again.
     private static func acquireMarkers(
         router: ChannelRouter,
         cache: StateCache,
@@ -443,7 +442,7 @@ struct NavigateDispatcher: OperationTraceDispatching {
     ) async -> (markers: [MarkerState]?, listExtras: [String: Any]) {
         if let markers = await liveMarkers(router: router, cache: cache) { return (markers, [:]) }
         let openResult = await withWriteBoundaryArmed(traceID) {
-            await router.route(operation: "nav.open_marker_list", params: ["keep_front_app": "true"])
+            await router.route(operation: "nav.open_marker_list")
         }
         guard openResult.isSuccess else { return (nil, ["marker_list_open_response": openResult.message]) }
         let openedByThisRequest = honestContractExtras(from: openResult.message)["already_open"] as? Bool == false
