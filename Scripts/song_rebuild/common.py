@@ -62,8 +62,8 @@ def rows(ref,full,bars,search,mix):
     raw=cuts(full,bars);gain=level_gain([ref[j] for j in search],[raw[j] for j in search])
     out=[]
     for x,y,b,m in zip(ref,raw,bars,mix):
-        y=y*10**(gain/20);r=bar(x,y,b,m)
-        r['quiet']=bool(max(lufs(x),lufs(y))<-70)
+        r=bar(x,y*10**(gain/20),b,m)
+        r['quiet']=bool(max(lufs(x),lufs(y))<-70)   # the render as bounced; golden.py and stage_notefit.bar_rows judge the level-matched one
         out.append(r)
     return out,gain
 

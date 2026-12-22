@@ -9,7 +9,7 @@ MASK_DB=40.;FLOOR_DB=-80.
 # they are compared as they are. v3.22.1 shifted each part by the lag of its best waveform match within +-50 ms; on pitched parts that
 # is a wrong wave cycle, up to 49 ms off, and it hid real timing errors. A real delay of a recording is to be repaired, never matched away.
 # Bars are cut on the reference build's note spans on every path; the level is matched per candidate.
-REVISION='common-clock'
+REVISION='common-clock.2'   # .2: common.rows judges a quiet bar on the render as bounced, as before the clock change
 def level_gain(stem,render):
     """dB that bring the render clips to the loudness of the stem clips; 0 when either side is silent. Nothing is moved in time."""
     a,b=(lufs(np.concatenate(v)) for v in (stem,render))

@@ -1,5 +1,5 @@
 {
- "scorer": "b4934d971736ae8f31c691a12c4ec347feed6c58ee4cfe46159f864b53fbf480",
+ "scorer": "4f0f077db5ff62052222b1e7a1723cdc73ad448ac509f50f3467cc4c48934864",
  "stacks": {
   "numpy 1.26.4 scipy 1.17.1": {
    "cand": {

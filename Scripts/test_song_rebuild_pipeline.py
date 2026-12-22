@@ -158,6 +158,14 @@ class Common(unittest.TestCase):
             for phase, by in ((0., .5), (1., .2)):
                 self.assertGreater(np.mean(self.score(self.tone(0.), self.tone(phase, late))), np.mean(self.score(self.tone(0.), self.tone(phase))) + by, (late, phase))
 
+    def test_a_quiet_bar_is_judged_on_the_render_as_bounced(self):
+        # 20 dB too loud, the render is above -70 LUFS as bounced and below it once matched to its stem
+        stem = self.tone(0.) * 10 ** (-64 / 20); n = 11025; bars = [dict(j=j) for j in range(6)]; clip = lambda x, b: [x[c['j'] * n:(c['j'] + 1) * n].astype('f') for c in b]
+        with mock.patch.object(common, 'cuts', clip), mock.patch.object(common, 'note_spans', lambda b: [(500, 9000)]):
+            loud = common.rows(clip(stem, bars), stem * 10, bars, list(range(6)), clip(stem, bars))[0]
+            same = common.rows(clip(stem, bars), stem, bars, list(range(6)), clip(stem, bars))[0]
+        self.assertTrue(all(r['quiet'] for r in same)); self.assertFalse(any(r['quiet'] for r in loud))
+
     def test_nothing_in_scoring_or_fitting_moves_audio_in_time(self):
         import ast
         for f in ('common.py', 'dv11.py', 'golden.py', 'stage_fit.py', 'stage_notefit.py', 'stage_score.py'):
