@@ -4260,7 +4260,7 @@ func testProjectDispatcherLaunchReconcilesTimeoutOnlyWithObservedRunningState(_ 
         ("nav.get_markers", [:]),
         // Where the marker would go is read before anything is created.
         ("transport.get_state", [:]),
-        ("nav.create_marker", [:]),
+        ("nav.create_marker", ["to_be_named": "true"]),
         // nav.delete_marker moved to the AX rung: the keycmd path only works after a manual MIDI
         // Learn, so on a default install it deleted nothing while reporting a readback problem.
         ("nav.delete_marker", ["index": "1"]),

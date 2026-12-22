@@ -7,7 +7,7 @@ struct NavigateDispatcher: OperationTraceDispatching {
 
     static let tool = Tool(
         name: "logic_navigate",
-        description: "Navigation and markers in Logic Pro. Commands: goto_bar, goto_marker, capture_markers, create_marker, delete_marker, rename_marker, zoom_to_fit, set_zoom, toggle_view. BREAKING since v3.3.0: delete_marker / rename_marker require explicit `index` (Int ≥ 0) — pre-v3.3.0 missing `index` defaulted to 0 and silently mutated marker 0; rename_marker also rejects empty `name`. Params: goto_bar -> { bar: Int }; goto_marker -> { index: Int } or { name: String } (an automatic name such as \"Marker 3\" is Logic's number for the third marker in order, not a fixed marker); capture_markers -> {} (explicit opt-in capture that may temporarily open Marker List; State A requires capture and UI-restoration readback); create_marker -> { name?: String } (at the bar nearest to the playhead; refused with marker_already_exists when that bar has one); rename_marker -> { index: Int (required, ≥ 0), name: String (required, non-empty) } (independent readback required for State A). Naming a marker needs stopped transport and may move the playhead to it and back; delete_marker -> { index: Int (required, ≥ 0) }; set_zoom -> { level: String, axis?: String } (in|out|fit|1..10; axis defaults to horizontal; vertical changes track height and does not support fit); toggle_view -> { view: String, visible?: Bool } (mixer|piano_roll|score|step_editor|library|inspector|automation). visible is Mixer-only and requests its observed final visibility; omitted visible preserves the legacy blind toggle.",
+        description: "Navigation and markers in Logic Pro. Commands: goto_bar, goto_marker, capture_markers, create_marker, delete_marker, rename_marker, zoom_to_fit, set_zoom, toggle_view. BREAKING since v3.3.0: delete_marker / rename_marker require explicit `index` (Int ≥ 0) — pre-v3.3.0 missing `index` defaulted to 0 and silently mutated marker 0; rename_marker also rejects empty `name`. Params: goto_bar -> { bar: Int }; goto_marker -> { index: Int } or { name: String } (an automatic name such as \"Marker 3\" is Logic's number for the third marker in order, not a fixed marker); capture_markers -> {} (explicit opt-in capture that may temporarily open Marker List; State A requires capture and UI-restoration readback); create_marker -> { name?: String } (at the bar nearest to the playhead; refused with marker_already_exists when that bar has one); rename_marker -> { index: Int (required, ≥ 0), name: String (required, non-empty) } (independent readback required for State A). Naming a marker needs stopped transport, no open Marker Text window, and a marker no other can be mistaken for: two markers of one name, or two that still have Logic's automatic names, cannot be told apart, and the request is refused with nothing written (create_marker then makes no marker; without a name it does). It may move the playhead to the marker and back; delete_marker -> { index: Int (required, ≥ 0) }; set_zoom -> { level: String, axis?: String } (in|out|fit|1..10; axis defaults to horizontal; vertical changes track height and does not support fit); toggle_view -> { view: String, visible?: Bool } (mixer|piano_roll|score|step_editor|library|inspector|automation). visible is Mixer-only and requests its observed final visibility; omitted visible preserves the legacy blind toggle.",
         inputSchema: commandParamsToolSchema(commandDescription: "Navigation command to execute")
     )
 
@@ -497,7 +497,8 @@ struct NavigateDispatcher: OperationTraceDispatching {
                 ]
             )
         }
-        let routeResult = await router.route(operation: "nav.create_marker")
+        let routeResult = await router.route(
+            operation: "nav.create_marker", params: requestedName == nil ? [:] : ["to_be_named": "true"])
         guard routeResult.isSuccess else {
             return toolTextResult(routeResult)
         }
@@ -549,7 +550,7 @@ struct NavigateDispatcher: OperationTraceDispatching {
             let step = honestContractExtras(from: naming.message)
             extras["name_applied"] = channelResultIsVerified(naming)
             extras["name_write_attempted"] = step["write_attempted"] ?? NSNull()
-            for key in ["name_write_failure_stage", "playhead_moved", "playhead_restored", "playhead_restored_to",
+            for key in ["name_write_failure_stage", "marker_text_catch_restored", "marker_text_window_closed", "playhead_moved", "playhead_restored", "playhead_restored_to",
                         "playhead_position"] {
                 if let value = step[key] { extras[key] = value }
             }
@@ -573,7 +574,11 @@ struct NavigateDispatcher: OperationTraceDispatching {
 
         let changed = AccessibilityChannel.markerChanges(
             from: beforeMarkers, to: afterMarkers.filter { $0.id != createdMarker.id })
-        if !changed.isEmpty { extras["changed_markers"] = changed }
+        if !changed.isEmpty {
+            extras["changed_markers"] = changed
+            extras["safe_to_retry"] = false
+            extras["hint"] = "Other markers changed as well; changed_markers holds what they were called before."
+        }
         if !changed.isEmpty || extras["playhead_restored"] as? Bool == false
             || requestedName.map({ $0 != createdMarker.name }) == true {
             return toolTextResult(
@@ -647,7 +652,7 @@ struct NavigateDispatcher: OperationTraceDispatching {
         }.map { ($0, onABar) }
     }
 
-    /// Renames marker `index`. Logic's marker text belongs to the marker under the playhead, so when
+    /// Renames marker `index`. Logic opens its marker text on the marker under the playhead, so when
     /// the channel answers that the playhead is not inside this one, and wrote nothing, the playhead
     /// is moved there for the write and put back afterwards, whether or not the write worked.
     /// During playback or recording it is left alone and the refusal stands.

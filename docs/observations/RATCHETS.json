@@ -18,6 +18,7 @@
         "bounceRealtimeSetting",
         "bounceUncompressedDestination",
         "busOutputLabelPrefix",
+        "catchPlayheadToggle",
         "chordEditorBassNone",
         "chordEditorBassNote",
         "chordEditorChordTypes",
@@ -68,7 +69,6 @@
         "learnByKeyLabelCheckbox",
         "learnNewAssignmentControl",
         "libraryPanelLabel",
-        "markerEditToggle",
         "markerListDeleteMenuItem",
         "menuActionNameFragment",
         "metronomeClickKeyCommandName",
@@ -98,6 +98,7 @@
         "noInputMenuLabel",
         "noOutputLabel",
         "nonInsertButtonText",
+        "openMarkerTextMenuItem",
         "oscConnectAlertButton",
         "outputPopupBusSubmenuTitle",
         "outputPopupOutputSubmenuTitle",
@@ -160,6 +161,7 @@
         "bounceRealtimeSetting",
         "bounceUncompressedDestination",
         "busOutputLabelPrefix",
+        "catchPlayheadToggle",
         "chordEditorBassNone",
         "chordEditorBassNote",
         "chordEditorChordTypes",
@@ -210,7 +212,6 @@
         "keyCommandsWindowTitle",
         "learnByKeyLabelCheckbox",
         "learnNewAssignmentControl",
-        "markerEditToggle",
         "markerListDeleteMenuItem",
         "menuActionNameFragment",
         "metronomeClickKeyCommandName",
@@ -240,6 +241,7 @@
         "mixerTrackStackSwitch",
         "noInputMenuLabel",
         "noOutputLabel",
+        "openMarkerTextMenuItem",
         "oscConnectAlertButton",
         "outputPopupBusSubmenuTitle",
         "outputPopupOutputSubmenuTitle",
@@ -296,6 +298,7 @@
         "bounceRealtimeSetting",
         "bounceUncompressedDestination",
         "busOutputLabelPrefix",
+        "catchPlayheadToggle",
         "chordEditorBassNone",
         "chordEditorBassNote",
         "chordEditorChordTypes",
@@ -346,7 +349,6 @@
         "keyCommandsWindowTitle",
         "learnByKeyLabelCheckbox",
         "learnNewAssignmentControl",
-        "markerEditToggle",
         "markerListDeleteMenuItem",
         "menuActionNameFragment",
         "metronomeClickKeyCommandName",
@@ -377,6 +379,7 @@
         "noInputMenuLabel",
         "noOutputLabel",
         "nonInsertButtonText",
+        "openMarkerTextMenuItem",
         "oscConnectAlertButton",
         "outputPopupBusSubmenuTitle",
         "outputPopupOutputSubmenuTitle",
@@ -439,6 +442,7 @@
         "bounceRealtimeSetting",
         "bounceUncompressedDestination",
         "busOutputLabelPrefix",
+        "catchPlayheadToggle",
         "chordEditorBassNone",
         "chordEditorBassNote",
         "chordEditorChordTypes",
@@ -490,7 +494,6 @@
         "keyCommandsWindowTitle",
         "learnByKeyLabelCheckbox",
         "learnNewAssignmentControl",
-        "markerEditToggle",
         "markerListDeleteMenuItem",
         "menuActionNameFragment",
         "metronomeClickKeyCommandName",
@@ -521,6 +524,7 @@
         "noInputMenuLabel",
         "noOutputLabel",
         "nonInsertButtonText",
+        "openMarkerTextMenuItem",
         "oscConnectAlertButton",
         "outputPopupBusSubmenuTitle",
         "outputPopupOutputSubmenuTitle",
@@ -587,6 +591,7 @@
         "bounceSampleRateLabel",
         "bounceUncompressedDestination",
         "busOutputLabelPrefix",
+        "catchPlayheadToggle",
         "chordEditorBassNone",
         "chordEditorBassNote",
         "chordEditorChordTypes",
@@ -641,7 +646,6 @@
         "keyCommandsWindowTitle",
         "learnByKeyLabelCheckbox",
         "learnNewAssignmentControl",
-        "markerEditToggle",
         "markerListDeleteMenuItem",
         "menuActionNameFragment",
         "metronomeClickKeyCommandName",
@@ -672,6 +676,7 @@
         "mixerTrackStackSwitch",
         "noInputMenuLabel",
         "noOutputLabel",
+        "openMarkerTextMenuItem",
         "oscConnectAlertButton",
         "outputPopupBusSubmenuTitle",
         "outputPopupOutputSubmenuTitle",
@@ -734,6 +739,7 @@
         "bounceRealtimeSetting",
         "bounceUncompressedDestination",
         "busOutputLabelPrefix",
+        "catchPlayheadToggle",
         "chordEditorBassNone",
         "chordEditorBassNote",
         "chordEditorChordTypes",
@@ -784,7 +790,6 @@
         "keyCommandsWindowTitle",
         "learnByKeyLabelCheckbox",
         "learnNewAssignmentControl",
-        "markerEditToggle",
         "markerListDeleteMenuItem",
         "menuActionNameFragment",
         "metronomeClickKeyCommandName",
@@ -816,6 +821,7 @@
         "noInputMenuLabel",
         "noOutputLabel",
         "nonInsertButtonText",
+        "openMarkerTextMenuItem",
         "oscConnectAlertButton",
         "outputPopupBusSubmenuTitle",
         "outputPopupOutputSubmenuTitle",
@@ -878,6 +884,7 @@
         "bounceOfflineSetting",
         "bounceRealtimeSetting",
         "bounceUncompressedDestination",
+        "catchPlayheadToggle",
         "chordEditorBassNone",
         "chordEditorBassNote",
         "chordEditorChordTypes",
@@ -928,7 +935,6 @@
         "keyCommandsWindowTitle",
         "learnByKeyLabelCheckbox",
         "learnNewAssignmentControl",
-        "markerEditToggle",
         "markerListDeleteMenuItem",
         "menuActionNameFragment",
         "metronomeClickKeyCommandName",
@@ -958,6 +964,7 @@
         "mixerTrackStackSwitch",
         "noInputMenuLabel",
         "noOutputLabel",
+        "openMarkerTextMenuItem",
         "oscConnectAlertButton",
         "outputPopupBusSubmenuTitle",
         "outputPopupOutputSubmenuTitle",
@@ -1015,6 +1022,7 @@
         "bounceRealtimeSetting",
         "bounceUncompressedDestination",
         "busOutputLabelPrefix",
+        "catchPlayheadToggle",
         "chordEditorBassNone",
         "chordEditorBassNote",
         "chordEditorChordTypes",
@@ -1078,7 +1086,6 @@
         "learnNewAssignmentControl",
         "libraryPanelLabel",
         "markerContainerKeywords",
-        "markerEditToggle",
         "markerListDeleteMenuItem",
         "menuActionNameFragment",
         "metronomeClickKeyCommandName",
@@ -1114,6 +1121,7 @@
         "navigateMenuBar",
         "noInputMenuLabel",
         "noOutputLabel",
+        "openMarkerTextMenuItem",
         "oscConnectAlertButton",
         "outputPopupBusSubmenuTitle",
         "outputPopupOutputSubmenuTitle",
@@ -1186,6 +1194,7 @@
         "bounceOfflineSetting",
         "bounceRealtimeSetting",
         "bounceUncompressedDestination",
+        "catchPlayheadToggle",
         "chordEditorBassNone",
         "chordEditorBassNote",
         "chordEditorChordTypes",
@@ -1239,7 +1248,6 @@
         "keyCommandsWindowTitle",
         "learnByKeyLabelCheckbox",
         "learnNewAssignmentControl",
-        "markerEditToggle",
         "markerListDeleteMenuItem",
         "menuActionNameFragment",
         "metronomeClickKeyCommandName",
@@ -1271,6 +1279,7 @@
         "noInputMenuLabel",
         "noOutputLabel",
         "nonInsertButtonText",
+        "openMarkerTextMenuItem",
         "oscConnectAlertButton",
         "outputPopupBusSubmenuTitle",
         "outputPopupOutputSubmenuTitle",
@@ -1332,6 +1341,7 @@
         "bounceRealtimeSetting",
         "bounceUncompressedDestination",
         "cancelButton",
+        "catchPlayheadToggle",
         "chordEditorBassNone",
         "chordEditorBassNote",
         "chordEditorChordTypes",
@@ -1390,7 +1400,6 @@
         "keyCommandsWindowTitle",
         "learnByKeyLabelCheckbox",
         "learnNewAssignmentControl",
-        "markerEditToggle",
         "markerListDeleteMenuItem",
         "menuActionNameFragment",
         "metronomeClickKeyCommandName",
@@ -1424,6 +1433,7 @@
         "noOutputLabel",
         "nonInsertButtonText",
         "okButton",
+        "openMarkerTextMenuItem",
         "oscConnectAlertButton",
         "outputPopupBusSubmenuTitle",
         "outputPopupOutputSubmenuTitle",
@@ -2288,74 +2298,84 @@
   "note": "What the ledger does not know, as SETS of identities. A member may leave; a new member fails CI. Sets rather than counts because a count is defeated by a swap — add one undocumented variant, document a different one, and the total is unchanged while the ledger knows strictly less about a new string. The guard also compares against the MERGE BASE, so raising the file in the same commit as the regression does not help. Raising requires a dated reason under `raised`. ADR-019 D8. Live: observations-status.py --unproven",
   "raised": {
     "cells_not_measured_on_current_version.de-DE": {
-      "date": "2026-12-20",
+      "date": "2026-12-23",
       "members": [
-        "oscConnectAlertButton"
+        "catchPlayheadToggle",
+        "openMarkerTextMenuItem"
       ],
-      "reason": "#1906 OSC Connect alert button: rows derived from Logic.framework Localizable.strings `Connect` and confirmed in every locale; the alert itself is not yet observed live in each locale"
+      "reason": "#1983 marker names are written in the separate Marker Text window: its menu item and its Catch switch are rows derived from Logic.framework Localizable.strings and confirmed in every locale; both were pressed live on Logic 13.0 in ko-KR, no census record covers that window yet"
     },
     "cells_not_measured_on_current_version.en-US": {
-      "date": "2026-12-20",
+      "date": "2026-12-23",
       "members": [
-        "oscConnectAlertButton"
+        "catchPlayheadToggle",
+        "openMarkerTextMenuItem"
       ],
-      "reason": "#1906 OSC Connect alert button: rows derived from Logic.framework Localizable.strings `Connect` and confirmed in every locale; the alert itself is not yet observed live in each locale"
+      "reason": "#1983 marker names are written in the separate Marker Text window: its menu item and its Catch switch are rows derived from Logic.framework Localizable.strings and confirmed in every locale; both were pressed live on Logic 13.0 in ko-KR, no census record covers that window yet"
     },
     "cells_not_measured_on_current_version.es-ES": {
-      "date": "2026-12-20",
+      "date": "2026-12-23",
       "members": [
-        "oscConnectAlertButton"
+        "catchPlayheadToggle",
+        "openMarkerTextMenuItem"
       ],
-      "reason": "#1906 OSC Connect alert button: rows derived from Logic.framework Localizable.strings `Connect` and confirmed in every locale; the alert itself is not yet observed live in each locale"
+      "reason": "#1983 marker names are written in the separate Marker Text window: its menu item and its Catch switch are rows derived from Logic.framework Localizable.strings and confirmed in every locale; both were pressed live on Logic 13.0 in ko-KR, no census record covers that window yet"
     },
     "cells_not_measured_on_current_version.fr-FR": {
-      "date": "2026-12-20",
+      "date": "2026-12-23",
       "members": [
-        "oscConnectAlertButton"
+        "catchPlayheadToggle",
+        "openMarkerTextMenuItem"
       ],
-      "reason": "#1906 OSC Connect alert button: rows derived from Logic.framework Localizable.strings `Connect` and confirmed in every locale; the alert itself is not yet observed live in each locale"
+      "reason": "#1983 marker names are written in the separate Marker Text window: its menu item and its Catch switch are rows derived from Logic.framework Localizable.strings and confirmed in every locale; both were pressed live on Logic 13.0 in ko-KR, no census record covers that window yet"
     },
     "cells_not_measured_on_current_version.it-IT": {
-      "date": "2026-12-20",
+      "date": "2026-12-23",
       "members": [
-        "oscConnectAlertButton"
+        "catchPlayheadToggle",
+        "openMarkerTextMenuItem"
       ],
-      "reason": "#1906 OSC Connect alert button: rows derived from Logic.framework Localizable.strings `Connect` and confirmed in every locale; the alert itself is not yet observed live in each locale"
+      "reason": "#1983 marker names are written in the separate Marker Text window: its menu item and its Catch switch are rows derived from Logic.framework Localizable.strings and confirmed in every locale; both were pressed live on Logic 13.0 in ko-KR, no census record covers that window yet"
     },
     "cells_not_measured_on_current_version.ja-JP": {
-      "date": "2026-12-20",
+      "date": "2026-12-23",
       "members": [
-        "oscConnectAlertButton"
+        "catchPlayheadToggle",
+        "openMarkerTextMenuItem"
       ],
-      "reason": "#1906 OSC Connect alert button: rows derived from Logic.framework Localizable.strings `Connect` and confirmed in every locale; the alert itself is not yet observed live in each locale"
+      "reason": "#1983 marker names are written in the separate Marker Text window: its menu item and its Catch switch are rows derived from Logic.framework Localizable.strings and confirmed in every locale; both were pressed live on Logic 13.0 in ko-KR, no census record covers that window yet"
     },
     "cells_not_measured_on_current_version.ko-KR": {
-      "date": "2026-12-20",
+      "date": "2026-12-23",
       "members": [
-        "oscConnectAlertButton"
+        "catchPlayheadToggle",
+        "openMarkerTextMenuItem"
       ],
-      "reason": "#1906 OSC Connect alert button: rows derived from Logic.framework Localizable.strings `Connect` and confirmed in every locale; the alert itself is not yet observed live in each locale"
+      "reason": "#1983 marker names are written in the separate Marker Text window: its menu item and its Catch switch are rows derived from Logic.framework Localizable.strings and confirmed in every locale; both were pressed live on Logic 13.0 in ko-KR, no census record covers that window yet"
     },
     "cells_not_measured_on_current_version.pt-BR": {
-      "date": "2026-12-20",
+      "date": "2026-12-23",
       "members": [
-        "oscConnectAlertButton"
+        "catchPlayheadToggle",
+        "openMarkerTextMenuItem"
       ],
-      "reason": "#1906 OSC Connect alert button: rows derived from Logic.framework Localizable.strings `Connect` and confirmed in every locale; the alert itself is not yet observed live in each locale"
+      "reason": "#1983 marker names are written in the separate Marker Text window: its menu item and its Catch switch are rows derived from Logic.framework Localizable.strings and confirmed in every locale; both were pressed live on Logic 13.0 in ko-KR, no census record covers that window yet"
     },
     "cells_not_measured_on_current_version.zh-CN": {
-      "date": "2026-12-20",
+      "date": "2026-12-23",
       "members": [
-        "oscConnectAlertButton"
+        "catchPlayheadToggle",
+        "openMarkerTextMenuItem"
       ],
-      "reason": "#1906 OSC Connect alert button: rows derived from Logic.framework Localizable.strings `Connect` and confirmed in every locale; the alert itself is not yet observed live in each locale"
+      "reason": "#1983 marker names are written in the separate Marker Text window: its menu item and its Catch switch are rows derived from Logic.framework Localizable.strings and confirmed in every locale; both were pressed live on Logic 13.0 in ko-KR, no census record covers that window yet"
     },
     "cells_not_measured_on_current_version.zh-TW": {
-      "date": "2026-12-20",
+      "date": "2026-12-23",
       "members": [
-        "oscConnectAlertButton"
+        "catchPlayheadToggle",
+        "openMarkerTextMenuItem"
       ],
-      "reason": "#1906 OSC Connect alert button: rows derived from Logic.framework Localizable.strings `Connect` and confirmed in every locale; the alert itself is not yet observed live in each locale"
+      "reason": "#1983 marker names are written in the separate Marker Text window: its menu item and its Catch switch are rows derived from Logic.framework Localizable.strings and confirmed in every locale; both were pressed live on Logic 13.0 in ko-KR, no census record covers that window yet"
     },
     "manual_reverify": {
       "date": "2026-12-23",

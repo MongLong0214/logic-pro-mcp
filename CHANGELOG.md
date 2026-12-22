@@ -8,7 +8,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) 
 
 ## [Unreleased]
 
-- `create_marker { name }` and `rename_marker` write the name on Logic 13. The control that opens the marker text is a checkbox there, and only a button was looked for, so nothing was written. Logic's marker text belongs to the marker under the playhead, not to the selected row, so the name is written only while the transport is stopped and the playhead is inside that marker; the playhead is moved there and put back when needed. During playback the marker is created without its name, and a rename is refused.
+- `create_marker { name }` and `rename_marker` write the name on Logic 13. The control that opens the marker text is a checkbox there, and only a button was looked for, so nothing was written. The name is now written in Logic's separate Marker Text window, which keeps its marker while its Catch switch is off, and only when the text it shows can belong to no other marker. So a name is refused, with nothing written, when another marker has the same name or both still have Logic's automatic names, while the transport runs, and while a Marker Text window is open. `create_marker` with a name then makes no marker; without a name it works as before. The playhead is moved to the marker and put back when needed.
+- The Marker List is read while a Marker Text window is open. Both windows have the same title.
 - Renaming a marker keeps the notes below its name.
 - `create_marker` is refused with `marker_already_exists` when the bar nearest to the playhead already has a marker. Logic would make none, or a second one at the same position.
 - A Marker List longer than its window is read by scrolling it and putting it back. Before, Logic 13 left the rows out of view unreadable, and every marker operation was refused.

@@ -161,6 +161,7 @@ extension AccessibilityChannel {
                     return false
                 }
                 return try text(window, kAXDocumentAttribute as String) == document
+                    && !AXLogicProElements.isMarkerTextWindow(window, runtime: runtime)
             }
         }
         func failure(_ error: HonestContract.FailureError = .readbackUnavailable, hint: String) -> ChannelResult {
@@ -609,8 +610,10 @@ extension AccessibilityChannel {
     }
 
     /// Presses Create Marker and says whether a marker was made. A name is a separate step
-    /// (`nav.rename_marker`), because Logic's text editor may not hold the new marker.
+    /// (`nav.rename_marker`). With `toBeNamed` whatever is known to stop that step is refused here,
+    /// before a marker is made.
     static func defaultCreateMarker(
+        toBeNamed: Bool = false,
         runtime: AXLogicProElements.Runtime = .production
     ) async -> ChannelResult {
         // Before the press nothing can have been created; after it, every answer says whether a
@@ -637,6 +640,25 @@ extension AccessibilityChannel {
                 hint: "Marker List rows could not be read before creating a marker.",
                 extras: nothingCreated
             ))
+        }
+        if toBeNamed {
+            func refusal(_ error: HonestContract.FailureError, _ stage: String, _ hint: String,
+                         _ more: [String: Any] = [:]) -> ChannelResult {
+                .error(HonestContract.encodeStateC(
+                    error: error,
+                    hint: hint + " No marker was created. create_marker without a name still works.",
+                    extras: nothingCreated.merging(more) { _, new in new }
+                        .merging(["name_write_failure_stage": stage]) { _, new in new }
+                ))
+            }
+            if let obstacle = markerNamingObstacle(runtime: runtime) {
+                return refusal(.readbackUnavailable, obstacle.stage, obstacle.hint)
+            }
+            if let other = markerIndistinguishable(from: nil, in: before) {
+                return refusal(.ambiguousTargetName, "target_not_unique", notDistinguishable(other), [
+                    "indistinguishable_marker_index": other.id, "indistinguishable_marker_name": other.name,
+                ])
+            }
         }
         guard focusArrangeWindow(runtime: runtime) else {
             return .error(HonestContract.encodeStateC(
@@ -725,6 +747,11 @@ extension AccessibilityChannel {
             reason: .readbackUnavailable,
             extras: extras
         ))
+    }
+
+    private static func notDistinguishable(_ other: MarkerState) -> String {
+        "The marker cannot be told from marker \(other.id), '\(other.name)': Logic's marker text window does not say "
+            + "which marker it shows, and both can hold the same text."
     }
 
     static func defaultRenameMarker(
@@ -822,7 +849,29 @@ extension AccessibilityChannel {
                 ]) { _, new in new }
             ))
         }
-        let failedStage = writeMarkerName(name, toMarker: index, of: before, in: window, runtime: runtime)
+        if let other = markerIndistinguishable(from: index, in: before) {
+            return .error(HonestContract.encodeStateC(
+                error: .ambiguousTargetName,
+                hint: notDistinguishable(other) + " Nothing was written.",
+                extras: extras.merging([
+                    "target_position": target.position, "write_attempted": false,
+                    "name_write_failure_stage": "target_not_unique",
+                    "indistinguishable_marker_index": other.id, "indistinguishable_marker_name": other.name,
+                ]) { _, new in new }
+            ))
+        }
+        if let obstacle = markerNamingObstacle(runtime: runtime) {
+            return .error(HonestContract.encodeStateC(
+                error: .readbackUnavailable, hint: obstacle.hint + " Nothing was written.",
+                extras: extras.merging([
+                    "target_position": target.position, "write_attempted": false,
+                    "name_write_failure_stage": obstacle.stage,
+                ]) { _, new in new }
+            ))
+        }
+        let written = writeMarkerName(name, toMarker: index, of: before, runtime: runtime)
+        let failedStage = written.failedStage
+        extras.merge(written.extras) { _, new in new }
         if let stage = failedStage, stage != markerNameOutcomeUnknown {
             let unproved = stage == "target_unproved"
             extras["name_write_failure_stage"] = stage
@@ -831,8 +880,8 @@ extension AccessibilityChannel {
             return .error(HonestContract.encodeStateC(
                 error: unproved ? .readbackUnavailable : .axWriteFailed,
                 hint: unproved
-                    ? "Logic's marker text belongs to the marker under the playhead, and the playhead is not at "
-                        + "rest inside this one. Stop playback, then try again. Nothing was written."
+                    ? "Logic opens the marker text window on the marker under the playhead, and the playhead is "
+                        + "not at rest inside this one. Nothing was written."
                     : "The marker name could not be written (\(stage)). Nothing was written.",
                 extras: extras
             ))
@@ -876,6 +925,10 @@ extension AccessibilityChannel {
         let changed = markerChanges(from: before.filter { $0.id != index }, to: after.filter { $0.id != observed.id })
         if !changed.isEmpty { extras["changed_markers"] = changed }
         guard observed.name == name, changed.isEmpty else {
+            extras["safe_to_retry"] = false
+            extras["hint"] = changed.isEmpty
+                ? "The list does not show the requested name. Read logic://markers before renaming again."
+                : "Other markers changed as well; changed_markers holds what they were called before."
             return .success(HonestContract.encodeStateB(
                 reason: .readbackMismatch,
                 extras: extras

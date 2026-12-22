@@ -4,7 +4,7 @@ import Testing
 @testable import LogicProMCP
 
 /// `create_marker` and `rename_marker` against the marker model measured on Logic 13.0: a new marker
-/// goes to the bar nearest to the playhead, and a name goes to the marker under the playhead.
+/// goes to the bar nearest to the playhead, and a name can be written to the marker under the playhead.
 @Suite struct MarkerPlayheadTests {
     private actor Logic: Channel {
         nonisolated let id: ChannelID = .accessibility
@@ -54,7 +54,9 @@ import Testing
             case "nav.get_markers":
                 return .success(encodeJSON(list()))
             case "transport.get_state":
-                return .success(encodeJSON(transport()))
+                // The channel's own encoder: `encodeJSON` writes fractional seconds, which the
+                // dispatcher's decoder reads on macOS 26 but not on the CI's older macOS.
+                return AccessibilityChannel.encodeResult(transport())
             case "transport.goto_position":
                 if fault == .playheadStuckAfterWrite, operations.contains("written") {
                     return .error("the playhead did not move")
@@ -63,6 +65,11 @@ import Testing
                 head = (parts[0], parts[1])
                 return .success(HonestContract.encodeStateB(reason: .readbackUnavailable))
             case "nav.create_marker":
+                if params["to_be_named"] == "true", playing {
+                    return .error(HonestContract.encodeStateC(error: .readbackUnavailable, hint: "no marker", extras: [
+                        "name_write_failure_stage": "transport_running", "write_attempted": false, "marker_may_exist": false,
+                    ]))
+                }
                 let bar = head.beat >= 3 ? head.bar + 1 : head.bar
                 markers.append((bar, nil))
                 markers.sort { $0.bar < $1.bar }
@@ -146,13 +153,14 @@ import Testing
         #expect(await logic.operations.isEmpty)
     }
 
-    @Test func duringPlaybackTheMarkerIsMadeAndNotNamed() async throws {
+    @Test func duringPlaybackAMarkerIsMadeOnlyWithoutAName() async throws {
         let logic = Logic([(1, nil)], playhead: (20, 1), playing: true)
-        let body = try await call("create_marker", ["name": .string("Bridge")], on: logic)
-        #expect(body["state"] as? String == "B")
-        #expect(!(try #require(body["name_applied"] as? Bool)))
-        #expect(body["name_write_failure_stage"] as? String == "target_unproved")
-        #expect(try #require(body["marker_may_exist"] as? Bool))
+        let named = try await call("create_marker", ["name": .string("Bridge")], on: logic)
+        #expect(named["state"] as? String == "C")
+        #expect(!(try #require(named["marker_may_exist"] as? Bool)))
+        #expect(await logic.listed == ["Marker 1@1.1.1.1"])
+        let plain = try await call("create_marker", [:], on: logic)
+        #expect(plain["state"] as? String == "A")
         #expect(await logic.listed == ["Marker 1@1.1.1.1", "Marker 2@20.1.1.1"])
         #expect(await !logic.operations.contains("transport.goto_position"))
     }
@@ -191,5 +199,6 @@ import Testing
         #expect(changed.count == 1)
         #expect(changed.first?["name_before"] as? String == "Intro")
         #expect(changed.first?["position_before"] as? String == "1.1.1.1")
+        #expect(!(try #require(body["safe_to_retry"] as? Bool)))
     }
 }

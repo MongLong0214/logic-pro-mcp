@@ -1,6 +1,15 @@
 import ApplicationServices
 import Foundation
 
+/// A marker's name is written in Logic's separate Marker Text window (Navigate > Open Marker Text).
+///
+/// Measured on Logic 13.0 (LB-98): the window opens on the marker under the playhead, and with its
+/// Catch switch off it keeps that marker while the playhead, the playback or the selected row moves
+/// on. The text area inside the Marker List has no such switch and follows the playhead, so a name
+/// written there could land on another marker.
+///
+/// The window does not say which marker it holds. Only its text does, so a name is written only
+/// where no other marker can hold that text.
 extension AccessibilityChannel {
     /// The first answer of `read`, asked again every 50 ms for at most half a second.
     private static func settled<Value>(_ read: () -> Value?) -> Value? {
@@ -11,73 +20,49 @@ extension AccessibilityChannel {
         return nil
     }
 
-    /// Presses the control `find` names until it reads `wanted`, for at most a second. `failure` is nil
-    /// when it does; otherwise it names the step and the last answer to a press.
+    /// Presses the checkbox `find` names until it reads `wanted`, for at most a second. Nil when it
+    /// does; otherwise the step and the last answer to a press.
     ///
-    /// A press is repeated only on a control that still reads the other way, so a press that worked
-    /// although it was reported as refused is not undone. An element that no longer exists was never
-    /// pressed and is looked up at once; after any other answer the state gets time to follow.
-    ///
-    /// Only an AXButton (the control before Logic 13) has no state, and it is pressed once. A
-    /// checkbox whose value, or a control whose role, does not read is looked up again and never
-    /// pressed: this window answers -25200 and -25202 while it is rebuilt, and a press on a checkbox
-    /// that is already on would turn it off.
+    /// Logic can answer an error to a press that worked, so the state decides: a press is repeated
+    /// only on a checkbox that still reads the other way, and one whose value does not read is looked
+    /// up again and never pressed. An element that no longer exists was never pressed.
     private static func press(
         to wanted: Bool,
         stage: String,
         runtime: AXHelpers.Runtime,
         find: () -> AXUIElement?
-    ) -> (control: AXUIElement?, failure: String?) {
+    ) -> String? {
         var answer: String?
         var unreached = "not_found"
         var looksBeforeNextPress = 0
         for look in 1...20 {
             if look > 1 { usleep(50_000) }
             guard let control = find() else { continue }
-            let isButton = AXHelpers.getRole(control, runtime: runtime) == (kAXButtonRole as String)
-            let state: NSNumber? = isButton
-                ? nil : AXHelpers.getAttribute(control, kAXValueAttribute, runtime: runtime)
-            if !isButton {
-                guard let state else {
-                    unreached = "state_unread"
-                    continue
-                }
-                if state.boolValue == wanted {
-                    Log.info("marker_name step=\(stage) looks=\(look) press=\(answer ?? "none")", subsystem: "ax")
-                    return (control, nil)
-                }
+            guard let state: NSNumber = AXHelpers.getAttribute(control, kAXValueAttribute, runtime: runtime) else {
+                unreached = "state_unread"
+                continue
             }
+            if state.boolValue == wanted { return nil }
             if looksBeforeNextPress > 0 {
                 looksBeforeNextPress -= 1
                 continue
             }
             switch AXHelpers.performActionResult(control, kAXPressAction, runtime: runtime) {
             case .success:
-                if isButton { return (control, nil) }
                 answer = "accepted"
                 looksBeforeNextPress = 8
             case .failure(.status(let status)) where status.raw == AXError.invalidUIElement.rawValue:
                 answer = status.diagnosticLabel
-                Log.info("marker_name step=\(stage) look=\(look) press_refused=\(status.diagnosticLabel)", subsystem: "ax")
             case .failure(let error):
-                let label: String
-                if case .status(let status) = error { label = status.diagnosticLabel } else { label = "unavailable" }
-                answer = label
-                Log.info("marker_name step=\(stage) look=\(look) press_refused=\(label)", subsystem: "ax")
-                if isButton { return (nil, "\(stage)_press \(label)") }
+                if case .status(let status) = error { answer = status.diagnosticLabel } else { answer = "unavailable" }
                 looksBeforeNextPress = 4
             }
         }
-        return (nil, answer.map { "\(stage)_press \($0)" } ?? "\(stage) \(unreached)")
+        return answer.map { "\(stage)_press \($0)" } ?? "\(stage) \(unreached)"
     }
 
-    /// Whether Logic's marker text editor belongs to marker `index`.
-    ///
-    /// The editor holds the marker under the PLAYHEAD, whatever row the list shows as selected.
-    /// Measured on Logic 13.0: selecting a row through AX left the editor on the old marker every
-    /// time, and a name written then renamed that one; moving the playhead moved the editor 7 of 7
-    /// times, with it open or closed and with the list's Catch Playhead on or off. During playback it
-    /// moves on by itself, so nothing is proved then.
+    /// Whether the playhead is at rest inside marker `index`, the marker Logic then opens the Marker
+    /// Text window on, whatever row the list shows as selected.
     ///
     /// The control bar may show bar and beat only. Its digits are rounded down, so the playhead is
     /// inside when they are not before the marker's start and are before the next marker's.
@@ -98,8 +83,45 @@ extension AccessibilityChannel {
             && shown.lexicographicallyPrecedes(parts(next.position).prefix(shown.count))
     }
 
-    /// The write was answered with an error and the editor's text could not be read afterwards.
-    static let markerNameOutcomeUnknown = "editor_value_unknown"
+    /// Another marker the Marker Text window could hold without its text telling it from `target`, or
+    /// nil. An automatic name is stored as `Marker ##`, so all automatic markers hold the same first
+    /// line, and their notes are not known.
+    ///
+    /// With `target` nil it is asked for a marker still to be made, whose name will be automatic.
+    static func markerIndistinguishable(from target: Int?, in markers: [MarkerState]) -> MarkerState? {
+        func isAutomatic(_ name: String) -> Bool {
+            AXLocalePolicy.markerContainerKeywords.labels.contains { word in
+                guard let found = name.range(of: word, options: [.anchored, .caseInsensitive]) else { return false }
+                let number = name[found.upperBound...].trimmingCharacters(in: .whitespacesAndNewlines)
+                return !number.isEmpty && number.allSatisfy(\.isNumber)
+            }
+        }
+        let name = target.flatMap { index in markers.first { $0.id == index }?.name }
+        return markers.first { other in
+            other.id != target
+                && (other.name == name || (name.map(isAutomatic) ?? true) && isAutomatic(other.name))
+        }
+    }
+
+    /// Why a name cannot be written now, whatever marker it is for; nil when it can be tried.
+    /// `stage` is nil when Logic could not be read.
+    static func markerNamingObstacle(runtime: AXLogicProElements.Runtime) -> (stage: String, hint: String)? {
+        guard case .success(let json) = defaultGetTransportState(runtime: runtime),
+              let transport = decodeJSONValue(TransportState.self, from: json) else {
+            return ("transport_unread", "The transport could not be read.")
+        }
+        if transport.isPlaying || transport.isRecording {
+            return ("transport_running", "A marker is named only while the transport is stopped.")
+        }
+        if !AXLogicProElements.markerTextWindows(runtime: runtime).isEmpty {
+            return ("text_window_open", "A Marker Text window is open, and opening Marker Text again would show "
+                + "another marker in it. Close that window first.")
+        }
+        return nil
+    }
+
+    /// The write was answered with an error and the text could not be read afterwards.
+    static let markerNameOutcomeUnknown = "text_value_unknown"
 
     private static func playheadIsInside(
         marker index: Int, of markers: [MarkerState], runtime: AXLogicProElements.Runtime
@@ -110,107 +132,96 @@ extension AccessibilityChannel {
     }
 
     /// Writes `name` as the first paragraph of marker `index`; Logic lists that paragraph as the name
-    /// and keeps the ones below it as the marker's notes, which stay. Nil when it was written,
-    /// otherwise the step that did not hold, and then nothing was written; after
-    /// `markerNameOutcomeUnknown` it may have been.
+    /// and keeps the ones below it as the marker's notes, which stay.
+    ///
+    /// `failedStage` is nil when it was written, otherwise the step that did not hold, and then
+    /// nothing was written; after `markerNameOutcomeUnknown` it may have been. `extras` say what was
+    /// not put back.
     static func writeMarkerName(
         _ name: String,
         toMarker index: Int,
         of markers: [MarkerState],
-        in window: AXUIElement,
         runtime: AXLogicProElements.Runtime
-    ) -> String? {
-        guard playheadIsInside(marker: index, of: markers, runtime: runtime) else { return "target_unproved" }
-        let madeMain = AXHelpers.setAttribute(window, kAXMainAttribute, kCFBooleanTrue, runtime: runtime.ax)
-        let raised = AXHelpers.performAction(window, kAXRaiseAction, runtime: runtime.ax)
-        guard madeMain || raised else { return "window" }
-        usleep(100_000)
-
-        // The answer to a press is not its result here: on Logic 13.0 the press that turned the
-        // text-area toggle on was answered -25205 every time. So a step is a state to reach.
-        let shown = press(to: true, stage: "text_area_toggle", runtime: runtime.ax) {
-            markerTextAreaToggle(in: window, runtime: runtime.ax)
+    ) -> (failedStage: String?, extras: [String: Any]) {
+        guard playheadIsInside(marker: index, of: markers, runtime: runtime) else { return ("target_unproved", [:]) }
+        // The answer to the press is not its result: the window that appears is.
+        if case .notPressed = pressMenuItem(
+            AXLocalePolicy.openMarkerTextMenuItem, in: AXLocalePolicy.navigateMenuBar, runtime: runtime) {
+            return ("text_window_menu", [:])
         }
-        if let failure = shown.failure { return failure }
-        let editing = press(to: true, stage: "edit_control", runtime: runtime.ax) {
-            markerEditControl(in: window, runtime: runtime.ax)
+        guard let window = settled({ AXLogicProElements.markerTextWindows(runtime: runtime).first }) else {
+            return ("text_window", [:])
         }
-        if let failure = editing.failure { return failure }
-        // Ending the editing keeps what was written, and writes nothing by itself.
-        defer {
-            _ = press(to: false, stage: "edit_control", runtime: runtime.ax) {
-                markerEditControl(in: window, runtime: runtime.ax)
+        func catchSwitch() -> AXUIElement? {
+            AXHelpers.findAllDescendants(of: window, role: kAXCheckBoxRole, maxDepth: 8, runtime: runtime.ax).first {
+                AXLocalePolicy.catchPlayheadToggle.matches(AXHelpers.getDescription($0, runtime: runtime.ax))
+            }
+        }
+        func editSwitch() -> AXUIElement? {
+            AXHelpers.findAllDescendants(of: window, role: kAXCheckBoxRole, maxDepth: 8, runtime: runtime.ax).first {
+                AXLocalePolicy.markerListEditMenuButton.matches(AXHelpers.getDescription($0, runtime: runtime.ax))
+            }
+        }
+        func editor() -> AXUIElement? {
+            AXHelpers.findAllDescendants(of: window, role: kAXTextAreaRole, maxDepth: 8, runtime: runtime.ax).first
+        }
+        func text() -> String? {
+            editor().flatMap { AXHelpers.getAttribute($0, kAXValueAttribute, runtime: runtime.ax) }
+        }
+        func setCatch(_ on: Bool) -> String? {
+            press(to: on, stage: "catch", runtime: runtime.ax) { catchSwitch() }
+        }
+        func setEditing(_ on: Bool) -> String? {
+            press(to: on, stage: "edit_control", runtime: runtime.ax) { editSwitch() }
+        }
+        // Logic remembers the Catch switch for the next window, so it is put back.
+        let wasCatching: NSNumber? = settled {
+            catchSwitch().flatMap {
+                AXHelpers.getAttribute($0, kAXValueAttribute, runtime: runtime.ax)
             }
         }
 
-        let focusedEditor = settled { () -> AXUIElement? in
-            guard let editor = AXHelpers.findAllDescendants(
-                of: window, role: kAXTextAreaRole, maxDepth: 8, runtime: runtime.ax
-            ).first, AXHelpers.setAttribute(
-                editor, kAXFocusedAttribute, kCFBooleanTrue, runtime: runtime.ax
-            ) else { return nil }
-            let focused: NSNumber? = AXHelpers.getAttribute(editor, kAXFocusedAttribute, runtime: runtime.ax)
-            return focused?.boolValue == true ? editor : nil
+        func write() -> String? {
+            guard wasCatching != nil else { return "catch state_unread" }
+            if let failure = setCatch(false) { return failure }
+            if let failure = setEditing(true) { return failure }
+            // The window stays with its marker from here on. Its text has to be the target's and fit no
+            // other marker: `##` in it stands for the marker's number.
+            func canHold(_ text: String, _ marker: MarkerState) -> Bool {
+                let line = String(text.prefix { !$0.isNewline })
+                return [line, line.replacingOccurrences(of: "##", with: String(marker.id + 1))]
+                    .contains { $0.trimmingCharacters(in: .whitespacesAndNewlines) == marker.name }
+            }
+            guard let bound = settled({ text().flatMap { canHold($0, markers[index]) ? $0 : nil } }) else {
+                return "bound_text"
+            }
+            guard !markers.contains(where: { $0.id != markers[index].id && canHold(bound, $0) }) else {
+                return "bound_text_not_unique"
+            }
+            guard let editor = settled({ () -> AXUIElement? in
+                guard let editor = editor(), AXHelpers.setAttribute(
+                    editor, kAXFocusedAttribute, kCFBooleanTrue, runtime: runtime.ax) else { return nil }
+                return editor
+            }) else { return "editor_focus" }
+            guard text() == bound else { return "bound_text" }
+            let renamed = name + bound.drop { !$0.isNewline }
+            if AXHelpers.setAttribute(editor, kAXValueAttribute, renamed as CFString, runtime: runtime.ax) { return nil }
+            // Logic can answer an error to something it did, so the text decides.
+            let now = settled(text)
+            if now == renamed { return nil }
+            return now == bound ? "editor_value" : markerNameOutcomeUnknown
         }
-        guard let editor = focusedEditor else { return "editor_focus" }
+        let failedStage = write()
 
-        // The text follows the playhead a moment late, and it holds the notes that must be kept. An
-        // automatic name is stored as "Marker ##" and listed with the row's number in its place, so
-        // the text alone would fit every automatic marker; the playhead below is the proof.
-        let text = settled { () -> String? in
-            guard let text: String = AXHelpers.getAttribute(editor, kAXValueAttribute, runtime: runtime.ax)
-            else { return nil }
-            let listed = text.prefix { !$0.isNewline }
-                .replacingOccurrences(of: "##", with: String(index + 1))
-                .trimmingCharacters(in: .whitespacesAndNewlines)
-            return listed == markers[index].name ? text : nil
+        var extras: [String: Any] = [:]
+        _ = setEditing(false)
+        if wasCatching?.boolValue == true, setCatch(true) != nil { extras["marker_text_catch_restored"] = false }
+        if let button: AXUIElement = AXHelpers.getAttribute(window, kAXCloseButtonAttribute, runtime: runtime.ax) {
+            _ = AXHelpers.performAction(button, kAXPressAction, runtime: runtime.ax)
         }
-        guard let text else { return "editor_text" }
-        // Nothing may come between this reading and the write: a playhead that moves on takes the open
-        // editor with it.
-        let read = DispatchTime.now().uptimeNanoseconds
-        guard playheadIsInside(marker: index, of: markers, runtime: runtime) else { return "target_unproved" }
-        let proved = DispatchTime.now().uptimeNanoseconds
-        let renamed = name + text.drop { !$0.isNewline }
-        let accepted = AXHelpers.setAttribute(editor, kAXValueAttribute, renamed as CFString, runtime: runtime.ax)
-        let done = DispatchTime.now().uptimeNanoseconds
-        Log.info("marker_name accepted=\(accepted) playhead_read_us=\((proved - read) / 1000) "
-            + "write_us=\((done - proved) / 1000)", subsystem: "ax")
-        if accepted { return nil }
-        // Logic can answer an error to something it did, so the text decides.
-        let now = settled { () -> String? in
-            AXHelpers.getAttribute(editor, kAXValueAttribute, runtime: runtime.ax)
+        if settled({ AXLogicProElements.markerTextWindows(runtime: runtime).isEmpty ? true : nil }) == nil {
+            extras["marker_text_window_closed"] = false
         }
-        if now == renamed { return nil }
-        return now == text ? "editor_value" : markerNameOutcomeUnknown
-    }
-
-    private static func markerTextAreaToggle(
-        in window: AXUIElement,
-        runtime: AXHelpers.Runtime
-    ) -> AXUIElement? {
-        AXHelpers.findAllDescendants(
-            of: window,
-            role: kAXCheckBoxRole,
-            maxDepth: 8,
-            runtime: runtime
-        ).first {
-            AXLocalePolicy.markerEditToggle.matches(
-                AXHelpers.getDescription($0, runtime: runtime))
-        }
-    }
-
-    /// The control that puts the selected marker's text into editing. Logic 13 publishes it as a
-    /// checkbox (measured on 13.0, ko-KR: AXCheckBox `편집`, off, and no AXButton of that name),
-    /// earlier builds as a button. Looking for the button alone wrote no name on Logic 13.
-    static func markerEditControl(
-        in window: AXUIElement,
-        runtime: AXHelpers.Runtime
-    ) -> AXUIElement? {
-        AXHelpers.findAllDescendants(of: window, role: kAXButtonRole, maxDepth: 8, runtime: runtime).first {
-            AXLocalePolicy.markerListEditMenuButton.matches(AXHelpers.getDescription($0, runtime: runtime))
-        } ?? AXHelpers.findAllDescendants(of: window, role: kAXCheckBoxRole, maxDepth: 8, runtime: runtime).first {
-            AXLocalePolicy.markerListEditMenuButton.matches(AXHelpers.getDescription($0, runtime: runtime))
-        }
+        return (failedStage, extras)
     }
 }

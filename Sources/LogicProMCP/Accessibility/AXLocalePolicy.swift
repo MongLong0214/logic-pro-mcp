@@ -1280,6 +1280,17 @@ enum AXLocalePolicy {
         derivedFrom: "logic-canon://strings/Contents%2FFrameworks%2FLogic.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/en/Open%20Marker%20List#value"
     )
 
+    /// Navigate > Open Marker Text.
+    static let openMarkerTextMenuItem = LabelSet(
+        canonical: "Open Marker Text",
+        variants: ["마커 텍스트 열기", "マーカーテキストを開く", "Marker-Text öffnen", "Abrir texto de marcador",
+                   "Ouvrir le texte des marqueurs", "Apri testo marcatore", "Abrir Texto do Marcador",
+                   "打开标记文本", "打開標記文字"],
+        rationale: "Navigate menu entry that opens the separate Marker Text window; pressed on Logic 13.0 in Korean on "
+            + "2026-12-23. Checked offline by Scripts/check-labelsets-are-derived.py.",
+        derivedFrom: "logic-canon://strings/Contents%2FFrameworks%2FLogic.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/en/Open%20Marker%20Text#value"
+    )
+
     /// #519: Navigate > Create Marker.
     static let createMarkerMenuItem = LabelSet(
         canonical: "Create Marker",
@@ -1461,15 +1472,15 @@ enum AXLocalePolicy {
         alsoDerivedFrom: ["logic-canon://strings/Contents%2FFrameworks%2FMAMixer.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/en/track%20stack#value"]
     )
 
-    static let markerEditToggle = LabelSet(
-        canonical: "Edit Marker",
-        variants: ["마커 편집", "マーカーを編集", "Marker bearbeiten", "edición de marcador",
-                   "Modifier le marqueur", "Modifica marcatore", "Editar Marcador",
-                   "编辑标记", "剪輯標記"],
-        rationale: "The marker-list text-area toggle, read by AXDescription. Derived on 2026-09-16 "
-            + "from the row Apple keys this control under, so every language Logic ships is "
-            + "covered. Checked offline by Scripts/check-labelsets-are-derived.py.",
-        derivedFrom: "logic-canon://strings/Contents%2FFrameworks%2FLogic.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/en/Edit%20Marker%23und#value"
+    /// The Marker Text window's own switch: on, the window follows the playhead from marker to marker.
+    static let catchPlayheadToggle = LabelSet(
+        canonical: "Catch Playhead",
+        variants: ["재생헤드 캐치", "再生ヘッドをキャッチします", "Abspielposition folgen", "Seguir cursor al reproducir",
+                   "Capturer la tête de lecture", "Segui testina di riproduzione",
+                   "Seguir o cursor de reprodução", "跟随播放头", "抓取播放磁頭"],
+        rationale: "The Marker Text window's Catch checkbox, read by AXDescription; `재생헤드 캐치` was read there on "
+            + "Logic 13.0 on 2026-12-23. Checked offline by Scripts/check-labelsets-are-derived.py.",
+        derivedFrom: "logic-canon://strings/Contents%2FFrameworks%2FLogic.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/en/Catch%20Playhead#value"
     )
 
     static let markerListEditMenuButton = LabelSet(
@@ -4290,6 +4301,7 @@ enum AXLocalePolicy {
         goToMenuItem,
         goToPositionMenuItem,
         openMarkerListMenuItem,
+        openMarkerTextMenuItem,
         createMarkerMenuItem,
         newSoftwareInstrumentTrackMenuItem,
         newAudioTrackMenuItem,
@@ -4303,7 +4315,7 @@ enum AXLocalePolicy {
         folderStackRadio,
         summingStackRadio,
         mixerTrackStackSwitch,
-        markerEditToggle,
+        catchPlayheadToggle,
         markerListEditMenuButton,
         markerListNumberOfItemsLabel,
         markerListDeleteMenuItem,
