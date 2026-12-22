@@ -30,7 +30,9 @@ def host_ready():
         since=current
 host_ready()
 attempt=str(time.time_ns())
-root=private_dir(origin.parent/attempt)
+# FX attempts always live in Host/arrangement, where one_session, run.py and the scorer look; the front's own take is in
+# Host/balanced when a fader pass ran (origin).
+root=private_dir(private_dir(folder/'Host'/'arrangement')/attempt)
 print('attempt',root,flush=True)
 
 def work(s,folder,kind,score,path,hashes):
