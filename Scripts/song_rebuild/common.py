@@ -67,14 +67,24 @@ def rows(ref,full,bars,search,mix):
         out.append(r)
     return out,gain
 
+def made_as_is(folder):
+    """True when any part of this build took its notes as supplied (note-fit output) instead of from the front end."""
+    f=Path(folder)/'Score/performance.json';d=read_json(f)
+    if not d.get('measurements',{}).get('instruments'):raise ValueError(f'{f}: no record of how the notes were made')
+    return any((x.get('selection') or {}).get('method')=='as_is' for x in d['measurements']['instruments'])
+
 def reference_build(folder):
-    """The build whose original notes define the bar note spans: the build an as-is (note-fit) MIDI was fitted on
-    (LPM_MIDI_BANKS, from <midi_dir>/banks-from), else the build itself."""
+    """The build whose notes cut the bars: always the original. A build whose notes the front end made is its own original; an as-is
+    build must name the original it was fitted on (LPM_MIDI_BANKS, from <midi_dir>/banks-from). Its own notes never cut its bars."""
     import os
-    return Path(os.environ.get('LPM_MIDI_BANKS') or folder)
+    ref=Path(os.environ.get('LPM_MIDI_BANKS') or folder)
+    if made_as_is(ref):raise ValueError(f'original notes unknown: {ref} was itself made from as-is notes; name the build they were fitted on')
+    if read_json(ref/'Score/performance.json')['score']['clock']!=read_json(Path(folder)/'Score/performance.json')['score']['clock']:
+        raise ValueError(f'{ref} is not the original of {folder}: different bar clock')
+    return ref
 
 def reference_lines(folder):
-    """{role: score line} of the reference build (original notes; a rebuilt build's fitted notes never set the spans)."""
+    """{role: score line} of the original (a rebuilt build's fitted notes never set the spans)."""
     sj=read_json(reference_build(folder)/'Score/performance.json')['score']
     return {lj['role']:lj for lj in sj['lines']}
 

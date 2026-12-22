@@ -9,6 +9,7 @@ Scoring = Analysis/maskcheck/dv11.measure with maskcheck.py's score() (reference
 import sys,json,math,subprocess
 from pathlib import Path
 import numpy as np, mido
+import common
 from common import panel
 from stock_distance import lufs
 from Scripts.score_rebuild import unattended
@@ -156,6 +157,7 @@ def cand_rows(path,sj,clock):
     return sorted(out)
 def main():
     folder,song_dir,native,out=map(Path,sys.argv[1:5]);base=read_panel(sys.argv[5] if len(sys.argv)>5 else None)
+    if common.made_as_is(folder):raise SystemExit(f'original notes unknown: {folder} was itself made from as-is notes; fit on the original build')
     score,sj,nb,parts=load_parts(folder,song_dir)
     mixa=audio(song_dir/'Mix.wav');stems=[audio(p) for p in sorted((song_dir/'stems').glob('*.wav'))]
     lines={l.role:l for l in score.lines if l.role in parts};res={};ev={};allrows={}

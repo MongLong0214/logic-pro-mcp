@@ -36,6 +36,13 @@ def script(name, *argv, cwd=PIPE, **extra):
                           capture_output=True, text=True)
 
 
+def write_build(folder, sj, method='refine'):
+    """The score record of a build and how its notes were made ('refine' = by the front end, 'as_is' = supplied, e.g. fitted)."""
+    (folder / 'Score').mkdir(parents=True, exist_ok=True)
+    (folder / 'Score/performance.json').write_text(json.dumps(dict(score=sj, measurements=dict(
+        instruments=[dict(name=l['name'], selection=dict(method=method)) for l in sj['lines']]))))
+
+
 class Song:
     """A song folder + fake build from the golden fixture: Mix.wav, stems/<Role>.wav, a native render folder."""
 
@@ -56,7 +63,7 @@ class Song:
                                  stemRms=float(np.sqrt(np.mean(stem ** 2))))
         edits = [dict(name=v['name'], failures=[]) for v in self.parts.values()]
         (self.folder / 'audit.json').write_text(json.dumps(dict(failures=[], edits=edits, host=dict(arrangement='Host/arrangement/native'))))
-        (self.folder / 'Score').mkdir(); (self.folder / 'Score/performance.json').write_text(json.dumps(dict(score=self.sj)))
+        (self.folder / 'Score').mkdir(); write_build(self.folder, self.sj)
 
     def load(self, folder, song_dir):
         return None, None, self.sj, self.nb, self.parts
@@ -234,9 +241,9 @@ class Stages(unittest.TestCase):
 
     def test_bars_use_the_reference_builds_note_spans(self):
         # A rebuilt build plays fitted notes; its bars are still cut on the reference (original) build's spans.
-        refb = self.t / 'reference'; (refb / 'Score').mkdir(parents=True)
+        refb = self.t / 'reference'
         rsj = json.loads(json.dumps(self.s.sj)); [l.update(tag='reference') for l in rsj['lines']]
-        (refb / 'Score/performance.json').write_text(json.dumps(dict(score=rsj)))
+        write_build(refb, rsj)
         seen = []; orig = common.bars_of
         def spy(sj, lj, nb):
             seen.append(lj.get('tag')); return orig(sj, lj, nb)
@@ -245,6 +252,55 @@ class Stages(unittest.TestCase):
             run_stage('stage_score.py', [self.s.folder, self.s.song, run, self.out, self.out / 'plan-0.json'], self.s)
         self.assertEqual(seen, ['reference'] * 4)  # 2 parts x (stage_fit, stage_score)
         self.assertEqual(read(run / 'score.json')['D']['referenceBuild'], 'reference')
+
+    def test_fitted_notes_never_change_the_bars_of_the_same_bounce(self):
+        def judged(out, **extra):
+            with mock.patch.dict(os.environ, **extra):
+                run_stage('stage_fit.py', [self.s.folder, self.s.song, self.s.render, out], self.s)
+                run = self.s.folder / 'Host/arrangement/1'
+                if not run.exists(): self.attempt()
+                run_stage('stage_score.py', [self.s.folder, self.s.song, run, out, out / 'plan-0.json'], self.s)
+            d = read(run / 'score.json')['D']; d.pop('referenceBuild')
+            return read(out / 'plan-0.json'), read(out / 'baseline.json'), d
+        original = json.loads(json.dumps(self.s.sj)); want = judged(self.t / 'o')
+        bars = lambda sj: [repr(common.bars_of(sj, l, self.s.nb)) for l in sj['lines']]
+        refb = self.t / 'original'; write_build(refb, original)
+        moved = lambda rows: [[a + 240, b + 240, *r] for a, b, *r in rows]
+        merged = lambda rows: [[min(r[0] for r in rows), max(r[1] for r in rows), *rows[0][2:]]]
+        longer = lambda rows: [[a, b + 1920, *r] for a, b, *r in rows]
+        for name, change in dict(moved=moved, merged=merged, longer=longer).items():
+            with self.subTest(name):
+                for l, o in zip(self.s.sj['lines'], original['lines']): l['rows'] = change(o['rows'])
+                write_build(self.s.folder, self.s.sj, 'as_is')
+                self.assertNotEqual(bars(self.s.sj), bars(original))  # its own notes would have cut other bars
+                self.assertEqual(judged(self.t / name, LPM_MIDI_BANKS=str(refb)), want)
+
+    def test_as_is_notes_without_a_known_original_are_refused(self):
+        self.fit(); run = self.attempt(); write_build(self.s.folder, self.s.sj, 'as_is')
+        fitted = self.t / 'fitted'; write_build(fitted, self.s.sj, 'as_is')
+        other = self.t / 'other'; sj = json.loads(json.dumps(self.s.sj)); sj['clock']['tempi'][0] += 1; write_build(other, sj)
+        unknown = self.t / 'unknown'; (unknown / 'Score').mkdir(parents=True)
+        (unknown / 'Score/performance.json').write_text(json.dumps(dict(score=self.s.sj)))
+        for banks, why in ((None, 'original notes unknown'), (self.s.folder, 'original notes unknown'), (fitted, 'original notes unknown'),
+                           (other, 'different bar clock'), (unknown, 'no record')):
+            env_ = {} if banks is None else dict(LPM_MIDI_BANKS=str(banks))
+            for stage, argv in (('stage_fit.py', [self.s.render, self.t / 'x']), ('stage_score.py', [run, self.out, self.out / 'plan-0.json'])):
+                with self.subTest(stage=stage, why=why, banks=str(banks)), mock.patch.dict(os.environ, env_), self.assertRaisesRegex(ValueError, why):
+                    run_stage(stage, [self.s.folder, self.s.song, *argv], self.s)
+        self.assertFalse((run / 'score.json').exists())
+        r = script('stage_notefit.py', self.s.folder, self.s.song, self.s.render, self.t / 'nf')
+        self.assertNotEqual(r.returncode, 0); self.assertIn('original notes unknown', r.stderr)
+
+    def test_run_stops_before_logic_when_the_original_is_unknown(self):
+        midi = self.t / 'asis'; midi.mkdir()
+        def go(out):
+            r = subprocess.run([sys.executable, '-B', str(PIPE / 'run.py'), str(self.s.song), str(self.t / out), str(midi)], cwd=self.t,
+                               env=env(LPM_COORD_DIR=str(self.t), LPM_PYTHON='/usr/bin/false'), capture_output=True, text=True)
+            self.assertNotEqual(r.returncode, 0); self.assertNotIn('$ ', r.stdout)  # no stage started
+            return r.stderr
+        self.assertIn('without a known original', go('a'))
+        fitted = self.t / 'fitted'; write_build(fitted, self.s.sj, 'as_is'); (midi / 'banks-from').write_text(str(fitted))
+        self.assertIn('original notes unknown', go('b'))
 
     def level(self, failures):
         self.fit(); run = self.attempt(failures)
@@ -295,6 +351,7 @@ class Stages(unittest.TestCase):
         AC = dict(levels={'bass': .1}, mixFailures=[], mixPeak=.9, passes=True)
         (self.out / 'score-0.json').write_text(json.dumps(dict(run='native', AC=AC, D=dict(passes=True))))
         asis = self.t / 'asis'; asis.mkdir(); (asis / 'release.json').write_text('{"bass": 0.144}')
+        (asis / 'banks-from').write_text(str(self.s.folder))
         r = subprocess.run([sys.executable, '-B', str(PIPE / 'run.py'), self.s.song, self.out, asis], capture_output=True, text=True,
                            env=env(LPM_COORD_DIR=str(self.t), LPM_SCORER_PYTHON=sys.executable, LPM_HEAVY=''))
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
@@ -515,7 +572,7 @@ class UnfittedParts(unittest.TestCase):
         for r, x in rows.items():
             (root / 'Instruments' / r).mkdir(parents=True); (root / 'Instruments' / r / 'a.wav').write_bytes(wave if r == 'flute' else b'b')
             (root / 'Mappings' / (r + '.json')).write_bytes(mapping); lines.append(dict(role=r, name=r, rows=x, cc=[], muted=False))
-        (root / 'Score/performance.json').write_text(json.dumps(dict(score=dict(lines=lines))))
+        write_build(root, dict(lines=lines))
         return root
 
     def test_a_skipped_part_is_untouched_only_while_notes_and_program_are_the_original(self):

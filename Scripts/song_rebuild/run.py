@@ -14,7 +14,11 @@ if len(sys.argv)>3:  # as-is MIDI input (e.g. note-fit output): imported unchang
     if not (out/'MIDI').exists():shutil.copytree(Path(sys.argv[3]).resolve(),out/'MIDI')
     env['LPM_MIDI_ASIS']='1'
     # The build whose banks the as-is notes were fitted on (<midi_dir>/banks-from, written by stage_notefit): render on those banks.
-    if (out/'MIDI'/'banks-from').exists():env['LPM_MIDI_BANKS']=(out/'MIDI'/'banks-from').read_text().strip()
+    # Bars are cut on that build's notes, so without a known original the run could not be judged: stop before Logic opens.
+    if not (out/'MIDI'/'banks-from').exists():raise SystemExit(f"as-is notes without a known original: {out/'MIDI'/'banks-from'} is missing")
+    env['LPM_MIDI_BANKS']=(out/'MIDI'/'banks-from').read_text().strip()
+    from common import made_as_is
+    if made_as_is(env['LPM_MIDI_BANKS']):raise SystemExit(f"original notes unknown: {env['LPM_MIDI_BANKS']} was itself made from as-is notes")
     if (out/'MIDI'/'unfitted.json').exists():env['LPM_MIDI_UNFITTED']=','.join(json.loads((out/'MIDI'/'unfitted.json').read_text()))
 def sh(*a,check=True):
     print('$',' '.join(map(str,a)),flush=True);r=subprocess.run(list(map(str,a)),cwd=V,env=env)
