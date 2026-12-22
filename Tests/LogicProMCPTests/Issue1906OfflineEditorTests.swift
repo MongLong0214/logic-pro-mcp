@@ -248,6 +248,9 @@ struct Issue1906OfflineEditorTests {
         var resave: ([UInt8]) -> [UInt8] = { $0 }
         var saveFails = false
         var closeFails = false
+        /// Logic bounces or has a dialog open: the close is refused with this answer and not sent.
+        var busy: String?
+        var closedPaths: [String] = []
         var frontNeverArrives = false
         let ledger = FileManager.default.temporaryDirectory.appendingPathComponent("lpm-1906-ledger-\(UUID().uuidString).txt")
 
@@ -263,11 +266,13 @@ struct Issue1906OfflineEditorTests {
                           let b = try? Data(contentsOf: url) else { return false }
                     return (try? Data(self.resave([UInt8](b))).write(to: url)) != nil
                 },
-                closeFront: {
+                close: { path in
+                    if let busy = self.busy { return busy }
                     self.log.append("close")
-                    if self.closeFails { return false }
-                    self.front = nil
-                    return true
+                    self.closedPaths.append(path)
+                    if self.closeFails { return "Close was sent once, but the project was not read as closed." }
+                    if self.front == path { self.front = nil } else { self.open.removeAll { $0 == path } }
+                    return nil
                 },
                 liveTempo: { self.tempo },
                 sleep: { _ in }, openTimeout: 2, ownershipLedger: self.ledger)
@@ -416,9 +421,38 @@ struct Issue1906OfflineEditorTests {
         let (src, logic) = try ownedProject()
         logic.frontNeverArrives = true
         let out = await OfflineProjectEditor.run(request(src, nil, [.pan(channel: "Inst 1", value: 5)]), session: logic.session())
-        // It cannot be closed by front-document path, and it is listed open: no restore.
+        // It is closed by its own path, whatever is in front, and then restored.
+        #expect(logic.log == ["open", "close"])
+        #expect(try #require(out.json["restored_from_backup"] as? Bool))
+        #expect(try OfflineProjectEditor.load(src).bytes == Self.projectBytes())
+    }
+
+    @Test("Logic bounces or has a dialog open: the document stays open, nothing is restored, and the answer says why",
+          arguments: [false, true])
+    func busyLogicKeepsTheDocumentOpen(saveFails: Bool) async throws {
+        let (src, logic) = try ownedProject()
+        logic.saveFails = saveFails
+        logic.busy = "Logic is working (\"Bouncing\"). Wait until it has finished, or cancel it in Logic."
+        let out = await OfflineProjectEditor.run(request(src, nil, [.pan(channel: "Inst 1", value: 5)]), session: logic.session())
         #expect(out.json["error"] as? String == "document_left_open")
-        #expect(try OfflineProjectEditor.load(src).channel("Inst 1").pan == 5)
+        #expect(logic.log == ["open", "save"] && logic.closedPaths.isEmpty)
+        #expect(!(try #require(out.json["restored_from_backup"] as? Bool)))
+        #expect(try #require(out.json["hint"] as? String).contains("cancel it in Logic"))
+    }
+
+    @Test("only the edited document is closed, although another one comes to the front")
+    func closesOnlyItsOwnDocument() async throws {
+        let (src, logic) = try ownedProject()
+        logic.resave = { bytes in   // someone opens another project while ours is being saved
+            logic.open = [src.path]
+            logic.front = "/Users/someone/Song.logicx"
+            return bytes
+        }
+        let out = await OfflineProjectEditor.run(request(src, nil, [.pan(channel: "Inst 1", value: 5)]), session: logic.session())
+        #expect(logic.closedPaths.first.map { OfflineProjectEditor.canonical(URL(fileURLWithPath: $0)) } == OfflineProjectEditor.canonical(src))
+        #expect(!logic.closedPaths.contains("/Users/someone/Song.logicx"))
+        #expect(logic.front == "/Users/someone/Song.logicx")
+        #expect(out.json["error"] as? String != "document_left_open")
     }
 
     @Test("a failed restore is reported as not restored")
