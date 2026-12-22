@@ -1,10 +1,10 @@
-"""D-v1.1 (dv11 only) + level/headroom check of a bounced pipeline attempt. argv: folder song_dir attempt_dir out_dir"""
+"""D-v1.1 (dv11 only) + level/headroom check of a bounced pipeline attempt. argv: folder song_dir attempt_dir out_dir plan.json"""
 import sys,json,math
 from pathlib import Path
 import numpy as np, soundfile as sf
 from common import *
 from stock_meter import uncertainty
-folder,song_dir,run,out=map(Path,sys.argv[1:5])
+folder,song_dir,run,out,planf=map(Path,sys.argv[1:6])
 song,score,sj,nb,parts=load(folder,song_dir)
 MIX=audio(song_dir/'Mix.wav')
 base=json.loads((out/'baseline.json').read_text())
@@ -24,7 +24,7 @@ AC=dict(frontEndFailures=audit['failures'],edits=len(audit.get('edits',[])),edit
         mixPeak=fx['mixPeak'],mixResidualPeak=fx['mixResidualPeak'],mixFailures=fx['failures'],levels=levels,
         levelFailures=[r for r,v in levels.items() if abs(v)>.5])
 fc=json.loads((folder/'preview.json').read_text())['forecast']
-m,bad=master_gate(run,fx,fc.get('premaster') is True)
+m,bad=master_gate(run,fx,fc.get('premaster') is True,json.loads(planf.read_text()))
 if m:AC['master']=m
 AC['mixFailures']=sorted({*AC['mixFailures'],*bad})
 AC['levelFailures']+=[r for r,v in levels.items() if not math.isfinite(v)]

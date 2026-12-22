@@ -117,20 +117,30 @@ def master_trim(m):
 def edit_gate(edits,names):
     """Edit-study failures; an active part without its study row was never judged, so it fails."""
     return [e['name'] for e in edits if e['failures']]+['missing:'+n for n in sorted(set(names)-{e['name'] for e in edits})]
-def master_gate(run,fx,premaster):
-    """Post-master mix: headroom + master Limiter GR (levels/additivity are pre-master). Absent evidence fails, it never skips the
-    check: a front flagged premaster, or a run whose plan put a Limiter on the output, must have a full-length 'Mix Master.wav'."""
-    pre,sr=sf.read(str(run/'Mix.wav'),always_2d=True);peak=float(np.abs(pre).max());m=fx.get('master');f=run/'Mix Master.wav';bad=[]
+def master_gate(run,fx,premaster,plan):
+    """Headroom verdict on the final Logic mix. The PLAN decides which file is judged, never which file happens to exist:
+    with a master Limiter ('_master') it is 'Mix Master.wav' (headroom + Limiter GR), without one it is 'Mix.wav' itself, at the same
+    peak limit. Missing, unreadable or contradicting evidence fails. Levels and additivity are judged pre-master elsewhere."""
+    def read(name):
+        try:x,sr=sf.read(str(run/name),always_2d=True)
+        except (OSError,RuntimeError):return None,0,'missing' if not (run/name).exists() else 'unreadable'
+        p=float(np.abs(x).max()) if x.size else 0.
+        return x,sr,None if math.isfinite(p) and p>0 else 'unreadable'
+    m=plan.get('_master');bad=[];pre,sr,why=read('Mix.wav')
+    if why:return None,['mix_'+why]
+    peak=float(np.abs(pre).max())
     if abs(peak-fx['mixPeak'])>1e-6:bad.append('mix_peak_changed')
-    if not f.exists():
-        if premaster or m:bad.append('master_missing')
+    if not m:
+        if premaster:bad.append('premaster_without_limiter')
+        if fx.get('master') or (run/'Mix Master.wav').exists():bad.append('master_not_in_plan')
         if peak>=.99999:bad.append('mix_headroom')
         return None,bad
-    if not m:return None,bad+['master_unverified']
-    post,s2=sf.read(str(f),always_2d=True)
+    got=fx.get('master') or {}
+    if any(got.get(k)!=m[k] for k in ('ceil','gain')):bad.append('master_unverified')
+    post,s2,why=read('Mix Master.wav')
+    if why:return None,bad+['master_'+why]
     if s2!=sr or post.shape!=pre.shape:return None,bad+['master_length']
     g=gr_stats(pre,post,sr,trim_db=master_trim(m));g['peak']=float(np.abs(post).max())
-    if not(math.isfinite(g['peak']) and math.isfinite(g['maxDb'])) or g['peak']<=0:g['failures'].append('master_unreadable')
     if g['peak']>=.99999:g['failures'].append('mix_headroom')
     return g,bad+g['failures']
 def gr_stats(pre,post,sr,frame_s=.01,trim_db=0.):

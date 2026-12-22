@@ -65,7 +65,7 @@ for i in range(8):
       assert str(run/'fx.json') not in done,'no new attempt'
       g=subprocess.run([*HEAVY,SPY,'-B',str(P/'golden.py')],cwd=P,env=env,stdout=subprocess.PIPE,text=True);print(g.stdout,end='',flush=True)
       if g.returncode:raise SystemExit('golden check failed: scorer does not reproduce maskcheck.json')
-      sh(*HEAVY,SPY,'-B',P/'stage_score.py',folder,song,run,out)
+      sh(*HEAVY,SPY,'-B',P/'stage_score.py',folder,song,run,out,plan)
       res=json.loads((run/'score.json').read_text());(out/f'score-{i}.json').write_text(json.dumps(res,indent=1))
     ac=res['AC'];lv=ac['levels'];pk=ac['mixPeak']
     if not ac['mixFailures'] and all(abs(v)<=.5 for v in lv.values()):break
