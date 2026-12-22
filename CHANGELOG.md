@@ -20,7 +20,7 @@ Not verified: Logic Pro 12.x and earlier; control of Logic Pro in Apple Creator 
 What you can now do:
 
 - Transport play/stop/record, cycle, metronome, track select/mute/solo/arm, volume, pan and position moves go through the MCU control surface first, so they need no click and work with Logic in the background (#1906, #1936).
-- Read and write plug-in parameters, Channel EQ bands and insert bypass over the optional OSC surface, on any insert slot; list a track's plug-ins and set a send level over the same surface (#1937, #1940).
+- Read and write plug-in parameters over the optional OSC surface, on any insert slot; confirmed live on one Compressor parameter (#1937, #1940).
 - Edit a closed `.logicx` project without opening Logic: regions (quantize, move, rename, duplicate), MIDI and WAV import, markers and tempo points, track name, colour, routing, sends, sort, create, duplicate and folder stacks, plug-in insert/replace/remove, and save-as, new-from-template and session repair (#1941, #1942, #1943).
 - Use Logic Pro Creator Studio as a target: `doctor` accepts a Creator-Studio-only Mac, and Logic is always addressed by bundle ID. Control of Creator Studio has not been qualified by us (#1964).
 
@@ -37,8 +37,10 @@ Fixes:
 
 Known limits in 3.22.1:
 
+- On Logic Pro 13 the OSC route for insert bypass and for listing a track's plug-ins always refuses, so both run over Accessibility. Logic reports an empty insert slot as `--`, which the OSC route takes for a plug-in. The Accessibility result is verified as before.
+- Channel EQ band writes and send levels over OSC have not been confirmed in a live session.
 - After an OSC plug-in read that had to move to another track, the result is reported as unverified (State B): Logic follows the track selection a few seconds late, so the restore cannot be confirmed.
-- These closed-project edits are covered by tests but were not checked in a live Logic session: sends, plug-in insert/replace/remove, save-as, new-from-template and session repair. Deleting a track is refused. The OSC send level was not run live either.
+- These closed-project edits are covered by tests but were not checked in a live Logic session: sends, plug-in insert/replace/remove, save-as, new-from-template and session repair. Deleting a track is refused.
 - Volume and pan can be refused right after a new project is created, while Logic is busy. Nothing is written in that case.
 - `logic://tracks` always reports `complete: false`, because hidden tracks cannot be ruled out.
 
@@ -60,7 +62,7 @@ What you can now do:
 - Transport, track and mixer writes go through MCU/AppleScript before AX, so they need no click and no focus (#1906 phase 1, #1907).
 - MIDI edits are verified after reopening a synthetic Logic project (#1788).
 - Read and edit a closed `.logicx` project without Logic: `logic_project offline_read` returns mixer channels (fader, pan, mute, solo), the constant tempo and MIDI regions with notes; `logic_project offline_edit` changes fader, pan, mute, solo, tempo, transpose and velocity in a new copy (or your own project, after a backup) and reports success only after two Logic round trips read every edit back (#1910, #1906 phase 3). Not covered: plug-in, track, region, marker and send edits.
-- Optional OSC control surface (opt-in via `logic_system setup_control_surface` with `surface: "osc"`) for Channel EQ bands, plug-in parameters and insert bypass; success is reported only when Logic echoes the value, otherwise the Accessibility path runs as before (#1911, #1906 phase 2).
+- Optional OSC control surface (opt-in via `logic_system setup_control_surface` with `surface: "osc"`) for Channel EQ bands, plug-in parameters and insert bypass; success is reported only when Logic echoes the value, otherwise the Accessibility path runs as before (#1911, #1906 phase 2). Corrected on 2026-12-22: on Logic Pro 13 insert bypass always falls back to Accessibility, and Channel EQ band writes over OSC have not been confirmed in a live session.
 - Song rebuild (#1749): frozen fixes and levers for the validation run: template-model release-tail calibration per build, physical playable pitch ranges for the A7 check, zero-note parts kept muted through the Logic project and qualification, and fader labels above unity (#1929). #1749 validation results: see release notes.
 
 Changed:
