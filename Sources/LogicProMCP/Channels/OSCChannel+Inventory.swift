@@ -22,6 +22,7 @@ extension OSCChannel {
             return refuse(operation, "missing or invalid 'track' (expected Int >= 0)")
         }
         if let refusal = await preflight(operation, params, write: false, project: false) { return refusal }
+        let project = await host.project()
         guard let selected = await selectTrack(index: track, expectedName: nil) else {
             return refuse(operation, selectionRefusal ?? "the surface could not be proved to have track \(track) selected")
         }
@@ -40,7 +41,9 @@ extension OSCChannel {
             "operation": operation,
             "track": track,
             "track_name": selected.name,
+            // The surface does not say which Mixer strip this is; it says which track.
             "mixer_strip_index": NSNull(),
+            "surface_track_number": selected.number,
             "plugins_source": "osc",
             "plugins_fetched_at": ISO8601DateFormatter.cacheFormatter.string(from: Date()),
             "plugins_unknown_reason": NSNull(),
@@ -49,7 +52,11 @@ extension OSCChannel {
             "verify_source": "osc_echo",
             "write_attempted": false,
         ]
-        if let path = await host.frontDocumentPath(), !path.isEmpty { extras["project_file_path"] = path }
+        if let project, await host.project() == project {
+            extras.merge(AccessibilityChannel.inventoryProjectFields(project)) { _, new in new }
+        } else if let path = await host.frontDocumentPath(), !path.isEmpty {
+            extras["project_file_path"] = path
+        }
         return .success(HonestContract.encodeV2StateA(extras: extras))
     }
 
@@ -63,14 +70,15 @@ extension OSCChannel {
             guard let reported else { return nil }
             let name = reported.trimmingCharacters(in: .whitespaces)
             guard !name.isEmpty else {
-                items.append(["insert": slot, "read_status": "empty", "occupied": false,
+                items.append(["insert": slot, "read_status": AXLogicProElements.SlotReadStatus.empty.rawValue, "occupied": false,
                               "name": NSNull(), "plugin_id": NSNull(), "bypassed": NSNull()])
                 continue
             }
             let starred = name.hasPrefix("*")
             if slot < bypassActive.count, let active = bypassActive[slot], (active < 0.5) != starred { return nil }
             let plain = unbypassedName(name)
-            items.append(["insert": slot, "read_status": "occupied_readable", "occupied": true, "name": plain,
+            items.append(["insert": slot, "read_status": AXLogicProElements.SlotReadStatus.occupiedReadable.rawValue,
+                          "occupied": true, "name": plain,
                           "plugin_id": VerifiedPluginCatalog.pluginID(forObservedName: plain) ?? NSNull(),
                           "bypassed": starred])
         }

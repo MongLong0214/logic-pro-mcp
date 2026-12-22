@@ -185,7 +185,7 @@ struct Issue1906OSCEmptySlotTests {
         #expect(result.isSuccess, "\(result.message)")
         let plugins = try #require(envelope(result)["plugins"] as? [[String: Any]])
         #expect(plugins.count == 12)
-        let occupied = plugins.filter { $0["read_status"] as? String == "occupied_readable" }
+        let occupied = plugins.filter { $0["read_status"] as? String == "ok" }
         #expect(occupied.map { $0["insert"] as? Int } == [0, 1, 2])
         #expect(occupied.map { $0["name"] as? String } == ["Channel EQ", "Compressor", "ChromaVerb"])
         let bypassedInserts = try occupied.filter { try #require($0["bypassed"] as? Bool) }.map { $0["insert"] as? Int }

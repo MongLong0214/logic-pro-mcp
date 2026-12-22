@@ -1,4 +1,5 @@
 import Foundation
+import MCP
 import Testing
 @testable import LogicProMCP
 
@@ -236,6 +237,15 @@ struct Issue1906OSCParameterMapTests {
         let map = try #require(await channel.learnedMap("Compressor"))
         #expect(map.lookup(["Attack"]) == .found(.init(page: 1, slot: 1)))
         #expect(map.lookup(["Knee"]) == .found(.init(page: 2, slot: 2)))
+    }
+
+    @Test("Gain is read back in dB to the step Logic shows; a unit with no known step has no spec")
+    func gainHasADisplaySpec() throws {
+        let key = try #require(VerifiedPluginCatalog.canonicalParamKey(pluginID: "logic.stock.effect.gain", alias: "gain_db"))
+        let spec = try #require(OSCChannel.catalogParameterSpec(pluginID: "logic.stock.effect.gain", paramKey: key))
+        #expect(spec.unit == "dB")
+        #expect(spec.tolerance == 0.05)
+        #expect(OSCChannel.catalogParameterSpec(pluginID: "logic.stock.effect.compressor", paramKey: "knee") == nil)
     }
 
     @Test("a non-catalog plug-in (Linear Phase EQ) is addressed by its surface name")
@@ -549,5 +559,106 @@ struct Issue1906OSCLocateStepTests {
             .execute(operation: "plugin.get_param_verified", params: paramRequest(param: "Knee")))
         #expect(json["osc_locate_step"] as? String == "insert_identity")
         #expect((json["hint"] as? String ?? "").hasPrefix("insert_identity:"))
+    }
+}
+
+/// #1906 live 12-22: a State A inventory over OSC issued no insert reference, because its rows did
+/// not follow the Accessibility inventory's contract, so every plug-in read that followed was
+/// refused. Only the OSC channel is registered here: nothing can answer in its place.
+@Suite("#1906 — an OSC inventory's references carry the reads that follow", .serialized)
+struct Issue1906OSCInventoryReferenceChainTests {
+    private static let tracks = ["Audio 1", "Audio 2", "Deluxe Classic", "Studio Grand"]
+    private static let inserts = [[], [], [], ["Channel EQ", "Compressor"]]
+    private static let path = ProjectReferenceIssuance.canonicalObservedProjectPath("/tmp/Issue1906Chain.logicx")!
+
+    private struct Session {
+        let router = ChannelRouter()
+        let cache = StateCache()
+        let registry = TargetRegistry()
+
+        init(_ link: any OSCSurfaceLink, selected: @escaping @Sendable () async -> Int) async throws {
+            let headers = Dictionary(uniqueKeysWithValues: Issue1906OSCInventoryReferenceChainTests.tracks.enumerated().map { ($0, $1) })
+            let path = Issue1906OSCInventoryReferenceChainTests.path
+            let channel = OSCChannel(link: link, host: OSCChannel.Host(
+                enabled: { true }, trackNames: { headers }, boundStrip: { nil }, frontDocumentPath: { path },
+                project: { .init(windowTitle: "Session - Tracks", filePath: path) },
+                enable: {}, pageSettleMs: 20, echoTimeoutMs: 150, selectedTracks: { [await selected()] }))
+            try await channel.start()
+            await router.register(channel)
+            await cache.updateProject(ProjectInfo(name: "Session", filePath: path))
+            await cache.updateTracks(headers.sorted { $0.key < $1.key }.map { TrackState(id: $0.key, name: $0.value, type: .audio) })
+        }
+
+        func call(_ command: String, _ params: [String: Value]) async throws -> [String: Any] {
+            try #require(sharedJSONObject(sharedToolText(await PluginsDispatcher.handle(
+                verifiedGate: VerifiedOpGate(), command: command, params: params,
+                router: router, cache: cache, targetRegistry: registry))))
+        }
+
+        /// The insert's own reference as get_inventory returned it, and the track's from logic://tracks.
+        func references(insert: Int) async throws -> [[String: Value]] {
+            let inventory = try await call("get_inventory", ["track": .int(3)])
+            #expect(inventory["plugins_source"] as? String == "osc")
+            #expect(inventory["state"] as? String == "A", "\(inventory)")
+            let rows = try #require(inventory["plugins"] as? [[String: Any]])
+            let row = try #require(rows.first { $0["insert"] as? Int == insert })
+            let own = try #require(row["plugin_insert_ref"] as? String, "no reference was issued: \(inventory)")
+            #expect(own.hasPrefix("ins_"))
+            let resource = try await ResourceHandlers.read(uri: "logic://tracks", cache: cache, router: ChannelRouter(),
+                                                           targetRegistry: registry, fileReader: .unavailable)
+            let tracks = try #require(sharedJSONObject(sharedResourceText(resource))?["data"] as? [[String: Any]])
+            let track = try #require(tracks.first { $0["id"] as? Int == 3 }?["track_ref"] as? String)
+            let project = Value.string(Issue1906OSCInventoryReferenceChainTests.path)
+            return [["target_ref": .string(own), "project_expected_path": project],
+                    ["target_ref": .string(track), "insert": .int(insert), "project_expected_path": project]]
+        }
+    }
+
+    @Test("get_param and plan answer over OSC on the inventory's reference and on the track's")
+    func parameterReads() async throws {
+        try await FeatureFlags.withAdr002TargetRefForTests(true) {
+            let fake = DelayedLogicSurface(tracks: Self.tracks, selected: 2, inserts: Self.inserts, parameterPages: [["Attack", "Knee"]])
+            let session = try await Session(fake) { await fake.selectedTrack() }
+            for reference in try await session.references(insert: 1) {
+                let read = try await session.call("get_param_verified", reference.merging(["param": .string("Knee")]) { $1 })
+                #expect(read["state"] as? String == "A", "\(read)")
+                #expect(read["verify_source"] as? String == "osc_echo")
+                let plan = try await session.call("plan_parameter_changes", reference.merging(["changes": .array([.object([
+                    "param": .string("Knee"), "value": .double(0.3), "unit": .string("osc_control")])])]) { $1 })
+                #expect(plan["state"] as? String == "A", "\(plan)")
+                #expect(plan["verify_source"] as? String == "osc_echo")
+                #expect(await fake.selectedTrack() == 2, "a read leaves the selection where it found it")
+            }
+        }
+    }
+
+    @Test("get_channel_eq_state answers over OSC on the inventory's reference and on the track's")
+    func channelEQReads() async throws {
+        try await FeatureFlags.withAdr002TargetRefForTests(true) {
+            let fake = ChannelEQSurface(tracks: Self.tracks, selected: 2, inserts: Self.inserts)
+            let session = try await Session(fake) { await fake.selectedTrack() }
+            for reference in try await session.references(insert: 0) {
+                let read = try await session.call("get_channel_eq_state_verified", reference)
+                #expect(read["state"] as? String == "A", "\(read)")
+                #expect(read["verify_source"] as? String == "osc_echo")
+                #expect((read["bands"] as? [[String: Any]])?.count == 22)
+                #expect(await fake.selectedTrack() == 2)
+            }
+        }
+    }
+
+    @Test("an inventory whose surface was on another track number issues nothing")
+    func anotherTrackNumberIssuesNothing() async throws {
+        try await FeatureFlags.withAdr002TargetRefForTests(true) {
+            let result = await PluginsDispatcher.addInventoryTargetReferences(
+                to: toolTextResult(HonestContract.encodeV2StateA(extras: [
+                    "track": 3, "track_name": "Studio Grand", "mixer_strip_index": NSNull(), "surface_track_number": 3,
+                    "project_name": "Session", "project_file_path": Self.path, "complete": true,
+                    "plugins": [["insert": 0, "read_status": "ok", "occupied": true, "name": "Gain",
+                                 "plugin_id": "logic.stock.effect.gain"]],
+                ])), cache: StateCache(), targetRegistry: TargetRegistry())
+            let plugins = try #require(sharedJSONObject(sharedToolText(result))?["plugins"] as? [[String: Any]])
+            #expect(plugins[0]["plugin_insert_ref"] == nil)
+        }
     }
 }

@@ -12,6 +12,8 @@ Fixes:
 
 - The OSC surface reads Logic's placeholder for an empty slot (`--` for an insert, plug-in or send name, `-` for a parameter name) as empty. Before, a strip with an empty insert slot was refused, so insert bypass and the plug-in list always fell back to Accessibility. Insert bypass was checked live over OSC on Logic 13.0 (#1979).
 - An OSC read that moved to another track is State A again once the Arrange selection, read fresh through Accessibility, is the one from before the first move. The earlier reason for State B, that Logic follows the track selection seconds late, was wrong: it follows within 0.1 s, and the delay was the 3 s refresh of `logic://tracks` (#1979).
+- A plug-in list read over OSC issues the same insert references as one read through Accessibility, so plug-in reads on a `trk_` or `ins_` reference work after it (#1979).
+- Gain can be read and set in dB over OSC (#1979).
 - When Logic comes to the front it ignores OSC presses until the surface sends its page again. An unanswered track step is now repeated once after the page, and otherwise refused with nothing written. A surface that connected seconds ago is waited for, or refused as `surface not ready` (#1979).
 - Low Shelf and High Shelf Q can be set over OSC: Logic rounds these two controls to 52 steps, and the result reports the value Logic holds (#1979).
 - A second Channel EQ read over OSC no longer falls back to Accessibility because its values had aged; Logic is made to send them again (#1979).

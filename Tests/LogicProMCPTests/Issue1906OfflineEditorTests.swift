@@ -118,7 +118,7 @@ struct Issue1906OfflineEditorTests {
     private static let tempRoot = FileManager.default.temporaryDirectory
         .appendingPathComponent("lpm-1906-\(ProcessInfo.processInfo.processIdentifier)-\(UUID().uuidString)")
     /// 0 once the removal is registered: nothing hands out a path under the root before it is.
-    private static let tempRootRemoval: Int32 = atexit { try? FileManager.default.removeItem(at: Issue1906OfflineEditorTests.tempRoot) }
+    private static let tempRootRemoval: Int32 = atexit { _ = try? FileManager.default.removeItem(at: Issue1906OfflineEditorTests.tempRoot) }
 
     static func tempPath(_ name: String) -> URL {
         precondition(tempRootRemoval == 0, "the temporary root is not registered for removal")

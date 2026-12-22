@@ -48,6 +48,8 @@ actor OSCChannel: Channel {
         /// dispatcher in `AXMixerStripBinding.current` (AX read).
         var boundStrip: @Sendable () async -> (name: String, inserts: [Int: String])?
         var frontDocumentPath: @Sendable () async -> String?
+        /// The document the Arrange window shows, as the Accessibility inventory names it (AX read).
+        var project: @Sendable () async -> AXPluginTrackBinding.ProjectObservation? = { nil }
         var enable: @Sendable () -> Void
         /// Wait after a page switch for Logic's page push.
         var pageSettleMs: Int
@@ -115,6 +117,11 @@ actor OSCChannel: Channel {
                 return (name, Dictionary(slots.map { ($0.index, $0.name) }) { first, _ in first })
             },
             frontDocumentPath: { await AppleScriptChannel.currentDocumentPath() },
+            project: {
+                let runtime = AXLogicProElements.Runtime.production
+                return AXLogicProElements.mainWindow(runtime: runtime)
+                    .flatMap { AXPluginTrackBinding.projectObservation(ofArrangeWindow: $0, runtime: runtime) }
+            },
             enable: {
                 try? FileManager.default.createDirectory(
                     at: enableMarker.deletingLastPathComponent(), withIntermediateDirectories: true)
@@ -159,12 +166,16 @@ actor OSCChannel: Channel {
 
     /// Units Logic renders as a number the surface shows; normalized, index and raw AX units
     /// have no OSC display to compare with.
+    /// The step Logic shows a unit in. A catalog entry without a tolerance of its own is read back to
+    /// half of it: the display cannot tell two closer values apart.
+    static let displayStep: [String: Double] = ["dB": 0.1]
     static let displayUnits: Set<String> = ["dB", "Hz", "ms", "%", "Q", "ratio", ":1"]
 
     @Sendable static func catalogParameterSpec(pluginID: String, paramKey: String) -> ParameterSpec? {
         guard let metadata = VerifiedPluginCatalog.productionEntryLookup(pluginID)?
                 .parameters.first(where: { $0.id == paramKey }),
-              let tolerance = metadata.tolerance, let unit = metadata.unit, displayUnits.contains(unit) else {
+              let unit = metadata.unit, displayUnits.contains(unit),
+              let tolerance = metadata.tolerance ?? displayStep[unit].map({ $0 / 2 }) else {
             return nil
         }
         return ParameterSpec(displayName: metadata.displayName, unit: unit, tolerance: tolerance)
@@ -855,31 +866,8 @@ actor OSCChannel: Channel {
               await latestNumber("/4/track#").map({ Int($0) }) ?? selected.number == selected.number else {
             return refuse(operation, "the Channel EQ page does not show '\(selected.name)'")
         }
-        func readBands(since mark: UInt64, pushed: Bool) async -> (bands: [[String: Any]], missing: [String], stale: [String]) {
-            var bands: [[String: Any]] = [], missing: [String] = [], stale: [String] = []
-            for row in Self.channelEQStateAddresses {
-                let controlReading = Self.classify(await link.latest(row.control), since: mark, pagePushed: pushed,
-                                                   maxAgeMs: host.echoMaxAgeMs)
-                let displayReading = Self.classify(await link.latest(row.display), since: mark, pagePushed: pushed,
-                                                   maxAgeMs: host.echoMaxAgeMs)
-                switch (controlReading, displayReading) {
-                case (.value(let controlEcho, let basis), .value(let displayEcho, _)):
-                    let text = displayEcho.arguments.first?.text?.trimmingCharacters(in: .whitespaces) ?? ""
-                    bands.append(["band": row.band, "parameter": row.parameter, "unit": row.unit,
-                                  "observed_control": controlEcho.arguments.first?.number ?? NSNull(),
-                                  "observed_display": text,
-                                  "observed_value": OSCDisplayValue.number(text) ?? NSNull(),
-                                  "echo_basis": basis.rawValue])
-                case (.stale, _), (_, .stale):
-                    stale.append(row.display)
-                default:
-                    missing.append(row.display)
-                }
-            }
-            return (bands, missing, stale)
-        }
         // The selection mark: anything Logic sent after the track was proved selected.
-        var (bands, missing, stale) = await readBands(since: mark, pushed: await isFresh("/4/trackname", since: operationStart))
+        var (bands, missing, stale) = await readEQBands(since: mark, pushed: await isFresh("/4/trackname", since: operationStart))
         // Logic sends page 4 again only when it changes: with the page shown, a step to a neighbour
         // and back makes it resend the track.
         if !stale.isEmpty, let headers = await host.trackNames(), headers.count > 1 {
@@ -888,7 +876,7 @@ actor OSCChannel: Channel {
             if await press(away.0, onPage: 4, waitingFor: "/4/trackname", readOnPage: 4, mustMove: true) != nil,
                let back = await press(away.1, onPage: 4, waitingFor: "/4/trackname", readOnPage: 4, mustMove: true),
                await latestText("/4/trackname") == selected.name {
-                (bands, missing, stale) = await readBands(since: back, pushed: true)
+                (bands, missing, stale) = await readEQBands(since: back, pushed: true)
             }
         }
         guard missing.isEmpty, stale.isEmpty else {
@@ -901,6 +889,32 @@ actor OSCChannel: Channel {
                                 "plugin_id": "logic.stock.effect.channel_eq", "insert_bypassed": surfaceName.hasPrefix("*")],
             "bands": bands, "staleness_bound_ms": host.echoMaxAgeMs, "write_attempted": false,
         ]))
+    }
+
+    /// Every page-4 control as the echo cache holds it, sorted into readings, addresses Logic never
+    /// sent and values that are too old. `pushed`: Logic sent the page after `mark`.
+    private func readEQBands(since mark: UInt64, pushed: Bool) async -> (bands: [[String: Any]], missing: [String], stale: [String]) {
+        var bands: [[String: Any]] = [], missing: [String] = [], stale: [String] = []
+        for row in Self.channelEQStateAddresses {
+            let controlReading = Self.classify(await link.latest(row.control), since: mark, pagePushed: pushed,
+                                               maxAgeMs: host.echoMaxAgeMs)
+            let displayReading = Self.classify(await link.latest(row.display), since: mark, pagePushed: pushed,
+                                               maxAgeMs: host.echoMaxAgeMs)
+            switch (controlReading, displayReading) {
+            case (.value(let controlEcho, let basis), .value(let displayEcho, _)):
+                let text = displayEcho.arguments.first?.text?.trimmingCharacters(in: .whitespaces) ?? ""
+                bands.append(["band": row.band, "parameter": row.parameter, "unit": row.unit,
+                              "observed_control": controlEcho.arguments.first?.number ?? NSNull(),
+                              "observed_display": text,
+                              "observed_value": OSCDisplayValue.number(text) ?? NSNull(),
+                              "echo_basis": basis.rawValue])
+            case (.stale, _), (_, .stale):
+                stale.append(row.display)
+            default:
+                missing.append(row.display)
+            }
+        }
+        return (bands, missing, stale)
     }
 
     // MARK: - Parameter plan (dry run against the index map)
@@ -917,7 +931,7 @@ actor OSCChannel: Channel {
         guard let base = resolved else { return refuse(operation, reason) }
         if let refusal = await preflight(operation, params, write: false) { return refusal }
         guard let selected = await selectTrack(index: base.track, expectedName: params["expected_track_name"]) else {
-            return refuse(operation, "the selected track could not be proved to be track \(base.track)")
+            return refuse(operation, selectionRefusal ?? "the selected track could not be proved to be track \(base.track)")
         }
         guard let surfaceName = await insertName(base.plugin, at: base.insert) else {
             return refuse(operation, "insert \(base.insert) is not the only \(base.plugin.identity) on '\(selected.name)'")

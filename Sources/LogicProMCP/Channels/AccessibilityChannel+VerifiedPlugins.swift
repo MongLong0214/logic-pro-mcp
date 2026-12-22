@@ -406,14 +406,16 @@ extension AccessibilityChannel {
         if let before = projectBefore,
            let after = AXPluginTrackBinding.projectObservation(target, runtime: runtime),
            before == after {
-            let name = projectName(fromWindowTitle: after.windowTitle)
-                .trimmingCharacters(in: .whitespacesAndNewlines)
-            if !name.isEmpty {
-                extras["project_name"] = name
-                extras["project_file_path"] = after.filePath
-            }
+            extras.merge(inventoryProjectFields(after)) { _, new in new }
         }
         return .success(HonestContract.encodeV2StateA(extras: extras))
+    }
+
+    /// The project an inventory was read in, named the same by every channel: insert references are
+    /// bound to it, and another spelling would retire the references already issued.
+    static func inventoryProjectFields(_ project: AXPluginTrackBinding.ProjectObservation) -> [String: String] {
+        let name = projectName(fromWindowTitle: project.windowTitle).trimmingCharacters(in: .whitespacesAndNewlines)
+        return name.isEmpty ? [:] : ["project_name": name, "project_file_path": project.filePath]
     }
 
     /// Poll window for the mixer area to appear after a reveal action. #142
