@@ -1670,7 +1670,7 @@ actor OSCChannel: Channel {
         return ArrangeRead(selected: selected, names: names)
     }
 
-    /// The headers follow a surface step within 40 ms (LB-51); this is the bound a restore is polled for.
+    /// The headers follow a surface step within 0.1 s (LB-51); this is the bound a restore is polled for.
     static let arrangeSettleMs = 400
 
     /// The Arrange selection is back where it was before the first track step: the surface names its
