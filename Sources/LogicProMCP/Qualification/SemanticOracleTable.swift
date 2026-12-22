@@ -169,16 +169,15 @@ enum SemanticOracleTable {
     /// DELIBERATELY ABSENT (audited, no verifiable State A — see
     /// `structurallyUnverifiedMutatingOperationIDs`): project.new / project.open
     /// (AppleScript lifecycle → honest State B readback_unavailable, never A),
-    /// project.close (VerificationPolicy.none, same State-B ceiling), project.launch
-    /// / project.quit (a prose success string gated on a running-state poll, not an
+    /// project.launch (a prose success string gated on a running-state poll, not an
     /// HC envelope), tracks.duplicate (VerificationPolicy.none, send-only), and the
     /// send-only midi surface (send_*/mmc_play/mmc_stop/mmc_record/play_sequence/
     /// step_input/create_virtual_port — every one routes to a send-only channel that
     /// emits State B send_only_no_readback with no read-back).
     static let phaseB3MutatingOperationIDs: Set<OperationID> = [
-        // project (2 lifecycle ops — standalone bounce joined later, see postClosure (#1695);
-        // new/open/close/launch/quit reach no State A; save_as is envelope-only)
-        .projectSave, .projectSaveAs,
+        // project (4 lifecycle ops — standalone bounce joined later, see postClosure (#1695);
+        // new/open/launch reach no State A; save_as is envelope-only)
+        .projectSave, .projectSaveAs, .projectClose, .projectQuit,
         // tracks (6 — the 4 create_* + delete + record_sequence topology writes)
         .tracksCreateAudio, .tracksCreateInstrument, .tracksCreateDrummer,
         .tracksCreateExternalMIDI, .tracksDelete, .tracksRecordSequence,
@@ -426,20 +425,11 @@ enum SemanticOracleTable {
             "AppleScript lifecycle write — chain [.appleScript]; openProjectViaWorkspace returns "
             + "a plain 'Opened: <path>' success that wrapMutatingResult wraps as State B "
             + "readback_unavailable. No State A envelope exists",
-        .projectClose:
-            "VerificationPolicy.none — chain [.appleScript, .cgEvent]; the close script success "
-            + "is wrapped by wrapMutatingResult as State B readback_unavailable, so there is no "
-            + "State A to verify",
         .projectLaunch:
             "ProjectDispatcher.runLifecycleScript returns a prose success string "
             + "('Logic Pro launched') gated on a running-state poll, NOT an HonestContract "
             + "State-A envelope — there is no state/verified/success envelope to compose a "
             + "verified-write oracle from",
-        .projectQuit:
-            "ProjectDispatcher.runLifecycleScript returns a prose success string "
-            + "('Logic Pro quit') gated on a running-state poll, NOT an HonestContract State-A "
-            + "envelope; the running-state check is the verification but the response body is "
-            + "prose, not a verified-write envelope",
         .tracksDuplicate:
             "VerificationPolicy.none — routes [.midiKeyCommands, .cgEvent] (no accessibility "
             + "channel handles track.duplicate), and both emit send-only State B "
@@ -630,6 +620,8 @@ enum SemanticOracleTable {
         navigateSetZoom,
         // #373 Phase B3 — project/tracks/system/midi verified-write oracles.
         projectSave,
+        projectClose,
+        projectQuit,
         projectSaveAs,
         tracksCreateAudio,
         tracksCreateInstrument,
@@ -2820,10 +2812,8 @@ enum SemanticOracleTable {
     //
     // project
 
-    // AppleScriptChannel `verifiedSaveResult` (chain [.appleScript, …]; the
-    // midiKeyCommands/cgEvent fallbacks are send-only State B, so this is the
-    // ONLY State-A shape). State A is reached ONLY when the `.logicx` package mtime
-    // advanced past the save start (`wroteThisSave`), which requires a non-empty
+    // AccessibilityChannel `saveProject` (one route, one command by path). State A is reached ONLY when the `.logicx` package mtime
+    // advanced and Logic shows no unsaved changes, which requires a non-empty
     // `document_path` and a readable `observed_mtime` — so those are present in
     // every State A. `verify_source:"file_mtime"` is the hardcoded honest-read
     // marker (the mtime advance IS the verification), and `operation`/`method` are
@@ -2834,10 +2824,30 @@ enum SemanticOracleTable {
         .projectSave,
         semantics: [
             .valueEquals(key: "operation", expected: .string("project.save")),
-            .valueEquals(key: "method", expected: .string("applescript")),
+            .valueEquals(key: "method", expected: .string("apple_event")),
             .valueEquals(key: "verify_source", expected: .string("file_mtime")),
             .typedField(key: "document_path", type: .string),
             .typedField(key: "observed_mtime", type: .string),
+        ]
+    )
+
+    // State A is reached only when the named project is no longer open.
+    static let projectClose = SafeMutationOracle.oracle(
+        .projectClose,
+        semantics: [
+            .valueEquals(key: "operation", expected: .string("project.close")),
+            .valueEquals(key: "method", expected: .string("apple_event")),
+            .typedField(key: "document_path", type: .string),
+            .typedField(key: "still_open", type: .array),
+        ]
+    )
+
+    // State A is reached only when the process that was asked to quit is gone.
+    static let projectQuit = SafeMutationOracle.oracle(
+        .projectQuit,
+        semantics: [
+            .valueEquals(key: "operation", expected: .string("project.quit")),
+            .valueEquals(key: "process_gone", expected: .bool(true)),
         ]
     )
 

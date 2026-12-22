@@ -787,7 +787,7 @@ struct OperationRegistryTests {
         ("project.open", "open", .mutating, .long, .readbackRequired),
         ("project.save", "save", .mutating, .medium, .readbackRequired),
         ("project.save_as", "save_as", .mutating, .long, .readbackRequired),
-        ("project.close", "close", .mutating, .medium, .none),
+        ("project.close", "close", .mutating, .medium, .readbackRequired),
         ("project.bounce", "bounce", .mutating, .long, .readbackRequired),
         ("project.is_running", "is_running", .readOnly, .short, .none),
         ("project.launch", "launch", .mutating, .short, .readbackRequired),

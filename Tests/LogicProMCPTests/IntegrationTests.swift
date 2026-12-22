@@ -234,7 +234,7 @@ import Foundation
     await router.register(as_)
     await router.register(keyCmd)
 
-    // project.save should fallback to KeyCmd
-    let result = await router.route(operation: "project.save")
+    // An edit command still has its key-command route.
+    let result = await router.route(operation: "edit.undo")
     #expect(result.isSuccess)
 }

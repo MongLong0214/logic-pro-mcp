@@ -37,8 +37,7 @@ private func makeAppleScriptRuntime(
     isRunning: Bool = true,
     scriptRecorder: AppleScriptRecorder = AppleScriptRecorder(),
     openRecorder: OpenFileRecorder = OpenFileRecorder(),
-    transportRecorder: TransportActionRecorder = TransportActionRecorder(),
-    currentDocumentPath: @escaping @Sendable () async -> String? = { nil }
+    transportRecorder: TransportActionRecorder = TransportActionRecorder()
 ) -> AppleScriptChannel.Runtime {
     AppleScriptChannel.Runtime(
         isLogicProRunning: { isRunning },
@@ -51,8 +50,7 @@ private func makeAppleScriptRuntime(
         },
         executeTransportAction: { action in
             await transportRecorder.run(action)
-        },
-        currentDocumentPath: currentDocumentPath
+        }
     )
 }
 
@@ -91,21 +89,6 @@ private func makeAppleScriptRuntime(
     #expect(env["raw"] as? String == "{\"result\":\"Untitled\"}")
 }
 
-@Test func testAppleScriptProjectCloseEnvelopeIncludesSavingExtra() async {
-    let recorder = AppleScriptRecorder()
-    let channel = AppleScriptChannel(runtime: makeAppleScriptRuntime(scriptRecorder: recorder))
-
-    let result = await channel.execute(operation: "project.close", params: ["saving": "no"])
-    #expect(result.isSuccess)
-    guard let env = parseEnvelope(result.message) else {
-        Issue.record("response is not valid JSON")
-        return
-    }
-    #expect(env["operation"] as? String == "project.close")
-    #expect(env["saving"] as? String == "no")
-    #expect(!((env["verified"] as? Bool)!))
-}
-
 @Test func testAppleScriptTransportStopReturnsHCEnvelope() async {
     let transportRecorder = TransportActionRecorder()
     let channel = AppleScriptChannel(
@@ -129,17 +112,13 @@ private func makeAppleScriptRuntime(
     // would break the existing terminal-state detector.
     let recorder = AppleScriptRecorder()
     await recorder.setResult(.error("AppleScript error: boom"))
-    // #144: a titled (but non-existent on-disk) front document reaches the
-    // script — its error surfaces verbatim with no mtime evidence — instead of
-    // short-circuiting on the untitled fail-fast (which is its own typed State C).
     let channel = AppleScriptChannel(
         runtime: makeAppleScriptRuntime(
-            scriptRecorder: recorder,
-            currentDocumentPath: { "/Users/x/Song.logicx" }
+            scriptRecorder: recorder
         )
     )
 
-    let result = await channel.execute(operation: "project.save", params: [:])
+    let result = await channel.execute(operation: "project.save_as", params: ["path": "/tmp/export.logicx"])
     #expect(!result.isSuccess)
     #expect(result.message.contains("boom"))
     // No HC envelope on the error path.
@@ -152,17 +131,13 @@ private func makeAppleScriptRuntime(
     let alreadyEnveloped = HonestContract.encodeStateA(extras: ["custom": "ok"])
     let recorder = AppleScriptRecorder()
     await recorder.setResult(.success(alreadyEnveloped))
-    // #144: titled front document so the save reaches the script whose body
-    // already produced an HC envelope; the untitled fail-fast must not preempt
-    // the no-double-wrap passthrough being asserted here.
     let channel = AppleScriptChannel(
         runtime: makeAppleScriptRuntime(
-            scriptRecorder: recorder,
-            currentDocumentPath: { "/Users/x/Song.logicx" }
+            scriptRecorder: recorder
         )
     )
 
-    let result = await channel.execute(operation: "project.save", params: [:])
+    let result = await channel.execute(operation: "project.save_as", params: ["path": "/tmp/export.logicx"])
     #expect(result.isSuccess)
     #expect(result.message == alreadyEnveloped, "must not double-wrap an HC envelope")
 }

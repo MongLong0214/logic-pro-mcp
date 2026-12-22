@@ -3625,8 +3625,7 @@ func testEditDispatcherQuantizeCarriesTheExactValidAlias(_ input: String) async 
 
 @Test func testProjectDispatcherSaveNoConfirmation() async {
     let router = ChannelRouter()
-    let keyCmd = MockChannel(id: .midiKeyCommands)
-    await router.register(keyCmd)
+    await router.register(MockChannel(id: .accessibility))
     let cache = StateCache()
 
     let result = await ProjectDispatcher.handle(command: "save", params: [:], router: router, cache: cache)
@@ -3681,18 +3680,18 @@ func testEditDispatcherQuantizeCarriesTheExactValidAlias(_ input: String) async 
     expectExecutedOps(accessibilityOps, equals: [
         ("project.new", [:]),
         ("project.save_as", ["path": saveAsPath]),
+        ("project.close", ["path": saveAsPath]),
     ])
     expectExecutedOps(keyCmdOps, equals: [])
     expectExecutedOps(appleScriptOps, equals: [
         ("project.open", ["path": existingPath]),
-        ("project.close", ["saving": "yes"]),
     ])
 }
 
 @Test func testProjectDispatcherCloseHonoursSavingParameter() async {
     let router = ChannelRouter()
-    let appleScript = MockChannel(id: .appleScript)
-    await router.register(appleScript)
+    let accessibility = MockChannel(id: .accessibility)
+    await router.register(accessibility)
     let cache = StateCache()
 
     for saving in ["yes", "no"] {
@@ -3722,11 +3721,24 @@ func testEditDispatcherQuantizeCarriesTheExactValidAlias(_ input: String) async 
     )
     #expect(invalidResult.isError!)
 
-    let ops = await appleScript.executedOps
+    let ops = await accessibility.executedOps
     expectExecutedOps(ops, equals: [
         ("project.close", ["saving": "yes"]),
         ("project.close", ["saving": "no"]),
     ])
+}
+
+@Test("the session's project is the one opened or returned to the caller, never the one the poller sees")
+func projectDispatcherSessionProject() async {
+    let cache = StateCache(), router = ChannelRouter()
+    let accessibility = MockChannel(id: .accessibility)
+    await router.register(accessibility)
+    await cache.updateProject(ProjectInfo(name: "Same", filePath: "/Volumes/lpm/b/Same.logicx"))
+    _ = await ProjectDispatcher.handle(command: "save", params: [:], router: router, cache: cache)
+    await cache.setSessionProject("/Volumes/lpm/a/Same.logicx")
+    _ = await ProjectDispatcher.handle(command: "save", params: [:], router: router, cache: cache)
+    _ = await ProjectDispatcher.handle(command: "save", params: ["path": .string("/Volumes/lpm/b/Same.logicx")], router: router, cache: cache)
+    #expect(await accessibility.executedOps.map { $0.1["path"] } == [nil, "/Volumes/lpm/a/Same.logicx", "/Volumes/lpm/b/Same.logicx"])
 }
 
 @Test func testProjectDispatcherRejectsInvalidPathsAndUnknownCommands() async {
@@ -3896,34 +3908,18 @@ func testProjectDispatcherLaunchReconcilesTimeoutOnlyWithObservedRunningState(_ 
         sleep: { duration in await launchHarness.sleep(nanoseconds: duration) }
     )
 
-    let quitHarness = ProjectLifecycleHarness(
-        execution: .init(executionError: nil, timedOut: true, terminationStatus: 0, stderrOutput: ""),
-        runningStates: [true]
-    )
-    let quitResult = await ProjectDispatcher.handle(
-        command: "quit",
-        params: ["confirmed": .bool(true)],
-        router: ChannelRouter(),
-        cache: StateCache(),
-        isLogicProRunning: { quitHarness.isRunning() },
-        executeLifecycleScript: { script in await quitHarness.execute(script: script) },
-        sleep: { duration in await quitHarness.sleep(nanoseconds: duration) }
-    )
-
     #expect(launchResult.isError!)
     #expect(dispatcherText(launchResult).contains("spawn failed"))
-    #expect(quitResult.isError!)
-    #expect(dispatcherText(quitResult).contains("timed out"))
 }
 
 @Test func testProjectDispatcherLifecycleRunnerHandlesExitStatusAndStateMismatch() async {
     let statusHarness = ProjectLifecycleHarness(
         execution: .init(executionError: nil, timedOut: false, terminationStatus: 1, stderrOutput: ""),
-        runningStates: [true]
+        runningStates: [false]
     )
     let statusResult = await ProjectDispatcher.handle(
-        command: "quit",
-        params: ["confirmed": .bool(true)],
+        command: "launch",
+        params: [:],
         router: ChannelRouter(),
         cache: StateCache(),
         isLogicProRunning: { statusHarness.isRunning() },
@@ -3933,11 +3929,11 @@ func testProjectDispatcherLaunchReconcilesTimeoutOnlyWithObservedRunningState(_ 
 
     let mismatchHarness = ProjectLifecycleHarness(
         execution: .init(executionError: nil, timedOut: false, terminationStatus: 0, stderrOutput: ""),
-        runningStates: Array(repeating: true, count: 60)
+        runningStates: Array(repeating: false, count: 60)
     )
     let mismatchResult = await ProjectDispatcher.handle(
-        command: "quit",
-        params: ["confirmed": .bool(true)],
+        command: "launch",
+        params: [:],
         router: ChannelRouter(),
         cache: StateCache(),
         isLogicProRunning: { mismatchHarness.isRunning() },
@@ -3955,12 +3951,12 @@ func testProjectDispatcherLaunchReconcilesTimeoutOnlyWithObservedRunningState(_ 
 @Test func testProjectDispatcherLifecycleRunnerPrefersStderrForExitStatus() async {
     let harness = ProjectLifecycleHarness(
         execution: .init(executionError: nil, timedOut: false, terminationStatus: 1, stderrOutput: "permission denied"),
-        runningStates: [true]
+        runningStates: [false]
     )
 
     let result = await ProjectDispatcher.handle(
-        command: "quit",
-        params: ["confirmed": .bool(true)],
+        command: "launch",
+        params: [:],
         router: ChannelRouter(),
         cache: StateCache(),
         isLogicProRunning: { harness.isRunning() },

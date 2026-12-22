@@ -92,7 +92,7 @@ private let plainLetterOps = [
 /// character (measured: Control-B, Option-Command-W and Command-Z ran under 2-Set Korean).
 private let modifiedLetterOps = [
     "edit.undo", "edit.redo", "edit.cut", "edit.copy", "edit.paste", "edit.select_all",
-    "edit.split", "edit.join", "edit.bounce_in_place", "project.save", "project.close",
+    "edit.split", "edit.join", "edit.bounce_in_place",
     "track.create_audio", "track.create_instrument", "track.duplicate",
 ]
 

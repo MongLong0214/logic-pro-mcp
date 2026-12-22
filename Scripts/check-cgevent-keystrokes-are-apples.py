@@ -74,9 +74,6 @@ Corrected: the op now posts the key Apple's row gives this command (JOIN above).
     view.toggle_score_editor, N
         logic-canon://strings/Contents%2FFrameworks%2FLogic.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/en/Show%2FHide%20Score%20Editor#value
         value: Show/Hide Score Editor
-    project.close, Option-Command-W
-        logic-canon://quickhelp/QuickHelp/en/GMF_016_CloseProject#Title
-        value: Close Project
 
 Removed: the op posts nothing now. For edit.delete, view.toggle_inspector and
 view.toggle_step_editor the row is the op's own command, which Apple's tables give no default
@@ -156,8 +153,6 @@ JOIN = {
     "view.toggle_piano_roll": ("global-commands", "Show/Hide Piano Roll"),
     "view.toggle_library": ("global-commands", "Show/Hide Library"),
     "view.toggle_score_editor": ("global-commands", "Show/Hide Score Editor"),
-    "project.save": ("global-commands", "Save"),
-    "project.close": ("global-commands", "Close Project"),
     "track.create_audio": ("main-window-tracks-and-various-editors", "New Audio Track"),
     "track.create_instrument": ("main-window-tracks-and-various-editors", "New Software Instrument Track"),
     "track.duplicate": ("main-window-tracks-and-various-editors", "New Track with Duplicate Settings"),

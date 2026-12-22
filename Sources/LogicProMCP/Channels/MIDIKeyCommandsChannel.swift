@@ -79,7 +79,6 @@ actor MIDIKeyCommandsChannel: KeyCmdCCChannel, OperationReadinessProviding {
         "view.toggle_plugin_windows":   58,
 
         // Project (CC 60-63)
-        "project.save":                 60,
         "project.save_as":              61,
         "project.bounce":               62,
 

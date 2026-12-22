@@ -1,0 +1,332 @@
+import AppKit
+import ApplicationServices
+import Foundation
+
+/// `project.save`, `project.close` and `project.quit`: one command each, sent to the document that has
+/// the wanted path, whichever project is in front.
+///
+/// Measured on Logic 13.0 (2026-12-23) with two open projects of the same file name: each project
+/// window's `AXDocument` is that project's own path and the string Logic compares `path` with, and
+/// `AXEdited` of the window's close button equals Logic's own `modified`. A command that Logic answers
+/// too late has still been carried out.
+///
+/// A new project has a path at once, but Logic deletes that file when the project closes, whether it was
+/// saved there or not and also with `saving yes`. Only Save As gives it a file that stays.
+extension AccessibilityChannel {
+    struct ProjectCommandEnvironment: Sendable {
+        var modificationDate: @Sendable (String) -> Date? = {
+            (try? FileManager.default.attributesOfItem(atPath: $0)[.modificationDate]) as? Date
+        }
+        /// Whether Logic would delete the project's file on closing.
+        var isProvisional: @Sendable (String, pid_t?) -> Bool = {
+            ProjectCommandEnvironment.readIsProvisional($0, logicLaunched: $1.flatMap { NSRunningApplication(processIdentifier: $0)?.launchDate })
+        }
+        var terminate: @Sendable (pid_t) -> Bool = {
+            NSRunningApplication(processIdentifier: $0)?.terminate() ?? false
+        }
+        var pause: @Sendable () async -> Void = { try? await Task.sleep(nanoseconds: 100_000_000) }
+        /// Result reads after a command, one `pause` apart.
+        var resultReads = 300
+
+        /// Logic publishes no such state, so it is read from the file. Measured on 13.0: a new project has no
+        /// `HasProjectFolder` until Save As writes it. Projects of older versions lack it too, and those stay
+        /// on disk, so the file must also have been made since this Logic started.
+        static func readIsProvisional(_ path: String, logicLaunched: Date?) -> Bool {
+            let file = URL(fileURLWithPath: path).appendingPathComponent("Resources/ProjectInformation.plist")
+            guard let data = try? Data(contentsOf: file),
+                  let information = try? PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any]
+            else { return false }
+            guard information["HasProjectFolder"] == nil else { return false }
+            let created = (try? FileManager.default.attributesOfItem(atPath: path)[.creationDate]) as? Date
+            guard let created, let logicLaunched else { return true }
+            return created >= logicLaunched
+        }
+    }
+
+    struct OpenProject {
+        let path: String
+        /// Nil when no window of the project publishes its edited mark.
+        var unsaved: Bool?
+    }
+
+    struct OpenProjects {
+        var projects: [OpenProject] = []
+        /// The path of the main window's project.
+        var front: String?
+        var dialogs: [AXUIElement] = []
+
+        func project(_ path: String) -> OpenProject? {
+            projects.first { AppleScriptChannel.projectPathsMatch($0.path, path) }
+        }
+    }
+
+    /// Every open project from one pass over Logic's windows, or nil when any window did not read.
+    static func readOpenProjects(runtime: AXLogicProElements.Runtime) -> OpenProjects? {
+        guard let app = AXLogicProElements.appRoot(runtime: runtime) else { return nil }
+        let windows: [AXUIElement]
+        switch AXHelpers.getAXUIElementArrayRead(app, kAXWindowsAttribute as String, runtime: runtime.ax) {
+        case .success(.elements(let read)): windows = read
+        case .success(.absent): windows = []
+        case .success(.malformed), .failure: return nil
+        }
+        var found = OpenProjects()
+        for window in windows {
+            guard case .success(let document) = AXLogicProElements.projectPickerDocumentRead(window, runtime: runtime) else {
+                return nil
+            }
+            guard let document else {
+                let subrole: String? = AXHelpers.getAttribute(window, kAXSubroleAttribute as String, runtime: runtime.ax)
+                if subrole == kAXDialogSubrole as String || subrole == kAXSystemDialogSubrole as String {
+                    found.dialogs.append(window)
+                }
+                continue
+            }
+            guard let path = projectPath(document) else { return nil }
+            let closeButton: AXUIElement? = AXHelpers.getAttribute(window, kAXCloseButtonAttribute as String, runtime: runtime.ax)
+            let unsaved: Bool? = closeButton.flatMap { AXHelpers.getAttribute($0, kAXEditedAttribute as String, runtime: runtime.ax) }
+            if let known = found.projects.firstIndex(where: { AppleScriptChannel.projectPathsMatch($0.path, path) }) {
+                if unsaved == true || found.projects[known].unsaved == nil { found.projects[known].unsaved = unsaved }
+            } else {
+                found.projects.append(OpenProject(path: path, unsaved: unsaved))
+            }
+        }
+        if let main: AXUIElement = AXHelpers.getAttribute(app, kAXMainWindowAttribute as String, runtime: runtime.ax) {
+            found.front = projectPath(of: main, runtime: runtime)
+        }
+        return found
+    }
+
+    static func projectPath(of window: AXUIElement, runtime: AXLogicProElements.Runtime) -> String? {
+        guard case .success(let document?) = AXLogicProElements.projectPickerDocumentRead(window, runtime: runtime) else { return nil }
+        return projectPath(document)
+    }
+
+    private static func projectPath(_ document: String) -> String? {
+        guard let url = URL(string: document), url.isFileURL, url.path.hasPrefix("/") else { return nil }
+        return url.path
+    }
+
+    static func saveProject(
+        path: String?, runtime: AXLogicProElements.Runtime, environment: ProjectCommandEnvironment = .init()
+    ) async -> ChannelResult {
+        let command = ProjectCommand(operation: "project.save", path: path, runtime: runtime, environment: environment)
+        return await command.save()
+    }
+
+    static func closeProject(
+        path: String?, saving: Bool?, runtime: AXLogicProElements.Runtime, environment: ProjectCommandEnvironment = .init()
+    ) async -> ChannelResult {
+        let command = ProjectCommand(operation: "project.close", path: path, runtime: runtime, environment: environment)
+        return await command.close(saving: saving)
+    }
+
+    /// Quits only when no open project has unsaved changes, or after closing each one as `saving` says.
+    /// Logic itself asks about a project that opens or changes after the last read; it is not discarded.
+    static func quitLogic(
+        saving: Bool?, runtime: AXLogicProElements.Runtime, environment: ProjectCommandEnvironment = .init()
+    ) async -> ChannelResult {
+        var quit = ProjectCommand(operation: "project.quit", path: nil, runtime: runtime, environment: environment)
+        guard let pid = runtime.logicProPID(), let first = readOpenProjects(runtime: runtime) else {
+            return quit.refuse(.readbackUnavailable, "Logic's open projects could not be read.", nil)
+        }
+        let undecided = first.projects.filter { $0.unsaved != false || environment.isProvisional($0.path, pid) }
+        if saving != false, let project = undecided.first(where: { environment.isProvisional($0.path, pid) }) {
+            return quit.refuse(.unsupportedState, "\(project.path) " + ProjectCommand.provisionalHint, first)
+        }
+        for project in undecided {
+            guard let saving else {
+                return quit.refuse(.unsupportedState, "Open projects have unsaved changes, or their state could not be read. "
+                    + "Pass saving yes or no, which applies to all of them, or save and close them first.", first)
+            }
+            let command = ProjectCommand(
+                operation: "project.quit", path: project.path, runtime: runtime, environment: environment, closed: quit.closed
+            )
+            let result = await command.close(saving: saving)
+            guard result.isSuccess, result.message.contains("\"verified\":true") else { return result }
+            quit.closed.append(project.path)
+        }
+        guard let open = readOpenProjects(runtime: runtime) else {
+            return quit.refuse(.readbackUnavailable, "Logic's open projects could not be read.", nil)
+        }
+        guard open.projects.allSatisfy({ $0.unsaved == false && !environment.isProvisional($0.path, pid) }), open.dialogs.isEmpty else {
+            return quit.refuse(.unsupportedState, "Logic has unsaved changes or a dialog open; it was not asked to quit.", open)
+        }
+        guard !Task.isCancelled else { return quit.refuse(.cancelled, "The request was cancelled.", open) }
+        let accepted = environment.terminate(pid)
+        for _ in 0..<environment.resultReads where !Task.isCancelled {
+            switch runtime.logicProPID() {
+            case nil: return .success(HonestContract.encodeStateA(extras: quit.sent(["process_gone": true, "saving": saving as Any? ?? NSNull()])))
+            case pid?: await environment.pause()
+            default: return quit.unknown("The Logic process that was asked to quit is gone, but another one is running.")
+            }
+        }
+        return quit.unknown("Logic was asked to quit (accepted: \(accepted)) and is still running.", readOpenProjects(runtime: runtime))
+    }
+
+    /// One command on one project, sent at most once.
+    private struct ProjectCommand {
+        let operation: String
+        let path: String?
+        let runtime: AXLogicProElements.Runtime
+        let environment: ProjectCommandEnvironment
+        /// Projects an earlier step of the same quit has already closed.
+        var closed: [String] = []
+
+        func save() async -> ChannelResult {
+            let project: OpenProject, open: OpenProjects
+            switch target() {
+            case .refused(let result): return result
+            case .ready(let named, let all): (project, open) = (named, all)
+            }
+            guard !environment.isProvisional(project.path, runtime.logicProPID()) else {
+                return refuse(.unsupportedState, "This project " + Self.provisionalHint, open)
+            }
+            let before = environment.modificationDate(project.path)
+            if let refused = await send("save \(Self.document(project.path))", open) { return refused }
+            var last: OpenProjects?
+            for _ in 0..<environment.resultReads where !Task.isCancelled {
+                last = readOpenProjects(runtime: runtime)
+                if last?.project(project.path)?.unsaved == false,
+                   let after = environment.modificationDate(project.path), after > before ?? .distantPast {
+                    return .success(HonestContract.encodeStateA(extras: sent([
+                        "document_path": project.path, "verify_source": "file_mtime",
+                        "observed_mtime": ISO8601DateFormatter.cacheFormatter.string(from: after), "unsaved_changes": false,
+                    ])))
+                }
+                await environment.pause()
+            }
+            return unknown("Save was sent once, but a new file and a cleared edited mark were not both read.", last)
+        }
+
+        func close(saving: Bool?) async -> ChannelResult {
+            let project: OpenProject, open: OpenProjects
+            switch target() {
+            case .refused(let result): return result
+            case .ready(let named, let all): (project, open) = (named, all)
+            }
+            guard let unsaved = project.unsaved else {
+                return refuse(.readbackUnavailable, "Whether the project has unsaved changes could not be read.", open)
+            }
+            guard !unsaved || saving != nil else {
+                return refuse(.unsupportedState, "The project has unsaved changes. Pass saving yes or no.", open)
+            }
+            guard saving == false || !environment.isProvisional(project.path, runtime.logicProPID()) else {
+                return refuse(.unsupportedState, "This project " + Self.provisionalHint, open)
+            }
+            let before = environment.modificationDate(project.path)
+            let document = Self.document(project.path)
+            // Without `saving`, Logic is asked once more whether there are changes, right before the close.
+            let command = (saving == nil ? "if modified of \(document) then return \"\(Self.changed)\"\n" : "")
+                + "close \(document) saving \(saving == true ? "yes" : "no")"
+            if let refused = await send(command, open) { return refused }
+
+            var last: OpenProjects?
+            for _ in 0..<environment.resultReads where !Task.isCancelled {
+                last = readOpenProjects(runtime: runtime)
+                if let now = last, now.project(project.path) == nil {
+                    let wrote = (environment.modificationDate(project.path) ?? .distantPast) > before ?? .distantPast
+                    if !(unsaved && saving == true) || wrote {
+                        return .success(HonestContract.encodeStateA(extras: sent([
+                            "document_path": project.path, "unsaved_changes_before": unsaved, "saved": wrote,
+                            "file_kept": environment.modificationDate(project.path) != nil,
+                            "still_open": now.projects.map(\.path),
+                        ])))
+                    }
+                }
+                await environment.pause()
+            }
+            return unknown(last.map { $0.project(project.path) == nil } == true
+                ? "The project is closed, but a newer file was not read."
+                : "Close was sent once, but the project was not read as closed.", last)
+        }
+
+        private enum Target { case ready(OpenProject, OpenProjects), refused(ChannelResult) }
+
+        private func target() -> Target {
+            guard let open = readOpenProjects(runtime: runtime) else {
+                return .refused(refuse(.readbackUnavailable, "Logic's open projects could not be read.", nil))
+            }
+            guard let path else {
+                return .refused(refuse(.projectPathRequired, "No project was named and this session has not opened or read one. "
+                    + "Pass path.", open))
+            }
+            guard let project = open.project(path) else {
+                return .refused(refuse(.projectIdentityMismatch, "\(path) is not open in Logic.", open))
+            }
+            return .ready(project, open)
+        }
+
+        static let provisionalHint = "was never saved under a name, and Logic deletes its file when it closes. "
+            + "Use save_as first, or close with saving no to discard it."
+
+        private static let changed = "unsaved changes", notRunning = "not running"
+
+        /// Repeated in full for each use: a variable would hold Logic's answer, which names the document by
+        /// file name only.
+        private static func document(_ path: String) -> String {
+            let escaped = path.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "\"", with: "\\\"")
+            return "(first document whose path is \"\(escaped)\")"
+        }
+
+        /// Sends the command, and refuses only on an answer that proves nothing was done. Any other answer,
+        /// a time-out included, counts as sent: the caller reads the result from Logic.
+        private func send(_ command: String, _ open: OpenProjects) async -> ChannelResult? {
+            guard !Task.isCancelled else { return refuse(.cancelled, "The request was cancelled.", open) }
+            let tell = LogicProTarget.appleScriptTarget().tellApplicationByBundleID
+            let app = tell.replacingOccurrences(of: "tell application id", with: "application id")
+            // `tell` would launch a Logic that has quit since the read.
+            let answer = await runtime.executeAppleScript("""
+                if not (\(app) is running) then return "\(Self.notRunning)"
+                \(tell)
+                \(command)
+                end tell
+                return ""
+                """)
+            let text = (AppleScriptChannel.appleScriptResultText(from: answer) ?? answer.message)
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            if answer.isSuccess {
+                switch text {
+                case Self.changed: return refuse(.unsupportedState, "The project has unsaved changes. Pass saving yes or no.", open)
+                case Self.notRunning: return refuse(.logicNotRunning, "Logic is not running.", nil)
+                default: return nil
+                }
+            }
+            if text.hasSuffix("(-1719)") {
+                return refuse(.projectIdentityMismatch, "The project is no longer open in Logic.", readOpenProjects(runtime: runtime))
+            }
+            if text.hasSuffix("(-1743)") {
+                return refuse(.permissionDenied, "macOS does not allow this app to control Logic Pro (Privacy & Security > Automation).", open)
+            }
+            return nil
+        }
+
+        func sent(_ extras: [String: Any]) -> [String: Any] {
+            ["operation": operation, "method": "apple_event", "write_attempted": true, "safe_to_retry": false,
+             "closed_projects": closed]
+                .merging(extras) { _, new in new }
+        }
+
+        /// Nothing of this command reached Logic. After an earlier close of the same quit that is not true of
+        /// the operation as a whole, so it is then reported as unknown.
+        func refuse(_ error: HonestContract.FailureError, _ hint: String, _ open: OpenProjects?) -> ChannelResult {
+            guard closed.isEmpty else {
+                return unknown("\(hint) Projects closed before that: \(closed.joined(separator: ", ")).", open)
+            }
+            return .error(HonestContract.encodeStateC(error: error, hint: hint + " Nothing was sent to Logic.",
+                extras: ["operation": operation, "method": "apple_event", "write_attempted": false,
+                         "safe_to_retry": true].merging(described(open)) { a, _ in a }))
+        }
+
+        func unknown(_ detail: String, _ open: OpenProjects? = nil) -> ChannelResult {
+            .success(HonestContract.encodeStateB(reason: .readbackUnavailable,
+                extras: sent(["reason_detail": detail]).merging(described(open)) { a, _ in a }))
+        }
+
+        private func described(_ open: OpenProjects?) -> [String: Any] {
+            [
+                "requested_project": path as Any? ?? NSNull(), "front_project": open?.front as Any? ?? NSNull(),
+                "open_projects": open?.projects.map { ["path": $0.path, "unsaved_changes": $0.unsaved as Any? ?? NSNull()] } as Any? ?? NSNull(),
+            ]
+        }
+    }
+}

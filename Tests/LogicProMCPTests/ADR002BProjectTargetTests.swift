@@ -357,7 +357,7 @@ struct ADR002BProjectTargetTests {
     ) async throws {
         try await FeatureFlags.withAdr002TargetRefForTests(true) {
             let registry = TargetRegistry()
-            let channel: ChannelID = ["new", "save_as"].contains(command) ? .accessibility : .appleScript
+            let channel: ChannelID = command == "open" ? .appleScript : .accessibility
             let (router, _) = await router(id: channel)
             let result = await ProjectDispatcher.handle(
                 command: command,
