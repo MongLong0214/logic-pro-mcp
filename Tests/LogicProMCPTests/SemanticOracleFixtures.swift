@@ -995,7 +995,7 @@ enum SemanticOracleFixtures {
             response: """
                 {"success":true,"verified":true,"state":"A",\
                 "operation":"mixer.set_master_volume","requested":0.5,"observed":0.5001,"strip":"Master",\
-                "readback_source":"mcu_echo"}
+                "readback_source":"ax_strip_fader"}
                 """,
             readback: "{}"
         ),

@@ -2136,14 +2136,13 @@ enum SemanticOracleTable {
         ]
     )
 
-    // MCUChannel `executeSetMasterVolume` → encodeStateA(extras): the echo names the requested step of
-    // Logic's 0...233 fader grid, whose widest step is 0.008 of the contract (0.2 over 25 steps), and
-    // `strip` is the one strip whose own fader moved.
+    // MCUChannel `executeSetMasterVolume` → encodeStateA(extras): the Master strip's own fader stands on
+    // the requested step of Logic's 0...233 grid, whose widest step is 0.008 of the contract (0.2 over 25 steps).
     static let mixerSetMasterVolume = SafeMutationOracle.oracle(
         .mixerSetMasterVolume,
         semantics: [
             .valueEquals(key: "operation", expected: .string("mixer.set_master_volume")),
-            .valueEquals(key: "readback_source", expected: .string("mcu_echo")),
+            .valueEquals(key: "readback_source", expected: .string("ax_strip_fader")),
             .numericNear(keyA: "observed", keyB: "requested", within: .absolute(0.008)),
             .numericRange(key: "requested", min: 0, max: 1),
         ]
