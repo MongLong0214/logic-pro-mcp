@@ -1582,19 +1582,16 @@ actor OSCChannel: Channel {
         if address.hasSuffix("/track+") || address.hasSuffix("/track-") { await noteTrackStep() }
         let mark = await link.sequence()
         let echoWait = mustMove ? host.echoTimeoutMs * 4 + host.latencyBoundMs : host.echoTimeoutMs
-        var pressedAt = await link.milliseconds()
-        func send() async -> Bool {
-            _ = await link.send(address, [.float(1)])
-            if onPage != readOnPage { await showPage(readOnPage) }
-            pressedAt = await link.milliseconds()
-            return await link.echo(waitingFor, after: mark, timeoutMs: echoWait) != nil
-        }
-        var answered = await send()
+        var (answered, pressedAt) = await pressOnce(address, onPage: onPage, waitingFor: waitingFor, readOnPage: readOnPage,
+                                                    after: mark, timeoutMs: echoWait)
         if !answered, mustMove || (!logicWasFrontAtPage && logicIsFront()) {
             await showPage(onPage, force: true)
             // Whatever the page brought in belongs to the first press: it had landed after all.
             answered = (await link.latest(waitingFor)?.sequence ?? 0) > mark
-            if !answered { answered = await send() }
+            if !answered {
+                (answered, pressedAt) = await pressOnce(address, onPage: onPage, waitingFor: waitingFor, readOnPage: readOnPage,
+                                                        after: mark, timeoutMs: echoWait)
+            }
         }
         guard answered else {
             if waitingFor == "/3/track#" { unansweredTrackStep = mark }
@@ -1611,6 +1608,14 @@ actor OSCChannel: Channel {
         if remaining > 0 { await link.pause(milliseconds: remaining) }
         await quiet(after: mark)
         return mark
+    }
+
+    private func pressOnce(_ address: String, onPage: Int, waitingFor: String, readOnPage: Int,
+                           after mark: UInt64, timeoutMs: Int) async -> (answered: Bool, at: Int) {
+        _ = await link.send(address, [.float(1)])
+        if onPage != readOnPage { await showPage(readOnPage) }
+        let at = await link.milliseconds()
+        return (await link.echo(waitingFor, after: mark, timeoutMs: timeoutMs) != nil, at)
     }
 
     private func logicIsFront() -> Bool {
