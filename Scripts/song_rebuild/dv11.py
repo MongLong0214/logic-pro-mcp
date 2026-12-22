@@ -5,6 +5,9 @@ measure(stem_bar, render_bar, notes, mix_bar) -> dict(d0, mean). Requires stock_
 import numpy as np
 from stock_distance import level_features,bands,power,db,component
 MASK_DB=40.;FLOOR_DB=-80.
+# Scorer revision (scorer_id is this file's hash). v3.22.1: bars are cut on the reference build's note spans on every path,
+# and the lag is fitted once per part on the baseline render and reused for every candidate (gain still per candidate).
+REVISION='v3.22.1'
 # Stem file names per part role (first existing wins). Every non-vocal part is scored; a role whose stem is named
 # differently (e.g. 'effects' -> FX.wav) must not drop out of the score.
 STEM_ALIAS={'effects':('Effects','FX')}

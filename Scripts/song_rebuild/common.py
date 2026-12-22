@@ -4,7 +4,7 @@ from pathlib import Path
 import numpy as np, soundfile as sf
 from scipy.signal import fftconvolve,lfilter
 from stock_trials import cuts,portion,fit,note_spans,audio
-from stock_distance import shift,lufs  # D is scored only by Analysis/maskcheck/dv11.py (owner rule 12-18); no inspect_bar path
+from stock_distance import shift,lufs,calibration  # D is scored only by Analysis/maskcheck/dv11.py (owner rule 12-18); no inspect_bar path
 from Scripts.score_rebuild import unattended,inventory,refine
 from Scripts.score_rebuild.storage import read_json
 
@@ -56,9 +56,17 @@ def bar(x,y,b,m):
     from dv11 import measure
     return measure(x,y,note_spans(b),m)
 
-def rows(ref,full,bars,search,mix):
-    raw=cuts(full,bars)
-    _,lag,gain=fit([ref[j] for j in search],[raw[j] for j in search])
+def gain_at(xs,ys,lag):
+    """Level match at a fixed lag: the calibration() LUFS rule (0 when either side is silent)."""
+    lv=lufs(np.concatenate(xs)),lufs(np.concatenate([shift(y,lag) for y in ys]))
+    return lv[0]-lv[1] if min(lv)>-120 else 0.
+
+def rows(ref,full,bars,search,mix,lag=None):
+    """Bar rows of one render. lag=None: the baseline; lag (and gain) are fitted on its search bars. Otherwise a candidate:
+    the baseline's lag is reused and only the gain is fitted, at that lag."""
+    raw=cuts(full,bars);xs=[ref[j] for j in search];ys=[raw[j] for j in search]
+    if lag is None:lag,_=calibration(xs,ys)
+    gain=gain_at(xs,ys,lag)
     out=[]
     for x,y,b,m in zip(ref,raw,bars,mix):
         r=bar(x,shift(y,lag)*10**(gain/20),b,m)
@@ -66,6 +74,16 @@ def rows(ref,full,bars,search,mix):
         out.append(r)
     return out,lag,gain
 
+def reference_build(folder):
+    """The build whose original notes define the bar note spans: the build an as-is (note-fit) MIDI was fitted on
+    (LPM_MIDI_BANKS, from <midi_dir>/banks-from), else the build itself."""
+    import os
+    return Path(os.environ.get('LPM_MIDI_BANKS') or folder)
+
+def reference_lines(folder):
+    """{role: score line} of the reference build (original notes; a rebuilt build's fitted notes never set the spans)."""
+    sj=read_json(reference_build(folder)/'Score/performance.json')['score']
+    return {lj['role']:lj for lj in sj['lines']}
 
 def aggregate(base,cand,held,quiet,nb):
     """maskcheck.py score(), verbatim semantics: base/cand {role:[bar dict d0,mean]}, held {role:[bar idx]}, quiet {role:[bool]}."""
@@ -92,6 +110,47 @@ def scorer_id():
 
 # DONE_CRITERIA 'A-C master bus': master Limiter gain reduction from the pre-master and post-master mixes (same clock).
 GR_MAX,GR_FRAMES=3.,.02
+def master_trim(m):
+    """Level change Logic's Limiter applies below its ceiling: Output Level is a post-gain (LB-18: Gain 0 / Output -1 dB
+    is a flat -1.00 dB), so the net is ceil+gain; the master runs Gain +1 to make that 0 dB."""
+    return m['ceil']+m['gain']
+def edit_gate(edits,names):
+    """Edit-study failures; an active part without its study row was never judged, so it fails."""
+    return [e['name'] for e in edits if e['failures']]+['missing:'+n for n in sorted(set(names)-{e['name'] for e in edits})]
+# Failures another bounce of the same plan or a level step cannot change: the run stops at the first one.
+STRUCTURAL=('mix_missing','mix_unreadable','mix_peak_changed','master_missing','master_unreadable','master_length','master_unverified',
+            'master_not_in_plan','nonadditive_output')
+def same_plan(a,b):
+    """The same settings on every strip and the master: another bounce would repeat this one (predictedGR is only a report)."""
+    strip=lambda p:{r:{k:x for k,x in q.items() if k!='predictedGR'} for r,q in p.items()}
+    return strip(a)==strip(b)
+def structural(ac):
+    return [f for f in ac['mixFailures'] if f in STRUCTURAL]
+def master_gate(run,fx,plan):
+    """Headroom verdict on the final Logic mix. The PLAN decides which file is judged, never which file happens to exist:
+    with a master Limiter ('_master') it is 'Mix Master.wav' (headroom + Limiter GR), without one it is 'Mix.wav' itself, at the same
+    peak limit. Missing, unreadable or contradicting evidence fails. Levels and additivity are judged pre-master elsewhere."""
+    def read(name):
+        try:x,sr=sf.read(str(run/name),always_2d=True)
+        except (OSError,RuntimeError):return None,0,'missing' if not (run/name).exists() else 'unreadable'
+        p=float(np.abs(x).max()) if x.size else 0.
+        return x,sr,None if math.isfinite(p) and p>0 else 'unreadable'
+    m=plan.get('_master');bad=[];pre,sr,why=read('Mix.wav')
+    if why:return None,['mix_'+why]
+    peak=float(np.abs(pre).max())
+    if abs(peak-fx['mixPeak'])>1e-6:bad.append('mix_peak_changed')
+    if not m:
+        if fx.get('master') or (run/'Mix Master.wav').exists():bad.append('master_not_in_plan')
+        if peak>=.99999:bad.append('mix_headroom')
+        return None,bad
+    got=fx.get('master') or {}
+    if any(got.get(k)!=m[k] for k in ('ceil','gain')):bad.append('master_unverified')
+    post,s2,why=read('Mix Master.wav')
+    if why:return None,bad+['master_'+why]
+    if s2!=sr or post.shape!=pre.shape:return None,bad+['master_length']
+    g=gr_stats(pre,post,sr,trim_db=master_trim(m));g['peak']=float(np.abs(post).max())
+    if g['peak']>=.99999:g['failures'].append('mix_headroom')
+    return g,bad+g['failures']
 def gr_stats(pre,post,sr,frame_s=.01,trim_db=0.):
     """Per 10 ms frame: GR = 20*log10(peak(pre)/peak(post)), frames with pre peak above -80 dBFS. -> dict(maxDb, pctOver05, failures).
     trim_db: a constant output level after the limiter (Logic's Limiter Output Level, e.g. -1) is removed first; it is gain,

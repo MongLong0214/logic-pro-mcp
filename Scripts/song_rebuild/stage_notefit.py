@@ -9,7 +9,8 @@ Scoring = Analysis/maskcheck/dv11.measure with maskcheck.py's score() (reference
 import sys,json,math,subprocess
 from pathlib import Path
 import numpy as np, mido
-from common import panel
+from common import panel,gain_at
+from stock_distance import calibration
 from stock_distance import lufs
 from Scripts.score_rebuild import unattended
 from stock_trials import audio,cuts,note_spans,fit
@@ -82,8 +83,9 @@ def write_mid(path,rows,lj,sj,iv=()):
         else:tr.append(mido.Message('note_on' if on else 'note_off',channel=ch,note=int(k),velocity=int(v) if on else 0,time=d))
     mf.save(path)
 
-def bar_rows(P,y,ref,mx,search,trust):
-    raw=cuts(y,P.bars);_,lag,g=fit([ref[j] for j in trust],[raw[j] for j in trust])
+def bar_rows(P,y,ref,mx,search,trust,lag):
+    """Rows of one render at the part's baseline lag (common.rows): only the gain is fitted per render."""
+    raw=cuts(y,P.bars);g=gain_at([ref[j] for j in trust],[raw[j] for j in trust],lag)
     out=[]
     for x,r,b,m in zip(ref,raw,P.bars,mx):
         y=shift(r,lag)*10**(g/20);q=measure(x,y,note_spans(b),m);q['quiet']=bool(max(lufs(x),lufs(y))<-70);out.append(q)
@@ -211,11 +213,12 @@ def main():
         info.update(deleted=len(n0)-len(common_),added=0,onsetShifted=0,
                     velocityDelta=dict(mean=float(np.mean(dv)) if dv else 0.,absMean=float(np.mean(np.abs(dv))) if dv else 0.,changed=int(np.count_nonzero(dv))),
                     durationDelta16=dict(mean=float(np.mean(dl)) if dl else 0.,extended=int(np.count_nonzero(dl)),median_ratio=float(np.median([(n1[x][0]-x[0])/(n0[x][0]-x[0]) for x in common_])) if common_ else 1.))
-        # offline held eval: provisional renders, lag/gain fit on search bars as in common.rows
+        # offline held eval as in common.rows: lag fitted once on the native render, gain per render at that lag
         trust=search or list(range(nb))
-        ev[r]=dict(held=held,native=bar_rows(P,audio(native/(p['name']+'.wav')),ref,mx,search,trust),
-                   offline0=bar_rows(P,P.play(rows0),ref,mx,search,trust),
-                   offline1=bar_rows(P,P.play(sounding(new,iv),rel),ref,mx,search,trust))
+        nat=audio(native/(p['name']+'.wav'));nraw=cuts(nat,P.bars);lag,_=calibration([ref[j] for j in trust],[nraw[j] for j in trust])
+        ev[r]=dict(held=held,native=bar_rows(P,nat,ref,mx,search,trust,lag),
+                   offline0=bar_rows(P,P.play(rows0),ref,mx,search,trust,lag),
+                   offline1=bar_rows(P,P.play(sounding(new,iv),rel),ref,mx,search,trust,lag))
         if unchanged(rows0,new,iv,rel,RELEASES[0]):ev[r]['offline1']=ev[r]['native'];info['unchanged']=True  # live = native render
         if PLAN:
             from common import shelf
@@ -225,8 +228,8 @@ def main():
                 y=shelf(x,q['shelf'])*10**(q.get('eq',0.)/20)
                 if q.get('ceil') is not None:y=np.clip(y*10**((q['gain'] or 0.)/20),-10**(q['ceil']/20),10**(q['ceil']/20))
                 return y
-            ev[r]['pred0']=bar_rows(P,fx(P.play(rows0)),ref,mx,search,trust);ev[r]['pred1']=bar_rows(P,fx(P.play(sounding(new,iv),rel)),ref,mx,search,trust)
-        if FXRUN:ev[r]['fx']=bar_rows(P,audio(FXRUN/(p['name']+'.wav')),ref,mx,search,trust)
+            ev[r]['pred0']=bar_rows(P,fx(P.play(rows0)),ref,mx,search,trust,lag);ev[r]['pred1']=bar_rows(P,fx(P.play(sounding(new,iv),rel)),ref,mx,search,trust,lag)
+        if FXRUN:ev[r]['fx']=bar_rows(P,audio(FXRUN/(p['name']+'.wav')),ref,mx,search,trust,lag)
         info['templateMisses']=getattr(getattr(P,'bank',None),'miss',None);res[r]=info;print(r,json.dumps({k:v for k,v in info.items() if k not in('grid','A')}),'A rc',chk.returncode,flush=True)
         allrows[r]=dict(release=rel,rows=new,pedal=iv);(out/'notefit-rows.json').write_text(json.dumps(allrows))
     held={r:v['held'] for r,v in ev.items()};nat={r:v['native'] for r,v in ev.items()}

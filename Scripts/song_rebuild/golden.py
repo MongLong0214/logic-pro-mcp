@@ -8,7 +8,7 @@ from pathlib import Path
 from stock_trials import audio, cuts, portion, note_spans, fit, read
 from stock_distance import shift, lufs
 from dv11 import measure
-from common import aggregate, scorer_id
+from common import aggregate, scorer_id, gain_at
 
 G = Path(__file__).resolve().parent / 'fixtures/golden'
 def stack():
@@ -22,12 +22,15 @@ FIELDS = ('median', 'p95', 'n', 'active', 'gain', 'interval', 'veto', 'family')
 def rescore():
     s = read(G / 'score.json'); train = read(G / 'panel.json'); nb = len(s['clock']['tempi'])
     mix = audio(G / 'mix.flac'); rows = {}; quiet = {}; held = {}
-    for k in ('native', 'cand'):
+    lags = {}
+    for k in ('native', 'cand'):  # native first: its lag is reused for the candidate (gain refitted at that lag)
         rows[k] = {}
         for line in s['lines']:
             r = line['role']; bars = [portion(line, s, j) for j in range(nb)]
             x0 = cuts(audio(G / f'stem-{r}.flac'), bars); raw = cuts(audio(G / f'{k}-{r}.flac'), bars); mx = cuts(mix, bars)
-            _, lag, gain = fit([x0[j] for j in train[r]], [raw[j] for j in train[r]])
+            xs, rs = [x0[j] for j in train[r]], [raw[j] for j in train[r]]
+            if k == 'native': lags[r] = fit(xs, rs)[1]
+            lag = lags[r]; gain = gain_at(xs, rs, lag)
             ys = [shift(y, lag) * 10 ** (gain / 20) for y in raw]
             rows[k][r] = [measure(x, y, note_spans(b), m) for x, y, b, m in zip(x0, ys, bars, mx)]
             if k == 'native':

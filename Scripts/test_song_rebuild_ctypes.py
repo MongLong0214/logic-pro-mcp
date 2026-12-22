@@ -200,7 +200,7 @@ class RestoreDepth(unittest.TestCase):
         seen = {}
         ui = types.SimpleNamespace(
             mute_state=lambda: {}, render_dialog=lambda: "w", configure=lambda w, mode, depth: None,
-            press=lambda e, w: None, get=lambda w, role, name: name, log=lambda *a: None, panel=lambda p, c: None,
+            press=lambda e, w, closes=False: None, get=lambda w, role, name: name, log=lambda *a: None, panel=lambda p, c: None,
             output={"812": "24비트"}, root=__import__("pathlib").Path(__import__("tempfile").mkdtemp()).resolve(),
             read_render=lambda name, before, start, mode, depth: seen.update(depth=depth))
         with mock.patch.object(logic, 'check_lock'), mock.patch.object(logic, 'note'), \

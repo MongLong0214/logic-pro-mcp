@@ -249,16 +249,18 @@ def _work(s, folder, kind, score, path, hashes):
             after = complete_export(s, "reopened", baseline)
             require(before == after, "midi_changed")
             require(s.mute_state() == baseline, "mix_mutes_changed")
-            s.bounce("Mix")
+            from .runner import premaster
+            depth = "32비트 부동소수" if kind != "edits" and premaster(folder) else "24비트"
+            s.bounce("Mix", depth=depth)
             if kind != "edits":
                 for lane, title in s.titles.items():
                     s.set_mutes({name: name != lane for name in s.titles})
-                    s.bounce(title)
+                    s.bounce(title, depth=depth)
                 for label, regions in stem_passes(score).items():
                     s.set_mutes({name: name not in regions for name in s.titles})
-                    s.bounce(label)
+                    s.bounce(label, depth=depth)
                 s.set_mutes({name: True for name in s.titles})
-                s.bounce("Silence")
+                s.bounce("Silence", depth=depth)
                 s.set_mutes(baseline)
             s.restore_output()
             s.close()
@@ -303,7 +305,7 @@ def one_session(folder, kind, attempt, *, monitor=None):
     from .storage import display
     require(display(title, 110) == title and title.endswith(" - Instrumental Rebuild v01"), "invalid_name")
     if kind == "edits":
-        score, _ = probe.design(score, read_json(folder / "edit.json").get("lifted"))
+        score, _ = probe.study(score, read_json(folder / "edit.json"))
         title = "Instrument Editing Study"
     hashes = proof.expected(folder, score)
     env = {}

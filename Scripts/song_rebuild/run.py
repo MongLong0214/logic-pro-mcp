@@ -7,6 +7,7 @@ C=Path(os.environ['LPM_COORD_DIR'])
 HEAVY=os.environ.get('LPM_HEAVY','').split()
 env=dict(os.environ,PYTHONPATH=f"{V}:{P}:{V}/Scripts",LPM_LOGIC_LANE='lane-1749',
          LOGIC_LOCK=str(C/'logic.lock'),LPM_LIVE_LOCK=str(C/'lpm-live.lock'),LPM_LOGIC_RUN=str(C/'logic-run.sh'),HEAVY_MAX_GB='8',LPM_OWNER_AWAY=os.environ.get('LPM_OWNER_AWAY','1'),OPENBLAS_NUM_THREADS='1')
+sys.path[:0]=env['PYTHONPATH'].split(':')  # this process imports the same modules as its children, whatever the caller's environment
 song,out=Path(sys.argv[1]).resolve(),Path(sys.argv[2]).resolve();out.mkdir(parents=True,exist_ok=True);env['PIPE_MIDI']=str(out/'MIDI')
 if len(sys.argv)>3:  # as-is MIDI input (e.g. note-fit output): imported unchanged, no refine/regularize/expression rewrite
     import shutil
@@ -65,11 +66,16 @@ for i in range(8):
       assert str(run/'fx.json') not in done,'no new attempt'
       g=subprocess.run([*HEAVY,SPY,'-B',str(P/'golden.py')],cwd=P,env=env,stdout=subprocess.PIPE,text=True);print(g.stdout,end='',flush=True)
       if g.returncode:raise SystemExit('golden check failed: scorer does not reproduce maskcheck.json')
-      sh(*HEAVY,SPY,'-B',P/'stage_score.py',folder,song,run,out)
+      sh(*HEAVY,SPY,'-B',P/'stage_score.py',folder,song,run,out,plan)
       res=json.loads((run/'score.json').read_text());(out/f'score-{i}.json').write_text(json.dumps(res,indent=1))
     ac=res['AC'];lv=ac['levels'];pk=ac['mixPeak']
+    from common import structural
+    if structural(ac):print('stopped: structural failure',structural(ac),flush=True);break
     if not ac['mixFailures'] and all(abs(v)<=.5 for v in lv.values()):break
     if not (out/f'plan-{i+1}.json').exists():sh(*HEAVY,SPY,'-B',P/'stage_level.py',plan,run,out/f'plan-{i+1}.json')
+    from common import same_plan
+    if same_plan(json.loads(plan.read_text()),json.loads((out/f'plan-{i+1}.json').read_text())):
+        print('stopped: the next plan is identical, failing',ac['mixFailures'],[r for r,v in lv.items() if abs(v)>.5],flush=True);break
 sh(*HEAVY,SPY,'-B',P/'d11.py',folder,run,check=False)
 d11=json.loads((run/'d11.json').read_text()) if (run/'d11.json').exists() else None
 final=dict(d11=d11,song=str(song),folder=str(folder),iterations=i+1,plan=json.loads(plan.read_text()),result=res,

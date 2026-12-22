@@ -54,7 +54,9 @@ class Song:
             y, _ = sf.read(GOLD / f'native-{r}.flac'); sf.write(self.render / f'{name}.wav', y, sr)
             self.parts[r] = dict(name=name, line=line, stem=self.song / 'stems' / f'{name}.wav',
                                  stemRms=float(np.sqrt(np.mean(stem ** 2))))
-        (self.folder / 'audit.json').write_text(json.dumps(dict(failures=[], edits=[], host=dict(arrangement='Host/arrangement/native'))))
+        edits = [dict(name=v['name'], failures=[]) for v in self.parts.values()]
+        (self.folder / 'audit.json').write_text(json.dumps(dict(failures=[], edits=edits, host=dict(arrangement='Host/arrangement/native'))))
+        (self.folder / 'Score').mkdir(); (self.folder / 'Score/performance.json').write_text(json.dumps(dict(score=self.sj)))
 
     def load(self, folder, song_dir):
         return None, None, self.sj, self.nb, self.parts
@@ -130,6 +132,36 @@ class Common(unittest.TestCase):
         loud = {'a': [dict(d0=5., mean=11.) for _ in range(nb)]}
         self.assertFalse(common.aggregate(base, loud, held, quiet, nb)['passes'])
 
+    def test_lag_is_fitted_on_the_baseline_and_fixed_for_candidates(self):
+        rng = np.random.default_rng(3); n = 4000
+        sig = rng.standard_normal(n * 6 + 2000); ref = [sig[1000 + j * n:1000 + (j + 1) * n] for j in range(6)]
+        bars = [dict(start=j * n, end=(j + 1) * n) for j in range(6)]
+        later = np.concatenate([np.zeros(1000 + 200), sig[1000:]])  # candidate 200 samples late
+        with mock.patch.object(common, 'cuts', lambda x, b: [x[1000 + j * n:1000 + (j + 1) * n] for j in range(6)]), \
+             mock.patch.object(common, 'bar', lambda x, y, b, m: dict(d0=float(np.mean((x - y) ** 2)), mean=0.)):
+            free, lag_free, _ = common.rows(ref, later, bars, [0, 2, 4], ref)
+            fixed, lag_fixed, gain = common.rows(ref, later, bars, [0, 2, 4], ref, lag=0)
+        self.assertNotEqual(lag_free, 0)  # refitting would hide the candidate's timing error
+        self.assertEqual(lag_fixed, 0); self.assertAlmostEqual(gain, 0., delta=.1)
+        self.assertGreater(fixed[1]['d0'], free[1]['d0'])
+
+    def test_template_sustain_continues_a_looped_zone_past_the_template_hold(self):
+        from notefit import templates as TT
+        HR = TT.HR; hn = HR; t = np.arange(int(1.5 * HR)) / HR
+        w = (np.sin(2 * np.pi * 220 * t) * np.where(t < 1, 1., np.exp(-(t - 1) * 20))).astype('f')
+        def bank(loop):
+            b = object.__new__(TT.Bank); z = type('Z', (), dict(loop=(0, 10) if loop else None, soft=0, hard=0))()
+            b.zones = [z]; b.map = np.zeros((1, 128, 128), int); b.hold = {(60, 0): 1.}; b.T = {(60, 0): (w, 100)}
+            b.coef = np.zeros(3); b.miss = 0; return b
+        frames = 3 * HR; tail = int(TT.tail_s(0.) * HR) + 1
+        y = bank(True).note(60, 100, frames, 0.)
+        self.assertEqual(len(y), frames + tail)
+        np.testing.assert_array_equal(y[:hn - int(TT.XFADE_S * HR)], w[:hn - int(TT.XFADE_S * HR)])
+        rms = lambda a: float(np.sqrt(np.mean(a ** 2)))
+        self.assertAlmostEqual(rms(y[2 * HR:3 * HR]), rms(w[hn - HR // 2:hn]), delta=.05)  # sustain held, not decayed
+        u = bank(False).note(60, 100, frames, 0.)
+        np.testing.assert_array_equal(u, w[:frames + tail])  # unlooped zone: the rendered sample as is (it ends on its own)
+
     def test_scorer_id_is_the_dv11_file_hash(self):
         import hashlib
         self.assertEqual(common.scorer_id(), hashlib.sha256((PIPE / 'dv11.py').read_bytes()).hexdigest())
@@ -146,6 +178,7 @@ class Stages(unittest.TestCase):
 
     def attempt(self, failures=()):
         run = self.s.folder / 'Host/arrangement/1'; shutil.copytree(self.s.render, run)
+        mix = np.zeros((4410, 2), 'f'); mix[0] = .8; sf.write(run / 'Mix.wav', mix, 44100, subtype='FLOAT')
         (run / 'fx.json').write_text(json.dumps(dict(mixPeak=.8, mixResidualPeak=.01, failures=list(failures))))
         return run
 
@@ -163,7 +196,7 @@ class Stages(unittest.TestCase):
 
     def test_stage_score_reports_levels_and_d(self):
         self.fit(); run = self.attempt()
-        run_stage('stage_score.py', [self.s.folder, self.s.song, run, self.out], self.s)
+        run_stage('stage_score.py', [self.s.folder, self.s.song, run, self.out, self.out / 'plan-0.json'], self.s)
         res = read(run / 'score.json')
         self.assertEqual(read(run / 'parts.json'), {'bass': 'Bass', 'keys': 'Keys'})
         ac, d = res['AC'], res['D']
@@ -172,9 +205,33 @@ class Stages(unittest.TestCase):
         self.assertEqual(d['scorer'], common.scorer_id())
         self.assertEqual(d['gain'], 0.0)  # the attempt is the native render itself
 
+    def test_bars_use_the_reference_builds_note_spans(self):
+        # A rebuilt build plays fitted notes; its bars are still cut on the reference (original) build's spans.
+        refb = self.t / 'reference'; (refb / 'Score').mkdir(parents=True)
+        rsj = json.loads(json.dumps(self.s.sj)); [l.update(tag='reference') for l in rsj['lines']]
+        (refb / 'Score/performance.json').write_text(json.dumps(dict(score=rsj)))
+        seen = []; orig = common.bars_of
+        def spy(sj, lj, nb):
+            seen.append(lj.get('tag')); return orig(sj, lj, nb)
+        with mock.patch.dict(os.environ, LPM_MIDI_BANKS=str(refb)), mock.patch.object(common, 'bars_of', spy):
+            self.fit(); run = self.attempt()
+            run_stage('stage_score.py', [self.s.folder, self.s.song, run, self.out, self.out / 'plan-0.json'], self.s)
+        self.assertEqual(seen, ['reference'] * 4)  # 2 parts x (stage_fit, stage_score)
+        self.assertEqual(read(run / 'score.json')['D']['referenceBuild'], 'reference')
+
+    def test_stage_score_reuses_the_baseline_lag(self):
+        _, base = self.fit(); run = self.attempt()
+        base['bass']['lag'] = 7; (self.out / 'baseline.json').write_text(json.dumps(base))
+        got = {}; orig = common.rows
+        def spy(ref, full, bars, search, mix, lag=None):
+            out = orig(ref, full, bars, search, mix, lag=lag); got[len(got)] = (lag, out[1]); return out
+        with mock.patch.object(common, 'rows', spy):
+            run_stage('stage_score.py', [self.s.folder, self.s.song, run, self.out, self.out / 'plan-0.json'], self.s)
+        self.assertEqual(got[0], (7, 7))  # bass: the stored baseline lag, not a lag refitted on the attempt
+
     def level(self, failures):
         self.fit(); run = self.attempt(failures)
-        run_stage('stage_score.py', [self.s.folder, self.s.song, run, self.out], self.s)
+        run_stage('stage_score.py', [self.s.folder, self.s.song, run, self.out, self.out / 'plan-0.json'], self.s)
         r = script('stage_level.py', self.out / 'plan-0.json', run, self.out / 'plan-1.json')
         self.assertEqual(r.returncode, 0, r.stderr)
         return read(self.out / 'plan-1.json'), json.loads(r.stdout)
@@ -198,7 +255,6 @@ class Stages(unittest.TestCase):
     def test_d11_keeps_only_scalar_fields(self):
         stub = self.t / 'stub'; stub.mkdir()
         (stub / 'stock_eval.py').write_text("def mix_report(a,score):return {'native':{'passes':True,'db':1.5,'bands':[1,2]}}\n")
-        (self.s.folder / 'Score').mkdir(); (self.s.folder / 'Score/performance.json').write_text(json.dumps(dict(score=self.s.sj)))
         run = self.attempt()
         r = subprocess.run([sys.executable, '-B', str(PIPE / 'd11.py'), self.s.folder, run], env=env(PYTHONPATH=f'{stub}{os.pathsep}{PATH}'),
                            capture_output=True, text=True)
@@ -320,7 +376,7 @@ class MasterBus(unittest.TestCase):
         plan = {'a': dict(eq=0., ceil=-1., gain=0., post=0.), 'b': dict(eq=0., ceil=None, gain=None, post=0.)}
         q, info = L.step(plan, {'a': 0., 'b': 0.}, {'a': x, 'b': x})
         self.assertEqual(info['level'], -.15)
-        self.assertEqual((q['_master']['ceil'], q['_master']['gain']), (-1., 0.))
+        self.assertEqual((q['_master']['ceil'], q['_master']['gain']), (-1., 1.))
         self.assertGreater(q['_master']['predictedGR']['maxDb'], 0)
         q2, info2 = L.step(q, {'a': 0., 'b': 0.}, {'a': x / 4, 'b': x / 4})
         self.assertNotIn('_master', q2)
@@ -338,6 +394,99 @@ class MasterBus(unittest.TestCase):
         self.assertEqual(common.gr_stats(pre, post, 44100)['failures'], ['master_gr'])
         g = common.gr_stats(pre, post, 44100, trim_db=-1.)
         self.assertAlmostEqual(g['maxDb'], 1.5); self.assertEqual((g['pctOver05'], g['failures']), (1., []))
+
+
+    def test_master_gain_and_score_trim_go_together(self):
+        # LB-18: Logic's Limiter at Gain 0 / Output -1 dB is a flat -1 dB; Gain +1 makes sub-ceiling material unity,
+        # so the scorer's trim is ceil+gain = 0 and a quiet passage reads 0 dB GR.
+        import stage_level as L
+        self.assertEqual(common.master_trim(L.MASTER), 0.)
+        self.assertEqual(common.master_trim(dict(ceil=-1., gain=0.)), -1.)
+        pre = np.full((44100, 2), .1); post = pre.copy(); post[:441] *= 10 ** (-1.5 / 20)
+        g = common.gr_stats(pre, post, 44100, trim_db=common.master_trim(L.MASTER))
+        self.assertAlmostEqual(g['maxDb'], 1.5); self.assertEqual(g['failures'], [])
+        self.assertIn('trim_db=master_trim(m)', (PIPE / 'common.py').read_text())
+        self.assertIn('master_gate(run,fx,', (PIPE / 'stage_score.py').read_text())
+
+    def test_a_missing_or_partial_master_fails_instead_of_skipping(self):
+        import numpy as np,soundfile as sf
+        from common import master_gate,edit_gate
+        x=np.full((44100,2),.5);x[1000:1200]=1.2;M=dict(ceil=-1.,gain=1.)
+        def go(post=None,pre=x,plan=M,fx=0,peak=None):
+            with tempfile.TemporaryDirectory() as t:
+                t=Path(t)
+                for n,y in (('Mix.wav',pre),('Mix Master.wav',post)):
+                    if isinstance(y,bytes):(t/n).write_bytes(y)
+                    elif y is not None:sf.write(t/n,y,44100,subtype='FLOAT')
+                p=float(np.abs(pre).max()) if peak is None and isinstance(pre,np.ndarray) else peak or 0.
+                return master_gate(t,dict(mixPeak=p,master=plan if fx==0 else fx),dict(_master=plan) if plan else {})[1]
+        ok=np.minimum(x,.9);q=x/2
+        # the plan has a Limiter: 'Mix Master.wav' is judged, and must exist, be readable, full length and made by that Limiter
+        assert go(ok)==[]
+        assert go()==['master_missing'] and go(b'RIFF')==['master_unreadable'] and go(ok*0)==['master_unreadable'] and go(ok[:-441])==['master_length']
+        assert 'mix_headroom' in go(np.minimum(x,1.)) and go(np.minimum(x,.8))==['master_gr']
+        assert go(ok,fx=None)==['master_unverified'] and go(ok,fx=dict(ceil=0.,gain=1.))==['master_unverified'] and go(ok,peak=.9)==['mix_peak_changed']
+        # no Limiter in the plan: the final mix itself is judged at the same peak limit
+        assert go(pre=q,plan=None)==[] and go(plan=None)==['mix_headroom'] and go(pre=np.full((99,2),1.),plan=None)==['mix_headroom']
+        assert go(pre=None,plan=None)==['mix_missing'] and go(pre=b'RIFF',plan=None)==['mix_unreadable'] and go(pre=q*0,plan=None)==['mix_unreadable'] and go(pre=q*np.nan,plan=None)==['mix_unreadable']
+        from common import structural   # a missing file stops the run; headroom and levels go to the next level step
+        assert structural(dict(mixFailures=go()))==['master_missing'] and structural(dict(mixFailures=['mix_headroom','master_gr']))==[]
+        # which file exists never decides
+        assert go(q,pre=q,plan=None)==['master_not_in_plan']
+        e=[dict(name='Bass',failures=[]),dict(name='Keys',failures=['x'])]
+        assert edit_gate(e[:1],['Bass'])==[] and edit_gate(e,['Bass','Keys','Drums'])==['Keys','missing:Drums'] and edit_gate([],['Bass'])==['missing:Bass']
+
+
+class FxAttempt(unittest.TestCase):
+    def test_attempt_folder_is_the_one_its_session_and_readers_use(self):
+        # The front's take may be Host/balanced/<id> (a fader pass ran); the FX attempt must still be Host/arrangement/<id>.
+        from Scripts.score_rebuild.storage import check_dir, private_dir
+        src = (PIPE / 'live_fx.py').read_text()
+        line = next(x for x in src.splitlines() if x.startswith('root='))
+        for take in ('arrangement', 'balanced'):
+            with tempfile.TemporaryDirectory() as t:
+                folder = Path(t).resolve() / 'build'
+                for d in (folder, folder / 'Host', folder / 'Host' / take, folder / 'Host' / take / '1'):
+                    d.mkdir(mode=0o700)
+                ns = dict(private_dir=private_dir, folder=folder, origin=folder / 'Host' / take / '1', attempt='2')
+                exec(line, ns)
+                self.assertEqual(ns['root'], check_dir(folder / 'Host' / 'arrangement' / '2'))  # one_session(folder, 'arrangement', attempt)
+        self.assertIn("u.one_session(folder,'arrangement',attempt)", src)
+        self.assertIn("folder/'Host/arrangement/*/fx.json'", (PIPE / 'run.py').read_text())
+
+
+class RepeatedPlan(unittest.TestCase):
+    def test_a_plan_that_did_not_change_is_not_bounced_again(self):
+        a = dict(bass=dict(post=-.1, ceil=-1.), _master=dict(ceil=-1., gain=1., predictedGR=dict(maxDb=3.3)))
+        b = json.loads(json.dumps(a)); b['_master']['predictedGR']['maxDb'] = 3.4
+        self.assertTrue(common.same_plan(a, b))
+        b['bass']['post'] = -.2
+        self.assertFalse(common.same_plan(a, b))
+        self.assertFalse(common.same_plan(a, dict(bass=a['bass'])))  # the master Limiter came or went
+        src = (PIPE / 'run.py').read_text()
+        self.assertLess(src.index("'stage_level.py'"), src.index('if same_plan('))
+
+
+class RunAlone(unittest.TestCase):
+    def test_run_starts_with_an_empty_import_path_and_resumes_from_a_score(self):
+        with tempfile.TemporaryDirectory() as t:
+            t = Path(t).resolve(); out = t / 'out'; folder = out / 'Build/rev/id'; (folder / 'Host/arrangement/7').mkdir(parents=True)
+            (out / 'MIDI').mkdir(); (t / 'song/stems').mkdir(parents=True)
+            (folder / 'audit.json').write_text(json.dumps(dict(failures=[], edits=[], host=dict(arrangement='Host/balanced/1'))))
+            plan = dict(bass=dict(post=0.0, ceil=-1.0, gain=0.0))
+            for i in (0, 1):
+                (out / f'plan-{i}.json').write_text(json.dumps(plan))
+            ac = dict(passes=False, mixFailures=['mix_headroom'], levels=dict(bass=0.0), mixPeak=1.2)
+            (out / 'score-0.json').write_text(json.dumps(dict(run='7', AC=ac, D=dict(passes=True))))
+            e = {k: x for k, x in os.environ.items() if k != 'PYTHONPATH'}
+            for path in ({}, dict(PYTHONPATH='')):
+                (out / 'report.json').unlink(missing_ok=True)
+                r = subprocess.run([sys.executable, '-B', str(PIPE / 'run.py'), str(t / 'song'), str(out)], cwd=t,
+                                   env=dict(e, LPM_COORD_DIR=str(t), LPM_HEAVY='', **path), capture_output=True, text=True)
+                self.assertEqual(r.returncode, 0, r.stderr[-800:])
+                self.assertIn('resume 0 7', r.stdout)
+                self.assertIn('stopped: the next plan is identical', r.stdout)
+                self.assertFalse(json.loads((out / 'report.json').read_text())['PASS'])
 
 
 class LaneEnv(unittest.TestCase):
@@ -397,6 +546,80 @@ class Sync(unittest.TestCase):
             body = (PIPE / dst).read_text()
             self.assertNotIn('worktrees', body, dst); self.assertNotIn('.hermes', body, dst)
 
+
+class TemplatesLiveDry(unittest.TestCase):
+    """templates_live.py DRY=1 on a synthetic build: a part the request drops still gets its pad, and a template clock
+    shorter than the song clock still exports (song cc dropped, no off_midi_grid). Bank loading is stubbed (one RR slot)."""
+    SONG_BARS = 40
+    STUB = ("import sys,runpy,numpy as np;from Scripts.score_rebuild import instruments,dynamics;"
+            "instruments.load=lambda *a:([None],None);dynamics.layout=lambda z:np.zeros((1,128,128));"
+            "sys.argv=sys.argv[1:];runpy.run_path(sys.argv[0],run_name='__main__')")
+
+    def dry(self):
+        from dataclasses import asdict
+        from Scripts.score_rebuild.beat import Clock
+        from Scripts.score_rebuild.storage import key
+        t = tmpdir(self); end = self.SONG_BARS * 3840
+        line = lambda part, role, name, ch, rows, cc: dict(part=part, role=role, voice='', name=name, region=name + ' Part', stack='',
+                                                          channel=ch, rows=rows, cc=cc, muted=False, compressed=False)
+        score = dict(clock=asdict(Clock.make([500000] * self.SONG_BARS, 4)), markers=[],
+                     lines=[line(0, 'bass', 'Bass', 0, [[160, 2640, 38, 80], [end - 3840, end - 1920, 40, 90]], [[0, 11, 127], [end - 960, 11, 127]]),
+                            line(9, 'woodwinds', 'Woodwinds', 6, [[3840, 7680, 72, 70]], [[0, 11, 127], [end - 960, 11, 100]])])
+        f = t / 'build'; (f / 'Score').mkdir(parents=True)
+        (f / 'Score/performance.json').write_text(json.dumps(dict(score=score, measurements=dict(performance=key(score)), source={})))
+        (f / 'Arrangement.mid').write_bytes(b'MThd')  # DRY prints its size only
+        bass = dict(track='Bass', templates=dict(count=1, hold_s=1.0, tail_s=1.0, notes=[dict(pitch=36, velocity=127)]))  # no velocity_ladder
+        req = t / 'live-request.json'; req.write_text(json.dumps(dict(templates=dict(parts=dict(bass=bass), validation=dict(notes=[])))))
+        r = subprocess.run([sys.executable, '-B', '-c', self.STUB, str(PIPE / 'templates_live.py'), str(f), str(req)],
+                           capture_output=True, text=True, env=env(DRY='1'))
+        self.assertEqual(r.returncode, 0, r.stderr[-800:])
+        return r.stdout
+
+    def test_subset_dropped_part_keeps_pad(self):
+        self.assertIn("'woodwinds': 1", self.dry())
+
+    def test_short_template_clock_drops_song_cc(self):
+        out = self.dry()
+        self.assertLess(int(out.split(' bars ', 1)[1].split()[0]), self.SONG_BARS, out); self.assertIn('import bytes', out)
+
+
+
+class PackageFiles(unittest.TestCase):
+    """Save As moves the save preview (LB-29) and removes Logic's Autosave folder (LB-30); nothing else may change."""
+
+    def test_only_the_save_preview_is_ignored(self):
+        import package_files
+        with tempfile.TemporaryDirectory() as d:
+            pkg = Path(d) / 'Song.logicx'
+            alt = pkg / 'Alternatives' / '000'
+            alt.mkdir(parents=True)
+            for name, data in (('ProjectData', b'p'), ('MetaData.plist', b'm'), ('PreviewMovie.mp4', b'v')):
+                (alt / name).write_bytes(data)
+            before = package_files.files(pkg)
+            (alt / 'PreviewMovie.mp4').unlink()
+            self.assertEqual(package_files.files(pkg), before)
+            (alt / 'ProjectData').write_bytes(b'p2')
+            self.assertNotEqual(package_files.files(pkg), before)
+            (alt / 'ProjectData').write_bytes(b'p')
+            (alt / 'MetaData.plist').write_bytes(b'm2')
+            self.assertNotEqual(package_files.files(pkg), before)
+            (alt / 'MetaData.plist').write_bytes(b'm')
+            (alt / 'Extra.plist').write_bytes(b'x')
+            self.assertNotEqual(package_files.files(pkg), before)
+            (alt / 'Extra.plist').unlink()
+            (pkg / 'Media').mkdir()
+            (pkg / 'Media' / 'PreviewMovie.mp4').write_bytes(b'v')
+            self.assertNotEqual(package_files.files(pkg), before)
+            (pkg / 'Media' / 'PreviewMovie.mp4').unlink()
+            (alt / 'Autosave').mkdir()
+            for name in ('2026-12-19 17:37:30Z.songData', '.dummy'):
+                (alt / 'Autosave' / name).write_bytes(b'a')
+            self.assertEqual(package_files.files(pkg), before)  # Logic's 30 s autosave while open (LB-30)
+            shutil.rmtree(alt / 'Autosave')
+            self.assertEqual(package_files.files(pkg), before)  # and Save As removes it
+            (pkg / 'Media' / 'Autosave').mkdir()
+            (pkg / 'Media' / 'Autosave' / 'x').write_bytes(b'a')
+            self.assertNotEqual(package_files.files(pkg), before)
 
 if __name__ == '__main__':
     unittest.main()

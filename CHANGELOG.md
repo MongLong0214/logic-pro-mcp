@@ -14,6 +14,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) 
 - `logic_tracks select { name }` looks the name up in the live track headers, not in the last poll, and refuses with nothing sent when they cannot be read. After any select bound to a name or `target_ref`, the row's name is read again; `delete` and `duplicate` refuse when another track has moved into the row.
 - `create_marker` no longer brings Logic to the front or clicks through the menu bar: both menu items are pressed through Accessibility, and a disabled item is refused.
 - `goto_marker` reads the Marker List for the request instead of using cached positions. A closed list is opened for the read and closed again, without bringing Logic to the front; if it cannot be read, the playhead does not move. A name that matches several markers is refused with the candidates, unless exactly one has that exact name.
+- Song rebuild (#1749): notes fitted on a build are played on that build's own programs, one gain per part, instead of a re-levelled kit. The A–C result fails when the final mix, its Limiter settings or an edit-study row is missing; it no longer skips the check.
 
 ---
 

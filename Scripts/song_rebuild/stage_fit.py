@@ -8,13 +8,13 @@ CEIL=-1.0  # Limiter only catches peaks (ceiling near 0 dBFS, Gain 0); levels co
 folder,song_dir,render,out=map(Path,sys.argv[1:5]);BASE=Path(sys.argv[5]) if len(sys.argv)>5 else render
 song,score,sj,nb,parts=load(folder,song_dir)
 MIX=audio(song_dir/'Mix.wav')
-plan={};base={}
+plan={};base={};REF=reference_lines(folder)
 for r,p in parts.items():
-    bars=bars_of(sj,p['line'],nb)
+    bars=bars_of(sj,REF[r],nb)   # reference (original) note spans, also when this build plays fitted notes
     ref=cuts(audio(p['stem']),bars);mix=cuts(MIX,bars);full=audio(render/(p['name']+'.wav'))
     search,held=panel(ref)
-    native,_,_=rows(ref,full if BASE==render else audio(BASE/(p['name']+'.wav')),bars,search or list(range(nb)),mix)
-    base[r]=dict(search=search,held=held,rows=native,baselineRun=BASE.name)
+    native,lag,_=rows(ref,full if BASE==render else audio(BASE/(p['name']+'.wav')),bars,search or list(range(nb)),mix)
+    base[r]=dict(search=search,held=held,rows=native,lag=lag,baselineRun=BASE.name)  # lag: reused for every candidate
     best=(None,0,0,0)
     if search:
         for g in SHELVES:
