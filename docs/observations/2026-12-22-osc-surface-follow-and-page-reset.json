@@ -1,0 +1,85 @@
+{
+  "schema": 3,
+  "id": "2026-12-22-osc-surface-follow-and-page-reset",
+  "date": "2026-12-22",
+  "subject": "How Logic answers track steps, page messages and shelf Q writes from a TouchOSC surface",
+  "question": "How soon do the Arrange headers follow a surface track step, when does Logic ignore a press, and which values do the shelf Q controls hold?",
+  "verdict": "works",
+  "issues": [],
+  "surface": "system.midi",
+  "host": {
+    "app": "Logic Pro",
+    "version": "13.0",
+    "build": "7801",
+    "locale": "ko-KR",
+    "os": "macOS 26.3 (25D125)"
+  },
+  "reverify": {
+    "kind": "manual",
+    "command": "With the OSC surface connected, step the track between two tracks while reading each header's AXSelected directly; repeat with no other AX reads; then activate another app and Logic again and step before and after sending /3; then write 21 values to /4/loslvq.",
+    "expected": "The headers follow within 0.1 s. After Logic comes to the front a step is unanswered until /3 is sent. Every shelf Q answer is a multiple of 1/52.",
+    "cost": "About 10 minutes inside the Aqua tmux through logic-run.sh; the project copy is closed without saving."
+  },
+  "depends": [
+    "Sources/LogicProMCP/Channels/OSCChannel.swift:OSCChannel.arrangeSelectionRestored",
+    "Sources/LogicProMCP/Channels/OSCChannel.swift:OSCChannel.press",
+    "Sources/LogicProMCP/Channels/OSCChannel.swift:OSCChannel.landing"
+  ],
+  "evidence": [
+    "evidence/2026-12-22-osc-surface-follow-and-page-reset.trace.json"
+  ],
+  "method": "A standalone surface on the LAN address sent the presses; the headers were read through AX on the same monotonic clock every 30 ms, and separately once per step with no sampling.",
+  "observations": [
+    {
+      "what": "131 answered track steps, Logic or Finder in front",
+      "result": "surface echo within 7 ms, headers read on the new track within 66 ms"
+    },
+    {
+      "what": "track steps read once, 0.1 s after the echo, with no sampling, Finder in front",
+      "result": "6 of 6 on the new track"
+    },
+    {
+      "what": "a track step after Logic came to the front, before and after /3 was sent",
+      "result": "3 of 3 unanswered, then 3 of 3 answered; no ignored press landed later"
+    },
+    {
+      "what": "page 4 with nothing changed: /4 sent again, steps on page 3, /3 steps with page 4 shown",
+      "result": "no message; /4/track- and /4/track+ resend 63 addresses each"
+    },
+    {
+      "what": "values written to the two shelf Q controls",
+      "result": "every answer is a multiple of 1/52; a value on the step already held gets no answer"
+    },
+    {
+      "what": "answers to 740 track, page and insert presses in 21 captures, page 3",
+      "result": "38681 changed values and 0 repeats of a value already sent. An answer longer than about 3040 bytes is cut in address order and goes on in a second datagram (5 times, between value7 and value8), so names and values can arrive apart"
+    },
+    {
+      "what": "a track step between two tracks whose shown insert is Gain (m/m) and Gain (s/s)",
+      "result": "pluginname, par1 and value1 are sent; parname1, unchanged, is not (6 times)"
+    },
+    {
+      "what": "the focused insert left for an empty insert slot and focused again, 14 round trips on strips with one and with three inserts",
+      "result": "14 of 14: the empty slot blanks every parameter name, and the return sends every name of the plug-in again"
+    },
+    {
+      "what": "Compressor page 2 left for an empty insert slot and focused again, 3 round trips",
+      "result": "3 of 3 return on page 2 with all 16 names and all 16 displays; the empty slot blanks them and reports page 1"
+    },
+    {
+      "what": "page 4 shown: /4 again, an empty slot focused and left, /4/bank and /4/page both ways, /4/track- to a track without a Channel EQ and /4/track+ back",
+      "result": "only the track steps are answered, 63 addresses each: 24 displays blank on the track without a Channel EQ, 24 filled on the return"
+    }
+  ],
+  "conclusion": "The Arrange selection follows the surface at once, so a fresh AX read proves a walk back. An unanswered press moved nothing and needs the page sent again. The shelf Q controls hold only multiples of 1/52.",
+  "limits": [
+    "Tracks 3 and 4 of a four-track project; larger projects were not timed.",
+    "A name missing from an answer may be unchanged or lost; the surface has no sequence number, so nothing here tells the two apart.",
+    "Earlier notes that the selection follows seconds late read logic://tracks, a 3 s poll cache; they are withdrawn, not reproduced.",
+    "One Logic 13.0 build 7801 host, ko-KR."
+  ],
+  "supersedes": null,
+  "canon_not_applicable": {
+    "reason": "This record is about the timing and values of Logic's answers to an OSC surface. It adds no Apple label vocabulary and claims no string-corpus value."
+  }
+}

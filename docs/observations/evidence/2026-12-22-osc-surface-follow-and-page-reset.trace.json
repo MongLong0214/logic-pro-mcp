@@ -1,0 +1,1202 @@
+{
+ "steps": {
+  "columns": [
+   "t_s",
+   "direction",
+   "surface_echo_ms",
+   "arrange_headers_read_ms"
+  ],
+  "rows": [
+   [
+    17.927,
+    "+",
+    6.2,
+    39.0
+   ],
+   [
+    18.4,
+    "-",
+    5.4,
+    46.3
+   ],
+   [
+    18.873,
+    "+",
+    4.7,
+    50.1
+   ],
+   [
+    19.348,
+    "-",
+    3.6,
+    45.2
+   ],
+   [
+    19.823,
+    "+",
+    6.2,
+    49.0
+   ],
+   [
+    20.297,
+    "-",
+    3.6,
+    45.7
+   ],
+   [
+    20.769,
+    "+",
+    5.6,
+    49.1
+   ],
+   [
+    21.244,
+    "-",
+    3.6,
+    46.0
+   ],
+   [
+    31.72,
+    "+",
+    5.1,
+    49.8
+   ],
+   [
+    32.193,
+    "-",
+    4.1,
+    45.4
+   ],
+   [
+    32.667,
+    "+",
+    4.1,
+    43.5
+   ],
+   [
+    33.14,
+    "-",
+    3.8,
+    31.8
+   ],
+   [
+    33.615,
+    "+",
+    4.2,
+    42.9
+   ],
+   [
+    34.09,
+    "-",
+    3.5,
+    45.8
+   ],
+   [
+    34.562,
+    "+",
+    4.0,
+    39.6
+   ],
+   [
+    35.037,
+    "-",
+    4.1,
+    39.3
+   ],
+   [
+    45.515,
+    "+",
+    4.4,
+    44.3
+   ],
+   [
+    45.989,
+    "-",
+    4.8,
+    44.3
+   ],
+   [
+    46.462,
+    "+",
+    3.8,
+    48.0
+   ],
+   [
+    46.933,
+    "-",
+    3.8,
+    42.0
+   ],
+   [
+    47.407,
+    "+",
+    4.8,
+    43.8
+   ],
+   [
+    47.879,
+    "-",
+    4.7,
+    36.2
+   ],
+   [
+    48.353,
+    "+",
+    4.9,
+    39.7
+   ],
+   [
+    48.825,
+    "-",
+    3.9,
+    38.5
+   ],
+   [
+    59.301,
+    "+",
+    6.4,
+    43.1
+   ],
+   [
+    59.773,
+    "-",
+    3.6,
+    40.0
+   ],
+   [
+    60.246,
+    "+",
+    5.5,
+    46.0
+   ],
+   [
+    60.72,
+    "-",
+    3.5,
+    43.2
+   ],
+   [
+    61.195,
+    "+",
+    4.2,
+    47.2
+   ],
+   [
+    61.667,
+    "-",
+    3.6,
+    44.4
+   ],
+   [
+    62.141,
+    "+",
+    4.6,
+    47.8
+   ],
+   [
+    62.615,
+    "-",
+    4.5,
+    34.1
+   ],
+   [
+    73.087,
+    "+",
+    4.2,
+    53.3
+   ],
+   [
+    73.562,
+    "-",
+    3.9,
+    48.3
+   ],
+   [
+    74.036,
+    "+",
+    5.2,
+    48.0
+   ],
+   [
+    74.51,
+    "-",
+    3.7,
+    42.0
+   ],
+   [
+    74.985,
+    "+",
+    3.8,
+    44.0
+   ],
+   [
+    75.46,
+    "-",
+    4.0,
+    46.1
+   ],
+   [
+    75.93,
+    "+",
+    3.9,
+    47.1
+   ],
+   [
+    76.404,
+    "-",
+    3.6,
+    46.7
+   ],
+   [
+    86.88,
+    "+",
+    4.3,
+    39.2
+   ],
+   [
+    87.352,
+    "-",
+    3.6,
+    33.3
+   ],
+   [
+    87.824,
+    "+",
+    4.4,
+    43.7
+   ],
+   [
+    88.299,
+    "-",
+    4.0,
+    39.0
+   ],
+   [
+    88.77,
+    "+",
+    4.0,
+    43.4
+   ],
+   [
+    89.245,
+    "-",
+    4.0,
+    36.5
+   ],
+   [
+    89.72,
+    "+",
+    4.3,
+    42.0
+   ],
+   [
+    90.195,
+    "-",
+    3.9,
+    36.5
+   ],
+   [
+    100.671,
+    "+",
+    4.6,
+    48.2
+   ],
+   [
+    100.72,
+    "-",
+    2.7,
+    38.1
+   ],
+   [
+    100.767,
+    "+",
+    2.6,
+    28.3
+   ],
+   [
+    100.812,
+    "-",
+    2.4,
+    22.1
+   ],
+   [
+    100.836,
+    "+",
+    2.5,
+    39.3
+   ],
+   [
+    100.886,
+    "-",
+    2.2,
+    31.2
+   ],
+   [
+    107.399,
+    "+",
+    4.3,
+    58.1
+   ],
+   [
+    198.717,
+    "-",
+    4.1,
+    59.8
+   ],
+   [
+    205.195,
+    "+",
+    5.7,
+    65.7
+   ],
+   [
+    205.667,
+    "-",
+    4.0,
+    55.7
+   ],
+   [
+    206.14,
+    "+",
+    4.3,
+    61.4
+   ],
+   [
+    206.612,
+    "-",
+    3.8,
+    58.7
+   ],
+   [
+    207.082,
+    "+",
+    3.7,
+    54.3
+   ],
+   [
+    207.553,
+    "-",
+    3.9,
+    57.0
+   ],
+   [
+    208.027,
+    "+",
+    4.0,
+    57.0
+   ],
+   [
+    208.501,
+    "-",
+    3.9,
+    58.2
+   ],
+   [
+    218.977,
+    "+",
+    4.4,
+    49.3
+   ],
+   [
+    219.449,
+    "-",
+    4.5,
+    55.7
+   ],
+   [
+    219.923,
+    "+",
+    4.8,
+    49.1
+   ],
+   [
+    220.398,
+    "-",
+    6.0,
+    61.4
+   ],
+   [
+    220.872,
+    "+",
+    6.3,
+    61.2
+   ],
+   [
+    221.347,
+    "-",
+    4.5,
+    49.9
+   ],
+   [
+    221.821,
+    "+",
+    5.1,
+    50.5
+   ],
+   [
+    222.292,
+    "-",
+    3.8,
+    51.6
+   ],
+   [
+    232.769,
+    "+",
+    4.0,
+    57.6
+   ],
+   [
+    233.243,
+    "-",
+    3.3,
+    57.1
+   ],
+   [
+    233.716,
+    "+",
+    3.7,
+    59.5
+   ],
+   [
+    234.189,
+    "-",
+    3.2,
+    55.4
+   ],
+   [
+    234.664,
+    "+",
+    4.2,
+    55.9
+   ],
+   [
+    235.139,
+    "-",
+    3.6,
+    52.8
+   ],
+   [
+    235.61,
+    "+",
+    3.7,
+    54.9
+   ],
+   [
+    236.081,
+    "-",
+    3.9,
+    55.0
+   ],
+   [
+    246.561,
+    "+",
+    3.6,
+    55.2
+   ],
+   [
+    247.032,
+    "-",
+    4.8,
+    58.3
+   ],
+   [
+    247.503,
+    "+",
+    3.9,
+    56.1
+   ],
+   [
+    247.974,
+    "-",
+    4.5,
+    47.0
+   ],
+   [
+    248.449,
+    "+",
+    3.8,
+    48.5
+   ],
+   [
+    248.922,
+    "-",
+    5.1,
+    56.9
+   ],
+   [
+    249.396,
+    "+",
+    4.5,
+    59.6
+   ],
+   [
+    249.87,
+    "-",
+    3.7,
+    53.4
+   ],
+   [
+    260.345,
+    "+",
+    6.3,
+    63.2
+   ],
+   [
+    260.818,
+    "-",
+    5.4,
+    57.0
+   ],
+   [
+    261.289,
+    "+",
+    5.2,
+    56.2
+   ],
+   [
+    261.762,
+    "-",
+    5.4,
+    57.6
+   ],
+   [
+    262.235,
+    "+",
+    6.0,
+    61.6
+   ],
+   [
+    262.71,
+    "-",
+    7.0,
+    57.7
+   ],
+   [
+    263.181,
+    "+",
+    6.3,
+    56.7
+   ],
+   [
+    263.656,
+    "-",
+    4.8,
+    53.1
+   ],
+   [
+    286.267,
+    "+",
+    3.8,
+    47.4
+   ],
+   [
+    301.402,
+    "+",
+    3.6,
+    null
+   ],
+   [
+    301.88,
+    "-",
+    3.7,
+    null
+   ],
+   [
+    302.36,
+    "+",
+    3.6,
+    null
+   ],
+   [
+    302.839,
+    "-",
+    5.7,
+    null
+   ],
+   [
+    303.317,
+    "+",
+    4.2,
+    null
+   ],
+   [
+    303.794,
+    "-",
+    3.4,
+    null
+   ],
+   [
+    304.273,
+    "+",
+    3.9,
+    null
+   ],
+   [
+    304.75,
+    "-",
+    5.0,
+    null
+   ],
+   [
+    311.233,
+    "+",
+    3.9,
+    null
+   ],
+   [
+    311.709,
+    "-",
+    4.7,
+    null
+   ],
+   [
+    312.189,
+    "+",
+    3.7,
+    null
+   ],
+   [
+    312.667,
+    "-",
+    3.8,
+    null
+   ],
+   [
+    313.146,
+    "+",
+    3.8,
+    null
+   ],
+   [
+    313.625,
+    "-",
+    3.8,
+    null
+   ],
+   [
+    314.098,
+    "+",
+    4.0,
+    null
+   ],
+   [
+    314.578,
+    "-",
+    3.8,
+    null
+   ],
+   [
+    321.716,
+    "+",
+    4.9,
+    49.8
+   ],
+   [
+    325.867,
+    "+",
+    null,
+    null
+   ],
+   [
+    326.678,
+    "-",
+    3.9,
+    45.5
+   ],
+   [
+    327.151,
+    "+",
+    4.0,
+    47.3
+   ],
+   [
+    327.625,
+    "-",
+    3.8,
+    42.7
+   ],
+   [
+    328.102,
+    "+",
+    3.9,
+    46.0
+   ],
+   [
+    328.574,
+    "-",
+    3.9,
+    43.6
+   ],
+   [
+    335.516,
+    "+",
+    4.0,
+    48.7
+   ],
+   [
+    339.657,
+    "+",
+    null,
+    null
+   ],
+   [
+    340.482,
+    "-",
+    4.0,
+    47.1
+   ],
+   [
+    340.955,
+    "+",
+    3.8,
+    45.7
+   ],
+   [
+    341.434,
+    "-",
+    4.0,
+    47.4
+   ],
+   [
+    341.906,
+    "+",
+    4.0,
+    46.7
+   ],
+   [
+    342.383,
+    "-",
+    3.8,
+    39.9
+   ],
+   [
+    348.868,
+    "+",
+    4.3,
+    46.2
+   ],
+   [
+    349.339,
+    "+",
+    null,
+    null
+   ],
+   [
+    350.15,
+    "+",
+    null,
+    null
+   ],
+   [
+    350.956,
+    "+",
+    null,
+    null
+   ],
+   [
+    351.769,
+    "-",
+    3.8,
+    43.6
+   ],
+   [
+    360.231,
+    "+",
+    3.8,
+    55.7
+   ],
+   [
+    364.388,
+    "+",
+    null,
+    null
+   ],
+   [
+    365.191,
+    "-",
+    3.8,
+    54.3
+   ],
+   [
+    365.669,
+    "+",
+    3.8,
+    47.3
+   ],
+   [
+    366.146,
+    "-",
+    4.2,
+    58.3
+   ],
+   [
+    366.617,
+    "+",
+    4.2,
+    51.9
+   ],
+   [
+    367.092,
+    "-",
+    3.7,
+    48.8
+   ],
+   [
+    374.034,
+    "+",
+    4.4,
+    50.7
+   ],
+   [
+    378.184,
+    "+",
+    null,
+    null
+   ],
+   [
+    378.985,
+    "-",
+    5.2,
+    58.8
+   ],
+   [
+    379.458,
+    "+",
+    4.6,
+    59.1
+   ],
+   [
+    379.934,
+    "-",
+    3.6,
+    53.2
+   ],
+   [
+    380.41,
+    "+",
+    3.8,
+    57.6
+   ],
+   [
+    380.889,
+    "-",
+    5.8,
+    57.7
+   ],
+   [
+    387.369,
+    "+",
+    5.1,
+    52.1
+   ],
+   [
+    387.842,
+    "+",
+    null,
+    null
+   ],
+   [
+    388.651,
+    "+",
+    null,
+    null
+   ],
+   [
+    389.451,
+    "+",
+    null,
+    null
+   ],
+   [
+    390.267,
+    "-",
+    3.7,
+    53.3
+   ],
+   [
+    396.752,
+    "+",
+    3.9,
+    58.3
+   ],
+   [
+    396.823,
+    "-",
+    6.2,
+    41.4
+   ],
+   [
+    396.876,
+    "+",
+    3.4,
+    28.4
+   ],
+   [
+    396.921,
+    "-",
+    2.5,
+    35.2
+   ],
+   [
+    396.976,
+    "+",
+    2.2,
+    12.1
+   ],
+   [
+    397.004,
+    "-",
+    2.3,
+    29.7
+   ]
+  ]
+ },
+ "no_sampler_and_app_switch": [
+  "22.8s setup complete",
+  "24.0s sampler off, Finder in front                   track+ echo 25 ms | Arrange 0.1 s later [4] want [4]",
+  "27.7s sampler off, Finder in front                   track- echo 23 ms | Arrange 0.1 s later [3] want [3]",
+  "31.3s sampler off, Finder in front                   track+ echo 24 ms | Arrange 0.1 s later [4] want [4]",
+  "34.9s sampler off, Finder in front                   track- echo 23 ms | Arrange 0.1 s later [3] want [3]",
+  "38.6s sampler off, Finder in front                   track+ echo 22 ms | Arrange 0.1 s later [4] want [4]",
+  "42.2s sampler off, Finder in front                   track- echo 24 ms | Arrange 0.1 s later [3] want [3]",
+  "49.1s outside selection 1 rc 0 Arrange [1] 59 ms | surface track# 3 -> 1",
+  "52.1s outside selection 3 rc 0 Arrange [3] 57 ms | surface track# 1 -> 3",
+  "52.2s sockets, Finder in front ['172.30.1.83:59894->172.30.1.83:9000']",
+  "53.9s sockets, Logic in front  ['172.30.1.83:59894->172.30.1.83:9000']",
+  "56.0s after switch, no page message                  track+ echo NONE in 2 s | Arrange 0.1 s later [3] want [4]",
+  "56.6s after switch, /3 sent (1)                      track+ echo 24 ms | Arrange 0.1 s later [4] want [4]",
+  "56.6s RECOVERED 2.8 s after the first press by /3, rx 3",
+  "56.7s Logic in front after recovery                  track- echo 22 ms | Arrange 0.1 s later [3] want [3]",
+  "57.4s Logic in front after recovery                  track+ echo 23 ms | Arrange 0.1 s later [4] want [4]",
+  "58.0s Logic in front after recovery                  track- echo 25 ms | Arrange 0.1 s later [3] want [3]",
+  "60.3s back to Finder                                 track+ echo 25 ms | Arrange 0.1 s later [4] want [4]",
+  "60.3s sockets, Finder in front ['172.30.1.83:59894->172.30.1.83:9000']",
+  "62.0s sockets, Logic in front  ['172.30.1.83:59894->172.30.1.83:9000']",
+  "64.1s after switch, no page message                  track- echo NONE in 2 s | Arrange 0.1 s later [4] want [3]",
+  "64.7s after switch, /3 sent (1)                      track- echo 25 ms | Arrange 0.1 s later [3] want [3]",
+  "64.7s RECOVERED 2.7 s after the first press by /3, rx 3",
+  "64.8s Logic in front after recovery                  track+ echo 22 ms | Arrange 0.1 s later [4] want [4]",
+  "65.5s Logic in front after recovery                  track- echo 23 ms | Arrange 0.1 s later [3] want [3]",
+  "66.1s Logic in front after recovery                  track+ echo 25 ms | Arrange 0.1 s later [4] want [4]",
+  "68.3s back to Finder                                 track- echo 24 ms | Arrange 0.1 s later [3] want [3]",
+  "68.4s sockets, Finder in front ['172.30.1.83:59894->172.30.1.83:9000']",
+  "70.1s sockets, Logic in front  ['172.30.1.83:59894->172.30.1.83:9000']",
+  "72.2s after switch, no page message                  track+ echo NONE in 2 s | Arrange 0.1 s later [3] want [4]",
+  "72.8s after switch, /3 sent (1)                      track+ echo 25 ms | Arrange 0.1 s later [4] want [4]",
+  "72.8s RECOVERED 2.7 s after the first press by /3, rx 3",
+  "72.9s Logic in front after recovery                  track- echo 24 ms | Arrange 0.1 s later [3] want [3]",
+  "73.5s Logic in front after recovery                  track+ echo 24 ms | Arrange 0.1 s later [4] want [4]",
+  "74.2s Logic in front after recovery                  track- echo 21 ms | Arrange 0.1 s later [3] want [3]",
+  "76.4s back to Finder                                 track+ echo 25 ms | Arrange 0.1 s later [4] want [4]",
+  "76.4s all phases complete",
+  "79.5s control-surface preferences: restored cs | still none",
+  "79.7s exit 0"
+ ],
+ "shelf_q_and_page_4": [
+  "25.4s /4 first                                     63 addresses, page 4: 63, loslvqval 1.00 trackname Studio Grand",
+  "26.0s /4 again                                     0 addresses, page 4: 0, loslvqval None trackname None",
+  "28.4s steps on page 3, then /4                     0 addresses, page 4: 0, loslvqval None trackname None",
+  "29.0s page 4 shown: /3/track-                      0 addresses, page 4: 0, loslvqval None trackname None",
+  "29.6s page 4 shown: /3/track+                      0 addresses, page 4: 0, loslvqval None trackname None",
+  "30.2s page 4 shown: /4/track-                      63 addresses, page 4: 59, loslvqval  trackname Deluxe Classic",
+  "30.8s page 4 shown: /4/track+                      63 addresses, page 4: 59, loslvqval 1.00 trackname Studio Grand",
+  "31.1s SWEEP loslvq 0.0 -> None None",
+  "31.3s SWEEP loslvq 0.05 -> 0.0577 0.12",
+  "31.6s SWEEP loslvq 0.1 -> 0.0962 0.13",
+  "31.8s SWEEP loslvq 0.15 -> 0.1538 0.16",
+  "32.1s SWEEP loslvq 0.2 -> 0.1923 0.18",
+  "32.3s SWEEP loslvq 0.25 -> 0.25 0.21",
+  "32.6s SWEEP loslvq 0.3 -> 0.3077 0.25",
+  "32.8s SWEEP loslvq 0.35 -> 0.3462 0.28",
+  "33.1s SWEEP loslvq 0.4 -> 0.4038 0.34",
+  "33.4s SWEEP loslvq 0.45 -> 0.4423 0.38",
+  "33.6s SWEEP loslvq 0.5 -> 0.5 0.45",
+  "33.9s SWEEP loslvq 0.55 -> 0.5577 0.53",
+  "34.1s SWEEP loslvq 0.6 -> 0.5962 0.60",
+  "34.4s SWEEP loslvq 0.65 -> 0.6538 0.71",
+  "34.6s SWEEP loslvq 0.7 -> 0.6923 0.80",
+  "34.9s SWEEP loslvq 0.75 -> 0.75 0.95",
+  "35.1s SWEEP loslvq 0.8 -> 0.8077 1.10",
+  "35.4s SWEEP loslvq 0.85 -> 0.8462 1.30",
+  "35.6s SWEEP loslvq 0.9 -> 0.9038 1.50",
+  "35.9s SWEEP loslvq 0.95 -> 0.9423 1.70",
+  "36.1s SWEEP loslvq 1.0 -> 1 2.00",
+  "36.4s SWEEP loslvq 0.7692 -> 0.7692 1.00",
+  "36.6s SWEEP loslvq 0.7788 -> None None",
+  "36.9s SWEEP loslvq 0.7792 -> 0.7885 1.10",
+  "37.2s SWEEP loslvq 0.7885 -> None None",
+  "37.4s SWEEP loslvq 0.75 -> 0.75 0.95",
+  "37.7s SWEEP loslvq 0.76 -> 0.7692 1.00",
+  "37.9s SWEEP hislvq 0.0 -> None None",
+  "38.2s SWEEP hislvq 0.05 -> 0.0577 0.12",
+  "38.4s SWEEP hislvq 0.1 -> 0.0962 0.13",
+  "38.7s SWEEP hislvq 0.15 -> 0.1538 0.16",
+  "38.9s SWEEP hislvq 0.2 -> 0.1923 0.18",
+  "39.2s SWEEP hislvq 0.25 -> 0.25 0.21",
+  "39.4s SWEEP hislvq 0.3 -> 0.3077 0.25",
+  "39.7s SWEEP hislvq 0.35 -> 0.3462 0.28",
+  "39.9s SWEEP hislvq 0.4 -> 0.4038 0.34",
+  "40.2s SWEEP hislvq 0.45 -> 0.4423 0.38",
+  "40.4s SWEEP hislvq 0.5 -> 0.5 0.45",
+  "40.7s SWEEP hislvq 0.55 -> 0.5577 0.53",
+  "41.0s SWEEP hislvq 0.6 -> 0.5962 0.60",
+  "41.2s SWEEP hislvq 0.65 -> 0.6538 0.71",
+  "41.5s SWEEP hislvq 0.7 -> 0.6923 0.80",
+  "41.7s SWEEP hislvq 0.75 -> 0.75 0.95",
+  "42.0s SWEEP hislvq 0.8 -> 0.8077 1.10",
+  "42.2s SWEEP hislvq 0.85 -> 0.8462 1.30",
+  "42.5s SWEEP hislvq 0.9 -> 0.9038 1.50",
+  "42.7s SWEEP hislvq 0.95 -> 0.9423 1.70",
+  "43.0s SWEEP hislvq 1.0 -> 1 2.00",
+  "43.2s SWEEP hislvq 0.7692 -> 0.7692 1.00",
+  "43.5s SWEEP hislvq 0.7788 -> None None",
+  "43.7s SWEEP hislvq 0.7792 -> 0.7885 1.10",
+  "44.0s SWEEP hislvq 0.7885 -> None None",
+  "44.2s SWEEP hislvq 0.75 -> 0.75 0.95",
+  "44.5s SWEEP hislvq 0.76 -> 0.7692 1.00",
+  "45.1s /1 page                                      0 addresses, page 4: 0, loslvqval None trackname None"
+ ],
+ "same_plugin_on_neighbours": [
+  {
+   "t_s": 304.51,
+   "press": "/3/track-",
+   "answer": {
+    "/3/track#": "2",
+    "/3/pluginname": "Gain (m/m)",
+    "/3/par1": 0.8,
+    "/3/value1": "0.0 dB"
+   },
+   "parname1_sent": false
+  },
+  {
+   "t_s": 305.94,
+   "press": "/3/track+",
+   "answer": {
+    "/3/track#": "3",
+    "/3/pluginname": "Gain (s/s)",
+    "/3/par1": 0.775,
+    "/3/value1": "-3.0 dB"
+   },
+   "parname1_sent": false
+  },
+  {
+   "t_s": 309.81,
+   "press": "/3/track-",
+   "answer": {
+    "/3/track#": "2",
+    "/3/pluginname": "Gain (m/m)",
+    "/3/par1": 0.8,
+    "/3/value1": "0.0 dB"
+   },
+   "parname1_sent": false
+  },
+  {
+   "t_s": 311.24,
+   "press": "/3/track+",
+   "answer": {
+    "/3/track#": "3",
+    "/3/pluginname": "Gain (s/s)",
+    "/3/par1": 0.775,
+    "/3/value1": "-3.0 dB"
+   },
+   "parname1_sent": false
+  },
+  {
+   "t_s": 314.82,
+   "press": "/3/track-",
+   "answer": {
+    "/3/track#": "2",
+    "/3/pluginname": "Gain (m/m)",
+    "/3/par1": 0.8,
+    "/3/value1": "0.0 dB"
+   },
+   "parname1_sent": false
+  },
+  {
+   "t_s": 316.25,
+   "press": "/3/track+",
+   "answer": {
+    "/3/track#": "3",
+    "/3/pluginname": "Gain (s/s)",
+    "/3/par1": 0.775,
+    "/3/value1": "-3.0 dB"
+   },
+   "parname1_sent": false
+  }
+ ],
+ "empty_slot_round_trips": [
+  "25.6s track 2: focus slot 0                          /3/mInsertEdit/12/1      0 addresses | parnames  0 | plugin None | par1 None = None None | inserts {}",
+  "26.2s track 2: slot 0 -> slot 1 (1)                  /3/mInsertEdit/11/1     12 addresses | parnames  6 | plugin -- | par1 - = 0  | inserts {}",
+  "26.9s track 2: back to slot 0 (1)                    /3/mInsertEdit/12/1     12 addresses | parnames  6 | plugin Gain (m/m) | par1 Gain = 0.8 0.0 dB | inserts {}",
+  "27.5s track 2: slot 0 -> slot 1 (2)                  /3/mInsertEdit/11/1     12 addresses | parnames  6 | plugin -- | par1 - = 0  | inserts {}",
+  "28.1s track 2: back to slot 0 (2)                    /3/mInsertEdit/12/1     12 addresses | parnames  6 | plugin Gain (m/m) | par1 Gain = 0.8 0.0 dB | inserts {}",
+  "28.7s track 2: slot 0 -> slot 5 (1)                  /3/mInsertEdit/7/1      12 addresses | parnames  6 | plugin -- | par1 - = 0  | inserts {}",
+  "29.3s track 2: back to slot 0 (1)                    /3/mInsertEdit/12/1     12 addresses | parnames  6 | plugin Gain (m/m) | par1 Gain = 0.8 0.0 dB | inserts {}",
+  "29.9s track 2: slot 0 -> slot 5 (2)                  /3/mInsertEdit/7/1      12 addresses | parnames  6 | plugin -- | par1 - = 0  | inserts {}",
+  "30.5s track 2: back to slot 0 (2)                    /3/mInsertEdit/12/1     12 addresses | parnames  6 | plugin Gain (m/m) | par1 Gain = 0.8 0.0 dB | inserts {}",
+  "31.1s track 2: slot 0 -> slot 11 (1)                 /3/mInsertEdit/1/1      12 addresses | parnames  6 | plugin -- | par1 - = 0  | inserts {}",
+  "31.7s track 2: back to slot 0 (1)                    /3/mInsertEdit/12/1     12 addresses | parnames  6 | plugin Gain (m/m) | par1 Gain = 0.8 0.0 dB | inserts {}",
+  "32.3s track 2: slot 0 -> slot 11 (2)                 /3/mInsertEdit/1/1      12 addresses | parnames  6 | plugin -- | par1 - = 0  | inserts {}",
+  "32.9s track 2: back to slot 0 (2)                    /3/mInsertEdit/12/1     12 addresses | parnames  6 | plugin Gain (m/m) | par1 Gain = 0.8 0.0 dB | inserts {}",
+  "35.2s track 4: focus slot 0                          /3/mInsertEdit/12/1      0 addresses | parnames  0 | plugin None | par1 None = None None | inserts {}",
+  "35.8s track 4: slot 0 -> slot 1 (1)                  /3/mInsertEdit/11/1     51 addresses | parnames 16 | plugin Compressor (s/s) | par1 CirctTyp = 0.1667 Studio A | inserts {}",
+  "36.4s track 4: back to slot 0 (1)                    /3/mInsertEdit/12/1     51 addresses | parnames 16 | plugin Channel EQ (s/s) | par1 LoCutSlp = 0.4 18dB/Oct | inserts {}",
+  "37.0s track 4: slot 0 -> slot 1 (2)                  /3/mInsertEdit/11/1     51 addresses | parnames 16 | plugin Compressor (s/s) | par1 CirctTyp = 0.1667 Studio A | inserts {}",
+  "37.6s track 4: back to slot 0 (2)                    /3/mInsertEdit/12/1     51 addresses | parnames 16 | plugin Channel EQ (s/s) | par1 LoCutSlp = 0.4 18dB/Oct | inserts {}",
+  "38.2s track 4: slot 0 -> slot 3 (1)                  /3/mInsertEdit/9/1      51 addresses | parnames 16 | plugin -- | par1 - = 0  | inserts {}",
+  "38.8s track 4: back to slot 0 (1)                    /3/mInsertEdit/12/1     51 addresses | parnames 16 | plugin Channel EQ (s/s) | par1 LoCutSlp = 0.4 18dB/Oct | inserts {}",
+  "39.4s track 4: slot 0 -> slot 3 (2)                  /3/mInsertEdit/9/1      51 addresses | parnames 16 | plugin -- | par1 - = 0  | inserts {}",
+  "40.0s track 4: back to slot 0 (2)                    /3/mInsertEdit/12/1     51 addresses | parnames 16 | plugin Channel EQ (s/s) | par1 LoCutSlp = 0.4 18dB/Oct | inserts {}",
+  "40.7s track 4: slot 0 -> slot 11 (1)                 /3/mInsertEdit/1/1      51 addresses | parnames 16 | plugin -- | par1 - = 0  | inserts {}",
+  "41.3s track 4: back to slot 0 (1)                    /3/mInsertEdit/12/1     51 addresses | parnames 16 | plugin Channel EQ (s/s) | par1 LoCutSlp = 0.4 18dB/Oct | inserts {}",
+  "41.9s track 4: slot 0 -> slot 11 (2)                 /3/mInsertEdit/1/1      51 addresses | parnames 16 | plugin -- | par1 - = 0  | inserts {}",
+  "42.5s track 4: back to slot 0 (2)                    /3/mInsertEdit/12/1     51 addresses | parnames 16 | plugin Channel EQ (s/s) | par1 LoCutSlp = 0.4 18dB/Oct | inserts {}",
+  "43.1s track 4: focus slot 1                          /3/mInsertEdit/11/1     51 addresses | parnames 16 | plugin Compressor (s/s) | par1 CirctTyp = 0.1667 Studio A | inserts {}",
+  "43.7s track 4: slot 1 -> slot 0 (1)                  /3/mInsertEdit/12/1     51 addresses | parnames 16 | plugin Channel EQ (s/s) | par1 LoCutSlp = 0.4 18dB/Oct | inserts {}",
+  "44.3s track 4: back to slot 1 (1)                    /3/mInsertEdit/11/1     51 addresses | parnames 16 | plugin Compressor (s/s) | par1 CirctTyp = 0.1667 Studio A | inserts {}",
+  "44.9s track 4: slot 1 -> slot 0 (2)                  /3/mInsertEdit/12/1     51 addresses | parnames 16 | plugin Channel EQ (s/s) | par1 LoCutSlp = 0.4 18dB/Oct | inserts {}",
+  "45.5s track 4: back to slot 1 (2)                    /3/mInsertEdit/11/1     51 addresses | parnames 16 | plugin Compressor (s/s) | par1 CirctTyp = 0.1667 Studio A | inserts {}",
+  "46.1s track 4: slot 1 -> slot 3 (1)                  /3/mInsertEdit/9/1      47 addresses | parnames 16 | plugin -- | par1 - = 0  | inserts {}",
+  "46.7s track 4: back to slot 1 (1)                    /3/mInsertEdit/11/1     47 addresses | parnames 16 | plugin Compressor (s/s) | par1 CirctTyp = 0.1667 Studio A | inserts {}",
+  "47.3s track 4: slot 1 -> slot 3 (2)                  /3/mInsertEdit/9/1      47 addresses | parnames 16 | plugin -- | par1 - = 0  | inserts {}",
+  "47.9s track 4: back to slot 1 (2)                    /3/mInsertEdit/11/1     47 addresses | parnames 16 | plugin Compressor (s/s) | par1 CirctTyp = 0.1667 Studio A | inserts {}",
+  "48.5s track 4: slot 1 -> slot 11 (1)                 /3/mInsertEdit/1/1      47 addresses | parnames 16 | plugin -- | par1 - = 0  | inserts {}",
+  "49.1s track 4: back to slot 1 (1)                    /3/mInsertEdit/11/1     47 addresses | parnames 16 | plugin Compressor (s/s) | par1 CirctTyp = 0.1667 Studio A | inserts {}",
+  "49.7s track 4: slot 1 -> slot 11 (2)                 /3/mInsertEdit/1/1      47 addresses | parnames 16 | plugin -- | par1 - = 0  | inserts {}",
+  "50.3s track 4: back to slot 1 (2)                    /3/mInsertEdit/11/1     47 addresses | parnames 16 | plugin Compressor (s/s) | par1 CirctTyp = 0.1667 Studio A | inserts {}",
+  "51.9s track 3: focus slot 0                          /3/mInsertEdit/12/1      2 addresses | parnames  0 | plugin None | par1 None = None None | inserts {}"
+ ],
+ "empty_slot_on_page_2_and_page_4": [
+  "  24.7s to track 4                                   /3/track+              page# None (held None) | plugin Channel EQ (s/s) | names 16 of 16 | displays 16 of 16, held but left out {} | page 4 displays 0, blank 0",
+  "  25.3s focus Compressor                             /3/mInsertEdit/11/1    page# None (held None) | plugin Compressor (s/s) | names 16 of 16 | displays 16 of 16, held but left out {} | page 4 displays 0, blank 0",
+  "  25.9s page 2                                       /3/page+               page# 2 (held 2) | plugin None | names 16 of 16 | displays 16 of 16, held but left out {} | page 4 displays 0, blank 0",
+  "  26.5s page 2 -> empty slot (1)                     /3/mInsertEdit/7/1     page# 1 (held 1) | plugin -- | names 16 of 0 | displays 16 of 0, held but left out {} | page 4 displays 0, blank 0",
+  "  27.1s back to Compressor (1)                       /3/mInsertEdit/11/1    page# 2 (held 2) | plugin Compressor (s/s) | names 16 of 16 | displays 16 of 16, held but left out {} | page 4 displays 0, blank 0",
+  "  27.7s page+ after the return (1)                   /3/page+               page# None (held 2) | plugin None | names 0 of 16 | displays 0 of 16, held but left out {1: '91.0 ms', 2: 'On', 3: '0.0 dB', 4: '-12dB', 5: '0.7', 6: 'RMS', 7: 'Off', 8: '0.0 dB', 9: 'Off', 10: '59.0 %', 11: 'Max', 12: 'Off', 13: 'LP', 14: '7040.0Hz', 15",
+  "  28.3s page 2 -> empty slot (2)                     /3/mInsertEdit/7/1     page# 1 (held 1) | plugin -- | names 16 of 0 | displays 16 of 0, held but left out {} | page 4 displays 0, blank 0",
+  "  28.9s back to Compressor (2)                       /3/mInsertEdit/11/1    page# 2 (held 2) | plugin Compressor (s/s) | names 16 of 16 | displays 16 of 16, held but left out {} | page 4 displays 0, blank 0",
+  "  29.5s page+ after the return (2)                   /3/page+               page# None (held 2) | plugin None | names 0 of 16 | displays 0 of 16, held but left out {1: '91.0 ms', 2: 'On', 3: '0.0 dB', 4: '-12dB', 5: '0.7', 6: 'RMS', 7: 'Off', 8: '0.0 dB', 9: 'Off', 10: '59.0 %', 11: 'Max', 12: 'Off', 13: 'LP', 14: '7040.0Hz', 15",
+  "  30.1s page 2 -> empty slot (3)                     /3/mInsertEdit/7/1     page# 1 (held 1) | plugin -- | names 16 of 0 | displays 16 of 0, held but left out {} | page 4 displays 0, blank 0",
+  "  30.7s back to Compressor (3)                       /3/mInsertEdit/11/1    page# 2 (held 2) | plugin Compressor (s/s) | names 16 of 16 | displays 16 of 16, held but left out {} | page 4 displays 0, blank 0",
+  "  31.3s page+ after the return (3)                   /3/page+               page# None (held 2) | plugin None | names 0 of 16 | displays 0 of 16, held but left out {1: '91.0 ms', 2: 'On', 3: '0.0 dB', 4: '-12dB', 5: '0.7', 6: 'RMS', 7: 'Off', 8: '0.0 dB', 9: 'Off', 10: '59.0 %', 11: 'Max', 12: 'Off', 13: 'LP', 14: '7040.0Hz', 15",
+  "  31.9s page 1                                       /3/page-               page# 1 (held 1) | plugin None | names 16 of 16 | displays 16 of 16, held but left out {} | page 4 displays 0, blank 0",
+  "  32.5s page 1                                       /3/page-               page# None (held 1) | plugin None | names 0 of 16 | displays 0 of 16, held but left out {1: 'Studio A', 2: '-17.5 dB', 3: '3.9:1', 4: '35.0 ms', 5: '91.0 ms', 6: 'On', 7: '0.0 dB', 8: '-12dB', 9: '0.7', 10: 'RMS', 11: 'Off', 12: '0.0 dB', 13: 'Off', 14:",
+  "  33.1s empty slot, then page+                       /3/mInsertEdit/7/1     page# None (held 1) | plugin -- | names 16 of 0 | displays 16 of 0, held but left out {} | page 4 displays 0, blank 0",
+  "  33.7s page+ on the empty slot                      /3/page+               page# None (held 1) | plugin None | names 0 of 0 | displays 0 of 0, held but left out {} | page 4 displays 0, blank 0",
+  "  34.3s back to Compressor                           /3/mInsertEdit/11/1    page# None (held 1) | plugin Compressor (s/s) | names 16 of 16 | displays 16 of 16, held but left out {} | page 4 displays 0, blank 0",
+  "  35.1s page 4                                       /4                     page# None (held 1) | plugin None | names 0 of 16 | displays 0 of 16, held but left out {1: 'Studio A', 2: '-17.5 dB', 3: '3.9:1', 4: '35.0 ms', 5: '91.0 ms', 6: 'On', 7: '0.0 dB', 8: '-12dB', 9: '0.7', 10: 'RMS', 11: 'Off', 12: '0.0 dB', 13: 'Off', 14:",
+  "  35.7s page 4 again                                 /4                     page# None (held 1) | plugin None | names 0 of 16 | displays 0 of 16, held but left out {1: 'Studio A', 2: '-17.5 dB', 3: '3.9:1', 4: '35.0 ms', 5: '91.0 ms', 6: 'On', 7: '0.0 dB', 8: '-12dB', 9: '0.7', 10: 'RMS', 11: 'Off', 12: '0.0 dB', 13: 'Off', 14:",
+  "  36.3s page 4 shown: empty slot                     /3/mInsertEdit/7/1     page# None (held 1) | plugin None | names 0 of 16 | displays 0 of 16, held but left out {1: 'Studio A', 2: '-17.5 dB', 3: '3.9:1', 4: '35.0 ms', 5: '91.0 ms', 6: 'On', 7: '0.0 dB', 8: '-12dB', 9: '0.7', 10: 'RMS', 11: 'Off', 12: '0.0 dB', 13: 'Off', 14:",
+  "  36.9s page 4 shown: back to the EQ                 /3/mInsertEdit/12/1    page# None (held 1) | plugin None | names 0 of 16 | displays 0 of 16, held but left out {1: 'Studio A', 2: '-17.5 dB', 3: '3.9:1', 4: '35.0 ms', 5: '91.0 ms', 6: 'On', 7: '0.0 dB', 8: '-12dB', 9: '0.7', 10: 'RMS', 11: 'Off', 12: '0.0 dB', 13: 'Off', 14:",
+  "  37.5s page 4 shown: Compressor                     /3/mInsertEdit/11/1    page# None (held 1) | plugin None | names 0 of 16 | displays 0 of 16, held but left out {1: 'Studio A', 2: '-17.5 dB', 3: '3.9:1', 4: '35.0 ms', 5: '91.0 ms', 6: 'On', 7: '0.0 dB', 8: '-12dB', 9: '0.7', 10: 'RMS', 11: 'Off', 12: '0.0 dB', 13: 'Off', 14:",
+  "  38.1s page 4 shown: back to the EQ                 /3/mInsertEdit/12/1    page# None (held 1) | plugin None | names 0 of 16 | displays 0 of 16, held but left out {1: 'Studio A', 2: '-17.5 dB', 3: '3.9:1', 4: '35.0 ms', 5: '91.0 ms', 6: 'On', 7: '0.0 dB', 8: '-12dB', 9: '0.7', 10: 'RMS', 11: 'Off', 12: '0.0 dB', 13: 'Off', 14:",
+  "  38.7s page 4: track-                               /4/track-              page# None (held 1) | plugin None | names 0 of 16 | displays 0 of 16, held but left out {1: 'Studio A', 2: '-17.5 dB', 3: '3.9:1', 4: '35.0 ms', 5: '91.0 ms', 6: 'On', 7: '0.0 dB', 8: '-12dB', 9: '0.7', 10: 'RMS', 11: 'Off', 12: '0.0 dB', 13: 'Off', 14:",
+  "  39.3s page 4: track+                               /4/track+              page# None (held 1) | plugin None | names 0 of 16 | displays 0 of 16, held but left out {1: 'Studio A', 2: '-17.5 dB', 3: '3.9:1', 4: '35.0 ms', 5: '91.0 ms', 6: 'On', 7: '0.0 dB', 8: '-12dB', 9: '0.7', 10: 'RMS', 11: 'Off', 12: '0.0 dB', 13: 'Off', 14:",
+  "  39.9s page 4: /4/bank+                             /4/bank+               page# None (held 1) | plugin None | names 0 of 16 | displays 0 of 16, held but left out {1: 'Studio A', 2: '-17.5 dB', 3: '3.9:1', 4: '35.0 ms', 5: '91.0 ms', 6: 'On', 7: '0.0 dB', 8: '-12dB', 9: '0.7', 10: 'RMS', 11: 'Off', 12: '0.0 dB', 13: 'Off', 14:",
+  "  40.5s page 4: /4/bank-                             /4/bank-               page# None (held 1) | plugin None | names 0 of 16 | displays 0 of 16, held but left out {1: 'Studio A', 2: '-17.5 dB', 3: '3.9:1', 4: '35.0 ms', 5: '91.0 ms', 6: 'On', 7: '0.0 dB', 8: '-12dB', 9: '0.7', 10: 'RMS', 11: 'Off', 12: '0.0 dB', 13: 'Off', 14:",
+  "  41.1s page 4: /4/page+                             /4/page+               page# None (held 1) | plugin None | names 0 of 16 | displays 0 of 16, held but left out {1: 'Studio A', 2: '-17.5 dB', 3: '3.9:1', 4: '35.0 ms', 5: '91.0 ms', 6: 'On', 7: '0.0 dB', 8: '-12dB', 9: '0.7', 10: 'RMS', 11: 'Off', 12: '0.0 dB', 13: 'Off', 14:",
+  "  41.7s page 4: /4/page-                             /4/page-               page# None (held 1) | plugin None | names 0 of 16 | displays 0 of 16, held but left out {1: 'Studio A', 2: '-17.5 dB', 3: '3.9:1', 4: '35.0 ms', 5: '91.0 ms', 6: 'On', 7: '0.0 dB', 8: '-12dB', 9: '0.7', 10: 'RMS', 11: 'Off', 12: '0.0 dB', 13: 'Off', 14:",
+  "  42.3s page 3                                       /3                     page# None (held 1) | plugin None | names 0 of 16 | displays 0 of 16, held but left out {1: 'Studio A', 2: '-17.5 dB', 3: '3.9:1', 4: '35.0 ms', 5: '91.0 ms', 6: 'On', 7: '0.0 dB', 8: '-12dB', 9: '0.7', 10: 'RMS', 11: 'Off', 12: '0.0 dB', 13: 'Off', 14:",
+  "  43.2s home                                         /3/track-              page# None (held 1) | plugin -- | names 16 of 0 | displays 16 of 0, held but left out {} | page 4 displays 0, blank 0"
+ ]
+}
