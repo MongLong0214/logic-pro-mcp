@@ -17,7 +17,7 @@ for r,p in parts.items():
     bars=bars_of(sj,REF[r],nb);ref=cuts(audio(p['stem']),bars)
     b=base[r];new[r],_=rows(ref,audio(run/(p['name']+'.wav')),bars,b['search'] or list(range(nb)),cuts(MIX,bars))
 held={r:base[r]['held'] for r in parts};quiet={r:[x['quiet'] for x in base[r]['rows']] for r in parts}
-plan=json.loads(planf.read_text());same=[r for r in parts if plan.get(r,{}).get('untouched')]   # run.py: the original's notes and program, no effect
+plan=json.loads(planf.read_text());same=same_input(folder,reference_build(folder),plan,parts)
 D=aggregate({r:base[r]['rows'] for r in parts},new,held,quiet,nb,same);D['unchanged']=same
 D.update(label='Logic bounce',scorer=scorer_id(),referenceBuild=reference_build(folder).name,nativeRun=next(iter(base.values())).get('baselineRun') or Path(json.loads((folder/'audit.json').read_text())['host']['arrangement']).name,run=run.name,activeBars=D['active'])
 audit=json.loads((folder/'audit.json').read_text())

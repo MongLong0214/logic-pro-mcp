@@ -90,7 +90,7 @@ def reference_lines(folder):
 
 def aggregate(base,cand,held,quiet,nb,unchanged=()):
     """maskcheck.py score(), verbatim semantics: base/cand {role:[bar dict d0,mean]}, held {role:[bar idx]}, quiet {role:[bool]}.
-    unchanged: parts with the notes, program and settings of the baseline. Such a part has no veto while its interval is calculation error
+    unchanged: parts whose input is shown to be the baseline's (same_input). Such a part has no veto while its interval is calculation error
     (dv11.CALC_ERROR). vetoBefore and passesBefore are the same result without that exemption."""
     from dv11 import CALC_ERROR
     import math as _m
@@ -123,6 +123,20 @@ def master_trim(m):
     is a flat -1.00 dB), so the net is ceil+gain; the master runs Gain +1 to make that 0 dB."""
     return m['ceil']+m['gain']
 UNTOUCHED=dict(untouched=True,shelf=0,rt=0,wet=0,eq=0.0,ceil=None,gain=None,post=0.0)   # a plan entry with no effect on the part
+def part_input(build,role):
+    """sha256 of everything the build puts into this part: notes (onsets, lengths, keys, velocities), controllers, the program with its samples
+    and settings, and the mapping. None when any of it is missing or unreadable."""
+    import hashlib
+    try:
+        l=next(l for l in json.loads((Path(build)/'Score/performance.json').read_text())['score']['lines'] if l['role']==role);h=hashlib.sha256(json.dumps([l['name'],l['rows'],l.get('cc')]).encode())
+        for f in [*sorted((Path(build)/'Instruments'/l['name']).iterdir()),Path(build)/'Mappings'/(l['name']+'.json')]:h.update(f.name.encode()+b'\0'+hashlib.sha256(f.read_bytes()).digest())
+        return h.hexdigest()
+    except (OSError,StopIteration,KeyError,ValueError):return None
+def same_input(folder,reference,plan,roles):
+    """{role: the hash both builds share} for the parts that go into the scored bounce exactly as into the baseline: equal input, and a plan
+    entry without any effect, release or level. Where that cannot be shown the part is not listed."""
+    pairs={r:(part_input(folder,r),part_input(reference,r)) for r in roles if plan.get(r)==UNTOUCHED}
+    return {r:a for r,(a,b) in pairs.items() if a and a==b}
 def untouched_parts(folder,reference,roles):
     """The parts the note fit skipped (<midi>/unfitted.json) that still are the original: same notes (onsets, lengths, keys, velocities)
     and byte-identical program as in the build the MIDI was fitted on. If either differs the part counts as fitted."""

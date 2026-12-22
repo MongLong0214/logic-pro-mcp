@@ -571,10 +571,13 @@ class UnfittedParts(unittest.TestCase):
             t = Path(t); ref = self.build(t / 'ref', notes)
             same = self.build(t / 'same', notes)
             self.assertEqual(common.untouched_parts(same, ref, ['flute']), ['flute'])  # bass was not skipped by the fit
+            plan = dict(flute=dict(common.UNTOUCHED), bass=dict(common.UNTOUCHED, post=.5))      # the veto's proof of the same input
+            self.assertEqual(list(common.same_input(same, ref, plan, ['flute', 'bass', 'none'])), ['flute'])
             for name, x, k in (('onset', [2, 960, 60, 80], {}), ('length', [0, 958, 60, 80], {}), ('velocity', [0, 960, 60, 81], {}),
                                ('sample', [0, 960, 60, 80], dict(wave=b'v')), ('mapping', [0, 960, 60, 80], dict(mapping=b'{"a":1}'))):
                 other = self.build(t / name, dict(notes, flute=[x]), **k)
                 self.assertEqual(common.untouched_parts(other, ref, ['flute']), [], name)
+                self.assertEqual(common.same_input(other, ref, plan, ['flute']), {}, name)
 
     def test_the_plan_has_no_action_for_it_and_the_level_step_adds_none(self):
         import stage_level
