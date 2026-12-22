@@ -95,12 +95,26 @@ actor DelayedLogicSurface: OSCSurfaceLink {
     private(set) lazy var selectionHistory: [Int] = [selected]
     private func noteSelection() { if selectionHistory.last != selected { selectionHistory.append(selected) } }
     func currentPage() -> Int { page }
+    private var keptPages: [[Int]: Int] = [:]
+    func setEQ(track: Int, norm: Double) { eqNorm[track] = norm }
+    /// Displays are held back only from the first EQ write on.
+    private var eqWritten = false
     func currentParameterPage() -> Int { parameterPage }
     func norm(of track: Int) -> Double { eqNorm[track] }
     /// The project changes the value; Logic tells the surface when it next answers for the page.
     /// Answers whose changed parameter names never arrive, while the rest of the answer does.
     private var answersLosingNames = 0
     func loseNames(inAnswers count: Int) { answersLosingNames = count }
+    /// Answers for `track` whose changed controls and displays never arrive, while the rest does.
+    private var losingValues: (track: Int, answers: Int)?
+    func loseValues(track: Int, answers: Int) { losingValues = (track, answers) }
+    /// A track's own value; `parameterNorm` is what all tracks share.
+    private var trackNorm: [Int: [String: Double]] = [:]
+    func setParameter(_ name: String, track: Int, _ norm: Double) { trackNorm[track, default: [:]][name] = norm }
+    func parameter(_ name: String, track: Int) -> Double? { trackNorm[track]?[name] }
+    func bypassStates(of name: String) -> [Int: Bool]? {
+        tracks.firstIndex(of: name).map { Dictionary(uniqueKeysWithValues: bypassed[$0].enumerated().map { ($0, $1) }) }
+    }
     func setParameterPages(_ pages: [[String]]) { parameterPages = pages }
     func setParameter(_ name: String, _ norm: Double) { parameterNorm[name] = norm }
     func parameter(_ name: String) -> Double? { parameterNorm[name] }
@@ -111,7 +125,7 @@ actor DelayedLogicSurface: OSCSurfaceLink {
     private func schedule(_ address: String, _ arguments: [OSCArgument], after ms: Int) {
         guard lastSent[address] != arguments else { return }
         lastSent[address] = arguments
-        if staleDisplay != nil, address == "/4/lofrqval" {
+        if staleDisplay != nil, eqWritten, address == "/4/lofrqval" {
             heldDisplay = arguments
             return
         }
@@ -143,13 +157,24 @@ actor DelayedLogicSurface: OSCSurfaceLink {
                 let namesChange = (1...16).contains { lastSent["/3/parname\($0)"] != [.string($0 <= names.count ? names[$0 - 1] : "")] }
                 let loseNames = namesChange && answersLosingNames > 0
                 if loseNames { answersLosingNames -= 1 }
+                func norm(_ name: String) -> Double { name.isEmpty ? 0 : trackNorm[selected]?[name] ?? parameterNorm[name] ?? 0.5 }
+                let valuesChange = (1...16).contains { slot in
+                    lastSent["/3/value\(slot)"] != [.string(slot <= names.count ? Self.percent(norm(names[slot - 1])) : "")]
+                }
+                var loseValues = false
+                if valuesChange, let losing = losingValues, losing.track == selected, losing.answers > 0, !names.isEmpty {
+                    loseValues = true
+                    losingValues = (losing.track, losing.answers - 1)
+                }
                 for slot in 1...16 {
                     let name = slot <= names.count ? names[slot - 1] : ""
                     if loseNames { lastSent["/3/parname\(slot)"] = [.string(name)] }
                     schedule("/3/parname\(slot)", [.string(name)], after: delays.parameterNameMs)
-                    let norm = name.isEmpty ? 0 : parameterNorm[name] ?? 0.5
-                    schedule("/3/par\(slot)", [.float(Float(norm))], after: delays.controlMs)
-                    schedule("/3/value\(slot)", [.string(name.isEmpty ? "" : Self.percent(norm))], after: delays.displayMs)
+                    let control: [OSCArgument] = [.float(Float(norm(name)))]
+                    let display: [OSCArgument] = [.string(name.isEmpty ? "" : Self.percent(norm(name)))]
+                    if loseValues { lastSent["/3/par\(slot)"] = control; lastSent["/3/value\(slot)"] = display }
+                    schedule("/3/par\(slot)", control, after: delays.controlMs)
+                    schedule("/3/value\(slot)", display, after: delays.displayMs)
                 }
             }
         case 4:
@@ -198,6 +223,7 @@ actor DelayedLogicSurface: OSCSurfaceLink {
         case "/3/page-": parameterPage = max(0, parameterPage - 1)
         case "/4/lofrq":
             eqNorm[selected] = arguments.first?.number ?? eqNorm[selected]
+            eqWritten = staleDisplay != nil
             if let stale = staleDisplay {
                 // An earlier write's own display, still in flight, is released by this write.
                 if let held = heldDisplay { heldDisplay = nil; land("/4/lofrqval", held) }
@@ -211,7 +237,11 @@ actor DelayedLogicSurface: OSCSurfaceLink {
             if address.hasPrefix("/3/mInsertEdit/"), let row = Int(address.split(separator: "/")[2]),
                (1...12).contains(row) {
                 // Logic 13 ignores /2/slot±; the page-3 edit grid (reversed rows) moves focus (LB-41).
-                if focused != 12 - row { parameterPage = 0 }
+                // Each insert keeps the page it was left on, also across an empty slot (LB-58).
+                if focused != 12 - row {
+                    keptPages[[selected, focused]] = parameterPage
+                    parameterPage = keptPages[[selected, 12 - row]] ?? 0
+                }
                 focused = 12 - row
             } else if address.hasPrefix("/3/insertbypass/"), let column = Int(address.split(separator: "/")[2]) {
                 if !stuckBypassSlots.contains(12 - column) { bypassed[selected][12 - column].toggle() }
@@ -223,7 +253,8 @@ actor DelayedLogicSurface: OSCSurfaceLink {
                 let names = parameterPages[parameterPage]
                 if slot <= names.count, let value = arguments.first?.number {
                     let name = names[slot - 1]
-                    parameterNorm[name] = steppedParameters[name].map { (value / $0).rounded() * $0 } ?? value
+                    let held = steppedParameters[name].map { (value / $0).rounded() * $0 } ?? value
+                    if trackNorm[selected]?[name] != nil { trackNorm[selected]?[name] = held } else { parameterNorm[name] = held }
                 }
             }
         }
@@ -250,6 +281,7 @@ func raceChannel(_ fake: DelayedLogicSurface, strip: (name: String, inserts: [In
         enabled: { true },
         trackNames: { await fake.headerNames() },
         boundStrip: { strip },
+        boundBypass: { if let strip { await fake.bypassStates(of: strip.name) } else { nil } },
         frontDocumentPath: { raceProjectPath },
         enable: {},
         pageSettleMs: 20,
@@ -335,6 +367,7 @@ struct Issue1906OSCRaceTests {
     @Test("MAJOR 3: an echo that lands during a later write is not that write's reading")
     func lateEchoIsNotCreditedToLaterWrite() async {
         let fake = DelayedLogicSurface(tracks: ["Bass", "Keys"], selected: 0, inserts: [["Channel EQ"], ["Channel EQ"]])
+        await fake.setEQ(track: 1, norm: 0.2)
         let channel = raceChannel(fake)
         // Prime the cache while delivery is quick.
         _ = await channel.execute(operation: "plugin.set_eq_band_verified", params: raceEQParams(track: 0, value: 632))
@@ -356,6 +389,7 @@ struct Issue1906OSCRaceTests {
     @Test("MAJOR 3: a value automation moves after the write is a conflict, never success")
     func automationChangeIsConflict() async {
         let fake = DelayedLogicSurface(tracks: ["Bass", "Keys"], selected: 0, inserts: [["Channel EQ"], ["Channel EQ"]])
+        await fake.setEQ(track: 1, norm: 0.2)
         let channel = raceChannel(fake, echoTimeoutMs: 150)
         _ = await channel.execute(operation: "plugin.set_eq_band_verified", params: raceEQParams(track: 0, value: 632))
         await fake.setAutomation(0.9)
@@ -506,19 +540,19 @@ struct Issue1906OSCRaceTests {
         #expect(closes.calls == 2)
     }
 
-    @Test("a matching but stale value is re-read with one nudge and return, never handed to Accessibility")
-    func staleMatchingValueIsReReadByNudge() async {
+    @Test("an EQ start value that equals the neighbour's and does not arrive is not written over")
+    func startValueSharedWithNeighbourIsRefused() async {
         let fake = DelayedLogicSurface(tracks: ["Bass", "Keys"], selected: 0, inserts: [["Channel EQ"], ["Channel EQ"]])
         let target = DelayedLogicSurface.hz(0.5)
-        // A fresh channel: Logic already sent this value to the surface earlier, so it is cached but not resent.
+        // Logic already sent this value earlier and the neighbour's EQ shows the same: it cannot be made to arrive.
         _ = await fake.send("/4", [])
         await fake.waitLanded("/4/lofrqval")
         let before = await fake.sends("/4/lofrq").count
         let result = await raceChannel(fake, echoTimeoutMs: 150)
             .execute(operation: "plugin.set_eq_band_verified", params: raceEQParams(track: 0, value: Double(target)!))
         let writes = await fake.sends("/4/lofrq").count - before
-        #expect(result.isSuccess, "\(result.message)")
-        #expect(writes == 2, "expected one nudge and one return, got \(writes) writes")
+        #expect((json(result)["error"] as? String) == "surface_not_applicable", "\(result.message)")
+        #expect(writes == 0, "a start value that did not arrive was written over")
         let held = DelayedLogicSurface.hz(await fake.norm(of: 0))
         #expect(held == target)
     }

@@ -18,7 +18,9 @@ Fixes:
 - A send's level is set over OSC on the send the Mixer means: the surface numbers only occupied sends, gives a send to the stereo output no name and shows silence as `-oo dB`. The Mixer has to show the new level on that send, and the others unchanged; otherwise the write is undone. Two sends at the same level cannot be told apart on the surface and are left to Accessibility (#1979).
 - When Logic comes to the front it ignores OSC presses until the surface sends its page again. An unanswered track step is now repeated once after the page, and otherwise refused with nothing written. A surface that connected seconds ago is waited for, or refused as `surface not ready` (#1979).
 - Low Shelf and High Shelf Q can be set over OSC: Logic rounds these two controls to 52 steps, and the result reports the value Logic holds (#1979).
-- A second Channel EQ read over OSC no longer falls back to Accessibility because its values had aged; Logic is made to send them again (#1979).
+- An OSC read, plan or write uses a parameter value only if Logic sent its text during that operation, after the plug-in was focused. Before, a value that did not arrive was taken as unchanged and reported as State A, so a lost message could have reported the neighbouring track's value. Logic is now made to send the page once more, and without the value the operation is refused with nothing written (#1979).
+- A second Channel EQ read over OSC no longer falls back to Accessibility because its values had aged; Logic is made to send them again. A value that all neighbouring tracks' Channel EQs share cannot be made to arrive and is left to Accessibility (#1979).
+- An insert bypass press is not made from a remembered state unless the Mixer shows the same state (#1979).
 - An OSC refusal before any write reports `write_attempted: false` also when the selection could not be proved restored (#1979).
 - In `osc_echo`, a value Logic sent more than 5 s ago is no longer shown as current: `value` is null and the old one is in `last_value` (#1979).
 

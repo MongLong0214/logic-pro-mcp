@@ -17,6 +17,12 @@ private actor ChannelEQSurface: OSCSurfaceLink {
     /// The next track step lands, but Logic sends its echo only later (on the next pause).
     var lateTrackSteps = 0
     private var latePushAt: Date?
+    /// Tracks whose EQ is set alike share a setting; default: every track its own.
+    private var settings: [Int: Int] = [:]
+    func setEQ(track: Int, setting: Int) { settings[track] = setting }
+    /// Answers whose fourth EQ value is lost.
+    private var losingAnswers = 0
+    func loseAValue(inAnswers count: Int) { losingAnswers = count }
     func setLateTrackSteps(_ count: Int) { lateTrackSteps = count }
 
     init(tracks: [String], selected: Int, inserts: [[String]], silent: Set<String> = []) {
@@ -45,9 +51,16 @@ private actor ChannelEQSurface: OSCSurfaceLink {
         case 4:
             emit("/4/trackname", [.string(tracks[selected])])
             emit("/4/track#", [.string(String(selected + 1))])
+            // A strip without a Channel EQ blanks the page.
+            let hasEQ = inserts[selected].contains("Channel EQ"), setting = settings[selected] ?? selected
+            let lose = losingAnswers > 0 && hasEQ
+            if lose { losingAnswers -= 1 }
             for (index, row) in OSCChannel.channelEQStateAddresses.enumerated() {
-                emit(row.control, [.float(Float(index) / 32)])
-                emit(row.display, [.string(String(100 + index + selected))])
+                let control: [OSCArgument] = [.float(hasEQ ? Float(index + setting) / 64 : 0)]
+                let display: [OSCArgument] = [.string(hasEQ ? String(100 + index + setting) : "")]
+                if lose, index == 3 { lastSent[row.control] = control; lastSent[row.display] = display }
+                emit(row.control, control)
+                emit(row.display, display)
             }
         default: break
         }
@@ -85,8 +98,7 @@ private let mapProjectPath = "/tmp/issue1906-osc-map.logicx"
 
 private func mapChannel(_ link: any OSCSurfaceLink, headers: @escaping @Sendable () async -> [Int: String]?,
                         logic: (count: Int, version: String?) = (1, "13.0"),
-                        frontDocument: String? = mapProjectPath, echoTimeoutMs: Int = 150,
-                        echoMaxAgeMs: Int = 5_000) -> OSCChannel {
+                        frontDocument: String? = mapProjectPath, echoTimeoutMs: Int = 150) -> OSCChannel {
     OSCChannel(link: link, host: OSCChannel.Host(
         enabled: { true },
         trackNames: headers,
@@ -100,8 +112,7 @@ private func mapChannel(_ link: any OSCSurfaceLink, headers: @escaping @Sendable
             pluginID == "logic.stock.effect.compressor" && key == "threshold"
                 ? .init(displayName: "Threshold", unit: "%", tolerance: 1) : nil
         },
-        logicInstances: { logic },
-        echoMaxAgeMs: echoMaxAgeMs
+        logicInstances: { logic }
     ))
 }
 
@@ -200,20 +211,6 @@ struct Issue1906OSCParameterMapTests {
         for entry in ChannelEQBandCatalog.parameters where entry.displayUnit != nil {
             #expect(OSCChannel.eqAddresses(band: entry.bandName, parameter: entry.parameterName) != nil, "\(entry.displayName)")
         }
-    }
-
-    // MARK: Echo cache staleness
-
-    @Test("an echo counts when pushed, de-duplicated on a pushed page or within the bound; else stale or absent")
-    func echoStaleness() {
-        let now = Date()
-        let old = OSCEcho(sequence: 3, arguments: [.float(0.5)], receivedAt: now.addingTimeInterval(-10))
-        let recent = OSCEcho(sequence: 3, arguments: [.float(0.5)], receivedAt: now.addingTimeInterval(-1))
-        #expect(OSCChannel.classify(nil, since: 0, pagePushed: true, maxAgeMs: 5_000, now: now) == .noEcho)
-        #expect(OSCChannel.classify(old, since: 2, pagePushed: false, maxAgeMs: 5_000, now: now) == .value(old, .pushed))
-        #expect(OSCChannel.classify(old, since: 5, pagePushed: true, maxAgeMs: 5_000, now: now) == .value(old, .deduplicatedUnchanged))
-        #expect(OSCChannel.classify(recent, since: 5, pagePushed: false, maxAgeMs: 5_000, now: now) == .value(recent, .cached))
-        #expect(OSCChannel.classify(old, since: 5, pagePushed: false, maxAgeMs: 5_000, now: now) == .stale(ageMs: 10_000))
     }
 
     // MARK: set / get beyond the catalog
@@ -374,6 +371,96 @@ struct Issue1906OSCParameterMapTests {
         #expect(await fake.selectedTrack() == 0)
     }
 
+    /// Track 2's Gain at one value, track 3's at another; the value message of track 3 is lost, and
+    /// what the surface still holds is track 2's.
+    private static func neighbours(_ pages: [[String]] = [["Gain"]]) -> DelayedLogicSurface {
+        DelayedLogicSurface(tracks: ["Bass", "Keys"], selected: 1, inserts: [["Gain"], ["Gain"]], parameterPages: pages)
+    }
+
+    @Test("a neighbour's value is never reported as this track's: a lost value is asked for again, then refused", arguments: [1, 2, .max])
+    func lostValueIsNotTheNeighbours(_ lost: Int) async throws {
+        let fake = Self.neighbours()
+        await fake.setParameter("Gain", track: 1, 0.2)
+        await fake.setParameter("Gain", track: 0, 0.8)
+        let channel = mapChannel(fake, headers: { await fake.headerNames() })
+        _ = await channel.execute(operation: "plugin.get_param_verified", params: paramRequest(plugin: "Gain", param: "Gain"))
+        await fake.loseValues(track: 0, answers: lost)
+        for operation in ["plugin.get_param_verified", "plugin.plan_parameter_changes", "plugin.set_param_verified"] {
+            if lost != .max { await fake.loseValues(track: 0, answers: lost) }
+            var params = paramRequest(plugin: "Gain", param: "Gain", value: 0.8)
+            params["changes"] = #"[{"param":"Gain","value":0.8,"unit":"osc_control"}]"#
+            let result = await channel.execute(operation: operation, params: params)
+            let json = body(result), entry = (json["entries"] as? [[String: Any]])?.first
+            let observed = json["observed_raw"] as? Double ?? entry?["observed_before"] as? Double ?? json["observed_control"] as? Double
+            if let observed { #expect(abs(observed - 0.8) < 0.005, "\(operation) lost \(lost): track 2's value was reported") }
+            if lost == 1 { #expect(result.isSuccess, "\(operation): \(result.message)") }
+            if lost == .max {
+                #expect(json["state"] as? String != "A", "\(operation): \(result.message)")
+                #expect(observed == nil)
+            }
+        }
+        #expect(await fake.parameter("Gain", track: 0) == 0.8)
+        #expect(await fake.parameter("Gain", track: 1) == 0.2)
+        if lost == .max { #expect(await fake.sends("/3/par").isEmpty) }
+    }
+
+    @Test("a value lost on the second page is asked for on that page")
+    func lostValueOnTheSecondPage() async throws {
+        let fake = Self.neighbours([["Attack", "Knee"], ["Mix", "Depth"]])
+        await fake.setParameter("Depth", track: 1, 0.2)
+        await fake.setParameter("Depth", track: 0, 0.8)
+        let channel = mapChannel(fake, headers: { await fake.headerNames() })
+        _ = await channel.execute(operation: "plugin.get_param_verified", params: paramRequest(plugin: "Gain", param: "Depth"))
+        // Lost: the answer to the step onto the track, and the one that turns to page 2.
+        await fake.loseValues(track: 0, answers: 2)
+        let result = await channel.execute(operation: "plugin.get_param_verified", params: paramRequest(plugin: "Gain", param: "Depth"))
+        #expect(result.isSuccess, "\(result.message)")
+        let json = body(result)
+        #expect(abs((json["observed_raw"] as? Double ?? -1) - 0.8) < 0.005)
+        let identity = try #require(json["target_identity"] as? [String: Any])
+        #expect(identity["surface_parameter_page"] as? Int == 2)
+        #expect(await fake.currentParameterPage() == 0, "the page was not turned back")
+    }
+
+    @Test("a control at 0 is State A: Logic leaves the number out after a blank page, its text arrives", arguments: [0.0, 0.5])
+    func controlAtZeroAndEqualNeighbours(_ value: Double) async throws {
+        let fake = Self.neighbours()
+        await fake.setParameter("Gain", track: 0, value)
+        await fake.setParameter("Gain", track: 1, value)
+        let channel = mapChannel(fake, headers: { await fake.headerNames() })
+        for _ in 1...3 {
+            let json = body(await channel.execute(operation: "plugin.get_param_verified", params: paramRequest(plugin: "Gain", param: "Gain")))
+            #expect(json["state"] as? String == "A", "\(json)")
+            #expect(json["observed_raw"] as? Double == value)
+            #expect(json["observed_display"] as? String == DelayedLogicSurface.percent(value))
+        }
+    }
+
+    @Test("Channel EQ: a value the one neighbour shares is proved by the other; one both share, or lost for good, is refused", arguments: [
+        ("both differ", 1, 3, 0, true), ("the right one is the same", 1, 2, 0, true), ("both are the same", 2, 2, 0, false),
+        ("one answer lost", 1, 3, 1, true), ("every answer lost", 1, 3, 1_000, false),
+    ])
+    func channelEQValuesArrive(_ name: String, _ left: Int, _ right: Int, _ lost: Int, _ proved: Bool) async throws {
+        let fake = ChannelEQSurface(tracks: ["Drums", "Bass", "Keys"], selected: 0, inserts: [["Channel EQ"], ["Channel EQ"], ["Channel EQ"]])
+        for (track, setting) in [(0, left), (1, 2), (2, right)] { await fake.setEQ(track: track, setting: setting) }
+        let channel = mapChannel(fake, headers: { await fake.headerNames() })
+        let params = ["track": "1", "insert": "0", "plugin": "Channel EQ", "project_expected_path": mapProjectPath]
+        _ = await channel.execute(operation: "plugin.get_channel_eq_state_verified", params: params)
+        await fake.loseAValue(inAnswers: lost)
+        let result = await channel.execute(operation: "plugin.get_channel_eq_state_verified", params: params)
+        if proved {
+            #expect(result.isSuccess, "\(name): \(result.message)")
+        } else {
+            #expect(!result.isSuccess, "\(name): \(result.message)")
+        }
+        if let bands = body(result)["bands"] as? [[String: Any]] {
+            #expect(bands.map { $0["observed_display"] as? String } == (0..<22).map { String(102 + $0) }, "\(name)")
+        } else {
+            #expect(!proved, "\(name)")
+        }
+        #expect(await fake.selectedTrack() == 0, "\(name)")
+    }
+
     // MARK: Plans
 
     @Test("plan: known names are diffed from the echo, unknown names reported, nothing written")
@@ -430,8 +517,7 @@ struct Issue1906OSCParameterMapTests {
     @Test("a second Channel EQ read makes Logic resend page 4 instead of reading old values")
     func secondChannelEQReadIsFresh() async throws {
         let fake = ChannelEQSurface(tracks: ["Drums", "Bass"], selected: 0, inserts: [["Gain"], ["Channel EQ"]])
-        // Every value Logic did not send during the read is stale.
-        let channel = mapChannel(fake, headers: { await fake.headerNames() }, echoMaxAgeMs: -1)
+        let channel = mapChannel(fake, headers: { await fake.headerNames() })
         for pass in 1...2 {
             let result = await channel.execute(operation: "plugin.get_channel_eq_state_verified",
                 params: ["track": "1", "insert": "0", "plugin": "Channel EQ", "project_expected_path": mapProjectPath])

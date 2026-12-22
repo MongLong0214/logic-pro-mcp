@@ -186,7 +186,7 @@ extension OSCChannel {
     private func silenceSend(_ operation: String, control: String, display: String, identity: [String: Any],
                              currentText: String) async -> ChannelResult {
         let base: [String: Any] = ["requested": "-∞", "unit": "dB", "control_address": control, "display_address": display]
-        if OSCDisplayValue.number(currentText) == -.infinity, await isFresh(display, since: operationStart) {
+        if OSCDisplayValue.number(currentText) == -.infinity, await isFresh(display, since: trackMark) {
             return .success(HonestContract.encodeV2StateA(extras: stateAExtras(operation, identity: identity, extras: base
                 .merging(["observed_display": currentText, "no_op": true, "write_attempted": false]) { $1 })))
         }

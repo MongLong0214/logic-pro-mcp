@@ -26,6 +26,9 @@ private actor CapturedSurface: OSCSurfaceLink {
     func losePage(forever: Bool = false) { pageLost = true; lostForever = forever }
     private var loseAfterPage = false
     func losePageAfterNextPage() { loseAfterPage = true }
+    /// The bypass cells of the next answers are lost.
+    private var bypassLost = false
+    func keepBypassUnsent() { bypassLost = true }
     func stickArrange() { arrangeStuck = true }
     func setArrange(_ selection: [Int]?) { arrangeOverride = .some(selection) }
     private var arrange = 2
@@ -49,7 +52,7 @@ private actor CapturedSurface: OSCSurfaceLink {
         guard (1...4).contains(track + direction) else { return }
         track += direction
         if !arrangeStuck || direction > 0 { arrange = track - 1 }
-        receive(track == 4 ? Self.stepToFour : Self.stepToThree)
+        receive((track == 4 ? Self.stepToFour : Self.stepToThree).filter { !bypassLost || !$0.address.hasPrefix("/3/insertbypass/") })
     }
 
     init() { surface.adoptHostIP("192.0.2.1") }
@@ -116,6 +119,16 @@ private actor CapturedSurface: OSCSurfaceLink {
             // Logic holds the nearest step and sends nothing when that is the one it is on.
             let step = Int((arguments[0].number! * 52).rounded())
             if step != shelfStep { shelfStep = step; sendShelf() }
+        // On page 4 a step resends the whole page; track 3 has no Channel EQ and shows it blank (LB-55).
+        case "/4/track-" where track == 4:
+            track = 3; arrange = 2; shelfSent = nil
+            receive([OSCMessage(address: "/4/trackname", arguments: [.string("Deluxe Classic")]),
+                     OSCMessage(address: "/4/loslvq", arguments: [.float(0)]),
+                     OSCMessage(address: "/4/loslvqval", arguments: [.string("")])])
+        case "/4/track+" where track == 3:
+            track = 4; arrange = 3
+            receive([OSCMessage(address: "/4/trackname", arguments: [.string("Studio Grand")])])
+            sendShelf()
         case "/3/track+": move(1)
         case "/3/track-": move(-1)
         case "/3/insertbypass/11/1":
@@ -127,12 +140,14 @@ private actor CapturedSurface: OSCSurfaceLink {
     }
 }
 
-private func makeChannel(_ link: CapturedSurface, strip: [Int: String] = [:], readyMs: Int = 0,
+private func makeChannel(_ link: CapturedSurface, strip: [Int: String] = [:], bypass: [Int: Bool]? = [0: true, 1: false, 2: false],
+                         readyMs: Int = 0,
                          names: @escaping @Sendable () async -> [Int: String]? = { headers }) -> OSCChannel {
     OSCChannel(link: link, host: OSCChannel.Host(
         enabled: { true },
         trackNames: names,
         boundStrip: { (name: "Studio Grand", inserts: strip) },
+        boundBypass: { bypass },
         frontDocumentPath: { "/tmp/issue1906-empty.logicx" },
         enable: {},
         pageSettleMs: 0,
@@ -163,6 +178,18 @@ struct Issue1906OSCEmptySlotTests {
         #expect(result.isSuccess, "\(result.message)")
         #expect(envelope(result)["state"] as? String == "A")
         #expect(await link.bypassPresses() == ["/3/insertbypass/11/1"])
+    }
+
+    @Test("a bypass press is not made from a remembered state the Mixer contradicts or cannot show", arguments: [[1: true], nil] as [[Int: Bool]?])
+    func rememberedBypassIsNotToggled(_ bypass: [Int: Bool]?) async {
+        let link = CapturedSurface()
+        let channel = makeChannel(link, strip: strip, bypass: bypass)
+        // The state arrives with the first step to the track; afterwards the surface stands on it and nothing is resent.
+        _ = await channel.execute(operation: "plugin.set_eq_band_verified", params: shelfQ(1.0))
+        await link.keepBypassUnsent()
+        let result = await channel.execute(operation: "plugin.set_bypass_verified", params: ["slot": "1", "bypassed": "true"])
+        #expect(!result.isSuccess, "\(result.message)")
+        #expect(await link.bypassPresses().isEmpty)
     }
 
     @Test("a strip whose inserts really differ is still refused before any press", arguments: [

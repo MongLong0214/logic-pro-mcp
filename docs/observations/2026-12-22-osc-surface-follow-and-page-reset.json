@@ -61,6 +61,14 @@
     {
       "what": "the focused insert left for an empty insert slot and focused again, 14 round trips on strips with one and with three inserts",
       "result": "14 of 14: the empty slot blanks every parameter name, and the return sends every name of the plug-in again"
+    },
+    {
+      "what": "Compressor page 2 left for an empty insert slot and focused again, 3 round trips",
+      "result": "3 of 3 return on page 2 with all 16 names and all 16 displays; the empty slot blanks them and reports page 1"
+    },
+    {
+      "what": "page 4 shown: /4 again, an empty slot focused and left, /4/bank and /4/page both ways, /4/track- to a track without a Channel EQ and /4/track+ back",
+      "result": "only the track steps are answered, 63 addresses each: 24 displays blank on the track without a Channel EQ, 24 filled on the return"
     }
   ],
   "conclusion": "The Arrange selection follows the surface at once, so a fresh AX read proves a walk back. An unanswered press moved nothing and needs the page sent again. The shelf Q controls hold only multiples of 1/52.",
