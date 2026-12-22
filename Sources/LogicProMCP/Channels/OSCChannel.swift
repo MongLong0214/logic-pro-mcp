@@ -13,9 +13,10 @@ import Foundation
 /// never from the send.
 ///
 /// Reading rules (#1911 review):
-/// - Logic sends every address as its own datagram, de-duplicated against what it last sent.
-///   After any action the channel waits for the action's own echo, then for a quiet window in
-///   which nothing more arrives, so every message the action caused is in before anything is read.
+/// - Logic answers with a bundle of the addresses whose value differs from what it last sent, in
+///   address order; an answer over about 3040 bytes goes on in a second datagram, and either can
+///   be lost. After any action the channel waits for the action's own echo, then for a quiet window
+///   in which nothing more arrives, so every message that did arrive is in before anything is read.
 /// - An identity reading (track name, plug-in name, parameter name) counts only when it arrived
 ///   after the action that should have changed it, and agrees with its sibling (the track name
 ///   must be the header at the reported track number).
@@ -528,9 +529,13 @@ actor OSCChannel: Channel {
             "track_index": track, "track_name": selected.name, "insert_index": insert,
             "plugin_id": channelEQ, "band": entry.bandName, "parameter": entry.parameterName,
         ]
-        guard await arrivedEQ([addresses], since: pageMark, selected: selected).missing.isEmpty else {
+        guard let start = await arrivedEQ([addresses], since: pageMark, selected: selected).values[addresses.display] else {
             return refuse(operation, "Logic did not send the start value of \(addresses.display) during this operation; "
                 + Self.equalNeighbourEQ)
+        }
+        // The write starts from this number and puts it back on failure.
+        guard start.control != nil else {
+            return refuse(operation, "Logic did not send \(addresses.control) during this operation, so the write has no start position")
         }
         return await drive(operation: operation, control: addresses.control, display: addresses.display,
                            target: value, tolerance: 0, unit: unit, identity: identity)
@@ -788,20 +793,34 @@ actor OSCChannel: Channel {
     /// may have been lost: then the cache still holds another track's. A remembered value is never
     /// reported and never written over; Logic is made to send it again instead.
     struct ArrivedValue: Sendable, Equatable {
-        let control: Double
+        /// Nil: only the text arrived.
+        let control: Double?
         let display: String
-        /// When the control arrived; nil: it is 0 and was set so by the blank page before it (LB-57).
+        /// When the control arrived; nil: it did not.
         let controlReceivedAt: Date?
     }
 
-    /// The value at these addresses if Logic sent its text after `mark`. The text decides; a control
-    /// Logic did not send counts only as 0, and only when a blank page came right before `mark`.
-    private func arrivedValue(_ control: String, _ display: String, since mark: UInt64, afterBlank: Bool) async -> ArrivedValue? {
+    /// The value at these addresses if Logic sent its text after `mark`. The text decides.
+    private func arrivedValue(_ control: String, _ display: String, since mark: UInt64) async -> ArrivedValue? {
         guard let shown = await link.latest(display), shown.sequence > mark,
-              let text = shown.arguments.first?.text?.trimmingCharacters(in: .whitespaces), !text.isEmpty,
-              let echo = await link.latest(control), let number = echo.arguments.first?.number else { return nil }
-        if echo.sequence > mark { return ArrivedValue(control: number, display: text, controlReceivedAt: echo.receivedAt) }
-        return afterBlank && number == 0 ? ArrivedValue(control: 0, display: text, controlReceivedAt: nil) : nil
+              let text = shown.arguments.first?.text?.trimmingCharacters(in: .whitespaces), !text.isEmpty else { return nil }
+        guard let echo = await link.latest(control), echo.sequence > mark, let number = echo.arguments.first?.number else {
+            return ArrivedValue(control: nil, display: text, controlReceivedAt: nil)
+        }
+        return ArrivedValue(control: number, display: text, controlReceivedAt: echo.receivedAt)
+    }
+
+    /// The value of a page-3 parameter slot, number and text, as sent for the page shown since `pageMark`.
+    ///
+    /// A number Logic did not send counts as 0 right after a blank page, which had set it to 0 (LB-57).
+    /// That holds only while a slot's number and text share a datagram, or the number could be lost
+    /// alone. Measured on Logic 13.0: 751 datagrams with `/3/par` or `/3/value` never had the two
+    /// apart, and a refreshed page of 14 to 16 values took at most 1716 of the about 3040 bytes.
+    private func arrivedParameter(_ slot: Int) async -> ArrivedValue? {
+        guard let value = await arrivedValue("/3/par\(slot)", "/3/value\(slot)", since: pageMark) else { return nil }
+        if value.control != nil { return value }
+        guard pageMark == blankedMark, await latestNumber("/3/par\(slot)") == 0 else { return nil }
+        return ArrivedValue(control: 0, display: value.display, controlReceivedAt: nil)
     }
 
     private func readRefusal(_ operation: String, status: String, detail: String) -> ChannelResult {
@@ -820,14 +839,14 @@ actor OSCChannel: Channel {
             return locateRefusal(operation)
         }
         let slot = found.location.slot
-        let control = "/3/par\(slot)", display = "/3/value\(slot)"
-        guard let reading = await arrivedValue(control, display, since: pageMark, afterBlank: pageMark == blankedMark) else {
+        let display = "/3/value\(slot)"
+        guard let reading = await arrivedParameter(slot), let controlValue = reading.control else {
             return readRefusal(operation, status: "no_echo", detail: "Logic did not send \(display) during this read")
         }
         let observed: Double
         switch target.mode {
         case .control:
-            observed = reading.control
+            observed = controlValue
         case .display:
             guard let number = OSCDisplayValue.number(reading.display) else {
                 return readRefusal(operation, status: "no_echo", detail: "Logic has not reported a readable \(display)")
@@ -842,7 +861,7 @@ actor OSCChannel: Channel {
         ]
         return .success(HonestContract.encodeV2StateA(extras: [
             "operation": operation, "target_identity": identity, "param": target.param,
-            "raw_unit": target.rawUnit, "observed_raw": observed, "observed_control": reading.control,
+            "raw_unit": target.rawUnit, "observed_raw": observed, "observed_control": controlValue,
             "observed_display": reading.display, "parameter_read_status": "read",
             "observation_scope": "current_insert_parameter", "verify_source": "osc_echo",
             "echo_basis": "pushed", "write_attempted": false,
@@ -906,12 +925,13 @@ actor OSCChannel: Channel {
     ///
     /// No insert press blanks page 4; only a track step made on it does (LB-55). A neighbour without a
     /// Channel EQ blanks it all. One with its own hides what the two share, so the neighbour on the
-    /// other side is tried as well; a value all of them share cannot be proved.
+    /// other side is tried as well; a value all of them share cannot be proved. A number that did
+    /// not arrive stays unknown: this page is large enough that Logic may cut it in two.
     private func arrivedEQ(_ addresses: [(control: String, display: String)], since mark: UInt64,
                            selected: (name: String, number: Int)) async -> (values: [String: ArrivedValue], missing: [String]) {
         var values: [String: ArrivedValue] = [:]
         for address in addresses {
-            values[address.display] = await arrivedValue(address.control, address.display, since: mark, afterBlank: false)
+            values[address.display] = await arrivedValue(address.control, address.display, since: mark)
         }
         guard addresses.contains(where: { values[$0.display] == nil }), let headers = await host.trackNames() else {
             return (values, addresses.map(\.display).filter { values[$0] == nil })
@@ -921,15 +941,10 @@ actor OSCChannel: Channel {
                                      ("/4/track-", "/4/track+", selected.number > 1)] {
             guard exists, addresses.contains(where: { values[$0.display] == nil }) else { continue }
             guard await press(away, onPage: 4, waitingFor: "/4/trackname", readOnPage: 4, mustMove: true) != nil else { break }
-            var blank: Set<String> = []
-            for address in addresses {
-                if await latestText(address.display) == nil { blank.insert(address.display) }
-            }
             guard let returned = await press(back, onPage: 4, waitingFor: "/4/trackname", readOnPage: 4, mustMove: true),
                   await latestText("/4/trackname") == selected.name else { return ([:], addresses.map(\.display)) }
             for address in addresses {
-                if let value = await arrivedValue(address.control, address.display, since: returned,
-                                                  afterBlank: blank.contains(address.display)) {
+                if let value = await arrivedValue(address.control, address.display, since: returned) {
                     values[address.display] = value
                 } else if let known = values[address.display], await latestText(address.display) != known.display {
                     // It changed under the round trip, or its answer was lost: what arrived before is not proved now.
@@ -1077,7 +1092,7 @@ actor OSCChannel: Channel {
             guard let name = await latestText("/3/parname\(slot)") else { continue }
             names[slot] = name
             if await !isFresh("/3/parname\(slot)", since: pageMark) { namesArrived = false }
-            values[slot] = await arrivedValue("/3/par\(slot)", "/3/value\(slot)", since: pageMark, afterBlank: pageMark == blankedMark)
+            values[slot] = await arrivedParameter(slot)
         }
         return (names, values, namesArrived, namesArrived && values.count == names.count)
     }
@@ -1227,7 +1242,7 @@ actor OSCChannel: Channel {
     private func slotArrived(_ slot: Int, names: [String]) async -> Bool {
         guard let name = await latestText("/3/parname\(slot)"), await isFresh("/3/parname\(slot)", since: pageMark),
               names.contains(where: { PluginParamIndexMap.normalized($0) == PluginParamIndexMap.normalized(name) }) else { return false }
-        return await arrivedValue("/3/par\(slot)", "/3/value\(slot)", since: pageMark, afterBlank: pageMark == blankedMark) != nil
+        return await arrivedParameter(slot) != nil
     }
 
     /// Test seam: the index map learned for a plug-in, by its surface name.

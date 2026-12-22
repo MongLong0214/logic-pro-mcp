@@ -23,6 +23,9 @@ private actor ChannelEQSurface: OSCSurfaceLink {
     /// Answers whose fourth EQ value is lost.
     private var losingAnswers = 0
     func loseAValue(inAnswers count: Int) { losingAnswers = count }
+    /// Every page-4 answer comes in two datagrams, and the one with the controls is lost.
+    private var losingControls = false
+    func loseControls() { losingControls = true }
     func setLateTrackSteps(_ count: Int) { lateTrackSteps = count }
 
     init(tracks: [String], selected: Int, inserts: [[String]], silent: Set<String> = []) {
@@ -59,6 +62,7 @@ private actor ChannelEQSurface: OSCSurfaceLink {
                 let control: [OSCArgument] = [.float(hasEQ ? Float(index + setting) / 64 : 0)]
                 let display: [OSCArgument] = [.string(hasEQ ? String(100 + index + setting) : "")]
                 if lose, index == 3 { lastSent[row.control] = control; lastSent[row.display] = display }
+                if losingControls, hasEQ { lastSent[row.control] = control }
                 emit(row.control, control)
                 emit(row.display, display)
             }
@@ -459,6 +463,30 @@ struct Issue1906OSCParameterMapTests {
             #expect(!proved, "\(name)")
         }
         #expect(await fake.selectedTrack() == 0, "\(name)")
+    }
+
+    @Test("Channel EQ: a control lost with its part of the answer is unknown, never 0, and nothing is written from it")
+    func lostEQControlIsNotZero() async throws {
+        // The neighbour has no EQ, so its page leaves every control at 0.
+        let fake = ChannelEQSurface(tracks: ["Bass", "Keys"], selected: 1, inserts: [["Channel EQ"], []])
+        await fake.setEQ(track: 0, setting: 5)
+        await fake.loseControls()
+        let channel = mapChannel(fake, headers: { await fake.headerNames() })
+        for _ in 1...2 {
+            let result = await channel.execute(operation: "plugin.get_channel_eq_state_verified",
+                params: ["track": "0", "insert": "0", "plugin": "Channel EQ", "project_expected_path": mapProjectPath])
+            #expect(result.isSuccess, "\(result.message)")
+            let bands = try #require(body(result)["bands"] as? [[String: Any]])
+            #expect(bands.map { $0["observed_display"] as? String } == (0..<22).map { String(105 + $0) })
+            #expect(bands.allSatisfy { $0["observed_control"] is NSNull })
+        }
+        let write = body(await channel.execute(operation: "plugin.set_eq_band_verified", params: [
+            "track": "0", "insert": "0", "band": "Peak 1", "parameter": "Gain", "value": "3", "unit": "dB",
+            "mode": "duplicate_applyback", "project_expected_path": mapProjectPath]))
+        #expect(write["state"] as? String == "C", "\(write)")
+        let wrote = try #require(write["write_attempted"] as? Bool)
+        #expect(!wrote)
+        #expect((write["hint"] as? String ?? "").contains("no start position"), "\(write)")
     }
 
     // MARK: Plans
