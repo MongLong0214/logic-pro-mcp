@@ -371,6 +371,13 @@ struct InputGuardTests {
         #expect(refused == "a question is open")
         let free = ScriptedKeys.refusalBeforeStart("key code 53", guarded: FakeScreen().asking, activate: { false }, sleepMicros: { _ in })
         #expect(free == nil)
+        let call = InputCutOff()
+        let later = InputCutOff.$current.withValue(call) {
+            _ = InputCutOff.admits("a click was refused")
+            return ScriptedKeys.refusalBeforeStart(
+                "key code 53", guarded: FakeScreen().asking, activate: { true }, sleepMicros: { _ in })
+        }
+        #expect(later == "a click was refused", "a script counts as input of the same call")
         let hidden = try #require(ScriptedKeys.refusalBeforeStart(
             "if ready then key code 53", guarded: FakeScreen().asking, activate: { true }, sleepMicros: { _ in }))
         #expect(hidden.contains("key code 53"))

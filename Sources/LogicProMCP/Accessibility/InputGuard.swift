@@ -214,6 +214,7 @@ enum ScriptedKeys {
         guarded: InputGuard = .production, activate: () -> Bool = { ProcessUtils.activateLogicPro() },
         sleepMicros: (UInt32) -> Void = { usleep($0) }
     ) -> String? {
+        if let earlier = InputCutOff.current?.seen.cause { return earlier }
         if let line = uncheckedKey(in: source) { return "a key in the script has no check before it (\(line))" }
         guard var refusal = guarded.keyRefusal() else { return nil }
         guard activate() else { return refusal }
