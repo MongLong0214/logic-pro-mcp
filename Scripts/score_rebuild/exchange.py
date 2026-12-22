@@ -232,7 +232,7 @@ def close_loaded(s, bank, k):
     path = bank_entry(s, k, bank)
     w = samwin(s)
     ensure(s.v(w, "Title") == path.stem and preset_popup(s, w, path.stem), "plugin changed")
-    s.press(s.get(w, "Button", "닫기", depth=1), w)
+    s.press(s.get(w, "Button", "닫기", depth=1), w, closes=True)
     wait(s.in_project, "return to tracks", 10)
     time.sleep(0.38)
     confirm(s, bank, k)

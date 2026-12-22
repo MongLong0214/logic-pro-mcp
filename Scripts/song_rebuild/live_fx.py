@@ -113,7 +113,7 @@ def work(s,folder,kind,score,path,hashes):
                 print('eq',line.role,write,'master',gv[1],'shelf',hv[1],fv[1],flush=True)
                 s.log('eq',dict(role=line.role,write=write,master=gv[1],shelf=hv[1],hz=fv[1]))
             finally:
-                s.press(s.el(w,'CloseButton'),w)
+                s.press(s.el(w,'CloseButton'),w,closes=True)
                 logic.wait(lambda:s.done(w),'EQ closed')
 
         import re
@@ -267,7 +267,7 @@ def work(s,folder,kind,score,path,hashes):
                 for label,target,tol in params(sl):
                     drive(v,sl[label],target,tol,line.role+' '+name+' '+label)
             finally:
-                s.press(s.el(v,'CloseButton'),v)
+                s.press(s.el(v,'CloseButton'),v,closes=True)
                 logic.wait(lambda:s.done(v),'closed')
         def sampler_release(line,sec):
             """Set the instrument Sampler's amp-envelope Release (seconds) in its Controls view, with readback."""
@@ -306,7 +306,7 @@ def work(s,folder,kind,score,path,hashes):
                 print('release',line.role,keys[0],s.v(sl[keys[0]],'ValueDescription'),flush=True)
                 s.log('release',dict(role=line.role,control=keys[0],value=s.v(sl[keys[0]],'ValueDescription')))
             finally:
-                s.press(s.el(v,'CloseButton'),v)
+                s.press(s.el(v,'CloseButton'),v,closes=True)
                 logic.wait(lambda:s.done(v),'closed')
         def reverb_params(wet):
             def f(sl):
@@ -337,7 +337,7 @@ def work(s,folder,kind,score,path,hashes):
                     if name=='ChromaVerb':out[key]['Room Type']=roomtype(v)
                     if name=='Gain':out[key].update({kk:s.v(e,'Value') for kk,e in checks(v).items()})
                 finally:
-                    s.press(s.el(v,'CloseButton'),v)
+                    s.press(s.el(v,'CloseButton'),v,closes=True)
                     logic.wait(lambda:s.done(v),'closed')
             print('readback',line.role,names,{n:{x:y for x,y in d.items() if x in ('Wet','Dry','Decay Time','Threshold','Room Type','Output Level','Gain','Release') or 'Phase' in x or 'elease' in x} for n,d in out.items()},flush=True)
             s.log('fx readback',dict(role=line.role,plugs=names,values=out))
