@@ -29,9 +29,47 @@ extension AccessibilityChannel {
         return nil
     }
 
-    private static func isOn(_ control: AXUIElement, runtime: AXHelpers.Runtime) -> Bool {
-        let value: NSNumber? = AXHelpers.getAttribute(control, kAXValueAttribute, runtime: runtime)
-        return value?.boolValue == true
+    /// Presses the control `find` names until it reads `wanted`, for at most a second. `failure` is nil
+    /// when it does; otherwise it names the step and the last answer to a press.
+    ///
+    /// A press is repeated only on a control that still reads the other way, so a press that worked
+    /// although it was reported as refused is not undone. A replaced element was never pressed and is
+    /// looked up at once; after any other answer the state gets time to follow. A control that
+    /// reports no state (a plain button before Logic 13) is pressed once.
+    private static func press(
+        to wanted: Bool,
+        stage: String,
+        runtime: AXHelpers.Runtime,
+        find: () -> AXUIElement?
+    ) -> (control: AXUIElement?, failure: String?) {
+        var answer = "not_found"
+        var looksBeforeNextPress = 0
+        for look in 1...20 {
+            if look > 1 { usleep(50_000) }
+            guard let control = find() else { continue }
+            let state: NSNumber? = AXHelpers.getAttribute(control, kAXValueAttribute, runtime: runtime)
+            if let state, state.boolValue == wanted {
+                if look > 1 { Log.info("marker_name \(stage) looks=\(look) press=\(answer)", subsystem: "ax") }
+                return (control, nil)
+            }
+            if looksBeforeNextPress > 0 {
+                looksBeforeNextPress -= 1
+                continue
+            }
+            switch AXHelpers.performActionResult(control, kAXPressAction, runtime: runtime) {
+            case .success:
+                if state == nil { return (control, nil) }
+                answer = "accepted"
+                looksBeforeNextPress = 8
+            case .failure(.status(let status)) where status.raw == AXError.invalidUIElement.rawValue:
+                answer = status.diagnosticLabel
+            case .failure(let error):
+                if case .status(let status) = error { answer = status.diagnosticLabel } else { answer = "unavailable" }
+                if state == nil { return (nil, "\(stage)_press \(answer)") }
+                looksBeforeNextPress = 4
+            }
+        }
+        return (nil, answer == "not_found" ? stage : "\(stage)_press \(answer)")
     }
 
     static func renameSelectedMarker(
@@ -49,29 +87,19 @@ extension AccessibilityChannel {
         guard madeMain || raised else { return .notAttempted(.axWriteFailed, stage: "window") }
         usleep(100_000)
 
-        // Logic rebuilds this window after a marker is created and again after each press, and a read
-        // in between finds no control or one it has just replaced. So every step below is looked up
-        // again until it holds, within one bound, instead of once after a fixed pause: on Logic 13.0
-        // the single lookups wrote the name in one run and gave up twice in the next.
-        guard let showControl = settled({ markerTextAreaToggle(in: window, runtime: runtime.ax) }) else {
-            return .notAttempted(.axWriteFailed, stage: "text_area_toggle")
+        // Logic rebuilds this window after a marker is created and again after each press. A look in
+        // between finds no control, or one that is replaced before it can be pressed: on Logic 13.0
+        // a press on the control just found was refused. So a step is a state to reach, looked up and
+        // pressed again within one bound, not one look and one press after a fixed pause.
+        let shown = press(to: true, stage: "text_area_toggle", runtime: runtime.ax) {
+            markerTextAreaToggle(in: window, runtime: runtime.ax)
         }
-        if !isOn(showControl, runtime: runtime.ax) {
-            guard AXHelpers.performAction(showControl, kAXPressAction, runtime: runtime.ax) else {
-                return .notAttempted(.axWriteFailed, stage: "text_area_toggle_press")
-            }
+        if let failure = shown.failure { return .notAttempted(.axWriteFailed, stage: failure) }
+        // On Logic 13 the control is a checkbox that is on while the name is being edited.
+        let editing = press(to: true, stage: "edit_control", runtime: runtime.ax) {
+            markerEditControl(in: window, runtime: runtime.ax)
         }
-
-        guard let editControl = settled({ markerEditControl(in: window, runtime: runtime.ax) }) else {
-            return .notAttempted(.axWriteFailed, stage: "edit_control")
-        }
-        // On Logic 13 the control is a checkbox that is on while the name is being edited; pressing it
-        // then would end the editing.
-        if !isOn(editControl, runtime: runtime.ax) {
-            guard AXHelpers.performAction(editControl, kAXPressAction, runtime: runtime.ax) else {
-                return .notAttempted(.axWriteFailed, stage: "edit_control_press")
-            }
-        }
+        if let failure = editing.failure { return .notAttempted(.axWriteFailed, stage: failure) }
 
         let focusedEditor = settled { () -> AXUIElement? in
             guard let editor = AXHelpers.findAllDescendants(
@@ -90,8 +118,10 @@ extension AccessibilityChannel {
             name as CFString,
             runtime: runtime.ax
         ) {
-            let commit = markerEditControl(in: window, runtime: runtime.ax) ?? editControl
-            _ = AXHelpers.performAction(commit, kAXPressAction, runtime: runtime.ax)
+            // Ending the editing keeps the name. The caller reads the list back either way.
+            _ = press(to: false, stage: "edit_control", runtime: runtime.ax) {
+                markerEditControl(in: window, runtime: runtime.ax)
+            }
             usleep(200_000)
             return .attempted
         }
