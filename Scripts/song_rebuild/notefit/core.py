@@ -6,7 +6,7 @@ from pathlib import Path
 from dataclasses import replace
 import numpy as np
 from scipy.signal import resample_poly
-from stock_distance import level_features,bands,power,db,component,inspect_bar,shift,HOP
+from stock_distance import level_features,bands,power,db,component,inspect_bar,shift
 from stock_trials import cuts,portion,note_spans,fit,RATE as SR
 from Scripts.score_rebuild import render,runner,instruments
 from Scripts.score_rebuild.dynamics import VELOCITY,layout
@@ -22,9 +22,9 @@ VSTEP=8                      # velocity snap (16 steps)
 STEM_ONLY_DB=6.
 MASK_DB,FLOOR_DB=40.,-80.
 
-def legato(rows,alpha,bar,mono=False,stop=None):
+def legato(rows,alpha,bar,mono=False):
     """Pull each note-off toward the next later onset in the part (never past it, so no new overlap or
-    extra polyphony), on the 1/16 grid. Never shortens. stop(b): tick a stretched end may not pass (stem_stop)."""
+    extra polyphony), on the 1/16 grid. Never shortens."""
     if not alpha:return [tuple(r) for r in rows]
     ons=sorted({r[0] for r in rows});out=[]
     for a,b,k,v in rows:
@@ -32,24 +32,8 @@ def legato(rows,alpha,bar,mono=False,stop=None):
         if nxt is None or nxt<=b:out.append((a,b,k,v));continue
         cap=min(nxt,b+MAX_EXT*bar)
         e=b+alpha*(cap-b);e=min(cap,int(math.ceil(e/GRID))*GRID)
-        if stop:e=min(e,stop(b))
         out.append((a,max(b,e),k,v))
     return out
-
-def stem_stop(stem,mix,clock):
-    """stop(b) for legato: the first tick at or after b where the part's own stem is silent, by the lane's silence rule per frame (every
-    band under the D-v1.1 masking floor of the mix, as inventory.silent). Reads the input stem in every bar; no score, no parameter."""
-    f=np.maximum(db(bands(power(mix),40))-MASK_DB,FLOOR_DB);x=db(bands(power(stem),40));n=min(len(f),len(x))
-    quiet=np.flatnonzero(~(x[:n]>=f[:n]).any(1))*HOP/SR
-    def stop(b):
-        i=np.searchsorted(quiet,clock.seconds(b))
-        if i==len(quiet):return math.inf
-        t=float(quiet[i]);lo,hi=b,b+1
-        while clock.seconds(hi)<t:hi+=hi-b
-        while hi-lo>1:
-            m=(lo+hi)//2;lo,hi=(m,hi) if clock.seconds(m)<=t else (lo,m)
-        return lo
-    return stop
 
 PEDAL_DOWN=30                # ticks after the onset/bar line the pedal goes down
 def unchanged(rows0,rows,pedal_iv,release,native_release=0.):
