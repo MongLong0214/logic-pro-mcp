@@ -88,13 +88,15 @@ def run(argv, cwd=None, check=True, env=None, stdin=None):
     done = subprocess.run([str(a) for a in argv], cwd=cwd, text=True, capture_output=True,
                           env={**os.environ, **(env or {})}, input=stdin)
     if check and done.returncode != 0:
-        raise Stop("failed", f"{Path(str(argv[0])).name} {argv[1] if len(argv) > 1 else ''}: {last_line(done)}"[:160])
+        raise Stop("failed", f"{Path(str(argv[0])).name} {argv[1] if len(argv) > 1 else ''}: {failure_cause(done)}")
     return done
 
 
-def last_line(done):
-    lines = ((done.stderr or "") + (done.stdout or "")).strip().splitlines()
-    return lines[-1] if lines else f"exit {done.returncode}"
+def failure_cause(done):
+    """The exit code, then heavy's KILLED line when there is one (output after it is unrelated), else the last line."""
+    lines = ((done.stderr or "") + "\n" + (done.stdout or "")).strip().splitlines()
+    killed = [line for line in lines if "heavy: KILLED:" in line]
+    return ": ".join([f"exit {done.returncode}", *(killed or lines)[-1:]])
 
 
 def git(args, cwd, check=True):
@@ -469,7 +471,7 @@ def run_cut_tests(wt):
         done = run(["swift", "test", "--package-path", wt, "--no-parallel", "--xunit-output", Path(xdir) / "results.xml", "--filter", pattern],
                    env=env, check=False)
         if done.returncode != 0:
-            raise Stop("failed", f"pre-cut tests failed: {last_line(done)}"[:160])
+            raise Stop("failed", f"pre-cut tests failed: {failure_cause(done)}")
         listed = set(script_module("ci-test-shard-manifest.py").read_not_run(Path(wt) / "Tests/not-run-on-hosted.json"))
         missing = [w for w in WITNESSES if not any(i.endswith(f"/{w}()") or i.endswith(f".{w}()") for i in ids)]
         if missing:
@@ -606,7 +608,7 @@ def stage_cut(ctx):
                 continue
             done = run(argv, cwd=wt, check=False, env=env)
             if done.returncode != 0:
-                raise Stop("failed", f"pre-cut check '{label}' failed: {last_line(done)}"[:160])
+                raise Stop("failed", f"pre-cut check '{label}' failed: {failure_cause(done)}")
             results.append((label, "pass"))
         body.write_text(cut_body(ctx, old, changed, results), encoding="utf-8")
         git(["checkout", "--quiet", "-b", ctx.branch], wt)
@@ -1115,7 +1117,7 @@ def stage_qualify_and_tag(ctx):
         reason = next((l for l in reversed(result.stderr.splitlines()) if l.startswith("HELD:")), "HELD: (no reason printed)")
         raise Stop("held", f"qualified; tag withheld: {reason[6:]}"[:160])
     if result.returncode != 0:
-        raise Stop("failed", f"release.sh exit {result.returncode}: {last_line(result)}"[:160])
+        raise Stop("failed", f"release.sh: {failure_cause(result)}")
     fetch(ctx)
     pushed = remote_tag(ctx)
     note = git(["for-each-ref", "--format=%(contents)", f"refs/tags/{ctx.version}"], str(ctx.root)).stdout
@@ -1256,7 +1258,7 @@ def pr_stage(ctx, name, branch, title, edit, checks, body, allowed, complete):
             for argv, env in checks(wt):
                 done = run(argv, cwd=wt, check=False, env=env)
                 if done.returncode != 0:
-                    raise Stop("failed", f"check {' '.join(map(str, argv[:3]))}: {last_line(done)}"[:160])
+                    raise Stop("failed", f"check {' '.join(map(str, argv[:3]))}: {failure_cause(done)}")
             git(["checkout", "--quiet", "-b", branch], wt)
             git(["add", "-A"], wt)
             git(["commit", "--quiet", "-m", title], wt)
@@ -1560,7 +1562,9 @@ FUNCS = {"preflight": stage_preflight, "cut": stage_cut, "land": stage_land, "ca
 
 
 def emit(stage, status, detail):
-    detail = " ".join(str(detail).split())[:260]
+    detail = " ".join(str(detail).split())
+    if status != "failed":  # a failure's cause is never cut
+        detail = detail[:260]
     print(f"RESULT stage={stage} status={status} detail={detail}", flush=True)
 
 
