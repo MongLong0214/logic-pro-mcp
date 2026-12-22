@@ -517,7 +517,8 @@ import Testing
     }
 
     @Test func aPressThatWorkedAlthoughItWasRefusedIsNotUndone() async {
-        let outcome = await renameOnASlowEditor(toggleAnswers: [(.cannotComplete, true)])
+        // Logic 13.0's own answer to the press that turned the toggle on.
+        let outcome = await renameOnASlowEditor(toggleAnswers: [(.attributeUnsupported, true)])
         #expect(outcome.result == .attempted)
         #expect(outcome.togglePresses == 1)
     }
@@ -654,5 +655,6 @@ import Testing
         #expect(outcome.body["state"] as? String == "B")
         #expect(outcome.body["name_write_failure_stage"] as? String == "no_new_marker")
         #expect(outcome.otherPresses == 0, "the selected marker is one the caller never named")
+        #expect(outcome.menuPresses == 1)
     }
 }
