@@ -8,7 +8,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) 
 
 ## [Unreleased]
 
-- No caller-facing changes have landed after the v3.22.1 source candidate.
+- Song rebuild (#1749): notes fitted on a build are played on that build's own programs, one gain per part, instead of a re-levelled kit. The A–C result fails when the final mix, its Limiter settings or an edit-study row is missing; it no longer skips the check.
 
 ---
 
