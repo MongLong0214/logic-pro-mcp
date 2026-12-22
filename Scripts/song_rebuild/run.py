@@ -7,6 +7,7 @@ C=Path(os.environ['LPM_COORD_DIR'])
 HEAVY=os.environ.get('LPM_HEAVY','').split()
 env=dict(os.environ,PYTHONPATH=f"{V}:{P}:{V}/Scripts",LPM_LOGIC_LANE='lane-1749',
          LOGIC_LOCK=str(C/'logic.lock'),LPM_LIVE_LOCK=str(C/'lpm-live.lock'),LPM_LOGIC_RUN=str(C/'logic-run.sh'),HEAVY_MAX_GB='8',LPM_OWNER_AWAY=os.environ.get('LPM_OWNER_AWAY','1'),OPENBLAS_NUM_THREADS='1')
+sys.path[:0]=env['PYTHONPATH'].split(':')  # this process imports the same modules as its children, whatever the caller's environment
 song,out=Path(sys.argv[1]).resolve(),Path(sys.argv[2]).resolve();out.mkdir(parents=True,exist_ok=True);env['PIPE_MIDI']=str(out/'MIDI')
 if len(sys.argv)>3:  # as-is MIDI input (e.g. note-fit output): imported unchanged, no refine/regularize/expression rewrite
     import shutil
