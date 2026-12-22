@@ -522,6 +522,11 @@ struct NavigateDispatcher: OperationTraceDispatching {
         extras["verification_source"] = "logic://markers"
         extras["marker_count_before"] = beforeMarkers.count
         extras["marker_count_after"] = afterMarkers.count
+        // Both lists were read here, so whether a marker was made is known now, whatever the channel
+        // could tell.
+        extras["marker_may_exist"] = afterMarkers.count > beforeMarkers.count
+        extras["hint"] = nil
+        extras["safe_to_retry"] = nil
         if let requestedName {
             extras["requested_name"] = requestedName
         }
