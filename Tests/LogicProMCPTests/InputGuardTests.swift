@@ -69,7 +69,7 @@ struct InputGuardTests {
 
     // MARK: - What is on top
 
-    @Test func theTopmostWindowAtThePointDecides() {
+    @Test func theTopmostWindowAtThePointDecides() throws {
         let logic = FakeScreen.window(FakeScreen.logic)
         #expect(refusal([logic]) == nil)
         #expect(refusal([FakeScreen.window(FakeScreen.logic, layer: 101), logic]) == nil, "Logic's own popover")
@@ -78,7 +78,8 @@ struct InputGuardTests {
         #expect(refusal([FakeScreen.window(1), logic]) == nil, "our own window")
         #expect(refusal([FakeScreen.window(5, layer: Int(CGWindowLevelForKey(.cursorWindow))), logic]) == nil, "the pointer")
         for layer in [0, 3, 8, 25] {
-            #expect(refusal([FakeScreen.window(FakeScreen.other, layer: layer), logic])?.contains("App200") == true)
+            let cause = try #require(refusal([FakeScreen.window(FakeScreen.other, layer: layer), logic]))
+            #expect(cause.contains("App200"))
         }
     }
 
@@ -143,7 +144,7 @@ struct InputGuardTests {
             AXMouseHelper.pressReturn(runtime: mouse)
         }
         #expect(screen.events == sent)
-        #expect((log.seen.cause != nil) == (count != 99))
+        if count == 99 { #expect(log.seen.cause == nil) } else { #expect(log.seen.cause != nil) }
     }
 
     @Test func aPreparedClickReleasesOnlyWhatItPressed() throws {
@@ -198,7 +199,8 @@ struct InputGuardTests {
         let claimed = HonestContract.encodeStateB(reason: .readbackUnavailable, extras: ["sent": true])
         let nothing = try body(claimed, .init(sent: 0, cause: "covered"))
         #expect(nothing.json["state"] as? String == "C")
-        #expect((nothing.json["hint"] as? String)?.contains("covered") == true)
+        let hint = try #require(nothing.json["hint"] as? String)
+        #expect(hint.contains("covered"))
         #expect(nothing.isError)
 
         let failed = HonestContract.encodeStateC(error: .axWriteFailed, hint: "typing stopped")
@@ -297,7 +299,7 @@ struct InputGuardTests {
         log "PRESSED"
         """
         let run = try keysTyped(by: source, questionAfter: keys)
-        #expect(run.wentOn == (keys == 3))
+        if keys == 3 { #expect(run.wentOn) } else { #expect(!run.wentOn) }
         #expect(run.typed == Array(["/", "return", "53"].prefix(keys)))
         if keys == 3 { #expect(run.cut == nil) } else {
             let cut = try #require(run.cut)
@@ -363,15 +365,15 @@ struct InputGuardTests {
         #expect(keys > 20)
     }
 
-    @Test func aScriptThatTypesStartsOnlyWhenLogicHasTheKeyboard() {
+    @Test func aScriptThatTypesStartsOnlyWhenLogicHasTheKeyboard() throws {
         let screen = FakeScreen(covered: true)
         let refused = ScriptedKeys.refusalBeforeStart("key code 53", guarded: screen.asking, activate: { true }, sleepMicros: { _ in })
         #expect(refused == "a question is open")
         let free = ScriptedKeys.refusalBeforeStart("key code 53", guarded: FakeScreen().asking, activate: { false }, sleepMicros: { _ in })
         #expect(free == nil)
-        let hidden = ScriptedKeys.refusalBeforeStart(
-            "if ready then key code 53", guarded: FakeScreen().asking, activate: { true }, sleepMicros: { _ in })
-        #expect(hidden?.contains("key code 53") == true)
+        let hidden = try #require(ScriptedKeys.refusalBeforeStart(
+            "if ready then key code 53", guarded: FakeScreen().asking, activate: { true }, sleepMicros: { _ in }))
+        #expect(hidden.contains("key code 53"))
     }
 }
 
