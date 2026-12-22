@@ -52,21 +52,12 @@ actor MIDIKeyCommandsChannel: KeyCmdCCChannel, OperationReadinessProviding {
         "track.create_audio":           20,
         "track.create_instrument":      21,
         "track.create_external_midi":   22,
-        "track.duplicate":              23,
-        "track.delete":                 24,
         "track.create_stack":           25,
 
         // Editing (CC 30-37)
-        "edit.undo":                    30,
-        "edit.redo":                    31,
-        "edit.cut":                     32,
-        "edit.copy":                    33,
-        "edit.paste":                   34,
-        "edit.select_all":              35,
         "edit.bounce_in_place":         37,
 
         // Piano roll / MIDI editing (CC 43-44). CC 40 cannot carry a quantize grid.
-        "edit.join":                    43,
         "edit.toggle_step_input":       44,
 
         // View toggles (CC 50-58)
@@ -99,8 +90,6 @@ actor MIDIKeyCommandsChannel: KeyCmdCCChannel, OperationReadinessProviding {
         "note.down_octave":            93,
 
         // Additional mappings (CC 94-99) — router-keycmd gap fill
-        "edit.delete":                  94,
-        "edit.split":                   95,
         "edit.normalize":               96,
         "edit.duplicate":               97,
         "transport.toggle_metronome":   98,
@@ -814,7 +803,7 @@ actor MIDIKeyCommandsChannel: KeyCmdCCChannel, OperationReadinessProviding {
     static let manualValidationDetailSuffix =
         "Mapped Logic key-command unattended execution unavailable: bindings have no programmatic setup or outcome readback. " +
         "Effectively keycmd-only (no working non-keycmd fallback on Logic 12.2): " +
-        "edit.delete, edit.normalize, " +
+        "edit.normalize, " +
         "nav.goto_marker, transport.capture_recording, view.toggle_inspector, view.toggle_step_editor. " +
         "Other preset ops have an AX/MCU/AppleScript/CGEvent fallback and do not use this unverified path. " +
         "Orphans (in mappingTable + routingTable but no MCP tool exposes a call path): " +

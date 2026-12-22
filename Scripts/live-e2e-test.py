@@ -1644,7 +1644,7 @@ def main():
             isinstance(set_tempo_128_json, dict)
             and set_tempo_128_json.get("success") is False
             and set_tempo_128_json.get("error") == "readback_mismatch"
-            and set_tempo_128_json.get("via") == "slider-value-nudge"
+            and set_tempo_128_json.get("via") == "slider-increment"
             and approx_equal(set_tempo_128_json.get("requested"), 128.0)
             and isinstance(set_tempo_128_json.get("observed"), (int, float))
         ),
@@ -2821,9 +2821,9 @@ def main():
     T("mixer.set_volume dispatches (MCU-only channel)", r,
       lambda _: len(tool_text(r)) > 0 and ("MCU" in tool_text(r) or "mixer" in tool_text(r) or not is_error(r)))
 
-    # edit.undo: MIDIKeyCommands primary, CGEvent fallback
+    # edit.undo: one press of Logic's Edit menu item
     r = call_tool(client, "logic_edit", "undo")
-    T("edit.undo routes through fallback chain", r, lambda _: len(tool_text(r)) > 0)
+    T("edit.undo answers", r, lambda _: len(tool_text(r)) > 0)
 
     # transport.play: MCU, CoreMIDI, CGEvent chain
     r = call_tool(client, "logic_transport", "play")

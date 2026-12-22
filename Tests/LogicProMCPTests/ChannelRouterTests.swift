@@ -15,19 +15,23 @@ actor MockChannel: Channel {
     /// Needed because router evidence rides on a HonestContract ENVELOPE, and the default mock
     /// answer is not one.
     let successEnvelope: String?
+    /// Answers for single operations, ahead of `successEnvelope`.
+    let successByOperation: [String: String]
 
     init(
         id: ChannelID,
         available: Bool = true,
         healthOverride: ChannelHealth? = nil,
         failWith: String? = nil,
-        successEnvelope: String? = nil
+        successEnvelope: String? = nil,
+        successByOperation: [String: String] = [:]
     ) {
         self.id = id
         self.isAvailable = available
         self.healthOverride = healthOverride
         self.failWith = failWith
         self.successEnvelope = successEnvelope
+        self.successByOperation = successByOperation
     }
 
     func start() async throws {}
@@ -36,7 +40,7 @@ actor MockChannel: Channel {
     func execute(operation: String, params: [String: String]) async -> ChannelResult {
         executedOps.append((operation, params))
         if let failWith { return .error(failWith) }
-        return .success(successEnvelope ?? "Mock: \(operation)")
+        return .success(successByOperation[operation] ?? successEnvelope ?? "Mock: \(operation)")
     }
 
     func healthCheck() async -> ChannelHealth {
@@ -313,7 +317,7 @@ private func waitUntil(
     let keyCmd = MockChannel(id: .midiKeyCommands)
     await router.register(keyCmd)
 
-    let result = await router.route(operation: "edit.undo")
+    let result = await router.route(operation: "edit.bounce_in_place")
     #expect(result.isSuccess)
 
     let ops = await keyCmd.executedOps
@@ -327,7 +331,7 @@ private func waitUntil(
     await router.register(keyCmd)
     await router.register(cgEvent)
 
-    let result = await router.route(operation: "edit.undo")
+    let result = await router.route(operation: "edit.bounce_in_place")
     #expect(result.isSuccess)
 
     let keyCmdOps = await keyCmd.executedOps
@@ -630,7 +634,7 @@ private func decodeRouterJSON(_ text: String) -> [String: Any] {
     await router.register(keyCmd)
     await router.register(cgEvent)
 
-    let result = await router.route(operation: "edit.undo")
+    let result = await router.route(operation: "edit.bounce_in_place")
     #expect(result.isSuccess)
 
     let keyCmdOps = await keyCmd.executedOps

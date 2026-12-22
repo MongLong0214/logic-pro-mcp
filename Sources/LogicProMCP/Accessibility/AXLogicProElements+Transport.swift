@@ -882,6 +882,52 @@ extension AXLogicProElements {
         return candidates.count == 1 ? candidates[0] : nil
     }
 
+    /// Shows the Tempo tab of the main window's List Editors pane and returns what puts the pane back
+    /// as it was; nil when it could not be shown. The Tempo tab answers its press as failed although
+    /// it took (Logic 13.0, 2026-12-22). The menu command is not used: it opens a window of its own,
+    /// which then is the main window (2026-12-23).
+    static func showTempoTab(runtime: Runtime = .production) -> (() -> Void)? {
+        guard let window = mainWindow(runtime: runtime), let bar = getControlBar(runtime: runtime) else { return nil }
+        let buttons = controlBarCheckboxes(in: bar, runtime: runtime).filter {
+            AXHelpers.getIdentifier($0, runtime: runtime.ax) == "controlBar/listEditorsButton"
+        }
+        guard buttons.count == 1 else { return nil }
+        let button = buttons[0]
+        func on(_ element: AXUIElement) -> Bool? {
+            (AXHelpers.getValue(element, runtime: runtime.ax) as? NSNumber)?.boolValue
+        }
+        /// One press at most, judged by the state: Logic answers some presses as failed although they took.
+        func reach(_ element: AXUIElement, _ desired: Bool) -> Bool {
+            guard let now = on(element) else { return false }
+            if now == desired { return true }
+            _ = AXHelpers.performAction(element, kAXPressAction, runtime: runtime.ax)
+            return ReadbackPoll.until(bound: 600_000, confirm: false) { on(element) == desired }
+        }
+        func tabs() -> [AXUIElement] {
+            AXHelpers.findAllDescendants(of: window, role: kAXRadioButtonRole as String, maxDepth: 5, runtime: runtime.ax)
+                .first { AXLocalePolicy.elementMatches($0, AXLocalePolicy.eventListTab, runtime: runtime.ax) }
+                .flatMap { AXHelpers.getAttribute($0, kAXParentAttribute, runtime: runtime.ax) as AXUIElement? }
+                .map { AXHelpers.getChildren($0, runtime: runtime.ax) } ?? []
+        }
+        guard let shown = on(button) else { return nil }
+        guard reach(button, true) else { return nil }
+        var row: [AXUIElement] = []
+        _ = ReadbackPoll.until(bound: 1_000_000, step: 20_000, confirm: false) { row = tabs(); return !row.isEmpty }
+        let before = row.first { on($0) == true }
+        let restore = {
+            if let before { _ = reach(before, true) }
+            _ = reach(button, shown)
+        }
+        // Logic names this tab in every language as it names the tempo slider.
+        guard let tab = row.first(where: {
+            AXLocalePolicy.elementMatches($0, AXLocalePolicy.tempoSliderContainsLabel, runtime: runtime.ax)
+        }), reach(tab, true) else {
+            restore()
+            return nil
+        }
+        return restore
+    }
+
     /// The identifier Logic 13 gives the control bar's Stop button. It is not localized, and it
     /// is the only handle on that button that does not depend on its description, which changes
     /// with the transport (`정지   0` while playing, `처음으로 이동   ↩` when stopped).

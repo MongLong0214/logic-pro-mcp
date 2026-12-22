@@ -28,28 +28,10 @@
         <string>New Software Instrument Track</string>
         <key>CC22_CH16</key>
         <string>New External MIDI Track</string>
-        <key>CC23_CH16</key>
-        <string>Duplicate Track</string>
-        <key>CC24_CH16</key>
-        <string>Delete Track</string>
         <key>CC25_CH16</key>
         <string>Create Track Stack</string>
 
-        <!-- Editing (CC 30-37) -->
-        <key>CC30_CH16</key>
-        <string>Undo</string>
-        <key>CC31_CH16</key>
-        <string>Redo</string>
-        <key>CC32_CH16</key>
-        <string>Cut</string>
-        <key>CC33_CH16</key>
-        <string>Copy</string>
-        <key>CC34_CH16</key>
-        <string>Paste</string>
-        <key>CC35_CH16</key>
-        <string>Select All</string>
-        <key>CC36_CH16</key>
-        <string>Split Regions/Events at Playhead</string>
+        <!-- Editing (CC 37) -->
         <key>CC37_CH16</key>
         <string>Bounce Regions in Place</string>
 
@@ -60,8 +42,6 @@
         <string>Force Legato</string>
         <key>CC42_CH16</key>
         <string>Remove Overlaps</string>
-        <key>CC43_CH16</key>
-        <string>Join</string>
         <key>CC44_CH16</key>
         <string>Toggle Step Input Keyboard</string>
 

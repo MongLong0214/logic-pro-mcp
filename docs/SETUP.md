@@ -168,14 +168,13 @@ Only the digest is stored for the preset. A saved record never enables routing.
 
 The following mapped keycmd-only/channel-only paths therefore report `unattended_unavailable`:
 
-- `edit.delete`
 - `edit.normalize`
 - `nav.goto_marker`
 - `transport.capture_recording`
 - `view.toggle_inspector`
 - `view.toggle_step_editor`
 
-`edit.delete`, `view.toggle_inspector` and `view.toggle_step_editor` are here because Apple's U.S.
+`view.toggle_inspector` and `view.toggle_step_editor` are here because Apple's U.S.
 key-command preset binds no key to their functions, so the CGEvent fallback does not guess one.
 `edit.quantize` instead uses the Region inspector's Accessibility grid pop-up. Show the inspector
 and select the intended regions. Q and MIDI Learn are not fallbacks: they apply Logic's current

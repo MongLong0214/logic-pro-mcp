@@ -11,15 +11,15 @@ struct EditDispatcher: OperationTraceDispatching {
     }
 
     private static let routedCommands: [String: EditRoute] = [
-        "undo": .regular("edit.undo"),
-        "redo": .regular("edit.redo"),
-        "cut": .regular("edit.cut"),
-        "copy": .regular("edit.copy"),
-        "paste": .regular("edit.paste"),
-        "delete": .regular("edit.delete"),
+        "undo": .unverifiedIsError("edit.undo"),
+        "redo": .unverifiedIsError("edit.redo"),
+        "cut": .unverifiedIsError("edit.cut"),
+        "copy": .unverifiedIsError("edit.copy"),
+        "paste": .unverifiedIsError("edit.paste"),
+        "delete": .unverifiedIsError("edit.delete"),
         "select_all": .unverifiedIsError("edit.select_all"),
-        "split": .regular("edit.split"),
-        "join": .regular("edit.join"),
+        "split": .unverifiedIsError("edit.split"),
+        "join": .unverifiedIsError("edit.join"),
         "bounce_in_place": .regular("edit.bounce_in_place"),
         "normalize": .regular("edit.normalize"),
         "toggle_step_input": .regular("edit.toggle_step_input"),

@@ -1025,18 +1025,18 @@ struct TempoMapAXTests {
         let lowerOutcome = TempoMapAX.setExistingTempo(
             at: 0, to: 5, in: lower.window, localeIdentifier: "ko-KR", clock: lower.clock(), runtime: lower.runtime()
         )
-        let upper = TempoListFixture(tempo: 998)
+        let upper = TempoListFixture(tempo: 989)
         let upperOutcome = TempoMapAX.setExistingTempo(
-            at: 0, to: 999, in: upper.window, localeIdentifier: "ko-KR", clock: upper.clock(), runtime: upper.runtime()
+            at: 0, to: 990, in: upper.window, localeIdentifier: "ko-KR", clock: upper.clock(), runtime: upper.runtime()
         )
 
         #expect(lowerOutcome == .converged(initial: 6, observed: 5, writes: 1))
-        #expect(upperOutcome == .converged(initial: 998, observed: 999, writes: 1))
+        #expect(upperOutcome == .converged(initial: 989, observed: 990, writes: 1))
     }
 
     @Test("out-of-range, fractional, and extreme targets refuse before any AX write")
     func unsupportedTargetsRefuse() throws {
-        for target in [4.0, 1_000.0, 120.5, Double(Int.max)] {
+        for target in [4.0, 991.0, 120.5, Double(Int.max)] {
             let fixture = TempoListFixture(tempo: 120)
             let outcome = TempoMapAX.setExistingTempo(
                 at: 0,
@@ -1062,7 +1062,7 @@ struct TempoMapAXTests {
         let fixture = TempoListFixture(tempo: 5)
         let outcome = TempoMapAX.setExistingTempo(
             at: 0,
-            to: 999,
+            to: 990,
             in: fixture.window,
             localeIdentifier: "ko-KR",
             convergenceDeadlineOverride: 600,
@@ -1070,7 +1070,7 @@ struct TempoMapAXTests {
         )
         let refusedOutcome = try #require(refusal(from: outcome))
 
-        #expect(refusedOutcome.failure == .attemptBudgetExhausted(observed: 69, target: 999, budget: 64))
+        #expect(refusedOutcome.failure == .attemptBudgetExhausted(observed: 69, target: 990, budget: 64))
         #expect(refusedOutcome.forward == .init(attempts: 64, acceptedWrites: 64, finalObserved: 69))
         #expect(refusedOutcome.rollback == .restored(writes: 64, finalObserved: 5))
         #expect(fixture.currentTempo == 5)
@@ -1083,7 +1083,7 @@ struct TempoMapAXTests {
         let fixture = TempoListFixture(tempo: 5)
         let outcome = TempoMapAX.setExistingTempo(
             at: 0,
-            to: 999,
+            to: 990,
             in: fixture.window,
             localeIdentifier: "ko-KR",
             convergenceDeadlineOverride: -1,

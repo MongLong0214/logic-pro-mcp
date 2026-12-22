@@ -30,7 +30,9 @@ def host_ready():
         since=current
 host_ready()
 attempt=str(time.time_ns())
-root=private_dir(origin.parent/attempt)
+# FX attempts always live in Host/arrangement, where one_session, run.py and the scorer look; the front's own take is in
+# Host/balanced when a fader pass ran (origin).
+root=private_dir(private_dir(folder/'Host'/'arrangement')/attempt)
 print('attempt',root,flush=True)
 
 def work(s,folder,kind,score,path,hashes):
@@ -113,7 +115,7 @@ def work(s,folder,kind,score,path,hashes):
                 print('eq',line.role,write,'master',gv[1],'shelf',hv[1],fv[1],flush=True)
                 s.log('eq',dict(role=line.role,write=write,master=gv[1],shelf=hv[1],hz=fv[1]))
             finally:
-                s.press(s.el(w,'CloseButton'),w)
+                s.press(s.el(w,'CloseButton'),w,closes=True)
                 logic.wait(lambda:s.done(w),'EQ closed')
 
         import re
@@ -267,7 +269,7 @@ def work(s,folder,kind,score,path,hashes):
                 for label,target,tol in params(sl):
                     drive(v,sl[label],target,tol,line.role+' '+name+' '+label)
             finally:
-                s.press(s.el(v,'CloseButton'),v)
+                s.press(s.el(v,'CloseButton'),v,closes=True)
                 logic.wait(lambda:s.done(v),'closed')
         def sampler_release(line,sec):
             """Set the instrument Sampler's amp-envelope Release (seconds) in its Controls view, with readback."""
@@ -306,7 +308,7 @@ def work(s,folder,kind,score,path,hashes):
                 print('release',line.role,keys[0],s.v(sl[keys[0]],'ValueDescription'),flush=True)
                 s.log('release',dict(role=line.role,control=keys[0],value=s.v(sl[keys[0]],'ValueDescription')))
             finally:
-                s.press(s.el(v,'CloseButton'),v)
+                s.press(s.el(v,'CloseButton'),v,closes=True)
                 logic.wait(lambda:s.done(v),'closed')
         def reverb_params(wet):
             def f(sl):
@@ -337,7 +339,7 @@ def work(s,folder,kind,score,path,hashes):
                     if name=='ChromaVerb':out[key]['Room Type']=roomtype(v)
                     if name=='Gain':out[key].update({kk:s.v(e,'Value') for kk,e in checks(v).items()})
                 finally:
-                    s.press(s.el(v,'CloseButton'),v)
+                    s.press(s.el(v,'CloseButton'),v,closes=True)
                     logic.wait(lambda:s.done(v),'closed')
             print('readback',line.role,names,{n:{x:y for x,y in d.items() if x in ('Wet','Dry','Decay Time','Threshold','Room Type','Output Level','Gain','Release') or 'Phase' in x or 'elease' in x} for n,d in out.items()},flush=True)
             s.log('fx readback',dict(role=line.role,plugs=names,values=out))
@@ -402,21 +404,31 @@ def work(s,folder,kind,score,path,hashes):
         r=dict(readback=rb,failures=[],package=after,tracks={l.role:digest(root/(l.name+'.wav')) for l in score.lines})
         schedule.audit_mix(root,score.lines,r,headroom=not M)
         if M:
+            # The Limiter goes on a separate copy so s.package keeps the state the parts were bounced in (LB-18 leak:
+            # a saved master Limiter made a re-open differ from the part bounces).
+            master_pkg=root/'Mix Master.logicx'
+            orig=s.package   # save_as re-points s.path/s.package at the copy
+            import package_files
+            orig_files=package_files.files(orig)   # Save As moves the save preview out of orig (LB-29)
+            s.save_as(master_pkg)
             insert(type('Master',(),dict(region=None,role='master'))(),'Limiter',lim_params(M['ceil'],M['gain']),where=master_strip)
             s.menu('파일','저장');time.sleep(3)
             s.bounce('Mix Master')
-            r.update(master=dict(ceil=M['ceil'],gain=M['gain']),package=proof.package(s.package,score,hashes))
+            r.update(master=dict(ceil=M['ceil'],gain=M['gain'],package=proof.package(master_pkg,score,hashes)))
+            left=proof.package(orig,score,hashes)
+            ensure(package_files.files(orig)==orig_files and all(left[k]==after[k] for k in ('projectData','mediaDigest','samples')),'changed project')
         s.restore_output()
         s.close()
         print(r,flush=True)
         (root/'fx.json').write_text(json.dumps(r))
     finally:
         try:
-            if s.own and s.in_project() and s.doc(s.own)==s.package:
+            mine=(s.package,root/'Mix Master.logicx')
+            if s.own and s.in_project() and s.doc(s.own) in mine:
                 try:
                     s.restore_output()
                 finally:
-                    if s.in_project() and s.doc(s.own)==s.package:
+                    if s.in_project() and s.doc(s.own) in mine:
                         s.close()
             if not s.own and not s.windows():
                 s.revert_policy()

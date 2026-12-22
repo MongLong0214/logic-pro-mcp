@@ -48,13 +48,13 @@ private actor StateBSelectMockChannel: Channel {
 
 @Test func testDeleteRefusesOnUnverifiedSelection() async {
     // Arrange: the only channel registered for `track.select` returns
-    // State B (verified:false). The keyCmd channel handles `track.delete`,
+    // State B (verified:false). The ax channel handles `track.delete`,
     // and we'll assert that it never gets called.
     let router = ChannelRouter()
     let mcu = StateBSelectMockChannel(id: .mcu)
-    let keyCmd = MockChannel(id: .midiKeyCommands)
+    let ax = MockChannel(id: .accessibility)
     await router.register(mcu)
-    await router.register(keyCmd)
+    await router.register(ax)
 
     // Act
     let result = await TrackDispatcher.handle(
@@ -78,10 +78,10 @@ private actor StateBSelectMockChannel: Channel {
     )
 
     let mcuOps = await mcu.executedOps
-    let keyCmdOps = await keyCmd.executedOps
+    let axOps = await ax.executedOps
     #expect(mcuOps.count == 1, "track.select should have been routed exactly once")
     #expect(mcuOps[0].0 == "track.select")
-    #expect(keyCmdOps.isEmpty, "track.delete must NOT be routed after State B select")
+    #expect(axOps.isEmpty, "track.delete must NOT be routed after State B select")
 }
 
 @Test func testDeleteProceedsOnVerifiedSelection() async {
@@ -90,9 +90,9 @@ private actor StateBSelectMockChannel: Channel {
     // DispatcherTests.swift (same target).
     let router = ChannelRouter()
     let mcu = VerifiedSelectMockChannel(id: .mcu)
-    let keyCmd = MockChannel(id: .midiKeyCommands)
+    let ax = MockChannel(id: .accessibility)
     await router.register(mcu)
-    await router.register(keyCmd)
+    await router.register(ax)
 
     let result = await TrackDispatcher.handle(
         command: "delete",
@@ -105,12 +105,12 @@ private actor StateBSelectMockChannel: Channel {
     #expect(!(result.isError!), "delete must succeed on State A select")
 
     let mcuOps = await mcu.executedOps
-    let keyCmdOps = await keyCmd.executedOps
+    let axOps = await ax.executedOps
     #expect(mcuOps.count == 1)
     #expect(mcuOps[0].0 == "track.select")
     #expect(mcuOps[0].1 == ["index": "3"])
-    #expect(keyCmdOps.count == 1)
-    #expect(keyCmdOps[0].0 == "track.delete")
+    #expect(axOps.count == 1)
+    #expect(axOps[0].0 == "track.delete")
 }
 
 // RB-1.c (2026-05-08 enterprise review): `track.duplicate` mirrors
@@ -122,9 +122,9 @@ private actor StateBSelectMockChannel: Channel {
 @Test func testDuplicateRefusesOnUnverifiedSelection() async {
     let router = ChannelRouter()
     let mcu = StateBSelectMockChannel(id: .mcu)
-    let keyCmd = MockChannel(id: .midiKeyCommands)
+    let ax = MockChannel(id: .accessibility)
     await router.register(mcu)
-    await router.register(keyCmd)
+    await router.register(ax)
 
     let result = await TrackDispatcher.handle(
         command: "duplicate",
@@ -146,19 +146,19 @@ private actor StateBSelectMockChannel: Channel {
     )
 
     let mcuOps = await mcu.executedOps
-    let keyCmdOps = await keyCmd.executedOps
+    let axOps = await ax.executedOps
     #expect(mcuOps.count == 1, "track.select should have been routed exactly once")
     #expect(mcuOps[0].0 == "track.select")
-    #expect(keyCmdOps.isEmpty, "track.duplicate must NOT be routed after State B select")
+    #expect(axOps.isEmpty, "track.duplicate must NOT be routed after State B select")
 }
 
 @Test func testDuplicateProceedsOnVerifiedSelection() async {
     // Companion to the State B refusal test for duplicate.
     let router = ChannelRouter()
     let mcu = VerifiedSelectMockChannel(id: .mcu)
-    let keyCmd = MockChannel(id: .midiKeyCommands)
+    let ax = MockChannel(id: .accessibility)
     await router.register(mcu)
-    await router.register(keyCmd)
+    await router.register(ax)
 
     let result = await TrackDispatcher.handle(
         command: "duplicate",
@@ -171,12 +171,12 @@ private actor StateBSelectMockChannel: Channel {
     #expect(!(result.isError!), "duplicate must succeed on State A select")
 
     let mcuOps = await mcu.executedOps
-    let keyCmdOps = await keyCmd.executedOps
+    let axOps = await ax.executedOps
     #expect(mcuOps.count == 1)
     #expect(mcuOps[0].0 == "track.select")
     #expect(mcuOps[0].1 == ["index": "4"])
-    #expect(keyCmdOps.count == 1)
-    #expect(keyCmdOps[0].0 == "track.duplicate")
+    #expect(axOps.count == 1)
+    #expect(axOps[0].0 == "track.duplicate")
 }
 
 @Test func testDeleteRefusalIncludesSelectResponseDetail() async {
@@ -185,9 +185,9 @@ private actor StateBSelectMockChannel: Channel {
     // branch fired (retry_exhausted vs readback_mismatch vs ...).
     let router = ChannelRouter()
     let mcu = StateBSelectMockChannel(id: .mcu)
-    let keyCmd = MockChannel(id: .midiKeyCommands)
+    let ax = MockChannel(id: .accessibility)
     await router.register(mcu)
-    await router.register(keyCmd)
+    await router.register(ax)
 
     let result = await TrackDispatcher.handle(
         command: "delete",
@@ -210,7 +210,7 @@ private actor StateBSelectMockChannel: Channel {
     for command in ["delete", "duplicate"] {
         let router = ChannelRouter()
         let selection = StateBSelectMockChannel(id: .mcu)
-        let mutation = MockChannel(id: .midiKeyCommands)
+        let mutation = MockChannel(id: .accessibility)
         await router.register(selection)
         await router.register(mutation)
 

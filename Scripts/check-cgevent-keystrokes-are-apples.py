@@ -139,14 +139,6 @@ JOIN = {
     "transport.toggle_cycle": ("global-commands", "Toggle Cycle Mode"),
     "transport.toggle_metronome": ("global-commands", "Toggle Metronome Click"),
     "transport.goto_position": ("global-commands", "Go to Position"),
-    "edit.undo": ("various-windows", "Undo"),
-    "edit.redo": ("various-windows", "Redo"),
-    "edit.cut": ("various-windows", "Cut"),
-    "edit.copy": ("various-windows", "Copy"),
-    "edit.paste": ("various-windows", "Paste"),
-    "edit.select_all": ("various-windows", "Select All"),
-    "edit.split": ("main-window-tracks-and-various-editors", "Split Regions/Events at Playhead Position"),
-    "edit.join": ("main-window-tracks-and-various-editors", "Join Regions/Notes"),
     # The op acts on the selection; `Bounce Tracks in Place | Control-Command-B` is the track form.
     "edit.bounce_in_place": ("main-window-tracks", "Bounce Regions/Cells in Place"),
     "view.toggle_mixer": ("global-commands", "Show/Hide Mixer"),
@@ -155,8 +147,6 @@ JOIN = {
     "view.toggle_score_editor": ("global-commands", "Show/Hide Score Editor"),
     "track.create_audio": ("main-window-tracks-and-various-editors", "New Audio Track"),
     "track.create_instrument": ("main-window-tracks-and-various-editors", "New Software Instrument Track"),
-    "track.duplicate": ("main-window-tracks-and-various-editors", "New Track with Duplicate Settings"),
-    "track.delete": ("main-window-tracks-and-various-editors", "Delete Track"),
     "nav.zoom_to_fit": ("various-windows", "Toggle Zoom to Fit Selection or All Contents"),
     "automation.toggle_view": ("main-window-tracks-and-various-editors", "Show/Hide Automation"),
 }

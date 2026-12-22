@@ -89,11 +89,9 @@ private let plainLetterOps = [
 ]
 
 /// Letter keys with Command, Control or Option: the IME does not turn these into its own
-/// character (measured: Control-B, Option-Command-W and Command-Z ran under 2-Set Korean).
+/// character (measured: Control-B and Option-Command-W ran under 2-Set Korean).
 private let modifiedLetterOps = [
-    "edit.undo", "edit.redo", "edit.cut", "edit.copy", "edit.paste", "edit.select_all",
-    "edit.split", "edit.join", "edit.bounce_in_place",
-    "track.create_audio", "track.create_instrument", "track.duplicate",
+    "edit.bounce_in_place", "track.create_audio", "track.create_instrument",
 ]
 
 /// Plain keys that are not letters (keypad, Comma, Period): measured to run under 2-Set Korean.

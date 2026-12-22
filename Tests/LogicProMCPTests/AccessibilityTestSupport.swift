@@ -92,6 +92,13 @@ final class FakeAXRuntimeBuilder: @unchecked Sendable {
         }
     }
 
+    /// The roles Logic's menu bar has: bar, bar item, and items below it.
+    func setMenuRoles(bar: AXUIElement, menu: AXUIElement, items: [AXUIElement]) {
+        setAttribute(bar, kAXRoleAttribute as String, kAXMenuBarRole as String)
+        setAttribute(menu, kAXRoleAttribute as String, kAXMenuBarItemRole as String)
+        for item in items { setAttribute(item, kAXRoleAttribute as String, kAXMenuItemRole as String) }
+    }
+
     func setActionNames(_ element: AXUIElement, _ value: [String]) {
         actionNames[key(for: element)] = value
     }

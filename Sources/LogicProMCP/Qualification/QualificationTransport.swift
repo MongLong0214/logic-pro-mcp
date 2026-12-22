@@ -3205,7 +3205,7 @@ struct QualificationTransport: Sendable {
                 params: ["target_ref": targetRef, field: value],
                 phase: "phase_b.compensate", timeout: spec.deadline.seconds + 5)
             if Self.mutationSaysItFailed(answer.text) {
-                return "REFUSED, \(field) may still be moved: " + answer.text.prefix(200)
+                return "REFUSED, \(field) may still be moved: " + answer.text
             }
             // RE-READ. "sent" is not "landed": State B is accepted-but-unverified and is not State
             // C, so without this a compensating write the server took but that moved nothing read
@@ -3306,7 +3306,7 @@ struct QualificationTransport: Sendable {
                 // is authoritative that nothing moved.
                 if writeAttemptedIsExplicitlyFalse(mutation.text) { writeMayHaveLanded = false }
                 throw failing("phase_b.mutation: \(spec.id.rawValue) refused the real request: "
-                    + mutation.text.prefix(220))
+                    + mutation.text)
             }
             let after = try observedTrackValue(
                 session, id: readStep(), trackIndex: trackIndex, field: readbackField,
@@ -3327,7 +3327,7 @@ struct QualificationTransport: Sendable {
                 phase: "phase_b.restore", timeout: spec.deadline.seconds + 5)
             guard !Self.mutationSaysItFailed(restore.text) else {
                 throw failing("phase_b.restore: \(spec.id.rawValue) refused the restore: "
-                    + restore.text.prefix(220))
+                    + restore.text)
             }
             let restored = try observedTrackValue(
                 session, id: readStep(), trackIndex: trackIndex, field: readbackField,
@@ -3339,7 +3339,7 @@ struct QualificationTransport: Sendable {
             guard restored.value == pre.value else {
                 throw failing("phase_b.restore_readback: \(readbackField) not restored — observed "
                     + "\(restored.value), expected \(pre.value); the restore answered: "
-                    + restore.text.prefix(300))
+                    + restore.text)
             }
             return (
                 QualificationMutationRestoreRecord(
@@ -3667,7 +3667,7 @@ struct QualificationTransport: Sendable {
                 guard !Self.mutationSaysItFailed(precondition.text) else {
                     throw QualificationTransportError.protocolViolation(
                         "phase_b.precondition: \(spec.id.rawValue) refused the staging request: "
-                            + precondition.text.prefix(220))
+                            + precondition.text)
                 }
                 let staged = try observedTransportMotion(
                     session, nextID: &nextID, phase: "phase_b.precondition_readback")
@@ -3684,7 +3684,7 @@ struct QualificationTransport: Sendable {
             guard !Self.mutationSaysItFailed(mutation.text) else {
                 throw QualificationTransportError.protocolViolation(
                     "phase_b.mutation: \(spec.id.rawValue) refused the real request: "
-                        + mutation.text.prefix(220))
+                        + mutation.text)
             }
             let after = try observedTransportMotion(session, nextID: &nextID, phase: "phase_b.readback")
             guard after.motion == expected else {
@@ -3700,7 +3700,7 @@ struct QualificationTransport: Sendable {
                 guard !Self.mutationSaysItFailed(stage.text) else {
                     throw QualificationTransportError.protocolViolation(
                         "phase_b.restore_precondition: \(spec.id.rawValue) refused the moving stage: "
-                            + stage.text.prefix(220))
+                            + stage.text)
                 }
                 let staged = try observedTransportMotion(
                     session, nextID: &nextID, phase: "phase_b.restore_precondition_readback")
@@ -3717,7 +3717,7 @@ struct QualificationTransport: Sendable {
             guard !Self.mutationSaysItFailed(restore.text) else {
                 throw QualificationTransportError.protocolViolation(
                     "phase_b.restore: \(spec.id.rawValue) refused the restore: "
-                        + restore.text.prefix(220))
+                        + restore.text)
             }
             let restored = try observedTransportMotion(
                 session, nextID: &nextID, phase: "phase_b.restore_readback")
@@ -3911,7 +3911,7 @@ struct QualificationTransport: Sendable {
         guard !Self.mutationSaysItFailed(mutation.text) else {
             throw QualificationTransportError.protocolViolation(
                 "phase_b.mutation: \(spec.id.rawValue) refused the real request: "
-                    + mutation.text.prefix(220))
+                    + mutation.text)
         }
         let gained = try observedTrackFlag(
             session, id: nextID, trackIndex: target, field: "isSelected",
@@ -4169,7 +4169,7 @@ struct QualificationTransport: Sendable {
         guard !Self.mutationSaysItFailed(mutation.text) else {
             throw QualificationTransportError.protocolViolation(
                 "phase_b.mutation: \(spec.id.rawValue) refused the real request: "
-                    + mutation.text.prefix(220))
+                    + mutation.text)
         }
         var needsRestore = true
         defer {
@@ -4193,7 +4193,7 @@ struct QualificationTransport: Sendable {
         guard !Self.mutationSaysItFailed(restore.text) else {
             throw QualificationTransportError.protocolViolation(
                 "phase_b.restore: \(spec.id.rawValue) refused the restore: "
-                    + restore.text.prefix(220))
+                    + restore.text)
         }
         let restored = try observedTransportPosition(
             session, id: readStep(), phase: "phase_b.restore_readback")
@@ -4296,7 +4296,7 @@ struct QualificationTransport: Sendable {
                                    params: params, phase: phase, timeout: 90)
             guard !reply.isError, !Self.mutationSaysItFailed(reply.text), succeeded(reply.text) else {
                 throw QualificationTransportError.protocolViolation(
-                    "\(phase): logic_project \(command) refused: " + reply.text.prefix(220))
+                    "\(phase): logic_project \(command) refused: " + reply.text)
             }
             return reply.text
         }
@@ -4336,7 +4336,7 @@ struct QualificationTransport: Sendable {
             phase: "phase_b.mutation", timeout: spec.deadline.seconds + 5)
         guard !mutation.isError, !Self.mutationSaysItFailed(mutation.text), succeeded(mutation.text) else {
             throw QualificationTransportError.protocolViolation(
-                "phase_b.mutation: \(spec.id.rawValue) refused the real request: " + mutation.text.prefix(220))
+                "phase_b.mutation: \(spec.id.rawValue) refused the real request: " + mutation.text)
         }
 
         _ = try project("open", ["path": destination.path, "confirmed": true], "phase_b.open_edited")
@@ -4471,7 +4471,7 @@ struct QualificationTransport: Sendable {
         guard !Self.mutationSaysItFailed(staged.text) else {
             throw QualificationTransportError.protocolViolation(
                 "phase_b.stage: create_marker refused, so there is nothing for "
-                    + "\(spec.id.rawValue) to navigate to: " + staged.text.prefix(220))
+                    + "\(spec.id.rawValue) to navigate to: " + staged.text)
         }
         // A MARKER NOW EXISTS. Every exit removes it, and the removal is verified — see
         // `markerCreateRestoreCycle` for why an unchecked delete is not a removal.
@@ -4506,7 +4506,7 @@ struct QualificationTransport: Sendable {
         guard !Self.mutationSaysItFailed(mutation.text) else {
             throw QualificationTransportError.protocolViolation(
                 "phase_b.mutation: \(spec.id.rawValue) refused the real request: "
-                    + mutation.text.prefix(220))
+                    + mutation.text)
         }
         let after = try observedTransportPosition(session, id: readStep(), phase: "phase_b.readback")
         let afterBar = try observedBar(of: after.raw, phase: "phase_b.readback")
@@ -4520,7 +4520,7 @@ struct QualificationTransport: Sendable {
             params: ["bar": preBar], phase: "phase_b.restore")
         guard !Self.mutationSaysItFailed(restore.text) else {
             throw QualificationTransportError.protocolViolation(
-                "phase_b.restore: goto_bar refused the restore: " + restore.text.prefix(220))
+                "phase_b.restore: goto_bar refused the restore: " + restore.text)
         }
         let restored = try observedTransportPosition(
             session, id: readStep(), phase: "phase_b.restore_readback")
@@ -4965,7 +4965,7 @@ struct QualificationTransport: Sendable {
         guard !Self.mutationSaysItFailed(mutation.text) else {
             throw QualificationTransportError.protocolViolation(
                 "phase_b.mutation: \(spec.id.rawValue) refused the real request: "
-                    + mutation.text.prefix(220))
+                    + mutation.text)
         }
         let after = try observedTransportPosition(session, id: readStep(), phase: "phase_b.readback")
         let afterBar = try observedBar(of: after.raw, phase: "phase_b.readback")
@@ -4980,7 +4980,7 @@ struct QualificationTransport: Sendable {
         guard !Self.mutationSaysItFailed(restore.text) else {
             throw QualificationTransportError.protocolViolation(
                 "phase_b.restore: \(spec.id.rawValue) refused the restore: "
-                    + restore.text.prefix(220))
+                    + restore.text)
         }
         let restored = try observedTransportPosition(
             session, id: readStep(), phase: "phase_b.restore_readback")
@@ -5299,7 +5299,7 @@ struct QualificationTransport: Sendable {
         guard !Self.mutationSaysItFailed(mutation.text) else {
             throw QualificationTransportError.protocolViolation(
                 "phase_b.mutation: \(spec.id.rawValue) refused the real request: "
-                    + mutation.text.prefix(220))
+                    + mutation.text)
         }
         var needsRestore = true
         var nameCustodyLost = false
@@ -5350,7 +5350,7 @@ struct QualificationTransport: Sendable {
         guard !Self.mutationSaysItFailed(restore.text) else {
             throw QualificationTransportError.protocolViolation(
                 "phase_b.restore: \(spec.id.rawValue) refused the restore: "
-                    + restore.text.prefix(220))
+                    + restore.text)
         }
         nameCustodyLost = true
         let restored = try observedTrackString(
@@ -5412,13 +5412,8 @@ struct QualificationTransport: Sendable {
 
     /// #373 Phase B for `edit.undo` and `edit.redo`.
     ///
-    /// These are the clearest case the whole mode exists for. Measured 2026-09-14: `edit.undo`
-    /// reverses a track rename and reports **State B** for it —
-    /// `reason: noop_unobservable`, `verify_source: ax_edit_menu_entry`, with the detail that "the
-    /// Edit menu names the same entry before and after, so this surface cannot separate a stack
-    /// that moved from one that did not". The operation is right to refuse: the menu entry genuinely
-    /// cannot tell it. `logic://tracks` can, and supplying the confirmation the operation could not
-    /// obtain is precisely what a Phase B recipe is.
+    /// `logic://tracks` is read independently of the operation, which judges itself by its own reading of
+    /// the tracks, the Mixer strips and the regions.
     ///
     /// The cycle manufactures its own undoable edit rather than undoing whatever the operator did
     /// last. Pressing undo against an unknown stack top is not a qualification; it is an edit to
@@ -5491,7 +5486,7 @@ struct QualificationTransport: Sendable {
         guard !Self.mutationSaysItFailed(staged.text) else {
             throw QualificationTransportError.protocolViolation(
                 "phase_b.stage: rename refused, so there is no edit for \(spec.id.rawValue) to "
-                    + "move over: " + staged.text.prefix(220))
+                    + "move over: " + staged.text)
         }
         nameCustodyLost = true
         let renamed = try observedTrackString(
@@ -5549,7 +5544,7 @@ struct QualificationTransport: Sendable {
         guard !Self.mutationSaysItFailed(mutation.text) else {
             throw QualificationTransportError.protocolViolation(
                 "phase_b.mutation: \(spec.id.rawValue) refused the real request: "
-                    + mutation.text.prefix(220))
+                    + mutation.text)
         }
         nameCustodyLost = true
         let after = try observedTrackString(
@@ -5571,7 +5566,7 @@ struct QualificationTransport: Sendable {
         guard !Self.mutationSaysItFailed(restore.text) else {
             throw QualificationTransportError.protocolViolation(
                 "phase_b.restore: \(restoreCommand) refused the restore: "
-                    + restore.text.prefix(220))
+                    + restore.text)
         }
         nameCustodyLost = true
         let restored = try observedTrackString(
@@ -5630,7 +5625,7 @@ struct QualificationTransport: Sendable {
         guard !Self.mutationSaysItFailed(mutation.text) else {
             throw QualificationTransportError.protocolViolation(
                 "phase_b.mutation: \(spec.id.rawValue) refused the real request: "
-                    + mutation.text.prefix(220))
+                    + mutation.text)
         }
         let after = try observedTransportFlag(
             session, id: readStep(), field: readbackField, phase: "phase_b.readback", deadline: spec.deadline)
@@ -6123,7 +6118,7 @@ struct QualificationTransport: Sendable {
         guard !Self.mutationSaysItFailed(mutation.text) else {
             throw QualificationTransportError.protocolViolation(
                 "phase_b.mutation: \(spec.id.rawValue) refused the real request: "
-                    + mutation.text.prefix(220))
+                    + mutation.text)
         }
         // FROM HERE ON A MARKER EXISTS, so every exit has to remove it. Measured 2026-09-14: a run
         // whose cycle refused after the create left `qualification_phase_b_probe` in the project,
@@ -6238,7 +6233,7 @@ struct QualificationTransport: Sendable {
         guard !Self.mutationSaysItFailed(staged.text) else {
             throw QualificationTransportError.protocolViolation(
                 "phase_b.stage: create_marker refused, so there is nothing to exercise "
-                    + "\(spec.id.rawValue) against: " + staged.text.prefix(220))
+                    + "\(spec.id.rawValue) against: " + staged.text)
         }
         // A MARKER NOW EXISTS under one of two names, and every exit from here has to remove it.
         // `let` for the same reason as the history cycle: the staged marker is still there when the
@@ -6281,7 +6276,7 @@ struct QualificationTransport: Sendable {
         guard !Self.mutationSaysItFailed(mutation.text) else {
             throw QualificationTransportError.protocolViolation(
                 "phase_b.mutation: \(spec.id.rawValue) refused the real request: "
-                    + mutation.text.prefix(220))
+                    + mutation.text)
         }
 
         // WAIT ON THE NAME, not the length. A rename leaves the count where it was, so a
@@ -6341,7 +6336,7 @@ struct QualificationTransport: Sendable {
         guard !Self.mutationSaysItFailed(restore.text) else {
             throw QualificationTransportError.protocolViolation(
                 "phase_b.restore: \(restoreCommand) refused the restore: "
-                    + restore.text.prefix(220))
+                    + restore.text)
         }
         let restored = try observedMarkerCount(
             session, id: nextID,
@@ -6416,7 +6411,7 @@ struct QualificationTransport: Sendable {
         guard !Self.mutationSaysItFailed(mutation.text) else {
             throw QualificationTransportError.protocolViolation(
                 "phase_c.mutation: \(spec.id.rawValue) refused the real request: "
-                    + mutation.text.prefix(220))
+                    + mutation.text)
         }
         // A TRACK NOW EXISTS and every exit has to remove it. A create cycle that can throw between
         // the create and the delete is a cycle that edits the project on failure — the lesson the
@@ -6515,7 +6510,7 @@ struct QualificationTransport: Sendable {
             throw QualificationTransportError.protocolViolation(
                 "phase_c.readback: the pre-state references must all still be present and exactly "
                     + "one must be added; count is \(after.count), expected \(pre.count + 1); "
-                    + "the operation answered: " + mutation.text.prefix(220))
+                    + "the operation answered: " + mutation.text)
         }
         // The created track must match BOTH what the operation says it made and a reference that
         // was not in the pre-state, and there must be exactly one such track. "Any new reference"
@@ -6553,7 +6548,7 @@ struct QualificationTransport: Sendable {
         guard !Self.mutationSaysItFailed(restore.text) else {
             throw QualificationTransportError.protocolViolation(
                 "phase_c.restore: delete refused — the created track is still in the project: "
-                    + restore.text.prefix(220))
+                    + restore.text)
         }
         let restored = try observedTrackInventory(
             session, id: nextID, awaitingCount: pre.count, phase: "phase_c.restore_readback")
@@ -6610,7 +6605,7 @@ struct QualificationTransport: Sendable {
         guard !Self.mutationSaysItFailed(staged.text) else {
             throw QualificationTransportError.protocolViolation(
                 "phase_c.stage: create_audio refused, so there is nothing for \(spec.id.rawValue) "
-                    + "to delete: " + staged.text.prefix(220))
+                    + "to delete: " + staged.text)
         }
         // A TRACK NOW EXISTS. Every exit removes it, waiting for it to appear first and verifying
         // that it went — the shape the create cycle had to learn after it leaked one.
@@ -6677,7 +6672,7 @@ struct QualificationTransport: Sendable {
         guard !Self.mutationSaysItFailed(mutation.text) else {
             throw QualificationTransportError.protocolViolation(
                 "phase_c.mutation: \(spec.id.rawValue) refused the real request: "
-                    + mutation.text.prefix(220))
+                    + mutation.text)
         }
         let after = try observedTrackInventory(
             session, id: nextID, awaitingCount: original.count, phase: "phase_c.readback")
@@ -6700,7 +6695,7 @@ struct QualificationTransport: Sendable {
         nextID += 1
         guard !Self.mutationSaysItFailed(restore.text) else {
             throw QualificationTransportError.protocolViolation(
-                "phase_c.restore: create_audio refused the restore: " + restore.text.prefix(220))
+                "phase_c.restore: create_audio refused the restore: " + restore.text)
         }
         stagedNeedsRemoval = true
         // THE STAGED REFERENCE IS DEAD HERE — the readback above proved it is gone. Leaving it in
@@ -7015,7 +7010,7 @@ struct QualificationTransport: Sendable {
         guard !Self.mutationSaysItFailed(mutation.text) else {
             throw QualificationTransportError.protocolViolation(
                 "phase_b.mutation: \(spec.id.rawValue) refused the real request: "
-                    + mutation.text.prefix(220))
+                    + mutation.text)
         }
         let after = try observedTrackFlag(
             session, id: nextID, trackIndex: trackIndex, field: readbackField,
@@ -7029,7 +7024,7 @@ struct QualificationTransport: Sendable {
             throw QualificationTransportError.protocolViolation(
                 "phase_b.readback: \(readbackField) did not move — observed \(after.value), "
                     + "expected \(!pre.value); the operation answered: "
-                    + mutation.text.prefix(300))
+                    + mutation.text)
         }
         let restore = try invoke(
             session, id: step(), tool: spec.tool.rawValue, command: spec.command,
@@ -7038,7 +7033,7 @@ struct QualificationTransport: Sendable {
         guard !Self.mutationSaysItFailed(restore.text) else {
             throw QualificationTransportError.protocolViolation(
                 "phase_b.restore: \(spec.id.rawValue) refused the restore: "
-                    + restore.text.prefix(220))
+                    + restore.text)
         }
         let restored = try observedTrackFlag(
             session, id: nextID, trackIndex: trackIndex, field: readbackField,
@@ -7048,7 +7043,7 @@ struct QualificationTransport: Sendable {
             throw QualificationTransportError.protocolViolation(
                 "phase_b.restore_readback: \(readbackField) not restored — observed "
                     + "\(restored.value), expected \(pre.value); the restore answered: "
-                    + restore.text.prefix(300))
+                    + restore.text)
         }
         return (
             QualificationMutationRestoreRecord(

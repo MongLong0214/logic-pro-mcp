@@ -1378,8 +1378,15 @@ actor LogicProServer {
                     if forwardsCallerCancellation && callerCancellation.isCancelled {
                         withUnsafeCurrentTask { $0?.cancel() }
                     }
-                    let result = await OperationTraceContext.$current.withValue(traceContext) {
-                        await work()
+                    let input = InputCutOff()
+                    var result = await InputCutOff.$current.withValue(input) {
+                        await OperationTraceContext.$current.withValue(traceContext) {
+                            await work()
+                        }
+                    }
+                    if case .text(let text, _, _)? = result.content.first,
+                       let answer = InputCutOff.answer(text, for: input.seen) {
+                        result = toolTextResult(answer.text, isError: answer.isError)
                     }
                     callerCancellation.clear()
                     // Invalidate before the gate opens, so no reader or successor sees an

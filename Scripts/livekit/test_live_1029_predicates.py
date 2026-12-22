@@ -339,19 +339,6 @@ class DuplicateAndCloseIdentity(unittest.TestCase):
         self.assertTrue(H.carries_source_settings({}, {}, extra))
         self.assertFalse(H.carries_source_settings({}, {}, dict(extra, source_patch="Absolute Zero")))
 
-    def test_close_needs_every_fixture_window_gone(self):
-        two = ["fixture - Tracks", "fixture - Marker List"]
-        self.assertTrue(H.project_closed({}, {}, {"arrange_after": False, "fixture_windows_before": two,
-                                                  "fixture_windows_after": []}))
-        self.assertFalse(H.project_closed({}, {}, {"arrange_after": False, "fixture_windows_before": two,
-                                                   "fixture_windows_after": ["fixture - Marker List"]}),
-                         "closing the front window passed as closing the project")
-        self.assertFalse(H.project_closed({}, {}, {"arrange_after": False, "fixture_windows_before": two[:1],
-                                                   "fixture_windows_after": []}),
-                         "with one window open, Close Window and Close Project cannot be told apart")
-        self.assertFalse(H.project_closed({}, {}, {"arrange_after": False, "fixture_windows_before": two,
-                                                   "fixture_windows_after": None}))
-
 
 class NamedZoomAutomationAndCopy(unittest.TestCase):
     """#1091 review R2, R1091-06: zoom, automation and copy named by their own controls."""

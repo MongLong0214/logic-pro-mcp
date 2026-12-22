@@ -221,8 +221,28 @@ enum LibraryAccessor {
 
     struct Runtime: Sendable {
         let ax: AXHelpers.Runtime
-        let postMouseClick: @Sendable (CGPoint) -> Bool
-        let postMouseDoubleClick: @Sendable (CGPoint) -> Bool
+        /// A click on the row that is meant, at a point on it.
+        let clickRow: @Sendable (CGPoint, AXUIElement) -> Bool
+        let doubleClickRow: @Sendable (CGPoint, AXUIElement) -> Bool
+
+        init(
+            ax: AXHelpers.Runtime,
+            clickRow: @escaping @Sendable (CGPoint, AXUIElement) -> Bool,
+            doubleClickRow: @escaping @Sendable (CGPoint, AXUIElement) -> Bool
+        ) {
+            self.ax = ax
+            self.clickRow = clickRow
+            self.doubleClickRow = doubleClickRow
+        }
+
+        init(
+            ax: AXHelpers.Runtime,
+            postMouseClick: @escaping @Sendable (CGPoint) -> Bool,
+            postMouseDoubleClick: @escaping @Sendable (CGPoint) -> Bool
+        ) {
+            self.init(ax: ax, clickRow: { point, _ in postMouseClick(point) },
+                      doubleClickRow: { point, _ in postMouseDoubleClick(point) })
+        }
 
         /// Reads through `ax`, posts no mouse event and activates nothing: what a caller gets
         /// unless it passes the production runtime (a unit test must never click the real app).
@@ -232,17 +252,11 @@ enum LibraryAccessor {
 
         static let production = Runtime(
             ax: .production,
-            postMouseClick: { point in
-                return LibraryAccessor.productionMouseClick(at: point)
+            clickRow: { point, row in
+                LibraryAccessor.postOnRow(row, at: point) { AXMouseHelper.click(at: point, runtime: $0) }
             },
-            postMouseDoubleClick: { point in
-                _ = ProcessUtils.activateLogicPro()
-                usleep(120_000)
-                CGWarpMouseCursorPosition(point)
-                usleep(30_000)
-                // Native CGEvent only — the external click-tool fallback was
-                // retired (see `productionMouseClick`).
-                return AXMouseHelper.doubleClick(at: point)
+            doubleClickRow: { point, row in
+                LibraryAccessor.postOnRow(row, at: point) { AXMouseHelper.doubleClick(at: point, runtime: $0) }
             }
         )
     }
@@ -718,7 +732,7 @@ enum LibraryAccessor {
         let targetPoint = position(of: targetEl, runtime: runtime.ax)
         if let pos = targetPoint {
             debugLibraryClick("selectCategory name=\(name) frame=\(String(describing: targetFrame)) point=\(pos)")
-            if library.postMouseClick(pos) {
+            if library.clickRow(pos, targetEl) {
                 Thread.sleep(forTimeInterval: 0.30)
                 return true
             }
@@ -839,7 +853,7 @@ enum LibraryAccessor {
         let targetPoint = position(of: targetEl, runtime: runtime.ax)
         if !commit, let pos = targetPoint {
             debugLibraryClick("selectPreset name=\(name) commit=\(commit) frame=\(String(describing: targetFrame)) point=\(pos)")
-            let clicked = library.postMouseClick(pos)
+            let clicked = library.clickRow(pos, targetEl)
             Thread.sleep(forTimeInterval: 0.30)
             if clicked { return true }
         }
@@ -847,7 +861,7 @@ enum LibraryAccessor {
             targetEl, kAXParentAttribute, runtime: runtime.ax
         ) as AXUIElement? else {
             guard let pos = targetPoint else { return false }
-            let clicked = commit ? library.postMouseDoubleClick(pos) : library.postMouseClick(pos)
+            let clicked = commit ? library.doubleClickRow(pos, targetEl) : library.clickRow(pos, targetEl)
             Thread.sleep(forTimeInterval: 0.2)
             return clicked
         }
@@ -861,7 +875,7 @@ enum LibraryAccessor {
         }
         if let pos = targetPoint {
             debugLibraryClick("selectPreset name=\(name) commit=\(commit) frame=\(String(describing: targetFrame)) point=\(pos)")
-            let doubleClicked = library.postMouseDoubleClick(pos)
+            let doubleClicked = library.doubleClickRow(pos, targetEl)
             Thread.sleep(forTimeInterval: 0.50)
             return doubleClicked || selectedChildrenOK || pressResult
         }
@@ -1376,21 +1390,43 @@ enum LibraryAccessor {
         return lastText
     }
 
-    /// Inject a single left-button mouse click at the given screen point.
-    /// Uses CGEvent — macOS accepts this from processes with Accessibility
-    /// permission.
-    static func productionMouseClick(at point: CGPoint) -> Bool {
-        _ = ProcessUtils.activateLogicPro()
-        usleep(120_000)
-        CGWarpMouseCursorPosition(point)
-        usleep(30_000)
-        // Native CGEvent only. The external click-tool fallback was retired by
-        // the coordinate-free campaign: it was reachable only when the native
-        // post failed (which does not happen for an Accessibility-permitted
-        // process), spawned an external binary per click (audit #16
-        // FD-leak-class), and widened the supply-chain surface. A failed post
-        // surfaces through the caller's existing AX-write/readback logic.
-        return AXMouseHelper.click(at: point)
+    /// Clicks a Library row. Logic is brought forward first. The row has to be what lies at the point,
+    /// in Logic's own element tree and in the system-wide one, before the pointer moves and again
+    /// directly before each press; otherwise nothing is clicked.
+    static func postOnRow(
+        _ row: AXUIElement, at point: CGPoint,
+        logic: AXLogicProElements.Runtime = .production,
+        mouse: AXMouseHelper.Runtime = .unguarded,
+        asking: InputGuard = .production,
+        activate: () -> Void = { _ = ProcessUtils.activateLogicPro(); usleep(120_000) },
+        movePointer: (CGPoint) -> Void = { CGWarpMouseCursorPosition($0); usleep(30_000) },
+        post: (AXMouseHelper.Runtime) -> Bool
+    ) -> Bool {
+        let held = HeldRow(element: row)
+        let onRow = InputGuard(
+            pointRefusal: { point in
+                asking.pointRefusal(point) ?? rowRefusal(held.element, at: point, runtime: logic)
+            },
+            keyRefusal: asking.keyRefusal)
+        activate()
+        guard InputCutOff.admits(onRow.pointRefusal(point)) else { return false }
+        movePointer(point)
+        return post(mouse.guarded(by: onRow))
+    }
+
+    private struct HeldRow: @unchecked Sendable { let element: AXUIElement }
+
+    static func rowRefusal(_ row: AXUIElement, at point: CGPoint, runtime: AXLogicProElements.Runtime) -> String? {
+        guard let hitTest = runtime.ax.elementAtPosition, let app = AXLogicProElements.appRoot(runtime: runtime) else {
+            return "what lies at that point could not be read"
+        }
+        for root in [app, AXUIElementCreateSystemWide()] {
+            guard case .success(.some(let hit)) = hitTest(root, point) else {
+                return "what lies at that point could not be read"
+            }
+            guard CFEqual(hit, row) else { return "something else than the wanted Library row lies at that point" }
+        }
+        return nil
     }
 
     /// Session-private debug-log file, created inside a `mkdtemp` directory

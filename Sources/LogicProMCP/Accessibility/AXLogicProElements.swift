@@ -87,10 +87,13 @@ enum AXLogicProElements {
 
         static let livePostPopupMenuEscape: @Sendable () -> Void = {
             let source = CGEventSource(stateID: .hidSystemState)
-            let down = LayoutKeyResolver.keyEvent(source: source, usKeyCode: 53, keyDown: true)
-            let up = LayoutKeyResolver.keyEvent(source: source, usKeyCode: 53, keyDown: false)
-            down?.post(tap: .cghidEventTap)
-            up?.post(tap: .cghidEventTap)
+            guard let down = LayoutKeyResolver.keyEvent(source: source, usKeyCode: 53, keyDown: true),
+                  let up = LayoutKeyResolver.keyEvent(source: source, usKeyCode: 53, keyDown: false) else { return }
+            _ = InputGuard.production.postingKey {
+                down.post(tap: .cghidEventTap)
+                up.post(tap: .cghidEventTap)
+                return true
+            }
         }
 
         static let production = Runtime(
@@ -402,9 +405,13 @@ enum AXLogicProElements {
         let owningWindow = (mainWindow(runtime: runtime).flatMap {
             AXHelpers.getTitle($0, runtime: runtime.ax)
         } ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        let isProgress = AXHelpers.getChildren(modal, runtime: runtime.ax).contains {
+            AXHelpers.getRole($0, runtime: runtime.ax) == kAXProgressIndicatorRole as String
+        }
         return BlockingDialogInfo(
             title: title, role: role, owningWindow: owningWindow, buttonTitles: buttons.map(\.title),
-            recoveryAction: blockingDialogRecoveryAction(title: title, buttons: buttons.map(\.title)))
+            recoveryAction: blockingDialogRecoveryAction(title: title, buttons: buttons.map(\.title)),
+            progressText: isProgress ? dialogStaticTexts(of: modal, runtime: runtime.ax).first { $0 != title } ?? title : nil)
     }
 
     /// Set only while a pre-write gate runs (`DialogGate`), so the production `dialogPresent()` hands
@@ -613,6 +620,18 @@ enum AXLogicProElements {
         let owningWindow: String
         let buttonTitles: [String]
         let recoveryAction: String
+        /// What Logic says it is doing, when the dialog is a running task (a bounce, an export): it has a
+        /// progress bar.
+        var progressText: String?
+
+        /// What is in the way and what the user has to do about it.
+        var whatToDo: String {
+            if let progressText {
+                return "Logic is working (\"\(progressText)\"). Wait until it has finished, or cancel it in Logic."
+            }
+            let name = title.isEmpty ? "A Logic dialog (\(buttonTitles.joined(separator: ", ")))" : "Logic's window \"\(title)\""
+            return "\(name) is open. Finish or cancel it in Logic."
+        }
     }
 
     /// #453: the blocking dialog together with the ELEMENT it was read from and

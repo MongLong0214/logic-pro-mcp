@@ -612,7 +612,7 @@ func midiSetupRejectsRegionMappingBeforeInspection(mode: MIDIKeyCommandSetup.Mod
 @Test func midiSetupApplyRefusesConflictingInspectionMappingBeforeChannel() async throws {
     let probe = MIDISetupProbe()
     var mapping = MIDIKeyCommandsChannel.mappingTable
-    mapping["edit.split"] = 98
+    mapping["edit.bounce_in_place"] = 98
     let result = await SystemDispatcher.handle(
         command: "setup_midi_key_commands",
         params: ["consent": .string("true"), "mode": .string("apply")],

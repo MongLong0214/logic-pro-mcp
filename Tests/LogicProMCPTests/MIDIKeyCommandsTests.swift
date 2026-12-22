@@ -18,7 +18,7 @@ private func decodeKeyCommandJSON(_ text: String) -> [String: Any] {
 
 @Test func testKeyCommandMappingUndo() {
     let mapping = MIDIKeyCommandsChannel.mappingTable
-    #expect(mapping["edit.undo"] == 30)
+    #expect(mapping["edit.bounce_in_place"] == 37)
 }
 
 @Test func testKeyCommandMappingCreateAudio() {
@@ -42,14 +42,14 @@ private func decodeKeyCommandJSON(_ text: String) -> [String: Any] {
     let transport = MockKeyCmdTransport()
     let channel = MIDIKeyCommandsChannel(transport: transport)
 
-    let result = await channel.execute(operation: "edit.undo", params: [:])
+    let result = await channel.execute(operation: "edit.bounce_in_place", params: [:])
     #expect(result.isSuccess)
 
     let sent = await transport.sentBytes
     #expect(sent.count == 2) // CC on (0x7F) + CC off (0x00) release
-    // CC 30 on CH 16 (0xBF = CC on ch 15 zero-indexed)
+    // CC 37 on CH 16 (0xBF = CC on ch 15 zero-indexed)
     #expect(sent[0][0] == 0xBF)
-    #expect(sent[0][1] == 30)
+    #expect(sent[0][1] == 37)
     #expect(sent[0][2] == 0x7F)
     // Release
     #expect(sent[1][2] == 0x00)
@@ -123,7 +123,7 @@ private func decodeKeyCommandJSON(_ text: String) -> [String: Any] {
     await transport.setSendError(.sendFailed)
     let channel = MIDIKeyCommandsChannel(transport: transport)
 
-    let result = await channel.execute(operation: "edit.undo", params: [:])
+    let result = await channel.execute(operation: "edit.bounce_in_place", params: [:])
 
     #expect(!result.isSuccess)
     let body = decodeKeyCommandJSON(result.message)

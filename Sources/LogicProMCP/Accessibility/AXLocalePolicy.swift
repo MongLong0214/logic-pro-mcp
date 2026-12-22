@@ -785,6 +785,48 @@ enum AXLocalePolicy {
         derivedFrom: "logic-canon://strings/Contents%2FFrameworks%2FLogic.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/en/Once#value"
     )
 
+    static let editSplitMenuItem = LabelSet(
+        canonical: "Split",
+        variants: ["분할", "Teilen", "Div.", "Scinder", "Suddividi", "分割", "Dividir", "拆分", "分段"],
+        rationale: "Edit menu submenu holding Regions at Playhead. Read off the Logic 13.0 (7801) navigation-free menu censuses of 2026-12-12 in all ten languages; its identifier names the dispatcher, not the item, so the title is what tells it from its neighbours.",
+        derivedFrom: "logic-canon://strings/Contents%2FFrameworks%2FLogic.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/en/Split#value"
+    )
+
+    static let editSplitAtPlayheadMenuItem = LabelSet(
+        canonical: "Regions at Playhead",
+        variants: ["리전을 재생헤드에서", "Region(en) an Abspielposition", "Pasajes por cursor de reproducción", "Régions à l’emplacement de la tête de lecture", "Regioni alla testina di riproduzione", "リージョンを再生ヘッド位置で", "Regiões no Cursor de Reprodução", "播放头处的片段", "播放磁頭處的區段"],
+        rationale: "Leaf of Edit > Split: splits the selected regions at the playhead. Read off the Logic 13.0 (7801) navigation-free menu censuses of 2026-12-12 in all ten languages; its identifier names the dispatcher, not the item, so the title is what tells it from its neighbours.",
+        derivedFrom: "logic-canon://strings/Contents%2FFrameworks%2FLogic.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/en/Regions%20at%20Playhead#value"
+    )
+
+    static let editBounceOrJoinMenuItem = LabelSet(
+        canonical: "Bounce or Join",
+        variants: ["바운스 또는 결합", "Bouncen oder verbinden", "Bounce o unir", "Bounce ou joindre", "Esegui bounce o unisci", "バウンスまたは結合", "Renderizar ou Unir", "并轨或接合", "併軌或結合"],
+        rationale: "Edit menu submenu holding Join. Read off the Logic 13.0 (7801) navigation-free menu censuses of 2026-12-12 in all ten languages; its identifier names the dispatcher, not the item, so the title is what tells it from its neighbours.",
+        derivedFrom: "logic-canon://strings/Contents%2FFrameworks%2FLogic.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/en/Bounce%20or%20Join#value"
+    )
+
+    static let editJoinMenuItem = LabelSet(
+        canonical: "Join",
+        variants: ["결합", "Verbinden", "Unir", "Relier", "Unisci", "結合", "接合"],
+        rationale: "Leaf of Edit > Bounce or Join: joins the selected regions, not Join per Tracks. Read off the Logic 13.0 (7801) navigation-free menu censuses of 2026-12-12 in all ten languages; its identifier names the dispatcher, not the item, so the title is what tells it from its neighbours.",
+        derivedFrom: "logic-canon://strings/Contents%2FFrameworks%2FLogic.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/en/Join#value"
+    )
+
+    static let trackOtherMenuItem = LabelSet(
+        canonical: "Other",
+        variants: ["기타", "Andere", "Otros", "Autre", "Altro", "その他", "Outras", "其他"],
+        rationale: "Track menu submenu holding the duplicate commands. Read off the Logic 13.0 (7801) navigation-free menu censuses of 2026-12-12 in all ten languages; its identifier names the dispatcher, not the item, so the title is what tells it from its neighbours.",
+        derivedFrom: "logic-canon://strings/Contents%2FFrameworks%2FLogic.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/en/Other#value"
+    )
+
+    static let newTrackWithDuplicateSettingsMenuItem = LabelSet(
+        canonical: "New Track With Duplicate Settings",
+        variants: ["설정을 복제한 새로운 트랙", "Neue Spur (Einstellung duplizieren)", "Nueva pista con ajustes duplicados", "Nouvelle piste avec une copie des réglages", "Nuova traccia con impostazioni duplicate", "設定の複製を使った新規トラック", "Nova Pista com Ajustes Duplicados", "使用重复设置新建轨道", "套用重複設定新增音軌"],
+        rationale: "Leaf of Track > Other: a new track with the selected track's settings and no content. Read off the Logic 13.0 (7801) navigation-free menu censuses of 2026-12-12 in all ten languages; its identifier names the dispatcher, not the item, so the title is what tells it from its neighbours.",
+        derivedFrom: "logic-canon://strings/Contents%2FFrameworks%2FLogic.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/en/New%20Track%20With%20Duplicate%20Settings#value"
+    )
+
     static let allMIDITracksAsMIDIFileMenuItem = LabelSet(
         canonical: "All MIDI Tracks as MIDI File…",
         variants: ["모든 MIDI 트랙을 MIDI 파일로…", "すべてのMIDIトラックをMIDIファイルとして…", "Alle MIDI-Spuren als MIDI-Datei\u{00A0}…", "Todas las pistas MIDI como archivo MIDI…", "Toutes les pistes MIDI en fichiers MIDI…", "Tutte le tracce MIDI come file MIDI…", "Todas as Pistas de MIDI como Arquivo de MIDI…", "所有 MIDI 轨道为 MIDI 文件…", "將所有 MIDI 音軌轉換為 MIDI 檔案⋯"],
@@ -1217,6 +1259,14 @@ enum AXLocalePolicy {
         derivedFrom: "logic-canon://strings/Contents%2FFrameworks%2FLogic.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/en/To%20Playhead#value"
     )
 
+    /// Edit > Move > To Focused Track.
+    static let toFocusedTrackMenuItem = LabelSet(
+        canonical: "To Focused Track",
+        variants: ["포커스된 트랙으로", "フォーカストラックへ", "Zur ausgewählten Spur", "A la pista activa", "Vers la piste active", "Sulla traccia in evidenza", "Para a Pista em Foco", "到聚焦轨道", "至焦點音軌"],
+        rationale: "Edit > Move leaf that puts the selected region on the focused track. ko pressed on Logic 13.0 (7801), 2026-12-22 and 2026-12-23.",
+        derivedFrom: "logic-canon://strings/Contents%2FFrameworks%2FLogic.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/en/To%20Focused%20Track#value"
+    )
+
     /// #519: Navigate > Set Locators….
     /// `Navigate > Set Locators…`, in every language Logic ships, with and without the ellipsis.
     ///
@@ -1278,6 +1328,17 @@ enum AXLocalePolicy {
         rationale: "Navigate menu entry that opens the Marker List window. German read 2026-09-12 by aligning the en-US and de-DE navigation-free censuses of that day (#876): 1986 aligned pairs with 13 base and 2 target rows unplaced, and this label's string was read off a de-DE element whose AX role its own name requires."
             + " Extended on 2026-09-16 to every locale Logic ships by reading the row Apple keys this control; the strings this label already carried are each one of that row's own values, so nothing measured was dropped and nothing was typed. Checked offline by Scripts/check-labelsets-are-derived.py.",
         derivedFrom: "logic-canon://strings/Contents%2FFrameworks%2FLogic.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/en/Open%20Marker%20List#value"
+    )
+
+    /// Navigate > Open Marker Text.
+    static let openMarkerTextMenuItem = LabelSet(
+        canonical: "Open Marker Text",
+        variants: ["마커 텍스트 열기", "マーカーテキストを開く", "Marker-Text öffnen", "Abrir texto de marcador",
+                   "Ouvrir le texte des marqueurs", "Apri testo marcatore", "Abrir Texto do Marcador",
+                   "打开标记文本", "打開標記文字"],
+        rationale: "Navigate menu entry that opens the separate Marker Text window; pressed on Logic 13.0 in Korean on "
+            + "2026-12-23. Checked offline by Scripts/check-labelsets-are-derived.py.",
+        derivedFrom: "logic-canon://strings/Contents%2FFrameworks%2FLogic.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/en/Open%20Marker%20Text#value"
     )
 
     /// #519: Navigate > Create Marker.
@@ -1461,15 +1522,15 @@ enum AXLocalePolicy {
         alsoDerivedFrom: ["logic-canon://strings/Contents%2FFrameworks%2FMAMixer.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/en/track%20stack#value"]
     )
 
-    static let markerEditToggle = LabelSet(
-        canonical: "Edit Marker",
-        variants: ["마커 편집", "マーカーを編集", "Marker bearbeiten", "edición de marcador",
-                   "Modifier le marqueur", "Modifica marcatore", "Editar Marcador",
-                   "编辑标记", "剪輯標記"],
-        rationale: "The marker-list text-area toggle, read by AXDescription. Derived on 2026-09-16 "
-            + "from the row Apple keys this control under, so every language Logic ships is "
-            + "covered. Checked offline by Scripts/check-labelsets-are-derived.py.",
-        derivedFrom: "logic-canon://strings/Contents%2FFrameworks%2FLogic.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/en/Edit%20Marker%23und#value"
+    /// The Marker Text window's own switch: on, the window follows the playhead from marker to marker.
+    static let catchPlayheadToggle = LabelSet(
+        canonical: "Catch Playhead",
+        variants: ["재생헤드 캐치", "再生ヘッドをキャッチします", "Abspielposition folgen", "Seguir cursor al reproducir",
+                   "Capturer la tête de lecture", "Segui testina di riproduzione",
+                   "Seguir o cursor de reprodução", "跟随播放头", "抓取播放磁頭"],
+        rationale: "The Marker Text window's Catch checkbox, read by AXDescription; `재생헤드 캐치` was read there on "
+            + "Logic 13.0 on 2026-12-23. Checked offline by Scripts/check-labelsets-are-derived.py.",
+        derivedFrom: "logic-canon://strings/Contents%2FFrameworks%2FLogic.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/en/Catch%20Playhead#value"
     )
 
     static let markerListEditMenuButton = LabelSet(
@@ -1719,62 +1780,6 @@ enum AXLocalePolicy {
         variants: ["메이저 7", "メジャー7", "Dur 7", "mayor 7", "majeure 7", "settima maggiore", "7ª maior", "大调 7", "大調 7"],
         rationale: "Chord editor extension toggle, the only extension whose label is a word rather than a symbol (#1588). ko read 2026-12-15 on Logic 13.0 (7801). Values are Apple's row in all ten locales.",
         derivedFrom: "logic-canon://strings/Contents%2FFrameworks%2FMAApplication.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/en/major%207#value"
-    )
-
-    static let midiCommandUndo = LabelSet(
-        canonical: "Undo",
-        variants: ["실행 취소", "取り消す", "Widerrufen", "Deshacer", "Annuler", "Annulla", "Desfazer", "撤销", "還原"],
-        rationale: "Localized search text for the fixed MIDI Key Commands check. A matching label cannot identify the source port.",
-        derivedFrom: "logic-canon://strings/Contents%2FFrameworks%2FLogic.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/en/Undo#value"
-    )
-
-    static let midiCommandRedo = LabelSet(
-        canonical: "Redo",
-        variants: ["실행 복귀", "やり直す", "Wiederholen", "Rehacer", "Rétablir", "Ripristina", "Refazer", "重做"],
-        rationale: "Localized search text for the fixed MIDI Key Commands check. A matching label cannot identify the source port.",
-        derivedFrom: "logic-canon://strings/Contents%2FFrameworks%2FLogic.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/en/Redo#value"
-    )
-
-    static let midiCommandCut = LabelSet(
-        canonical: "Cut",
-        variants: ["오려두기", "カット", "Schneiden", "Cortar", "Couper", "Taglia", "剪切", "剪下"],
-        rationale: "Localized search text for the fixed MIDI Key Commands check. A matching label cannot identify the source port.",
-        derivedFrom: "logic-canon://strings/Contents%2FFrameworks%2FLogic.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/en/Cut#value"
-    )
-
-    static let midiCommandCopy = LabelSet(
-        canonical: "Copy",
-        variants: ["복사", "コピー", "Kopieren", "Copiar", "Copier", "Copia", "拷贝", "拷貝"],
-        rationale: "Localized search text for the fixed MIDI Key Commands check. A matching label cannot identify the source port.",
-        derivedFrom: "logic-canon://strings/Contents%2FFrameworks%2FLogic.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/en/Copy#value"
-    )
-
-    static let midiCommandPaste = LabelSet(
-        canonical: "Paste",
-        variants: ["붙여넣기", "ペースト", "Einsetzen", "Pegar", "Coller", "Incolla", "Colar", "粘贴", "貼上"],
-        rationale: "Localized search text for the fixed MIDI Key Commands check. A matching label cannot identify the source port.",
-        derivedFrom: "logic-canon://strings/Contents%2FFrameworks%2FLogic.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/en/Paste#value"
-    )
-
-    static let midiCommandSelectAll = LabelSet(
-        canonical: "Select All",
-        variants: ["전체 선택", "すべてを選択", "Alle auswählen", "Seleccionar todo", "Tout sélec.", "Seleziona tutto", "Selecionar Tudo", "全选", "全選"],
-        rationale: "Localized search text for the fixed MIDI Key Commands check. A matching label cannot identify the source port.",
-        derivedFrom: "logic-canon://strings/Contents%2FFrameworks%2FLogic.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/en/Select%20All#value"
-    )
-
-    static let midiCommandSplit = LabelSet(
-        canonical: "Split Regions/Events at Playhead Position",
-        variants: ["재생헤드 위치에 있는 리전/이벤트 분할", "リージョン/イベントを再生ヘッド位置で分割", "Regionen/Events an Abspielposition teilen", "Dividir pasajes/eventos en la posición del cursor de reproducción", "Scinder les régions/évènements à la tête de lecture", "Suddividi regioni/eventi nella posizione della testina di riproduzione", "Dividir Regiões/Eventos na Posição do Cursor de Reprodução", "在播放头位置拆分片段/事件", "在播放磁頭位置分割區段/事件"],
-        rationale: "Localized search text for the fixed MIDI Key Commands check. A matching label cannot identify the source port.",
-        derivedFrom: "logic-canon://strings/Contents%2FFrameworks%2FLogic.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/en/Split%20Regions%2FEvents%20at%20Playhead%20Position#value"
-    )
-
-    static let midiCommandJoin = LabelSet(
-        canonical: "Join Regions/Notes",
-        variants: ["리전/노트 결합", "リージョン/ノートを結合", "Regionen/Noten verbinden", "Unir pasajes/notas", "Joindre les régions/notes", "Unisci regioni/note", "Unir Regiões/Notas", "接合片段/音符", "結合區段/音符"],
-        rationale: "Localized search text for the fixed MIDI Key Commands check. A matching label cannot identify the source port.",
-        derivedFrom: "logic-canon://strings/Contents%2FFrameworks%2FLogic.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/en/Join%20Regions%2FNotes#value"
     )
 
     static let midiCommandRegionLoop = LabelSet(
@@ -3952,11 +3957,8 @@ enum AXLocalePolicy {
         itemMode: .contains
     )
     static let editUndoMenuPath = MenuPath(bar: editMenuBar, item: undoMenuItemPrefix, itemMode: .template)
-    // #864 deliberately adds NO Redo label set. A `Redo` prefix would be a second authority claiming
-    // the row can be found by its wording, and the measurement says it cannot: with an empty stack
-    // Logic writes `Can't Undo`, which the prefix misses, and three Edit-menu titles carry the undo
-    // word. `AccessibilityChannel.editStackEntry` finds the row by its SHORTCUT instead, and the
-    // menu-bar item above is the only part of that path the wording still decides.
+    // #864: no Redo label set. The row's wording changes with the undo stack; `AccessibilityChannel.runUndo`
+    // finds both rows by their AXIdentifier (`undo:`, `redo:`).
 
     /// #304: the complete, measured application-menu path. This deliberately does not name the
     /// six disabled region-tempo actions or `Open Smart Tempo Editor`: neither surface was opened
@@ -4187,14 +4189,6 @@ enum AXLocalePolicy {
         chordExtensionMajor7,
         keyCommandsWindowTitle,
         recordArmKeyCommandName,
-        midiCommandUndo,
-        midiCommandRedo,
-        midiCommandCut,
-        midiCommandCopy,
-        midiCommandPaste,
-        midiCommandSelectAll,
-        midiCommandSplit,
-        midiCommandJoin,
         midiCommandRegionLoop,
         midiCommandRegionStart,
         midiCommandRegionEnd,
@@ -4259,6 +4253,12 @@ enum AXLocalePolicy {
         allMIDITracksAsMIDIFileMenuItem,
         editRepeatMenuItem,
         editRepeatOnceMenuItem,
+        editSplitMenuItem,
+        editSplitAtPlayheadMenuItem,
+        editBounceOrJoinMenuItem,
+        editJoinMenuItem,
+        trackOtherMenuItem,
+        newTrackWithDuplicateSettingsMenuItem,
         oneFilePerTrackPopupValue,
         stemExportCommitButton,
         stemExportDismissButton,
@@ -4285,11 +4285,13 @@ enum AXLocalePolicy {
         importMenuItem,
         midiFileMenuItem,
         moveMenuItem,
+        toFocusedTrackMenuItem,
         toPlayheadMenuItem,
         setLocatorsMenuItem,
         goToMenuItem,
         goToPositionMenuItem,
         openMarkerListMenuItem,
+        openMarkerTextMenuItem,
         createMarkerMenuItem,
         newSoftwareInstrumentTrackMenuItem,
         newAudioTrackMenuItem,
@@ -4303,7 +4305,7 @@ enum AXLocalePolicy {
         folderStackRadio,
         summingStackRadio,
         mixerTrackStackSwitch,
-        markerEditToggle,
+        catchPlayheadToggle,
         markerListEditMenuButton,
         markerListNumberOfItemsLabel,
         markerListDeleteMenuItem,

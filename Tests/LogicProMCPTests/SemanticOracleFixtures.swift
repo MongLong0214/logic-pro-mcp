@@ -1209,11 +1209,11 @@ enum SemanticOracleFixtures {
                 """,
             readback: "{}"
         ),
-        // defaultSetTempo (via slider): observed 119.7 within 1.0 BPM of requested 120.
+        // defaultSetTempo: observed is the control bar's own reading of the requested tempo.
         .transportSetTempo: SemanticOracleFixture(
             response: """
                 {"success":true,"verified":true,"state":"A",\
-                "requested":120.0,"observed":119.7,"via":"slider"}
+                "requested":120.0,"observed":120.0,"via":"slider-increment"}
                 """,
             readback: "{}"
         ),
@@ -1416,7 +1416,7 @@ enum SemanticOracleFixtures {
         // defaultDeleteTrack State A: count decreased by 1 (observed_delta -1).
         .tracksDelete: SemanticOracleFixture(
             response: """
-                {"success":true,"verified":true,"state":"A","menu_clicked":"트랙 삭제",\
+                {"success":true,"verified":true,"state":"A","verify_source":"track_names_in_order",\
                 "track_count_before":3,"requested_delta":-1,"track_count_after":2,"observed_delta":-1}
                 """,
             readback: "{}"

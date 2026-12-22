@@ -153,34 +153,6 @@ struct Issue519NavigateMenuDriveSiteTests {
         #expect(!script.contains("{\"has \"quote\""))
     }
 
-    @Test("Open Marker List script resolves the Navigate bar/item from LabelSets and keeps the Escape-on-error path")
-    func markerOpenListScript() {
-        let script = AccessibilityChannel.markerMenuActuationScript(.openList)
-        for label in AXLocalePolicy.navigateMenuBar.labels {
-            #expect(script.contains("\"\(label)\""))
-        }
-        for label in AXLocalePolicy.openMarkerListMenuItem.labels {
-            #expect(script.contains("\"\(label)\""))
-        }
-        // #346: the Escape-on-error path (key code 53) must survive the conversion unchanged.
-        #expect(script.contains("key code 53"))
-        // No literal-name click anywhere — actuation goes through the resolved variable only.
-        #expect(!script.contains("menu bar item \"Navigate\""))
-        #expect(!script.contains("menu bar item \"탐색\""))
-    }
-
-    @Test("Create Marker script resolves the Navigate bar/item from LabelSets and keeps the Escape-on-error path")
-    func markerCreateScript() {
-        let script = AccessibilityChannel.markerMenuActuationScript(.create)
-        for label in AXLocalePolicy.navigateMenuBar.labels {
-            #expect(script.contains("\"\(label)\""))
-        }
-        for label in AXLocalePolicy.createMarkerMenuItem.labels {
-            #expect(script.contains("\"\(label)\""))
-        }
-        #expect(script.contains("key code 53"))
-    }
-
     @Test("cycle-range Set Locators script resolves the Navigate bar/item from LabelSets")
     func cycleRangeLocatorScriptCoversVariants() {
         let script = AccessibilityChannel.cycleRangeLocatorScript(startPos: "1 1 1 1", endPos: "9 1 1 1")

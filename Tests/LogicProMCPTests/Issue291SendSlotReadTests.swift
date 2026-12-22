@@ -758,8 +758,7 @@ struct Issue291AssignedSendAsDumpedTests {
             isTrusted: { true }, isLogicProRunning: { true }, hasVisibleWindow: { true }, logicRuntime: fixture.logic,
             controlBarMouseRuntime: mouse, trackRenameMouseRuntime: mouse, trackToggleKeyRuntime: mouse,
             processRuntime: process,
-            confirmNewTrackDialog: { Issue.record("read-only fixture forbids Return") }, canPostEvents: { false },
-            runTempoFallback: { _ in Issue.record("read-only fixture forbids fallback scripts"); return false }))
+            confirmNewTrackDialog: { Issue.record("read-only fixture forbids Return") }, canPostEvents: { false }))
         let registry = TargetRegistry()
         let dependencies = HandlerDependencies(router: ChannelRouter(), cache: cache, targetRegistry: registry,
             poller: StatePoller(axChannel: channel, cache: cache,

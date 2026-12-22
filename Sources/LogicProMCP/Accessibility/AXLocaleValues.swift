@@ -35,52 +35,6 @@ enum AXLocaleValues {
     ]
 
     /// MIDIKeyCommandBindingCatalog.searchQuery selects the exact Key Commands filter text.
-    /// Apple's row: logic-canon://strings/Contents%2FFrameworks%2FLogic.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/en/Copy#value
-    static let midiCommandCopy: [String: String] = [
-        "en-US": "Copy",
-        "ko-KR": "복사",
-        "ja-JP": "コピー",
-        "de-DE": "Kopieren",
-        "es-ES": "Copiar",
-        "fr-FR": "Copier",
-        "it-IT": "Copia",
-        "pt-BR": "Copiar",
-        "zh-CN": "拷贝",
-        "zh-TW": "拷貝",
-        "de": "Kopieren",
-        "en": "Copy",
-        "es": "Copiar",
-        "fr": "Copier",
-        "it": "Copia",
-        "ja": "コピー",
-        "ko": "복사",
-        "pt": "Copiar",
-    ]
-
-    /// MIDIKeyCommandBindingCatalog.searchQuery selects the exact Key Commands filter text.
-    /// Apple's row: logic-canon://strings/Contents%2FFrameworks%2FLogic.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/en/Cut#value
-    static let midiCommandCut: [String: String] = [
-        "en-US": "Cut",
-        "ko-KR": "오려두기",
-        "ja-JP": "カット",
-        "de-DE": "Schneiden",
-        "es-ES": "Cortar",
-        "fr-FR": "Couper",
-        "it-IT": "Taglia",
-        "pt-BR": "Cortar",
-        "zh-CN": "剪切",
-        "zh-TW": "剪下",
-        "de": "Schneiden",
-        "en": "Cut",
-        "es": "Cortar",
-        "fr": "Couper",
-        "it": "Taglia",
-        "ja": "カット",
-        "ko": "오려두기",
-        "pt": "Cortar",
-    ]
-
-    /// MIDIKeyCommandBindingCatalog.searchQuery selects the exact Key Commands filter text.
     /// Apple's row: logic-canon://strings/Contents%2FFrameworks%2FLogic.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/en/Cycle%20Mode#value
     static let midiCommandCycleMode: [String: String] = [
         "en-US": "Cycle Mode",
@@ -101,75 +55,6 @@ enum AXLocaleValues {
         "ja": "サイクルモード",
         "ko": "사이클 모드",
         "pt": "Modo de Repetição",
-    ]
-
-    /// MIDIKeyCommandBindingCatalog.searchQuery selects the exact Key Commands filter text.
-    /// Apple's row: logic-canon://strings/Contents%2FFrameworks%2FLogic.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/en/Join%20Regions%2FNotes#value
-    static let midiCommandJoin: [String: String] = [
-        "en-US": "Join Regions/Notes",
-        "ko-KR": "리전/노트 결합",
-        "ja-JP": "リージョン/ノートを結合",
-        "de-DE": "Regionen/Noten verbinden",
-        "es-ES": "Unir pasajes/notas",
-        "fr-FR": "Joindre les régions/notes",
-        "it-IT": "Unisci regioni/note",
-        "pt-BR": "Unir Regiões/Notas",
-        "zh-CN": "接合片段/音符",
-        "zh-TW": "結合區段/音符",
-        "de": "Regionen/Noten verbinden",
-        "en": "Join Regions/Notes",
-        "es": "Unir pasajes/notas",
-        "fr": "Joindre les régions/notes",
-        "it": "Unisci regioni/note",
-        "ja": "リージョン/ノートを結合",
-        "ko": "리전/노트 결합",
-        "pt": "Unir Regiões/Notas",
-    ]
-
-    /// MIDIKeyCommandBindingCatalog.searchQuery selects the exact Key Commands filter text.
-    /// Apple's row: logic-canon://strings/Contents%2FFrameworks%2FLogic.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/en/Paste#value
-    static let midiCommandPaste: [String: String] = [
-        "en-US": "Paste",
-        "ko-KR": "붙여넣기",
-        "ja-JP": "ペースト",
-        "de-DE": "Einsetzen",
-        "es-ES": "Pegar",
-        "fr-FR": "Coller",
-        "it-IT": "Incolla",
-        "pt-BR": "Colar",
-        "zh-CN": "粘贴",
-        "zh-TW": "貼上",
-        "de": "Einsetzen",
-        "en": "Paste",
-        "es": "Pegar",
-        "fr": "Coller",
-        "it": "Incolla",
-        "ja": "ペースト",
-        "ko": "붙여넣기",
-        "pt": "Colar",
-    ]
-
-    /// MIDIKeyCommandBindingCatalog.searchQuery selects the exact Key Commands filter text.
-    /// Apple's row: logic-canon://strings/Contents%2FFrameworks%2FLogic.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/en/Redo#value
-    static let midiCommandRedo: [String: String] = [
-        "en-US": "Redo",
-        "ko-KR": "실행 복귀",
-        "ja-JP": "やり直す",
-        "de-DE": "Wiederholen",
-        "es-ES": "Rehacer",
-        "fr-FR": "Rétablir",
-        "it-IT": "Ripristina",
-        "pt-BR": "Refazer",
-        "zh-CN": "重做",
-        "zh-TW": "重做",
-        "de": "Wiederholen",
-        "en": "Redo",
-        "es": "Rehacer",
-        "fr": "Rétablir",
-        "it": "Ripristina",
-        "ja": "やり直す",
-        "ko": "실행 복귀",
-        "pt": "Refazer",
     ]
 
     /// MIDIKeyCommandBindingCatalog.searchQuery selects the exact Key Commands filter text.
@@ -242,52 +127,6 @@ enum AXLocaleValues {
     ]
 
     /// MIDIKeyCommandBindingCatalog.searchQuery selects the exact Key Commands filter text.
-    /// Apple's row: logic-canon://strings/Contents%2FFrameworks%2FLogic.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/en/Select%20All#value
-    static let midiCommandSelectAll: [String: String] = [
-        "en-US": "Select All",
-        "ko-KR": "전체 선택",
-        "ja-JP": "すべてを選択",
-        "de-DE": "Alle auswählen",
-        "es-ES": "Seleccionar todo",
-        "fr-FR": "Tout sélec.",
-        "it-IT": "Seleziona tutto",
-        "pt-BR": "Selecionar Tudo",
-        "zh-CN": "全选",
-        "zh-TW": "全選",
-        "de": "Alle auswählen",
-        "en": "Select All",
-        "es": "Seleccionar todo",
-        "fr": "Tout sélec.",
-        "it": "Seleziona tutto",
-        "ja": "すべてを選択",
-        "ko": "전체 선택",
-        "pt": "Selecionar Tudo",
-    ]
-
-    /// MIDIKeyCommandBindingCatalog.searchQuery selects the exact Key Commands filter text.
-    /// Apple's row: logic-canon://strings/Contents%2FFrameworks%2FLogic.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/en/Split%20Regions%2FEvents%20at%20Playhead%20Position#value
-    static let midiCommandSplit: [String: String] = [
-        "en-US": "Split Regions/Events at Playhead Position",
-        "ko-KR": "재생헤드 위치에 있는 리전/이벤트 분할",
-        "ja-JP": "リージョン/イベントを再生ヘッド位置で分割",
-        "de-DE": "Regionen/Events an Abspielposition teilen",
-        "es-ES": "Dividir pasajes/eventos en la posición del cursor de reproducción",
-        "fr-FR": "Scinder les régions/évènements à la tête de lecture",
-        "it-IT": "Suddividi regioni/eventi nella posizione della testina di riproduzione",
-        "pt-BR": "Dividir Regiões/Eventos na Posição do Cursor de Reprodução",
-        "zh-CN": "在播放头位置拆分片段/事件",
-        "zh-TW": "在播放磁頭位置分割區段/事件",
-        "de": "Regionen/Events an Abspielposition teilen",
-        "en": "Split Regions/Events at Playhead Position",
-        "es": "Dividir pasajes/eventos en la posición del cursor de reproducción",
-        "fr": "Scinder les régions/évènements à la tête de lecture",
-        "it": "Suddividi regioni/eventi nella posizione della testina di riproduzione",
-        "ja": "リージョン/イベントを再生ヘッド位置で分割",
-        "ko": "재생헤드 위치에 있는 리전/이벤트 분할",
-        "pt": "Dividir Regiões/Eventos na Posição do Cursor de Reprodução",
-    ]
-
-    /// MIDIKeyCommandBindingCatalog.searchQuery selects the exact Key Commands filter text.
     /// Apple's row: logic-canon://strings/Contents%2FFrameworks%2FLogic.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/en/Toggle%20%25%40#value
     static let midiCommandToggleFormat: [String: String] = [
         "en-US": "Toggle %@",
@@ -308,29 +147,6 @@ enum AXLocaleValues {
         "ja": "%@を切り替え",
         "ko": "토글 %@",
         "pt": "Alternar %@",
-    ]
-
-    /// MIDIKeyCommandBindingCatalog.searchQuery selects the exact Key Commands filter text.
-    /// Apple's row: logic-canon://strings/Contents%2FFrameworks%2FLogic.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/en/Undo#value
-    static let midiCommandUndo: [String: String] = [
-        "en-US": "Undo",
-        "ko-KR": "실행 취소",
-        "ja-JP": "取り消す",
-        "de-DE": "Widerrufen",
-        "es-ES": "Deshacer",
-        "fr-FR": "Annuler",
-        "it-IT": "Annulla",
-        "pt-BR": "Desfazer",
-        "zh-CN": "撤销",
-        "zh-TW": "還原",
-        "de": "Widerrufen",
-        "en": "Undo",
-        "es": "Deshacer",
-        "fr": "Annuler",
-        "it": "Annulla",
-        "ja": "取り消す",
-        "ko": "실행 취소",
-        "pt": "Desfazer",
     ]
 
     /// ArmKeyCommandSetup.searchQuery types this into the Key Commands filter, and the filter is a

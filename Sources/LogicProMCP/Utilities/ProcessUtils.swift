@@ -190,6 +190,15 @@ enum ProcessUtils {
         }
     }
 
+    /// Logic is the application the focus is in. Enough for a menu item pressed through Accessibility: a system
+    /// question over the screen takes the keyboard from Logic, and the Edit menu still acted (measured on 13.0).
+    /// A keystroke needs `logicOwnsTheKeyboard`.
+    static func logicIsTheFocusedApplication() -> Bool {
+        _ = CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID)   // see `focusedApplicationPID`
+        guard let pid = focusedApplicationPID(), let bundle = bundleIDForPID(pid) else { return false }
+        return LogicProTarget.isLogicFrontmostBundleID(bundle)
+    }
+
     static func logicOwnsTheKeyboard() -> Bool {
         let observed = keyboardOwnershipObservation()
         if !observed.isReady {

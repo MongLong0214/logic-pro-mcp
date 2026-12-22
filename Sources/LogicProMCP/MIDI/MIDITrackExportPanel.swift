@@ -37,8 +37,10 @@ final class MIDITrackExportPanel {
                 event.flags = spec.flags; events.append(event)
             }
             guard keys.isLogicFrontmost(), keys.focusedApplicationPID() == pid else { return false }
-            for event in events { event.post(tap: .cghidEventTap) }
-            return true
+            return InputGuard.production.postingKey {
+                for event in events { event.post(tap: .cghidEventTap) }
+                return true
+            }
         })
     }
 

@@ -33,6 +33,9 @@ private actor FakeLogicSurface: OSCSurfaceLink {
     func selectedTrack() -> Int { selected }
     func norm(of track: Int) -> Double { eqNorm[track] }
     func isBypassed(track: Int, slot: Int) -> Bool { bypassed[track][slot] }
+    func bypassStates(of name: String) -> [Int: Bool]? {
+        tracks.firstIndex(of: name).map { Dictionary(uniqueKeysWithValues: bypassed[$0].enumerated().map { ($0, $1) }) }
+    }
     func controlSends() -> [String] { sent.filter { $0.hasPrefix("/4/lo") || $0.contains("insertbypass") } }
 
     private func emit(_ address: String, _ arguments: [OSCArgument]) {
@@ -93,6 +96,7 @@ private func makeChannel(_ fake: FakeLogicSurface, strip: (name: String, inserts
         enabled: { true },
         trackNames: { await fake.headerNames() },
         boundStrip: { strip },
+        boundBypass: { if let strip { await fake.bypassStates(of: strip.name) } else { nil } },
         frontDocumentPath: { projectPath },
         enable: {},
         pageSettleMs: 0,

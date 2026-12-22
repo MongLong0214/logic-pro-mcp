@@ -1900,15 +1900,36 @@ extension AccessibilityChannel {
     /// Locale-resolved menu click (#519). Same gate as the literal overload: an item whose
     /// `AXEnabled` does not read `true` is refused rather than pressed, because a press on a disabled
     /// item reports success.
-    private static func clickMenuItem(
+    static func clickMenuItem(
         _ item: AXLocalePolicy.LabelSet,
         in menuBar: AXLocalePolicy.LabelSet,
         runtime: AXLogicProElements.Runtime = .production
     ) -> ChannelResult {
+        switch pressMenuItem(item, in: menuBar, runtime: runtime) {
+        case .pressed: return .success("{\"menu_clicked\":\"\(item.canonical)\"}")
+        case .refused(let status): return .error("Failed to click: \(item.canonical) (\(status))")
+        case .notPressed(let reason): return .error(reason)
+        }
+    }
+
+    /// What became of one press on a menu item.
+    enum MenuItemPress: Equatable {
+        case pressed
+        /// AX reported the press as failed. The item may have acted all the same.
+        case refused(status: String)
+        /// The item was missing or not enabled, so nothing was pressed.
+        case notPressed(String)
+    }
+
+    static func pressMenuItem(
+        _ item: AXLocalePolicy.LabelSet,
+        in menuBar: AXLocalePolicy.LabelSet,
+        runtime: AXLogicProElements.Runtime = .production
+    ) -> MenuItemPress {
         guard let element = AXLogicProElements.menuItem(
             labelPath: [menuBar, item], runtime: runtime
         ) else {
-            return .error(
+            return .notPressed(
                 "Cannot find menu item: any of \(menuBar.labels) > any of \(item.labels)"
             )
         }
@@ -1917,17 +1938,17 @@ extension AccessibilityChannel {
         )
         guard enabled == true else {
             let observed = enabled.map(String.init) ?? "unreadable"
-            return .error(
+            return .notPressed(
                 "Refusing to press menu item \(item.canonical): AXEnabled is \(observed). "
                 + "Logic disables its document-modifying File items while it is a background "
                 + "application, and pressing a disabled item reports success without doing anything, "
                 + "so an unreadable answer is refused for the same reason a false one is."
             )
         }
-        guard AXHelpers.performAction(element, kAXPressAction, runtime: runtime.ax) else {
-            return .error("Failed to click: \(item.canonical)")
+        switch AXHelpers.performActionResult(element, kAXPressAction, runtime: runtime.ax) {
+        case .success: return .pressed
+        case .failure(let error): return .refused(status: error.diagnosticLabel)
         }
-        return .success("{\"menu_clicked\":\"\(item.canonical)\"}")
     }
 
     private static func clickMenuItem(
@@ -2095,15 +2116,22 @@ extension AccessibilityChannel {
             ))
         }
 
-        if let listWindow = AXLogicProElements.findMarkerListWindow(runtime: runtime) {
-            switch AXLogicProElements.enumerateMarkersFromListWindow(listWindow, runtime: runtime.ax) {
-            case .success(let markers):
-                return encodeResult(markers)
-            case .failure:
+        if let listWindow = AXLogicProElements.settledMarkerListWindow(runtime: runtime) {
+            switch AXLogicProElements.settledMarkerListInventory(from: listWindow, runtime: runtime.ax) {
+            case .success(let inventory):
+                return encodeResult(inventory.markers)
+            case .failure(let failure):
                 return .error(HonestContract.encodeStateC(
                     error: .readbackUnavailable,
-                    hint: "Marker List rows could not be read.",
-                    extras: ["reason": "marker_list_rows_unreadable"]
+                    hint: failure.unreadRows.isEmpty
+                        ? "Marker List rows could not be read."
+                        : "The Marker List is longer than its window and the rows out of view could not be read. "
+                            + "Make the window taller, or use logic_navigate capture_markers.",
+                    extras: [
+                        "reason": "marker_list_rows_unreadable",
+                        "marker_read_failure_site": failure.site.rawValue,
+                        "marker_read_status": failure.status.diagnosticLabel,
+                    ].merging(failure.unreadRowExtras) { _, new in new }
                 ))
             }
         }

@@ -186,29 +186,38 @@ enum AXPluginTrackBinding {
         _ binding: Binding,
         runtime: AXLogicProElements.Runtime
     ) -> ProjectObservation? {
-        func documentPath(_ window: AXUIElement) -> String? {
-            guard case .success(.some(let document)) = AXLogicProElements.projectPickerDocumentRead(
-                window,
-                runtime: runtime
-            ),
-                  let url = URL(string: document),
-                  url.isFileURL,
-                  url.host == nil || url.host == "" || url.host == "localhost" else { return nil }
-            return ProjectReferenceIssuance.canonicalObservedProjectPath(url.path)
-        }
-
         guard isStable(binding, runtime: runtime),
               let mixerWindow = owningWindow(binding, runtime: runtime),
-              let arrangePath = documentPath(binding.window),
-              let mixerPath = documentPath(mixerWindow),
-              arrangePath.utf8.elementsEqual(mixerPath.utf8),
+              let arrange = projectObservation(ofArrangeWindow: binding.window, runtime: runtime),
+              let mixerPath = documentPath(mixerWindow, runtime: runtime),
+              arrange.filePath.utf8.elementsEqual(mixerPath.utf8) else { return nil }
+        return arrange
+    }
+
+    /// The document one Arrange window shows: its title and bundle path.
+    static func projectObservation(
+        ofArrangeWindow window: AXUIElement,
+        runtime: AXLogicProElements.Runtime
+    ) -> ProjectObservation? {
+        guard let path = documentPath(window, runtime: runtime),
               case .success(.some(let title)) = AXHelpers.getAttributeResult(
-                binding.window,
+                window,
                 kAXTitleAttribute as String,
                 runtime: runtime.ax
               ) as Result<String?, AXHelpers.AXStatusError>,
               !title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
-        return ProjectObservation(windowTitle: title, filePath: arrangePath)
+        return ProjectObservation(windowTitle: title, filePath: path)
+    }
+
+    private static func documentPath(_ window: AXUIElement, runtime: AXLogicProElements.Runtime) -> String? {
+        guard case .success(.some(let document)) = AXLogicProElements.projectPickerDocumentRead(
+            window,
+            runtime: runtime
+        ),
+              let url = URL(string: document),
+              url.isFileURL,
+              url.host == nil || url.host == "" || url.host == "localhost" else { return nil }
+        return ProjectReferenceIssuance.canonicalObservedProjectPath(url.path)
     }
 
     /// Allow transient AX observations after selection to settle, never reacquiring a different

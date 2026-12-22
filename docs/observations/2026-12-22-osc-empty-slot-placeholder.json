@@ -1,0 +1,78 @@
+{
+  "schema": 3,
+  "id": "2026-12-22-osc-empty-slot-placeholder",
+  "date": "2026-12-22",
+  "subject": "What Logic sends a TouchOSC surface for a slot that holds nothing",
+  "question": "Which text does Logic 13 send for an empty insert, plug-in, send or parameter slot of the LogicTouch layout?",
+  "verdict": "works",
+  "issues": [],
+  "surface": "system.midi",
+  "host": {
+    "app": "Logic Pro",
+    "version": "13.0",
+    "build": "7801",
+    "locale": "ko-KR",
+    "os": "macOS 26.3 (25D125)"
+  },
+  "reverify": {
+    "kind": "manual",
+    "command": "With the OSC surface connected, record every datagram the server receives while the surface steps from a track without inserts to one with three inserts and back; decode the insertname, pluginname, sendname and parname messages.",
+    "expected": "Empty insert, plug-in and send names read \"--\", empty parameter names \"-\". The blanks sent while the surface connects read \"\".",
+    "cost": "About 3 minutes inside the Aqua tmux through logic-run.sh; the project copy is closed without saving."
+  },
+  "depends": [
+    "Sources/LogicProMCP/OSC/OSCMessage.swift:OSCMessage.stateArguments"
+  ],
+  "evidence": [
+    "evidence/2026-12-22-osc-empty-slot-placeholder.capture.json"
+  ],
+  "method": "12 captures of 2026-12-20, taken by interposing recvfrom and sendto in the server while it drove the surface, were decoded offline on 2026-12-22. All text values of the five address families were counted, and every other text address was searched for \"-\" and \"--\".",
+  "observations": [
+    {
+      "what": "placeholder per address family",
+      "result": {
+        "/2/sendnameN": {
+          "--": 36
+        },
+        "/3/insertnameN": {
+          "--": 615
+        },
+        "/3/parnameN": {
+          "-": 2704
+        },
+        "/3/pluginname": {
+          "--": 169
+        },
+        "/3/sendnameN": {
+          "--": 60
+        }
+      }
+    },
+    {
+      "what": "\"-\" or \"--\" on any other text address",
+      "result": 0
+    },
+    {
+      "what": "insert names of track 4, which has three inserts",
+      "result": "slots 1-3 named, slots 4-12 stay \"--\""
+    },
+    {
+      "what": "bypass cell of an empty insert slot",
+      "result": "0, the value a bypassed insert has"
+    },
+    {
+      "what": "a send to the stereo output, created in the Mixer at minus infinity (matrix of 2026-12-22 18:01)",
+      "result": "/3/sendname1 \"\" and /3/sendval1 \"-oo dB\"; the Mixer lists it as send slot 1 behind an empty slot 0; on tracks without a send /3/sendname1 is \"--\" and /3/sendval1 \"\""
+    }
+  ],
+  "conclusion": "Logic marks an empty slot with a placeholder text, not with an empty string. A reader that knows only the empty string takes an empty insert slot for an occupied one.",
+  "limits": [
+    "One send, to the stereo output, was captured; a send to a bus and two sends on one track were not.",
+    "Whether a value display uses a placeholder of its own was not seen: empty ones read \"\".",
+    "One Logic 13.0 build 7801 host, ko-KR."
+  ],
+  "supersedes": null,
+  "canon_not_applicable": {
+    "reason": "This record is about the messages Logic sends an OSC surface. It adds no Apple label vocabulary and claims no string-corpus value."
+  }
+}

@@ -102,7 +102,7 @@ def positions(s):
         return result
     finally:
         s.at(w)
-        s.press(s.el(w, "CloseButton"), w)
+        s.press(s.el(w, "CloseButton"), w, closes=True)
         wait(s.in_project, "marker list closed")
         require(s.same(project, s.project()), "project_changed")
 

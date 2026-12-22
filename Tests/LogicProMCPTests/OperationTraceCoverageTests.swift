@@ -226,6 +226,8 @@ private let operationTraceCensusReadRoutes: Set<String> = [
     "transport.get_state",
     // RoutingTable.swift:54 routes it to Accessibility alone, under the comment "Internal read".
     "transport.get_tempo",
+    // Accessibility alone: goto_marker's passive Marker List read.
+    "nav.get_markers",
 ]
 
 /// Router operations that write but have no registry spec, so `Mutability` cannot say they write:

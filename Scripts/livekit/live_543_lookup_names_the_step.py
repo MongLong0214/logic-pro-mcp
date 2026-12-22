@@ -59,15 +59,15 @@ if missing:
 ev = E.Evidence(HEAD, os.environ["LPM_EVIDENCE_ROOT"])
 d = E.Driver()
 
-# An index no real project reaches. Chosen far above any plausible track count so that a pass cannot be
-# an accident of this project happening to have that many tracks.
-OUT_OF_RANGE = 4096
+# A row the project does not have, inside the 0...255 the MCU route accepts: a larger index is refused as
+# invalid_params before any lookup, which is what 4096 has met since volume went MCU-first. The run checks
+# below that the project really has no such row.
+OUT_OF_RANGE = 200
 
 
 def tracks():
-    """A `select` forces a live AX read; without it the resource answers with synthesised names."""
-    d.tool("logic_tracks", "select", {"index": 0})
-    return d.resource("logic://tracks").get("data", []) or []
+    """Rows re-read by the poller for this call, never the rows it had before."""
+    return d.fresh_tracks()[0]
 
 
 win = E.logic_window()
@@ -90,14 +90,21 @@ ev.note("precondition", {"track_count": len(live_tracks),
 # The rail must be non-empty for this run to mean anything. With zero tracks the expected answer would be
 # `track_header_list_empty`, and a pass on `no_header_at_index` would be impossible — but so would the
 # claim that the strict reader can enumerate a populated rail, which is the point of the run.
-ok_pre = len(live_tracks) > 0
+ok_pre = 0 < len(live_tracks) <= OUT_OF_RANGE
 ev.check("543/precondition-the-rail-has-rows", ok_pre,
-         "the open project has at least one track, so the strict reader has a populated rail to enumerate",
+         "the open project has at least one track, so the strict reader has a populated rail to enumerate, "
+         "and no row at the requested index",
          f"track_count={len(live_tracks)}",
          "opened an empty project; the expected step becomes track_header_list_empty and this went red")
 if not ok_pre:
     d.close()
     print(json.dumps(ev.write(), indent=1)); sys.exit(1)
+
+# The first MCU call of a server starts its control surface, and Logic then lays its panes out again: the
+# line between the Tracks area and the Mixer moved 6 points once, 2.5 s in, in both runs of 2026-12-22,
+# whichever route refused the request. That belongs to connecting, not to the refusal under test, so the
+# same refused call is made once before the first capture.
+d.tool("logic_mixer", "set_volume", {"index": str(OUT_OF_RANGE), "value": "0.5"})
 
 rec = ev.record_screen(seconds=60)
 shot = ev.shot("rail-with-rows", settle_region=RAIL)

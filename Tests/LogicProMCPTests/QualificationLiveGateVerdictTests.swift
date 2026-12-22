@@ -114,6 +114,14 @@ struct QualificationLiveGateVerdictTests {
         #expect(evaluation.violations.contains { $0.hasPrefix("transport.play:") })
     }
 
+    @Test func theGateLineCarriesTheWholeRecipeRefusal() throws {
+        let refusal = String(repeating: "x", count: 700) + "_refusing_branch"
+        let evaluation = QualificationLiveGateVerdict.evaluate(
+            spec: Self.spec(.tracksRename), result: Self.probeOnly(.tracksRename, refusal: refusal), fixture: nil)
+        let observed = try #require(evaluation.observed)
+        #expect(observed.contains(refusal), "\(observed)")
+    }
+
     // MARK: what is never EXERCISED
 
     @Test func aMutatingOperationWithOnlyTheProbeIsNotQualified() {

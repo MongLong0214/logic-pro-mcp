@@ -3,7 +3,7 @@ relative, score.json) and writes the next plan.
 The Limiter only catches peaks: Output Level CEIL (-1 dB) and Gain 0, never driven harder to gain level. Levels come only
 from the stock Gain plug-in after the Limiter (linear, so the next bounce is the current one scaled):
 every part goes to the highest common level T in [-0.45,-0.15] dB whose summed peak <= SAFE; if none fits, parts stay
-at -0.15 dB and the plan gets '_master': ONE peak-only Limiter on the output (Output -1 dB, Gain 0), with its gain
+at -0.15 dB and the plan gets '_master': ONE peak-only Limiter on the output (Output -1 dB, Gain +1: unity below the ceiling, LB-18), with its gain
 reduction predicted offline (limiter model) for the report (DONE_CRITERIA 'A-C master bus'). A plan whose Limiter is not yet at (CEIL, 0) is moved there and
 the expected level change CEIL-(ceil+gain) is taken out of the trim (approximate; the next pass is exact).
 argv: plan_in run_dir plan_out"""
@@ -11,7 +11,7 @@ import sys,json
 from pathlib import Path
 import numpy as np, soundfile as sf
 CEIL=-1.0;POST=(-20.,20.);SAFE=.995
-MASTER=dict(ceil=-1.0,gain=0.0);MASTER_LOOK=2.;SR_BOUNCE=44100   # Logic Limiter defaults: Lookahead 2 ms
+MASTER=dict(ceil=-1.0,gain=1.0);MASTER_LOOK=2.;SR_BOUNCE=44100   # Logic Limiter defaults: Lookahead 2 ms
 clamp=lambda v,r:min(max(v,r[0]),r[1])
 def step(p,lv,X):
     """p: plan, lv: {part: level error dB}, X: {part: bounce samples}. Returns (new plan, info)."""
@@ -34,9 +34,9 @@ def step(p,lv,X):
         if ex<=SAFE:break
     p.pop('_master',None);info=dict(mode='trim',level=T,exactPeak=ex,exact=not any(shift.values()),predictedLevels={r:round(e+dd[r],3) for r,e in lv.items()})
     if master:
-        from common import gr_stats
+        from common import gr_stats,master_trim
         from notefit import limiter
-        post=np.stack([limiter.limit(pre[:,c],MASTER['gain'],MASTER['ceil'],look_ms=MASTER_LOOK) for c in range(pre.shape[1])],1)
+        post=np.stack([limiter.limit(pre[:,c],master_trim(MASTER),MASTER['ceil'],look_ms=MASTER_LOOK) for c in range(pre.shape[1])],1)
         p['_master']=dict(MASTER,predictedGR=gr_stats(pre,post,SR_BOUNCE));info['master']=p['_master']
     return p,info
 if __name__=='__main__':

@@ -20,19 +20,15 @@ WHAT THIS DOES NOT MEASURE, SAID FIRST
 It does not exercise the refusal branch, and deliberately does not try to. Reaching "there is
 nothing to undo" means draining Logic's undo stack, which means undoing the OPERATOR's work; a
 harness that did that to reach a clause would be doing the exact thing this operation exists to make
-safe. `EditStackEntryIdentityTests` carries the disabled-entry case against a fixture built from the
+safe. `RegionEditCommandTests` carries the disabled-entry case against a fixture built from the
 same live reading.
-
-Nor does it measure a host that has remapped Cmd+Z. The row is identified by its shortcut, so such a
-host matches no row and is refused -- which is the intended behaviour and is unit-tested, not
-measured here.
 
 THE MEASUREMENT, AND THE COUNTEREXAMPLE IT HAS TO SURVIVE
 --------------------------------------------------------
 The run renames one track, undoes, and reads three things that have to agree:
 
-    the Edit-menu entry CHANGED when the rename landed        (the stack took the action)
-    the undo reached State A and its entry_before != entry_after   (the stack moved back)
+    the rename landed on the track                            (the stack took the action)
+    the undo reached State A because the tracks read differently   (the stack moved back)
     the track's NAME is the original again                    (something was actually undone)
 
 The third clause is the one the old implementation could never satisfy, and it is independent of the
@@ -136,9 +132,6 @@ if not restored:
         "response": fallback, "name_now": track_name(index),
     })
 
-entry_before = undone.get("entry_before") or ""
-entry_after = undone.get("entry_after") or ""
-
 reading = {
     "rename_reached_state_a": renamed.get("state") == "A",
     "rename_landed_on_the_track": name_after_rename == PROBE_NAME,
@@ -146,9 +139,7 @@ reading = {
     "undo_verified": undone.get("verified"),
     "undo_write_attempted": undone.get("write_attempted"),
     "verify_source": undone.get("verify_source"),
-    "entry_before": entry_before,
-    "entry_after": entry_after,
-    "the_entry_moved": bool(entry_before) and bool(entry_after) and entry_before != entry_after,
+    "changed": undone.get("changed"),
     # The independent clause. Read from logic://tracks, not from the menu that was pressed.
     "the_name_came_back": name_after_undo == original,
     "original_name": original,
@@ -163,27 +154,26 @@ ev.falsifiable(
                and o["undo_state"] == "A"
                and o["undo_verified"] is True
                and o["undo_write_attempted"] is True
-               and o["verify_source"] == "ax_edit_menu_entry"
-               and o["the_entry_moved"]
+               and o["verify_source"] == "tracks_mixer_regions"
+               and bool(o["changed"])
                and o["the_name_came_back"]),
     reading,
     {"rename_reached_state_a": True, "rename_landed_on_the_track": True,
      "undo_state": "B", "undo_verified": None, "undo_write_attempted": None,
      "verify_source": "scripter_send_only",
-     "entry_before": "", "entry_after": "",
-     "the_entry_moved": False,
+     "changed": None,
      "the_name_came_back": False,
      "original_name": "Audio 1", "name_after_rename": PROBE_NAME,
      "name_after_undo": PROBE_NAME},
-    "a rename lands on the track, the undo reaches State A naming a DIFFERENT Edit entry after than "
-    "before, and the track's original name is back when read from `logic://tracks` -- a source "
+    "a rename lands on the track, the undo reaches State A because the tracks "
+    "read differently, and the track's original name is back when read from `logic://tracks` -- a source "
     "independent of the menu that was pressed. THE COUNTEREXAMPLE is the behaviour this replaced: "
-    "`success: true` from a send-only CC, no entry named in either direction, and the probe name "
+    "`success: true` from a send-only CC, nothing read before or after, and the probe name "
     "still on the track. It satisfies 'the command answered' and fails every clause that is about "
     "the world, which is the distinction the old response could not express",
     mutation="route `edit.undo` back to `[.midiKeyCommands, .cgEvent]`. The MIDI rung answers State "
-             "B `readback_unavailable` at the wire, so `undo_state` is no longer A, `the_entry_moved` "
-             "goes false for want of any entry at all, and `the_name_came_back` goes false because "
+             "B `readback_unavailable` at the wire, so `undo_state` is no longer A, `changed` "
+             "is absent, and `the_name_came_back` goes false because "
              "nothing was undone -- three clauses, from one change, and the third is the one no "
              "response shape can fake",
 )

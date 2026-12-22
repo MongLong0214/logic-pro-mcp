@@ -216,8 +216,7 @@ struct Issue965FreshPopulationAcquisitionTests {
                 isTrusted: { true }, isLogicProRunning: { true }, hasVisibleWindow: { true },
                 logicRuntime: logic, controlBarMouseRuntime: mouse, trackRenameMouseRuntime: mouse,
                 trackToggleKeyRuntime: mouse, observationMouseRuntime: observationMouse, processRuntime: process,
-                confirmNewTrackDialog: { Issue.record("fixture forbids Return") }, canPostEvents: { observationMouse != nil },
-                runTempoFallback: { _ in Issue.record("fixture forbids fallback scripts"); return false }))
+                confirmNewTrackDialog: { Issue.record("fixture forbids Return") }, canPostEvents: { observationMouse != nil }))
         }
     }
 

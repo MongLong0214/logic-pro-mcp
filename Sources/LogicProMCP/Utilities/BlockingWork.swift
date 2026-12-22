@@ -9,7 +9,8 @@ enum BlockingWork {
 
     static func run<T: Sendable>(on queue: DispatchQueue = processQueue,
                                  _ body: @escaping @Sendable () -> T) async -> T {
-        await withCheckedContinuation { (continuation: CheckedContinuation<T, Never>) in
+        let body = InputCutOff.carried(body)
+        return await withCheckedContinuation { (continuation: CheckedContinuation<T, Never>) in
             queue.async { continuation.resume(returning: body()) }
         }
     }

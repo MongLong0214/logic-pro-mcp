@@ -2341,7 +2341,7 @@ extension AccessibilityChannel {
         // Measured on Logic 13.0 (7801), ko-KR, at b024d60c: with Track > Rename Track open on
         // track 2 holding "Pending1600", select index 0 answered State A, the field was gone and
         // track 2 was named "Pending1600", in 3 of 3 trials.
-        if let refusal = textEditorFocusedRefusal(runtime: runtime, operation: "track selection") {
+        if let refusal = textEditorFocusedRefusal(runtime: runtime, operation: "track selection", sendsNoKey: true) {
             return .error(HonestContract.encodeStateC(
                 error: refusal.error,
                 hint: refusal.hint,
@@ -4199,10 +4199,20 @@ extension AccessibilityChannel {
     /// rename edit and committed its text on Logic 13. The Logic 13 strip group
     /// (`.passiveInsertionPoint`) reads as no editor and still reaches the press rung. No other
     /// channel may act either: MCU or a CGEvent key would hit the same open editor.
+    ///
+    /// `sendsNoKey`: a menu item or a selection write. When the region that had the focus is gone, by Cut or
+    /// with its track, the Tracks area keeps the focus and has no element to name for it: the read fails with
+    /// -25200 until something else takes the focus (measured on 13.0). A rename field opened in that state
+    /// read as a text field at once, so no editor is open; the Tracks area is then given the focus as a group,
+    /// which reads, and that reading decides.
     static func textEditorFocusedRefusal(
-        runtime: AXLogicProElements.Runtime, operation: String = "track toggle"
+        runtime: AXLogicProElements.Runtime, operation: String = "track toggle", sendsNoKey: Bool = false
     ) -> RungRefusal? {
-        let focus = readLogicKeyboardFocus(runtime: runtime)
+        var focus = readLogicKeyboardFocus(runtime: runtime)
+        if sendsNoKey, focus == .unreadable(.focusedElement), tracksAreaHoldsTheFocusUnnamed(runtime) {
+            _ = focusTracksArea(runtime)
+            focus = readLogicKeyboardFocus(runtime: runtime)
+        }
         let guardName: String
         let cause: String
         switch focus {
@@ -4437,6 +4447,13 @@ extension AccessibilityChannel {
             ))
         }
         _ = ProcessUtils.activateLogicPro(runtime: processRuntime)
+        if let cause = mouseRuntime.refusalBeforeMoving() {
+            return .error(HonestContract.encodeStateC(
+                error: .logicNotFrontmost,
+                hint: "The name was not typed and no track was selected: \(cause).",
+                extras: baseExtras.merging(["write_attempted": false, "events_posted": 0]) { _, new in new }
+            ))
+        }
         guard selectTrackForRename(index: index, runtime: runtime) else {
             return .error(HonestContract.encodeStateC(
                 error: .axWriteFailed,
@@ -5410,12 +5427,13 @@ extension AccessibilityChannel {
     static func sendReturnKey() {
         guard let src = CGEventSource(stateID: .hidSystemState) else { return }
         let returnVK: CGKeyCode = 0x24
-        if let down = LayoutKeyResolver.keyEvent(source: src, usKeyCode: returnVK, keyDown: true) {
+        guard let down = LayoutKeyResolver.keyEvent(source: src, usKeyCode: returnVK, keyDown: true),
+              let up = LayoutKeyResolver.keyEvent(source: src, usKeyCode: returnVK, keyDown: false) else { return }
+        _ = InputGuard.production.postingKey {
             down.post(tap: .cghidEventTap)
-        }
-        usleep(20_000)
-        if let up = LayoutKeyResolver.keyEvent(source: src, usKeyCode: returnVK, keyDown: false) {
+            usleep(20_000)
             up.post(tap: .cghidEventTap)
+            return true
         }
     }
 
@@ -5718,11 +5736,6 @@ extension AccessibilityChannel {
         ].joined(separator: "|")
     }
 
-    /// Delete the currently-selected track via the `트랙 → 트랙 삭제` menu and
-    /// verify the track count decremented by 1 within a 4×1s budget. Returns
-    /// State A on confirmed delta, State B `retry_exhausted` if AX poll never
-    /// catches the decrement, State C if the menu click itself fails.
-    ///
     /// A deletion count is State A only after a *subsequent*, clean modal
     /// observation. Every non-`none` reconcile kind is still a blocker here,
     /// even if its action was accepted: a successful action is evidence of an
@@ -5764,53 +5777,56 @@ extension AccessibilityChannel {
     }
 
     static func defaultDeleteTrack(
+        index: Int, name: String,
         runtime: AXLogicProElements.Runtime = .production
     ) async -> ChannelResult {
-        // Resolve the arrange window once for the entire destructive envelope.
-        // The before and after counts must describe this same AX element; a
-        // best-effort `mainWindow()` read can otherwise flatten an unreadable
-        // rail to zero or silently switch windows between the two observations.
-        let arrangeWindow = AXLogicProElements.arrangeWindowRead(runtime: runtime)
-        let beforeTrackRead: AXLogicProElements.TrackHeaderRead
-        switch arrangeWindow {
-        case .found(let window):
-            beforeTrackRead = AXLogicProElements.allTrackHeadersRead(in: window, runtime: runtime)
-        case .absent:
-            beforeTrackRead = .unavailable
-        case .unreadable:
-            beforeTrackRead = .unreadable
+        func refuse(_ error: HonestContract.FailureError, _ hint: String) -> ChannelResult {
+            .error(HonestContract.encodeStateC(error: error, hint: "track.delete sent nothing: \(hint)",
+                extras: ["operation": "track.delete", "track": index, "write_attempted": false]))
         }
-        let beforeCount: Int?
-        switch beforeTrackRead {
-        case .read(let headers):
-            beforeCount = headers.count
-        case .unavailable, .unreadable:
-            beforeCount = nil
+        // EXACT matching is load-bearing: the same menu carries Delete Unused Tracks, which ends with the
+        // same words in Japanese (measured 2026-08-17) and deletes tracks the caller never named.
+        guard case .found(let item) = AXLogicProElements.menuItemRead(
+            labelPath: [AXLocalePolicy.trackMenuBar, AXLocalePolicy.deleteTrackMenuItem], runtime: runtime),
+              case .found(let window) = AXLogicProElements.arrangeWindowRead(runtime: runtime) else {
+            return refuse(.elementNotFound, "Track > \(AXLocalePolicy.deleteTrackMenuItem.canonical) was not found")
         }
-        let click = clickTrackMenu(
-            // `トラックを削除` measured 2026-08-17 (Logic 12.3, AppleLanguages=ja). EXACT matching is
-            // load-bearing here: the same menu also carries `使用されていないトラックを削除`
-            // (Delete Unused Tracks), which ENDS WITH the same string — a suffix or containment match
-            // would reach a different destructive command that deletes tracks the caller never named.
-            AXLocalePolicy.deleteTrackMenuItem.labels,
-            runtime: runtime
-        )
-        guard click.isSuccess else {
-            return .error(HonestContract.encodeStateC(
-                error: .elementNotFound,
-                hint: "Track > \(AXLocalePolicy.deleteTrackMenuItem.canonical) menu item not found / not pressable",
-                extras: ["track_count_before": beforeCount ?? NSNull()]
-            ))
+        // The Track menu acts on the window in front, which can be a Marker List (measured on 12.3).
+        _ = AXHelpers.performAction(window, kAXRaiseAction as String, runtime: runtime.ax)
+        if menuItemShownEnabled(item, runtime: runtime) == false, await !refreshMenu(of: item, runtime) {
+            return refuse(.unsupportedState, "Logic's Track menu stayed open")
         }
-
-        let menuClicked = (
-            (try? JSONSerialization.jsonObject(with: Data(click.message.utf8))) as? [String: String]
-        )?["menu_clicked"] ?? AXLocalePolicy.deleteTrackMenuItem.canonical
+        guard let shownEnabled = menuItemShownEnabled(item, runtime: runtime) else {
+            return refuse(.readbackUnavailable, "whether Logic offers the menu item could not be read")
+        }
+        // The deciding read: Logic deletes whatever is selected when the item is pressed, and offers no
+        // delete that names its track. A header's shortcut menu acts on the selection too (measured).
+        let lastRead = ContinuousClock.now
+        guard let before = TrackRows(in: window, runtime: runtime) else {
+            return refuse(.readbackUnavailable, "the track names and the selection could not be read")
+        }
+        if let (error, hint) = before.refusal(for: name, at: index) { return refuse(error, hint) }
+        let isStack: Bool
+        switch before.stackToDelete(
+            at: index, tracksHidden: AXLogicProElements.hiddenTrackViewRead(headers: before.headers, in: window, runtime: runtime)?.shown == false,
+            runtime: runtime.ax) {
+        case .failure(let refusal): return refuse(refusal.error, refusal.hint)
+        case .success(let stack): isStack = stack
+        }
+        // The names cannot tell which of two neighbours with one name went.
+        let provable = isStack || before.goneBlock(at: index, in: before.names(without: index)) == 1
+        guard OperationTraceContext.claimDeadlineEffect("track_delete", rejectTaskCancellationWithoutContext: true) else {
+            return refuse(.cancelled, "the request ended before the menu item was pressed")
+        }
+        let gap = TrackRows.milliseconds(since: lastRead)
+        let pressReturned = AXHelpers.performAction(item, kAXPressAction as String, runtime: runtime.ax)
+        let arrangeWindow = AXLogicProElements.ArrangeWindowRead.found(window)
 
         var extras: [String: Any] = [
-            "menu_clicked": menuClicked,
-            "track_count_before": beforeCount ?? NSNull(),
-            "requested_delta": -1
+            "operation": "track.delete", "via": "track_menu_item", "track": index, "track_name": name,
+            "write_attempted": true, "press_returned": pressReturned, "menu_item_shown_enabled": shownEnabled,
+            "verify_source": "track_names_in_order", "read_to_press_ms": gap, "is_track_stack": isStack,
+            "track_count_before": before.names.count, "requested_delta": -1, "provable_by_name": provable,
         ]
 
         // #346: a channel-strip delete raises a "delete channel strips…" confirm
@@ -5894,33 +5910,19 @@ extension AccessibilityChannel {
         }
 
         // `nil` means no post-delete rail read succeeded. Do not initialize this
-        // from `beforeCount`: serialising that pre-delete number as "after" makes
+        // from `before.names.count`: serialising that pre-delete number as "after" makes
         // four unreadable polls externally indistinguishable from four observed
         // no-delta polls.
-        var lastObservedCount: Int?
+        var lastObserved: [String]?
         for attempt in 0..<4 {
             try? await Task.sleep(nanoseconds: 250_000_000)
 
-            // Carry the operation's one resolved arrange candidate into every
-            // post-delete header and modal read. A failed header traversal is
-            // deliberately not `0`: only `.read([])` is an observed empty rail,
-            // so a transient AX failure cannot resemble a successful delete.
-            let currentTrackRead: AXLogicProElements.TrackHeaderRead
-            switch arrangeWindow {
-            case .found(let window):
-                currentTrackRead = AXLogicProElements.allTrackHeadersRead(in: window, runtime: runtime)
-            case .absent:
-                currentTrackRead = .unavailable
-            case .unreadable:
-                currentTrackRead = .unreadable
-            }
-            let currentCount: Int?
-            switch currentTrackRead {
-            case .read(let headers):
-                currentCount = headers.count
-                lastObservedCount = headers.count
-            case .unavailable, .unreadable:
-                currentCount = nil
+            // An unreadable rail is not an empty one: nil proves nothing.
+            let current = TrackRows(in: window, runtime: runtime)
+            if let current {
+                lastObserved = current.names
+                extras["deleted_tracks"] = current.missing(from: before.names)
+                if current.names != before.names { extras["undo"] = "logic_edit undo brings back what this delete took" }
             }
             // Observe first, then action only once for that visible sheet kind.
             // This bounds a Create press without globally wedging a later,
@@ -5946,10 +5948,9 @@ extension AccessibilityChannel {
             let observed = step.observed
             absorbModalReading(observed)
             if let reconciled = step.reconciled { absorbModalReading(reconciled) }
-            let observedTrackCountDecreased = beforeCount.flatMap { beforeCount in
-                currentCount.map { $0 < beforeCount }
-            } ?? false
-            if observedTrackCountDecreased,
+            let gone = current.flatMap { before.goneBlock(at: index, in: $0.names) }
+            let targetIsGone = provable && (isStack ? gone != nil : gone == 1)
+            if targetIsGone,
                deletionModalObservationIsSettledClean(
                    // The direct recovery path may perform a fresh read in
                    // order to bind an action to its classifier. That later
@@ -5957,22 +5958,20 @@ extension AccessibilityChannel {
                    // turn a sheet we just saw on `arrangeWindow` into clean.
                    // Only `observed` shares the count's resolved window.
                    observed,
-                   arrangeWindowWasRead: currentCount != nil
+                   arrangeWindowWasRead: true
                ) {
                 consecutiveCleanModalObservations += 1
             } else {
                 consecutiveCleanModalObservations = 0
             }
-            if let beforeCount,
-               let currentCount,
-               deletionCountCanCertifyStateA(
-                observedTrackCountDecreased: observedTrackCountDecreased,
+            if deletionCountCanCertifyStateA(
+                observedTrackCountDecreased: targetIsGone,
                 settledCleanModalObservation: deletionCleanObservationStreakIsSettled(
                     consecutiveCleanModalObservations
                 )
             ) {
-                extras["track_count_after"] = currentCount
-                extras["observed_delta"] = currentCount - beforeCount
+                extras["track_count_after"] = lastObserved?.count ?? NSNull()
+                extras["observed_delta"] = gone.map { -$0 } ?? NSNull()
                 mergeReconcileExtras(
                     &extras,
                     kind: reconcileKind,
@@ -5991,12 +5990,9 @@ extension AccessibilityChannel {
             }
         }
 
-        extras["track_count_after"] = lastObservedCount ?? NSNull()
-        if let beforeCount, let lastObservedCount {
-            extras["observed_delta"] = lastObservedCount - beforeCount
-        } else {
-            extras["observed_delta"] = NSNull()
-        }
+        extras["track_count_after"] = lastObserved?.count ?? NSNull()
+        extras["observed_delta"] = lastObserved.map { $0.count - before.names.count } ?? NSNull()
+        extras["safe_to_retry"] = false
         if reconcileKind == .mandatoryNewTrack {
             extras["mandatory_track_reconciliation_performed"] = mandatoryNewTrackReconciliationPerformed
         }
