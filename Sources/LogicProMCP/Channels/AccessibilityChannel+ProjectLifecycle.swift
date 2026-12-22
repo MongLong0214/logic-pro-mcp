@@ -214,11 +214,10 @@ extension AccessibilityChannel {
                 return refuse(.unsupportedState, "This project " + Self.provisionalHint, open)
             }
             let before = environment.modificationDate(project.path)
-            let document = Self.document(project.path)
-            // Without `saving`, Logic is asked once more whether there are changes, right before the close.
-            let command = (saving == nil ? "if modified of \(document) then return \"\(Self.changed)\"\n" : "")
-                + "close \(document) saving \(saving == true ? "yes" : "no")"
-            if let refused = await send(command, open) { return refused }
+            // Without `saving`, Logic itself decides: an unchanged project closes, and one that changed after
+            // the read above stays open behind Logic's own save prompt.
+            let choice = saving.map { $0 ? "yes" : "no" } ?? "ask"
+            if let refused = await send("close \(Self.document(project.path)) saving \(choice)", open) { return refused }
 
             var last: OpenProjects?
             for _ in 0..<environment.resultReads where !Task.isCancelled {
@@ -232,6 +231,9 @@ extension AccessibilityChannel {
                             "still_open": now.projects.map(\.path),
                         ])))
                     }
+                } else if saving == nil, last?.dialogs.isEmpty == false {
+                    return unknown("The project changed before Logic closed it. Logic is asking whether to save it, and it is still open. "
+                        + "Answer Logic's prompt; nothing was discarded.", last)
                 }
                 await environment.pause()
             }
@@ -259,9 +261,9 @@ extension AccessibilityChannel {
         static let provisionalHint = "was never saved under a name, and Logic deletes its file when it closes. "
             + "Use save_as first, or close with saving no to discard it."
 
-        private static let changed = "unsaved changes", notRunning = "not running"
+        private static let notRunning = "not running"
 
-        /// Repeated in full for each use: a variable would hold Logic's answer, which names the document by
+        /// Always written into the command itself: a variable would hold Logic's answer, which names the document by
         /// file name only.
         private static func document(_ path: String) -> String {
             let escaped = path.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "\"", with: "\\\"")
@@ -285,11 +287,7 @@ extension AccessibilityChannel {
             let text = (AppleScriptChannel.appleScriptResultText(from: answer) ?? answer.message)
                 .trimmingCharacters(in: .whitespacesAndNewlines)
             if answer.isSuccess {
-                switch text {
-                case Self.changed: return refuse(.unsupportedState, "The project has unsaved changes. Pass saving yes or no.", open)
-                case Self.notRunning: return refuse(.logicNotRunning, "Logic is not running.", nil)
-                default: return nil
-                }
+                return text == Self.notRunning ? refuse(.logicNotRunning, "Logic is not running.", nil) : nil
             }
             if text.hasSuffix("(-1719)") {
                 return refuse(.projectIdentityMismatch, "The project is no longer open in Logic.", readOpenProjects(runtime: runtime))
@@ -319,7 +317,7 @@ extension AccessibilityChannel {
 
         func unknown(_ detail: String, _ open: OpenProjects? = nil) -> ChannelResult {
             .success(HonestContract.encodeStateB(reason: .readbackUnavailable,
-                extras: sent(["reason_detail": detail]).merging(described(open)) { a, _ in a }))
+                extras: sent(["reason_detail": detail, "dialog_open": open.map { !$0.dialogs.isEmpty } as Any? ?? NSNull()]).merging(described(open)) { a, _ in a }))
         }
 
         private func described(_ open: OpenProjects?) -> [String: Any] {

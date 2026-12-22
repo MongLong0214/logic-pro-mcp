@@ -13,6 +13,8 @@ final class ProjectLogicModel: @unchecked Sendable {
     var front: Int
     /// Runs once, after the product's last read and before Logic takes the command or the quit.
     var beforeCommand: ((ProjectLogicModel) -> Void)?
+    /// Runs once, right before Logic takes a close, after every other event of the same script.
+    var beforeClose: ((ProjectLogicModel) -> Void)?
     /// Logic answers too late; by default it has done what was asked.
     var answerTimesOut = false
     var commandDoesNothing = false
@@ -78,12 +80,19 @@ final class ProjectLogicModel: @unchecked Sendable {
             guard let index = open.first(where: { projects[$0].path == path }) else {
                 return .error("AppleScript error: 1:9: execution error: document 1 whose path = \"\(path)\". (-1719)")
             }
+            if line.hasPrefix("close ") {
+                beforeClose?(self)
+                beforeClose = nil
+            }
             if line.hasPrefix("if modified of") {
                 if projects[index].unsaved { return .success("{\"result\":\"unsaved changes\"}") }
             } else if commandDoesNothing {
                 continue
             } else if line.hasPrefix("save ") {
                 save(index)
+            } else if line.hasSuffix("saving ask"), projects[index].unsaved {
+                prompt = true
+                return .error("AppleScript error: timedOut")
             } else if line.hasPrefix("close ") {
                 close(index, saving: line.hasSuffix("saving yes"))
             }
@@ -276,10 +285,16 @@ struct ProjectLifecycleBindingTests {
     @Test("a project that changes after the last read is not closed without a saving value")
     func changesBeforeClose() async {
         let logic = ProjectLogicModel([.init(path: songA, unsaved: false)])
-        logic.beforeCommand = { $0.change(0) }
+        logic.beforeClose = { $0.change(0) }
         let result = await logic.run("project.close", path: songA)
-        #expect(logic.saved.isEmpty && logic.closed.isEmpty)
-        #expect(result["state"] as? String == "C")
+        #expect(logic.saved.isEmpty && logic.closed.isEmpty && logic.discarded.isEmpty)
+        #expect(logic.commands == 1 && logic.prompt)
+        #expect(result["state"] as? String == "B" && result["dialog_open"] as? Bool == true)
+        #expect(result["safe_to_retry"] as? Bool == false)
+
+        let unchanged = ProjectLogicModel([.init(path: songA, unsaved: false), .init(path: songB, unsaved: true)], front: 1)
+        let closed = await unchanged.run("project.close", path: songA)
+        #expect(unchanged.closed == [songA] && closed["state"] as? String == "A")
     }
 
     @Test("a project never saved under a name is not lost: Logic deletes its file on closing", arguments: [true, false])
