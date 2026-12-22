@@ -22,7 +22,7 @@ The full list is in the [CHANGELOG](../../CHANGELOG.md#3210--2026-12-14).
 Logic Pro 13.0 (build 7801) is the measured version. When the test host updates to 13.0.1, check the installed build against the [reference data](../canon/README.md), repeat the [ten-locale campaign](../locale/CAMPAIGN-RUNBOOK.md), refresh the UI atlas and run native qualification.
 
 - **Capture the right screen** ([#1746](https://github.com/MongLong0214/logic-pro-mcp/issues/1746)). Verify the app, window and controls before accepting a reading or closing a dialog.
-- **Expand live qualification** ([#1697](https://github.com/MongLong0214/logic-pro-mcp/issues/1697)). On Logic Pro 13.0 (7801), 17 of 147 registered operations have live coverage. The [remaining 130](../qualification/NOT_QUALIFIED_ON_LOGIC13.md) each have a recorded reason. Check both the write and its restoration independently.
+- **Expand live qualification** ([#1697](https://github.com/MongLong0214/logic-pro-mcp/issues/1697)). On Logic Pro 13.0 (7801), 19 of 152 registered operations have live coverage. The [remaining 133](../qualification/NOT_QUALIFIED_ON_LOGIC13.md) each have a recorded reason. Check both the write and its restoration independently.
 
 ## Open pull requests
 
