@@ -3,7 +3,7 @@ class LogicProMcp < Formula
   homepage "https://github.com/MongLong0214/logic-pro-mcp"
   # Keep the newest published stable version here during source release preparation.
   # After publication, update version and sha256 together from SHA256SUMS.txt.
-  version "3.22.0"
+  version "3.22.1"
   license "MIT"
 
   # GitHub Actions release artifacts are expected to be true universal
@@ -19,7 +19,7 @@ class LogicProMcp < Formula
   # file. Bump `version` and this line together, and let CI confirm it.
   on_macos do
     url "https://github.com/MongLong0214/logic-pro-mcp/releases/download/v#{version}/LogicProMCP-macOS-universal.tar.gz"
-    sha256 "2e113878254a48f1f6cfe98299dd3a5dc253d11441cad5c2c628cd16dbc61920"
+    sha256 "66a95a15db31b246e195068e6da6189d44dcda1d8dd0da105fd3726610e695e2"
   end
 
   depends_on :macos => :sonoma
