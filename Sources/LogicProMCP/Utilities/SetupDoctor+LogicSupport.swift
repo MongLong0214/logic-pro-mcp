@@ -30,31 +30,21 @@ extension SetupDoctor {
     }
 
 
-    /// The app this server will drive, or nil when none of the shipped variants is installed.
+    /// The app this server will drive, or nil when no supported Logic variant is installed.
     ///
-    /// The last two fallbacks used to be `creatorStudio` and then ANY app. `shipVariants` is
-    /// `[.desktop]` and the ADR records Creator Studio as permanently out of scope — so returning
-    /// it here made the runtime select a variant the release matrix does not cover, and the
-    /// catch-all could return something that is not Logic at all. Recognising a bundle id is not
-    /// claiming support for it, which is the same correction the README needed.
-    ///
-    /// Callers must distinguish "nothing shipped is installed" from "a bundle would not read":
-    /// `unshippedVariantOnly` answers that, so the doctor does not report an out-of-scope install
-    /// as an unreadable one.
+    /// Both desktop Logic Pro and Logic Pro Creator Studio are supported (owner decision
+    /// 2026-12-21). Desktop wins when both are installed, regardless of array order; an
+    /// unrelated bundle is never returned.
     static func preferredLogicApp(_ apps: [LogicAppInfo]) -> LogicAppInfo? {
-        apps.first {
-            $0.path == LogicProVariant.desktop.defaultInstallPath
-                && $0.bundleID == LogicProVariant.desktop.bundleID
+        for variant in [LogicProVariant.desktop, .creatorStudio] {
+            if let app = apps.first(where: {
+                $0.path == variant.defaultInstallPath && $0.bundleID == variant.bundleID
+            }) ?? apps.first(where: { $0.bundleID == variant.bundleID })
+                ?? apps.first(where: { $0.path == variant.defaultInstallPath }) {
+                return app
+            }
         }
-            ?? apps.first { $0.bundleID == LogicProVariant.desktop.bundleID }
-            ?? apps.first { $0.path == LogicProVariant.desktop.defaultInstallPath }
-    }
-
-    /// Whether the only Logic present is one this release does not ship for. Distinguishes an
-    /// out-of-scope install from an unreadable bundle, which otherwise report identically.
-    static func unshippedVariantOnly(_ apps: [LogicAppInfo]) -> Bool {
-        preferredLogicApp(apps) == nil
-            && apps.contains { $0.bundleID == LogicProVariant.creatorStudio.bundleID }
+        return nil
     }
 
 
@@ -75,6 +65,11 @@ extension SetupDoctor {
     static func logicVariantLabel(for bundleID: String?) -> String? {
         guard let bundleID else { return nil }
         return LogicProVariant.from(bundleID: bundleID)?.rawValue
+    }
+
+
+    static func logicVariantDisplayName(for bundleID: String?) -> String {
+        LogicProVariantPolicy.processName(forBundleID: bundleID)
     }
 
 

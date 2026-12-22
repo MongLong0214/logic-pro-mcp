@@ -60,22 +60,6 @@ extension SetupDoctor {
                 remediationType: .none
             )
         }
-        if Self.unshippedVariantOnly(supported) {
-            // Not "unreadable": the bundle read fine and is a Logic this release does not ship for.
-            // Reporting it as unreadable sent the reader looking for a permissions problem.
-            return check(
-                id: "logic.installation",
-                domain: "logic",
-                status: .fail,
-                summary: "Only Logic Pro Creator Studio was found. This release ships for desktop "
-                    + "Logic Pro only; Creator Studio is recognised so it is not driven by mistake.",
-                evidence: terminalLogicEvidence([
-                    "reason": "unshipped_variant_only",
-                    "path": supported.map(\.path).joined(separator: ","),
-                ]),
-                remediationType: .none
-            )
-        }
         guard let primary = preferredReadableLogicApp(supported), let version = primary.version else {
             return check(
                 id: "logic.installation",
@@ -104,7 +88,7 @@ extension SetupDoctor {
             id: "logic.installation",
             domain: "logic",
             status: .pass,
-            summary: "Logic Pro \(version) is installed.",
+            summary: "\(logicVariantDisplayName(for: primary.bundleID)) \(version) is installed and is the targeted variant.",
             evidence: evidence,
             remediationType: .none
         )

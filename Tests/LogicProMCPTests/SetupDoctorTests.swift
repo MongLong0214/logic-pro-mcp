@@ -292,12 +292,6 @@ private func issue26RepositoryRootURL() -> URL {
 @Test func testTerminalLogicInstallationSuppressesBlockedVersionContinuation() throws {
     let cases: [[SetupDoctor.LogicAppInfo]] = [
         [],
-        [SetupDoctor.LogicAppInfo(
-            path: "/Applications/Logic Pro Creator Studio.app",
-            version: "1.0",
-            bundleID: "com.apple.mobilelogic",
-            readable: true
-        )],
     ]
 
     for logicApps in cases {

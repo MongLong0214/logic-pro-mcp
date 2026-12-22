@@ -49,6 +49,8 @@ extension ResourceHandlers {
             {"state":\(inner),"has_document":\(hasDocument)}
             """
         var extras = transportStateEnvelopeExtras(liveRefresh: liveRefresh, cachedState: state)
+        // #1906: what Logic last sent the OSC surface, with ages, beside the AX reading.
+        if let echo = await oscEcho(router: router)?["transport"] { extras["osc_echo"] = echo }
         // The state model preserves a historical 120 default. Only the existing observed-tempo
         // channel read supplies gap-sizing evidence; absence must not become that default.
         if liveRefresh.state != nil {
@@ -446,7 +448,8 @@ extension ResourceHandlers {
     static func readMixer(
         cache: StateCache,
         uri: String,
-        targetRegistry: TargetRegistry? = nil
+        targetRegistry: TargetRegistry? = nil,
+        router: ChannelRouter? = nil
     ) async throws -> ReadResource.Result {
         // The one capture `inspect_session` builds from, so the graph and that report's routing
         // section come from the same reading (#291). This read runs after every poll, outside
@@ -507,8 +510,13 @@ extension ResourceHandlers {
         } else {
             versionedFragment = ""
         }
+        var oscFragment = ""
+        if let router, let echo = await oscEcho(router: router) {
+            oscFragment = encodeExtrasFragment(["osc_echo": ["source": echo["source"] ?? ("osc_echo" as Any),
+                "bank": echo["bank"] ?? [Any](), "selected_strip": echo["selected_strip"] ?? NSNull()]])
+        }
         let json = """
-            {"cache_age_sec":\(agePart),"data_source":"\(dataSource)","fetched_at":\(isoPart),"ax_occluded":\(axOccluded),"mcu_connected":\(conn.isConnected),"mcu_registered":\(conn.registeredAsDevice),"mcu_last_feedback_age_ms":\(ageMsPart),"registered":\(conn.registeredAsDevice),"strips":\(stripsJSON),"routing_graph":\(routingGraphJSON)\(versionedFragment)}
+            {"cache_age_sec":\(agePart),"data_source":"\(dataSource)","fetched_at":\(isoPart),"ax_occluded":\(axOccluded),"mcu_connected":\(conn.isConnected),"mcu_registered":\(conn.registeredAsDevice),"mcu_last_feedback_age_ms":\(ageMsPart),"registered":\(conn.registeredAsDevice),"strips":\(stripsJSON),"routing_graph":\(routingGraphJSON)\(versionedFragment)\(oscFragment)}
             """
         return ReadResource.Result(
             contents: [.text(json, uri: uri, mimeType: "application/json")]
@@ -830,7 +838,8 @@ extension ResourceHandlers {
         at index: Int,
         cache: StateCache,
         uri: String,
-        targetRegistry: TargetRegistry? = nil
+        targetRegistry: TargetRegistry? = nil,
+        router: ChannelRouter? = nil
     ) async throws -> ReadResource.Result {
         // The individual endpoint bootstraps project/track issuance through the same capture as
         // the collection. Reading this first must not require a preliminary public resource read.
@@ -868,8 +877,13 @@ extension ResourceHandlers {
         } else {
             stripJSON = encodeJSON(strip)
         }
+        var oscFragment = ""
+        if let router, let echo = await oscEcho(router: router),
+           let block = oscStripEcho(echo, trackIndex: strip.trackIndex, name: strip.name) {
+            oscFragment = encodeExtrasFragment(["osc_echo": block])
+        }
         let json = """
-            {"cache_age_sec":\(agePart),"data_source":"\(dataSource)","fetched_at":\(isoPart),"strip":\(stripJSON)}
+            {"cache_age_sec":\(agePart),"data_source":"\(dataSource)","fetched_at":\(isoPart),"strip":\(stripJSON)\(oscFragment)}
             """
         return ReadResource.Result(
             contents: [.text(json, uri: uri, mimeType: "application/json")]

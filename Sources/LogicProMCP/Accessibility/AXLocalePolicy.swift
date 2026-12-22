@@ -687,6 +687,15 @@ enum AXLocalePolicy {
         derivedFrom: "logic-canon://strings/Contents%2FFrameworks%2FLogic.framework%2FVersions%2FA%2FResources%2FInstall.strings/ko/164.title#value"
     )
 
+    static let oscConnectAlertButton = LabelSet(
+        canonical: "Connect",
+        variants: ["연결", "接続", "Verbinden", "Conectar", "Se connecter", "Connecter", "Connetti", "连接", "連接"],
+        rationale: "The accepting button of Logic's \"OSC app … wants to connect to Logic Pro\" alert, raised the first"
+            + " time an OSC surface presses a control (#1906). The alert text and both buttons are rows of"
+            + " Logic.framework Localizable.strings. Matched exactly, so the refusing `Don’t Connect` button never matches.",
+        derivedFrom: "logic-canon://strings/Contents%2FFrameworks%2FLogic.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/en/Connect#value"
+    )
+
     static let controlSurfaceAddButton = LabelSet(
         canonical: "Add",
         variants: ["추가", "追加", "Hinzufügen", "Añadir", "Ajouter", "Aggiungi", "Adicionar", "添加",
@@ -2052,8 +2061,12 @@ enum AXLocalePolicy {
 
     static let transportRecordControl = LabelSet(
         canonical: "Record",
-        variants: ["녹음", "録音", "Aufnahme", "Grabar", "Enregistrement", "Registra", "Grava", "录音", "錄音"],
+        variants: ["녹음", "録音", "Aufnahme", "Grabar", "Enregistrement", "Enregistrer", "Registra", "Grava", "Gravar", "录音", "錄音", "錄製"],
         rationale: "Identifies the Record transport control; excluded by arm-tokens at the call site; read-only."
+            + " #1939: Logic 13.0 describes the control bar's Record checkbox `Enregistrer`, `Gravar` and `錄製`"
+            + " (fr-FR, pt-BR, zh-TW censuses of 2026-12-12, AXDescription). `Enregistrement` and `錄音` survive only"
+            + " as the head of that checkbox's AXHelp, which the finder does not read, so the `.exactStrict`"
+            + " description match found nothing in those languages. The 12.3 strings stay as Apple's row values."
             + " Apple's row is Localizable `StrTransportBtns|||Record`, the label the control bar draws:"
             + " it was read live on 2026-09-28 as `Enregistrement`, `Grava` and `錄音` on a French,"
             + " Portuguese and Traditional Chinese Logic 12.3. Until #1028 P1b the set held MALiveLoopsUI"
@@ -4231,6 +4244,7 @@ enum AXLocalePolicy {
         controlSurfaceInstallMenuItem,
         controlSurfaceInstallWindowTitle,
         controlSurfaceAddButton,
+        oscConnectAlertButton,
         controlSurfaceOutputPortLabel,
         controlSurfaceInputPortLabel,
         controlSurfaceModelLabel,

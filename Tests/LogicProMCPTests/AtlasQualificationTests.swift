@@ -189,4 +189,37 @@ struct AtlasQualificationTests {
         #expect(reason.contains("readOnlyOnly"))
         #expect(reason.contains("mixer.set_pan"))
     }
+
+    /// #1921 — a Logic update run must name the operations whose selector drifted.
+    @Test("a drifted selector names its operations for re-measurement")
+    func driftedSelectorNamesOperationsToRemeasure() throws {
+        let rail = try fixture("logic-13.0-desktop-ko-track-headers.json")
+        let bar = try fixture("logic-12.x-desktop-ko-control-bar.json")
+        let raw = try JSONEncoder().encode(rail)
+        let renamed = String(decoding: raw, as: UTF8.self).replacingOccurrences(of: "볼륨", with: "Gain")
+        let drifted = try JSONDecoder().decode(AXSnapshot.Document.self, from: Data(renamed.utf8))
+        let outcome = AtlasQualification.outcome(armed: true, pairs: [
+            AtlasQualification.Pair(scope: rail.scope, baseline: rail, current: drifted),
+            AtlasQualification.Pair(scope: bar.scope, baseline: bar, current: bar),
+        ])
+        guard case let .diffed(_, drifts, unmeasured, _) = outcome else {
+            Issue.record("expected a diff, got \(outcome)"); return
+        }
+        let list = AtlasQualification.remeasure(drifts: drifts, unmeasured: unmeasured)
+        let volume = try #require(list["mixer.set_volume"])
+        #expect(volume.contains { $0.hasPrefix("trackHeaderVolumeFader=") })
+        #expect(list["tracks.mute"] == nil)
+
+        let same = AtlasQualification.outcome(armed: true, pairs: try pairs())
+        guard case let .diffed(_, stableDrifts, stableUnmeasured, _) = same else {
+            Issue.record("expected a diff, got \(same)"); return
+        }
+        #expect(AtlasQualification.remeasure(drifts: stableDrifts, unmeasured: stableUnmeasured).isEmpty)
+    }
+
+    @Test("an unmeasured selector is listed, not treated as stable")
+    func unmeasuredSelectorIsListed() {
+        let list = AtlasQualification.remeasure(drifts: [], unmeasured: [.controlBar])
+        #expect(list == ["transport.play": ["controlBar=unmeasured"], "transport.stop": ["controlBar=unmeasured"]])
+    }
 }

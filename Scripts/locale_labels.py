@@ -1194,7 +1194,7 @@ def binding_report(doc, obs_dir=None):
 
 
 # Fields a person wrote by hand, which the Swift projection cannot regenerate.
-CARRIED = ("roles", "retired", "evidence_scope")
+CARRIED = ("roles", "reads", "retired", "evidence_scope")
 # `match` is not carried by the loop below — it is derived from the Swift where the Swift can speak,
 # and falls back to the prior value where it cannot. But that fallback is keyed by NAME too, so a
 # rename loses an author's `contains` and silently reinstates the `exact` default. Round three of

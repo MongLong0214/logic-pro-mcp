@@ -1391,7 +1391,7 @@ struct CoordFreeTrackToggleTests {
         }
     }
 
-    @Test("frontmost settle: delayed frontmost stabilizes, activates once, then mute lands State A")
+    @Test("frontmost settle: delayed frontmost stabilizes, activates once, then mute lands as State B frontmost_changed")
     func delayedStableFrontmostAllowsSyntheticTrackKeyAfterOneActivation() async throws {
         let f = makeToggleFixture()
         let frontmost = FrontmostProbe(falseReads: 3)
@@ -1415,7 +1415,12 @@ struct CoordFreeTrackToggleTests {
 
         #expect(result.isSuccess)
         let obj = object(result.message)
-        #expect((obj?["state"] as? String)! == "A")
+        // #1906: Logic had to be activated for the key, so the click-free contract broke: State B.
+        #expect((obj?["state"] as? String)! == "B")
+        #expect(obj?["reason"] as? String == "frontmost_changed")
+        #expect(obj?["route"] as? String == "keyboard_key_command")
+        let frontmostChanged = try #require(obj?["frontmost_changed"] as? Bool)
+        #expect(frontmostChanged)
         #expect((obj?["action"] as? String)! == "keyboard-mute")
         #expect(key.keyEvents == [AccessibilityChannel.trackMuteKeyCode])
         #expect(activation.calls == 1)
@@ -2894,6 +2899,34 @@ extension CoordFreeTrackToggleTests {
         #expect(sourcesAtPost == [FakeKeyCommandTIS.abc])
         #expect(tis.current == FakeKeyCommandTIS.korean)
         #expect(tis.selects.last == "select:\(FakeKeyCommandTIS.korean)")
+    }
+
+    /// External report (Logic 13.0.1, PostEvent denied): mute and solo posted keys macOS discarded
+    /// and timed out. Without PostEvent the key rung refuses before selecting or posting anything.
+    @Test("mute and solo without PostEvent: State C post_event_denied, nothing selected or posted",
+          arguments: ["Mute", "Solo"])
+    func keyRungRefusesWithoutPostEvent(_ button: String) async throws {
+        let f = makeToggleFixture()
+        let key = KeyMouseRecorder()
+        var posted = 0
+        key.onKeyEvent = { _ in posted += 1 }
+        let base = key.runtime()
+        let denied = AXMouseHelper.Runtime(
+            postMouseEvent: base.postMouseEvent, postKeyEvent: base.postKeyEvent,
+            postUnicodeScalar: base.postUnicodeScalar, sleepMicros: base.sleepMicros,
+            postFlaggedKeyEvent: base.postFlaggedKeyEvent, prepareMouseClick: base.prepareMouseClick,
+            inputSource: base.inputSource, canPost: { false })
+        let channel = makeChannel(f, keyRuntime: denied)
+        let op = button == "Mute" ? "track.set_mute" : "track.set_solo"
+
+        let result = await channel.execute(operation: op, params: ["index": "0", "enabled": "true"])
+
+        #expect(!result.isSuccess)
+        let obj = object(result.message)
+        #expect(obj?["state"] as? String == "C")
+        #expect(obj?["error"] as? String == "post_event_denied")
+        #expect(!(try #require(obj?["write_attempted"] as? Bool)))
+        #expect(posted == 0)
     }
 
     /// Measured 2026-12-08: the arm chord Control-Shift-E was not observed under 2-Set Korean.

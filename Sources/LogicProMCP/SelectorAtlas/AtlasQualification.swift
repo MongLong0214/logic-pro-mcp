@@ -73,6 +73,21 @@ enum AtlasQualification {
         return .diffed(
             verdict: verdict, drifts: drifts, unmeasured: unmeasured, dropped: dropped)
     }
+
+    /// Operations to measure again after a Logic update (#1921): each operation behind a selector
+    /// that moved or that no pair measured, with the selectors that put it there
+    /// (`selectorID=status`). Read from `operations(affectedBy:)`, so it cannot disagree with the
+    /// drift report.
+    static func remeasure(drifts: [SelectorDrift], unmeasured: Set<SelectorID>) -> [String: [String]] {
+        var out: [String: Set<String>] = [:]
+        let moved = drifts.filter { $0.status != .stable }.map { ($0.selectorID, $0.status.rawValue) }
+        for (id, status) in moved + unmeasured.map({ ($0, "unmeasured") }) {
+            for operation in operations(affectedBy: id) {
+                out[operation.rawValue, default: []].insert("\(id.rawValue)=\(status)")
+            }
+        }
+        return out.mapValues { $0.sorted() }
+    }
     // `caseFor(_:axis:binarySHA256:traceID:)` turns an atlas outcome into a release-qualification
     // case. It was REMOVED on 2026-09-13 with the certification system it fed and RESTORED here on
     // 2026-09-19; the comment that said "only the adapter to the certificate went" stood directly

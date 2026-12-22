@@ -96,6 +96,10 @@ enum AXMouseHelper {
         /// an ASCII-capable source and selects nothing, so a test runtime never selects a real
         /// input source; `.production` uses TIS.
         let inputSource: KeyCommandInputSource
+        /// Whether macOS lets this process post events at all (`CGPreflightPostEventAccess`).
+        /// A denied post is discarded silently, so every route that needs one asks this first and
+        /// refuses with `post_event_denied` instead of posting into nothing.
+        let canPost: @Sendable () -> Bool
 
         init(
             postMouseEvent: @escaping @Sendable (CGEventType, CGPoint, Int64) -> Bool,
@@ -104,8 +108,10 @@ enum AXMouseHelper {
             sleepMicros: @escaping @Sendable (useconds_t) -> Void,
             postFlaggedKeyEvent: @escaping @Sendable (CGKeyCode, CGEventFlags) -> Bool = { _, _ in false },
             prepareMouseClick: (@Sendable (CGPoint, Int64) -> PreparedMouseClick?)? = nil,
-            inputSource: KeyCommandInputSource = .unswitched
+            inputSource: KeyCommandInputSource = .unswitched,
+            canPost: @escaping @Sendable () -> Bool = { true }
         ) {
+            self.canPost = canPost
             self.inputSource = inputSource
             self.postMouseEvent = postMouseEvent
             self.prepareMouseClick = prepareMouseClick ?? { point, count in
@@ -125,16 +131,16 @@ enum AXMouseHelper {
             clearModifiersAfter: Bool = false
         ) -> (down: CGEvent, up: CGEvent, modifierClear: CGEvent?)? {
             guard
-                let down = CGEvent(keyboardEventSource: source, virtualKey: keyCode, keyDown: true),
-                let up = CGEvent(keyboardEventSource: source, virtualKey: keyCode, keyDown: false)
+                let down = LayoutKeyResolver.keyEvent(source: source, usKeyCode: keyCode, keyDown: true),
+                let up = LayoutKeyResolver.keyEvent(source: source, usKeyCode: keyCode, keyDown: false)
             else { return nil }
             down.flags = flags
             up.flags = flags
 
             guard clearModifiersAfter else { return (down, up, nil) }
-            guard let modifierClear = CGEvent(
-                keyboardEventSource: source,
-                virtualKey: keyCode,
+            guard let modifierClear = LayoutKeyResolver.keyEvent(
+                source: source,
+                usKeyCode: keyCode,
                 keyDown: false
             ) else { return nil }
             modifierClear.flags = CGEventFlags(rawValue: 0)
@@ -168,6 +174,7 @@ enum AXMouseHelper {
 
         static let production = Runtime(
             postMouseEvent: { type, point, clickCount in
+                guard CGPreflightPostEventAccess(), OperationTraceContext.admitPhysicalEffect() else { return false }
                 let source = CGEventSource(stateID: .combinedSessionState)
                 guard let event = CGEvent(
                     mouseEventSource: source,
@@ -180,6 +187,7 @@ enum AXMouseHelper {
                 return true
             },
             postKeyEvent: { keyCode in
+                guard CGPreflightPostEventAccess(), OperationTraceContext.admitPhysicalEffect() else { return false }
                 let source = CGEventSource(stateID: .combinedSessionState)
                 guard let events = keyboardEvents(
                     source: source,
@@ -191,21 +199,18 @@ enum AXMouseHelper {
                 return true
             },
             postUnicodeScalar: { scalar in
+                guard CGPreflightPostEventAccess(), OperationTraceContext.admitPhysicalEffect() else { return false }
                 let source = CGEventSource(stateID: .combinedSessionState)
-                guard let events = keyboardEvents(
-                    source: source,
-                    keyCode: 0,
-                    flags: CGEventFlags(rawValue: 0)
-                ) else { return false }
-                var u16 = [scalar]
-                events.down.keyboardSetUnicodeString(stringLength: u16.count, unicodeString: &u16)
-                events.up.keyboardSetUnicodeString(stringLength: u16.count, unicodeString: &u16)
-                events.down.post(tap: .cghidEventTap)
-                events.up.post(tap: .cghidEventTap)
+                guard let down = LayoutKeyResolver.unicodeEvent(source: source, keyDown: true, units: [scalar]),
+                      let up = LayoutKeyResolver.unicodeEvent(source: source, keyDown: false, units: [scalar])
+                else { return false }
+                down.post(tap: .cghidEventTap)
+                up.post(tap: .cghidEventTap)
                 return true
             },
             sleepMicros: { usleep($0) },
             postFlaggedKeyEvent: { keyCode, flags in
+                guard CGPreflightPostEventAccess(), OperationTraceContext.admitPhysicalEffect() else { return false }
                 let source = CGEventSource(stateID: .combinedSessionState)
                 return postChord(
                     keyCode: keyCode,
@@ -224,6 +229,7 @@ enum AXMouseHelper {
                 )
             },
             prepareMouseClick: { point, clickCount in
+                guard CGPreflightPostEventAccess(), OperationTraceContext.admitPhysicalEffect() else { return nil }
                 let source = CGEventSource(stateID: .combinedSessionState)
                 guard let down = CGEvent(mouseEventSource: source, mouseType: .leftMouseDown,
                     mouseCursorPosition: point, mouseButton: .left),
@@ -234,7 +240,8 @@ enum AXMouseHelper {
                 return .init(postDown: { down.post(tap: .cghidEventTap); return true },
                              postUp: { up.post(tap: .cghidEventTap); return true })
             },
-            inputSource: .production
+            inputSource: .production,
+            canPost: { CGPreflightPostEventAccess() }
         )
     }
 
@@ -266,13 +273,14 @@ enum AXMouseHelper {
         return down && up
     }
 
-    /// Post a sequence of keystrokes representing the given string. Only
-    /// ASCII digits, `.`, `-` and `Return` are supported — sufficient for
-    /// tempo / locator numeric entry.
+    /// Type a number into a focused Logic field as Unicode scalars, which no keyboard layout
+    /// changes (#1939: on AZERTY the ANSI digit keys type `ç` and `è`). Only digits, `.`, `,` and
+    /// `-` are posted; format the value with `FieldNumber.text` first so the separator is the one
+    /// Logic reads.
     static func typeNumericString(_ s: String, runtime: Runtime = .production) {
-        for ch in s {
-            guard let keyCode = numericKeyCode(for: ch) else { continue }
-            postKey(keyCode, runtime: runtime)
+        for unit in s.utf16 {
+            guard let scalar = Unicode.Scalar(unit), "0123456789.,-".unicodeScalars.contains(scalar) else { continue }
+            _ = runtime.postUnicodeScalar(unit)
             runtime.sleepMicros(15_000)
         }
     }
@@ -308,25 +316,5 @@ enum AXMouseHelper {
 
     private static func postKey(_ keyCode: CGKeyCode, runtime: Runtime) {
         _ = runtime.postKeyEvent(keyCode)
-    }
-
-    /// Virtual key codes for numeric input (kVK_ANSI_0 .. kVK_ANSI_9 + decimal/minus).
-    /// Reference: HIToolbox/Events.h (values are stable across macOS versions).
-    private static func numericKeyCode(for ch: Character) -> CGKeyCode? {
-        switch ch {
-        case "0": return 0x1D
-        case "1": return 0x12
-        case "2": return 0x13
-        case "3": return 0x14
-        case "4": return 0x15
-        case "5": return 0x17
-        case "6": return 0x16
-        case "7": return 0x1A
-        case "8": return 0x1C
-        case "9": return 0x19
-        case ".": return 0x2F   // kVK_ANSI_Period
-        case "-": return 0x1B   // kVK_ANSI_Minus
-        default:  return nil
-        }
     }
 }
