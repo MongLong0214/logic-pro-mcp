@@ -53,18 +53,19 @@ private let toolText = sharedToolText
     #expect(toolText(result).contains("Unknown transport command"))
 }
 
-@Test func testNavigateDispatcherGotoMarkerByNameUsesCachedMarker() async {
+@Test func testNavigateDispatcherGotoMarkerByNameUsesListedMarker() async {
     // v3.1.10: name-based goto resolves the marker from
-    // cache, then routes via `transport.goto_position` using the
+    // the marker list, then routes via `transport.goto_position` using the
     // marker's `position` string. Pre-v3.1.10 routed via the keycmd
     // `nav.goto_marker` (CC 38) which ignores params and just fires the
     // "go to next marker" hotkey — making name-based goto a silent
     // no-op relative to the named marker.
     let router = ChannelRouter()
-    let ax = MockChannel(id: .accessibility)
+    let ax = MockChannel(id: .accessibility, successByOperation: ["nav.get_markers": sharedMarkersJSON([
+        MarkerState(id: 7, name: "Verse", position: "7.1.1.1"),
+    ])])
     await router.register(ax)
     let cache = StateCache()
-    await cache.updateMarkers([MarkerState(id: 7, name: "Verse", position: "7.1.1.1")])
 
     let result = await NavigateDispatcher.handle(
         command: "goto_marker",
@@ -76,27 +77,26 @@ private let toolText = sharedToolText
     #expect(!(result.isError!))
     let ops = await ax.executedOps
     // The independent transport-state pre-read establishes the playhead baseline
-    // for observed-effect verification. This test guarantees that cache-resolved
+    // for observed-effect verification. This test guarantees that list-resolved
     // marker navigation still issues exactly one position write, and that its
-    // complete payload is the named marker's cached position rather than a
+    // complete payload is the named marker's listed position rather than a
     // default or a value re-read from a different source.
     let gotoPositionOps = ops.filter { $0.0 == "transport.goto_position" }
     #expect(gotoPositionOps.count == 1)
     #expect(gotoPositionOps.first?.1 == ["position": "7.1.1.1"])
 }
 
-@Test func testNavigateDispatcherGotoMarkerByIndexUsesCachedPosition() async {
-    // v3.1.10: index-based goto also resolves from cache
+@Test func testNavigateDispatcherGotoMarkerByIndexUsesListedPosition() async {
+    // v3.1.10: index-based goto also resolves from the list
     // and routes via position when the marker is present.
     let router = ChannelRouter()
-    let ax = MockChannel(id: .accessibility)
-    await router.register(ax)
-    let cache = StateCache()
-    await cache.updateMarkers([
+    let ax = MockChannel(id: .accessibility, successByOperation: ["nav.get_markers": sharedMarkersJSON([
         MarkerState(id: 0, name: "Intro", position: "1.1.1.1"),
         MarkerState(id: 1, name: "Verse", position: "5.1.1.1"),
         MarkerState(id: 2, name: "Chorus", position: "9.1.1.1"),
-    ])
+    ])])
+    await router.register(ax)
+    let cache = StateCache()
 
     let result = await NavigateDispatcher.handle(
         command: "goto_marker",
@@ -108,26 +108,28 @@ private let toolText = sharedToolText
     #expect(!(result.isError!))
     let ops = await ax.executedOps
     // The independent transport-state pre-read establishes the playhead baseline
-    // for observed-effect verification. This test guarantees that cache-resolved
+    // for observed-effect verification. This test guarantees that list-resolved
     // marker navigation still issues exactly one position write, and that its
-    // complete payload is marker #2's cached position rather than a default or
+    // complete payload is marker #2's listed position rather than a default or
     // a value re-read from a different source.
     let gotoPositionOps = ops.filter { $0.0 == "transport.goto_position" }
     #expect(gotoPositionOps.count == 1)
     #expect(gotoPositionOps.first?.1 == ["position": "9.1.1.1"])
 }
 
-@Test func testNavigateDispatcherGotoMarkerColdCacheReturnsElementNotFound() async throws {
+@Test func testNavigateDispatcherGotoMarkerMissingIndexReturnsElementNotFound() async throws {
     // H-2 (2026-05-08 enterprise review): pre-v3.4.0 the cold-cache
     // index path fell back to `nav.goto_marker` (CC 38 keycmd), which
     // is Logic's "go to next marker" hotkey — it ignored the requested
     // index and silently advanced to whatever marker comes next.
-    // BREAKING since v3.4.0: cold-cache index returns State C
-    // `element_not_found` so callers learn the cache was cold instead
-    // of getting wrong-target navigation.
+    // BREAKING since v3.4.0: an index the list does not have returns State C
+    // `element_not_found` instead of wrong-target navigation.
     let router = ChannelRouter()
     let keyCmd = MockChannel(id: .midiKeyCommands)
     await router.register(keyCmd)
+    await router.register(MockChannel(
+        id: .accessibility, successByOperation: ["nav.get_markers": sharedMarkersJSON([])]
+    ))
 
     let result = await NavigateDispatcher.handle(
         command: "goto_marker",
@@ -140,7 +142,7 @@ private let toolText = sharedToolText
     let text = toolText(result)
     let body = try #require(sharedJSONObject(text))
     #expect(text.contains("\"error\":\"element_not_found\""))
-    #expect(text.contains("not found in cached marker list"))
+    #expect(text.contains("marker index 3 was not found"))
     let terminal = try #require(body["terminal"] as? Bool)
     let humanRequired = try #require(body["human_intervention_required"] as? Bool)
     let writeAttempted = try #require(body["write_attempted"] as? Bool)
@@ -154,16 +156,18 @@ private let toolText = sharedToolText
     #expect(!text.localizedCaseInsensitiveContains("retry"))
     // Critical: the legacy CC 38 keycmd must NOT have been invoked.
     let ops = await keyCmd.executedOps
-    #expect(ops.isEmpty, "Cold-cache index must not advance the marker pointer via CC 38")
+    #expect(ops.isEmpty, "A missing index must not advance the marker pointer via CC 38")
 }
 
-@Test func testNavigateDispatcherGotoMarkerColdCacheNameReturnsElementNotFound() async throws {
-    // H-2 — name-based cold-cache also returns the structured State C
-    // envelope so the caller can programmatically detect the cache-cold
-    // condition (was a free-form "No marker found matching" string).
+@Test func testNavigateDispatcherGotoMarkerMissingNameReturnsElementNotFound() async throws {
+    // H-2 — a name the list does not have also returns the structured State C
+    // envelope (was a free-form "No marker found matching" string).
     let router = ChannelRouter()
     let keyCmd = MockChannel(id: .midiKeyCommands)
     await router.register(keyCmd)
+    await router.register(MockChannel(
+        id: .accessibility, successByOperation: ["nav.get_markers": sharedMarkersJSON([])]
+    ))
 
     let result = await NavigateDispatcher.handle(
         command: "goto_marker",

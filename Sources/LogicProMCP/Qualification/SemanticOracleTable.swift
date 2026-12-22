@@ -2625,7 +2625,7 @@ enum SemanticOracleTable {
         ]
     )
 
-    // NavigateDispatcher `goto_marker` resolves the target marker from cache and
+    // NavigateDispatcher `goto_marker` resolves the target marker from a fresh list read and
     // routes `transport.goto_position` with its `position`, then runs
     // `finalizeGotoPositionResult` — so the verified State A is the same
     // `requested == observed` (the marker's position landed on the playhead) plus

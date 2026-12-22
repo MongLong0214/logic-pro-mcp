@@ -8,7 +8,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) 
 
 ## [Unreleased]
 
-- No caller-facing changes have landed after the v3.22.1 source candidate.
+- `set_master_volume` is confirmed only by the master fader's own echo. The ninth track's fader shared its slot, so moving that track could confirm a master write, and a master move overwrote that track's reported volume.
+- `logic_tracks select { name }` looks the name up in the live track headers, not in the last poll, and refuses with nothing sent when they cannot be read. After any select bound to a name or `target_ref`, the row's name is read again; `delete` and `duplicate` refuse when another track has moved into the row.
+- `goto_marker` reads the Marker List for the request instead of using cached positions. A closed list is opened for the read and closed again, as `create_marker` does; if it cannot be read, the playhead does not move.
 
 ---
 

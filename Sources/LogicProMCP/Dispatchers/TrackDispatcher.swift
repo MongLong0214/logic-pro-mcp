@@ -149,12 +149,10 @@ struct TrackDispatcher: OperationTraceDispatching {
                 ) {
                 case .success(let resolved):
                     let traceID = await startTraceIfEnabled(command: command)
-                    let result = await withWriteBoundaryArmed(traceID) {
-                        await router.route(
-                            operation: "track.select",
-                            params: ["index": String(resolved.index)]
-                        )
-                    }
+                    let result = await selectBoundTrack(
+                        index: resolved.index, boundName: resolved.binding?.descriptor.trackName,
+                        router: router, liveTrackNames: liveTrackNames, traceID: traceID
+                    )
                     return await finalizeTrace(
                         TargetRefResolver.addEvidence(
                             resolved.reference,
@@ -191,8 +189,17 @@ struct TrackDispatcher: OperationTraceDispatching {
             }
             let name = stringParam(params, "name")
             if !name.isEmpty {
-                let tracks = await cache.getTracks()
-                let matchingTracks = tracks.filter { $0.name.localizedCaseInsensitiveContains(name) }
+                // The row a name points at is read from Logic now, never from the poller's cache:
+                // a track moved, added or renamed since the last poll puts another track there.
+                guard let liveNames = liveTrackNames?() else {
+                    return toolStateCResult(
+                        .readbackUnavailable,
+                        hint: "The live track headers could not be read, so '\(name)' was not looked up; "
+                            + "nothing was selected.",
+                        extras: ["operation": "track.select", "requested_name": name, "write_attempted": false]
+                    )
+                }
+                let matchingTracks = liveNames.filter { $0.value.localizedCaseInsensitiveContains(name) }
                 if matchingTracks.count > 1 {
                     return toolStateCResult(
                         .ambiguousTargetName,
@@ -201,7 +208,7 @@ struct TrackDispatcher: OperationTraceDispatching {
                         extras: [
                             "operation": "track.select",
                             "requested_name": name,
-                            "ambiguous_track_indices": matchingTracks.map(\.id).sorted(),
+                            "ambiguous_track_indices": matchingTracks.keys.sorted(),
                             "write_attempted": false,
                             "safe_to_retry": false,
                             "terminal": true,
@@ -214,12 +221,10 @@ struct TrackDispatcher: OperationTraceDispatching {
                 }
                 if let track = matchingTracks.first {
                     let traceID = await startTraceIfEnabled(command: command)
-                    let result = await withWriteBoundaryArmed(traceID) {
-                        await router.route(
-                            operation: "track.select",
-                            params: ["index": String(track.id)]
-                        )
-                    }
+                    let result = await selectBoundTrack(
+                        index: track.key, boundName: track.value,
+                        router: router, liveTrackNames: liveTrackNames, traceID: traceID
+                    )
                     return await finalizeTrace(toolTextResult(result), traceID: traceID)
                 }
                 return toolStateCResult(
@@ -254,6 +259,7 @@ struct TrackDispatcher: OperationTraceDispatching {
             let index: Int
             let resolvedReference: TargetReference?
             let resolvedFingerprint: String?
+            let boundName: String?
             switch await TargetRefResolver.resolveMutationIndex(
                 params,
                 targetRegistry: targetRegistry,
@@ -270,6 +276,8 @@ struct TrackDispatcher: OperationTraceDispatching {
                 index = resolved.index
                 resolvedReference = resolved.reference
                 resolvedFingerprint = resolved.binding?.observedFingerprint
+                boundName = resolved.binding?.descriptor.trackName
+                    ?? params[IndexBindingGuard.expectedNameParam]?.stringValue
             case .failure(let result):
                 return result
             }
@@ -283,12 +291,10 @@ struct TrackDispatcher: OperationTraceDispatching {
                 return bindingFailure
             }
             let traceID = await startTraceIfEnabled(command: command)
-            let selectResult = await withWriteBoundaryArmed(traceID) {
-                await router.route(
-                    operation: "track.select",
-                    params: ["index": String(index)]
-                )
-            }
+            let selectResult = await selectBoundTrack(
+                index: index, boundName: boundName,
+                router: router, liveTrackNames: liveTrackNames, traceID: traceID
+            )
             guard selectResult.isSuccess else {
                 return await finalizeTrace(
                     toolTextResult(selectResult.message, isError: true),
@@ -340,6 +346,7 @@ struct TrackDispatcher: OperationTraceDispatching {
             let index: Int
             let resolvedReference: TargetReference?
             let resolvedFingerprint: String?
+            let boundName: String?
             switch await TargetRefResolver.resolveMutationIndex(
                 params,
                 targetRegistry: targetRegistry,
@@ -356,6 +363,8 @@ struct TrackDispatcher: OperationTraceDispatching {
                 index = resolved.index
                 resolvedReference = resolved.reference
                 resolvedFingerprint = resolved.binding?.observedFingerprint
+                boundName = resolved.binding?.descriptor.trackName
+                    ?? params[IndexBindingGuard.expectedNameParam]?.stringValue
             case .failure(let result):
                 return result
             }
@@ -369,12 +378,10 @@ struct TrackDispatcher: OperationTraceDispatching {
                 return bindingFailure
             }
             let traceID = await startTraceIfEnabled(command: command)
-            let selectResult = await withWriteBoundaryArmed(traceID) {
-                await router.route(
-                    operation: "track.select",
-                    params: ["index": String(index)]
-                )
-            }
+            let selectResult = await selectBoundTrack(
+                index: index, boundName: boundName,
+                router: router, liveTrackNames: liveTrackNames, traceID: traceID
+            )
             guard selectResult.isSuccess else {
                 return await finalizeTrace(
                     toolTextResult(selectResult.message, isError: true),
@@ -1482,6 +1489,34 @@ struct TrackDispatcher: OperationTraceDispatching {
             fingerprint: resolvedFingerprint,
             to: toolTextResult(result)
         )
+    }
+
+    /// Selects the row a name was bound to, and keeps the result verified only while that row still
+    /// carries the name. The channel proves which ROW is selected; a reorder between the caller's
+    /// live name read and the press leaves that proof true of another track, and `delete` and
+    /// `duplicate` act on whatever is selected. A row that no longer reads the name makes the
+    /// select State B, which those two already refuse to act on.
+    private static func selectBoundTrack(
+        index: Int,
+        boundName: String?,
+        router: ChannelRouter,
+        liveTrackNames: (@Sendable () -> [Int: String]?)?,
+        traceID: TraceID?
+    ) async -> ChannelResult {
+        let result = await withWriteBoundaryArmed(traceID) {
+            await router.route(operation: "track.select", params: ["index": String(index)])
+        }
+        guard let boundName, let liveTrackNames, channelResultIsVerified(result) else { return result }
+        let observed = liveTrackNames()?[index]
+        let expected = boundName.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let observed, observed.trimmingCharacters(in: .whitespacesAndNewlines) == expected { return result }
+        var extras = honestContractExtras(from: result.message)
+        extras["requested_index"] = index
+        extras["expected_track_name"] = boundName
+        extras["observed_track_name"] = observed as Any? ?? NSNull()
+        return .success(HonestContract.encodeStateB(
+            reason: observed == nil ? .readbackUnavailable : .readbackMismatch, extras: extras
+        ))
     }
 
     private static func modalGuardedTrackOperation(for command: String) -> String? {

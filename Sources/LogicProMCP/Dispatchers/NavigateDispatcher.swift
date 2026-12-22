@@ -69,15 +69,48 @@ struct NavigateDispatcher: OperationTraceDispatching {
             return await finalizeTrace(finalized, traceID: traceID)
 
         case "goto_marker":
-            // v3.1.10: resolve the target marker from cache and
+            // v3.1.10: resolve the target marker from the marker list and
             // navigate via `transport.goto_position` using its `position`
             // string. Pre-v3.1.10 this routed to `nav.goto_marker` →
             // `MIDIKeyCommandsChannel` CC 38 (Logic's "go to next marker"
             // hotkey), which ignores params entirely and just advances the
             // marker pointer by one — making both index- and name-based
             // goto silent no-ops relative to their parameter.
-            //
-            let markers = await cache.getMarkers()
+            // The list is read from Logic for this request. The cached one is as old as the last
+            // time the Marker List was open, so a marker moved, added or renamed since then sent
+            // the playhead to the wrong bar and reported State A for reaching it.
+            let requestedIndex: Int?
+            if params["index"] != nil {
+                guard let index = intParamOrNil(params, "index"), index >= 0 else {
+                    return toolInvalidParamsResult(
+                        "goto_marker 'index' must be an integer >= 0"
+                    )
+                }
+                requestedIndex = index
+            } else {
+                requestedIndex = nil
+            }
+            let name = stringParam(params, "name")
+            guard requestedIndex != nil || !name.isEmpty else {
+                return toolInvalidParamsResult(
+                    "goto_marker requires 'index' or 'name' param",
+                    extras: ["operation": "nav.goto_marker"]
+                )
+            }
+            let traceID = await startTraceIfEnabled(command: command)
+            let (freshMarkers, listExtras) = await acquireMarkers(router: router, cache: cache, traceID: traceID)
+            guard let markers = freshMarkers else {
+                return await finalizeTrace(toolStateCResult(
+                    .readbackUnavailable,
+                    hint: "goto_marker terminated without navigation: the Marker List could not be read, so "
+                        + "the marker's current position is unknown.",
+                    extras: listExtras.merging([
+                        "operation": "nav.goto_marker", "write_attempted": false, "terminal": true,
+                        "terminal_scope": "mcp_request_only", "human_intervention_required": false,
+                        "human_intervention_requests": 0, "human_dependent_transitions": 0,
+                    ]) { _, authoritative in authoritative }
+                ), traceID: traceID)
+            }
             func routeMarkerTarget(_ target: MarkerState) async -> CallTool.Result {
                 // A position nobody could read is not a destination. This used to navigate anyway
                 // and annotate the message afterwards, and until 2026-09-18 the value it navigated
@@ -89,21 +122,20 @@ struct NavigateDispatcher: OperationTraceDispatching {
                 // uncertainty merge below still runs for positions that DID parse but whose
                 // provenance is not canonical.
                 guard target.position != MarkerState.unreadablePosition else {
-                    return toolTextResult(
+                    return await finalizeTrace(toolTextResult(
                         "goto_marker: the marker '\(target.name)' has no position this build could "
                         + "read from the Marker List, so there is nothing to navigate to. Its "
                         + "position_source is '\(target.positionSource.rawValue)'. Refusing rather "
                         + "than moving the playhead to a guess.",
                         isError: true
-                    )
+                    ), traceID: traceID)
                 }
-                let traceID = await startTraceIfEnabled(command: command)
                 let beforeTransport = await TransportDispatcher.liveTransportState(router: router, cache: cache)
                 if let unchanged = TransportDispatcher.gotoPositionUnchangedResult(
                     requestedPosition: target.position,
                     beforeTransport: beforeTransport
                 ) {
-                    return await finalizeTrace(unchanged, traceID: traceID)
+                    return await finalizeTrace(addingExtras(listExtras, to: unchanged), traceID: traceID)
                 }
                 var result = await withWriteBoundaryArmed(traceID) {
                     await router.route(
@@ -126,80 +158,37 @@ struct NavigateDispatcher: OperationTraceDispatching {
                     router: router,
                     cache: cache
                 )
-                return await finalizeTrace(finalized, traceID: traceID)
+                return await finalizeTrace(addingExtras(listExtras, to: finalized), traceID: traceID)
             }
-            // H-2 (2026-05-08 enterprise review): pre-fix the cache-cold
-            // index-based path fell back to `nav.goto_marker` (CC 38), which
-            // is Logic's "go to next marker" hotkey — it advances the marker
-            // pointer by one regardless of the requested index. A caller
-            // saying "goto_marker { index: 5 }" with a cold cache silently
-            // got "go to whatever marker comes next." That violates the
-            // target-faithful contract every other dispatcher honors.
-            //
-            // Fix: when the target can't be resolved against the cache,
-            // return State C (`element_not_found`) with a hint pointing the
-            // caller at the cache freshness state. The caller can then
-            // decide whether to refresh the cache and retry, or accept the
-            // failure. No silent wrong-target navigation.
-            if params["index"] != nil {
-                guard let index = intParamOrNil(params, "index"), index >= 0 else {
-                    return toolInvalidParamsResult(
-                        "goto_marker 'index' must be an integer >= 0"
-                    )
-                }
-                if let target = markers.first(where: { $0.id == index }) {
-                    return await routeMarkerTarget(target)
-                }
-                let indexStr = String(index)
-                return toolTextResult(
-                    HonestContract.encodeStateC(
-                        error: .elementNotFound,
-                        hint: "goto_marker terminated without navigation: marker index \(indexStr) was not "
-                            + "found in cached marker list (count=\(markers.count)). The cache may be cold "
-                            + "or the Marker List may be closed on Logic 12.2. The removed legacy CC 38 "
-                            + "fallback is not used because it ignores the requested index.",
-                        extras: [
-                            "requested_index": indexStr,
-                            "cached_marker_count": markers.count,
-                            "write_attempted": false,
-                            "terminal": true,
-                            "terminal_scope": "mcp_request_only",
-                            "human_intervention_required": false,
-                            "human_intervention_requests": 0,
-                            "human_dependent_transitions": 0,
-                        ]
-                    ),
-                    isError: true
-                )
+            // H-2 (2026-05-08 enterprise review): a target that is not in the list is refused with
+            // State C (`element_not_found`). The legacy `nav.goto_marker` (CC 38) fallback is
+            // Logic's "go to next marker" hotkey, which ignores the requested marker.
+            let target: MarkerState?
+            if let requestedIndex {
+                target = markers.first(where: { $0.id == requestedIndex })
+            } else {
+                target = markers.first(where: { $0.name.localizedCaseInsensitiveContains(name) })
             }
-            let name = stringParam(params, "name")
-            if name.isEmpty {
-                return toolInvalidParamsResult(
-                    "goto_marker requires 'index' or 'name' param",
-                    extras: ["operation": "nav.goto_marker"]
-                )
+            if let target { return await routeMarkerTarget(target) }
+            var extras = listExtras.merging([
+                "marker_count": markers.count, "write_attempted": false, "terminal": true,
+                "terminal_scope": "mcp_request_only", "human_intervention_required": false,
+                "human_intervention_requests": 0, "human_dependent_transitions": 0,
+            ]) { _, authoritative in authoritative }
+            let missing: String
+            if let requestedIndex {
+                extras["requested_index"] = String(requestedIndex)
+                missing = "marker index \(requestedIndex) was not found"
+            } else {
+                extras["requested_name"] = name
+                missing = "no marker matching name '\(name)' was found"
             }
-            if let target = markers.first(where: { $0.name.localizedCaseInsensitiveContains(name) }) {
-                return await routeMarkerTarget(target)
-            }
-            return toolTextResult(
-                HonestContract.encodeStateC(
-                    error: .elementNotFound,
-                    hint: "goto_marker terminated without navigation: no marker matching name '\(name)' "
-                        + "was found in the cached list (count=\(markers.count)).",
-                    extras: [
-                        "requested_name": name,
-                        "cached_marker_count": markers.count,
-                        "write_attempted": false,
-                        "terminal": true,
-                        "terminal_scope": "mcp_request_only",
-                        "human_intervention_required": false,
-                        "human_intervention_requests": 0,
-                        "human_dependent_transitions": 0,
-                    ]
-                ),
-                isError: true
-            )
+            return await finalizeTrace(toolStateCResult(
+                .elementNotFound,
+                hint: "goto_marker terminated without navigation: \(missing) in the marker list "
+                    + "(count=\(markers.count)).",
+                extras: extras
+            ), traceID: traceID)
 
         case "create_marker":
             let providedName = stringParam(params, "name")
@@ -406,6 +395,30 @@ struct NavigateDispatcher: OperationTraceDispatching {
         let result = await createMarkerAfterOpen(
             requestedName: requestedName, router: router, cache: cache, traceID: traceID)
         guard openedByThisRequest else { return result }
+        return addingExtras(await releaseMarkerList(router: router, traceID: traceID), to: result)
+    }
+
+    /// The markers as Logic lists them now, and what this request did to the Marker List to read
+    /// them. Logic 12.2 and later publish markers only through that list, so a closed one is
+    /// opened for the read and closed again, as `create_marker` does.
+    private static func acquireMarkers(
+        router: ChannelRouter,
+        cache: StateCache,
+        traceID: TraceID?
+    ) async -> (markers: [MarkerState]?, listExtras: [String: Any]) {
+        if let markers = await liveMarkers(router: router, cache: cache) { return (markers, [:]) }
+        let openResult = await withWriteBoundaryArmed(traceID) {
+            await router.route(operation: "nav.open_marker_list")
+        }
+        guard openResult.isSuccess else { return (nil, [:]) }
+        let openedByThisRequest = honestContractExtras(from: openResult.message)["already_open"] as? Bool == false
+        let markers = await liveMarkers(router: router, cache: cache)
+        guard openedByThisRequest else { return (markers, [:]) }
+        return (markers, await releaseMarkerList(router: router, traceID: traceID))
+    }
+
+    /// Closes the Marker List this request opened and reports how that went.
+    private static func releaseMarkerList(router: ChannelRouter, traceID: TraceID?) async -> [String: Any] {
         let release = await withWriteBoundaryArmed(traceID) {
             await router.route(operation: "nav.release_marker_list")
         }
@@ -415,12 +428,16 @@ struct NavigateDispatcher: OperationTraceDispatching {
             if let value = released[key] { closing[key] = value }
         }
         if !release.isSuccess { closing["marker_list_closed"] = false; closing["ui_restored"] = false }
+        return closing
+    }
+
+    private static func addingExtras(_ extras: [String: Any], to result: CallTool.Result) -> CallTool.Result {
+        guard !extras.isEmpty else { return result }
         let text = result.content.compactMap { item -> String? in
             if case .text(let value, _, _) = item { return value }
             return nil
         }.first ?? ""
-        return toolTextResult(
-            HonestContract.addExtras(closing, into: text), isError: result.isError ?? false)
+        return toolTextResult(HonestContract.addExtras(extras, into: text), isError: result.isError ?? false)
     }
 
     private static func createMarkerAfterOpen(

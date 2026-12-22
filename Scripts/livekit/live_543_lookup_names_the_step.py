@@ -65,9 +65,8 @@ OUT_OF_RANGE = 4096
 
 
 def tracks():
-    """A `select` forces a live AX read; without it the resource answers with synthesised names."""
-    d.tool("logic_tracks", "select", {"index": 0})
-    return d.resource("logic://tracks").get("data", []) or []
+    """Rows re-read by the poller for this call, never the rows it had before."""
+    return d.fresh_tracks()[0]
 
 
 win = E.logic_window()

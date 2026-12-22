@@ -993,6 +993,35 @@ for apps, want, why in [
     failed += 0 if ok else 1
     print(f"{'ok  ' if ok else 'FAIL'} _live_logic_apps -> {got!r} {why}")
 
+
+# `fresh_tracks` answers only with rows its own refresh wrote.
+class _RefreshingDriver(E.Driver):
+    def __init__(self, receipts):
+        self._receipts = list(receipts)
+
+    def tool(self, name, command, params=None):
+        return self._receipts.pop(0)
+
+    def resource(self, uri):
+        return {"data": [{"name": "row"}]}
+
+
+_WROTE_TRACKS = {"refreshed": True, "changed_sections": ["transport", "tracks"]}
+_WROTE_OTHER = {"refreshed": True, "changed_sections": ["transport"]}
+_WROTE_NOTHING = {"refreshed": False, "changed_sections": []}
+for receipts, want, why in [
+    ([_WROTE_TRACKS], [{"name": "row"}], "a refresh that wrote tracks is answered"),
+    ([_WROTE_OTHER, _WROTE_TRACKS], [{"name": "row"}], "a refresh that missed tracks is repeated"),
+    ([_WROTE_OTHER, _WROTE_NOTHING, _WROTE_NOTHING], None, "rows no refresh wrote are not evidence"),
+]:
+    try:
+        got = _RefreshingDriver(receipts).fresh_tracks()[0]
+    except RuntimeError:
+        got = None
+    ok = got == want
+    failed += 0 if ok else 1
+    print(f"{'ok  ' if ok else 'FAIL'} fresh_tracks -> {got!r} {why}")
+
 E.blocking_modal = _headless_blocking_modal
 print(f"\n{'FAILED' if failed else 'all cases behaved'} ({failed} unexpected)")
 sys.exit(1 if failed else 0)

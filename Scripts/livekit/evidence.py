@@ -890,6 +890,24 @@ class Driver:
         except (KeyError, IndexError, TypeError, ValueError):
             return {}
 
+    def fresh_tracks(self, attempts=3):
+        """(rows, receipt): `logic://tracks` rows written by a refresh this call asked for.
+
+        The resource serves the poller's cache, so a plain read can predate the operation being
+        checked, and "nothing changed" or "it was put back" then passes on the state from before.
+        The refresh receipt lists the sections that cycle wrote. When `tracks` is not among them
+        (an occluded or unreadable rail, or another writer got in first) the rows are not evidence:
+        another refresh is asked for, and after `attempts` this raises instead of answering.
+        """
+        uri = "logic://tracks"
+        section = uri.split("//", 1)[1]  # the receipt names a section by the resource it feeds
+        receipt = {}
+        for _ in range(attempts):
+            receipt = self.tool("logic_system", "refresh_cache") or {}
+            if receipt.get("refreshed") is True and section in (receipt.get("changed_sections") or []):
+                return self.resource(uri).get("data", []) or [], receipt
+        raise RuntimeError(f"logic://tracks was not re-read in {attempts} refreshes: {receipt!r}")
+
     def get(self, uri, key, default=None):
         return self.resource(uri).get(key, default)
 

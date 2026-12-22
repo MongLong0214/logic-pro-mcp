@@ -313,6 +313,19 @@ actor MCUChannel: Channel {
         self.feedbackParser = MCUFeedbackParser(cache: cache)
     }
 
+    /// Whose echo a fader write waits for. The master is not a track, so it has no strip index.
+    enum FaderEchoSource {
+        case track(Int)
+        case master
+    }
+
+    private func faderEchoSnapshot(_ fader: FaderEchoSource) async -> (volume: Double?, updatedAt: Date?) {
+        switch fader {
+        case .track(let index): return await cache.getFaderEchoSnapshot(strip: index)
+        case .master: return await cache.getMasterFaderEchoSnapshot()
+        }
+    }
+
     /// v3.1.0 (T4) — poll StateCache for a matching fader echo. The MCU
     /// feedback parser writes to `cache.channelStrips[strip].volume` as
     /// pitch-bend events arrive. We poll every 25ms and accept the value if
@@ -329,7 +342,7 @@ actor MCUChannel: Channel {
     /// Returns the observed volume if a matching, fresh echo arrived, or nil
     /// on timeout / stale-only.
     func pollFaderEcho(
-        strip: Int,
+        _ fader: FaderEchoSource,
         target: Double,
         timeoutMs: Int,
         tolerance: Double = 2.0 / 16383.0,
@@ -342,7 +355,7 @@ actor MCUChannel: Channel {
             // in a single actor turn. Two separate awaits left a TOCTOU
             // window where a concurrent `updateFader` could pair an old
             // value with a new timestamp and false-positive State A.
-            let snapshot = await cache.getFaderEchoSnapshot(strip: strip)
+            let snapshot = await faderEchoSnapshot(fader)
             if let observed = snapshot.volume, abs(observed - target) <= tolerance {
                 if let sendAt = requireFreshAfter {
                     if let writtenAt = snapshot.updatedAt, writtenAt > sendAt {
@@ -357,7 +370,7 @@ actor MCUChannel: Channel {
             try? await Task.sleep(nanoseconds: pollIntervalNs)
         }
         // Deadline hit. Re-snapshot atomically before deciding.
-        let finalSnap = await cache.getFaderEchoSnapshot(strip: strip)
+        let finalSnap = await faderEchoSnapshot(fader)
         if let sendAt = requireFreshAfter {
             if let writtenAt = finalSnap.updatedAt, writtenAt > sendAt {
                 return finalSnap.volume
@@ -809,7 +822,7 @@ actor MCUChannel: Channel {
             // fresh echo → State A. Timeout / stale-only → State B
             // `echo_timeout_<ms>ms`.
             let observed = await self.pollFaderEcho(
-                strip: track, target: value, timeoutMs: timeoutMs,
+                .track(track), target: value, timeoutMs: timeoutMs,
                 requireFreshAfter: sendAt
             )
             var extras: [String: Any] = [
@@ -1001,15 +1014,15 @@ actor MCUChannel: Channel {
         let sendAt = Date()
         let bytes = MCUProtocol.encodeFader(track: 8, value: value)
         await transport.send(bytes)
-        // Master fader echoes on strip index 8 (channel 8 of the pitch-bend
-        // stream, per MCU spec).
+        // The master fader echoes on channel 8 of the pitch-bend stream, per
+        // MCU spec, into a slot no track strip writes.
         let observed = await pollFaderEcho(
-            strip: 8, target: value, timeoutMs: timeoutMs,
+            .master, target: value, timeoutMs: timeoutMs,
             requireFreshAfter: sendAt
         )
         // #142 — the master fader has NO AX track-header equivalent (per-track
         // set_volume/set_pan verify via findTrackHeaderVolumeFader, which the
-        // master strip does not expose), so MCU echo on strip 8 is the ONLY
+        // master strip does not expose), so its MCU echo is the ONLY
         // readback path and it is non-deterministic. Disclose the readback
         // source on EVERY outcome, and on echo timeout attach an explicit
         // surface_limitation note so a caller never mistakes the State B for a

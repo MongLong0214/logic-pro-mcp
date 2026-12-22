@@ -60,8 +60,7 @@ def sheet_count():
 
 
 def tracks():
-    d.tool("logic_tracks", "select", {"index": 0})
-    return d.resource("logic://tracks").get("data", []) or []
+    return d.fresh_tracks()[0]
 
 
 win = E.logic_window()

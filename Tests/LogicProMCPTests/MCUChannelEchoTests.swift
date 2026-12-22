@@ -152,7 +152,7 @@ private func decodeJSON(_ s: String) -> [String: Any] {
     let cache = StateCache()
     let channel = MCUChannel(transport: transport, cache: cache)
 
-    // Master fader echoes on pitch-bend channel 8 (MCU strip 8).
+    // Master fader echoes on pitch-bend channel 8.
     let target = 0.6
     let raw = UInt16(target * 16383.0)
     // Mirror set_volume/set_pan State-A coverage: the echo must land after
@@ -236,8 +236,8 @@ private func decodeJSON(_ s: String) -> [String: Any] {
 @Test func testSetMasterVolumeStaleCacheDoesNotReturnStateA() async {
     let transport = MockMCUTransport()
     let cache = StateCache()
-    // Master echoes on strip index 8 per MCU spec. Seed stale.
-    await cache.updateFader(strip: 8, volume: 0.5)
+    // Seed a stale master echo.
+    await cache.updateMasterFader(volume: 0.5)
     let channel = MCUChannel(transport: transport, cache: cache)
 
     try? await Task.sleep(nanoseconds: 5_000_000)
