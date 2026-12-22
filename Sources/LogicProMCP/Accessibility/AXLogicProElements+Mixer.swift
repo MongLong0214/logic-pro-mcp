@@ -606,22 +606,19 @@ extension AXLogicProElements {
         return eliminated
     }
 
-    /// Find a volume fader for a specific track index within the mixer.
-    static func findFader(trackIndex: Int, runtime: Runtime = .production) -> AXUIElement? {
+    /// Every visible Mixer strip's name, raw fader position and dB text; nil unless all of them read.
+    static func stripFaders(runtime: Runtime = .production) -> [MCUChannel.StripFader]? {
         guard let mixer = getMixerArea(runtime: runtime),
-              let strips = mixerChannelStrips(in: mixer, runtime: runtime.ax) else { return nil }
-        guard trackIndex >= 0 && trackIndex < strips.count else { return nil }
-        let strip = strips[trackIndex]
-        return findVolumeFader(in: strip, runtime: runtime.ax)
-    }
-
-    /// Find the pan knob for a track in the mixer.
-    static func findPanKnob(trackIndex: Int, runtime: Runtime = .production) -> AXUIElement? {
-        guard let mixer = getMixerArea(runtime: runtime),
-              let strips = mixerChannelStrips(in: mixer, runtime: runtime.ax) else { return nil }
-        guard trackIndex >= 0 && trackIndex < strips.count else { return nil }
-        let strip = strips[trackIndex]
-        return findPanControl(in: strip, runtime: runtime.ax)
+              let strips = mixerChannelStripsIfCompletelyRead(in: mixer, runtime: runtime.ax)?.strips, !strips.isEmpty
+        else { return nil }
+        let faders = strips.compactMap { strip -> MCUChannel.StripFader? in
+            guard let name = AXPluginInstanceIdentity.stripName(strip, runtime: runtime.ax),
+                  let fader = findVolumeFader(in: strip, runtime: runtime.ax),
+                  let raw = AXValueExtractors.extractSliderValue(fader, runtime: runtime.ax),
+                  let level = AXValueExtractors.extractValueDescription(fader, runtime: runtime.ax) else { return nil }
+            return .init(name: name, raw: raw, level: level)
+        }
+        return faders.count == strips.count ? faders : nil
     }
 
     private struct MixerAreaCandidate {

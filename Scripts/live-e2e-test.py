@@ -2072,9 +2072,9 @@ def main():
 
     r = call_tool(client, "logic_mixer", "set_plugin_param", {"insert": 0, "param": 0, "value": 0.5})
     T(
-        "mixer.set_plugin_param without track is rejected (fail-closed)",
+        "mixer.set_plugin_param refuses and names set_param_verified",
         r,
-        lambda _: is_error(r) and "requires explicit 'track'" in tool_text(r),
+        lambda _: is_error(r) and "set_param_verified" in tool_text(r),
     )
 
     # Other mixer commands

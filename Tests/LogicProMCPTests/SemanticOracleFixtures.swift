@@ -988,13 +988,13 @@ enum SemanticOracleFixtures {
                 """,
             readback: "{}"
         ),
-        // MCUChannel.executeSetMasterVolume: track "master" (string), MCU echo.
+        // MCUChannel.executeSetMasterVolume: MCU echo, and the strip whose fader moved.
         // observed is 14-bit-echo-quantized ≈ requested (0.5001 vs 0.5, within
         // 2/16383 ≈ 0.000122) — near, deliberately not equal.
         .mixerSetMasterVolume: SemanticOracleFixture(
             response: """
                 {"success":true,"verified":true,"state":"A",\
-                "requested":0.5,"observed":0.5001,"track":"master",\
+                "operation":"mixer.set_master_volume","requested":0.5,"observed":0.5001,"strip":"Master",\
                 "readback_source":"mcu_echo"}
                 """,
             readback: "{}"

@@ -4892,6 +4892,8 @@ private final class LockedFlag: @unchecked Sendable {
     builder.setAttribute(menu, kAXRoleAttribute as String, kAXButtonRole as String)
     builder.setAttribute(menu, kAXDescriptionAttribute as String, "Menu")
 
+    addPluginTrackAssociation(builder, window: window, strip: strip)
+    builder.setAttribute(app, kAXWindowsAttribute as String, [window])
     let result = await AccessibilityChannel.defaultInsertPlugin(
         params: ["track": "0", "slot": "0", "plugin_name": "Gain"],
         runtime: builder.makeLogicRuntime(appElement: app),
@@ -4940,12 +4942,14 @@ private final class LockedFlag: @unchecked Sendable {
     builder.setAttribute(menu, kAXRoleAttribute as String, kAXButtonRole as String)
     builder.setAttribute(menu, kAXDescriptionAttribute as String, "Menu")
 
+    addPluginTrackAssociation(builder, window: window, strip: strip)
+    builder.setAttribute(app, kAXWindowsAttribute as String, [window])
     let result = await AccessibilityChannel.defaultInsertPlugin(
         params: ["track": "0", "slot": "0", "plugin_name": "Gain"],
         runtime: builder.makeLogicRuntime(appElement: app),
         selectPlugin: { spec, _, _, _ in
             #expect(spec.canonicalName == "Gain")
-            builder.setChildren(strip, [gainGroup])
+            builder.setChildren(strip, [builder.element(800_002), gainGroup])
             return .selected(.pressed(leaf: "Stereo"))
         }
     )
@@ -4979,13 +4983,15 @@ private final class LockedFlag: @unchecked Sendable {
     builder.setAttribute(emptyAudioSlot, kAXDescriptionAttribute as String, "Audio Plugin")
     builder.setAttribute(emptyAudioSlot, kAXHelpAttribute as String, "Audio effect slot. Insert an audio effect.")
 
+    addPluginTrackAssociation(builder, window: window, strip: strip)
+    builder.setAttribute(app, kAXWindowsAttribute as String, [window])
     let result = await AccessibilityChannel.defaultInsertPlugin(
         params: ["track": "0", "slot": "0", "plugin_name": "Gain"],
         runtime: builder.makeLogicRuntime(appElement: app),
         selectPlugin: { _, _, _, _ in .selected(.pressed(leaf: "Stereo")) },
-        rollback: {
+        rollback: { _ in
             rollbackBox.called = true
-            return true
+            return .pressed
         },
         readbackTimeoutMs: 50
     )
@@ -5003,8 +5009,7 @@ private final class LockedFlag: @unchecked Sendable {
 
 /// #872 — a rollback that reports success must be able to report failure.
 ///
-/// `undoLastLogicAction` posts a Cmd+Z and returns true unconditionally, so `rollback_succeeded`
-/// used to mean "a key event was posted". This drives the case that value existed for: the insert's
+/// `rollback_succeeded` used to mean "a key event was posted". This drives the case that value existed for: the insert's
 /// own readback failed, the rollback ran, and the plug-in is STILL in the slot afterwards. The
 /// envelope has to say so.
 @Test func testInsertPluginRollbackThatDidNotRollBackIsReportedAsFailed() async {
@@ -5041,6 +5046,8 @@ private final class LockedFlag: @unchecked Sendable {
     builder.setAttribute(menu, kAXRoleAttribute as String, kAXButtonRole as String)
     builder.setAttribute(menu, kAXDescriptionAttribute as String, "Menu")
 
+    addPluginTrackAssociation(builder, window: window, strip: strip)
+    builder.setAttribute(app, kAXWindowsAttribute as String, [window])
     let result = await AccessibilityChannel.defaultInsertPlugin(
         params: ["track": "0", "slot": "0", "plugin_name": "Gain"],
         runtime: builder.makeLogicRuntime(appElement: app),
@@ -5048,12 +5055,12 @@ private final class LockedFlag: @unchecked Sendable {
         // posted only on evidence the strip changed), so the rollback path is the one under test.
         selectPlugin: { _, _, _, _ in
             builder.setAttribute(gainGroup, kAXDescriptionAttribute as String, "Compressor")
-            builder.setChildren(strip, [gainGroup])
+            builder.setChildren(strip, [builder.element(800_002), gainGroup])
             return .selected(.pressed(leaf: "Stereo"))
         },
         // The rollback posts its action and the strip is unchanged — a Cmd+Z that went to a
         // focused plug-in window, or an undo stack whose top was something else.
-        rollback: { true },
+        rollback: { _ in .pressed },
         readbackTimeoutMs: 50
     )
 
@@ -5062,9 +5069,8 @@ private final class LockedFlag: @unchecked Sendable {
     #expect((obj["rollback_attempted"] as? Bool)!)
     // The action was posted AND the rollback failed. Keeping the two apart is the point: the old
     // field conflated them, and a caller reading `true` had no way to tell which it meant.
-    #expect((obj["rollback_action_posted"] as? Bool)!)
     #expect(!((obj["rollback_succeeded"] as? Bool)!))
-    #expect(obj["rollback_observed_plugin_name"] as? String == "Compressor")
+    #expect((obj["left_on_strip"] as? [String]) == ["Compressor"])
     #expect(obj["rollback_verify_source"] as? String == "ax_plugin_slot")
 }
 

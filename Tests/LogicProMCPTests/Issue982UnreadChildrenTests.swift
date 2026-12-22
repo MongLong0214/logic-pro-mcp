@@ -341,7 +341,10 @@ struct Issue982UnreadChildrenTests {
         let stripFixture = Self.fixture()
         let strip = await Self.insertPlugin(Self.runtime(stripFixture, failing: stripFixture.strips[0]))
         #expect(!strip.isSuccess)
-        #expect(strip.message.contains("\"strip_children_unread\":true"))
+        // The strip is a layout item like a track header, so the header read stops at it first and
+        // the track cannot be named. The refusal carries that read's status.
+        #expect(strip.message.contains("strip_unproved_reason"), "\(strip.message)")
+        #expect(strip.message.contains("-25204"), "\(strip.message)")
         #expect(!strip.message.contains("visible_slots"))
         #expect(stripFixture.builder.actionCalls.isEmpty)
     }

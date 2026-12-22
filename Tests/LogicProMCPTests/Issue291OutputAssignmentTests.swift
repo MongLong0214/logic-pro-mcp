@@ -119,7 +119,7 @@ private final class R2Fixture: @unchecked Sendable {
     private var nextID = 291_20_000
     private var menuOpen = false
     private var pressLog: [Int] = []
-    private var escapes = 0
+    private var cancels = 0
     private var resultLabel: [Int: String] = [:]
     private var stripChildren: [Int: [AXUIElement]] = [:]
     private var invalidated: Set<Int> = []
@@ -132,6 +132,7 @@ private final class R2Fixture: @unchecked Sendable {
     private var auxInputNow = ""
 
     private(set) var app: AXUIElement!
+    private(set) var window: AXUIElement!
     private(set) var mixer: AXUIElement!
     private(set) var strips: [AXUIElement] = []
     private(set) var outputButton: AXUIElement!
@@ -148,7 +149,8 @@ private final class R2Fixture: @unchecked Sendable {
         let language = options.language
         auxInputNow = options.auxInput ?? language.bus(1)
         app = make()
-        let window = make()
+        window = make()
+        b.setAttribute(window, kAXDocumentAttribute as String, "file:///tmp/R2.logicx")
         b.setAttribute(app, kAXMainWindowAttribute as String, window)
 
         let controlBar = make(role: kAXGroupRole as String, description: "Control Bar")
@@ -170,14 +172,18 @@ private final class R2Fixture: @unchecked Sendable {
         case .label(let label): current = label
         case .blank: current = ""
         }
-        let (audio, audioOutput) = strip(output: current, input: options.sourceInput, inputHelp: options.sourceInputHelp)
+        let (audio, audioOutput) = strip(name: "Audio 1", output: current, input: options.sourceInput, inputHelp: options.sourceInputHelp)
         outputButton = audioOutput
-        let (aux, _) = strip(output: options.auxOutput ?? language.stereoOutput,
+        let (aux, _) = strip(name: "Aux 1", output: options.auxOutput ?? language.stereoOutput,
                              input: options.auxInput ?? language.bus(1), send: options.auxSend)
-        let (stereoOut, _) = strip(output: nil, input: nil)
+        let (stereoOut, _) = strip(name: "Stereo Out", output: nil, input: nil)
         strips = [audio, aux, stereoOut]
         b.setChildren(mixer, strips)
-        b.setChildren(window, options.mixerVisible ? [controlBar, mixer] : [controlBar])
+        let rail = make(role: kAXGroupRole as String, description: "트랙 헤더")
+        b.setChildren(rail, [make(role: kAXLayoutItemRole as String, description: "1개의 ‘Audio 1’ 트랙")])
+        b.setAttribute(window, kAXRoleAttribute as String, kAXWindowRole as String)
+        b.setAttribute(app, kAXWindowsAttribute as String, [window])
+        b.setChildren(window, options.mixerVisible ? [controlBar, rail, mixer] : [controlBar, rail])
         buildPopup(current: current)
         if options.preexistingPopupOpen { menuOpen = true }
         switch options.failingRead {
@@ -218,12 +224,13 @@ private final class R2Fixture: @unchecked Sendable {
             executeAppleScript: base.executeAppleScript,
             executeAppleScriptWithTimeout: base.executeAppleScriptWithTimeout,
             onScreenWindowList: { [self] in windows() },
-            postPopupMenuEscape: { [self] in escape() }
+            postPopupMenuEscape: { Issue.record("a menu is closed on its own element; nothing may be typed") }
         )
     }
 
     var presses: [Int] { lock.withLock { pressLog } }
-    var escapeCount: Int { lock.withLock { escapes } }
+    /// AXCancel on the popup itself.
+    var cancelCount: Int { lock.withLock { cancels } }
     var stripsReplaced: Int { lock.withLock { replacedStrips } }
     var sourceOpenerDriftCount: Int { lock.withLock { sourceOpenerDrifts } }
     var stripsAtSourceOpenerDrift: [AXUIElement]? { lock.withLock { sourceOpenerStripSnapshot } }
@@ -239,7 +246,7 @@ private final class R2Fixture: @unchecked Sendable {
     }
 
     private func strip(
-        output: String?, input: String?, send: AuxSend = .none, inputHelp: String? = nil
+        name: String, output: String?, input: String?, send: AuxSend = .none, inputHelp: String? = nil
     ) -> (AXUIElement, AXUIElement?) {
         let strip = make(role: kAXLayoutItemRole as String)
         var children: [AXUIElement] = []
@@ -267,6 +274,9 @@ private final class R2Fixture: @unchecked Sendable {
             children.append(slot)
             outputSlot = slot
         }
+        let field = make(role: kAXTextFieldRole as String, description: "이름")
+        b.setAttribute(field, kAXValueAttribute as String, name)
+        children.append(field)
         b.setChildren(strip, children)
         stripChildren[id(strip)] = children
         return (strip, outputSlot)
@@ -278,7 +288,7 @@ private final class R2Fixture: @unchecked Sendable {
         let old = strips[0]
         invalidated.insert(id(old))
         for child in stripChildren[id(old)] ?? [] { invalidated.insert(id(child)) }
-        strips[0] = strip(output: output, input: options.sourceInput, inputHelp: options.sourceInputHelp).0
+        strips[0] = strip(name: "Audio 1", output: output, input: options.sourceInput, inputHelp: options.sourceInputHelp).0
         replacedStrips += 1
     }
 
@@ -293,7 +303,7 @@ private final class R2Fixture: @unchecked Sendable {
             let old = strips[0]
             invalidated.insert(id(old))
             for child in stripChildren[id(old)] ?? [] { invalidated.insert(id(child)) }
-            strips[0] = strip(output: resultLabel[id(rootEcho)], input: options.sourceInput,
+            strips[0] = strip(name: "Audio 1", output: resultLabel[id(rootEcho)], input: options.sourceInput,
                               inputHelp: options.sourceInputHelp).0
         }
         // Capture before any terminal action can replace the strip at the old ordinal.
@@ -312,7 +322,7 @@ private final class R2Fixture: @unchecked Sendable {
         case .replaced:
             invalidated.insert(id(aux))
             for child in stripChildren[id(aux)] ?? [] { invalidated.insert(id(child)) }
-            strips[1] = strip(output: options.auxOutput ?? options.language.stereoOutput, input: input,
+            strips[1] = strip(name: "Aux 1", output: options.auxOutput ?? options.language.stereoOutput, input: input,
                               send: options.auxSend).0
         }
     }
@@ -385,18 +395,28 @@ private final class R2Fixture: @unchecked Sendable {
         }
         root = make(role: kAXMenuRole as String)
         b.setChildren(root, rootItems)
+        b.setActionNames(root, [kAXCancelAction as String])
     }
 
     private func press(_ element: AXUIElement, _ action: String) -> Bool {
         lock.withLock {
             let pressed = id(element)
+            if action == kAXCancelAction as String {
+                if menuOpen, pressed == id(root) {
+                    cancels += 1
+                    menuOpen = false
+                    b.setChildren(mixer, strips)
+                    b.setChildren(app, [])
+                }
+                return true
+            }
             pressLog.append(pressed)
             if pressed == id(outputButton) {
                 menuOpen = true
                 if let drift = options.sourceDriftWhilePopupOpen { driftSourceAtOpener(drift) }
                 if let input = options.auxInputWhilePopupOpen { reassignAuxInput(to: input) }
                 if options.stripAddedWhilePopupOpen { strips.append(make(role: kAXLayoutItemRole as String)) }
-                if options.menuAppearsUnderMixer { b.setChildren(mixer, strips + [root]) }
+                if options.menuAppearsUnderMixer { b.setChildren(mixer, strips + [root]) } else { b.setChildren(app, [root]) }
                 // Measured: the press that opens the popup reports -25204 while the menu is up.
                 return false
             }
@@ -434,29 +454,23 @@ private final class R2Fixture: @unchecked Sendable {
             return rows
         }
     }
-
-    private func escape() {
-        lock.withLock {
-            escapes += 1
-            if menuOpen {
-                menuOpen = false
-                b.setChildren(mixer, strips)
-            }
-        }
-    }
 }
 
 private func runChannel(
     _ fixture: R2Fixture,
     destination: OutputAssignment,
     expected: OutputAssignment? = nil,
-    index: Int = 0
+    index: Int = 0,
+    byStripReference: Bool = false
 ) async throws -> [String: Any] {
     var params = ["index": String(index), "destination": destination.token]
     if let expected { params["expected_current"] = expected.token }
-    let result = await AccessibilityChannel.setOutputVerified(
-        params: params, runtime: fixture.runtime, timing: .immediate
-    )
+    // An unread neighbour leaves a track's strip unproved, so those cases name the strip itself.
+    let held = byStripReference ? AXMixerStripBinding.Binding(
+        window: fixture.window, mixer: fixture.mixer, strip: fixture.strips[index], document: "file:///tmp/R2.logicx") : nil
+    let result = await AXMixerStripBinding.$current.withValue(held) { [params] in
+        await AccessibilityChannel.setOutputVerified(params: params, runtime: fixture.runtime, timing: .immediate)
+    }
     let data = try #require(result.message.data(using: .utf8))
     return try #require(try JSONSerialization.jsonObject(with: data) as? [String: Any])
 }
@@ -483,6 +497,15 @@ func outputAssignmentTokensRoundTrip() {
     #expect(OutputAssignment.make(kind: "bus", number: 1, ports: [1, 2]).value == nil)
     #expect(OutputAssignment.make(kind: "physical", number: nil, ports: [3, 4, 5]).value == nil)
     #expect(OutputAssignment.make(kind: "no_output", number: 2, ports: nil).value == nil)
+}
+
+/// The label Logic 13.0's main output slot carries, read in all ten locales (2026-12-12 censuses).
+@Test("Logic 13's main output slot reads as the stereo output in every locale", arguments: [
+    "Stereo Out", "스테레오 출력", "ステレオ出力", "Stereo-Ausgang", "Salida estéreo", "Sortie stéréo",
+    "Uscita stereo", "Saída Estéreo", "立体声输出", "立體聲輸出",
+])
+func logic13MainOutputSlotIsTheStereoOutput(_ label: String) {
+    #expect(OutputAssignment.observed(slotLabel: label) == .stereoOutput)
 }
 
 /// Kills M02: classifying a Bus entry's whole title instead of cutting it at the arrow Logic
@@ -528,7 +551,7 @@ func outputAssignmentBusSetsAndReadsBack() async throws {
     #expect(envelope["popup_menu_state"] as? String == "closed")
     #expect(envelope["verify_source"] as? String == "ax_output_slot")
     #expect(fixture.presses == [fixture.id(fixture.outputButton), fixture.id(fixture.busOne)])
-    #expect(fixture.escapeCount == 0)
+    #expect(fixture.cancelCount == 0)
     // The seam fired: the slot that was pressed is gone, so the read-back came from the new strip.
     #expect(fixture.stripsReplaced == 1)
     let pressedSlotGone = fixture.isGone(fixture.outputButton)
@@ -596,7 +619,7 @@ func outputAssignmentTerminatesWhenMixerIsUnavailable() async throws {
         #expect(!hint.localizedCaseInsensitiveContains(forbiddenRequest))
     }
     #expect(fixture.presses.isEmpty)
-    #expect(fixture.escapeCount == 0)
+    #expect(fixture.cancelCount == 0)
 }
 
 @Test("an out-of-range Mixer index terminates without asking for another target")
@@ -617,7 +640,7 @@ func outputAssignmentTerminatesWhenMixerIndexIsOutOfRange() async throws {
     let hint = try #require(envelope["hint"] as? String)
     #expect(!hint.localizedCaseInsensitiveContains("retry"))
     #expect(fixture.presses.isEmpty)
-    #expect(fixture.escapeCount == 0)
+    #expect(fixture.cancelCount == 0)
 }
 
 private func expectTerminalMixerReadFailure(_ failingRead: R2Fixture.FailingRead) async throws {
@@ -647,7 +670,7 @@ private func expectTerminalMixerReadFailure(_ failingRead: R2Fixture.FailingRead
         #expect(!hint.localizedCaseInsensitiveContains(forbiddenRequest))
     }
     #expect(fixture.presses.isEmpty)
-    #expect(fixture.escapeCount == 0)
+    #expect(fixture.cancelCount == 0)
 }
 
 @Test("unreadable Mixer children terminate without a human continuation")
@@ -746,7 +769,7 @@ func outputAssignmentTerminatesOnAForeignPopup() async throws {
     #expect(!hint.localizedCaseInsensitiveContains("close it"))
     #expect(!hint.localizedCaseInsensitiveContains("retry"))
     #expect(fixture.presses.isEmpty)
-    #expect(fixture.escapeCount == 0)
+    #expect(fixture.cancelCount == 0)
 }
 
 /// Kills M09: dropping the receiver check. The press then lands on a bus nothing receives, the
@@ -785,7 +808,7 @@ func outputAssignmentRechecksTheBusAtThePress(_ change: R2ReceiverChange) async 
     let written = try #require(envelope["write_attempted"] as? Bool)
     #expect(!written)
     #expect(envelope["popup_menu_state"] as? String == "dismissed")
-    #expect(fixture.escapeCount == 1)
+    #expect(fixture.cancelCount == 1)
     #expect(fixture.presses == [fixture.id(fixture.outputButton)])
     #expect(fixture.strips.count == 3)
 }
@@ -850,7 +873,7 @@ private func outputAssignmentRefusesSourceDriftWhilePopupOpens(_ drift: R2Source
     let written = try #require(envelope["write_attempted"] as? Bool)
     #expect(!written)
     #expect(envelope["popup_menu_state"] as? String == "dismissed")
-    #expect(fixture.escapeCount == 1)
+    #expect(fixture.cancelCount == 1)
     #expect(fixture.presses == [fixture.id(originalOutput)])
     #expect(fixture.presses.filter { $0 == fixture.id(fixture.busOne) }.isEmpty)
     // Opener drift must not be counted as the legitimate replacement after a selected entry.
@@ -862,7 +885,7 @@ func outputAssignmentListsAnUnreadInputBesideTheRefusal() async throws {
     var options = R2Fixture.Options()
     options.failingRead = .thirdStripChildren
     let fixture = R2Fixture(options)
-    let envelope = try await runChannel(fixture, destination: .bus(2))
+    let envelope = try await runChannel(fixture, destination: .bus(2), byStripReference: true)
 
     #expect(envelope["error"] as? String == "bus_has_no_receiver")
     #expect(envelope["strips_with_input_not_read"] as? [Int] == [2])
@@ -961,7 +984,7 @@ func outputAssignmentRefusesAnUnfollowableDependency(_ dependency: R2Dependency)
     case .occupiedSend: options.auxSend = .occupied; (strip, part) = (1, "send")
     }
     let fixture = R2Fixture(options)
-    let envelope = try await runChannel(fixture, destination: .bus(2))
+    let envelope = try await runChannel(fixture, destination: .bus(2), byStripReference: true)
 
     #expect(envelope["state"] as? String == "C")
     if dependency == .ownInput {
@@ -1299,7 +1322,7 @@ func outputAssignmentRefusesWhenNoPopupOpens() async throws {
     let written = try #require(envelope["write_attempted"] as? Bool)
     #expect(!written)
     #expect(envelope["popup_menu_state"] as? String == "dismissed")
-    #expect(fixture.escapeCount == 1)
+    #expect(fixture.cancelCount == 1)
     #expect(fixture.presses == [fixture.id(fixture.outputButton)])
 }
 

@@ -39,7 +39,7 @@
       "used_for": "the row whose ko value IS the live action name. Logic localizes its custom AX action names, which is the fact the old `menu`/`\\uba54\\ub274` test did not know",
       "binding": {
         "kind": "code",
-        "path": "Sources/LogicProMCP/Channels/AccessibilityChannel+VerifiedPlugins.swift"
+        "path": "Sources/LogicProMCP/Accessibility/AXLocalePolicy.swift"
       }
     },
     {

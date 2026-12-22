@@ -101,12 +101,6 @@ enum SemanticOracleTable {
     /// Each was derived by READING its dispatcher/channel handler and pinning
     /// what its `encodeStateA` / `encodeV2StateA` envelope actually emits (cited
     /// per oracle below). NOT the whole mutating surface — an explicit increment.
-    ///
-    /// mixer.set_plugin_param is DELIBERATELY ABSENT: it routes to `[.scripter]`,
-    /// whose handler emits only State B (`readback_unavailable`,
-    /// `scripter_send_only`) — a send-only write that never reaches State A, so it
-    /// has no verified envelope to pin and cannot be an honest B1 oracle. It stays
-    /// uncovered until a State-B honest-contract oracle class exists.
     static let phaseB1MutatingOperationIDs: Set<OperationID> = [
         .mixerSetVolume, .mixerSetPan, .mixerSetMasterVolume,
         .tracksSelect, .tracksRename, .tracksMute, .tracksSolo, .tracksArm,
@@ -378,21 +372,6 @@ enum SemanticOracleTable {
             "live 2026-08-30 evidence establishes the Channel EQ raw AXValue ranges and "
             + "one-step increment-walk behavior only; no end-to-end write/readback round "
             + "trip has been run, so a State-A fixture would claim qualification not yet earned",
-        .mixerSetPluginParam:
-            // #856 reworded. "There is no State A to verify" described OUR ROUTING, which is the
-            // same sentence #373 rejected elsewhere as a label for an operation nobody had routed —
-            // it says where the code goes, not what the world allows, and read that way the
-            // exclusion looks like work someone could finish. The reason is about the TARGET.
-            // `ScripterChannel` sends a MIDI CC on channel 16 to a Scripter instance the operator
-            // inserted by hand, and what that CC reaches is a controller assignment the operator
-            // made in Scripter's own UI. The product neither creates that assignment nor can
-            // enumerate it, so it cannot say WHICH parameter it just moved; a readback on this plane
-            // could only report that something changed. That is unverifiable by construction, not
-            // pending work, and no amount of readback plumbing on our side changes it.
-            "unverifiable by construction — the Scripter plane sends a MIDI CC on channel 16 whose "
-            + "destination is a controller assignment the OPERATOR made by hand in Scripter's UI, "
-            + "which this product neither creates nor can enumerate, so it cannot name the parameter "
-            + "it moved and any readback could only say that something changed",
         // B2 audit: these four transport/navigate ops route ONLY to send-only
         // channels and their handlers can never reach State A. Kept explicit so
         // their absence from the B2 increment is a reviewed decision, not a gap.
@@ -2157,20 +2136,15 @@ enum SemanticOracleTable {
         ]
     )
 
-    // MCUChannel `executeSetMasterVolume` → encodeStateA(extras). The master fader
-    // has NO AX track-header equivalent (#142), so an MCU echo on strip 8 is the
-    // ONLY readback and State A gates on `abs(observed − value) <= 2.0/16383.0`
-    // (14-bit echo resolution; MCUChannel.swift line 509). That handler tolerance
-    // is pinned as `.numericNear(observed, requested, 2/16383)` — a genuine
-    // request↔echo bound (observed is the decoded MCU echo, requested the input) —
-    // alongside the constant `track:"master"` (a STRING, not an index — uniquely
-    // marks the master-strip write) and `readback_source:"mcu_echo"`.
+    // MCUChannel `executeSetMasterVolume` → encodeStateA(extras): the echo names the requested step of
+    // Logic's 0...233 fader grid, whose widest step is 0.008 of the contract (0.2 over 25 steps), and
+    // `strip` is the one strip whose own fader moved.
     static let mixerSetMasterVolume = SafeMutationOracle.oracle(
         .mixerSetMasterVolume,
         semantics: [
-            .valueEquals(key: "track", expected: .string("master")),
+            .valueEquals(key: "operation", expected: .string("mixer.set_master_volume")),
             .valueEquals(key: "readback_source", expected: .string("mcu_echo")),
-            .numericNear(keyA: "observed", keyB: "requested", within: .absolute(2.0 / 16383.0)),
+            .numericNear(keyA: "observed", keyB: "requested", within: .absolute(0.008)),
             .numericRange(key: "requested", min: 0, max: 1),
         ]
     )

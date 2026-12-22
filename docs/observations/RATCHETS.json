@@ -128,7 +128,6 @@
         "sliderVolumeHint",
         "stemExportProgressWindowTitle",
         "stepInputKeyboardWindowTitle",
-        "stereoOutputLabel",
         "subdivisionSliderLabel",
         "summingStackRadio",
         "systemOverloadAlertText",
@@ -848,7 +847,6 @@
         "sliderSendHint",
         "stemExportProgressWindowTitle",
         "stepInputKeyboardWindowTitle",
-        "stereoOutputLabel",
         "subdivisionSliderLabel",
         "summingStackRadio",
         "systemOverloadAlertText",
@@ -988,7 +986,6 @@
         "sliderSendHint",
         "stemExportProgressWindowTitle",
         "stepInputKeyboardWindowTitle",
-        "stereoOutputLabel",
         "subdivisionSliderLabel",
         "summingStackRadio",
         "systemOverloadAlertText",
@@ -2199,15 +2196,6 @@
       "horizontalZoomSlider→가로 확대/축소",
       "keyCommandsControlSurfaceColumnTitle→控制介面",
       "midiImportTempoAlertText→Tempo-Informationen",
-      "oscConnectAlertButton→Conectar",
-      "oscConnectAlertButton→Connecter",
-      "oscConnectAlertButton→Connetti",
-      "oscConnectAlertButton→Se connecter",
-      "oscConnectAlertButton→Verbinden",
-      "oscConnectAlertButton→接続",
-      "oscConnectAlertButton→连接",
-      "oscConnectAlertButton→連接",
-      "oscConnectAlertButton→연결",
       "projectOrSectionMenuItem→Project or Section...",
       "projectOrSectionMenuItem→프로젝트 또는 섹션...",
       "projectPickerWindow→choose project",
@@ -2234,21 +2222,17 @@
     "unmeasured_coverage": {
       "de-DE": [
         "automationModeTrim",
-        "oscConnectAlertButton",
         "transportRecordArmExclusion"
       ],
       "en-US": [
-        "oscConnectAlertButton",
         "transportRecordArmExclusion"
       ],
       "es-ES": [
         "automationModeTrim",
-        "oscConnectAlertButton",
         "transportRecordArmExclusion"
       ],
       "fr-FR": [
         "automationModeTrim",
-        "oscConnectAlertButton",
         "sendLevelKnobHelpKeyword"
       ],
       "it-IT": [
@@ -2256,7 +2240,6 @@
         "inputSlotHelpKeyword",
         "inspectorChannelStripHelpPrefix",
         "midiEffectSlotHelpKeyword",
-        "oscConnectAlertButton",
         "outputSlotHelpKeyword",
         "sendLevelKnobHelpKeyword",
         "sendSlotHelpKeyword",
@@ -2265,19 +2248,16 @@
       ],
       "ja-JP": [
         "automationModeTrim",
-        "oscConnectAlertButton",
         "transportRecordArmExclusion"
       ],
       "ko-KR": [
-        "automationModeTrim",
-        "oscConnectAlertButton"
+        "automationModeTrim"
       ],
       "pt-BR": [
         "automationModeTrim",
         "inputSlotHelpKeyword",
         "inspectorChannelStripHelpPrefix",
         "midiEffectSlotHelpKeyword",
-        "oscConnectAlertButton",
         "outputSlotHelpKeyword",
         "sendLevelKnobHelpKeyword",
         "sendSlotHelpKeyword",
@@ -2285,7 +2265,6 @@
       ],
       "zh-CN": [
         "automationModeTrim",
-        "oscConnectAlertButton",
         "transportRecordArmExclusion"
       ],
       "zh-TW": [
@@ -2294,7 +2273,6 @@
         "inspectorChannelStripHelpPrefix",
         "midiEffectSlotHelpKeyword",
         "nonInsertButtonText",
-        "oscConnectAlertButton",
         "outputSlotHelpKeyword",
         "sendLevelKnobHelpKeyword",
         "sendOrIOControlLabel",

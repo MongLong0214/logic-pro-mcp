@@ -928,13 +928,6 @@ struct SemanticOracleCensusTests {
         let covered = Set(SemanticOracleTable.byOperationID.keys)
             .intersection(SemanticOracleTable.mutatingSpecIDs)
         #expect(covered.count < SemanticOracleTable.mutatingSpecIDs.count)
-        // mixer.set_plugin_param is the canonical structurally-excluded case: it is
-        // a send-only State-B write (Scripter), so it has no State A to verify and
-        // deliberately carries no verified-write oracle.
-        #expect(!covered.contains(.mixerSetPluginParam))
-        #expect(SemanticOracleTable.mutatingSpecIDs.contains(.mixerSetPluginParam))
-        // And it is honestly accounted for in the exclusion map, not left implicit.
-        #expect(SemanticOracleTable.structurallyUnverifiedMutatingOperationIDs[.mixerSetPluginParam] != nil)
     }
 
     /// FIX 5 — the structural-exclusion allowlist is EXPLICIT: every entry is a
@@ -944,7 +937,6 @@ struct SemanticOracleCensusTests {
     @Test func structuralExclusionsAreExplicitDisjointAndReasoned() {
         let exclusions = SemanticOracleTable.structurallyUnverifiedMutatingOperationIDs
         #expect(!exclusions.isEmpty)
-        #expect(exclusions[.mixerSetPluginParam] != nil)
         // These B2 send-only ops still cannot reach State A. toggle_view now has
         // a separate explicit Mixer mode; its legacy omitted mode remains send-only.
         for id in [

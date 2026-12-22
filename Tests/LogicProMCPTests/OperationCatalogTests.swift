@@ -123,7 +123,6 @@ struct OperationCatalogTests {
         .mixerSetSendModeVerified: ["ordinal", "mode", "expected_current"],
         .mixerSetMasterVolume: ["value", "volume"],
         .mixerBank: ["count", "direction"],
-        .mixerSetPluginParam: ["insert", "param", "value"],
         .mixerRemovePlugin: ["confirmed", "plugin_name", "slot"],
         .mixerInsertPlugin: [
             // #871 `configuration` (and its alias) name the CHANNEL CONFIGURATION, used only when
@@ -296,10 +295,6 @@ struct OperationCatalogTests {
             params["value"] = .double(0.25)
         case .mixerSetOutputVerified:
             params["destination"] = .object(["kind": .string("bus"), "number": .int(1)])
-        case .mixerSetPluginParam:
-            params["insert"] = .int(0)
-            params["param"] = .int(0)
-            params["value"] = .double(0.3)
         case .mixerRemovePlugin:
             params["slot"] = .int(0)
             params["plugin_name"] = .string("Gain")

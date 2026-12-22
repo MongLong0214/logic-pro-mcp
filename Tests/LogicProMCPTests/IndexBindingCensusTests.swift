@@ -90,7 +90,7 @@ struct IndexBindingCensusTests {
     // MARK: - (c) the legacy deprecation census
 
     @Test("census (c): legacyIndexAllowed is pinned exactly")
-    func legacyIndexAllowedIsPinned() throws {
+    func legacyIndexAllowedIsPinned() {
         // DEPRECATED TIER. Every member still writes to a bare, unproven
         // ordinal. Shrinking this list is the ratchet turning; it must never
         // grow. Each entry earns its place only by being reversible — a
@@ -103,6 +103,8 @@ struct IndexBindingCensusTests {
             .mixerSetVolume,           // reversible level write
             .mixerSetPan,              // reversible pan write
             .mixerSetOutputVerified,   // reversible: the reply carries the observed `before` (#291 R2)
+            .mixerInsertPlugin,        // reversible: remove_plugin; the index names the track, its strip is proved by name
+            .mixerRemovePlugin,        // the slot must hold the named plug-in; strip as for insert_plugin
             .pluginsSetParamVerified,  // reversible param write (verified readback)
             .pluginsSetEQBandVerified, // reversible named-EQ parameter write
             .tracksSelect,             // selection only; no persistent state change
@@ -114,21 +116,6 @@ struct IndexBindingCensusTests {
             .tracksSetAutomation,      // reversible mode switch
         ]
         #expect(Self.ids { $0.indexBinding == .legacyIndexAllowed } == expectedLegacy)
-
-        // KNOWN RESIDUAL, deliberately NOT in any tier: `mixer.insert_plugin` is
-        // an index-keyed plugin INSERT (irreversible-class by the seed set's own
-        // test) that this axis cannot cover, because its TargetPolicy is `.none`
-        // — it accepts no target_ref, so `.corroborated`'s "or supply target_ref"
-        // escape hatch would be unofferable. Ratcheting it requires first making
-        // it target-bearing. Asserted here so the gap is a tracked fact, not an
-        // oversight that reads as coverage — the recorded, issue-linked waiver is
-        // #401. The FULL hazard class (this op plus its reversible sibling) is
-        // pinned by `unratchetedTrackKeyedHazardsArePinned`.
-        let insertPlugin = try #require(
-            OperationRegistry.specs.first { $0.id == .mixerInsertPlugin }
-        )
-        #expect(insertPlugin.target == TargetPolicy.none)
-        #expect(insertPlugin.indexBinding == nil)
     }
 
     // MARK: - (c') the unratcheted-hazard tripwire
@@ -157,21 +144,12 @@ struct IndexBindingCensusTests {
                 && $0.target == .none
                 && !$0.allowedParams.isDisjoint(with: ["track", "track_index"])
         }
-        // PLANNED PROMOTIONS (each a later batch; the plumbing is a TargetPolicy
-        // row + resolver change, a separate contract move from this PR):
-        //   • mixer.insert_plugin    → give target_ref, then .corroborated
-        //                              (irreversible insert; wrong-target is a real defect).
-        //   • mixer.set_plugin_param → give target_ref, then .legacyIndexAllowed
-        //                              (reversible param write; ratchet cost not yet earned,
-        //                              but it still must become target-bearing to leave this set).
         // Existing members may only shrink; a new reversible target-bearing
         // operation requires an explicit census update with its registry row.
         //   • edit.rename_region (#1588) → its `track` is the lane of a REGION slot, and the
         //                              write is refused unless exactly one region at
         //                              (track, start_bar) is currently named `current_name`.
-        //   • mixer.remove_plugin (#1618) → refused unless the slot at (track, slot) currently
-        //                              reads the named plug-in.
-        #expect(hazards == [.mixerInsertPlugin, .mixerSetPluginParam, .editRenameRegion, .mixerRemovePlugin])
+        #expect(hazards == [.editRenameRegion])
 
         // The distinguishing property is real, not incidental: none of these can
         // accept the escape hatch their would-be corroboration refusal names.

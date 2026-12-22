@@ -332,7 +332,8 @@ private func makeBankingChannel(
                 await transport.sentBytes.contains(MCUProtocol.encodeButton(.select, strip: 5, on: true)) ? 5 : 0
             },
             readSoloed: { _ in await transport.sentBytes.contains(soloPress) },
-            readArmed: { _ in await transport.sentBytes.contains(armPress) }
+            readArmed: { _ in await transport.sentBytes.contains(armPress) },
+            readStripFaders: masterStripReadback(transport).readStripFaders
         )
     )
 

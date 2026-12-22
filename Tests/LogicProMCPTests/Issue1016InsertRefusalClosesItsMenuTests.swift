@@ -25,14 +25,13 @@ private func window(owner: pid_t, number: Int, layer: Int) -> [String: Any] {
     ]
 }
 
-/// The window server as the cleanup sees it. `popupsCloseOnEscape` models a menu Escape closes;
-/// otherwise the popup stays whatever is posted.
+/// The window server as the cleanup sees it. `popupsCloseOnCancel` models a menu its own
+/// AXCancel closes; otherwise the popup stays whatever is done.
 private final class FakeWindowServer: @unchecked Sendable {
-    enum Behaviour { case popupsCloseOnEscape, popupsStay, unreadable, unreadableOnceThenNoPopup, noPopup }
+    enum Behaviour { case popupsCloseOnCancel, popupsStay, unreadable, unreadableOnceThenNoPopup, noPopup }
     private let lock = NSLock()
     private let behaviour: Behaviour
     private let baseWindows: [[String: Any]]
-    private var escapes = 0
     private var reads = 0
 
     init(_ behaviour: Behaviour) {
@@ -45,10 +44,9 @@ private final class FakeWindowServer: @unchecked Sendable {
         ]
     }
 
-    var escapeCount: Int { lock.withLock { escapes } }
     var readCount: Int { lock.withLock { reads } }
 
-    func windowList() -> [[String: Any]]? {
+    func windowList(menuCancelled: Bool) -> [[String: Any]]? {
         lock.withLock {
             reads += 1
             switch behaviour {
@@ -60,15 +58,13 @@ private final class FakeWindowServer: @unchecked Sendable {
                 return baseWindows
             case .popupsStay:
                 return baseWindows + [window(owner: logicPID, number: 10162, layer: measuredPopupMenuLayer)]
-            case .popupsCloseOnEscape:
-                return escapes == 0
+            case .popupsCloseOnCancel:
+                return !menuCancelled
                     ? baseWindows + [window(owner: logicPID, number: 10162, layer: measuredPopupMenuLayer)]
                     : baseWindows
             }
         }
     }
-
-    func postEscape() { lock.withLock { escapes += 1 } }
 }
 
 enum Issue1016Refusal: CaseIterable, Sendable {
@@ -127,23 +123,30 @@ private func runRefusedInsert(
     b.setAttribute(slot, kAXRoleAttribute as String, kAXButtonRole as String)
     b.setAttribute(slot, kAXDescriptionAttribute as String, "Audio Plugin")
     b.setAttribute(slot, kAXHelpAttribute as String, "Audio effect slot. Insert an audio effect.")
+    addPluginTrackAssociation(b, window: mainWindow, strip: strip)
+    b.setAttribute(app, kAXWindowsAttribute as String, [mainWindow])
 
+    let menuCancelled: @Sendable () -> Bool = {
+        withOpenMenu && b.actionCalls.contains {
+            $0.elementID == b.elementID(openMenu) && $0.action == kAXCancelAction as String
+        }
+    }
     let base = b.makeLogicRuntime(pid: logicPID, appElement: app)
     let runtime = AXLogicProElements.Runtime(
         logicProPID: base.logicProPID,
         ax: base.ax,
         executeAppleScript: base.executeAppleScript,
         executeAppleScriptWithTimeout: base.executeAppleScriptWithTimeout,
-        onScreenWindowList: { server.windowList() },
-        postPopupMenuEscape: { server.postEscape() }
+        onScreenWindowList: { server.windowList(menuCancelled: menuCancelled()) },
+        postPopupMenuEscape: { Issue.record("a menu is closed on its own element; nothing may be typed") }
     )
     let result = await AccessibilityChannel.defaultInsertPlugin(
         params: ["track": "0", "slot": "0", "plugin_name": "Gain"],
         runtime: runtime,
         selectPlugin: { _, _, _, _ in refusal.outcome },
-        rollback: {
+        rollback: { _ in
             Issue.record("a refusal before any leaf was pressed must not roll back")
-            return false
+            return .refused("test")
         }
     )
     let data = try #require(result.message.data(using: .utf8))
@@ -151,22 +154,19 @@ private func runRefusedInsert(
     let slotPressed = b.actionCalls.contains {
         $0.elementID == b.elementID(slot) && $0.action == kAXPressAction as String
     }
-    let menuCancelled = withOpenMenu && b.actionCalls.contains {
-        $0.elementID == b.elementID(openMenu) && $0.action == kAXCancelAction as String
-    }
-    return RefusalRun(envelope: envelope, slotPressed: slotPressed, menuCancelled: menuCancelled)
+    return RefusalRun(envelope: envelope, slotPressed: slotPressed, menuCancelled: menuCancelled())
 }
 
 @Test(arguments: Issue1016Refusal.allCases)
-func issue1016RefusalReportsAMenuThatEscapeClosedAsDismissed(_ refusal: Issue1016Refusal) async throws {
-    let server = FakeWindowServer(.popupsCloseOnEscape)
-    let run = try await runRefusedInsert(refusal, server: server)
+func issue1016RefusalCancelsItsOwnMenuAndReportsItDismissed(_ refusal: Issue1016Refusal) async throws {
+    let server = FakeWindowServer(.popupsCloseOnCancel)
+    let run = try await runRefusedInsert(refusal, server: server, withOpenMenu: true)
 
     #expect(run.slotPressed)
     #expect(run.envelope["state"] as? String == "C")
     #expect(run.envelope["menu_failure"] as? String == refusal.label)
     #expect(run.envelope["plugin_popup_menu_state"] as? String == "dismissed")
-    #expect(server.escapeCount == 1)
+    #expect(run.menuCancelled)
     #expect(run.envelope["recovery_hint"] == nil)
 }
 
@@ -185,7 +185,6 @@ func issue1016RefusalReportsAMenuThatStayedOpenWithItsCount(_ refusal: Issue1016
     // layer-0 window are not counted.
     #expect(initial == 1)
     #expect(remaining == 1)
-    #expect(server.escapeCount == 1)
     let hint = try #require(run.envelope["recovery_hint"] as? String)
     #expect(hint.contains("Automatic popup cleanup"))
     #expect(hint.contains("operation terminated"))
@@ -204,8 +203,6 @@ func issue1016RefusalDoesNotReadAnUnreadableWindowListAsClean(_ refusal: Issue10
     // and the list is read again after it.
     #expect(run.menuCancelled)
     #expect(server.readCount >= 2)
-    // Unknown is not a reason to type: no reading counted a popup, and an Escape goes to focus.
-    #expect(server.escapeCount == 0)
     let hint = try #require(run.envelope["recovery_hint"] as? String)
     #expect(hint.contains("Automatic popup cleanup"))
     #expect(hint.contains("operation terminated"))
@@ -221,7 +218,6 @@ func issue1016RefusalCancelsItsMenuWhenOnlyTheFirstReadFails(_ refusal: Issue101
     #expect(run.menuCancelled)
     // The reading after the cancel answers, and it shows no popup.
     #expect(run.envelope["plugin_popup_menu_state"] as? String == "dismissed")
-    #expect(server.escapeCount == 0)
     #expect(run.envelope["recovery_hint"] == nil)
 }
 
@@ -234,7 +230,6 @@ func issue1016UnreadFirstCountWithNothingToCancelIsNotReportedAsDismissed(
 
     // Nothing was cancelled and nothing typed; the one reading that answered saw no popup.
     #expect(run.envelope["plugin_popup_menu_state"] as? String == "no_popup_observed")
-    #expect(server.escapeCount == 0)
 }
 
 @Test(arguments: Issue1016Refusal.allCases)
@@ -246,7 +241,6 @@ func issue1016RefusalWithNoPopupOnScreenPostsNothing(_ refusal: Issue1016Refusal
     #expect(run.envelope["state"] as? String == "C")
     #expect(run.envelope["plugin_popup_menu_state"] as? String == "no_popup_observed")
     #expect(server.readCount >= 1)
-    #expect(server.escapeCount == 0)
     #expect(run.envelope["recovery_hint"] == nil)
 }
 

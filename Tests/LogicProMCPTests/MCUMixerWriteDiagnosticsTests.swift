@@ -159,7 +159,7 @@ private actor SlowSendMCUTransport: MCUTransportProtocol {
 @Test func testSetMasterVolumeStateBIncludesMCUDiagnostics_disconnected() async {
     let transport = MockMCUTransport()
     let cache = StateCache()
-    let channel = MCUChannel(transport: transport, cache: cache)
+    let channel = MCUChannel(transport: transport, cache: cache, axReadback: masterStripReadback(transport))
 
     let result = await channel.execute(
         operation: "mixer.set_master_volume",
@@ -168,7 +168,7 @@ private actor SlowSendMCUTransport: MCUTransportProtocol {
     #expect(result.isSuccess)
     let obj = decodeMixerJSON(result.message)
     #expect(!((obj["verified"] as? Bool)!))
-    #expect(obj["track"] as? String == "master")
+    #expect(obj["strip"] as? String == "Master")
     #expect(!((obj["mcu_connected"] as? Bool)!))
     #expect(!((obj["mcu_registered"] as? Bool)!))
     #expect(obj["mcu_last_feedback_age_ms"] is NSNull)

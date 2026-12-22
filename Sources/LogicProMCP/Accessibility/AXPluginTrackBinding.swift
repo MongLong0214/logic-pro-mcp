@@ -101,6 +101,27 @@ enum AXPluginTrackBinding {
                        window: window, header: headers[track], mixer: mixer, strip: matching[0].1)
     }
 
+    /// The Mixer strip a request means: the one its `mix_` reference holds, else the one whose name
+    /// is the name of Arrange track `track`. A strip's position is reported, never used to find it:
+    /// All view puts other channels between the tracks and a type filter leaves strips out.
+    static func requestedStrip(
+        track: Int, mixer: AXUIElement, runtime: AXLogicProElements.Runtime,
+        onRefusal: ((String) -> Void)? = nil
+    ) -> (index: Int, strip: AXUIElement)? {
+        guard let held = AXMixerStripBinding.current else {
+            return resolve(track: track, mixer: mixer, runtime: runtime, onRefusal: onRefusal)
+                .map { ($0.mixerStripIndex, $0.strip) }
+        }
+        guard CFEqual(held.mixer, mixer), let index = held.currentIndex(runtime: runtime) else {
+            onRefusal?("strip_reference_not_current"); return nil
+        }
+        return (index, held.strip)
+    }
+
+    static let unprovedStripHint = "the Mixer strip of this track could not be proved: the Mixer must show the "
+        + "names of its strips, and this track's name must be the only one of its kind among the tracks and among the "
+        + "strips. Pass the strip's mix_ target_ref instead; nothing was pressed"
+
     /// The acquired Mixer's owning window, not whichever Mixer a global search currently finds.
     /// Only structural AXWindow absence permits the bounded parent fallback; unread ownership
     /// never becomes permission to raise a different window. The owner must still be in AXWindows.

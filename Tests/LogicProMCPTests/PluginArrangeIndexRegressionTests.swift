@@ -136,7 +136,7 @@ struct PluginArrangeIndexRegressionTests {
             rollback: { _, _, _, _ in
                 Issue.record("the matching fake mount must not need rollback")
                 return AccessibilityChannel.RollbackResult(
-                    attempted: false, succeeded: false, retries: 0, lastClickResult: "not attempted")
+                    undo: .refused("test"), succeeded: false, leftOnStrip: nil)
             }
         )
         let object = try arrangeIndexRegressionObject(result)

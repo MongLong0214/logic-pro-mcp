@@ -8,7 +8,16 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) 
 
 ## [Unreleased]
 
-- No caller-facing changes have landed after the v3.22.1 source candidate.
+- **Breaking:** the `track` index of `insert_plugin`, `remove_plugin` and `set_output_verified` means the track in `logic://tracks`. It used to be the position among the visible Mixer strips, so with an Aux shown between two tracks the write went to another strip. The strip is now the one that carries the track's name; when that name is not unique the call is refused with nothing pressed. `insert_plugin` and `remove_plugin` also take a `target_ref`; a strip without a track, such as an Aux or Stereo Out, needs its `mix_` reference.
+- A plug-in insert that went wrong is undone only by pressing Edit > Undo once, when that entry reads as a plug-in insert; the strip read afterwards decides. Before, Command-Z was sent to whichever app was in front, or a second undo followed a menu press that Logic had answered with an error although it worked, and could take back the user's own last edit. When nothing can be undone, `left_on_strip` lists the plug-ins that are there.
+- **Breaking:** `set_plugin_param` refuses and points to `logic_plugins set_param_verified`. It sent a MIDI controller to the selected track without knowing whether a Scripter was there.
+- `set_master_volume` names the strip it moved and its level as Logic writes it: the Master strip, or output 1-2 in a project without one. It answered "master" for both. With the Mixer not readable nothing is sent.
+- `insert_verified` no longer closes the plug-in windows the user has open.
+- `insert_plugin`, `remove_plugin` and `insert_verified` read the strip after a menu press instead of trusting Accessibility's answer. On Logic 13 a press can work and be answered with an error; `remove_plugin` then reported a removed plug-in as not removed, and `insert_plugin` could press a second menu path.
+- `insert_verified` opens the slot's menu with an Accessibility press in every language. On a non-English Logic it clicked at screen coordinates. A plug-in menu is closed on the menu itself; no Escape is typed into whatever has the focus.
+- `set_volume` and `set_pan` over MCU are checked against the track header's own fader and pan knob. They were checked against the Mixer strip at the same position, which could be another channel's.
+- `set_master_volume` is confirmed only by the master fader's own echo. The ninth track's fader shared its slot, so moving that track could confirm a master write, and a master move overwrote that track's reported volume.
+- `set_master_volume` can be confirmed on Logic 13. Logic answers with the position on its own fader grid, and the old comparison accepted only the exact bytes sent, so every write was reported unverified after 500 ms. A fader that lands a step or two short is moved again.
 
 ---
 

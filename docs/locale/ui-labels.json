@@ -9,16 +9,16 @@
  "coverage_values": ["measured", "derived", "identifier", "unmeasured", "retired"],
  "currency_classes": ["current", "superseded", "unknown_version", "unverified", "derived", "unmeasured", "retired"],
  "currency": {
-  "en-US": {"current": 175, "superseded": 11, "unknown_version": 0, "unverified": 0, "derived": 120, "unmeasured": 2, "retired": 1, "not_measured_on_current": 133},
-  "ko-KR": {"current": 173, "superseded": 7, "unknown_version": 0, "unverified": 0, "derived": 126, "unmeasured": 2, "retired": 1, "not_measured_on_current": 135},
-  "ja-JP": {"current": 164, "superseded": 1, "unknown_version": 0, "unverified": 0, "derived": 140, "unmeasured": 3, "retired": 1, "not_measured_on_current": 144},
-  "de-DE": {"current": 166, "superseded": 3, "unknown_version": 0, "unverified": 0, "derived": 136, "unmeasured": 3, "retired": 1, "not_measured_on_current": 142},
-  "es-ES": {"current": 167, "superseded": 2, "unknown_version": 0, "unverified": 0, "derived": 136, "unmeasured": 3, "retired": 1, "not_measured_on_current": 141},
-  "fr-FR": {"current": 164, "superseded": 1, "unknown_version": 0, "unverified": 0, "derived": 140, "unmeasured": 3, "retired": 1, "not_measured_on_current": 144},
-  "it-IT": {"current": 159, "superseded": 1, "unknown_version": 0, "unverified": 0, "derived": 138, "unmeasured": 10, "retired": 1, "not_measured_on_current": 149},
-  "pt-BR": {"current": 138, "superseded": 0, "unknown_version": 0, "unverified": 0, "derived": 161, "unmeasured": 9, "retired": 1, "not_measured_on_current": 170},
-  "zh-CN": {"current": 163, "superseded": 2, "unknown_version": 0, "unverified": 0, "derived": 140, "unmeasured": 3, "retired": 1, "not_measured_on_current": 145},
-  "zh-TW": {"current": 152, "superseded": 1, "unknown_version": 0, "unverified": 0, "derived": 143, "unmeasured": 12, "retired": 1, "not_measured_on_current": 156}
+  "en-US": {"current": 175, "superseded": 11, "unknown_version": 0, "unverified": 0, "derived": 121, "unmeasured": 1, "retired": 1, "not_measured_on_current": 133},
+  "ko-KR": {"current": 174, "superseded": 7, "unknown_version": 0, "unverified": 0, "derived": 126, "unmeasured": 1, "retired": 1, "not_measured_on_current": 134},
+  "ja-JP": {"current": 165, "superseded": 1, "unknown_version": 0, "unverified": 0, "derived": 140, "unmeasured": 2, "retired": 1, "not_measured_on_current": 143},
+  "de-DE": {"current": 167, "superseded": 3, "unknown_version": 0, "unverified": 0, "derived": 136, "unmeasured": 2, "retired": 1, "not_measured_on_current": 141},
+  "es-ES": {"current": 167, "superseded": 2, "unknown_version": 0, "unverified": 0, "derived": 137, "unmeasured": 2, "retired": 1, "not_measured_on_current": 141},
+  "fr-FR": {"current": 164, "superseded": 1, "unknown_version": 0, "unverified": 0, "derived": 141, "unmeasured": 2, "retired": 1, "not_measured_on_current": 144},
+  "it-IT": {"current": 159, "superseded": 1, "unknown_version": 0, "unverified": 0, "derived": 139, "unmeasured": 9, "retired": 1, "not_measured_on_current": 149},
+  "pt-BR": {"current": 138, "superseded": 0, "unknown_version": 0, "unverified": 0, "derived": 162, "unmeasured": 8, "retired": 1, "not_measured_on_current": 170},
+  "zh-CN": {"current": 163, "superseded": 2, "unknown_version": 0, "unverified": 0, "derived": 141, "unmeasured": 2, "retired": 1, "not_measured_on_current": 145},
+  "zh-TW": {"current": 152, "superseded": 1, "unknown_version": 0, "unverified": 0, "derived": 144, "unmeasured": 11, "retired": 1, "not_measured_on_current": 156}
  },
  "labels": {
   "allMIDITracksAsMIDIFileMenuItem": {
@@ -3201,7 +3201,8 @@
    "variants": ["연결", "接続", "Verbinden", "Conectar", "Se connecter", "Connecter", "Connetti", "连接", "連接"],
    "rationale": "The accepting button of Logic's \"OSC app … wants to connect to Logic Pro\" alert, raised the first",
    "match": "exact",
-   "coverage": {"en-US": "unmeasured", "ko-KR": "unmeasured", "ja-JP": "unmeasured", "de-DE": "unmeasured", "es-ES": "unmeasured", "fr-FR": "unmeasured", "it-IT": "unmeasured", "pt-BR": "unmeasured", "zh-CN": "unmeasured", "zh-TW": "unmeasured"}
+   "coverage": {"en-US": "derived", "ko-KR": "derived", "ja-JP": "derived", "de-DE": "derived", "es-ES": "derived", "fr-FR": "derived", "it-IT": "derived", "pt-BR": "derived", "zh-CN": "derived", "zh-TW": "derived"},
+   "coverage_derived": {"en-US": "strings:en:ships_up_to_case:Connect", "ko-KR": "strings:ko:ships_up_to_case:연결", "ja-JP": "strings:ja:ships_up_to_case:接続", "de-DE": "strings:de:ships_up_to_case:Verbinden", "es-ES": "strings:es:ships_up_to_case:Conectar", "fr-FR": "strings:fr:ships_up_to_case:Se connecter", "it-IT": "strings:it:ships_up_to_case:Connetti", "pt-BR": "strings:pt:ships_up_to_case:Conectar", "zh-CN": "strings:zh_CN:ships_up_to_case:连接", "zh-TW": "strings:zh_TW:ships_up_to_case:連接"}
   },
   "outputPopupBusSubmenuTitle": {
    "canonical": "Bus",
@@ -4742,8 +4743,8 @@
    "coverage_derived": {"en-US": "strings:en:ships_up_to_case:Step Input Keyboard", "ko-KR": "strings:ko:ships_up_to_case:스텝 입력 키보드", "ja-JP": "strings:ja:ships_up_to_case:ステップインプットキーボード", "de-DE": "strings:de:ships_up_to_case:Step-Input-Keyboard", "es-ES": "strings:es:ships_up_to_case:Teclado de introducción por pasos", "fr-FR": "strings:fr:ships_up_to_case:Clavier d’entrée pas à pas", "it-IT": "strings:it:ships_up_to_case:tastiera di inserimento step", "pt-BR": "strings:pt:ships_up_to_case:Teclado de Entrada de Passos", "zh-CN": "strings:zh_CN:ships_up_to_case:逐个输入键盘", "zh-TW": "strings:zh_TW:ships_up_to_case:循步輸入鍵盤"}
   },
   "stereoOutputLabel": {
-   "canonical": "Stereo Output",
-   "variants": ["Stereo-Ausgabe", "Salida estéreo", "Sortie stéréo", "Uscita stereo", "Saída Estéreo", "立体声输出", "立體聲輸出"],
+   "canonical": "Stereo Out",
+   "variants": ["스테레오 출력", "ステレオ出力", "Stereo-Ausgang", "Salida estéreo", "Sortie stéréo", "Uscita stereo", "Saída Estéreo", "立体声输出", "立體聲輸出", "Stereo Output", "Stereo-Ausgabe"],
    "rationale": "Classifies an output slot description as the main stereo output; read-only",
    "provenance": {
     "Salida estéreo": {"attribute": "description", "date": "2026-12-12", "host": "Logic Pro 13.0 (7801) on macOS 26.3 (25D125)", "locale": "es-ES", "logic_build": "7801", "logic_version": "13.0", "match": "exact", "observed": "Salida estéreo", "record": "2026-12-12-es-ES-mixer-channel_strips-census", "record_sha256": "3a6cd94b642e798dd44235279199b5ac390dd69f4d4c45c9f42e4db4624cc92d", "role": "AXButton"},
@@ -4751,14 +4752,17 @@
     "Uscita stereo": {"attribute": "description", "date": "2026-12-12", "host": "Logic Pro 13.0 (7801) on macOS 26.3 (25D125)", "locale": "it-IT", "logic_build": "7801", "logic_version": "13.0", "match": "exact", "observed": "Uscita stereo", "record": "2026-12-12-it-IT-mixer-channel_strips-census", "record_sha256": "d1ffead0b4c3cbd41137389d36e25500b220287f802b54d65b4541a0e90c39b5", "role": "AXButton"},
     "Saída Estéreo": {"attribute": "description", "date": "2026-12-12", "host": "Logic Pro 13.0 (7801) on macOS 26.3 (25D125)", "locale": "pt-BR", "logic_build": "7801", "logic_version": "13.0", "match": "exact", "observed": "Saída Estéreo", "record": "2026-12-12-pt-BR-mixer-channel_strips-census", "record_sha256": "3228fa2a3d4014f64b03665d77774e38fd5d90fa2cb6eb57dc87758549434a42", "role": "AXButton"},
     "立体声输出": {"attribute": "description", "date": "2026-12-12", "host": "Logic Pro 13.0 (7801) on macOS 26.3 (25D125)", "locale": "zh-CN", "logic_build": "7801", "logic_version": "13.0", "match": "exact", "observed": "立体声输出", "record": "2026-12-12-zh-CN-mixer-channel_strips-census", "record_sha256": "299625a4817e98ae0871a24bb2951f4cb351dc983b5b1fe4b8350c8bf65ce09b", "role": "AXButton"},
-    "立體聲輸出": {"attribute": "description", "date": "2026-12-12", "host": "Logic Pro 13.0 (7801) on macOS 26.3 (25D125)", "locale": "zh-TW", "logic_build": "7801", "logic_version": "13.0", "match": "exact", "observed": "立體聲輸出", "record": "2026-12-12-zh-TW-mixer-channel_strips-census", "record_sha256": "9585025415699ba9f6a819ac1b5a97b7c307898ea46ff5dcbdb78d6956f928fa", "role": "AXButton"}
+    "立體聲輸出": {"attribute": "description", "date": "2026-12-12", "host": "Logic Pro 13.0 (7801) on macOS 26.3 (25D125)", "locale": "zh-TW", "logic_build": "7801", "logic_version": "13.0", "match": "exact", "observed": "立體聲輸出", "record": "2026-12-12-zh-TW-mixer-channel_strips-census", "record_sha256": "9585025415699ba9f6a819ac1b5a97b7c307898ea46ff5dcbdb78d6956f928fa", "role": "AXButton"},
+    "스테레오 출력": {"attribute": "description", "date": "2026-12-12", "host": "Logic Pro 13.0 (7801) on macOS 26.3 (25D125)", "locale": "ko-KR", "logic_build": "7801", "logic_version": "13.0", "match": "exact", "observed": "스테레오 출력", "record": "2026-12-12-ko-KR-mixer-channel_strips-census", "record_sha256": "b8474817b9023effd29453bbbc7f174d39e1f7a3c6ba7d2dff3a0421fd4cb396", "role": "AXButton"},
+    "ステレオ出力": {"attribute": "description", "date": "2026-12-12", "host": "Logic Pro 13.0 (7801) on macOS 26.3 (25D125)", "locale": "ja-JP", "logic_build": "7801", "logic_version": "13.0", "match": "exact", "observed": "ステレオ出力", "record": "2026-12-12-ja-JP-mixer-channel_strips-census", "record_sha256": "833cd59e80ce161e7da14423aa1c6bc3472b84e43650549a9940c078bc930c49", "role": "AXButton"},
+    "Stereo-Ausgang": {"attribute": "description", "date": "2026-12-12", "host": "Logic Pro 13.0 (7801) on macOS 26.3 (25D125)", "locale": "de-DE", "logic_build": "7801", "logic_version": "13.0", "match": "exact", "observed": "Stereo-Ausgang", "record": "2026-12-12-de-DE-mixer-channel_strips-census", "record_sha256": "8ca4b9289c66ce589b9ffa85a023e92ba0907d5bacf668f2e085fda869c42ed7", "role": "AXButton"}
    },
    "roles": ["AXButton"],
    "reads": ["description", "title"],
    "match": "exact",
-   "coverage": {"en-US": "derived", "ko-KR": "derived", "ja-JP": "derived", "de-DE": "derived", "es-ES": "measured", "fr-FR": "measured", "it-IT": "measured", "pt-BR": "measured", "zh-CN": "measured", "zh-TW": "measured"},
-   "coverage_derived": {"en-US": "strings:en:ships_up_to_case:Stereo Output", "ko-KR": "strings:ko:ships_up_to_case:Stereo Output", "ja-JP": "strings:ja:ships_up_to_case:Stereo Output", "de-DE": "strings:de:ships_up_to_case:Stereo-Ausgabe"},
-   "coverage_currency": {"es-ES": "current", "fr-FR": "current", "it-IT": "current", "pt-BR": "current", "zh-CN": "current", "zh-TW": "current"}
+   "coverage": {"en-US": "derived", "ko-KR": "measured", "ja-JP": "measured", "de-DE": "measured", "es-ES": "measured", "fr-FR": "measured", "it-IT": "measured", "pt-BR": "measured", "zh-CN": "measured", "zh-TW": "measured"},
+   "coverage_derived": {"en-US": "strings:en:ships_up_to_case:Stereo Out"},
+   "coverage_currency": {"ko-KR": "current", "ja-JP": "current", "de-DE": "current", "es-ES": "current", "fr-FR": "current", "it-IT": "current", "pt-BR": "current", "zh-CN": "current", "zh-TW": "current"}
   },
   "subdivisionSliderLabel": {
    "canonical": "division",

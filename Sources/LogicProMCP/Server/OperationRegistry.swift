@@ -17,7 +17,6 @@ enum OperationID: String, CaseIterable, Codable, Sendable, Hashable {
     case mixerSetVolume = "mixer.set_volume"
     case mixerSetPan = "mixer.set_pan"
     case mixerSetMasterVolume = "mixer.set_master_volume"
-    case mixerSetPluginParam = "mixer.set_plugin_param"
     case mixerInsertPlugin = "mixer.insert_plugin"
     case mixerRemovePlugin = "mixer.remove_plugin"
     case mixerBank = "mixer.bank"
@@ -339,7 +338,7 @@ enum OperationRegistry {
         ],
         ToolID.logicMixer.rawValue: [
             "mixer.set_volume", "mixer.set_pan", "mixer.set_master_volume",
-            "mixer.set_plugin_param", "mixer.insert_plugin", "mixer.remove_plugin", "mixer.bank",
+            "mixer.insert_plugin", "mixer.remove_plugin", "mixer.bank",
             "mixer.set_output_verified", "mixer.get_output_verified", "mixer.get_input_bus_verified", "mixer.set_input_bus_verified", "mixer.get_send_destination_verified", "mixer.set_send_output_verified", "mixer.get_send_bypass_verified", "mixer.set_send_bypass_verified", "mixer.set_send_level_verified", "mixer.set_send_mode_verified",
         ],
         ToolID.logicNavigate.rawValue: [
@@ -405,7 +404,7 @@ enum OperationRegistry {
             "toggle_autopunch",
         ],
         ToolID.logicMixer.rawValue: [
-            "set_volume", "set_pan", "set_master_volume", "set_plugin_param", "insert_plugin",
+            "set_volume", "set_pan", "set_master_volume", "insert_plugin",
             "remove_plugin", "bank", "set_output_verified", "get_output_verified", "get_input_bus_verified", "set_input_bus_verified", "get_send_destination_verified", "set_send_output_verified", "get_send_bypass_verified", "set_send_bypass_verified", "set_send_level_verified", "set_send_mode_verified",
         ],
         ToolID.logicNavigate.rawValue: [
@@ -509,12 +508,8 @@ enum OperationRegistry {
     /// reversible ops to `.corroborated` would contradict this earned-cost rule;
     /// the waiver, not promotion, is the honest classification.
     ///
-    /// KNOWN RESIDUAL (next batch): `mixer.insert_plugin` is an index-keyed
-    /// plugin insert that this tier CANNOT cover, because its `TargetPolicy` is
-    /// `.none` — it accepts no `target_ref`, so `.corroborated`'s "or supply a
-    /// target_ref" escape hatch would be unofferable. Ratcheting it requires
-    /// first making it target-bearing. Tracked as the recorded, issue-linked
-    /// waiver in #401 (ADR-002 done-bar) so the residual is a visible fact.
+    /// `mixer.insert_plugin` / `mixer.remove_plugin` stay `.legacyIndexAllowed`: each is the
+    /// other's inverse, neither replaces a plug-in, and removal names the plug-in it expects.
     static let corroboratedOperationIDs: Set<OperationID> = [
         .tracksDelete, .tracksDuplicate, .tracksSetInstrument, .pluginsInsertVerified, .tracksSetInputMonitoring,
     ]
@@ -610,17 +605,10 @@ enum OperationRegistry {
         (.mixerSetPan, "set_pan", .none, .acceptsStableTarget, ["index", "pan", "track", "value"]),
         (.mixerSetMasterVolume, "set_master_volume", .none, .none, ["value", "volume"]),
         (
-            .mixerSetPluginParam,
-            "set_plugin_param",
-            .none,
-            .none,
-            ["insert", "param", "track", "value"]
-        ),
-        (
             .mixerInsertPlugin,
             "insert_plugin",
             .l2,
-            .none,
+            .acceptsStableTarget,
             [
                 "channel_configuration", "configuration", "confirmed", "expected_input_bus", "index", "insert", "name",
                 "plugin", "plugin_name", "slot", "track", "track_index",
@@ -628,7 +616,7 @@ enum OperationRegistry {
         ),
         // #1618: insert_plugin's inverse. The slot is named by track, slot and the plug-in
         // expected there; the whole chain is read back.
-        (.mixerRemovePlugin, "remove_plugin", .l2, .none, ["confirmed", "plugin_name", "slot", "track"]),
+        (.mixerRemovePlugin, "remove_plugin", .l2, .acceptsStableTarget, ["confirmed", "plugin_name", "slot", "track"]),
         // #862: relative banking on the Mackie Control surface. `direction` and `count` only --
         // no track target, because the operation moves the eight-strip window, not a strip.
         (.mixerBank, "bank", .none, .none, ["count", "direction"]),

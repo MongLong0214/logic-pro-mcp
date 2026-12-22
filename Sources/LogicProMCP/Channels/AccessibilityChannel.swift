@@ -2602,7 +2602,7 @@ actor AccessibilityChannel: Channel {
         case "plugin.insert_verified":
             return await AccessibilityChannel.defaultInsertVerified(
                 params: params, runtime: runtime.logicRuntime,
-                frontDocumentPath: runtime.frontDocumentPath ?? { nil }, menuActuators: runtime.menuActuators ?? .inert)
+                frontDocumentPath: runtime.frontDocumentPath ?? { nil })
         case "plugin.set_bypass_verified":
             return await AccessibilityChannel.insertBypassVerified(params: params, runtime: runtime.logicRuntime)
 

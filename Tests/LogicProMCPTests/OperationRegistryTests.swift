@@ -29,7 +29,6 @@ struct OperationRegistryTests {
         (.mixerSetVolume, "set_volume"),
         (.mixerSetPan, "set_pan"),
         (.mixerSetMasterVolume, "set_master_volume"),
-        (.mixerSetPluginParam, "set_plugin_param"),
         (.mixerInsertPlugin, "insert_plugin"),
         (.mixerRemovePlugin, "remove_plugin"),
         (.mixerBank, "bank"),
@@ -185,7 +184,7 @@ struct OperationRegistryTests {
     @Test("all mixer metadata matches current runtime truth")
     func mixerMetadata() throws {
         let mixerSpecs = OperationRegistry.specs.filter { $0.tool == .logicMixer }
-        let targetBearingCommands: Set<String> = ["set_volume", "set_pan", "set_output_verified", "get_output_verified", "get_input_bus_verified", "set_input_bus_verified", "get_send_destination_verified", "set_send_output_verified", "get_send_bypass_verified", "set_send_bypass_verified", "set_send_level_verified", "set_send_mode_verified"]
+        let targetBearingCommands: Set<String> = ["set_volume", "set_pan", "insert_plugin", "remove_plugin", "set_output_verified", "get_output_verified", "get_input_bus_verified", "set_input_bus_verified", "get_send_destination_verified", "set_send_output_verified", "get_send_bypass_verified", "set_send_bypass_verified", "set_send_level_verified", "set_send_mode_verified"]
         #expect(Set(Self.mixerCommands.map(\.1)) == Set(mixerSpecs.map(\.command)))
 
         for (id, command) in Self.mixerCommands {

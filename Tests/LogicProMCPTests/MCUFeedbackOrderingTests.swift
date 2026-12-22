@@ -39,10 +39,10 @@ private func awaitFaderVolume(
 
 @Test func testMasterFaderFeedbackIsBankInvariant() async throws {
     // Master fader feedback arrives on pitch-bend channel 8 and is
-    // bank-invariant per the MCU spec: it must map to strip 8 regardless of
+    // bank-invariant per the MCU spec: it must reach the master slot regardless of
     // the active bank. Pre-fix the parser added the bank offset to channel 8
     // too, writing the master volume onto an unrelated banked track (8 + 16 =
-    // 24) and leaving strip 8 empty → false set_master_volume echo.
+    // 24) and leaving the master unread → false set_master_volume echo.
     let cache = StateCache()
     let parser = MCUFeedbackParser(cache: cache)
     await parser.setBankOffsetProvider { 2 }  // bank 2 → offset 16
@@ -50,11 +50,12 @@ private func awaitFaderVolume(
     await parser.handle(.pitchBend(channel: 8, value: 12000))  // master
     await parser.handle(.pitchBend(channel: 3, value: 8000))   // banked track
 
-    // Master maps to strip 8, NOT strip 24.
-    let master = await cache.getFaderEchoSnapshot(strip: 8)
+    // Master reaches its own slot, NOT strip 24, and not strip 8 (the ninth track).
+    let master = await cache.getMasterFaderEchoSnapshot()
+    #expect(await cache.getFaderEchoSnapshot(strip: 8).updatedAt == nil)
     let masterVolume = try #require(
         master.volume,
-        "master fader (ch8) must map to strip 8, not shift with the bank"
+        "master fader (ch8) must reach the master slot, not shift with the bank"
     )
     #expect(abs(masterVolume - 12000.0 / 16383.0) <= faderTolerance)
 

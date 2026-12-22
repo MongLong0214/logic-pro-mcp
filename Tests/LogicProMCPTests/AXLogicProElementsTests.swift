@@ -96,8 +96,6 @@ import Testing
     #expect(AXLogicProElements.findTrackSoloButton(trackIndex: 0, runtime: runtime) == soloButton)
     #expect(AXLogicProElements.findTrackArmButton(trackIndex: 0, runtime: runtime) == armButton)
     #expect(AXLogicProElements.findTrackNameField(trackIndex: 0, runtime: runtime) == nameField)
-    #expect(AXLogicProElements.findFader(trackIndex: 0, runtime: runtime) == fader)
-    #expect(AXLogicProElements.findPanKnob(trackIndex: 0, runtime: runtime) == pan)
 }
 
 @Test func testAXLogicProElementsFindTrackNameFieldPrefersTextFieldOverStaticText() {
@@ -614,8 +612,6 @@ func controlBarRecordReadsInEveryLanguage(locale: String, record: String, freeTe
 
     let runtime = builder.makeLogicRuntime(appElement: app)
 
-    #expect(AXLogicProElements.findFader(trackIndex: 0, runtime: runtime) == fader)
-    #expect(AXLogicProElements.findPanKnob(trackIndex: 0, runtime: runtime) == pan)
 }
 
 @Test func testAXLogicProElementsDoesNotTreatPlainWindowAsTransportWithoutTransportSignature() {
@@ -657,8 +653,6 @@ func controlBarRecordReadsInEveryLanguage(locale: String, record: String, freeTe
 
     #expect(AXLogicProElements.getTrackHeaders(runtime: runtime) == outline)
     #expect(AXLogicProElements.findTrackNameField(trackIndex: 0, runtime: runtime) == nameField)
-    #expect(AXLogicProElements.findFader(trackIndex: 0, runtime: runtime) == nil)
-    #expect(AXLogicProElements.findPanKnob(trackIndex: 0, runtime: runtime) == nil)
 }
 
 @Test func testGetTrackHeadersAcceptsLogic122TracksHeaderDescription() {
