@@ -14,7 +14,11 @@ extension ResourceHandlers {
     /// one (track number `trackIndex + 1` and, when both are known, the same name), else the bank
     /// entry with that track number. nil when the surface reports nothing for it.
     static func oscStripEcho(_ echo: [String: Any], trackIndex: Int, name: String?) -> [String: Any]? {
-        func value(_ field: Any?) -> Any? { (field as? [String: Any])?["value"] }
+        // Which strip an entry is about may rest on what Logic last sent; its values say `stale`.
+        func value(_ field: Any?) -> Any? {
+            guard let field = field as? [String: Any] else { return nil }
+            return field["last_value"] ?? field["value"]
+        }
         func number(_ field: Any?) -> Int? { (value(field) as? Double).map { Int($0) } ?? (value(field) as? Int) }
         func agrees(_ field: Any?) -> Bool {
             guard let name, let shown = value(field) as? String else { return true }

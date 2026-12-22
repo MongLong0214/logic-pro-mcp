@@ -65,8 +65,8 @@ private actor ChannelEQSurface: OSCSurfaceLink {
     func send(_ address: String, _ arguments: [OSCArgument]) async -> Bool {
         switch address {
         case "/3", "/4": page = Int(address.dropFirst()) ?? page
-        case "/3/track+": selected = min(tracks.count - 1, selected + 1)
-        case "/3/track-": selected = max(0, selected - 1)
+        case "/3/track+", "/4/track+": selected = min(tracks.count - 1, selected + 1)
+        case "/3/track-", "/4/track-": selected = max(0, selected - 1)
         default: break
         }
         if address.hasPrefix("/3/track"), lateTrackSteps > 0 {
@@ -85,7 +85,7 @@ private let mapProjectPath = "/tmp/issue1906-osc-map.logicx"
 private func mapChannel(_ link: any OSCSurfaceLink, headers: @escaping @Sendable () async -> [Int: String]?,
                         logic: (count: Int, version: String?) = (1, "13.0"),
                         frontDocument: String? = mapProjectPath, echoTimeoutMs: Int = 150,
-                        selectedTracks: (@Sendable () async -> [Int]?)? = nil) -> OSCChannel {
+                        echoMaxAgeMs: Int = 5_000) -> OSCChannel {
     OSCChannel(link: link, host: OSCChannel.Host(
         enabled: { true },
         trackNames: headers,
@@ -100,7 +100,7 @@ private func mapChannel(_ link: any OSCSurfaceLink, headers: @escaping @Sendable
                 ? .init(displayName: "Threshold", unit: "%", tolerance: 1) : nil
         },
         logicInstances: { logic },
-        selectedTracks: selectedTracks
+        echoMaxAgeMs: echoMaxAgeMs
     ))
 }
 
@@ -356,40 +356,27 @@ struct Issue1906OSCParameterMapTests {
         #expect(await fake.selectedTrack() == 0, "the selection was not walked back")
     }
 
-    @Test("a track step Logic answers late is walked back by position, not left selected")
+    @Test("a track step Logic answers late is found by sending the page again, and walked back")
     func lateTrackStepIsWalkedBack() async throws {
         let fake = ChannelEQSurface(tracks: ["Drums", "Bass", "Keys"], selected: 0, inserts: [["Gain"], ["Channel EQ"], []])
         await fake.setLateTrackSteps(1)
         let result = await mapChannel(fake, headers: { await fake.headerNames() }).execute(
             operation: "plugin.get_channel_eq_state_verified",
             params: ["track": "1", "insert": "0", "plugin": "Channel EQ", "project_expected_path": mapProjectPath])
-        #expect(!result.isSuccess, "\(result.message)")
+        #expect(result.isSuccess, "\(result.message)")
         #expect(await fake.selectedTrack() == 0, "the late step left another track selected")
     }
 
-    @Test("a read that stepped the surface track never reports the Arrange selection restored (#1906 P2, LB-44a)")
-    func movedSurfaceIsUnverified() async throws {
-        // selected 1, target 0: the surface steps. selected 0: the target is already there.
-        for (selected, moves) in [(1, true), (0, false)] {
-            let fake = DelayedLogicSurface(tracks: ["Drums", "Bass"], selected: selected, inserts: [["Compressor"], []],
-                                           parameterPages: [["Knee"]])
-            let result = await mapChannel(fake, headers: { await fake.headerNames() },
-                                          selectedTracks: { [selected] })
-                .execute(operation: "plugin.get_param_verified", params: paramRequest(param: "Knee"))
-            let json = body(result)
-            let label = "selected \(selected): \(result.message)"
-            #expect(result.isSuccess, "\(label)")
-            #expect(await fake.selectedTrack() == selected, "the surface did not walk back")
-            let restored = try #require(json["navigation_restored"] as? Bool, "\(label)")
-            #expect(restored != moves, "\(label)")
-            if moves {
-                #expect(json["state"] as? String == "B", "\(label)")
-                #expect(json["navigation_restore"] as? String == "unverified", "\(label)")
-                #expect(json["navigation_restore_reason"] as? String == OSCChannel.arrangeReplayReason, "\(label)")
-                #expect(json["arrange_selection_observed"] as? [Int] == [1], "\(label)")
-            } else {
-                #expect(json["state"] as? String == "A", "\(label)")
-            }
+    @Test("a second Channel EQ read makes Logic resend page 4 instead of reading old values")
+    func secondChannelEQReadIsFresh() async throws {
+        let fake = ChannelEQSurface(tracks: ["Drums", "Bass"], selected: 0, inserts: [["Gain"], ["Channel EQ"]])
+        // Every value Logic did not send during the read is stale.
+        let channel = mapChannel(fake, headers: { await fake.headerNames() }, echoMaxAgeMs: -1)
+        for pass in 1...2 {
+            let result = await channel.execute(operation: "plugin.get_channel_eq_state_verified",
+                params: ["track": "1", "insert": "0", "plugin": "Channel EQ", "project_expected_path": mapProjectPath])
+            #expect(result.isSuccess, "pass \(pass): \(result.message)")
+            #expect(await fake.selectedTrack() == 0)
         }
     }
 

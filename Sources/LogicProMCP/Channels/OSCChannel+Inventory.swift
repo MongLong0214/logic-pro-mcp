@@ -23,7 +23,7 @@ extension OSCChannel {
         }
         if let refusal = await preflight(operation, params, write: false, project: false) { return refusal }
         guard let selected = await selectTrack(index: track, expectedName: nil) else {
-            return refuse(operation, "the surface could not be proved to have track \(track) selected")
+            return refuse(operation, selectionRefusal ?? "the surface could not be proved to have track \(track) selected")
         }
         await showPage(3)
         var names: [String?] = []
@@ -94,7 +94,7 @@ extension OSCChannel {
             return refuse(operation, "the bound Mixer strip's name could not be read")
         }
         guard let selected = await selectTrack(index: nil, expectedName: strip.name) else {
-            return refuse(operation, "the selected track could not be proved to be '\(strip.name)'")
+            return refuse(operation, selectionRefusal ?? "the selected track could not be proved to be '\(strip.name)'")
         }
         await showPage(3)
         let n = ordinal + 1
@@ -193,9 +193,9 @@ extension OSCChannel {
         return list
     }()
 
-    /// Pure: builds the published echo block. Every value carries its age; a value older than
-    /// `maxAgeMs` is still shown (Logic only sends on change) but marked `stale`, so a reader never
-    /// takes an old echo for a fresh reading.
+    /// Pure: builds the published echo block. Every value carries its age. Logic sends an address only
+    /// while its page is shown, so a value older than `maxAgeMs` says nothing about now: `value` is
+    /// null then, `stale` is true and what Logic last sent moves to `last_value`.
     static func echoSnapshot(_ values: [String: OSCEcho], maxAgeMs: Int, now: Date) -> [String: Any] {
         func entry(_ address: String, flag: Bool = false) -> Any {
             guard let echo = values[address], let argument = echo.arguments.first else { return NSNull() }
@@ -205,7 +205,8 @@ extension OSCChannel {
             else if let number = argument.number { value = number }
             else if let text = argument.text { value = text }
             else { value = NSNull() }
-            return ["value": value, "age_ms": age, "stale": age > maxAgeMs]
+            return age > maxAgeMs ? ["value": NSNull(), "last_value": value, "age_ms": age, "stale": true]
+                : ["value": value, "age_ms": age, "stale": false]
         }
         let transport: [String: Any] = [
             "playing": entry("/1/play", flag: true), "recording": entry("/1/record", flag: true),
