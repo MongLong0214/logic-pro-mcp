@@ -763,7 +763,8 @@ extension AccessibilityChannel {
         seconds: Double,
         _ work: @escaping @Sendable () -> Bool
     ) async -> Bool? {
-        await withCheckedContinuation { (cont: CheckedContinuation<Bool?, Never>) in
+        let work = InputCutOff.carried(work)
+        return await withCheckedContinuation { (cont: CheckedContinuation<Bool?, Never>) in
             let latch = DeadlineLatch()
             DispatchQueue.global(qos: .userInitiated).async {
                 let result = work()

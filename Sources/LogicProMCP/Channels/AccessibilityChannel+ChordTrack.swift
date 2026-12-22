@@ -573,9 +573,7 @@ extension AccessibilityChannel {
             mouse.sleepMicros(40_000)
             guard valid(), frame(el, runtime: runtime) == f, drive.frontmost(), canPostEvents(),
                   !Task.isCancelled, drive.hit(point, el) else { return false }
-            let down = mouse.postMouseEvent(.leftMouseDown, point, 2)
-            let up = mouse.postMouseEvent(.leftMouseUp, point, 2)
-            return down && up
+            return mouse.postMouseEvent(.leftMouseDown, point, 2) && mouse.postMouseEvent(.leftMouseUp, point, 2)
         }
 
         var target: AXUIElement

@@ -1185,16 +1185,7 @@ extension AccessibilityChannel {
 
     static func runCycleRangeFallbackScript(startPos: String, endPos: String) -> Bool {
         let script = cycleRangeLocatorScript(startPos: startPos, endPos: endPos)
-        guard case let .completed(output) = BoundedProcessRunner.run(
-            executable: "/usr/bin/osascript",
-            arguments: ["-e", script],
-            timeout: 5.0,
-            outputLimitBytes: 4 * 1024
-        ), output.exitCode == 0 else {
-            return false
-        }
-        let result = output.stdout.trimmingCharacters(in: .whitespacesAndNewlines)
-        return result == "ok"
+        return ScriptedKeys.run(script, timeout: 5.0)?.trimmingCharacters(in: .whitespacesAndNewlines) == "ok"
     }
 
     // MARK: - Control-bar playhead position helper

@@ -715,11 +715,12 @@ struct SystemDispatcher: OperationTraceDispatching {
             let ownsGate: @Sendable () -> Bool = { context?.ownsGate() ?? false }
             let runtime = MIDIKeyCommandSetup.Runtime(
                 inspect: { entries in
-                    await Task.detached(priority: .userInitiated) {
+                    let inspect = InputCutOff.carried {
                         MIDIKeyCommandCheckSession.inspect(
                             entries: entries, runtime: .production(ownsGate: ownsGate)
                         )
-                    }.value
+                    }
+                    return await Task.detached(priority: .userInitiated) { inspect() }.value
                 },
                 learn: { _ in
                     .failed(
@@ -1168,10 +1169,9 @@ struct SystemDispatcher: OperationTraceDispatching {
             // The drive is synchronous AX work: off the cooperative pool, so a long GUI wait cannot
             // starve the executor this dispatcher runs on.
             let csContext = OperationTraceContext.current
+            let drive = InputCutOff.carried { controlSurfaceSetup(true) }
             let csDrive = await Task.detached(priority: .userInitiated) {
-                OperationTraceContext.$current.withValue(csContext) {
-                    controlSurfaceSetup(true)
-                }
+                OperationTraceContext.$current.withValue(csContext) { drive() }
             }.value
             // The functional proof, taken AFTER the drive and from the application rather than from
             // the two popup labels this operation just wrote: Logic emits MCU feedback only once a

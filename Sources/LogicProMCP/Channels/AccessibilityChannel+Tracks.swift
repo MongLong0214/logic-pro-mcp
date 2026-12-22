@@ -5410,12 +5410,13 @@ extension AccessibilityChannel {
     static func sendReturnKey() {
         guard let src = CGEventSource(stateID: .hidSystemState) else { return }
         let returnVK: CGKeyCode = 0x24
-        if let down = LayoutKeyResolver.keyEvent(source: src, usKeyCode: returnVK, keyDown: true) {
+        guard let down = LayoutKeyResolver.keyEvent(source: src, usKeyCode: returnVK, keyDown: true),
+              let up = LayoutKeyResolver.keyEvent(source: src, usKeyCode: returnVK, keyDown: false) else { return }
+        _ = InputGuard.production.postingKey {
             down.post(tap: .cghidEventTap)
-        }
-        usleep(20_000)
-        if let up = LayoutKeyResolver.keyEvent(source: src, usKeyCode: returnVK, keyDown: false) {
+            usleep(20_000)
             up.post(tap: .cghidEventTap)
+            return true
         }
     }
 

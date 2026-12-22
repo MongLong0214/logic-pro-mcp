@@ -1565,7 +1565,10 @@ struct Issue538ModalWitnessTests {
         let menuBar = builder.element(82)
         let selectedMenu = builder.element(83)
         let replacement = builder.element(84)
+        let menu = builder.element(89)
         let escaped = LockedFlag()
+        builder.setAttribute(menu, kAXRoleAttribute as String, kAXMenuRole as String)
+        builder.setChildren(selectedMenu, [menu])
 
         builder.setAttribute(app, kAXMainWindowAttribute as String, arrange)
         builder.setAttribute(app, kAXMenuBarAttribute as String, menuBar)
@@ -1586,10 +1589,10 @@ struct Issue538ModalWitnessTests {
                 return nil
             },
             setAttributeHandler: nil,
-            performActionHandler: nil,
-            executeAppleScript: { _ in
-                escaped.set()
-                return .success("escaped")
+            // Before: Escape through System Events, which goes to whatever holds the keyboard.
+            performActionHandler: { element, action in
+                if CFEqual(element, menu), action == kAXCancelAction as String { escaped.set() }
+                return true
             }
         )
 
@@ -1611,13 +1614,8 @@ struct Issue538ModalWitnessTests {
         #expect(!blockerSetClear)
     }
 
-    @Test("a failed Escape AppleScript is not reported as an attempt that happened")
-    func failedEscapeAppleScriptIsNotReportedAttempted() async throws {
-        // `sendEscapeKey` is one indivisible AppleScript call, unlike an AX element press that can
-        // be issued and then separately rejected. If the script itself never ran — for example a
-        // denied System Events automation grant — no key event reached Logic at all, so this must
-        // not be reported the same way as a successful Escape that simply arrived too late to close
-        // the menu.
+    @Test("an open menu that cannot be found is not reported as cancelled, and no key is sent for it")
+    func aMenuThatIsNotThereIsNotReportedCancelled() async throws {
         let builder = FakeAXRuntimeBuilder()
         let app = builder.element(85)
         let arrange = builder.element(86)
@@ -1635,7 +1633,10 @@ struct Issue538ModalWitnessTests {
             appElement: app,
             setAttributeHandler: nil,
             performActionHandler: nil,
-            executeAppleScript: { _ in .error("System Events automation denied") }
+            executeAppleScript: { _ in
+                Issue.record("a key or script was sent to close a menu")
+                return .error("not run")
+            }
         )
 
         let outcome = await AccessibilityChannel.reconcilePreflight(
@@ -1644,13 +1645,10 @@ struct Issue538ModalWitnessTests {
             witnessDelayNanoseconds: 0
         )
 
-        // Mutation `escape-attempted-regardless-of-script-result`: restore the hard-coded
-        // `actionAttempted: true` for `.escapeMenu`. A denied/failed AppleScript would then be
-        // reported the same way as a genuinely sent Escape key.
         #expect(outcome.kind == .strayMenu)
         #expect(
             !outcome.actionAttempted,
-            "a failed AppleScript never sent the Escape key, so this is not an attempt that happened"
+            "nothing was cancelled, so this is not an attempt that happened"
         )
         #expect(!outcome.performed)
     }

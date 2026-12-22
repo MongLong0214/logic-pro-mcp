@@ -152,9 +152,11 @@ actor CGEventChannel: Channel {
                 guard let down = LayoutKeyResolver.unicodeEvent(source: source, keyDown: true, units: units),
                       let up = LayoutKeyResolver.unicodeEvent(source: source, keyDown: false, units: units)
                 else { return false }
-                down.postToPid(pid)
-                up.postToPid(pid)
-                return true
+                return InputGuard.production.postingKey {
+                    down.postToPid(pid)
+                    up.postToPid(pid)
+                    return true
+                }
             }
         )
     }
@@ -709,9 +711,10 @@ actor CGEventChannel: Channel {
             event.flags = spec.flags
             events.append(event)
         }
-        for event in events {
-            event.postToPid(pid)
-        }
+        guard InputGuard.production.postingKey({
+            for event in events { event.postToPid(pid) }
+            return true
+        }) else { return false }
 
         Log.debug("Posted key \(keyCode) flags \(flags.rawValue) to PID \(pid)", subsystem: "cgEvent")
         return true

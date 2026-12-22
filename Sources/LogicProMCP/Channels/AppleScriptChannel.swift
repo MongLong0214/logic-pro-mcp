@@ -389,11 +389,15 @@ actor AppleScriptChannel: Channel {
         // document-path queries 20-55 s after the process was gone). Launching goes through
         // NSWorkspace, not this runner.
         guard logicPresent() else { return .error("Logic Pro is not running") }
+        let types = ScriptedKeys.holdsKeys(source) || ScriptedKeys.uncheckedKey(in: source) != nil
+        if types, let cause = await BlockingWork.run({ ScriptedKeys.refusalBeforeStart(source) }) {
+            return ScriptedKeys.refused(sent: 0, cause: cause)
+        }
         // The script's process is waited for on a dedicated queue, never on the cooperative pool.
-        return await BlockingWork.run {
+        let (result, cut) = await BlockingWork.run { () -> (ChannelResult, (sent: Int, cause: String)?) in
             let execution = BoundedProcessRunner.run(
                 executable: "/usr/bin/osascript",
-                arguments: appleScriptArguments(for: source),
+                arguments: appleScriptArguments(for: ScriptedKeys.guarding(source)),
                 timeout: timeout,
                 outputLimitBytes: 128 * 1024
             )
@@ -402,8 +406,12 @@ actor AppleScriptChannel: Channel {
                 Log.error("AppleScript child process failed: \(execution)", subsystem: "appleScript")
                 Log.error("AppleScript error: \(message)", subsystem: "appleScript")
             }
-            return result
+            guard types, case let .completed(output) = execution else { return (result, nil) }
+            return (result, ScriptedKeys.cutOff(in: output.stderr))
         }
+        if let cut { return ScriptedKeys.refused(sent: cut.sent, cause: cut.cause) }
+        InputCutOff.sent(types)
+        return result
     }
 
     static func channelResult(forAppleScriptExecution execution: BoundedProcessRunner.Result) -> ChannelResult {
