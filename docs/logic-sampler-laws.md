@@ -16,7 +16,7 @@ Guide sentences are from Apple's [Logic Pro Instruments](https://support.apple.c
 | Level | -30 dB x (127 - v) / (127 + v). "Vel slider: Set the sensitivity of amplitude envelope modulation in response to incoming velocity data." (Use Sampler envelopes) | 27 velocities, within 0.01 dB, same in all parts and songs. |
 | Sound | The recording 1:1 from its start. "Forward: Playback cycles from the loop start point to the loop end point while you hold a key" (Zone parameters); the loop is exact and goes on through the release. | Held notes of 1.8 s subtract to the file rounding. |
 | Release | Down 66 dB, 20 dB per release time, in a table of 1 dB steps with straight lines between them, then silence. The time is never below 4 ms, also when 0 ms is shown. | 0 ms: 580 samples; 144 ms: 20955; 1351 ms: 196610. |
-| Release grid | The table is read every 128 samples, with straight lines in between. | Reading it 12 samples off leaves 34 dB more. |
+| Release grid | The table is read every 128 samples, with straight lines in between. | Reading it 12 samples off leaves 34 dB more. Bounces at I/O buffer 64, 128 and 512, each with the small and the large process buffer, are bit-identical. Not measured yet: 1024, real time, 48 kHz, and what fixes the grid's origin. |
 | Same key again during the release | Both notes sound; nothing is cut. | More than 1000 cases in eight songs. |
 | File | 24-bit is the float output rounded down. | 99.99 % of samples. |
 
