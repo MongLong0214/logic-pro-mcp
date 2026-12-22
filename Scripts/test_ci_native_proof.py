@@ -121,6 +121,8 @@ class NativeProof(unittest.TestCase):
 
     def test_required_jobs_match_the_full_workflow(self):
         jobs = set(re.findall(r"^  ([a-z][a-z0-9-]+):$", WORKFLOW.read_text().split("\njobs:\n")[1], re.M))
+        self.assertIn("        shard: [0, 1, 2, 3]\n", WORKFLOW.read_text())
+        jobs = jobs - {"test-shards"} | proof.SHARDS
         self.assertEqual(jobs, proof.PRODUCERS | set(proof.CONSUMERS))
         for name in jobs:
             partial = copy.deepcopy(self.data)
@@ -511,7 +513,7 @@ git() {
         shard = next(job for job in data["jobs"][0]["jobs"]
                      if job["run_attempt"] == number and job["name"] == "test-build")
         shard["conclusion"] = "failure"
-        with self.assertRaisesRegex(ValueError, "test-build did not pass"):
+        with self.assertRaisesRegex(ValueError, "test-build or a shard did not pass"):
             check()
 
     def test_multiple_receipt_gap_rejects_real_build_failure(self):
@@ -568,7 +570,7 @@ git() {
                      if job["run_attempt"] == 2 and job["name"] == "test-build")
         shard["runner_id"] = 57
         write(self.root, data)
-        with self.assertRaisesRegex(ValueError, "test-build did not pass"):
+        with self.assertRaisesRegex(ValueError, "test-build or a shard did not pass"):
             proof.check(self.root, self.sha, 7, 3, IMAGE)
 
     def test_completed_capacity_recovery_requires_evidence_for_the_gap(self):
@@ -690,12 +692,12 @@ git() {
                     rows.append(dict(active, name="native-logic-e2e", steps=[
                         dict(name=proof.CONSUMERS["native-logic-e2e"], status="in_progress", conclusion=None)]))
                 else:
-                    previous["test-build"].update(conclusion="failure")
+                    previous["test-shards (1)"].update(conclusion="failure")
                     if mode == "test-build":
-                        rows.append(dict(active, name="test-build", status="completed",
+                        rows.append(dict(active, name="test-shards (1)", status="completed",
                                          conclusion="success", completed_at=at(42)))
                     else:
-                        rows.append(dict(active, name="test-build", runner_id=105 if mode == "running" else 0))
+                        rows.append(dict(active, name="test-shards (1)", runner_id=105 if mode == "running" else 0))
                 page["total_count"] = len(rows)
                 write(self.root, {"jobpage": page})
                 publisher.post.unlink(missing_ok=True)
