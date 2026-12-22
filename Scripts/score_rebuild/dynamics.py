@@ -24,6 +24,7 @@ VELOCITY = np.interp(np.arange(128), [0, 1, *range(4, 127, 4), 127], [
 
 
 HATS = (42, 44, 46)      # General MIDI closed, pedal and open hi-hat
+STRIKES = 8              # the Sampler plays at most 8 strikes of one key at once; the next one ends the oldest
 
 
 @dataclass(frozen=True)
@@ -38,7 +39,7 @@ class Zone:
     wave: np.ndarray = field(repr=False, compare=False)
     origin: str = "isolated"
     oneshot: bool = False     # the Sampler plays the recording to its end; note-off does nothing
-    choke: int = 0            # zones with the same number end each other (the Sampler's exclusive group)
+    choke: int = 0            # a hit ends the hits of other keys with the same number (the Sampler's exclusive number)
 
     @property
     def label(self):
@@ -274,7 +275,7 @@ def equalize(zones):
 
 
 def struck(key):
-    """Zone settings of a kit piece: a hit rings on after the note, and the three hi-hat keys end each other."""
+    """Zone settings of a kit piece: a hit rings on after the note, and the three hi-hat keys end each other, as in Apple's kits."""
     return dict(oneshot=True, choke=int(key in HATS))
 
 

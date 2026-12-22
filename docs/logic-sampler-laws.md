@@ -27,6 +27,19 @@ sounds, less over its silences). Four of the songs were not used to find the Sam
 near-sample events of all songs gave the 1/65536 tick. Loud note ends keep single samples up to -115 dBFS; their cause is not measured.
 `fixtures/sampler` holds 12 notes of one part; the tests subtract them and show that each law is needed.
 
+## Drum kits: one shot
+
+Read from two bounces of a kit bank written by our own bank writer (probes 9 and 10, 2026-12-23, Logic Pro 13.0). The render below leaves -146 to -154 dBFS rms
+over the whole files (108 hits).
+
+| Law | Value |
+|---|---|
+| One shot (zone option bit 1, set in all of Apple's drum instruments we read) | The recording plays to its end. Note-off does nothing, at 30 ms as at 2 s. |
+| Exclusive number (byte 4 of a group) | A hit ends the hits of other groups with the same number. Inside one group nothing is ended, so each hi-hat key has its own group. |
+| Same instant | The lower key is released at its own start. |
+| Strikes of one key | They add. At most 8 sound at once; the ninth ends the oldest. 14 different keys sounded together without a loss. |
+| When a hit is ended | At the last table reading (multiple of 128 samples) before the new hit, never before its own start, with the normal release. |
+
 ## What the note fit reads from a stem
 
 With these laws a part's stem says two things about its notes: how long they are held past the written end, and how fast they fall afterwards (20 dB per release

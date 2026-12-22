@@ -39,10 +39,11 @@ def _sample(zone):
     return b"RIFF" + struct.pack("<I", len(packed) + len(body)) + body + packed
 
 
-def _group(i, choke=None):
+def _group(i, choke=None, root=0):
     # Each group follows the previous take in Sampler's native round robin.
     # No modulation source, key switch, MIDI channel or CC selects a zone.
-    # With choke, the groups are the exclusive numbers instead: 0 none, every other one ends its own zones.
+    # With choke, a group is one key with its exclusive number instead (0: every other key): the number ends the
+    # hits of other groups, never those of its own.
     body = bytearray(120)
     body[3] = 33
     body[6] = 127
@@ -52,7 +53,7 @@ def _group(i, choke=None):
     if choke is not None:
         body[4], body[84] = choke, 0
         struct.pack_into("<i", body, 80, -1)
-        return _block(2, i, "Exclusive %d" % choke if choke else "Free", body)
+        return _block(2, i, "Exclusive %d Key %d" % (choke, root) if choke else "Free", body)
     return _block(2, i, "Take %d" % (i + 1), body)
 
 
@@ -87,14 +88,14 @@ def encode(title, zones, *, directory="."):
     require(re.fullmatch(r"[A-Za-z][A-Za-z0-9 ()-]{1,25}", title), "unsafe_patch_name")
     count = len(layout(zones))
     header = bytearray(88)
-    chokes = sorted({z.choke for z in zones})
-    require(count == 1 or chokes == [0], "round_robin_with_exclusive")
-    if chokes == [0]:
+    chokes = sorted({(z.choke, z.root) if z.choke else (0, 0) for z in zones})
+    require(count == 1 or chokes == [(0, 0)], "round_robin_with_exclusive")
+    if chokes == [(0, 0)]:
         groups = [_group(i) for i in range(count)] if count > 1 else []
         member = [z.cycle if groups else -1 for z in zones]
     else:
-        groups = [_group(i, n) for i, n in enumerate(chokes)]
-        member = [chokes.index(z.choke) for z in zones]
+        groups = [_group(i, n, root) for i, (n, root) in enumerate(chokes)]
+        member = [chokes.index((z.choke, z.root) if z.choke else (0, 0)) for z in zones]
     struct.pack_into("<4I", header, 4, len(zones), len(groups), len(zones), 0)
     blocks = [_block(0, 0, title, header)]
     blocks.extend(_zone(i, z, g) for i, (z, g) in enumerate(zip(zones, member)))

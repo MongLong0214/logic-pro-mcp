@@ -344,15 +344,19 @@ class KitTests(unittest.TestCase):
         zones = [i for i in at if patch[i + 3] & 15 == 1]
         groups = [i for i in at if patch[i + 3] & 15 == 2]
         self.assertEqual([patch[i + 84] for i in zones], [9, 9, 9])                                      # velocity range + one shot
-        self.assertEqual([int.from_bytes(patch[i + 172:i + 176], "little") for i in zones], [0, 1, 1])   # group of each zone
-        self.assertEqual([patch[i + 88] for i in groups], [0, 1])                                        # exclusive number of each group
+        self.assertEqual([int.from_bytes(patch[i + 172:i + 176], "little") for i in zones], [0, 1, 2])   # group of each zone
+        self.assertEqual([patch[i + 88] for i in groups], [0, 1, 1])                                     # exclusive number of each group
 
     def test_a_short_note_rings_out_and_a_hat_ends_a_hat(self):
         from .score_rebuild import beat, dynamics, render
-        rows = ((0, 100, 36, 100), (0, 100, 46, 100), (480, 580, 42, 100), (960, 1060, 36, 100))
-        zones = self.kit()
-        frames = [q[2] for q in render.spans(beat.Clock.make([500000] * 2), rows, zones, dynamics.layout(zones))]
-        self.assertEqual(frames, [20000, 11025, 20000, 20000])
+        clock, zones = beat.Clock.make([500000] * 2), self.kit()
+        frames = lambda rows: [q[2] for q in render.spans(clock, rows, zones, dynamics.layout(zones))]
+        # The closed hat ends the open one; strikes of one key ring on together, also those of a hat.
+        self.assertEqual(frames(((0, 100, 36, 100), (0, 100, 46, 100), (480, 580, 42, 100), (960, 1060, 36, 100))), [20000, 11025, 20000, 20000])
+        self.assertEqual(frames(((0, 100, 46, 100), (480, 580, 46, 100))), [20000, 20000])
+        self.assertEqual(frames(((0, 100, 42, 100), (0, 100, 46, 100))), [1, 20000])
+        # Eight strikes of one key sound at once; the ninth ends the oldest.
+        self.assertEqual(frames(tuple((i * 48, i * 48 + 20, 36, 100) for i in range(10))), [8820, 8820] + [20000] * 8)
 
     def test_the_level_of_every_hit_is_found_from_the_stem(self):
         from dataclasses import replace

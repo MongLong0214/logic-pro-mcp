@@ -5,7 +5,7 @@ from dataclasses import replace
 
 import numpy as np
 
-from .dynamics import VELOCITY, layout
+from .dynamics import STRIKES, VELOCITY, layout
 from .storage import require
 from .voices import RATE, amplitude, rms
 
@@ -39,21 +39,27 @@ def _simple(x, frames, length, velocity):
 
 def spans(clock, rows, zones, mapping):
     """(start, end of the key, frames that sound, zone) of every note. A one-shot recording plays to its end, whatever the note's length,
-    unless a later hit of its exclusive group ends it."""
+    unless a hit of another key with its exclusive number, or the ninth strike of its own key, ends it. rows are sorted."""
     counters = defaultdict(int)
     result = []
+    choked, struck_keys = {}, defaultdict(list)
     for a, b, key, velocity in rows:
         start, end = round(clock.seconds(a) * RATE), round(clock.seconds(b) * RATE)
         chosen = int(mapping[counters[key] % len(mapping), key, velocity])
+        zone = zones[chosen]
         counters[key] += 1
-        result.append([start, end, len(zones[chosen].wave) if zones[chosen].oneshot else end - start, chosen])
-    following = {}
-    for item in sorted(result, key=lambda v: -v[0]):
-        group = zones[item[3]].choke
-        if group:
-            if group in following:
-                item[2] = min(item[2], max(1, following[group] - item[0]))
-            following[group] = item[0]
+        item = [start, end, len(zone.wave) if zone.oneshot else end - start, chosen]
+        ended = []
+        if zone.choke:
+            ended += [q for k, q in choked.get(zone.choke, ()) if k != key]
+            choked[zone.choke] = [(k, q) for k, q in choked.get(zone.choke, ()) if k == key] + [(key, item)]
+        if zone.oneshot:
+            live = struck_keys[key] = [q for q in struck_keys[key] if q[0] + q[2] > start]
+            ended += live[:max(0, len(live) + 1 - STRIKES)]
+            live.append(item)
+        for q in ended:
+            q[2] = max(1, min(q[2], start - q[0]))
+        result.append(item)
     return result
 
 

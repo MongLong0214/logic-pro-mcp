@@ -13,6 +13,7 @@ ORIGIN = 40           # beats Logic counts before bar 1, at the first tempo
 GRID = 128            # samples between two readings of the release table
 STEPS = 66            # the release table: one step per dB, then silence
 POLYPHONY = 16
+STRIKES = 8           # strikes of one one-shot key that sound at once
 
 
 def beat_us(us):
@@ -74,22 +75,27 @@ def sample(zone, wave, key, frames):
     return out
 
 
-def key_ups(clock, rows, zones, layout):
-    """Sample where each note (rows sorted) starts its release. A one-shot zone ignores the note's end and plays its recording out; a later
-    hit of the same exclusive number ends it."""
-    rows = sorted(rows); ends = []; following = {}
-    for a, b, key, velocity in reversed(rows):
-        zone = zones[int(layout[0, key, velocity])]; on = clock.sample(a); off = on + len(zone.wave) if getattr(zone, 'oneshot', False) else clock.sample(b)
-        group = getattr(zone, 'choke', 0)
-        if group:off = min(off, following.get(group, off)); following[group] = on
-        ends.append(off)
-    return ends[::-1]
+def key_ups(clock, rows, zones, layout, phase=0):
+    """Sample where each note (rows sorted) starts its release. A one-shot zone ignores the note's end and plays its recording out. A hit of
+    another key with the same exclusive number ends it, and so does the ninth strike of its own key: at the last table reading before that
+    hit, never before its own start (docs/logic-sampler-laws.md)."""
+    ends, starts, choked, strikes = [], [], {}, {}
+    for a, b, key, velocity in sorted(rows):
+        zone = zones[int(layout[0, key, velocity])]; on = clock.sample(a); i = len(ends); shot = getattr(zone, 'oneshot', False)
+        ends.append(on + len(zone.wave) if shot else clock.sample(b)); starts.append(on); group = getattr(zone, 'choke', 0); ended = []
+        if group:
+            ended += [n for k, n in choked.get(group, ()) if k != key]
+            choked[group] = [(k, n) for k, n in choked.get(group, ()) if k == key] + [(key, i)]
+        if shot:
+            live = strikes[key] = [n for n in strikes.get(key, ()) if ends[n] > on]; ended += live[:max(0, len(live) + 1 - STRIKES)]; live.append(i)
+        for n in ended:ends[n] = min(ends[n], max(starts[n], (on - phase) // GRID * GRID + phase))
+    return ends
 
 
 def render(clock, rows, zones, layout, size, release=0., phase=0, window=None, mono=False):
     """rows (start tick, end tick, key, velocity) -> what Logic bounces for this part, before the file's rounding."""
     waves = {}; out = np.zeros(size if mono else (size, 2)); length = release_samples(release); sounding = []
-    ends = key_ups(clock, rows, zones, layout)
+    ends = key_ups(clock, rows, zones, layout, phase)
     for (a, b, key, velocity), off in zip(sorted(rows), ends):
         on = clock.sample(a)
         z = int(layout[0, key, velocity]); end = off + length if zones[z].loop else min(off + length, on + len(zones[z].wave))
