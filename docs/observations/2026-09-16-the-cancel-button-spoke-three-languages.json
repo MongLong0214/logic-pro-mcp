@@ -39,7 +39,7 @@
       "used_for": "the Track-menu rename leaf, which the call site carried as a three-element literal array. The row supplies the other seven languages, and the shorter Korean `이름 변경` the product also matched is NOT one of its values and was kept beside them",
       "binding": {
         "kind": "code",
-        "path": "Sources/LogicProMCP/Channels/AccessibilityChannel+Tracks.swift"
+        "path": "Sources/LogicProMCP/Accessibility/AXLocalePolicy.swift"
       }
     }
   ],
