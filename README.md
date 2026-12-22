@@ -296,7 +296,7 @@ Known limits in 3.22.1:
 
 - On Logic Pro 13 the OSC route for insert bypass and for listing a track's plug-ins always refuses, so both run over Accessibility.
 - Channel EQ band writes and send levels over OSC have not been confirmed in a live session.
-- After an OSC plug-in read that had to move to another track, the result is reported as unverified (State B): Logic follows the track selection a few seconds late, so the restore cannot be confirmed.
+- After an OSC plug-in read that had to move to another track, the result is reported as unverified (State B).
 - These closed-project edits are covered by tests but were not checked in a live Logic session: sends, plug-in insert/replace/remove, save-as, new-from-template and session repair.
 - Volume and pan can be refused right after a new project is created, while Logic is busy.
 - `logic://tracks` always reports `complete: false`, because hidden tracks cannot be ruled out.
