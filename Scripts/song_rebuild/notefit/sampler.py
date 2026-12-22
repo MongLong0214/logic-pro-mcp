@@ -74,11 +74,24 @@ def sample(zone, wave, key, frames):
     return out
 
 
+def key_ups(clock, rows, zones, layout):
+    """Sample where each note (rows sorted) starts its release. A one-shot zone ignores the note's end and plays its recording out; a later
+    hit of the same exclusive number ends it."""
+    rows = sorted(rows); ends = []; following = {}
+    for a, b, key, velocity in reversed(rows):
+        zone = zones[int(layout[0, key, velocity])]; on = clock.sample(a); off = on + len(zone.wave) if getattr(zone, 'oneshot', False) else clock.sample(b)
+        group = getattr(zone, 'choke', 0)
+        if group:off = min(off, following.get(group, off)); following[group] = on
+        ends.append(off)
+    return ends[::-1]
+
+
 def render(clock, rows, zones, layout, size, release=0., phase=0, window=None, mono=False):
     """rows (start tick, end tick, key, velocity) -> what Logic bounces for this part, before the file's rounding."""
     waves = {}; out = np.zeros(size if mono else (size, 2)); length = release_samples(release); sounding = []
-    for a, b, key, velocity in sorted(rows):
-        on, off = clock.sample(a), clock.sample(b)
+    ends = key_ups(clock, rows, zones, layout)
+    for (a, b, key, velocity), off in zip(sorted(rows), ends):
+        on = clock.sample(a)
         z = int(layout[0, key, velocity]); end = off + length if zones[z].loop else min(off + length, on + len(zones[z].wave))
         sounding = [e for e in sounding if e > on] + [end]   # a recording without a loop gives its voice back when it is over (LB-15)
         if len(sounding) > POLYPHONY:raise ValueError('more than 16 voices: which one Logic drops is not measured')

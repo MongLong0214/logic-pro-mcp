@@ -23,6 +23,9 @@ VELOCITY = np.interp(np.arange(128), [0, 1, *range(4, 127, 4), 127], [
 ])
 
 
+HATS = (42, 44, 46)      # General MIDI closed, pedal and open hi-hat
+
+
 @dataclass(frozen=True)
 class Zone:
     root: int
@@ -34,6 +37,8 @@ class Zone:
     loop: tuple
     wave: np.ndarray = field(repr=False, compare=False)
     origin: str = "isolated"
+    oneshot: bool = False     # the Sampler plays the recording to its end; note-off does nothing
+    choke: int = 0            # zones with the same number end each other (the Sampler's exclusive group)
 
     @property
     def label(self):
@@ -268,6 +273,11 @@ def equalize(zones):
     return result
 
 
+def struck(key):
+    """Zone settings of a kit piece: a hit rings on after the note, and the three hi-hat keys end each other."""
+    return dict(oneshot=True, choke=int(key in HATS))
+
+
 def multisample(role, strikes, cycles=1):
     """Choose consistent timbres, not a sequence dictated by the order of the performance."""
     require(strikes and 1 <= cycles <= 8, "empty_instrument")
@@ -306,7 +316,7 @@ def multisample(role, strikes, cycles=1):
                 peak = amplitude(y)
                 require(peak > 1.e-7, "empty_zone")
                 y *= float(np.clip(requested, .039 / peak, .94 / peak))
-                rendered.append(Zone(root, lo, hi, soft, hard, c, loop, y, kind))
+                rendered.append(Zone(root, lo, hi, soft, hard, c, loop, y, kind, **(struck(root) if kit else {})))
     if not kit:
         rendered = equalize(consistent(rendered))
     layout(rendered)
@@ -328,5 +338,5 @@ def editing_bank(line):
             wave = np.column_stack([tone, tone])
             loop = (512, 512 + length)
         wave = (.22 * wave / amplitude(wave)).astype("f")
-        result.append(Zone(root, low, high, 0, 127, 0, loop, wave, "editing guide"))
+        result.append(Zone(root, low, high, 0, 127, 0, loop, wave, "editing guide", **(struck(root) if kit else {})))
     return result

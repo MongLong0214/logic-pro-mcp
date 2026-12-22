@@ -9,7 +9,7 @@ from pathlib import Path
 import numpy as np
 
 from . import conform, instruments, inventory, midi, probe, qualification, render, transcribe, voices
-from .dynamics import editing_bank, layout, multisample
+from .dynamics import editing_bank, layout, multisample, struck
 from .notes import UNPITCHED
 from .storage import Refuse, digest, key, private_dir, publish, put_json, read_json, require
 
@@ -97,6 +97,11 @@ def compress_kit(rows, zones):
     return tuple(result)
 
 
+def ring(line, zones):
+    """A kit saved before its zones were one shot gets the setting; its recordings stay as they are."""
+    return [replace(z, **struck(z.root)) for z in zones] if line.role in UNPITCHED else zones
+
+
 def source_banks(lines):
     """Draft banks of the build an as-is performance was fitted on (LPM_MIDI_BANKS = that build folder), or None."""
     src = os.environ.get("LPM_MIDI_BANKS")
@@ -126,7 +131,7 @@ def dynamics(song, score, folder, emit):
             elif banks:
                 # As-is notes fitted on another build's banks render on those banks: re-sampling the stem from the
                 # fitted velocities would split the layers differently and give the performance a different bank.
-                bundle = [(line, instruments.load(*banks[line.name])[0]) for line in lines]
+                bundle = [(line, ring(line, instruments.load(*banks[line.name])[0])) for line in lines]
             else:
                 bundle = list(_part(song, score, i, lines))
                 target = inventory.decode(part.clip, voices.RATE)
@@ -158,7 +163,7 @@ def dynamics(song, score, folder, emit):
                 )
                 rows.append((on, off, k, new))
             fitted = replace(line, rows=tuple(rows))
-            if song.supplied and not part.muted and line.role in ("drums", "percussion") and os.environ.get("LPM_MIDI_ASIS") != "1":
+            if song.supplied and not part.muted and line.role == "percussion" and os.environ.get("LPM_MIDI_ASIS") != "1":      # drums: render.expression finds each hit's level
                 audio, _ = render.play(score.clock, fitted, zones)
                 current = voices.rms(audio[:round(song.mix.seconds * voices.RATE)])
                 if part.clip.rms > 1.25 * current:
@@ -270,6 +275,8 @@ def balance(song, score, root):
                 gains[line.name], banks[line.name] = 1., zones
                 preview += pcm
                 continue
+            zones = ring(line, zones)
+            pcm = render.play(score.clock, line, zones)[0]
             level = voices.rms(pcm[:frames])
             require(level > 0, "silent_program")
             # A 24-bit sample cannot pass full scale: the gain stops there and the fader pass makes up the rest.

@@ -319,6 +319,55 @@ class SoundingTests(unittest.TestCase):
         self.assertEqual(qualification.vocabulary(score)[1], [])
 
 
+class KitTests(unittest.TestCase):
+    """A drum hit rings to the end of its recording, hats end each other, and the fit finds each hit's level."""
+
+    def kit(self):
+        from .score_rebuild import dynamics
+        t = np.arange(20000) / 44100
+        zones = []
+        for key, low, high, f in ((36, 0, 41, 60), (42, 42, 45, 7000), (46, 46, 127, 4000)):
+            wave = (.5 * np.sin(2 * np.pi * f * t) * np.exp(-t * 6))[:, None].repeat(2, 1).astype("f")
+            zones.append(dynamics.Zone(key, low, high, 0, 127, 0, None, wave, **dynamics.struck(key)))
+        return zones
+
+    def test_the_program_says_one_shot_and_exclusive_and_loads_back(self):
+        from .score_rebuild import instruments
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d).resolve()
+            (root / "Kit").mkdir(mode=0o700)
+            instruments.save("Kit", self.kit(), root / "Kit", root / "Kit.json")
+            back, _ = instruments.load(root / "Kit", root / "Kit.json")
+            patch = (root / "Kit" / "Kit.exs").read_bytes()
+        self.assertEqual([(z.oneshot, z.choke) for z in back], [(True, 0), (True, 1), (True, 1)])
+        at = [i for i in range(len(patch) - 84) if patch[i + 16:i + 20] == b"TBOS"]
+        zones = [i for i in at if patch[i + 3] & 15 == 1]
+        groups = [i for i in at if patch[i + 3] & 15 == 2]
+        self.assertEqual([patch[i + 84] for i in zones], [9, 9, 9])                                      # velocity range + one shot
+        self.assertEqual([int.from_bytes(patch[i + 172:i + 176], "little") for i in zones], [0, 1, 1])   # group of each zone
+        self.assertEqual([patch[i + 88] for i in groups], [0, 1])                                        # exclusive number of each group
+
+    def test_a_short_note_rings_out_and_a_hat_ends_a_hat(self):
+        from .score_rebuild import beat, dynamics, render
+        rows = ((0, 100, 36, 100), (0, 100, 46, 100), (480, 580, 42, 100), (960, 1060, 36, 100))
+        zones = self.kit()
+        frames = [q[2] for q in render.spans(beat.Clock.make([500000] * 2), rows, zones, dynamics.layout(zones))]
+        self.assertEqual(frames, [20000, 11025, 20000, 20000])
+
+    def test_the_level_of_every_hit_is_found_from_the_stem(self):
+        from dataclasses import replace
+        from .score_rebuild import arrange, beat, render
+        clock, zones = beat.Clock.make([500000] * 8), self.kit()
+        hits = [(i * 480 + 2, i * 480 + 60, (36, 42, 36, 46)[i % 4], (120, 30, 60, 90, 20)[i % 5]) for i in range(60)]
+        hits = sorted(hits + [(a, b, 42, 50) for a, b, k, _ in hits if k == 36])      # a hat with every kick
+        line = arrange.Line(0, "drums", "", "Kit", "Kit", "", 9, tuple(hits), ())
+        target = render.play(clock, line, zones)[0]
+        (found, _), = render.expression(clock, target, [(replace(line, rows=tuple((a, b, k, 80) for a, b, k, _ in hits)), zones)], tiers=True)
+        error = [abs(v - w) for (*_, v), (*_, w) in zip(found.rows, hits)]
+        self.assertLessEqual(np.median(error), 2)
+        self.assertLessEqual(np.percentile(error, 90), 12)
+
+
 class StemLevelTests(unittest.TestCase):
     def test_keep_quiet_and_missing_parts_but_report_silent_unused_stem(self):
         import soundfile as sf
