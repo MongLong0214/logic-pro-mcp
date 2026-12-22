@@ -2094,15 +2094,19 @@ extension AccessibilityChannel {
             ))
         }
 
-        if let listWindow = AXLogicProElements.findMarkerListWindow(runtime: runtime) {
-            switch AXLogicProElements.enumerateMarkersFromListWindow(listWindow, runtime: runtime.ax) {
-            case .success(let markers):
-                return encodeResult(markers)
-            case .failure:
+        if let listWindow = AXLogicProElements.settledMarkerListWindow(runtime: runtime) {
+            switch AXLogicProElements.settledMarkerListInventory(from: listWindow, runtime: runtime.ax) {
+            case .success(let inventory):
+                return encodeResult(inventory.markers)
+            case .failure(let failure):
                 return .error(HonestContract.encodeStateC(
                     error: .readbackUnavailable,
                     hint: "Marker List rows could not be read.",
-                    extras: ["reason": "marker_list_rows_unreadable"]
+                    extras: [
+                        "reason": "marker_list_rows_unreadable",
+                        "marker_read_failure_site": failure.site.rawValue,
+                        "marker_read_status": failure.status.diagnosticLabel,
+                    ]
                 ))
             }
         }

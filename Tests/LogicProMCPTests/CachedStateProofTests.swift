@@ -1,3 +1,4 @@
+@preconcurrency import ApplicationServices
 import Foundation
 import MCP
 import Testing
@@ -54,6 +55,34 @@ private actor ClosedMarkerListChannel: Channel {
     }
 
     func healthCheck() async -> ChannelHealth { .healthy(detail: "closed marker list") }
+}
+
+/// One attribute of one element that fails a set number of times, then answers.
+final class FlakyRead: @unchecked Sendable {
+    enum Target: CaseIterable, Sendable { case name, project }
+
+    private let lock = NSLock()
+    private let element: AXUIElement
+    private let attribute: String
+    private var left: Int
+    private(set) var failures = 0
+
+    init(element: AXUIElement, attribute: String, times: Int) {
+        self.element = element
+        self.attribute = attribute
+        left = times
+    }
+
+    /// Both read paths of the fake runtime ask; only the one the product uses counts and fails.
+    func fails(_ asked: AXUIElement, _ name: String, counting: Bool) -> Bool {
+        guard counting, name == attribute, CFEqual(asked, element) else { return false }
+        return lock.withLock {
+            guard left > 0 else { return false }
+            left -= 1
+            failures += 1
+            return true
+        }
+    }
 }
 
 @Suite("Cached state is not proof")
@@ -305,5 +334,71 @@ struct CachedStateProofTests {
         #expect(body["state"] as? String == "C")
         #expect(body["error"] as? String == "readback_unavailable")
         #expect(await ax.executedOps.allSatisfy { $0.0 != "transport.goto_position" })
+    }
+
+    // MARK: - Reading the open Marker List
+
+    /// A one-marker list whose named read fails the given number of times before it answers.
+    private func markerList(failing target: FlakyRead.Target, times: Int) -> (runtime: AXLogicProElements.Runtime, flaky: FlakyRead) {
+        let builder = FakeAXRuntimeBuilder()
+        let app = builder.element(1), arrange = builder.element(2), list = builder.element(3), table = builder.element(4)
+        let row = builder.element(5), name = builder.element(6)
+        builder.setAttribute(app, kAXMainWindowAttribute as String, arrange)
+        builder.setAttribute(app, kAXWindowsAttribute as String, [arrange, list])
+        for (window, title) in [(arrange, "P - 트랙"), (list, "P - 마커 목록")] {
+            builder.setAttribute(window, kAXTitleAttribute as String, title)
+            builder.setAttribute(window, kAXDocumentAttribute as String, "/P.logicx")
+        }
+        builder.setAttribute(table, kAXRoleAttribute as String, kAXTableRole as String)
+        builder.setChildren(list, [table])
+        builder.setAttribute(row, kAXRoleAttribute as String, kAXRowRole as String)
+        builder.setAttribute(table, "AXRows", [row])
+        builder.setChildren(table, [row])
+        let position = builder.element(7)
+        builder.setAttribute(position, kAXDescriptionAttribute as String, "9 1 1 1 ")
+        builder.setAttribute(name, kAXDescriptionAttribute as String, "Verse")
+        let contents: [(id: Int, child: AXUIElement?)] = [(10, nil), (11, position), (12, name)]
+        let cells = contents.map { id, child in
+            let cell = builder.element(id)
+            builder.setAttribute(cell, kAXRoleAttribute as String, kAXCellRole as String)
+            if let child { builder.setChildren(cell, [child]) }
+            return cell
+        }
+        builder.setChildren(row, cells)
+        let flaky = FlakyRead(element: target == .name ? name : arrange,
+                              attribute: (target == .name ? kAXDescriptionAttribute : kAXDocumentAttribute) as String, times: times)
+        let runtime = builder.makeLogicRuntime(
+            appElement: app,
+            attributeValueHandler: { flaky.fails($0, $1, counting: target == .project) ? .some(nil) : nil },
+            attributeValueResultHandler: {
+                flaky.fails($0, $1, counting: target == .name)
+                    ? .failure(AXHelpers.AXStatusError(raw: AXError.cannotComplete.rawValue)) : nil
+            },
+            setAttributeHandler: nil, performActionHandler: nil
+        )
+        return (runtime, flaky)
+    }
+
+    @Test(arguments: FlakyRead.Target.allCases)
+    func aListThatIsUnreadableForAMomentIsReadAgain(target: FlakyRead.Target) throws {
+        let fixture = markerList(failing: target, times: 2)
+
+        let result = AccessibilityChannel.defaultGetMarkers(runtime: fixture.runtime)
+
+        let markers = try #require(try? JSONDecoder().decode([MarkerState].self, from: Data(result.message.utf8)))
+        #expect(markers.map(\.name) == ["Verse"])
+        #expect(fixture.flaky.failures == 2)
+    }
+
+    @Test func aListThatStaysUnreadableIsRefusedWithWhereItFailed() throws {
+        let fixture = markerList(failing: .name, times: .max)
+
+        let result = AccessibilityChannel.defaultGetMarkers(runtime: fixture.runtime)
+
+        let body = try #require(sharedJSONObject(result.message))
+        #expect(!result.isSuccess)
+        #expect(body["reason"] as? String == "marker_list_rows_unreadable")
+        #expect(body["marker_read_failure_site"] as? String == "cell")
+        #expect(fixture.flaky.failures == AXLogicProElements.markerListReadAttempts, "the re-read is bounded")
     }
 }

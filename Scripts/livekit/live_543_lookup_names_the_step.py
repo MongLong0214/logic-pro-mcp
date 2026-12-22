@@ -100,6 +100,12 @@ if not ok_pre:
     d.close()
     print(json.dumps(ev.write(), indent=1)); sys.exit(1)
 
+# The first MCU call of a server starts its control surface, and Logic then lays its panes out again: the
+# line between the Tracks area and the Mixer moved 6 points once, 2.5 s in, in both runs of 2026-12-22,
+# whichever route refused the request. That belongs to connecting, not to the refusal under test, so the
+# same refused call is made once before the first capture.
+d.tool("logic_mixer", "set_volume", {"index": str(OUT_OF_RANGE), "value": "0.5"})
+
 rec = ev.record_screen(seconds=60)
 shot = ev.shot("rail-with-rows", settle_region=RAIL)
 
