@@ -12,7 +12,8 @@ from stock_distance import lufs
 from Scripts.score_rebuild import unattended
 from stock_trials import audio,cuts,note_spans,portion
 from stock_meter import uncertainty
-from Scripts.score_rebuild.refine import VOICE_CAP
+from Scripts.score_rebuild.arrange import VOICES
+from Scripts.score_rebuild.conform import _voices
 from notefit import ends
 from notefit.core import unchanged
 from notefit.sampler import Part
@@ -138,7 +139,7 @@ def main():
                 if spans and spans[-1][1]==a:spans[-1]=(spans[-1][0],b)
                 else:spans.append((a,b))
             info['read']=q=ends.read(P.held,stem_a,P.clock,rows0,spans);hold=0. if r in KEEP else float(ends.HOLDS[-1]) if q['hold']=='held' else q['hold'] or 0.;rel=q['release'] or 0. if r in READ_RELEASE else 0.
-        new=lengthen(rows0,hold,P.clock,VOICE_CAP.get(r))
+        new=lengthen(rows0,hold,P.clock,VOICES)
         try:P.play(new,rel)
         except ValueError as e:   # what Logic drops beyond 16 voices is not measured: such a release cannot be predicted
             info['releaseNotUsed']=[rel,str(e)];rel=0.
@@ -146,7 +147,8 @@ def main():
         for used,cand_ in (('read',new),('original',list(rows0))):   # the MIDI must stay editable (norms/check_midi.py)
             write_mid(mid,cand_,p['line'],sj)
             chk=subprocess.run([sys.executable,'-I',str(CHECK),str(mid),'--family',FAMILY.get(r,'synth'),'--json'],capture_output=True,text=True)
-            if chk.returncode==0:new=cand_;break
+            fails=[f for x in json.loads(chk.stdout) for f in x.get('fails',[])] if chk.returncode==1 else []
+            if chk.returncode in (0,1) and not _voices(fails)[0]:new=cand_;break   # more voices than a human track: a warning, no reason to drop the read notes
         long=[(n[1]-n[0])/(o[1]-o[0]) for o,n in zip(sorted(rows0),new)]
         info.update(hold=float(hold),release=float(rel),A=dict(rc=chk.returncode,used=used,out=chk.stdout[-3000:]+chk.stderr[-500:]),lengthened=sum(x>1 for x in long),medianLength=float(np.median(long)) if long else 1.)
         # offline held eval as in common.rows: level matched per render, no time shift

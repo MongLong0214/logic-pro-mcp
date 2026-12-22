@@ -116,14 +116,6 @@ class RefineTests(unittest.TestCase):
             with self.assertRaisesRegex(storage.Refuse, "input_changed"):
                 inventory.verify(song)
 
-    def test_bass_echo_cannot_replace_a_simultaneous_direct_attack(self):
-        x = np.zeros((24000, 2), "f")
-        t = np.arange(10000) / 24000
-        x[6000:16000] = (0.35 * np.sin(2 * np.pi * 110 * t))[:, None]
-        rows = [Note(0.25, 0.55, 45, 90), Note(0.25, 0.34, 50, 35)]
-        events, _ = refine.repair(x, "bass", rows)
-        self.assertEqual([n.key for n in events], [45])
-
     def test_part_file_can_have_many_unnamed_or_duplicate_subtracks(self):
         with tempfile.TemporaryDirectory() as d:
             root = Path(d).resolve()
@@ -163,7 +155,7 @@ class RefineTests(unittest.TestCase):
         self.assertEqual(result.rows, ((240, 360, 60, 80), (360, 480, 60, 80), (530, 670, 63, 80)))
         self.assertEqual(result.cc, line.cc)
 
-    def test_dense_chord_keeps_the_strongest_five_supported_keys(self):
+    def test_a_wide_chord_keeps_every_key(self):
         from unittest.mock import patch
 
         x = np.ones((24000, 2), "f")
@@ -173,7 +165,7 @@ class RefineTests(unittest.TestCase):
         with patch.object(refine.polyphony, "_partials", return_value=(None, power)):
             for role in ("keyboard", "strings", "synth", "effects"):
                 events, _ = refine.repair(x, role, notes)
-                self.assertEqual([n.key for n in events], list(range(63, 68)))
+                self.assertEqual([n.key for n in events], list(range(60, 68)))
 
     def test_tier_rounding_cannot_change_the_sample_layer(self):
         from .score_rebuild import arrange, beat, dynamics, render, voices
@@ -313,10 +305,18 @@ class SoundingTests(unittest.TestCase):
         self.assertEqual(len(kept), len(hits))
         self.assertEqual(info["absent"], 2)
 
-    def test_one_voice_keeps_the_later_note_and_the_louder_of_two_at_once(self):
+    def test_a_key_sounds_once_at_a_time_and_sixteen_voices_at_most(self):
         from collections import Counter
-        rows = [Note(0, 2, 40, 80), Note(1, 1.5, 47, 60), Note(1.01, 1.4, 52, 50)]
-        self.assertEqual(refine._fit_voices(rows, 1, Counter()), [Note(0, 1, 40, 80), Note(1, 1.5, 47, 60)])
+        self.assertEqual(refine._fit_voices([Note(0, 2, 40, 80), Note(1, 1.5, 40, 60), Note(1.2, 1.4, 52, 50)], Counter()),
+                         [Note(0, 1, 40, 80), Note(1, 1.5, 40, 60), Note(1.2, 1.4, 52, 50)])
+        count = Counter()
+        kept = refine._fit_voices([Note(0, 2, 40 + i, 60 + i) for i in range(16)] + [Note(1, 2, 70, 90)], count)
+        self.assertEqual((len(kept), kept[0], count["voiceLimit"]), (17, Note(0, 1, 40, 60), 1))
+
+    def test_a_bass_line_may_hold_two_notes(self):
+        from .score_rebuild import arrange, beat, qualification
+        score = arrange.make(beat.Clock.make([500000] * 2), [(0, "bass", "Bass", "", [Note(0, 1, 40, 80), Note(.5, 1, 52, 80)])], ())
+        self.assertEqual(qualification.vocabulary(score)[1], [])
 
 
 class StemLevelTests(unittest.TestCase):
@@ -671,10 +671,8 @@ class AsIsTests(unittest.TestCase):
             ("keyboard", [Note(1, 9, 60, 80)], [Note(1, 8, 60, 80)], "trimmedAtEnd"),
             ("keyboard", [Note(1, 2.001, 60, 80), Note(2, 3, 60, 70)],
              [Note(1, 2, 60, 80), Note(2, 3, 60, 70)], "trimmedAtRetrigger"),
-            ("bass", [Note(1, 2.5, 40, 80), Note(2, 3, 43, 70)],
-             [Note(1, 2, 40, 80), Note(2, 3, 43, 70)], "trimmedAtVoiceCap"),
-            ("guitar", [Note(1, 3, 40 + i, 80) for i in range(6)] + [Note(2, 3, 60, 80)],
-             [Note(1, 2, 40, 80)] + [Note(1, 3, 41 + i, 80) for i in range(5)] + [Note(2, 3, 60, 80)],
+            ("strings", [Note(1, 3, 40 + i, 80) for i in range(16)] + [Note(2, 3, 60, 80)],
+             [Note(1, 2, 40, 80)] + [Note(1, 3, 41 + i, 80) for i in range(15)] + [Note(2, 3, 60, 80)],
              "trimmedAtVoiceCap"),
         ]
         for role, rows, expected, counter in cases:
@@ -691,7 +689,7 @@ class AsIsTests(unittest.TestCase):
         for role, rows, reason in [
             ("bass", [Note(1, 2, 100, 80)], "as_is_illegal_pitch"),
             ("keyboard", [Note(8.5, 9, 60, 80)], "as_is_onset_after_end"),
-            ("bass", [Note(1, 2, 40, 80), Note(1, 2, 43, 80)], "as_is_note_too_short"),
+            ("bass", [Note(1, 2, 40, 80), Note(1, 2, 40, 70)], "as_is_note_too_short"),
         ]:
             with self.subTest(reason=reason):
                 with self.assertRaisesRegex(storage.Refuse, reason):

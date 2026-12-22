@@ -34,6 +34,7 @@ DESCRIPTORS = (
     ("flute", "Flute"), ("trumpet", "Trumpet"), ("sax", "Sax"),
     ("violin", "Violin"), ("cello", "Cello"), ("distorted", "Distorted")
 )
+VOICES = 16     # Logic's Sampler plays 16 at once (LB-15); no other limit: which notes sound together is for the stem to say
 RANGES = {"bass": (21, 67), "guitar": (28, 100), "keyboard": (21, 108),
           "synth": (21, 108), "brass": (28, 105), "strings": (24, 108)}
 STACKS = tuple(dict.fromkeys(v[2] for v in LABELS.values()))
@@ -130,10 +131,9 @@ def make(clock, parts, markers):
             require(legal(role, k) and a >= latest.get(k, 0), "invalid_performance")
             latest[k] = b
         stats = polyphony(rows, clock.end, clock.seconds)
-        if role == "bass" or voice == "Lead":
+        if voice == "Lead":
             require(stats["maximum"] == 1, "monophonic_voice_overlap")
-        if role == "guitar":
-            require(stats["maximum"] <= 6, "too_many_strings")
+        require(stats["maximum"] <= VOICES, "more_than_16_voices")
         # Fixed expression anchors bound a full-length region in host exports.
         # They are independent of note positions, velocities and sample count.
         control = ((0, 11, 127), (clock.end - 2, 11, 127))

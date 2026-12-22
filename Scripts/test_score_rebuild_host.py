@@ -419,8 +419,11 @@ class TestRoundTrip(unittest.TestCase):
                 arrange.make(self.clock, [(0, role, "", "", [notes.Note(.1, .2, pitch, 80)])], ())
 
     def test_control_and_note_bounds(self):
+        from dataclasses import replace
         with self.assertRaises(Refuse):
-            arrange.make(self.clock, [(0, "bass", "Bass", "", self.keys)], ())
+            arrange.make(self.clock, [(0, "synth", "Synth", "Lead", self.keys)], ())
+        with self.assertRaisesRegex(Refuse, "more_than_16_voices"):
+            arrange.make(self.clock, [(0, "keyboard", "Keys", "", [replace(self.keys[0], key=40 + i) for i in range(17)])], ())
         with self.assertRaises(Refuse):
             arrange.make(self.clock, [(0, "keyboard", "Keys", "", self.keys * 2)], ())
         with self.assertRaises(Refuse):

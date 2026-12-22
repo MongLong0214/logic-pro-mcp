@@ -151,10 +151,10 @@ one 24-bit quantization step per active solo plus one for the mix fails
 with `nonadditive_output`. Check for missing parts, audible guides or
 shared output processing before relying on the level measurements.
 
-A score line holds one bass note, six guitar notes and five simultaneous notes
-of keyboard, strings, synth, woodwind and effects parts. On one voice a later
-note ends the earlier one; otherwise the quietest yields. `voiceLimit` counts
-these cuts. Inspect wide chords, because the limit can remove notes that sound.
+A score line holds as many notes as Logic's Sampler plays at once, 16; beyond
+that the quietest yields (`voiceLimit`). A part with more simultaneous notes
+than human tracks have only gets a warning: `a7.json` names the measure, the
+value and the human band under `warnings`, and no note is deleted for it.
 
 ### Which supplied notes stay
 
@@ -194,14 +194,14 @@ cannot hold the note otherwise:
 
 - `trimmedAtEnd`: a note that runs past the song ends at the song end.
 - `trimmedAtRetrigger`: a note ends where the same pitch starts again.
-- `trimmedAtVoiceCap`: bass holds one note and guitar six; at a new onset
-  beyond that, the earliest sounding note ends.
+- `trimmedAtVoiceCap`: at a new onset beyond 16 voices, the earliest
+  sounding note ends.
 
 Each part's run record counts these trims under `normalised`. The command
 refuses the song with `as_is_illegal_pitch` for a pitch outside the part's
 range, `as_is_onset_after_end` for a note that starts after the song, and
 `as_is_note_too_short` when a trim would leave a note shorter than one tick.
-Two bass notes that start on the same tick are refused this way. Onsets and
+Onsets and
 ends are still rounded to score ticks when the arrangement is built, so as-is
 timing is tick-accurate, not sample-accurate.
 

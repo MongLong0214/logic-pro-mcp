@@ -63,15 +63,12 @@ def vocabulary(score):
         # Allow controller-free scores or the two fixed region anchors.
         if line.cc and line.cc != ((0, 11, 127), (score.clock.end - 2, 11, 127)):
             reason.append("unexpected_control_automation")
-        if line.role == "bass" or line.voice == "Lead":
-            if v["maximum"] != 1:
-                reason.append("voice_collision")
-        elif line.role == "guitar" and v["maximum"] > 6:
-            reason.append("too_many_strings")
+        if line.voice == "Lead" and v["maximum"] != 1:
+            reason.append("voice_collision")
         if line.role in UNPITCHED and not v["gmRate"] == 1:
             reason.append("non_gm")
-        if v["maximum"] > 10:
-            reason.append("impossible_polyphony")
+        if v["maximum"] > arrange.VOICES:
+            reason.append("more_than_16_voices")
         v["failures"] = reason
         reasons.extend(reason)
         rows.append(v)

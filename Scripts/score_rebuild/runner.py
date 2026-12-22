@@ -469,7 +469,7 @@ def prepare(song, folder, freeze, emit=lambda *_: None):
     score = apply_lift(score, lifted)
     for record in a7:
         record["a3Lift"] = lifted.get(record["name"], dict(count=0, rows=[], dB=[]))
-        if record["before"] or record["a3Lift"]["count"]:
+        if record["before"] or record["warnings"] or record["a3Lift"]["count"]:
             emit("a7", record)
     put_json(folder / "a7.json", a7)
     report = dict(report, performance=key(asdict(score)), accompaniment=target)

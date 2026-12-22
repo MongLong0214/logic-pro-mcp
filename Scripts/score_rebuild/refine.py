@@ -103,17 +103,13 @@ def bind(song, source):
     )
 
 
-# Simultaneous notes a single score line can hold; arrange.make refuses more.
-VOICE_CAP = {"bass": 1, "guitar": 6}
-
-
 def as_is(rows, role, clock, duration):
     """Keep every supplied note with its key, onset and velocity.
 
     Only stops change, and only where the score cannot hold the note otherwise:
     at the song end, at a same-key retrigger, and at a new onset beyond the
-    line's voice cap (bass 1, guitar 6). The earliest sounding note yields, as
-    a retrigger does in performance.tidy. Onsets and stops are still rounded to
+    Sampler's 16 voices. The earliest sounding note yields, as a retrigger does
+    in performance.tidy. Onsets and stops are still rounded to
     score ticks by arrange.make. A note that cannot be kept losslessly refuses
     the song with a specific reason.
     """
@@ -121,7 +117,7 @@ def as_is(rows, role, clock, duration):
         return [], dict(reason="below_threshold_without_midi")
     counts = Counter()
     notes = []
-    cap = VOICE_CAP.get(role)
+    cap = arrange.VOICES
 
     def trim(old, stop):
         require(clock.tick(old.start) < clock.tick(stop), "as_is_note_too_short")
@@ -137,7 +133,7 @@ def as_is(rows, role, clock, duration):
             if old.key == n.key and old.stop > n.start:
                 notes[j] = trim(old, n.start)
                 counts["trimmedAtRetrigger"] += 1
-        while cap:
+        while True:
             sounding = [j for j, old in enumerate(notes) if old.stop > n.start]
             if len(sounding) < cap:
                 break
@@ -225,8 +221,6 @@ def bass_pitch(note, strength, fund):
 # Part types whose rule was right on known truth (docs, "Which supplied notes stay"); the others keep key and end as supplied.
 OCTAVE = frozenset(("bass", "guitar", "keyboard", "synth"))
 ENDS = frozenset(("guitar", "keyboard", "strings", "effects"))
-VOICES = {"guitar": 6, "bass": 1, "lead": 1, "drums": 5, "percussion": 4,
-          "woodwinds": 5, "strings": 5, "synth": 5, "keyboard": 5, "effects": 5}
 
 
 def repair(x, role, supplied, others=None):
@@ -280,35 +274,32 @@ def repair(x, role, supplied, others=None):
         counts["octaveDown"] += key != n.key
         counts["shortened"] += stop < n.stop - 0.02
         kept.append(Note(n.start, max(stop, n.start + 0.02), int(key), round(0.75 * n.velocity + 0.25 * v.velocity)))
-    result = _fit_voices(kept, VOICES.get(role, 10), counts)
+    result = _fit_voices(kept, counts)
     return result, dict(method="refine", supplied=len(supplied), emitted=len(result),
                         **{k: int(v) for k, v in counts.items() if v})
 
 
-def _fit_voices(notes, most, counts):
-    """What a score line can hold: one key sounds once at a time, and no more voices than the line has. The older note yields to a
-    new strike of its key and, on one voice, to any later note; otherwise the quietest yields."""
+def _fit_voices(notes, counts, most=arrange.VOICES):
+    """What a score line can hold: one key sounds once at a time (the older note yields to a new strike of its key) and the
+    Sampler's 16 voices (the quietest yields)."""
     out, live = [], {}
     for n in sorted(notes, key=lambda e: (e.start, -e.velocity, e.key)):
         live = {k: i for k, i in live.items() if out[i].stop > n.start}
-        cut = [n.key] if n.key in live else []
-        if not cut and len(live) >= most:
+        cut = n.key if n.key in live else None
+        if cut is None and len(live) >= most:
             weakest = min(live.values(), key=lambda j: out[j].velocity)
-            together = n.start - out[weakest].start < 0.035
-            if (most > 1 or together) and out[weakest].velocity >= n.velocity:
-                counts["voiceLimit"] += 1
+            counts["voiceLimit"] += 1
+            if out[weakest].velocity >= n.velocity:
                 continue
-            cut = list(live) if most == 1 else [out[weakest].key]
-            counts["voiceLimit"] += len(cut)
-        for k in cut:
-            i = live.pop(k)
+            cut = out[weakest].key
+        if cut is not None:
+            i = live.pop(cut)
             old = out[i]
-            if n.start - old.start < 0.005:      # two strikes of one moment
+            if old.key == n.key and n.start - old.start < 0.005:      # two strikes of one moment
                 out[i] = None
-                if old.key == n.key:
-                    n = replace(n, stop=max(old.stop, n.stop), velocity=max(old.velocity, n.velocity))
+                n = replace(n, stop=max(old.stop, n.stop), velocity=max(old.velocity, n.velocity))
             else:
-                out[i] = replace(old, stop=n.start)
+                out[i] = replace(old, stop=n.start) if n.start > old.start else None
         live[n.key] = len(out)
         out.append(n)
     return sorted(n for n in out if n is not None)
