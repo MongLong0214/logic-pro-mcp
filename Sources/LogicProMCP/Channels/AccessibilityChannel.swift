@@ -359,9 +359,9 @@ actor AccessibilityChannel: Channel {
                 projectInfo: { AccessibilityChannel.defaultGetProjectInfo(runtime: logicRuntime) },
                 markers: { AccessibilityChannel.defaultGetMarkers(runtime: logicRuntime) },
                 openMarkerList: { await AccessibilityChannel.defaultOpenMarkerList(runtime: logicRuntime) },
-                createMarker: { params in
+                createMarker: { _ in
                     // The dispatcher opens the list for this operation and releases it itself.
-                    await AccessibilityChannel.defaultCreateMarker(params: params, runtime: logicRuntime)
+                    await AccessibilityChannel.defaultCreateMarker(runtime: logicRuntime)
                 },
                 renameMarker: { params in
                     await AccessibilityChannel.withMarkerListRestored(runtime: logicRuntime) {

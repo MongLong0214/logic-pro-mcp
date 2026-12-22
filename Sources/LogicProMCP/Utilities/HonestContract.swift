@@ -107,6 +107,8 @@ enum HonestContract {
         /// terminal on purpose: the MCU window could not be placed, which says nothing about
         /// whether another channel can do the operation.
         case bankWalkUnverified = "bank_walk_unverified"
+        /// `create_marker` found a marker at the bar the new one would be placed on. Nothing was pressed.
+        case markerAlreadyExists = "marker_already_exists"
         /// Operation explicitly not implemented via this channel / build of
         /// Logic. Distinct from `.elementNotFound` (target absent) and
         /// `.axWriteFailed` (write attempt rejected): the surface itself does

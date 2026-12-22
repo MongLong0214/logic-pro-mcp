@@ -1,3 +1,4 @@
+@preconcurrency import ApplicationServices
 import CoreMIDI
 import Foundation
 import MCP
@@ -142,4 +143,38 @@ actor SharedServerStartRecorder {
     var events: [String] = []
     func record(_ event: String) { events.append(event) }
     func snapshot() -> [String] { events }
+}
+
+/// Logic's control bar with Play, Record and the playhead's bar and beat, as its default display shows
+/// them. The caller puts `bar` into the arrange window's children.
+struct FakeControlBar {
+    let bar: AXUIElement
+    private let builder: FakeAXRuntimeBuilder
+    private let base: Int
+
+    init(_ builder: FakeAXRuntimeBuilder, base: Int) {
+        self.builder = builder
+        self.base = base
+        bar = builder.element(base)
+        let group = builder.element(base + 3)
+        let parts: [(Int, String, String)] = [
+            (0, kAXGroupRole as String, "Control Bar"), (1, kAXCheckBoxRole as String, "Play"),
+            (2, kAXCheckBoxRole as String, "Record"), (3, kAXGroupRole as String, "Playhead Position"),
+            (4, kAXSliderRole as String, "Bar"), (5, kAXSliderRole as String, "Beat"),
+        ]
+        for (offset, role, name) in parts {
+            builder.setAttribute(builder.element(base + offset), kAXRoleAttribute as String, role)
+            builder.setAttribute(builder.element(base + offset), kAXDescriptionAttribute as String, name)
+        }
+        builder.setChildren(group, [builder.element(base + 4), builder.element(base + 5)])
+        builder.setChildren(bar, [builder.element(base + 1), builder.element(base + 2), group])
+        builder.setAttribute(builder.element(base + 2), kAXValueAttribute as String, NSNumber(value: 0))
+        show(bar: 1, beat: 1, playing: false)
+    }
+
+    func show(bar: Int, beat: Int, playing: Bool) {
+        builder.setAttribute(builder.element(base + 1), kAXValueAttribute as String, NSNumber(value: playing ? 1 : 0))
+        builder.setAttribute(builder.element(base + 4), kAXValueAttribute as String, NSNumber(value: bar))
+        builder.setAttribute(builder.element(base + 5), kAXValueAttribute as String, NSNumber(value: beat))
+    }
 }

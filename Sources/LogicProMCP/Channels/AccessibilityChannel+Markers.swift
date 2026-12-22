@@ -608,8 +608,9 @@ extension AccessibilityChannel {
         ))
     }
 
+    /// Presses Create Marker and says whether a marker was made. A name is a separate step
+    /// (`nav.rename_marker`), because Logic's text editor may not hold the new marker.
     static func defaultCreateMarker(
-        params: [String: String],
         runtime: AXLogicProElements.Runtime = .production
     ) async -> ChannelResult {
         // Before the press nothing can have been created; after it, every answer says whether a
@@ -701,32 +702,6 @@ extension AccessibilityChannel {
             ))
         }
 
-        let requestedName = params["name"]
-        var nameApplied: Bool? = nil
-        var nameWriteAttempted: Bool? = nil
-        var nameWriteFailureStage: String? = nil
-        // The name goes to the selected marker, which is the new one only once a new one is listed.
-        // Without it the write would rename a marker the caller never named.
-        if let requestedName, !requestedName.isEmpty, !created {
-            nameApplied = false
-            nameWriteAttempted = false
-            nameWriteFailureStage = "no_new_marker"
-        } else if let requestedName, !requestedName.isEmpty,
-           let currentWindow = AXLogicProElements.findMarkerListWindow(runtime: runtime) {
-            let write = await renameSelectedMarker(
-                requestedName,
-                in: currentWindow,
-                runtime: runtime
-            )
-            nameWriteAttempted = write.writeAttempted
-            nameWriteFailureStage = write.failureStage
-            if !write.writeAttempted {
-                nameApplied = false
-            }
-        }
-
-        // After the name: the name write acts on the selected marker, so the region selection is
-        // put back only once nothing here needs the new marker selected.
         let regionSelection = restoreRegionSelection(
             before: regionSelectionBefore,
             read: { regionSelectionReading(runtime: runtime) },
@@ -736,7 +711,7 @@ extension AccessibilityChannel {
             settle: { usleep(350_000) }
         )
 
-        var extras: [String: Any] = [
+        let extras: [String: Any] = [
             "operation": "nav.create_marker",
             "method": "accessibility_menu",
             "menu_path": "Navigate > Create Marker",
@@ -746,18 +721,6 @@ extension AccessibilityChannel {
             "marker_may_exist": true,
             "region_selection": regionSelection.rawValue,
         ]
-        if let requestedName, !requestedName.isEmpty {
-            extras["requested_name"] = requestedName
-            if let nameApplied {
-                extras["name_applied"] = nameApplied
-            }
-            if let nameWriteAttempted {
-                extras["name_write_attempted"] = nameWriteAttempted
-            }
-            if let nameWriteFailureStage {
-                extras["name_write_failure_stage"] = nameWriteFailureStage
-            }
-        }
         return .success(HonestContract.encodeStateB(
             reason: .readbackUnavailable,
             extras: extras
@@ -842,28 +805,39 @@ extension AccessibilityChannel {
             }
             return .success(HonestContract.encodeStateA(extras: extras))
         }
-        guard selectMarkerRow(index, in: window, runtime: runtime.ax) else {
-            return .error(HonestContract.encodeStateC(
-                error: .axWriteFailed,
-                hint: "Marker index \(index) could not be selected",
-                extras: ["write_attempted": false]
-            ))
-        }
-        let write = await renameSelectedMarker(name, in: window, runtime: runtime)
         var extras: [String: Any] = [
             "operation": "nav.rename_marker",
             "index": index,
             "previous_name": target.name,
             "requested_name": name,
-            "write_attempted": write.writeAttempted,
         ]
-        guard write.writeAttempted else {
+        guard stablePosition != nil else {
             return .error(HonestContract.encodeStateC(
-                error: write.failureError ?? .axWriteFailed,
-                hint: "The selected marker name write could not be attempted (\(write.failureStage ?? "unknown"))",
+                error: .ambiguousTargetName,
+                hint: "Marker \(index) shares its position with another marker, or its position could not be read, "
+                    + "so Logic's text editor cannot be tied to it. Nothing was written.",
+                extras: extras.merging([
+                    "target_position": target.position, "write_attempted": false,
+                    "name_write_failure_stage": "position_not_unique",
+                ]) { _, new in new }
+            ))
+        }
+        if let stage = writeMarkerName(name, toMarker: index, of: before, in: window, runtime: runtime) {
+            let unproved = stage == "target_unproved"
+            extras["name_write_failure_stage"] = stage
+            extras["target_position"] = target.position
+            extras["write_attempted"] = false
+            return .error(HonestContract.encodeStateC(
+                error: unproved ? .readbackUnavailable : .axWriteFailed,
+                hint: unproved
+                    ? "Logic's marker text belongs to the marker under the playhead, and the playhead is not at "
+                        + "rest inside this one. Stop playback, then try again. Nothing was written."
+                    : "The marker name could not be written (\(stage)). Nothing was written.",
                 extras: extras
             ))
         }
+        extras["write_attempted"] = true
+        usleep(200_000)
 
         guard let stablePosition,
               let currentBinding = AXLogicProElements.markerListBinding(runtime: runtime),
@@ -892,7 +866,9 @@ extension AccessibilityChannel {
         }
         let observed = matches[0]
         extras["observed_name"] = observed.name
-        guard observed.name == name else {
+        let changed = markerChanges(from: before.filter { $0.id != index }, to: after.filter { $0.id != observed.id })
+        if !changed.isEmpty { extras["changed_markers"] = changed }
+        guard observed.name == name, changed.isEmpty else {
             return .success(HonestContract.encodeStateB(
                 reason: .readbackMismatch,
                 extras: extras
@@ -901,40 +877,24 @@ extension AccessibilityChannel {
         return .success(HonestContract.encodeStateA(extras: extras))
     }
 
-    private static func selectMarkerRow(
-        _ index: Int,
-        in window: AXUIElement,
-        runtime: AXHelpers.Runtime
-    ) -> Bool {
-        guard let table = AXHelpers.findAllDescendants(
-            of: window,
-            role: kAXTableRole,
-            maxDepth: 8,
-            runtime: runtime
-        ).first else { return false }
-        let rows: [AXUIElement] = AXHelpers.getAttribute(
-            table,
-            "AXRows",
-            runtime: runtime
-        ) ?? AXHelpers.getChildren(table, runtime: runtime).filter {
-            AXHelpers.getRole($0, runtime: runtime) == (kAXRowRole as String)
+    /// The markers of `before` that are not in `after` as they were, compared in list order.
+    ///
+    /// Only the position identifies a marker: an automatic name is the word and the row's number, so
+    /// it changes whenever a marker is made or deleted before it. That is no change of the marker.
+    static func markerChanges(from before: [MarkerState], to after: [MarkerState]) -> [[String: Any]] {
+        func automaticStem(_ marker: MarkerState) -> Substring? {
+            let number = String(marker.id + 1)
+            return marker.name.hasSuffix(number) ? marker.name.dropLast(number.count) : nil
         }
-        guard rows.indices.contains(index) else { return false }
-        let row = rows[index]
-        if AXHelpers.setAttribute(
-            table,
-            kAXSelectedRowsAttribute,
-            [row] as CFArray,
-            runtime: runtime
-        ) {
-            return true
+        guard before.count == after.count else {
+            return [["marker_count_before": before.count, "marker_count_after": after.count]]
         }
-        return AXHelpers.setAttribute(
-            row,
-            kAXSelectedAttribute,
-            kCFBooleanTrue,
-            runtime: runtime
-        )
+        return zip(before, after).compactMap { old, new in
+            if old.position == new.position,
+               old.name == new.name || automaticStem(old).map({ $0 == automaticStem(new) }) == true { return nil }
+            return ["position_before": old.position, "name_before": old.name,
+                    "position_after": new.position, "name_after": new.name]
+        }
     }
 
     private static func focusArrangeWindow(runtime: AXLogicProElements.Runtime) -> Bool {

@@ -1176,9 +1176,7 @@ private final class MarkerRenameSurface: @unchecked Sendable {
     private let commitTarget: Int
     private let postCommitOrder: [Int]
     private let dropReadbackAfterCommit: Bool
-    private let rejectEditorValueWrite: Bool
     private let postCommitArrangeDocument: String?
-    private let executeAppleScript: @Sendable (String) async -> ChannelResult
     private var stagedName: String?
     private(set) var editPressCount = 0
     private(set) var targetNameWhenStaged: String?
@@ -1192,20 +1190,12 @@ private final class MarkerRenameSurface: @unchecked Sendable {
         projectTitle: String = "Fixture",
         arrangeDocument: String = "/projects/Fixture.logicx",
         markerDocument: String = "/projects/Fixture.logicx",
-        postCommitArrangeDocument: String? = nil,
-        rejectEditorValueWrite: Bool = false,
-        executeAppleScript: @escaping @Sendable (String) async -> ChannelResult = { _ in
-            // Never the real AppleScript: it sends `tell application "Logic Pro"` and launches
-            // the real app from a unit test (2026-12-19). A test that needs it injects its own.
-            .error("AppleScript is not injected in this test fixture")
-        }
+        postCommitArrangeDocument: String? = nil
     ) {
         self.commitTarget = commitTarget
         self.postCommitOrder = postCommitOrder
         self.dropReadbackAfterCommit = dropReadbackAfterCommit
-        self.rejectEditorValueWrite = rejectEditorValueWrite
         self.postCommitArrangeDocument = postCommitArrangeDocument
-        self.executeAppleScript = executeAppleScript
         app = builder.element(7_100)
         arrange = builder.element(7_101)
         window = builder.element(7_102)
@@ -1226,9 +1216,12 @@ private final class MarkerRenameSurface: @unchecked Sendable {
         builder.setAttribute(toggle, kAXRoleAttribute as String, kAXCheckBoxRole as String)
         builder.setAttribute(toggle, kAXDescriptionAttribute as String, "Edit Marker")
         builder.setAttribute(toggle, kAXValueAttribute as String, true)
-        builder.setAttribute(editButton, kAXRoleAttribute as String, kAXButtonRole as String)
+        builder.setAttribute(editButton, kAXRoleAttribute as String, kAXCheckBoxRole as String)
+        builder.setAttribute(editButton, kAXValueAttribute as String, 0)
         builder.setAttribute(editButton, kAXDescriptionAttribute as String, "Edit")
         builder.setAttribute(editor, kAXRoleAttribute as String, kAXTextAreaRole as String)
+        builder.setAttribute(editor, kAXValueAttribute as String, initialNames[0])
+        builder.setChildren(arrange, [FakeControlBar(builder, base: 7_110).bar])
 
         var builtRows: [AXUIElement] = []
         var builtNameTexts: [AXUIElement] = []
@@ -1267,11 +1260,6 @@ private final class MarkerRenameSurface: @unchecked Sendable {
             appElement: app,
             attributeValueHandler: attributeValueHandler,
             setAttributeHandler: { [self] element, attribute, value in
-                if rejectEditorValueWrite,
-                   builder.elementID(element) == builder.elementID(editor),
-                   attribute == (kAXValueAttribute as String) {
-                    return false
-                }
                 builder.setAttribute(element, attribute, value)
                 if builder.elementID(element) == builder.elementID(editor),
                    attribute == (kAXValueAttribute as String),
@@ -1288,6 +1276,7 @@ private final class MarkerRenameSurface: @unchecked Sendable {
                 guard builder.elementID(element) == builder.elementID(editButton),
                       action == (kAXPressAction as String) else { return true }
                 editPressCount += 1
+                builder.setAttribute(editButton, kAXValueAttribute as String, editPressCount % 2)
                 guard editPressCount == 2, let stagedName else { return true }
                 builder.setAttribute(
                     nameTexts[commitTarget],
@@ -1310,8 +1299,7 @@ private final class MarkerRenameSurface: @unchecked Sendable {
                     )
                 }
                 return true
-            },
-            executeAppleScript: executeAppleScript
+            }
         )
     }
 
@@ -1416,9 +1404,9 @@ private final class MarkerWindowReadSequence: @unchecked Sendable {
     )
     let body = decodeAccessibilityJSON(result.message)
 
-    #expect(body["state"] as? String == "B")
-    guard body["state"] as? String == "B" else { return }
-    #expect(!((body["verified"] as? Bool)!))
+    #expect(body["state"] as? String == "C")
+    #expect(!((body["write_attempted"] as? Bool)!))
+    #expect(surface.editPressCount == 0)
 }
 
 @Test func renameMarkerAlreadyMatchingAmbiguousIdentityCannotReachStateA() async {
@@ -1459,35 +1447,6 @@ private final class MarkerWindowReadSequence: @unchecked Sendable {
     #expect(body["hint"] as? String == "The requested marker target could not be verified.")
     #expect(!((body["write_attempted"] as? Bool)!))
     #expect(surface.editPressCount == 0)
-}
-
-@Test func renameMarkerSystemEventsDenialBeforeFallbackWriteIsStateC() async {
-    let surface = MarkerRenameSurface(
-        commitTarget: 0,
-        rejectEditorValueWrite: true,
-        executeAppleScript: { _ in
-            .error(HonestContract.encodeStateC(
-                error: .systemEventsAutomationDenied,
-                extras: ["write_attempted": false]
-            ))
-        }
-    )
-    let runtime = surface.makeRuntime(attributeValueHandler: { element, attribute in
-        if surface.builder.elementID(element) == surface.builder.elementID(surface.editor),
-           attribute == (kAXValueAttribute as String) {
-            return .some(nil)
-        }
-        return nil
-    })
-    let result = await surface.channel(runtime: runtime).execute(
-        operation: "nav.rename_marker",
-        params: ["index": "0", "name": "Denied Before Write"]
-    )
-    let body = decodeAccessibilityJSON(result.message)
-
-    #expect(body["state"] as? String == "C")
-    #expect(body["error"] as? String == "system_events_automation_denied")
-    #expect(!((body["write_attempted"] as? Bool)!))
 }
 
 @Test func renameMarkerProjectSwitchAfterWriteCannotReachStateA() async {
