@@ -4898,8 +4898,12 @@ struct QualificationTransport: Sendable {
             let submittedUnread = reply.isError
                 && Self.gotoPositionSubmittedButUnread(reply.text, requested: request)
             guard !reply.isError || submittedUnread, !Self.mutationSaysItFailed(reply.text) else {
-                return (false, "playhead restore refused: goto_position \(request) answered "
-                    + String(reply.text.prefix(160)))
+                // The whole reply and where the playhead is now: a cut reply hid the branch that
+                // refused in #1974, and the position after it was never read.
+                let after = try? observedTransportPosition(session, id: nextID, phase: "\(phase)_after_refusal")
+                nextID += after?.spent ?? 0
+                return (false, "playhead restore refused: goto_position \(request) answered \(reply.text)"
+                    + "; playhead after: \(after.flatMap { Self.observedPlayheadPosition($0.raw) } ?? "unread")")
             }
             var read = try observedTransportPosition(session, id: nextID, phase: "\(phase)_readback")
             nextID += read.spent
