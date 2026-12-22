@@ -75,10 +75,12 @@ extension AccessibilityChannel {
                 return nil
             }
             guard let document else {
-                let subrole: String? = AXHelpers.getAttribute(window, kAXSubroleAttribute as String, runtime: runtime.ax)
-                if subrole == kAXDialogSubrole as String || subrole == kAXSystemDialogSubrole as String {
-                    found.dialogs.append(window)
-                }
+                // A window that does not say what it is may be the dialog of a bounce that starts or ends.
+                guard case .success(.some) = AXHelpers.getAttributeResult(
+                    window, kAXSubroleAttribute as String, runtime: runtime.ax
+                ) as Result<String?, AXHelpers.AXStatusError> else { return nil }
+                // An open plug-in window has the subrole of a dialog too, and is none.
+                if AXLogicProElements.isBlockingDialogWindow(window, runtime: runtime.ax) { found.dialogs.append(window) }
                 continue
             }
             guard let path = projectPath(document) else { return nil }
@@ -148,10 +150,11 @@ extension AccessibilityChannel {
         guard let open = readOpenProjects(runtime: runtime) else {
             return quit.refuse(.readbackUnavailable, "Logic's open projects could not be read.", nil)
         }
-        guard open.projects.allSatisfy({ $0.unsaved == false && !environment.isProvisional($0.path, pid) }), open.dialogs.isEmpty else {
-            return quit.refuse(.unsupportedState, "Logic has unsaved changes or a dialog open; it was not asked to quit.", open)
+        guard open.projects.allSatisfy({ $0.unsaved == false && !environment.isProvisional($0.path, pid) }) else {
+            return quit.refuse(.unsupportedState, "Logic has unsaved changes; it was not asked to quit.", open)
         }
         guard !Task.isCancelled else { return quit.refuse(.cancelled, "The request was cancelled.", open) }
+        if let busy = quit.refuseWhileBusy(open) { return busy }
         let accepted = environment.terminate(pid)
         for _ in 0..<environment.resultReads where !Task.isCancelled {
             switch runtime.logicProPID() {
@@ -270,10 +273,25 @@ extension AccessibilityChannel {
             return "(first document whose path is \"\(escaped)\")"
         }
 
+        /// Closing a document while a command of Logic is still running on it, such as a bounce or its panel,
+        /// crashes Logic 13.0 and takes the unsaved changes of every open project with it. Such a command
+        /// shows a modal dialog, so this is asked right before each command. What cannot be read counts as
+        /// running. Nothing is cancelled here.
+        func refuseWhileBusy(_ open: OpenProjects) -> ChannelResult? {
+            let census = AXLogicProElements.dialogCensus(runtime: runtime)
+            guard census.reason.isBlocked else {
+                return readOpenProjects(runtime: runtime) == nil
+                    ? refuse(.readbackUnavailable, "Whether Logic is bouncing or has a dialog open could not be read.", open) : nil
+            }
+            return refuse(census.reason.namesAnActualDialog ? .unsupportedState : .readbackUnavailable,
+                census.info?.whatToDo ?? "Whether Logic has a dialog open could not be read (\(census.reason.rawValue)).", open)
+        }
+
         /// Sends the command, and refuses only on an answer that proves nothing was done. Any other answer,
         /// a time-out included, counts as sent: the caller reads the result from Logic.
         private func send(_ command: String, _ open: OpenProjects) async -> ChannelResult? {
             guard !Task.isCancelled else { return refuse(.cancelled, "The request was cancelled.", open) }
+            if let busy = refuseWhileBusy(open) { return busy }
             let tell = LogicProTarget.appleScriptTarget().tellApplicationByBundleID
             let app = tell.replacingOccurrences(of: "tell application id", with: "application id")
             // `tell` would launch a Logic that has quit since the read.
