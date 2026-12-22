@@ -534,7 +534,8 @@ private func liveTransportJSON(
     expectExecutedOps(tempoOps, equals: [("transport.set_tempo", ["bpm": "128.5"])])
 
     let gotoRouter = ChannelRouter()
-    let mcu = MockChannel(id: .mcu)
+    // #1906 WP1: MCU goes first for goto_position; this test pins the AX path, so MCU is absent.
+    let mcu = MockChannel(id: .mcu, available: false)
     let ax = MockChannel(id: .accessibility)
     await gotoRouter.register(mcu)
     await gotoRouter.register(ax)
@@ -1873,13 +1874,13 @@ func testTransportDispatcherStillnessRefusalsBeforeTheKeyAreStateC(
     #expect(eqResult.isError!)
     #expect(resetResult.isError!)
 
+    // #1906 WP1: set_pan goes to the MCU V-Pot first; the mock MCU answers, so AX is not asked.
     let axOps = await ax.executedOps
-    expectExecutedOps(axOps, equals: [
-        ("mixer.set_pan", ["index": "4", "pan": "-0.25"]),
-    ])
+    #expect(axOps.isEmpty)
 
     let mcuOps = await mcu.executedOps
     expectExecutedOps(mcuOps, equals: [
+        ("mixer.set_pan", ["index": "4", "pan": "-0.25"]),
         ("mixer.set_master_volume", ["volume": "0.82"]),
     ])
 }
@@ -4342,17 +4343,19 @@ func testProjectDispatcherLaunchReconcilesTimeoutOnlyWithObservedRunningState(_ 
     let mcuOps = await mcu.executedOps
     let keyCmdOps = await keyCmd.executedOps
     let axOps = await ax.executedOps
-    #expect(mcuOps.isEmpty)
+    // #1906 WP1: transport.goto_position is MCU first (MMC locate + time-display readback);
+    // the baseline transport.get_state read stays on AX.
+    expectExecutedOps(mcuOps, equals: [
+        ("transport.goto_position", ["position": "12.1.1.1"]),
+        // v3.1.10: both index- and name-based goto_marker resolve from cache and route via
+        // transport.goto_position using the marker's `position` string (chorus at 17.1.1.1).
+        ("transport.goto_position", ["position": "17.1.1.1"]),
+        ("transport.goto_position", ["position": "17.1.1.1"]),
+    ])
     expectExecutedOps(axOps, equals: [
         ("transport.get_state", [:]),
-        ("transport.goto_position", ["position": "12.1.1.1"]),
-        // v3.1.10: both index- and name-based goto_marker
-        // now resolve from cache and route via transport.goto_position
-        // using the marker's `position` string (chorus at 17.1.1.1).
         ("transport.get_state", [:]),
-        ("transport.goto_position", ["position": "17.1.1.1"]),
         ("transport.get_state", [:]),
-        ("transport.goto_position", ["position": "17.1.1.1"]),
         ("nav.open_marker_list", [:]),
         ("nav.get_markers", [:]),
         ("nav.create_marker", ["name": "Bridge"]),

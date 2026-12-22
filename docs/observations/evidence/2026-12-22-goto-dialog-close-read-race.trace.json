@@ -1,0 +1,754 @@
+{
+"runs": [
+{
+"run": 0,
+"at": "08:45:42",
+"states": "CLOSED"
+},
+{
+"run": 1,
+"at": "08:45:44",
+"states": "CLOSED"
+},
+{
+"run": 2,
+"at": "08:45:45",
+"states": "CLOSED"
+},
+{
+"run": 3,
+"at": "08:45:46",
+"states": "CLOSED"
+},
+{
+"run": 4,
+"at": "08:45:48",
+"states": "CLOSED"
+},
+{
+"run": 5,
+"at": "08:45:49",
+"states": "CLOSED"
+},
+{
+"run": 6,
+"at": "08:45:50",
+"states": "CLOSED"
+},
+{
+"run": 7,
+"at": "08:45:52",
+"states": "CLOSED"
+},
+{
+"run": 8,
+"at": "08:45:53",
+"states": "CLOSED"
+},
+{
+"run": 9,
+"at": "08:45:55",
+"states": "CLOSED"
+},
+{
+"run": 10,
+"at": "08:45:56",
+"states": "CLOSED"
+},
+{
+"run": 11,
+"at": "08:45:57",
+"states": "CLOSED"
+},
+{
+"run": 12,
+"at": "08:45:59",
+"states": "CLOSED"
+},
+{
+"run": 13,
+"at": "08:46:00",
+"states": "CLOSED"
+},
+{
+"run": 14,
+"at": "08:46:01",
+"states": "CLOSED"
+},
+{
+"run": 15,
+"at": "08:46:03",
+"states": "CLOSED"
+},
+{
+"run": 16,
+"at": "08:46:04",
+"states": "CLOSED"
+},
+{
+"run": 17,
+"at": "08:46:05",
+"states": "CLOSED"
+},
+{
+"run": 18,
+"at": "08:46:07",
+"states": "CLOSED"
+},
+{
+"run": 19,
+"at": "08:46:08",
+"states": "CLOSED"
+},
+{
+"run": 20,
+"at": "08:46:09",
+"states": "CLOSED"
+},
+{
+"run": 21,
+"at": "08:46:11",
+"states": "CLOSED"
+},
+{
+"run": 22,
+"at": "08:46:12",
+"states": "CLOSED"
+},
+{
+"run": 23,
+"at": "08:46:13",
+"states": "CLOSED"
+},
+{
+"run": 24,
+"at": "08:46:15",
+"states": "CLOSED"
+},
+{
+"run": 25,
+"at": "08:46:16",
+"states": "CLOSED"
+},
+{
+"run": 26,
+"at": "08:46:18",
+"states": "CLOSED"
+},
+{
+"run": 27,
+"at": "08:46:19",
+"states": "CLOSED"
+},
+{
+"run": 28,
+"at": "08:46:20",
+"states": "CLOSED"
+},
+{
+"run": 29,
+"at": "08:46:22",
+"states": "CLOSED"
+},
+{
+"run": 30,
+"at": "08:46:23",
+"states": "CLOSED"
+},
+{
+"run": 31,
+"at": "08:46:24",
+"states": "CLOSED"
+},
+{
+"run": 32,
+"at": "08:46:26",
+"states": "CLOSED"
+},
+{
+"run": 33,
+"at": "08:46:27",
+"states": "CLOSED"
+},
+{
+"run": 34,
+"at": "08:46:28",
+"states": "CLOSED"
+},
+{
+"run": 35,
+"at": "08:46:30",
+"states": "CLOSED"
+},
+{
+"run": 36,
+"at": "08:46:31",
+"states": "CLOSED"
+},
+{
+"run": 37,
+"at": "08:46:33",
+"states": "CLOSED"
+},
+{
+"run": 38,
+"at": "08:46:34",
+"states": "CLOSED"
+},
+{
+"run": 39,
+"at": "08:46:35",
+"states": "CLOSED"
+},
+{
+"run": 40,
+"at": "08:46:37",
+"states": "CLOSED"
+},
+{
+"run": 41,
+"at": "08:46:38",
+"states": "CLOSED"
+},
+{
+"run": 42,
+"at": "08:46:40",
+"states": "CLOSED"
+},
+{
+"run": 43,
+"at": "08:46:41",
+"states": "CLOSED"
+},
+{
+"run": 44,
+"at": "08:46:42",
+"states": "CLOSED"
+},
+{
+"run": 45,
+"at": "08:46:44",
+"states": "UNREADABLE>CLOSED"
+},
+{
+"run": 46,
+"at": "08:46:45",
+"states": "CLOSED"
+},
+{
+"run": 47,
+"at": "08:46:46",
+"states": "CLOSED"
+},
+{
+"run": 48,
+"at": "08:46:48",
+"states": "CLOSED"
+},
+{
+"run": 49,
+"at": "08:46:49",
+"states": "CLOSED"
+},
+{
+"run": 50,
+"at": "08:46:51",
+"states": "CLOSED"
+},
+{
+"run": 51,
+"at": "08:46:52",
+"states": "CLOSED"
+},
+{
+"run": 52,
+"at": "08:46:53",
+"states": "CLOSED"
+},
+{
+"run": 53,
+"at": "08:46:55",
+"states": "CLOSED"
+},
+{
+"run": 54,
+"at": "08:46:56",
+"states": "CLOSED"
+},
+{
+"run": 55,
+"at": "08:46:57",
+"states": "CLOSED"
+},
+{
+"run": 56,
+"at": "08:46:59",
+"states": "CLOSED"
+},
+{
+"run": 57,
+"at": "08:47:00",
+"states": "CLOSED"
+},
+{
+"run": 58,
+"at": "08:47:02",
+"states": "CLOSED"
+},
+{
+"run": 59,
+"at": "08:47:03",
+"states": "CLOSED"
+},
+{
+"run": 60,
+"at": "08:47:04",
+"states": "CLOSED"
+},
+{
+"run": 61,
+"at": "08:47:06",
+"states": "UNREADABLE>CLOSED"
+},
+{
+"run": 62,
+"at": "08:47:07",
+"states": "CLOSED"
+},
+{
+"run": 63,
+"at": "08:47:08",
+"states": "CLOSED"
+},
+{
+"run": 64,
+"at": "08:47:10",
+"states": "CLOSED"
+},
+{
+"run": 65,
+"at": "08:47:11",
+"states": "CLOSED"
+},
+{
+"run": 66,
+"at": "08:47:13",
+"states": "CLOSED"
+},
+{
+"run": 67,
+"at": "08:47:14",
+"states": "CLOSED"
+},
+{
+"run": 68,
+"at": "08:47:15",
+"states": "CLOSED"
+},
+{
+"run": 69,
+"at": "08:47:17",
+"states": "CLOSED"
+},
+{
+"run": 70,
+"at": "08:47:18",
+"states": "CLOSED"
+},
+{
+"run": 71,
+"at": "08:47:19",
+"states": "CLOSED"
+},
+{
+"run": 72,
+"at": "08:47:21",
+"states": "CLOSED"
+},
+{
+"run": 73,
+"at": "08:47:22",
+"states": "CLOSED"
+},
+{
+"run": 74,
+"at": "08:47:23",
+"states": "CLOSED"
+},
+{
+"run": 75,
+"at": "08:47:25",
+"states": "CLOSED"
+},
+{
+"run": 76,
+"at": "08:47:26",
+"states": "CLOSED"
+},
+{
+"run": 77,
+"at": "08:47:28",
+"states": "CLOSED"
+},
+{
+"run": 78,
+"at": "08:47:29",
+"states": "CLOSED"
+},
+{
+"run": 79,
+"at": "08:47:30",
+"states": "CLOSED"
+},
+{
+"run": 80,
+"at": "08:47:32",
+"states": "CLOSED"
+},
+{
+"run": 81,
+"at": "08:47:33",
+"states": "CLOSED"
+},
+{
+"run": 82,
+"at": "08:47:34",
+"states": "CLOSED"
+},
+{
+"run": 83,
+"at": "08:47:36",
+"states": "CLOSED"
+},
+{
+"run": 84,
+"at": "08:47:37",
+"states": "CLOSED"
+},
+{
+"run": 85,
+"at": "08:47:38",
+"states": "CLOSED"
+},
+{
+"run": 86,
+"at": "08:47:40",
+"states": "CLOSED"
+},
+{
+"run": 87,
+"at": "08:47:41",
+"states": "CLOSED"
+},
+{
+"run": 88,
+"at": "08:47:43",
+"states": "CLOSED"
+},
+{
+"run": 89,
+"at": "08:47:44",
+"states": "CLOSED"
+},
+{
+"run": 90,
+"at": "08:47:45",
+"states": "CLOSED"
+},
+{
+"run": 91,
+"at": "08:47:47",
+"states": "CLOSED"
+},
+{
+"run": 92,
+"at": "08:47:48",
+"states": "CLOSED"
+},
+{
+"run": 93,
+"at": "08:47:49",
+"states": "CLOSED"
+},
+{
+"run": 94,
+"at": "08:47:51",
+"states": "CLOSED"
+},
+{
+"run": 95,
+"at": "08:47:52",
+"states": "CLOSED"
+},
+{
+"run": 96,
+"at": "08:47:53",
+"states": "CLOSED"
+},
+{
+"run": 97,
+"at": "08:47:55",
+"states": "CLOSED"
+},
+{
+"run": 98,
+"at": "08:47:56",
+"states": "CLOSED"
+},
+{
+"run": 99,
+"at": "08:47:57",
+"states": "CLOSED"
+},
+{
+"run": 100,
+"at": "08:47:59",
+"states": "CLOSED"
+},
+{
+"run": 101,
+"at": "08:48:00",
+"states": "CLOSED"
+},
+{
+"run": 102,
+"at": "08:48:01",
+"states": "CLOSED"
+},
+{
+"run": 103,
+"at": "08:48:03",
+"states": "CLOSED"
+},
+{
+"run": 104,
+"at": "08:48:04",
+"states": "CLOSED"
+},
+{
+"run": 105,
+"at": "08:48:05",
+"states": "CLOSED"
+},
+{
+"run": 106,
+"at": "08:48:07",
+"states": "CLOSED"
+},
+{
+"run": 107,
+"at": "08:48:08",
+"states": "CLOSED"
+},
+{
+"run": 108,
+"at": "08:48:09",
+"states": "CLOSED"
+},
+{
+"run": 109,
+"at": "08:48:11",
+"states": "CLOSED"
+},
+{
+"run": 110,
+"at": "08:48:12",
+"states": "CLOSED"
+},
+{
+"run": 111,
+"at": "08:48:13",
+"states": "CLOSED"
+},
+{
+"run": 112,
+"at": "08:48:15",
+"states": "CLOSED"
+},
+{
+"run": 113,
+"at": "08:48:16",
+"states": "CLOSED"
+},
+{
+"run": 114,
+"at": "08:48:17",
+"states": "CLOSED"
+},
+{
+"run": 115,
+"at": "08:48:19",
+"states": "CLOSED"
+},
+{
+"run": 116,
+"at": "08:48:20",
+"states": "CLOSED"
+},
+{
+"run": 117,
+"at": "08:48:21",
+"states": "CLOSED"
+},
+{
+"run": 118,
+"at": "08:48:22",
+"states": "CLOSED"
+},
+{
+"run": 119,
+"at": "08:48:24",
+"states": "CLOSED"
+},
+{
+"run": 120,
+"at": "08:48:25",
+"states": "CLOSED"
+},
+{
+"run": 121,
+"at": "08:48:26",
+"states": "CLOSED"
+},
+{
+"run": 122,
+"at": "08:48:28",
+"states": "CLOSED"
+},
+{
+"run": 123,
+"at": "08:48:29",
+"states": "CLOSED"
+},
+{
+"run": 124,
+"at": "08:48:30",
+"states": "CLOSED"
+},
+{
+"run": 125,
+"at": "08:48:32",
+"states": "CLOSED"
+},
+{
+"run": 126,
+"at": "08:48:33",
+"states": "CLOSED"
+},
+{
+"run": 127,
+"at": "08:48:34",
+"states": "CLOSED"
+},
+{
+"run": 128,
+"at": "08:48:36",
+"states": "CLOSED"
+},
+{
+"run": 129,
+"at": "08:48:37",
+"states": "CLOSED"
+},
+{
+"run": 130,
+"at": "08:48:38",
+"states": "CLOSED"
+},
+{
+"run": 131,
+"at": "08:48:40",
+"states": "CLOSED"
+},
+{
+"run": 132,
+"at": "08:48:41",
+"states": "CLOSED"
+},
+{
+"run": 133,
+"at": "08:48:43",
+"states": "CLOSED"
+},
+{
+"run": 134,
+"at": "08:48:44",
+"states": "CLOSED"
+},
+{
+"run": 135,
+"at": "08:48:45",
+"states": "CLOSED"
+},
+{
+"run": 136,
+"at": "08:48:47",
+"states": "CLOSED"
+},
+{
+"run": 137,
+"at": "08:48:48",
+"states": "CLOSED"
+},
+{
+"run": 138,
+"at": "08:48:49",
+"states": "CLOSED"
+},
+{
+"run": 139,
+"at": "08:48:51",
+"states": "CLOSED"
+},
+{
+"run": 140,
+"at": "08:48:52",
+"states": "CLOSED"
+},
+{
+"run": 141,
+"at": "08:48:54",
+"states": "CLOSED"
+},
+{
+"run": 142,
+"at": "08:48:55",
+"states": "CLOSED"
+},
+{
+"run": 143,
+"at": "08:48:56",
+"states": "CLOSED"
+},
+{
+"run": 144,
+"at": "08:48:58",
+"states": "CLOSED"
+},
+{
+"run": 145,
+"at": "08:48:59",
+"states": "CLOSED"
+},
+{
+"run": 146,
+"at": "08:49:00",
+"states": "CLOSED"
+},
+{
+"run": 147,
+"at": "08:49:02",
+"states": "CLOSED"
+},
+{
+"run": 148,
+"at": "08:49:03",
+"states": "CLOSED"
+},
+{
+"run": 149,
+"at": "08:49:04",
+"states": "CLOSED"
+}
+]
+}

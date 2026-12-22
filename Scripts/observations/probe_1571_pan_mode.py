@@ -163,7 +163,7 @@ if __name__ == "__main__":
     print(json.dumps(result, ensure_ascii=False, indent=1))
     ax.close()
     # Fail unless both presses succeeded and the six strips read back the intended modes
-    # (the v3.21.0 binary, which reports no pan_mode, fails here by design).
+    # (the v3.22.1 binary, which reports no pan_mode, fails here by design).
     pressed = [result["modes"][k][1] for k in ("binaural", "stereo")]
     modes = [(s.get("pan_mode") or {}).get("mode") for s in result["strips"]]
     expected = ["pan_balance", "binaural", "stereo_pan", "pan_balance", "pan_balance", None]

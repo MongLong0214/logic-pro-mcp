@@ -285,13 +285,6 @@ func testProcessUtilsAcceptsTheSupportedMainExecutableWithoutDependingOnItsInsta
     #expect(appleScriptCalls == 1)
 }
 
-@Test(processInspectionUnavailableInSandbox)
-func testProcessUtilsProductionActivateWrapperReturnsWithoutCrash() {
-    // activateLogicPro's result is environment-dependent (needs a running Logic);
-    // this smoke test asserts the production wrapper runs without crashing.
-    _ = ProcessUtils.activateLogicPro()
-}
-
 @Test func testProcessUtilsLogicProVersionUsesInjectedBundleURL() throws {
     let harness = ProcessRuntimeHarness()
     harness.bundleURL = try makeBundleURL(version: "10.9.1")

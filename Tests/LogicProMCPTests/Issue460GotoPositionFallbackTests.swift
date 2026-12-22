@@ -35,7 +35,8 @@ struct Issue460GotoPositionFallbackTests {
                 extras: ["element": "playhead_position"]
             )
         )
-        let mcu = MockChannel(id: .mcu)
+        // #1906 WP1: MCU now goes before AX; CoreMIDI is the rung after it.
+        let mcu = MockChannel(id: .coreMIDI)
         await router.register(ax)
         await router.register(mcu)
 
@@ -60,7 +61,8 @@ struct Issue460GotoPositionFallbackTests {
                 extras: [:]
             )
         )
-        let mcu = MockChannel(id: .mcu)
+        // #1906 WP1: MCU now goes before AX; CoreMIDI is the rung after it.
+        let mcu = MockChannel(id: .coreMIDI)
         await router.register(ax)
         await router.register(mcu)
 

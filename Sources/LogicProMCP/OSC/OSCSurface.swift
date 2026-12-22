@@ -6,6 +6,8 @@ import Foundation
 struct OSCEcho: Equatable, Sendable {
     let sequence: UInt64
     let arguments: [OSCArgument]
+    /// When it arrived: a reading older than the caller's staleness bound is not evidence.
+    var receivedAt: Date = Date()
 }
 
 /// The link to Logic's OSC control-surface plug-in. The production link is `UDPOSCSurface`; tests
@@ -22,14 +24,16 @@ protocol OSCSurfaceLink: Sendable {
     /// The first value for `address` received after `sequence`, or nil on timeout.
     func echo(_ address: String, after sequence: UInt64, timeoutMs: Int) async -> OSCEcho?
     func pause(milliseconds: Int) async
+    /// Monotonic milliseconds on the clock `pause` and `echo` wait on; every deadline is read from it.
+    func milliseconds() async -> Int
 }
 
 extension OSCSurfaceLink {
     func echo(_ address: String, after sequence: UInt64, timeoutMs: Int) async -> OSCEcho? {
-        let deadline = Date().addingTimeInterval(Double(timeoutMs) / 1_000)
+        let deadline = await milliseconds() + timeoutMs
         while true {
             if let value = await latest(address), value.sequence > sequence { return value }
-            if Date() >= deadline { return nil }
+            if await milliseconds() >= deadline { return nil }
             await pause(milliseconds: 20)
         }
     }
@@ -37,6 +41,8 @@ extension OSCSurfaceLink {
     func pause(milliseconds: Int) async {
         try? await Task.sleep(nanoseconds: UInt64(milliseconds) * 1_000_000)
     }
+
+    func milliseconds() async -> Int { Int(DispatchTime.now().uptimeNanoseconds / 1_000_000) }
 }
 
 /// A TouchOSC "LogicPad" surface over UDP.
@@ -47,8 +53,9 @@ extension OSCSurfaceLink {
 ///   (loopback is refused), hence `dns-sd -P`.
 /// - Logic receives on UDP 7000. The first press (value 1.0) from the resolved host:port raises
 ///   "OSC app … wants to connect"; after Connect the device is persisted and re-binds silently.
-/// - Withdrawing the Bonjour record while Logic has the device bound crashes Logic, so an
-///   existing advert is adopted and never killed.
+/// - Withdrawing the Bonjour record while Logic has the device bound crashes Logic, so the advert
+///   outlives this server while Logic runs; a supervisor shell ends it once neither this server
+///   nor Logic is running, so no `dns-sd` is left behind (an orphan used to live until reboot).
 /// - Logic sends a value only when it changed since it last sent it to this device.
 final class UDPOSCSurface: OSCSurfaceLink, @unchecked Sendable {
     static let serviceName = "LogicProMCP [iPad] (TouchOSC)"
@@ -163,15 +170,19 @@ final class UDPOSCSurface: OSCSurfaceLink, @unchecked Sendable {
         }
         if fd >= 0 { close(fd) }
         // Logic crashes when a bound surface's Bonjour record disappears, so the advert this
-        // process started is withdrawn only while Logic is not running.
-        if let advert, advert.isRunning, !Self.logicIsRunning() { advert.terminate() }
+        // process started is withdrawn now only while Logic is not running; otherwise its
+        // supervisor shell withdraws it after Logic quits. `ps` is waited for off the pool.
+        guard let advert, advert.isRunning else { return }
+        if await BlockingWork.run({ !Self.logicIsRunning() }) { advert.terminate() }
     }
 
     func isConnected() async -> Bool {
         let (ip, last) = lock.withLock { (hostIP, lastReceive) }
         guard let ip, Self.localIPv4Addresses().contains(ip) else { return false }
         if let last, Date().timeIntervalSince(last) < Self.liveWindow { return true }
-        return Self.logicHoldsSocket(ip: ip, port: port)
+        // lsof is waited for off the cooperative pool (#1911 follow-up).
+        let port = self.port
+        return await BlockingWork.run { Self.logicHoldsSocket(ip: ip, port: port) }
     }
 
     func send(_ address: String, _ arguments: [OSCArgument]) async -> Bool {
@@ -204,7 +215,7 @@ final class UDPOSCSurface: OSCSurfaceLink, @unchecked Sendable {
             lastReceive = Date()
             for message in messages {
                 receiveCount += 1
-                cache[message.address] = OSCEcho(sequence: receiveCount, arguments: message.arguments)
+                cache[message.address] = OSCEcho(sequence: receiveCount, arguments: message.arguments, receivedAt: Date())
             }
         }
     }
@@ -259,24 +270,41 @@ final class UDPOSCSurface: OSCSurfaceLink, @unchecked Sendable {
         let wanted = "dns-sd -P \(Self.serviceName) \(Self.serviceType) local \(port) \(Self.proxyHost) \(ip)"
         let listing = (try? Self.run("/bin/ps", ["-axo", "pid=,command="])) ?? ""
         let existing = listing.split(separator: "\n").filter { $0.contains("dns-sd -P \(Self.serviceName) ") }
-        if existing.contains(where: { $0.hasSuffix(wanted) }) { return nil }
+        let logicRunning = Self.logicIsRunning()
+        // An advert left by an earlier server is adopted only while Logic runs (withdrawing it then
+        // crashes Logic); otherwise it is replaced so the live one is always supervised by us.
+        if logicRunning, existing.contains(where: { $0.hasSuffix(wanted) }) { return nil }
         if !existing.isEmpty {
-            guard !Self.logicIsRunning() else {
+            guard !logicRunning else {
                 return "an earlier OSC advert names another port or address; quit Logic once so it can be replaced"
             }
             for line in existing {
                 if let pid = Int32(line.trimmingCharacters(in: .whitespaces).split(separator: " ").first ?? "") { kill(pid, SIGTERM) }
             }
         }
+        // dns-sd runs under a shell that ends it when this server and Logic are both gone, or on
+        // SIGTERM from `stop()`. The shell's $0 is not "dns-sd", so the scan above never sees it.
         let process = Process()
-        process.executableURL = URL(fileURLWithPath: "/usr/bin/dns-sd")
-        process.arguments = ["-P", Self.serviceName, Self.serviceType, "local", String(port), Self.proxyHost, ip]
+        process.executableURL = URL(fileURLWithPath: "/bin/sh")
+        process.arguments = ["-c", Self.advertSupervisor, "lpm-osc-advert",
+                             "-P", Self.serviceName, Self.serviceType, "local", String(port), Self.proxyHost, ip]
         process.standardOutput = FileHandle.nullDevice
         process.standardError = FileHandle.nullDevice
         do { try process.run() } catch { return "dns-sd could not start: \(error.localizedDescription)" }
         lock.withLock { advert = process }
         return nil
     }
+
+    /// Keeps `dns-sd "$@"` alive while its parent (this server) or Logic Pro is running.
+    static let advertSupervisor = """
+        server=$PPID
+        /usr/bin/dns-sd "$@" & advert=$!
+        trap 'kill $advert 2>/dev/null; exit 0' TERM INT HUP
+        while kill -0 $advert 2>/dev/null && { kill -0 $server 2>/dev/null || /usr/bin/pgrep -xq "Logic Pro"; }; do
+            sleep 2 & wait $!
+        done
+        kill $advert 2>/dev/null
+        """
 
     static func logicIsRunning() -> Bool {
         let listing = (try? run("/bin/ps", ["-axo", "comm="])) ?? ""

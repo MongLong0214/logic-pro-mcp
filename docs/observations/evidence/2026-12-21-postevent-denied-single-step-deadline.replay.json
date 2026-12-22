@@ -1,0 +1,226 @@
+{
+ "main_sim_postevent_denied": [
+  {
+   "op": "logic_transport.set_tempo",
+   "elapsed_s": 0.7,
+   "state": "A",
+   "observed": 96,
+   "via": "slider-value-nudge",
+   "after30s": {
+    "name": "Deluxe Classic",
+    "muted": false,
+    "soloed": false,
+    "volume": 0.7578947368421053,
+    "pan": 0.007874015748031496,
+    "tempo": 96,
+    "tracks_age": 3.2926560640335083,
+    "tracks_source": "ax_live"
+   }
+  },
+  {
+   "op": "logic_tracks.rename",
+   "elapsed_s": 12.6,
+   "state": "B",
+   "reason": "readback_mismatch",
+   "write_attempted": true,
+   "observed": "Deluxe Classic",
+   "via": "track_menu",
+   "after30s": {
+    "name": null,
+    "muted": null,
+    "soloed": null,
+    "volume": null,
+    "pan": null,
+    "tempo": 67,
+    "tracks_age": null,
+    "tracks_source": "default"
+   }
+  },
+  {
+   "op": "logic_tracks.mute",
+   "elapsed_s": 20.4,
+   "state": "C",
+   "error": "channels_exhausted",
+   "safe_to_retry": false,
+   "after30s": {
+    "name": "Deluxe Classic",
+    "muted": false,
+    "soloed": false,
+    "volume": 0.7578947368421053,
+    "pan": 0.007874015748031496,
+    "tempo": 67,
+    "tracks_age": 0.00041806697845458984,
+    "tracks_source": "ax_live"
+   }
+  },
+  {
+   "op": "logic_tracks.solo",
+   "elapsed_s": 20.2,
+   "state": "C",
+   "error": "channels_exhausted",
+   "safe_to_retry": false,
+   "after30s": {
+    "name": "Deluxe Classic",
+    "muted": false,
+    "soloed": false,
+    "volume": 0.7578947368421053,
+    "pan": 0.007874015748031496,
+    "tempo": 67,
+    "tracks_age": 0.0004849433898925781,
+    "tracks_source": "ax_live"
+   }
+  },
+  {
+   "op": "logic_mixer.set_volume",
+   "elapsed_s": 26.7,
+   "state": "B",
+   "error": "operation_timeout",
+   "reason": "effect_unknown_after_timeout",
+   "write_attempted": true,
+   "effect_unknown": true,
+   "safe_to_retry": false,
+   "after30s": {
+    "name": "Track 1",
+    "muted": null,
+    "soloed": false,
+    "volume": 0,
+    "pan": 0,
+    "tempo": 67,
+    "tracks_age": null,
+    "tracks_source": "cache"
+   }
+  },
+  {
+   "op": "logic_mixer.set_pan",
+   "elapsed_s": 26.7,
+   "state": "B",
+   "error": "operation_timeout",
+   "reason": "effect_unknown_after_timeout",
+   "write_attempted": true,
+   "effect_unknown": true,
+   "safe_to_retry": false,
+   "after30s": {
+    "name": null,
+    "muted": null,
+    "soloed": null,
+    "volume": null,
+    "pan": null,
+    "tempo": 67,
+    "tracks_age": null,
+    "tracks_source": "default"
+   }
+  }
+ ],
+ "fix_sim_postevent_denied": [
+  {
+   "op": "logic_transport.set_tempo",
+   "elapsed_s": 0.1,
+   "state": "A",
+   "observed": 96,
+   "via": "slider-value-nudge",
+   "after30s": {
+    "name": "Deluxe Classic",
+    "muted": false,
+    "soloed": false,
+    "volume": 0.7578947368421053,
+    "pan": 0.007874015748031496,
+    "tempo": 96,
+    "tracks_age": 2.0798290967941284,
+    "tracks_source": "ax_live"
+   }
+  },
+  {
+   "op": "logic_tracks.rename",
+   "elapsed_s": 8.3,
+   "state": "C",
+   "error": "post_event_denied",
+   "write_attempted": false,
+   "safe_to_retry": false,
+   "observed": "Deluxe Classic",
+   "after30s": {
+    "name": "Deluxe Classic",
+    "muted": false,
+    "soloed": false,
+    "volume": 0.7578947368421053,
+    "pan": 0.007874015748031496,
+    "tempo": 67,
+    "tracks_age": 0.0004019737243652344,
+    "tracks_source": "ax_live"
+   }
+  },
+  {
+   "op": "logic_tracks.mute",
+   "elapsed_s": 4.6,
+   "state": "C",
+   "error": "post_event_denied",
+   "write_attempted": false,
+   "after30s": {
+    "name": "Deluxe Classic",
+    "muted": false,
+    "soloed": false,
+    "volume": 0.7578947368421053,
+    "pan": 0.007874015748031496,
+    "tempo": 67,
+    "tracks_age": 3.9265559911727905,
+    "tracks_source": "ax_live"
+   }
+  },
+  {
+   "op": "logic_tracks.solo",
+   "elapsed_s": 4.6,
+   "state": "C",
+   "error": "post_event_denied",
+   "write_attempted": false,
+   "after30s": {
+    "name": "Deluxe Classic",
+    "muted": false,
+    "soloed": false,
+    "volume": 0.7578947368421053,
+    "pan": 0.007874015748031496,
+    "tempo": 67,
+    "tracks_age": 3.429955005645752,
+    "tracks_source": "ax_live"
+   }
+  },
+  {
+   "op": "logic_mixer.set_volume",
+   "elapsed_s": 26.7,
+   "state": "C",
+   "error": "operation_timeout",
+   "write_attempted": false,
+   "effect_unknown": false,
+   "safe_to_retry": true,
+   "later_effects_refused": true,
+   "after30s": {
+    "name": "Track 1",
+    "muted": null,
+    "soloed": false,
+    "volume": 0,
+    "pan": 0,
+    "tempo": 67,
+    "tracks_age": null,
+    "tracks_source": "cache"
+   }
+  },
+  {
+   "op": "logic_mixer.set_pan",
+   "elapsed_s": 26.7,
+   "state": "C",
+   "error": "operation_timeout",
+   "write_attempted": false,
+   "effect_unknown": false,
+   "safe_to_retry": true,
+   "later_effects_refused": true,
+   "after30s": {
+    "name": null,
+    "muted": null,
+    "soloed": null,
+    "volume": null,
+    "pan": null,
+    "tempo": 67,
+    "tracks_age": null,
+    "tracks_source": "default"
+   }
+  }
+ ]
+}

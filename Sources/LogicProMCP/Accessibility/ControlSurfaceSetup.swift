@@ -624,6 +624,10 @@ enum ControlSurfaceSetup {
                     item, kAXTitleAttribute, runtime: runtime.ax)
                 guard case .success(let text) = title else { return nil }
                 if label.matches(text) {
+                    // Logic 13 (fr-FR, 2026-12-19): a pressed window-menu button publishes its
+                    // AXMenu twice, as the button's child and as the button group's child, so the
+                    // census reaches the SAME item by two paths. That alias is not ambiguity.
+                    if let candidate, CFEqual(candidate, item) { continue }
                     guard candidate == nil else { return nil }
                     candidate = item
                 }
@@ -643,6 +647,45 @@ enum ControlSurfaceSetup {
             role: AXHelpers.getAttribute(setup, kAXRoleAttribute as String, runtime: runtime.ax) as String?
         ) else { return false }
         return closeWindowAndConfirm(setup, runtime: runtime)
+    }
+
+    /// #1906: the first time the OSC surface presses a control, Logic raises "OSC app \"TouchOSC\" on
+    /// \"<name>\" wants to connect to Logic Pro." with Connect / Don't Connect. The consented setup
+    /// answers it with an AX press on Connect (no mouse, no focus), only when the alert's text names
+    /// this server's surface, and reads back that the alert went.
+    /// nil: no such alert; true: pressed and gone; false: found but not answered.
+    static func pressOSCConnectAlertIfShown(runtime: Runtime) -> Bool? {
+        func texts(_ window: AXUIElement) -> [String] {
+            descendants(of: window, depth: 4, runtime: runtime).compactMap { element -> String? in
+                guard AXHelpers.getRole(element, runtime: runtime.ax) == kAXStaticTextRole as String else { return nil }
+                return AXHelpers.getAttribute(element, kAXValueAttribute as String, runtime: runtime.ax) as String?
+            }
+        }
+        for candidate in windows(runtime: runtime) where isOwnOSCConnectAlert(texts: texts(candidate)) {
+            let buttons = descendants(of: candidate, depth: 4, runtime: runtime).filter {
+                AXHelpers.getRole($0, runtime: runtime.ax) == kAXButtonRole as String
+                    && AXLocalePolicy.oscConnectAlertButton.matches(AXHelpers.getTitle($0, runtime: runtime.ax))
+            }
+            guard buttons.count == 1, let connect = buttons.first else { return false }
+            // Only a press the alert accepted can have answered it; an alert that closed after a
+            // failed press was answered by someone else (or Don't Connect), not by this setup.
+            guard AXHelpers.performAction(connect, kAXPressAction as String, runtime: runtime.ax) else { return false }
+            for _ in 0..<10 {
+                runtime.sleep(0.2)
+                if !windows(runtime: runtime).contains(where: { isOwnOSCConnectAlert(texts: texts($0)) }) { return true }
+            }
+            return false
+        }
+        return nil
+    }
+
+    /// The alert names the TouchOSC app AND this server's surface (its Bonjour service or proxy host
+    /// name), so an alert for somebody else's OSC device is never answered.
+    static func isOwnOSCConnectAlert(texts: [String]) -> Bool {
+        let joined = texts.joined(separator: "\n").lowercased()
+        guard joined.contains("touchosc") else { return false }
+        let ownNames = ["logicpromcp", UDPOSCSurface.proxyHost.lowercased()]
+        return ownNames.contains(where: joined.contains)
     }
 
     static func setupWindowIsOpen(runtime: Runtime) -> Bool {

@@ -1287,7 +1287,13 @@ enum OwnedAuxLifecycle {
             let population: SessionPopulationObservation.FreshPopulation
             do {
                 population = try await AXHelpers.HelpReadGuard.$current.withValue(guardian) {
-                    try await AccessibilityChannel(runtime: .axBacked(logicRuntime: runtime, observationMouseRuntime: mouse))
+                    try await AccessibilityChannel(runtime: .axBacked(logicRuntime: runtime, observationMouseRuntime: mouse,
+                                                                  libraryRuntime: .production,
+                                                                  menuActuators: .production,
+                                                                  frontDocumentPath: AccessibilityChannel.liveFrontDocumentPath,
+                                                                  activateLogicPro: { ProcessUtils.Runtime.production.activateLogicPro() },
+                                                                  runTempoFallback: { AccessibilityChannel.runTempoFallbackScript(tempo: $0) },
+                                                                  runCycleRangeFallback: AccessibilityChannel.runCycleRangeFallbackScript))
                         .readFreshSessionPopulation(request: .init(scope: .selection,
                             domains: [.tracks, .strips, .associations], allowUINavigation: true),
                             fileReader: .production,

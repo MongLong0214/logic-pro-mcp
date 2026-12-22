@@ -5,7 +5,7 @@ The bundle is a zip: `manifest.json` at the root, the release binary at `server/
 same helper scripts the release tarball ships, under `server/` so the binary finds them beside itself.
 The tool list is read from the binary (`tools/list` over stdio), so the manifest cannot drift from it.
 
-    python3 Scripts/build_mcpb.py --binary LogicProMCP --version v3.21.0 --out LogicProMCP.mcpb
+    python3 Scripts/build_mcpb.py --binary LogicProMCP --version v3.22.1 --out LogicProMCP.mcpb
 """
 import argparse
 import json

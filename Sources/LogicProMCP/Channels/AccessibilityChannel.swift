@@ -147,6 +147,15 @@ actor AccessibilityChannel: Channel {
         let importMIDIFile: @Sendable (String) async -> ChannelResult
         let confirmNewTrackDialog: @Sendable () -> Void
         let canPostEvents: @Sendable () -> Bool
+        /// Brings Logic to the front for set_instrument's Library drive; from the injected
+        /// process runtime, so a test never reaches the real app.
+        let activateLogicPro: @Sendable () -> Bool
+        /// The Library panel's mouse runtime; nil = inert (no clicks). Production passes it.
+        let libraryRuntime: LibraryAccessor.Runtime?
+        /// Menu actuators for plug-in insert; nil = inert. Production passes them.
+        let menuActuators: MenuClickActuators?
+        /// The front-document path read for the verified plug-in gates; nil = reads nothing.
+        let frontDocumentPath: FrontDocumentPathProvider?
         let scanLibraryDisk: @Sendable () throws -> LibraryRoot
         /// Replaces the live Library tree probe (AX reads, focus, clicks, settle
         /// waits) for `library.scan_all {mode:ax}`; nil = production probe.
@@ -194,6 +203,13 @@ actor AccessibilityChannel: Channel {
             canPostEvents: @escaping @Sendable () -> Bool = {
                 CGPreflightPostEventAccess()
             },
+            // Production builds this runtime through the factory below, which passes the process
+            // runtime's activation; this default only serves direct constructions in tests, which
+            // must never activate the real app.
+            activateLogicPro: @escaping @Sendable () -> Bool = { true },
+            libraryRuntime: LibraryAccessor.Runtime? = nil,
+            menuActuators: MenuClickActuators? = nil,
+            frontDocumentPath: FrontDocumentPathProvider? = nil,
             scanLibraryDisk: @escaping @Sendable () throws -> LibraryRoot = {
                 try LibraryDiskScanner.scan()
             },
@@ -231,6 +247,10 @@ actor AccessibilityChannel: Channel {
             self.importMIDIFile = importMIDIFile
             self.confirmNewTrackDialog = confirmNewTrackDialog
             self.canPostEvents = canPostEvents
+            self.activateLogicPro = activateLogicPro
+            self.libraryRuntime = libraryRuntime
+            self.menuActuators = menuActuators
+            self.frontDocumentPath = frontDocumentPath
             self.scanLibraryDisk = scanLibraryDisk
             self.libraryTreeProbe = libraryTreeProbe
             self.logicRuntime = logicRuntime
@@ -257,9 +277,17 @@ actor AccessibilityChannel: Channel {
                 try LibraryDiskScanner.scan()
             },
             libraryTreeProbe: (@Sendable (AXLogicProElements.Runtime) -> TreeProbe)? = nil,
-            runTempoFallback: @escaping @Sendable (String) -> Bool = { tempo in
-                AccessibilityChannel.runTempoFallbackScript(tempo: tempo)
-            }
+            libraryRuntime: LibraryAccessor.Runtime? = nil,
+            menuActuators: MenuClickActuators? = nil,
+            frontDocumentPath: FrontDocumentPathProvider? = nil,
+            // Activation for set_instrument / Library open; nil activates nothing. Production
+            // passes the real one (a test that relies on the defaults must never activate Logic).
+            activateLogicPro: (@Sendable () -> Bool)? = nil,
+            // Production passes the real script (System Events + Logic); a direct construction
+            // (tests) runs nothing.
+            runTempoFallback: @escaping @Sendable (String) -> Bool = { _ in false },
+            // Likewise the Set Locators dialog script.
+            runCycleRangeFallback: @escaping @Sendable (String, String) -> Bool = { _, _ in false }
         ) -> Runtime {
             Runtime(
                 isTrusted: isTrusted,
@@ -287,7 +315,10 @@ actor AccessibilityChannel: Channel {
                         )
                     }
                 },
-                setCycleRange: { AccessibilityChannel.defaultSetCycleRange(params: $0, runtime: logicRuntime) },
+                setCycleRange: {
+                    AccessibilityChannel.defaultSetCycleRange(
+                        params: $0, runtime: logicRuntime, runFallback: runCycleRangeFallback)
+                },
                 tracks: { AccessibilityChannel.defaultGetTracks(runtime: logicRuntime) },
                 trackStates: { AccessibilityChannel.defaultGetTrackStates(runtime: logicRuntime) },
                 trackStatesStopping: { stop in
@@ -348,6 +379,10 @@ actor AccessibilityChannel: Channel {
                 importMIDIFile: { await AccessibilityChannel.defaultImportMIDIFile(path: $0, runtime: logicRuntime) },
                 confirmNewTrackDialog: confirmNewTrackDialog,
                 canPostEvents: canPostEvents,
+                activateLogicPro: activateLogicPro ?? { true },
+                libraryRuntime: libraryRuntime,
+                menuActuators: menuActuators,
+                frontDocumentPath: frontDocumentPath,
                 scanLibraryDisk: scanLibraryDisk,
                 libraryTreeProbe: libraryTreeProbe,
                 logicRuntime: logicRuntime,
@@ -355,7 +390,12 @@ actor AccessibilityChannel: Channel {
             )
         }
 
-        static let production = Runtime.axBacked(observationMouseRuntime: .production)
+        static let production = Runtime.axBacked(observationMouseRuntime: .production, libraryRuntime: .production,
+                                                  menuActuators: .production,
+                                                  frontDocumentPath: liveFrontDocumentPath,
+                                                  activateLogicPro: { ProcessUtils.Runtime.production.activateLogicPro() },
+                                                  runTempoFallback: { AccessibilityChannel.runTempoFallbackScript(tempo: $0) },
+                                                  runCycleRangeFallback: AccessibilityChannel.runCycleRangeFallbackScript)
     }
 
     /// #1565: what holds this actor now and what held it recently (`AXActorOccupancy`).
@@ -2157,6 +2197,7 @@ actor AccessibilityChannel: Channel {
             _ = runtime.transportState()
             return await AccessibilityChannel.gotoPositionViaBarSlider(
                 params: params, runtime: runtime.logicRuntime,
+                activateLogic: runtime.activateLogicPro,
                 observeFrontmost: runtime.logicRuntime.observeFrontmost
             )
 
@@ -2223,7 +2264,8 @@ actor AccessibilityChannel: Channel {
             }
             axInventoryOperationInProgress = true
             defer { axInventoryOperationInProgress = false }
-            return await AccessibilityChannel.listLibrary(runtime: runtime.logicRuntime)
+            return await AccessibilityChannel.listLibrary(
+                runtime: runtime.logicRuntime, activate: runtime.activateLogicPro)
         case "library.scan_all":
             // Atomic actor-local ownership covers list plus both scanners. Each
             // can suspend while observing/opening Logic UI, so no second AX
@@ -2269,7 +2311,9 @@ actor AccessibilityChannel: Channel {
             let diskScanSnapshot = scans.lastDiskScan
             let staging = AccessibilityChannel.LibraryPanelStaging(
                 isPanelOpen: { rt in LibraryAccessor.isLibraryPanelOpen(runtime: rt) },
-                openPanel: { rt in await AccessibilityChannel.openLibraryPanelViaKeyCommand(runtime: rt) },
+                openPanel: { [activate = runtime.activateLogicPro] rt in
+                    await AccessibilityChannel.openLibraryPanelViaKeyCommand(runtime: rt, activate: activate)
+                },
                 resolvePathKind: { path in
                     if let panelRoot = panelScanSnapshot {
                         let panelResolution = LibraryAccessor.resolvePath(path, in: panelRoot)
@@ -2307,7 +2351,9 @@ actor AccessibilityChannel: Channel {
                 params: params,
                 runtime: runtime.logicRuntime,
                 staging: staging,
-                canPostEvents: runtime.canPostEvents
+                canPostEvents: runtime.canPostEvents,
+                activateLogicPro: runtime.activateLogicPro,
+                library: runtime.libraryRuntime
             )
             // T4 Tier-A cache population: remember what we routed for future scan restore.
             // Covers both legacy {category, preset} and path-mode {path} callers.
@@ -2336,7 +2382,8 @@ actor AccessibilityChannel: Channel {
         case "project.bounce_pcm":
             // #1695: the dispatcher's PCM contract, run by the dialog-driving helper.
             let channelParams = params
-            return await Task.detached { ProjectBounce.runHelper(channelParams) }.value
+            // The helper process is waited for on a dedicated queue, never on the cooperative pool.
+            return await BlockingWork.run { ProjectBounce.runHelper(channelParams) }
         case "project.bounce":
             return await AccessibilityChannel.openBounceDialogViaMenu()
 
@@ -2547,11 +2594,15 @@ actor AccessibilityChannel: Channel {
         case "plugin.get_channel_eq_state_verified":
             return await AccessibilityChannel.defaultGetChannelEQStateVerified(params: params, runtime: runtime.logicRuntime)
         case "plugin.set_param_verified":
-            return await AccessibilityChannel.defaultSetParamVerified(params: params, runtime: runtime.logicRuntime)
+            return await AccessibilityChannel.defaultSetParamVerified(
+                params: params, runtime: runtime.logicRuntime, frontDocumentPath: runtime.frontDocumentPath ?? { nil })
         case "plugin.set_eq_band_verified":
-            return await AccessibilityChannel.defaultSetEQBandVerified(params: params, runtime: runtime.logicRuntime)
+            return await AccessibilityChannel.defaultSetEQBandVerified(
+                params: params, runtime: runtime.logicRuntime, frontDocumentPath: runtime.frontDocumentPath ?? { nil })
         case "plugin.insert_verified":
-            return await AccessibilityChannel.defaultInsertVerified(params: params, runtime: runtime.logicRuntime)
+            return await AccessibilityChannel.defaultInsertVerified(
+                params: params, runtime: runtime.logicRuntime,
+                frontDocumentPath: runtime.frontDocumentPath ?? { nil }, menuActuators: runtime.menuActuators ?? .inert)
         case "plugin.set_bypass_verified":
             return await AccessibilityChannel.insertBypassVerified(params: params, runtime: runtime.logicRuntime)
 
@@ -2636,7 +2687,7 @@ actor AccessibilityChannel: Channel {
                 )
             }
             panelOpenAttempted = true
-            await Self.openLibraryPanelViaKeyCommand(runtime: runtime)
+            await Self.openLibraryPanelViaKeyCommand(runtime: runtime, activate: self.runtime.activateLogicPro)
             try? await Task.sleep(nanoseconds: 400_000_000)
             guard LibraryAccessor.isLibraryPanelOpen(runtime: runtime) else {
                 Log.info("scan_all: automatic panel open exhausted in \(Int(Date().timeIntervalSince(t0) * 1000))ms", subsystem: "ax")
@@ -2654,7 +2705,7 @@ actor AccessibilityChannel: Channel {
             return nil
         }()
         let channel = self
-        let probe = self.runtime.libraryTreeProbe?(runtime) ?? Self.buildLiveTreeProbe(runtime: runtime)
+        let probe = self.runtime.libraryTreeProbe?(runtime) ?? Self.buildLiveTreeProbe(runtime: runtime, library: self.runtime.libraryRuntime)
 
         // 150ms settle is empirically sufficient on Apple Silicon; 500ms was
         // overly conservative and pushed full Library scans past the client
@@ -2663,10 +2714,11 @@ actor AccessibilityChannel: Channel {
             probe: probe,
             cachedSelection: snapshot,
             restoreSelection: { c, p in
-                let okCat = LibraryAccessor.selectCategory(named: c, runtime: runtime)
+                let library = channel.runtime.libraryRuntime ?? .inert(ax: runtime.ax)
+                let okCat = LibraryAccessor.selectCategory(named: c, runtime: runtime, library: library)
                 if !okCat { return false }
                 try? await Task.sleep(nanoseconds: 150_000_000)
-                return LibraryAccessor.selectPreset(named: p, runtime: runtime)
+                return LibraryAccessor.selectPreset(named: p, runtime: runtime, library: library)
             },
             writeJSON: { root in Self.writeInventoryJSON(root, source: "ax") },
             onComplete: { root in channel.libraryScans.record(root, source: "panel") },
@@ -2746,7 +2798,7 @@ actor AccessibilityChannel: Channel {
         var axNodeCount = 0
         var axAvailable = false
         if LibraryAccessor.isLibraryPanelOpen(runtime: runtime) {
-            let probe = self.runtime.libraryTreeProbe?(runtime) ?? Self.buildLiveTreeProbe(runtime: runtime)
+            let probe = self.runtime.libraryTreeProbe?(runtime) ?? Self.buildLiveTreeProbe(runtime: runtime, library: self.runtime.libraryRuntime)
             if let axRoot = await LibraryAccessor.enumerateTree(
                 maxDepth: 12, settleDelayMs: 150, probe: probe
             ) {

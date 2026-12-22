@@ -363,16 +363,17 @@ import Testing
 /// and ko ones were also read live on 2026-09-28, with the free-tempo neighbour beside them. The
 /// record-arm setup's verify answers `verify_environment_unavailable` when this read is nil, which is
 /// what it did on a French, Portuguese and Traditional Chinese Logic.
-/// Kills: the MALiveLoopsUI `record` members restored (`enregistrer`, `gravar`, `錄製`) -- fr, pt and
-/// zh_TW read nil.
+/// #1939: Logic 13.0 draws `Enregistrer`, `Gravar` and `錄製` as the checkbox's AXDescription (fr-FR,
+/// pt-BR and zh-TW censuses of 2026-12-12); the 12.3 strings are now only in its AXHelp.
+/// Kills: dropping those three Logic 13 descriptions -- fr, pt and zh_TW read nil.
 @Test(
     "the control bar's Record reads in all ten languages by the label Logic draws",
     arguments: [
         ("de", "Aufnahme", nil), ("en", "Record", nil), ("es", "Grabar", nil),
-        ("fr", "Enregistrement", "Enregistrement de tempo libre"), ("it", "Registra", nil),
+        ("fr", "Enregistrer", "Enregistrement de tempo libre"), ("it", "Registra", nil),
         ("ja", "録音", nil), ("ko", "녹음", "프리 템포 녹음"),
-        ("pt", "Grava", "Gravação de Andamento Livre"), ("zh_CN", "录音", nil),
-        ("zh_TW", "錄音", "自由拍速錄製"),
+        ("pt", "Gravar", "Gravação de Andamento Livre"), ("zh_CN", "录音", nil),
+        ("zh_TW", "錄製", "自由拍速錄製"),
     ] as [(String, String, String?)]
 )
 func controlBarRecordReadsInEveryLanguage(locale: String, record: String, freeTempo: String?) throws {

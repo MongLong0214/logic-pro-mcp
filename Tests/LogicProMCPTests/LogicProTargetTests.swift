@@ -124,7 +124,40 @@ import Testing
     let appleScript = LogicProTarget.appleScriptTarget(runtime: runtime)
     #expect(appleScript.tellApplicationByBundleID == "tell application id \"com.apple.mobilelogic\"")
     #expect(appleScript.activateByBundleID == "tell application id \"com.apple.mobilelogic\" to activate")
-    #expect(appleScript.systemEventsProcessTarget == "process \"Logic Pro Creator Studio\"")
+    #expect(appleScript.systemEventsProcessTarget
+        == "(first application process whose bundle identifier is \"com.apple.mobilelogic\")")
+}
+
+/// Both variants installed and running: the selected variant's bundle ID, and only it, is what
+/// every AppleScript fragment addresses, so the other app is never controlled.
+@Test func logicProTargetBothInstalledAddressesOnlyTheSelectedBundleID() {
+    let installed: @Sendable (String) -> URL? = { id in
+        id == "com.apple.logic10" ? URL(fileURLWithPath: "/Applications/Logic Pro.app")
+            : id == "com.apple.mobilelogic" ? URL(fileURLWithPath: "/Applications/Logic Pro Creator Studio.app")
+            : nil
+    }
+    for (frontmost, expected, other) in [
+        (String?.none, "com.apple.logic10", "com.apple.mobilelogic"),
+        ("com.apple.mobilelogic", "com.apple.mobilelogic", "com.apple.logic10"),
+        ("com.apple.logic10", "com.apple.logic10", "com.apple.mobilelogic"),
+    ] {
+        let runtime = LogicProTarget.Runtime(
+            forcedBundleID: { nil },
+            frontmostBundleID: { frontmost },
+            runningApplications: { _ in [] },
+            installedApplicationURL: installed
+        )
+        LogicProTarget.invalidateCache()
+        #expect(LogicProTarget.resolveUncached(runtime: runtime).bundleID == expected)
+        let script = LogicProTarget.appleScriptTarget(runtime: runtime)
+        for fragment in [script.tellApplicationByBundleID, script.activateByBundleID,
+                         script.quitByBundleID, script.systemEventsProcessTarget] {
+            #expect(fragment.contains("\"\(expected)\""), "\(fragment)")
+            #expect(!fragment.contains(other), "\(fragment)")
+            #expect(!fragment.contains("process \""), "addressed by name: \(fragment)")
+        }
+    }
+    LogicProTarget.invalidateCache()
 }
 
 @Test func logicProTargetForcedUnknownBundleDoesNotInventDesktopProcessName() {
@@ -166,35 +199,6 @@ import Testing
     let supported = SetupDoctor.supportedLogicApps(apps)
     #expect(supported.count == 1)
     #expect(supported[0].bundleID == "com.apple.mobilelogic")
-}
-
-/// This test used to assert the opposite: a Creator-Studio-only machine reported `.pass` with
-/// `variant: creator_studio`, which is how the runtime came to select a variant this release does
-/// not ship for. `shipVariants` is `[.desktop]`, so a pass there was the doctor certifying a
-/// configuration the release matrix does not cover.
-///
-/// The distinction the evidence must keep is between "nothing shipped is installed" and "a bundle
-/// would not read" — they used to report identically, and the reader went looking for a
-/// permissions problem that was not there.
-@Test func setupDoctorInstallationCheckFailsWhenOnlyCreatorStudioIsInstalled() {
-    let apps = [
-        SetupDoctor.LogicAppInfo(
-            path: "/Applications/Logic Pro Creator Studio.app",
-            version: LogicProSupport.latestValidatedLogicVersion,
-            bundleID: "com.apple.mobilelogic",
-            readable: true
-        ),
-    ]
-    let check = SetupDoctor.logicInstallationCheck(logicApps: apps)
-    #expect(check.status == SetupDoctor.CheckStatus.fail)
-    #expect(check.remediation.type == .none)
-    #expect(check.remediation.value.isEmpty)
-    #expect(check.evidence["terminal"] == "true")
-    #expect(check.evidence["human_intervention_required"] == "false")
-    #expect(check.evidence["human_intervention_requests"] == "0")
-    #expect(check.evidence["reason"] == "unshipped_variant_only")
-    #expect(check.evidence["path"] == "/Applications/Logic Pro Creator Studio.app")
-    #expect(check.evidence["variant"] == nil)
 }
 
 @Test func setupDoctorMissingLogicInstallationTerminatesWithoutInstallRequest() {

@@ -41,6 +41,8 @@ extension AccessibilityChannel {
         case descendantTraversalDepthCap
         case topLevelWindowModalReadFailed(AXHelpers.AXStatusError)
         case strayMenuReadFailed
+        /// The operation's deadline passed during the sheet walk; the walk stopped unfinished.
+        case deadlineReached
 
         var wireReason: String {
             switch self {
@@ -52,6 +54,7 @@ extension AccessibilityChannel {
             case .descendantTraversalDepthCap: return "descendant_traversal_depth_cap"
             case .topLevelWindowModalReadFailed: return "top_level_window_modal_read_failed"
             case .strayMenuReadFailed: return "stray_menu_read_failed"
+            case .deadlineReached: return "deadline_reached"
             }
         }
 
@@ -65,7 +68,8 @@ extension AccessibilityChannel {
             case .appRootUnavailable,
                  .axWindowsPayloadUninterpretable,
                  .descendantTraversalDepthCap,
-                 .strayMenuReadFailed:
+                 .strayMenuReadFailed,
+                 .deadlineReached:
                 return nil
             }
         }
@@ -77,7 +81,7 @@ extension AccessibilityChannel {
         /// both look identical in the receipt.
         var originatesInSheetScan: Bool {
             switch self {
-            case .windowSheetReadFailed, .descendantTraversalDepthCap:
+            case .windowSheetReadFailed, .descendantTraversalDepthCap, .deadlineReached:
                 return true
             case .mainWindowReadFailed, .axWindowsReadFailed, .topLevelWindowModalReadFailed,
                  .appRootUnavailable, .axWindowsPayloadUninterpretable, .strayMenuReadFailed:
@@ -1260,12 +1264,19 @@ extension AccessibilityChannel {
         return incompleteReason.map { .incomplete($0, incompleteDetail) } ?? .absent
     }
 
+    /// LB-48: on a fresh project the arrange window's AX tree is deep enough that the full
+    /// descendant walk outlasts a 25 s command deadline. A caller that needs only "is a sheet
+    /// attached to a window" (set_tempo's modal gate) scopes the lookup to where an AppKit sheet
+    /// attaches: the window's `AXSheets` and its direct children.
+    @TaskLocal static var directSheetChildrenOnly = false
+
     private static func firstSheetLookup(
         in window: AXUIElement,
         maxDepth: Int,
         runtime: AXHelpers.Runtime,
         site: ModalSheetScanFailureDetail.Site
     ) -> SheetLookup {
+        let maxDepth = directSheetChildrenOnly ? 1 : maxDepth
         // Live measurement on Logic shows `AXSheets` is unsupported (-25205,
         // zero elements) both while idle and while the mandatory New Track
         // sheet is visible; that sheet appears beneath the Tracks window's
@@ -1365,6 +1376,28 @@ extension AccessibilityChannel {
     /// and #523. One entry, the one that was measured.
     private static let rolesThatCannotHostASheet: Set<String> = [kAXCellRole as String]
 
+    /// Containers whose subtree is not walked by the sheet scan (#1939). Their own role is still read
+    /// in the direct-child pass, so a sheet that is a SIBLING of one is still found; a sheet published
+    /// INSIDE one is not. This departs from the rule above ("adding a role requires its own live
+    /// measurement") on purpose, and says what it rests on: AppKit attaches a sheet to a window, not
+    /// to a row or cell, and no sheet has been observed under any of these roles. Only AXRow and AXCell
+    /// were counted live; the other five are the containers those rows and cells live in.
+    ///
+    /// Measured 2026-12-19, Logic 13.0 fr-FR, default template with the Library open: the arrange
+    /// window held 1441 AXRow and 5761 AXCell elements (one JXA census of the window took 14-19 s),
+    /// and `transport.set_tempo` spent its whole 25 s deadline inside this walk before its write (State
+    /// B `effect_unknown_after_timeout`). With the Library closed the same call was State A in 0.6 s.
+    /// A table nested deeper than the depth cap no longer makes the observation incomplete, because
+    /// it is not entered at all.
+    ///
+    /// Since an AXCell is never descended into, the `rolesThatCannotHostASheet` branch below is no
+    /// longer reached by this walk; it is kept as a second line for any caller that enters the walk at
+    /// a cell.
+    private static let rolesNotWalkedForSheets: Set<String> = [
+        kAXRowRole as String, kAXCellRole as String, kAXColumnRole as String,
+        kAXTableRole as String, kAXOutlineRole as String, kAXListRole as String, kAXBrowserRole as String,
+    ]
+
     /// Searches one level before descending through the fallback tree. A sheet
     /// is normally a direct `AXChildren` child of its host, so inspecting the
     /// direct roles first avoids spending the scan inside unrelated siblings
@@ -1390,7 +1423,17 @@ extension AccessibilityChannel {
         ancestorPath: [ModalSheetScanFailureDetail.PathStep] = [],
         elementRole: String? = nil
     ) -> SheetLookup {
+        if let deadline = OperationTraceContext.current?.deadline, ContinuousClock.now >= deadline {
+            return .incomplete(
+                .deadlineReached,
+                ModalSheetScanFailureDetail(
+                    site: site, attribute: .depthCapped, subjectRole: elementRole, path: ancestorPath
+                )
+            )
+        }
         guard maxDepth > 0 else {
+            // In the direct-children scope a deeper node is outside the question, not unread.
+            if directSheetChildrenOnly { return .absent }
             return .incomplete(
                 .descendantTraversalDepthCap,
                 ModalSheetScanFailureDetail(
@@ -1471,6 +1514,7 @@ extension AccessibilityChannel {
 
             // Only descend after the direct-child pass did not find a sheet.
             for (child, role, index) in nonSheetChildren {
+                if let role, rolesNotWalkedForSheets.contains(role) { continue }
                 switch findSheetDescendantLookup(
                     in: child,
                     maxDepth: maxDepth - 1,

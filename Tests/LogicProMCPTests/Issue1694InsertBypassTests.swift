@@ -79,6 +79,40 @@ private func flag(_ body: [String: Any], _ key: String) -> String {
         #expect(flag(body, "other_slots_sends_and_io_unchanged") == "false")
     }
 
+    /// #1906 P2 live: a mismatch names the strip part that changed alongside the bypass.
+    @Test func mismatchNamesTheChangedStripControl() async {
+        let strip = Strip()
+        strip.onPress = { index in strip.bypassed[index].toggle(); strip.io = ["0|s:AXSlider|s:Volume|-|n:90"] }
+        let body = await run(strip, bypassed: true)
+        #expect(state(body) == "B")
+        let diff = body["strip_differences"] as? [String: Any]
+        #expect(diff?["other_controls_before"] as? [String] == ["0|s:AXSlider|s:Volume|-|n:100"])
+        #expect(diff?["other_controls_after"] as? [String] == ["0|s:AXSlider|s:Volume|-|n:90"])
+        #expect(diff?["slots_changed"] == nil && diff?["sends_changed"] == nil)
+    }
+
+    /// #1906 P2 live (LB-40): bypassing Channel EQ flips the strip's EQ thumbnail button; that is
+    /// the target's own effect, so it is State A. The same flip with another plug-in is not.
+    @Test func channelEQBypassMayFlipTheStripEQButtonOnly() async {
+        let strip = Strip()
+        strip.io = ["0|s:AXButton|s:EQ|-|s:켬", "0|s:AXSlider|s:Volume|-|n:100"]
+        strip.onPress = { index in
+            strip.bypassed[index].toggle()
+            strip.io[0] = strip.bypassed[index] ? "0|s:AXButton|s:EQ|-|s:끔" : "0|s:AXButton|s:EQ|-|s:켬"
+        }
+        let on = await run(strip, slot: 1, bypassed: true)
+        #expect(state(on) == "A" && flag(on, "bypassed") == "true")
+        let off = await run(strip, slot: 1, bypassed: false)
+        #expect(state(off) == "A" && flag(off, "bypassed") == "false")
+        let other = await run(strip, slot: 3, bypassed: true)
+        #expect(state(other) == "B")
+        strip.onPress = { index in
+            strip.bypassed[index].toggle(); strip.io = ["0|s:AXButton|s:EQ|-|s:끔", "0|s:AXSlider|s:Volume|-|n:90"]
+        }
+        let both = await run(strip, slot: 1, bypassed: true)
+        #expect(state(both) == "B")
+    }
+
     @Test func slotsSwappedBetweenReadsAreRefusedBeforeThePress() async {
         let strip = Strip()
         var reads = 0
@@ -269,6 +303,20 @@ extension Issue1694InsertBypassTests {
         let runtime = b.makeAXRuntime()
         #expect(!AccessibilityChannel.hasUnresolvedInsertRow(children: [send], inserts: [], sendGroups: [send], runtime: runtime))
         #expect(AccessibilityChannel.hasUnresolvedInsertRow(children: [send], inserts: [], sendGroups: [], runtime: runtime))
+    }
+
+    /// The automation-mode group carries a list menu (ko "목록") and no open or bypass control: it is
+    /// not an insert row, so it neither refuses the reading nor shifts the slots.
+    @Test func automationModeGroupWithListMenuOnlyIsNotAnInsertRow() {
+        let b = FakeAXRuntimeBuilder()
+        let group = b.element(1_694_030), menu = b.element(1_694_031)
+        b.setAttribute(group, kAXRoleAttribute as String, kAXGroupRole as String)
+        b.setAttribute(menu, kAXRoleAttribute as String, kAXButtonRole as String)
+        b.setAttribute(menu, kAXDescriptionAttribute as String, "목록")
+        b.setChildren(group, [menu])
+        let runtime = b.makeAXRuntime()
+        #expect(!AccessibilityChannel.hasUnresolvedInsertRow(children: [group], inserts: [], sendGroups: [], runtime: runtime))
+        #expect(AXLogicProElements.audioPluginInsertSlots(children: [group], runtime: runtime).isEmpty)
     }
 
     /// IBV-02: a timeout that wins during the final transport read forbids the press.
