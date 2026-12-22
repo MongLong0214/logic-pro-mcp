@@ -1657,6 +1657,45 @@ struct Issue538ModalWitnessTests {
         #expect(!outcome.performed)
     }
 
+    @Test("a menu that refuses AXCancel and stays open is claimed by nothing and not tried again")
+    func aRefusedMenuCancelIsNotRepeated() async throws {
+        let builder = FakeAXRuntimeBuilder()
+        let app = builder.element(90), arrange = builder.element(91), menuBar = builder.element(92)
+        let selectedMenu = builder.element(93), menu = builder.element(94)
+        let cancels = LockedCounter()
+        builder.setAttribute(app, kAXMainWindowAttribute as String, arrange)
+        builder.setAttribute(app, kAXWindowsAttribute as String, [arrange])
+        builder.setAttribute(app, kAXMenuBarAttribute as String, menuBar)
+        builder.setAttribute(arrange, kAXModalAttribute as String, false)
+        builder.setAttribute(menu, kAXRoleAttribute as String, kAXMenuRole as String)
+        builder.setChildren(menuBar, [selectedMenu])
+        builder.setChildren(selectedMenu, [menu])
+        builder.setAttribute(selectedMenu, kAXSelectedAttribute as String, true)
+        let runtime = builder.makeLogicRuntime(
+            appElement: app,
+            setAttributeHandler: nil,
+            performActionHandler: { element, action in
+                if CFEqual(element, menu), action == kAXCancelAction as String { _ = cancels.next() }
+                return false
+            },
+            executeAppleScript: { _ in
+                Issue.record("a key or script was sent to close a menu")
+                return .error("not run")
+            }
+        )
+
+        let outcome = await AccessibilityChannel.reconcilePreflight(
+            runtime: runtime, witnessAttempts: 3, witnessDelayNanoseconds: 0
+        )
+        let summary = try #require(outcome.witnessSummary)
+        let blockerSetClear = try #require(summary.blockerSetClear as Bool?)
+        #expect(outcome.kind == .strayMenu)
+        #expect(!outcome.performed)
+        #expect(!summary.observedGone)
+        #expect(!blockerSetClear)
+        #expect(cancels.current() == 1)
+    }
+
     @Test("an accepted Create with a gone bound sheet reports observations, not causation")
     func acceptedCreateGoneSheetIsNotPerformed() async throws {
         let fixture = makeBoundSheetFixture(action: .create, actionAccepted: true, postAction: .gone)
