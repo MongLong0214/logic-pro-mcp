@@ -97,6 +97,8 @@ actor DelayedLogicSurface: OSCSurfaceLink {
     func currentPage() -> Int { page }
     func currentParameterPage() -> Int { parameterPage }
     func norm(of track: Int) -> Double { eqNorm[track] }
+    /// The project changes the value; Logic tells the surface when it next answers for the page.
+    func setParameter(_ name: String, _ norm: Double) { parameterNorm[name] = norm }
     func parameter(_ name: String) -> Double? { parameterNorm[name] }
     func isBypassed(track: Int, slot: Int) -> Bool { bypassed[track][slot] }
     func sends(_ prefix: String) -> [String] { sent.filter { $0.hasPrefix(prefix) } }

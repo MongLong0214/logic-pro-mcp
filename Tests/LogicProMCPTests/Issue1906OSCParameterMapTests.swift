@@ -324,6 +324,24 @@ struct Issue1906OSCParameterMapTests {
         #expect(await fake.sends("/3/par").isEmpty, "a read wrote a value")
     }
 
+    @Test("a one-page plug-in is read again and again when the neighbour track has the same one, so Logic resends no name", arguments: [
+        ["Gain"], ["Gain", "Compressor"],
+    ])
+    func onePagePluginBesideTheSamePlugin(_ inserts: [String]) async throws {
+        // Live 2026-12-22: a step from Gain (m/m) to Gain (s/s) sent pluginname, par1 and value1, not parname1.
+        let fake = DelayedLogicSurface(tracks: ["Bass", "Keys"], selected: 0, inserts: [inserts, ["Gain"]], parameterPages: [["Gain"]])
+        let channel = mapChannel(fake, headers: { await fake.headerNames() })
+        for value in [0.5, 0.5, 0.7] {
+            await fake.setParameter("Gain", value)
+            let result = await channel.execute(operation: "plugin.get_param_verified", params: paramRequest(plugin: "Gain", param: "Gain"))
+            #expect(result.isSuccess, "\(result.message)")
+            let observed = try #require(body(result)["observed_raw"] as? Double)
+            #expect(abs(observed - value) < 0.005, "a value from an earlier read was reported")
+            #expect(await fake.sends("/3/par").isEmpty)
+            #expect(await fake.selectedTrack() == 0)
+        }
+    }
+
     // MARK: Plans
 
     @Test("plan: known names are diffed from the echo, unknown names reported, nothing written")

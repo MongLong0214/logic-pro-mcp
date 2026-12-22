@@ -1055,5 +1055,73 @@
   "44.2s SWEEP hislvq 0.75 -> 0.75 0.95",
   "44.5s SWEEP hislvq 0.76 -> 0.7692 1.00",
   "45.1s /1 page                                      0 addresses, page 4: 0, loslvqval None trackname None"
+ ],
+ "same_plugin_on_neighbours": [
+  {
+   "t_s": 304.51,
+   "press": "/3/track-",
+   "answer": {
+    "/3/track#": "2",
+    "/3/pluginname": "Gain (m/m)",
+    "/3/par1": 0.8,
+    "/3/value1": "0.0 dB"
+   },
+   "parname1_sent": false
+  },
+  {
+   "t_s": 305.94,
+   "press": "/3/track+",
+   "answer": {
+    "/3/track#": "3",
+    "/3/pluginname": "Gain (s/s)",
+    "/3/par1": 0.775,
+    "/3/value1": "-3.0 dB"
+   },
+   "parname1_sent": false
+  },
+  {
+   "t_s": 309.81,
+   "press": "/3/track-",
+   "answer": {
+    "/3/track#": "2",
+    "/3/pluginname": "Gain (m/m)",
+    "/3/par1": 0.8,
+    "/3/value1": "0.0 dB"
+   },
+   "parname1_sent": false
+  },
+  {
+   "t_s": 311.24,
+   "press": "/3/track+",
+   "answer": {
+    "/3/track#": "3",
+    "/3/pluginname": "Gain (s/s)",
+    "/3/par1": 0.775,
+    "/3/value1": "-3.0 dB"
+   },
+   "parname1_sent": false
+  },
+  {
+   "t_s": 314.82,
+   "press": "/3/track-",
+   "answer": {
+    "/3/track#": "2",
+    "/3/pluginname": "Gain (m/m)",
+    "/3/par1": 0.8,
+    "/3/value1": "0.0 dB"
+   },
+   "parname1_sent": false
+  },
+  {
+   "t_s": 316.25,
+   "press": "/3/track+",
+   "answer": {
+    "/3/track#": "3",
+    "/3/pluginname": "Gain (s/s)",
+    "/3/par1": 0.775,
+    "/3/value1": "-3.0 dB"
+   },
+   "parname1_sent": false
+  }
  ]
 }
