@@ -1,0 +1,618 @@
+{
+ "captures": 12,
+ "text_values_by_address": {
+  "/2/sendnameN": {
+   "": 324,
+   "--": 36
+  },
+  "/3/insertnameN": {
+   "--": 615,
+   "": 288,
+   "Compressor": 162,
+   "ChromaVerb": 162,
+   "Channel EQ": 142,
+   "*Channel EQ": 20
+  },
+  "/3/parnameN": {
+   "-": 2704,
+   "": 192,
+   "Peak/RMS": 105,
+   "LimitrOn": 105,
+   "LimtThrs": 105,
+   "Distrton": 105,
+   "Mix": 105,
+   "SiChDetc": 105,
+   "State": 105,
+   "Release": 105,
+   "Auto Rel": 105,
+   "Make Up": 105,
+   "AutoGain": 105,
+   "Knee": 105,
+   "CirctTyp": 99,
+   "Thrs": 99,
+   "Ratio": 99,
+   "Attack": 99,
+   "LoCutSlp": 78,
+   "LoShFreq": 78,
+   "Peak1Frq": 78,
+   "Peak2Frq": 78,
+   "Peak3Frq": 78,
+   "Peak4Frq": 78,
+   "HiShFreq": 78,
+   "HiCutFrq": 78,
+   "LoShGain": 78,
+   "Peak1Gai": 78,
+   "Peak2Gai": 78,
+   "Peak3Gai": 78,
+   "Peak4Gai": 78,
+   "HiShGain": 78,
+   "HiCutSlp": 78,
+   "LoCutFrq": 78,
+   "Mode": 6,
+   "Freq": 6,
+   "Q": 6,
+   "Gain": 6
+  },
+  "/3/pluginname": {
+   "--": 169,
+   "Compressor (s/s)": 93,
+   "Channel EQ (s/s)": 58,
+   "": 24,
+   "*Channel EQ (s/s)": 20
+  },
+  "/3/sendnameN": {
+   "": 120,
+   "--": 60
+  }
+ },
+ "excerpt": {
+  "project": "QualFixtureR11 copy; track 3 has no inserts, track 4 has Channel EQ (bypassed), Compressor and ChromaVerb",
+  "filter": "track, plug-in, insert, send, parameter-name and bypass addresses of page 3; every message sent to Logic",
+  "packets": [
+   {
+    "t_s": 1.791,
+    "dir": "from_logic",
+    "messages": [
+     [
+      "/3/insertbypass/1/1",
+      0.0
+     ],
+     [
+      "/3/insertbypass/10/1",
+      0.0
+     ],
+     [
+      "/3/insertbypass/11/1",
+      0.0
+     ],
+     [
+      "/3/insertbypass/12/1",
+      0.0
+     ],
+     [
+      "/3/insertbypass/2/1",
+      0.0
+     ],
+     [
+      "/3/insertbypass/3/1",
+      0.0
+     ],
+     [
+      "/3/insertbypass/4/1",
+      0.0
+     ],
+     [
+      "/3/insertbypass/5/1",
+      0.0
+     ],
+     [
+      "/3/insertbypass/6/1",
+      0.0
+     ],
+     [
+      "/3/insertbypass/7/1",
+      0.0
+     ],
+     [
+      "/3/insertbypass/8/1",
+      0.0
+     ],
+     [
+      "/3/insertbypass/9/1",
+      0.0
+     ],
+     [
+      "/3/insertname1",
+      ""
+     ],
+     [
+      "/3/insertname10",
+      ""
+     ],
+     [
+      "/3/insertname11",
+      ""
+     ],
+     [
+      "/3/insertname12",
+      ""
+     ],
+     [
+      "/3/insertname2",
+      ""
+     ],
+     [
+      "/3/insertname3",
+      ""
+     ],
+     [
+      "/3/insertname4",
+      ""
+     ],
+     [
+      "/3/insertname5",
+      ""
+     ],
+     [
+      "/3/insertname6",
+      ""
+     ],
+     [
+      "/3/insertname7",
+      ""
+     ],
+     [
+      "/3/insertname8",
+      ""
+     ],
+     [
+      "/3/insertname9",
+      ""
+     ],
+     [
+      "/3/pluginname",
+      ""
+     ],
+     [
+      "/3/sendname1",
+      ""
+     ],
+     [
+      "/3/sendname2",
+      ""
+     ],
+     [
+      "/3/sendname3",
+      ""
+     ],
+     [
+      "/3/sendname4",
+      ""
+     ],
+     [
+      "/3/sendname5",
+      ""
+     ]
+    ]
+   },
+   {
+    "t_s": 5.944,
+    "dir": "to_logic",
+    "messages": [
+     [
+      "/3",
+      null
+     ]
+    ]
+   },
+   {
+    "t_s": 6.57,
+    "dir": "to_logic",
+    "messages": [
+     [
+      "/3/track+",
+      1.0
+     ]
+    ]
+   },
+   {
+    "t_s": 7.376,
+    "dir": "to_logic",
+    "messages": [
+     [
+      "/3/track-",
+      1.0
+     ]
+    ]
+   },
+   {
+    "t_s": 11.363,
+    "dir": "to_logic",
+    "messages": [
+     [
+      "/3",
+      null
+     ]
+    ]
+   },
+   {
+    "t_s": 11.386,
+    "dir": "from_logic",
+    "messages": [
+     [
+      "/3/insertname1",
+      "--"
+     ],
+     [
+      "/3/insertname10",
+      "--"
+     ],
+     [
+      "/3/insertname11",
+      "--"
+     ],
+     [
+      "/3/insertname12",
+      "--"
+     ],
+     [
+      "/3/insertname2",
+      "--"
+     ],
+     [
+      "/3/insertname3",
+      "--"
+     ],
+     [
+      "/3/insertname4",
+      "--"
+     ],
+     [
+      "/3/insertname5",
+      "--"
+     ],
+     [
+      "/3/insertname6",
+      "--"
+     ],
+     [
+      "/3/insertname7",
+      "--"
+     ],
+     [
+      "/3/insertname8",
+      "--"
+     ],
+     [
+      "/3/insertname9",
+      "--"
+     ],
+     [
+      "/3/page#",
+      "1"
+     ],
+     [
+      "/3/parname1",
+      "-"
+     ],
+     [
+      "/3/parname10",
+      "-"
+     ],
+     [
+      "/3/parname11",
+      "-"
+     ],
+     [
+      "/3/parname12",
+      "-"
+     ],
+     [
+      "/3/parname13",
+      "-"
+     ],
+     [
+      "/3/parname14",
+      "-"
+     ],
+     [
+      "/3/parname15",
+      "-"
+     ],
+     [
+      "/3/parname16",
+      "-"
+     ],
+     [
+      "/3/parname2",
+      "-"
+     ],
+     [
+      "/3/parname3",
+      "-"
+     ],
+     [
+      "/3/parname4",
+      "-"
+     ],
+     [
+      "/3/parname5",
+      "-"
+     ],
+     [
+      "/3/parname6",
+      "-"
+     ],
+     [
+      "/3/parname7",
+      "-"
+     ],
+     [
+      "/3/parname8",
+      "-"
+     ],
+     [
+      "/3/parname9",
+      "-"
+     ],
+     [
+      "/3/pluginname",
+      "--"
+     ],
+     [
+      "/3/sendname1",
+      "--"
+     ],
+     [
+      "/3/sendname2",
+      "--"
+     ],
+     [
+      "/3/sendname3",
+      "--"
+     ],
+     [
+      "/3/sendname4",
+      "--"
+     ],
+     [
+      "/3/sendname5",
+      "--"
+     ],
+     [
+      "/3/track#",
+      "3"
+     ],
+     [
+      "/3/trackname",
+      "Deluxe Classic"
+     ]
+    ]
+   },
+   {
+    "t_s": 11.999,
+    "dir": "to_logic",
+    "messages": [
+     [
+      "/3/track+",
+      1.0
+     ]
+    ]
+   },
+   {
+    "t_s": 12.001,
+    "dir": "from_logic",
+    "messages": [
+     [
+      "/3/insertbypass/10/1",
+      1.0
+     ],
+     [
+      "/3/insertbypass/11/1",
+      1.0
+     ],
+     [
+      "/3/insertname1",
+      "*Channel EQ"
+     ],
+     [
+      "/3/insertname2",
+      "Compressor"
+     ],
+     [
+      "/3/insertname3",
+      "ChromaVerb"
+     ],
+     [
+      "/3/parname1",
+      "LoCutSlp"
+     ],
+     [
+      "/3/parname10",
+      "LoShFreq"
+     ],
+     [
+      "/3/parname11",
+      "Peak1Frq"
+     ],
+     [
+      "/3/parname12",
+      "Peak2Frq"
+     ],
+     [
+      "/3/parname13",
+      "Peak3Frq"
+     ],
+     [
+      "/3/parname14",
+      "Peak4Frq"
+     ],
+     [
+      "/3/parname15",
+      "HiShFreq"
+     ],
+     [
+      "/3/parname16",
+      "HiCutFrq"
+     ],
+     [
+      "/3/parname2",
+      "LoShGain"
+     ],
+     [
+      "/3/parname3",
+      "Peak1Gai"
+     ],
+     [
+      "/3/parname4",
+      "Peak2Gai"
+     ],
+     [
+      "/3/parname5",
+      "Peak3Gai"
+     ],
+     [
+      "/3/parname6",
+      "Peak4Gai"
+     ],
+     [
+      "/3/parname7",
+      "HiShGain"
+     ],
+     [
+      "/3/parname8",
+      "HiCutSlp"
+     ],
+     [
+      "/3/parname9",
+      "LoCutFrq"
+     ],
+     [
+      "/3/pluginname",
+      "*Channel EQ (s/s)"
+     ],
+     [
+      "/3/track#",
+      "4"
+     ],
+     [
+      "/3/trackname",
+      "Studio Grand"
+     ]
+    ]
+   },
+   {
+    "t_s": 12.46,
+    "dir": "to_logic",
+    "messages": [
+     [
+      "/3/track-",
+      1.0
+     ]
+    ]
+   },
+   {
+    "t_s": 12.462,
+    "dir": "from_logic",
+    "messages": [
+     [
+      "/3/insertbypass/10/1",
+      0.0
+     ],
+     [
+      "/3/insertbypass/11/1",
+      0.0
+     ],
+     [
+      "/3/insertname1",
+      "--"
+     ],
+     [
+      "/3/insertname2",
+      "--"
+     ],
+     [
+      "/3/insertname3",
+      "--"
+     ],
+     [
+      "/3/parname1",
+      "-"
+     ],
+     [
+      "/3/parname10",
+      "-"
+     ],
+     [
+      "/3/parname11",
+      "-"
+     ],
+     [
+      "/3/parname12",
+      "-"
+     ],
+     [
+      "/3/parname13",
+      "-"
+     ],
+     [
+      "/3/parname14",
+      "-"
+     ],
+     [
+      "/3/parname15",
+      "-"
+     ],
+     [
+      "/3/parname16",
+      "-"
+     ],
+     [
+      "/3/parname2",
+      "-"
+     ],
+     [
+      "/3/parname3",
+      "-"
+     ],
+     [
+      "/3/parname4",
+      "-"
+     ],
+     [
+      "/3/parname5",
+      "-"
+     ],
+     [
+      "/3/parname6",
+      "-"
+     ],
+     [
+      "/3/parname7",
+      "-"
+     ],
+     [
+      "/3/parname8",
+      "-"
+     ],
+     [
+      "/3/parname9",
+      "-"
+     ],
+     [
+      "/3/pluginname",
+      "--"
+     ],
+     [
+      "/3/track#",
+      "3"
+     ],
+     [
+      "/3/trackname",
+      "Deluxe Classic"
+     ]
+    ]
+   }
+  ]
+ }
+}
