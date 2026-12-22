@@ -173,6 +173,7 @@ extension AccessibilityChannel {
             case .failure(let error):
                 extras["marker_read_failure_site"] = error.site.rawValue
                 extras["marker_read_status"] = error.status.diagnosticLabel
+                extras.merge(error.unreadRowExtras) { _, new in new }
                 return nil
             }
         }

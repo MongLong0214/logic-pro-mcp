@@ -535,6 +535,124 @@ import Testing
         #expect(outcome.name == nil)
     }
 
+    // MARK: - A list longer than its window
+
+    /// 26 markers in a window that shows 20. As on Logic 13.0, the cells of a row out of view answer
+    /// -25200 and the scroll bar moves the window. `changesAfterScroll` replaces the last row then.
+    private final class LongList: @unchecked Sendable {
+        let builder: FakeAXRuntimeBuilder
+        let window: AXUIElement, table: AXUIElement, bar: AXUIElement
+        let rows: [AXUIElement]
+        private let labelRow: [CFHashCode: Int]
+        private let lock = NSLock()
+        private var position = 1.0
+        private(set) var writes: [Double] = []
+        private let changesAfterScroll: Bool
+        var scrollPosition: Double { lock.withLock { position } }
+
+        init(changesAfterScroll: Bool = false) {
+            let builder = FakeAXRuntimeBuilder()
+            let window = builder.element(1), table = builder.element(2), bar = builder.element(3)
+            let area = builder.element(4)
+            var labels: [CFHashCode: Int] = [:]
+            var rows: [AXUIElement] = []
+            for index in 0..<26 {
+                let row = builder.element(100 + index)
+                builder.setAttribute(row, kAXRoleAttribute as String, kAXRowRole as String)
+                let cells = [nil, "\(index + 1) 1 1 1 ", "M\(index)"].enumerated().map { offset, text -> AXUIElement in
+                    let cell = builder.element(1000 + index * 10 + offset)
+                    builder.setAttribute(cell, kAXRoleAttribute as String, kAXCellRole as String)
+                    if let text {
+                        let label = builder.element(5000 + index * 10 + offset)
+                        builder.setAttribute(label, kAXDescriptionAttribute as String, text)
+                        builder.setChildren(cell, [label])
+                        labels[CFHash(label)] = index
+                    }
+                    return cell
+                }
+                builder.setChildren(row, cells)
+                rows.append(row)
+            }
+            self.changesAfterScroll = changesAfterScroll
+            self.builder = builder
+            self.window = window
+            self.table = table
+            self.bar = bar
+            self.rows = rows
+            labelRow = labels
+            builder.setAttribute(table, kAXRoleAttribute as String, kAXTableRole as String)
+            builder.setAttribute(table, "AXRows", rows)
+            builder.setAttribute(table, kAXParentAttribute as String, area)
+            builder.setChildren(table, rows)
+            builder.setAttribute(bar, kAXRoleAttribute as String, kAXScrollBarRole as String)
+            builder.setAttribute(bar, kAXOrientationAttribute as String, kAXVerticalOrientationValue as String)
+            builder.setChildren(area, [table, bar])
+            builder.setChildren(window, [area])
+        }
+
+        private var firstInView: Int { lock.withLock { Int((position * 6).rounded()) } }
+
+        func read() -> Result<AXLogicProElements.MarkerListInventory, AXLogicProElements.MarkerListReadFailure> {
+            let runtime = builder.makeAXRuntime(
+                attributeValueHandler: { [self] element, attribute in
+                    if CFEqual(element, bar), attribute == kAXValueAttribute as String {
+                        return NSNumber(value: scrollPosition)
+                    }
+                    if CFEqual(element, table), attribute == "AXVisibleRows" {
+                        return Array(rows[firstInView..<(firstInView + 20)]) as CFArray
+                    }
+                    return nil
+                },
+                attributeValueResultHandler: { [self] element, attribute in
+                    guard attribute == kAXDescriptionAttribute as String, let row = labelRow[CFHash(element)],
+                          !(firstInView..<(firstInView + 20)).contains(row) else { return nil }
+                    return .failure(AXHelpers.AXStatusError(raw: AXError.failure.rawValue))
+                },
+                setAttributeHandler: { [self] element, attribute, value in
+                    guard CFEqual(element, bar), attribute == kAXValueAttribute as String,
+                          let value = value as? NSNumber else { return false }
+                    lock.withLock { position = value.doubleValue; writes.append(value.doubleValue) }
+                    if changesAfterScroll {
+                        builder.setAttribute(table, "AXRows", Array(rows.dropLast()) + [builder.element(999)])
+                    }
+                    return true
+                },
+                performActionHandler: nil
+            )
+            return AXLogicProElements.markerListInventoryFromListWindowWithReadFailure(window, runtime: runtime)
+        }
+    }
+
+    @Test func rowsOutOfViewAreReadByScrollingAndTheListIsPutBack() throws {
+        let list = LongList()
+        let inventory = try list.read().get()
+        #expect(inventory.markers.map(\.name) == (0..<26).map { "M\($0)" })
+        #expect(inventory.markers.map(\.id) == Array(0..<26))
+        #expect(list.scrollPosition == 1)
+        #expect(list.writes == [0, 1])
+    }
+
+    @Test func aReadThatMayNotScrollNamesTheRowsItCouldNotRead() {
+        let list = LongList()
+        let result = AXLogicProElements.$markerListMayScroll.withValue(false) { list.read() }
+        guard case .failure(let failure) = result else {
+            Issue.record("a partial list was returned as the whole list")
+            return
+        }
+        #expect(failure.unreadRows == Array(0..<6))
+        #expect(list.writes.isEmpty)
+    }
+
+    @Test func aListThatChangesBetweenTwoWindowsIsNotPutTogether() {
+        let list = LongList(changesAfterScroll: true)
+        guard case .failure(let failure) = list.read() else {
+            Issue.record("rows of two different lists were joined")
+            return
+        }
+        #expect(failure.origin == .corroboration)
+        #expect(list.scrollPosition == 1)
+    }
+
     // MARK: - One request, one marker
 
     private enum CreatePress: Sendable { case acceptedNoMarker, refusedButCreated, refusedNothing, refusedThenUnreadable }

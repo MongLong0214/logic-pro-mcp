@@ -1214,7 +1214,9 @@ actor StatePoller {
         axChannel: AccessibilityChannel,
         cache: StateCache
     ) async -> MarkerPollOutcome {
-        let result = await axChannel.execute(operation: "nav.get_markers", params: [:])
+        let result = await AXLogicProElements.$markerListMayScroll.withValue(false) {
+            await axChannel.execute(operation: "nav.get_markers", params: [:])
+        }
         guard case .success(let json) = result else {
             return .unreadable(Self.markerPollFailure(from: result.message))
         }
