@@ -192,24 +192,26 @@ struct ProjectLifecycleBindingTests {
     }
 
     @Test("a command without a visible effect is unknown and sent once", arguments: ["project.save", "project.close"])
-    func noEffect(operation: String) async {
+    func noEffect(operation: String) async throws {
         let logic = ProjectLogicModel([.init(path: songA, unsaved: true)])
         logic.commandDoesNothing = true
         logic.answerTimesOut = true
         let result = await logic.run(operation, path: songA, saving: "no")
         #expect(logic.commands == 1)
         #expect(result["state"] as? String == "B")
-        #expect(result["safe_to_retry"] as? Bool == false)
+        let safeToRetry = try #require(result["safe_to_retry"] as? Bool)
+        #expect(!safeToRetry)
     }
 
     @Test("a result that cannot be read is unknown and nothing is sent again", arguments: ["project.save", "project.close"])
-    func unreadableResult(operation: String) async {
+    func unreadableResult(operation: String) async throws {
         let logic = ProjectLogicModel([.init(path: songA, unsaved: false), .init(path: songB, unsaved: false)])
         logic.windowsFailAfterCommand = true
         let result = await logic.run(operation, path: songA, saving: "no")
         #expect(logic.commands == 1 && logic.saved.count + logic.closed.count == 1)
         #expect(result["state"] as? String == "B")
-        #expect(result["safe_to_retry"] as? Bool == false)
+        let safeToRetry = try #require(result["safe_to_retry"] as? Bool)
+        #expect(!safeToRetry)
     }
 
     @Test("the caller's spelling of a path finds the project, and Logic gets its own",
@@ -267,7 +269,7 @@ struct ProjectLifecycleBindingTests {
     }
 
     @Test("unsaved changes need an explicit saving value, whichever window shows them")
-    func savingIsExplicit() async {
+    func savingIsExplicit() async throws {
         let logic = ProjectLogicModel([.init(path: songA, unsaved: true, windows: 2)])
         let refused = await logic.run("project.close", path: songA)
         #expect(refused["state"] as? String == "C")
@@ -275,7 +277,9 @@ struct ProjectLifecycleBindingTests {
 
         let kept = await logic.run("project.close", path: songA, saving: "yes")
         #expect(logic.saved == [songA] && logic.closed == [songA])
-        #expect(kept["state"] as? String == "A" && kept["saved"] as? Bool == true)
+        #expect(kept["state"] as? String == "A")
+        let written = try #require(kept["saved"] as? Bool)
+        #expect(written)
 
         let dropped = ProjectLogicModel([.init(path: songA, unsaved: true)])
         _ = await dropped.run("project.close", path: songA, saving: "no")
@@ -283,14 +287,17 @@ struct ProjectLifecycleBindingTests {
     }
 
     @Test("a project that changes after the last read is not closed without a saving value")
-    func changesBeforeClose() async {
+    func changesBeforeClose() async throws {
         let logic = ProjectLogicModel([.init(path: songA, unsaved: false)])
         logic.beforeClose = { $0.change(0) }
         let result = await logic.run("project.close", path: songA)
         #expect(logic.saved.isEmpty && logic.closed.isEmpty && logic.discarded.isEmpty)
         #expect(logic.commands == 1 && logic.prompt)
-        #expect(result["state"] as? String == "B" && result["dialog_open"] as? Bool == true)
-        #expect(result["safe_to_retry"] as? Bool == false)
+        #expect(result["state"] as? String == "B")
+        let dialogOpen = try #require(result["dialog_open"] as? Bool)
+        #expect(dialogOpen)
+        let safeToRetry = try #require(result["safe_to_retry"] as? Bool)
+        #expect(!safeToRetry)
 
         let unchanged = ProjectLogicModel([.init(path: songA, unsaved: false), .init(path: songB, unsaved: true)], front: 1)
         let closed = await unchanged.run("project.close", path: songA)
@@ -298,7 +305,7 @@ struct ProjectLifecycleBindingTests {
     }
 
     @Test("a project never saved under a name is not lost: Logic deletes its file on closing", arguments: [true, false])
-    func provisionalProject(unsaved: Bool) async {
+    func provisionalProject(unsaved: Bool) async throws {
         let logic = ProjectLogicModel([.init(path: songA, unsaved: unsaved, provisional: true)])
         for (operation, saving) in [("project.save", nil), ("project.close", nil), ("project.close", "yes"),
                                     ("project.quit", nil), ("project.quit", "yes")] {
@@ -307,7 +314,9 @@ struct ProjectLifecycleBindingTests {
             #expect(logic.commands == 0 && logic.quits == 0 && logic.deleted.isEmpty)
         }
         let discarded = await logic.run("project.close", path: songA, saving: "no")
-        #expect(discarded["state"] as? String == "A" && discarded["file_kept"] as? Bool == false)
+        #expect(discarded["state"] as? String == "A")
+        let fileKept = try #require(discarded["file_kept"] as? Bool)
+        #expect(!fileKept)
     }
 
     @Test("only a file without a saved-as record that this Logic made counts as provisional")
@@ -345,13 +354,14 @@ struct ProjectLifecycleBindingTests {
     }
 
     @Test("a changed project that opens after the check is not discarded by quit")
-    func projectOpensBeforeQuit() async {
+    func projectOpensBeforeQuit() async throws {
         let logic = ProjectLogicModel([.init(path: songA, unsaved: false)])
         logic.beforeCommand = { $0.add(.init(path: songB, unsaved: true)) }
         let result = await logic.run("project.quit", saving: "no")
         #expect(logic.quits == 1 && logic.discarded.isEmpty && logic.saved.isEmpty)
         #expect(logic.open.count == 1)
         #expect(result["state"] as? String == "B")
-        #expect(result["safe_to_retry"] as? Bool == false)
+        let safeToRetry = try #require(result["safe_to_retry"] as? Bool)
+        #expect(!safeToRetry)
     }
 }
