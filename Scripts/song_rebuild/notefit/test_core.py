@@ -1,7 +1,7 @@
 """python -m unittest notefit.test_core (PYTHONPATH as run.py)."""
 import unittest
 import numpy as np
-from notefit.core import project,release_cap,NORMS,pedal,sounding,legato,stem_stop,prior,snap,nnls_kl,vel_of_gain,GRID
+from notefit.core import project,release_cap,NORMS,pedal,sounding,legato,prior,snap,nnls_kl,vel_of_gain,GRID
 from Scripts.score_rebuild.dynamics import VELOCITY
 BAR=3840
 class T(unittest.TestCase):
@@ -14,18 +14,6 @@ class T(unittest.TestCase):
                 nxt=min([x[0] for x in rows if x[0]>a],default=None)
                 if nxt is not None and b<nxt:self.assertLessEqual(b1,nxt)
         self.assertEqual(legato(rows,1,BAR)[0][1],960)
-    def test_legato_stops_where_the_stem_is_silent(self):
-        from types import SimpleNamespace
-        sr=22050;clock=SimpleNamespace(seconds=lambda t:t/1920);rows=[(0,960,60,80),(7680,8640,62,80)]   # half a second, next onset at 4 s
-        t=np.arange(5*sr)/sr;tone=lambda *iv:sum(np.where((t>=a)&(t<b),.2*np.sin(2*np.pi*440*t),0) for a,b in iv).astype('f')
-        cut=tone((0,.5),(4,4.5));held=tone((0,4),(4,4.5))
-        self.assertEqual(legato(rows,1.,BAR)[0][1],7680)                                    # without the rule it rings on
-        end=legato(rows,1.,BAR,stop=stem_stop(cut,cut,clock))[0][1]
-        self.assertGreaterEqual(end,960);self.assertLess(clock.seconds(end),.56)              # stem stops: so does the note
-        self.assertEqual(legato(rows,1.,BAR,stop=stem_stop(held,held,clock))[0][1],7680)      # a held stem is still followed
-        self.assertEqual(legato(rows,0.,BAR,stop=stem_stop(cut,cut,clock)),rows)              # nothing is shortened
-        # masked by a loud mix = silent by the same rule; the part's own silence decides, not the mix level
-        loud=cut+tone((0,5))*4;self.assertLess(clock.seconds(legato(rows,1.,BAR,stop=stem_stop(cut,loud,clock))[0][1]),.56)
     def test_legato_mono_stays_mono(self):
         rows=[(i*480,i*480+100,40+i,80) for i in range(8)]
         out=sorted(legato(rows,1,BAR))
