@@ -440,15 +440,17 @@ struct NavigateDispatcher: OperationTraceDispatching {
         cache: StateCache,
         traceID: TraceID?
     ) async -> (markers: [MarkerState]?, listExtras: [String: Any]) {
-        if let markers = await liveMarkers(router: router, cache: cache) { return (markers, [:]) }
+        if let markers = await liveMarkers(router: router, cache: cache).markers { return (markers, [:]) }
         let openResult = await withWriteBoundaryArmed(traceID) {
             await router.route(operation: "nav.open_marker_list")
         }
         guard openResult.isSuccess else { return (nil, ["marker_list_open_response": openResult.message]) }
         let openedByThisRequest = honestContractExtras(from: openResult.message)["already_open"] as? Bool == false
-        let markers = await liveMarkers(router: router, cache: cache)
-        guard openedByThisRequest else { return (markers, [:]) }
-        return (markers, await releaseMarkerList(router: router, traceID: traceID))
+        let read = await liveMarkers(router: router, cache: cache)
+        var extras: [String: Any] = read.failure.map { ["marker_read_response": $0] } ?? [:]
+        guard openedByThisRequest else { return (read.markers, extras) }
+        extras.merge(await releaseMarkerList(router: router, traceID: traceID)) { _, released in released }
+        return (read.markers, extras)
     }
 
     /// Closes the Marker List this request opened and reports how that went.
@@ -480,7 +482,7 @@ struct NavigateDispatcher: OperationTraceDispatching {
         cache: StateCache,
         traceID: TraceID?
     ) async -> CallTool.Result {
-        let beforeMarkers = await liveMarkers(router: router, cache: cache)
+        let beforeMarkers = await liveMarkers(router: router, cache: cache).markers
         var routeParams: [String: String] = [:]
         if let requestedName {
             routeParams["name"] = requestedName
@@ -504,10 +506,12 @@ struct NavigateDispatcher: OperationTraceDispatching {
                 isError: true
             )
         }
-        guard let afterMarkers = await liveMarkers(router: router, cache: cache) else {
+        let afterRead = await liveMarkers(router: router, cache: cache)
+        guard let afterMarkers = afterRead.markers else {
             return toolTextResult(
                 HonestContract.addExtras(
-                    ["verification_source": "logic://markers"],
+                    ["verification_source": "logic://markers",
+                     "marker_read_response": afterRead.failure as Any? ?? NSNull()],
                     into: routeResult.message
                 ),
                 isError: true
@@ -561,14 +565,14 @@ struct NavigateDispatcher: OperationTraceDispatching {
     private static func liveMarkers(
         router: ChannelRouter,
         cache: StateCache
-    ) async -> [MarkerState]? {
+    ) async -> (markers: [MarkerState]?, failure: String?) {
         let readback = await router.route(operation: "nav.get_markers")
         guard readback.isSuccess,
               let markers = decodeJSONValue([MarkerState].self, from: readback.message) else {
-            return nil
+            return (nil, readback.message)
         }
         await cache.updateMarkers(markers)
-        return markers
+        return (markers, nil)
     }
 
     private static func createdMarker(

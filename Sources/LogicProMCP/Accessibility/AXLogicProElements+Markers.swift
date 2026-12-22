@@ -242,11 +242,63 @@ extension AXLogicProElements {
         _ window: AXUIElement,
         runtime: AXHelpers.Runtime
     ) -> Result<MarkerListInventory, AXHelpers.AXStatusError> {
-        switch markerListInventoryFromListWindowWithReadFailure(window, runtime: runtime) {
+        switch settledMarkerListInventory(from: window, runtime: runtime) {
         case .success(let inventory):
             return .success(inventory)
         case .failure(let failure):
             return .failure(failure.status)
+        }
+    }
+
+    /// How often, and how many times, a Marker List read that did not complete is repeated.
+    static let markerListReadAttempts = 10
+    static let markerListReadIntervalMicros: UInt32 = 50_000
+
+    /// The rows of an open Marker List, re-read while Logic is still building the table.
+    ///
+    /// The table can be readable at one instant and not at the next: measured 2026-12-22 on Logic
+    /// 13.0, a read right after a completed one failed in 1 of 8 openings. Each attempt starts from
+    /// the window again and stands or falls whole, so nothing is pieced together from two readings.
+    /// A read changes nothing in Logic, so repeating it is safe; when the attempts run out the last
+    /// failure is returned with the element it came from.
+    static func settledMarkerListInventory(
+        from window: AXUIElement,
+        runtime: AXHelpers.Runtime
+    ) -> Result<MarkerListInventory, MarkerListReadFailure> {
+        var attempt = 1
+        while true {
+            switch markerListInventoryFromListWindowWithReadFailure(window, runtime: runtime) {
+            case .success(let inventory):
+                return .success(inventory)
+            case .failure(let failure):
+                Log.info("marker_list_read attempt=\(attempt) site=\(failure.site.rawValue) "
+                    + "status=\(failure.status.diagnosticLabel) origin=\(failure.origin)", subsystem: "ax")
+                guard attempt < markerListReadAttempts else { return .failure(failure) }
+                attempt += 1
+                usleep(markerListReadIntervalMicros)
+            }
+        }
+    }
+
+    /// The Marker List bound to the project in front. A list that is on screen but not bound yet
+    /// (its project or the main window did not read at that instant) is looked for again, within the
+    /// same bound; with no list on screen the answer is immediate.
+    static func settledMarkerListWindow(runtime: Runtime = .production) -> AXUIElement? {
+        for attempt in 1...markerListReadAttempts {
+            if let window = findMarkerListWindow(runtime: runtime) { return window }
+            guard attempt < markerListReadAttempts, markerListIsOnScreen(runtime: runtime) else { return nil }
+            Log.info("marker_list_read attempt=\(attempt) site=window_binding", subsystem: "ax")
+            usleep(markerListReadIntervalMicros)
+        }
+        return nil
+    }
+
+    private static func markerListIsOnScreen(runtime: Runtime) -> Bool {
+        guard let app = appRoot(runtime: runtime) else { return false }
+        let windows: [AXUIElement] = AXHelpers.getAttribute(app, kAXWindowsAttribute, runtime: runtime.ax) ?? []
+        return windows.contains { window in
+            guard let title = AXHelpers.getTitle(window, runtime: runtime.ax) else { return false }
+            return AXLocalePolicy.markerListWindowSuffixes.contains { title.hasSuffix($0) }
         }
     }
 
