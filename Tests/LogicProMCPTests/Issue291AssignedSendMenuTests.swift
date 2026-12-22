@@ -99,6 +99,14 @@ struct Issue291AssignedSendMenuTests {
         var knobReadsAtPress: Int?
         var releaseGate: (() -> Void)?
         var fault: String?
+        /// The most stack in use at any AX read of this probe, and that thread's stack size.
+        var deepestStack = (used: 0, size: 0)
+        private func noteStack() {
+            var here: UInt8 = 0
+            let address = withUnsafePointer(to: &here) { UInt(bitPattern: $0) }
+            let used = Int(UInt(bitPattern: pthread_get_stackaddr_np(pthread_self())) - address)
+            if used > deepestStack.used { deepestStack = (used, pthread_get_stacksize_np(pthread_self())) }
+        }
         init(_ p: Prepared, withBus: Bool = false) {
             self.p = p
             let b = p.f.b
@@ -184,6 +192,7 @@ struct Issue291AssignedSendMenuTests {
             let f = p.f, base = f.logic
             let ax = f.b.makeAXRuntime(appElement:f.app,
                 attributeValueResultHandler: { [self] node, attribute in
+                    noteStack()
                     // Inside the final routing census: after the last menu read, the first read of the receiver's input.
                     if CFEqual(node, p.knob), attribute == kAXValueAttribute as String {
                         knobReads += 1
@@ -385,6 +394,16 @@ struct Issue291AssignedSendMenuTests {
         } else {
             #expect(result["after"] == nil)
         }
+    }
+    @Test("A send write leaves half of its thread's stack free, also in a debug build")
+    func sendWriteStackUse() async throws {
+        let probe = SendWriterProbe(try prepare())
+        let result = try #require(sharedJSONObject(await probe.write().message))
+        #expect(result["state"] as? String == "A", "\(result)")
+        #expect(probe.pressed == ["Output 3-4"])
+        // Logic's Mixer sits deeper than this fixture's, and an AX call needs stack of its own.
+        #expect(probe.deepestStack.used > 0)
+        #expect(probe.deepestStack.used * 2 <= probe.deepestStack.size, "\(probe.deepestStack)")
     }
     @Test("An already-matching checked send closes its popup without reapplying the destination",
           arguments: ["source_retired", "cancel_failed_ack"])
