@@ -1,0 +1,50 @@
+{
+  "schema": 3,
+  "id": "2026-12-22-goto-dialog-close-read-race",
+  "date": "2026-12-22",
+  "subject": "What the Go To Position dialog's state reads answer while it closes after Return",
+  "question": "After Return, can a read of the closing Go To Position dialog answer something other than OPEN or CLOSED although the dialog closes by itself?",
+  "verdict": "works",
+  "issues": [],
+  "surface": "system.accessibility",
+  "host": {
+    "app": "Logic Pro",
+    "version": "13.0",
+    "build": "7801",
+    "locale": "ko-KR",
+    "os": "macOS 26.3 (25D125)"
+  },
+  "reverify": {
+    "kind": "manual",
+    "command": "Take the osascript source the server spawns for goto_position, replace only the wait after Return with a loop that appends each goToPositionDialogState answer without a delay until CLOSED, and run it 150 times on an open project.",
+    "expected": "Every run ends CLOSED with no key or click after Return; some runs answer UNREADABLE first.",
+    "cost": "About 3 minutes inside the Aqua tmux through logic-run.sh; the project copy is closed without saving."
+  },
+  "depends": [
+    "Sources/LogicProMCP/Channels/AccessibilityChannel+Transport.swift:AccessibilityChannel.postReturnCloseWaitAppleScript"
+  ],
+  "evidence": [
+    "evidence/2026-12-22-goto-dialog-close-read-race.trace.json"
+  ],
+  "method": "The script was read from the process table while the v3.22.1 release candidate binary ran goto_position; only its wait after Return was replaced. Position text varied per run. Nothing was sent after Return.",
+  "observations": [
+    {
+      "what": "150 runs, states from the first read after Return to CLOSED",
+      "result": "148 CLOSED on the first read; 2 UNREADABLE then CLOSED"
+    },
+    {
+      "what": "the wait as it was, applied to the same reads",
+      "result": "stops at UNREADABLE and refuses 2 of 150 although the dialog closed by itself"
+    }
+  ],
+  "conclusion": "The state handler proves the window exists and then reads its name, subrole and AXModal; a dialog that closes in between fails a read. UNREADABLE there says nothing about how the close ends, so the wait must keep reading until CLOSED or its bound.",
+  "limits": [
+    "The replaced wait reads without the production 0.05 s delay, so its rate of UNREADABLE is not the production rate.",
+    "The failed release check of #1974 kept no state trace, so this record shows the mechanism, not that run's branch.",
+    "One Logic 13.0 build 7801 host, ko-KR."
+  ],
+  "supersedes": null,
+  "canon_not_applicable": {
+    "reason": "This record measures AX read states of a closing dialog. It adds no Apple label vocabulary and claims no string-corpus value."
+  }
+}
