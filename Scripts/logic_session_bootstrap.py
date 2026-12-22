@@ -1602,6 +1602,12 @@ def bootstrap_fresh_logic_session(
                     {"saving": "no", "confirmed": True},
                     10.0,
                 )
+                # The server closes only a project it was told to; name the one it reports in front.
+                front = (_response_payload(response, tool_text) or {}).get("front_project") if _response_is_error(response) else None
+                if front:
+                    response = call_tool(
+                        "logic_project", "close", {"path": front, "saving": "no", "confirmed": True}, 60.0
+                    )
                 actions.append("logic_project.close:saving=no")
                 close_error = _response_is_error(response)
                 call_tool("logic_system", "refresh_cache", None, 5.0)

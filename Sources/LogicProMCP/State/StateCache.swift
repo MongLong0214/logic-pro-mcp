@@ -225,6 +225,9 @@ actor StateCache {
     private(set) var markersPollAttempted: Bool = false
     private(set) var markerPollFailure: MarkerPollFailure?
     private(set) var project = ProjectInfo()
+    /// The project this session last opened, or last returned to its caller. Never set by the poller,
+    /// which follows whatever project is in front.
+    private(set) var sessionProject: String?
     private(set) var mcuConnection = MCUConnectionState()
     private(set) var mcuDisplay = MCUDisplayState()
     /// How many times the LCD UPPER row has been written since this cache was made (#862).
@@ -561,6 +564,8 @@ actor StateCache {
     func updateBlockingDialogButtons(_ buttons: [String]?) {
         blockingDialogButtons = buttons
     }
+
+    func setSessionProject(_ path: String?) { sessionProject = path }
 
     func clearProjectState() {
         project = ProjectInfo()

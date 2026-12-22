@@ -1,0 +1,83 @@
+{
+  "schema": 3,
+  "id": "2026-12-23-project-commands-by-path",
+  "date": "2026-12-23",
+  "subject": "Which project Logic saves or closes when the command names a document by path, and what closing does to a new project",
+  "question": "Do save and close addressed to the document with a given path act on that project whichever one is in front, and when does closing delete a project's file?",
+  "verdict": "works",
+  "issues": [],
+  "surface": "system.accessibility",
+  "host": {
+    "app": "Logic Pro",
+    "version": "13.0",
+    "build": "7801",
+    "locale": "ko-KR",
+    "os": "macOS 26.3 (25D125)"
+  },
+  "reverify": {
+    "kind": "manual",
+    "command": "Open two copies of a project with the same file name, change both and leave the second in front. Send Logic: save (first document whose path is \"<first>\"), then close the same document saving no. Then create a new project, change it, and close it by its path saving yes.",
+    "expected": "Only the first copy is saved and closed. The file of the new project no longer exists.",
+    "cost": "About 2 minutes on scratch copies."
+  },
+  "depends": [
+    "Sources/LogicProMCP/Channels/AccessibilityChannel+ProjectLifecycle.swift:AccessibilityChannel.readOpenProjects",
+    "Sources/LogicProMCP/Channels/AccessibilityChannel+ProjectLifecycle.swift:AccessibilityChannel.ProjectCommandEnvironment"
+  ],
+  "evidence": [
+    "evidence/2026-12-23-project-commands-by-path.trace.json"
+  ],
+  "method": "AppleScript sent with osascript; the open projects, their edited marks and dialogs read through Accessibility after each command, and the ProjectData digest read from disk. Quit was sent with NSRunningApplication.terminate.",
+  "observations": [
+    {
+      "what": "save and close by path of a project behind another one with the same file name",
+      "result": "only the named project was written or closed; the one in front kept its changes and stayed in front"
+    },
+    {
+      "what": "a path in composed and decomposed Unicode form, with quotes and a backslash",
+      "result": "both forms found the project"
+    },
+    {
+      "what": "a path that is not open",
+      "result": "error -1719, nothing changed"
+    },
+    {
+      "what": "save while a save prompt is up",
+      "result": "the answer timed out (-1712), and the file had been written"
+    },
+    {
+      "what": "close by path of a project with two windows",
+      "result": "both windows gone"
+    },
+    {
+      "what": "close of a new project never saved under a name, saving yes, or after a save in place",
+      "result": "the file was deleted, without a prompt"
+    },
+    {
+      "what": "HasProjectFolder in ProjectInformation.plist",
+      "result": "absent in a new project, also after a save in place; present after Save As. Also absent in a project of Logic 12.3, which stayed on disk when closed"
+    },
+    {
+      "what": "creation date of the project file",
+      "result": "unchanged by a save; for a new project later than the start of Logic"
+    },
+    {
+      "what": "quit request with one unchanged and one changed project open",
+      "result": "the unchanged one was closed, then Logic asked about the changed one and kept running"
+    },
+    {
+      "what": "quit request with a new, unchanged project open",
+      "result": "Logic quit and the file was deleted"
+    }
+  ],
+  "conclusion": "A command that names the document by its path needs no front window and no menu. A late answer does not mean the command was not carried out. A new project has a path and a file, but only Save As makes the file stay.",
+  "limits": [
+    "Logic publishes no state that says a project was never saved under a name. The two file facts are used together instead.",
+    "A new project that Logic restores after a crash was not measured.",
+    "One Logic 13.0 build 7801 host, ko-KR."
+  ],
+  "supersedes": null,
+  "canon_not_applicable": {
+    "reason": "This record measures what Logic does with commands and files. It adds no Apple label vocabulary and claims no string-corpus value."
+  }
+}

@@ -919,6 +919,7 @@ extension AccessibilityChannel {
                     "selection": selection,
                     "phase": "created_project_window_observed",
                     "window_title": AXHelpers.getTitle(current, runtime: runtime.ax) ?? "",
+                    "document_path": projectPath(of: current, runtime: runtime) as Any? ?? NSNull(),
                     "mandatory_track_created": createdTrack,
                     "observation_elapsed_ms": (attempt + 1) * Int(observationDelayNanoseconds / 1_000_000),
                     "write_attempted": true,

@@ -201,8 +201,9 @@ struct OperationCatalogTests {
         .editDuplicate: ["scope"],
         .projectOpen: ["confirmed", "path"],
         .projectSaveAs: ["confirmed", "path"],
-        .projectClose: ["confirmed", "saving"],
-        .projectQuit: ["confirmed"],
+        .projectSave: ["path", "project_ref"],
+        .projectClose: ["confirmed", "path", "project_ref", "saving"],
+        .projectQuit: ["confirmed", "saving"],
         .projectExportPlan: [
             "artifact", "artifacts", "collision_policy", "kind", "naming_policy",
             "outputRoot", "output_root", "path", "project", "projects",

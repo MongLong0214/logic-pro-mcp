@@ -667,6 +667,7 @@ extension ResourceHandlers {
         if (info.filePath ?? "").isEmpty, let bp = metadata?.bundlePath {
             info.filePath = bp.path
         }
+        if let path = info.filePath, !path.isEmpty { await cache.setSessionProject(path) }
         // The remaining file fields only replace struct defaults when the
         // project cache has not produced a live record.
         if !cacheFresh, metadata != nil {

@@ -111,12 +111,12 @@ private func makeCGEventRuntime(
     let recorder = CGEventRecorder()
     let channel = CGEventChannel(runtime: makeCGEventRuntime(recorder: recorder))
 
-    let result = await channel.execute(operation: "project.save", params: [:])
+    let result = await channel.execute(operation: "edit.undo", params: [:])
     #expect(result.isSuccess)
 
     let events = recorder.snapshot()
     #expect(events.count == 1)
-    #expect(events[0].keyCode == 1)
+    #expect(events[0].keyCode == 6)
     #expect(events[0].flags == .maskCommand)
     #expect(events[0].pid == 42)
     #expect(result.message.contains("\"sent\":true"))
@@ -127,7 +127,7 @@ private func makeCGEventRuntime(
     recorder.failAtEventIndex = 0
     let channel = CGEventChannel(runtime: makeCGEventRuntime(recorder: recorder))
 
-    let result = await channel.execute(operation: "project.save", params: [:])
+    let result = await channel.execute(operation: "edit.undo", params: [:])
     #expect(!result.isSuccess)
     #expect(result.message.contains("Failed to post CGEvent"))
 }

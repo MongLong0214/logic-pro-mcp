@@ -187,7 +187,9 @@ ev.check("570/the-bare-close-really-is-refused",
          # is here so the recovery wording is checked against behaviour, not against my memory of it.
          None)
 
-d.tool("logic_project", "close", {"confirmed": True})
+# The server closes only a named project; take the name from its refusal.
+named = body_of(d.tool("logic_project", "close", {"path": "/nowhere/none.logicx", "confirmed": True})).get("front_project")
+d.tool("logic_project", "close", {"path": named, "saving": "no", "confirmed": True})
 time.sleep(5)
 after_close = window_count()
 created = body_of(d.tool("logic_project", "new", {}))

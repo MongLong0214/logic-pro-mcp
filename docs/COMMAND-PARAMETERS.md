@@ -118,7 +118,7 @@ Each command's accepted parameters and the registry's policy words for it. "Clos
 | `bounce` | `bit_depth`, `file_type`, `filename`, `output_dir`, `overwrite`, `range`, `sample_rate`, `timeout_seconds` | `output_dir`; `filename`; `file_type`; `bit_depth`; `sample_rate` | closed | mutating | none | none | readback_required | never_automatic | default_install |
 | `cleanup_apply` | `confirmed`: boolean, `name`, `names`, `new_name`, `stepId`, `step_id` | `step_id` or `stepId`; `confirmed` | closed | mutating | l1 | none | readback_required | never_automatic | default_install |
 | `cleanup_plan` | none | none | closed | read_only | none | none | none | never_automatic | default_install |
-| `close` | `confirmed`: boolean, `saving` | none | closed | mutating | l3 | none | none | never_automatic | default_install |
+| `close` | `confirmed`: boolean, `path`: scalar, `project_ref`, `saving`: string | none | closed | mutating | l3 | none | readback_required | never_automatic | default_install |
 | `export_plan` | `artifact`, `artifacts`, `collision_policy`, `kind`, `naming_policy`, `outputRoot`, `output_root`, `path`, `project`, `projects` | `projects` or `project` or `path`; `output_root` or `outputRoot` | closed | read_only | none | none | none | never_automatic | default_install |
 | `export_resume` | `artifact`, `artifacts`, `collision_policy`, `confirmed`: boolean, `kind`, `naming_policy`, `outputRoot`, `output_root`, `path`, `project`, `projects` | `projects` or `project` or `path`; `output_root` or `outputRoot` | closed | mutating | l2 | none | readback_required | never_automatic | default_install |
 | `export_run` | `artifact`, `artifacts`, `collision_policy`, `confirmed`: boolean, `kind`, `naming_policy`, `outputRoot`, `output_root`, `path`, `project`, `projects` | `projects` or `project` or `path`; `output_root` or `outputRoot` | closed | mutating | l2 | none | readback_required | never_automatic | default_install |
@@ -132,8 +132,8 @@ Each command's accepted parameters and the registry's policy words for it. "Clos
 | `open` | `confirmed`: boolean, `path`: scalar | `path` | closed | mutating | l2 | none | readback_required | never_automatic | default_install |
 | `organize_plan` | `overrides`, `snapshot_id`: string | `snapshot_id` | closed | read_only | none | none | none | never_automatic | default_install |
 | `plan_session_repair` | `allow_create_aux`, `allow_replace_send`, `allow_stack_membership_change`, `digest`, `names`, `on_ambiguity`, `plan_id`, `policy`, `snapshot_id` | `plan_id` or `snapshot_id` and `policy` | closed | read_only | none | none | none | never_automatic | default_install |
-| `quit` | `confirmed`: boolean | none | closed | mutating | l3 | none | readback_required | never_automatic | default_install |
-| `save` | none | none | closed | mutating | l1 | none | readback_required | never_automatic | default_install |
+| `quit` | `confirmed`: boolean, `saving`: string | none | closed | mutating | l3 | none | readback_required | never_automatic | default_install |
+| `save` | `path`: scalar, `project_ref` | none | closed | mutating | l1 | none | readback_required | never_automatic | default_install |
 | `save_as` | `confirmed`: boolean, `path`: scalar | `path` | closed | mutating | l2 | none | readback_required | never_automatic | default_install |
 
 ## `logic_system`

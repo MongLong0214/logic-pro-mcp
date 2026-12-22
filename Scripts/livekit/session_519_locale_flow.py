@@ -144,13 +144,20 @@ def state_of(body):
 # The flow. Each entry is (label, callable) and runs REGARDLESS of what came before.
 # ---------------------------------------------------------------------------
 
+def close_front_project():
+    """The server closes only a named project; take the name from its refusal."""
+    body = d.tool("logic_project", "close", {"confirmed": True, "saving": "no"}) or {}
+    front = body.get("front_project")
+    return d.tool("logic_project", "close", {"path": front, "confirmed": True, "saving": "no"}) if front else body
+
+
 def step_project_close():
     # `project.new` refuses unless Logic has no document open — with one open, a newly created
     # project's window cannot be told apart from the ones already on screen (#570). So the flow
     # establishes that precondition instead of driving `new` into a correct refusal and calling it
     # a product failure. The confirmation is required: the bare close answers
     # `confirmation_required`, which is itself L3 gating working.
-    return d.tool("logic_project", "close", {"confirmed": True})
+    return close_front_project()
 
 
 def step_project_new():
@@ -230,7 +237,7 @@ if not locale_ok:
 # its own leftovers: earlier runs of this very file grew the project past the arrange viewport, at
 # which point `record_sequence` cannot read back its own region (#576) and reports a failure that
 # says nothing about the code under test. The close is confirmed because the bare form is L3-gated.
-d.tool("logic_project", "close", {"confirmed": True})
+close_front_project()
 time.sleep(6)
 d.tool("logic_project", "new", {})
 time.sleep(8)

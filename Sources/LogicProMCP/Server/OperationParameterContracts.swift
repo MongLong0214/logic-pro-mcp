@@ -584,10 +584,12 @@ extension OperationRegistry {
                            ["value"], ["mode"], ["project_expected_path"]]),
 
             // logic_project
-            "project.quit": .init(params: ["confirmed": .enforced(.boolean, .bool(false))], required: []),
+            "project.save": .init(params: ["path": .enforced(.scalar, .string("/tmp/lpm-957.logicx")), "project_ref": projectRef], required: []),
+            "project.quit": .init(params: ["confirmed": .enforced(.boolean, .bool(false)), "saving": .enforced(.string, .string("no"))], required: []),
             "project.close": .init(params: [
                 "confirmed": .enforced(.boolean, .bool(false)),
-                "saving": .unconstrained("read as text with yes as the default"),
+                "path": .enforced(.scalar, .string("/tmp/lpm-957.logicx")), "project_ref": projectRef,
+                "saving": .enforced(.string, .string("no")),
             ], required: []),
             "project.open": .init(params: ["confirmed": .enforced(.boolean, .bool(false)), "path": .enforced(.scalar, .string("/tmp/lpm-957.logicx"))],
                                   required: [["path"]]),

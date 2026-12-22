@@ -72,8 +72,8 @@ private func seedCacheWithStaleProject(_ cache: StateCache) async {
 
 @Test func testProjectCloseClearsCacheOnSuccess() async {
     let router = ChannelRouter()
-    let appleScript = projectMockChannel(.appleScript)
-    await router.register(appleScript)
+    let accessibility = projectMockChannel(.accessibility)
+    await router.register(accessibility)
 
     let cache = StateCache()
     await seedCacheWithStaleProject(cache)

@@ -18,6 +18,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) 
 - `set_volume` and `set_pan` over MCU are checked against the track header's own fader and pan knob. They were checked against the Mixer strip at the same position, which could be another channel's.
 - `set_master_volume` is confirmed only by the master fader's own echo. The ninth track's fader shared its slot, so moving that track could confirm a master write, and a master move overwrote that track's reported volume.
 - `set_master_volume` can be confirmed on Logic 13. Logic answers with the position on its own fader grid, and the old comparison accepted only the exact bytes sent, so every write was reported unverified after 500 ms. A fader that lands a step or two short is moved again.
+- `logic_project save`, `close` and `quit` act on the project you mean, and only once. `save` and `close` take `path` or `project_ref`; without one, they mean the project this session last opened or read. The command goes to the document with that path, so a project behind another one is served and the one in front is left alone. If the project is not open, or the open projects cannot be read, nothing is sent and the answer lists the open ones. Before, they took whatever was in front, and a slow answer from Logic was followed by a second command that could close the next project.
+- A new project that was never saved under a name is no longer lost by `close { saving: "yes" }`: Logic deletes its file on closing even then. `save`, `close` and `quit` refuse it and point to `save_as`; `saving: "no"` discards it.
+- `close` with unsaved changes now needs an explicit `saving` of `yes` or `no`; the default used to be `yes`. `quit` refuses while any open project has unsaved changes, unless `saving` is given. `save`, `close` and `quit` read their result from Logic and report State A, or State B with `safe_to_retry: false` when it cannot be read.
 
 ---
 

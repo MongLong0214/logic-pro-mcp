@@ -1608,7 +1608,8 @@
       "2026-12-19-issue-1939-control-surface-menu-published-twice",
       "2026-12-19-issue-1939-sheet-scan-library-tables",
       "2026-12-21-postevent-denied-single-step-deadline",
-      "2026-12-22-goto-dialog-close-read-race"
+      "2026-12-22-goto-dialog-close-read-race",
+      "2026-12-23-project-commands-by-path"
     ],
     "records_from_a_superseded_build": [
       "2026-09-03-sort-settle-witness-accepts-prescroll-order",
@@ -2355,10 +2356,10 @@
       "reason": "#1906 OSC Connect alert button: rows derived from Logic.framework Localizable.strings `Connect` and confirmed in every locale; the alert itself is not yet observed live in each locale"
     },
     "manual_reverify": {
-      "date": "2026-12-22",
-      "reason": "The state trace needs a live Logic dialog closing after Return; no hosted runner has Logic.",
+      "date": "2026-12-23",
+      "reason": "Which open project a command reaches, and which file closing deletes, needs a live Logic; no hosted runner has Logic.",
       "members": [
-        "2026-12-22-goto-dialog-close-read-race"
+        "2026-12-23-project-commands-by-path"
       ]
     },
     "undocumented_variants": {
