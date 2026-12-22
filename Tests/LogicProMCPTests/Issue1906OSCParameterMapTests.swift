@@ -608,9 +608,7 @@ struct Issue1906OSCInventoryReferenceChainTests {
                                                            targetRegistry: registry, fileReader: .unavailable)
             let tracks = try #require(sharedJSONObject(sharedResourceText(resource))?["data"] as? [[String: Any]])
             let track = try #require(tracks.first { $0["id"] as? Int == 3 }?["track_ref"] as? String)
-            let project = Value.string(Issue1906OSCInventoryReferenceChainTests.path)
-            return [["target_ref": .string(own), "project_expected_path": project],
-                    ["target_ref": .string(track), "insert": .int(insert), "project_expected_path": project]]
+            return [["target_ref": .string(own)], ["target_ref": .string(track), "insert": .int(insert)]]
         }
     }
 
