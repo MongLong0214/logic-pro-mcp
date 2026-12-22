@@ -26,11 +26,13 @@ final class ProjectLogicModel: @unchecked Sendable {
     /// Logic's bounce panel, its progress window, or an open plug-in window.
     enum Window { case panel, progress, plugin }
     var window: Window? { didSet { showWindow() } }
+    /// A tooltip, which Logic lists among its windows.
+    var helpTag = false
     /// What does not read: the window list, what kind of window the dialog is, or the menu.
     enum Unread { case windows, dialogKind, menu }
     var unread: Unread?
-    /// Reads for which File > Bounce is still off without any dialog: Logic starts or ends an export.
-    var bounceOffReads = 0
+    /// Reads for which File > Open, or File > Bounce, is still off without any dialog: an export starts, or has just ended.
+    var openOffReads = 0, bounceOffReads = 0
     /// Runs once, when the product has read the window list for the first time.
     var afterFirstRead: ((ProjectLogicModel) -> Void)?
     private var written: [String: Date] = [:]
@@ -49,6 +51,12 @@ final class ProjectLogicModel: @unchecked Sendable {
             builder.setChildren(builder.element(parent), [builder.element(child)])
             if let title { builder.setAttribute(builder.element(child), kAXTitleAttribute as String, title) }
         }
+        builder.setChildren(builder.element(42), [builder.element(46), builder.element(43)])
+        builder.setAttribute(builder.element(300), kAXRoleAttribute as String, kAXWindowRole as String)
+        builder.setAttribute(builder.element(310), kAXRoleAttribute as String, "AXHelpTag")
+        builder.setAttribute(builder.element(46), kAXRoleAttribute as String, kAXMenuItemRole as String)
+        builder.setAttribute(builder.element(46), kAXTitleAttribute as String, "Open…")
+        builder.setAttribute(builder.element(46), kAXIdentifierAttribute as String, "openDocument:")
     }
 
     var open: [Int] { projects.indices.filter { !closed.contains(projects[$0].path) } }
@@ -135,6 +143,7 @@ final class ProjectLogicModel: @unchecked Sendable {
             defer { afterFirstRead?(self); afterFirstRead = nil }
             if !open.isEmpty { builder.setAttribute(app, kAXMainWindowAttribute as String, builder.element(100 + 10 * front)) }
             var windows = prompt || window != nil ? [builder.element(300)] : []
+            if helpTag { windows.append(builder.element(310)) }
             for index in open {
                 for window in 0..<projects[index].windows {
                     // Only the first window shows the edited mark.
@@ -147,10 +156,11 @@ final class ProjectLogicModel: @unchecked Sendable {
             return .success(windows as NSArray)
         }
         if unread == .dialogKind, CFEqual(element, builder.element(300)), attribute == kAXSubroleAttribute as String { return failed }
-        if CFEqual(element, builder.element(44)), attribute == kAXEnabledAttribute as String {
+        for (item, reads) in [(44, \ProjectLogicModel.bounceOffReads), (46, \.openOffReads)]
+        where CFEqual(element, builder.element(item)) && attribute == kAXEnabledAttribute as String {
             if unread == .menu { return failed }
-            defer { bounceOffReads = max(0, bounceOffReads - 1) }
-            return .success((window != .panel && window != .progress && bounceOffReads == 0 && !open.isEmpty) as NSNumber)
+            defer { self[keyPath: reads] = max(0, self[keyPath: reads] - 1) }
+            return .success((window != .panel && window != .progress && self[keyPath: reads] == 0) as NSNumber)
         }
         guard attribute == kAXDocumentAttribute as String else { return nil }
         for index in projects.indices {
@@ -312,16 +322,25 @@ struct ProjectLifecycleBindingTests {
           arguments: ["project.close", "project.save", "project.quit"])
     func exportWithoutDialog(operation: String) async throws {
         let running = ProjectLogicModel([.init(path: songA, unsaved: false)])
-        running.bounceOffReads = 10_000
+        running.openOffReads = 10_000
         let refused = await running.run(operation, path: songA, saving: "no")
         #expect(running.commands == 0 && running.quits == 0)
         #expect(refused["state"] as? String == "C")
         #expect(try #require(refused["hint"] as? String).contains("bounce"))
 
         let ending = ProjectLogicModel([.init(path: songA, unsaved: false)])
+        ending.openOffReads = 3
         ending.bounceOffReads = 5
         let done = await ending.run(operation, path: songA, saving: "no")
         #expect(done["state"] as? String == "A")
+    }
+
+    @Test("an empty project, where Logic keeps File > Bounce off, is served", arguments: ["project.close", "project.save", "project.quit"])
+    func emptyProject(operation: String) async {
+        let logic = ProjectLogicModel([.init(path: songA, unsaved: false)])
+        logic.bounceOffReads = 10_000
+        let result = await logic.run(operation, path: songA, saving: "no")
+        #expect(result["state"] as? String == "A")
     }
 
     @Test("while A bounces neither A nor B is closed; B keeps its unsaved changes, and A closes afterwards")
@@ -348,10 +367,11 @@ struct ProjectLifecycleBindingTests {
         #expect(result["state"] as? String == "B")
     }
 
-    @Test("an open plug-in window is not in the way", arguments: ["project.close", "project.save", "project.quit"])
+    @Test("an open plug-in window and a help tag are not in the way", arguments: ["project.close", "project.save", "project.quit"])
     func pluginWindow(operation: String) async {
         let logic = ProjectLogicModel([.init(path: songA, unsaved: false)])
         logic.window = .plugin
+        logic.helpTag = true
         let result = await logic.run(operation, path: songA, saving: "no")
         #expect(result["state"] as? String == "A")
     }

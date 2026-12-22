@@ -76,6 +76,11 @@ extension AccessibilityChannel {
             }
             guard let document else {
                 // A window that does not say what it is may be the dialog of a bounce that starts or ends.
+                guard case .success(let role?) = AXHelpers.getAttributeResult(
+                    window, kAXRoleAttribute as String, runtime: runtime.ax
+                ) as Result<String?, AXHelpers.AXStatusError> else { return nil }
+                // Logic lists an open help tag among its windows; it has a role of its own and no subrole.
+                guard role == kAXWindowRole as String else { continue }
                 guard case .success(.some) = AXHelpers.getAttributeResult(
                     window, kAXSubroleAttribute as String, runtime: runtime.ax
                 ) as Result<String?, AXHelpers.AXStatusError> else { return nil }
@@ -286,34 +291,40 @@ extension AccessibilityChannel {
         /// crashes Logic 13.0 and takes the unsaved changes of every open project with it. So this is asked
         /// right before each command. What cannot be read counts as running. Nothing is cancelled here.
         ///
-        /// The dialog alone does not tell: measured, a stem export ran 3.5 s before its dialog appeared and
-        /// 0.7 s after it had gone. Logic switches File > Bounce > Project or Section off for all of that
-        /// time, and leaves it on in the background and while playing. Without a project it is off too.
+        /// The dialog alone does not tell: measured, a stem export ran 3.5 s before its dialog appeared. Logic
+        /// switches File > Open off for that time, and leaves it on in the background, while playing and
+        /// in an empty project. File > Bounce comes back 0.7 s after the dialog has gone, so that is waited
+        /// for; it stays off in an empty project and therefore refuses nothing by itself.
         func refuseWhileBusy(_ open: OpenProjects) async -> ChannelResult? {
-            var unread = false
+            var openIsOn: Bool?
             for _ in 0..<20 where !Task.isCancelled {
                 let census = AXLogicProElements.dialogCensus(runtime: runtime)
                 guard !census.reason.isBlocked else {
                     return refuse(census.reason.namesAnActualDialog ? .unsupportedState : .readbackUnavailable,
                         census.info?.whatToDo ?? "Whether Logic has a dialog open could not be read (\(census.reason.rawValue)).", open)
                 }
-                let item = AXLogicProElements.menuItem(
+                openIsOn = readOpenProjects(runtime: runtime) == nil ? nil : isOn(AXLogicProElements.menuItem(
+                    identifier: "openDocument:", inMenuBar: AXLocalePolicy.fileMenuBar, runtime: runtime))
+                let bounceIsOn = isOn(AXLogicProElements.menuItem(
                     labelPath: [AXLocalePolicy.fileMenuBar, AXLocalePolicy.bounceMenuItem, AXLocalePolicy.projectOrSectionMenuItem],
-                    runtime: runtime)
-                var bounceIsOn: Bool?
-                if let item, case .success(let read) = AXHelpers.getAttributeResult(
-                    item, kAXEnabledAttribute as String, runtime: runtime.ax
-                ) as Result<Bool?, AXHelpers.AXStatusError> { bounceIsOn = read }
-                let now = readOpenProjects(runtime: runtime)
-                if let now, now.projects.isEmpty || bounceIsOn == true { return nil }
-                unread = now == nil || bounceIsOn == nil
+                    runtime: runtime))
+                if openIsOn == true, bounceIsOn == true { return nil }
                 await environment.pause()
             }
-            guard !unread else {
-                return refuse(.readbackUnavailable, "Whether Logic is bouncing or has a dialog open could not be read.", open)
-            }
-            return refuse(.unsupportedState, "Logic is busy with a bounce, an export or a dialog: it has switched File > Bounce off. "
+            switch openIsOn {
+            case true?: return nil
+            case false?: return refuse(.unsupportedState, "Logic is busy with a bounce, an export or a dialog: it has switched File > Open off. "
                 + "Wait until it has finished, or cancel it in Logic.", open)
+            case nil: return refuse(.readbackUnavailable, "Whether Logic is bouncing or has a dialog open could not be read.", open)
+            }
+        }
+
+        /// Nil when the menu item is not there or does not read.
+        private func isOn(_ item: AXUIElement?) -> Bool? {
+            guard let item, case .success(let read) = AXHelpers.getAttributeResult(
+                item, kAXEnabledAttribute as String, runtime: runtime.ax
+            ) as Result<Bool?, AXHelpers.AXStatusError> else { return nil }
+            return read
         }
 
         /// Sends the command, and refuses only on an answer that proves nothing was done. Any other answer,
