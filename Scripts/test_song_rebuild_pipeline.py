@@ -132,18 +132,37 @@ class Common(unittest.TestCase):
         loud = {'a': [dict(d0=5., mean=11.) for _ in range(nb)]}
         self.assertFalse(common.aggregate(base, loud, held, quiet, nb)['passes'])
 
-    def test_lag_is_fitted_on_the_baseline_and_fixed_for_candidates(self):
-        rng = np.random.default_rng(3); n = 4000
-        sig = rng.standard_normal(n * 6 + 2000); ref = [sig[1000 + j * n:1000 + (j + 1) * n] for j in range(6)]
-        bars = [dict(start=j * n, end=(j + 1) * n) for j in range(6)]
-        later = np.concatenate([np.zeros(1000 + 200), sig[1000:]])  # candidate 200 samples late
-        with mock.patch.object(common, 'cuts', lambda x, b: [x[1000 + j * n:1000 + (j + 1) * n] for j in range(6)]), \
-             mock.patch.object(common, 'bar', lambda x, y, b, m: dict(d0=float(np.mean((x - y) ** 2)), mean=0.)):
-            free, lag_free, _ = common.rows(ref, later, bars, [0, 2, 4], ref)
-            fixed, lag_fixed, gain = common.rows(ref, later, bars, [0, 2, 4], ref, lag=0)
-        self.assertNotEqual(lag_free, 0)  # refitting would hide the candidate's timing error
-        self.assertEqual(lag_fixed, 0); self.assertAlmostEqual(gain, 0., delta=.1)
-        self.assertGreater(fixed[1]['d0'], free[1]['d0'])
+    def score(self, stem, render):
+        """d0 of every bar of one render, all bars used for the level match. stem/render: six half-second bars at 22.05 kHz."""
+        n = 11025; bars = [dict(j=j) for j in range(6)]; clip = lambda x, b: [x[c['j'] * n:(c['j'] + 1) * n].astype('f') for c in b]
+        with mock.patch.object(common, 'cuts', clip), mock.patch.object(common, 'note_spans', lambda b: [(500, 9000)]):
+            return [r['d0'] for r in common.rows(clip(stem, bars), render, bars, list(range(6)), clip(stem, bars))[0]]
+
+    def tone(self, phase, late=0):
+        """A plucked 82 Hz part. phase: the partials start at another phase, as another sampler voice does; late: samples of delay."""
+        n = 11025; t = np.arange(n) / 22050; y = np.zeros(6 * n + 4000)
+        for b in range(6):
+            f = 82.4 * 2 ** ((0, 3, 5, 7, 0, 10)[b] / 12)
+            y[b * n:(b + 1) * n] += sum(.2 / k * np.exp(-t * (2 + k)) * np.sin(2 * np.pi * k * f * t + phase * k * 1.3) for k in range(1, 7))
+        return np.concatenate([np.zeros(late), y])[:6 * n]
+
+    def test_a_tonal_part_that_is_not_late_is_compared_as_it_is(self):
+        import dv11
+        stem, render = self.tone(0.), self.tone(1.); n = 11025; cut = lambda x: [x[j * n:(j + 1) * n].astype('f') for j in range(6)]
+        g = common.lufs(np.concatenate(cut(stem))) - common.lufs(np.concatenate(cut(render)))
+        as_is = [dv11.measure(a, b * 10 ** (g / 20), [(500, 9000)], a)['d0'] for a, b in zip(cut(stem), cut(render))]
+        np.testing.assert_allclose(self.score(stem, render), as_is, atol=1e-6)
+
+    def test_a_render_that_is_late_scores_worse_than_one_in_time(self):
+        for late in (221, 441, 882):  # 10, 20, 40 ms
+            for phase, by in ((0., .5), (1., .2)):
+                self.assertGreater(np.mean(self.score(self.tone(0.), self.tone(phase, late))), np.mean(self.score(self.tone(0.), self.tone(phase))) + by, (late, phase))
+
+    def test_nothing_in_scoring_or_fitting_moves_audio_in_time(self):
+        import ast
+        for f in ('common.py', 'dv11.py', 'golden.py', 'stage_fit.py', 'stage_notefit.py', 'stage_score.py'):
+            names = {n.id for n in ast.walk(ast.parse((PIPE / f).read_text())) if isinstance(n, ast.Name)}
+            self.assertFalse(names & {'shift', 'calibration', 'align', 'fit', 'lag', 'roll'}, f)
 
     def test_template_sustain_continues_a_looped_zone_past_the_template_hold(self):
         from notefit import templates as TT
@@ -218,16 +237,6 @@ class Stages(unittest.TestCase):
             run_stage('stage_score.py', [self.s.folder, self.s.song, run, self.out, self.out / 'plan-0.json'], self.s)
         self.assertEqual(seen, ['reference'] * 4)  # 2 parts x (stage_fit, stage_score)
         self.assertEqual(read(run / 'score.json')['D']['referenceBuild'], 'reference')
-
-    def test_stage_score_reuses_the_baseline_lag(self):
-        _, base = self.fit(); run = self.attempt()
-        base['bass']['lag'] = 7; (self.out / 'baseline.json').write_text(json.dumps(base))
-        got = {}; orig = common.rows
-        def spy(ref, full, bars, search, mix, lag=None):
-            out = orig(ref, full, bars, search, mix, lag=lag); got[len(got)] = (lag, out[1]); return out
-        with mock.patch.object(common, 'rows', spy):
-            run_stage('stage_score.py', [self.s.folder, self.s.song, run, self.out, self.out / 'plan-0.json'], self.s)
-        self.assertEqual(got[0], (7, 7))  # bass: the stored baseline lag, not a lag refitted on the attempt
 
     def level(self, failures):
         self.fit(); run = self.attempt(failures)

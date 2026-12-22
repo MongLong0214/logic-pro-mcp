@@ -82,7 +82,7 @@ passes, the final bounce has no mix failures, and every part's level is within �
 
 **D-v1.1** (`report.result.D.passes`), on the reopened bounce, per part and bar against the part's stem:
 
-- Each bar is cut on the score's bar lines, the render is aligned (lag and gain fitted on search bars only) and
+- Each bar is cut on the score's bar lines, the render is compared from the same start (only its level is matched, on search bars) and
   measured in 40 bands per frame (`dv11.py`).
 - Masking floor: per part, band and frame, floor = max(original mix band level − 40 dB, −80 dBFS). Stem and render
   cells are both raised to the floor, then the dB residual is taken. A cell the mix buries by more than 40 dB cannot

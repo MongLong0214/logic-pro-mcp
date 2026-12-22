@@ -4,6 +4,7 @@ import sys,json,math
 from pathlib import Path
 import numpy as np, soundfile as sf
 from common import *
+from dv11 import level_gain
 CEIL=-1.0  # Limiter only catches peaks (ceiling near 0 dBFS, Gain 0); levels come from the post-limiter Gain trim (stage_level).
 folder,song_dir,render,out=map(Path,sys.argv[1:5]);BASE=Path(sys.argv[5]) if len(sys.argv)>5 else render
 song,score,sj,nb,parts=load(folder,song_dir)
@@ -13,16 +14,16 @@ for r,p in parts.items():
     bars=bars_of(sj,REF[r],nb)   # reference (original) note spans, also when this build plays fitted notes
     ref=cuts(audio(p['stem']),bars);mix=cuts(MIX,bars);full=audio(render/(p['name']+'.wav'))
     search,held=panel(ref)
-    native,lag,_=rows(ref,full if BASE==render else audio(BASE/(p['name']+'.wav')),bars,search or list(range(nb)),mix)
-    base[r]=dict(search=search,held=held,rows=native,lag=lag,baselineRun=BASE.name)  # lag: reused for every candidate
+    native,_=rows(ref,full if BASE==render else audio(BASE/(p['name']+'.wav')),bars,search or list(range(nb)),mix)
+    base[r]=dict(search=search,held=held,rows=native,baselineRun=BASE.name)
     best=(None,0,0,0)
     if search:
         for g in SHELVES:
             y0=shelf(full,g)
             for rt,w in AMBIENCE:
                 y=ambience(y0,rt,w);raw=cuts(y,bars)
-                _,lag,gain=fit([ref[j] for j in search],[raw[j] for j in search])
-                e=float(np.mean([bar(ref[j],shift(raw[j],lag)*10**(gain/20),bars[j],mix[j])['mean'] for j in search]))
+                gain=level_gain([ref[j] for j in search],[raw[j] for j in search])
+                e=float(np.mean([bar(ref[j],raw[j]*10**(gain/20),bars[j],mix[j])['mean'] for j in search]))
                 if best[0] is None or e<best[0]:best=(e,g,rt,w)
     stem_peak=float(np.abs(sf.read(str(p['stem']))[0]).max())
     ceil=round(20*math.log10(max(stem_peak,1e-9))-2,1)

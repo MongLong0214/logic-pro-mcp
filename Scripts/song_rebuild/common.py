@@ -3,8 +3,8 @@ import json,math
 from pathlib import Path
 import numpy as np, soundfile as sf
 from scipy.signal import fftconvolve,lfilter
-from stock_trials import cuts,portion,fit,note_spans,audio
-from stock_distance import shift,lufs,calibration  # D is scored only by Analysis/maskcheck/dv11.py (owner rule 12-18); no inspect_bar path
+from stock_trials import cuts,portion,note_spans,audio
+from stock_distance import lufs  # D is scored only by Analysis/maskcheck/dv11.py (owner rule 12-18); no inspect_bar path
 from Scripts.score_rebuild import unattended,inventory,refine
 from Scripts.score_rebuild.storage import read_json
 
@@ -56,23 +56,16 @@ def bar(x,y,b,m):
     from dv11 import measure
     return measure(x,y,note_spans(b),m)
 
-def gain_at(xs,ys,lag):
-    """Level match at a fixed lag: the calibration() LUFS rule (0 when either side is silent)."""
-    lv=lufs(np.concatenate(xs)),lufs(np.concatenate([shift(y,lag) for y in ys]))
-    return lv[0]-lv[1] if min(lv)>-120 else 0.
-
-def rows(ref,full,bars,search,mix,lag=None):
-    """Bar rows of one render. lag=None: the baseline; lag (and gain) are fitted on its search bars. Otherwise a candidate:
-    the baseline's lag is reused and only the gain is fitted, at that lag."""
-    raw=cuts(full,bars);xs=[ref[j] for j in search];ys=[raw[j] for j in search]
-    if lag is None:lag,_=calibration(xs,ys)
-    gain=gain_at(xs,ys,lag)
+def rows(ref,full,bars,search,mix):
+    """Bar rows of one render against its stem, both from the same start; only the level is matched, on the search bars."""
+    from dv11 import level_gain
+    raw=cuts(full,bars);gain=level_gain([ref[j] for j in search],[raw[j] for j in search])
     out=[]
     for x,y,b,m in zip(ref,raw,bars,mix):
-        r=bar(x,shift(y,lag)*10**(gain/20),b,m)
+        y=y*10**(gain/20);r=bar(x,y,b,m)
         r['quiet']=bool(max(lufs(x),lufs(y))<-70)
         out.append(r)
-    return out,lag,gain
+    return out,gain
 
 def reference_build(folder):
     """The build whose original notes define the bar note spans: the build an as-is (note-fit) MIDI was fitted on

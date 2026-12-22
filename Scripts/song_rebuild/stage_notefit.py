@@ -9,36 +9,35 @@ Scoring = Analysis/maskcheck/dv11.measure with maskcheck.py's score() (reference
 import sys,json,math,subprocess
 from pathlib import Path
 import numpy as np, mido
-from common import panel,gain_at
-from stock_distance import calibration
+from common import panel
 from stock_distance import lufs
 from Scripts.score_rebuild import unattended
-from stock_trials import audio,cuts,note_spans,fit
-from stock_distance import shift,bands,power
+from stock_trials import audio,cuts,note_spans
+from stock_distance import bands,power
 from stock_meter import uncertainty
 from Scripts.score_rebuild.notes import UNPITCHED
 from Scripts.score_rebuild.dynamics import VELOCITY
 from notefit.core import *
-sys.path.insert(0,str(Path(__file__).resolve().parent));from dv11 import measure,stem_path
+sys.path.insert(0,str(Path(__file__).resolve().parent));from dv11 import measure,stem_path,level_gain
 SR_=22050
 CHECK=Path(__file__).resolve().parent/'norms/check_midi.py'
 FAMILY=dict(bass='bass',drums='drums',percussion='drums',guitar='guitar',keyboard='keys',synth='synth',woodwinds='lead',strings='strings',brass='lead',fx='synth')
 
 def objective(P,rows,rel,ref,mix,keep,search,win):
     raw=cuts(P.play(rows,rel,win),[P.bars[j] for j in search])
-    _,lag,g=fit(ref,raw)
-    return float(np.mean([cells(x,shift(y,lag)*10**(g/20),note_spans(P.bars[j]),m,k) for x,y,j,m,k in zip(ref,raw,search,mix,keep)])),lag,g
+    g=level_gain(ref,raw)
+    return float(np.mean([cells(x,y*10**(g/20),note_spans(P.bars[j]),m,k) for x,y,j,m,k in zip(ref,raw,search,mix,keep)])),g
 
 # Guitar and synth keep their written note lengths and velocities: four search bars did not carry either choice to the other bars.
 # Frozen 2026-12-22 as no harm on one held-out song, not as a gain; synth could not be tested there (#1749).
 AS_WRITTEN=frozenset({'guitar','synth'})
-def velocity_fit(P,rows,rel,ref,keep,search,lag,g):
+def velocity_fit(P,rows,rel,ref,keep,search,g):
     """Per-note KL-NNLS on search bars with fixed single-note templates. Returns {row index: fitted velocity (or 0 = delete)}."""
     B=[P.bars[j] for j in search];t0=[b['start'] for b in B];t1=[b['start']+b['frames']/SR_ for b in B]
     idx=[i for i,(a,b,k,v) in enumerate(rows) if any(P.clock.seconds(a)<e and P.clock.seconds(b)+rel+.5>s for s,e in zip(t0,t1))]
     if len(idx)<3:return {}
     def feat(x):
-        return np.concatenate([bands(power(shift(y,lag)*10**(g/20)),40)[kk] for y,kk in zip(cuts(x,B),keep)])
+        return np.concatenate([bands(power(y*10**(g/20)),40)[kk] for y,kk in zip(cuts(x,B),keep)])
     V=np.concatenate([bands(power(x),40)[kk] for x,kk in zip(ref,keep)])
     T=np.array([feat(P.play([rows[i]],rel,list(zip(t0,t1)))) for i in idx])
     alive=T.sum(1)>0;w=np.zeros(len(idx))
@@ -87,12 +86,12 @@ def write_mid(path,rows,lj,sj,iv=()):
         else:tr.append(mido.Message('note_on' if on else 'note_off',channel=ch,note=int(k),velocity=int(v) if on else 0,time=d))
     mf.save(path)
 
-def bar_rows(P,y,ref,mx,search,trust,lag):
-    """Rows of one render at the part's baseline lag (common.rows): only the gain is fitted per render."""
-    raw=cuts(y,P.bars);g=gain_at([ref[j] for j in trust],[raw[j] for j in trust],lag)
+def bar_rows(P,y,ref,mx,search,trust):
+    """Rows of one render as in common.rows: same start and clock as the stem, only the level is matched."""
+    raw=cuts(y,P.bars);g=level_gain([ref[j] for j in trust],[raw[j] for j in trust])
     out=[]
     for x,r,b,m in zip(ref,raw,P.bars,mx):
-        y=shift(r,lag)*10**(g/20);q=measure(x,y,note_spans(b),m);q['quiet']=bool(max(lufs(x),lufs(y))<-70);out.append(q)
+        y=r*10**(g/20);q=measure(x,y,note_spans(b),m);q['quiet']=bool(max(lufs(x),lufs(y))<-70);out.append(q)
     return out
 
 def stats(base,cand,held,nb):
@@ -181,16 +180,16 @@ def main():
             win=[(P.bars[j]['start']-.05,P.bars[j]['start']+P.bars[j]['frames']/SR_) for j in search]
             alphas=(0.,) if r in UNPITCHED or r in AS_WRITTEN else ALPHAS;modes=('none','onset','bar') if r=='keyboard' else ('none',);grid={}
             def ev_(rm,mode,rel):
-                e,lag,g=objective(P,sounding(rm,pedal(rm,mode,P.bar)),rel,sref,smx,keep,search,win);return e+prior(rows0,rm),e,lag,g
+                e,g=objective(P,sounding(rm,pedal(rm,mode,P.bar)),rel,sref,smx,keep,search,win);return e+prior(rows0,rm),e,g
             cap,ngaps=release_cap(stem_a,gaps_off(rows0,P.clock),[(a,b+.05) for a,b in win],SR_)
             rels=sorted({x for x in RELEASES if x<=cap} or {min(RELEASES)}) if TPL else sorted({x for x in RELEASES if x<cap}|{round(cap,3)})
             for mode in modes:
                 for al in alphas:
                     rows=legato(rows0,al,P.bar)
                     for rel in rels:grid[mode,al,rel]=ev_(rows,mode,rel)
-            (mode,al,rel),(e,e0,lag,g)=min(grid.items(),key=lambda kv:kv[1][0])
+            (mode,al,rel),(e,e0,g)=min(grid.items(),key=lambda kv:kv[1][0])
             rows=legato(rows0,al,P.bar)
-            fitted={} if r in AS_WRITTEN else velocity_fit(P,sounding(rows,pedal(rows,mode,P.bar)),rel,sref,keep,search,lag,g)
+            fitted={} if r in AS_WRITTEN else velocity_fit(P,sounding(rows,pedal(rows,mode,P.bar)),rel,sref,keep,search,g)
             cv=curve(rows,fitted) if fitted else (0.,0.)
             # re-choose the release AFTER the velocity snap (with and without the fitted velocities)
             final={}
@@ -217,12 +216,12 @@ def main():
         info.update(deleted=len(n0)-len(common_),added=0,onsetShifted=0,
                     velocityDelta=dict(mean=float(np.mean(dv)) if dv else 0.,absMean=float(np.mean(np.abs(dv))) if dv else 0.,changed=int(np.count_nonzero(dv))),
                     durationDelta16=dict(mean=float(np.mean(dl)) if dl else 0.,extended=int(np.count_nonzero(dl)),median_ratio=float(np.median([(n1[x][0]-x[0])/(n0[x][0]-x[0]) for x in common_])) if common_ else 1.))
-        # offline held eval as in common.rows: lag fitted once on the native render, gain per render at that lag
+        # offline held eval as in common.rows: level matched per render, no time shift
         trust=search or list(range(nb))
-        nat=audio(native/(p['name']+'.wav'));nraw=cuts(nat,P.bars);lag,_=calibration([ref[j] for j in trust],[nraw[j] for j in trust])
-        ev[r]=dict(held=held,native=bar_rows(P,nat,ref,mx,search,trust,lag),
-                   offline0=bar_rows(P,P.play(rows0),ref,mx,search,trust,lag),
-                   offline1=bar_rows(P,P.play(sounding(new,iv),rel),ref,mx,search,trust,lag))
+        nat=audio(native/(p['name']+'.wav'))
+        ev[r]=dict(held=held,native=bar_rows(P,nat,ref,mx,search,trust),
+                   offline0=bar_rows(P,P.play(rows0),ref,mx,search,trust),
+                   offline1=bar_rows(P,P.play(sounding(new,iv),rel),ref,mx,search,trust))
         if unchanged(rows0,new,iv,rel,RELEASES[0]):ev[r]['offline1']=ev[r]['native'];info['unchanged']=True  # live = native render
         if PLAN:
             from common import shelf
@@ -232,8 +231,8 @@ def main():
                 y=shelf(x,q['shelf'])*10**(q.get('eq',0.)/20)
                 if q.get('ceil') is not None:y=np.clip(y*10**((q['gain'] or 0.)/20),-10**(q['ceil']/20),10**(q['ceil']/20))
                 return y
-            ev[r]['pred0']=bar_rows(P,fx(P.play(rows0)),ref,mx,search,trust,lag);ev[r]['pred1']=bar_rows(P,fx(P.play(sounding(new,iv),rel)),ref,mx,search,trust,lag)
-        if FXRUN:ev[r]['fx']=bar_rows(P,audio(FXRUN/(p['name']+'.wav')),ref,mx,search,trust,lag)
+            ev[r]['pred0']=bar_rows(P,fx(P.play(rows0)),ref,mx,search,trust);ev[r]['pred1']=bar_rows(P,fx(P.play(sounding(new,iv),rel)),ref,mx,search,trust)
+        if FXRUN:ev[r]['fx']=bar_rows(P,audio(FXRUN/(p['name']+'.wav')),ref,mx,search,trust)
         info['templateMisses']=getattr(getattr(P,'bank',None),'miss',None);res[r]=info;print(r,json.dumps({k:v for k,v in info.items() if k not in('grid','A')}),'A rc',chk.returncode,flush=True)
         allrows[r]=dict(release=rel,rows=new,pedal=iv);(out/'notefit-rows.json').write_text(json.dumps(allrows))
     (out/'MIDI'/'unfitted.json').write_text(json.dumps([r for r,i in res.items() if 'skipped' in i]))  # run.py leaves these parts as they are

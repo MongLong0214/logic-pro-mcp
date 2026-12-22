@@ -15,7 +15,7 @@ for r,p in parts.items():
     x,sr=sf.read(str(run/(p['name']+'.wav')),always_2d=True)
     n=round(secs*sr);levels[r]=round(20*math.log10(max(math.sqrt(float(np.mean(np.square(x[:n],dtype=np.float64)))),1e-12)/p['stemRms']),3)
     bars=bars_of(sj,REF[r],nb);ref=cuts(audio(p['stem']),bars)
-    b=base[r];new[r],_,_=rows(ref,audio(run/(p['name']+'.wav')),bars,b['search'] or list(range(nb)),cuts(MIX,bars),lag=b['lag'])
+    b=base[r];new[r],_=rows(ref,audio(run/(p['name']+'.wav')),bars,b['search'] or list(range(nb)),cuts(MIX,bars))
 held={r:base[r]['held'] for r in parts};quiet={r:[x['quiet'] for x in base[r]['rows']] for r in parts}
 D=aggregate({r:base[r]['rows'] for r in parts},new,held,quiet,nb)
 D.update(label='Logic bounce',scorer=scorer_id(),referenceBuild=reference_build(folder).name,nativeRun=next(iter(base.values())).get('baselineRun') or Path(json.loads((folder/'audit.json').read_text())['host']['arrangement']).name,run=run.name,activeBars=D['active'])
