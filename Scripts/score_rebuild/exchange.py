@@ -718,16 +718,48 @@ def write_level(s, w, key, voice, element, previous, raw):
     return after
 
 
+def steady_level(s, w, key, voice, hold=0.4, limit=3.0, every=0.1):
+    """The strip's reading once value and label agree and nothing has changed for hold seconds; bounded."""
+    start, earlier, last, since = time.monotonic(), None, None, 0.
+    while True:
+        element, now = readings(s, w, key, voice)
+        clock = time.monotonic()
+        if now != last:
+            earlier, last, since = last, now, clock
+        db = level_label(now[1])
+        agrees = db is not None and ((now[0] - 173) * db > 0 or now[0] - 173 == db == 0)
+        if agrees and clock - since >= hold:
+            return element, now
+        ensure(clock - start < limit, "unsettled channel fader %s: previous %s now %s" % (key, earlier, now))
+        time.sleep(every)
+
+
+def walk_level(s, w, key, voice, previous, raw):
+    """Set the fader to raw. Logic moves a strip slider ONE step toward the value written, so write until it is there.
+    AXEnabled is not a precondition: the inspector slider can read disabled for minutes while writes take effect
+    (LB-5, measured 2026-12-22), so every step is judged by its own readback."""
+    while True:
+        element, now = steady_level(s, w, key, voice)
+        ensure(now == previous, "changed channel fader %s: previous %s now %s" % (key, previous, now))
+        if now[0] == raw:
+            return now
+        low, high = s.v(element, "MinValue"), s.v(element, "MaxValue")
+        ensure(low <= raw <= high, "fader range %s: %s not in %s..%s" % (key, raw, low, high))
+        write_level(s, w, key, voice, element, now, raw)
+        _, after = steady_level(s, w, key, voice)
+        ensure(min(now[0], raw) <= after[0] <= max(now[0], raw) and after[0] != now[0],
+               "fader did not move toward %s on %s: previous %s now %s" % (raw, key, now, after))
+        previous = after
+
+
 def match_level(s, w, key, voice, target):
     from .unattended import seek_level
     previous = (173., "0.0 dB")
 
     def move(raw):
         nonlocal previous
-        element, current = readings(s, w, key, voice)
-        ensure(current == previous and s.v(element, "Enabled")
-               and s.v(element, "MinValue") <= raw <= s.v(element, "MaxValue"), "changed channel fader")
-        previous = write_level(s, w, key, voice, element, previous, raw)
+        previous = walk_level(s, w, key, voice, previous, raw)
+        note("fader", key, raw, previous)
         return previous
 
     fader, _ = readings(s, w, key, voice)
