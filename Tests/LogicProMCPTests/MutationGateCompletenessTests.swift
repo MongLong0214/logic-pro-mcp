@@ -49,7 +49,7 @@ struct MutationGateCompletenessTests {
     /// the production MCP contract" State C — neither mutating nor a real query.
     private static let notExposedStubs: [String: Set<String>] = [
         "logic_tracks": ["set_color"],
-        "logic_mixer": ["set_send", "set_output", "set_input", "toggle_eq", "reset_strip", "bypass_plugin"],
+        "logic_mixer": ["set_send", "set_output", "set_input", "toggle_eq", "reset_strip", "bypass_plugin", "set_plugin_param"],
     ]
 
     /// Convenience aliases that share a `case "canonical", "alias":` label.
