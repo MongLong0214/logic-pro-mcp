@@ -232,6 +232,7 @@ def main():
         if FXRUN:ev[r]['fx']=bar_rows(P,audio(FXRUN/(p['name']+'.wav')),ref,mx,search,trust,lag)
         info['templateMisses']=getattr(getattr(P,'bank',None),'miss',None);res[r]=info;print(r,json.dumps({k:v for k,v in info.items() if k not in('grid','A')}),'A rc',chk.returncode,flush=True)
         allrows[r]=dict(release=rel,rows=new,pedal=iv);(out/'notefit-rows.json').write_text(json.dumps(allrows))
+    (out/'MIDI'/'unfitted.json').write_text(json.dumps([r for r,i in res.items() if 'skipped' in i]))  # run.py leaves these parts as they are
     held={r:v['held'] for r,v in ev.items()};nat={r:v['native'] for r,v in ev.items()}
     (out/'bars.json').write_text(json.dumps(ev))
     E=dict(native=stats(nat,nat,held,nb),offlineRevised_vs_offlineOriginal=stats({r:v['offline0'] for r,v in ev.items()},{r:v['offline1'] for r,v in ev.items()},held,nb),

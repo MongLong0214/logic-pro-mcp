@@ -489,6 +489,58 @@ class RunAlone(unittest.TestCase):
                 self.assertFalse(json.loads((out / 'report.json').read_text())['PASS'])
 
 
+class UnfittedParts(unittest.TestCase):
+    """A part the note fit skipped leaves the pipeline exactly as the original."""
+
+    def build(self, root, rows, wave=b'w', mapping=b'{}'):
+        (root / 'Score').mkdir(parents=True); (root / 'Mappings').mkdir()
+        lines = []
+        for r, x in rows.items():
+            (root / 'Instruments' / r).mkdir(parents=True); (root / 'Instruments' / r / 'a.wav').write_bytes(wave if r == 'flute' else b'b')
+            (root / 'Mappings' / (r + '.json')).write_bytes(mapping); lines.append(dict(role=r, name=r, rows=x, cc=[], muted=False))
+        (root / 'Score/performance.json').write_text(json.dumps(dict(score=dict(lines=lines))))
+        return root
+
+    def test_a_skipped_part_is_untouched_only_while_notes_and_program_are_the_original(self):
+        notes = dict(flute=[[0, 960, 60, 80]], bass=[[0, 960, 40, 80]])
+        with tempfile.TemporaryDirectory() as t:
+            t = Path(t); ref = self.build(t / 'ref', notes)
+            same = self.build(t / 'same', notes)
+            self.assertEqual(common.untouched_parts(same, ref, ['flute']), ['flute'])  # bass was not skipped by the fit
+            for name, x, k in (('onset', [2, 960, 60, 80], {}), ('length', [0, 958, 60, 80], {}), ('velocity', [0, 960, 60, 81], {}),
+                               ('sample', [0, 960, 60, 80], dict(wave=b'v')), ('mapping', [0, 960, 60, 80], dict(mapping=b'{"a":1}'))):
+                other = self.build(t / name, dict(notes, flute=[x]), **k)
+                self.assertEqual(common.untouched_parts(other, ref, ['flute']), [], name)
+
+    def test_the_plan_has_no_action_for_it_and_the_level_step_adds_none(self):
+        import stage_level
+        self.assertEqual({k: v for k, v in common.UNTOUCHED.items() if v}, dict(untouched=True))
+        self.assertNotIn('release', common.UNTOUCHED)
+        x = np.zeros((4410, 2)); x[100] = .3; X = dict(bass=x, flute=x * .1); lv = dict(bass=-1., flute=-.02)
+        fitted = dict(shelf=6, rt=0, wet=0, eq=0., ceil=-1., gain=0., post=0., release=.144)
+        old, _ = stage_level.step(dict(bass=fitted, flute=dict(fitted, shelf=0, ceil=None, gain=None, release=0.)), lv, X)
+        new, info = stage_level.step(dict(bass=fitted, flute=dict(common.UNTOUCHED)), lv, X)
+        self.assertEqual(new['flute'], common.UNTOUCHED)
+        self.assertEqual(json.dumps(new['bass']), json.dumps(old['bass']))
+        self.assertEqual(info['predictedLevels']['flute'], -.02)
+
+    def test_run_takes_the_action_out_of_the_plan(self):
+        notes = dict(flute=[[0, 960, 60, 80]], bass=[[0, 960, 40, 80]])
+        with tempfile.TemporaryDirectory() as t:
+            t = Path(t).resolve(); out = t / 'out'; ref = self.build(t / 'ref', notes); folder = self.build(out / 'Build/rev/id', notes)
+            (out / 'MIDI').mkdir(); (t / 'song/stems').mkdir(parents=True); (out / 'MIDI/banks-from').write_text(str(ref))
+            (out / 'MIDI/unfitted.json').write_text('["flute"]'); (out / 'MIDI/release.json').write_text('{"bass": 0.144, "flute": 0.0}')
+            (folder / 'audit.json').write_text(json.dumps(dict(failures=[], edits=[], host=dict(arrangement='Host/arrangement/1'))))
+            strip = dict(shelf=0, rt=0, wet=0, eq=0.0, ceil=-1.0, gain=0.0, post=0.0, searchError=None)
+            (out / 'plan-0.json').write_text(json.dumps(dict(bass=strip, flute=strip)))
+            after = dict(bass=dict(strip, release=.144), flute=common.UNTOUCHED); (out / 'plan-1.json').write_text(json.dumps(after))
+            (out / 'score-0.json').write_text(json.dumps(dict(run='1', AC=dict(passes=False, mixFailures=['mix_headroom'], levels={}, mixPeak=1.), D=dict(passes=True))))
+            r = subprocess.run([sys.executable, '-B', str(PIPE / 'run.py'), str(t / 'song'), str(out), str(out / 'MIDI')], cwd=t,
+                               env=dict(os.environ, LPM_COORD_DIR=str(t), LPM_HEAVY=''), capture_output=True, text=True)
+            self.assertEqual(r.returncode, 0, r.stderr[-600:])
+            self.assertEqual(json.loads((out / 'plan-0.json').read_text()), after)
+
+
 class LaneEnv(unittest.TestCase):
     def test_live_ops_carry_the_logic_run_label_check_owner_compares(self):
         import live_op

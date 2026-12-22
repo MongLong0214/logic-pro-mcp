@@ -114,6 +114,14 @@ def master_trim(m):
     """Level change Logic's Limiter applies below its ceiling: Output Level is a post-gain (LB-18: Gain 0 / Output -1 dB
     is a flat -1.00 dB), so the net is ceil+gain; the master runs Gain +1 to make that 0 dB."""
     return m['ceil']+m['gain']
+UNTOUCHED=dict(untouched=True,shelf=0,rt=0,wet=0,eq=0.0,ceil=None,gain=None,post=0.0)   # a plan entry with no effect on the part
+def untouched_parts(folder,reference,roles):
+    """The parts the note fit skipped (<midi>/unfitted.json) that still are the original: same notes (onsets, lengths, keys, velocities)
+    and byte-identical program as in the build the MIDI was fitted on. If either differs the part counts as fitted."""
+    def lines(b):return {l['role']:l for l in json.loads((b/'Score/performance.json').read_text())['score']['lines']}
+    def program(b,n):return {str(f.relative_to(b)):f.read_bytes() for f in [*sorted((b/'Instruments'/n).iterdir()),b/'Mappings'/(n+'.json')]}
+    a,c=lines(reference),lines(folder)
+    return [r for r in roles if r in a and r in c and a[r]['name']==c[r]['name'] and a[r]['rows']==c[r]['rows'] and a[r].get('cc')==c[r].get('cc') and program(reference,a[r]['name'])==program(folder,c[r]['name'])]
 def edit_gate(edits,names):
     """Edit-study failures; an active part without its study row was never judged, so it fails."""
     return [e['name'] for e in edits if e['failures']]+['missing:'+n for n in sorted(set(names)-{e['name'] for e in edits})]

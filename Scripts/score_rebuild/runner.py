@@ -260,11 +260,16 @@ def balance(song, score, root):
         # As-is notes were fitted on the source build's final programs. Re-levelling their layers changes the
         # instrument (#1749 fed5 drums: 12.2 -> 6.6 pt), so every program is the source program times ONE gain per
         # part, set to the stem level. A sum above full scale is the master bus's to catch, never the samples'.
+        unfitted = set(filter(None, os.environ.get("LPM_MIDI_UNFITTED", "").split(",")))
         frames = round(song.mix.seconds * voices.RATE)
         preview = np.zeros((size, 2), "f")
         for line in active:
             zones = instruments.load(*program_files(Path(src), line))[0]
             pcm = render.play(score.clock, line, zones)[0]
+            if line.role in unfitted:  # nothing was fitted on it: it keeps its own program, sample for sample
+                gains[line.name], banks[line.name] = 1., zones
+                preview += pcm
+                continue
             level = voices.rms(pcm[:frames])
             require(level > 0, "silent_program")
             # A 24-bit sample cannot pass full scale: the gain stops there and the fader pass makes up the rest.

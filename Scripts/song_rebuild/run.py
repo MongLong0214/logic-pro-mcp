@@ -15,6 +15,7 @@ if len(sys.argv)>3:  # as-is MIDI input (e.g. note-fit output): imported unchang
     env['LPM_MIDI_ASIS']='1'
     # The build whose banks the as-is notes were fitted on (<midi_dir>/banks-from, written by stage_notefit): render on those banks.
     if (out/'MIDI'/'banks-from').exists():env['LPM_MIDI_BANKS']=(out/'MIDI'/'banks-from').read_text().strip()
+    if (out/'MIDI'/'unfitted.json').exists():env['LPM_MIDI_UNFITTED']=','.join(json.loads((out/'MIDI'/'unfitted.json').read_text()))
 def sh(*a,check=True):
     print('$',' '.join(map(str,a)),flush=True);r=subprocess.run(list(map(str,a)),cwd=V,env=env)
     if check and r.returncode:raise SystemExit(f'stage failed {a[:3]} rc={r.returncode}')
@@ -40,6 +41,12 @@ if rel.exists():
         for r,v in json.loads(rel.read_text()).items():
             if r in p0:p0[r]['release']=float(v)
         (out/'plan-0.json').write_text(json.dumps(p0,indent=1))
+# A part the note fit skipped leaves the pipeline as the original: no action on it, whatever the steps above planned for it.
+if env.get('LPM_MIDI_UNFITTED') and env.get('LPM_MIDI_BANKS'):
+    from common import UNTOUCHED,untouched_parts
+    p0=json.loads((out/'plan-0.json').read_text());keep=untouched_parts(folder,Path(env['LPM_MIDI_BANKS']),env['LPM_MIDI_UNFITTED'].split(','))
+    print('unfitted parts left untouched:',keep,flush=True)
+    if any(p0[r]!=UNTOUCHED for r in keep if r in p0):(out/'plan-0.json').write_text(json.dumps({r:dict(UNTOUCHED) if r in keep else q for r,q in p0.items()},indent=1))
 # 3 live FX + automatic level/headroom convergence
 for i in range(8):
     plan=out/f'plan-{i}.json'

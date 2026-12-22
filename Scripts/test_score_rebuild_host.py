@@ -488,6 +488,12 @@ class SourceProgramGain(unittest.TestCase):
             for a,b in zip(zones,banks[l.name]):np.testing.assert_allclose(b.wave,a.wave*gains[l.name],atol=1e-6)
             self.assertAlmostEqual(voices.rms(sum(z.wave for z in banks[l.name])),song.parts[i].clip.rms,4)
         self.assertGreater(peak,1.)
+    def test_an_unfitted_part_keeps_its_own_program(self):
+        w=np.full((voices.RATE,2),.25,'f');z=[Zone(60,0,127,1,127,0,None,w)];l=[N(name=n,part=0,muted=False,compressed=False,role=n) for n in ('flute','bass')]
+        song=N(mix=N(seconds=1.),parts=[N(clip=N(rms=.2503))]);score=N(clock=N(starts=[0.,1.]),lines=l)
+        with mock.patch.dict(os.environ,LPM_MIDI_ASIS='1',LPM_MIDI_BANKS='/x',LPM_MIDI_UNFITTED='flute'),mock.patch.object(runner.instruments,'load',lambda *a:(z,None)),mock.patch.object(runner.render,'play',lambda c,l,z:(z[0].wave,None)):
+            _,banks,g=runner.balance(song,score,Path('/r'))
+        self.assertEqual(g['flute'],1.);self.assertIs(banks['flute'],z);self.assertNotEqual(g['bass'],1.)
     def test_gain_stops_at_sample_full_scale(self):
         w=np.zeros((voices.RATE,2),'f');w[::4000]=.9;z=[Zone(60,0,127,1,127,0,None,w)];l=N(name='A',part=0,muted=False,compressed=False,role='drums')
         song=N(mix=N(seconds=1.),parts=[N(clip=N(rms=.9))]);score=N(clock=N(starts=[0.,1.]),lines=[l])
