@@ -345,18 +345,20 @@ actor MCUChannel: Channel {
         _ fader: FaderEchoSource,
         target: Double,
         timeoutMs: Int,
-        tolerance: Double = 2.0 / 16383.0,
         requireFreshAfter: Date? = nil
     ) async -> Double? {
         let pollIntervalNs: UInt64 = 25_000_000
         let deadline = Date().addingTimeInterval(Double(timeoutMs) / 1000.0)
+        // Logic answers with where the fader landed on its own 0...233 grid, not with the bytes it
+        // was sent: 9010 came back as 8962 (measured on 13.0). Same raw step is the same volume.
+        let targetStep = AXValueExtractors.logicMixerFaderRawStep(target)
         while Date() < deadline {
             // v3.4.5-rc5: read volume + timestamp
             // in a single actor turn. Two separate awaits left a TOCTOU
             // window where a concurrent `updateFader` could pair an old
             // value with a new timestamp and false-positive State A.
             let snapshot = await faderEchoSnapshot(fader)
-            if let observed = snapshot.volume, abs(observed - target) <= tolerance {
+            if let observed = snapshot.volume, AXValueExtractors.logicMixerFaderRawStep(observed) == targetStep {
                 if let sendAt = requireFreshAfter {
                     if let writtenAt = snapshot.updatedAt, writtenAt > sendAt {
                         return observed
@@ -1012,14 +1014,27 @@ actor MCUChannel: Channel {
         // set_volume so a cached master value can't mascarade as a fresh
         // echo on a re-send with the same target.
         let sendAt = Date()
-        let bytes = MCUProtocol.encodeFader(track: 8, value: value)
-        await transport.send(bytes)
-        // The master fader echoes on channel 8 of the pitch-bend stream, per
-        // MCU spec, into a slot no track strip writes.
-        let observed = await pollFaderEcho(
-            .master, target: value, timeoutMs: timeoutMs,
-            requireFreshAfter: sendAt
-        )
+        let targetStep = AXValueExtractors.logicMixerFaderRawStep(value)
+        var observed: Double?
+        var sendValue = value
+        var corrections = 0
+        while true {
+            let sentAt = Date()
+            await transport.send(MCUProtocol.encodeFader(track: 8, value: sendValue))
+            // The master fader echoes on channel 8 of the pitch-bend stream, per
+            // MCU spec, into a slot no track strip writes.
+            guard let echo = await pollFaderEcho(
+                .master, target: value, timeoutMs: timeoutMs, requireFreshAfter: sentAt
+            ) else { break }
+            observed = echo
+            // As for a track fader (#1914), a landing a step or two short is moved again by the
+            // error Logic reported.
+            let stepError = targetStep - AXValueExtractors.logicMixerFaderRawStep(echo)
+            if stepError == 0 || abs(stepError) > Self.volumeGridCorrectionMaxSteps
+                || corrections == Self.volumeGridCorrectionBudget { break }
+            corrections += 1
+            sendValue = min(max(sendValue + (value - echo), 0.0), 1.0)
+        }
         // #142 — the master fader has NO AX track-header equivalent (per-track
         // set_volume/set_pan verify via findTrackHeaderVolumeFader, which the
         // master strip does not expose), so its MCU echo is the ONLY
@@ -1035,8 +1050,12 @@ actor MCUChannel: Channel {
             "readback_source": "mcu_echo",
         ]
         for (k, v) in await mcuConnectionExtras(snapshotNow: sendAt) { extras[k] = v }
-        if let observed, abs(observed - value) <= 2.0 / 16383.0 {
-            return .success(HonestContract.encodeStateA(extras: extras))
+        if corrections > 0 { extras["grid_corrections"] = corrections }
+        if let observed {
+            if AXValueExtractors.logicMixerFaderRawStep(observed) == targetStep {
+                return .success(HonestContract.encodeStateA(extras: extras))
+            }
+            return .success(HonestContract.encodeStateB(reason: .readbackMismatch, extras: extras))
         }
         extras["surface_limitation"] =
             "master fader has no AX track-header equivalent; MCU echo is the only readback and is non-deterministic"

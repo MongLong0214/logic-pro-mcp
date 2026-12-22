@@ -55,8 +55,14 @@ def osa(script):
 
 
 def sheet_count():
-    return osa('tell application "System Events" to tell process "Logic Pro" to '
-               'get count of every sheet of (first window whose name ends with "Tracks")')
+    """Sheets on the arrange window, whose title ends in the arrange view's name in Logic's language;
+    "" when no window carries any of those names, which is not an answer of zero."""
+    for name in E.label_set("arrangeWindowTitleSuffix", WT) or []:
+        found = osa('tell application "System Events" to tell process "Logic Pro" to '
+                    f'get count of every sheet of (first window whose name ends with "{name}")')
+        if found:
+            return found
+    return ""
 
 
 def tracks():

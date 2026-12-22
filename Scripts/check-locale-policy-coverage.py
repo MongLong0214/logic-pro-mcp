@@ -239,7 +239,7 @@ def role_filtered_predicate(code, match):
     if "controlSurfaceNewMenuButton" in match[0]:
         return re.search(r'AXHelpers\.getRole\(\$0,\s*runtime:\s*runtime\.ax\)\s*==\s*"AXMenuButton"\s*&&\s*$', prefix)
     if "markerListEditMenuButton" in match[0]:
-        return re.search(r'AXHelpers\.findAllDescendants\([^()]*\brole:\s*kAXButtonRole,'
+        return re.search(r'AXHelpers\.findAllDescendants\([^()]*\brole:\s*kAX(?:Button|CheckBox)Role,'
                          r'[^()]*\)\.first\s*\{\s*$', prefix)
     if "exportMenuItem" in match[0]:
         return (re.search(r'func exportMenuTitleMatches\([^()]*\)\s*->\s*Bool\s*\{\s*$', prefix)

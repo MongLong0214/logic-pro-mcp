@@ -438,14 +438,21 @@ def _first_ax_sheet(ax, window, max_depth=32):
         if role == "AXSheet":
             return candidate
 
-    stack = [(window, 0)]
+    stack = [(window, 0, None)]
     while stack:
-        current, depth = stack.pop()
+        current, depth, role = stack.pop()
         try:
             children = ax.elements(ax.attribute(current, "AXChildren", "AXChildren"), "AXChildren")
         except _ModalReadError as exc:
             # A confirmed no-children status is a completed leaf. Any other status leaves this
             # branch unreadable, but a later sibling can still positively identify a sheet.
+            #
+            # A table cell is such a leaf too. The Event List's and Marker List's cells answer
+            # -25200 to every AXChildren read (measured 2026-12-22 on Logic 13.0: AXTable > AXRow >
+            # AXCell, the only two failures among 509 nodes), so every snapshot taken with an event
+            # visible was cannot-tell. A sheet hangs off a window, never off a cell.
+            if role == "AXCell" and exc.status == AX_ERROR_FAILURE:
+                continue
             if not ax.definitive_absence(exc.status) and unreadable is None:
                 unreadable = exc
             continue
@@ -463,7 +470,7 @@ def _first_ax_sheet(ax, window, max_depth=32):
                 continue
             if role == "AXSheet":
                 return child
-            stack.append((child, depth + 1))
+            stack.append((child, depth + 1, role))
     if unreadable is not None:
         raise unreadable
     return None
@@ -626,6 +633,7 @@ def _same_modal_window(panel, window, panel_count, modal_count):
 # other failure stays cannot-tell on the first answer: a scan that failed for a reason other than
 # a timeout has no reason to succeed on a retry, and retrying it would only blur a real refusal.
 AX_ERROR_CANNOT_COMPLETE = -25204
+AX_ERROR_FAILURE = -25200
 _MODAL_RETRY_DELAY_SEC = 0.35
 
 

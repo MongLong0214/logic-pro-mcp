@@ -411,4 +411,24 @@ import Testing
         // Empties the shared ledger the open recorded into.
         if enabled { _ = await AccessibilityChannel.releaseMarkerList(runtime: runtime) }
     }
+
+    /// Logic 13's Marker List: the edit control is a checkbox named exactly `편집`, beside a menu button
+    /// of that name and the `마커 편집` text-area toggle.
+    @Test func theNameEditorIsOpenedByLogic13sCheckbox() throws {
+        let builder = FakeAXRuntimeBuilder()
+        let window = builder.element(1)
+        let controls: [(Int, String, String)] = [
+            (2, kAXMenuButtonRole as String, "편집"), (3, kAXCheckBoxRole as String, "마커 편집"),
+            (4, kAXButtonRole as String, "새로운 마커 생성"), (5, kAXCheckBoxRole as String, "편집"),
+        ]
+        for (id, role, description) in controls {
+            builder.setAttribute(builder.element(id), kAXRoleAttribute as String, role)
+            builder.setAttribute(builder.element(id), kAXDescriptionAttribute as String, description)
+        }
+        builder.setChildren(window, controls.map { builder.element($0.0) })
+
+        let found = try #require(AccessibilityChannel.markerEditControl(in: window, runtime: builder.makeAXRuntime()))
+
+        #expect(CFEqual(found, builder.element(5)))
+    }
 }

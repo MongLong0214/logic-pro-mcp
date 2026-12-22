@@ -228,6 +228,7 @@ try:
              "a name no live header carries is refused", f"{absent.get('state')} {absent.get('error')}", None)
 
     # markers to go to
+    markers_before = go({"name": f"{PREFIX} none"}).get("marker_count")
     for name, bar in BARS.items():
         d.tool("logic_navigate", "goto_bar", {"bar": bar})
         created.append((d.tool("logic_navigate", "create_marker", {"name": name}) or {}).get("state"))
@@ -309,8 +310,10 @@ finally:
             deleted = [(d.tool("logic_navigate", "delete_marker", {"index": i}) or {}).get("state")
                        for i in sorted(listed, reverse=True)]
             left = go({"name": PREFIX})
-            ev.restored("1983/markers-removed", left.get("error") == "element_not_found",
-                        f"deleted={deleted} then goto_marker says {left.get('error')}")
+            ev.restored("1983/markers-removed",
+                        left.get("error") == "element_not_found" and left.get("marker_count") == markers_before,
+                        f"deleted={deleted} then goto_marker says {left.get('error')}, markers "
+                        f"{markers_before} -> {left.get('marker_count')}")
     finally:
         d.close()
 

@@ -93,6 +93,46 @@ struct CachedStateProofTests {
         #expect(await cache.getMasterFaderEchoSnapshot().volume == 1.0)
     }
 
+    /// Sends each master write to `echo` and feeds its answer back as Logic's channel 8 echo.
+    private func setMaster(_ value: Double, echo: @escaping @Sendable (UInt16) -> UInt16) async throws -> (body: [String: Any], sends: Int) {
+        let transport = MockMCUTransport()
+        let channel = MCUChannel(transport: transport, cache: StateCache())
+        let echoes = Task.detached(priority: .high) {
+            while !Task.isCancelled {
+                if let last = await transport.sentBytes.last(where: { $0.count == 3 && $0[0] == 0xE8 }) {
+                    await channel.handleFeedback(.pitchBend(channel: 8, value: echo(UInt16(last[2]) << 7 | UInt16(last[1]))))
+                }
+                try? await Task.sleep(nanoseconds: 8_000_000)
+            }
+        }
+        defer { echoes.cancel() }
+        let result = await channel.execute(operation: "mixer.set_master_volume", params: ["volume": "\(value)"])
+        let sends = await transport.sentBytes.filter { $0.first == 0xE8 }.count
+        return (try #require(sharedJSONObject(result.message)), sends)
+    }
+
+    /// Two echoes Logic 13.0 sent on 2026-12-22, on v3.22.1 and on this branch alike.
+    @Test(arguments: [(0.7, 11447), (0.4, 6546)] as [(Double, UInt16)])
+    func logicsOwnGridEchoConfirmsTheMaster(value: Double, echo: UInt16) async throws {
+        let outcome = try await setMaster(value) { _ in echo }
+        #expect(outcome.body["state"] as? String == "A")
+        #expect(outcome.sends == 1)
+    }
+
+    @Test func aMasterThatLandsAStepShortIsMovedAgain() async throws {
+        // Two raw steps short, whatever is sent.
+        let outcome = try await setMaster(0.7) { $0 - 90 }
+        #expect(outcome.body["state"] as? String == "A")
+        #expect(outcome.sends > 1)
+    }
+
+    @Test func aMasterEchoFarFromTheRequestIsAMismatch() async throws {
+        let outcome = try await setMaster(0.7) { _ in 4000 }
+        #expect(outcome.body["state"] as? String == "B")
+        #expect(outcome.body["reason"] as? String == "readback_mismatch")
+        #expect(outcome.sends == 1)
+    }
+
     // MARK: - Tracks chosen by name
 
     private func cachedTracks() async -> StateCache {

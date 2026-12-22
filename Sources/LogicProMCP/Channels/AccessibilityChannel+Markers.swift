@@ -598,6 +598,14 @@ extension AccessibilityChannel {
                         ]
                     ))
                 }
+                // The window appears before its rows can be read, and a caller reading at once was
+                // told the list was unreadable (measured 2026-12-22, 1 open of 11).
+                for _ in 0..<20 {
+                    if case .success = AXLogicProElements.enumerateMarkersFromListWindow(
+                        binding.window, runtime: runtime.ax
+                    ) { break }
+                    usleep(50_000)
+                }
                 return .success(HonestContract.encodeStateA(extras: [
                     "operation": "nav.open_marker_list",
                     "already_open": false,
