@@ -436,7 +436,8 @@ import Testing
     /// settle. `neverFocuses` keeps the text area from ever taking the focus. `toggleAnswers` are AX's
     /// answers to the first presses of the text-area toggle; `true` beside one means it worked anyway.
     private func renameOnASlowEditor(
-        neverFocuses: Bool = false, toggleAnswers: [(status: AXError, worked: Bool)] = []
+        neverFocuses: Bool = false, toggleAnswers: [(status: AXError, worked: Bool)] = [],
+        toggleIsOnButUnreadFor unreadLooks: Int = 0
     ) async -> (result: AccessibilityChannel.MarkerRenameWriteResult, name: String?, presses: Int, togglePresses: Int) {
         final class Counts: @unchecked Sendable {
             let lock = NSLock()
@@ -452,12 +453,15 @@ import Testing
             builder.setAttribute(element, kAXRoleAttribute as String, role)
             builder.setAttribute(element, kAXDescriptionAttribute as String, description)
         }
-        builder.setAttribute(toggle, kAXValueAttribute as String, 0)
+        builder.setAttribute(toggle, kAXValueAttribute as String, unreadLooks > 0 ? 1 : 0)
         builder.setAttribute(edit, kAXValueAttribute as String, 0)
         builder.setChildren(window, [toggle, edit, editor])
         let late = FlakyRead(element: edit, attribute: kAXDescriptionAttribute as String, times: 4)
+        let unread = FlakyRead(element: toggle, attribute: kAXValueAttribute as String, times: unreadLooks)
         let runtime = builder.makeLogicRuntime(
-            attributeValueHandler: { late.fails($0, $1, counting: true) ? .some(nil) : nil },
+            attributeValueHandler: {
+                late.fails($0, $1, counting: true) || unread.fails($0, $1, counting: true) ? .some(nil) : nil
+            },
             setAttributeHandler: { element, attribute, value in
                 if CFEqual(element, editor), attribute == kAXFocusedAttribute as String {
                     let writes = counts.lock.withLock { () -> Int in counts.focusWrites += 1; return counts.focusWrites }
@@ -497,7 +501,14 @@ import Testing
         #expect(outcome.presses == 2, "one press opens the editor and one ends the editing")
     }
 
-    /// The control found was replaced before the press reached it, as on Logic 13.0.
+    /// A checkbox that is on must not be pressed because its value did not read for a moment.
+    @Test func aCheckboxWhoseValueDoesNotReadIsNotPressed() async {
+        let outcome = await renameOnASlowEditor(toggleIsOnButUnreadFor: 2)
+        #expect(outcome.result == .attempted)
+        #expect(outcome.togglePresses == 0)
+    }
+
+    /// The control found was replaced before the press reached it.
     @Test func aRefusedPressIsTriedAgainOnTheControlThatIsThereNow() async {
         let outcome = await renameOnASlowEditor(toggleAnswers: [(.invalidUIElement, false), (.failure, false)])
         #expect(outcome.result == .attempted)

@@ -34,23 +34,36 @@ extension AccessibilityChannel {
     ///
     /// A press is repeated only on a control that still reads the other way, so a press that worked
     /// although it was reported as refused is not undone. A replaced element was never pressed and is
-    /// looked up at once; after any other answer the state gets time to follow. A control that
-    /// reports no state (a plain button before Logic 13) is pressed once.
+    /// looked up at once; after any other answer the state gets time to follow.
+    ///
+    /// Only an AXButton (the control before Logic 13) has no state, and it is pressed once. A
+    /// checkbox whose value, or a control whose role, does not read is looked up again and never
+    /// pressed: this window answers -25200 and -25202 while it is rebuilt, and a press on a checkbox
+    /// that is already on would turn it off.
     private static func press(
         to wanted: Bool,
         stage: String,
         runtime: AXHelpers.Runtime,
         find: () -> AXUIElement?
     ) -> (control: AXUIElement?, failure: String?) {
-        var answer = "not_found"
+        var answer: String?
+        var unreached = "not_found"
         var looksBeforeNextPress = 0
         for look in 1...20 {
             if look > 1 { usleep(50_000) }
             guard let control = find() else { continue }
-            let state: NSNumber? = AXHelpers.getAttribute(control, kAXValueAttribute, runtime: runtime)
-            if let state, state.boolValue == wanted {
-                if look > 1 { Log.info("marker_name \(stage) looks=\(look) press=\(answer)", subsystem: "ax") }
-                return (control, nil)
+            let isButton = AXHelpers.getRole(control, runtime: runtime) == (kAXButtonRole as String)
+            let state: NSNumber? = isButton
+                ? nil : AXHelpers.getAttribute(control, kAXValueAttribute, runtime: runtime)
+            if !isButton {
+                guard let state else {
+                    unreached = "state_unread"
+                    continue
+                }
+                if state.boolValue == wanted {
+                    Log.info("marker_name step=\(stage) looks=\(look) press=\(answer ?? "none")", subsystem: "ax")
+                    return (control, nil)
+                }
             }
             if looksBeforeNextPress > 0 {
                 looksBeforeNextPress -= 1
@@ -58,18 +71,22 @@ extension AccessibilityChannel {
             }
             switch AXHelpers.performActionResult(control, kAXPressAction, runtime: runtime) {
             case .success:
-                if state == nil { return (control, nil) }
+                if isButton { return (control, nil) }
                 answer = "accepted"
                 looksBeforeNextPress = 8
             case .failure(.status(let status)) where status.raw == AXError.invalidUIElement.rawValue:
                 answer = status.diagnosticLabel
+                Log.info("marker_name step=\(stage) look=\(look) press_refused=\(status.diagnosticLabel)", subsystem: "ax")
             case .failure(let error):
-                if case .status(let status) = error { answer = status.diagnosticLabel } else { answer = "unavailable" }
-                if state == nil { return (nil, "\(stage)_press \(answer)") }
+                let label: String
+                if case .status(let status) = error { label = status.diagnosticLabel } else { label = "unavailable" }
+                answer = label
+                Log.info("marker_name step=\(stage) look=\(look) press_refused=\(label)", subsystem: "ax")
+                if isButton { return (nil, "\(stage)_press \(label)") }
                 looksBeforeNextPress = 4
             }
         }
-        return (nil, answer == "not_found" ? stage : "\(stage)_press \(answer)")
+        return (nil, answer.map { "\(stage)_press \($0)" } ?? "\(stage) \(unreached)")
     }
 
     static func renameSelectedMarker(
@@ -101,7 +118,9 @@ extension AccessibilityChannel {
         }
         if let failure = editing.failure { return .notAttempted(.axWriteFailed, stage: failure) }
 
+        var focusLooks = 0
         let focusedEditor = settled { () -> AXUIElement? in
+            focusLooks += 1
             guard let editor = AXHelpers.findAllDescendants(
                 of: window, role: kAXTextAreaRole, maxDepth: 8, runtime: runtime.ax
             ).first, AXHelpers.setAttribute(
@@ -110,6 +129,7 @@ extension AccessibilityChannel {
             let focused: NSNumber? = AXHelpers.getAttribute(editor, kAXFocusedAttribute, runtime: runtime.ax)
             return focused?.boolValue == true ? editor : nil
         }
+        Log.info("marker_name step=editor_focus looks=\(focusLooks) held=\(focusedEditor != nil)", subsystem: "ax")
         guard let editor = focusedEditor else { return .notAttempted(.axWriteFailed, stage: "editor_focus") }
 
         if AXHelpers.setAttribute(
