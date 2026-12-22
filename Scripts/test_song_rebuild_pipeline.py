@@ -455,6 +455,18 @@ class FxAttempt(unittest.TestCase):
         self.assertIn("folder/'Host/arrangement/*/fx.json'", (PIPE / 'run.py').read_text())
 
 
+class RepeatedPlan(unittest.TestCase):
+    def test_a_plan_that_did_not_change_is_not_bounced_again(self):
+        a = dict(bass=dict(post=-.1, ceil=-1.), _master=dict(ceil=-1., gain=1., predictedGR=dict(maxDb=3.3)))
+        b = json.loads(json.dumps(a)); b['_master']['predictedGR']['maxDb'] = 3.4
+        self.assertTrue(common.same_plan(a, b))
+        b['bass']['post'] = -.2
+        self.assertFalse(common.same_plan(a, b))
+        self.assertFalse(common.same_plan(a, dict(bass=a['bass'])))  # the master Limiter came or went
+        src = (PIPE / 'run.py').read_text()
+        self.assertLess(src.index("'stage_level.py'"), src.index('if same_plan('))
+
+
 class LaneEnv(unittest.TestCase):
     def test_live_ops_carry_the_logic_run_label_check_owner_compares(self):
         import live_op

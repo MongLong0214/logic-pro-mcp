@@ -79,7 +79,7 @@ def main():
     # Windows/documents/foreground are not checked here: logic-run.sh cleans leftovers when it acquires the lock (owner grant 12-18).
     # READ-ONLY: report leftovers, never move them (cleanup runs inside the lock, own attempts only: front.py lease).
     if folder is not None:
-        for kind in ('arrangement','edits'):
+        for kind in ('arrangement','balanced','edits'):
             h=folder/'Host'/kind
             bad=[n.name for n in h.iterdir() if not n.name.isdecimal()] if h.is_dir() else []
             if bad:fail('non-decimal entries in Host/'+kind+': '+' '.join(bad[:3]))
