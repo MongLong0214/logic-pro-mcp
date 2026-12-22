@@ -75,10 +75,17 @@ extension AccessibilityChannel {
                 return nil
             }
             guard let document else {
-                let subrole: String? = AXHelpers.getAttribute(window, kAXSubroleAttribute as String, runtime: runtime.ax)
-                if subrole == kAXDialogSubrole as String || subrole == kAXSystemDialogSubrole as String {
-                    found.dialogs.append(window)
-                }
+                // A window that does not say what it is may be the dialog of a bounce that starts or ends.
+                guard case .success(let role?) = AXHelpers.getAttributeResult(
+                    window, kAXRoleAttribute as String, runtime: runtime.ax
+                ) as Result<String?, AXHelpers.AXStatusError> else { return nil }
+                // Logic lists an open help tag among its windows; it has a role of its own and no subrole.
+                guard role == kAXWindowRole as String else { continue }
+                guard case .success(.some) = AXHelpers.getAttributeResult(
+                    window, kAXSubroleAttribute as String, runtime: runtime.ax
+                ) as Result<String?, AXHelpers.AXStatusError> else { return nil }
+                // An open plug-in window has the subrole of a dialog too, and is none.
+                if AXLogicProElements.isBlockingDialogWindow(window, runtime: runtime.ax) { found.dialogs.append(window) }
                 continue
             }
             guard let path = projectPath(document) else { return nil }
@@ -126,7 +133,7 @@ extension AccessibilityChannel {
         saving: Bool?, runtime: AXLogicProElements.Runtime, environment: ProjectCommandEnvironment = .init()
     ) async -> ChannelResult {
         var quit = ProjectCommand(operation: "project.quit", path: nil, runtime: runtime, environment: environment)
-        guard let pid = runtime.logicProPID(), let first = readOpenProjects(runtime: runtime) else {
+        guard let pid = runtime.logicProPID(), let first = await quit.settledProjects() else {
             return quit.refuse(.readbackUnavailable, "Logic's open projects could not be read.", nil)
         }
         let undecided = first.projects.filter { $0.unsaved != false || environment.isProvisional($0.path, pid) }
@@ -148,10 +155,11 @@ extension AccessibilityChannel {
         guard let open = readOpenProjects(runtime: runtime) else {
             return quit.refuse(.readbackUnavailable, "Logic's open projects could not be read.", nil)
         }
-        guard open.projects.allSatisfy({ $0.unsaved == false && !environment.isProvisional($0.path, pid) }), open.dialogs.isEmpty else {
-            return quit.refuse(.unsupportedState, "Logic has unsaved changes or a dialog open; it was not asked to quit.", open)
+        guard open.projects.allSatisfy({ $0.unsaved == false && !environment.isProvisional($0.path, pid) }) else {
+            return quit.refuse(.unsupportedState, "Logic has unsaved changes; it was not asked to quit.", open)
         }
         guard !Task.isCancelled else { return quit.refuse(.cancelled, "The request was cancelled.", open) }
+        if let busy = await quit.refuseWhileBusy(open) { return busy }
         let accepted = environment.terminate(pid)
         for _ in 0..<environment.resultReads where !Task.isCancelled {
             switch runtime.logicProPID() {
@@ -174,7 +182,7 @@ extension AccessibilityChannel {
 
         func save() async -> ChannelResult {
             let project: OpenProject, open: OpenProjects
-            switch target() {
+            switch await target() {
             case .refused(let result): return result
             case .ready(let named, let all): (project, open) = (named, all)
             }
@@ -200,7 +208,7 @@ extension AccessibilityChannel {
 
         func close(saving: Bool?) async -> ChannelResult {
             let project: OpenProject, open: OpenProjects
-            switch target() {
+            switch await target() {
             case .refused(let result): return result
             case .ready(let named, let all): (project, open) = (named, all)
             }
@@ -244,8 +252,17 @@ extension AccessibilityChannel {
 
         private enum Target { case ready(OpenProject, OpenProjects), refused(ChannelResult) }
 
-        private func target() -> Target {
-            guard let open = readOpenProjects(runtime: runtime) else {
+        /// The open projects, read again for up to 2 s: a window that opens or closes does not read for a moment.
+        func settledProjects() async -> OpenProjects? {
+            for _ in 0..<20 where !Task.isCancelled {
+                if let open = readOpenProjects(runtime: runtime) { return open }
+                await environment.pause()
+            }
+            return nil
+        }
+
+        private func target() async -> Target {
+            guard let open = await settledProjects() else {
                 return .refused(refuse(.readbackUnavailable, "Logic's open projects could not be read.", nil))
             }
             guard let path else {
@@ -270,10 +287,51 @@ extension AccessibilityChannel {
             return "(first document whose path is \"\(escaped)\")"
         }
 
+        /// Closing a document while a command of Logic is still running on it, such as a bounce or its panel,
+        /// crashes Logic 13.0 and takes the unsaved changes of every open project with it. So this is asked
+        /// right before each command. What cannot be read counts as running. Nothing is cancelled here.
+        ///
+        /// The dialog alone does not tell: measured, a stem export ran 3.5 s before its dialog appeared. Logic
+        /// switches File > Open off for that time, and leaves it on in the background, while playing and
+        /// in an empty project. File > Bounce comes back 0.7 s after the dialog has gone, so that is waited
+        /// for; it stays off in an empty project and therefore refuses nothing by itself.
+        func refuseWhileBusy(_ open: OpenProjects) async -> ChannelResult? {
+            var openIsOn: Bool?
+            for _ in 0..<20 where !Task.isCancelled {
+                let census = AXLogicProElements.dialogCensus(runtime: runtime)
+                guard !census.reason.isBlocked else {
+                    return refuse(census.reason.namesAnActualDialog ? .unsupportedState : .readbackUnavailable,
+                        census.info?.whatToDo ?? "Whether Logic has a dialog open could not be read (\(census.reason.rawValue)).", open)
+                }
+                openIsOn = readOpenProjects(runtime: runtime) == nil ? nil : isOn(AXLogicProElements.menuItem(
+                    identifier: "openDocument:", inMenuBar: AXLocalePolicy.fileMenuBar, runtime: runtime))
+                let bounceIsOn = isOn(AXLogicProElements.menuItem(
+                    labelPath: [AXLocalePolicy.fileMenuBar, AXLocalePolicy.bounceMenuItem, AXLocalePolicy.projectOrSectionMenuItem],
+                    runtime: runtime))
+                if openIsOn == true, bounceIsOn == true { return nil }
+                await environment.pause()
+            }
+            switch openIsOn {
+            case true?: return nil
+            case false?: return refuse(.unsupportedState, "Logic is busy with a bounce, an export or a dialog: it has switched File > Open off. "
+                + "Wait until it has finished, or cancel it in Logic.", open)
+            case nil: return refuse(.readbackUnavailable, "Whether Logic is bouncing or has a dialog open could not be read.", open)
+            }
+        }
+
+        /// Nil when the menu item is not there or does not read.
+        private func isOn(_ item: AXUIElement?) -> Bool? {
+            guard let item, case .success(let read) = AXHelpers.getAttributeResult(
+                item, kAXEnabledAttribute as String, runtime: runtime.ax
+            ) as Result<Bool?, AXHelpers.AXStatusError> else { return nil }
+            return read
+        }
+
         /// Sends the command, and refuses only on an answer that proves nothing was done. Any other answer,
         /// a time-out included, counts as sent: the caller reads the result from Logic.
         private func send(_ command: String, _ open: OpenProjects) async -> ChannelResult? {
             guard !Task.isCancelled else { return refuse(.cancelled, "The request was cancelled.", open) }
+            if let busy = await refuseWhileBusy(open) { return busy }
             let tell = LogicProTarget.appleScriptTarget().tellApplicationByBundleID
             let app = tell.replacingOccurrences(of: "tell application id", with: "application id")
             // `tell` would launch a Logic that has quit since the read.

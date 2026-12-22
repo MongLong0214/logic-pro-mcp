@@ -5245,6 +5245,17 @@ private actor TransportStateSequenceChannel: Channel {
     #expect(try #require(object["next_step"] as? String).contains("send this call again"))
 }
 
+@Test func testRefusalDuringABounceSaysWhatRunsAndWhatToDo() throws {
+    let info = AXLogicProElements.BlockingDialogInfo(
+        title: "Logic Pro", role: "AXDialog", owningWindow: "Demo", buttonTitles: [],
+        recoveryAction: "", progressText: "Bouncing (Realtime)")
+    let object = try #require(parseDispatcherObject(dispatcherText(
+        blockingLogicDialogResult(operation: "project.close", info: info))))
+    #expect(object["logic_is_working_on"] as? String == "Bouncing (Realtime)")
+    #expect(try #require(object["hint"] as? String).contains("Bouncing (Realtime)"))
+    #expect(try #require(object["next_step"] as? String).contains("cancel it in Logic"))
+}
+
 @Test func testIssue1602AlertGoneNextTransportWriteIsNotRefused() async {
     // Same handler, no restart: the guard is evaluated per call. Alert up -> refused;
     // alert gone (including a prior refusal having happened) -> the write proceeds.

@@ -144,7 +144,8 @@ enum OfflineProjectEditor {
         /// Path of the front document; nil when there is none or it is unreadable.
         var frontDocument: @Sendable () async -> String?
         var saveFront: @Sendable () async -> Bool
-        var closeFront: @Sendable () async -> Bool
+        /// Closes the open document with this path without saving. Nil when it is closed, else why it is not.
+        var close: @Sendable (String) async -> String?
         /// The product's live tempo read while the document is open; nil when unreadable.
         var liveTempo: @Sendable () async -> Double?
         var sleep: @Sendable (Double) async -> Void
@@ -802,11 +803,12 @@ enum OfflineProjectEditor {
         return canonical(URL(fileURLWithPath: f)).path == canonical(target).path
     }
 
-    /// After a failure with the document possibly open: close it unsaved when it is ours and in
-    /// front, then prove it is no longer open. True when it is (or may be) still open.
-    static func abandon(_ target: URL, _ session: Session) async -> Bool {
-        if await isFront(target, session) { _ = await session.closeFront() }
-        return await isOpen(target, session) != false
+    /// After a failure with the document possibly open: close it unsaved, then prove it is no longer
+    /// open. `open` is true when it is (or may be) still open; `why` says why it was not closed.
+    static func abandon(_ target: URL, _ session: Session) async -> (open: Bool, why: String?) {
+        guard await isOpen(target, session) != false else { return (false, nil) }
+        let why = await session.close(target.path)
+        return (await isOpen(target, session) != false, why)
     }
 
     /// Open in Logic, read live, save, close, then read the file Logic wrote.
@@ -814,9 +816,9 @@ enum OfflineProjectEditor {
                           session: Session) async -> (report: [String: Any], failure: String?, stillOpen: Bool) {
         var report: [String: Any] = [:]
         func fail(_ why: String) async -> (report: [String: Any], failure: String?, stillOpen: Bool) {
-            let open = await abandon(target, session)
-            report["document_left_open"] = open
-            return (report, why, open)
+            let left = await abandon(target, session)
+            report["document_left_open"] = left.open
+            return (report, [why, left.open ? left.why : nil].compactMap { $0 }.joined(separator: ". "), left.open)
         }
         let dataURL = (try? projectDataURL(target))
         let before = dataURL.flatMap { try? FileManager.default.attributesOfItem(atPath: $0.path)[.modificationDate] as? Date }
@@ -841,8 +843,12 @@ enum OfflineProjectEditor {
         guard await isFront(target, session), await session.saveFront() else {
             return await fail("Logic did not save the edited project")
         }
-        guard await isFront(target, session), await session.closeFront(), await isOpen(target, session) == false else {
-            return await fail("Logic did not close the edited project")
+        // One close, not repeated: its result is read, and a refusal or an unknown result leaves the document as it is.
+        let notClosed = await session.close(target.path)
+        let stillOpen = await isOpen(target, session) != false
+        guard notClosed == nil, !stillOpen else {
+            report["document_left_open"] = stillOpen
+            return (report, "Logic did not close the edited project" + (notClosed.map { ". \($0)" } ?? ""), stillOpen)
         }
         report["saved_and_closed"] = true
         let after = dataURL.flatMap { try? FileManager.default.attributesOfItem(atPath: $0.path)[.modificationDate] as? Date }
