@@ -541,6 +541,28 @@ class UnfittedParts(unittest.TestCase):
             self.assertEqual(json.loads((out / 'plan-0.json').read_text()), after)
 
 
+class NativeFormat(unittest.TestCase):
+    def test_an_untouched_part_is_handed_over_in_the_format_of_its_take(self):
+        import ast
+        from Scripts.score_rebuild.logic import ensure
+        src = (PIPE / 'live_fx.py').read_text()
+        ns = dict(ensure=ensure)
+        exec(ast.unparse(next(n for n in ast.parse(src).body if isinstance(n, ast.FunctionDef) and n.name == 'native_format')), ns)
+        x = np.random.default_rng(0).uniform(-.5, .5, (4410, 2)); cut = np.floor(x * 2 ** 23) / 2 ** 23
+        with tempfile.TemporaryDirectory() as t:
+            t = Path(t)
+            sf.write(t / 'Flute.wav', x.astype('f'), 44100, subtype='FLOAT'); sf.write(t / 'Flute 24-bit.wav', cut, 44100, subtype='PCM_24')
+            sf.write(t / 'take.wav', cut, 44100, subtype='PCM_24')
+            ns['native_format'](t, 'Flute')
+            self.assertTrue(np.array_equal(sf.read(t / 'Flute.wav')[0], sf.read(t / 'take.wav')[0]))
+            self.assertEqual(sf.info(t / 'Flute float.wav').subtype, 'FLOAT')
+            sf.write(t / 'Oboe.wav', x.astype('f'), 44100, subtype='FLOAT'); sf.write(t / 'Oboe 24-bit.wav', cut * .999, 44100, subtype='PCM_24')
+            with self.assertRaisesRegex(RuntimeError, '24-bit bounce differs Oboe'):
+                ns['native_format'](t, 'Oboe')
+        order = [src.index(k) for k in ("s.bounce('Silence',depth=F)", "s.bounce(l.name+' 24-bit')", 'schedule.audit_mix(', 'native_format(root,l.name)', "r['tracks']=", "s.bounce('Mix Master')")]
+        self.assertEqual(order, sorted(order))
+
+
 class LaneEnv(unittest.TestCase):
     def test_live_ops_carry_the_logic_run_label_check_owner_compares(self):
         import live_op

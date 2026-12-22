@@ -5,6 +5,13 @@ from Scripts.score_rebuild import unattended as u,logic,proof,locales,exchange a
 from Scripts.score_rebuild.storage import private_dir,read_json,digest
 from Scripts.score_rebuild.logic import ensure,one
 
+def native_format(root,name):
+    """<name>.wav becomes the 24-bit bounce; the float one is kept as '<name> float.wav'. Refuses unless both are the same sound."""
+    import numpy as np,soundfile as sf
+    a,b=root/(name+'.wav'),root/(name+' 24-bit.wav');x,sx=sf.read(str(a),always_2d=True);y,sy=sf.read(str(b),always_2d=True)
+    ensure(sx==sy and x.shape==y.shape and sf.info(str(b)).subtype=='PCM_24' and float(np.abs(x-y).max())<=2**-22,'24-bit bounce differs '+name)
+    a.rename(root/(name+' float.wav'));b.rename(a)
+
 T=Path(__file__).resolve().parent
 folder=Path(sys.argv[1]).resolve(strict=True)
 audit=read_json(folder/'audit.json')
@@ -397,12 +404,20 @@ def work(s,folder,kind,score,path,hashes):
             s.bounce(title,depth=F)
         s.set_mutes({name:True for name in s.titles})
         s.bounce('Silence',depth=F)
+        # An untouched part is compared with its 24-bit native take. Logic's 24-bit file is its float output truncated, so a float
+        # bounce of the same sound differs in every sample: bounce it once more in the take's own format.
+        same=[l for l in score.lines if not l.muted and PLAN.get(l.role,{}).get('untouched')]
+        for l in same:
+            s.set_mutes({name:name!=l.region for name in s.titles})
+            s.bounce(l.name+' 24-bit')
         s.set_mutes(baseline)
         after=proof.package(s.package,score,hashes)
         ensure(after['projectData']==before['projectData'] and after['mediaDigest']==before['mediaDigest'],'changed project')
         from Scripts.score_rebuild import schedule
-        r=dict(readback=rb,failures=[],package=after,tracks={l.role:digest(root/(l.name+'.wav')) for l in score.lines})
-        schedule.audit_mix(root,score.lines,r,headroom=not M)
+        r=dict(readback=rb,failures=[],package=after)
+        schedule.audit_mix(root,score.lines,r,headroom=not M)   # additivity on the float set, before any swap
+        for l in same:native_format(root,l.name)
+        r['tracks']={l.role:digest(root/(l.name+'.wav')) for l in score.lines}
         if M:
             # The Limiter goes on a separate copy so s.package keeps the state the parts were bounced in (LB-18 leak:
             # a saved master Limiter made a re-open differ from the part bounces).
