@@ -33,8 +33,8 @@ extension AccessibilityChannel {
     /// when it does; otherwise it names the step and the last answer to a press.
     ///
     /// A press is repeated only on a control that still reads the other way, so a press that worked
-    /// although it was reported as refused is not undone. A replaced element was never pressed and is
-    /// looked up at once; after any other answer the state gets time to follow.
+    /// although it was reported as refused is not undone. An element that no longer exists was never
+    /// pressed and is looked up at once; after any other answer the state gets time to follow.
     ///
     /// Only an AXButton (the control before Logic 13) has no state, and it is pressed once. A
     /// checkbox whose value, or a control whose role, does not read is looked up again and never
@@ -104,10 +104,10 @@ extension AccessibilityChannel {
         guard madeMain || raised else { return .notAttempted(.axWriteFailed, stage: "window") }
         usleep(100_000)
 
-        // Logic rebuilds this window after a marker is created and again after each press. A look in
-        // between finds no control, or one that is replaced before it can be pressed: on Logic 13.0
-        // a press on the control just found was refused. So a step is a state to reach, looked up and
-        // pressed again within one bound, not one look and one press after a fixed pause.
+        // The answer to a press is not its result here. On Logic 13.0 with Logic in front, the press on
+        // the text-area toggle was answered -25205 (attribute unsupported) both times it was measured,
+        // and at the next look the toggle was on. Giving up on that answer left every such marker
+        // unnamed. So a step is a state to reach, read again within one bound.
         let shown = press(to: true, stage: "text_area_toggle", runtime: runtime.ax) {
             markerTextAreaToggle(in: window, runtime: runtime.ax)
         }
