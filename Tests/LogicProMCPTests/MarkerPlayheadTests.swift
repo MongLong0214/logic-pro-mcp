@@ -54,7 +54,9 @@ import Testing
             case "nav.get_markers":
                 return .success(encodeJSON(list()))
             case "transport.get_state":
-                return .success(encodeJSON(transport()))
+                // The channel's own encoder: `encodeJSON` writes fractional seconds, which the
+                // dispatcher's decoder reads on macOS 26 but not on the CI's older macOS.
+                return AccessibilityChannel.encodeResult(transport())
             case "transport.goto_position":
                 if fault == .playheadStuckAfterWrite, operations.contains("written") {
                     return .error("the playhead did not move")
