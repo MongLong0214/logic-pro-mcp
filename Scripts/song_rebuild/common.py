@@ -88,8 +88,11 @@ def reference_lines(folder):
     sj=read_json(reference_build(folder)/'Score/performance.json')['score']
     return {lj['role']:lj for lj in sj['lines']}
 
-def aggregate(base,cand,held,quiet,nb):
-    """maskcheck.py score(), verbatim semantics: base/cand {role:[bar dict d0,mean]}, held {role:[bar idx]}, quiet {role:[bool]}."""
+def aggregate(base,cand,held,quiet,nb,unchanged=()):
+    """maskcheck.py score(), verbatim semantics: base/cand {role:[bar dict d0,mean]}, held {role:[bar idx]}, quiet {role:[bool]}.
+    unchanged: parts with the notes, program and settings of the baseline. Such a part has no veto while its interval is calculation error
+    (dv11.CALC_ERROR). vetoBefore and passesBefore are the same result without that exemption."""
+    from dv11 import CALC_ERROR
     import math as _m
     from stock_meter import uncertainty
     matrix=np.zeros((2,nb));errors=[];active=[];ci={}
@@ -104,7 +107,9 @@ def aggregate(base,cand,held,quiet,nb):
     med,p95=np.percentile(errors,[50,95]);n=sum(x<=10 for x in active)
     q=dict(median=float(med),p95=float(p95),n=int(n),active=len(active),gain=float(1-matrix[1].sum()/matrix[0].sum()),interval=[float(lo),float(hi)],
            veto=[r for r,v in ci.items() if v[1]<0],family={r:[float(v[0]),float(v[1])] for r,v in ci.items()})
-    q['passes']=bool(q['median']<=6 and q['p95']<=18 and q['n']>=.6*q['active'] and q['gain']>=.15 and q['interval'][0]>=.10 and not q['veto'])
+    level=q['median']<=6 and q['p95']<=18 and q['n']>=.6*q['active'] and q['gain']>=.15 and q['interval'][0]>=.10
+    q['vetoBefore']=q['veto'];q['veto']=[r for r in q['veto'] if not (r in unchanged and max(map(abs,ci[r]))<=CALC_ERROR)]
+    q['passes']=bool(level and not q['veto']);q['passesBefore']=bool(level and not q['vetoBefore'])
     return q
 
 def scorer_id():

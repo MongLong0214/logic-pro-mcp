@@ -5,11 +5,16 @@ measure(stem_bar, render_bar, notes, mix_bar) -> dict(d0, mean). Requires stock_
 import numpy as np
 from stock_distance import level_features,bands,power,db,component,lufs
 MASK_DB=40.;FLOOR_DB=-80.
+# Largest end of a part's family interval (d0) when the exact render of its notes is scored against Logic's bounce of the same notes, bank and
+# settings: 66 parts of 8 songs, measured 2026-12-23, no margin added. One velocity step on one note can be smaller than this, so the size alone
+# never excuses a loss: the part must also be unchanged.
+CALC_ERROR=1.344687646344378e-05
 # Scorer revision (scorer_id is this file's hash). common-clock (2026-12-22): stem and render start together and run on one clock, so
 # they are compared as they are. v3.22.1 shifted each part by the lag of its best waveform match within +-50 ms; on pitched parts that
 # is a wrong wave cycle, up to 49 ms off, and it hid real timing errors. A real delay of a recording is to be repaired, never matched away.
 # Bars are cut on the reference build's note spans on every path; the level is matched per candidate.
-REVISION='common-clock.3'   # .3: common.reference_build refuses as-is notes without a known original, bars are never cut on fitted notes
+REVISION='common-clock.4'   # .3: common.reference_build refuses as-is notes without a known original, bars are never cut on fitted notes
+# .4: common.aggregate no longer lets an unchanged part veto by calculation error (CALC_ERROR); nothing else moved
 # .2: common.rows judges a quiet bar on the render as bounced, as before the clock change
 def level_gain(stem,render):
     """dB that bring the render clips to the loudness of the stem clips; 0 when either side is silent. Nothing is moved in time."""

@@ -136,6 +136,12 @@ class Common(unittest.TestCase):
         self.assertTrue(q['passes']); self.assertAlmostEqual(q['gain'], .5)
         worse = {'a': [dict(d0=12., mean=4.) for _ in range(nb)]}
         self.assertIn('a', common.aggregate(base, worse, held, quiet, nb)['veto'])
+        # An unchanged part does not veto by calculation error; a changed one keeps its veto, however small; so does a larger loss.
+        from dv11 import CALC_ERROR
+        for loss, unchanged, vetoed in ((.5, ['a'], False), (.5, [], True), (2., ['a'], True)):
+            tiny = {'a': [dict(d0=10. + loss * CALC_ERROR, mean=4.) for _ in range(nb)]}
+            q = common.aggregate(base, tiny, held, quiet, nb, unchanged)
+            self.assertEqual((q['veto'], q['vetoBefore']), (['a'] if vetoed else [], ['a']))
         loud = {'a': [dict(d0=5., mean=11.) for _ in range(nb)]}
         self.assertFalse(common.aggregate(base, loud, held, quiet, nb)['passes'])
 

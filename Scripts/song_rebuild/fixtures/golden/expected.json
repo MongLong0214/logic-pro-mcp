@@ -1,5 +1,5 @@
 {
- "scorer": "839aaa47c87384b5b02959a33cbb8dc462ff9e59bf05ca2daa9f78f88238d428",
+ "scorer": "55c778439b5267db7a11ae5958736a0820a53396e09c4f544ddc4edc08eaae9f",
  "stacks": {
   "numpy 1.26.4 scipy 1.17.1": {
    "cand": {
@@ -23,7 +23,9 @@
     "n": 15,
     "p95": 5.493912021487551,
     "passes": true,
-    "veto": []
+    "passesBefore": true,
+    "veto": [],
+    "vetoBefore": []
    },
    "native": {
     "active": 15,
@@ -46,7 +48,9 @@
     "n": 0,
     "p95": 16.817962545684466,
     "passes": false,
-    "veto": []
+    "passesBefore": false,
+    "veto": [],
+    "vetoBefore": []
    }
   },
   "numpy 2.0.2 scipy 1.13.1": {
@@ -71,7 +75,9 @@
     "n": 15,
     "p95": 5.4939120214875485,
     "passes": true,
-    "veto": []
+    "passesBefore": true,
+    "veto": [],
+    "vetoBefore": []
    },
    "native": {
     "active": 15,
@@ -94,7 +100,9 @@
     "n": 0,
     "p95": 16.817962545684463,
     "passes": false,
-    "veto": []
+    "passesBefore": false,
+    "veto": [],
+    "vetoBefore": []
    }
   }
  }

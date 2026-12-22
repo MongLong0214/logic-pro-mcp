@@ -3,7 +3,7 @@ A part gets one hold (time past the written note ends) and one release (the Samp
 What the search bars do not settle stays as written too. Writes the MIDI, release.json and notefit.json, then predicts D-v1.1 on the
 other bars with the exact Sampler (notefit/sampler.py).
 argv: folder song_dir native_run_dir out_dir [panel.json|baseline.json]"""
-import sys,json,math,subprocess
+import sys,json,subprocess
 from pathlib import Path
 import numpy as np, mido
 import common
@@ -11,7 +11,6 @@ from common import panel
 from stock_distance import lufs
 from Scripts.score_rebuild import unattended
 from stock_trials import audio,cuts,note_spans,portion
-from stock_meter import uncertainty
 from Scripts.score_rebuild.arrange import VOICES
 from Scripts.score_rebuild.conform import _voices
 from notefit import ends
@@ -61,21 +60,8 @@ def bar_rows(P,y,ref,mx,search,trust):
     return out
 
 def stats(base,cand,held,nb):
-    """Exactly Analysis/maskcheck/maskcheck.py score(): errors = every bar of every part; active = bars not quiet on NATIVE."""
-    matrix=np.zeros((2,nb));errors=[];active=[];ci={}
-    for r in base:
-        d=np.array([[x['d0'] for x in t] for t in (base[r],cand[r])]);matrix[:,held[r]]+=d[:,held[r]]
-        ci[r]=uncertainty(d[1,held[r]],d[0,held[r]])['gap']
-        for q,y in zip(base[r],cand[r]):
-            errors.append(y['mean'])
-            if not q['quiet']:active.append(y['mean'])
-    idx=((np.random.default_rng(1749).integers(nb,size=(4096,math.ceil(nb/4),1))+np.arange(4))%nb).reshape(4096,-1)[:,:nb]
-    sums=matrix[:,idx].sum(2);lo,hi=np.percentile(1-sums[1]/sums[0],[2.5,97.5])
-    med,p95=np.percentile(errors,[50,95]);n=sum(x<=10 for x in active)
-    q=dict(median=float(med),p95=float(p95),n=int(n),active=len(active),gain=float(1-matrix[1].sum()/matrix[0].sum()),interval=[float(lo),float(hi)],
-           veto=[r for r,v in ci.items() if v[1]<0],family={r:[float(a),float(b)] for r,(a,b) in ci.items()})
-    q['passes']=bool(q['median']<=6 and q['p95']<=18 and q['n']>=.6*q['active'] and q['gain']>=.15 and q['interval'][0]>=.10 and not q['veto'])
-    return q
+    """The scorer's result (common.aggregate); a bar is active when it is not quiet on the baseline."""
+    return common.aggregate(base,cand,held,{r:[q['quiet'] for q in v] for r,v in base.items()},nb)
 
 def load_parts(folder,song_dir):
     """Score lines that are not muted and have a stem <Role>.wav (same membership as maskcheck.py)."""
