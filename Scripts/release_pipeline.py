@@ -836,11 +836,13 @@ def run_detail(run_id):
 
 
 def native_state(detail):
-    """Only the workflow's source-smoke verdict can excuse a missing or skipped job."""
+    """Only a source-smoke verdict, or a post-publish metadata run (release-build skipped), excuses a skipped native job."""
     jobs = [job for job in detail["jobs"] if job["name"] == "native-logic-e2e"]
     if not jobs or jobs[0].get("conclusion") == "skipped":
-        if detail["status"] == "completed" and detail.get("conclusion") == "success" and any(
-                job["name"] == "source-smoke" and job.get("conclusion") == "success" for job in detail["jobs"]):
+        verdicts = {job["name"]: job.get("conclusion") for job in detail["jobs"]}
+        if detail["status"] == "completed" and detail.get("conclusion") == "success" and (
+                verdicts.get("source-smoke") == "success"
+                or (verdicts.get("build") == "success" and verdicts.get("release-build") == "skipped")):
             return "exempt"
         return "unknown"
     if jobs[0].get("status") not in ("in_progress", "completed"):

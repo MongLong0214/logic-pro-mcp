@@ -783,6 +783,17 @@ class LandTests(unittest.TestCase):
                 with self.subTest(detail=detail):
                     self.assertNotEqual(P.native_state(detail), "exempt")
 
+    def test_post_publish_metadata_run_is_exempt_only_with_release_build_skipped(self):
+        skipped = {"name": "native-logic-e2e", "status": "completed", "conclusion": "skipped"}
+        verdict = {"name": "build", "conclusion": "success"}
+        for release, expected in (("skipped", True), ("success", False), (None, False)):
+            jobs = [skipped, verdict] + ([{"name": "release-build", "conclusion": release}] if release else [])
+            with self.subTest(release=release):
+                state = P.native_state({"status": "completed", "conclusion": "success", "jobs": jobs})
+                self.assertEqual(state == "exempt", expected)
+        jobs = [skipped, verdict, {"name": "release-build", "conclusion": "skipped"}]
+        self.assertNotEqual(P.native_state({"status": "in_progress", "conclusion": None, "jobs": jobs}), "exempt")
+
     def test_a_run_exempt_from_native_by_affirmative_evidence_does_not_call_the_wrapper(self):
         world = World(self, [])
         world.detail = lambda w: {"status": "in_progress", "conclusion": None, "jobs": [
