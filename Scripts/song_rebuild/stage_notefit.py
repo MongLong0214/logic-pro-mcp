@@ -136,6 +136,7 @@ if TPL:
     from notefit import templates as TT
     RELEASES=tuple(float(x) for x in os.environ.get('NOTEFIT_RELEASES','0,0.046,0.144,1.351').split(','))   # values the Logic slider can set
     TT.CAL.update(C=3.,R0=TT.r0_setting())   # R0: NOTEFIT_R0 from notefit/calib_r0.py (per build, Logic baseline); release_cal.json: env dB(t) = -20 t/R  (k=20, p=1) on Logic release-ladder bounces
+STOP=os.environ.get('NOTEFIT_LEGATO_STOP')=='1'   # candidate rule, off: no measured benefit yet (#1749)
 CAND=dict(x.split('=',1) for x in filter(None,os.environ.get('NOTEFIT_CAND','').split(',')))
 def cand_rows(path,sj,clock):
     """Candidate MIDI (absolute seconds via its own tempo map) -> score ticks on this song's clock; GM drums channel kept as-is."""
@@ -169,6 +170,7 @@ def main():
         stem_a=audio(p['stem']);ref=cuts(stem_a,P.bars);mx=cuts(mixa,P.bars)
         search=base[r] if r in base else panel(ref)[0];held=[j for j in range(nb) if j not in search]
         info=dict(search=search,notes=len(rows0))
+        stop=stem_stop(stem_a,mixa,P.clock) if STOP else None   # reads the stem in every bar, scored ones too
         if ONLY and r not in ONLY:search_fit=False
         else:search_fit=bool(search)
         if search_fit:
@@ -182,10 +184,10 @@ def main():
             rels=sorted({x for x in RELEASES if x<=cap} or {min(RELEASES)}) if TPL else sorted({x for x in RELEASES if x<cap}|{round(cap,3)})
             for mode in modes:
                 for al in alphas:
-                    rows=legato(rows0,al,P.bar)
+                    rows=legato(rows0,al,P.bar,stop=stop)
                     for rel in rels:grid[mode,al,rel]=ev_(rows,mode,rel)
             (mode,al,rel),(e,e0,lag,g)=min(grid.items(),key=lambda kv:kv[1][0])
-            rows=legato(rows0,al,P.bar)
+            rows=legato(rows0,al,P.bar,stop=stop)
             fitted=velocity_fit(P,sounding(rows,pedal(rows,mode,P.bar)),rel,sref,keep,search,lag,g)
             cv=curve(rows,fitted) if fitted else (0.,0.)
             # re-choose the release AFTER the velocity snap (with and without the fitted velocities)
@@ -202,7 +204,7 @@ def main():
         mid=out/'MIDI'/(p['name']+'.mid');fallback=None
         for tag,cand_ in (('fit',new),('original-velocity',None),('original',list(rows0))):
             if cand_ is None:
-                o={(a,k):v for a,b,k,v in rows0};cand_=[(a,b,k,o.get((a,k),v)) for a,b,k,v in legato(rows0,info.get('alpha',0.),P.bar)]
+                o={(a,k):v for a,b,k,v in rows0};cand_=[(a,b,k,o.get((a,k),v)) for a,b,k,v in legato(rows0,info.get('alpha',0.),P.bar,stop=stop)]
             iv=pedal(cand_,mode,P.bar);write_mid(mid,cand_,p['line'],sj,iv)
             chk=subprocess.run([sys.executable,'-I',str(CHECK),str(mid),'--family',FAMILY.get(r,'synth'),'--json'],capture_output=True,text=True)
             if chk.returncode==0:new=cand_;break
