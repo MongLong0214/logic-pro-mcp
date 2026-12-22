@@ -1904,10 +1904,31 @@ extension AccessibilityChannel {
         in menuBar: AXLocalePolicy.LabelSet,
         runtime: AXLogicProElements.Runtime = .production
     ) -> ChannelResult {
+        switch pressMenuItem(item, in: menuBar, runtime: runtime) {
+        case .pressed: return .success("{\"menu_clicked\":\"\(item.canonical)\"}")
+        case .refused(let status): return .error("Failed to click: \(item.canonical) (\(status))")
+        case .notPressed(let reason): return .error(reason)
+        }
+    }
+
+    /// What became of one press on a menu item.
+    enum MenuItemPress: Equatable {
+        case pressed
+        /// AX reported the press as failed. The item may have acted all the same.
+        case refused(status: String)
+        /// The item was missing or not enabled, so nothing was pressed.
+        case notPressed(String)
+    }
+
+    static func pressMenuItem(
+        _ item: AXLocalePolicy.LabelSet,
+        in menuBar: AXLocalePolicy.LabelSet,
+        runtime: AXLogicProElements.Runtime = .production
+    ) -> MenuItemPress {
         guard let element = AXLogicProElements.menuItem(
             labelPath: [menuBar, item], runtime: runtime
         ) else {
-            return .error(
+            return .notPressed(
                 "Cannot find menu item: any of \(menuBar.labels) > any of \(item.labels)"
             )
         }
@@ -1916,17 +1937,17 @@ extension AccessibilityChannel {
         )
         guard enabled == true else {
             let observed = enabled.map(String.init) ?? "unreadable"
-            return .error(
+            return .notPressed(
                 "Refusing to press menu item \(item.canonical): AXEnabled is \(observed). "
                 + "Logic disables its document-modifying File items while it is a background "
                 + "application, and pressing a disabled item reports success without doing anything, "
                 + "so an unreadable answer is refused for the same reason a false one is."
             )
         }
-        guard AXHelpers.performAction(element, kAXPressAction, runtime: runtime.ax) else {
-            return .error("Failed to click: \(item.canonical)")
+        switch AXHelpers.performActionResult(element, kAXPressAction, runtime: runtime.ax) {
+        case .success: return .pressed
+        case .failure(let error): return .refused(status: error.diagnosticLabel)
         }
-        return .success("{\"menu_clicked\":\"\(item.canonical)\"}")
     }
 
     private static func clickMenuItem(

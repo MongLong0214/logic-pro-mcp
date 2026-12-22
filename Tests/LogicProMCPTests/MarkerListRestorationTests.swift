@@ -533,4 +533,126 @@ import Testing
         #expect(outcome.result.failureStage == "editor_focus")
         #expect(outcome.name == nil)
     }
+
+    // MARK: - One request, one marker
+
+    private enum CreatePress: Sendable { case acceptedNoMarker, refusedButCreated, refusedNothing, refusedThenUnreadable }
+
+    /// `create_marker` against an open list of one marker, whose menu item answers as `press` says.
+    private func createMarker(_ press: CreatePress) async throws -> (body: [String: Any], menuPresses: Int, otherPresses: Int) {
+        final class State: @unchecked Sendable {
+            let lock = NSLock()
+            var menuPresses = 0
+            var otherPresses = 0
+            var unreadable = false
+        }
+        let builder = FakeAXRuntimeBuilder(), state = State()
+        let app = builder.element(1), arrange = builder.element(2), list = builder.element(3), table = builder.element(4)
+        builder.setAttribute(app, kAXMainWindowAttribute as String, arrange)
+        builder.setAttribute(app, kAXWindowsAttribute as String, [arrange, list])
+        for (window, title) in [(arrange, "P - 트랙"), (list, "P - 마커 목록")] {
+            builder.setAttribute(window, kAXTitleAttribute as String, title)
+            builder.setAttribute(window, kAXDocumentAttribute as String, "/P.logicx")
+        }
+        builder.setAttribute(table, kAXRoleAttribute as String, kAXTableRole as String)
+        let toggle = builder.element(5)
+        builder.setAttribute(toggle, kAXRoleAttribute as String, kAXCheckBoxRole as String)
+        builder.setAttribute(toggle, kAXDescriptionAttribute as String, "마커 편집")
+        builder.setAttribute(toggle, kAXValueAttribute as String, 0)
+        builder.setChildren(list, [table, toggle])
+        let rows = [10, 20].map { base -> AXUIElement in
+            let row = builder.element(base)
+            builder.setAttribute(row, kAXRoleAttribute as String, kAXRowRole as String)
+            let cells = [nil, "\(base) 1 1 1 ", "마커 \(base)"].enumerated().map { offset, text -> AXUIElement in
+                let cell = builder.element(base * 10 + offset)
+                builder.setAttribute(cell, kAXRoleAttribute as String, kAXCellRole as String)
+                if let text {
+                    let label = builder.element(base * 100 + offset)
+                    builder.setAttribute(label, kAXDescriptionAttribute as String, text)
+                    builder.setChildren(cell, [label])
+                }
+                return cell
+            }
+            builder.setChildren(row, cells)
+            return row
+        }
+        builder.setAttribute(table, "AXRows", [rows[0]])
+        builder.setChildren(table, [rows[0]])
+        let bar = builder.element(30), navigate = builder.element(31), menu = builder.element(32), item = builder.element(33)
+        builder.setAttribute(app, kAXMenuBarAttribute as String, bar)
+        for (element, role) in [(bar, kAXMenuBarRole), (navigate, kAXMenuBarItemRole),
+                                (menu, kAXMenuRole), (item, kAXMenuItemRole)] {
+            builder.setAttribute(element, kAXRoleAttribute as String, role as String)
+        }
+        builder.setAttribute(navigate, kAXTitleAttribute as String, AXLocalePolicy.navigateMenuBar.canonical)
+        builder.setAttribute(item, kAXTitleAttribute as String, AXLocalePolicy.createMarkerMenuItem.canonical)
+        builder.setAttribute(item, kAXEnabledAttribute as String, true)
+        builder.setChildren(bar, [navigate])
+        builder.setChildren(navigate, [menu])
+        builder.setChildren(menu, [item])
+        let runtime = builder.makeLogicRuntime(
+            appElement: app,
+            attributeValueResultHandler: { element, attribute in
+                guard CFEqual(element, table), attribute == "AXRows", state.lock.withLock({ state.unreadable }) else { return nil }
+                return .failure(AXHelpers.AXStatusError(raw: AXError.failure.rawValue))
+            },
+            setAttributeHandler: { _, _, _ in true },
+            performActionHandler: { _, _ in true },
+            performActionResultHandler: { element, _ in
+                guard CFEqual(element, item) else {
+                    state.lock.withLock { state.otherPresses += 1 }
+                    return .success(())
+                }
+                state.lock.withLock {
+                    state.menuPresses += 1
+                    if press == .refusedThenUnreadable { state.unreadable = true }
+                }
+                if press == .refusedButCreated {
+                    builder.setAttribute(table, "AXRows", rows)
+                    builder.setChildren(table, rows)
+                }
+                return press == .acceptedNoMarker
+                    ? .success(()) : .failure(AXHelpers.AXStatusError(raw: AXError.cannotComplete.rawValue))
+            }
+        )
+
+        let result = await AccessibilityChannel.defaultCreateMarker(params: ["name": "Verse"], runtime: runtime)
+
+        let body = try #require(try JSONSerialization.jsonObject(with: Data(result.message.utf8)) as? [String: Any])
+        return state.lock.withLock { (body, state.menuPresses, state.otherPresses) }
+    }
+
+    @Test func aRefusedPressThatMadeAMarkerGoesOnAsCreated() async throws {
+        let outcome = try await createMarker(.refusedButCreated)
+        #expect(outcome.body["state"] as? String == "B", "the caller of the channel verifies the marker")
+        #expect(outcome.body["marker_count_after_channel"] as? Int == 2)
+        #expect(outcome.otherPresses > 0, "the name step ran on the new marker")
+        #expect(outcome.menuPresses == 1)
+    }
+
+    @Test func aRefusedPressThatMadeNothingSaysSo() async throws {
+        let outcome = try await createMarker(.refusedNothing)
+        #expect(outcome.body["state"] as? String == "C")
+        #expect(!(try #require(outcome.body["marker_may_exist"] as? Bool)))
+        #expect(outcome.otherPresses == 0)
+        #expect(outcome.menuPresses == 1)
+    }
+
+    @Test func aRefusedPressWithAnUnreadableListIsUnknownAndNotToBeRepeated() async throws {
+        let outcome = try await createMarker(.refusedThenUnreadable)
+        #expect(outcome.body["state"] as? String == "B")
+        #expect(try #require(outcome.body["marker_may_exist"] as? Bool))
+        let hint = try #require(outcome.body["hint"] as? String)
+        #expect(hint.contains("Read logic://markers"))
+        #expect(!hint.contains("again"))
+        #expect(outcome.otherPresses == 0)
+        #expect(outcome.menuPresses == 1)
+    }
+
+    @Test func withoutANewMarkerNoExistingMarkerIsRenamed() async throws {
+        let outcome = try await createMarker(.acceptedNoMarker)
+        #expect(outcome.body["state"] as? String == "B")
+        #expect(outcome.body["name_write_failure_stage"] as? String == "no_new_marker")
+        #expect(outcome.otherPresses == 0, "the selected marker is one the caller never named")
+    }
 }

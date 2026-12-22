@@ -611,10 +611,19 @@ extension AccessibilityChannel {
         params: [String: String],
         runtime: AXLogicProElements.Runtime = .production
     ) async -> ChannelResult {
+        // Before the press nothing can have been created; after it, every answer says whether a
+        // marker may exist, because a caller that repeats a create that worked gets a second marker.
+        let nothingCreated: [String: Any] = [
+            "operation": "nav.create_marker", "write_attempted": false, "marker_may_exist": false,
+        ]
         let openResult = await defaultOpenMarkerList(runtime: runtime)
-        guard openResult.isSuccess,
-              let listWindow = AXLogicProElements.findMarkerListWindow(runtime: runtime) else {
-            return openResult
+        guard openResult.isSuccess else { return openResult }
+        guard let listWindow = AXLogicProElements.settledMarkerListWindow(runtime: runtime) else {
+            return .error(HonestContract.encodeStateC(
+                error: .readbackUnavailable,
+                hint: "The open Marker List could not be bound to the project in front; no marker was created.",
+                extras: nothingCreated
+            ))
         }
 
         guard case .success(let before) = AXLogicProElements.enumerateMarkersFromListWindow(
@@ -623,51 +632,85 @@ extension AccessibilityChannel {
         ) else {
             return .error(HonestContract.encodeStateC(
                 error: .readbackUnavailable,
-                hint: "Marker List rows could not be read before creating a marker."
+                hint: "Marker List rows could not be read before creating a marker.",
+                extras: nothingCreated
             ))
         }
         guard focusArrangeWindow(runtime: runtime) else {
             return .error(HonestContract.encodeStateC(
                 error: .elementNotFound,
-                hint: "The arrange window could not be focused before creating a marker."
+                hint: "The arrange window could not be focused before creating a marker.",
+                extras: nothingCreated
             ))
         }
         // Logic's Create Marker selects the new marker and clears the region selection. Read it
         // here, immediately before the press; it is written back below. See
         // AccessibilityChannel+RegionSelectionRestore.swift.
         let regionSelectionBefore = regionSelectionReading(runtime: runtime)
-        let menuResult = clickMenuItem(
+        let press = pressMenuItem(
             AXLocalePolicy.createMarkerMenuItem, in: AXLocalePolicy.navigateMenuBar, runtime: runtime)
-        guard menuResult.isSuccess else {
+        if case .notPressed(let reason) = press {
             return .error(HonestContract.encodeStateC(
                 error: .elementNotFound,
                 hint: "Navigate > Create Marker was not found or could not be pressed. If Logic Pro is in the "
                     + "background, bring it to the front, then call create_marker again.",
-                extras: ["menu_press_error": menuResult.message]
+                extras: nothingCreated.merging(["menu_press_error": reason]) { _, new in new }
             ))
         }
 
-        var after = before
-        for _ in 0..<20 {
+        // The list, not the answer to the press, says whether a marker was made: a press can work
+        // although AX reported it as refused. `lastRead` is nil when the last look did not read.
+        var lastRead: [MarkerState]?
+        let deadline = DispatchTime.now().uptimeNanoseconds + 1_000_000_000
+        repeat {
             usleep(50_000)
-            guard let currentWindow = AXLogicProElements.findMarkerListWindow(runtime: runtime) else {
-                continue
+            lastRead = nil
+            if let currentWindow = AXLogicProElements.findMarkerListWindow(runtime: runtime),
+               case .success(let current) = AXLogicProElements.enumerateMarkersFromListWindow(
+                   currentWindow, runtime: runtime.ax
+               ) {
+                lastRead = current
+                if current.count > before.count { break }
             }
-            guard case .success(let current) = AXLogicProElements.enumerateMarkersFromListWindow(
-                currentWindow,
-                runtime: runtime.ax
-            ) else { continue }
-            after = current
-            if after.count > before.count {
-                break
+        } while DispatchTime.now().uptimeNanoseconds < deadline
+        let created = (lastRead?.count ?? 0) > before.count
+
+        if case .refused(let status) = press, !created {
+            let extras: [String: Any] = [
+                "operation": "nav.create_marker", "menu_press_error": status, "write_attempted": true,
+                "marker_count_before_channel": before.count,
+                "marker_count_after_channel": lastRead.map { $0.count as Any } ?? NSNull(),
+            ]
+            guard lastRead != nil else {
+                return .success(HonestContract.encodeStateB(
+                    reason: .readbackUnavailable,
+                    extras: extras.merging([
+                        "marker_may_exist": true, "safe_to_retry": false,
+                        "hint": "Logic reported the press on Navigate > Create Marker as refused, and the Marker "
+                            + "List could not be read afterwards, so a marker may have been created. Read "
+                            + "logic://markers before creating another.",
+                    ]) { _, new in new }
+                ))
             }
+            return .error(HonestContract.encodeStateC(
+                error: .axWriteFailed,
+                hint: "Logic refused the press on Navigate > Create Marker and the Marker List is unchanged; no "
+                    + "marker was created.",
+                extras: extras.merging(["marker_may_exist": false]) { _, new in new }
+            ))
         }
 
         let requestedName = params["name"]
         var nameApplied: Bool? = nil
         var nameWriteAttempted: Bool? = nil
         var nameWriteFailureStage: String? = nil
-        if let requestedName, !requestedName.isEmpty,
+        // The name goes to the selected marker, which is the new one only once a new one is listed.
+        // Without it the write would rename a marker the caller never named.
+        if let requestedName, !requestedName.isEmpty, !created {
+            nameApplied = false
+            nameWriteAttempted = false
+            nameWriteFailureStage = "no_new_marker"
+        } else if let requestedName, !requestedName.isEmpty,
            let currentWindow = AXLogicProElements.findMarkerListWindow(runtime: runtime) {
             let write = await renameSelectedMarker(
                 requestedName,
@@ -698,7 +741,8 @@ extension AccessibilityChannel {
             "menu_path": "Navigate > Create Marker",
             "sent": true,
             "marker_count_before_channel": before.count,
-            "marker_count_after_channel": after.count,
+            "marker_count_after_channel": lastRead.map { $0.count as Any } ?? NSNull(),
+            "marker_may_exist": true,
             "region_selection": regionSelection.rawValue,
         ]
         if let requestedName, !requestedName.isEmpty {
