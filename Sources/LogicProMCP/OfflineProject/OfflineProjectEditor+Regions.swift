@@ -307,7 +307,8 @@ extension LogicProjectData {
         var head = [UInt8](repeating: 0, count: 16)
         head[0] = UInt8(Regions.note | (channel - 1))
         put32(&head, 4, tick)
-        head[11] = UInt8(velocity); head[12] = UInt8(pitch); head[15] = 0x01
+        put32(&head, 8, velocityWord(velocity))
+        head[12] = UInt8(pitch); head[15] = 0x01
         var ext = [UInt8](repeating: 0, count: 16)
         ext[0] = 0x40; ext[7] = Regions.lengthLine
         put32(&ext, 12, length)

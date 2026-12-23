@@ -344,7 +344,8 @@ struct LogicProjectData: Equatable {
 
     mutating func setNoteVelocity(region name: String, velocity: Int) throws {
         guard (1...127).contains(velocity) else { throw Failure.outOfRange("a velocity is 1 to 127") }
-        for n in try region(name).notes { bytes[n.at + 11] = UInt8(velocity) }
+        // A note that has the velocity already keeps the finer value it may hold.
+        for n in try region(name).notes where n.velocity != velocity { Self.put32(&bytes, n.at + 8, Self.velocityWord(velocity)) }
     }
 
     /// A region placed in a container sequence: an 80-byte 0x20 event (head line and four

@@ -284,6 +284,24 @@ struct Issue884OfflineTimelineTests {
         #expect([1, 64, 98, 127].map { LogicProjectData.velocityWord($0) } == [0x0100_0000, 0x4000_0000, 0x628A_0000, 0x7FFF_8000])
     }
 
+    @Test("a region's velocity and a new note are written with all 16 bits; a note that has the velocity keeps its own")
+    func wholeVelocity() throws {
+        var d = try Self.project()
+        func words() throws -> [Int] { try d.region("Bass").notes.map { LogicProjectData.u32(d.bytes, $0.at + 8) } }
+        let first = try #require(try d.region("Bass").notes.first)
+        let finer = 88 << 24 | 0x12_3400
+        LogicProjectData.put32(&d.bytes, first.at + 8, finer)
+        try Self.apply(["field": "velocity", "region": "Bass", "value": 88], to: &d)
+        let kept = try words()
+        try #require(kept.count > 1)
+        #expect(kept == [finer] + Array(repeating: 0x5861_8000, count: kept.count - 1))
+        try Self.apply(["field": "velocity", "region": "Bass", "value": 98], to: &d)
+        let changed = try words()
+        #expect(changed == Array(repeating: 0x628A_0000, count: kept.count))
+        let new = LogicProjectData.noteLines(tick: 38400, pitch: 60, velocity: 98, length: 240, channel: 1).head
+        #expect(Array(new[8...12]) == [0x00, 0x00, 0x8A, 0x62, 60])
+    }
+
     @Test("what a note edit refuses")
     func noteRefusals() throws {
         let d = try Self.project()
