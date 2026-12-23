@@ -466,7 +466,7 @@ class CandidateVerifierTests(unittest.TestCase):
         root = self.make_package()
         path = root / "QUALIFICATION-SUMMARY.json"
         summary = dict(schema=2, binary_sha256=sha256(root / "LogicProMCP"), source_commit=SOURCE,
-                       logic_version="13.0 (7801)", not_qualified_platform="Logic Pro 13.0 (7801)",
+                       logic_version="99.1 (1)", not_qualified_platform="Logic Pro 99.1 (1)",
                        tests_passed={"release": ["live"], "debug": ["fault"], "host-tests": ["host"]},
                        gate={"tracks.solo": "exercised"}, recipes=None, not_qualified=[], exercised=["tracks.solo"])
         path.write_text(json.dumps(summary))

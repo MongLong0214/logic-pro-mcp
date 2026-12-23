@@ -34,7 +34,7 @@ extension AccessibilityChannel {
             }
             func changed(_ fields: [String], at index: Int? = nil) -> ChannelResult {
                 var more: [String: Any] = ["left": "everything", "changed_since": fields]
-                var whereChanged = "Mixer"
+                var whereChanged = "The project or its strips"
                 if let index {
                     more["strip_index"] = index
                     whereChanged = "Strip \(index) '\(receipt.drawing.routes[index].name ?? "?")'"
