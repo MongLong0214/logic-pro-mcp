@@ -166,7 +166,8 @@ struct Issue955ParameterListTests {
         #expect(rows.compactMap { $0["param"] as? String } == unknownPlugin.map(\.name))
         #expect(rows.compactMap { $0["position"] as? Int } == Array(1...20))
         #expect(rows.allSatisfy { $0["display"] as? String == "5.0 dB" && $0["control"] as? Double == 0.5 })
-        #expect(object["navigation_restored"] as? Bool == true)
+        let navigationRestored = try #require(object["navigation_restored"] as? Bool)
+        #expect(navigationRestored)
         #expect(await fake.writes.isEmpty)
     }
 
@@ -188,7 +189,8 @@ struct Issue955ParameterListTests {
         #expect(comparison["missing"] as? [String] == ["Old"])
         #expect(comparison["extra"] as? [String] == ["P2"])
         #expect(comparison["same"] as? Int == 18)
-        #expect(comparison["equal"] as? Bool == false)
+        let isEqual = try #require(comparison["equal"] as? Bool)
+        #expect(!isEqual)
     }
 
     // MARK: Apply and undo
@@ -202,7 +204,8 @@ struct Issue955ParameterListTests {
         let object = body(await channel.execute(operation: "plugin.apply_parameters_verified", params: request("Phat FX", key: "a", changes: two)))
         #expect(object["state"] as? String == "A", "\(object)")
         #expect(statuses(object) == ["P3": "applied", "P19": "applied"])
-        #expect((object["also_changed"] as? [Any])?.isEmpty == true)
+        let alsoChanged = try #require(object["also_changed"] as? [Any])
+        #expect(alsoChanged.isEmpty)
         #expect(await fake.text("P3") == "7.0 dB")
         #expect(await fake.text("P19") == "2.0 dB")
         let undone = body(await channel.execute(operation: "plugin.undo_parameters_verified", params: request("Phat FX", key: "a")))
@@ -211,7 +214,8 @@ struct Issue955ParameterListTests {
         for parameter in unknownPlugin { #expect(await fake.text(parameter.name) == "5.0 dB", "\(parameter.name)") }
         await fake.forgetWrites()
         let again = body(await channel.execute(operation: "plugin.undo_parameters_verified", params: request("Phat FX", key: "a")))
-        #expect(again["no_op"] as? Bool == true)
+        let wasNoOp = try #require(again["no_op"] as? Bool)
+        #expect(wasNoOp)
         #expect(await fake.writes.isEmpty)
     }
 
@@ -223,10 +227,12 @@ struct Issue955ParameterListTests {
         await fake.turn("P3", to: 1)
         await fake.forgetWrites()
         let again = body(await channel.execute(operation: "plugin.apply_parameters_verified", params: request("Phat FX", key: "a", changes: two)))
-        #expect(again["replayed"] as? Bool == true)
+        let wasReplayed = try #require(again["replayed"] as? Bool)
+        #expect(wasReplayed)
         #expect(again["state"] as? String == "A")
         let other = body(await channel.execute(operation: "plugin.apply_parameters_verified", params: request("Phat FX", key: "a", changes: [two[0]])))
-        #expect(other["idempotency_conflict"] as? Bool == true)
+        let wasConflict = try #require(other["idempotency_conflict"] as? Bool)
+        #expect(wasConflict)
         #expect(other["state"] as? String == "C")
         #expect(await fake.writes.isEmpty)
         #expect(await fake.text("P3") == "1.0 dB")
@@ -246,7 +252,8 @@ struct Issue955ParameterListTests {
         let channel = listChannel(fake)
         let object = body(await channel.execute(operation: "plugin.apply_parameters_verified", params: request("Phat FX", key: "a", changes: two + [bad])))
         #expect(object["state"] as? String == "C")
-        #expect(object["write_attempted"] as? Bool == false)
+        let attempted = try #require(object["write_attempted"] as? Bool)
+        #expect(!attempted)
         #expect((object["entries"] as? [[String: Any]])?.last?["status"] as? String == status, "\(object)")
         #expect(await fake.writes.isEmpty)
         let good = body(await channel.execute(operation: "plugin.apply_parameters_verified", params: request("Phat FX", key: "a", changes: two)))
@@ -265,7 +272,7 @@ struct Issue955ParameterListTests {
         #expect(statuses(object) == ["P3": "applied", "P19": "rejected", "P20": "not_attempted"])
         #expect((object["restoration"] as? [String: Any])?["outcome"] as? String == "fully_restored")
         #expect(await fake.text("P3") == "5.0 dB")
-        #expect(await fake.writes.contains("P20") == false)
+        #expect(!(await fake.writes.contains("P20")))
     }
 
     @Test("no answer to a write is reported as unknown, never as unchanged")
@@ -276,7 +283,8 @@ struct Issue955ParameterListTests {
         #expect(object["state"] as? String == "C")
         #expect(statuses(object)["P19"] == "unknown", "\(object)")
         #expect((object["restoration"] as? [String: Any])?["outcome"] as? String == "outcome_unknown")
-        #expect(object["safe_to_retry"] as? Bool == false)
+        let safeToRetry = try #require(object["safe_to_retry"] as? Bool)
+        #expect(!safeToRetry)
     }
 
     @Test("a value the user moved afterwards is left alone by the undo")
@@ -316,7 +324,8 @@ struct Issue955ParameterListTests {
         #expect(elsewhere["error"] as? String == "stale_target_reference")
         let unknown = body(await channel.execute(operation: "plugin.undo_parameters_verified", params: request("Phat FX", key: "b")))
         #expect(unknown["error"] as? String == "invalid_params")
-        #expect(unknown["write_attempted"] as? Bool == false)
+        let unknownAttempted = try #require(unknown["write_attempted"] as? Bool)
+        #expect(!unknownAttempted)
     }
 
     @Test("#862: the twelfth track, beyond the first eight, is named before it is written, and only it changes")
@@ -395,7 +404,8 @@ struct Issue955ParameterListTests {
         await fake.forgetWrites()
         let refused = await set("ratio", String((numbers[20] + numbers[21]) / 2), ":1")
         #expect(refused["error"] as? String == "invalid_params")
-        #expect((refused["hint"] as? String)?.contains("steps beside it") == true, "\(refused)")
+        let stepsHint = try #require(refused["hint"] as? String)
+        #expect(stepsHint.contains("steps beside it"), "\(refused)")
         #expect(await fake.writes.isEmpty)
         #expect(await set("circuit_type", "Studio FET", nil)["state"] as? String == "A")
         #expect(await set("input_gain", "3", "dB")["state"] as? String == "C")
@@ -408,9 +418,11 @@ struct Issue955ParameterListTests {
         let channel = listChannel(fake)
         let refused = body(await channel.execute(operation: "plugin.apply_parameters_verified",
             params: request("Compressor", key: "a", changes: [["param": "ratio", "value": 4, "unit": ":1"]])))
-        #expect(refused["write_attempted"] as? Bool == false)
+        let refusedAttempted = try #require(refused["write_attempted"] as? Bool)
+        #expect(!refusedAttempted)
         #expect(statuses(refused) == ["ratio": "between_steps"])
-        #expect((refused["hint"] as? String)?.contains("3.9 and 4.1") == true, "\(refused)")
+        let betweenHint = try #require(refused["hint"] as? String)
+        #expect(betweenHint.contains("3.9 and 4.1"), "\(refused)")
         let taken = body(await channel.execute(operation: "plugin.apply_parameters_verified",
             params: request("Compressor", key: "a", changes: [["param": "ratio", "value": 4, "unit": ":1", "nearest": true]])))
         #expect(taken["state"] as? String == "A", "\(taken)")
@@ -469,7 +481,8 @@ struct Issue955ParameterListTests {
         #expect(gate.tryAcquire())   // held: a request that got past the check would say so
         let result = await PluginsDispatcher.handle(verifiedGate: gate, command: command, params: params.objectValue ?? [:],
                                                     router: ChannelRouter(), cache: StateCache())
-        #expect(result.isError == true)
+        let flagged = try #require(result.isError)
+        #expect(flagged)
         #expect(sharedToolText(result).contains(part), "\(sharedToolText(result))")
     }
 }

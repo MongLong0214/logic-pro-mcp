@@ -131,7 +131,8 @@ struct OfflineOrganizeTests {
         #expect(matches)
         #expect((organize["steps_in_file"] as? [String])?.count == steps.count)
         #expect((organize["step_status"] as? [[String: Any]])?.compactMap { $0["status"] as? String } == steps.map { _ in "done" })
-        #expect((organize["steps_not_in_file"] as? [Any])?.isEmpty == true)
+        let notInFile = try #require(organize["steps_not_in_file"] as? [Any])
+        #expect(notInFile.isEmpty)
         #expect(logic.log == ["open", "save", "close", "open", "save", "close"])
         #expect(try OfflineProjectEditor.load(source).bytes == bytes)
 
@@ -151,7 +152,8 @@ struct OfflineOrganizeTests {
 
         // A second plan on the result has nothing left to do, and the same apply cannot run twice.
         let again = try await Self.call("organize_plan", ["path": .string(copy.path)])
-        #expect((again["steps"] as? [Any])?.isEmpty == true)
+        let againSteps = try #require(again["steps"] as? [Any])
+        #expect(againSteps.isEmpty)
         let repeated = try await Self.call("offline_edit", try Self.applying(plan, to: copy))
         #expect(repeated["error"] as? String == "invalid_params")
         let wrote = try #require(repeated["write_attempted"] as? Bool)
@@ -181,7 +183,9 @@ struct OfflineOrganizeTests {
             "digest": .string(try OfflineOrganize.plan(changed, options: .init()).digest)]))
         try Data(bytes).write(to: try OfflineProjectEditor.projectDataURL(source))
         let raced = await OfflineProjectEditor.runGated(request, session: logic.session())
-        #expect(((raced.json["organize"] as? [String: Any])?["step_status"] as? [[String: Any]])?.allSatisfy { $0["status"] as? String == "not_run" } == true)
+        let racedOrganize = try #require(raced.json["organize"] as? [String: Any])
+        let racedStatus = try #require(racedOrganize["step_status"] as? [[String: Any]])
+        #expect(racedStatus.allSatisfy { $0["status"] as? String == "not_run" })
         #expect(raced.json["error"] as? String == "stale_snapshot" && !FileManager.default.fileExists(atPath: copy.path))
     }
 
@@ -208,8 +212,10 @@ struct OfflineOrganizeTests {
             let organize = try #require(out["organize"] as? [String: Any])
             let matches = try #require(organize["matches_plan"] as? Bool)
             #expect(!matches)
-            #expect((organize["steps_not_in_file"] as? [Any])?.isEmpty == false)
-            #expect((organize["step_status"] as? [[String: Any]])?.contains { $0["status"] as? String == "failed" } == true)
+            let notInFile = try #require(organize["steps_not_in_file"] as? [Any])
+            #expect(!notInFile.isEmpty)
+            let stepStatus = try #require(organize["step_status"] as? [[String: Any]])
+            #expect(stepStatus.contains { $0["status"] as? String == "failed" })
         }
     }
 
@@ -278,10 +284,14 @@ struct OfflineOrganizeTests {
         let plan = try await Self.call("organize_plan", ["path": .string(source.path), "stack_type": .string("summing")])
         #expect(folder["digest"] as? String != plan["digest"] as? String)
         let steps = (plan["steps"] as? [[String: Any]] ?? []).filter { $0["kind"] as? String == "stack" }
-        #expect(steps.first?["possible"] as? Bool == true && steps.first?["stack"] as? String == "summing")
+        let possible = try #require(steps.first?["possible"] as? Bool)
+        #expect(possible)
+        #expect(steps.first?["stack"] as? String == "summing")
         #expect((steps.first?["members_output_before"] as? [String: String]) == ["Audio 2": "Output 1-2", "Audio 5": "Output 1-2"])
         // The synthetic project has one bus, so the second group has none left and says so.
-        #expect(steps.count == 2 && (steps.last?["reason"] as? String)?.contains("bus") == true)
+        #expect(steps.count == 2)
+        let lastReason = try #require(steps.last?["reason"] as? String)
+        #expect(lastReason.contains("bus"))
         let done = try await Self.call("offline_edit", try Self.applying(plan, to: copy))
         #expect(done["state"] as? String == "A", "\(done["hint"] ?? "")")
         let data = try OfflineProjectEditor.load(copy), rows = try OfflineOrganize.rows(data)

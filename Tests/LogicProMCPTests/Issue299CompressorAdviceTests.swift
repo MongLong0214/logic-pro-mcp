@@ -19,7 +19,8 @@ struct Issue299CompressorAdviceTests {
     func swinging() throws {
         let advice = CompressorRecommendation(analysis((0..<1_200).map { (index: Int) -> Double in (index / 60) % 2 == 0 ? -30 : -14 }))
         #expect(advice.noSafeRecommendation == nil)
-        #expect(value(advice, "ratio").map { abs($0 - 4) < 0.15 } == true)
+        let ratio = try #require(value(advice, "ratio"))
+        #expect(abs(ratio - 4) < 0.15)
         let threshold = try #require(value(advice, "threshold"))
         #expect(threshold > -30 && threshold < -14)
         #expect(try #require(advice.expectedReductionDb) == CompressorRecommendation.largestReductionDb)
@@ -37,10 +38,11 @@ struct Issue299CompressorAdviceTests {
     ]
 
     @Test("a steady, a silent and a short recording get no advice, with the reason", arguments: noAdvice)
-    func refusals(_ levels: [Double], _ reason: String) {
+    func refusals(_ levels: [Double], _ reason: String) throws {
         let advice = CompressorRecommendation(analysis(levels))
         #expect(advice.changes.isEmpty)
-        #expect(advice.noSafeRecommendation?.contains(reason) == true, "\(advice.noSafeRecommendation ?? "nil")")
+        let noSafe = try #require(advice.noSafeRecommendation)
+        #expect(noSafe.contains(reason), "\(noSafe)")
         #expect(advice.confidence == 0)
     }
 
@@ -71,14 +73,16 @@ struct Issue299CompressorAdviceTests {
         }
         do { try AVAudioFile(forWriting: url, settings: format.settings).write(from: buffer) }
         let result = AudioDispatcher.handle(command: "recommend_compressor", params: ["path": .string(url.path)])
-        #expect(result.isError != true)
+        if let flagged = result.isError { #expect(!flagged) }
         let object = try #require(sharedJSONObject(sharedToolText(result)))
         let dynamics = try #require(object["analysis"] as? [String: Any])
-        #expect((dynamics["artifactFingerprint"] as? String)?.hasPrefix("sha256:") == true)
+        let fingerprint = try #require(dynamics["artifactFingerprint"] as? String)
+        #expect(fingerprint.hasPrefix("sha256:"))
         #expect(abs((dynamics["levelRangeDb"] as? Double ?? 0) - 18) < 1)
         #expect((object["changes"] as? [[String: Any]])?.count == 7)
         let missing = AudioDispatcher.handle(command: "recommend_compressor", params: [:])
-        #expect(missing.isError == true)
+        let missingFlagged = try #require(missing.isError)
+        #expect(missingFlagged)
         #expect(sharedToolText(missing).contains("recommend_compressor requires non-empty string 'path'"))
     }
 
@@ -98,7 +102,8 @@ struct Issue299CompressorAdviceTests {
         let gains = advice.changes.filter { $0.param.hasSuffix("_gain") }
         #expect(gains.count == 4)
         #expect(gains.allSatisfy { if case .number(let value) = $0.value { value >= -6 && value < 0 } else { false } })
-        #expect(advice.note?.contains("1 weaker") == true)
+        let note = try #require(advice.note)
+        #expect(note.contains("1 weaker"))
         #expect(ChannelEQAdvice([]).changes.isEmpty)
     }
 
