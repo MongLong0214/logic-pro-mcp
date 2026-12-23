@@ -62,7 +62,7 @@ extension LogicProjectData {
     func midiContent(_ s: Sequence) -> (events: [Event], keyEvent: Bool)? {
         let every = events(of: s.events)
         let evs = every.filter { $0.type != Regions.keyType }
-        guard every.count - evs.count <= 1, evs.allSatisfy({ (0x80...0xEF).contains($0.type) }) else { return nil }
+        guard every.count - evs.count <= 1, evs.allSatisfy({ Self.isMIDI($0.type) }) else { return nil }
         return (evs, every.count > evs.count)
     }
 

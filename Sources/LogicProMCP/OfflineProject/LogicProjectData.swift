@@ -298,10 +298,23 @@ struct LogicProjectData: Equatable {
         return String(decoding: bytes[(header.payload + 18)..<(header.payload + 18 + n)], as: UTF8.self)
     }
 
+    /// A MIDI event's type: its status, and in the second byte 0x20 on the controllers of an
+    /// imported file (Logic 13; the value is then the whole word at +8, its top 7 bits the 0 to 127).
+    static func isMIDI(_ type: Int) -> Bool {
+        (0x80...0xEF).contains(type & 0xFF) && (type >> 8 == 0 || type >> 8 == 0x20)
+    }
+
+    /// The word at +8 of a note line: the velocity as Logic keeps it, 16 bits scaled up from 0-127
+    /// as MIDI 2.0 does. Every note in fourteen Logic 13 projects has it so.
+    static func velocityWord(_ velocity: Int) -> Int {
+        let low = velocity & 63
+        return (velocity << 9 | (velocity > 64 ? low << 3 | low >> 3 : 0)) << 15
+    }
+
     func midiRegions() -> [MIDIRegion] {
         sequences().compactMap { s in
             let evs = events(of: s.events)
-            guard !evs.isEmpty, evs.allSatisfy({ (0x80...0xEF).contains($0.type) }),
+            guard !evs.isEmpty, evs.allSatisfy({ Self.isMIDI($0.type) }),
                   evs.contains(where: { $0.type & 0xF0 == 0x90 }) else { return nil }
             guard let name = sequenceName(s.header) else { return nil }
             let notes = evs.filter { $0.type & 0xF0 == 0x90 }.map { e in

@@ -811,7 +811,7 @@ struct OperationRegistryTests {
         ("project.audit", "audit", .readOnly, .short, .none),
         ("project.cleanup_plan", "cleanup_plan", .readOnly, .short, .none),
         ("project.plan_session_repair", "plan_session_repair", .readOnly, .short, .none),
-        ("project.organize_plan", "organize_plan", .readOnly, .short, .none),
+        ("project.organize_plan", "organize_plan", .readOnly, .medium, .none),
         ("project.apply_session_repair", "apply_session_repair", .mutating, .saga, .readbackRequired),
         ("project.inspect_session", "inspect_session", .readOnly, .medium, .none),
         ("project.cleanup_apply", "cleanup_apply", .mutating, .medium, .readbackRequired),
@@ -905,8 +905,8 @@ struct OperationRegistryTests {
 
     @Test("project deadlines exactly match registry short medium and long tiers")
     func projectDeadlineParity() {
-        #expect(Self.projectCommands.filter { $0.deadline == .short }.count == 9)
-        #expect(Self.projectCommands.filter { $0.deadline == .medium }.count == 6)
+        #expect(Self.projectCommands.filter { $0.deadline == .short }.count == 8)
+        #expect(Self.projectCommands.filter { $0.deadline == .medium }.count == 7)
         #expect(Self.projectCommands.filter { $0.deadline == .long }.count == 6)
         #expect(Self.projectCommands.filter { $0.deadline == .saga }.map(\.command) == ["apply_session_repair"])
 

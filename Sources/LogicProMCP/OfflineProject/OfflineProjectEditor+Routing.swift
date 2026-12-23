@@ -158,13 +158,16 @@ extension LogicProjectData {
         return one
     }
 
-    /// Routes channel `label` to the channel labelled `destination` (a bus, an output pair or an aux).
+    /// Routes channel `label` to the channel labelled `destination` (a bus or an output pair).
     mutating func setOutput(_ label: String, to destination: String) throws {
         let c = try routedChannel(label)
         let d = try target(destination, "destination")
         guard d.owner != c.owner else { throw Failure.outOfRange("a channel cannot output to itself") }
-        guard d.label.hasPrefix("Bus ") || d.label.hasPrefix("Output ") || d.label.hasPrefix("Aux ") else {
-            throw Failure.outOfRange("an output is a Bus, an Output pair or an Aux channel, not \(destination)")
+        // Measured in Logic 13 (2026-12-23): an output written straight to an aux is saved back as no output.
+        guard d.label.hasPrefix("Bus ") || d.label.hasPrefix("Output ") else {
+            let bus = d.label.hasPrefix("Aux ") ? routing(of: d).input : ""
+            throw Failure.outOfRange("an output is a Bus or an Output pair, not \(destination)"
+                + (bus.hasPrefix("Bus ") ? "; \(destination) is fed by \(bus), send the output there" : ""))
         }
         if d.label.hasPrefix("Bus ") { try requireAux(fedFrom: d, "output") }
         try stampRoute(c.owner, label: label, fromEnd: 32, uuid: d.own)
@@ -204,16 +207,20 @@ extension LogicProjectData {
         return inputs > 0 ? inputs - 1 : Send.busOffset
     }
 
-    func sends(owner: Int) -> [SendState] {
+    func sends(owner: Int) -> [SendState] { sendsByOwner()[owner] ?? [] }
+
+    /// The sends of every channel, by owner, in file order.
+    func sendsByOwner() -> [Int: [SendState]] {
         let base = sendBase()
-        return records.filter {
-            $0.tag == Send.tag && $0.owner == owner && Send.keys.contains($0.key)
+        let found = records.filter {
+            $0.tag == Send.tag && Send.keys.contains($0.key)
                 && (Send.minPayload..<Send.maxPayload).contains($0.payloadSize)
         }.map { r in
-            SendState(owner: owner, slot: Self.u32(bytes, r.payload + Send.slotAt) >> 16,
+            SendState(owner: r.owner, slot: Self.u32(bytes, r.payload + Send.slotAt) >> 16,
                       bus: Self.u16(bytes, r.payload + Send.busAt) - base,
                       levelWord: Self.u32(bytes, r.payload + Send.levelWordAt), record: r)
         }
+        return Dictionary(grouping: found, by: \.owner)
     }
 
     /// The send in slot `slot` (1-based, as the mixer shows it) of channel `label`.

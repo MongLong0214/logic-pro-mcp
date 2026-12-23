@@ -21,6 +21,10 @@
     {"id": "LogicProMCPTests.Issue1906OfflineTrackCreateTests/oracle()", "class": "logic_host", "reason": "checks the offline editor against logicxkit on this Mac's Logic 13 save (LPM_LOGIC13_FIXTURE, LPM_LOGICXKIT_PYTHON)"},
     {"id": "LogicProMCPTests.Issue1906OfflineTrackCreateTests/oracleAdd()", "class": "logic_host", "reason": "checks the offline editor against logicxkit on this Mac's Logic 13 save (LPM_LOGIC13_FIXTURE, LPM_LOGICXKIT_PYTHON)"},
     {"id": "LogicProMCPTests.Issue1906OfflineTrackCreateTests/oracleStack()", "class": "logic_host", "reason": "checks the offline editor against logicxkit on this Mac's Logic 13 save (LPM_LOGIC13_FIXTURE, LPM_LOGICXKIT_PYTHON)"},
-    {"id": "LogicProMCPTests.Issue1906OfflineTracksEditTests/oracle()", "class": "logic_host", "reason": "checks the offline editor against logicxkit on this Mac's Logic 13 save (LPM_LOGIC13_FIXTURE, LPM_LOGICXKIT_PYTHON)"}
+    {"id": "LogicProMCPTests.Issue1906OfflineTrackCreateTests/oracleSumming(ownAux:)", "class": "logic_host", "reason": "checks the offline editor against logicxkit on this Mac's Logic 13 save (LPM_LOGIC13_FIXTURE, LPM_LOGICXKIT_PYTHON)"},
+    {"id": "LogicProMCPTests.Issue1906OfflineTracksEditTests/oracle()", "class": "logic_host", "reason": "checks the offline editor against logicxkit on this Mac's Logic 13 save (LPM_LOGIC13_FIXTURE, LPM_LOGICXKIT_PYTHON)"},
+    {"id": "LogicProMCPTests.OfflineOrganizeTests/realSaves()", "class": "logic_host", "reason": "plans on this Mac's Logic 13 saves (LPM_LOGIC13_FIXTURE)"},
+    {"id": "LogicProMCPTests.OfflineOrganizeTests/realSession(count:)", "class": "logic_host", "reason": "plans on this Mac's Logic 13 saves (LPM_LOGIC13_FIXTURE)"},
+    {"id": "LogicProMCPTests.Issue884OfflineTimelineTests/oracle()", "class": "logic_host", "reason": "checks the offline editor against logicxkit on this Mac's Logic 13 save (LPM_LOGIC13_FIXTURE, LPM_LOGICXKIT_PYTHON)"}
   ]
 }

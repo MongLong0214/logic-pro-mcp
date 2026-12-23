@@ -1,0 +1,435 @@
+import Foundation
+import MCP
+import Testing
+@testable import LogicProMCP
+
+/// #1688, #969, #970, #971: a closed project organized in one call, on a synthetic stream laid
+/// out as Logic 13 saves are, and on Logic's own saves when `LPM_LOGIC13_FIXTURE` is set.
+@Suite("Offline organize")
+struct OfflineOrganizeTests {
+    typealias Create = Issue1906OfflineTrackCreateTests
+    typealias Edit = Issue1906OfflineTracksEditTests
+    typealias Base = Issue1906OfflineEditorTests
+
+    /// `names` as audio tracks at the top level, Output, Master, a bus after Master and no `Sub` strip.
+    static let unusedBus: [UInt8] = [0xEE, 0, 0, 0, 0, 0, 0x80, 0, 0x80, 5, 0, 0, 0, 0, 0, 0]
+
+    /// With `aux`, also `Input 1-2` and an unused `Aux 1`, as a summing stack needs them.
+    static func projectBytes(_ names: [String], aux: Bool = false) -> [UInt8] {
+        let rec = Create.rec, put = LogicProjectData.put32
+        func uuid(_ n: Int) -> [UInt8] { [UInt8(n & 0xFF), UInt8(n >> 8)] + [UInt8](repeating: 0x5A, count: 14) }
+        func channel(_ label: String, _ own: Int, out: Bool = true) -> [UInt8] {
+            var p = Edit.channel(label, own: own, dest: out ? 553 : nil)
+            let e = p.count
+            p.replaceSubrange((e - 48)..<(e - 32), with: uuid(own))
+            if out { p.replaceSubrange((e - 32)..<(e - 16), with: uuid(553)) }
+            return p
+        }
+        func object(_ name: String, _ id: Int, bound: Int, kind: UInt8) -> [UInt8] {
+            var o = Create.trackObject(name, id: id, bound: bound, kind: kind)
+            o.replaceSubrange((o.count - 16)..<o.count, with: uuid(bound))
+            put(&o, 82, 1000 + id)
+            o[86] = 0x42
+            LogicProjectData.put16(&o, 158 + 2 + name.utf8.count + name.utf8.count % 2, bound + 1)
+            return o
+        }
+        func word(_ v: Int) -> [UInt8] { (0..<4).map { UInt8((v >> (8 * $0)) & 0xFF) } }
+        let ids = names.indices.map { 40 + 4 * $0 }, outputID = 40 + 4 * names.count
+        let lastSlot = 20 + 4 * (names.count - 1)
+        var gnos = [UInt8](repeating: 0, count: 920)
+        for id in ids + [outputID] { gnos += word(0x14) + word(id) + uuid(3000 + id) }
+        for s in stride(from: 0, through: lastSlot, by: 4) { gnos += word(0x17) + word(s) + uuid(5000 + s) }
+        for id in ids + [outputID] { gnos += word(0x14) + word(id) + uuid(3000 + id)[0..<8] }
+        for s in stride(from: 0, through: lastSlot, by: 4) { gnos += word(0x17) + word(s) + uuid(5000 + s)[0..<8] }
+        var body = rec("gnoS", 0, 0xFFFF, 3, 0, gnos)
+        body += rec("nCuA", 0, 0xFFFF, 1, 0, Edit.countRecord(inputs: 8))
+        for k in names.indices { body += rec("OCuA", k + 1, 0xFFFF, 7, 0, channel("Audio \(k + 1)", k + 1)) }
+        body += rec("OCuA", 553, 0xFFFF, 7, 0, channel("Output 1-2", 553, out: false))
+        if aux {
+            var stub = channel("Aux 1", 700, out: false)
+            stub[24] = 0; stub[25] = 0
+            body += rec("OCuA", 600, 0xFFFF, 7, 0, channel("Input 1-2", 600, out: false)) + rec("OCuA", 700, 0xFFFF, 7, 0, stub)
+        }
+        body += rec("OCuA", 900, 0xFFFF, 7, 0, channel("Master", 900, out: false))
+        var bus = channel("Bus 1", 901, out: false)
+        // The id of a bus nothing has used yet, as every bus of a new Logic project has it.
+        if aux { bus.replaceSubrange((bus.count - 48)..<(bus.count - 32), with: Self.unusedBus) }
+        body += rec("OCuA", 901, 0xFFFF, 7, 0, bus)
+        for (k, name) in names.enumerated() { body += rec("ivnE", 0, 0xFFFF, 12, ids[k], object(name, ids[k], bound: k + 1, kind: 9)) }
+        body += rec("ivnE", 0, 0xFFFF, 12, outputID, object("Output", outputID, bound: 553, kind: 0))
+        var song = [UInt8](repeating: 0, count: 300)
+        put(&song, 300 - 269, (names.count + 1) * 60)
+        body += rec("qeSM", 0, 0xFFFF, 1, 0, song) + rec("karT", 0, 0xFFFF, 1, 0, [])
+        for (k, id) in (ids + [outputID]).enumerated() {
+            body += rec("karT", 0, k, 1, 0, Create.row(object: id, depth: 0, type: 0x07, uuid: 100 + k))
+        }
+        body += rec("karT", 0, 0xFFFF, 1, 0, []) + rec("qSvE", 0, 0xFFFF, 1, 0, [UInt8](repeating: 0, count: 16))
+        var table: [UInt8] = []
+        for (k, id) in ids.enumerated() {
+            let slot = 20 + 4 * k
+            var q = [UInt8](repeating: 0, count: 345)
+            put(&q, 8, k + 1)
+            q[39] = 9
+            LogicProjectData.put16(&q, 234, id)
+            LogicProjectData.put16(&q, 242, -(k + 1))
+            body += rec("qeSM", 0, 0xFFFF, 1, slot, q) + rec("karT", 0, 0xFFFF, 1, slot, [])
+            body += rec("qSvE", k + 1, 0xFFFF, 1, slot, [UInt8](repeating: 0x0F, count: 16))
+            var e = [UInt8](repeating: 0, count: 80)
+            put(&e, 16, id)
+            e[20] = UInt8(k + 1)
+            LogicProjectData.put16(&e, 32, slot)
+            table += e
+        }
+        body += rec("qSvE", 0, 0xFFFF, 1, 0, table + [UInt8](repeating: 0, count: 16)) + rec("karT", 0, 0xFFFF, 1, 0, [])
+        for (k, id) in (ids + [outputID, outputID + 4]).enumerated() {
+            body += rec("karT", 0, k, 1, 0, Create.row(object: id, depth: 0, type: 0x07, uuid: 400 + k))
+        }
+        body += rec("karT", 0, 0xFFFF, 1, 0, [])
+        var head = [UInt8](repeating: 0, count: 24)
+        head.replaceSubrange(0..<4, with: LogicProjectData.signature)
+        head[4] = UInt8(2514 & 0xFF); head[5] = UInt8(2514 >> 8)
+        put(&head, 0x10, body.count)
+        return head + body
+    }
+
+    /// Mixed kinds, one unknown in every ten.
+    static func session(_ count: Int) -> [String] {
+        let kinds = ["Pad", "Kick", "Lead_Vox", "Bass", "Gitarre", "피아노", "Violin", "Riser", "Snare", "Take"]
+        return (0..<count).map { "\(kinds[$0 % 10]) \($0 / 10 + 1)" + ($0 % 10 == 2 ? ".wav" : "") }
+    }
+
+    static func call(_ command: String, _ params: [String: Value], logic: Base.FakeLogic = .init()) async throws -> [String: Any] {
+        let out = await ProjectDispatcher.handle(command: command, params: params, router: ChannelRouter(), cache: StateCache(),
+                                                 offlineSession: logic.session())
+        return try #require(sharedJSONObject(sharedToolText(out)))
+    }
+
+    /// `apply` as a client passes it on, with a destination and the confirmation.
+    static func applying(_ plan: [String: Any], to destination: URL) throws -> [String: Value] {
+        let apply = try #require(plan["apply"] as? [String: Any])
+        var params = try JSONDecoder().decode([String: Value].self, from: JSONSerialization.data(withJSONObject: apply))
+        params["destination"] = .string(destination.path)
+        params["confirmed"] = .bool(true)
+        return params
+    }
+
+    @Test("30 and 60 tracks: the dry run is what the copy holds; the original is untouched", arguments: [30, 60])
+    func wholeSession(count: Int) async throws {
+        let dir = try Base.tempDir(), names = Self.session(count), bytes = Self.projectBytes(names)
+        let source = try Base.makeProject(in: dir, bytes: bytes), copy = dir.appendingPathComponent("Organized.logicx")
+        let plan = try await Self.call("organize_plan", ["path": .string(source.path)])
+        #expect(plan["track_count"] as? Int == count)
+        #expect(plan["unclassified_count"] as? Int == count / 10)
+        let steps = try #require(plan["steps"] as? [[String: Any]])
+        #expect(steps.filter { $0["reason"] != nil }.isEmpty)
+        #expect(Set(steps.compactMap { $0["kind"] as? String }) == ["name", "color", "order", "stack"])
+        let logic = Base.FakeLogic()
+        let done = try await Self.call("offline_edit", try Self.applying(plan, to: copy), logic: logic)
+        #expect(done["state"] as? String == "A", "\(done["hint"] ?? "")")
+        let organize = try #require(done["organize"] as? [String: Any])
+        let matches = try #require(organize["matches_plan"] as? Bool)
+        #expect(matches)
+        #expect((organize["steps_in_file"] as? [String])?.count == steps.count)
+        #expect((organize["step_status"] as? [[String: Any]])?.compactMap { $0["status"] as? String } == steps.map { _ in "done" })
+        #expect((organize["steps_not_in_file"] as? [Any])?.isEmpty == true)
+        #expect(logic.log == ["open", "save", "close", "open", "save", "close"])
+        #expect(try OfflineProjectEditor.load(source).bytes == bytes)
+
+        let data = try OfflineProjectEditor.load(copy), rows = try OfflineOrganize.rows(data)
+        #expect(rows.count == count + 8)
+        #expect(rows.filter { $0.depth == 0 && ($0.channel ?? "").hasPrefix("Sub ") }.map(\.name)
+            == ["Vocals", "Drums", "Bass", "Guitars", "Keys", "Orchestral", "Synths", "FX"])
+        #expect(rows.first { $0.name == "Lead Vox 1" }?.color == 73)
+        #expect(rows.first { $0.name == "Vocals" }?.color == 73)
+        // What it does not know keeps name, color and level.
+        #expect(rows.filter { $0.name.hasPrefix("Take") }.allSatisfy { $0.depth == 0 && $0.color == 16 })
+        // Eight strips went in after Master: the bus behind it moved up, the count follows.
+        #expect(data.routedChannels().first { $0.label == "Bus 1" }?.owner == 909)
+        #expect(data.routedChannels().filter { $0.label.hasPrefix("Sub ") }.map(\.label) == (1...8).map { "Sub \($0)" })
+        let nCuA = try #require(data.records.first { $0.tag == "nCuA" })
+        #expect(LogicProjectData.u16(data.bytes, nCuA.payload + 26) == 12 && LogicProjectData.u16(data.bytes, nCuA.payload + 40) == 8)
+
+        // A second plan on the result has nothing left to do, and the same apply cannot run twice.
+        let again = try await Self.call("organize_plan", ["path": .string(copy.path)])
+        #expect((again["steps"] as? [Any])?.isEmpty == true)
+        let repeated = try await Self.call("offline_edit", try Self.applying(plan, to: copy))
+        #expect(repeated["error"] as? String == "invalid_params")
+        let wrote = try #require(repeated["write_attempted"] as? Bool)
+        #expect(!wrote)
+    }
+
+    @Test("a changed file, a changed option or a changed digest is stale; nothing is written")
+    func stale() async throws {
+        let dir = try Base.tempDir(), bytes = Self.projectBytes(["Bass", "Vox", "Kick"])
+        let source = try Base.makeProject(in: dir, bytes: bytes), copy = dir.appendingPathComponent("E.logicx")
+        let plan = try await Self.call("organize_plan", ["path": .string(source.path)])
+        var other = try Self.applying(plan, to: copy)
+        guard case .object(var object)? = other["organize_plan"] else { Issue.record("no organize_plan"); return }
+        object["steps"] = .array([.string("name"), .string("color")])
+        other["organize_plan"] = .object(object)
+        #expect(try await Self.call("offline_edit", other)["error"] as? String == "stale_snapshot")
+        var changed = try LogicProjectData(bytes: bytes)
+        try changed.setFader("Audio 1", decibels: -3)
+        try Data(changed.bytes).write(to: try OfflineProjectEditor.projectDataURL(source))
+        let logic = Base.FakeLogic()
+        let refused = try await Self.call("offline_edit", try Self.applying(plan, to: copy), logic: logic)
+        #expect(refused["error"] as? String == "stale_snapshot" && refused["state"] as? String == "C")
+        #expect(logic.log.isEmpty && !FileManager.default.fileExists(atPath: copy.path))
+
+        // The file changes between the check and the edit.
+        let request = try OfflineOrganize.request(source: source.path, destination: copy.path, applying: .object([
+            "digest": .string(try OfflineOrganize.plan(changed, options: .init()).digest)]))
+        try Data(bytes).write(to: try OfflineProjectEditor.projectDataURL(source))
+        let raced = await OfflineProjectEditor.runGated(request, session: logic.session())
+        #expect(((raced.json["organize"] as? [String: Any])?["step_status"] as? [[String: Any]])?.allSatisfy { $0["status"] as? String == "not_run" } == true)
+        #expect(raced.json["error"] as? String == "stale_snapshot" && !FileManager.default.fileExists(atPath: copy.path))
+    }
+
+    @Test("Logic's save that takes a track out of its stack or changes the order is State C")
+    func lostStack() async throws {
+        let dir = try Base.tempDir(), bytes = Self.projectBytes(["Bass", "Vox", "Vox 2", "Take"])
+        let source = try Base.makeProject(in: dir, bytes: bytes)
+        let plan = try await Self.call("organize_plan", ["path": .string(source.path)])
+        let damages: [(inout LogicProjectData) throws -> Void] = [{ d in
+            // The second member's row back at the top level: same order, other membership.
+            let run = try d.arrangeRun()
+            let row = try #require(run.last { d.bytes[d.records[$0].payload + 14] == 1 })
+            d.bytes[d.records[row].payload + 14] = 0
+        }, { d in try d.moveTrack("Audio 3", before: "Audio 2") }]
+        for (n, damage) in damages.enumerated() {
+            let logic = Base.FakeLogic()
+            logic.resave = { raw in
+                guard var d = try? LogicProjectData(bytes: raw) else { return raw }
+                do { try damage(&d) } catch { Issue.record("\(error)") }
+                return d.bytes
+            }
+            let out = try await Self.call("offline_edit", try Self.applying(plan, to: dir.appendingPathComponent("E\(n).logicx")), logic: logic)
+            #expect(out["state"] as? String == "C" && out["error"] as? String == "readback_mismatch")
+            let organize = try #require(out["organize"] as? [String: Any])
+            let matches = try #require(organize["matches_plan"] as? Bool)
+            #expect(!matches)
+            #expect((organize["steps_not_in_file"] as? [Any])?.isEmpty == false)
+            #expect((organize["step_status"] as? [[String: Any]])?.contains { $0["status"] as? String == "failed" } == true)
+        }
+    }
+
+    @Test("an exact order works at the top level and inside a stack; an existing stack is kept whole")
+    func exactOrder() throws {
+        let data = try LogicProjectData(bytes: Create.addProjectBytes())     // Audio 1, Drums (Sub 1) { Inst 1, Audio 2 }
+        let plan = try OfflineOrganize.plan(data, options: .init(order: ["Audio 2", "Inst 1", "Sub 1", "Audio 1"], steps: [.order]))
+        #expect(plan.steps.allSatisfy { $0.reason == nil })
+        #expect(plan.result.map(\.channel) == ["Sub 1", "Audio 2", "Inst 1", "Audio 1"])
+        #expect(plan.result.map(\.depth) == [0, 1, 1, 0])
+        let byGroup = try OfflineOrganize.plan(data, options: .init())
+        #expect(!byGroup.steps.contains { $0.kind == .order || $0.kind == .stack })
+        #expect(throws: LogicProjectData.Failure.self) { try OfflineOrganize.plan(data, options: .init(order: ["Audio 9"])) }
+    }
+
+    @Test("moves reach every order and touch only the listed items")
+    func moves() {
+        for wanted in [[3, 0, 4], [4, 3, 2, 1, 0], [0, 1, 2], [2], []] {
+            var expected = Array(0..<6)
+            for (place, item) in zip(wanted.sorted(), wanted) { expected[place] = item }
+            var list = Array(0..<6)
+            for m in OfflineOrganize.moves(count: 6, wanted: wanted) {
+                #expect(wanted.contains(m.item))
+                list.removeAll { $0 == m.item }
+                let at = list.firstIndex(of: m.anchor)!
+                list.insert(m.item, at: m.before ? at : at + 1)
+            }
+            #expect(list == expected)
+        }
+    }
+
+    @Test("overrides decide name, group and color; a cleaned name that is taken already is not written")
+    func overrides() throws {
+        let data = try LogicProjectData(bytes: Self.projectBytes(["Take", "Vox.wav", "Vox", "Bass"]))
+        let options = try OfflineOrganize.parseOptions(["overrides": .array([
+            .object(["channel": .string("Audio 1"), "group": .string("bass"), "name": .string("Sub"), "color": .string("pink")]),
+        ])])
+        let plan = try OfflineOrganize.plan(data, options: options)
+        let first = try #require(plan.result.first { $0.channel == "Audio 1" })
+        #expect(first.name == "Sub" && first.color == 24 && first.depth == 1)
+        #expect(plan.steps.filter { $0.reason != nil }.map(\.channels) == [["Audio 2"]])
+        #expect(plan.result.first { $0.channel == "Audio 2" }?.name == "Vox.wav")
+        #expect(throws: LogicProjectData.Failure.self) {
+            try OfflineOrganize.plan(data, options: .init(overrides: [.init(channel: "Audio 9", group: .bass, name: nil, color: nil)]))
+        }
+    }
+
+    @Test("copies in one project: numbered beside their original, the rule in the step, a doubtful one left alone")
+    func copySuffixes() throws {
+        let data = try LogicProjectData(bytes: Self.projectBytes(["Kick", "Kick copy", "Kick copy 2", "Hard copy", "Vox *copied"]))
+        let plan = try OfflineOrganize.plan(data, options: .init(steps: [.name]))
+        #expect(plan.result.map(\.name) == ["Kick", "Kick 2", "Kick 3", "Hard copy", "Vox"])
+        #expect(plan.steps.map { $0.detail["rules"] } == Array(repeating: .array([.string("copy_suffix")]), count: 3))
+        guard case .array(let left)? = plan.json["left_alone"] else { Issue.record("no left_alone"); return }
+        #expect(left.contains { $0.objectValue?["name"] == .string("Hard copy") && $0.objectValue?["reason"]?.stringValue?.contains("Hard") == true })
+        #expect(plan.json["unclassified_ratio"] == .double(0.2))
+        #expect(try OfflineOrganize.plan(data, options: .init(overrides: [.init(channel: "Audio 4", group: nil, name: "Hard", color: nil)], steps: [.name]))
+            .result.map(\.name)[3] == "Hard")
+    }
+
+    @Test("summing stacks when asked for: the members feed the stack's strip, the first takes the free Aux, the next a new one")
+    func summing() async throws {
+        let dir = try Base.tempDir(), copy = dir.appendingPathComponent("S.logicx")
+        let source = try Base.makeProject(in: dir, bytes: Self.projectBytes(["Kick", "Lead Vox", "Snare", "Take", "Vox 2"], aux: true))
+        let folder = try await Self.call("organize_plan", ["path": .string(source.path)])
+        let plan = try await Self.call("organize_plan", ["path": .string(source.path), "stack_type": .string("summing")])
+        #expect(folder["digest"] as? String != plan["digest"] as? String)
+        let steps = (plan["steps"] as? [[String: Any]] ?? []).filter { $0["kind"] as? String == "stack" }
+        #expect(steps.first?["possible"] as? Bool == true && steps.first?["stack"] as? String == "summing")
+        #expect((steps.first?["members_output_before"] as? [String: String]) == ["Audio 2": "Output 1-2", "Audio 5": "Output 1-2"])
+        // The synthetic project has one bus, so the second group has none left and says so.
+        #expect(steps.count == 2 && (steps.last?["reason"] as? String)?.contains("bus") == true)
+        let done = try await Self.call("offline_edit", try Self.applying(plan, to: copy))
+        #expect(done["state"] as? String == "A", "\(done["hint"] ?? "")")
+        let data = try OfflineProjectEditor.load(copy), rows = try OfflineOrganize.rows(data)
+        #expect(rows.first { $0.channel == "Aux 1" }?.name == "Vocals")
+        #expect(rows.filter { $0.depth == 1 }.map(\.name) == ["Lead Vox", "Vox 2"])
+        func route(_ c: String) throws -> [String] { let r = data.routing(of: try data.routedChannel(c)); return [r.output, r.input] }
+        #expect(try route("Audio 2")[0] == "Bus 1" && route("Audio 5")[0] == "Bus 1")
+        #expect(try route("Aux 1") == ["Output 1-2", "Bus 1"])
+        // Logic gives the bus an id of its own when it is first used.
+        let bus = try #require(data.routedChannels().first { $0.label == "Bus 1" })
+        #expect(bus.own != Self.unusedBus && bus.own.contains { $0 != 0 })
+        #expect(try data.routedChannel("Audio 2").destination == bus.own && data.routedChannel("Aux 1").input == bus.own)
+        #expect(try route("Audio 1")[0] == "Output 1-2" && route("Audio 4")[0] == "Output 1-2")
+        #expect(LogicProjectData.trackStacks(data.arrangeRows(try data.arrangeRun())).map(\.summing) == [true])
+        #expect(try await Self.call("organize_plan", ["path": .string(source.path), "stack_type": .string("vca")])["error"] as? String == "invalid_params")
+    }
+
+    @Test("malformed options are refused", arguments: [
+        ["steps": .array([.string("sort")])], ["steps": .array([])], ["order": .string("Audio 1")],
+        ["order": .array([.string("A"), .string("A")])], ["order": .array([.string("A")]), "steps": .array([.string("name")])],
+        ["overrides": .array([.object(["channel": .string("Audio 1")])])],
+        ["overrides": .array([.object(["channel": .string("Audio 1"), "color": .string("brown")])])],
+        ["overrides": .array([.object(["channel": .string("Audio 1"), "color": .int(256)])])],
+        ["overrides": .array([.object(["channel": .string("Audio 1"), "group": .string("choir")])])],
+    ] as [[String: Value]])
+    func malformed(params: [String: Value]) {
+        #expect(throws: LogicProjectData.Failure.self) { try OfflineOrganize.parseOptions(params) }
+    }
+
+    @Test("a session repair and an organize plan go into one copy; two names for one track are refused")
+    func withSessionRepair() async throws {
+        let dir = try Base.tempDir()
+        let source = try Base.makeProject(in: dir, bytes: Self.projectBytes(["Take", "Bass", "Vox.wav"]))
+        let copy = dir.appendingPathComponent("R.logicx")
+        let plan = try await Self.call("organize_plan", ["path": .string(source.path)])
+        var params = try Self.applying(plan, to: copy)
+        params["mode"] = .string("session_repair")
+        func repair(_ strip: String, _ name: String) throws -> Value {
+            .object(try Issue1906OfflineProjectTests.plan(steps: [Issue1906OfflineProjectTests.nameStep("trk_a", strip: strip, to: name)]))
+        }
+        params["repair_plan"] = try repair("Audio 3", "Other")
+        let conflict = try await Self.call("offline_edit", params)
+        #expect(conflict["error"] as? String == "invalid_params" && !FileManager.default.fileExists(atPath: copy.path))
+        params["repair_plan"] = try repair("Audio 1", "Room")
+        let done = try await Self.call("offline_edit", params)
+        #expect(done["state"] as? String == "A", "\(done["hint"] ?? "")")
+        #expect(try OfflineOrganize.rows(OfflineProjectEditor.load(copy)).map(\.name) == ["Room", "Vox", "Bass"])
+    }
+
+    @Test("a repair step finds its channel by the track name the live Mixer showed; a name two tracks share is refused")
+    func repairByTrackName() async throws {
+        let dir = try Base.tempDir()
+        let source = try Base.makeProject(in: dir, bytes: Self.projectBytes(["Drums", "Lead", "Take", "Take"]))
+        func edit(_ strip: String, _ n: Int) async throws -> [String: Any] {
+            let plan = try Issue1906OfflineProjectTests.plan(steps: [Issue1906OfflineProjectTests.nameStep("trk_a", strip: strip, to: "Lead Vox")])
+            return try await Self.call("offline_edit", ["mode": .string("session_repair"), "source": .string(source.path), "confirmed": .bool(true),
+                "destination": .string(dir.appendingPathComponent("N\(n).logicx").path), "repair_plan": .object(plan)])
+        }
+        let done = try await edit("Lead", 1)
+        #expect(done["state"] as? String == "A", "\(done["hint"] ?? "")")
+        #expect(try OfflineOrganize.rows(OfflineProjectEditor.load(dir.appendingPathComponent("N1.logicx"))).map(\.name) == ["Drums", "Lead Vox", "Take", "Take"])
+        // Without an associated strip the track's own name is enough; a label is no name.
+        func unassociated(_ track: String, _ n: Int) async throws -> [String: Any] {
+            guard case .object(var step) = Issue1906OfflineProjectTests.nameStep("trk_a", strip: track, to: "Room") else { return [:] }
+            step["associated_strip_names"] = .null
+            return try await Self.call("offline_edit", ["mode": .string("session_repair"), "source": .string(source.path), "confirmed": .bool(true),
+                "destination": .string(dir.appendingPathComponent("N\(n).logicx").path),
+                "repair_plan": .object(try Issue1906OfflineProjectTests.plan(steps: [.object(step)]))])
+        }
+        #expect(try await unassociated("Drums", 3)["state"] as? String == "A")
+        for (n, name) in ["Take", "Audio 1"].enumerated() {
+            #expect(try await unassociated(name, 4 + n)["error"] as? String == "invalid_params")
+        }
+        let shared = try await edit("Take", 2)
+        #expect(shared["error"] as? String == "invalid_params" && !FileManager.default.fileExists(atPath: dir.appendingPathComponent("N2.logicx").path))
+    }
+
+    @Test("a new instrument that renumbers a later channel is not refused as a change to that channel")
+    func instrumentBeforeANumberGap() async throws {
+        var bytes = Create.addProjectBytes()
+        let old = Array(" Inst 1".utf8), new = Array(" Inst 9".utf8)
+        for i in 0..<(bytes.count - old.count) where Array(bytes[i..<(i + old.count)]) == old { bytes.replaceSubrange(i..<(i + old.count), with: new) }
+        let dir = try Base.tempDir(), source = try Base.makeProject(in: dir, bytes: bytes)
+        let done = try await Self.call("offline_edit", ["source": .string(source.path), "destination": .string(dir.appendingPathComponent("I.logicx").path),
+            "confirmed": .bool(true), "edits": .array([.object(["field": .string("track_create"), "value": .string("instrument"),
+                                                               "after": .string("Audio 1"), "name": .string("New")])])])
+        #expect(done["state"] as? String == "A", "\(done["hint"] ?? "")")
+    }
+
+    @Test("organize_plan with a path refuses a missing file, a snapshot beside it and unknown parameters")
+    func planRefusals() async throws {
+        #expect(try await Self.call("organize_plan", ["path": .string("/nowhere/x.logicx")])["error"] as? String == "element_not_found")
+        for extra in ["snapshot_id", "other"] {
+            #expect(try await Self.call("organize_plan", ["path": .string("/x.logicx"), extra: .string("s")])["error"] as? String == "invalid_params")
+        }
+    }
+
+    @Test("a Logic 13 save filled up to 30 and 60 tracks is organized without a refused step", .enabled(if: Edit.fixture != nil), arguments: [30, 60])
+    func realSession(count: Int) throws {
+        let path = URL(fileURLWithPath: try #require(ProcessInfo.processInfo.environment["LPM_LOGIC13_FIXTURE"])).appendingPathComponent("T1.logicx")
+        guard FileManager.default.fileExists(atPath: path.path) else { return }
+        var data = try OfflineProjectEditor.load(path)
+        let have = try OfflineOrganize.rows(data).count, names = Self.session(count)
+        let creates = (0..<(count - have)).map {
+            OfflineProjectEditor.Operation.trackCreate(kind: $0 % 3 == 0 ? "instrument" : "audio", after: "Audio 3", name: names[$0])
+        }
+        // The click's channel is Inst 256 here: each new instrument moves it to the next number.
+        let made = try OfflineProjectEditor.requested(creates, from: data), empty = OfflineProjectEditor.state(data)
+        for op in creates { try op.apply(to: &data) }
+        let full = OfflineProjectEditor.state(data)
+        #expect(Set(empty.keys).union(full.keys).filter { empty[$0] != full[$0] && !made.touched.contains($0) }.isEmpty)
+        for summing in [false, true] {
+            let clock = ContinuousClock(), start = clock.now
+            let plan = try OfflineOrganize.plan(data, options: .init(summing: summing)), planned = clock.now
+            let refused = plan.steps.filter { $0.reason != nil }
+            #expect(refused.isEmpty, "\(refused.map { "\($0.id): \($0.reason!)" })")
+            let want = try OfflineProjectEditor.requested(plan.operations, from: data)
+            var edited = data
+            for op in plan.operations { try op.apply(to: &edited) }
+            #expect(OfflineProjectEditor.observe(want.values.keys, in: edited) == want.values)
+            let after = OfflineProjectEditor.state(edited)
+            #expect(Set(full.keys).union(after.keys).filter { full[$0] != after[$0] && !want.touched.contains($0) }.isEmpty)
+            #expect(try OfflineOrganize.plan(edited, options: .init(summing: summing)).steps.isEmpty)
+            let stacks = LogicProjectData.trackStacks(edited.arrangeRows(try edited.arrangeRun()))
+            #expect(stacks.count == 8 && stacks.allSatisfy { $0.summing == summing })
+            print("SESSION \(count) summing \(summing): \(plan.steps.count) steps, plan \(planned - start), check \(clock.now - planned)")
+        }
+    }
+
+    @Test("on Logic 13 saves, the plan applies in memory, reads back and changes nothing else", .enabled(if: Edit.fixture != nil))
+    func realSaves() throws {
+        try Edit.eachFixture {
+            let path = try #require(Edit.fixture), original = try OfflineProjectEditor.load(URL(fileURLWithPath: path))
+            let clock = ContinuousClock(), start = clock.now
+            let plan = try OfflineOrganize.plan(original, options: .init())
+            let planned = clock.now
+            var edited = original
+            for op in plan.operations { try op.apply(to: &edited) }
+            #expect(try OfflineOrganize.rows(edited) == plan.result)
+            let want = try OfflineProjectEditor.requested(plan.operations, from: original)
+            let got = OfflineProjectEditor.observe(want.values.keys, in: edited)
+            #expect(got == want.values)
+            let before = OfflineProjectEditor.state(original), after = OfflineProjectEditor.state(edited)
+            #expect(Set(before.keys).union(after.keys).filter { before[$0] != after[$0] && !want.touched.contains($0) }.isEmpty)
+            let name = (path as NSString).lastPathComponent
+            print("ORGANIZE \(name): \(plan.steps.count) steps, plan \(planned - start), check \(clock.now - planned)")
+            for s in plan.steps where s.reason != nil { print("  \(name) \(s.id): \(s.reason ?? "")") }
+            print("  \(name) \(plan.result.map { "\(String(repeating: "  ", count: $0.depth))\($0.name)[\($0.channel ?? "-") \($0.color ?? -1)]" }.joined(separator: " | "))")
+        }
+    }
+}

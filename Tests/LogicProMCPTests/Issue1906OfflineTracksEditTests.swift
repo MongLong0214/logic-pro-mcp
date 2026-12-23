@@ -151,6 +151,7 @@ struct Issue1906OfflineTracksEditTests {
         try d.setInput("Audio 1", from: "Input 1")
         #expect(d.routing(of: try d.routedChannel("Audio 1")).input == "Input 1")
         try d.setInput("Aux 1", from: "Bus 2")
+        #expect(throws: LogicProjectData.Failure.self) { try d.setOutput("Audio 1", to: "Aux 1") }   // Logic 13 saves it as no output
         let aux = try d.routedChannel("Aux 1")
         #expect(d.routing(of: aux).input == "Bus 2")
         let rec = try #require(d.records.first { d.isMixerRecord($0) && $0.owner == 288 })

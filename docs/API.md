@@ -435,7 +435,7 @@ Common commands: `goto_bar`, `goto_marker`, `create_marker`, `delete_marker`, `r
 
 ### `logic_project`
 
-Common commands: `new`, `open`, `save`, `save_as`, `close`, `bounce`, `is_running`, `launch`, `quit`, `get_regions`, `export_plan`, `export_run`, `export_resume`, `audit`, `cleanup_plan`, `inspect_session`, `plan_session_repair`, `apply_session_repair`, `cleanup_apply`.
+Common commands: `new`, `open`, `save`, `save_as`, `close`, `bounce`, `is_running`, `launch`, `quit`, `get_regions`, `export_plan`, `export_run`, `export_resume`, `audit`, `cleanup_plan`, `inspect_session`, `plan_session_repair`, `apply_session_repair`, `cleanup_apply`, `organize_plan`, `offline_read`, `offline_edit`.
 
 `save`, `close` and `quit` send Logic one command and read the result from Logic.
 
@@ -446,6 +446,16 @@ Common commands: `new`, `open`, `save`, `save_as`, `close`, `bounce`, `is_runnin
 - **A new project** has a file at once, but Logic deletes it when the project closes, saved there or not. Until `save_as` has given it a name, `save`, and `close` or `quit` without `saving: "no"`, are refused with nothing sent.
 - **While Logic bounces or exports**, or has any dialog open, all three are refused with nothing sent. Closing a project then can crash Logic, and every open project loses its unsaved changes. The answer names what is running; finish or cancel it in Logic, then call again.
 - **State B** means the outcome could not be read: `safe_to_retry` is false and nothing was sent a second time. A command that Logic answered too late counts as sent.
+
+`offline_read` and `offline_edit` work on a closed project file saved by the current Logic. For automation, `offline_read` gives each track's lanes with their `parameter`, `slot`, `unit` and points (`bar`, `tick`, `value`, `raw`). `offline_edit` takes that same unit back, for example `{ "field": "automation_fade", "channel": "Audio 1", "parameter": "volume", "from_bar": 5, "to_bar": 9, "from_value": 0, "to_value": "-inf" }` or `{ "field": "automation_trim", "channel": "Audio 1", "slot": 2, "parameter": "Threshold", "from_marker": "Verse", "to_marker": "Chorus", "by": -3 }`. What it does not do:
+
+- Automation of a region (Region mode) is read, not edited.
+- Two points alone play as a step: Logic draws a line between them but holds the first value until the second. For a change that glides use `automation_fade`, which writes a point at every fader step (every 1/256 for a plug-in parameter). `automation_trim` does the same on the slopes it touches.
+- Volume moves in Logic's own 128 fader steps, so a value is rounded to the nearest one.
+- A fade or trim needs a parameter that moves continuously. A switch or a choice such as mute takes single points.
+- `notes` edits one MIDI region. An alias, a region with a key signature event and one with polyphonic aftertouch are refused.
+- `flex_notes` needs a region that Logic has analysed: turn on Flex Pitch for the track and save. Moving, resizing, splitting and joining Flex Pitch notes is not supported.
+- `tempo_delete` refuses the first event and any event of a drawn curve.
 
 Destructive or file-writing paths require confirmation. `save_as` verifies the resulting `.logicx` package. `audit` marks GM Device / External MIDI tracks with MIDI regions as `external_midi_regions_bounce_risk` export blockers. `bounce` writes PCM (wav, aiff or caf; 16, 24 or 32f bit; 44.1 to 192 kHz; project or cycle range) and reports the format read from the written file's header. `overwrite` is `refuse` (default; refused before any dialog opens when the file exists), `replace`, or `unique` (`<filename> 2`). `export_plan` is read-only.
 
@@ -521,6 +531,28 @@ The bounded captured input adapter accepts one policy target and `inputs: [{targ
 When the input needs changing, the canonical `input_<handle>` step reuses the checked input writer and its conditional owned inverse. A changed approved name precedes that input step; an already-matching name remains an independently checked unchanged goal. When the input already matches, it instead appears in `unchanged_tasks`: no input setter, destination leaf or input inverse is created. With a changed name the plan contains only the actual name step and its conditional inverse; with both goals already matching it contains no mutating steps. In either matching-input case, whole-goal verification samples the approved name, independently reads the checked input, samples the name again and performs a second actual input read. With a name change, these checks run before mutation and again after the owned name step. Completion includes evidence for both requested goals, not just the successful name action. External input/name edits, lost control or target custody, failed popup cleanup or unreadable final evidence cannot be certified as completed; recovery uses only actual owned effects and preserves newer edits. Injected integration results do not qualify native combined-goal operation or automatic full-application restoration.
 
 These modes share the existing Saga lifecycle deadline, mutation claim and session journal; `logic_system.saga_status` and `saga_cancel` use the same key. A repeated matching key returns the retained terminal outcome even after baseline expiry, not a fresh goal verification. A different plan/digest conflicts, an evicted body never re-executes, and a restarted session cannot recover old plans. Plans that never began must still be retained when applied. Generic Saga wire view steps remain unavailable. Native qualification, other presentation tasks, routing/naming coupling and complete whole-project repairs remain open.
+
+#### Organize a closed project
+
+1. `organize_plan { path, overrides?, order?, steps? }` reads a saved, closed `.logicx` and writes nothing. The answer holds:
+   - `steps`: each rename, color, move and folder stack, with `possible`, and a `reason` when it cannot be written.
+   - `result`: the whole track list (name, channel, color, depth) after the steps.
+   - `left_alone`: rows that keep their place, with the reason: existing stacks, tracks of an unknown kind, rows that are not audio or software instrument tracks.
+   - `source_sha256`, `digest`, and `apply`: the parameters for step 2.
+2. `offline_edit` with the parameters in `apply`, plus `destination` (a new absolute `.logicx` path) and `confirmed: true`, writes the plan to a copy. The original is never changed. Logic opens, saves and closes the copy twice, and State A needs `result` in the file Logic saved. `organize` in the answer gives each step's status (`done`, `failed`, `not_run`) and the track list read. If the file or the options are not the planned ones, the answer is `stale_snapshot` and nothing is written.
+
+| Option | Meaning |
+|---|---|
+| `overrides` | `[{ channel, group?, name?, color? }]`. `channel` is the mixer label (`Audio 3`). `group` is `vocals`, `drums`, `bass`, `guitars`, `keys`, `orchestral`, `synths`, `fx` or `other`. `color` is a palette index 0-255 or `red`, `orange`, `yellow`, `green`, `cyan`, `blue`, `purple`, `pink`. |
+| `order` | Channel labels in the wanted order. Under each parent the listed tracks take the places they hold now; the others stay. |
+| `steps` | Any of `name`, `color`, `order`, `stack`. All when left out. |
+| `stack_type` | `folder` (default) or `summing`. A summing stack is an Aux fed from a free bus: its members' outputs go to that bus, and the stack outputs where they all did, or to Output 1-2. `members_output_before` in the step lists what they fed. |
+
+`offline_edit { mode: "session_repair" }` takes `repair_plan` and `organize_plan` together and writes both to one copy.
+
+Name cleanup removes audio file extensions, underscores, double spaces and the marks of a copy: Logic's `*copied` and `Copy of …` and the Finder's `copy`, `copy 2`, in the ten languages of Logic. `rules` in the step says which applied. A single "copy" may be part of the name, so it is removed only when a track with the bare name exists, and the copy becomes `Kick 2`; otherwise the name stays and is listed in `left_alone`.
+
+Not supported: moving tracks into or out of an existing stack, and Aux tracks.
 
 ### `logic_audio`
 

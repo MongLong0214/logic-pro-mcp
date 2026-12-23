@@ -65,6 +65,7 @@ struct Issue1906OfflinePluginsTests {
             // a point on `insert` at tick 100 with its data line, the end marker
             body += Edit.record("ivnE", ver: 12, Edit.object("Audio 1", id: 40, colour: 16, bound: 1))
             var qesm = [UInt8](repeating: 0, count: 320)
+            qesm[16] = 11
             qesm.replaceSubrange(18..<30, with: Array("*Automation\0".utf8))
             LogicProjectData.put32(&qesm, 234, 40)
             body += Edit.record("qeSM", ver: 1, qesm)

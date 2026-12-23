@@ -33,8 +33,8 @@ import Foundation
 /// place (`fresh_audio_owner`), shifting later channels as an instrument add does.
 ///
 /// Not ported (refused): stereo or other inputs,
-/// an aux track, placing a track inside a stack (and a summing stack's bus), a summing stack, and a folder stack when no `Sub` strip is free (each inserts a
-/// channel or takes paths not measured here).
+/// an aux track, placing a track inside a stack (and a summing stack's bus) and a summing stack (each
+/// inserts a channel or takes paths not measured here).
 extension LogicProjectData {
     enum TrackAdd {
         static let objectTypeByFormat: [Int: Int] = [2513: 1800, 2514: 1312]
@@ -80,7 +80,7 @@ extension LogicProjectData {
 
     // MARK: - Reading
 
-    private func raw(_ i: Int) -> [UInt8] { Array(bytes[records[i].start..<records[i].end]) }
+    func raw(_ i: Int) -> [UInt8] { Array(bytes[records[i].start..<records[i].end]) }
 
     /// The object id of a channel-type `ivnE` record (environment `object_id_of`).
     func channelObjectID(_ r: Record) -> Int? {
@@ -148,7 +148,7 @@ extension LogicProjectData {
     }
 
     /// Whether `id`'s table entry leads to a track triple carrying `id` (`_sound_entry`).
-    private func soundEntry(_ t: [UInt8], _ seqs: [Triple], _ id: Int) -> Bool {
+    func soundEntry(_ t: [UInt8], _ seqs: [Triple], _ id: Int) -> Bool {
         guard let e = Self.entry(t, id), let tr = seqs.first(where: { $0.slot == e.slot }) else { return false }
         let q = records[tr.start]
         guard bytes[q.start + TrackAdd.groupKindAt] != TrackAdd.groupKind, q.payloadSize >= TrackAdd.seqObjectAt + 2 else { return false }
@@ -157,7 +157,7 @@ extension LogicProjectData {
 
     // MARK: - Sequence (sequence.plan_sequence, the fresh-object case)
 
-    func planSequence(like: Int, objectID: Int, reuse: Bool = false) throws -> SequencePlan {
+    func planSequence(like: Int, objectID: Int, reuse: Bool = false, freshWord: Int = TrackAdd.seqFresh, kindByte: UInt8? = nil) throws -> SequencePlan {
         let seqs = sequenceTriples(), tableAt = try indexTable()
         var table = Array(bytes[records[tableAt].payload..<records[tableAt].end])
         guard let found = Self.entry(table, like) else { throw Failure.outOfRange("object \(like) has no index-table entry") }
@@ -185,8 +185,9 @@ extension LogicProjectData {
             Self.put16(&qesm, Self.recordHeader + TrackAdd.seqIndexAt, -index)
         }
         if qesm.count >= Self.recordHeader + TrackAdd.seqFreshAt + 4 {
-            Self.put32(&qesm, Self.recordHeader + TrackAdd.seqFreshAt, TrackAdd.seqFresh)
+            Self.put32(&qesm, Self.recordHeader + TrackAdd.seqFreshAt, freshWord)
         }
+        if let kindByte, qesm.count > Self.recordHeader + TrackAdd.seqKindAt { qesm[Self.recordHeader + TrackAdd.seqKindAt] = kindByte }
         guard let markerSource = ref.marker ?? seqs.first(where: { $0.marker != nil })?.marker else {
             throw Failure.outOfRange("no sequence marker to clone")
         }
@@ -713,7 +714,7 @@ extension LogicProjectData {
         }
     }
 
-    private static func writeLabel(_ b: inout [UInt8], _ label: String) {
+    static func writeLabel(_ b: inout [UInt8], _ label: String) {
         let at = recordHeader + Channel.labelAt
         var field = Array(" \(label)".utf8)
         field += [UInt8](repeating: 0, count: max(0, TrackAdd.labelLength - field.count))
@@ -754,7 +755,7 @@ extension LogicProjectData {
     }
 
     /// The payload size of an owner's longest mixer record (what `Channel.size` reads).
-    private func stubSize(_ owner: Int) -> Int {
+    func stubSize(_ owner: Int) -> Int {
         records.filter { isMixerRecord($0) && $0.owner == owner }.map(\.payloadSize).max() ?? 0
     }
 
@@ -819,23 +820,25 @@ extension LogicProjectData {
         }
     }
 
-    // MARK: - Folder stack (stack_create.create_stack, onto a free Sub strip)
+    // MARK: - Folder stack (stack_create.create_stack)
 
     enum FolderStack {
         static let colour: UInt8 = 20, stackNumberAfterName = 3, unity: UInt8 = 90, faderAt = 85, faderFixedAt = 116
-        static let muteAt = 90, soloAt = 88, stampShift = 66
+        static let muteAt = 90, soloAt = 88, stampShift = 66, countAt = 40
         /// Logic Pro 12.3.1's own first folder stack on a blank project (logicxkit
         /// `data/logic/stack-folder-12.3.1.json`, public corpus `tracks-three-audio-logic` ->
         /// `stack-folder-logic`): the header object and its arrange row, Logic-written bytes, the
         /// pattern for a project that has no folder stack of its own.
         static let packagedObject = "69766e450c001400000064000000ffffffffffffffff020000000200d50100000000000008070000000000000000000000000000640000000000000000000000000000003eff000000000000000000000100000000000000000000000000ffffffff00010000000000000000000000000000000001110b02190040009b01040000000000400000000000000000000000000000000000080700000000000000000000000000000000000000000000000000000000000000002312000000000014000005005375622031000f0100010001000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000010000000000000000000000000000000600000000068a0000000000000000007f017f000000000000000000000000000000000000000000000000000000000000000000000000000000000000000003863404baae6711f184ef5d921e9cdca9"
+        static let packagedStrip = "4f43754107000e000000240000000e010000ffffffff020000000200c900000000000000f8000000460001000000351200000000f800000000000100010100000200020002000000000000000000000000000000000000000000000000000000205375622031000000000000000000008975d1c500000000005a0000004000000000ffff00000000000000000000000000000000001000000000005a0000000100000000000000000000000000000000000000000000000000000000ff863404baae6711f184ef5d921e9cdca90000000000000000000000000000000000000000000000000000000000000000"
         static let packagedRow = "6b61725406001700000004000000ffffffff000000000200000002003a0000000000000001000100000000006400000000000000000000000000000086340208ae6711f1aaa90d6a08d4d0cf200010400000500700005007000000000000"
     }
 
     /// Makes a folder stack `name` over the arrange rows of `members` (object ids, already checked to
     /// sit side by side at depth `depth` under one parent and within Logic's two levels), the
-    /// header bound to the lowest `Sub` strip out of use. With no free `Sub` strip Logic inserts
-    /// one, shifting every later channel: refused, as is a free strip that is soloed. The reused
+    /// header bound to the lowest `Sub` strip out of use. With no free `Sub` strip one is inserted after
+    /// the highest (after Master with none), as Logic does, and every later channel moves up one
+    /// owner. A free strip that is soloed is refused. The reused
     /// strip's inserts and sends are dropped, as Logic's reuse drops them, and the key flags synced.
     mutating func addFolderStack(name: String, members: [Int], depth: Int, rows: [ArrangeRow], stacks: [TrackStack]) throws {
         try requireSupportedFormat()
@@ -888,12 +891,21 @@ extension LogicProjectData {
 
         var subs: [Int: RoutedChannel] = [:]
         for c in chans { if let n = subNumber(c.label) { subs[n] = c } }
-        guard let number = subs.keys.filter({ !(subs[$0]!.inUse) }).min(), let strip = subs[number] else {
-            throw Failure.outOfRange("the mixer has no free Sub strip; a new stack would insert one and shift every later channel, which is not supported offline")
+        let number: Int, owner: Int, reused: Bool
+        if let free = subs.keys.filter({ !(subs[$0]!.inUse) }).min() {
+            (number, owner, reused) = (free, subs[free]!.owner, true)
+        } else {
+            // the insertion renumbers the channels behind it, measured on class-7 records only
+            guard Set(records.filter { isMixerRecord($0) }.map { recordClass($0) }) == [Route.mixerClass] else {
+                throw Failure.outOfRange("a new stack strip needs class-7 channel records; open and save the project in Logic 13 first")
+            }
+            guard let last = subs.keys.max().map({ ($0, subs[$0]!.owner) }) ?? chans.first(where: { $0.label == "Master" }).map({ (0, $0.owner) }) else {
+                throw Failure.outOfRange("the mixer has no Master strip to place Sub 1 after")
+            }
+            (number, owner, reused) = (last.0 + 1, last.1 + 1, false)
         }
-        let owner = strip.owner
         let longest = records.filter { isMixerRecord($0) && $0.owner == owner }.max { $0.payloadSize < $1.payloadSize }
-        if let longest, bytes[longest.payload + FolderStack.soloAt] & 1 != 0 {
+        if reused, let longest, bytes[longest.payload + FolderStack.soloAt] & 1 != 0 {
             throw Failure.outOfRange("Sub \(number) is out of use and is the strip Logic would take, but it is soloed: what Logic's reuse does with that is not measured")
         }
         // a gone object's id: its entries kept, its parked row dropped
@@ -934,6 +946,21 @@ extension LogicProjectData {
         Self.put16(&newObject, TrackAdd.slotAt, objectID)
         let objectUUID = Array(body[(body.count - Env.uuidLength)...])
         guard let lastEnv = records.lastIndex(where: { $0.tag == Env.tag }) else { throw Failure.outOfRange("no environment objects") }
+
+        // a strip to insert (channel_alloc.new_sub_channel): the pattern stack's, or Logic's packaged one
+        var newStrip: [UInt8] = [], stripBefore: Int?
+        if !reused {
+            let template = owners[like].flatMap { o in stacks.contains { $0.objectID == like } ? records.first { isMixerRecord($0) && $0.owner == o } : nil }
+            newStrip = template.map { Array(bytes[$0.start..<$0.end]) } ?? Self.hexBytes(FolderStack.packagedStrip)
+            for (at, v) in try projectWords() { Self.put16(&newStrip, hdr + at, v) }
+            Self.put16(&newStrip, hdr + TrackAdd.numberAt, number)
+            Self.writeLabel(&newStrip, "Sub \(number)")
+            Self.put16(&newStrip, TrackAdd.ownerAt, owner)
+            newStrip[hdr + TrackAdd.stackIndexAt] = 0
+            newStrip.replaceSubrange((newStrip.count - 48)..<(newStrip.count - 32), with: objectUUID)
+            stripBefore = records.lastIndex { isChannelRecord($0) && $0.owner == owner - 1 }
+            guard stripBefore != nil else { throw Failure.outOfRange("the mixer has no strip to place Sub \(number) after") }
+        }
 
         // rows: the header where the first member sat, the members (with what they hold) one deeper
         var header = rowTemplate
@@ -985,7 +1012,7 @@ extension LogicProjectData {
             }
             // the reused strip's inserts and sends go, as Logic's reuse drops them
             // (`stack-sub-settings-reused-after-logic`)
-            if r.owner == owner && (r.tag == "UCuA" || r.tag == Send.tag) { continue }
+            if reused && r.owner == owner && (r.tag == "UCuA" || r.tag == Send.tag) { continue }
             if reusedID && flatSet.contains(i) && rowObject(r) == objectID {
                 if flatPos >= 0 && i == flat[flatPos] { out += flatRow }
                 continue
@@ -997,12 +1024,16 @@ extension LogicProjectData {
                 chunk = Array(chunk[..<hdr]) + plan.table
                 Self.put32(&chunk, 28, plan.table.count)
             }
-            if channelObjectID(r) != nil {
+            if let id = channelObjectID(r) {
+                if !reused, let bound = owners[id], bound >= owner {
+                    let n = Self.u16(chunk, hdr + Env.nameAt), at = hdr + Env.nameAt + 2 + n + (n & 1)
+                    Self.put16(&chunk, at, Self.u16(chunk, at) + 1)
+                }
                 let stamp = Self.u32(chunk, hdr + TrackAdd.stampAt)
                 if stamp > patternStamp { Self.put32(&chunk, hdr + TrackAdd.stampAt, stamp + FolderStack.stampShift) }
             } else if isMixerRecord(r) && memberOwners.contains(r.owner) {
                 if r.payloadSize > TrackAdd.stackIndexAt { chunk[hdr + TrackAdd.stackIndexAt] = UInt8(number) }
-            } else if isMixerRecord(r) && r.owner == owner {
+            } else if reused && isMixerRecord(r) && r.owner == owner {
                 chunk[hdr + TrackAdd.inUseAt] = 1
                 chunk[hdr + TrackAdd.inUseAt + 1] = 1
                 chunk[hdr + FolderStack.faderAt] = FolderStack.unity
@@ -1015,8 +1046,16 @@ extension LogicProjectData {
                 let g = try Self.registerObject(Array(chunk[hdr...]), objectID: objectID, top: top, uuid: registryUUID, slot: plan.slot)
                 chunk = Array(chunk[..<hdr]) + g
                 Self.put32(&chunk, 28, g.count)
+            } else if !reused && isChannelCountRecord(r) {
+                for at in [Route.countTotalAt, FolderStack.countAt] { Self.put16(&chunk, hdr + at, Self.u16(chunk, hdr + at) + 1) }
+                chunk += [1, 0, 0, 0]
+                Self.put32(&chunk, 28, chunk.count - hdr)
+            }
+            if !reused && isChannelRecord(r) && r.owner >= owner {
+                chunk = Self.shiftedChannel(chunk, mixer: isMixerRecord(r), prefix: "Sub ")
             }
             out += chunk
+            if i == stripBefore { out += newStrip }
             if flatPos >= 0 && i == flat[flatPos] { out += flatRow }
             if i == plan.insertAfter { for c in plan.new { out += c } }
             if i == lastEnv { out += newObject }

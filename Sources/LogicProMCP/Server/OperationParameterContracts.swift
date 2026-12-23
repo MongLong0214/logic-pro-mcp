@@ -663,8 +663,12 @@ extension OperationRegistry {
             ], required: [["step_id", "stepId"], ["confirmed"]]),
             "project.organize_plan": .init(params: [
                 "snapshot_id": .enforced(.string, .string("snap_probe")),
-                "overrides": .unconstrained("checked by SessionOrganizePlanner.parseOverrides"),
-            ], required: [["snapshot_id"]]),
+                "path": .unconstrained("an absolute .logicx path of a closed project; instead of snapshot_id", sample: .string("/tmp/lpm-1688.logicx")),
+                "overrides": .unconstrained("checked by SessionOrganizePlanner.parseOverrides, with path by OfflineOrganize.parseOptions"),
+                "order": .unconstrained("with path: channel labels in the wanted order"),
+                "steps": .unconstrained("with path: any of name, color, order, stack; all when left out"),
+                "stack_type": .unconstrained("with path: folder (default) or summing"),
+            ], required: [["snapshot_id", "path"]]),
             // #1906 phase 3: OfflineProjectEditor.parse checks every edit and refuses before any write.
             "project.offline_read": .init(params: [
                 "path": .unconstrained("an existing absolute .logicx path", sample: .string("/tmp/lpm-1906.logicx")),
@@ -679,9 +683,10 @@ extension OperationRegistry {
                 "owned": .unconstrained("true edits source in place after a backup; only a project an earlier offline_edit created",
                                         sample: .bool(true)),
                 "edits": .enforced(.array, .array([.object(["field": .string("tempo"), "value": .int(120)])])),
-                "mode": .unconstrained("edit (default), save_as, new or session_repair; checked by OfflineProjectEditor.projectMode",
+                "mode": .unconstrained("edit (default), save_as, new, session_repair or organize; checked by OfflineProjectEditor.projectMode",
                                        sample: .string("save_as")),
                 "repair_plan": .unconstrained("mode session_repair: the plan object plan_session_repair returned, checked against its digest"),
+                "organize_plan": .unconstrained("mode organize or session_repair: the apply.organize_plan object organize_plan returned, checked against the file"),
             ], required: [["source"], ["confirmed"], ["destination", "owned"], ["edits", "mode"]]),
             "project.inspect_session": .init(params: [
                 "snapshot_id": .unconstrained("a value that is not a string is read as no snapshot"),
