@@ -214,7 +214,6 @@ extension OSCChannel {
     /// Every requested row against what Logic shows now; nothing is written. `status` is `change`,
     /// `unchanged`, or the reason the row cannot be written.
     static func check(_ requests: [[String: Any]], against values: [SurfaceValue], plugin: String) -> [CheckedRow] {
-        // The type the list asks for decides what the other rows may name.
         var rows = requests.enumerated().map { index, request -> CheckedRow in
             let param = (request["param"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
             var row = CheckedRow(index: index, param: param, status: "invalid_request")
@@ -249,31 +248,6 @@ extension OSCChannel {
         }
         let counts = Dictionary(grouping: rows.compactMap { $0.value?.position }, by: { $0 }).mapValues(\.count)
         for index in rows.indices where (rows[index].value.map { counts[$0.position] ?? 0 } ?? 0) > 1 { rows[index].status = "duplicate_parameter" }
-        // Apply writes the requested circuit first. Resolve raw type controls only
-        // at a measured choice, without guessing how Logic rounds between steps.
-        if plugin == OSCParameterTable.compressor,
-           let type = OSCParameterTable.entry(plugin: plugin, param: OSCParameterTable.typeKey),
-           case .choices(let choices) = type.scale {
-            let circuit: String?
-            if let requested = rows.first(where: { $0.isType })?.wanted {
-                circuit = choices.indices.first { index in
-                    abs(Double(index) / Double(choices.count - 1) - requested.control) <= controlEchoTolerance
-                }.map { choices[$0].text }
-            } else {
-                let observed = values.filter { OSCParameterTable.entry(plugin: plugin, surfaceName: $0.name)?.key == type.key }
-                circuit = observed.count == 1 ? observed.first?.display : nil
-            }
-            let model = OSCParameterTable.CompressorCircuit(circuit)
-            for index in rows.indices {
-                let row = rows[index]
-                guard row.status == "change" || row.status == "unchanged",
-                      let value = row.value, row.wanted?.control == 0,
-                      let key = OSCParameterTable.entry(plugin: plugin, surfaceName: value.name)?.key,
-                      let reason = model.refusalForOff(key) else { continue }
-                rows[index].status = "unsupported_circuit"
-                rows[index].detail = reason
-            }
-        }
         return rows
     }
 
@@ -365,8 +339,9 @@ extension OSCChannel {
     }
 
     /// Sends one control value and waits until Logic's own answer to it has held.
-    func writeSlot(_ slot: Int, _ control: Double,
-                   retryIfUnchanged previous: (plugin: FocusedPlugin, value: SurfaceValue)? = nil) async -> SlotWrite {
+    func writeSlot(_ slot: Int, _ wanted: WantedValue,
+                   retryIfUnchanged previous: (plugin: FocusedPlugin, value: SurfaceValue)? = nil, repeated: Bool = false) async -> SlotWrite {
+        let control = wanted.control
         let address = "/3/par\(slot)", mark = await link.sequence()
         _ = await link.send(address, [.float(Float(control))])
         let sentAt = await link.milliseconds()
@@ -375,17 +350,35 @@ extension OSCChannel {
             guard let read = await valueAfterSilentWrite(slot) else {
                 return .unknown("Logic did not answer the value written to \(address), and its page could not be read again")
             }
-            // A silent datagram can also be lost. Only repeat an absolute batch write when
-            // the refocused page still proves the exact starting value and the same target.
-            if let (plugin, value) = previous, read.display == value.display, read.control == value.control,
-               await stillFocused(plugin),
-               await latestNumber("/3/page#") == Double(value.location.page),
-               await latestText("/3/parname\(slot)") == value.name,
-               await latestNumber(address) == read.control, await latestText("/3/value\(slot)") == read.display,
-               !listStopped, !Task.isCancelled {
-                return await writeSlot(slot, control)
+            if wanted.holds(read.control, read.display) {
+                return .shown(control: read.control, display: read.display)
             }
-            return .shown(control: read.control, display: read.display)
+            // A third value can be a user's edit. Never claim it as our write for rollback.
+            guard let (plugin, value) = previous, read.display == value.display, read.control == value.control else {
+                return .unknown("Logic shows \(read.display) after a silent write to \(address)")
+            }
+            // Sent twice and still the value from before: Logic does not take it, and nothing was changed.
+            if repeated { return .shown(control: read.control, display: read.display) }
+            func unchanged() async -> Bool {
+                guard await stillFocused(plugin),
+                      await latestNumber("/3/page#") == Double(value.location.page),
+                      await latestText("/3/parname\(slot)") == value.name,
+                      await latestNumber(address) == read.control, await latestText("/3/value\(slot)") == read.display,
+                      !listStopped, !Task.isCancelled else { return false }
+                return true
+            }
+            // Logic can drop a first zero (LB-171). Send only the freshly confirmed
+            // present value before repeating, and check again after waiting for its echo.
+            let resent = await link.sequence()
+            guard await unchanged() else { return .unknown("The target changed before retrying \(address)") }
+            _ = await link.send(address, [.float(Float(read.control))])
+            _ = await link.echo(address, after: resent, timeoutMs: writeAnswerMs)
+            await quiet(after: resent)
+            guard let held = await valueAfterSilentWrite(slot), held.control == read.control,
+                  held.display == read.display, await unchanged() else {
+                return .unknown("Logic could not confirm the original value before retrying \(address)")
+            }
+            return await writeSlot(slot, wanted, retryIfUnchanged: previous, repeated: true)
         }
         let remaining = host.latencyBoundMs - (await link.milliseconds() - sentAt)
         if remaining > 0 { await link.pause(milliseconds: remaining) }
@@ -393,13 +386,16 @@ extension OSCChannel {
         guard let held = await latestNumber(address), let display = await latestText("/3/value\(slot)") else {
             return .unknown("Logic did not report \(address) after the write")
         }
+        // A user turning the knob can also be the first echo after a dropped zero.
+        if control == 0, !wanted.holds(held, display) {
+            return .unknown("Logic reported \(display) instead of the requested zero at \(address)")
+        }
         return .shown(control: held, display: display)
     }
 
-    /// One parameter with a measured scale: one write, proved by Logic's text; any other text puts the value
-    /// from before back.
+    /// Verify a measured setting against Logic’s text. Only roll back an attributable mismatch.
     func writeMeasured(_ operation: String, _ entry: SurfaceParameter, _ wanted: WantedValue, _ location: PluginParamIndexMap.Location,
-                       name: String, requested: String, identity: [String: Any]) async -> ChannelResult {
+                       name: String, plugin: FocusedPlugin, requested: String, identity: [String: Any]) async -> ChannelResult {
         guard let before = await slotNow(location, name: name) else {
             return refuse(operation, "Logic has not reported the current value of \(entry.surfaceName)")
         }
@@ -413,7 +409,8 @@ extension OSCChannel {
             return .success(HonestContract.encodeV2StateA(extras: stateAExtras(operation, identity: identity, extras: base)))
         }
         if wanted.holds(before.control, before.display) { return done(before.control, before.display, wrote: false) }
-        switch await writeSlot(location.slot, wanted.control) {
+        let start = SurfaceValue(position: 0, name: name, location: location, control: before.control, display: before.display)
+        switch await writeSlot(location.slot, wanted, retryIfUnchanged: (plugin, start)) {
         case .unknown(let why): return unconfirmed(operation, identity: identity, detail: why, extras: base)
         case .shown(let control, let display):
             if wanted.holds(control, display) {
@@ -429,7 +426,7 @@ extension OSCChannel {
             base["observed_display"] = display
             let detail = "Logic shows \(display) for \(entry.surfaceName) after \(requested) \(entry.unit) was written"
             let back = WantedValue(control: before.control, display: before.display)
-            if case .shown(let held, let text) = await writeSlot(location.slot, before.control), back.holds(held, text) {
+            if case .shown(let held, let text) = await writeSlot(location.slot, back), back.holds(held, text) {
                 return mismatch(operation, identity: identity, detail: detail, restored: true, extras: base)
             }
             return unconfirmed(operation, identity: identity, detail: detail + "; the value from before could not be restored", extras: base)
@@ -501,7 +498,7 @@ extension OSCChannel {
             record.written.append(.init(param: row.param, position: was.position, name: was.name,
                                         before: .init(control: control, display: display), after: wanted))
             applied[key] = record
-            switch await writeSlot(current.location.slot, wanted.control, retryIfUnchanged: (plugin, current)) {
+            switch await writeSlot(current.location.slot, wanted, retryIfUnchanged: (plugin, current)) {
             case .unknown(let why):
                 failure = why; unknownOutcome = true; rows[index]["status"] = "unknown"
             case .shown(let held, let text):
@@ -598,7 +595,7 @@ extension OSCChannel {
             row["observed"] = shown.display
             if item.before.holds(shown.control, shown.display) { row["status"] = "restored"; undone += 1; continue }
             guard item.after.holds(shown.control, shown.display) else { row["status"] = "changed_by_others"; continue }
-            switch await writeSlot(value.location.slot, item.before.control) {
+            switch await writeSlot(value.location.slot, item.before, retryIfUnchanged: (plugin, value)) {
             case .shown(let held, let text):
                 row["observed"] = text
                 if item.before.holds(held, text) { row["status"] = "restored"; undone += 1 } else { row["status"] = "failed" }

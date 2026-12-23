@@ -546,8 +546,6 @@ extension OperationRegistry {
                 "minimum_level": .enforced(.number, .double(0.6)),
             ], required: [["path"]]),
             "audio.recommend_compressor": .init(params: [
-                "circuit_type": .unconstrained("a missing or unrecognized name leaves Auto Release unchanged",
-                                              sample: .string("Studio VCA")),
                 "path": .unconstrained("read as text; the analyzer refuses a path it cannot open",
                                     sample: .string("/tmp/lpm-957-no-such-file.wav")),
             ], required: [["path"]]),
