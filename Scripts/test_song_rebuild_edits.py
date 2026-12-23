@@ -153,6 +153,14 @@ class LogicRun(Case):
         self.assertEqual(self.play('reopen')['failures'][-1:], ['reopened:Keys'])
         self.assertIn('changed_outside_the_edit:Drums (Kit)', self.play('spill')['failures'])
 
+    def test_only_unit_tests_without_midi_ports_run_beside(self):
+        import live_revisions as L
+        from unittest import mock
+        from Scripts.verify.live import exclusive
+        test = 'swiftpm-testing-helper --test-bundle-path X'; quiet = test + ''.join(' --skip ' + t for t in L.PORTS); rows = [dict(args=a) for a in (quiet, test, 'LogicProMCP')]
+        with mock.patch.object(exclusive, 'competing_now', lambda: dict(readable=True, value=list(rows))):
+            L.unit_tests_may_run(); self.assertEqual(exclusive.competing_now()['value'], rows[1:])
+
     def test_a_build_asks_for_the_mix_without_each_part(self):
         root = self.root / 'asks/Host/arrangement/1'; root.mkdir(parents=True); u = edits.unattended; muted = replace(self.score, lines=(replace(self.score.lines[0], muted=True), *self.score.lines[1:]))
         self.assertEqual(u.minus_one(root, self.score), {}); (self.root / 'asks/render-set').touch(); a, b, c = muted.lines

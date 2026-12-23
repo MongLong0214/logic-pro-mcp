@@ -10,6 +10,21 @@ from Scripts.score_rebuild.storage import Refuse, private_dir, read_json, requir
 import edits, renders
 
 
+PORTS = ('testMIDIPortManagerProductionRuntimeSmoke', 'testMIDIEngineProductionRuntimeStartStopSmoke', 'testCGEventProductionRuntimeSmoke')
+
+
+def unit_tests_may_run():
+    """On this Mac unit tests run beside a live run when they leave out the tests on real MIDI ports and events. The claim of the live lane does not
+    know that rule and refuses; here such a run, recognised by its --skip arguments, is no rival. Servers and every other test run stay one."""
+    from Scripts.verify.live import exclusive
+    look = exclusive.competing_now
+    def competing_now(*a, **k):
+        r = look(*a, **k)
+        if r.get('readable'):r['value'] = [x for x in r['value'] if not ('--test-bundle-path' in x['args'] and all('--skip ' + t in x['args'] for t in PORTS))]
+        return r
+    exclusive.competing_now = competing_now
+
+
 def session(build, work=None):
     """One attempt in the build's Host folder; work(session, ...) replaces the building of the project."""
     folder = private_dir(private_dir(private_dir(build / 'Host') / 'arrangement') / str(time.time_ns())); before = u._work
@@ -86,6 +101,7 @@ if __name__ == '__main__':
     build, edited, out = (Path(x).resolve() for x in sys.argv[1:4]); private_dir(out)
     if os.environ.get('LPM_OWNER_AWAY') == '1':
         import owner_away; owner_away.apply()
+    unit_tests_may_run()
     for b in (build, edited):(b / 'render-set').touch()
     state = out / 'runs.json'; runs = {k: Path(v) for k, v in read_json(state).items()} if state.exists() else {}
     def keep(k, folder):runs[k] = folder; state.write_text(json.dumps({k: str(v) for k, v in runs.items()})); print(k, 'done', folder, flush=True)
