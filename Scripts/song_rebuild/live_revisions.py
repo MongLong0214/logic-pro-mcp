@@ -90,6 +90,20 @@ def against(root, record):
     return out
 
 
+def heard(build, edited, before, after, instruments=()):
+    """({part: [samples that differ, those outside the notes that were changed]}, failures) between two folders of bounces. instruments: parts with a new one."""
+    a, b = (u.read_score(x) for x in (build, edited)); changed, failures = {}, []
+    for p, q in zip(a.lines, b.lines):
+        if p.muted:continue
+        x, y = (sf.read(str(r / (p.name + '.wav')), always_2d=True)[0] for r in (before, after)); d = np.any(x != y, axis=1) if x.shape == y.shape else np.ones(1, bool)
+        spans = set(edits.sounds(build, p, a)) ^ set(edits.sounds(edited, q, b)); free = np.ones(len(d), bool); swapped = p.name in instruments
+        for on, end, *_ in spans:free[max(0, on - 2):end + 2] = False
+        changed[p.name] = [int(d.sum()), 0 if swapped else int((d & free).sum())]
+        if changed[p.name][1]:failures.append('changed_outside_the_edit:' + p.name)
+        if bool(spans or swapped) != bool(d.any()):failures.append('edit_not_heard:' + p.name)
+    return changed, failures
+
+
 def judge(build, edited, out, runs):
     """Everything that needs no Logic any more."""
     sets = {}; result = dict(failures=[])
@@ -97,16 +111,7 @@ def judge(build, edited, out, runs):
         root = renders.make(b, out / 'Sets'); r = renders.bounced(read_json(root / 'record.json')); r['root'] = root; sets[name] = r
         slack = max(7, 2 * len(r['metre'])); result['failures'] += [name + ':' + f for f in renders.judge(runs[name], r, slack=slack)]; result[name] = against(runs[name], r)
     result['reopened'] = renders.same(runs['build'], runs['again'], sets['build']); result['failures'] += ['reopened:' + n for n in result['reopened']]
-    a, b = (u.read_score(x) for x in (build, edited)); changed = {}
-    for p, q in zip(a.lines, b.lines):
-        if p.muted:continue
-        x, y = (sf.read(str(runs[k] / (p.name + '.wav')), always_2d=True)[0] for k in ('build', 'edited')); d = np.any(x != y, axis=1) if x.shape == y.shape else np.ones(1, bool)
-        spans = set(edits.sounds(build, p, a)) ^ set(edits.sounds(edited, q, b)); free = np.ones(len(d), bool)
-        for on, end, *_ in spans:free[max(0, on - 2):end + 2] = False
-        changed[p.name] = [int(d.sum()), int((d & free).sum())]
-        if (d & free).any():result['failures'].append('changed_outside_the_edit:' + p.name)
-        if bool(spans) != bool(d.any()):result['failures'].append('edit_not_heard:' + p.name)
-    result['edit'] = changed; return result
+    result['edit'], wrong = heard(build, edited, runs['build'], runs['edited']); result['failures'] += wrong; return result
 
 
 if __name__ == '__main__':

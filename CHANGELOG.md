@@ -10,8 +10,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) 
 
 - Song rebuild (#1752): bar lines follow a pickup, tempo changes, 3/4, 6/8 and changes of metre. A recording whose downbeat or pulse is undecided is refused by name instead of becoming 4/4. Every supplied note is listed with what became of it.
 - Song rebuild (#1755): comparable renders of one revision: mix, parts, mix without each part, silence, no notes.
-- Song rebuild (#1757): change single notes or a part's instrument in a new revision; everything else keeps its samples.
-- Song rebuild (#1756): notes are corrected bar by bar against the recording; the run can be resumed and names every bar that stays outside the limits.
+- Song rebuild (#1757): change single notes or a part's instrument in a new revision; everything else keeps its samples. `project_edits.py` does the same to an existing `.logicx`, in a copy written by the server's `offline_edit`; a request it already holds writes nothing.
+- Song rebuild (#1756): notes are corrected bar by bar against the recording; the run can be resumed and names every bar that stays outside the limits. `live_improved.py` builds the corrected version in Logic, and `improve.follow` compares its score with the offline one.
 - Song rebuild (#1749): notes fitted on a build are played on that build's own programs, one gain per part, instead of a re-levelled kit. The A–C result fails when the final mix, its Limiter settings or an edit-study row is missing; it no longer skips the check.
 - Song rebuild (#1749): the note fit computes what Logic's Sampler plays (`docs/logic-sampler-laws.md`) and reads two numbers per part from its stem, how long notes are held and how fast they fall. Fitted velocities, a choice of lengths and releases by score, and the keyboard pedal are gone.
 - Song rebuild (#1749), candidate: a supplied note is dropped only when its stem shows that it does not sound, no longer because it has no attack (`docs/score-rebuild.md`).

@@ -49,10 +49,13 @@ MIDI editor. Predictions do not measure Sampler playback.
 Tempo and bar lines are read from the mix, never from the supplied MIDI. The
 grid may start with a pickup, change its tempo and change between 4/4, 3/4,
 6/8 and single bars of 2/4. Two refusals mean that the recording does not
-decide: `ambiguous_downbeat` (no beat stands out as the first of the bar) and
-`ambiguous_half_time` (the pulse could as well be half or twice as fast).
-A shuffle or 12/8 is written as 4/4. When a song keeps stressing the third
-beat, all its bar lines can lie half a bar off.
+decide: `ambiguous_downbeat` (no beat stands out as the first of the bar, as in
+music that repeats every half bar) and `ambiguous_half_time` (the pulse could as
+well be half or twice as fast).
+A shuffle is written as 4/4 with triplets. 12/8 is not told apart from its
+neighbours: it is written as pairs of 6/8, or when fast as 4/4 whose quarters are
+the dotted beats. When a song puts its chord changes and its heaviest beat on the
+third beat, that beat is taken for the first.
 
 `Transcription/correspondence.json` lists every supplied note with the score
 row it became, or the reason it was dropped.

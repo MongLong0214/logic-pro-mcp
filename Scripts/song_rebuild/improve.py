@@ -2,18 +2,19 @@
 The exact Sampler plays each candidate, the scorer of #1749 (dv11) judges it; what comes out is MIDI for one Logic run (run.py), and only that
 run can accept a version. Every visit to a bar is one file that is never changed: a second start replays them and goes on where it stopped.
 argv: build song_dir out [--rows notefit-rows.json] [--visits N]"""
-import argparse, json, os, subprocess, sys, tempfile
+import argparse, json, os, shutil, subprocess, sys, tempfile
+from dataclasses import asdict, replace
 from pathlib import Path
-import numpy as np
+import numpy as np, soundfile as sf
 from scipy.signal import resample_poly
-import common, dv11, renders
+import common, dv11, edits, renders
 from stock_distance import lufs
 from stock_trials import cuts, note_spans
 from notefit import sampler
 import stage_notefit as N
-from Scripts.score_rebuild import arrange, refine
+from Scripts.score_rebuild import arrange, midi, refine, runner, unattended
 from Scripts.score_rebuild.notes import KIT, UNPITCHED
-from Scripts.score_rebuild.storage import digest, key, require
+from Scripts.score_rebuild.storage import digest, key, publish, put_json, read_json, require
 
 WORST = 18.                 # dB, the scorer's limit for the worst 5 % of bars; here no bar may be above it
 HALF = .5                   # share: distance of a bar over the distance silence would have there. The scorer's mean counts empty cells, so in a thin part
@@ -42,9 +43,9 @@ class Voice:
     def measure(self, x, j):
         y = x * 10 ** (self.gain / 20); q = dv11.measure(self.ref[j], y, note_spans(self.P.bars[j]), self.mix[j]); q['quiet'] = bool(max(lufs(self.ref[j]), lufs(y)) < -70); q['share'] = q['mean'] / self.empty[j]; return q
 
-    def judge(self, rows):
-        """The whole part as the scorer takes it: level matched anew on this render."""
-        return [dict(q, share=q['mean'] / e) for q, e in zip(N.bar_rows(self.P, self.play(rows), self.ref, self.mix, self.search, self.trust), self.empty)]
+    def judge(self, rows, sound=None):
+        """The whole part as the scorer takes it: level matched anew on this render. sound: a bounce of these notes instead of the Sampler's."""
+        return [dict(q, share=q['mean'] / e) for q, e in zip(N.bar_rows(self.P, self.play(rows) if sound is None else sound, self.ref, self.mix, self.search, self.trust), self.empty)]
 
     def play(self, rows, span=None):
         """The part at the scorer's rate; span (first, last sample at 44.1 kHz): only that stretch, the rest left out."""
@@ -212,6 +213,39 @@ def run(build, song, out, start=None, visits=None, say=print):
     report = dict(status=verdict(D, left), publish=False, label='offline; only a Logic run of this MIDI can accept it', stopped=why, visits=n, D=D, parts=kept, bars=left, midi=str(home / 'MIDI'),
                   corrections={v.role: dict(removed=sorted(set(v.original) - set(v.rows)), added=sorted(set(v.rows) - set(v.original))) for v in voices}, scorer=common.scorer_id())
     save(home / 'report.json', report); save(out / 'latest.json', dict(revision=home.name, status=report['status'])); return report
+
+
+def corrected(build, revision, out):
+    """A build with the notes of a finished search (its Revisions folder) on the programs of the build they were corrected on: for one Logic run."""
+    build = Path(build); report = read_json(Path(revision) / 'report.json'); score = unattended.read_score(build); lines = []
+    for l in score.lines:
+        c = report['corrections'].get(l.role, dict(removed=[], added=[])); gone, new = ({tuple(n) for n in c[k]} for k in ('removed', 'added')); have = set(l.rows)
+        require(gone <= have and not new & have and len(have) == len(l.rows), 'revision_of_other_notes'); lines.append(replace(l, rows=tuple(sorted(have - gone | new))))
+    new = replace(score, lines=tuple(lines)); record = read_json(build / 'Score/performance.json'); root = Path(out) / key([record['measurements']['performance'], report['corrections'], runner.revision()])[:16]
+    if (root / 'corrected.json').exists():require(unattended.read_score(root) == new, 'revision_changed'); return root
+    if root.exists():shutil.rmtree(root)      # an interrupted copy
+    edits.copy(build, root)
+    for f in ('settings.json', 'Arrangement.mid'):(root / f).unlink(missing_ok=True)
+    put_json(root / 'settings.json', runner.revision()); publish(root / 'Arrangement.mid', midi.smf(new))
+    put_json(root / 'Score/performance.json', dict(record, score=asdict(new), measurements=dict(record['measurements'], performance=key(asdict(new)), edited=True)))
+    put_json(root / 'corrected.json', dict(build=str(build), revision=str(revision))); return root
+
+
+def follow(build, song, new, before, after):
+    """Does Logic say what the exact Sampler said? before, after: folders with Logic's bounces of the uncorrected build and of the corrected one. The same
+    scorer on both; every bar was corrected against its own stem, so neither number is evidence from bars the search did not see."""
+    score, sj, nb, parts = N.load_parts(Path(build), Path(song)); mix = common.audio(Path(song) / 'Mix.wav'); fixed = unattended.read_score(new); lines, now = ({l.role: l for l in s.lines} for s in (score, fixed))
+    sets, held, out = {k: {} for k in ('offline0', 'offline1', 'logic0', 'logic1')}, {}, {}
+    for r, p in parts.items():
+        v = Voice(N.Part(Path(build), lines[r], p['line'], sj, nb), common.audio(p['stem']), mix, p['line']['rows'], 0.); held[r] = v.held; exact = []
+        for i, (rows, folder, b, s) in enumerate(((lines[r].rows, before, build, score), (now[r].rows, after, new, fixed))):
+            f = Path(folder) / (p['name'] + '.wav'); sets['offline%d' % i][r] = v.judge(sorted(rows)); sets['logic%d' % i][r] = v.judge(rows, common.audio(f)); x = sf.read(str(f), always_2d=True)[0]
+            y, moved = renders.part(b, s, next(l for l in s.lines if l.role == r)); m = min(len(x), len(y)); d = np.abs(x[:m] - y[:m]).max(axis=1); loud = np.flatnonzero(d > 1e-5)
+            exact.append(dict(rms=round(10 * float(np.log10(max(np.mean((x[:m] - y[:m]) ** 2), 1e-24))), 1), peak=round(20 * float(np.log10(max(d.max(), 1e-12))), 1), first=int(loud[0]) if len(loud) else None, samples=len(loud), keysMoved=moved))
+        total = {k: round(sum(q['mean'] for q in q_[r]), 2) for k, q_ in sets.items()}
+        out[r] = dict(total=total, logicAgainstSampler=exact, largestBarDifference=[round(max(abs(a['mean'] - b['mean']) for a, b in zip(sets['offline%d' % i][r], sets['logic%d' % i][r])), 3) for i in (0, 1)])
+    quiet = {r: [q['quiet'] for q in v] for r, v in sets['offline0'].items()}; D = {k: common.aggregate(sets[k + '0'], sets[k + '1'], held, quiet, nb) for k in ('offline', 'logic')}
+    return dict(label='corrected against the same stems it is scored on: no held-out evidence', offline=D['offline'], logic=D['logic'], parts=out, failedBars={k: sum(failed(q) and not q['quiet'] for v in sets[k].values() for q in v) for k in sets}, scorer=common.scorer_id())
 
 
 def accept(build, song, out, runs):

@@ -6,7 +6,7 @@ import numpy as np, soundfile as sf
 
 PIPE = Path(__file__).resolve().parent / 'song_rebuild'
 sys.path[:0] = [p for p in (str(PIPE), str(PIPE.parent), str(PIPE.parents[1])) if p not in sys.path]
-import edits, renders
+import edits, live_project_edits as L_, project_edits, renders
 from Scripts import score_rebuild_metre_song as song
 from Scripts.score_rebuild import arrange, dynamics, instruments, midi, notes, runner
 from Scripts.score_rebuild.storage import Refuse, key, private_dir, publish, put_json, read_json
@@ -165,6 +165,96 @@ class LogicRun(Case):
         root = self.root / 'asks/Host/arrangement/1'; root.mkdir(parents=True); u = edits.unattended; muted = replace(self.score, lines=(replace(self.score.lines[0], muted=True), *self.score.lines[1:]))
         self.assertEqual(u.minus_one(root, self.score), {}); (self.root / 'asks/render-set').touch(); a, b, c = muted.lines
         self.assertEqual(u.minus_one(root, muted), {'Without ' + b.name: {a.region, b.region}, 'Without ' + c.name: {a.region, c.region}})
+
+
+class Server:
+    """offline_read, organize_plan and offline_edit on a project whose ProjectData is JSON: edits one after the other, each on the notes it selects."""
+
+    def __init__(self, score=None, signatures=None, fault=None):self.score, self.signatures, self.fault, self.edits = score, signatures, fault, []
+
+    def project(self, root):
+        regions, midi_ = [], []
+        for i, l in enumerate(self.score.lines):
+            regions.append(dict(index=i + 1, kind='midi', name=l.region, start_tick=38400, slot=40 + i, track_object=i, muted=False, looped=False, aliases=1, length=99999, editable=True, events=[dict(kind='controller', tick=0, data1=11, data2=100)]))
+            midi_.append(dict(region=l.region, slot=40 + i, note_count=len(l.rows), notes=[dict(tick=38400 + a, length=b - a, pitch=k, velocity=v, channel=1) for a, b, k, v in l.rows]))
+        state = dict(channels=[], tempo_map=[], markers=[], automation=[], time_signatures=self.signatures, regions=regions, midi_regions=midi_, samplers={'Inst %d' % (i + 1): l.name for i, l in enumerate(self.score.lines)})
+        f = project_edits.data(root); f.parent.mkdir(parents=True); f.write_text(json.dumps(state)); return root
+
+    def __call__(self, command, **p):
+        read = lambda path:json.loads(project_edits.data(path).read_text())
+        if command == 'offline_read':return dict(success=True, project=read(p['path']))
+        if command == 'organize_plan':return dict(tracks=[dict(channel='Inst %d' % (i + 1), name=l.name) for i, l in enumerate(self.score.lines)])
+        state = read(p['source']); self.edits = p['edits']
+        for e in p['edits']:
+            if e['field'] == 'instrument':state['samplers'][e['channel']] = state['samplers'][e['donor_channel']]; continue
+            r = state['regions'][int(e['region'][1:]) - 1]; hit = [n for m in state['midi_regions'] if m['slot'] == r['slot'] for n in m['notes']
+                if e['from_tick'] <= n['tick'] < e['to_tick'] and n['pitch'] == e['pitch_from'] == e['pitch_to'] and n['velocity'] == e['velocity_from'] == e['velocity_to'] and n['channel'] == e['midi_channel']]
+            if not hit:return dict(success=False, error='invalid_params', hint='no note')
+            for n in hit:c = e['change']; n.update(pitch=c.get('pitch', n['pitch']), velocity=c.get('velocity', n['velocity']), length=c.get('length_ticks', n['length']), tick=n['tick'] + c.get('move_ticks', 0))
+        if self.fault == 'controller':state['regions'][1]['events'][0]['data2'] = 1
+        if self.fault == 'note':state['midi_regions'][1]['notes'][0]['velocity'] = 1
+        f = project_edits.data(p['destination']); f.parent.mkdir(parents=True); f.write_text(json.dumps(state)); return dict(success=True)
+
+
+class ProjectEdits(Case):
+    """project_edits.py on an existing project."""
+
+    def setUp(self):
+        from unittest import mock
+        self.dir = Path(tempfile.mkdtemp(dir=self.root)); clock = self.score.clock; signatures, last = [dict(tick=0, numerator=4, denominator=4)], None
+        for t, m in zip(clock.bars, clock.meters):
+            if m != last:signatures.append(dict(tick=38400 + t, numerator=m[0], denominator=m[1])); last = m
+        self.server = Server(self.score, signatures); self.project = self.server.project(self.dir / 'Song.logicx'); p = mock.patch.object(project_edits, 'samplers', lambda q:json.loads(project_edits.data(q).read_text())['samplers']); p.start(); self.addCleanup(p.stop)
+        self.bass = self.lines['bass']; self.last = self.bass.rows[-1]; self.name = L_.where(self.score, self.bass, self.last)
+
+    def make(self, *e, on=None, to='New.logicx', **more):return project_edits.make(self.server, on or self.project, dict(edits=list(e), **more), self.dir / to)
+
+    def test_one_note_changes_once_and_nothing_else(self):
+        a, b, k, v = self.last; ask = dict(self.name, set=dict(pitch=k + 2, length=.25)); was = project_edits.sha(self.project); r = self.make(ask); new = Path(r['project'])
+        self.assertEqual(r['changes'], [dict(region=self.bass.region, before=[38400 + a, b - a, k, v, 1], after=[38400 + a, 240, k + 2, v, 1])]); self.assertEqual(project_edits.sha(self.project), was); now = project_edits.sha(new)
+        self.assertEqual(self.make(ask, on=new, to='Twice.logicx'), dict(written=False, project=str(new), changes=[])); self.assertFalse((self.dir / 'Twice.logicx').exists()); self.assertEqual(project_edits.sha(new), now)
+        drum = self.lines['drums']; hit = L_.where(self.score, drum, drum.rows[0]); two = self.make(dict(hit, set=dict(velocity=9)), on=new, to='Two.logicx')      # a later edit keeps the earlier one
+        self.assertEqual(self.make(ask, on=two['project'], to='x.logicx')['written'], False)
+        moved = self.make(dict(self.name, set=dict(bar=2, beat=1.75)), to='Moved.logicx')['changes'][0]['after']; self.assertEqual(moved[0], 38400 + self.score.clock.bars[1] + 720)
+
+    def test_changes_that_touch_each_other_reach_their_own_notes(self):
+        keys = self.lines['keyboard']; t = self.score.clock.bars[1]; a, b, c = sorted(n for n in keys.rows if n[0] == t)[:3]; name = lambda n, **new:dict(L_.where(self.score, keys, n), set=new)
+        ask = [name(a, pitch=b[2]), name(b, pitch=b[2] + 1)]; r = self.make(*ask); self.assertEqual([x['after'][2] for x in r['changes']], [b[2], b[2] + 1]); self.assertEqual(self.make(*ask, on=r['project'], to='x.logicx')['written'], False)
+        with self.assertRaisesRegex(Refuse, 'notes_change_places'):self.make(name(a, pitch=b[2], length=1), name(b, pitch=a[2]), to='y.logicx')
+
+    def test_an_instrument_is_taken_from_another_track_once(self):
+        a, b = self.lines['keyboard'].name, self.lines['bass'].name; ask = dict(track=a, set=dict(instrument=b)); r = self.make(ask); self.assertEqual([(c['before'], c['after']) for c in r['changes']], [(a, b)])
+        self.assertEqual(self.make(ask, on=r['project'], to='x.logicx')['written'], False)
+
+    def test_what_cannot_be_named_or_kept_is_refused(self):
+        k = self.last[2]; other = dict(self.name, set=dict(velocity=9))
+        for reason, *e in (('note_not_found', dict(self.name, pitch=k + 1, set=dict(velocity=9))), ('unknown_region', dict(other, region='None')), ('no_such_beat', dict(other, beat=9)), ('conflicting_edit', other, dict(other, set=dict(length=1))),
+                           ('unknown_field', dict(other, set=dict(velocity_by=1))), ('invalid_velocity', dict(other, set=dict(velocity=128))), ('unknown_track', dict(track='None', set=dict(instrument='x')))):
+            with self.subTest(reason), self.assertRaisesRegex(Refuse, reason):self.make(*e)
+        with self.assertRaisesRegex(Refuse, 'project_changed'):self.make(other, base='0' * 64)
+        drums = self.lines['drums']; hat = next(n for n in drums.rows if n[2] == 42)
+        with self.assertRaisesRegex(Refuse, 'overlaps_same_key'):self.make(dict(L_.where(self.score, drums, hat), set=dict(length=.6)))
+        self.assertEqual([p.name for p in self.dir.iterdir()], ['Song.logicx'])
+        for fault, where in (('controller', 'controls'), ('note', 'notes')):
+            self.server.fault = fault
+            with self.assertRaisesRegex(Refuse, 'changed_outside_the_edit:' + where):self.make(other, to=fault + '.logicx')
+
+    def test_the_logic_run_passes_and_a_spill_is_found(self):
+        """live_project_edits.py with this server and the Sampler in place of Logic."""
+        import live_project_edits as P
+        root = self.dir / 'run'; strings = replace(self.lines['keyboard'], name='Strings', role='strings', region='String Part'); score = replace(self.score, lines=(*self.score.lines, strings)); first = root / 'build'
+        import shutil
+        shutil.copytree(self.build, first); [f.unlink() for f in (first / 'Score/performance.json', first / 'Arrangement.mid')]
+        bank = [replace(z, wave=z.wave[::-1].copy()) for z in instruments.load(*runner.program_files(self.build, self.lines['keyboard']))[0]]; instruments.save('Strings', bank, *runner.program_files(first, strings))
+        put_json(first / 'Score/performance.json', dict(score=asdict(score), measurements=dict(performance=key(asdict(score))))); publish(first / 'Arrangement.mid', midi.smf(score))
+        edited, _ = edits.make(first, dict(edits=[dict(self.name, set=dict(pitch=self.last[2] + 2))]), root / 'Revisions'); self.server.score = score; project = self.server.project(root / 'P.logicx')
+        made, _ = P.write(self.server, project, first, edited, root); self.assertEqual(set(made), {'notes', 'force', 'instrument'}); second = made['force'][0]; to, source = P.twins(score)
+        swapped, _ = edits.make(first, dict(edits=[dict(region=next(l.region for l in score.lines if l.name == to), set=dict(instrument=source))]), root / 'Revisions'); runs = {}
+        for k, b in dict(build=first, edited=edited, notes=edited, force=second, instrument=swapped).items():
+            runs[k] = root / 'wav' / k; runs[k].mkdir(parents=True); s = edits.unattended.read_score(b); x = {l.name: renders.part(b, s, l)[0] for l in s.lines}; x.update(Mix=sum(x.values()), Silence=x['Strings'] * 0)
+            for n, y in x.items():sf.write(str(runs[k] / (n + '.wav')), (np.floor(y * 2 ** 23) * 256).astype('int32'), 44100, subtype='PCM_24')
+        self.assertEqual(P.judge(first, edited, second, runs, root)['failures'], []); f = runs['force'] / (self.bass.name + '.wav'); y, _ = sf.read(str(f), always_2d=True); sf.write(str(f), y * .99, 44100, subtype='PCM_24')
+        self.assertIn('force:changed_outside_the_edit:' + self.bass.name, P.judge(first, edited, second, runs, root)['failures'])
 
 
 edits_make = edits.make

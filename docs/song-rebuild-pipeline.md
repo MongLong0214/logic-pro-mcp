@@ -120,11 +120,16 @@ Sampler (`docs/logic-sampler-laws.md`) plays the notes, before any effect.
   names one note by region, bar, beat and pitch and gives the wanted values, so making it twice changes nothing the
   second time. It then renders both revisions and fails when anything but the named notes sounds different. It also
   prints the same edits for `offline_edit` on the project file.
+- `project_edits.py SONG.logicx request.json NEW.logicx` makes the same kind of request to an existing Logic project,
+  through `offline_edit` of the server named in `LPM_SERVER`. It writes a copy, checks that every other note,
+  controller, marker, tempo and channel is unchanged, and writes nothing when the project already holds the request.
 - `improve.py BUILD SONG OUT [--visits N]` corrects notes bar by bar, worst bar first: pitch, missing and extra
   notes, time, length, force. A second start goes on where the first stopped. The report says `matched` or
   `fidelity_unmet`, with every bar and part that is not right, and never publishes. Its MIDI folder is input for
-  `run.py`. Only `accept()`, given two equal Logic runs that passed, makes a version the current one.
+  `run.py`. `corrected()` and `live_improved.py` put one version into Logic, `follow()` compares Logic's score with
+  the offline one; the bars were corrected against their own stems, so neither is held-out evidence. Only `accept()`, given two equal Logic runs that passed, makes a version the current one.
 - `live_revisions.py BUILD EDITED OUT` checks a build and its revision in Logic, with a restart of Logic between.
+  `live_project_edits.py` does the same for edits of an existing project.
 
 ## Live lane
 

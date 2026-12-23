@@ -60,6 +60,15 @@ def apply(score, edits):
     return replace(score, lines=tuple(result)), changes, {n: s for n, s in banks.items() if n != s}
 
 
+def copy(build, root):
+    """A new build folder with everything of this one but its runs in Logic and what they loaded."""
+    private_dir(root)
+    for name in COPIED:
+        source = Path(build) / name
+        if source.is_dir():shutil.copytree(source, root / name, ignore=shutil.ignore_patterns('Import'))
+        elif source.exists():shutil.copy2(source, root / name)
+
+
 def make(build, request, out):
     """The revision with this request in it, and what changed. The same request on the same build gives the same revision; on a revision that
     already has it, that revision itself, unchanged."""
@@ -74,11 +83,7 @@ def make(build, request, out):
     if ledger.exists():
         require(read_json(root / 'Score/performance.json')['measurements']['performance'] == key(asdict(new)), 'revision_changed'); return root, changes
     if root.exists():shutil.rmtree(root)      # a copy that was interrupted: it has no ledger
-    private_dir(root)
-    for name in COPIED:
-        source = build / name
-        if source.is_dir():shutil.copytree(source, root / name)
-        elif source.exists():shutil.copy2(source, root / name)
+    copy(build, root)
     lines = {l.name: l for l in score.lines}
     for name, source in banks.items():
         bank, mapping = program_files(root, lines[name]); shutil.rmtree(bank); mapping.unlink()

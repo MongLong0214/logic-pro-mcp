@@ -69,6 +69,19 @@ class Improve(unittest.TestCase):
         self.assertEqual([(b['part'], b['bar']) for b in r['bars'] if b['blocks']], [('bass', 4)]); self.assertGreater(r['bars'][0]['candidates'], 24)
         self.assertEqual(read_json(self.root / 'unmet/latest.json')['status'], 'fidelity_unmet'); self.assertFalse((self.root / 'unmet/current.json').exists())
 
+    def test_the_corrected_version_is_built_and_logic_is_compared_with_the_forecast(self):
+        from Scripts.score_rebuild import midi, runner, unattended
+        r = improve.run(self.build, self.song, self.root / 'logic-of', say=lambda s: None); new = improve.corrected(self.build, Path(r['midi']).parent, self.root / 'logic-build')
+        self.assertEqual(improve.corrected(self.build, Path(r['midi']).parent, self.root / 'logic-build'), new); fixed = unattended.read_score(new); self.assertEqual(read_json(new / 'settings.json'), runner.revision())
+        self.assertEqual((new / 'Arrangement.mid').read_bytes(), midi.smf(fixed)); self.assertEqual({p: p.read_bytes() for p in self.before}, self.before); folders = []
+        for name, b, s in (('before', self.build, self.wrong), ('after', new, fixed)):
+            folders.append(self.root / 'bounces' / name); folders[-1].mkdir(parents=True)
+            for l in s.lines:sf.write(str(folders[-1] / (l.name + '.wav')), renders.part(b, s, l)[0], 44100, subtype='PCM_24')
+        f = improve.follow(self.build, self.song, new, *folders); self.assertGreater(f['offline']['gain'], .3); self.assertAlmostEqual(f['logic']['gain'], f['offline']['gain'], places=3)
+        self.assertTrue(all(e['rms'] < -130 for p in f['parts'].values() for e in p['logicAgainstSampler'])); self.assertEqual(f['failedBars']['logic1'], 0); bass = folders[1] / (self.truth.lines[0].name + '.wav'); x, _ = sf.read(str(bass), always_2d=True)
+        x[30000:] = np.roll(x[30000:], 3000, axis=0); sf.write(str(bass), x, 44100, subtype='PCM_24'); g = improve.follow(self.build, self.song, new, *folders)
+        self.assertLess(g['logic']['gain'], f['logic']['gain']); self.assertGreater(g['parts']['bass']['logicAgainstSampler'][1]['rms'], -80); self.assertEqual(g['parts']['drums'], f['parts']['drums'])
+
     def test_only_two_equal_passing_runs_replace_the_accepted_version(self):
         out = self.root / 'accept'; reports = []
         for i in range(2):
