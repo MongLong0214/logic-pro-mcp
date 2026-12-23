@@ -148,6 +148,7 @@ func writeFile(_ url: URL, contents: String) throws {
 
 func makeInstallerFixture(
     symlinkedHelper: Bool = false,
+    extraScripts: [String] = [],
     permissionExitCode: Int32 = 0,
     clientRegistrationExitCode: Int32 = 0
 ) throws -> InstallerFixture {
@@ -181,6 +182,7 @@ func makeInstallerFixture(
     try writeExecutable(scripts.appendingPathComponent("uninstall-keycmds.sh"), contents: "#!/bin/bash\nexit 0\n")
     try writeFile(scripts.appendingPathComponent("keycmd-preset.plist"), contents: "plist")
     try writeFile(scripts.appendingPathComponent("LogicProMCP-Scripter.js"), contents: "// scripter\n")
+    for name in extraScripts { try writeFile(scripts.appendingPathComponent(name), contents: "# helper\n") }
     if symlinkedHelper {
         let target = sandbox.appendingPathComponent("outside-helper.sh")
         try writeFile(target, contents: "# outside\n")

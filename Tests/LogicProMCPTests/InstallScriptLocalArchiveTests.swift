@@ -73,6 +73,32 @@ struct InstallScriptLocalArchiveTests {
                 "the local path must not fall through to a download: \(result.combinedOutput)")
     }
 
+    /// The v3.22.1 archive holds these six beside the files every release has.
+    private static let helpersOfV3221 = [
+        "logic_bounce.py", "logic_bounce_ui.py", "logic_ui_jxa.py", "logic_input_source.py", "logic_variants.py", "logic_ui_labels.py",
+    ]
+
+    @Test("an archive with the files of v3.22.1 installs, without its Python helpers")
+    func olderReleaseInstalls() throws {
+        let fixture = try makeInstallerFixture(extraScripts: Self.helpersOfV3221)
+        let result = try runShellScript("Scripts/install.sh", environment: environment(
+            fixture, extra: ["LOGIC_PRO_MCP_VERSION": "v3.22.1", "LOGIC_PRO_MCP_LOCAL_ARCHIVE": fixture.archiveURL.path]))
+        #expect(result.exitCode == 0, "\(result.combinedOutput)")
+        #expect(FileManager.default.fileExists(atPath: fixture.installRoot.appendingPathComponent("bin/LogicProMCP").path))
+        let shared = try FileManager.default.contentsOfDirectory(atPath: fixture.shareDir.path)
+        #expect(shared.contains("SETUP.md"))
+        #expect(!shared.contains { $0.hasSuffix(".py") })
+    }
+
+    @Test("any other Python file in an archive is still refused")
+    func unknownScriptIsRefused() throws {
+        let fixture = try makeInstallerFixture(extraScripts: ["logic_other.py"])
+        let result = try runShellScript("Scripts/install.sh", environment: environment(
+            fixture, extra: ["LOGIC_PRO_MCP_LOCAL_ARCHIVE": fixture.archiveURL.path]))
+        #expect(result.exitCode != 0)
+        #expect(result.combinedOutput.contains("unexpected path"))
+    }
+
     /// THE CASE THE SEAM LIVES OR DIES ON. A local file is not a trusted file: its bytes are
     /// compared against the pin exactly as a downloaded one's are. If this ever passes, the
     /// pre-publish validation has become a rubber stamp.
