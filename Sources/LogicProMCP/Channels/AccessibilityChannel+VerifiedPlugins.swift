@@ -2056,6 +2056,22 @@ extension AccessibilityChannel {
             (try? SessionPopulationObservation.requireOwnedAcquisition()) == nil
                 || StatePoller.backgroundTickYields(to: Self.readLogicKeyboardFocus(runtime: runtime))
         }
+        // A positive observation needs no keyboard or menu custody. Keep the
+        // existing custody requirements for any change or claim of absence.
+        if raw == "true", (try? SessionPopulationObservation.requireOwnedAcquisition()) != nil,
+           let pane = AXLogicProElements.projectMixerBehindEditor(runtime: runtime),
+           let document = AXPluginTrackBinding.projectObservation(ofArrangeWindow: pane.window, runtime: runtime),
+           !AXLogicProElements.dialogPresent(runtime: runtime),
+           let again = AXLogicProElements.projectMixerBehindEditor(runtime: runtime),
+           CFEqual(again.window, pane.window), CFEqual(again.mixer, pane.mixer), CFEqual(again.editor, pane.editor),
+           AXPluginTrackBinding.projectObservation(ofArrangeWindow: again.window, runtime: runtime)?.filePath == document.filePath,
+           (try? SessionPopulationObservation.requireOwnedAcquisition()) != nil {
+            return .success(HonestContract.encodeStateA(extras: [
+                "operation": "view.set_mixer_visibility", "requested_visible": true,
+                "before_visible": true, "after_visible": true, "write_attempted": false,
+                "visibility_source": "ax_bound_mixer", "menu_restored": true, "focus_restore_attempted": false
+            ]))
+        }
         guard !stop(), case .found(let window) = AXLogicProElements.arrangeWindowRead(runtime: runtime),
               let navigation = OwnedMixerObservationNavigation(window: window, runtime: runtime,
                   expectedProject: nil, requiresProjectReference: false, referenceIsCurrent: { true }) else {
@@ -6966,12 +6982,17 @@ extension AccessibilityChannel {
             // before certifying, so State A is never granted to a document we cannot still name.
             if let expectedPath = params["project_expected_path"],
                !expectedPath.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                let stillObserved = await frontDocumentPath()
-                guard let stillObserved,
-                      AppleScriptChannel.projectPathsMatch(expectedPath, stillObserved) else {
+                guard let stillObserved = await frontDocumentPath() else {
+                    return .success(HonestContract.encodeV2StateB(reason: .readbackUnavailable, extras: [
+                        "operation": operation, "target_identity": identity, "select_trace": trace,
+                        "write_attempted": true, "safe_to_retry": false,
+                        "what_was_observed": "the front document could not be read after the insert"
+                    ]))
+                }
+                guard AppleScriptChannel.projectPathsMatch(expectedPath, stillObserved) else {
                     var driftIdentity = identity
                     driftIdentity["project_path_expected"] = expectedPath
-                    driftIdentity["project_path_observed"] = stillObserved ?? NSNull()
+                    driftIdentity["project_path_observed"] = stillObserved
                     return .error(HonestContract.encodeV2StateC(
                         error: .projectIdentityMismatch,
                         extras: [
@@ -6982,9 +7003,7 @@ extension AccessibilityChannel {
                             "observed_slot": observedSlot,
                             "select_trace": trace,
                             "what_was_attempted": "confirm the front document is still the expected one before certifying the insert",
-                            "what_was_observed": stillObserved == nil
-                                ? "no front document path could be read after the write"
-                                : "the front document changed while the insert was in progress",
+                            "what_was_observed": "the front document changed while the insert was in progress",
                             "safe_to_retry": false,
                             "write_attempted": true,
                         ]
@@ -7003,15 +7022,15 @@ extension AccessibilityChannel {
             ]))
 
         case .readbackUnavailable:
-            return .error(HonestContract.encodeV2StateC(
-                error: .postInsertReadbackUnavailable,
+            return .success(HonestContract.encodeV2StateB(
+                reason: .readbackUnavailable,
                 extras: [
                     "operation": operation,
                     "target_identity": identity,
                     "select_trace": trace,
                     "what_was_attempted": "read back the insert inventory after exact slot insert",
                     "what_was_observed": "the mixer/strip insert subtree was unreadable after the insert",
-                    "safe_to_retry": true,
+                    "safe_to_retry": false,
                     "write_attempted": true,
                 ]
             ))
@@ -7040,8 +7059,8 @@ extension AccessibilityChannel {
             ))
 
         case let .postCommitTimeout(strategy):
-            return .error(HonestContract.encodeV2StateC(
-                error: .operationTimeout,
+            return .success(HonestContract.encodeV2StateB(
+                reason: .readbackUnavailable,
                 extras: [
                     "operation": operation,
                     "target_identity": identity,
@@ -7049,7 +7068,7 @@ extension AccessibilityChannel {
                     "select_trace": trace,
                     "what_was_attempted": "wait for post-insert inventory to confirm the exact slot popup commit",
                     "what_was_observed": "the insert UI changed/closed before the requested plugin appeared in readback",
-                    "safe_to_retry": (trace["post_insert_new_windows_left_open"] as? Int ?? 0) == 0,
+                    "safe_to_retry": false,
                     "write_attempted": true,
                 ]
             ))
@@ -7313,6 +7332,8 @@ extension AccessibilityChannel {
             track: track, runtime: runtime, timeoutMs: 2_000, condition: mountObserved
         )
         if poll.satisfied == nil {
+            trace["mount_inventory_readable"] = poll.lastReadable != nil
+            trace["mount_last_refusal"] = poll.lastRefusal
             // #1417 — measured live (Logic 13.0, ko-KR): a Compressor mounted after this poll gave
             // up, and the editor it opened stayed open. Look once more, so a late mount is handled
             // by the mounted path below (exact-slot readback, then owned-editor cleanup) instead of
@@ -7320,12 +7341,27 @@ extension AccessibilityChannel {
             // The editor opened by the pick can cover the mixer. Bring the same
             // bound mixer back before polling it again. Never repeat the pick.
             if pluginOperationIsCurrent(), authorizedPluginTrack != nil {
-                trace["late_mount_mixer_raised"] = raiseMixerWindow(runtime: runtime)
+                // Resolving the entire strip here is circular when the editor
+                // obscures it. Raise only the original, still attached pane owner.
+                if let target = authorizedPluginTrack, let baseline = preInsertWindows,
+                   let pane = AXLogicProElements.projectMixerBehindEditor(runtime: runtime),
+                   CFEqual(pane.window, target.window), CFEqual(pane.mixer, target.mixer),
+                   !baseline.windows.contains(where: { CFEqual($0, pane.editor) }),
+                   case .success(let matches) = AXLogicProElements.matchingPluginEditorWindows(
+                       forTrackName: target.trackName, matchingPluginID: pluginID,
+                       requireUnambiguousCensus: true, runtime: runtime),
+                   matches.count == 1, CFEqual(matches[0], pane.editor), pluginOperationIsCurrent() {
+                    trace["late_mount_mixer_raised"] = AXHelpers.performAction(
+                        pane.window, kAXRaiseAction as String, runtime: runtime.ax)
+                } else {
+                    trace["late_mount_mixer_raised"] = raiseMixerWindow(runtime: runtime)
+                }
             }
             let late = await pollStripInventoryUntil(
                 track: track, runtime: runtime, timeoutMs: 3_000, condition: mountObserved
             )
             trace["late_mount_poll_observed"] = late.satisfied != nil
+            trace["late_mount_last_refusal"] = late.lastRefusal
             trace["late_mount_inventory_readable"] = late.lastReadable != nil
             trace["late_mount_occupied_slots"] = late.lastReadable.map { $0.keys.sorted() } ?? []
             if late.satisfied != nil || late.lastReadable != nil { poll = late }
@@ -7358,6 +7394,10 @@ extension AccessibilityChannel {
                     ) { VerifiedPluginCatalog.pluginID(forObservedName: $0) == pluginID }
                 },
                 runtime: runtime)) { $1 }
+            if (trace["post_insert_editor_close_attempts"] as? Int ?? 0) > 0 {
+                guard let final = fullStripInventory(track: track, runtime: runtime),
+                      final[detected.slot]?.pluginID == pluginID else { return (.readbackUnavailable, trace) }
+            }
             return (.mounted(slot: detected.slot, pluginID: pluginID, observedName: detected.name), trace)
         }
 
@@ -8006,13 +8046,16 @@ extension AccessibilityChannel {
     /// diff-based verification must never treat "previously unreadable" as
     /// "newly mounted".
     static func fullStripInventory(
-        track: Int, runtime: AXLogicProElements.Runtime
+        track: Int, runtime: AXLogicProElements.Runtime, onRefusal: ((String) -> Void)? = nil
     ) -> [Int: InventoryEntry]? {
-        guard let target = boundPluginTrack(track: track, runtime: runtime) else { return nil }
+        guard let target = boundPluginTrack(track: track, runtime: runtime, onRefusal: onRefusal) else { return nil }
         // #982: a strip whose children did not read is not an empty chain.
-        guard let slots = verifiedInsertSlots(in: target.strip, runtime: runtime.ax),
-              !slots.isEmpty,
-              !slots.contains(where: { $0.readStatus == .occupiedUnreadable || $0.readStatus == .unclassified }) else {
+        guard let slots = verifiedInsertSlots(in: target.strip, runtime: runtime.ax), !slots.isEmpty else {
+            onRefusal?("insert_slots_unreadable")
+            return nil
+        }
+        if let bad = slots.first(where: { $0.readStatus == .occupiedUnreadable || $0.readStatus == .unclassified }) {
+            onRefusal?("insert_\(bad.index)_\(bad.readStatus.rawValue)")
             return nil
         }
         var result: [Int: InventoryEntry] = [:]
@@ -8049,6 +8092,7 @@ extension AccessibilityChannel {
     private struct ConditionPollResult: Sendable {
         let satisfied: [Int: InventoryEntry]?   // non-nil only when condition held
         let lastReadable: [Int: InventoryEntry]?
+        var lastRefusal: String?
     }
 
     /// Poll `fullStripInventory` until `condition` holds on a readable snapshot or
@@ -8066,8 +8110,9 @@ extension AccessibilityChannel {
     ) async -> ConditionPollResult {
         let deadline = Date().addingTimeInterval(Double(timeoutMs) / 1000.0)
         var lastReadable: [Int: InventoryEntry]? = nil
+        var lastRefusal: String?
         while true {
-            if let inv = fullStripInventory(track: track, runtime: runtime) {
+            if let inv = fullStripInventory(track: track, runtime: runtime, onRefusal: { lastRefusal = $0 }) {
                 lastReadable = inv
                 if condition(inv) {
                     return ConditionPollResult(satisfied: inv, lastReadable: inv)
@@ -8079,7 +8124,7 @@ extension AccessibilityChannel {
             guard remaining > 0, !Task.isCancelled else { break }
             try? await Task.sleep(for: .seconds(min(0.12, remaining)))
         }
-        return ConditionPollResult(satisfied: nil, lastReadable: lastReadable)
+        return ConditionPollResult(satisfied: nil, lastReadable: lastReadable, lastRefusal: lastRefusal)
     }
 
     /// Find the slot where `pluginID` is NEWLY present (occupied-readable in
