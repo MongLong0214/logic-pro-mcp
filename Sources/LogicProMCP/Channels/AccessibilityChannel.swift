@@ -303,7 +303,13 @@ actor AccessibilityChannel: Channel {
                 toggleStepInputKeyboard: {
                     AccessibilityChannel.defaultToggleStepInputKeyboard(runtime: logicRuntime)
                 },
-                setTempo: { AccessibilityChannel.defaultSetTempo(params: $0, runtime: logicRuntime) },
+                setTempo: { params in
+                    // Showing the Tempo List moves the keyboard focus into its table, and it stays there when the
+                    // pane is hidden again (native qualification on Logic 13.0, 2026-12-23).
+                    AccessibilityChannel.withFocusRestored(runtime: logicRuntime) {
+                        AccessibilityChannel.defaultSetTempo(params: params, runtime: logicRuntime)
+                    }
+                },
                 setCycleRange: {
                     AccessibilityChannel.defaultSetCycleRange(
                         params: $0, runtime: logicRuntime, runFallback: runCycleRangeFallback)

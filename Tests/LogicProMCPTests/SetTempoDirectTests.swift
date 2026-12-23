@@ -6,7 +6,7 @@ import Testing
 @Suite("set_tempo on Logic's own controls")
 struct SetTempoDirectTests {
     /// The Tempo tab comes on but no table can be read: nothing is written and the pane is as before.
-    @Test("a Tempo List that cannot be read leaves the List Editors pane as it was", arguments: [false, true], ["120.5", "130"])
+    @Test("a Tempo List that cannot be read leaves the List Editors pane and the focus as they were", arguments: [false, true], ["120.5", "130"])
     func unreadableTempoListRestoresThePane(shown: Bool, tempo: String) throws {
         let b = FakeAXRuntimeBuilder()
         let app = b.element(19_960), window = b.element(19_961), bar = b.element(19_962), slider = b.element(19_963)
@@ -32,10 +32,22 @@ struct SetTempoDirectTests {
         for (tab, name) in zip(tabs, ["이벤트", "마커", "템포", "조표 및 박자표"]) {
             set(tab, kAXRadioButtonRole as String, name, NSNumber(value: name == "이벤트"))
         }
+        // Logic moves the keyboard focus into the list when it shows it and leaves it there.
+        let tracks = b.element(19_970), table = b.element(19_971)
+        b.setAttribute(app, kAXFocusedWindowAttribute as String, window)
+        b.setAttribute(app, kAXFocusedUIElementAttribute as String, tracks)
         final class Shown: @unchecked Sendable { var tempo = false }
         let seen = Shown()
-        let runtime = b.makeLogicRuntime(appElement: app, setAttributeHandler: nil, performActionHandler: { element, _ in
-            if element == tabs[2] { seen.tempo = true }
+        let runtime = b.makeLogicRuntime(appElement: app, setAttributeHandler: { element, attribute, _ in
+            if element == tracks, attribute == kAXFocusedAttribute as String {
+                b.setAttribute(app, kAXFocusedUIElementAttribute as String, tracks)
+            }
+            return true
+        }, performActionHandler: { element, _ in
+            if element == tabs[2] {
+                seen.tempo = true
+                b.setAttribute(app, kAXFocusedUIElementAttribute as String, table)
+            }
             if element == pane {
                 let on = (b.attributeValue(pane, kAXValueAttribute as String) as? NSNumber)?.boolValue == true
                 b.setAttribute(pane, kAXValueAttribute as String, NSNumber(value: !on))
@@ -44,7 +56,7 @@ struct SetTempoDirectTests {
             }
             return false
         })
-        let result = AccessibilityChannel.defaultSetTempo(params: ["tempo": tempo], runtime: runtime)
+        let result = AccessibilityChannel.Runtime.axBacked(logicRuntime: runtime).setTempo(["tempo": tempo])
         let attempted = try #require((JSONSerialization.jsonObject(with: Data(result.message.utf8)) as? [String: Any])?["write_attempted"] as? Bool)
         #expect(!attempted)
         #expect(seen.tempo)
@@ -53,5 +65,7 @@ struct SetTempoDirectTests {
         let paneIsOn = try #require((b.attributeValue(pane, kAXValueAttribute as String) as? NSNumber)?.boolValue)
         if shown { #expect(paneIsOn) } else { #expect(!paneIsOn) }
         #expect((b.attributeValue(slider, kAXValueAttribute as String) as? NSNumber)?.doubleValue == 120)
+        let focus = try #require(b.attributeValue(app, kAXFocusedUIElementAttribute as String))
+        #expect(CFEqual(focus as CFTypeRef, tracks), "the focus is where it was before the list was shown")
     }
 }
