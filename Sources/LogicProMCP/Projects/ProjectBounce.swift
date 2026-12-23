@@ -193,7 +193,8 @@ enum ProjectBounce {
         var settings: BounceSettings?
         /// What an export left behind whose result has no name yet.
         var unfinished: String?
-        var cycleRestored: Bool?
+        var cycle: ExportRun.Cycle?
+        var cycleRestored: Bool? { cycle?.restored }
     }
 
     /// One bounce, sent at most once. An earlier one for the same project and target is looked at first.
@@ -204,9 +205,10 @@ enum ProjectBounce {
         }
         guard let target = resolveFinalPath(request) else { return existing(request) }
         let staging = ExportStaging.bounce(project: request.projectPath, target: target), file = staging.file ?? ""
-        func uncertain(_ problem: ExportRun.Problem, fired: Bool) -> Outcome {
-            Outcome(state: .uncertain, stage: problem.stage, hint: problem.hint, fired: fired, path: target,
-                    settings: staging.readIntent()?.settings, unfinished: staging.leftovers)
+        func said(_ hint: String, _ cycle: ExportRun.Cycle?) -> String { [hint, cycle?.note].compactMap { $0 }.joined(separator: " ") }
+        func uncertain(_ problem: ExportRun.Problem, fired: Bool, cycle: ExportRun.Cycle?) -> Outcome {
+            Outcome(state: .uncertain, stage: problem.stage, hint: said(problem.hint, cycle), fired: fired, path: target,
+                    settings: staging.readIntent()?.settings, unfinished: staging.leftovers, cycle: cycle)
         }
         let end = ExportRun(
             logic: logic, staging: staging, project: request.projectPath, target: target, asked: request.asked,
@@ -216,19 +218,20 @@ enum ProjectBounce {
         ).run()
         switch end {
         case .refused(let problem, let cycle):
-            return Outcome(state: .refused, stage: problem.stage, hint: problem.hint + " Nothing was bounced.", path: target, cycleRestored: cycle)
-        case .uncertain(let problem, let fired):
-            return uncertain(problem, fired: fired)
+            return Outcome(state: .refused, stage: problem.stage, hint: said(problem.hint + " Nothing was bounced.", cycle),
+                           path: target, cycle: cycle)
+        case .uncertain(let problem, let fired, let cycle):
+            return uncertain(problem, fired: fired, cycle: cycle)
         case .finished(let intent, _, let fired, let cycle):
             guard case .success(let header) = PCMFileHeader.read(path: file) else {
-                return uncertain(.init(stage: "header_unreadable", hint: "The bounced file's header could not be read."), fired: fired)
+                return uncertain(.init(stage: "header_unreadable", hint: "The bounced file's header could not be read."), fired: fired, cycle: cycle)
             }
             if let reason = ExportStaging.rename(file, to: target, replace: request.overwrite == .replace) {
-                return uncertain(.init(stage: "artifact_place_failed", hint: "The bounce is finished at \(file), but \(reason)."), fired: fired)
+                return uncertain(.init(stage: "artifact_place_failed", hint: "The bounce is finished at \(file), but \(reason)."), fired: fired, cycle: cycle)
             }
             staging.close()
             var outcome = Outcome(state: .verified, fired: fired, recovered: !fired, path: target, header: header,
-                                  settings: intent.settings, cycleRestored: cycle)
+                                  settings: intent.settings, cycle: cycle)
             if let mismatch = intent.settings?.mismatch(header) {
                 (outcome.state, outcome.stage, outcome.hint) = (.uncertain, "file_differs_from_settings", "The file has \(mismatch).")
             }
@@ -261,6 +264,7 @@ enum ProjectBounce {
         extras["settings"] = outcome.settings?.json
         extras["unfinished"] = outcome.unfinished
         extras["cycle_restored"] = outcome.cycleRestored
+        if let cycle = outcome.cycle, !cycle.restored { extras["cycle_before"] = cycle.before ? "on" : "off" }
         extras["failure_stage"] = outcome.stage
         if let header = outcome.header {
             extras.merge([

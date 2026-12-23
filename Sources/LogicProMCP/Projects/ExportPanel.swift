@@ -13,10 +13,14 @@ struct ExportPanel: @unchecked Sendable {
     }
 
     let runtime: AXLogicProElements.Runtime
-    /// Sends one key to the open panel, only while that panel is Logic's front window.
-    var key: (PanelKey) -> Bool = PanelKey.send
+    /// Sends one key to the open panel of that title, only while that panel is Logic's front window.
+    var key: (PanelKey, _ title: String) -> Bool = { PanelKey.send($0, to: $1) }
     var pause: (TimeInterval) -> Void = { Thread.sleep(forTimeInterval: $0) }
     var now: () -> TimeInterval = { ProcessInfo.processInfo.systemUptime }
+
+    /// How to tell the windows this run opened from the user's: one rule per press that opens a window.
+    private final class Opened { var rules: [(AXUIElement) -> Bool] = [] }
+    private let opened = Opened()
 
     /// AppKit's identifiers, the same in every language.
     enum Identifier {
@@ -25,6 +29,7 @@ struct ExportPanel: @unchecked Sendable {
         static let confirm = "OKButton"
         static let cancel = "CancelButton"
         static let folderPath = "PathTextField"
+        static let closeSheet = "CloseButton"
     }
 
     // MARK: Reading Logic
@@ -54,8 +59,21 @@ struct ExportPanel: @unchecked Sendable {
         }
     }
 
-    private func dialogs() -> [AXUIElement]? {
-        windows()?.filter { AXHelpers.getAttribute($0, kAXSubroleAttribute as String, runtime: runtime.ax) == kAXDialogSubrole as String }
+    private func isOurs(_ window: AXUIElement) -> Bool { document(window) == nil && opened.rules.contains { $0(window) } }
+
+    /// Asked right before every press that goes on: a press on one of two dialogs also confirms the other (LB-144).
+    func requireAlone(_ window: AXUIElement) throws {
+        var beside: [AXUIElement]?
+        _ = wait(2) {
+            beside = AccessibilityChannel.readDialogs(beside: [window], runtime: runtime)?.beside
+            return beside != nil
+        }
+        guard let beside else {
+            throw Refusal(stage: "dialogs_unreadable", hint: "Whether another dialog is open in Logic could not be read.")
+        }
+        guard beside.isEmpty, isOurs(window) else {
+            throw Refusal(stage: "dialog_beside", hint: "A dialog that this export did not open is open in Logic.")
+        }
     }
 
     // MARK: Opening
@@ -111,7 +129,8 @@ struct ExportPanel: @unchecked Sendable {
     }
 
     /// Presses a File menu item once and returns the window `isWanted` recognises.
-    func open(_ path: [AXLocalePolicy.LabelSet], isWanted: (AXUIElement) -> Bool) throws -> AXUIElement {
+    func open(_ path: [AXLocalePolicy.LabelSet], isWanted: @escaping (AXUIElement) -> Bool) throws -> AXUIElement {
+        opened.rules = []
         guard let item = AXLogicProElements.menuItem(labelPath: path, runtime: runtime) else {
             throw Refusal(stage: "menu_item_missing", hint: "\(path.last?.canonical ?? "") was not found in Logic's File menu.")
         }
@@ -136,14 +155,23 @@ struct ExportPanel: @unchecked Sendable {
                 throw Refusal(stage: "menu_item_off", hint: "Logic has \(path.last?.canonical ?? "") switched off.")
             }
         }
-        AXHelpers.performAction(item, kAXPressAction as String, runtime: runtime.ax)
-        return try appears(isWanted, stage: "panel_missing", hint: "Logic did not open the panel.")
+        return try press(item, opens: isWanted, stage: "panel_missing", hint: "Logic did not open the panel.")
     }
 
-    func appears(_ isWanted: (AXUIElement) -> Bool, stage: String, hint: String) throws -> AXUIElement {
+    /// Presses `control` once and returns the window it opened: one that `isWanted` recognises and that was not
+    /// there before.
+    func press(
+        _ control: AXUIElement, opens isWanted: @escaping (AXUIElement) -> Bool, stage: String, hint: String
+    ) throws -> AXUIElement {
+        guard let before = windows() else {
+            throw Refusal(stage: "dialogs_unreadable", hint: "Logic's windows could not be read.")
+        }
+        let isNew: (AXUIElement) -> Bool = { window in !before.contains { CFEqual($0, window) } && isWanted(window) }
+        opened.rules.append(isNew)
+        AXHelpers.performAction(control, kAXPressAction as String, runtime: runtime.ax)
         var found: AXUIElement?
         _ = wait(10) {
-            found = windows()?.first { document($0) == nil && isWanted($0) }
+            found = windows()?.first { document($0) == nil && isNew($0) }
             return found != nil
         }
         guard let found else { throw Refusal(stage: stage, hint: hint) }
@@ -159,7 +187,9 @@ struct ExportPanel: @unchecked Sendable {
     /// Takes the panel to `folder` through its own Go to Folder sheet. No attribute of the panel sets the
     /// folder, and a path written into the name field becomes the file's name.
     func go(to folder: String, in panel: AXUIElement) throws {
-        guard key(.goToFolder), wait(4, { folderField(in: panel) != nil }), let field = folderField(in: panel) else {
+        try requireAlone(panel)
+        let name = title(panel)
+        guard key(.goToFolder, name), wait(4, { folderField(in: panel) != nil }), let field = folderField(in: panel) else {
             throw Refusal(stage: "folder_sheet_missing", hint: "The panel did not open its Go to Folder sheet.")
         }
         let wanted = folder.hasSuffix("/") ? folder : folder + "/"
@@ -168,7 +198,7 @@ struct ExportPanel: @unchecked Sendable {
         guard wait(2, { text(field) == wanted }) else {
             throw Refusal(stage: "folder_not_written", hint: "The Go to Folder sheet did not take \(folder).")
         }
-        guard key(.confirm), wait(4, { folderField(in: panel) == nil }) else {
+        guard key(.confirm, name), wait(4, { folderField(in: panel) == nil }) else {
             throw Refusal(stage: "folder_sheet_stays", hint: "The Go to Folder sheet did not close.")
         }
     }
@@ -211,6 +241,7 @@ struct ExportPanel: @unchecked Sendable {
             throw Refusal(stage: "confirm_button_off", hint: "The panel's confirm button is missing or off.")
         }
         try beforePress()
+        try requireAlone(panel)
         AXHelpers.performAction(confirm, kAXPressAction as String, runtime: runtime.ax)
     }
 
@@ -246,26 +277,39 @@ struct ExportPanel: @unchecked Sendable {
 
     // MARK: Closing
 
-    /// Presses Cancel on every sheet and panel that is open; true once none is left.
-    @discardableResult
-    func cancel() -> Bool {
+    /// Cancels what this run opened, and nothing while another dialog is open. The refusal says what stays.
+    func closing(_ refusal: Refusal) -> Refusal {
+        closeOpened().map { Refusal(stage: refusal.stage, hint: refusal.hint + " " + $0) } ?? refusal
+    }
+
+    private func openDialogs() -> [AXUIElement]? { AccessibilityChannel.readDialogs(beside: [], runtime: runtime)?.open }
+
+    /// Nil once no dialog is left, else what is still open.
+    private func closeOpened() -> String? {
         for _ in 0..<4 {
-            guard let open = dialogs() else { return false }
-            if open.isEmpty { return true }
-            for window in open {
+            guard let open = openDialogs() else {
+                pause(0.5)
+                continue
+            }
+            if open.isEmpty { return nil }
+            let ours = open.filter(isOurs), names = AccessibilityChannel.titles(open, runtime: runtime)
+            guard ours.count == open.count else {
+                return ours.isEmpty ? "Logic's dialog \(names.joined(separator: ", ")) is not of this export and was left open."
+                    : AccessibilityChannel.leftSideBySide(names)
+            }
+            for window in ours {
                 let sheet = children(window).first { role($0) == kAXSheetRole as String }
-                if let button = cancelButton(in: sheet ?? window) {
+                if let button = sheet.flatMap(closeButton) ?? cancelButton(in: window) {
                     AXHelpers.performAction(button, kAXPressAction as String, runtime: runtime.ax)
                 }
             }
-            _ = wait(3) { dialogs()?.isEmpty == true }
+            _ = wait(3) { openDialogs()?.isEmpty == true }
         }
-        return false
+        return "A Logic panel may still be open."
     }
 
-    /// Closes what is open and says so in the refusal when a panel stays.
-    func closing(_ refusal: Refusal) -> Refusal {
-        cancel() ? refusal : Refusal(stage: refusal.stage, hint: refusal.hint + " A Logic panel may still be open.")
+    private func closeButton(of sheet: AXUIElement) -> AXUIElement? {
+        cancelButton(in: sheet) ?? descendants(of: sheet, depth: 4).first { identifier($0) == Identifier.closeSheet }
     }
 
     private func cancelButton(in window: AXUIElement) -> AXUIElement? {
@@ -281,6 +325,7 @@ struct ExportPanel: @unchecked Sendable {
     }
     func role(_ element: AXUIElement) -> String? { AXHelpers.getRole(element, runtime: runtime.ax) }
     func identifier(_ element: AXUIElement) -> String? { AXHelpers.getIdentifier(element, runtime: runtime.ax) }
+    func title(_ window: AXUIElement) -> String { AXHelpers.getTitle(window, runtime: runtime.ax) ?? "" }
     func text(_ element: AXUIElement) -> String? { AXHelpers.getValue(element, runtime: runtime.ax) as? String }
     /// Logic's label for a control: its title, its title element, or else the text to its left in the same row.
     /// The Mode and Normalize pop-ups have neither of the first two.
@@ -344,13 +389,15 @@ enum PanelKey: String {
                     if (value of attribute "AXIdentifier" of (value of attribute "AXFocusedUIElement")) is not "\(ExportPanel.Identifier.folderPath)" then return "withheld"
     """
 
-    static func send(_ key: PanelKey) -> Bool {
+    static func send(_ key: PanelKey, to title: String) -> Bool {
+        let name = title.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "\"", with: "\\\"")
         let identifiers = ExportPanel.Identifier.panels.sorted().map { "\"\($0)\"" }.joined(separator: ", ")
         let script = """
         tell application "System Events"
             tell \(LogicProTarget.appleScriptTarget().systemEventsProcessTarget)
                 if frontmost is false then return "withheld"
                 if (value of attribute "AXIdentifier" of window 1) is not in {\(identifiers)} then return "withheld"
+                if (value of attribute "AXTitle" of window 1) is not "\(name)" then return "withheld"
                 \(key == .confirm ? fieldHasFocus : "")
                 \(key.rawValue)
             end tell

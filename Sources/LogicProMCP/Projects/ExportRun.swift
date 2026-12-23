@@ -57,13 +57,24 @@ struct ExportRun {
         let hint: String
     }
 
+    /// Logic's Cycle, where an export changed it.
+    struct Cycle: Equatable {
+        /// Its state before the export.
+        let before: Bool
+        let restored: Bool
+
+        var note: String? {
+            restored ? nil : "Cycle was \(before ? "on" : "off") before the export and has not been put back."
+        }
+    }
+
     enum End: Equatable {
         /// The files are complete. `fired` is false when an earlier call made them.
-        case finished(ExportStaging.Intent, files: [String], fired: Bool, cycleRestored: Bool?)
+        case finished(ExportStaging.Intent, files: [String], fired: Bool, cycle: Cycle?)
         /// Not proved done and not proved undone: nothing is sent again.
-        case uncertain(Problem, fired: Bool)
+        case uncertain(Problem, fired: Bool, cycle: Cycle? = nil)
         /// Nothing was sent.
-        case refused(Problem, cycleRestored: Bool? = nil)
+        case refused(Problem, cycle: Cycle? = nil)
     }
 
     let logic: Logic
@@ -82,19 +93,23 @@ struct ExportRun {
         guard let state = logic.state(project) else {
             return .refused(.init(stage: "logic_unreadable", hint: "Logic's windows could not be read."))
         }
+        // What an earlier call could not put back stays the state to put back.
+        var cycleBefore: Bool?
         switch staging.look(asked: asked, state: .read(project, unsaved: state.unsaved), exporting: state.exporting, incomplete: incomplete) {
         case .justSent(let seconds):
             return .uncertain(.init(stage: "sent_moments_ago", hint: "The export was sent moments ago and Logic shows no file yet. "
-                + "Nothing was started; call again in \(seconds) s."), fired: false)
+                + "Nothing was started; call again in \(seconds) s."), fired: false, cycle: staging.readIntent().flatMap(pending))
         case .running:
-            return .uncertain(.init(stage: "still_exporting", hint: "Logic is still exporting. Nothing was started; call again when it is done."), fired: false)
+            return .uncertain(.init(stage: "still_exporting", hint: "Logic is still exporting. Nothing was started; call again when it is done."),
+                              fired: false, cycle: staging.readIntent().flatMap(pending))
         case .unclear(let reason):
             return .uncertain(.init(stage: "earlier_export_unclear", hint: "In \(staging.folder) \(reason). Nothing was started, renamed or "
-                + "overwritten. Remove \(staging.leftovers) to export again."), fired: false)
+                + "overwritten. Remove \(staging.leftovers) to export again."),
+                              fired: false, cycle: staging.readIntent().flatMap { state.exporting ? pending($0) : restoreCycle($0) })
         case .finished(let intent, let files):
-            return .finished(intent, files: files, fired: false, cycleRestored: restoreCycle(intent))
+            return .finished(intent, files: files, fired: false, cycle: restoreCycle(intent))
         case .notDone(let intent):
-            _ = restoreCycle(intent)
+            if let cycle = restoreCycle(intent), !cycle.restored { cycleBefore = cycle.before }
         case .nothing:
             break
         }
@@ -102,8 +117,10 @@ struct ExportRun {
             return .refused(.init(stage: "logic_is_exporting", hint: "Logic is exporting something else."))
         }
         var intent = ExportStaging.Intent(project: project, target: target, asked: asked, state: .read(project, unsaved: state.unsaved))
+        intent.cycleBefore = cycleBefore
         do {
-            intent.cycleBefore = try logic.prepare(project, range)
+            let changed = try logic.prepare(project, range)
+            intent.cycleBefore = cycleBefore ?? changed
             try staging.write(intent)
             try press(staging.record) { settings in
                 guard logic.now() < deadline else {
@@ -119,10 +136,16 @@ struct ExportRun {
             }
         } catch {
             let cycle = restoreCycle(intent)
-            staging.close()
+            if cycle?.restored == false {
+                // The record keeps the old state for the next call; without `sent` it stops no export.
+                intent.sent = nil
+                try? staging.write(intent)
+            } else {
+                staging.close()
+            }
             let refusal = error as? ExportPanel.Refusal
             return .refused(.init(stage: refusal?.stage ?? "output_folder_not_writable",
-                                  hint: refusal?.hint ?? "\(staging.folder) cannot be written: \(error.localizedDescription)"), cycleRestored: cycle)
+                                  hint: refusal?.hint ?? "\(staging.folder) cannot be written: \(error.localizedDescription)"), cycle: cycle)
         }
         return watch(intent, until: deadline)
     }
@@ -142,10 +165,11 @@ struct ExportRun {
                 } else if let still = incomplete(intent, files) {
                     reason = still
                 } else {
-                    return .finished(intent, files: files, fired: true, cycleRestored: restoreCycle(intent))
+                    return .finished(intent, files: files, fired: true, cycle: restoreCycle(intent))
                 }
                 if logic.now() - since > 10 {
-                    return .uncertain(.init(stage: "result_incomplete", hint: "The export was sent once and Logic no longer exports, but \(reason)."), fired: true)
+                    return .uncertain(.init(stage: "result_incomplete", hint: "The export was sent once and Logic no longer exports, but \(reason)."),
+                                      fired: true, cycle: restoreCycle(intent))
                 }
             } else {
                 (idleSince, reason) = (nil, "Logic is still exporting")
@@ -153,10 +177,19 @@ struct ExportRun {
             logic.pause(0.25)
         }
         return .uncertain(.init(stage: "timed_out", hint: "The export was sent once; after \(Int(timeout)) s \(reason). "
-            + "It was not cancelled. Call again to collect the result."), fired: true)
+            + "It was not cancelled. Call again to collect the result."), fired: true, cycle: idleSince == nil ? pending(intent) : restoreCycle(intent))
     }
 
-    private func restoreCycle(_ intent: ExportStaging.Intent) -> Bool? {
-        intent.cycleBefore.map { logic.restoreCycle($0, project) }
+    private func pending(_ intent: ExportStaging.Intent) -> Cycle? { intent.cycleBefore.map { Cycle(before: $0, restored: false) } }
+
+    /// Once put back it leaves the record: a later call would otherwise undo what the user set since.
+    private func restoreCycle(_ intent: ExportStaging.Intent) -> Cycle? {
+        guard let before = intent.cycleBefore, logic.restoreCycle(before, project) else { return pending(intent) }
+        if FileManager.default.fileExists(atPath: staging.record) {
+            var done = intent
+            done.cycleBefore = nil
+            try? staging.write(done)
+        }
+        return Cycle(before: before, restored: true)
     }
 }

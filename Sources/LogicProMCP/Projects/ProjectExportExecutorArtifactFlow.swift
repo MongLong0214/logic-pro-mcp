@@ -151,7 +151,8 @@ extension ProjectExportExecutor {
         guard analysis.verification.status == .pass else {
             return result("B", reason: "artifact_unverified: \(analysis.verification.reasons.joined(separator: ","))", evidence: evidence)
         }
-        return result("A", reason: outcome.recovered ? "made_by_an_earlier_call" : nil, evidence: evidence)
+        let remarks = [outcome.recovered ? "made_by_an_earlier_call" : nil, outcome.cycle?.note].compactMap { $0 }
+        return result("A", reason: remarks.isEmpty ? nil : remarks.joined(separator: ". "), evidence: evidence)
     }
 
     private static func produceStems(

@@ -11,17 +11,24 @@ struct StemPanel {
         do {
             let window = try panel.open(
                 [AXLocalePolicy.fileMenuBar, AXLocalePolicy.exportMenuItem, AXLocalePolicy.allTracksAsAudioFilesMenuItem],
-                isWanted: panel.isFilePanel
+                // Its title is that of every Open panel, the user's too.
+                isWanted: { panel.isFilePanel($0) && isOneFilePerTrack(read($0)) }
             )
             try panel.go(to: folder, in: window)
-            let settings = BounceSettings.read(panel.controls(of: window), panel: panel)
-            guard settings.controls.contains(where: { AXLocalePolicy.oneFilePerTrackPopupValue.matches($0.value) }) else {
+            let settings = read(window)
+            guard isOneFilePerTrack(settings) else {
                 throw ExportPanel.Refusal(stage: "one_file_per_track_not_shown", hint: "The panel does not show One File per Track.")
             }
             try panel.press(window, project: project, marker: marker, name: nil) { try beforePress(settings) }
         } catch let refusal as ExportPanel.Refusal {
             throw panel.closing(refusal)
         }
+    }
+
+    private func read(_ window: AXUIElement) -> BounceSettings { .read(panel.controls(of: window), panel: panel) }
+
+    private func isOneFilePerTrack(_ settings: BounceSettings) -> Bool {
+        settings.controls.contains { AXLocalePolicy.oneFilePerTrackPopupValue.matches($0.value) }
     }
 }
 
@@ -56,7 +63,7 @@ enum StemExport {
         switch end {
         case .refused(let problem, _):
             return Outcome(state: .refused, stage: problem.stage, hint: problem.hint + " Nothing was exported.")
-        case .uncertain(let problem, let fired):
+        case .uncertain(let problem, let fired, _):
             return Outcome(state: .uncertain, stage: problem.stage, hint: problem.hint, fired: fired,
                            settings: staging.readIntent()?.settings, folder: staging.folder, unfinished: staging.leftovers)
         case .finished(let intent, let made, let fired, _):

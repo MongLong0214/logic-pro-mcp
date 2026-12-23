@@ -121,6 +121,77 @@ struct ExportByPanelTests {
         #expect(place.files(place.foreign) == before)
     }
 
+    // MARK: The user's own dialogs
+
+    static let userSave = (title: "저장", identifier: "save-panel")
+
+    enum Moment: CaseIterable { case withTheBounceWindow, withTheFolderPanel, insteadOfTheFolderPanel, whileNaming }
+
+    @Test("a Save As panel the user opens meanwhile is neither filled nor pressed, and nothing else is pressed beside it", arguments: Moment.allCases)
+    func usersSavePanel(_ moment: Moment) throws {
+        let place = try Place(), model = place.logic()
+        switch moment {
+        case .withTheBounceWindow: model.whenPanelComes = { if $0.open == .bounce { $0.userPanel = Self.userSave } }
+        case .withTheFolderPanel: model.whenPanelComes = { if $0.open == .savePanel { $0.userPanel = Self.userSave } }
+        case .insteadOfTheFolderPanel:
+            model.folderPanelStaysAway = true
+            model.whenPanelComes = { if $0.open == .none { $0.userPanel = Self.userSave } }
+        case .whileNaming: model.whenNamed = { $0.userPanel = Self.userSave }
+        }
+        let outcome = ProjectBounce.perform(place.request(), logic: model.logic), hint = outcome.hint ?? ""
+        #expect(outcome.state == .refused)
+        #expect(outcome.stage == (moment == .insteadOfTheFolderPanel ? "save_panel_missing" : "dialog_beside"))
+        #expect(model.userPanelPresses == 0)
+        #expect(model.userPanel != nil)
+        #expect(model.presses == 0)
+        #expect(hint.contains("저장"))
+        #expect(hint.contains("‘Same’ 바운스") == (moment != .insteadOfTheFolderPanel))
+        #expect(model.open == [.withTheBounceWindow: .bounce, .insteadOfTheFolderPanel: .none][moment, default: .savePanel])
+        #expect(place.files(place.out).isEmpty)
+    }
+
+    @Test("an Open panel of the user is not taken for the panel of the stem export", arguments: [false, true])
+    func usersOpenPanel(alone: Bool) throws {
+        let place = try Place(), model = place.logic()
+        model.folderPanelStaysAway = alone
+        model.whenPanelComes = { $0.userPanel = ("열기", "open-panel") }
+        let outcome = StemExport.perform(project: place.mine, destination: place.out, tracks: 2, logic: model.logic)
+        #expect(outcome.state == .refused)
+        #expect(outcome.stage == (alone ? "panel_missing" : "dialog_beside"))
+        #expect(model.userPanelPresses == 0)
+        #expect(model.userPanel != nil)
+        #expect(model.presses == 0)
+        #expect(model.keys.isEmpty)
+    }
+
+    @Test("an open plug-in window is no dialog: a failed export ends at once and does not say that a panel stays")
+    func plugInWindow() throws {
+        let place = try Place(), model = place.logic()
+        (model.plugInIsOpen, model.offersDepths) = (true, ["24비트"])
+        let outcome = ProjectBounce.perform(place.request(depth: .b16), logic: model.logic)
+        #expect(outcome.stage == "setting_not_taken")
+        #expect(outcome.hint?.contains("open") == false)
+        #expect(!model.panelIsOpen())
+        #expect(model.clock < 3, "\(model.clock) s")
+        model.offersDepths = ["16비트", "24비트"]
+        #expect(ProjectBounce.perform(place.request(depth: .b16), logic: model.logic).state == .verified)
+    }
+
+    @Test("no pop-up menu stays open after a refusal", arguments: ["opens late", "does not close", "does not take"])
+    func popUpMenu(_ trouble: String) throws {
+        let place = try Place(), model = place.logic()
+        switch trouble {
+        case "opens late": model.menuDelay = 3
+        case "does not close": model.menuStays = true
+        default: (model.menuStays, model.ignoresDepth) = (true, true)
+        }
+        let outcome = ProjectBounce.perform(place.request(depth: .b16), logic: model.logic)
+        #expect(outcome.stage == "setting_not_taken")
+        model.advance(10)
+        #expect(!model.menuOpen)
+        #expect(!model.panelIsOpen())
+    }
+
     @Test("an existing file is never replaced without the caller saying so")
     func existingFile() throws {
         let place = try Place(), model = place.logic()
@@ -258,6 +329,108 @@ struct ExportByPanelTests {
         let cycle = try #require(outcome.cycleRestored)
         #expect(cycle)
         #expect(restored == [false])
+    }
+
+    /// Logic's Cycle, off before the export, and whether it can be put back now.
+    final class CycleBox: @unchecked Sendable {
+        var isOn = false, canRestore = true
+        private(set) var restores = 0
+        func attach(_ logic: ExportRun.Logic) -> ExportRun.Logic {
+            var logic = logic
+            let base = logic.prepare
+            logic.prepare = { [self] project, range in
+                _ = try base(project, nil)
+                let before = isOn
+                isOn = range == .cycle
+                return before == isOn ? nil : before
+            }
+            logic.restoreCycle = { [self] before, _ in
+                guard canRestore else { return false }
+                (isOn, restores) = (before, restores + 1)
+                return true
+            }
+            return logic
+        }
+    }
+
+    private func cycleRequest(_ place: Place, timeout: Double) -> ProjectBounce.Request {
+        .init(projectPath: place.mine, outputDir: place.out, filename: "Mix.v1 é", fileType: .wav, bitDepth: .b24,
+              sampleRate: 48_000, range: .cycle, overwrite: .refuse, timeoutSeconds: timeout)
+    }
+
+    private func answer(_ place: Place, _ logic: ExportRun.Logic, timeout: Double = 10) throws -> [String: Any] {
+        let request = cycleRequest(place, timeout: timeout), text = ProjectBounce.envelope(ProjectBounce.perform(request, logic: logic), request).message
+        return try #require(try JSONSerialization.jsonObject(with: Data(text.utf8)) as? [String: Any])
+    }
+
+    @Test("Cycle is put back when the result stays incomplete, and only once")
+    func cycleAfterAnIncompleteResult() throws {
+        let place = try Place(), model = place.logic(), cycle = CycleBox(), logic = cycle.attach(model.logic)
+        model.writtenSeconds = 0.5
+        let first = try answer(place, logic, timeout: 60)
+        #expect(first["failure_stage"] as? String == "result_incomplete")
+        #expect(first["cycle_restored"] as? Bool == true)
+        #expect(!cycle.isOn)
+        cycle.isOn = true
+        #expect(try answer(place, logic)["failure_stage"] as? String == "earlier_export_unclear")
+        #expect(cycle.isOn, "the user's own change stays")
+        #expect(cycle.restores == 1)
+    }
+
+    @Test("while Logic renders on, the answer says that Cycle is not put back, and how it was")
+    func cycleAfterTheTimeout() throws {
+        let place = try Place(), model = place.logic(), cycle = CycleBox(), logic = cycle.attach(model.logic)
+        model.renderTime = 100
+        for stage in ["timed_out", "still_exporting"] {
+            let during = try answer(place, logic)
+            #expect(during["failure_stage"] as? String == stage)
+            #expect(during["cycle_restored"] as? Bool == false)
+            #expect(during["cycle_before"] as? String == "off")
+        }
+        #expect(cycle.isOn)
+        // The next answer tells the user to remove the record, so Cycle has to be back by then.
+        model.advance(200)
+        try place.save()
+        let after = try answer(place, logic)
+        #expect(after["failure_stage"] as? String == "earlier_export_unclear")
+        #expect(after["cycle_restored"] as? Bool == true)
+        #expect(!cycle.isOn)
+    }
+
+    @Test("a refused export that cannot put Cycle back keeps the state for the next call")
+    func cycleAfterARefusal() throws {
+        let place = try Place(), model = place.logic(), cycle = CycleBox(), logic = cycle.attach(model.logic)
+        model.whenPanelComes = { $0.userPanel = Self.userSave }
+        cycle.canRestore = false
+        let refused = try answer(place, logic)
+        #expect(refused["failure_stage"] as? String == "dialog_beside")
+        #expect(refused["cycle_restored"] as? Bool == false)
+        #expect(refused["cycle_before"] as? String == "off")
+        #expect(cycle.isOn)
+        model.closeAll()
+        cycle.canRestore = true
+        let again = try answer(place, logic)
+        #expect(again["cycle_restored"] as? Bool == true)
+        #expect(!cycle.isOn)
+        #expect(place.files(place.out) == ["Mix.v1 é.wav"])
+    }
+
+    @Test("a Cycle state that could not be put back is not replaced by the one the export set")
+    func cycleKeepsItsFirstState() throws {
+        let place = try Place(), model = place.logic(), cycle = CycleBox(), logic = cycle.attach(model.logic)
+        model.renderTime = 100
+        #expect(try answer(place, logic)["failure_stage"] as? String == "timed_out")
+        model.cancelRender()
+        model.renderTime = 1
+        let staging = ExportStaging.bounce(project: place.mine, target: place.target)
+        var intent = try #require(staging.readIntent())
+        intent.sent = Date().addingTimeInterval(-60)
+        try staging.write(intent)
+        cycle.canRestore = false
+        model.whenPressed = { _ in cycle.canRestore = true }
+        let again = try answer(place, logic)
+        #expect(again["cycle_restored"] as? Bool == true)
+        #expect(!cycle.isOn)
     }
 
     // MARK: Stems

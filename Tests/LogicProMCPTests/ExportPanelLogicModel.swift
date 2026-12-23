@@ -35,6 +35,19 @@ final class ExportPanelLogicModel: @unchecked Sendable {
     /// The panel's confirm button is off for this long after the folder sheet closed.
     var confirmPause = 0.0
     private var confirmOnAt = 0.0
+    /// A panel the user has opened: its title and AppKit's identifier. While it stands beside Logic's Bounce
+    /// window, a press on it also confirms that window (LB-144).
+    var userPanel: (title: String, identifier: String)?
+    private(set) var userPanelPresses = 0
+    /// An open plug-in window has the subrole of a dialog.
+    var plugInIsOpen = false
+    /// The next panel does not come.
+    var folderPanelStaysAway = false
+    /// A pop-up's menu opens this late, and stays open after an item was chosen.
+    var menuDelay = 0.0, menuStays = false
+    private var menuDue: (at: Double, id: Int)?
+    var menuOpen: Bool { openMenu != nil }
+    var whenPanelComes: ((ExportPanelLogicModel) -> Void)?
     var beforeProof: ((ExportPanelLogicModel) -> Void)?
     var whenNamed: ((ExportPanelLogicModel) -> Void)?
     var whenPressed: ((ExportPanelLogicModel) -> Void)?
@@ -60,6 +73,7 @@ final class ExportPanelLogicModel: @unchecked Sendable {
     /// The render goes on whether or not anyone waits for it.
     func advance(_ time: TimeInterval) {
         clock += time
+        if let due = menuDue, clock >= due.at { (openMenu, menuDue) = (due.id, nil) }
         if open == .progress, clock >= renderEnds {
             if !renderWritesNothing {
                 for file in pendingFiles { Self.writePCM(file, seconds: writtenSeconds, rate: Int(Double(rate.dropLast(3))! * 1000), bits: Int(depth.prefix(2))!) }
@@ -68,12 +82,15 @@ final class ExportPanelLogicModel: @unchecked Sendable {
         }
     }
 
+    /// The user closes every dialog and opens no more.
+    func closeAll() { (open, userPanel, whenPanelComes) = (.none, nil, nil) }
+
     /// Someone presses Cancel on Logic's progress window.
     func cancelRender() { open = .none; pendingFiles = [] }
 
     var logic: ExportRun.Logic {
         .driving(ExportPanel(
-            runtime: runtime, key: { [self] in key($0) },
+            runtime: runtime, key: { [self] key, title in title == (open == .stemPanel ? "열기" : "‘Same’ 바운스") && self.key(key) },
             pause: { [self] in advance($0) }, now: { [self] in clock }
         ))
     }
@@ -96,6 +113,7 @@ final class ExportPanelLogicModel: @unchecked Sendable {
     private enum ID {
         static let menuBar = 1, file = 2, bounceMenu = 3, bounceItem = 4, exportMenu = 5, stemItem = 6, openItem = 7, fileMenu = 8
         static let window = 100, close = 150
+        static let userPanel = 190, userSplit = 191, userName = 192, userConfirm = 193, userCancel = 194, plugIn = 195, panel = 196
         static let dialog = 200, table = 201, pcm = 202, mp3 = 203, group = 204, add = 205
         static let type = 210, depth = 211, rate = 212, normalize = 213, perTrack = 214, labels = 220
         static let start = 230, end = 231, sliderStart = 232, sliderEnd = 233, text = 234, ok = 235, cancel = 236
@@ -124,8 +142,11 @@ final class ExportPanelLogicModel: @unchecked Sendable {
     }
 
     private var windows: [Int] {
-        (open == .none ? [] : [ID.dialog]) + ([front] + projects.indices.filter { $0 != front }).map { ID.window + $0 }
+        (userPanel == nil ? [] : [ID.userPanel]) + (plugInIsOpen ? [ID.plugIn] : [])
+            + (open == .none ? [] : [filePanelIsOpen ? ID.panel : ID.dialog]) + ([front] + projects.indices.filter { $0 != front }).map { ID.window + $0 }
     }
+
+    private var filePanelIsOpen: Bool { [.savePanel, .stemPanel].contains(open) }
 
     private func children(_ id: Int) -> [Int] {
         switch id {
@@ -135,7 +156,9 @@ final class ExportPanelLogicModel: @unchecked Sendable {
         case ID.fileMenu: return [ID.openItem, ID.bounceMenu, ID.exportMenu]
         case ID.bounceMenu: return [ID.bounceItem]
         case ID.exportMenu: return [ID.stemItem]
-        case ID.dialog:
+        case ID.userPanel: return [ID.userSplit]
+        case ID.userSplit: return [ID.userName, ID.userConfirm, ID.userCancel]
+        case ID.dialog, ID.panel:
             switch open {
             case .none: return []
             case .bounce: return [ID.table, ID.group, ID.start, ID.end, ID.text, ID.normalize + 10, ID.normalize, ID.ok, ID.cancel]
@@ -177,7 +200,7 @@ final class ExportPanelLogicModel: @unchecked Sendable {
         switch attribute {
         case kAXMenuBarAttribute as String where id == 0: return e(ID.menuBar)
         case kAXWindowsAttribute as String where id == 0: return windows.map(e) as NSArray
-        case kAXMainWindowAttribute as String where id == 0: return e([.savePanel, .stemPanel].contains(open) ? ID.dialog : ID.window + front)
+        case kAXMainWindowAttribute as String where id == 0: return e(filePanelIsOpen ? ID.panel : ID.window + front)
         case kAXDocumentAttribute as String where projects.indices.contains(project):
             return URL(fileURLWithPath: projects[project], isDirectory: true).absoluteString
         case kAXCloseButtonAttribute as String where projects.indices.contains(project): return e(ID.close + project)
@@ -187,14 +210,18 @@ final class ExportPanelLogicModel: @unchecked Sendable {
         case kAXEnabledAttribute as String where id == ID.confirm: return clock >= confirmOnAt
         case kAXSelectedAttribute as String where id == ID.file: return menuIsOpen
         case kAXEnabledAttribute as String, kAXFrontmostAttribute as String: return true
-        case kAXSubroleAttribute as String: return id == ID.dialog ? kAXDialogSubrole : nil
+        case kAXSubroleAttribute as String: 
+            return [ID.dialog, ID.panel, ID.userPanel, ID.plugIn].contains(id) ? kAXDialogSubrole : nil
+        case kAXModalAttribute as String: return id != ID.plugIn
         case kAXIdentifierAttribute as String:
             return [ID.openItem: "openDocument:", ID.name: "saveAsNameTextField", ID.confirm: "OKButton", ID.cancelPanel: "CancelButton", ID.path: "PathTextField",
-                    ID.dialog: open == .savePanel ? "save-panel" : open == .stemPanel ? "open-panel" : ""][id]
+                    ID.userName: "saveAsNameTextField", ID.userConfirm: "OKButton", ID.userCancel: "CancelButton",
+                    ID.userPanel: userPanel?.identifier ?? "", ID.panel: open == .savePanel ? "save-panel" : "open-panel"][id]
         case kAXRoleAttribute as String: return role(id)
         case kAXTitleAttribute as String:
             if id >= ID.choices { return offered.indices.contains(id - ID.choices) ? offered[id - ID.choices] : nil }
-            return [ID.file: "파일", ID.bounceMenu: "바운스", ID.bounceItem: "프로젝트 또는 섹션…", ID.exportMenu: "내보내기",
+            return [ID.dialog: "‘Same’ 바운스", ID.panel: open == .stemPanel ? "열기" : "‘Same’ 바운스",
+                    ID.userPanel: userPanel?.title ?? "", ID.plugIn: "Studio Grand", ID.file: "파일", ID.bounceMenu: "바운스", ID.bounceItem: "프로젝트 또는 섹션…", ID.exportMenu: "내보내기",
                     ID.stemItem: "모든 트랙을 오디오 파일로…", ID.ok: "확인", ID.cancel: "취소", ID.add: "프로젝트에 추가"][id]
         case kAXDescriptionAttribute as String:
             return [ID.pcm: "비압축", ID.mp3: "MP3", ID.start: "\t1\t1\t1\t1", ID.end: "\t2\t1\t1\t1"][id]
@@ -226,13 +253,13 @@ final class ExportPanelLogicModel: @unchecked Sendable {
         case ID.pcm, ID.mp3, ID.add: return kAXCheckBoxRole
         case ID.type, ID.depth, ID.rate, ID.normalize, ID.perTrack: return kAXPopUpButtonRole
         case ID.sliderStart, ID.sliderEnd: return kAXSliderRole
-        case ID.ok, ID.cancel, ID.confirm, ID.cancelPanel: return kAXButtonRole
-        case ID.split, ID.browser: return kAXSplitGroupRole
+        case ID.ok, ID.cancel, ID.confirm, ID.cancelPanel, ID.userConfirm, ID.userCancel: return kAXButtonRole
+        case ID.split, ID.browser, ID.userSplit: return kAXSplitGroupRole
         case ID.list: return kAXListRole
         case ID.sheet: return kAXSheetRole
-        case ID.name, ID.path: return kAXTextFieldRole
+        case ID.name, ID.path, ID.userName: return kAXTextFieldRole
         case ID.progress: return kAXProgressIndicatorRole
-        case ID.dialog, ID.window..<ID.close: return kAXWindowRole
+        case ID.dialog, ID.panel, ID.userPanel, ID.plugIn, ID.window..<ID.close: return kAXWindowRole
         case ID.items..<ID.menus: return kAXTextFieldRole
         case openMenu.map({ ID.menus + $0 }): return kAXMenuRole
         default: return id >= ID.menus ? kAXMenuItemRole : kAXStaticTextRole
@@ -245,6 +272,7 @@ final class ExportPanelLogicModel: @unchecked Sendable {
             name = value as? String ?? ""
             whenNamed?(self)
         case ID.path: if attribute == kAXValueAttribute as String { sheet = value as? String }
+        case ID.userName: userPanelPresses += 1
         case ID.window..<ID.close where attribute == kAXMainAttribute as String: front = id - ID.window
         default: return false
         }
@@ -258,13 +286,23 @@ final class ExportPanelLogicModel: @unchecked Sendable {
         case ID.fileMenu where action == kAXCancelAction as String: menuIsOpen = false
         // Out of an open menu the panel comes, but takes neither its folder nor Cancel.
         case ID.bounceItem where menuIsOpen, ID.stemItem where menuIsOpen: folderSheetOpens = false
-        case ID.bounceItem where open == .none: (open, menuPresses) = (.bounce, menuPresses + 1)
-        case ID.stemItem where open == .none: (open, menuPresses) = (.stemPanel, menuPresses + 1)
-        case ID.ok: (open, name) = (.savePanel, "Same")
-        case ID.cancel, ID.cancelPanel: (open, sheet, openMenu) = (.none, nil, nil)
+        case ID.bounceItem where open == .none:
+            (open, menuPresses) = (.bounce, menuPresses + 1)
+            panelComes()
+        case ID.stemItem where open == .none:
+            (open, menuPresses) = (folderPanelStaysAway ? .none : .stemPanel, menuPresses + 1)
+            panelComes()
+        case ID.ok:
+            (open, name) = (folderPanelStaysAway ? .none : .savePanel, "Same")
+            panelComes()
+        case ID.cancel, ID.cancelPanel: (open, sheet) = (.none, nil)
+        case ID.userConfirm, ID.userCancel:
+            (userPanel, userPanelPresses) = (nil, userPanelPresses + 1)
+            if open == .bounce { (open, name) = (.savePanel, "Same") }
         case ID.mp3: mp3.toggle()
         case ID.add: addToProject.toggle()
-        case ID.type, ID.depth, ID.rate: openMenu = id
+        case ID.type, ID.depth, ID.rate:
+            if menuDelay > 0 { menuDue = (clock + menuDelay, id) } else { openMenu = id }
         case ID.confirm:
             presses += 1
             whenPressed?(self)
@@ -282,11 +320,15 @@ final class ExportPanelLogicModel: @unchecked Sendable {
             case ID.rate: rate = item
             default: break
             }
-            openMenu = nil
+            if !menuStays { openMenu = nil }
         default:
             if action == kAXCancelAction as String { openMenu = nil }
         }
         return true
+    }
+
+    private func panelComes() {
+        whenPanelComes?(self)
     }
 
     /// A stereo WAVE file with a tone, the size its header says.

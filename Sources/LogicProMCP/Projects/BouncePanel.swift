@@ -113,9 +113,12 @@ struct BouncePanel {
             guard let confirm = button(AXLocalePolicy.okButton, in: window) else {
                 throw ExportPanel.Refusal(stage: "bounce_window_unreadable", hint: "The Bounce window's OK button was not found.")
             }
-            AXHelpers.performAction(confirm, kAXPressAction as String, runtime: ax)
-            let save = try panel.appears(
-                panel.isFilePanel, stage: "save_panel_missing", hint: "Logic did not open the panel for folder and name."
+            try panel.requireAlone(window)
+            // The panel for folder and name has the title of the Bounce window; the user's own Save panel has not.
+            let title = panel.title(window)
+            let save = try panel.press(
+                confirm, opens: { panel.isFilePanel($0) && !title.isEmpty && panel.title($0) == title },
+                stage: "save_panel_missing", hint: "Logic did not open the panel for folder and name."
             )
             let name = ((file as NSString).lastPathComponent as NSString).deletingPathExtension
             try panel.go(to: (file as NSString).deletingLastPathComponent, in: save)
@@ -174,22 +177,31 @@ struct BouncePanel {
         guard popups.count == 1, let popup = popups.first else { throw notTaken(name, "the pop-up was not found") }
         if panel.text(popup).map(isWanted) == true { return }
         AXHelpers.performAction(popup, kAXPressAction as String, runtime: ax)
-        func menu() -> AXUIElement? { panel.children(popup).first { panel.role($0) == kAXMenuRole as String } }
-        guard panel.wait(2, { menu() != nil }), let menu = menu() else { throw notTaken(name, "the pop-up did not open") }
-        let items = panel.children(menu).filter { AXHelpers.getTitle($0, runtime: ax).map(isWanted) == true }
-        guard items.count == 1 else {
-            AXHelpers.performAction(menu, kAXCancelAction as String, runtime: ax)
-            throw notTaken(name, "Logic does not offer the wanted value")
+        guard panel.wait(2, { menu(of: popup) != nil }), let menu = self.menu(of: popup) else {
+            throw closingMenu(of: popup, lateBy: 3, notTaken(name, "the pop-up did not open"))
         }
+        let items = panel.children(menu).filter { AXHelpers.getTitle($0, runtime: ax).map(isWanted) == true }
+        guard items.count == 1 else { throw closingMenu(of: popup, notTaken(name, "Logic does not offer the wanted value")) }
         AXHelpers.performAction(items[0], kAXPressAction as String, runtime: ax)
-        guard panel.wait(2, { panel.text(popup).map(isWanted) == true }) else { throw notTaken(name) }
+        guard panel.wait(2, { panel.text(popup).map(isWanted) == true }) else { throw closingMenu(of: popup, notTaken(name)) }
         // The value is there before the menu is gone, and until then the next pop-up does not open.
-        guard panel.wait(2, { self.isClosed(popup) }) else { throw notTaken(name, "the pop-up did not close") }
+        guard panel.wait(2, { self.menu(of: popup) == nil }) else {
+            throw closingMenu(of: popup, notTaken(name, "the pop-up did not close"))
+        }
         panel.pause(0.3)
     }
 
-    private func isClosed(_ popup: AXUIElement) -> Bool {
-        !panel.children(popup).contains { panel.role($0) == kAXMenuRole as String }
+    private func menu(of popup: AXUIElement) -> AXUIElement? {
+        panel.children(popup).first { panel.role($0) == kAXMenuRole as String }
+    }
+
+    /// While a pop-up's menu is open Logic answers nobody else, and only Cancel on the menu itself ends it
+    /// (LB-155). A menu that has not opened yet is waited for.
+    private func closingMenu(of popup: AXUIElement, lateBy: TimeInterval = 0, _ refusal: ExportPanel.Refusal) -> ExportPanel.Refusal {
+        guard panel.wait(lateBy, { menu(of: popup) != nil }), let menu = self.menu(of: popup) else { return refusal }
+        AXHelpers.performAction(menu, kAXCancelAction as String, runtime: ax)
+        if panel.wait(2, { self.menu(of: popup) == nil }) { return refusal }
+        return .init(stage: refusal.stage, hint: refusal.hint + " Its menu may still be open.")
     }
 
     private func set(_ box: AXUIElement, to wanted: Bool) -> Bool {

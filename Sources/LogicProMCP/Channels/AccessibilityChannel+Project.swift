@@ -1000,11 +1000,7 @@ extension AccessibilityChannel {
         var confirmedGone: Bool { panelsAfter == 0 }
 
         var summary: String {
-            if !sideBySide.isEmpty, panelsAfter != 0 {
-                return "These dialogs are open side by side: \(sideBySide.joined(separator: ", ")). Neither was closed, "
-                    + "because closing the Save panel first makes Logic go on with the other one as if it were confirmed. "
-                    + "In Logic, cancel the other dialog first, then the Save panel."
-            }
+            if !sideBySide.isEmpty, panelsAfter != 0 { return AccessibilityChannel.leftSideBySide(sideBySide) }
             if panelsBefore == 0 { return "No panel-shaped window was open before the cleanup, and none after." }
             if panelsAfter < 0 {
                 return "The window list could not be read afterwards, so whether a panel remains is unknown."
@@ -1179,13 +1175,13 @@ extension AccessibilityChannel {
             if before == nil { before = panels.count }
             if panels.isEmpty { break }
             // Asked before every press: Cancel ends the dialog beside the panel too, and as confirmed.
-            guard let dialogs = readOpenProjects(runtime: runtime)?.dialogs else {
+            guard let dialogs = readDialogs(beside: panels, runtime: runtime) else {
                 clock.mark("windows_unreadable")
                 await clock.pause(500_000_000)
                 continue
             }
-            if dialogs.contains(where: { dialog in !panels.contains { CFEqual($0, dialog) } }) {
-                sideBySide = titles(dialogs, runtime: runtime)
+            if !dialogs.beside.isEmpty {
+                sideBySide = titles(dialogs.open, runtime: runtime)
                 clock.mark("dialog_beside", "nothing pressed")
                 break
             }
@@ -1226,7 +1222,23 @@ extension AccessibilityChannel {
         )
     }
 
-    private static func titles(_ dialogs: [AXUIElement], runtime: AXLogicProElements.Runtime) -> [String] {
+    /// Every open dialog, and those of them that are not among `own`; nil when Logic's windows did not read. While
+    /// there is one beside, no panel is pressed, not even on Cancel: both make Logic go on with the other (LB-144).
+    static func readDialogs(
+        beside own: [AXUIElement], runtime: AXLogicProElements.Runtime
+    ) -> (open: [AXUIElement], beside: [AXUIElement])? {
+        readOpenProjects(runtime: runtime).map { read in
+            (read.dialogs, read.dialogs.filter { dialog in !own.contains { CFEqual($0, dialog) } })
+        }
+    }
+
+    static func leftSideBySide(_ titles: [String]) -> String {
+        "These dialogs are open side by side: \(titles.joined(separator: ", ")). Neither was closed, "
+            + "because closing the Save panel first makes Logic go on with the other one as if it were confirmed. "
+            + "In Logic, cancel the other dialog first, then the Save panel."
+    }
+
+    static func titles(_ dialogs: [AXUIElement], runtime: AXLogicProElements.Runtime) -> [String] {
         dialogs.map { "\"\(AXHelpers.getTitle($0, runtime: runtime.ax) ?? "untitled")\"" }
     }
 
@@ -1655,8 +1667,8 @@ extension AccessibilityChannel {
     /// folder panel, and Save saved nothing. So the Save panel must be the only dialog for any press; what does
     /// not read counts as another.
     private static func dialogBeside(_ panel: AXUIElement, runtime: AXLogicProElements.Runtime) -> SaveAsOutcome? {
-        let dialogs = readOpenProjects(runtime: runtime)?.dialogs
-        if let dialogs, dialogs.allSatisfy({ CFEqual($0, panel) }) { return nil }
+        let dialogs = readDialogs(beside: [panel], runtime: runtime)
+        if let dialogs, dialogs.beside.isEmpty { return nil }
         return .refused(
             dialogs == nil ? .readbackUnavailable : .unsupportedState,
             dialogs == nil ? "Whether another dialog is open beside the Save panel could not be read. Save was not pressed."
