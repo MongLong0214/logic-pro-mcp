@@ -645,9 +645,24 @@ extension AccessibilityChannel {
                            nativeOutputSource: AXMixerStripBinding.Binding? = nil) -> Bool {
             func railMatches() -> Bool {
                 guard checkingAssociation else { return true }
-                guard let currentRailPath = Self.path(rail, to: window, ax: logic.ax), Self.same(railPath, currentRailPath),
-                      case .success(let currentHeaders) = AXHelpers.childrenResult(rail, runtime: logic.ax) else { return false }
-                return Self.same(headers, currentHeaders)
+                guard let currentRailPath = Self.path(rail, to: window, ax: logic.ax), Self.same(railPath, currentRailPath) else {
+                    Log.info("Association population refused: field=rail_path", subsystem: "ax")
+                    return false
+                }
+                guard case .success(let currentHeaders) = AXHelpers.childrenResult(rail, runtime: logic.ax) else {
+                    Log.info("Association population refused: field=rail_children_unreadable", subsystem: "ax")
+                    return false
+                }
+                guard currentHeaders.count == headers.count else {
+                    Log.info("Association population refused: field=track_count expected=\(headers.count) actual=\(currentHeaders.count)", subsystem: "ax")
+                    return false
+                }
+                if let i = headers.indices.first(where: { !CFEqual(headers[$0], currentHeaders[$0]) }) {
+                    let field = currentHeaders.contains { CFEqual($0, headers[i]) } ? "track_order" : "track_owner"
+                    Log.info("Association population refused: field=\(field)[\(i)]", subsystem: "ax")
+                    return false
+                }
+                return true
             }
             func stripCustodyMatches() -> Bool {
                 if checkingAssociation || originalRailFocus != nil {
@@ -2209,9 +2224,77 @@ extension AccessibilityChannel {
             return true
         }
 
+        var hasPassiveMixerGroup: Bool { mixerGroupPath != nil }
+
+        // Both reads independently passed their full stability checks. Report
+        // the fresh values after restoration, but never transfer proofs across
+        // a different document, ordered population, name or selection.
+        func restoredIdentityDifference(_ before: SessionPopulationObservation.FreshPopulation,
+                                        _ after: SessionPopulationObservation.FreshPopulation) -> String? {
+            guard before.stable, after.stable else { return "unstable_read" }
+            guard let a = before.project, let b = after.project,
+                  a.name.utf8.elementsEqual(b.name.utf8), a.filePath == b.filePath else { return "project" }
+            guard before.fileTrackCount == after.fileTrackCount else { return "file_track_count" }
+            guard before.hiddenTracksShown == after.hiddenTracksShown else { return "hidden_view" }
+            guard before.mixerPresentation == after.mixerPresentation else { return "mixer_presentation" }
+            guard let old = before.tracks, let new = after.tracks,
+                  old.count == headers.count, new.count == headers.count else { return "track_count" }
+            for i in headers.indices {
+                let x = old[i], y = new[i]
+                guard x.id == y.id, let lhs = x.physicalBinding, let rhs = y.physicalBinding,
+                      CFEqual(lhs.header, headers[i]), CFEqual(lhs.window, window),
+                      lhs.document.utf8.elementsEqual(document.utf8), lhs.matches(rhs) else { return "track_owner[\(i)]" }
+                guard x.name.utf8.elementsEqual(y.name.utf8) else { return "track_name[\(i)]" }
+                guard x.isStackHeader == y.isStackHeader, x.stackCollapsed == y.stackCollapsed else { return "stack[\(i)]" }
+                guard x.selectionReadback == y.selectionReadback, x.isSelected == y.isSelected else { return "selection[\(i)]" }
+                guard x.hideButtonReadback == y.hideButtonReadback else { return "hide[\(i)]" }
+            }
+            guard let previous = before.strips, let current = after.strips,
+                  previous.count == strips.count, current.count == strips.count else { return "strip_count" }
+            for i in strips.indices {
+                guard let lhs = previous[i].physicalBinding, let rhs = current[i].physicalBinding,
+                      lhs.matches(rhs), CFEqual(lhs.strip, strips[i]), CFEqual(lhs.mixer, mixer),
+                      CFEqual(lhs.window, window), lhs.document.utf8.elementsEqual(document.utf8)
+                else { return "strip_owner[\(i)]" }
+                guard previous[i].name.map({ Array($0.utf8) }) == current[i].name.map({ Array($0.utf8) })
+                else { return "strip_name[\(i)]" }
+            }
+            return nil
+        }
+
+        // A rail no-op on an expanded parent must not start probing its
+        // descendants. With passive Mixer custody, try one earlier stack
+        // instead. A unique label only orders the challenge. Publication still
+        // requires the exact requested header, changed child and verified inverse.
+        private func earlierStackChallenge(_ population: SessionPopulationObservation.FreshPopulation?)
+            -> (index: Int, strip: AXUIElement)? {
+            guard mixerGroupPath != nil, let originalSelectedChild,
+                  let population, population.stable, let tracks = population.tracks,
+                  let rows = population.strips, tracks.count == headers.count, rows.count == strips.count,
+                  tracks[originalIndex].isStackHeader == true, tracks[originalIndex].stackCollapsed == false,
+                  zip(tracks, headers).allSatisfy({ track, header in
+                      guard let binding = track.physicalBinding else { return false }
+                      return CFEqual(binding.header, header) && CFEqual(binding.window, window)
+                          && binding.document.utf8.elementsEqual(document.utf8)
+                  }) else { return nil }
+            for index in 0..<originalIndex where tracks[index].isStackHeader == true && tracks[index].stackCollapsed == false {
+                let name = tracks[index].name
+                guard !name.isEmpty, tracks.filter({ $0.name == name }).count == 1 else { continue }
+                let matches = rows.filter { $0.name == name }
+                guard matches.count == 1, let binding = matches.first?.physicalBinding,
+                      CFEqual(binding.window, window), CFEqual(binding.mixer, mixer),
+                      binding.document.utf8.elementsEqual(document.utf8),
+                      !CFEqual(binding.strip, originalSelectedChild),
+                      strips.filter({ CFEqual($0, binding.strip) }).count == 1 else { continue }
+                return (index, binding.strip)
+            }
+            return nil
+        }
+
         private func select(_ index: Int, referenceIsCurrent: @Sendable () async -> Bool,
                             stoppingWhen stop: @Sendable () -> Bool,
                             requiresNonStackHeader: Bool = false,
+                            earlierStackStrip: AXUIElement? = nil,
                             requestedMixerCandidates: [AXUIElement] = []) async -> Bool {
             beginDiagnosticStep(index == originalIndex ? "inverse_rail_write" : "rail_write")
             if !railSelectionProvenNoEffect {
@@ -2359,11 +2442,14 @@ extension AccessibilityChannel {
                     do { try await Task.sleep(for: Self.selectionSettlementDelays[attempt]) } catch { return false }
                 }
             }
-            guard accepted, !lost else { return false }
+            guard accepted, !lost else {
+                if !accepted { logRefusal("rail_write_not_acknowledged") }
+                return false
+            }
             settlingSelection = false
             railSelectionProvenNoEffect = true
             return await selectThroughHeldMixer(index, referenceIsCurrent: referenceIsCurrent,
-                stoppingWhen: stop, requestedCandidates: requestedMixerCandidates)
+                stoppingWhen: stop, requestedCandidates: requestedMixerCandidates, earlierStackStrip: earlierStackStrip)
         }
 
         private func canExploreFromSelectedHeader() -> Bool {
@@ -2377,12 +2463,19 @@ extension AccessibilityChannel {
         private func selectThroughHeldMixer(_ index: Int,
                                             referenceIsCurrent: @Sendable () async -> Bool,
                                             stoppingWhen stop: @Sendable () -> Bool,
-                                            requestedCandidates: [AXUIElement]) async -> Bool {
+                                            requestedCandidates: [AXUIElement], earlierStackStrip: AXUIElement? = nil) async -> Bool {
             beginDiagnosticStep(index == originalIndex ? "inverse_mixer_fallback" : "mixer_fallback")
             // The very first rail write may have been a no-op on an expanded
             // parent. Returning to the original selection is never exploration.
-            guard index == originalIndex || canExploreFromSelectedHeader(),
-                  let precedingChild = expectedSelectedChild,
+            if index != originalIndex, !canExploreFromSelectedHeader() {
+                guard earlierStackStrip != nil, expectedIndex == originalIndex, index < originalIndex,
+                      AXValueExtractors.extractTrackStackState(from: headers[originalIndex], runtime: logic.ax).collapsed == false,
+                      AXValueExtractors.extractTrackStackState(from: headers[index], runtime: logic.ax).collapsed == false else {
+                    logRefusal("expanded_or_unknown_stack")
+                    return false
+                }
+            }
+            guard let precedingChild = expectedSelectedChild,
                   AXHelpers.isAttributeSettable(mixer, kAXSelectedChildrenAttribute as String,
                     runtime: logic.ax) == true else { return false }
             var candidates: [AXUIElement] = []
@@ -2391,6 +2484,10 @@ extension AccessibilityChannel {
                       strips.filter({ CFEqual($0, candidate) }).count == 1,
                       !candidates.contains(where: { CFEqual($0, candidate) }) else { return }
                 candidates.append(candidate)
+            }
+            if let earlierStackStrip {
+                appendUnique(earlierStackStrip)
+                guard !candidates.isEmpty else { return false }
             }
             if let known = mixerSelectionByHeader[index] { appendUnique(known) }
             requestedCandidates.forEach(appendUnique)
@@ -2897,12 +2994,14 @@ extension AccessibilityChannel {
                      prioritizingHeader: AXTrackBinding.Binding? = nil,
                      observingPeerHeaders: [AXTrackBinding.Binding]? = nil,
                      observingPeerStrips: [AXMixerStripBinding.Binding]? = nil,
+                     challengePopulation: SessionPopulationObservation.FreshPopulation? = nil,
                      populationReadDuration: Duration = .zero,
                      collectionNow: @Sendable () -> ContinuousClock.Instant = { .now },
                      settlingSelectedChallenge: @Sendable () async -> Void = {
                          try? await Task.sleep(for: .milliseconds(30))
                      }) async -> [Pair] {
-            var preferredIndex: Int?
+            let earlierStack = allHeldHeaders ? earlierStackChallenge(challengePopulation) : nil
+            var preferredIndex: Int? = earlierStack?.index
             if let prioritizingHeader {
                 guard allHeldHeaders, CFEqual(prioritizingHeader.window, window),
                       prioritizingHeader.document.utf8.elementsEqual(document.utf8),
@@ -3071,6 +3170,7 @@ extension AccessibilityChannel {
                 let precedingStrip = associationStrip
                 let advanced = await select(challenge, referenceIsCurrent: referenceIsCurrent, stoppingWhen: stop,
                     requiresNonStackHeader: !allHeldHeaders,
+                    earlierStackStrip: earlierStack?.index == challenge ? earlierStack?.strip : nil,
                     requestedMixerCandidates: requestedMixerCandidates)
                 let challengeStrip = associationStrip
                 if allHeldHeaders {
@@ -3200,6 +3300,15 @@ extension AccessibilityChannel {
             effects.restoration = preparedPopulationFocusIsActive || expectedMixerViewport != nil
                 ? "not_restored" : "restored"
             guard selectionsVerified, !observed.isEmpty else {
+                Log.info("Association challenge refused: rail_no_effect=\(railSelectionProvenNoEffect) mixer_attempted=\(effects.attempted.contains("mixer_selection")) verified=\(selectionsVerified) observed=\(observed.count)", subsystem: "ax")
+                // A fully restored, unchanged inspection has no pair evidence.
+                // The caller must still reacquire and compare the population.
+                if allHeldHeaders, challengePopulation != nil, mixerGroupPath != nil,
+                   observed.isEmpty, effects.changed.isEmpty, !preparedPopulationFocusIsActive,
+                   expectedIndex == originalIndex, selectedChildRestored() {
+                    effects.restoration = "restored"
+                    return []
+                }
                 effects.reason = "association_selection_unverified"; return []
             }
             guard let railRole = AXHelpers.getRole(rail, runtime: logic.ax),

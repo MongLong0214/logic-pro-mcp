@@ -37,9 +37,10 @@ extension Issue965HeldSelectionAssociationTests {
     }
 
     @Test("A selected open stack keeps its physical Mixer relationship across strip orders",
-          arguments: ["strip", "pane", "toolbar", "document", "selection", "child", "foreign"], [false, true])
+          arguments: ["strip", "pane", "toolbar", "document", "selection", "child", "foreign", "scroll", "duplicate"], [false, true])
     func openStackMixerCustody(profile: String, allView: Bool) async throws {
-        let f = try Fixture()
+        let fallback = profile == "scroll" || profile == "duplicate"
+        let f = try Fixture(withViewport: fallback)
         let b = f.builder
         let disclosure = b.element(1_965_880)
         b.setRole(disclosure, kAXDisclosureTriangleRole as String)
@@ -55,14 +56,14 @@ extension Issue965HeldSelectionAssociationTests {
         for element in [pane, toolbar, f.mixer] {
             b.setAttribute(element, kAXDescriptionAttribute as String, "믹서")
         }
-        b.setChildren(f.window, [f.rail, pane, b.element(1_965_720)])
+        b.setChildren(f.window, [f.rail, pane, b.element(1_965_720)] + (fallback ? [f.scroll] : []))
         b.setChildren(pane, [toolbar, f.mixer])
         b.setChildren(toolbar, [])
         b.setChildren(f.strips[1], []) // no name field on the selected master
         b.setChildren(f.mixer, allView ? f.strips : Array(f.strips.reversed()))
         b.setAttribute(f.mixer, kAXSelectedChildrenAttribute as String, [f.strips[1]])
         if profile != "strip" {
-            let group = profile == "pane" ? pane : toolbar
+            let group = profile == "pane" || fallback ? pane : toolbar
             if profile == "foreign" { b.setAttribute(group, kAXDescriptionAttribute as String, "Other") }
             b.setAttribute(f.app, kAXFocusedUIElementAttribute as String, group)
             f.routingRead = { element, attribute in
@@ -76,6 +77,26 @@ extension Issue965HeldSelectionAssociationTests {
                     return .failure(.init(raw: AXError.attributeUnsupported.rawValue))
                 }
                 return nil
+            }
+        }
+        if fallback {
+            let second = b.element(1_965_883)
+            b.setRole(second, kAXDisclosureTriangleRole as String)
+            b.setAttribute(second, kAXValueAttribute as String, NSNumber(value: 1))
+            b.setChildren(second, [])
+            b.setChildren(f.headers[1], [second])
+            b.setAttribute(f.headers[0], kAXSelectedAttribute as String, false)
+            b.setAttribute(f.headers[1], kAXSelectedAttribute as String, true)
+            b.setAttribute(f.mixer, kAXSelectedChildrenAttribute as String, [f.strips[0]])
+            b.setAttributeSettable(f.mixer, kAXSelectedChildrenAttribute as String, true)
+            f.fault = "no_op"
+            f.mixerSelection = { strip in
+                let first = CFEqual(strip, f.strips[1])
+                f.builder.setAttribute(f.headers[0], kAXSelectedAttribute as String, first)
+                f.builder.setAttribute(f.headers[1], kAXSelectedAttribute as String, !first)
+                f.builder.setAttribute(f.mixer, kAXSelectedChildrenAttribute as String, [strip])
+                f.builder.setAttribute(f.scroll, kAXValueAttribute as String, NSNumber(value: 0.2))
+                return true
             }
         }
         f.selectionKeepsPassiveRailFocus = true
@@ -92,6 +113,50 @@ extension Issue965HeldSelectionAssociationTests {
                 return
             }
             let held = try #require(candidate)
+            if fallback {
+                let tracks = f.headers.indices.map { i -> TrackState in
+                    var row = TrackState(id: i, name: i == 0 ? "Early" : "Late", type: .audio,
+                        isSelected: i == 1, isStackHeader: true, stackCollapsed: false)
+                    row.physicalBinding = .init(window: f.window, header: f.headers[i], document: held.document,
+                        runtime: f.logic(), observedStackHeader: true, observedHeaders: f.headers)
+                    return row
+                }
+                let strips = held.strips.enumerated().map { i, strip -> ChannelStripState in
+                    var row = ChannelStripState(trackIndex: i)
+                    row.name = CFEqual(strip, f.strips[1]) || profile == "duplicate" ? "Early" : "Late"
+                    row.physicalBinding = .init(window: f.window, mixer: f.mixer, strip: strip, document: held.document)
+                    return row
+                }
+                let before = SessionPopulationObservation.FreshPopulation(project: .init(name: "Session"),
+                    tracks: tracks, strips: strips, fileTrackCount: 2, beganAt: Date(), endedAt: Date(), stable: true)
+                let pairs = await held.observe(referenceIsCurrent: { true }, stoppingWhen: { false },
+                    allHeldHeaders: true, challengePopulation: before)
+                #expect(held.effects.reason == nil)
+                #expect(held.effects.restoration == "restored")
+                if profile == "duplicate" {
+                    #expect(pairs.isEmpty && f.mixerSelectionWrites.isEmpty)
+                    return
+                }
+                #expect(pairs.count == 2)
+                #expect(pairs.contains { CFEqual($0.track.header, f.headers[0]) && CFEqual($0.strip.strip, f.strips[1]) })
+                #expect(f.scrollWrites == [0.8])
+                var current = before
+                current.tracks?[0].levelDB = "-3"
+                #expect(held.restoredIdentityDifference(before, current) == nil)
+                current.tracks?[0].name = "Renamed"
+                #expect(held.restoredIdentityDifference(before, current) == "track_name[0]")
+                current.tracks = Array(tracks.reversed())
+                #expect(held.restoredIdentityDifference(before, current) == "track_owner[0]")
+                current.tracks = tracks + [tracks[0]]
+                #expect(held.restoredIdentityDifference(before, current) == "track_count")
+                current = before
+                current.strips = Array(strips.reversed())
+                #expect(held.restoredIdentityDifference(before, current) == "strip_owner[0]")
+                let other = SessionPopulationObservation.FreshPopulation(project: .init(name: "Other"),
+                    tracks: tracks, strips: strips, fileTrackCount: 2, beganAt: Date(), endedAt: Date(), stable: true)
+                #expect(held.restoredIdentityDifference(before, other) == "project")
+                return
+            }
             switch profile {
             case "document": b.setAttribute(f.window, kAXDocumentAttribute as String, "file:///Other.logicx")
             case "selection":
