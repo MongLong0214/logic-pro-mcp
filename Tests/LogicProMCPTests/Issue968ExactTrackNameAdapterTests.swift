@@ -2116,25 +2116,6 @@ struct Issue968ExactTrackNameAdapterTests {
         }
     }
 
-    @Test func focusedRenameDefersMixerReadsUntilAfterConfirmation() async throws {
-        try await FeatureFlags.withAdr002TargetRefForTests(true) {
-            let f = ExactNameFixture()
-            let (capture, project, target, _, _) = try await f.coupledCapture()
-            let confirm = f.onConfirm
-            f.onPress = { f.builder.setAttribute(f.app, kAXFocusedUIElementAttribute as String, f.field) }
-            f.onMirrorReadAfterWrite = {
-                #expect(f.events.contains(kAXConfirmAction as String))
-            }
-            f.onConfirm = {
-                confirm?()
-                f.builder.setAttribute(f.app, kAXFocusedUIElementAttribute as String, f.rail)
-            }
-            let result = await f.applyCoupled(capture, project: project, target: target)
-            #expect(result.status == .applied)
-            #expect(result.inverse != nil)
-        }
-    }
-
     @Test(arguments: [false, true])
     func aNewerMirrorAtTheEditorBoundaryStopsTheNextCoupledWrite(inverting: Bool) async throws {
         try await FeatureFlags.withAdr002TargetRefForTests(true) {

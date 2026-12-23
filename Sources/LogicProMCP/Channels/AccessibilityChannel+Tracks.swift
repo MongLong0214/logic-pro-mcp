@@ -4815,11 +4815,7 @@ extension AccessibilityChannel {
             }
         }
         if acquire, field == nil { field = nameField() }
-        let openingMenu = acquire && field == nil
-        if openingMenu {
-            guard ExactTrackNameAdapter.coupledWritePermitted() else {
-                return refusal("Coupled rename lost its Mixer proof before opening the editor")
-            }
+        if acquire, field == nil {
             // The legacy acquisition remains available, but its menu action is bound to the
             // retained track before actuation; never retry after an uncertain name write.
             let menu = clickTrackMenu(AXLocalePolicy.renameTrackMenuItem.labels, runtime: runtime,
@@ -5032,7 +5028,7 @@ extension AccessibilityChannel {
                 "track_index": physical?.currentIndex() ?? index,
             ]))
         }
-        guard let field, openingMenu || ExactTrackNameAdapter.coupledWritePermitted(),
+        guard let field, ExactTrackNameAdapter.coupledWritePermitted(),
               targetStillHeld(requiringExclusiveSelection: true) else {
             return refusal("Held name field could not be opened")
         }
