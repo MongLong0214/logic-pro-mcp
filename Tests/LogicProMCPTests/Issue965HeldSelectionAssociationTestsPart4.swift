@@ -216,135 +216,10 @@ extension Issue965HeldSelectionAssociationTests {
             b.setChildren(b.element(1_965_2970), [])
             if freshEmpty != nil || modeCommand != nil || inspectTypedMode { f.useBulkReads = true }
             if levelMode != nil {
-                func configureLevelMode() async throws {
-                    f.useBulkReads = true
-                    let knob = b.element(1_965_2624), editor = b.element(1_965_2800), field = b.element(1_965_2801)
-                    b.setFrame(knob, x: 20, y: 30, width: 40, height: 20)
-                    b.setAttribute(knob, kAXValueDescriptionAttribute as String, "-∞")
-                    b.setAttribute(knob, kAXWindowAttribute as String, f.window)
-                    b.setRole(editor, kAXWindowRole as String); b.setChildren(editor, [field])
-                    b.setRole(field, kAXTextFieldRole as String); b.setChildren(field, [])
-                    b.setAttribute(field, kAXWindowAttribute as String, editor)
-                    b.setAttributeSettable(field, kAXValueAttribute as String, true)
-                    b.setAttribute(field, kAXValueAttribute as String, "-∞")
-                    b.setAttribute(editor, kAXTitleAttribute as String, "")
-                    f.routingLevelHit = knob
-                    f.routingSetter = { element, attribute, value in
-                        guard CFEqual(element, field), attribute == kAXValueAttribute as String else { return nil }
-                        guard let text = value as? String else { Issue.record("No raw knob setter"); return false }
-                        f.routingLevelWrites.append(text)
-                        if levelMode != "setter_ack_only" { b.setAttribute(field, attribute, text) }
-                        return true
-                    }
-                    @Sendable func finishLevelCommit() {
-                        let text = b.attributeValue(field, kAXValueAttribute as String) as? String ?? ""
-                        if levelMode != "commit_ack_only" {
-                            b.setAttribute(knob, kAXValueAttribute as String, text == "-∞" ? 0 : 123456)
-                            b.setAttribute(knob, kAXValueDescriptionAttribute as String, text)
-                        }
-                        if levelMode == "source_lost_after" { b.setChildren(f.mixer, [f.strips[0]]) }
-                        if levelMode == "route_changed_after" {
-                            b.setAttribute(echo, kAXTitleAttribute as String, "Output 3-4")
-                            b.setAttribute(stereo, "AXMenuItemMarkChar", "")
-                            b.setAttribute(destination, "AXMenuItemMarkChar", "✓")
-                        }
-                        b.setAttribute(f.app, kAXWindowsAttribute as String, [f.window])
-                        b.setAttribute(f.app, kAXFocusedWindowAttribute as String, f.window)
-                        // Logic 13 leaves the focus on the Mixer's selected strip after the editor closes.
-                        b.setAttribute(f.app, kAXFocusedUIElementAttribute as String,
-                            levelMode == "first_click_selected_child_focus" ? f.strips[0] : f.strips[1])
-                        f.routingLevelCommitPending = false
-                    }
-                    f.routingLevelMouse = .init(postMouseEvent: { type, _, count in
-                        guard type == .leftMouseDown || type == .leftMouseUp else { Issue.record("Only paired click"); return false }
-                        if type == .leftMouseUp {
-                            f.routingLevelClicks.append(count)
-                            if count == 1 { f.routingLevelPairExpired = false }
-                            if levelMode == "incomplete_up" { return false }
-                            if count == 1, levelMode?.hasPrefix("first_click_") == true,
-                               levelMode != "first_click_deferred_source_focus" {
-                                f.routingLateScopeInjected = true
-                                b.setAttribute(f.app, kAXFocusedUIElementAttribute as String,
-                                    ["first_click_foreign_focus", "first_click_selected_child_focus",
-                                     "first_click_selected_child_moved"].contains(levelMode ?? "") ? f.strips[0] : f.strips[1])
-                                if levelMode == "first_click_selected_child_moved" {
-                                    b.setAttribute(f.mixer, kAXSelectedChildrenAttribute as String, [f.strips[1]])
-                                }
-                                if levelMode == "first_click_document" {
-                                    b.setAttribute(f.window, kAXDocumentAttribute as String, "file:///tmp/Foreign.logicx")
-                                }
-                                if levelMode == "first_click_control" {
-                                    b.setChildren(f.strips[1], b.makeAXRuntime().children(f.strips[1]).filter { !CFEqual($0, knob) })
-                                }
-                                if levelMode == "first_click_play" {
-                                    b.setAttribute(b.element(1_965_721), kAXValueAttribute as String, 1)
-                                }
-                                if levelMode == "first_click_knob_window" {
-                                    b.setAttribute(knob, kAXWindowAttribute as String, b.element(1_965_2897))
-                                }
-                                if levelMode == "first_click_window_type" {
-                                    b.setAttribute(knob, kAXWindowAttribute as String, "not a native window")
-                                }
-                                if levelMode == "first_click_population" { b.setChildren(f.mixer, [f.strips[1]]) }
-                            }
-                            if count == 2, levelMode != "no_editor",
-                               !(["slow_pair", "slow_transport_pair"].contains(levelMode ?? "") && f.routingLevelPairExpired) {
-                                let display = b.attributeValue(knob, kAXValueDescriptionAttribute as String) as? String ?? ""
-                                b.setAttribute(field, kAXValueAttribute as String, display == "-6.0" ? "-6" : display == "-95.0" ? "-95" : display)
-                                b.setAttribute(f.app, kAXWindowsAttribute as String, [f.window, editor])
-                                if levelMode == "return_window_before_fields_retired_peer" {
-                                    b.setAttribute(f.app, kAXWindowsAttribute as String,
-                                        [f.window, b.element(1_965_2892), editor])
-                                }
-                                b.setAttribute(f.app, kAXFocusedWindowAttribute as String, editor)
-                                b.setAttribute(f.app, kAXFocusedUIElementAttribute as String, field)
-                                switch levelMode {
-                                case "editor_foreign":
-                                    f.routingLateScopeInjected = true
-                                    b.setAttribute(f.app, kAXFocusedUIElementAttribute as String, b.element(1_965_2899))
-                                case "editor_window":
-                                    f.routingLateScopeInjected = true
-                                    b.setAttribute(field, kAXWindowAttribute as String, f.window)
-                                case "editor_value":
-                                    f.routingLateScopeInjected = true
-                                    b.setAttribute(field, kAXValueAttribute as String, "-95")
-                                default: break
-                                }
-                            }
-                        }
-                        return true
-                    }, postKeyEvent: { key in
-                        guard key == 36 else { Issue.record("No fallback key"); return false }
-                        f.routingLevelCommits += 1
-                        if levelMode?.hasPrefix("deferred") == true || levelMode?.hasPrefix("return_window") == true {
-                            f.routingLevelCommitPending = true
-                            f.routingLevelPendingFieldReads = 0
-                            switch levelMode {
-                            case "deferred_foreign":
-                                let foreign = b.element(1_965_2896)
-                                b.setRole(foreign, kAXTextFieldRole as String)
-                                b.setAttribute(foreign, kAXWindowAttribute as String, editor)
-                                b.setAttribute(f.app, kAXFocusedUIElementAttribute as String, foreign)
-                            case "deferred_window": b.setAttribute(f.app, kAXFocusedWindowAttribute as String, f.window)
-                            case "deferred_source": b.setChildren(f.mixer, [f.strips[0]])
-                            case "deferred_cancel": f.routingLevelCancelled = true
-                            default: break
-                            }
-                            return true // A real Return ACK need not synchronously close its own editor.
-                        }
-                        finishLevelCommit()
-                        return true
-                    }, postUnicodeScalar: { _ in Issue.record("No Unicode typing fallback"); return false }, sleepMicros: { delay in
-                        if delay == 40_000, levelMode == "first_click_deferred_source_focus" {
-                            f.routingLateScopeInjected = true
-                            b.setAttribute(f.app, kAXFocusedUIElementAttribute as String, f.strips[1])
-                        }
-                        guard delay == 25_000, f.routingLevelCommitPending else { return }
-                        f.routingLevelWaits += 1
-                        if levelMode == "deferred" || levelMode == "deferred_minus95" { finishLevelCommit() }
-                    })
-                }
-                try await configureLevelMode()
+                f.useBulkReads = true
+                b.setAttribute(b.element(1_965_2624), kAXMinValueAttribute as String, 0)
+                b.setAttribute(b.element(1_965_2624), kAXMaxValueAttribute as String, SliderStepTests.sendLevels.count - 1)
+                b.setAttribute(b.element(1_965_2624), kAXValueDescriptionAttribute as String, "-∞")
             }
             if bypassMode != nil {
                 f.useBulkReads = true
@@ -2356,141 +2231,46 @@ extension Issue965HeldSelectionAssociationTests {
             if levelMode != nil {
                 func runLevelModePhase() async throws {
                     let set = try #require(OperationHandlerRegistry.handler(tool: "logic_mixer", command: "set_send_level_verified"))
-                    let knob = b.element(1_965_2624), field = b.element(1_965_2801)
-                    if levelMode?.hasPrefix("first_click_") == true {
-                        b.setAttribute(f.app, kAXFocusedUIElementAttribute as String, f.rail)
-                    }
-                    if ["first_click_selected_child_focus", "first_click_selected_child_moved"].contains(levelMode ?? "") {
-                        b.setAttribute(f.mixer, kAXSelectedChildrenAttribute as String, [f.strips[0]])
-                    }
-                    let minus95 = ["minus95", "deferred_minus95", "return_window_minus95"].contains(levelMode ?? "")
-                    let desired = minus95 ? "-95.0" : "-6.0"
-                    if levelMode == "preexisting_editor" {
-                        b.setAttribute(f.app, kAXWindowsAttribute as String, [f.window, b.element(1_965_2800)])
-                    }
-                    if levelMode == "return_window_before_fields_retired_peer" {
-                        // The measured host retired a different original window
-                        // along with its numeric editor, not the owned source.
-                        b.setAttribute(f.app, kAXWindowsAttribute as String, [f.window, b.element(1_965_2892)])
-                    }
+                    let knob = b.element(1_965_2624), levels = SliderStepTests.sendLevels
+                    let desired = levelMode == "minus95" ? "-95.0" : "-6.0"
                     var prepared: [String: Value] = ["target_ref": .string(reference.rawValue), "ordinal": .int(1),
                         "level_db": .string(desired), "expected_current": .string("-∞")]
                     switch levelMode {
                     case "boolean_raw": b.setAttribute(knob, kAXValueAttribute as String, true)
                     case "wrong_expected": prepared["expected_current"] = .string("-95")
-                    case "unsupported_level": prepared["level_db"] = .string("-12")
+                    case "unsupported_level": prepared["level_db"] = .string("loud")
+                    case "off_grid": prepared["level_db"] = .string("-6.2")
                     case "wrong_target": prepared["target_ref"] = .string(try #require(capture.issued?.byRow[0]).rawValue)
                     case "wrong_project": prepared["project_ref"] = .string("prj_foreign")
                     case "extra_param": prepared["value"] = .double(0.5)
                     case "scalar_level": prepared["level_db"] = .double(-6)
                     case "noop": prepared["level_db"] = .string("-∞")
-                    case "wrong_hit": f.routingLevelHit = f.strips[0]
                     default: break
                     }
-                    if levelMode == "late_hit_document" {
-                        f.routingLevelHitEffect = {
-                            f.routingLateScopeInjected = true
-                            b.setAttribute(f.window, kAXDocumentAttribute as String, "file:///tmp/Foreign.logicx")
-                        }
+                    // The knob as Logic 13 moves it: ten steps per action, one per AXValue write, every
+                    // move answered with an error.
+                    @Sendable func move(_ steps: Int) {
+                        f.routingLevelMoves += 1
+                        guard levelMode != "ack_only", let now = b.attributeValue(knob, kAXValueAttribute as String) as? Int else { return }
+                        let next = min(max(now + steps, 0), levels.count - 1)
+                        b.setAttribute(knob, kAXValueAttribute as String, next)
+                        b.setAttribute(knob, kAXValueDescriptionAttribute as String, levels[next])
+                        if levelMode == "source_lost_after" { b.setChildren(f.mixer, [f.strips[0]]) }
+                        if levelMode == "bypass_changed_after" { b.setAttribute(b.element(1_965_2622), kAXValueAttribute as String, true) }
                     }
-                    let priorRead = f.routingRead
-                    if levelMode == "slow_transport_pair" {
-                        f.routingLegacyChildrenRead = { element in
-                            // This unrelated peer subtree is reached by the full
-                            // transport-bar search, never a held control/path read.
-                            if f.routingLevelClicks.last == 1, CFEqual(element, f.strips[0]) {
-                                f.routingLevelPairExpired = true
-                            }
-                        }
+                    let priorAction = f.routingAction, priorSetter = f.routingSetter
+                    f.routingAction = { element, action in
+                        guard CFEqual(element, knob) else { return priorAction?(element, action) ?? false }
+                        move(action == kAXIncrementAction as String ? 10 : -10)
+                        return false
                     }
-                    @Sendable func returnedWindow() {
-                        let text = b.attributeValue(field, kAXValueAttribute as String) as? String ?? ""
-                        b.setAttribute(knob, kAXValueAttribute as String, text == "-∞" ? 0 : 123456)
-                        b.setAttribute(knob, kAXValueDescriptionAttribute as String, text)
-                        b.setAttribute(f.app, kAXWindowsAttribute as String, [f.window])
-                        b.setAttribute(f.app, kAXFocusedWindowAttribute as String, f.window)
-                        b.setAttribute(f.app, kAXFocusedUIElementAttribute as String, f.strips[1])
-                        f.routingLevelReturnTransitions += 1
-                        f.routingLevelCommitPending = false
-                        if ["return_window_foreign_focus", "return_window_before_fields_foreign_focus"].contains(levelMode ?? "") {
-                            let foreign = b.element(1_965_2895)
-                            b.setRole(foreign, kAXTextFieldRole as String)
-                            b.setAttribute(foreign, kAXWindowAttribute as String, f.window)
-                            b.setAttribute(f.app, kAXFocusedUIElementAttribute as String, foreign)
-                        }
-                        if ["return_window_foreign_window", "return_window_before_fields_foreign_window"].contains(levelMode ?? "") {
-                            b.setAttribute(f.app, kAXFocusedWindowAttribute as String, b.element(1_965_2894))
-                        }
+                    f.routingSetter = { element, attribute, value in
+                        guard CFEqual(element, knob) else { return priorSetter?(element, attribute, value) }
+                        if let wanted = value as? Int { move(wanted == 0 ? -1 : 1) }
+                        return false
                     }
-                    let priorResult = f.routingReadResult
-                    f.routingReadResult = { element, attribute in
-                        if levelMode == "first_click_window_unreadable", f.routingLevelClicks.last == 1,
-                           CFEqual(element, knob), attribute == kAXWindowAttribute as String {
-                            return .failure(.init(raw: AXError.cannotComplete.rawValue))
-                        }
-                        // Virtual host clock at the strict metadata seam used by
-                        // the expensive complete Mixer discovery, not a sleep/SLA.
-                        if levelMode == "slow_pair", f.routingLevelClicks.last == 1,
-                           attribute == kAXIdentifierAttribute as String {
-                            f.routingLevelPairExpired = true
-                        }
-                        if levelMode == "return_window_source", f.routingLevelCommitPending,
-                           f.routingLevelPendingFieldReads > 0, CFEqual(element, f.window),
-                           attribute == kAXDocumentAttribute as String, !f.routingLevelTransientSourceLost {
-                            returnedWindow()
-                            f.routingLevelTransientSourceLost = true
-                            return .success("file:///tmp/Foreign.logicx" as NSString)
-                            // Subsequent source reads are healthy: a failed owner must still stay lost.
-                        }
-                        return priorResult?(element, attribute)
-                    }
-                    f.routingRead = { element, attribute in
-                        priorRead?(element, attribute)
-                        if levelMode?.hasPrefix("return_window_before_fields") == true, f.routingLevelCommitPending,
-                           CFEqual(element, f.app), attribute == kAXMainWindowAttribute as String {
-                            // Return completed while the first ownership census
-                            // ran, before any read of the retiring editor field.
-                            returnedWindow()
-                            if levelMode == "return_window_before_fields_source" {
-                                f.routingLevelTransientSourceLost = true
-                                b.setAttribute(f.window, kAXDocumentAttribute as String, "file:///tmp/Foreign.logicx")
-                            }
-                            if levelMode == "return_window_before_fields_new_window" {
-                                b.setAttribute(f.app, kAXWindowsAttribute as String, [f.window, b.element(1_965_2893)])
-                            }
-                            if levelMode == "return_window_before_fields_duplicate_source" {
-                                b.setAttribute(f.app, kAXWindowsAttribute as String, [f.window, f.window])
-                            }
-                        }
-                        if levelMode == "slow_pair", f.routingLevelClicks.last == 1,
-                           attribute == kAXIdentifierAttribute as String {
-                            f.routingLevelPairExpired = true
-                        }
-                        if levelMode?.hasPrefix("return_window") == true, f.routingLevelCommitPending {
-                            if CFEqual(element, field), attribute == kAXValueAttribute as String {
-                                f.routingLevelPendingFieldReads += 1
-                            }
-                            if !["return_window_source", "return_window_gate"].contains(levelMode ?? ""),
-                               f.routingLevelPendingFieldReads > 0, CFEqual(element, f.app),
-                               attribute == kAXFocusedWindowAttribute as String { returnedWindow() }
-                        }
-                        guard ["late_play", "late_record", "late_document", "changed_raw", "replaced_control"].contains(levelMode ?? ""),
-                              CFEqual(element, field), attribute == kAXValueAttribute as String,
-                              f.routingLevelWrites.isEmpty, !f.routingLateScopeInjected else { return }
-                        f.routingLateScopeInjected = true
-                        switch levelMode {
-                        case "late_document": b.setAttribute(f.window, kAXDocumentAttribute as String, "file:///tmp/Foreign.logicx")
-                        case "changed_raw": b.setAttribute(knob, kAXValueAttribute as String, 99)
-                        case "replaced_control":
-                            let replacementKnob = b.element(1_965_2898)
-                            b.setRole(replacementKnob, kAXSliderRole as String)
-                            b.setAttribute(replacementKnob, kAXHelpAttribute as String, "Send Level knob. Set level.")
-                            b.setAttribute(replacementKnob, kAXValueAttribute as String, 0)
-                            b.setAttribute(replacementKnob, kAXValueDescriptionAttribute as String, "-∞")
-                            b.setChildren(replacementKnob, [])
-                            b.setChildren(f.strips[1], (b.makeAXRuntime().children(f.strips[1])).map { CFEqual($0, knob) ? replacementKnob : $0 })
-                        default: b.setAttribute(b.element(levelMode == "late_play" ? 1_965_721 : 1_965_722), kAXValueAttribute as String, 1)
-                        }
+                    @Sendable func stands(at text: String) -> Bool {
+                        b.attributeValue(knob, kAXValueDescriptionAttribute as String) as? String == text
                     }
                     let params = prepared
                     if let levelSaga {
@@ -2555,11 +2335,11 @@ extension Issue965HeldSelectionAssociationTests {
                             "Actual registered level preflight: \(sharedToolText(preview))")
                         if ["wrong_project", "wrong_target", "wrong_slot"].contains(levelSaga) {
                             #expect(!ready)
-                            #expect(f.routingLevelWrites.isEmpty && f.routingLevelCommits == 0)
+                            #expect(f.routingLevelMoves == 0)
                             return
                         }
                         #expect(ready)
-                        #expect(f.routingLevelWrites.isEmpty && f.routingLevelCommits == 0)
+                        #expect(f.routingLevelMoves == 0)
                         if levelSaga == "preflight" { return }
                         let execute = try #require(OperationHandlerRegistry.handler(tool: "logic_system", command: "saga_execute"))
                         let result = await FeatureFlags.withAdr004MutationSagaForTests(true) { await execute(sagaDependencies, wire) }
@@ -2567,30 +2347,29 @@ extension Issue965HeldSelectionAssociationTests {
                         if levelSaga == "wrong_hash" {
                             #expect(resultBody["state"] as? String == "C")
                             let wrote = try #require(resultBody["write_attempted"] as? Bool); #expect(!wrote)
-                            #expect(f.routingLevelWrites.isEmpty && f.routingLevelCommits == 0)
+                            #expect(f.routingLevelMoves == 0)
                             return
                         }
                         if ["no_observer", "lost_observer"].contains(levelSaga) || levelSaga.hasPrefix("late_inverse_") {
                             let terminal = try #require(resultBody["saga_state"] as? String)
                             #expect(terminal != "completed" && terminal != "fullyCompensated")
                             #expect(resultBody["state"] as? String == "B", "\(sharedToolText(result))")
-                            let expectedWrites = levelSaga == "no_observer" ? 0 : 1
-                            #expect(f.routingLevelWrites.count == expectedWrites && f.routingLevelCommits == expectedWrites)
+                            // The forward change stays; no inverse is made without its own evidence.
+                            let moves = f.routingLevelMoves
+                            #expect(levelSaga == "no_observer" ? moves == 0 : moves > 0)
+                            #expect(stands(at: levelSaga == "no_observer" ? "-∞" : levelSaga == "late_inverse_level" ? "-95" : "-6.0"))
                             #expect(f.routingDestinationPresses == 0 && !gate.isHeldByEntitledHolder())
                             if levelSaga.hasPrefix("late_inverse_") { #expect(f.routingLateScopeInjected) }
-                            if levelSaga == "late_inverse_level" {
-                                #expect(b.attributeValue(knob, kAXValueDescriptionAttribute as String) as? String == "-95")
-                            }
                             let replay = await FeatureFlags.withAdr004MutationSagaForTests(true) { await execute(sagaDependencies, wire) }
                             let replayBody = try #require(sharedJSONObject(sharedToolText(replay)))
                             let duplicate = try #require(replayBody["duplicate"] as? Bool); #expect(duplicate)
                             #expect(replayBody["state"] as? String == "B")
-                            #expect(f.routingLevelWrites.count == expectedWrites && f.routingLevelCommits == expectedWrites)
+                            #expect(f.routingLevelMoves == moves)
                             return
                         }
                         #expect(resultBody["saga_state"] as? String == "fullyCompensated", "\(sharedToolText(result))")
-                        #expect(f.routingLevelWrites == ["-6", "-∞"] && f.routingLevelCommits == 2)
-                        #expect(b.attributeValue(knob, kAXValueDescriptionAttribute as String) as? String == "-∞")
+                        let moves = f.routingLevelMoves
+                        #expect(moves > 0 && stands(at: "-∞"))
                         #expect(f.routingDestinationPresses == 0 && !gate.isHeldByEntitledHolder())
                         let replay = await FeatureFlags.withAdr004MutationSagaForTests(true) { await execute(sagaDependencies, wire) }
                         let replayBody = try #require(sharedJSONObject(sharedToolText(replay)))
@@ -2599,106 +2378,42 @@ extension Issue965HeldSelectionAssociationTests {
                         } else {
                             let duplicate = try #require(replayBody["duplicate"] as? Bool); #expect(duplicate)
                         }
-                        #expect(f.routingLevelWrites.count == 2 && f.routingLevelCommits == 2)
+                        #expect(f.routingLevelMoves == moves)
                         return
                     }
                     let result = await LogicProServer.runWithDeadline(tool: "logic_mixer", command: "set_send_level_verified",
                         commandParams: params, mutationGate: gate) {
-                        if ["expired_deadline", "lost_gate", "deferred_cancel", "return_window_gate"].contains(levelMode ?? "") {
+                        if ["expired_deadline", "lost_gate"].contains(levelMode ?? "") {
                             let parent = OperationTraceContext.current
                             let child = OperationTraceContext(mutationGateAcquired: parent?.mutationGateAcquired ?? false,
-                                ownsGate: {
-                                    if levelMode == "return_window_gate", f.routingLevelCommitPending,
-                                       f.routingLevelPendingFieldReads > 0, !f.routingLevelTransientGateLost {
-                                        returnedWindow(); f.routingLevelTransientGateLost = true; return false
-                                    }
-                                    return levelMode == "lost_gate" ? false : parent?.ownsGate() == true
-                                },
+                                ownsGate: { levelMode != "lost_gate" && parent?.ownsGate() == true },
                                 deadline: levelMode == "expired_deadline" ? ContinuousClock.now : parent?.deadline,
-                                cancellationRequested: { f.routingLevelCancelled || parent?.cancellationRequested() == true })
+                                cancellationRequested: { parent?.cancellationRequested() == true })
                             return await OperationTraceContext.$current.withValue(child) { await set(dependencies, params) }
                         }
                         return await set(dependencies, params)
                     }
                     let body = try #require(sharedJSONObject(sharedToolText(result)))
-                    if !["roundtrip", "slow_pair", "slow_transport_pair", "first_click_source_focus", "first_click_selected_child_focus", "first_click_deferred_source_focus", "minus95", "noop", "deferred", "deferred_minus95", "return_window", "return_window_minus95", "return_window_before_fields", "return_window_before_fields_retired_peer"].contains(levelMode ?? "") {
-                        if ["setter_ack_only", "commit_ack_only", "source_lost_after", "route_changed_after",
-                            "deferred_foreign", "deferred_window", "deferred_source", "deferred_cancel", "deferred_never",
-                            "return_window_foreign_focus", "return_window_foreign_window", "return_window_source", "return_window_gate",
-                            "return_window_before_fields_foreign_focus", "return_window_before_fields_foreign_window",
-                            "return_window_before_fields_source", "return_window_before_fields_new_window",
-                            "return_window_before_fields_duplicate_source"].contains(levelMode ?? "") {
-                            #expect(body["state"] as? String == "B", "\(sharedToolText(result))")
-                            let attempted = try #require(body["write_attempted"] as? Bool)
-                            #expect(attempted)
-                            #expect(f.routingLevelWrites.count == 1 && f.routingLevelCommits <= 1)
-                            #expect(f.routingDestinationPresses == 0)
-                            if levelMode?.hasPrefix("deferred") == true {
-                                #expect(f.routingLevelCommits == 1 && f.routingLevelCommitPending)
-                                if levelMode == "deferred_never" { #expect(f.routingLevelWaits <= 2) }
-                                else { #expect(f.routingLevelWaits == 0) }
-                            }
-                            if levelMode?.hasPrefix("return_window") == true {
-                                #expect(f.routingLevelReturnTransitions == 1 && f.routingLevelWaits == 0)
-                                if ["return_window_source", "return_window_before_fields_source"].contains(levelMode ?? "") { #expect(f.routingLevelTransientSourceLost) }
-                                if levelMode == "return_window_gate" { #expect(f.routingLevelTransientGateLost) }
-                            }
-                            return
-                        }
+                    #expect(f.routingDestinationPresses == 0 && f.routingBypassPresses == 0)
+                    if ["ack_only", "source_lost_after", "bypass_changed_after"].contains(levelMode ?? "") {
+                        #expect(body["state"] as? String == "B", "\(sharedToolText(result))")
+                        let attempted = try #require(body["write_attempted"] as? Bool); #expect(attempted)
+                        if levelMode == "source_lost_after" { #expect(f.routingLevelMoves == 1) }
+                        return
+                    }
+                    guard ["roundtrip", "minus95", "noop"].contains(levelMode ?? "") else {
                         #expect(body["state"] as? String == "C", "\(sharedToolText(result))")
-                        #expect(f.routingLevelWrites.isEmpty && f.routingLevelCommits == 0)
-                        if levelMode == "preexisting_editor" { #expect(f.routingLevelClicks == [1, 2]) }
-                        if levelMode == "late_hit_document" {
-                            #expect(f.routingLateScopeInjected && f.routingLevelClicks.isEmpty)
-                        }
-                        if levelMode?.hasPrefix("first_click_") == true {
-                            #expect(f.routingLateScopeInjected && f.routingLevelClicks == [1],
-                                "A changed deciding source/focus after our first click must prevent the second click and data write")
-                        }
-                        if ["late_play", "late_record", "late_document", "changed_raw", "replaced_control", "editor_foreign", "editor_window", "editor_value"].contains(levelMode ?? "") {
-                            #expect(f.routingLateScopeInjected, "Reach the actual owned editor boundary")
-                        }
+                        #expect(f.routingLevelMoves == 0)
                         return
                     }
                     #expect(body["state"] as? String == "A", "\(sharedToolText(result))")
-                    if ["first_click_source_focus", "first_click_selected_child_focus", "first_click_deferred_source_focus"].contains(levelMode ?? "") {
-                        #expect(f.routingLateScopeInjected && f.routingLevelClicks == [1, 2],
-                            "Reach the native-shaped exact-source focus landing after the first paired click")
-                        #expect((body["ui_effects"] as? [String: Any])?["restoration"] as? String == "not_restored",
-                            "Verified level data must not impersonate restoration of the original Tracks focus")
-                    }
-                    guard body["state"] as? String == "A" else {
-                        if ["slow_pair", "slow_transport_pair"].contains(levelMode ?? "") {
-                            #expect(f.routingLevelPairExpired && f.routingLevelClicks == [1, 2],
-                                "Reach the costly discovery between the actual paired clicks")
-                            return
-                        }
-                        if ["first_click_source_focus", "first_click_selected_child_focus", "first_click_deferred_source_focus"].contains(levelMode ?? "") { return }
-                        if levelMode?.hasPrefix("return_window") == true {
-                            #expect(f.routingLevelCommits == 1 && f.routingLevelReturnTransitions == 1 && !f.routingLevelCommitPending)
-                        } else {
-                            #expect(f.routingLevelCommits == 1 && f.routingLevelCommitPending,
-                                "The real registered Return must reach the deferred owned editor before refusing its after-state")
-                        }
-                        return // Never send a dependent inverse after an unverified forward.
-                    }
-                    if levelMode == "noop" {
-                        #expect(f.routingLevelWrites.isEmpty && f.routingLevelClicks.isEmpty && f.routingLevelCommits == 0)
-                        return
-                    }
-                    #expect(f.routingLevelWrites == [desired] && f.routingLevelClicks == [1, 2] && f.routingLevelCommits == 1)
-                    #expect(f.routingDestinationPresses == 0 && f.routingBypassPresses == 0)
-                    let inverse = params.merging(["level_db": Value.string("-∞"), "expected_current": .string(minus95 ? "-95" : "-6")]) { _, new in new }
+                    if levelMode == "noop" { #expect(f.routingLevelMoves == 0); return }
+                    #expect(body["level_db"] as? String == desired && stands(at: desired))
+                    let inverse = params.merging(["level_db": Value.string("-∞"), "expected_current": .string(desired)]) { _, new in new }
                     let restored = await LogicProServer.runWithDeadline(tool: "logic_mixer", command: "set_send_level_verified",
                         commandParams: inverse, mutationGate: gate) { await set(dependencies, inverse) }
                     #expect(sharedJSONObject(sharedToolText(restored))?["state"] as? String == "A", "\(sharedToolText(restored))")
-                    #expect(f.routingLevelWrites == [desired, "-∞"] && f.routingLevelCommits == 2)
-                    if levelMode == "deferred" || levelMode == "deferred_minus95" {
-                        #expect(f.routingLevelWaits == 2 && !f.routingLevelCommitPending)
-                    }
-                    if levelMode?.hasPrefix("return_window") == true {
-                        #expect(f.routingLevelReturnTransitions == 2 && f.routingLevelWaits == 0)
-                    }
+                    #expect(stands(at: "-∞"))
                     return
                 }
                 try await runLevelModePhase()

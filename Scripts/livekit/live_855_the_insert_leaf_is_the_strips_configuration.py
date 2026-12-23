@@ -114,6 +114,14 @@ end tell
 """
 
 
+def strip_target(position):
+    """The strip at this Mixer position by its reference. `track` would name a track, not a strip."""
+    for strip in (d.resource("logic://mixer") or {}).get("strips") or []:
+        if strip.get("trackIndex") == position:
+            return {"target_ref": strip.get("mixer_strip_ref")}
+    return {"target_ref": None}
+
+
 def undo_and_verify(track, expect_empty_slot):
     """Undo through Logic's own Edit menu and CONFIRM by re-reading.
 
@@ -154,7 +162,7 @@ for track in candidates:
     if len(attempts) >= 6:
         break
     body = d.tool("logic_mixer", "insert_plugin", {
-        "track": track, "slot": 0, "plugin_name": "Compressor", "confirmed": True,
+        **strip_target(track), "slot": 0, "plugin_name": "Compressor", "confirmed": True,
     }) or {}
     chosen = body.get("menu_leaf_chosen")
     reading = {

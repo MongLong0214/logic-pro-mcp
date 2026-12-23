@@ -7,7 +7,7 @@ const session = JSON.parse(readFileSync(new URL("../public/data/session.json", i
 const p = plan(session);
 const tool = p.steps.filter((s) => s.kind === "tool");
 const sfx = [];
-const entrance = (s) => s.call.endsWith("set_volume") && !s.noop && s.before === 0;
+const entrance = (s) => s.call.endsWith("set_volume") && !s.noop && (s.before === 0 || s.before === "-∞");
 for (const s of tool) {
   // one cue when Logic answers each call (the same moment its result card appears): a soft tick, or for an adjustment
   // (a pan, or a fader move that is not a part coming in) a short panned or falling/rising note so the move can be heard

@@ -761,7 +761,6 @@ def plugin_inventory_result_ok(resp):
 def mixer_write_result_ok(resp, operation, control, track, expected):
     env = safe_json(tool_text(resp))
     identity = env.get("target_identity") if isinstance(env, dict) else None
-    observed_after = env.get("observed_after") if isinstance(env, dict) else None
     return (
         isinstance(env, dict)
         and env.get("success") is True
@@ -771,8 +770,7 @@ def mixer_write_result_ok(resp, operation, control, track, expected):
         and isinstance(identity, dict)
         and identity.get("track_index") == track
         and identity.get("control") == control
-        and isinstance(observed_after, (int, float))
-        and abs(float(observed_after) - float(expected)) <= 0.05
+        and env.get("level_db" if control == "volume" else "observed") == expected
     )
 
 
@@ -1993,11 +1991,11 @@ def main():
         and len(mix_json.get("strips", [])) > 0
     )
 
-    r = call_tool(client, "logic_mixer", "set_volume", {"track": 0, "volume": 0.5})
+    r = call_tool(client, "logic_mixer", "set_volume", {"track": 0, "level_db": "-6.0"})
     T_LIVE(
         "logic_mixer.set_volume(track=0) returns verified AX mixer write",
         r,
-        lambda resp: mixer_write_result_ok(resp, "mixer.set_volume", "volume", 0, 0.5),
+        lambda resp: mixer_write_result_ok(resp, "mixer.set_volume", "volume", 0, "-6.0"),
         live_mixer_ready,
         "Logic Pro + Accessibility + a visible mixer strip are required",
     )
@@ -2021,8 +2019,8 @@ def main():
     )
 
     # Volume range testing
-    for vol in [0.0, 0.25, 0.5, 0.75, 1.0]:
-        r = call_tool(client, "logic_mixer", "set_volume", {"index": 0, "volume": vol})
+    for vol in ["-∞", "-20.0", "-6.0", "0.0", "6.0"]:
+        r = call_tool(client, "logic_mixer", "set_volume", {"index": 0, "level_db": vol})
         T(f"mixer.set_volume({vol}) dispatches", r, lambda _: len(tool_text(r)) > 0)
 
     # Pan range testing (-1 to 1)
@@ -2038,11 +2036,12 @@ def main():
           lambda _: len(resource_text(r)) > 0 or is_error(r) or "error" in r)
 
     # Out-of-range volume
-    r = call_tool(client, "logic_mixer", "set_volume", {"index": 0, "volume": -1})
-    T("mixer.set_volume(-1) handled", r, lambda _: len(tool_text(r)) > 0)
+    r = call_tool(client, "logic_mixer", "set_volume", {"index": 0, "level_db": "-6.05"})
+    T("mixer.set_volume(-6.05) is refused: Logic has no step there", r, lambda _: is_error(r))
 
-    r = call_tool(client, "logic_mixer", "set_volume", {"index": 0, "volume": 5})
-    T("mixer.set_volume(5) handled", r, lambda _: len(tool_text(r)) > 0)
+    r = call_tool(client, "logic_mixer", "set_volume", {"index": 0, "volume": 0.5})
+    T("mixer.set_volume with the 0 to 1 volume is refused and names level_db", r,
+      lambda _: is_error(r) and "level_db" in tool_text(r))
 
     # Missing params — RB-1.a (2026-05-08 enterprise review): the previous
     # expectation here ("responds (default 0)") locked the production
@@ -2078,7 +2077,7 @@ def main():
     r = call_tool(client, "logic_mixer", "reset_strip", {"index": 0})
     T("mixer.reset_strip dispatches", r, lambda _: len(tool_text(r)) > 0)
 
-    r = call_tool(client, "logic_mixer", "set_master_volume", {"volume": 0.8})
+    r = call_tool(client, "logic_mixer", "set_master_volume", {"level_db": "0.0"})
     T("mixer.set_master_volume dispatches", r, lambda _: len(tool_text(r)) > 0)
 
     # #202: deliberately not-exposed command tokens return a single
@@ -2742,7 +2741,7 @@ def main():
 
     # RB-1.a — non-numeric track must fail-closed with the explicit-required
     # message, NOT default-to-0 silently.
-    r = call_tool(client, "logic_mixer", "set_volume", {"index": "foo", "volume": "bar"})
+    r = call_tool(client, "logic_mixer", "set_volume", {"index": "foo", "level_db": "bar"})
     T(
         "mixer.set_volume non-numeric track is rejected (fail-closed)",
         r,
@@ -2809,11 +2808,10 @@ def main():
     # ═══════════════════════════════════════════════════════════════
     section("§16 Routing & Fallback")
 
-    # mixer.set_volume: MCU only (no fallback) — requires MCU control surface registered.
-    # When MCU handshake hasn't completed, this returns a structured error — that is correct behavior.
-    r = call_tool(client, "logic_mixer", "set_volume", {"index": 0, "volume": 0.5})
-    T("mixer.set_volume dispatches (MCU-only channel)", r,
-      lambda _: len(tool_text(r)) > 0 and ("MCU" in tool_text(r) or "mixer" in tool_text(r) or not is_error(r)))
+    # mixer.set_volume: Accessibility only, on the fader itself.
+    r = call_tool(client, "logic_mixer", "set_volume", {"index": 0, "level_db": "-6.0"})
+    T("mixer.set_volume answers", r,
+      lambda _: len(tool_text(r)) > 0 and ("mixer" in tool_text(r) or not is_error(r)))
 
     # edit.undo: one press of Logic's Edit menu item
     r = call_tool(client, "logic_edit", "undo")

@@ -160,8 +160,6 @@ private func readback(
     return MCUChannel.AXReadback(
         // A readable fader that is never at the test targets, so mixer.set_volume (#1906) reaches
         // the bank latch these tests exercise instead of refusing as unreadable first.
-        readVolume: { _ in 0.0 },
-        readPan: { _ in nil },
         readSelectedTrack: { await surface.selectedTrack },
         selectTrack: selectTrack,
         readMuted: { track in await surface.read(.mute, track: track) },
@@ -264,8 +262,6 @@ private func makeClampRig(names: [String], armed: Set<Int> = []) async -> ClampR
         transport: surface,
         cache: StateCache(),
         axReadback: MCUChannel.AXReadback(
-            readVolume: { _ in nil },
-            readPan: { _ in nil },
             readArmed: { track in
                 track < stripCount ? await armedTracks(on: surface, initially: armed).contains(track) : nil
             }
@@ -360,8 +356,6 @@ private actor CompletionFlag {
 
 private func gatedReadback(_ gate: FirstReadGate) -> MCUChannel.AXReadback {
     MCUChannel.AXReadback(
-        readVolume: { _ in nil },
-        readPan: { _ in nil },
         readMuted: { track in await gate.read(.mute, track: track) },
         readSoloed: { track in await gate.read(.solo, track: track) },
         readArmed: { track in await gate.read(.recArm, track: track) }
@@ -458,12 +452,6 @@ struct Issue1020MCUStripButtonSetTests {
         let bytesAfterFailedAnchor = await rig.surface.sentBytes.count
 
         let laterResults = [
-            await rig.channel.execute(
-                operation: "mixer.set_volume", params: ["index": "3", "volume": "0.5"]
-            ),
-            await rig.channel.execute(
-                operation: "mixer.set_pan", params: ["index": "3", "pan": "0.25"]
-            ),
             await rig.channel.execute(operation: "track.select", params: ["index": "3"]),
             await rig.channel.execute(
                 operation: "track.set_automation", params: ["index": "3", "mode": "read"]

@@ -58,7 +58,7 @@ struct Issue1116SagaRawNameTests {
         #expect(binding.descriptor.trackName.utf8.elementsEqual(name.utf8))
         let reads = SagaLiveReadback(
             readTrackName: { index in SagaLiveReadback.productionTrackName(at: index, runtime: runtime) },
-            readTrackVolume: { _ in 0.25 },
+            readTrackLevelDB: { _ in "-30.0" },
             readTrackPan: { _ in -0.5 },
             readTrackToggle: { _, field in field == .solo }
         )
@@ -83,7 +83,7 @@ struct Issue1116SagaRawNameTests {
     private func expectedValue(_ operation: OperationID, name: String) -> Value {
         switch operation {
         case .tracksRename: .string(name)
-        case .mixerSetVolume: .double(0.25)
+        case .mixerSetVolume: .string("-30.0")
         case .mixerSetPan: .double(-0.5)
         case .tracksSolo: .bool(true)
         default: .bool(false)

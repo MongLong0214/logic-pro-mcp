@@ -961,41 +961,34 @@ enum SemanticOracleFixtures {
         // shape, not an idealized requested==observed. Readback is unused (no
         // oracle here cross-checks), so it is a bare `{}`.
 
-        // AccessibilityChannel+Mixer.defaultSetMixerValue (.volume): requested
-        // 0.5 lands on the nearest AX detent, observed 0.48 == observed_after.
+        // AccessibilityChannel+Mixer.moveSlider: `level_db` is Logic's text after the last move.
         .mixerSetVolume: SemanticOracleFixture(
             response: """
                 {"success":true,"verified":true,"state":"A",\
                 "operation":"mixer.set_volume","track":0,"control":"volume",\
-                "requested":0.5,"target_identity":{"track_index":0,"control":"volume"},\
-                "observed_before":0.30,"observed_after":0.48,"observed":0.48,\
-                "observed_raw":48.0,"target_raw":50.0,"detent_raw_step":10,\
-                "verify_source":"ax_slider","write_method":"ax_increment_decrement",\
-                "nudge_steps":3,"quantization_note":"nearest representable level"}
+                "requested":"-6.0","target_identity":{"track_index":0,"control":"volume"},\
+                "level_db_before":"0.0","level_db":"-6.0","observed_raw":113.0,"changed":true,\
+                "verify_source":"ax_slider","write_method":"ax_increment_decrement","write_attempted":true}
                 """,
             readback: "{}"
         ),
-        // AccessibilityChannel+Mixer.defaultSetMixerValue (.pan): centered range.
+        // The same for a pan knob: -0.30 is nearest to step -19 of -64...63, raw 45 on a track header.
         .mixerSetPan: SemanticOracleFixture(
             response: """
                 {"success":true,"verified":true,"state":"A",\
                 "operation":"mixer.set_pan","track":1,"control":"pan",\
                 "requested":-0.30,"target_identity":{"track_index":1,"control":"pan"},\
-                "observed_before":0.0,"observed_after":-0.28,"observed":-0.28,\
-                "observed_raw":36.0,"target_raw":35.0,"detent_raw_step":10,\
-                "verify_source":"ax_slider","write_method":"ax_increment_decrement",\
-                "nudge_steps":2,"quantization_note":"nearest representable level"}
+                "observed_before":0.0,"observed":-0.296875,"observed_raw":45.0,"target_raw":45.0,"changed":true,\
+                "verify_source":"ax_slider","write_method":"ax_increment_decrement","write_attempted":true}
                 """,
             readback: "{}"
         ),
-        // MCUChannel.executeSetMasterVolume: MCU echo, and the strip whose fader moved.
-        // observed is 14-bit-echo-quantized ≈ requested (0.5001 vs 0.5, within
-        // 2/16383 ≈ 0.000122) — near, deliberately not equal.
         .mixerSetMasterVolume: SemanticOracleFixture(
             response: """
                 {"success":true,"verified":true,"state":"A",\
-                "operation":"mixer.set_master_volume","requested":0.5,"observed":0.5001,"strip":"Master",\
-                "readback_source":"ax_strip_fader"}
+                "operation":"mixer.set_master_volume","control":"volume","strip":"Master",\
+                "requested":"-6.0","level_db_before":"0.0","level_db":"-6.0","changed":true,\
+                "verify_source":"ax_slider","write_attempted":true}
                 """,
             readback: "{}"
         ),

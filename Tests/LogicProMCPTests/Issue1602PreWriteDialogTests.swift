@@ -26,7 +26,7 @@ struct Issue1602PreWriteDialogTests {
         let handlers = await server.makeHandlers(dialogPresent: { true })
         let result = await handlers.callTool(CallTool.Parameters(
             name: "logic_mixer",
-            arguments: ["command": .string("set_volume"), "params": .object(["index": .int(0), "volume": .double(0.5)])]
+            arguments: ["command": .string("set_volume"), "params": .object(["index": .int(0), "level_db": .string("-20.0")])]
         ))
         let isError = try #require(result.isError)
         #expect(isError)

@@ -273,8 +273,8 @@ struct QualificationMutationRestoreRecord: Codable, Equatable, Sendable {
                   let observed = Self.track(after, index: 0),
                   let oldRef = old["track_ref"] as? String, !oldRef.isEmpty,
                   let observedRef = observed["track_ref"] as? String, oldRef == observedRef,
-                  let oldValue = old[field] as? Double,
-                  let observedValue = observed[field] as? Double else { return nil }
+                  let oldValue = QualificationTransport.RestorableValue(old[field]),
+                  let observedValue = QualificationTransport.RestorableValue(observed[field]) else { return nil }
             return oldValue == observedValue
         case .trackBoolean(let field):
             guard let row = Self.selectedRowIndex(before),
@@ -3145,9 +3145,33 @@ struct QualificationTransport: Sendable {
     /// #373 Phase B: the mutating operations whose recipe restores a VALUE rather than flipping a
     /// flag, and the `logic://tracks` field that independently reports each one.
     static let valueRestoreReadbackField: [OperationID: String] = [
-        .mixerSetVolume: "volume",
+        .mixerSetVolume: "level_db",
         .mixerSetPan: "pan",
     ]
+
+    /// A row's value as it is read and written back: a level as Logic writes it, or a number.
+    enum RestorableValue: Equatable, CustomStringConvertible {
+        case level(String), number(Double)
+
+        init?(_ json: Any?) {
+            if let text = json as? String { self = .level(text) } else if let number = json as? Double { self = .number(number) } else { return nil }
+        }
+        var parameter: Any {
+            switch self {
+            case .level(let text): text
+            case .number(let number): number
+            }
+        }
+        var description: String { "\(parameter)" }
+
+        /// Somewhere else, well clear of either end and on one of Logic's steps.
+        var elsewhere: RestorableValue {
+            switch self {
+            case .level(let text): .level(text == "-12.0" ? "-20.0" : "-12.0")
+            case .number(let number): .number(number > 0.5 ? max(0.1, number - 0.1) : min(0.9, number + 0.1))
+            }
+        }
+    }
 
     /// The row's `track_ref` comes back with its value, and its absence is a refusal rather than a
     /// fallback. The cycle addresses the track by that reference; an index is a position, and the
@@ -3158,7 +3182,7 @@ struct QualificationTransport: Sendable {
         trackIndex: Int,
         field: String,
         phase: String
-    ) throws -> (value: Double, raw: String, trackRef: String) {
+    ) throws -> (value: RestorableValue, raw: String, trackRef: String) {
         _ = try? invoke(
             session, id: id, tool: "logic_system", command: "refresh_cache",
             params: [:], phase: "\(phase).refresh")
@@ -3167,7 +3191,7 @@ struct QualificationTransport: Sendable {
         guard let object = try JSONSerialization.jsonObject(with: data) as? [String: Any],
               let rows = object["data"] as? [[String: Any]],
               trackIndex < rows.count,
-              let value = rows[trackIndex][field] as? Double else {
+              let value = RestorableValue(rows[trackIndex][field]) else {
             throw QualificationTransportError.protocolViolation(
                 "\(phase): logic://tracks did not report \(field) for track \(trackIndex)"
             )
@@ -3193,7 +3217,7 @@ struct QualificationTransport: Sendable {
         field: String,
         trackIndex: Int,
         targetRef: String,
-        value: Double,
+        value: RestorableValue,
         nextID: inout Int
     ) -> String {
         let callID = nextID
@@ -3202,7 +3226,7 @@ struct QualificationTransport: Sendable {
             let answer = try invoke(
                 session, id: callID,
                 tool: spec.tool.rawValue, command: spec.command,
-                params: ["target_ref": targetRef, field: value],
+                params: ["target_ref": targetRef, field: value.parameter],
                 phase: "phase_b.compensate", timeout: spec.deadline.seconds + 5)
             if Self.mutationSaysItFailed(answer.text) {
                 return "REFUSED, \(field) may still be moved: " + answer.text
@@ -3237,10 +3261,8 @@ struct QualificationTransport: Sendable {
     /// #373 Phase B for a continuous control: pre-state → move → readback → restore → readback.
     ///
     /// WHAT THIS DOES NOT ASSERT, and why. The observed value is NOT required to equal the
-    /// requested one. Measured 2026-09-14: asking for volume `0.8579` lands `0.8636`, and pan
-    /// `0.1079` lands `0.1654` — Logic exposes these faders in detents, and the operation reports
-    /// `verified: true` against its own observation. Demanding equality here would fail a control
-    /// that behaved correctly, which is a grader asserting something the surface never promised.
+    /// requested one: a pan request lands on the nearest of Logic's 128 steps. The operation's own
+    /// oracle holds it to that step.
     ///
     /// What IS asserted is the pair that actually carries the claim:
     ///
@@ -3263,9 +3285,7 @@ struct QualificationTransport: Sendable {
         let pre = try observedTrackValue(
             session, id: readStep(), trackIndex: trackIndex, field: readbackField,
             phase: "phase_b.pre_state")
-        // Move toward the middle of the range, so a control already at an extreme still has
-        // somewhere to go. 0.1 is far enough to clear any detent the measurements showed.
-        let target = pre.value > 0.5 ? max(0.1, pre.value - 0.1) : min(0.9, pre.value + 0.1)
+        let target = pre.value.elsewhere
 
         // Everything from here can leave the operator's mixer moved, INCLUDING a call that throws:
         // a timeout is a statement about the answer, not about the effect. So every exit between
@@ -3298,7 +3318,7 @@ struct QualificationTransport: Sendable {
             writeMayHaveLanded = true
             let mutation = try invoke(
                 session, id: step(), tool: spec.tool.rawValue, command: spec.command,
-                params: ["target_ref": pre.trackRef, readbackField: target],
+                params: ["target_ref": pre.trackRef, readbackField: target.parameter],
                 phase: "phase_b.mutation", timeout: spec.deadline.seconds + 5)
             guard !Self.mutationSaysItFailed(mutation.text) else {
                 // The refusal's own word for it. `write_attempted: false` is the fail-closed shape
@@ -3323,7 +3343,7 @@ struct QualificationTransport: Sendable {
             }
             let restore = try invoke(
                 session, id: step(), tool: spec.tool.rawValue, command: spec.command,
-                params: ["target_ref": pre.trackRef, readbackField: pre.value],
+                params: ["target_ref": pre.trackRef, readbackField: pre.value.parameter],
                 phase: "phase_b.restore", timeout: spec.deadline.seconds + 5)
             guard !Self.mutationSaysItFailed(restore.text) else {
                 throw failing("phase_b.restore: \(spec.id.rawValue) refused the restore: "

@@ -581,17 +581,6 @@ actor LogicProServer {
         // For production, we create a real CoreMIDI-backed transport in start()
         let mcuTransport = ProductionMCUTransport(portManager: portManager)
         let mcuAXReadback = MCUChannel.AXReadback(
-            readVolume: { track in
-                guard let fader = AXLogicProElements.findTrackHeaderVolumeFader(at: track) else { return nil }
-                return AXValueExtractors.extractLogicMixerFaderValue(fader)
-            },
-            readPan: { track in
-                // The public pan contract (what mixer.set_pan is asked for and what the
-                // qualification re-reads), not the centred -64...63 split, which reads +1 as 1/63.
-                guard let pan = AXLogicProElements.findTrackHeaderPanControl(at: track),
-                      let range = AXValueExtractors.extractSliderRange(pan) else { return nil }
-                return AXValueExtractors.headerPanContract(pan, range: range)
-            },
             readAutomationMode: { track in
                 guard let header = AXLogicProElements.findTrackHeader(at: track) else { return nil }
                 return AXValueExtractors.extractTrackAutomationModeIfReadable(
@@ -628,8 +617,7 @@ actor LogicProServer {
             },
             reconcileModal: AccessibilityChannel.automationModalReconciler(),
             // #1906 WP1: the header name the MCU LCD cell of the strip is compared with.
-            readTrackName: { track in AXLogicProElements.trackName(at: track) },
-            readStripFaders: { AXLogicProElements.stripFaders() }
+            readTrackName: { track in AXLogicProElements.trackName(at: track) }
         )
         // #1906 WP1: goto_position's MMC locates go out on the CoreMIDI output, where Logic listens
         // for MMC; the MCU port is its control-surface input.

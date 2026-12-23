@@ -107,7 +107,8 @@ struct TrackState: Sendable, Codable, Identifiable {
     var selectionReadback: Bool? = nil
     /// Fresh-request direct Hide checkbox read only; never imported from Codable/MCU.
     var hideButtonReadback: Bool? = nil
-    var volume: Double = 0.0   // dB, 0 = unity
+    /// What Logic writes on the fader, without `dB`: `-6.0`, `0.7`, `-∞`. Nil when it was not read.
+    var levelDB: String? = nil
     var pan: Double = 0.0      // -1.0 (L) to 1.0 (R)
     var automationMode: AutomationMode = .off
     /// Never populated. Logic exposes no colour observable to read it from: measured 2026-09-09
@@ -145,7 +146,8 @@ struct TrackState: Sendable, Codable, Identifiable {
 
     enum CodingKeys: String, CodingKey {
         case id, name, type, isMuted, isSoloed, isArmed, isInputMonitoring, isSelected
-        case volume, pan, automationMode, color, placeholder
+        case levelDB = "level_db"
+        case pan, automationMode, color, placeholder
         case isStackHeader = "is_stack_header"
         case stackCollapsed = "stack_collapsed"
     }
@@ -163,7 +165,7 @@ extension TrackState {
         isArmed = try container.decodeIfPresent(Bool.self, forKey: .isArmed)
         isInputMonitoring = try container.decodeIfPresent(Bool.self, forKey: .isInputMonitoring)
         isSelected = try container.decode(Bool.self, forKey: .isSelected)
-        volume = try container.decode(Double.self, forKey: .volume)
+        levelDB = try container.decodeIfPresent(String.self, forKey: .levelDB)
         pan = try container.decode(Double.self, forKey: .pan)
         automationMode = try container.decode(AutomationMode.self, forKey: .automationMode)
         color = try container.decodeIfPresent(String.self, forKey: .color)
@@ -193,7 +195,8 @@ struct ChannelStripState: Sendable, Codable {
     var name: String?
     /// An attempted name read was unidentified, ambiguous, or failed; nil with no name is not read.
     var nameReadError: String?
-    var volume: Double = 0.0
+    /// As `TrackState.levelDB`.
+    var levelDB: String? = nil
     var pan: Double = 0.0
     /// Typed extraction results, never the legacy zero fallback. Retained only in process;
     /// decoded or unread scalar values cannot protect an approved routing footprint.
@@ -246,7 +249,8 @@ struct ChannelStripState: Sendable, Codable {
     var pluginsFullyObserved: Bool? = nil
 
     enum CodingKeys: String, CodingKey {
-        case trackIndex, name, volume, pan, sends, input, output, eqEnabled, plugins
+        case trackIndex, name, pan, sends, input, output, eqEnabled, plugins
+        case levelDB = "level_db"
         case nameReadError = "name_read_error"
         case sendSlots = "send_slots"
         case inputObservation = "input_observation"

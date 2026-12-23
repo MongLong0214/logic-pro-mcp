@@ -12,30 +12,6 @@ private actor FakeSendSurface: OSCSurfaceLink {
     var sendNames: [[String]]
     var sendNorm: [[Double]]
     private let sendCount: [Int]
-    /// Logic 13's Mixer shows an empty send slot before the occupied ones (live 2026-12-22).
-    var mixerLeadsWithEmptySlot = false
-    /// The Mixer keeps showing this: the surface's send belongs to something else.
-    private var mixerHeld: [SendSlotObservation]?
-    func detachMixer(of name: String) { mixerHeld = mixerSends(of: name) }
-    /// Sends of a track the surface does not report.
-    private var unreported: Set<Int> = []
-    func hideFromSurface(send: Int) { unreported.insert(send) }
-    func leadWithEmptySlot() { mixerLeadsWithEmptySlot = true }
-    func setNorm(track: Int, send: Int, _ norm: Double) { sendNorm[track][send] = norm }
-
-    /// The strip's send slots as the Mixer shows them.
-    func mixerSends(of name: String) -> [SendSlotObservation]? {
-        if let mixerHeld { return mixerHeld }
-        guard let track = tracks.firstIndex(of: name) else { return nil }
-        let empty = mixerLeadsWithEmptySlot ? 1 : 0
-        let occupied = (0..<sendCount[track]).map { send in
-            SendSlotObservation(ordinal: send + empty, state: .occupiedUnknownDestination, levelRaw: nil,
-                                levelDescription: sendNorm[track][send] <= 0 ? "-∞" : Self.db(sendNorm[track][send]))
-        }
-        return (0..<empty).map { SendSlotObservation(ordinal: $0, state: .observedEmpty) } + occupied
-            + (occupied.count + empty..<8).map { SendSlotObservation(ordinal: $0, state: .observedEmpty) }
-    }
-    var displayFrozen = false
     var sent: [String] = []
     private var lastSent: [String: [OSCArgument]] = [:]
     private var cache: [String: OSCEcho] = [:]
@@ -63,11 +39,8 @@ private actor FakeSendSurface: OSCSurfaceLink {
         norm <= 0 ? "-oo dB" : String(format: "%.1f", ((-60 + 66 * norm) * 10).rounded() / 10)
     }
 
-    func freezeDisplay() { displayFrozen = true }
     func headerNames() -> [Int: String] { Dictionary(uniqueKeysWithValues: tracks.enumerated().map { ($0, $1) }) }
     func selectedTrack() -> Int { selected }
-    func norm(track: Int, send: Int) -> Double { sendNorm[track][send] }
-    func levelWrites() -> [String] { sent.filter { $0.hasPrefix("/3/sendlevel") } }
     func emitTransport(playing: Bool, bar: String) {
         emit("/1/play", [.float(playing ? 1 : 0)])
         emit("/1/bar", [.string(bar)])
@@ -92,7 +65,7 @@ private actor FakeSendSurface: OSCSurfaceLink {
         for n in 0..<8 {
             emit("/3/sendname\(n + 1)", [.string(sendNames[selected][n])])
             emit("/3/sendlevel\(n + 1)", [.float(Float(sendNorm[selected][n]))])
-            if !displayFrozen { emit("/3/sendval\(n + 1)", [.string(n < sendCount[selected] && !unreported.contains(n) ? Self.db(sendNorm[selected][n]) : "")]) }
+            emit("/3/sendval\(n + 1)", [.string(n < sendCount[selected] ? Self.db(sendNorm[selected][n]) : "")])
         }
     }
 
@@ -145,15 +118,14 @@ private final class ConnectGate: @unchecked Sendable {
 
 private let projectPath = "/tmp/issue1906-wp3.logicx"
 
-private func makeChannel(_ fake: FakeSendSurface, strip: (name: String, inserts: [Int: String])? = nil,
+private func makeChannel(_ fake: FakeSendSurface,
                          project: String? = projectPath,
                          logic: (count: Int, version: String?) = (1, "13.0"),
                          gate: ConnectGate? = nil) -> OSCChannel {
     OSCChannel(link: fake, host: OSCChannel.Host(
         enabled: { true },
         trackNames: { await fake.headerNames() },
-        boundStrip: { strip },
-        boundSends: { if let strip { await fake.mixerSends(of: strip.name) } else { nil } },
+        boundStrip: { nil },
         frontDocumentPath: { project },
         enable: {},
         pageSettleMs: 0,
@@ -167,13 +139,7 @@ private func envelope(_ result: ChannelResult) -> [String: Any] {
     (try? JSONSerialization.jsonObject(with: Data(result.message.utf8))) as? [String: Any] ?? [:]
 }
 
-private func sendParams(ordinal: Int, level: String, expected: String? = nil) -> [String: String] {
-    var params = ["ordinal": String(ordinal), "level_db": level]
-    params["expected_current"] = expected
-    return params
-}
-
-@Suite("#1906 Phase 2 — OSC inventory, sends, echo cache, surface install")
+@Suite("#1906 Phase 2 — OSC inventory, echo cache, surface install")
 struct Issue1906OSCInventorySendTests {
 
     // MARK: inventory
@@ -237,163 +203,15 @@ struct Issue1906OSCInventorySendTests {
     @Test("Logic not running, two Logic processes, or a Logic that is not 13.x: refused before anything is sent",
           arguments: [(0, nil as String?), (2, nil), (1, "12.3.1"), (1, nil)])
     func versionAndInstanceGate(_ count: Int, _ version: String?) async throws {
-        for (operation, params) in [("plugin.get_inventory", ["track": "0"]),
-                                    ("mixer.set_send_level_verified", sendParams(ordinal: 0, level: "-6"))] {
-            let fake = FakeSendSurface(tracks: ["Bass"], selected: 0, inserts: [["Compressor"]], sends: [["Bus 1"]])
-            let result = await makeChannel(fake, strip: ("Bass", [:]), logic: (count, version))
-                .execute(operation: operation, params: params)
-            let json = envelope(result)
-            #expect(json["state"] as? String == "C", "\(operation) \(count) \(version ?? "nil")")
-            #expect(json["error"] as? String == "surface_not_applicable")
-            let flag5 = try #require(json["write_attempted"] as? Bool)
-            #expect(!flag5)
-            #expect(await fake.sent.isEmpty, "\(operation): nothing may be sent")
-        }
-    }
-
-    // MARK: send level
-
-    @Test("a send level is driven until Logic's display reads it, and reported from that echo")
-    func sendLevelReachesEchoedValue() async throws {
-        let fake = FakeSendSurface(tracks: ["Drums", "Bass"], selected: 0, inserts: [[], []],
-                                   sends: [["Bus 1"], ["Bus 2", "Bus 3"]])
-        await fake.setNorm(track: 1, send: 0, 0.4)
-        let result = await makeChannel(fake, strip: ("Bass", [:]))
-            .execute(operation: "mixer.set_send_level_verified", params: sendParams(ordinal: 1, level: "-6"))
+        let fake = FakeSendSurface(tracks: ["Bass"], selected: 0, inserts: [["Compressor"]])
+        let result = await makeChannel(fake, logic: (count, version))
+            .execute(operation: "plugin.get_inventory", params: ["track": "0"])
         let json = envelope(result)
-        #expect(result.isSuccess, "\(result.message)")
-        #expect(json["state"] as? String == "A")
-        #expect(json["observed_display"] as? String == "-6.0")
-        #expect(json["verify_source"] as? String == "osc_echo")
-        let identity = try #require(json["target_identity"] as? [String: Any])
-        #expect(identity["send_name"] as? String == "Bus 3")
-        #expect(FakeSendSurface.db(await fake.norm(track: 1, send: 1)) == "-6.0")
-        #expect(await fake.norm(track: 1, send: 0) == 0.4, "another send was touched")
-    }
-
-    @Test("-∞ is one write of the control's bottom, proved by the display")
-    func sendLevelSilence() async {
-        let fake = FakeSendSurface(tracks: ["Bass"], selected: 0, inserts: [[]], sends: [["Bus 1"]])
-        let result = await makeChannel(fake, strip: ("Bass", [:]))
-            .execute(operation: "mixer.set_send_level_verified", params: sendParams(ordinal: 0, level: "-∞"))
-        #expect(result.isSuccess, "\(result.message)")
-        #expect(envelope(result)["observed_display"] as? String == "-oo dB")
-        #expect(await fake.norm(track: 0, send: 0) == 0)
-    }
-
-    @Test("a nameless send behind an empty Mixer slot, at -oo dB, is found and set")
-    func sendToStereoOutput() async throws {
-        let fake = FakeSendSurface(tracks: ["Audio 1", "Audio 2"], selected: 1, inserts: [[], []], sends: [[""], []], sendNorm: 0)
-        await fake.leadWithEmptySlot()
-        let result = await makeChannel(fake, strip: ("Audio 1", [:]))
-            .execute(operation: "mixer.set_send_level_verified", params: sendParams(ordinal: 1, level: "-6", expected: "-∞"))
-        #expect(result.isSuccess, "\(result.message)")
-        let json = envelope(result)
-        #expect(json["observed_display"] as? String == "-6.0")
-        let identity = try #require(json["target_identity"] as? [String: Any])
-        #expect(identity["send_ordinal"] as? Int == 1)
-        #expect(identity["surface_send"] as? Int == 1)
-        #expect(FakeSendSurface.db(await fake.norm(track: 0, send: 0)) == "-6.0")
-    }
-
-    @Test("a send is matched by the level both sides show, and refused when that does not single one out")
-    func surfaceSendIsMatchedByLevel() {
-        func slot(_ ordinal: Int, _ level: String?) -> SendSlotObservation {
-            SendSlotObservation(ordinal: ordinal, state: level == nil ? .observedEmpty : .occupiedUnknownDestination,
-                                levelRaw: nil, levelDescription: level)
-        }
-        let slots = [slot(0, nil), slot(1, "-∞"), slot(2, "-6.0")]
-        #expect(OSCDisplayValue.number("-oo dB") == -.infinity)
-        #expect(OSCChannel.surfaceSend(of: slots[1], among: slots, shown: [1: -.infinity, 2: -6]) == 1)
-        #expect(OSCChannel.surfaceSend(of: slots[1], among: slots, shown: [1: -6, 2: -.infinity]) == 2, "no order is assumed")
-        #expect(OSCChannel.surfaceSend(of: slots[2], among: slots, shown: [1: -6, 2: -6]) == nil, "two at one level")
-        #expect(OSCChannel.surfaceSend(of: slots[2], among: slots, shown: [1: -6]) == nil, "the counts differ")
-        #expect(OSCChannel.surfaceSend(of: slots[2], among: slots, shown: [1: -7, 2: -8]) == nil)
-    }
-
-    @Test("the wanted send is not on the surface and another one shows its level: nothing is written")
-    func unreportedSendIsNotReplacedByAnother() async throws {
-        let fake = FakeSendSurface(tracks: ["Bass"], selected: 0, inserts: [[]], sends: [["Bus 1", "Bus 2"]])
-        await fake.hideFromSurface(send: 1)
-        let result = await makeChannel(fake, strip: ("Bass", [:]))
-            .execute(operation: "mixer.set_send_level_verified", params: sendParams(ordinal: 1, level: "-6"))
-        #expect(envelope(result)["error"] as? String == "surface_not_applicable", "\(result.message)")
-        let wrote = try #require(envelope(result)["write_attempted"] as? Bool)
-        #expect(!wrote)
-        #expect(await fake.levelWrites().isEmpty)
-        #expect(await fake.norm(track: 0, send: 0) == 0.5)
-    }
-
-    @Test("a write the Mixer does not show on the addressed send is put back and never State A", arguments: ["-6", "-∞"])
-    func writeOnAnotherSendIsUndone(_ level: String) async throws {
-        let fake = FakeSendSurface(tracks: ["Bass"], selected: 0, inserts: [[]], sends: [["Bus 1", "Bus 2"]])
-        await fake.setNorm(track: 0, send: 0, 0.4)
-        await fake.detachMixer(of: "Bass")
-        let result = await makeChannel(fake, strip: ("Bass", [:]))
-            .execute(operation: "mixer.set_send_level_verified", params: sendParams(ordinal: 1, level: level))
-        let json = envelope(result)
-        #expect(!result.isSuccess, "\(result.message)")
-        #expect(json["error"] as? String == "readback_mismatch")
-        #expect((json["hint"] as? String ?? "").hasPrefix("wrong send slot"))
-        let restored = try #require(json["restored"] as? Bool)
-        #expect(restored)
-        #expect(await fake.norm(track: 0, send: 0) == 0.4)
-        #expect(await fake.norm(track: 0, send: 1) == 0.5)
-    }
-
-    @Test("two sends at one level cannot be told apart: refused before any write")
-    func equalSendsAreRefused() async {
-        let fake = FakeSendSurface(tracks: ["Bass"], selected: 0, inserts: [[]], sends: [["Bus 1", "Bus 2"]])
-        let result = await makeChannel(fake, strip: ("Bass", [:]))
-            .execute(operation: "mixer.set_send_level_verified", params: sendParams(ordinal: 1, level: "-6"))
-        #expect(envelope(result)["error"] as? String == "surface_not_applicable")
-        #expect(await fake.levelWrites().isEmpty)
-    }
-
-    @Test("an expected level that is not the current one is a stale snapshot, and nothing is written")
-    func sendLevelStaleExpectation() async {
-        let fake = FakeSendSurface(tracks: ["Bass"], selected: 0, inserts: [[]], sends: [["Bus 1"]])
-        let result = await makeChannel(fake, strip: ("Bass", [:]))
-            .execute(operation: "mixer.set_send_level_verified", params: sendParams(ordinal: 0, level: "-6", expected: "-95"))
-        #expect(envelope(result)["error"] as? String == "stale_snapshot")
-        #expect(await fake.levelWrites().isEmpty)
-    }
-
-    @Test("an empty send slot is refused before any write")
-    func sendLevelEmptySlot() async {
-        let fake = FakeSendSurface(tracks: ["Bass"], selected: 0, inserts: [[]], sends: [["Bus 1"]])
-        let result = await makeChannel(fake, strip: ("Bass", [:]))
-            .execute(operation: "mixer.set_send_level_verified", params: sendParams(ordinal: 3, level: "-6"))
-        #expect(envelope(result)["error"] as? String == "surface_not_applicable")
-        #expect(await fake.levelWrites().isEmpty)
-    }
-
-    @Test("a display that never follows the write is a readback failure, never State A")
-    func sendLevelReadbackMismatch() async throws {
-        // Two tracks: re-proving an already selected track steps away and back.
-        let fake = FakeSendSurface(tracks: ["Bass", "Keys"], selected: 0, inserts: [[], []], sends: [["Bus 1"], []])
-        let channel = makeChannel(fake, strip: ("Bass", [:]))
-        // Logic reports the page once, then its display stops following the control.
-        _ = await channel.execute(operation: "plugin.get_inventory", params: ["track": "0"])
-        await fake.freezeDisplay()
-        let result = await channel.execute(operation: "mixer.set_send_level_verified", params: sendParams(ordinal: 0, level: "-6"))
-        let json = envelope(result)
-        #expect(!result.isSuccess)
-        #expect(json["state"] as? String == "C")
-        #expect(json["error"] as? String == "readback_mismatch")
-        let flag6 = try #require(json["write_attempted"] as? Bool)
-        #expect(flag6)
-    }
-
-    @Test("send levels parse dB numbers and -∞; anything else is not a level")
-    func sendLevelParsing() {
-        #expect(OSCChannel.sendLevel("-6") == -6)
-        #expect(OSCChannel.sendLevel("-6.0 dB") == -6)
-        #expect(OSCChannel.sendLevel("-∞") == -.infinity)
-        #expect(OSCChannel.sendLevel("-inf") == -.infinity)
-        #expect(OSCChannel.sendLevel("loud") == nil)
-        #expect(OSCChannel.sameLevel(-6, -6.04))
-        #expect(!OSCChannel.sameLevel(-6, -.infinity))
+        #expect(json["state"] as? String == "C", "\(count) \(version ?? "nil")")
+        #expect(json["error"] as? String == "surface_not_applicable")
+        let flag5 = try #require(json["write_attempted"] as? Bool)
+        #expect(!flag5)
+        #expect(await fake.sent.isEmpty, "nothing may be sent")
     }
 
     // MARK: echo cache

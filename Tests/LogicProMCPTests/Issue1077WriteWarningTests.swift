@@ -370,8 +370,6 @@ private func setAutomation(
         transport: surface,
         cache: StateCache(),
         axReadback: MCUChannel.AXReadback(
-            readVolume: { _ in nil },
-            readPan: { _ in nil },
             readAutomationMode: { track in await surface.mode(at: track) },
             readSelectedTrack: { await surface.selectedTrackIndex() },
             reconcileModal: watchesModal

@@ -2073,57 +2073,39 @@ enum SemanticOracleTable {
 
     // mixer
 
-    // AccessibilityChannel+Mixer `defaultSetMixerValue` (target .volume) →
-    // encodeStateA(baseExtras). WHY NOT fieldsEqual(requested, observed): this
-    // fader is driven by AXIncrement/AXDecrement in ~10-raw-unit DETENTS, so the
-    // handler converges to the NEAREST representable detent — `observed` is
-    // deliberately ≠ `requested` in general. The write-LANDED proof is the
-    // handler's OWN State-A gate, `abs(observedRaw − targetRaw) <= 6.0`
-    // (AccessibilityChannel+Mixer.swift line 174), pinned as `.numericNear` on the
-    // raw AX values it emits: `observed_raw` is the achieved slider position and
-    // `target_raw` the REQUESTED value mapped to raw — DIFFERENT sources, so this
-    // is a genuine request↔readback bound, not a same-source echo. (The prior
-    // `fieldsEqual(observed, observed_after)` was a tautology — both keys are the
-    // same post-write read-back.) Plus the hardcoded write/verify method echoes;
-    // requested is domain-pinned; observed is shape-typed only.
+    // AccessibilityChannel+Mixer `moveSlider` → encodeStateA(extras). `requested` is the request in the one
+    // spelling of levels, `level_db` what Logic writes on that fader afterwards: different sources, and
+    // State A only when they are the same.
     static let mixerSetVolume = SafeMutationOracle.oracle(
         .mixerSetVolume,
         semantics: [
             .valueEquals(key: "operation", expected: .string("mixer.set_volume")),
             .valueEquals(key: "control", expected: .string("volume")),
             .valueEquals(key: "verify_source", expected: .string("ax_slider")),
-            .valueEquals(key: "write_method", expected: .string("ax_increment_decrement")),
-            .numericNear(keyA: "observed_raw", keyB: "target_raw", within: .absolute(6.0)),
-            .numericRange(key: "requested", min: 0, max: 1),
-            .typedField(key: "observed", type: .number),
+            .fieldsEqual(keyA: "requested", keyB: "level_db"),
         ]
     )
 
-    // AccessibilityChannel+Mixer `defaultSetMixerValue` (target .pan) — same
-    // detent-quantized AX-slider path as set_volume (the `<= 6.0` raw convergence
-    // gate is shared code); `control` is "pan" and requested is the centered −1..1.
+    // The same function for a pan knob: `observed_raw` is where it stands, `target_raw` the step nearest
+    // to the request, and `observed` is at most half a step (1/126) from `requested`.
     static let mixerSetPan = SafeMutationOracle.oracle(
         .mixerSetPan,
         semantics: [
             .valueEquals(key: "operation", expected: .string("mixer.set_pan")),
             .valueEquals(key: "control", expected: .string("pan")),
             .valueEquals(key: "verify_source", expected: .string("ax_slider")),
-            .valueEquals(key: "write_method", expected: .string("ax_increment_decrement")),
-            .numericNear(keyA: "observed_raw", keyB: "target_raw", within: .absolute(6.0)),
+            .fieldsEqual(keyA: "observed_raw", keyB: "target_raw"),
+            .numericNear(keyA: "observed", keyB: "requested", within: .absolute(0.008)),
             .numericRange(key: "requested", min: -1, max: 1),
-            .typedField(key: "observed", type: .number),
         ]
     )
 
-    // MCUChannel `executeSetMasterVolume` → encodeStateA(extras): the Master strip's own fader stands on
-    // the requested step of Logic's 0...233 grid, whose widest step is 0.008 of the contract (0.2 over 25 steps).
     static let mixerSetMasterVolume = SafeMutationOracle.oracle(
         .mixerSetMasterVolume,
         semantics: [
             .valueEquals(key: "operation", expected: .string("mixer.set_master_volume")),
-            .valueEquals(key: "readback_source", expected: .string("ax_strip_fader")),
-            .numericNear(keyA: "observed", keyB: "requested", within: .absolute(0.008)),
-            .numericRange(key: "requested", min: 0, max: 1),
+            .valueEquals(key: "verify_source", expected: .string("ax_slider")),
+            .fieldsEqual(keyA: "requested", keyB: "level_db"),
         ]
     )
 

@@ -104,13 +104,13 @@ if not ok_pre:
 # line between the Tracks area and the Mixer moved 6 points once, 2.5 s in, in both runs of 2026-12-22,
 # whichever route refused the request. That belongs to connecting, not to the refusal under test, so the
 # same refused call is made once before the first capture.
-d.tool("logic_mixer", "set_volume", {"index": str(OUT_OF_RANGE), "value": "0.5"})
+d.tool("logic_mixer", "set_volume", {"index": str(OUT_OF_RANGE), "level_db": "-6.0"})
 
 rec = ev.record_screen(seconds=60)
 shot = ev.shot("rail-with-rows", settle_region=RAIL)
 
 # ---- the operation under test ----
-body = d.tool("logic_mixer", "set_volume", {"index": str(OUT_OF_RANGE), "value": "0.5"})
+body = d.tool("logic_mixer", "set_volume", {"index": str(OUT_OF_RANGE), "level_db": "-6.0"})
 ev.note("response", {"body": body})
 
 lookup = body.get("control_lookup") if isinstance(body, dict) else None

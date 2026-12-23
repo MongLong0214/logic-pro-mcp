@@ -800,7 +800,7 @@ struct TargetRefResolutionTests {
             let (router, channels) = await makeRouter()
             let result = await MixerDispatcher.handle(
                 command: "set_volume",
-                params: ["target_ref": .string(reference.rawValue), "value": .double(0.5)],
+                params: ["target_ref": .string(reference.rawValue), "level_db": .string("-20.0")],
                 router: router,
                 cache: cache,
                 targetRegistry: registry,
@@ -809,7 +809,7 @@ struct TargetRefResolutionTests {
             let v1 = try #require(result.isError)
             #expect(!v1)
             #expect(echoedTargetRef(result) == reference.rawValue)
-            #expect(await opParams(channels, "mixer.set_volume") == ["index": "2", "volume": "0.5"])
+            #expect(await opParams(channels, "mixer.set_volume") == ["index": "2", "level_db": "-20.0"])
         }
     }
 
@@ -819,13 +819,13 @@ struct TargetRefResolutionTests {
             let (registry, cache, reference) = await boundTrack(index: 2)
             let (router, channels) = await makeRouter()
             let before = await cache.getTracks().map {
-                "\($0.id)|\($0.name)|\($0.volume)|\($0.isSelected)"
+                "\($0.id)|\($0.name)|\($0.levelDB ?? "")|\($0.isSelected)"
             }
             let result = await MixerDispatcher.handle(
                 command: "set_volume",
                 params: [
                     "track": .int(1),
-                    "value": .double(0.3),
+                    "level_db": .string("-28.0"),
                     "target_ref": .string(reference.rawValue),
                 ],
                 router: router,
@@ -841,7 +841,7 @@ struct TargetRefResolutionTests {
             #expect(echoedTargetRef(result) == reference.rawValue)
             #expect(await allOps(channels).isEmpty, "neither conflicting track may be written")
             let after = await cache.getTracks().map {
-                "\($0.id)|\($0.name)|\($0.volume)|\($0.isSelected)"
+                "\($0.id)|\($0.name)|\($0.levelDB ?? "")|\($0.isSelected)"
             }
             #expect(after == before, "target track and neighbouring track must remain unchanged")
         }
@@ -875,7 +875,7 @@ struct TargetRefResolutionTests {
             let (router, channels) = await makeRouter()
             let result = await MixerDispatcher.handle(
                 command: "set_volume",
-                params: ["target_ref": .string(reference.rawValue), "value": .double(0.5)],
+                params: ["target_ref": .string(reference.rawValue), "level_db": .string("-20.0")],
                 router: router,
                 cache: cache,
                 targetRegistry: registry,
@@ -1219,7 +1219,7 @@ struct TargetRefResolutionTests {
             let (router, channels) = await makeRouter()
             let result = await MixerDispatcher.handle(
                 command: "set_volume",
-                params: ["target_ref": .string(reference.rawValue), "value": .double(0.5)],
+                params: ["target_ref": .string(reference.rawValue), "level_db": .string("-20.0")],
                 router: router,
                 cache: cache,
                 targetRegistry: registry,
@@ -1288,7 +1288,7 @@ struct TargetRefResolutionTests {
             let (router, channels) = await makeRouter()
             let result = await MixerDispatcher.handle(
                 command: "set_volume",
-                params: ["target_ref": .string(reference.rawValue), "value": .double(0.5)],
+                params: ["target_ref": .string(reference.rawValue), "level_db": .string("-20.0")],
                 router: router,
                 cache: cache,
                 targetRegistry: registry,
@@ -1299,7 +1299,7 @@ struct TargetRefResolutionTests {
             let v1 = try #require(result.isError)
             #expect(!v1)
             #expect(echoedTargetRef(result) == reference.rawValue)
-            #expect(await opParams(channels, "mixer.set_volume") == ["index": "2", "volume": "0.5"])
+            #expect(await opParams(channels, "mixer.set_volume") == ["index": "2", "level_db": "-20.0"])
         }
     }
 
@@ -1335,7 +1335,7 @@ struct TargetRefResolutionTests {
             let (router, channels) = await makeRouter()
             let result = await MixerDispatcher.handle(
                 command: "set_volume",
-                params: ["target_ref": .string(reference.rawValue), "value": .double(0.5)],
+                params: ["target_ref": .string(reference.rawValue), "level_db": .string("-20.0")],
                 router: router,
                 cache: cache,
                 targetRegistry: registry,

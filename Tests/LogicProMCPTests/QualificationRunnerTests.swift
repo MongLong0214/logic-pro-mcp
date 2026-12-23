@@ -1093,7 +1093,7 @@ struct QualificationRunnerTests {
         #expect(writes.allSatisfy { $0["target_ref"] as? String == "held-track" })
         #expect(writes.allSatisfy { $0["index"] == nil })
         let field = try #require(QualificationTransport.valueRestoreReadbackField[operation])
-        #expect(writes.last?[field] as? Double == 0.4)
+        #expect(writes.last?[field].map { "\($0)" } == "0.4")
         #expect(try scalarValue(in: fixture) == 0.4)
     }
 
@@ -1119,7 +1119,7 @@ struct QualificationRunnerTests {
         #expect(writes.allSatisfy { $0["target_ref"] as? String == "held-track" })
         #expect(writes.allSatisfy { $0["index"] == nil })
         let field = try #require(QualificationTransport.valueRestoreReadbackField[operation])
-        #expect(writes.last?[field] as? Double == 0.4)
+        #expect(writes.last?[field].map { "\($0)" } == "0.4")
         #expect(result.wireFrames.contains {
             $0.direction == .request && $0.operationID == "phase_b.compensate_readback"
         })
@@ -1140,7 +1140,7 @@ struct QualificationRunnerTests {
         let writes = try scalarWriteArguments(in: result)
         #expect(writes.count == 2)
         #expect(writes.allSatisfy { $0["target_ref"] as? String == "held-track" && $0["index"] == nil })
-        #expect(writes.last?["volume"] as? Double == 0.4)
+        #expect(writes.last?["level_db"] as? String == "0.4")
         #expect(try scalarValue(in: fixture) == 0.4)
     }
 
@@ -7901,11 +7901,11 @@ struct QualificationRunnerTests {
                                     continue ;;
                                   wrong_target_after)
                                     touch value-fault-consumed
-                                    printf '{"jsonrpc":"2.0","id":%s,"result":{"contents":[{"uri":"logic://tracks","text":"{\\"source\\":\\"ax_live\\",\\"cache_age_sec\\":0,\\"readable\\":true,\\"ax_occluded\\":false,\\"data\\":[{\\"name\\":\\"Before\\",\\"track_ref\\":\\"foreign-track\\",\\"volume\\":%s,\\"pan\\":%s}]}"}]}}\n' "$id" "$scalar_value" "$scalar_value"
+                                    printf '{"jsonrpc":"2.0","id":%s,"result":{"contents":[{"uri":"logic://tracks","text":"{\\"source\\":\\"ax_live\\",\\"cache_age_sec\\":0,\\"readable\\":true,\\"ax_occluded\\":false,\\"data\\":[{\\"name\\":\\"Before\\",\\"track_ref\\":\\"foreign-track\\",\\"level_db\\":\\"%s\\",\\"pan\\":%s}]}"}]}}\n' "$id" "$scalar_value" "$scalar_value"
                                     continue ;;
                                 esac
                             fi
-                            printf '{"jsonrpc":"2.0","id":%s,"result":{"contents":[{"uri":"logic://tracks","text":"{\\"source\\":\\"ax_live\\",\\"cache_age_sec\\":0,\\"readable\\":true,\\"ax_occluded\\":false,\\"data\\":[{\\"name\\":\\"Before\\",\\"track_ref\\":\\"held-track\\",\\"volume\\":%s,\\"pan\\":%s}]}"}]}}\n' "$id" "$scalar_value" "$scalar_value"
+                            printf '{"jsonrpc":"2.0","id":%s,"result":{"contents":[{"uri":"logic://tracks","text":"{\\"source\\":\\"ax_live\\",\\"cache_age_sec\\":0,\\"readable\\":true,\\"ax_occluded\\":false,\\"data\\":[{\\"name\\":\\"Before\\",\\"track_ref\\":\\"held-track\\",\\"level_db\\":\\"%s\\",\\"pan\\":%s}]}"}]}}\n' "$id" "$scalar_value" "$scalar_value"
                             continue
                         fi
                         if [ "$fault_pending" = true ]; then

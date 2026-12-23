@@ -593,7 +593,7 @@ struct TrackDispatcher: OperationTraceDispatching {
                         isArmed: track.isArmed,
                         isInputMonitoring: track.isInputMonitoring,
                         isSelected: track.isSelected,
-                        volume: track.volume,
+                        levelDB: track.levelDB,
                         pan: track.pan,
                         automationMode: track.automationMode,
                         color: track.color,

@@ -281,9 +281,10 @@ struct Issue965StripHelpSampleTests {
         for (slider, name, value) in [(volume, "Volume", 0.75), (pan, "Pan", 0.25)] {
             builder.setRole(slider, kAXSliderRole as String)
             builder.setAttribute(slider, readingScalarHelp ? kAXHelpAttribute as String : kAXDescriptionAttribute as String, name)
-            builder.setAttribute(slider, kAXMinValueAttribute as String, 0.0)
+            builder.setAttribute(slider, kAXMinValueAttribute as String, name == "Volume" ? 0.0 : -1.0)
             builder.setAttribute(slider, kAXMaxValueAttribute as String, 1.0)
             builder.setAttribute(slider, kAXValueAttribute as String, value)
+            builder.setAttribute(slider, kAXValueDescriptionAttribute as String, name == "Volume" ? "-6.0 dB" : "0")
             builder.setChildren(slider, [])
         }
         builder.setChildren(strip, [volume, pan])
@@ -294,7 +295,7 @@ struct Issue965StripHelpSampleTests {
         }, setAttributeHandler: nil, performActionHandler: nil)
         let states = try #require(AccessibilityChannel.readChannelStrips(from: [strip], runtime: runtime,
             window: window, mixer: mixer, readingScalarHelp: readingScalarHelp, stoppingWhen: { false }))
-        #expect(states.first?.volume == 0.75)
+        #expect(states.first?.levelDB == "-6.0")
         #expect(states.first?.pan == 0.25)
         #expect(reads.counts.isEmpty == !readingScalarHelp)
         #expect(builder.setCalls.isEmpty && builder.actionCalls.isEmpty)

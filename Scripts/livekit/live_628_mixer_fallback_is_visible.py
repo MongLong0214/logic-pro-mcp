@@ -139,17 +139,17 @@ ev.note("628/mixer-resource", {"rows": len(rows),
                                "data_source": body.get("data_source"),
                                "first": rows[0] if rows else None})
 
-# A row alone is too weak. `findVolumeFader` returning nil yields `volume: 0.0` via `?? 0.0`, and
+# A row alone is too weak. A strip whose fader was not found has no `level_db`, and
 # a strip with NO sliders logs nothing at all (`AXLogicProElements+Mixer.swift:323`) -- so "rows > 0"
-# is satisfied by exactly the state that would make the absence assertions vacuous. A non-default
-# volume means the locator returned an element AND the extractor read it.
-located = [r for r in rows if isinstance(r.get("volume"), (int, float)) and r["volume"] > 0.0]
+# is satisfied by exactly the state that would make the absence assertions vacuous. A level means the
+# locator returned an element AND the extractor read it.
+located = [r for r in rows if r.get("level_db")]
 ev.check("628/the-locator-found-a-described-slider", len(located) > 0,
-         "at least one strip reports a non-default volume, so `findVolumeFader` returned a real "
+         "at least one strip reports a level, so `findVolumeFader` returned a real "
          "slider rather than nil -- a strip with no sliders logs nothing and would satisfy the "
          "absence checks below without the locator ever having had anything to choose between",
          f"rows={len(rows)} with_located_fader={len(located)} "
-         f"volumes={[r.get('volume') for r in rows][:5]}", None)
+         f"levels={[r.get('level_db') for r in rows][:5]}", None)
 
 # THE CONTROL. Absence of a line in an empty file is not evidence of anything, so the run proves the
 # stream carries before it reads anything into the silence.
@@ -192,7 +192,7 @@ tracks_body = d.resource("logic://tracks") or {}
 # key returns [] and reads as "no tracks", which is how this precondition first failed.
 track_rows = tracks_body.get("data") if isinstance(tracks_body.get("data"), list) else []
 target_ref = (track_rows[0] or {}).get("track_ref") if track_rows else None
-original_volume = (rows[0] or {}).get("volume") if rows else None
+original_volume = (rows[0] or {}).get("level_db") if rows else None
 
 ev.check("628/precondition-a-track-is-addressable-by-reference",
          bool(target_ref) and original_volume is not None,
@@ -207,11 +207,9 @@ restored_write = None
 log_mark = len(d.server_log())
 if band is not None and target_ref and original_volume is not None:
     before = ev.shot("628/before-the-write", settle_region=band, window_title=arrange_title)
-    # Far enough from the current value that a detented fader must visibly move: the fader snaps in
-    # raw steps of 10, about 0.053 normalized, so a smaller delta could round to a no-op.
-    target_volume = 0.25 if original_volume > 0.5 else 0.85
+    target_volume = "0.0" if original_volume == "-20.0" else "-20.0"
     log_mark = len(d.server_log())
-    wrote = d.tool("logic_mixer", "set_volume", {"target_ref": target_ref, "value": target_volume})
+    wrote = d.tool("logic_mixer", "set_volume", {"target_ref": target_ref, "level_db": target_volume})
     time.sleep(2)
     after = ev.shot("628/after-the-write", settle_region=band, window_title=arrange_title)
 
@@ -221,16 +219,15 @@ if band is not None and target_ref and original_volume is not None:
     # Compared against the operation's OWN `observed_before`, not against the cached mixer value:
     # `logic://mixer` is served from the poller and can be seconds stale, so a no-op write can look
     # like a move purely because the cache had not caught up. The response carries both endpoints.
-    ob = (wrote or {}).get("observed_before")
-    oa = (wrote or {}).get("observed_after")
+    ob = (wrote or {}).get("level_db_before")
+    oa = (wrote or {}).get("level_db")
     moved = (isinstance(wrote, dict) and not wrote.get("error")
-             and ob is not None and oa is not None
-             and abs(float(oa) - float(ob)) > 0.05)
+             and ob is not None and oa == target_volume and oa != ob)
     ev.check("628/the-write-actually-moved-the-fader", moved,
              "the operation's own before/after readback shows the fader at a new value -- a refused "
              "or zero-step write would make the visual assertion below true for no reason",
-             f"observed_before={ob!r} observed_after={oa!r} "
-             f"nudge_steps={(wrote or {}).get('nudge_steps')!r} error={(wrote or {}).get('error')!r}",
+             f"level_db_before={ob!r} level_db={oa!r} "
+             f"error={(wrote or {}).get('error')!r}",
              None)
 
     ev.visual("628/a-mixer-write-does-not-disturb-the-arrangement",
@@ -240,14 +237,11 @@ if band is not None and target_ref and original_volume is not None:
               subject=subject)
 
     restored_write = d.tool("logic_mixer", "set_volume",
-                            {"target_ref": target_ref, "value": original_volume})
-    # The fader is detented, so it lands on the nearest step rather than the exact float it started
-    # at. Requiring equality here would report a correct restore as a failure.
-    back = (isinstance(restored_write, dict) and restored_write.get("observed_after") is not None
-            and abs(float(restored_write["observed_after"]) - float(original_volume)) <= 0.06)
+                            {"target_ref": target_ref, "level_db": original_volume})
+    back = isinstance(restored_write, dict) and restored_write.get("level_db") == original_volume
     ev.restored("628/volume-put-back", back,
                 f"asked for {original_volume!r}, fader settled at "
-                f"{(restored_write or {}).get('observed_after')!r} (detent step ~0.053)")
+                f"{(restored_write or {}).get('level_db')!r}")
 
 ev.note("628/the-write", {"target_ref": target_ref, "wrote": wrote, "restored": restored_write})
 

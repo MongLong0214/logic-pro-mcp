@@ -640,7 +640,7 @@ struct ADR002ATargetKindTests {
 
             let volume = await MixerDispatcher.handle(
                 command: "set_volume",
-                params: ["target_ref": .string(mixerReference.rawValue), "value": .double(0.5)],
+                params: ["target_ref": .string(mixerReference.rawValue), "level_db": .string("-20.0")],
                 router: mixerRouter,
                 cache: cache,
                 targetRegistry: registry,
@@ -652,7 +652,7 @@ struct ADR002ATargetKindTests {
             #expect(volumeBody["target_ref"] as? String == mixerReference.rawValue)
             #expect(volumeBody["target_fingerprint"] as? String == descriptor.fingerprint)
             let mixerOperationsAfterVolume = await mixerChannels[0].operations()
-            #expect(mixerOperationsAfterVolume.first?.1 == ["index": "2", "volume": "0.5"])
+            #expect(mixerOperationsAfterVolume.first?.1 == ["index": "2", "level_db": "-20.0"])
 
             let pan = await MixerDispatcher.handle(
                 command: "set_pan",
@@ -794,7 +794,7 @@ struct ADR002ATargetKindTests {
 
             let mixerResult = await MixerDispatcher.handle(
                 command: "set_volume",
-                params: ["target_ref": .string(pluginReference.rawValue), "value": .double(0.5)],
+                params: ["target_ref": .string(pluginReference.rawValue), "level_db": .string("-20.0")],
                 router: router,
                 cache: cache,
                 targetRegistry: registry,
@@ -864,12 +864,12 @@ struct ADR002ATargetKindTests {
                 descriptor: descriptor,
                 fingerprint: descriptor.fingerprint
             )
-            let before = await cache.getTracks().map { "\($0.id)|\($0.name)|\($0.volume)" }
+            let before = await cache.getTracks().map { "\($0.id)|\($0.name)|\($0.levelDB ?? "")" }
             await registry.bumpTopologyGeneration()
             let (staleMixerRouter, channels) = await router()
             let result = await MixerDispatcher.handle(
                 command: "set_volume",
-                params: ["target_ref": .string(reference.rawValue), "value": .double(0.5)],
+                params: ["target_ref": .string(reference.rawValue), "level_db": .string("-20.0")],
                 router: staleMixerRouter,
                 cache: cache,
                 targetRegistry: registry,
@@ -879,7 +879,7 @@ struct ADR002ATargetKindTests {
             #expect(v1)
             #expect(object(result)["error"] as? String == "stale_target_reference")
             #expect((await channels[0].operations()).isEmpty)
-            #expect(await cache.getTracks().map { "\($0.id)|\($0.name)|\($0.volume)" } == before)
+            #expect(await cache.getTracks().map { "\($0.id)|\($0.name)|\($0.levelDB ?? "")" } == before)
 
             let pluginRegistry = TargetRegistry()
             let pluginReference = await pluginRegistry.bind(
@@ -1033,7 +1033,7 @@ struct ADR002ATargetKindTests {
             let (staleRouter, staleChannels) = await router()
             let stale = await MixerDispatcher.handle(
                 command: "set_volume",
-                params: ["target_ref": .string(reference.rawValue), "value": .double(0.5)],
+                params: ["target_ref": .string(reference.rawValue), "level_db": .string("-20.0")],
                 router: staleRouter,
                 cache: cache,
                 targetRegistry: registry,

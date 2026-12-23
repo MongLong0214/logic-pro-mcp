@@ -811,7 +811,7 @@ enum WorkflowSkillCatalog {
             dependsOn: [],
             limitations: [
                 "Stops instead of writing when provenance is insufficient.",
-                "set_pan is a relative V-Pot write on the MCU path (pan_write_mode: relative_vpot); do not treat it as an absolute target setter.",
+                "set_volume takes level_db in dB as Logic writes it; a level between two of Logic's steps is refused with the neighbouring steps.",
             ],
             mutationKind: .guardedMutation
         )

@@ -107,7 +107,7 @@ private func attachOneSliderlessTrackHeader(
 @Test func testIssue543MissingRailReportsTrackHeaderListNotFound() throws {
     let runtime = makeNoTrackHeaderRailRuntime()
     let result = AccessibilityChannel.defaultSetMixerValue(
-        params: ["index": "0", "value": "0.5"], target: .volume, runtime: runtime
+        params: ["index": "0", "level_db": "-6.0"], target: .volume, runtime: runtime
     )
     #expect(!result.isSuccess)
     let body = decodeIssue543JSON(result.message)
@@ -134,7 +134,7 @@ private func attachOneSliderlessTrackHeader(
 
     // Only one header exists (index 0); ask for index 5.
     let result = AccessibilityChannel.defaultSetMixerValue(
-        params: ["index": "5", "value": "0.5"], target: .volume, runtime: runtime
+        params: ["index": "5", "level_db": "-6.0"], target: .volume, runtime: runtime
     )
     #expect(!result.isSuccess)
     let body = decodeIssue543JSON(result.message)
@@ -157,7 +157,7 @@ private func attachOneSliderlessTrackHeader(
     let runtime = builder.makeLogicRuntime(appElement: app)
 
     let result = AccessibilityChannel.defaultSetMixerValue(
-        params: ["index": "0", "value": "0.5"], target: .volume, runtime: runtime
+        params: ["index": "0", "level_db": "-6.0"], target: .volume, runtime: runtime
     )
     #expect(!result.isSuccess)
     let body = decodeIssue543JSON(result.message)
@@ -217,7 +217,7 @@ private func attachOneSliderlessTrackHeader(
     let runtime = builder.makeLogicRuntime(appElement: app)
 
     let result = AccessibilityChannel.defaultSetMixerValue(
-        params: ["index": "0", "value": "0.5"], target: .volume, runtime: runtime
+        params: ["index": "0", "level_db": "-6.0"], target: .volume, runtime: runtime
     )
     #expect(!result.isSuccess)
     // Sanity: this fixture does reach the header (not the empty-rail or
@@ -261,7 +261,7 @@ private func attachOneSliderlessTrackHeader(
     )
 
     let result = AccessibilityChannel.defaultSetMixerValue(
-        params: ["index": "0", "value": "0.5"], target: .volume, runtime: runtime
+        params: ["index": "0", "level_db": "-6.0"], target: .volume, runtime: runtime
     )
     #expect(!result.isSuccess)
     let lookup = try #require(decodeIssue543JSON(result.message)["control_lookup"] as? [String: Any])
@@ -286,7 +286,7 @@ private func attachOneSliderlessTrackHeader(
     // Index 0 resolves a real slider here, so the op gets past the lookup guard
     // entirely — proving the fixture's rail is well-formed and readable.
     let result = AccessibilityChannel.defaultSetMixerValue(
-        params: ["index": "0", "value": "0.5"], target: .volume, runtime: runtime
+        params: ["index": "0", "level_db": "-6.0"], target: .volume, runtime: runtime
     )
     let body = decodeIssue543JSON(result.message)
     #expect(body["control_lookup"] == nil)
@@ -309,7 +309,7 @@ private func attachOneSliderlessTrackHeader(
     let runtime = builder.makeLogicRuntime(appElement: app)
 
     let result = AccessibilityChannel.defaultSetMixerValue(
-        params: ["index": "0", "value": "0.5"], target: .volume, runtime: runtime
+        params: ["index": "0", "level_db": "-6.0"], target: .volume, runtime: runtime
     )
     #expect(!result.isSuccess)
     let lookup = try #require(decodeIssue543JSON(result.message)["control_lookup"] as? [String: Any])
@@ -352,12 +352,13 @@ func testIssue543BackgroundArrangeControlsMaterializeOnlyAfterOwnedRaise(targetN
 
     builder.setAttribute(volume, kAXRoleAttribute as String, kAXSliderRole as String)
     builder.setAttribute(volume, kAXDescriptionAttribute as String, "Volume")
-    builder.setAttribute(volume, kAXValueAttribute as String, 84.12017167381974)
+    builder.setAttribute(volume, kAXValueAttribute as String, 113)
+    builder.setAttribute(volume, kAXValueDescriptionAttribute as String, "-6.0dB")
     builder.setAttribute(volume, kAXMinValueAttribute as String, 0.0)
-    builder.setAttribute(volume, kAXMaxValueAttribute as String, 200.0)
+    builder.setAttribute(volume, kAXMaxValueAttribute as String, 233.0)
     builder.setAttribute(pan, kAXRoleAttribute as String, kAXSliderRole as String)
     builder.setAttribute(pan, kAXDescriptionAttribute as String, "")
-    builder.setAttribute(pan, kAXValueAttribute as String, 63.5)
+    builder.setAttribute(pan, kAXValueAttribute as String, 64)
     builder.setAttribute(pan, kAXMinValueAttribute as String, 0.0)
     builder.setAttribute(pan, kAXMaxValueAttribute as String, 127.0)
 
@@ -377,10 +378,10 @@ func testIssue543BackgroundArrangeControlsMaterializeOnlyAfterOwnedRaise(targetN
         }
     )
     let target: AccessibilityChannel.MixerTarget = targetName == "volume" ? .volume : .pan
-    let value = targetName == "volume" ? "0.5" : "0"
+    let value = targetName == "volume" ? ["level_db": "-6.0"] : ["value": "0"]
 
     let result = AccessibilityChannel.defaultSetMixerValue(
-        params: ["index": "0", "value": value], target: target, runtime: runtime
+        params: ["index": "0"].merging(value) { $1 }, target: target, runtime: runtime
     )
 
     let body = decodeIssue543JSON(result.message)
@@ -425,7 +426,7 @@ func testIssue543BackgroundArrangeControlsMaterializeOnlyAfterOwnedRaise(targetN
     )
 
     let result = AccessibilityChannel.defaultSetMixerValue(
-        params: ["index": "0", "value": "0.5"], target: .volume, runtime: runtime
+        params: ["index": "0", "level_db": "-6.0"], target: .volume, runtime: runtime
     )
 
     #expect(!result.isSuccess)

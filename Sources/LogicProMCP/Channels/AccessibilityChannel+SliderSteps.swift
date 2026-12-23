@@ -1,0 +1,130 @@
+@preconcurrency import ApplicationServices
+import Foundation
+
+extension AccessibilityChannel {
+    /// A fader, pan or send knob: where it stands and what Logic writes beside it.
+    struct SliderReading: Equatable {
+        let raw: Double
+        let text: String?
+    }
+
+    enum SliderStepResult: Equatable {
+        /// It stands on the target.
+        case reached(SliderReading)
+        /// The target lies between two of Logic's steps; it stands on this one of the two.
+        case nearest(SliderReading)
+        /// It moved no further, did not read, or is no longer the caller's; the last reading, if any.
+        case stopped(SliderReading?)
+    }
+
+    /// Moves one slider to a target with the two moves Logic gives it: AXIncrement and AXDecrement are
+    /// ten steps, an AXValue write is one step toward the value written (LB-77, LB-85). `distance` is
+    /// how far a reading lies below the target, 0 on it, negative above. The answers of the presses are
+    /// not used; each next move waits for the reading of the one before.
+    static func stepSlider(
+        _ slider: AXUIElement, runtime: AXHelpers.Runtime, isCurrent: () -> Bool,
+        willMove: () -> Void = {}, distance: (SliderReading) -> Double?, wait: () -> Void = { usleep(2_000) }, polls: Int = 250
+    ) -> SliderStepResult {
+        func read() -> SliderReading? {
+            guard let raw = AXValueExtractors.extractSliderValue(slider, runtime: runtime), raw.isFinite else { return nil }
+            return .init(raw: raw, text: AXValueExtractors.extractValueDescription(slider, runtime: runtime))
+        }
+        /// The reading after a move, or the old one when nothing moved.
+        func settled(after old: SliderReading) -> SliderReading {
+            for _ in 0..<polls {
+                if let now = read(), now.raw != old.raw { return now }
+                wait()
+            }
+            return old
+        }
+        guard let range = AXValueExtractors.extractSliderRange(slider, runtime: runtime), range.max > range.min,
+              var now = read(), var left = distance(now) else { return .stopped(nil) }
+        var coarse = true
+        for _ in 0..<80 {
+            if left == 0 { return .reached(now) }
+            guard isCurrent() else { return .stopped(now) }
+            willMove()
+            let up = left > 0
+            if coarse {
+                _ = AXHelpers.performAction(slider, up ? kAXIncrementAction : kAXDecrementAction, runtime: runtime)
+            } else {
+                _ = AXHelpers.setAttribute(slider, kAXValueAttribute as String,
+                                           NSNumber(value: up ? range.max : range.min), runtime: runtime)
+            }
+            let next = settled(after: now)
+            guard next != now, let nextLeft = distance(next) else {
+                // At a rail ten steps do not fit; single steps may.
+                if next == now, coarse { coarse = false; continue }
+                return .stopped(next)
+            }
+            let crossed = (nextLeft > 0) != up && nextLeft != 0
+            if crossed, !coarse {
+                if abs(nextLeft) <= abs(left) { return .nearest(next) }
+                guard isCurrent() else { return .stopped(next) }
+                _ = AXHelpers.setAttribute(slider, kAXValueAttribute as String,
+                                           NSNumber(value: up ? range.min : range.max), runtime: runtime)
+                let back = settled(after: next)
+                return back == now ? .nearest(back) : .stopped(back)
+            }
+            if crossed { coarse = false }
+            (now, left) = (next, nextLeft)
+        }
+        return .stopped(now)
+    }
+
+    /// A level as Logic writes it: `-6.0 dB`, `+0.7dB`, `-95.0`, `-∞`.
+    static func level(_ text: String) -> Double? {
+        let bare = text.lowercased().replacingOccurrences(of: "db", with: "").trimmingCharacters(in: .whitespaces)
+        if bare == "-∞" { return -.infinity }
+        guard let value = Double(bare), value.isFinite else { return nil }
+        return value
+    }
+
+    /// The one spelling of a level in requests and answers: Logic's, without `dB` and plus sign.
+    static func levelText(_ level: Double) -> String { level == -.infinity ? "-∞" : String(format: "%.1f", level) }
+
+    /// How far `text` lies below `target` in dB; `-∞` is as far as any level can be.
+    static func levelDistance(from text: String?, to target: Double) -> Double? {
+        guard let level = text.flatMap(level) else { return nil }
+        return level == target ? 0 : max(-1_000, min(1_000, target - level))
+    }
+
+    /// The rule by which Logic 13.0 spaces the levels of a control (LB-107). It serves only to refuse a
+    /// level between two steps before anything moves; that a level was reached is read off the control.
+    enum LevelScale {
+        case fader, send
+
+        /// Every level in tenths of a dB above `-∞`, from -95.0 to +6.0.
+        private var tenths: [Int] {
+            let bands: [(from: Int, step: Int)] = self == .fader
+                ? [(-950, 50), (-600, 20), (-420, 10), (-300, 5), (-180, 2), (-60, 1)]
+                : [(-950, 20), (-490, 10), (-60, 1)]
+            var all: [Int] = []
+            for (index, band) in bands.enumerated() {
+                let end = index + 1 < bands.count ? bands[index + 1].from : 61
+                all += stride(from: band.from, to: end, by: band.step)
+            }
+            return all
+        }
+
+        /// The steps on either side of a level the control has no step for; empty when it has one.
+        func neighbours(of level: Double) -> [String] {
+            if level == -.infinity { return [] }
+            let all = tenths, wanted = level * 10
+            if all.contains(where: { abs(Double($0) - wanted) < 1e-6 }) { return [] }
+            let below = all.last { Double($0) < wanted }.map { AccessibilityChannel.levelText(Double($0) / 10) } ?? "-∞"
+            let above = all.first { Double($0) > wanted }.map { AccessibilityChannel.levelText(Double($0) / 10) }
+            return [below] + (above.map { [$0] } ?? [])
+        }
+    }
+
+    /// The refusal for a level without a step, or nil. Nothing has moved.
+    static func levelBetweenSteps(_ level: Double, on scale: LevelScale, extras: [String: Any]) -> ChannelResult? {
+        let steps = scale.neighbours(of: level)
+        guard !steps.isEmpty else { return nil }
+        return .error(HonestContract.encodeStateC(error: .invalidParams,
+            hint: "Logic has no step at \(levelText(level)) dB here; the next ones are " + steps.joined(separator: " and ")
+                + ". Nothing was moved.",
+            extras: extras.merging(["neighbouring_levels": steps, "write_attempted": false]) { _, new in new }))
+    }
+}

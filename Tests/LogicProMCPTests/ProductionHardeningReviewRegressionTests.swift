@@ -46,7 +46,7 @@ struct ProductionHardeningReviewRegressionTests {
 
         let invalidPrimary = await MixerDispatcher.handle(
             command: "set_volume",
-            params: ["track": .string("abc"), "index": .int(0), "value": .double(0.5)],
+            params: ["track": .string("abc"), "index": .int(0), "level_db": .string("-20.0")],
             router: invalidRouter,
             cache: StateCache(),
             verifiedGate: VerifiedOpGate()
@@ -64,7 +64,7 @@ struct ProductionHardeningReviewRegressionTests {
 
         let conflictingAliases = await MixerDispatcher.handle(
             command: "set_volume",
-            params: ["track": .int(2), "index": .int(0), "value": .double(0.5)],
+            params: ["track": .int(2), "index": .int(0), "level_db": .string("-20.0")],
             router: conflictRouter,
             cache: StateCache(),
             verifiedGate: VerifiedOpGate()

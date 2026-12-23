@@ -638,7 +638,7 @@ extension OperationTraceTests {
         let result = await MixerDispatcher.handle(
             command: command,
             params: command == "set_volume"
-                ? ["track": .int(2), "value": .double(0.5)]
+                ? ["track": .int(2), "level_db": .string("-20.0")]
                 : ["track": .int(2), "value": .double(-0.25)],
             router: router,
             cache: StateCache(),
@@ -670,7 +670,7 @@ extension OperationTraceTests {
         let result = await MixerDispatcher.handle(
             command: command,
             params: command == "set_volume"
-                ? ["track": .int(2), "value": .double(0.5)]
+                ? ["track": .int(2), "level_db": .string("-20.0")]
                 : ["track": .int(2), "value": .double(-0.25)],
             router: router,
             cache: StateCache(),
@@ -719,7 +719,7 @@ extension OperationTraceTests {
         _ = await OperationTraceContext.$current.withValue(deadContext) {
             await MixerDispatcher.handle(
                 command: "set_volume",
-                params: ["track": .int(2), "value": .double(0.5)],
+                params: ["track": .int(2), "level_db": .string("-20.0")],
                 router: ChannelRouter(),
                 cache: StateCache(),
                 verifiedGate: VerifiedOpGate()
@@ -742,7 +742,7 @@ extension OperationTraceTests {
         _ = await OperationTraceContext.$current.withValue(context) {
             await MixerDispatcher.handle(
                 command: "set_volume",
-                params: ["track": .int(2), "value": .double(0.5)],
+                params: ["track": .int(2), "level_db": .string("-20.0")],
                 router: router,
                 cache: StateCache(),
                 verifiedGate: VerifiedOpGate()

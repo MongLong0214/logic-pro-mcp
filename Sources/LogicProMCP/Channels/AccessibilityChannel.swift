@@ -2471,6 +2471,8 @@ actor AccessibilityChannel: Channel {
             return runtime.setMixerValue(params, .volume)
         case "mixer.set_pan":
             return runtime.setMixerValue(params, .pan)
+        case "mixer.set_master_volume":
+            return Self.defaultSetMasterLevel(params: params, runtime: runtime.logicRuntime)
         case "mixer.set_output_verified":
             return await AccessibilityChannel.setOutputVerified(params: params, runtime: runtime.logicRuntime)
         case "mixer.get_output_verified":
@@ -2480,8 +2482,7 @@ actor AccessibilityChannel: Channel {
         case "mixer.set_send_output_verified":
             return await AccessibilityChannel.setAssignedSendOutputVerified(params: params, runtime: runtime.logicRuntime)
         case "mixer.set_send_level_verified":
-            return await Self.setSendLevelVerified(params: params, runtime: runtime.logicRuntime,
-                mouse: runtime.observationMouseRuntime, canPostEvents: runtime.canPostEvents)
+            return await Self.setSendLevelVerified(params: params, runtime: runtime.logicRuntime)
         case "mixer.set_send_mode_verified":
             return await Self.setSendModeVerified(params: params, runtime: runtime.logicRuntime)
         case "mixer.get_send_bypass_verified", "mixer.set_send_bypass_verified":

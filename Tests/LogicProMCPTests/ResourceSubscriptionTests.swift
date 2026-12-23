@@ -116,9 +116,9 @@ struct ResourceSubscriptionTests {
 
     @Test("mixer_fallback_volatile_fields_excluded_from_change_hash")
     func mixerFallbackVolatileFieldsExcludedFromChangeHash() throws {
-        let first = #"{"cache_age_sec":0.1,"data_source":"ax_poll","fetched_at":"2026-07-07T00:00:00Z","mcu_last_feedback_age_ms":10,"strips":[{"trackIndex":0,"name":"Kick","volume":0.7,"cache_age_sec":0.2,"mcu_last_feedback_age_ms":11}]}"#
-        let second = #"{"cache_age_sec":99.9,"data_source":"ax_poll","fetched_at":"2026-07-07T00:01:39Z","mcu_last_feedback_age_ms":500,"strips":[{"trackIndex":0,"name":"Kick","volume":0.7,"cache_age_sec":30.0,"mcu_last_feedback_age_ms":600}]}"#
-        let changed = #"{"cache_age_sec":99.9,"data_source":"ax_poll","fetched_at":"2026-07-07T00:01:39Z","mcu_last_feedback_age_ms":500,"strips":[{"trackIndex":0,"name":"Kick","volume":0.8,"cache_age_sec":30.0,"mcu_last_feedback_age_ms":600}]}"#
+        let first = #"{"cache_age_sec":0.1,"data_source":"ax_poll","fetched_at":"2026-07-07T00:00:00Z","mcu_last_feedback_age_ms":10,"strips":[{"trackIndex":0,"name":"Kick","level_db":"-12.0","cache_age_sec":0.2,"mcu_last_feedback_age_ms":11}]}"#
+        let second = #"{"cache_age_sec":99.9,"data_source":"ax_poll","fetched_at":"2026-07-07T00:01:39Z","mcu_last_feedback_age_ms":500,"strips":[{"trackIndex":0,"name":"Kick","level_db":"-12.0","cache_age_sec":30.0,"mcu_last_feedback_age_ms":600}]}"#
+        let changed = #"{"cache_age_sec":99.9,"data_source":"ax_poll","fetched_at":"2026-07-07T00:01:39Z","mcu_last_feedback_age_ms":500,"strips":[{"trackIndex":0,"name":"Kick","level_db":"-8.0","cache_age_sec":30.0,"mcu_last_feedback_age_ms":600}]}"#
 
         #expect(try ResourceContentHasher.stableDataHash(fromResourceText: first) == ResourceContentHasher.stableDataHash(fromResourceText: second))
         #expect(try ResourceContentHasher.stableDataHash(fromResourceText: first) != ResourceContentHasher.stableDataHash(fromResourceText: changed))

@@ -40,7 +40,7 @@ func decodeV317TrackState_succeeds() throws {
       "isSoloed": false,
       "isArmed": false,
       "isSelected": true,
-      "volume": 0.8,
+      "level_db": "-6.0",
       "pan": 0,
       "automationMode": "off",
       "color": null

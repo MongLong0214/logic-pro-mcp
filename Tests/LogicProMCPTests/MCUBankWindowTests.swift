@@ -683,8 +683,6 @@ struct MCUBankWindowTests {
             // follows the press onto the wire, so the confirm takes no poll of its own and the
             // sleeper still sees only the walk's polls.
             axReadback: MCUChannel.AXReadback(
-                readVolume: { _ in nil },
-                readPan: { _ in nil },
                 readMuted: { _ in await surface.sentBytes.contains(muteStrip2Press) }
             ),
             sleep: sleeper.closure

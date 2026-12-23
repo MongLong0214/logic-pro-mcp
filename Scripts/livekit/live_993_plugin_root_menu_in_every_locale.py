@@ -442,7 +442,9 @@ def run_binary(binary, edit_name, preferred_track=None, preferred_configuration=
             configuration = preferred_configuration
             refusals = []
             while True:
-                request = {"track": track, "slot": 0, "plugin_name": "Gain", "confirmed": True}
+                # `track` is the strip's Mixer position here; the request names the strip itself.
+                ref = next(row.get("mixer_strip_ref") for row in before_track["strips"] if row.get("trackIndex") == track)
+                request = {"target_ref": ref, "slot": 0, "plugin_name": "Gain", "confirmed": True}
                 if configuration:
                     request["configuration"] = configuration
                 response = driver.tool("logic_mixer", "insert_plugin", request) or {}

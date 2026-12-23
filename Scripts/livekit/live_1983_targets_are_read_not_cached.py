@@ -11,7 +11,7 @@ own echo, so its first position cannot be put back.
 
 WHAT IT CHECKS
 --------------
-1. `set_master_volume` still reaches State A now that only the master's own echo counts.
+1. `set_master_volume` still reaches State A as Logic's own Master fader shows it.
 2. `select {name}` finds the row in the live headers and selects it; an unknown name sends nothing.
 3. `goto_marker` with the Marker List closed and Finder in front: the playhead arrives, the list is closed
    again, and Logic is never the front application. The front application is sampled about every 50 ms.
@@ -205,11 +205,11 @@ ax = L.AX()
 created, listed = [], None
 try:
     # 1. master fader
-    master = [d.tool("logic_mixer", "set_master_volume", {"value": v}) or {} for v in (0.6, 0.7)]
-    ev.falsifiable("1983/master-volume-is-confirmed-by-its-own-echo",
+    master = [d.tool("logic_mixer", "set_master_volume", {"level_db": v}) or {} for v in ("-6.0", "0.0")]
+    ev.falsifiable("1983/master-volume-is-confirmed-by-its-own-fader",
                    lambda states: states == ["A", "A"], [m.get("state") for m in master], ["B", "B"],
-                   "two master writes are each confirmed by the master fader's echo",
-                   mutation="drop channel 8 pitch bend in MCUFeedbackParser")
+                   "two master writes are each confirmed by the level the Master fader shows",
+                   mutation="return State B from moveSlider")
 
     # 2. select by name
     names = [r.get("name") or "" for r in d.fresh_tracks()[0]]

@@ -41,19 +41,9 @@ actor MCUFeedbackParser {
 
         let offset = await trackOffset()
 
+        // Fader moves (pitch bend) and V-Pot rings (CC) are not written: levels and pans are read as
+        // Logic shows them, and neither message says them exactly.
         switch event {
-        case .pitchBend(let channel, let value):
-            // Fader position. Channels 0-7 are the per-strip faders and follow
-            // the bank offset. Channel 8 is the MASTER fader, which is
-            // bank-invariant (audit #6) and is not a track, so it never lands
-            // in a track's slot: index 8 is the ninth track.
-            let normalized = Double(value) / 16383.0
-            if channel == 8 {
-                await cache.updateMasterFader(volume: normalized)
-            } else {
-                await cache.updateFader(strip: Int(channel) + offset, volume: normalized)
-            }
-
         case .noteOn(_, let note, let velocity):
             if let button = MCUProtocol.decodeButton([0x90, note, velocity]) {
                 await handleButton(button, offset: offset)
@@ -72,22 +62,6 @@ actor MCUFeedbackParser {
                     offset: Int(lcd.offset)
                 )
             }
-
-        case .controlChange(_, let cc, let value):
-            // v3.1.3 (#1) — V-Pot LED ring (CC 0x30..0x37) carries the
-            // current pan position for strips 0..7 within the active bank.
-            // Decode and persist the normalised pan so `MCUChannel.pollPanEcho`
-            // can flip `mixer.set_pan` from State B `readback_unavailable` to
-            // State A `verified:true` when Logic echoes a matching position.
-            if let led = MCUProtocol.decodeVPotLEDRing(cc: cc, value: value) {
-                let trackIndex = led.strip + offset
-                let pan = MCUProtocol.vpotPositionToPan(led.position)
-                await cache.updatePan(strip: trackIndex, value: pan)
-                break
-            }
-            // Other CC frames (timecode @ 0x40..0x49, jog wheel @ 0x3C, etc.)
-            // are not yet plumbed into StateCache.
-            break
 
         default:
             break

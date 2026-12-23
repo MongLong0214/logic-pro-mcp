@@ -146,8 +146,8 @@ struct VersionedCacheEnvelopeTests {
         await cache.selectOnly(trackAt: 0)
 
         await cache.updateChannelStrips([ChannelStripState(trackIndex: 0)])
-        await cache.updateFader(strip: 0, volume: 0.5)
-        await cache.updatePan(strip: 0, value: 0.25)
+        await cache.changeLevel(strip: 0, to: "-20.0")
+        await cache.changeLevel(strip: 0, to: "-6.0")
 
         var project = ProjectInfo()
         project.name = "Revision Test"

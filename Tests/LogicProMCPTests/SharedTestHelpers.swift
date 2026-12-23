@@ -145,6 +145,16 @@ actor SharedServerStartRecorder {
     func snapshot() -> [String] { events }
 }
 
+extension StateCache {
+    /// Another reading of one strip's level, as the poller brings it.
+    func changeLevel(strip: Int, to level: String) {
+        var strips = getChannelStrips()
+        while strips.count <= strip { strips.append(ChannelStripState(trackIndex: strips.count)) }
+        strips[strip].levelDB = level
+        updateChannelStrips(strips)
+    }
+}
+
 /// Logic's control bar with Play, Record and the playhead's bar and beat, as its default display shows
 /// them. The caller puts `bar` into the arrange window's children.
 struct FakeControlBar {

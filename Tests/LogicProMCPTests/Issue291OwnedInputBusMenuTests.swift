@@ -1388,6 +1388,7 @@ struct Issue291OwnedInputBusMenuTests {
             f.attributeReadResult = { _, _ in
                 if f.mutations.contains(where: { $0.1 == kAXCancelAction as String }) {
                     f.b.setAttribute(f.volumes[1], kAXValueAttribute as String, 101)
+                    f.b.setAttribute(f.volumes[1], kAXValueDescriptionAttribute as String, "-8.4 dB")
                 }
                 return nil
             }

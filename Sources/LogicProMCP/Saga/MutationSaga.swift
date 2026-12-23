@@ -102,7 +102,7 @@ struct SagaReadEvidence: Codable, Equatable, Sendable {
     /// Actual host rendering, separately retained from the raw owned scalar.
     var hostDisplay: String? = nil
 
-    /// Human summary, e.g. `ax_live tracks[3].volume (header_fader)`.
+    /// Human summary, e.g. `ax_live tracks[3].level_db (header_fader)`.
     var summary: String {
         if let trackIndex { return "ax_live tracks[\(trackIndex)].\(field) (\(readSource.label))" }
         return "ax_live project[\(projectReference ?? "unobserved")].\(field) (\(readSource.label))"
@@ -243,23 +243,20 @@ actor MutationSaga {
     /// - rename: a name is a discrete string — `"A"` and `"A "` are different
     ///   tracks to the operator, so exact.
     /// - mute/solo/arm: booleans have no near-miss.
-    /// - volume (0...1, eps 0.01): the AX header fader is exposed in ~10-raw-unit
-    ///   detents, so a verified write lands on the nearest representable level,
-    ///   not the requested double.
-    /// - pan (-1...1, eps 0.05): the same detent quantization over a range twice
-    ///   as wide, and the pan control is coarser still.
+    /// - level: Logic's own text; a verified write stands on exactly the level asked for.
+    /// - pan (-1...1, eps 0.01): a request lands on the nearest of 128 steps, at most 1/126 away.
     private static let reversibleDefinitions: [OperationID: ReversibleDefinition] = [
         .tracksRename: ReversibleDefinition(
             tool: .logicTracks, command: "rename", valueParameter: "name",
             tolerance: .exact
         ),
         .mixerSetVolume: ReversibleDefinition(
-            tool: .logicMixer, command: "set_volume", valueParameter: "value",
-            tolerance: .absoluteEpsilon(0.01)
+            tool: .logicMixer, command: "set_volume", valueParameter: "level_db",
+            tolerance: .exact
         ),
         .mixerSetPan: ReversibleDefinition(
             tool: .logicMixer, command: "set_pan", valueParameter: "value",
-            tolerance: .absoluteEpsilon(0.05)
+            tolerance: .absoluteEpsilon(0.01)
         ),
         .tracksMute: ReversibleDefinition(
             tool: .logicTracks, command: "mute", valueParameter: "enabled",

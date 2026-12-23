@@ -264,7 +264,7 @@ struct ADR002BProjectTargetTests {
             let (mixerRouter, mixerChannel) = await router(id: .accessibility)
             let mixerResult = await MixerDispatcher.handle(
                 command: "set_volume",
-                params: ["target_ref": .string(mixerReference), "value": .double(0.5)],
+                params: ["target_ref": .string(mixerReference), "level_db": .string("-20.0")],
                 router: mixerRouter,
                 cache: cache,
                 targetRegistry: registry,

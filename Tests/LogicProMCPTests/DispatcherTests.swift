@@ -1638,7 +1638,7 @@ func testTransportDispatcherStillnessRefusalsBeforeTheKeyAreStateC(
 
     let result = await MixerDispatcher.handle(
         command: "set_volume",
-        params: ["track": .int(2), "value": .double(0.7)],
+        params: ["track": .int(2), "level_db": .string("-12.0")],
         router: router, cache: cache,
         verifiedGate: VerifiedOpGate()
     )
@@ -1647,7 +1647,7 @@ func testTransportDispatcherStillnessRefusalsBeforeTheKeyAreStateC(
     let ops = await accessibility.executedOps
     #expect(ops[0].0 == "mixer.set_volume")
     #expect(ops[0].1["index"] == "2")
-    #expect(ops[0].1["volume"] == "0.7")
+    #expect(ops[0].1["level_db"] == "-12.0")
 }
 
 // RB-1.a (2026-05-08 enterprise review): mutating mixer commands must
@@ -1663,7 +1663,7 @@ func testTransportDispatcherStillnessRefusalsBeforeTheKeyAreStateC(
 
     let result = await MixerDispatcher.handle(
         command: "set_volume",
-        params: ["value": .double(0.5)],
+        params: ["level_db": .string("-20.0")],
         router: router, cache: StateCache(),
         verifiedGate: VerifiedOpGate()
     )
@@ -1681,7 +1681,7 @@ func testTransportDispatcherStillnessRefusalsBeforeTheKeyAreStateC(
 
     let result = await MixerDispatcher.handle(
         command: "set_volume",
-        params: ["track": .int(-1), "value": .double(0.5)],
+        params: ["track": .int(-1), "level_db": .string("-20.0")],
         router: router, cache: StateCache(),
         verifiedGate: VerifiedOpGate()
     )
@@ -1747,7 +1747,7 @@ func testTransportDispatcherStillnessRefusalsBeforeTheKeyAreStateC(
     )
     let masterResult = await MixerDispatcher.handle(
         command: "set_master_volume",
-        params: ["volume": .double(0.82)],
+        params: ["level_db": .string("-7.0")],
         router: router,
         cache: cache,
         verifiedGate: VerifiedOpGate()
@@ -1775,14 +1775,12 @@ func testTransportDispatcherStillnessRefusalsBeforeTheKeyAreStateC(
     #expect(eqResult.isError!)
     #expect(resetResult.isError!)
 
-    // #1906 WP1: set_pan goes to the MCU V-Pot first; the mock MCU answers, so AX is not asked.
-    let axOps = await ax.executedOps
-    #expect(axOps.isEmpty)
+    #expect(await mcu.executedOps.isEmpty)
 
-    let mcuOps = await mcu.executedOps
-    expectExecutedOps(mcuOps, equals: [
+    let axOps = await ax.executedOps
+    expectExecutedOps(axOps, equals: [
         ("mixer.set_pan", ["index": "4", "pan": "-0.25"]),
-        ("mixer.set_master_volume", ["volume": "0.82"]),
+        ("mixer.set_master_volume", ["level_db": "-7.0"]),
     ])
 }
 

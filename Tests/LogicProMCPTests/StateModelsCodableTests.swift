@@ -46,7 +46,7 @@ struct StateModelsCodableTests {
 
     @Test func trackStateRoundTrips() throws {
         try assertRoundTrips(
-            TrackState(id: 3, name: "Bass", type: .softwareInstrument, isMuted: true, volume: -3.0, color: "#FF0000"),
+            TrackState(id: 3, name: "Bass", type: .softwareInstrument, isMuted: true, levelDB: "-3.0", color: "#FF0000"),
             "TrackState (real row)"
         )
         try assertRoundTrips(
@@ -91,7 +91,7 @@ struct StateModelsCodableTests {
     @Test func channelStripStateUsesSnakeCaseCodingKeys() throws {
         let strip = ChannelStripState(
             trackIndex: 2,
-            volume: -6.0,
+            levelDB: "-6.0",
             pan: 0.25,
             sends: [SendState(index: 0, destination: "Bus 1", level: 0.5, isPreFader: false)],
             plugins: [PluginSlotState(index: 0, name: "Gain", isBypassed: false)],
@@ -121,7 +121,7 @@ struct StateModelsCodableTests {
         #expect(noSlotWire.contains("\"state\":\"no_slot\""))
         #expect(!noSlotWire.contains("\"destination\""))
 
-        let legacy = #"{"trackIndex":0,"volume":0,"pan":0,"eqEnabled":false,"plugins":[]}"#
+        let legacy = #"{"trackIndex":0,"level_db":"0.0","pan":0,"eqEnabled":false,"plugins":[]}"#
         let decoded = try decoder().decode(ChannelStripState.self, from: Data(legacy.utf8))
         #expect(decoded.outputObservation == nil,
                 "an old missing field is not positive no-output-slot evidence")
@@ -165,10 +165,10 @@ struct StateModelsCodableTests {
     ///
     /// Kills: defaulting a missing key to `[]`.
     @Test func channelStripOmittedSendSlotsDecodesAsNil() throws {
-        let legacy = #"{"trackIndex":0,"volume":0,"pan":0,"eqEnabled":false,"plugins":[]}"#
+        let legacy = #"{"trackIndex":0,"level_db":"0.0","pan":0,"eqEnabled":false,"plugins":[]}"#
         let strip = try decoder().decode(ChannelStripState.self, from: Data(legacy.utf8))
         #expect(strip.sendSlots == nil)
-        let empty = #"{"trackIndex":0,"volume":0,"pan":0,"eqEnabled":false,"plugins":[],"send_slots":[]}"#
+        let empty = #"{"trackIndex":0,"level_db":"0.0","pan":0,"eqEnabled":false,"plugins":[],"send_slots":[]}"#
         let read = try decoder().decode(ChannelStripState.self, from: Data(empty.utf8))
         #expect(read.sendSlots == [])
         #expect(string(try encoder().encode(read)).contains("\"send_slots\":[]"))
@@ -268,7 +268,7 @@ struct StateModelsCodableTests {
     @Test func trackStateOmittedPlaceholderDecodesAsNil() throws {
         // Live AX rows omit `placeholder`; a pre-v3.1.8 snapshot lacking the
         // field must decode cleanly with placeholder == nil.
-        let legacy = #"{"id":0,"name":"Drums","type":"audio","isMuted":false,"isSoloed":false,"isArmed":false,"isSelected":false,"volume":0,"pan":0,"automationMode":"off"}"#
+        let legacy = #"{"id":0,"name":"Drums","type":"audio","isMuted":false,"isSoloed":false,"isArmed":false,"isSelected":false,"level_db":"0.0","pan":0,"automationMode":"off"}"#
         let track = try decoder().decode(TrackState.self, from: Data(legacy.utf8))
         #expect(track.placeholder == nil)
         #expect(track.type == .audio)

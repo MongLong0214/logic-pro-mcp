@@ -13,39 +13,19 @@ extension Issue965HeldSelectionAssociationTests {
         try await assertOccupiedSingleSendRenewal(emptyModeMenu: true, bypassMode: "renewed_control_peer_level")
     }
 
-    @Test func registeredSendLevelUsesItsOwnedSemanticEditor() async throws {
-        try await assertOccupiedSingleSendRenewal(emptyModeMenu: true, levelMode: "roundtrip")
+    @Test(arguments: ["roundtrip", "minus95", "noop"])
+    func registeredSendLevelMovesTheSendsOwnKnob(_ mode: String) async throws {
+        try await assertOccupiedSingleSendRenewal(emptyModeMenu: true, levelMode: mode)
     }
 
-    @Test func registeredSendLevelKeepsSlowDiscoveryOutsideItsNativeClickPair() async throws {
-        try await assertOccupiedSingleSendRenewal(emptyModeMenu: true, levelMode: "slow_pair")
+    @Test(arguments: ["boolean_raw", "wrong_expected", "unsupported_level", "off_grid", "wrong_target", "wrong_project", "extra_param",
+                      "scalar_level", "expired_deadline", "lost_gate"])
+    func registeredSendLevelIsRefusedWithTheKnobUntouched(_ fault: String) async throws {
+        try await assertOccupiedSingleSendRenewal(emptyModeMenu: true, levelMode: fault)
     }
 
-    @Test func registeredSendLevelKeepsWholeTransportWalkOutsideItsNativeClickPair() async throws {
-        try await assertOccupiedSingleSendRenewal(emptyModeMenu: true, levelMode: "slow_transport_pair")
-    }
-
-    @Test func registeredSendLevelOwnsOnlyItsExactFirstClickFocusTransition() async throws {
-        try await assertOccupiedSingleSendRenewal(emptyModeMenu: true, levelMode: "first_click_source_focus")
-    }
-
-    // Logic Pro 13.0 lands the first knob click's focus on the strip the Mixer already has selected, not the
-    // clicked strip (measured live). Only that held selected child, still the sole selected child, is admitted.
-    @Test func registeredSendLevelOwnsTheFirstClickFocusLandingOnTheHeldSelectedChild() async throws {
-        try await assertOccupiedSingleSendRenewal(emptyModeMenu: true, levelMode: "first_click_selected_child_focus")
-    }
-
-    @Test func registeredSendLevelRefusesAFirstClickFocusOnAStripThatStoppedBeingSelected() async throws {
-        try await assertOccupiedSingleSendRenewal(emptyModeMenu: true, levelMode: "first_click_selected_child_moved")
-    }
-
-    @Test func registeredSendLevelObservesItsDelayedFirstClickSourceFocus() async throws {
-        try await assertOccupiedSingleSendRenewal(emptyModeMenu: true, levelMode: "first_click_deferred_source_focus")
-    }
-
-    @Test(arguments: ["first_click_foreign_focus", "first_click_document", "first_click_control", "first_click_play",
-        "first_click_knob_window", "first_click_window_type", "first_click_window_unreadable", "first_click_population"])
-    func registeredSendLevelFirstClickCannotAdoptForeignOrChangedCustody(_ fault: String) async throws {
+    @Test(arguments: ["ack_only", "source_lost_after", "bypass_changed_after"])
+    func registeredSendLevelThatTheStripDoesNotShowIsNotStateA(_ fault: String) async throws {
         try await assertOccupiedSingleSendRenewal(emptyModeMenu: true, levelMode: fault)
     }
 
@@ -59,55 +39,6 @@ extension Issue965HeldSelectionAssociationTests {
         "wrong_hash", "wrong_project", "wrong_target", "wrong_slot"])
     func registeredSendLevelSagaRefusesUnownedOrChangedEffects(_ fault: String) async throws {
         try await assertOccupiedSingleSendRenewal(emptyModeMenu: true, levelMode: "roundtrip", levelSaga: fault)
-    }
-
-    @Test func registeredSendLevelCannotAdoptAPreexistingNumericWindow() async throws {
-        try await assertOccupiedSingleSendRenewal(emptyModeMenu: true, levelMode: "preexisting_editor")
-    }
-
-    @Test func registeredSendLevelFinalHitCannotAuthorizeAnotherDocument() async throws {
-        try await assertOccupiedSingleSendRenewal(emptyModeMenu: true, levelMode: "late_hit_document")
-    }
-
-    @Test(arguments: ["boolean_raw", "wrong_expected", "unsupported_level", "wrong_target", "wrong_project", "extra_param",
-                      "scalar_level", "expired_deadline", "lost_gate", "wrong_hit", "editor_foreign", "editor_window",
-                      "editor_value", "late_play", "late_record", "late_document", "changed_raw", "replaced_control"])
-    func registeredSendLevelRefusesUnownedOrUnqualifiedEditor(fault: String) async throws {
-        try await assertOccupiedSingleSendRenewal(emptyModeMenu: true, levelMode: fault)
-    }
-
-    @Test(arguments: ["noop", "minus95"])
-    func registeredSendLevelKeepsQualifiedNormalizationAndNoop(mode: String) async throws {
-        try await assertOccupiedSingleSendRenewal(emptyModeMenu: true, levelMode: mode)
-    }
-
-    @Test(arguments: ["setter_ack_only", "commit_ack_only", "source_lost_after", "route_changed_after", "no_editor", "incomplete_up"])
-    func registeredSendLevelDoesNotInventReadbackOrInverse(mode: String) async throws {
-        try await assertOccupiedSingleSendRenewal(emptyModeMenu: true, levelMode: mode)
-    }
-
-    @Test(arguments: ["deferred", "deferred_minus95"])
-    func registeredSendLevelWaitsForOnlyItsExactDeferredEditor(mode: String) async throws {
-        try await assertOccupiedSingleSendRenewal(emptyModeMenu: true, levelMode: mode)
-    }
-
-    @Test(arguments: ["deferred_foreign", "deferred_window", "deferred_source", "deferred_cancel", "deferred_never"])
-    func registeredSendLevelDeferredCommitKeepsOwnershipAndBounds(mode: String) async throws {
-        try await assertOccupiedSingleSendRenewal(emptyModeMenu: true, levelMode: mode)
-    }
-
-    @Test(arguments: ["return_window", "return_window_minus95", "return_window_before_fields",
-        "return_window_before_fields_retired_peer"])
-    func registeredSendLevelAcceptsOnlyItsObservedWindowReturn(mode: String) async throws {
-        try await assertOccupiedSingleSendRenewal(emptyModeMenu: true, levelMode: mode)
-    }
-
-    @Test(arguments: ["return_window_foreign_focus", "return_window_foreign_window", "return_window_source", "return_window_gate",
-        "return_window_before_fields_foreign_focus", "return_window_before_fields_foreign_window",
-        "return_window_before_fields_source", "return_window_before_fields_new_window",
-        "return_window_before_fields_duplicate_source"])
-    func registeredSendLevelWindowReturnCannotReviveLostCustody(mode: String) async throws {
-        try await assertOccupiedSingleSendRenewal(emptyModeMenu: true, levelMode: mode)
     }
 
     @Test(arguments: [true, false])

@@ -90,11 +90,11 @@ private actor SagaRecordingChannel: Channel {
             surface.update(index) { $0.name = name }
             await cache.updateTrack(at: index) { $0.name = name }
         case "mixer.set_volume":
-            guard let raw = params["volume"], let value = Double(raw) else {
+            guard let value = params["level_db"] else {
                 return .error(HonestContract.encodeStateC(error: .invalidParams))
             }
-            surface.update(index) { $0.volume = value }
-            await cache.updateTrack(at: index) { $0.volume = value }
+            surface.update(index) { $0.levelDB = value }
+            await cache.updateTrack(at: index) { $0.levelDB = value }
         case "mixer.set_pan":
             guard let raw = params["pan"], let value = Double(raw) else {
                 return .error(HonestContract.encodeStateC(error: .invalidParams))
@@ -129,13 +129,13 @@ private actor SagaRecordingChannel: Channel {
 private final class SagaOwnedCompensationProbe: @unchecked Sendable {
     private let lock = NSLock()
     private var failureCount = 0
-    private var beforeFailure: Double?
-    private var afterFailure: Double?
-    private var cacheAtFailure: Double?
+    private var beforeFailure: String?
+    private var afterFailure: String?
+    private var cacheAtFailure: String?
     private var unreadVolume = false
     private var blockedReads = 0
 
-    func recordFailure(before: Double?, after: Double?, cached: Double?, unread: Bool) {
+    func recordFailure(before: String?, after: String?, cached: String?, unread: Bool) {
         lock.lock()
         defer { lock.unlock() }
         failureCount += 1
@@ -152,7 +152,7 @@ private final class SagaOwnedCompensationProbe: @unchecked Sendable {
         return !unreadVolume
     }
 
-    func snapshot() -> (failures: Int, before: Double?, after: Double?, cached: Double?, blocked: Int) {
+    func snapshot() -> (failures: Int, before: String?, after: String?, cached: String?, blocked: Int) {
         lock.lock()
         defer { lock.unlock() }
         return (failureCount, beforeFailure, afterFailure, cacheAtFailure, blockedReads)
@@ -212,7 +212,7 @@ struct SagaExecutionTests {
             isMuted: false,
             isSoloed: true,
             isArmed: false,
-            volume: 0.25,
+            levelDB: "-30.0",
             pan: -0.5
         )
         let cache = StateCache()
@@ -263,9 +263,9 @@ struct SagaExecutionTests {
             )
         case .mixerSetVolume:
             Scenario(
-                before: .double(0.25),
-                desired: .double(0.75),
-                evidence: "ax_live tracks[0].volume (header_fader)",
+                before: .string("-30.0"),
+                desired: .string("-10.0"),
+                evidence: "ax_live tracks[0].level_db (header_fader)",
                 channelOperation: "mixer.set_volume"
             )
         case .mixerSetPan:
@@ -312,6 +312,8 @@ struct SagaExecutionTests {
             valueParameter = "name"
         case .tracksMute, .tracksSolo, .tracksArm:
             valueParameter = "enabled"
+        case .mixerSetVolume:
+            valueParameter = "level_db"
         default:
             valueParameter = "value"
         }
@@ -425,7 +427,7 @@ struct SagaExecutionTests {
                 var sagaStep = step(
                     .mixerSetVolume,
                     target: fixture.target,
-                    value: .double(0.75)
+                    value: .string("-10.0")
                 )
                 sagaStep = SagaStep(
                     operationID: sagaStep.operationID,
@@ -460,7 +462,7 @@ struct SagaExecutionTests {
                 failureSuccess: true
             )
             let contradictoryResult = await contradictory.executor.run(
-                step(.mixerSetVolume, target: contradictory.target, value: .double(0.75))
+                step(.mixerSetVolume, target: contradictory.target, value: .string("-10.0"))
             )
             #expect(contradictoryResult.state == .stateC)
             #expect(contradictoryResult.writeBoundaryCrossed)
@@ -472,7 +474,7 @@ struct SagaExecutionTests {
                 malformedWriteAttempted: true
             )
             let malformedResult = await malformedEvidence.executor.run(
-                step(.mixerSetVolume, target: malformedEvidence.target, value: .double(0.75))
+                step(.mixerSetVolume, target: malformedEvidence.target, value: .string("-10.0"))
             )
             #expect(malformedResult.state == .stateC)
             #expect(malformedResult.writeBoundaryCrossed)
@@ -518,7 +520,7 @@ struct SagaExecutionTests {
     @Test("before-state capture is all-or-nothing")
     func captureBeforeStateReturnsEmptyWhenAnyStepCannotBeRead() async {
         let tracks = [
-            TrackState(id: 0, name: "Bass", type: .audio, volume: 0.25),
+            TrackState(id: 0, name: "Bass", type: .audio, levelDB: "-30.0"),
             TrackState(id: 1, name: "Keys", type: .softwareInstrument, pan: -0.25),
         ]
         let cache = StateCache()
@@ -552,14 +554,14 @@ struct SagaExecutionTests {
         let validPlan = SagaPlan(
             steps: [
                 step(.tracksRename, target: valid, value: .string("Lead")),
-                step(.mixerSetVolume, target: valid, value: .double(0.75)),
+                step(.mixerSetVolume, target: valid, value: .string("-10.0")),
             ],
             idempotencyKey: "capture-valid"
         )
         let captured = await executor.captureBeforeState(plan: validPlan)
         #expect(captured.count == 2)
         #expect(captured[0]?.value == .string("Bass"))
-        #expect(captured[1]?.value == .double(0.25))
+        #expect(captured[1]?.value == .string("-30.0"))
 
         let invalidPlan = SagaPlan(
             steps: validPlan.steps + [
@@ -582,14 +584,14 @@ struct SagaExecutionTests {
             let fixture = await makeFixture()
             // Live truth diverges from the mirror: the operator moved the
             // fader out-of-band and the poller has not caught up.
-            fixture.surface.update(0) { $0.volume = 0.80 }
-            #expect(await fixture.cache.getTracks().first?.volume == 0.25)
+            fixture.surface.update(0) { $0.levelDB = "-8.0" }
+            #expect(await fixture.cache.getTracks().first?.levelDB == "-30.0")
 
             let before = await fixture.executor.readState(
-                step(.mixerSetVolume, target: fixture.target, value: .double(0.5))
+                step(.mixerSetVolume, target: fixture.target, value: .string("-20.0"))
             )
-            #expect(before?.value == .double(0.80))
-            #expect(before?.value != .double(0.25))
+            #expect(before?.value == .string("-8.0"))
+            #expect(before?.value != .string("-30.0"))
             #expect(before?.read?.provenance == .liveIndependent)
             #expect(before?.read?.readSource == .axTrackHeaderFader)
 
@@ -597,7 +599,7 @@ struct SagaExecutionTests {
             // cached 0.25.
             let plan = SagaPlan(
                 steps: [
-                    step(.mixerSetVolume, target: fixture.target, value: .double(0.5)),
+                    step(.mixerSetVolume, target: fixture.target, value: .string("-20.0")),
                     step(.tracksRename, target: fixture.target, value: .string("Nope")),
                 ],
                 idempotencyKey: "stale-cache-before-state"
@@ -608,18 +610,18 @@ struct SagaExecutionTests {
                 routeAvailable: { _ in true }
             ).execute(plan, executor: RenameFailingExecutor(base: fixture.executor))
 
-            #expect(outcome.journal[0].beforeState?.value == .double(0.80))
+            #expect(outcome.journal[0].beforeState?.value == .string("-8.0"))
             #expect(outcome.journal[0].compensationEvidence?.disposition == .verified)
-            #expect(fixture.surface.snapshot(0)?.volume == 0.80)
+            #expect(fixture.surface.snapshot(0)?.levelDB == "-8.0")
         }
     }
 
     private enum OwnedCompensationMode: Equatable, Sendable {
-        case newerUserValue, newerUserValueWithinWriteTolerance, unchanged, unreadVolume
+        case newerUserValue, unchanged, unreadVolume
     }
 
     private func ownedCompensationFixture(_ mode: OwnedCompensationMode) async -> (Fixture, SagaOwnedCompensationProbe) {
-        let track = TrackState(id: 0, name: "Bass", type: .audio, volume: 0.25)
+        let track = TrackState(id: 0, name: "Bass", type: .audio, levelDB: "-30.0")
         let cache = StateCache()
         await cache.updateTracks([track])
         let surface = SagaLiveTrackSurface([track])
@@ -630,11 +632,10 @@ struct SagaExecutionTests {
         let probe = SagaOwnedCompensationProbe()
         let channel = SagaRecordingChannel(cache: cache, surface: surface, failureAt: 2,
             failureWriteAttempted: false, onFailure: {
-                let before = surface.snapshot(0)?.volume
-                if mode == .newerUserValue { surface.update(0) { $0.volume = 0.90 } }
-                if mode == .newerUserValueWithinWriteTolerance { surface.update(0) { $0.volume = 0.755 } }
-                let cached = await cache.getTracks().first?.volume
-                probe.recordFailure(before: before, after: surface.snapshot(0)?.volume,
+                let before = surface.snapshot(0)?.levelDB
+                if mode == .newerUserValue { surface.update(0) { $0.levelDB = "-4.0" } }
+                let cached = await cache.getTracks().first?.levelDB
+                probe.recordFailure(before: before, after: surface.snapshot(0)?.levelDB,
                                     cached: cached, unread: mode == .unreadVolume)
             })
         let router = ChannelRouter()
@@ -642,9 +643,9 @@ struct SagaExecutionTests {
         let live = surface.readback
         let readback = SagaLiveReadback(
             readTrackName: live.readTrackName,
-            readTrackVolume: { index in
+            readTrackLevelDB: { index in
                 guard probe.volumeIsReadable() else { return nil }
-                return await live.readTrackVolume(index)
+                return await live.readTrackLevelDB(index)
             },
             readTrackPan: live.readTrackPan,
             readTrackToggle: live.readTrackToggle)
@@ -662,7 +663,7 @@ struct SagaExecutionTests {
     private func runOwnedCompensation(_ fixture: Fixture, key: String) async -> SagaOutcome {
         await MutationSaga(targetRegistry: fixture.registry, enabled: true,
                            routeAvailable: { _ in true }).execute(SagaPlan(steps: [
-            step(.mixerSetVolume, target: fixture.target, value: .double(0.75)),
+            step(.mixerSetVolume, target: fixture.target, value: .string("-10.0")),
             step(.tracksRename, target: fixture.target, value: .string("Never applied")),
         ], idempotencyKey: key), executor: fixture.executor)
     }
@@ -672,14 +673,14 @@ struct SagaExecutionTests {
                                                    probe: SagaOwnedCompensationProbe) async throws {
         #expect(outcome.journal.count == 2)
         let first = try #require(outcome.journal.first)
-        #expect(first.beforeState?.value == .double(0.25))
+        #expect(first.beforeState?.value == .string("-30.0"))
         let forward = try #require(first.executionResult)
         #expect(forward.state == .stateA)
         #expect(forward.writeBoundaryCrossed)
         let verification = try #require(first.verificationEvidence)
         #expect(verification.disposition == .applied)
         let after = try #require(verification.readback)
-        #expect(after.value == .double(0.75))
+        #expect(after.value == .string("-10.0"))
         let read = try #require(after.read)
         #expect(read.provenance == .liveIndependent)
         #expect(read.readSource == .axTrackHeaderFader)
@@ -688,8 +689,8 @@ struct SagaExecutionTests {
         #expect(!second.writeBoundaryCrossed)
         let observed = probe.snapshot()
         #expect(observed.failures == 1)
-        #expect(observed.before == 0.75)
-        #expect(observed.cached == 0.75)
+        #expect(observed.before == "-10.0")
+        #expect(observed.cached == "-10.0")
         #expect(fixture.surface.snapshot(0)?.name == "Bass")
         let binding = try #require(await fixture.registry.resolve(fixture.target))
         #expect(binding.observedFingerprint == TargetDescriptor(trackIndex: 0, trackName: "Bass").fingerprint)
@@ -701,44 +702,15 @@ struct SagaExecutionTests {
             let (fixture, probe) = await ownedCompensationFixture(.newerUserValue)
             let outcome = await runOwnedCompensation(fixture, key: "owned-newer-user-volume")
             try await requireAppliedVolumeBeforeFailure(outcome, fixture: fixture, probe: probe)
-            #expect(probe.snapshot().after == 0.90)
+            #expect(probe.snapshot().after == "-4.0")
             let calls = await fixture.channel.recordedCalls()
             #expect(calls.map(\.operation) == ["mixer.set_volume", "track.rename"])
-            #expect(calls.filter { $0.operation == "mixer.set_volume" }.map { $0.params["volume"] } == ["0.75"])
-            #expect(fixture.surface.snapshot(0)?.volume == 0.90)
+            #expect(calls.filter { $0.operation == "mixer.set_volume" }.map { $0.params["level_db"] } == ["-10.0"])
+            #expect(fixture.surface.snapshot(0)?.levelDB == "-4.0")
             #expect(outcome.state != .fullyCompensated)
             let compensation = try #require(outcome.journal.first?.compensationEvidence)
             #expect(compensation.disposition != .verified)
             #expect(compensation.executionResult == nil)
-            #expect(!outcome.complete)
-        }
-    }
-
-    @Test("compensation preserves a distinct newer user value inside write tolerance")
-    func compensationDoesNotOverwriteNewerUserVolumeWithinWriteTolerance() async throws {
-        try await FeatureFlags.withAdr002TargetRefForTests(true) {
-            let (fixture, probe) = await ownedCompensationFixture(.newerUserValueWithinWriteTolerance)
-            let outcome = await runOwnedCompensation(fixture, key: "owned-newer-user-volume-within-tolerance")
-            try await requireAppliedVolumeBeforeFailure(outcome, fixture: fixture, probe: probe)
-            let owned = try #require(outcome.journal.first?.verificationEvidence?.readback)
-            let later = Value.double(try #require(probe.snapshot().after))
-            #expect(owned.value == .double(0.75))
-            #expect(later == .double(0.755))
-            #expect(owned.value != later)
-            #expect(SagaValueComparator.equals(observed: later, expected: owned.value,
-                                               op: .mixerSetVolume))
-            let calls = await fixture.channel.recordedCalls()
-            #expect(calls.map(\.operation) == ["mixer.set_volume", "track.rename"])
-            #expect(calls.filter { $0.operation == "mixer.set_volume" }.map { $0.params["volume"] } == ["0.75"])
-            #expect(fixture.surface.snapshot(0)?.volume == 0.755)
-            #expect(outcome.state == .rollbackUncertain)
-            #expect(outcome.state != .fullyCompensated)
-            let compensation = try #require(outcome.journal.first?.compensationEvidence)
-            #expect(compensation.disposition == .uncertain)
-            #expect(compensation.executionResult == nil)
-            #expect(compensation.readback?.value == later)
-            #expect(compensation.readback?.read?.provenance == .liveIndependent)
-            #expect(compensation.readback?.read?.readSource == .axTrackHeaderFader)
             #expect(!outcome.complete)
         }
     }
@@ -749,17 +721,17 @@ struct SagaExecutionTests {
             let (fixture, probe) = await ownedCompensationFixture(.unchanged)
             let outcome = await runOwnedCompensation(fixture, key: "owned-unchanged-volume")
             try await requireAppliedVolumeBeforeFailure(outcome, fixture: fixture, probe: probe)
-            #expect(probe.snapshot().after == 0.75)
+            #expect(probe.snapshot().after == "-10.0")
             let calls = await fixture.channel.recordedCalls()
             #expect(calls.map(\.operation) == ["mixer.set_volume", "track.rename", "mixer.set_volume"])
-            #expect(calls.filter { $0.operation == "mixer.set_volume" }.map { $0.params["volume"] } == ["0.75", "0.25"])
-            #expect(fixture.surface.snapshot(0)?.volume == 0.25)
+            #expect(calls.filter { $0.operation == "mixer.set_volume" }.map { $0.params["level_db"] } == ["-10.0", "-30.0"])
+            #expect(fixture.surface.snapshot(0)?.levelDB == "-30.0")
             #expect(outcome.state == .fullyCompensated)
             let compensation = try #require(outcome.journal.first?.compensationEvidence)
             #expect(compensation.disposition == .verified)
             let inverse = try #require(compensation.executionResult)
             #expect(inverse.writeBoundaryCrossed)
-            #expect(compensation.readback?.value == .double(0.25))
+            #expect(compensation.readback?.value == .string("-30.0"))
             #expect(compensation.readback?.read?.provenance == .liveIndependent)
         }
     }
@@ -770,19 +742,19 @@ struct SagaExecutionTests {
             let (fixture, probe) = await ownedCompensationFixture(.unreadVolume)
             let outcome = await runOwnedCompensation(fixture, key: "owned-unread-volume")
             try await requireAppliedVolumeBeforeFailure(outcome, fixture: fixture, probe: probe)
-            #expect(probe.snapshot().after == 0.75)
+            #expect(probe.snapshot().after == "-10.0")
             #expect(probe.snapshot().blocked > 0)
             let calls = await fixture.channel.recordedCalls()
             #expect(calls.map(\.operation) == ["mixer.set_volume", "track.rename"])
-            #expect(calls.filter { $0.operation == "mixer.set_volume" }.map { $0.params["volume"] } == ["0.75"])
-            #expect(fixture.surface.snapshot(0)?.volume == 0.75)
+            #expect(calls.filter { $0.operation == "mixer.set_volume" }.map { $0.params["level_db"] } == ["-10.0"])
+            #expect(fixture.surface.snapshot(0)?.levelDB == "-10.0")
             #expect(outcome.state == .rollbackUncertain)
             let compensation = try #require(outcome.journal.first?.compensationEvidence)
             #expect(compensation.disposition == .uncertain)
             #expect(compensation.executionResult == nil)
             #expect(compensation.readback == nil)
             #expect(await fixture.executor.readState(step(.mixerSetVolume,
-                target: fixture.target, value: .double(0.25))) == nil)
+                target: fixture.target, value: .string("-30.0"))) == nil)
             #expect(await fixture.executor.readState(step(.tracksRename,
                 target: fixture.target, value: .string("Bass")))?.value == .string("Bass"))
             #expect(!outcome.complete)
@@ -797,17 +769,17 @@ struct SagaExecutionTests {
         try await FeatureFlags.withAdr002TargetRefForTests(true) {
             let fixture = await makeFixture()
             let observed = try #require(await fixture.executor.readState(
-                step(.mixerSetVolume, target: fixture.target, value: .double(0.5))
+                step(.mixerSetVolume, target: fixture.target, value: .string("-20.0"))
             ))
-            #expect(observed.evidence == "ax_live tracks[0].volume (header_fader)")
+            #expect(observed.evidence == "ax_live tracks[0].level_db (header_fader)")
             #expect(!observed.evidence.contains("state_cache"))
 
             let read = try #require(observed.read)
             #expect(read.provenance.rawValue == "live_independent")
             #expect(read.readSource.rawValue == "ax_track_header_fader")
             #expect(read.trackIndex == 0)
-            #expect(read.field == "volume")
-            #expect(read.observed == .double(0.25))
+            #expect(read.field == "level_db")
+            #expect(read.observed == .string("-30.0"))
             #expect(!read.sampledAt.isEmpty)
         }
     }
@@ -826,9 +798,9 @@ struct SagaExecutionTests {
                 dialogPresent: { false },
                 liveReadback: .unavailable
             )
-            #expect(await fixture.cache.getTracks().first?.volume == 0.25)
+            #expect(await fixture.cache.getTracks().first?.levelDB == "-30.0")
             #expect(await blindExecutor.readState(
-                step(.mixerSetVolume, target: fixture.target, value: .double(0.5))
+                step(.mixerSetVolume, target: fixture.target, value: .string("-20.0"))
             ) == nil)
         }
     }
@@ -839,7 +811,7 @@ struct SagaExecutionTests {
             for failureAt in 1...3 {
                 let tracks = [
                     TrackState(id: 0, name: "Lead", type: .audio),
-                    TrackState(id: 1, name: "Pad", type: .softwareInstrument, volume: 0.2),
+                    TrackState(id: 1, name: "Pad", type: .softwareInstrument, levelDB: "-32.0"),
                     TrackState(id: 2, name: "FX", type: .audio, pan: 0),
                 ]
                 let cache = StateCache()
@@ -872,7 +844,7 @@ struct SagaExecutionTests {
                 let plan = SagaPlan(
                     steps: [
                         step(.tracksRename, target: targets[0], value: .string("Lead Vox")),
-                        step(.mixerSetVolume, target: targets[1], value: .double(0.9)),
+                        step(.mixerSetVolume, target: targets[1], value: .string("-4.0")),
                         step(.mixerSetPan, target: targets[2], value: .double(-0.5)),
                     ],
                     idempotencyKey: "production-failure-\(failureAt)"
@@ -903,7 +875,7 @@ struct SagaExecutionTests {
                 // Assert on the LIVE surface: it, not the cache mirror, is what
                 // the operator's Logic actually holds after compensation.
                 #expect(surface.snapshot(0)?.name == "Lead", "failure position \(failureAt)")
-                #expect(surface.snapshot(1)?.volume == 0.2, "failure position \(failureAt)")
+                #expect(surface.snapshot(1)?.levelDB == "-32.0", "failure position \(failureAt)")
                 #expect(surface.snapshot(2)?.pan == 0, "failure position \(failureAt)")
                 for index in 0..<failureAt - 1 {
                     #expect(
@@ -975,7 +947,7 @@ struct SagaExecutionTests {
 
     private func twoStepTracks() -> [TrackState] {
         [
-            TrackState(id: 0, name: "Bass", type: .audio, volume: 0.25),
+            TrackState(id: 0, name: "Bass", type: .audio, levelDB: "-30.0"),
             TrackState(id: 1, name: "Keys", type: .softwareInstrument),
         ]
     }
@@ -1019,7 +991,7 @@ struct SagaExecutionTests {
             params: [:],
             expectedInverse: SagaExpectedInverse(
                 operationID: .mixerSetVolume,
-                valueParameter: "value"
+                valueParameter: "level_db"
             )
         )
 
@@ -1068,7 +1040,7 @@ struct SagaExecutionTests {
             let fixture = await makeSeamFixture(tracks: twoStepTracks())
             let plan = SagaPlan(
                 steps: [
-                    step(.mixerSetVolume, target: fixture.targets[0], value: .double(0.75)),
+                    step(.mixerSetVolume, target: fixture.targets[0], value: .string("-10.0")),
                     step(.tracksRename, target: fixture.targets[1], value: .string("Lead")),
                 ],
                 idempotencyKey: "seam-absent-control"
@@ -1088,7 +1060,7 @@ struct SagaExecutionTests {
             #expect(appliedRename.state == .stateA)
             #expect(await fixture.channel.recordedCalls().map(\.operation)
                 == ["mixer.set_volume", "track.rename"])
-            #expect(fixture.surface.snapshot(0)?.volume == 0.75)
+            #expect(fixture.surface.snapshot(0)?.levelDB == "-10.0")
             #expect(fixture.surface.snapshot(1)?.name == "Lead")
         }
     }
@@ -1108,7 +1080,7 @@ struct SagaExecutionTests {
             let fixture = await makeSeamFixture(tracks: twoStepTracks(), faultSeam: seam)
             let plan = SagaPlan(
                 steps: [
-                    step(.mixerSetVolume, target: fixture.targets[0], value: .double(0.75)),
+                    step(.mixerSetVolume, target: fixture.targets[0], value: .string("-10.0")),
                     step(.tracksRename, target: fixture.targets[1], value: .string("Lead")),
                 ],
                 idempotencyKey: "partial-state-two-step"
@@ -1139,7 +1111,7 @@ struct SagaExecutionTests {
             #expect(outcome.journal[1].compensationEvidence?.disposition == .notNeeded)
 
             // Live surface: volume rolled back, the injected rename never landed.
-            #expect(fixture.surface.snapshot(0)?.volume == 0.25)
+            #expect(fixture.surface.snapshot(0)?.levelDB == "-30.0")
             #expect(fixture.surface.snapshot(1)?.name == "Keys")
         }
     }
@@ -1152,7 +1124,7 @@ struct SagaExecutionTests {
         try await FeatureFlags.withAdr002TargetRefForTests(true) {
             let tracks = [
                 TrackState(id: 0, name: "Lead", type: .audio),
-                TrackState(id: 1, name: "Pad", type: .softwareInstrument, volume: 0.2),
+                TrackState(id: 1, name: "Pad", type: .softwareInstrument, levelDB: "-32.0"),
                 TrackState(id: 2, name: "FX", type: .audio, pan: 0),
             ]
             let seam = SagaPartialStateFaultSeam.resolve(
@@ -1163,7 +1135,7 @@ struct SagaExecutionTests {
             let plan = SagaPlan(
                 steps: [
                     step(.tracksRename, target: fixture.targets[0], value: .string("Lead Vox")),
-                    step(.mixerSetVolume, target: fixture.targets[1], value: .double(0.9)),
+                    step(.mixerSetVolume, target: fixture.targets[1], value: .string("-4.0")),
                     step(.mixerSetPan, target: fixture.targets[2], value: .double(-0.5)),
                 ],
                 idempotencyKey: "partial-state-three-step"
@@ -1194,7 +1166,7 @@ struct SagaExecutionTests {
 
             // Live surface fully restored; the injected pan never landed.
             #expect(fixture.surface.snapshot(0)?.name == "Lead")
-            #expect(fixture.surface.snapshot(1)?.volume == 0.2)
+            #expect(fixture.surface.snapshot(1)?.levelDB == "-32.0")
             #expect(fixture.surface.snapshot(2)?.pan == 0)
         }
     }
@@ -1209,7 +1181,7 @@ struct SagaExecutionTests {
         try await FeatureFlags.withAdr002TargetRefForTests(true) {
             let tracks = [
                 TrackState(id: 0, name: "Lead", type: .audio),
-                TrackState(id: 1, name: "Pad", type: .softwareInstrument, volume: 0.2),
+                TrackState(id: 1, name: "Pad", type: .softwareInstrument, levelDB: "-32.0"),
                 TrackState(id: 2, name: "FX", type: .audio, pan: 0),
             ]
             let seam = SagaPartialStateFaultSeam.resolve(
@@ -1220,7 +1192,7 @@ struct SagaExecutionTests {
             let plan = SagaPlan(
                 steps: [
                     step(.tracksRename, target: fixture.targets[0], value: .string("Lead Vox")),
-                    step(.mixerSetVolume, target: fixture.targets[1], value: .double(0.9)),
+                    step(.mixerSetVolume, target: fixture.targets[1], value: .string("-4.0")),
                     step(.mixerSetPan, target: fixture.targets[2], value: .double(-0.5)),
                 ],
                 idempotencyKey: "fault-seam-compensation-deadline"
@@ -1254,7 +1226,7 @@ struct SagaExecutionTests {
             // The applied prefix was NOT reverted (compensation was abandoned), so
             // the live surface still holds the forward writes — honestly uncertain.
             #expect(fixture.surface.snapshot(0)?.name == "Lead Vox")
-            #expect(fixture.surface.snapshot(1)?.volume == 0.9)
+            #expect(fixture.surface.snapshot(1)?.levelDB == "-4.0")
         }
     }
     #endif

@@ -295,21 +295,19 @@ private func waitUntil(
     return await condition()
 }
 
-@Test func testRouterMixerWritePrefersMCUWithAXFallback() async {
+/// Volume, pan and the master are moved on their own element; the surface is not asked, also when it is there.
+@Test(arguments: ["mixer.set_volume", "mixer.set_pan", "mixer.set_master_volume"])
+func testRouterLevelsGoToAccessibilityOnly(_ operation: String) async {
     let router = ChannelRouter()
-    let accessibility = MockChannel(id: .accessibility)
+    let accessibility = MockChannel(id: .accessibility, failWith: "refused")
     let mcu = MockChannel(id: .mcu)
     await router.register(accessibility)
     await router.register(mcu)
 
-    let result = await router.route(operation: "mixer.set_volume", params: ["index": "0", "volume": "0.7"])
-    #expect(result.isSuccess)
-
-    // #1906 phase 1: MCU first; the MCU handler itself requires the AX fader readback.
-    let axOps = await accessibility.executedOps
-    let mcuOps = await mcu.executedOps
-    #expect(mcuOps.map(\.0) == ["mixer.set_volume"])
-    #expect(axOps.isEmpty)
+    let result = await router.route(operation: operation, params: [:])
+    #expect(!result.isSuccess)
+    #expect(await accessibility.executedOps.map(\.0) == [operation])
+    #expect(await mcu.executedOps.isEmpty)
 }
 
 @Test func testRouterEditGoesToKeyCmd() async {

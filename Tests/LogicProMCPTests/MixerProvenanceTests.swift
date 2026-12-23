@@ -59,7 +59,7 @@ import Testing
         conn.lastFeedbackAt = Date()
         await cache.updateMCUConnection(conn)
         var strip = ChannelStripState(trackIndex: 0)
-        strip.volume = 0.5
+        strip.levelDB = "-6.0"
         await cache.updateChannelStrips([strip]) // advances mixerFetchedAt → fresh
         let router = ChannelRouter()
 
@@ -101,7 +101,7 @@ import Testing
     @Test func testMixerStripEnvelopeHasProvenance() async throws {
         let cache = StateCache()
         var strip = ChannelStripState(trackIndex: 2)
-        strip.volume = 0.6
+        strip.levelDB = "-6.0"
         await cache.updateChannelStrips([strip])
         let router = ChannelRouter()
 

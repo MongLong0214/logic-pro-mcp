@@ -235,7 +235,7 @@ typealias ServerStartRecorder = SharedServerStartRecorder
 
 @Test func testE2EMixerSetVolumeDispatches() async {
     let h = await makeE2EHandlers()
-    let r = await e2eCall(h, tool: "logic_mixer", command: "set_volume", params: ["index": .string("0"), "volume": .string("0.5")])
+    let r = await e2eCall(h, tool: "logic_mixer", command: "set_volume", params: ["index": .string("0"), "level_db": .string("-20.0")])
     #expect(!e2eText(r).isEmpty)
 }
 
@@ -262,7 +262,7 @@ typealias ServerStartRecorder = SharedServerStartRecorder
     let h = await makeE2EHandlers()
     let r = await e2eCall(
         h, tool: "logic_mixer", command: "set_volume",
-        params: ["track": .string("0"), "volume": .string("0.5")]
+        params: ["track": .string("0"), "level_db": .string("-20.0")]
     )
     let text = e2eText(r)
     #expect(!text.isEmpty)
@@ -313,7 +313,7 @@ typealias ServerStartRecorder = SharedServerStartRecorder
     let h = await makeE2EHandlers()
     let r = await e2eCall(
         h, tool: "logic_mixer", command: "set_master_volume",
-        params: ["volume": .string("0.4")]
+        params: ["level_db": .string("-24.0")]
     )
     let text = e2eText(r)
     guard let obj = try? JSONSerialization.jsonObject(with: Data(text.utf8))
@@ -336,7 +336,7 @@ typealias ServerStartRecorder = SharedServerStartRecorder
     let h = await makeE2EHandlers()
     let r = await e2eCall(
         h, tool: "logic_mixer", command: "set_volume",
-        params: ["track": .string("0"), "volume": .string("0.5")]
+        params: ["track": .string("0"), "level_db": .string("-20.0")]
     )
     let text = e2eText(r)
     #expect(

@@ -1020,11 +1020,11 @@ private func operationTraceCoverageParams(
     case .transportSetCycleRange:
         return ["start": .int(1), "end": .int(2)]
     case .mixerSetVolume:
-        return ["track": .int(0), "value": .double(0.5)]
+        return ["track": .int(0), "level_db": .string("-6.0")]
     case .mixerSetPan:
         return ["track": .int(0), "value": .double(0)]
     case .mixerSetMasterVolume:
-        return ["value": .double(0.5)]
+        return ["level_db": .string("-6.0")]
     case .mixerBank:
         return ["direction": .string("right")]
     case .mixerSetOutputVerified:

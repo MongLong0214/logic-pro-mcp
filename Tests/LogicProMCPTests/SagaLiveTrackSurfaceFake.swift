@@ -51,9 +51,9 @@ final class SagaLiveTrackSurface: @unchecked Sendable {
                 noteRead()
                 return snapshot(index)?.name
             },
-            readTrackVolume: { [self] index in
+            readTrackLevelDB: { [self] index in
                 noteRead()
-                return snapshot(index)?.volume
+                return snapshot(index)?.levelDB
             },
             readTrackPan: { [self] index in
                 noteRead()

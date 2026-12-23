@@ -606,21 +606,6 @@ extension AXLogicProElements {
         return eliminated
     }
 
-    /// Every visible Mixer strip's name, raw fader position and dB text; nil unless all of them read.
-    static func stripFaders(runtime: Runtime = .production) -> [MCUChannel.StripFader]? {
-        guard let mixer = getMixerArea(runtime: runtime),
-              let strips = mixerChannelStripsIfCompletelyRead(in: mixer, runtime: runtime.ax)?.strips, !strips.isEmpty
-        else { return nil }
-        let faders = strips.compactMap { strip -> MCUChannel.StripFader? in
-            guard let name = AXPluginInstanceIdentity.stripName(strip, runtime: runtime.ax),
-                  let fader = findVolumeFader(in: strip, runtime: runtime.ax),
-                  let raw = AXValueExtractors.extractSliderValue(fader, runtime: runtime.ax),
-                  let level = AXValueExtractors.extractValueDescription(fader, runtime: runtime.ax) else { return nil }
-            return .init(name: name, raw: raw, level: level, isMaster: isMasterStrip(strip, runtime: runtime.ax))
-        }
-        return faders.count == strips.count ? faders : nil
-    }
-
     /// The Master strip is the only one with a Dim button (all ten locales of the 2026-12-12 Mixer
     /// censuses). Its name proves nothing: any track can be called Master. Nor does the button's
     /// text alone, because an output slot shows a name the user can give in I/O Labels; so the

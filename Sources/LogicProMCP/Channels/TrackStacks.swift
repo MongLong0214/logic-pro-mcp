@@ -45,27 +45,27 @@ struct TrackStackRow: Equatable, Sendable {
     var selected: Bool?
     var muted: Bool?
     var soloed: Bool?
-    var volume: Double?
+    var levelDB: String?
     var pan: Double?
 
     init(name: String, isStackHeader: Bool?, collapsed: Bool? = nil, checkBoxes: Int = 4, sliders: Int = 2,
-         selected: Bool? = false, muted: Bool? = false, soloed: Bool? = false, volume: Double? = 0, pan: Double? = 0) {
+         selected: Bool? = false, muted: Bool? = false, soloed: Bool? = false, levelDB: String? = "0.0", pan: Double? = 0) {
         self.name = name; self.isStackHeader = isStackHeader; self.collapsed = collapsed
         self.checkBoxes = checkBoxes; self.sliders = sliders; self.selected = selected
-        self.muted = muted; self.soloed = soloed; self.volume = volume; self.pan = pan
+        self.muted = muted; self.soloed = soloed; self.levelDB = levelDB; self.pan = pan
     }
 
     /// What a member keeps through a flatten: the attributes compared before and after.
     var preserved: [String: Any] {
         ["name": name, "muted": muted ?? NSNull(), "soloed": soloed ?? NSNull(),
-         "volume": volume ?? NSNull(), "pan": pan ?? NSNull()]
+         "level_db": levelDB ?? NSNull(), "pan": pan ?? NSNull()]
     }
 
-    var attributesObserved: Bool { muted != nil && soloed != nil && volume != nil && pan != nil }
+    var attributesObserved: Bool { muted != nil && soloed != nil && levelDB != nil && pan != nil }
 
     func sameAttributes(_ other: TrackStackRow) -> Bool {
         name == other.name && muted == other.muted && soloed == other.soloed
-            && volume == other.volume && pan == other.pan
+            && levelDB == other.levelDB && pan == other.pan
     }
 
     /// Identity used to prove a rail came back unchanged.
@@ -649,7 +649,7 @@ struct AXTrackStackSurface: TrackStackSurface {
             var row = TrackStackRow(name: state.name, isStackHeader: state.isStackHeader, collapsed: state.stackCollapsed,
                                     checkBoxes: boxes, sliders: sliders, selected: state.selectionReadback,
                                     muted: state.isMuted, soloed: state.isSoloed,
-                                    volume: AXValueExtractors.trackHeaderVolumeIfReadable(from: header, runtime: ax),
+                                    levelDB: AXValueExtractors.trackHeaderLevelDB(from: header, runtime: ax),
                                     pan: AXValueExtractors.trackHeaderPanIfReadable(from: header, runtime: ax))
             row.controlsReadable = readable
             out.append(row)

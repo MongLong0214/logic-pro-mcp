@@ -842,20 +842,8 @@ struct Issue965HeldSelectionAssociationTests {
         var routingBypassPendingValue: Bool?
         var routingActionNames: (@Sendable (AXUIElement) -> Result<[String], AXHelpers.AXStatusError>?)?
         var routingLevelMouse: AXMouseHelper.Runtime?
-        var routingLevelHit: AXUIElement?
-        var routingLevelHitEffect: (@Sendable () -> Void)?
-        var routingLevelClicks: [Int64] = []
-        var routingLevelPairExpired = false
+        var routingLevelMoves = 0
         var creationForwardReceipt: String?
-        var routingLevelWrites: [String] = []
-        var routingLevelCommits = 0
-        var routingLevelCommitPending = false
-        var routingLevelCancelled = false
-        var routingLevelWaits = 0
-        var routingLevelPendingFieldReads = 0
-        var routingLevelReturnTransitions = 0
-        var routingLevelTransientSourceLost = false
-        var routingLevelTransientGateLost = false
         var routingChildrenRead: (@Sendable (AXUIElement) -> Void)?
         var routingChildrenResult: (@Sendable (AXUIElement) -> Result<[AXUIElement], AXHelpers.AXStatusError>?)?
         var routingLegacyChildrenRead: (@Sendable (AXUIElement) -> Void)?
@@ -1514,10 +1502,6 @@ struct Issue965HeldSelectionAssociationTests {
                 executeAppleScript: { _ in Issue.record("no scripts"); return .error("forbidden") })
             let configuredAX: AXHelpers.Runtime
             if useBulkReads {
-                let levelHit: (@Sendable (AXUIElement, CGPoint) -> Result<AXUIElement?, AXHelpers.AXStatusError>)?
-                if routingLevelMouse != nil {
-                    levelHit = { [self] _, _ in routingLevelHitEffect?(); return .success(routingLevelHit) }
-                } else { levelHit = routingFocusHit ?? base.ax.elementAtPosition }
                 configuredAX = AXHelpers.Runtime(axApp: base.ax.axApp, attributeValue: base.ax.attributeValue,
                     attributeIsSettable: base.ax.attributeIsSettable, setAttributeValue: base.ax.setAttributeValue,
                     children: base.ax.children, performAction: base.ax.performAction, childCount: base.ax.childCount,
@@ -1526,7 +1510,7 @@ struct Issue965HeldSelectionAssociationTests {
                     },
                     childrenResult: base.ax.childrenResult, attributeValueResult: base.ax.attributeValueResult,
                     performActionResult: base.ax.performActionResult,
-                    elementAtPosition: levelHit,
+                    elementAtPosition: routingFocusHit ?? base.ax.elementAtPosition,
                     attributeValuesResult: { [self] element, attributes in
                         batchReadCalls += 1
                         // #1677 review: the strict Mixer census batches the role alone, then these

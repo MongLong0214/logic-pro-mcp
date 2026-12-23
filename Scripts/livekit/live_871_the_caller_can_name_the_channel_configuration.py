@@ -110,6 +110,14 @@ def strip_plugins(track):
     return None
 
 
+def strip_target(position):
+    """The strip at this Mixer position by its reference. `track` would name a track, not a strip."""
+    for strip in (d.resource("logic://mixer") or {}).get("strips") or []:
+        if strip.get("trackIndex") == position:
+            return {"target_ref": strip.get("mixer_strip_ref")}
+    return {"target_ref": None}
+
+
 def undo_and_verify(track):
     for name in EDIT_MENU_NAMES:
         done = subprocess.run(
@@ -140,7 +148,7 @@ target = None
 refused = {}
 for index in candidates[:6]:
     body = d.tool("logic_mixer", "insert_plugin", {
-        "track": index, "slot": 0, "plugin_name": PLUGIN, "confirmed": True,
+        **strip_target(index), "slot": 0, "plugin_name": PLUGIN, "confirmed": True,
     }) or {}
     ev.note(f"871/probe-track-{index}", body)
     offered = body.get("menu_leaf_offered") or []
@@ -154,13 +162,13 @@ for index in candidates[:6]:
 reading = {"target_found": target is not None}
 if target is not None:
     wrong = d.tool("logic_mixer", "insert_plugin", {
-        "track": target, "slot": 0, "plugin_name": PLUGIN, "confirmed": True,
+        **strip_target(target), "slot": 0, "plugin_name": PLUGIN, "confirmed": True,
         "configuration": NOT_OFFERED,
     }) or {}
     ev.note("871/a-configuration-the-strip-does-not-offer", wrong)
 
     named = d.tool("logic_mixer", "insert_plugin", {
-        "track": target, "slot": 0, "plugin_name": PLUGIN, "confirmed": True,
+        **strip_target(target), "slot": 0, "plugin_name": PLUGIN, "confirmed": True,
         "configuration": WANTED,
     }) or {}
     ev.note("871/the-configuration-the-strip-offers", named)

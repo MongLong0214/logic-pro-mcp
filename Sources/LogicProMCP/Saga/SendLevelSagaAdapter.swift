@@ -113,8 +113,7 @@ final class SendLevelSagaAdapter: @unchecked Sendable {
                             }
                         }) {
                             await AccessibilityChannel.setSendLevelVerified(params: ["ordinal": String(effect.snapshot.control.ordinal),
-                                "level_db": effect.before, "expected_current": effect.after], runtime: effect.pair.track.runtime,
-                                mouse: effect.mouse, canPostEvents: effect.canPostEvents)
+                                "level_db": effect.before, "expected_current": effect.after], runtime: effect.pair.track.runtime)
                         }
                     }
                 }

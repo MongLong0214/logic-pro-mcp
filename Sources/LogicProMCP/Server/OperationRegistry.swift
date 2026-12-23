@@ -468,6 +468,9 @@ enum OperationRegistry {
         .tracksRecordSequence: ["instrument", "instrument_path"],
     ]
     static let dispatcherRejectedParamsByOperation: [OperationID: Set<String>] = [
+        // The 0 to 1 scale of earlier versions: refused with the new form.
+        .mixerSetVolume: ["value", "volume"],
+        .mixerSetMasterVolume: ["value", "volume"],
         .midiPlaySequence: ["channel"],
         .midiSendSysEx: ["port"],
         .midiImportFile: ["port"],
@@ -600,10 +603,10 @@ enum OperationRegistry {
             "set_volume",
             .none,
             TargetPolicy.acceptsStableTarget,
-            ["index", "track", "value", "volume"]
+            ["index", "level_db", "track"]
         ),
         (.mixerSetPan, "set_pan", .none, .acceptsStableTarget, ["index", "pan", "track", "value"]),
-        (.mixerSetMasterVolume, "set_master_volume", .none, .none, ["value", "volume"]),
+        (.mixerSetMasterVolume, "set_master_volume", .none, .none, ["level_db"]),
         (
             .mixerInsertPlugin,
             "insert_plugin",

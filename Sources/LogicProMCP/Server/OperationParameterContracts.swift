@@ -208,14 +208,13 @@ extension OperationRegistry {
             // logic_mixer
             "mixer.set_volume": .init(params: [
                 "index": index(), "track": index(), "target_ref": targetRef, "project_ref": projectRef,
-                "value": .enforced(.number, .double(0.5)), "volume": .enforced(.number, .double(0.5)),
-            ], required: [indexGroup, ["value", "volume"]]),
+                "level_db": .enforced(.scalar, .string("-6.0")),
+            ], required: [indexGroup, ["level_db"]]),
             "mixer.set_pan": .init(params: [
                 "index": index(), "track": index(), "target_ref": targetRef, "project_ref": projectRef,
                 "value": .enforced(.number, .int(0)), "pan": .enforced(.number, .int(0)),
             ], required: [indexGroup, ["value", "pan"]]),
-            "mixer.set_master_volume": .init(params: ["value": .enforced(.number, .double(0.5)), "volume": .enforced(.number, .double(0.5))],
-                                             required: [["value", "volume"]]),
+            "mixer.set_master_volume": .init(params: ["level_db": .enforced(.scalar, .string("-6.0"))], required: [["level_db"]]),
             "mixer.bank": .init(params: ["direction": .enforced(.scalar, .string("right"), allowed: MixerDispatcher.bankDirections),
                                          "count": index(1)],
                                 required: [["direction"]]),

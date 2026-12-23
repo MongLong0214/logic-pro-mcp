@@ -1219,7 +1219,15 @@ enum SagaWire {
             }
             return ["name": .string(name)]
 
-        case .mixerSetVolume, .mixerSetPan:
+        case .mixerSetVolume:
+            try requireExactKeys(params, allowed: ["level_db"], context: context)
+            // In the one spelling the read-back uses, so that exact comparison compares levels.
+            guard let level = params["level_db"]?.stringValue.flatMap(AccessibilityChannel.level) else {
+                throw SagaWireError.invalid("\(context).level_db must be a level in dB as Logic writes it, such as \"-6.0\" or \"-∞\"")
+            }
+            return ["level_db": .string(AccessibilityChannel.levelText(level))]
+
+        case .mixerSetPan:
             try requireExactKeys(params, allowed: ["value"], context: context)
             guard let rawValue = params["value"] else {
                 throw SagaWireError.invalid("\(context).value must be a finite number")
@@ -1234,8 +1242,7 @@ enum SagaWire {
             guard value.isFinite else {
                 throw SagaWireError.invalid("\(context).value must be a finite number")
             }
-            let range = operationID == .mixerSetVolume ? 0.0...1.0 : -1.0...1.0
-            guard range.contains(value) else {
+            guard (-1.0...1.0).contains(value) else {
                 throw SagaWireError.invalid("\(context).value is outside the supported range")
             }
             return ["value": .double(value)]

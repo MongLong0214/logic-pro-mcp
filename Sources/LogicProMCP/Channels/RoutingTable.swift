@@ -126,15 +126,7 @@ extension ChannelRouter {
         "library.scan_all":           [.accessibility],
         "library.resolve_path":       [.accessibility],
 
-        // Mixer — #1906 phase 1: set_volume goes to the MCU fader first. MCU echo alone cannot
-        // prove which strip moved, so the MCU handler requires the target track's own AX fader
-        // reading before the write (else it sends nothing and AX takes over) and is State A only
-        // when that reading shows the requested value afterwards. A request bound to a physical
-        // mixer strip stays on AX. #1906 WP1: set_pan goes to the MCU V-Pot first as a closed
-        // loop: the V-Pot is a relative rotation, so the handler reads the target's AX pan knob,
-        // binds the strip by the Select probe (and the LCD name), turns by the remaining steps and
-        // re-reads until the knob shows the requested -64...63 step. Anything unproven or not
-        // landed is non-terminal and AX writes the absolute value.
+        // Mixer: a fader and a pan knob are moved on their own element, where Logic writes the value.
         // #592: `mixer.set_input`, `mixer.set_output`, `mixer.toggle_eq`, `mixer.reset_strip`,
         // `plugin.list` and `automation.get_mode` used to sit in this table. None of them had an
         // implementation — the accessibility channel answered every one with a refusal string, and
@@ -143,8 +135,8 @@ extension ChannelRouter {
         // and declares which surfaces may carry it; for these it declared a channel order for a
         // refusal. They come back when there is something behind them.
         "mixer.get_state":            [.mcu, .accessibility],
-        "mixer.set_volume":           [.mcu, .accessibility],
-        "mixer.set_pan":              [.mcu, .accessibility],
+        "mixer.set_volume":           [.accessibility],
+        "mixer.set_pan":              [.accessibility],
         // #291 R2: the output popup and the slot it is read back from are AX only.
         "mixer.set_output_verified":  [.accessibility],
         "mixer.get_output_verified":  [.accessibility],
@@ -154,7 +146,7 @@ extension ChannelRouter {
         "mixer.set_send_output_verified": [.accessibility],
         "mixer.get_send_bypass_verified": [.accessibility],
         "mixer.set_send_bypass_verified": [.accessibility],
-        "mixer.set_send_level_verified": [.osc, .accessibility],
+        "mixer.set_send_level_verified": [.accessibility],
         "mixer.set_send_mode_verified": [.accessibility],
         // #575: `mixer.set_output_volume`, `mixer.get_bus_routing` and `automation.get_parameter`
         // were removed from this table. Each had no caller AND no implementation — the channel they
@@ -163,7 +155,7 @@ extension ChannelRouter {
         // system entries retired earlier, which at least had a channel that would have answered.
         "mixer.set_send":             [.mcu],
         "mixer.get_channel_strip":    [.mcu, .accessibility],
-        "mixer.set_master_volume":    [.mcu],
+        "mixer.set_master_volume":    [.accessibility],
         // #862: a bank move is an MCU verb and its only readback is the MCU LCD upper row, so
         // no other surface can carry it or prove it.
         "mixer.bank":                 [.mcu],

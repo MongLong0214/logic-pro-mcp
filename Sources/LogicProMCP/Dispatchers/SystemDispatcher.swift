@@ -2770,9 +2770,9 @@ struct SystemDispatcher: OperationTraceDispatching {
         case "mixer":
             return """
                 logic_mixer commands:
-                  set_volume        -> { track: Int, value: Float } (0.0-1.0)
+                  set_volume        -> { track: Int, level_db: "-6.0" } (dB as Logic writes it, "-∞" is silence)
                   set_pan           -> { track: Int, value: Float } (-1.0 to 1.0)
-                  set_master_volume -> { value: Float } — Logic's Master strip, which the Mixer must show; the reply names it
+                  set_master_volume -> { level_db: "-6.0" } — Logic's Master strip, which the Mixer must show; the reply names it
                   bank              -> { direction: "left"|"right", count?: Int (1-31) } — MCU bank window; State A from the LCD upper row
 
                 Read state via resource: logic://mixer

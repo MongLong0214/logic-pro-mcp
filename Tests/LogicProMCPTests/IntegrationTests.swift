@@ -4,32 +4,6 @@ import Foundation
 
 // MARK: - MCU Loopback
 
-@Test func testMCULoopbackFaderRoundTrip() async {
-    let transport = MockMCUTransport()
-    let cache = StateCache()
-    let channel = MCUChannel(
-        transport: transport, cache: cache,
-        axReadback: WriteFollowingAXReadback(volumes: [2: 0.75], sent: { await transport.sentBytes }).readback
-    )
-    await cache.updateChannelStrips((0..<8).map { ChannelStripState(trackIndex: $0) })
-
-    // Send set_volume → verify bytes sent
-    let result = await channel.execute(operation: "mixer.set_volume", params: ["index": "2", "volume": "0.75"])
-    #expect(result.isSuccess)
-
-    let sent = await transport.sentBytes
-    #expect(!sent.isEmpty)
-    // #1906: a Select probe binds the strip first, so the fader is not the first message.
-    #expect(sent.contains { $0.first == 0xE2 }) // PitchBend ch2
-
-    // Simulate feedback from Logic Pro
-    let feedbackValue: UInt16 = UInt16(0.75 * 16383)
-    await channel.handleFeedback(.pitchBend(channel: 2, value: feedbackValue))
-
-    let strips = await cache.getChannelStrips()
-    #expect(abs(strips[2].volume - 0.75) < 0.01)
-}
-
 @Test func testMCULoopbackButtonRoundTrip() async throws {
     let transport = MockMCUTransport()
     let cache = StateCache()
@@ -41,8 +15,6 @@ import Foundation
         transport: transport,
         cache: cache,
         axReadback: MCUChannel.AXReadback(
-            readVolume: { _ in nil },
-            readPan: { _ in nil },
             readMuted: { _ in await transport.sentBytes.contains(mutePress) }
         )
     )
@@ -78,20 +50,6 @@ import Foundation
     #expect(tracks[3].name == "Track 4")
 }
 
-@Test func testMCUFeedbackSeedsChannelStripStateWithoutAXBootstrap() async {
-    let transport = MockMCUTransport()
-    let cache = StateCache()
-    let channel = MCUChannel(transport: transport, cache: cache)
-
-    let feedbackValue: UInt16 = UInt16(0.5 * 16383)
-    await channel.handleFeedback(.pitchBend(channel: 5, value: feedbackValue))
-
-    let strips = await cache.getChannelStrips()
-    #expect(strips.count >= 6)
-    #expect(abs(strips[5].volume - 0.5) < 0.02)
-    #expect(strips[5].trackIndex == 5)
-}
-
 // MARK: - Router End-to-End
 
 @Test func testRouterToChannelEndToEnd() async {
@@ -112,7 +70,7 @@ import Foundation
 @Test func testLogicProNotRunningGraceful() async {
     // All channels should handle unavailability gracefully
     let router = ChannelRouter()
-    let result = await router.route(operation: "mixer.set_volume", params: ["index": "0", "volume": "0.5"])
+    let result = await router.route(operation: "mixer.set_volume", params: ["index": "0", "level_db": "-20.0"])
     // No channels registered → error but no crash. v3.4.5-rc5 (Issues
     // #10/#11): the router now wraps chain exhaustion in a HC State C
     // `channels_exhausted` envelope (semantically distinct from
@@ -146,35 +104,6 @@ import Foundation
 
     let cgOps = await cgEvent.executedOps
     #expect(cgOps.count == 1)
-}
-
-@Test func testConcurrentMCUCommands() async {
-    let transport = MockMCUTransport()
-    let cache = StateCache()
-    let channel = MCUChannel(
-        transport: transport, cache: cache,
-        axReadback: WriteFollowingAXReadback(volumes: Dictionary(uniqueKeysWithValues: (0..<8).map { ($0, 0.5) }), sent: { await transport.sentBytes }).readback
-    )
-
-    // Fire 10 concurrent commands
-    await withTaskGroup(of: ChannelResult.self) { group in
-        for i in 0..<10 {
-            group.addTask {
-                await channel.execute(
-                    operation: "mixer.set_volume",
-                    // Track 5 is the helper's original selection, which a Select probe cannot
-                    // prove (#1906), so the targets skip it.
-                    params: ["index": String([0, 1, 2, 3, 4, 6, 7][i % 7]), "volume": "0.\(i)"]
-                )
-            }
-        }
-        var results: [ChannelResult] = []
-        for await result in group {
-            results.append(result)
-        }
-        #expect(results.count == 10)
-        for r in results { #expect(r.isSuccess) }
-    }
 }
 
 @Test func testDuplicatePortName() async {
@@ -215,12 +144,6 @@ import Foundation
     await router.register(ax)
     await router.register(mcu)
     await router.register(keyCmd)
-
-    // #1906 phase 1: set_volume goes to MCU first, so it no longer needs the AX
-    // channel up (the real MCU handler still requires an AX fader reading).
-    let mixResult = await router.route(operation: "mixer.set_volume")
-    #expect(mixResult.isSuccess)
-    #expect(await mcu.executedOps.map(\.0) == ["mixer.set_volume"])
 
     // Edit (KeyCmd) should work
     let editResult = await router.route(operation: "edit.bounce_in_place")

@@ -89,8 +89,6 @@ struct MCUButtonReleaseTests {
             transport: transport,
             cache: StateCache(),
             axReadback: MCUChannel.AXReadback(
-                readVolume: { _ in nil },
-                readPan: { _ in nil },
                 readMuted: { _ in await transport.sentBytes.contains(mutePress) }
             ),
             sleep: CountingSleeper().closure
@@ -117,8 +115,6 @@ struct MCUButtonReleaseTests {
             transport: transport,
             cache: StateCache(),
             axReadback: MCUChannel.AXReadback(
-                readVolume: { _ in nil },
-                readPan: { _ in nil },
                 readSoloed: { _ in await transport.sentBytes.contains(soloPress) }
             )
         )
@@ -141,8 +137,6 @@ struct MCUButtonReleaseTests {
             transport: transport,
             cache: StateCache(),
             axReadback: MCUChannel.AXReadback(
-                readVolume: { _ in nil },
-                readPan: { _ in nil },
                 // Muted until the press is on the wire, unmuted after it.
                 readMuted: { _ in await !transport.sentBytes.contains(mutePress) }
             )
@@ -166,8 +160,6 @@ struct MCUButtonReleaseTests {
             transport: transport,
             cache: StateCache(),
             axReadback: MCUChannel.AXReadback(
-                readVolume: { _ in nil },
-                readPan: { _ in nil },
                 readAutomationMode: { _ in
                     await transport.sentBytes.contains(writePress) ? .write : .off
                 },

@@ -415,13 +415,8 @@ extension ResourceHandlers {
         }
     }
 
-    /// B1 (#11) — `data_source` for `logic://mixer` strips. Strip volume/pan
-    /// come from two writers: the AX poller (`updateChannelStrips`, which
-    /// advances `mixerFetchedAt`) and MCU echo (`updateFader`/`updatePan`,
-    /// which does NOT). So this labels the *poll* freshness — the canonical
-    /// "is the AX-derived strip array current?" signal — while the separate
-    /// `mcu_*` triplet lets a verification harness reason about the MCU echo
-    /// path independently. `.distantPast` means no successful mixer poll has
+    /// B1 (#11) — `data_source` for `logic://mixer` strips: how fresh the AX poll that read them is.
+    /// `.distantPast` means no successful mixer poll has
     /// happened (the AX poll requires the Mixer panel to be visible), so the
     /// honest label is `mixer_not_visible` rather than a false freshness claim.
     /// Threshold mirrors `readProjectInfo`'s 5s `ax_live` window.

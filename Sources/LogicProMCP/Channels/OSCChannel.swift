@@ -50,8 +50,6 @@ actor OSCChannel: Channel {
         var boundStrip: @Sendable () async -> (name: String, inserts: [Int: String])?
         /// Bypass of each occupied insert of that strip as its Mixer shows it (AX read); nil: unreadable.
         var boundBypass: @Sendable () async -> [Int: Bool]? = { nil }
-        /// The send slots of that strip as its Mixer shows them (AX read); nil: unreadable.
-        var boundSends: @Sendable () async -> [SendSlotObservation]? = { nil }
         var frontDocumentPath: @Sendable () async -> String?
         /// The document the Arrange window shows, as the Accessibility inventory names it (AX read).
         var project: @Sendable () async -> AXPluginTrackBinding.ProjectObservation? = { nil }
@@ -128,9 +126,6 @@ actor OSCChannel: Channel {
                     for slot in slots { states[slot.index] = slot.isBypassed }
                 }) != nil else { return nil }
                 return states
-            },
-            boundSends: {
-                AXMixerStripBinding.current.flatMap { AXLogicProElements.sendSlotObservations(in: $0.strip) }
             },
             frontDocumentPath: { await AppleScriptChannel.currentDocumentPath() },
             project: {
@@ -327,7 +322,6 @@ actor OSCChannel: Channel {
         case "plugin.get_channel_eq_state_verified": readOnly = true; result = await getChannelEQState(params)
         case "plugin.plan_parameter_changes": readOnly = true; result = await planParameterChanges(params)
         case "plugin.get_inventory": readOnly = true; result = await getInventory(params)
-        case "mixer.set_send_level_verified": result = await setSendLevel(params)
         default: return refuse(operation, "OSC does not carry \(operation)")
         }
         let editorClosed = await closeOpenedEditors()

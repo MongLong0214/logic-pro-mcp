@@ -37,7 +37,7 @@ struct QualificationReadbackFreshnessTests {
                 "cache_age_sec": cacheAge,
                 "data_source": dataSource,
                 "ax_occluded": false,
-                "strips": [["index": 0, "volume": 0.8]],
+                "strips": [["index": 0, "level_db": "-8.0"]],
             ] as [String: Any],
             options: [.sortedKeys]
         )
@@ -391,7 +391,7 @@ struct QualificationReadbackFreshnessTests {
 struct QualificationRecipeReadingTests {
     private static func envelope(
         readable: Bool? = nil, axOccluded: Bool? = nil,
-        rows: String = #"[{"index":0,"volume":0.4}]"#, verifiedEmpty: Bool? = nil
+        rows: String = #"[{"index":0,"level_db":"-24.0"}]"#, verifiedEmpty: Bool? = nil
     ) -> String {
         var fields = [#""data_source":"ax_live""#, "\"data\":\(rows)"]
         if let readable { fields.append("\"readable\":\(readable)") }

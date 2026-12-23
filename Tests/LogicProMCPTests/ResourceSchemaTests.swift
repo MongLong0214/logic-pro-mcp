@@ -308,7 +308,7 @@ private func normalizedHealthJSON(_ text: String) throws -> [String: Any] {
     conn.registeredAsDevice = true
     await cache.updateMCUConnection(conn)
     var strip = ChannelStripState(trackIndex: 0)
-    strip.volume = 0.75
+    strip.levelDB = "-6.0"
     await cache.updateChannelStrips([strip])
     let router = ChannelRouter()
 

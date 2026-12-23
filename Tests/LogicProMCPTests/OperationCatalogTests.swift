@@ -100,6 +100,8 @@ struct OperationCatalogTests {
         .tracksRecordSequence: ["instrument", "instrument_path"],
     ]
     private static let dispatcherRejectedParams: [OperationID: Set<String>] = [
+        .mixerSetVolume: ["value", "volume"],
+        .mixerSetMasterVolume: ["value", "volume"],
         .midiPlaySequence: ["channel"],
         .midiSendSysEx: ["port"],
         .midiImportFile: ["port"],
@@ -116,7 +118,7 @@ struct OperationCatalogTests {
         .transportSetTempo: ["bpm", "tempo"],
         .transportGotoPosition: ["bar", "position"],
         .transportSetCycleRange: ["end", "start"],
-        .mixerSetVolume: ["value", "volume"],
+        .mixerSetVolume: ["level_db"],
         .mixerSetPan: ["pan", "value"],
         .mixerSetOutputVerified: ["destination", "expected_current"],
         .mixerSetInputBusVerified: ["destination", "expected_current", "replace_existing"],
@@ -127,7 +129,7 @@ struct OperationCatalogTests {
         .pluginsSetBypassVerified: ["slot", "bypassed"],
         .mixerSetSendLevelVerified: ["ordinal", "level_db", "expected_current"],
         .mixerSetSendModeVerified: ["ordinal", "mode", "expected_current"],
-        .mixerSetMasterVolume: ["value", "volume"],
+        .mixerSetMasterVolume: ["level_db"],
         .mixerBank: ["count", "direction"],
         .mixerRemovePlugin: ["confirmed", "plugin_name", "slot"],
         .mixerInsertPlugin: [
@@ -288,7 +290,7 @@ struct OperationCatalogTests {
         var params: [String: Value] = [key: .int(value)]
         switch operationID {
         case .mixerSetVolume:
-            params["value"] = .double(0.3)
+            params["level_db"] = .string("-20.0")
         case .mixerSetPan:
             params["value"] = .double(0.25)
         case .mixerSetOutputVerified:
