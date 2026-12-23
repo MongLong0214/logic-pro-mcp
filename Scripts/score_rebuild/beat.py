@@ -1,4 +1,6 @@
 """Estimate the conducting pulse from the mix. Note timing always stays in source seconds."""
+from __future__ import annotations
+
 from bisect import bisect_right
 from dataclasses import dataclass
 from functools import cached_property
