@@ -339,6 +339,9 @@ extension AccessibilityChannel {
         let mainBefore: AXUIElement? = AXHelpers.getAttribute(app, kAXMainWindowAttribute, runtime: ax)
         guard focusArrangeWindow(runtime: runtime), let window = AXLogicProElements.mainWindow(runtime: runtime),
               let ruler = tracksRuler(in: window, runtime: ax) else { return ("ruler", extras) }
+        // With the focus in a pane beside the tracks, like the List Editors, Rename Marker opens no field.
+        if let focused: AXUIElement = AXHelpers.getAttribute(app, kAXFocusedUIElementAttribute, runtime: ax),
+           !isInTracksArea(focused, runtime) { _ = focusTracksArea(runtime) }
         func markX() -> CGFloat? {
             AXHelpers.getChildren(ruler, runtime: ax)
                 .first { AXLocalePolicy.playheadThumb.matches(AXHelpers.getDescription($0, runtime: ax)) }

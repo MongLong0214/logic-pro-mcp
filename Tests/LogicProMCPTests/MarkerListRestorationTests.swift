@@ -433,6 +433,7 @@ import Testing
         var whenFieldOpen: @Sendable (NamingScreen) -> Void = { _ in }
         /// Logic opens the field this long after the press; negative is never.
         var fieldDelay = 0.0
+        private var paneTable: AXUIElement?, tracksGroup: AXUIElement?
         private var walkedRows = 0
         private var texts: [String]
         private var head = (bar: 1, beat: 1, playing: false)
@@ -533,6 +534,20 @@ import Testing
             refresh()
         }
 
+        /// The List Editors of the Tracks window have the focus; Rename Marker then opens no field.
+        func focusListEditors() {
+            let group = builder.element(30), content = builder.element(31), pane = builder.element(32)
+            builder.setAttribute(group, kAXRoleAttribute as String, kAXGroupRole as String)
+            builder.setAttribute(content, kAXRoleAttribute as String, kAXGroupRole as String)
+            builder.setAttribute(content, kAXDescriptionAttribute as String, AXLocalePolicy.trackContentExplicit.canonical)
+            builder.setAttribute(content, kAXParentAttribute as String, group)
+            builder.setAttribute(pane, kAXRoleAttribute as String, kAXTableRole as String)
+            builder.setChildren(group, [content])
+            builder.setChildren(arrange, [controlBar.bar, builder.element(28), ruler, group, pane])
+            builder.setAttribute(app, kAXFocusedUIElementAttribute as String, pane)
+            paneTable = pane; tracksGroup = group
+        }
+
         private var underPlayhead: Int { bars.lastIndex { $0 <= head.bar } ?? 0 }
 
         private func refresh() {
@@ -554,6 +569,8 @@ import Testing
         private func openField() {
             let pressedOn = lock.withLock { underPlayhead }
             beforeFieldOpens(self)
+            if let paneTable, let focused = builder.attributeValue(app, kAXFocusedUIElementAttribute as String),
+               CFEqual(focused as CFTypeRef, paneTable) { return }
             if fieldDelay < 0 { return }
             if fieldDelay > 0 {
                 DispatchQueue.global().asyncAfter(deadline: .now() + fieldDelay) { [self] in showField(on: pressedOn) }
@@ -673,6 +690,10 @@ import Testing
                 },
                 setAttributeHandler: { [self] element, attribute, value in
                     if CFEqual(element, field) { builder.setAttribute(field, attribute, value) }
+                    if let tracksGroup, CFEqual(element, tracksGroup), attribute == kAXFocusedAttribute as String {
+                        builder.setAttribute(app, kAXFocusedUIElementAttribute as String, tracksGroup)
+                        return true
+                    }
                     guard CFEqual(element, editor) else { return true }
                     if attribute == kAXFocusedAttribute as String {
                         let focused = lock.withLock { () -> Bool in focusWrites += 1; return focusWrites >= focusesNeeded }
@@ -719,6 +740,15 @@ import Testing
         #expect(screen.stored == ["Verse\nsoft", "Bridge\nloud", "Outro"])
         #expect(screen.editPressCount == 2, "one press starts the editing and one ends it")
         #expect(!screen.textWindowIsOpen)
+    }
+
+    @Test func theFieldOpensAlsoWhenTheListEditorsHadTheFocus() async throws {
+        let screen = NamingScreen(bars: [1, 9, 17], texts: ["마커 ##", "마커 ##", "마커 ##"])
+        screen.focusListEditors()
+        let body = try await screen.rename()
+        #expect(body["state"] as? String == "A", "\(body)")
+        #expect(screen.stored == ["Verse", "마커 ##", "마커 ##"])
+        #expect(screen.timesFieldOpened == 1)
     }
 
     /// Tries the switch again only while it still reads off, whatever AX answered to the press.
