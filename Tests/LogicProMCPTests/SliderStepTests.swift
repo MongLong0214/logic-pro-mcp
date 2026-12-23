@@ -90,7 +90,7 @@ struct SliderStepTests {
     private func go(_ knob: SliderModel, to target: String, isCurrent: () -> Bool = { true }) -> AccessibilityChannel.SliderStepResult {
         AccessibilityChannel.stepSlider(knob.element, runtime: knob.runtime, isCurrent: isCurrent,
             distance: { AccessibilityChannel.levelDistance(from: $0.text, to: AccessibilityChannel.level(target)!) },
-            wait: {}, polls: 1)
+            wait: {}, polls: 1, sampleDelay: {})
     }
 
     /// Every step from both ends and the middle, and both ends and 0.0 dB from every step.
@@ -158,8 +158,42 @@ struct SliderStepTests {
     @Test(arguments: [0, 187])
     func aLevelBetweenTwoStepsStopsAtTheNearerOne(_ start: Int) {
         let knob = SliderModel(SliderModel.send, at: start)
-        guard case .nearest(let reading) = go(knob, to: "-6.2") else { Issue.record("not nearest"); return }
+        guard case .nearest(let reading, _) = go(knob, to: "-6.2") else { Issue.record("not nearest"); return }
         #expect(reading.text == "-6.0")
+    }
+
+    @Test(arguments: [true, false])
+    func transientTargetRequiresOneFineCorrection(_ exact: Bool) {
+        let knob = SliderModel(["-13.0", "-12.1", "-12.0"], at: 0)
+        var slipped = false
+        let result = AccessibilityChannel.stepSlider(knob.element, runtime: knob.runtime, isCurrent: { true },
+            distance: { AccessibilityChannel.levelDistance(from: $0.text, to: -12) },
+            wait: {}, polls: 1, sampleDelay: {
+                if !slipped && knob.index == 2 {
+                    slipped = true
+                    knob.write(0)
+                } else if !exact && slipped && knob.index == 2 {
+                    // The adjacent step may itself skip the requested display.
+                    knob.b.setAttribute(knob.element, kAXValueDescriptionAttribute as String, "-11.1")
+                }
+            })
+        #expect(slipped)
+        #expect(knob.moves == 3)
+        if exact {
+            guard case .reached(let reading) = result else { Issue.record("correction failed"); return }
+            #expect(reading.text == "-12.0")
+        } else {
+            #expect(result.neighbours == ["-12.1", "-11.1"])
+        }
+    }
+
+    @Test func aDriftingInitialMatchNeverAuthorizesAMove() {
+        let knob = SliderModel(["-12.1", "-12.0"], at: 1)
+        let result = AccessibilityChannel.stepSlider(knob.element, runtime: knob.runtime, isCurrent: { true },
+            distance: { AccessibilityChannel.levelDistance(from: $0.text, to: -12) },
+            sampleDelay: { knob.b.setAttribute(knob.element, kAXValueDescriptionAttribute as String, "-12.1") })
+        guard case .stopped = result else { Issue.record("transient match accepted"); return }
+        #expect(knob.moves == 0)
     }
 
     @Test func aSliderThatIsNoLongerTheCallersIsNotMoved() {

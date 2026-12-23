@@ -49,6 +49,69 @@ enum AuxBus {
             return parts
         }
 
+        /// Only a live AX lookup uses row ordinals. Compare each group by its
+        /// position among occupied sends, including every observed menu/mode field.
+        /// Cluster membership moves with the groups, never with the padding.
+        struct Content: Equatable, Sendable {
+            let name: String?
+            let identifier: String?
+            let input: AXLogicProElements.InputSlotReading
+            let output: AXLogicProElements.OutputSlotReading
+            let capable: Bool?
+            var groups: [SendSlotObservation]
+            let clusters: [AccessibilityChannel.StripFacts.KnobCluster]
+        }
+
+        var content: Content {
+            let occupied = occupiedSends
+            let groups = occupied.enumerated().map { index, send in
+                var copy = send
+                copy.ordinal = index
+                return copy
+            }
+            let clusters = knobs.map { run in
+                AccessibilityChannel.StripFacts.KnobCluster(ordinals: run.ordinals.map { ordinal in
+                    occupied.firstIndex { $0.ordinal == ordinal } ?? -1
+                }, knobLevels: run.knobLevels)
+            }
+            return Content(name: name, identifier: identifier, input: input, output: output,
+                           capable: sends.map { !$0.isEmpty }, groups: groups, clusters: clusters)
+        }
+
+        static func == (lhs: Self, rhs: Self) -> Bool { lhs.content == rhs.content }
+
+        func sameSends(as other: Strip) -> Bool {
+            let a = content, b = other.content
+            return a.capable == b.capable && a.groups == b.groups && a.clusters == b.clusters
+        }
+
+        func changes(to other: Strip) -> [String] {
+            let a = content, b = other.content
+            var fields: [String] = []
+            if identifier != other.identifier { fields.append("identifier") }
+            if name != other.name { fields.append("name") }
+            if input != other.input { fields.append("input") }
+            if output != other.output { fields.append("output") }
+            if a.capable != b.capable { fields.append("send_capability") }
+            if a.groups.count != b.groups.count { fields.append("send_count") }
+            for (x, y) in zip(a.groups, b.groups) where x != y {
+                let key = "occupied_sends[\(x.ordinal)]."
+                if x.state != y.state { fields.append(key + "state") }
+                if x.destinationDisplay != y.destinationDisplay || x.checkedDestination != y.checkedDestination
+                    || x.destinationSource != y.destinationSource { fields.append(key + "destination") }
+                if x.bypassed != y.bypassed { fields.append(key + "bypassed") }
+                if x.levelRaw != y.levelRaw { fields.append(key + "level_raw") }
+                if x.levelDescription != y.levelDescription { fields.append(key + "level_description") }
+                if x.mode != y.mode || x.modeSource != y.modeSource { fields.append(key + "mode") }
+                if x.independentPan != y.independentPan { fields.append(key + "independent_pan") }
+                if x.checkedNonRoutingTitles != y.checkedNonRoutingTitles || x.nonRoutingSource != y.nonRoutingSource {
+                    fields.append(key + "menu_checks")
+                }
+            }
+            if a.clusters != b.clusters { fields.append("knobs") }
+            return fields
+        }
+
         /// A second send can turn individual knobs into one cluster. Compare the ordered raw
         /// controls separately from the groups, without assigning a clustered knob to a slot.
         func addingSend(to bus: Int, preserves old: Strip) -> Bool {
@@ -68,8 +131,18 @@ enum AuxBus {
                   !old.sendBuses.contains(bus), sendBuses.filter({ $0 == bus }).count == 1 else { return false }
             let peers = occupiedSends.filter { $0.destinationDisplay.flatMap(AuxBus.sendNumber) != bus }
             guard peers.count == prior.count, zip(peers, old.occupiedSends).allSatisfy({ new, previous in
-                new.destinationDisplay == previous.destinationDisplay && new.bypassed == previous.bypassed
-                    && new.checkedDestination == previous.checkedDestination
+                var a = new, b = previous
+                a.ordinal = b.ordinal
+                // When the old singleton joins a run, Logic only reports raw
+                // levels for the entire run. Those are checked independently below.
+                if knobs.contains(where: { $0.ordinals.contains(new.ordinal) })
+                    || old.knobs.contains(where: { $0.ordinals.contains(previous.ordinal) }) {
+                    a.levelRaw = nil
+                    b.levelRaw = nil
+                    a.levelDescription = nil
+                    b.levelDescription = nil
+                }
+                return a == b
             }) else { return false }
             return now.indices.contains { index in
                 var remaining = now
@@ -83,7 +156,7 @@ enum AuxBus {
             guard identifier == other.identifier else { return false }
             switch via {
             case .output:
-                return name == other.name && input == other.input && sends == other.sends && knobs == other.knobs
+                return name == other.name && input == other.input && sameSends(as: other)
             case .send:
                 return name == other.name && input == other.input && output == other.output
             }
@@ -121,30 +194,16 @@ enum AuxBus {
         let created: Int?
     }
 
-    // Logic 13 (#1618) pads other send-capable strips when the first send appears.
-    // Keep Strip equality exact everywhere else, including the two settling samples.
-    private static let empty = SendSlotObservation(ordinal: 0, state: .observedEmpty)
-    private static let padded = [empty, SendSlotObservation(ordinal: 1, state: .observedEmpty)]
-
-    private static func firstSend(_ before: [Strip], source: Int, after: Strip, via: Via) -> Bool {
-        guard via == .send, before[source].sends == [empty],
-              let slots = after.sends, slots.count == 2, slots[0] == empty, slots[1].ordinal == 1,
-              slots[1].state == .occupiedUnknownDestination else { return false }
-        return before.allSatisfy { ($0.sends == [] || $0.sends == [empty]) && $0.knobs.isEmpty }
+    // Logic pads every send-capable strip to the same height. No-slot
+    // strips have zero rows. Validate each drawing independently of the last.
+    static func uniformRows(_ strips: [Strip]) -> Bool {
+        Set(strips.compactMap { $0.sends?.count }.filter { $0 > 0 }).count <= 1
     }
 
-    private static func peerHeld(_ old: Strip, _ new: Strip, padding: Bool) -> Bool {
-        old == new || (padding && old.sends == [empty] && new.sends == padded
-            && old.knobs == new.knobs && new.sameOutside(.send, old))
-    }
-
-    /// The inverse of first-send padding. No occupied peer or knob may disappear.
     static func unlinked(before: [Strip], now: [Strip], source: Int, original: Strip, via: Via) -> Bool {
-        guard now.count == before.count, before.indices.contains(source) else { return false }
-        let lastSend = via == .send && original.sends == [empty] && before[source].occupiedSends.count == 1
-            && before.indices.allSatisfy { $0 == source || before[$0].occupiedSends.isEmpty }
-        guard peerHeld(original, now[source], padding: lastSend) else { return false }
-        return before.indices.allSatisfy { $0 == source || peerHeld(now[$0], before[$0], padding: lastSend) }
+        guard uniformRows(before), uniformRows(now), now.count == before.count, before.indices.contains(source),
+              original.sameOutside(via, before[source]) else { return false }
+        return before.indices.allSatisfy { now[$0] == ($0 == source ? original : before[$0]) }
     }
 
     // Diagnostic alignment only. An unread input must not turn an insertion before
@@ -170,9 +229,7 @@ enum AuxBus {
                 }
             }
         }
-        let sourceNow = source + ((added.map { $0 <= source } ?? false) ? 1 : 0)
-        let padding = now.indices.contains(sourceNow) && before.indices.contains(source)
-            && firstSend(before, source: source, after: now[sourceNow], via: via)
+        let uneven = !uniformRows(now)
         var rows: [[String: Any]] = []
         var oldIndex = 0
         for index in now.indices {
@@ -187,17 +244,12 @@ enum AuxBus {
                 defer { oldIndex += 1 }
                 let isSource = oldIndex == source
                 let replacedStrip = replaced.contains(index)
-                if !isSource && !replacedStrip && peerHeld(old, strip, padding: padding) { continue }
+                if !isSource && !replacedStrip && !uneven && old == strip { continue }
                 row["kind"] = isSource ? "source" : "peer"
                 row["before_index"] = oldIndex
                 row["before"] = old.report
-                var fields: [String] = []
-                if old.identifier != strip.identifier { fields.append("identifier") }
-                if old.name != strip.name { fields.append("name") }
-                if old.input != strip.input { fields.append("input") }
-                if old.output != strip.output { fields.append("output") }
-                if old.sends != strip.sends { fields.append("sends") }
-                if old.knobs != strip.knobs { fields.append("knobs") }
+                var fields = old.changes(to: strip)
+                if uneven && old.sends?.count != strip.sends?.count { fields.append("send_row_count") }
                 if replacedStrip { fields.append("identity") }
                 row["changed_fields"] = fields
                 if isSource {
@@ -218,11 +270,11 @@ enum AuxBus {
     /// Whether `now` is `before` with the source strip connected to `bus`, every other strip as it was and at most
     /// one new strip, which reads the bus. Logic rebuilds the strips when it makes an Aux, so readings are compared.
     static func landed(before: [Strip], now: [Strip], source: Int, via: Via, bus: Int, mayCreate: Bool) -> Landed? {
+        guard uniformRows(before), uniformRows(now) else { return nil }
         func matches(_ rest: [Strip]) -> Bool {
             guard rest.count == before.count, rest.indices.contains(source) else { return false }
-            let padding = firstSend(before, source: source, after: rest[source], via: via)
             return rest.indices.allSatisfy { index in
-                guard index == source else { return peerHeld(before[index], rest[index], padding: padding) }
+                guard index == source else { return before[index] == rest[index] }
                 let (old, new) = (before[index], rest[index])
                 guard new.sameOutside(via, old) else { return false }
                 switch via {

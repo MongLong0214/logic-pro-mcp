@@ -525,8 +525,10 @@ extension AccessibilityChannel {
         }
         func text() -> String? { AXValueExtractors.extractValueDescription(slider, runtime: runtime) }
         let distance: (SliderReading) -> Double?
+        let verifyLevel: Bool
         switch request {
         case .level(let target):
+            verifyLevel = true
             if let refusal = levelBetweenSteps(target, on: .fader, extras: extras) { return refusal }
             guard let before = text().flatMap(level) else {
                 return refused(.readbackUnavailable, "Logic shows no level on this fader; nothing was moved.")
@@ -534,6 +536,7 @@ extension AccessibilityChannel {
             extras["level_db_before"] = levelText(before)
             distance = { levelDistance(from: $0.text, to: target) }
         case .pan(let target):
+            verifyLevel = false
             // The nearest of Logic's 128 steps; its centre is a step of its own.
             let centre = AXValueExtractors.panCentre(of: range)
             let goal = (centre + (target < 0 ? target * (centre - range.min) : target * (range.max - centre))).rounded()
@@ -541,16 +544,19 @@ extension AccessibilityChannel {
             extras["observed_before"] = AXValueExtractors.panValue(raw: raw, range: range)
             distance = { goal - $0.raw }
         }
-        let result = stepSlider(slider, runtime: runtime, isCurrent: isCurrent,
+        let result = stepSlider(slider, runtime: runtime, isCurrent: isCurrent, verifyLevel: verifyLevel,
                                 willMove: { extras["write_attempted"] = true }, distance: distance)
         let moved = extras["write_attempted"] as? Bool == true
         // Read once more, from the control that was asked for.
         let current = isCurrent()
         let landed = current ? AXValueExtractors.extractSliderValue(slider, runtime: runtime) : nil
         extras["observed_raw"] = landed ?? NSNull()
+        var finalText: String?
         switch request {
         case .level:
-            extras["level_db"] = (current ? text().flatMap(level).map(levelText) : nil) ?? NSNull()
+            finalText = current ? text() : nil
+            extras["level_db"] = finalText.flatMap(level).map(levelText) ?? NSNull()
+            extras["neighbouring_levels"] = result.neighbours
         case .pan:
             extras["observed"] = landed.map { AXValueExtractors.panValue(raw: $0, range: range) } ?? NSNull()
         }
@@ -558,7 +564,8 @@ extension AccessibilityChannel {
             if !moved { return refused(.staleTargetReference, "The control changed before the first move; nothing was moved.") }
             return .success(HonestContract.encodeStateB(reason: .readbackUnavailable, extras: extras))
         }
-        if case .reached(let reading) = result, reading.raw == landed {
+        if case .reached(let reading) = result, reading.raw == landed,
+           distance(.init(raw: landed, text: finalText)) == 0 {
             extras["changed"] = landed != raw
             return .success(HonestContract.encodeStateA(extras: extras))
         }

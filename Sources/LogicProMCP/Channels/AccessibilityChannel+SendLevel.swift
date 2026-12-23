@@ -53,14 +53,22 @@ extension AccessibilityChannel {
         guard expected == current else {
             return refused(.staleSnapshot, "The send stands at \(display), not at expected_current; nothing was moved.")
         }
+        let result = stepSlider(knob, runtime: runtime.ax,
+            isCurrent: {
+                owned() && physical.currentIndex(runtime: runtime) != nil
+                    && AXLogicProElements.assignedSendMenuControl(in: physical.strip, ordinal: ordinal, runtime: runtime.ax)
+                        .map(control.matches) == true
+            },
+            expectedStart: .init(raw: raw, text: display), willMove: { extras["write_attempted"] = true },
+            distance: { desired == current ? 0 : levelDistance(from: $0.text, to: target) })
         if desired == current {
+            guard case .reached(let reading) = result, reading.raw == raw, reading.text == display,
+                  AXLogicProElements.sendSlotObservations(in: physical.strip, runtime: runtime.ax) == slots else {
+                return refused(.staleSnapshot, "The send level did not hold. Nothing was moved.")
+            }
             extras["changed"] = false
             return .success(HonestContract.encodeStateA(extras: extras))
         }
-        let result = stepSlider(knob, runtime: runtime.ax,
-            isCurrent: { owned() && physical.currentIndex(runtime: runtime) != nil },
-            willMove: { extras["write_attempted"] = true },
-            distance: { levelDistance(from: $0.text, to: target) })
         guard extras["write_attempted"] as? Bool == true else {
             return refused(.staleSnapshot, "The strip or its send knob changed before the first move; nothing was moved.")
         }
@@ -77,9 +85,11 @@ extension AccessibilityChannel {
         extras["level_db"] = landed.levelDB ?? NSNull()
         extras["level_raw"] = landed.levelRaw ?? NSNull()
         extras["changed"] = text != display
-        guard case .reached = result, sendLevelToken(text) == desired else {
-            if case .nearest = result {
-                return unverified(.readbackMismatch, "Logic's send knob has no step at the requested level; it stands on the nearest one.")
+        guard case .reached(let reading) = result, reading.raw == landed.levelRaw,
+              reading.text == text, sendLevelToken(text) == desired else {
+            if let pair = result.neighbours {
+                extras["neighbouring_levels"] = pair
+                return unverified(.readbackMismatch, "The send stepped between " + pair.joined(separator: " and ") + " dB.")
             }
             return unverified(.readbackMismatch, "The knob did not move on to the requested level.")
         }

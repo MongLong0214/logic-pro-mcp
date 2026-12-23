@@ -30,10 +30,13 @@ private final class FakeMixer: @unchecked Sendable {
     /// What the press of a menu leaf leaves undone.
     var rebuildOnWrite = true
     var exposeOwnerIDs = false
-    var padEmptyRows = false
+    var extraPadding = 0 { didSet { draw() } }
     var changePeerOnDelete = false
     var deaf = false
+    var ignoreFirstNameFocus = false
+    private(set) var nameFocusAttempts = 0
     var renameWorks = true
+    var acknowledgeIgnoredName = false
     var moveSendDuringRename = false
     var addTrackOnCreation = false
     var editWhileDeleting = false
@@ -120,7 +123,10 @@ private final class FakeMixer: @unchecked Sendable {
         b.setAttribute(window, kAXSubroleAttribute as String, kAXStandardWindowSubrole as String)
         b.setAttribute(window, kAXTitleAttribute as String, "Aux.logicx - 트랙")
         b.setAttribute(window, kAXDocumentAttribute as String, "file:///tmp/Aux.logicx")
-        above = [bar, rail]
+        let tracksGroup = make(kAXGroupRole as String)
+        b.setChildren(tracksGroup, [rail])
+        above = [bar, tracksGroup]
+        b.setAttribute(app, kAXFocusedUIElementAttribute as String, pane!)
         b.setAttribute(app, kAXMainWindowAttribute as String, window)
         b.setAttribute(app, kAXWindowsAttribute as String, [window])
         drawTracks(); drawView(); draw()
@@ -155,6 +161,12 @@ private final class FakeMixer: @unchecked Sendable {
         draw()
     }
 
+    func redrawPeer(_ index: Int) {
+        b.setChildren(elements[index], [])
+        stripElements.removeValue(forKey: strips[index].identity)
+        draw()
+    }
+
     func select(_ index: Int) {
         b.setAttribute(area, kAXSelectedChildrenAttribute as String, [elements[index]])
     }
@@ -174,7 +186,7 @@ private final class FakeMixer: @unchecked Sendable {
             b.setAttribute(field, kAXValueAttribute as String, strip.name)
             on(field) { [unowned self] action in
                 guard action == kAXConfirmAction as String, renameWorks, let text = b.attributeValue(field, kAXValueAttribute as String) as? String else { return }
-                b.setAttribute(app, kAXFocusedUIElementAttribute as String, area)
+                b.setAttribute(app, kAXFocusedUIElementAttribute as String, pane!)
                 if rebuildOnWrite { retireDrawing() }
                 strips[index].name = text
                 if moveSendDuringRename { strips[0].sends[0].level = 1 }
@@ -196,8 +208,8 @@ private final class FakeMixer: @unchecked Sendable {
                     b.setAttribute(slot, kAXHelpAttribute as String, "입력 슬롯. 선택합니다.")
                     children.append(slot)
                 }
-                let padded = padEmptyRows && strip.sends.isEmpty && strips.contains { !$0.sends.isEmpty }
-                for _ in 0..<(padded ? 2 : 1) {
+                let height = (strips.map { $0.sends.count }.max() ?? 0) + 1 + extraPadding
+                for _ in 0..<(height - strip.sends.count) {
                     let empty = make(kAXButtonRole as String, "보내기 버튼")
                     b.setAttribute(empty, kAXHelpAttribute as String, "센드 슬롯. 보냅니다.")
                     on(empty) { [unowned self] _ in openMenu(under: area, slotMenu(send: true)) { self.route(index, send: -1, to: $0) } }
@@ -250,7 +262,7 @@ private final class FakeMixer: @unchecked Sendable {
     }
 
     private func slotMenu(send: Bool) -> [(String, [String])] {
-        let busses = (1...8).map { bus in
+        let busses = (1...20).map { bus in
             let reader = strips.first { $0.input == "버스 \(bus)" }
             return "버스 \(bus)" + (reader.map { " → \($0.name)" } ?? "")
         }
@@ -263,7 +275,7 @@ private final class FakeMixer: @unchecked Sendable {
         if let send, title == "센드 없음" {
             now[index].sends.remove(at: send)
             if replaceOnUnlink { now[index].identity = UUID() }
-        } else if let send { if send < 0 { now[index].sends.append(.init(label: label)) } else { now[index].sends[send].label = label } }
+        } else if let send { if send < 0 { now[index].sends.insert(.init(label: label), at: 0) } else { now[index].sends[send].label = label } }
         else { now[index].output = label == "Stereo Output" ? "스테레오 출력" : label }
         if label.hasPrefix("버스"), !now.contains(where: { $0.input == label }) {
             let count = now.filter { $0.name.hasPrefix("Aux") }.count
@@ -341,9 +353,21 @@ private final class FakeMixer: @unchecked Sendable {
                 setLevel(element, new)
                 return true
             }
-            if attribute == kAXFocusedAttribute as String { b.setAttribute(app, kAXFocusedUIElementAttribute as String, element); return true }
+            if attribute == kAXFocusedAttribute as String {
+                if b.attributeValue(element, kAXRoleAttribute as String) as? String == kAXTextFieldRole as String {
+                    nameFocusAttempts += 1
+                    let focused: AXUIElement? = AXHelpers.getAttribute(app, kAXFocusedUIElementAttribute as String, runtime: b.makeAXRuntime())
+                    if focused.map({ CFEqual($0, pane) }) == true || (ignoreFirstNameFocus && nameFocusAttempts == 1) {
+                        return true
+                    }
+                }
+                b.setAttribute(app, kAXFocusedUIElementAttribute as String, element)
+                return true
+            }
             if attribute == kAXSelectedChildrenAttribute as String { b.setAttribute(element, attribute, value as? [AXUIElement] ?? []); return true }
-            if !renameWorks, b.attributeValue(element, kAXRoleAttribute as String) as? String == kAXTextFieldRole as String { return false }
+            if !renameWorks, b.attributeValue(element, kAXRoleAttribute as String) as? String == kAXTextFieldRole as String {
+                return acknowledgeIgnoredName
+            }
             b.setAttribute(element, attribute, value)
             return true
         }, performActionHandler: { [self] element, action in
@@ -528,7 +552,7 @@ struct Issue967AuxBusTests {
         let otherReused = try #require(other["reused"] as? Bool)
         #expect(otherReused)
         #expect(other["bus"] as? Int == 2)
-        #expect(f.strips[1].sends.map(\.level) == [1, 2])   // its own knob, not the one of the older send
+        #expect(f.strips[1].sends.map(\.level) == [2, 1])   // its own knob, not the one of the older send
         #expect(f.strips.count == 4)
         // Somebody else feeds the bus now, so the first receipt takes nothing away.
         let refused = try await remove(f, kept, r)
@@ -552,7 +576,6 @@ struct Issue967AuxBusTests {
     func orderedRebindingRestoresSelectionAndTracksAcrossCreationAndDelete(_ rebuild: Bool) async throws {
         let f = FakeMixer(), journal = SagaJournal()
         f.rebuildOnWrite = rebuild
-        f.padEmptyRows = true
         f.narrow = true
         f.mode = "트랙"
         f.offFilters = ["Aux"]
@@ -617,6 +640,52 @@ struct Issue967AuxBusTests {
         #expect(gone["state"] as? String == "C")
         #expect(gone["write_attempted"] as? Bool == false)
         #expect(f.strips[0].sends.count == 1)
+    }
+
+    @Test func outputReceiptSurvivesOnlyTheOtherOutputRedrawing() async throws {
+        let f = FakeMixer(), journal = SagaJournal()
+        f.renameWorks = false
+        let made = try await ensure(f, journal, ["track": "1", "via": "output", "bus": "20", "name": "Gruppe"])
+        #expect(made["state"] as? String == "B")
+        #expect(f.strips[1].output == "버스 20")
+        f.strips[0].output = "버스 20"
+        f.strips[0].output = "스테레오 출력"
+        f.redrawPeer(0) // Same owner, only this peer has a new AX element.
+        let result = try await remove(f, journal, made)
+        #expect(result["state"] as? String == "A", "\(result)")
+        #expect(f.strips[1].output == "스테레오 출력")
+        #expect(f.strips.count == 3)
+    }
+
+    @Test func removalReportsWhichPeerFieldChanged() async throws {
+        let f = FakeMixer(), journal = SagaJournal()
+        let made = try await ensure(f, journal, ["via": "output", "bus": "20"])
+        f.strips[1].output = "버스 20"
+        let result = try await remove(f, journal, made)
+        #expect(result["state"] as? String == "C")
+        #expect(result["strip_index"] as? Int == 1)
+        #expect(result["changed_since"] as? [String] == ["output"])
+        #expect(result["write_attempted"] as? Bool == false)
+    }
+
+    @Test func secondSendMovesAnOccupiedPeerAndRemovalUsesFreshOrdinals() async throws {
+        let f = FakeMixer(), journal = SagaJournal()
+        f.strips[0].sends = [.init(label: "버스 2", level: 1)]
+        f.strips[1].sends = [.init(label: "버스 1", level: 2)]
+        let args: [String: Value] = ["track": .string("1"), "bus": .string("3"), "level_db": .string("-12.0")]
+        f.extraPadding = 1
+        let preview = try await request(f, journal, args)
+        f.extraPadding = 0
+        let made = try await request(f, journal, approve(preview, args))
+        #expect(made["state"] as? String == "A", "\(made)")
+        #expect(f.strips[1].sends.map(\.label) == ["버스 3", "버스 1"])
+        #expect(f.strips[1].sends.map(\.level) == [1, 2])
+        #expect(made["send_ordinal"] as? Int == 1)
+        f.extraPadding = 1
+        let gone = try await remove(f, journal, made)
+        #expect(gone["state"] as? String == "A", "\(gone)")
+        #expect(f.strips[1].sends.map(\.label) == ["버스 1"])
+        #expect(f.strips[0].sends.map(\.level) == [1])
     }
 
     @Test func anOutputMakesASubgroupAndGoesBackToWhereItWas() async throws {
@@ -764,13 +833,46 @@ struct Issue967AuxBusTests {
         #expect(changes.first?["route_matches"] as? Bool == false)
     }
 
+    @Test func missedNameFocusRetriesOnceAndReturnsToTheOriginalRegion() async throws {
+        let f = FakeMixer(), region = f.b.element(87_000)
+        f.b.setRole(region, kAXLayoutItemRole as String)
+        f.b.setAttribute(f.app, kAXFocusedUIElementAttribute as String, region)
+        f.ignoreFirstNameFocus = true
+        let r = try await ensure(f, SagaJournal(), ["name": "Hall"])
+        #expect(r["state"] as? String == "A")
+        #expect(f.nameFocusAttempts == 2)
+        let focused: AXUIElement? = AXHelpers.getAttribute(f.app, kAXFocusedUIElementAttribute as String, runtime: f.runtime.ax)
+        #expect(focused.map { CFEqual($0, region) } == true)
+    }
+
+    @Test func anAlreadyFocusedEditorIsLeftAlone() async throws {
+        let f = FakeMixer(), editor = f.b.element(87_001)
+        f.b.setRole(editor, kAXTextFieldRole as String)
+        f.b.setAttribute(editor, kAXValueAttribute as String, "Aux 1")
+        f.b.setAttribute(f.app, kAXFocusedUIElementAttribute as String, editor)
+        _ = try await ensure(f, SagaJournal(), ["name": "Hall"])
+        #expect(f.nameFocusAttempts == 0)
+        #expect(f.b.attributeValue(editor, kAXValueAttribute as String) as? String == "Aux 1")
+        let focused: AXUIElement? = AXHelpers.getAttribute(f.app, kAXFocusedUIElementAttribute as String, runtime: f.runtime.ax)
+        #expect(focused.map { CFEqual($0, editor) } == true)
+    }
+
     @Test func aNameThatDoesNotTakeIsSaidAndTheReceiptStillWorks() async throws {
         let f = FakeMixer(), kept = SagaJournal()
         f.renameWorks = false
         let r = try await ensure(f, kept, ["name": "Reverb"])
         #expect(r["state"] as? String == "B")
-        #expect(r["not_done"] as? [String] == ["name"])
+        #expect(r["not_done"] as? [String] == ["name", "value_refused"])
         #expect(try await remove(f, kept, r)["state"] as? String == "A")
+    }
+
+    @Test func anAcknowledgedButIgnoredNameFailsAtReadback() async throws {
+        let f = FakeMixer(), kept = SagaJournal()
+        f.renameWorks = false
+        f.acknowledgeIgnoredName = true
+        let r = try await ensure(f, kept, ["name": "Reverb"])
+        #expect(r["state"] as? String == "B")
+        #expect(r["not_done"] as? [String] == ["name", "not_read_back"])
     }
 
     @Test func nothingHappensWhileLogicPlays() async throws {
@@ -830,6 +932,23 @@ struct Issue967AuxBusTests {
         #expect(added["strip_index"] as? Int == 6)
         #expect(Set(added["unread"] as? [String] ?? []) == Set(["name", "input", "output", "sends"]))
         #expect(changes.compactMap { $0["strip_index"] as? Int } == [0, 1, 6])
+    }
+
+    @Test func paddingPreservesOrderedSendsIncludingTheirModesAndClusterLevels() {
+        func channel(_ padding: Int, mode: String = "pre_fader", levels: [Double?] = [0, 1070043136]) -> AuxBus.Strip {
+            let empty = (0..<padding).map { SendSlotObservation(ordinal: $0, state: .observedEmpty) }
+            var first = SendSlotObservation(ordinal: padding, state: .occupiedUnknownDestination,
+                                            bypassed: false, destinationDisplay: "버스 3")
+            first.mode = mode
+            let second = SendSlotObservation(ordinal: padding + 1, state: .occupiedUnknownDestination,
+                                             bypassed: true, destinationDisplay: "버스 1")
+            return .init(name: "오디오 2", input: .source("입력 1"), output: .destination("스테레오 출력"),
+                         sends: empty + [first, second],
+                         knobs: [.init(ordinals: [padding, padding + 1], knobLevels: levels)])
+        }
+        #expect(channel(1) == channel(2))
+        #expect(channel(1) != channel(2, mode: "post_pan"))
+        #expect(channel(1) != channel(2, levels: [1070043136, 0]))
     }
 
     @Test func matchingBusCountsCannotHideAPeerSendEdit() {

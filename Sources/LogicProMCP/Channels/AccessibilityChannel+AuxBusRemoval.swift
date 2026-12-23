@@ -38,31 +38,52 @@ extension AccessibilityChannel {
             guard CFEqual(whole.window, receipt.window), document(of: whole.window, runtime: runtime) == receipt.document else {
                 return refuse(.projectIdentityMismatch, "Another project is in front than the one this was made in. Nothing was removed.")
             }
+            func changed(_ fields: [String], at index: Int? = nil) -> ChannelResult {
+                var more: [String: Any] = ["left": "everything", "changed_since": fields]
+                var whereChanged = "Mixer"
+                if let index {
+                    more["strip_index"] = index
+                    whereChanged = "Strip \(index) '\(receipt.drawing.routes[index].name ?? "?")'"
+                }
+                return refuse(.staleSnapshot, whereChanged + " changed or could not be verified (" +
+                              fields.joined(separator: ", ") + "). Nothing was removed.", more)
+            }
+
+            let expected = receipt.drawing.routes
+            func differences(_ routes: [AuxBus.Strip]) -> ChannelResult? {
+                guard routes.count == expected.count else { return changed(["strip_count"]) }
+                guard AuxBus.uniformRows(routes) else { return changed(["send_row_count"]) }
+                for i in routes.indices where expected[i] != routes[i] {
+                    return changed(expected[i].changes(to: routes[i]), at: i)
+                }
+                return nil
+            }
             guard let start = auxDrawing(whole, runtime: ax) else {
-                return refuse(.readbackUnavailable, "The Mixer's strips did not all read. Nothing was removed.")
+                if let live = whole.strips(runtime: ax),
+                   let failure = differences(live.map({ routing(of: $0, runtime: ax) })) { return failure }
+                return changed(["strip_enumeration_or_uniqueness"])
             }
 
             let before = start.routes, elements = start.elements
-            // The receipt records the ordered drawing. Only current elements are actionable.
-            let sources = before.indices.filter { before[$0] == receipt.source }
-            guard sources.count == 1, let source = sources.first, source == receipt.sourceIndex, start.follows(receipt.drawing) else {
-                return refuse(.staleSnapshot, "The strip '\(receipt.source.name ?? "?")' no longer reads as this call left it: its sends, output, input or name changed. "
-                    + "What was made stays.", ["left": "everything"])
-            }
+            if let failure = differences(before) { return failure }
+            if let index = receipt.identityChanges(in: start).first { return changed(["identity"], at: index) }
+            // auxDrawing rules out duplicate routes. The live source at this
+            // position is the only match, with ordinals from this drawing.
+            let source = receipt.sourceIndex
             var aux: Int?
             if let created = receipt.created {
                 guard whole.canRestoreSelection else {
                     return refuse(.readbackUnavailable, "The Mixer selection did not read. Nothing was removed.")
                 }
                 let readers = AuxBus.receivers(of: receipt.bus, in: before)
-                guard readers.count == 1, readers[0] == receipt.auxIndex, let face = auxFace(of: elements[readers[0]], runtime: runtime) else {
+                guard readers.count == 1, readers[0] == receipt.auxIndex else {
                     return refuse(.staleSnapshot, "Bus \(receipt.bus) is no longer read by just the Aux that was made. What was made stays.",
                                   ["left": "everything", "receivers": readers])
                 }
-                guard face == created else {
-                    return refuse(.staleSnapshot, "The Aux was changed since it was made. It stays, and so does its connection.",
-                                  ["left": "everything", "changed_since": created.changes(to: face)])
+                guard let face = auxFace(of: elements[readers[0]], runtime: runtime) else {
+                    return changed(["aux_controls_or_plugin_slots"], at: readers[0])
                 }
+                guard face == created else { return changed(created.changes(to: face), at: readers[0]) }
                 let unread = before.indices.filter { $0 != source && !before[$0].unknown.isEmpty }
                 let others = before.indices.filter { $0 != source && before[$0].feeds(receipt.bus) }
                 guard others.isEmpty, unread.isEmpty else {
@@ -74,19 +95,25 @@ extension AccessibilityChannel {
                 guard let tracks = AXLogicProElements.trackNames(runtime: runtime) else {
                     return refuse(.readbackUnavailable, "The track headers did not read, so a track of the Aux cannot be ruled out. What was made stays.", ["left": "everything"])
                 }
-                guard tracks == receipt.tracks, !tracks.values.contains(where: { $0 == face.routing.name }) else {
-                    return refuse(.staleSnapshot, "The Arrange headers changed or a track has the name of the Aux; it can hold automation. What was made stays.", ["left": "everything"])
+                guard tracks == receipt.tracks else { return changed(["track_names"]) }
+                guard !tracks.values.contains(where: { $0 == face.routing.name }) else {
+                    return refuse(.staleSnapshot, "A track has the name of the Aux and can hold automation. What was made stays.",
+                                  ["left": "everything", "changed_since": ["aux_track"]])
                 }
                 aux = readers[0]
             }
 
-            func current() -> Bool {
-                (try? SessionPopulationObservation.requireOwnedAcquisition()) != nil && auxStopped(runtime)
-                    && document(of: whole.window, runtime: runtime) == receipt.document
-                    && !AXLogicProElements.dialogPresenceReason(runtime: runtime).isBlocked
-                    && AXLogicProElements.trackNames(runtime: runtime) == receipt.tracks
-                    && AXLogicProElements.allTrackHeaders(runtime: runtime).elementsEqual(receipt.headers, by: { CFEqual($0, $1) })
+            func ownershipFailure() -> String? {
+                guard (try? SessionPopulationObservation.requireOwnedAcquisition()) != nil else { return "session" }
+                guard auxStopped(runtime) else { return "transport" }
+                guard document(of: whole.window, runtime: runtime) == receipt.document else { return "document" }
+                guard !AXLogicProElements.dialogPresenceReason(runtime: runtime).isBlocked else { return "dialog" }
+                guard AXLogicProElements.trackNames(runtime: runtime) == receipt.tracks else { return "track_names" }
+                guard AXLogicProElements.allTrackHeaders(runtime: runtime).elementsEqual(receipt.headers, by: { CFEqual($0, $1) })
+                else { return "header_identity" }
+                return nil
             }
+            func current() -> Bool { ownershipFailure() == nil }
             func stillOwned(_ drawing: AuxBus.Drawing) -> Bool {
                 guard current(), whole.routing(runtime: ax) == drawing.routes,
                       drawing.held(in: whole, runtime: ax) else { return false }
@@ -95,9 +122,7 @@ extension AccessibilityChannel {
                       live.routing == drawing.routes[aux], live.controls == receipt.created?.controls else { return false }
                 return drawing.held(in: whole, runtime: ax)
             }
-            guard before == receipt.drawing.routes, current() else {
-                return refuse(.staleSnapshot, "The Mixer population or Arrange ownership changed. Nothing was removed.")
-            }
+            if let failure = ownershipFailure() { return changed([failure]) }
             if receipt.via == .output, case .bus(let original)? = receipt.outputBefore,
                case .refused = busCheck(into: original, from: source, strips: elements, runtime: ax) {
                 return refuse(.staleSnapshot, "Restoring the original bus is no longer safe. Nothing was removed.")
@@ -110,12 +135,19 @@ extension AccessibilityChannel {
             }
             let choice: OutputMenuChoice = receipt.via == .send ? sendRemovalMenuChoice(in: popup.menu, runtime: ax)
                 : receipt.outputBefore.map { outputMenuChoice(for: $0, in: popup.menu, runtime: ax) } ?? .notOffered(offered: [])
+            guard auxConnectionChecks(receipt.via, bus: receipt.bus, menu: popup.menu, runtime: ax) == receipt.sourceChecks else {
+                extras["menu_closed"] = await popup.close(timing: timing, runtime: ax)
+                return changed(["destination_or_mode_checks"], at: source)
+            }
             guard case .item(let item, _) = choice, await journal.owns(claim),
-                  auxConnectionChecks(receipt.via, bus: receipt.bus, menu: popup.menu, runtime: ax) == receipt.sourceChecks,
                   stillOwned(start), popup.isOpen(runtime: ax),
                   AXHelpers.getAttribute(item, kAXEnabledAttribute as String, runtime: ax) as Bool? == true else {
                 let closed = await popup.close(timing: timing, runtime: ax)
-                return refuse(.staleSnapshot, "The menu does not offer the way back, or the Mixer changed while it was open. Nothing was removed.", ["menu_closed": closed])
+                extras["menu_closed"] = closed
+                if let failure = ownershipFailure() { return changed([failure]) }
+                if let live = whole.routing(runtime: ax), let failure = differences(live) { return failure }
+                if !start.held(in: whole, runtime: ax) { return changed(["identity"]) }
+                return changed(["restoration_menu_or_ownership"], at: source)
             }
             extras["write_attempted"] = true
             _ = AXHelpers.performAction(item, kAXPressAction as String, runtime: ax)

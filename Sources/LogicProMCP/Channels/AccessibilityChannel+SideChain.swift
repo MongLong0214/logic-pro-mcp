@@ -170,39 +170,62 @@ extension AccessibilityChannel {
         return found
     }
 
-    /// A strip's name through its own Name field, without a click: the field takes the focus, its editor takes the
-    /// value and AXConfirm ends it (LB-159). The focus goes back to where it was.
+    enum StripRenameFailure: String {
+        case fieldNotFound = "field_not_found"
+        case notCurrent = "not_current"
+        case editorNotFocused = "editor_not_focused"
+        case valueRefused = "value_refused"
+        case notReadBack = "not_read_back"
+    }
+
+    /// LB-159 also wrote the outer field. Here only the focused editor takes the value.
+    /// A fresh read after focus leaves the editor outweighs an AX error on the write.
     static func renameStrip(_ strip: AXUIElement, at index: Int, to name: String, in whole: WholeMixer, timing: MixerPopupTiming,
-                            runtime: AXLogicProElements.Runtime, isCurrent: () -> Bool) async -> Bool {
+                            runtime: AXLogicProElements.Runtime, isCurrent: () -> Bool) async -> StripRenameFailure? {
         let ax = runtime.ax
         func reads() -> Bool {
             guard let strips = whole.strips(runtime: ax), strips.indices.contains(index),
                   case .success(let now?) = AXPluginInstanceIdentity.stripNameResult(strips[index], runtime: ax) else { return false }
             return now.utf8.elementsEqual(name.utf8)
         }
-        if reads() { return true }
+        if reads() { return nil }
         guard let app = AXLogicProElements.appRoot(runtime: runtime),
-              case .success(let old?) = AXPluginInstanceIdentity.stripNameResult(strip, runtime: ax) else { return false }
+              case .success(let old?) = AXPluginInstanceIdentity.stripNameResult(strip, runtime: ax) else { return .fieldNotFound }
         let fields = AXHelpers.getChildren(strip, runtime: ax).filter {
             AXHelpers.getRole($0, runtime: ax) == kAXTextFieldRole as String
                 && AXHelpers.getDescription($0, runtime: ax).map { AXLocalePolicy.mixerStripNameField.matches($0, mode: .exact) } == true
         }
-        guard fields.count == 1, isCurrent() else { return false }
+        guard fields.count == 1 else { return .fieldNotFound }
+        guard isCurrent() else { return .notCurrent }
         func focus() -> AXUIElement? { AXHelpers.getAttribute(app, kAXFocusedUIElementAttribute as String, runtime: ax) }
-        let had = focus()
-        _ = AXHelpers.setAttribute(fields[0], kAXFocusedAttribute as String, kCFBooleanTrue, runtime: ax)
-        guard let editor = await poll(1.5, every: timing.poll, { () -> AXUIElement? in
-            guard let now = focus(), AXHelpers.getRole(now, runtime: ax) == kAXTextFieldRole as String,
-                  (AXHelpers.getAttribute(now, kAXValueAttribute as String, runtime: ax) as String?)?.utf8.elementsEqual(old.utf8) == true else { return nil }
-            return now
-        }) else { return false }
-        guard isCurrent(), focus().map({ CFEqual($0, editor) }) == true else { return false }
-        _ = AXHelpers.setAttribute(editor, kAXValueAttribute as String, name as CFString, runtime: ax)
+        guard let had = focus(), readLogicKeyboardFocus(of: had, runtime: runtime).readsAsNoEditor else {
+            // Never blur or overwrite an editor that was already open.
+            return .editorNotFocused
+        }
+        defer { _ = AXHelpers.setAttribute(had, kAXFocusedAttribute as String, kCFBooleanTrue, runtime: ax) }
+        var opened: AXUIElement?
+        for _ in 0..<2 {
+            guard isCurrent(), let row = AXLogicProElements.allTrackHeaders(runtime: runtime).first else { return .notCurrent }
+            guard let prior = focus(), readLogicKeyboardFocus(of: prior, runtime: runtime).readsAsNoEditor else { break }
+            guard focusTracksGroup(above: row, app: app, runtime: runtime) else { continue }
+            guard isCurrent() else { return .notCurrent }
+            _ = AXHelpers.setAttribute(fields[0], kAXFocusedAttribute as String, kCFBooleanTrue, runtime: ax)
+            opened = await poll(1.5, every: timing.poll) { () -> AXUIElement? in
+                guard let now = focus(), AXHelpers.getRole(now, runtime: ax) == kAXTextFieldRole as String,
+                      (AXHelpers.getAttribute(now, kAXValueAttribute as String, runtime: ax) as String?)?.utf8.elementsEqual(old.utf8) == true else { return nil }
+                return now
+            }
+            if opened != nil { break }
+        }
+        guard let editor = opened else { return .editorNotFocused }
+        guard isCurrent() else { return .notCurrent }
+        guard focus().map({ CFEqual($0, editor) }) == true else { return .editorNotFocused }
+        let accepted = AXHelpers.setAttribute(editor, kAXValueAttribute as String, name as CFString, runtime: ax)
         _ = AXHelpers.performAction(editor, kAXConfirmAction as String, runtime: ax)
         let renamed = await poll(timing.popup, every: timing.poll) {
             focus().map { CFEqual($0, editor) } != true && reads() ? true : nil
         } == true
-        if let had { _ = AXHelpers.setAttribute(had, kAXFocusedAttribute as String, kCFBooleanTrue, runtime: ax) }
-        return renamed
+        if renamed { return nil }
+        return accepted ? .notReadBack : .valueRefused
     }
 }

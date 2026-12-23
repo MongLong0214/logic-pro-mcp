@@ -12,9 +12,16 @@ extension AccessibilityChannel {
         /// It stands on the target.
         case reached(SliderReading)
         /// The target lies between two of Logic's steps; it stands on this one of the two.
-        case nearest(SliderReading)
+        case nearest(SliderReading, other: SliderReading)
         /// It moved no further, did not read, or is no longer the caller's; the last reading, if any.
         case stopped(SliderReading?)
+
+        var neighbours: [String]? {
+            guard case .nearest(let a, let b) = self,
+                  let x = a.text.flatMap(AccessibilityChannel.level),
+                  let y = b.text.flatMap(AccessibilityChannel.level) else { return nil }
+            return [x, y].sorted().map(AccessibilityChannel.levelText)
+        }
     }
 
     /// Moves one slider to a target with the two moves Logic gives it: AXIncrement and AXDecrement are
@@ -23,25 +30,57 @@ extension AccessibilityChannel {
     /// not used; each next move waits for the reading of the one before.
     static func stepSlider(
         _ slider: AXUIElement, runtime: AXHelpers.Runtime, isCurrent: () -> Bool,
-        willMove: () -> Void = {}, distance: (SliderReading) -> Double?, wait: () -> Void = { usleep(2_000) }, polls: Int = 250
+        expectedStart: SliderReading? = nil, verifyLevel: Bool = true,
+        willMove: () -> Void = {}, distance: (SliderReading) -> Double?,
+        wait: () -> Void = { usleep(2_000) }, polls: Int = 250,
+        sampleDelay: () -> Void = { usleep(50_000) }
     ) -> SliderStepResult {
         func read() -> SliderReading? {
             guard let raw = AXValueExtractors.extractSliderValue(slider, runtime: runtime), raw.isFinite else { return nil }
             return .init(raw: raw, text: AXValueExtractors.extractValueDescription(slider, runtime: runtime))
         }
         /// The reading after a move, or the old one when nothing moved.
-        func settled(after old: SliderReading) -> SliderReading {
+        func firstMovement(after old: SliderReading) -> SliderReading {
             for _ in 0..<polls {
                 if let now = read(), now.raw != old.raw { return now }
                 wait()
             }
             return old
         }
+        // A changed raw value is enough to continue travelling. At the destination
+        // require the *pair* to hold for 300 ms, restarting on any change.
+        func held(_ candidate: SliderReading) -> SliderReading? {
+            var last = candidate, consecutive = 0
+            for _ in 0..<20 {
+                sampleDelay()
+                guard let sample = read() else { return nil }
+                consecutive = sample == last ? consecutive + 1 : 0
+                last = sample
+                if consecutive == 6 { return last }
+            }
+            return nil
+        }
         guard let range = AXValueExtractors.extractSliderRange(slider, runtime: runtime), range.max > range.min,
-              var now = read(), var left = distance(now) else { return .stopped(nil) }
+              var now = read(), expectedStart == nil || expectedStart == now, var left = distance(now) else { return .stopped(nil) }
         var coarse = true
-        for _ in 0..<80 {
-            if left == 0 { return .reached(now) }
+        for move in 0..<80 {
+            if left == 0 {
+                if !verifyLevel { return .reached(now) }
+                guard let stable = held(now), let gap = distance(stable), isCurrent(), read() == stable else {
+                    return .stopped(nil)
+                }
+                if gap == 0 { return .reached(stable) }
+                // Correct at most a tenth of a dB once, only after our own move.
+                guard move > 0, abs(gap) <= 0.100001 else { return .stopped(stable) }
+                willMove()
+                _ = AXHelpers.setAttribute(slider, kAXValueAttribute as String,
+                                           NSNumber(value: gap > 0 ? range.max : range.min), runtime: runtime)
+                guard let final = held(firstMovement(after: stable)), let remaining = distance(final),
+                      isCurrent(), read() == final else { return .stopped(nil) }
+                if remaining == 0 { return .reached(final) }
+                if (remaining > 0) != (gap > 0) { return .nearest(final, other: stable) }
+                return .stopped(final)
+            }
             guard isCurrent() else { return .stopped(now) }
             willMove()
             let up = left > 0
@@ -51,7 +90,7 @@ extension AccessibilityChannel {
                 _ = AXHelpers.setAttribute(slider, kAXValueAttribute as String,
                                            NSNumber(value: up ? range.max : range.min), runtime: runtime)
             }
-            let next = settled(after: now)
+            let next = firstMovement(after: now)
             guard next != now, let nextLeft = distance(next) else {
                 // At a rail ten steps do not fit; single steps may.
                 if next == now, coarse { coarse = false; continue }
@@ -59,12 +98,13 @@ extension AccessibilityChannel {
             }
             let crossed = (nextLeft > 0) != up && nextLeft != 0
             if crossed, !coarse {
-                if abs(nextLeft) <= abs(left) { return .nearest(next) }
+                guard held(next) == next else { return .stopped(nil) }
+                if abs(nextLeft) <= abs(left) { return .nearest(next, other: now) }
                 guard isCurrent() else { return .stopped(next) }
                 _ = AXHelpers.setAttribute(slider, kAXValueAttribute as String,
                                            NSNumber(value: up ? range.min : range.max), runtime: runtime)
-                let back = settled(after: next)
-                return back == now ? .nearest(back) : .stopped(back)
+                let back = firstMovement(after: next)
+                return back == now && held(back) == back ? .nearest(back, other: next) : .stopped(back)
             }
             if crossed { coarse = false }
             (now, left) = (next, nextLeft)

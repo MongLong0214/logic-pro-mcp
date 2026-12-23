@@ -4326,6 +4326,12 @@ extension AccessibilityChannel {
               let row: AXUIElement = AXHelpers.getAttribute(name, kAXParentAttribute, runtime: runtime.ax),
               AXHelpers.getRole(row, runtime: runtime.ax) == kAXLayoutItemRole as String
         else { return false }
+        return focusTracksGroup(above: row, app: app, runtime: runtime)
+    }
+
+    /// The second AXGroup above a header row. A successful AXFocused write alone
+    /// does not prove that Logic has moved keyboard focus.
+    static func focusTracksGroup(above row: AXUIElement, app: AXUIElement, runtime: AXLogicProElements.Runtime) -> Bool {
         var headerGroup: AXUIElement?
         var tracksGroup: AXUIElement?
         var current: AXUIElement? = AXHelpers.getAttribute(row, kAXParentAttribute, runtime: runtime.ax)

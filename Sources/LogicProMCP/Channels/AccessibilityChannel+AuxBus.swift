@@ -32,7 +32,7 @@ extension AuxBus {
         func follows(_ old: Drawing, inserted: Int? = nil, deleted: Int? = nil) -> Bool {
             let prior = old.elements.indices.filter { $0 != deleted }
             let next = elements.indices.filter { $0 != inserted }
-            guard prior.count == next.count,
+            guard AuxBus.uniformRows(old.routes), AuxBus.uniformRows(routes), prior.count == next.count,
                   zip(prior, next).allSatisfy({ old.routes[$0].identifier == routes[$1].identifier }) else { return false }
             if let inserted, old.elements.contains(where: { CFEqual($0, elements[inserted]) }) { return false }
             if zip(prior, next).allSatisfy({ CFEqual(old.elements[$0], elements[$1]) }) { return true }
@@ -53,10 +53,25 @@ extension AuxBus {
         let drawing: Drawing
         let sourceIndex: Int
         let auxIndex: Int?
-        var source: Strip { drawing.routes[sourceIndex] }
         let original: Strip
         let created: AuxFace?
         var outputBefore: OutputAssignment? { original.outputAssignment }
+
+        /// Between requests an unrelated output can be changed and restored,
+        /// redrawing just that peer. Never act on any element retained here.
+        /// Require the entire ordered content, reject moved survivors and keep
+        /// the isolated replacement veto on each strip we are about to edit.
+        func identityChanges(in live: Drawing) -> [Int] {
+            let old = drawing.elements
+            let surviving = live.elements.indices.filter { index in
+                old.contains { CFEqual($0, live.elements[index]) }
+            }
+            guard !surviving.isEmpty else { return [] }
+            return live.elements.indices.filter { i in
+                guard !CFEqual(old[i], live.elements[i]) else { return false }
+                return i == sourceIndex || i == auxIndex || surviving.contains(i)
+            }
+        }
 
         static func == (lhs: Self, rhs: Self) -> Bool { lhs.id == rhs.id }
     }
@@ -69,12 +84,11 @@ struct AuxFace: Equatable, Sendable {
 
     /// What differs, in words for the caller.
     func changes(to now: AuxFace) -> [String] {
-        var changed: [String] = []
-        if routing.name != now.routing.name { changed.append("name") }
-        if routing.input != now.routing.input { changed.append("input") }
-        if routing.output != now.routing.output { changed.append("output") }
-        if routing.sends != now.routing.sends || routing.knobs != now.routing.knobs { changed.append("sends") }
-        if controls != now.controls { changed.append(contentsOf: Set(controls).symmetricDifference(now.controls).sorted()) }
+        var changed = routing.changes(to: now.routing)
+        if controls != now.controls {
+            changed.append("controls")
+            changed.append(contentsOf: Set(controls).symmetricDifference(now.controls).sorted())
+        }
         return changed
     }
 }
@@ -87,7 +101,7 @@ extension AccessibilityChannel {
         let routes = elements.map { routing(of: $0, runtime: runtime) }
         let drawing = AuxBus.Drawing(elements: elements, routes: routes)
         guard drawing.held(in: whole, runtime: runtime),
-              routes.allSatisfy({ $0.complete }),
+              AuxBus.uniformRows(routes), routes.allSatisfy({ $0.complete }),
               routes.indices.allSatisfy({ i in
                   !routes[..<i].contains(routes[i]) && !elements[..<i].contains { CFEqual($0, elements[i]) }
               }) else { return nil }
@@ -103,7 +117,6 @@ extension AccessibilityChannel {
               slots.allSatisfy({ $0.isEmpty }) else { return nil }
         let output = AXLogicProElements.outputSlotButton(in: strip, runtime: ax)
         var controls: [String] = []
-        var previousEmpty: String?
         for node in tree.dropFirst() {
             if let output, CFEqual(node.element, output) { continue }
             guard case .text(let role)? = node.fields[kAXRoleAttribute] else { return nil }
@@ -120,14 +133,11 @@ extension AccessibilityChannel {
                 }
             }
             let control = (fields + ["children=\(node.children.count)"]).joined(separator: " ")
-            // Routing separately protects every empty row. A duplicate empty button
-            // disappears with first-send padding on unlink, without a control edit.
+            // Empty send buttons are Mixer padding. Occupied groups and
+            // controls remain protected by the routing and control censuses.
             if role == kAXButtonRole as String, node.children.isEmpty,
                case .text(let help)? = node.fields[kAXHelpAttribute],
-               AXLocalePolicy.sendSlotHelpKeyword.containsAny(in: help.lowercased()) {
-                if previousEmpty == control { continue }
-                previousEmpty = control
-            } else { previousEmpty = nil }
+               AXLocalePolicy.sendSlotHelpKeyword.containsAny(in: help.lowercased()) { continue }
             controls.append(control)
         }
         return AuxFace(routing: routing(of: strip, runtime: ax), controls: controls)
@@ -149,7 +159,9 @@ extension AccessibilityChannel {
     static func auxConnectionSlot(_ via: AuxBus.Via, bus: Int, strip: AXUIElement, route: AuxBus.Strip,
                                   runtime: AXHelpers.Runtime) -> AXUIElement? {
         if via == .output { return AXLogicProElements.outputSlotButton(in: strip, runtime: runtime) }
-        let matches = route.occupiedSends.filter { $0.destinationDisplay.flatMap(AuxBus.sendNumber) == bus }
+        let live = routing(of: strip, runtime: runtime)
+        guard live == route else { return nil }
+        let matches = live.occupiedSends.filter { $0.destinationDisplay.flatMap(AuxBus.sendNumber) == bus }
         guard matches.count == 1 else { return nil }
         return AXLogicProElements.assignedSendMenuControl(in: strip, ordinal: matches[0].ordinal, runtime: runtime)?.list
     }
@@ -318,11 +330,12 @@ extension AccessibilityChannel {
                   original.held(in: whole, runtime: ax) else {
                 return await leave(.readbackUnavailable, "The ordered Mixer population is ambiguous, incomplete or changed.")
             }
-            // The session and the exact requested fields, source, namespace and menu bind the approval.
+            // Padding is presentation. Actual changes to any occupied peer or
+            // the approved AX population still require a new preview.
             let evidence = [session.uuidString, execution.key, execution.request, project, String(CFHash(whole.window)),
                             String(source), String(bus), String(reflecting: headers.map { CFHash($0) }),
                             String(reflecting: elements.map { CFHash($0) }),
-                            String(reflecting: before), String(reflecting: tracks.sorted { $0.key < $1.key }),
+                            String(reflecting: before.map(\.content)), String(reflecting: tracks.sorted { $0.key < $1.key }),
                             String(reflecting: offered)]
             guard let encoded = try? JSONEncoder().encode(evidence) else {
                 return await leave(.readbackUnavailable, "The approval snapshot could not be encoded.")
@@ -364,7 +377,7 @@ extension AccessibilityChannel {
                 lastElements = whole.strips(runtime: ax)
                 let now = lastElements?.map { routing(of: $0, runtime: ax) }
                 defer { previous = last; last = now }
-                guard let now, now == last else { return nil }
+                guard let now, let prior = last, AuxBus.uniformRows(prior), now == prior else { return nil }
                 return AuxBus.landed(before: before, now: now, source: source, via: via, bus: bus, mayCreate: receivers.isEmpty)
             }
             func unsure(_ reason: HonestContract.UncertainReason, _ hint: String) -> ChannelResult {
@@ -461,24 +474,42 @@ extension AccessibilityChannel {
             var expectedSource = after[landed.source]
             if let level, via == .send {
                 if await journal.owns(claim), current(), drawing.held(in: whole, runtime: ax),
-                   let knob = newSendKnob(in: linked, before: knobsBefore, runtime: ax),
-                   case .reached(let reading) = stepSlider(knob, runtime: ax, isCurrent: {
-                       current() && drawing.held(in: whole, runtime: ax)
-                           && sendKnobs(of: linked, runtime: ax).contains { CFEqual($0.knob, knob) }
-                   }, distance: { levelDistance(from: $0.text, to: level) }) {
-                    guard drawing.held(in: whole, runtime: ax),
-                          sendKnobs(of: linked, runtime: ax).contains(where: { CFEqual($0.knob, knob) && $0.level == reading.raw }),
-                          levelDistance(from: AXValueExtractors.extractValueDescription(knob, runtime: ax), to: level) == 0 else {
-                        return unsure(.readbackMismatch, "The new send level could not be confirmed.")
+                   let knob = newSendKnob(in: linked, before: knobsBefore, runtime: ax) {
+                    func knobHeld() -> Bool {
+                        guard current(), drawing.held(in: whole, runtime: ax) else { return false }
+                        let live = sendKnobs(of: linked, runtime: ax)
+                        return live.contains { CFEqual($0.knob, knob) }
+                            && live.filter { !CFEqual($0.knob, knob) }.map(\.level) == knobsBefore
+                    }
+                    let result = stepSlider(knob, runtime: ax, isCurrent: knobHeld,
+                                            distance: { levelDistance(from: $0.text, to: level) })
+                    guard case .reached(let reading) = result, knobHeld(),
+                          AXValueExtractors.extractSliderValue(knob, runtime: ax) == reading.raw,
+                          AXValueExtractors.extractValueDescription(knob, runtime: ax) == reading.text else {
+                        extras["not_done"] = ["level_db"]
+                        extras["neighbouring_levels"] = result.neighbours
+                        let steps = result.neighbours.map { " Observed " + $0.joined(separator: " and ") + " dB." } ?? ""
+                        return unsure(.readbackMismatch, "The new send did not hold at " + levelText(level) + " dB." + steps)
                     }
                     let updated = routing(of: linked, runtime: ax)
                     guard updated.sameOutside(.send, expectedSource),
-                          var slots = updated.sends, let prior = expectedSource.sends, slots.count == prior.count,
-                          let index = slots.firstIndex(where: { $0.destinationDisplay.flatMap(AuxBus.sendNumber) == bus })
+                          let index = updated.occupiedSends.firstIndex(where: { $0.destinationDisplay.flatMap(AuxBus.sendNumber) == bus })
                     else { return unsure(.readbackMismatch, "The source changed during the level adjustment.") }
-                    slots[index].levelRaw = prior[index].levelRaw
-                    slots[index].levelDescription = prior[index].levelDescription
-                    guard slots == prior, updated.knobs.map(\.ordinals) == expectedSource.knobs.map(\.ordinals) else {
+                    var adjusted = updated.content
+                    let prior = expectedSource.content
+                    guard adjusted.groups.count == prior.groups.count else {
+                        return unsure(.readbackMismatch, "The number of occupied sends changed.")
+                    }
+                    let clustered = adjusted.clusters.contains { $0.ordinals.contains(index) }
+                    guard knobHeld(), AXValueExtractors.extractSliderValue(knob, runtime: ax) == reading.raw,
+                          AXValueExtractors.extractValueDescription(knob, runtime: ax) == reading.text,
+                          clustered || (adjusted.groups[index].levelRaw == reading.raw && adjusted.groups[index].levelDescription == reading.text) else {
+                        extras["not_done"] = ["level_db"]
+                        return unsure(.readbackMismatch, "The new send level changed on the strip readback.")
+                    }
+                    adjusted.groups[index].levelRaw = prior.groups[index].levelRaw
+                    adjusted.groups[index].levelDescription = prior.groups[index].levelDescription
+                    guard adjusted.groups == prior.groups, adjusted.clusters.map(\.ordinals) == prior.clusters.map(\.ordinals) else {
                         return unsure(.readbackMismatch, "A send changed outside the approved level adjustment.")
                     }
                     expectedSource = updated
@@ -498,8 +529,7 @@ extension AccessibilityChannel {
                 if let index = landed.created {
                     guard let old = face, let live = auxFace(of: next.elements[index], runtime: runtime),
                           live.routing == next.routes[index], old.controls == live.controls,
-                          live.routing.input == old.routing.input, live.routing.sends == old.routing.sends,
-                          live.routing.knobs == old.routing.knobs,
+                          live.routing.input == old.routing.input, live.routing.sameSends(as: old.routing),
                           live.routing.name == old.routing.name || (name != nil && live.routing.name == name),
                           live.routing.output == old.routing.output || (output != nil && live.routing.outputAssignment == output)
                     else { return false }
@@ -517,13 +547,24 @@ extension AccessibilityChannel {
             }
             if let created = landed.created {
                 guard await journal.owns(claim), refresh() else {
+                    if let level, via == .send, let live = whole.strips(runtime: ax), live.indices.contains(landed.source),
+                       let send = routing(of: live[landed.source], runtime: ax).occupiedSends.first(where: {
+                           $0.destinationDisplay.flatMap(AuxBus.sendNumber) == bus
+                       }), let text = send.levelDescription, levelDistance(from: text, to: level) != 0 {
+                        extras["not_done"] = ["level_db"]
+                        extras["send_level_db"] = send.levelDB
+                        return unsure(.readbackMismatch, "The new send reads " + text + " after targeting " + levelText(level) + " dB.")
+                    }
                     return unsure(.readbackMismatch, "The connection or Aux changed before configuration.")
                 }
                 if let wantedName {
                     guard let active = whole.rebound() else { return unsure(.readbackUnavailable, "The Mixer disappeared.") }
-                    if !(await renameStrip(drawing.elements[created], at: created, to: wantedName, in: active,
-                                            timing: timing, runtime: runtime, isCurrent: { current() && drawing.held(in: whole, runtime: ax) })) {
-                        missed.append("name")
+                    if let failure = await renameStrip(
+                        drawing.elements[created], at: created, to: wantedName, in: active, timing: timing,
+                        runtime: runtime, isCurrent: { current() && drawing.held(in: whole, runtime: ax) }
+                    ) {
+                        missed += ["name", failure.rawValue]
+                        extras["not_done"] = missed
                     }
                     guard await journal.owns(claim), refresh(name: wantedName) else {
                         return unsure(.readbackMismatch, "The Mixer changed outside the approved rename.")
@@ -561,8 +602,15 @@ extension AccessibilityChannel {
                 return unsure(.readbackUnavailable, "The final connection and Aux could not be verified.")
             }
             let final = drawing.routes
+            if via == .send {
+                extras["send_ordinal"] = final[landed.source].occupiedSends.first {
+                    $0.destinationDisplay.flatMap(AuxBus.sendNumber) == bus
+                }?.ordinal
+            }
             if let face {
-                if let wantedName, face.routing.name != wantedName, !missed.contains("name") { missed.append("name") }
+                if let wantedName, face.routing.name != wantedName, !missed.contains("name") {
+                    missed += ["name", StripRenameFailure.notReadBack.rawValue]
+                }
                 if let token = params["output"], face.routing.outputAssignment?.token != token, !missed.contains("output") {
                     missed.append("output")
                 }

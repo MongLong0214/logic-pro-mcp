@@ -333,7 +333,9 @@ extension AccessibilityChannel {
         }
 
         func routing(runtime: AXHelpers.Runtime) -> [AuxBus.Strip]? {
-            strips(runtime: runtime)?.map { AccessibilityChannel.routing(of: $0, runtime: runtime) }
+            guard let routes = strips(runtime: runtime)?.map({ AccessibilityChannel.routing(of: $0, runtime: runtime) }),
+                  AuxBus.uniformRows(routes) else { return nil }
+            return routes
         }
     }
 
