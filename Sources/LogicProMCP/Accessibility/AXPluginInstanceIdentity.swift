@@ -261,6 +261,14 @@ public enum AXPluginInstanceIdentity {
         return nil
     }
 
+    /// The name of a Mixer or inspector strip for comparing it with a track or with an earlier reading: its Name
+    /// field, and the strip's description only when that field is not read. The description alone is no name:
+    /// a strip that Logic has not drawn is described by numbers ("188 30 4", measured 2026-12-23 with 38 tracks),
+    /// and after a rename the old name stays in it until the strip is rebuilt.
+    static func nameForComparison(_ strip: AXUIElement, runtime: AXHelpers.Runtime) -> String? {
+        stripName(strip, runtime: runtime) ?? AXHelpers.getDescription(strip, runtime: runtime)
+    }
+
     /// Only a direct, semantically labelled Name text field supplies a strip name. Archived
     /// Logic 12.3 EN/KO/JA/DE censuses expose it directly under the strip; nested plug-in controls
     /// are not channel-strip name authority. Numeric user names are valid; decorated fader

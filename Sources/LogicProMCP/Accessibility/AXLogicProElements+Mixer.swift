@@ -2067,17 +2067,10 @@ extension AXLogicProElements {
         // rests on the create path's own settling in front of this, and the honest description of
         // this rule is "the slots stopped moving and the strip is still the same one", not "the
         // slots are fresh".
-        guard inspectorStripName(strip, runtime: runtime.ax) == expectedName else {
+        guard AXPluginInstanceIdentity.nameForComparison(strip, runtime: runtime.ax) == expectedName else {
             return .undetermined
         }
         return value
-    }
-
-    /// The name in the strip's own Name field. After a rename Logic 13 leaves the old name in the strip's
-    /// AXDescription until the strip is rebuilt, for example by loading a patch (measured 2026-12-23); the
-    /// description serves only a strip whose field is not read.
-    private static func inspectorStripName(_ strip: AXUIElement, runtime: AXHelpers.Runtime) -> String? {
-        AXPluginInstanceIdentity.stripName(strip, runtime: runtime) ?? AXHelpers.getDescription(strip, runtime: runtime)
     }
 
     /// Descriptions of the buttons of the selected track's inspector strip, read once; nil when the strip is not
@@ -2227,7 +2220,7 @@ extension AXLogicProElements {
             guard AXLocalePolicy.inspectorChannelStripHelpPrefix.hasPrefixAny(help) else {
                 return false
             }
-            return inspectorStripName(item, runtime: runtime) == expected
+            return AXPluginInstanceIdentity.nameForComparison(item, runtime: runtime) == expected
         }
         if matches.count == 1 { return matches[0] }
         if matches.count > 1 {

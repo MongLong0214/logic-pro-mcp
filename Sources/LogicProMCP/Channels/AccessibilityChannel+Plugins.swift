@@ -251,7 +251,7 @@ extension AccessibilityChannel {
                 ]
             ))
         }
-        let stripNames = strips.map { AXHelpers.getDescription($0, runtime: runtime.ax) }
+        let stripNames = strips.map { AXPluginInstanceIdentity.nameForComparison($0, runtime: runtime.ax) }
         let editorNames = strips.map { AXPluginInstanceIdentity.stripName($0, runtime: runtime.ax) }
 
         // A first insert can replace a strip, but cannot transfer the operation to
@@ -285,7 +285,7 @@ extension AccessibilityChannel {
                 guard selectionPressed, current.count == strips.count,
                       current.indices.allSatisfy({ $0 == position || CFEqual(current[$0], strips[$0]) }),
                       let name = stripNames[position],
-                      AXHelpers.getDescription(current[position], runtime: runtime.ax)?.utf8.elementsEqual(name.utf8) == true
+                      AXPluginInstanceIdentity.nameForComparison(current[position], runtime: runtime.ax)?.utf8.elementsEqual(name.utf8) == true
                 else { return false }
                 receiver = current[position]
             }
@@ -299,7 +299,7 @@ extension AccessibilityChannel {
         }
         func stableOrdinal() -> [AXUIElement]? {
             guard stripNames[position] != nil, let current = currentStrips(),
-                  current.map({ AXHelpers.getDescription($0, runtime: runtime.ax) }) == stripNames else { return nil }
+                  current.map({ AXPluginInstanceIdentity.nameForComparison($0, runtime: runtime.ax) }) == stripNames else { return nil }
             return current
         }
         var lostReceiver = false
@@ -628,7 +628,7 @@ extension AccessibilityChannel {
               let mixer = AXLogicProElements.getMixerArea(runtime: runtime),
               let strips = AXLogicProElements.mixerChannelStrips(in: mixer, runtime: runtime.ax)
         else { return false }
-        return strips.map { AXHelpers.getDescription($0, runtime: runtime.ax) } == names
+        return strips.map { AXPluginInstanceIdentity.nameForComparison($0, runtime: runtime.ax) } == names
     }
 
     /// The build the trailing row was measured on (Logic Pro 13.0, ko). It is a measured fact, not

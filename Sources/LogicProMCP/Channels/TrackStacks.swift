@@ -288,7 +288,11 @@ enum TrackStackEngine {
     }
 
     private static func restore(_ surface: TrackStackSurface, row: Int, to rail: [TrackStackRow]) throws {
-        guard surface.toggleDisclosure(row: row, restoring: rail) else { throw Failure.disclosureNotRestored(row: row) }
+        // The Mixer rebuilds its strips after the first press, so the switch may be unreadable for a moment.
+        // `toggleDisclosure` answers true only when it pressed: this waits for the switch and presses it once.
+        guard surface.wait(2, until: { surface.toggleDisclosure(row: row, restoring: rail) }) else {
+            throw Failure.disclosureNotRestored(row: row)
+        }
         let back = surface.wait(2) {
             guard let now = surface.rows(), now.count == rail.count else { return false }
             return zip(now, rail).allSatisfy { $0.sameRow($1) }
@@ -699,8 +703,8 @@ struct AXTrackStackSurface: TrackStackSurface {
               let strips = AXLogicProElements.mixerChannelStripsIfCompletelyRead(in: mixer, runtime: ax)?.strips,
               strips.count >= rows.count else { return nil }
         for (index, row) in rows.enumerated() {
-            guard let description = AXHelpers.getDescription(strips[index], runtime: ax), !description.isEmpty else { return nil }
-            if description.utf8.elementsEqual(row.name.utf8) { continue }
+            guard let name = AXPluginInstanceIdentity.nameForComparison(strips[index], runtime: ax), !name.isEmpty else { return nil }
+            if name.utf8.elementsEqual(row.name.utf8) { continue }
             guard let disclosure, Self.permitsStripNameMismatch(
                 rows: rows, index: index, disclosure: disclosure, restoring: original,
                 onlySelectedStrip: {

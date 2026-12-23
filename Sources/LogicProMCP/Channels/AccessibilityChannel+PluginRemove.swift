@@ -136,8 +136,8 @@ extension AccessibilityChannel {
             return refuse(.unsupportedState, "a plug-in menu is already open, so the menu this call "
                 + "opens could not be told apart from it")
         }
-        let stripName = AXHelpers.getDescription(strip, runtime: runtime.ax)
-        let stripNames = enumeration.strips.map { AXHelpers.getDescription($0, runtime: runtime.ax) }
+        let stripName = AXPluginInstanceIdentity.nameForComparison(strip, runtime: runtime.ax)
+        let stripNames = enumeration.strips.map { AXPluginInstanceIdentity.nameForComparison($0, runtime: runtime.ax) }
         // Measured live (Logic 13.0, ko): AXShowMenu on this control reports failure while the menu
         // it opened stays on screen, so its return value cannot say whether a menu is open. The
         // menu itself is looked for, and anything left open is cleaned up on refusal.

@@ -1,3 +1,4 @@
+@preconcurrency import ApplicationServices
 import Foundation
 import Testing
 @testable import LogicProMCP
@@ -481,5 +482,98 @@ import Testing
     @Test func germanMixerTrackStackSwitchMatches() {
         #expect(AXLocalePolicy.mixerTrackStackSwitch.matches("Spurstapel"))
         #expect(AXLocalePolicy.mixerTrackStackSwitch.matches("Track Stack"))
+    }
+}
+
+/// A project with more strips than the Mixer draws (Logic 13.0, 2026-12-23, 38 tracks): a strip that is not drawn
+/// is described by numbers, its Name field holds the name, and a press on Track Stack makes Logic build the strips anew.
+@Suite struct Issue1687UndrawnStripTests {
+    private final class Logic: @unchecked Sendable {
+        let b = FakeAXRuntimeBuilder()
+        let app: AXUIElement, window: AXUIElement, rail: AXUIElement, mixer: AXUIElement
+        var closed: Set<String>
+        let stacks = [("Vocals", ["Lead", "Double"]), ("Drums", ["Kick"])]
+        var presses: [String] = []
+        /// So many readings of the Mixer after a press find strips whose names do not read yet.
+        var unnamedReadings = 0
+        private var switches: [Int: String] = [:]
+        private var nextID = 87_000
+
+        init(closed: Set<String>) {
+            self.closed = closed
+            app = b.element(86_000); window = b.element(86_001); rail = b.element(86_002); mixer = b.element(86_003)
+            b.setRole(rail, kAXGroupRole as String); b.setAttribute(rail, kAXDescriptionAttribute as String, "트랙 헤더")
+            b.setRole(mixer, kAXLayoutAreaRole as String); b.setAttribute(mixer, kAXDescriptionAttribute as String, "Mixer")
+            b.setRole(window, kAXWindowRole as String); b.setAttribute(window, kAXDocumentAttribute as String, "file:///tmp/Stacks.logicx")
+            b.setChildren(window, [rail, mixer])
+            b.setAttribute(app, kAXMainWindowAttribute as String, window); b.setAttribute(app, kAXWindowsAttribute as String, [window])
+            build(named: true)
+        }
+        func make(_ role: String, _ description: String? = nil, value: Any? = nil) -> AXUIElement {
+            nextID += 1
+            let element = b.element(nextID); b.setRole(element, role)
+            if let description { b.setAttribute(element, kAXDescriptionAttribute as String, description) }
+            if let value { b.setAttribute(element, kAXValueAttribute as String, value) }
+            return element
+        }
+        func build(named: Bool) {
+            var headers: [AXUIElement] = [], strips: [AXUIElement] = []
+            for (stack, members) in stacks {
+                for name in [stack] + (closed.contains(stack) ? [] : members) {
+                    let number = headers.count + 1, isStack = name == stack
+                    let header = make(kAXLayoutItemRole as String, "\(number)개의 ‘\(name)’ 트랙")
+                    b.setAttribute(header, kAXSelectedAttribute as String, false)
+                    b.setChildren(header, (isStack ? [make(kAXDisclosureTriangleRole as String, value: closed.contains(stack) ? 0 : 1)] : [])
+                        + [make(kAXTextFieldRole as String, name)])
+                    headers.append(header)
+                    let strip = make(kAXLayoutItemRole as String, "\(100 + 4 * number) \(number) 4")
+                    var parts = named ? [make(kAXTextFieldRole as String, "이름", value: name)] : []
+                    if isStack {
+                        let button = make(kAXButtonRole as String, "Track Stack")
+                        switches[b.elementID(button)] = stack; parts.append(button)
+                    }
+                    b.setChildren(strip, parts); strips.append(strip)
+                }
+            }
+            b.setChildren(rail, headers); b.setChildren(mixer, strips)
+        }
+        var runtime: AXLogicProElements.Runtime {
+            b.makeLogicRuntime(appElement: app, childrenResultHandler: { [self] element in
+                if unnamedReadings > 0, CFEqual(element, mixer) {
+                    unnamedReadings -= 1
+                    if unnamedReadings == 0 { build(named: true) }
+                }
+                return nil
+            }, setAttributeHandler: nil, performActionHandler: { [self] element, _ in
+                guard let stack = switches[b.elementID(element)] else { return false }
+                presses.append(stack)
+                if closed.remove(stack) == nil { closed.insert(stack) }
+                unnamedReadings = 3; build(named: false)
+                return true
+            })
+        }
+    }
+
+    @Test("read: strips described by numbers are known by their Name field, and every stack is put back")
+    func undrawnStrips() async throws {
+        let logic = Logic(closed: ["Drums"])
+        let result = await AccessibilityChannel.trackStack(params: ["action": "read"], runtime: logic.runtime)
+        let body = try #require(sharedJSONObject(result.message))
+        #expect(body["state"] as? String == "A", "\(result.message)")
+        let stacks = try #require(body["stacks"] as? [[String: Any]])
+        #expect(stacks.map { $0["header"] as? String } == ["Vocals", "Drums"])
+        #expect(stacks.map { $0["members"] as? [String] } == [["Lead", "Double"], ["Kick"]])
+        #expect(logic.presses == ["Vocals", "Vocals", "Drums", "Drums"])
+        #expect(logic.closed == ["Drums"])
+    }
+
+    @Test("the description names a strip only when its Name field does not read")
+    func nameForComparison() {
+        let logic = Logic(closed: [])
+        let strip = logic.make(kAXLayoutItemRole as String, "188 30 4")
+        logic.b.setChildren(strip, [logic.make(kAXTextFieldRole as String, "이름", value: "Violin 2")])
+        #expect(AXPluginInstanceIdentity.nameForComparison(strip, runtime: logic.runtime.ax) == "Violin 2")
+        logic.b.setChildren(strip, [])
+        #expect(AXPluginInstanceIdentity.nameForComparison(strip, runtime: logic.runtime.ax) == "188 30 4")
     }
 }
