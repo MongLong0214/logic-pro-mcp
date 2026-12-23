@@ -104,7 +104,11 @@ struct Issue1618InsertReviewTests {
             let rebuilt = b.element(906)
             b.setAttribute(rebuilt, kAXRoleAttribute as String, kAXLayoutItemRole as String)
             b.setAttribute(rebuilt, kAXDescriptionAttribute as String, name)
-            b.setChildren(rebuilt, [b.element(800_002), b.element(991)] + rowElements)
+            let field = b.element(907)
+            b.setRole(field, kAXTextFieldRole as String)
+            b.setAttribute(field, kAXDescriptionAttribute as String, "Name")
+            b.setAttribute(field, kAXValueAttribute as String, name)
+            b.setChildren(rebuilt, [field, b.element(991)] + rowElements)
             b.setChildren(mixer, [rebuilt, strip2])
         }
 
