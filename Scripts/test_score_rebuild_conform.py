@@ -2,6 +2,8 @@
 from collections import Counter
 import unittest
 
+import numpy as np
+
 from .score_rebuild import conform
 from .score_rebuild.arrange import Clock, Line, Score
 
@@ -23,21 +25,15 @@ class ConformTests(unittest.TestCase):
         self.assertIs(new, score)
         self.assertEqual(report[0]["edits"], {})
 
-    def test_cap_keeps_the_loudest_and_deletes_only_inside_a_wide_chord(self):
-        count = Counter()
-        rows = [(0, 960, 60, 50), (0, 960, 64, 90), (0, 960, 67, 70), (480, 960, 72, 100)]
-        out = conform.cap(rows, 2, count)
-        self.assertEqual(sorted(out), [(0, 480, 67, 70), (0, 960, 64, 90), (480, 960, 72, 100)])
-        self.assertEqual(count, Counter(deleted=1, shortened=1))
-
-    def test_dense_brass_is_brought_into_the_lead_band(self):
-        rows = [(i * 240, i * 240 + 1900, 50 + (i * 7) % 24, 40 + (i * 13) % 60) for i in range(128)]
+    def test_more_voices_than_human_tracks_only_warn(self):
+        at = np.cumsum([480, 480, 240, 720] * 16)
+        rows = [(int(a), int(a) + 3800, 60 + (i * 7) % 12, 60 + i % 30) for i, a in enumerate(at)]
         score, line = _score("brass", rows)
         self.assertTrue(any(f.startswith("max_poly") for f in conform.check(score, line)[2]))
         new, report = conform.conform(score)
+        self.assertEqual(sorted((a, b, k) for a, b, k, _ in new.lines[0].rows), sorted((a, b, k) for a, b, k, _ in rows))
         self.assertEqual(report[0]["after"], [])
-        self.assertEqual(conform.check(new, new.lines[0])[2], [])
-        self.assertGreater(report[0]["edits"].get("shortened", 0), 0)
+        self.assertTrue(any(w.startswith("max_poly=8 (human lead") for w in report[0]["warnings"]), report[0]["warnings"])
 
     def test_a3_lift_raises_only_sub_floor_notes_just_past_the_floor(self):
         import numpy as np

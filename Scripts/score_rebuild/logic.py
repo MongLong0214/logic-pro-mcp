@@ -1523,7 +1523,7 @@ class Session(UI):
         path = private(self.root / (name + ".wav"))
         expected = round(self.meta["clock"]["end"] * 44100)
         wait(
-            lambda: path.stat().st_size >= max(30, (expected - 100) * DEPTHS[depth][1]),
+            lambda: path.stat().st_size >= max(30, (expected - 100) * FRAME_BYTES[depth]),
             "writing PCM",
             max(150, self.meta["clock"]["end"] * 3),
             0.45,
@@ -1606,6 +1606,8 @@ class Session(UI):
 
 # Bounce bit-depth popup value (Logic 13 Bounce.strings 23 / 300763) -> (soundfile subtype, bytes per stereo frame).
 DEPTHS = {"24비트": ("PCM_24", 6), "32비트 부동소수": ("FLOAT", 8)}
+# What a file may have when a bounce puts the user's own setting back.
+FRAME_BYTES = {"8비트": 2, "16비트": 4, **{name: size for name, (_, size) in DEPTHS.items()}}
 
 
 def front(pid, attempts=10):

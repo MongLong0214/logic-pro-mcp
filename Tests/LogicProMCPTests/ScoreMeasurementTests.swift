@@ -37,10 +37,10 @@ struct ScoreMeasurementTests {
     }
 
     private func compare(_ r: Samples, _ y: Samples, stem: Bool = false,
-                         bars: [Int] = [0, 24_000, 48_000]) throws -> Measure.Comparison {
+                         bars: [Int] = [0, 24_000, 48_000], issue1750: Bool = false) throws -> Measure.Comparison {
         try ScoreComparison.compare(pcm(r), pcm(y),
             binding: .init(id: "part", hash: "fixture", pcmHash: "fixture", tonal: stem, sampleRate: 48_000, frames: r[0].count),
-            mix: !stem, bars: bars, hash: "candidate")
+            mix: !stem, bars: bars, hash: "candidate", issue1750: issue1750)
     }
 
     private func write(_ samples: Samples, to url: URL, rate: Double = 48_000) throws {
@@ -139,6 +139,41 @@ struct ScoreMeasurementTests {
         #expect(oneSided.pass && oneSided.bars[0].correlation == nil)
         #expect(try compare(left, r).bars[0].failed.contains("channel_silence"))
         #expect(try compare(left, [left[1], left[0]]).bars[0].failed.contains("channel_silence"))
+    }
+
+    @Test func strictPublicationRejectsGainAndAnyLengthChange() throws {
+        let r = signal()
+        #expect(try compare(r, r, issue1750: true).pass)
+        let gain = try compare(r, signal(gain: 0.21), issue1750: true)
+        #expect(gain.failed.contains("integrated_lu") && gain.failed.contains("true_peak_db"))
+        for frames in [47_999, 48_001] {
+            #expect(throws: Measure.Failure.incomplete) {
+                try compare(r, signal(frames), issue1750: true)
+            }
+        }
+        // Frozen v1 jobs still evaluate a quiet tail.
+        #expect(try compare(r, signal(48_001)).pass)
+    }
+
+    @Test func strictSilenceAndUnmatchedTiming() throws {
+        let r = signal()
+        let absent = ScorePCM.empty(48_000)
+        for (a, b) in [(r, absent), (signal(delay: 1680), r)] {
+            let result = try compare(a, b, issue1750: true)
+            #expect(result.bars.allSatisfy { $0.failed.contains("timing_ms") })
+        }
+        let steady = (0..<48_000).map { 0.1 * sin(Double($0) * .pi / 24) }
+        let both = [steady, steady]
+        let same = try compare(both, both, issue1750: true)
+        #expect(same.bars[1].matchedAttacks == 0 && same.bars[1].failed.isEmpty)
+        // 0.002 peak, RMS ~ -91 dBFS over 100 ms.
+        var spike = r
+        spike[0][123] = 0.002
+        #expect(try compare(spike, spike, issue1750: true).bars[0].failed.contains("silence"))
+        var leak = absent[0]
+        for i in 0..<4800 { leak[i] = 0.0003 }
+        let side = try compare([steady, absent[0]], [steady, leak], issue1750: true)
+        #expect(side.bars[0].failed.contains("extra_channel_sound"))
     }
 
     @Test func gapsTailsAndSilence() throws {

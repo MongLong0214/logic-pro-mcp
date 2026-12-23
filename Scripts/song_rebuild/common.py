@@ -3,20 +3,20 @@ import json,math
 from pathlib import Path
 import numpy as np, soundfile as sf
 from scipy.signal import fftconvolve,lfilter
-from stock_trials import cuts,portion,fit,note_spans,audio
-from stock_distance import shift,lufs,calibration  # D is scored only by Analysis/maskcheck/dv11.py (owner rule 12-18); no inspect_bar path
+from stock_trials import cuts,portion,note_spans,audio
+from stock_distance import lufs  # D is scored only by Analysis/maskcheck/dv11.py (owner rule 12-18); no inspect_bar path
 from Scripts.score_rebuild import unattended,inventory,refine
-from Scripts.score_rebuild.storage import read_json
+from Scripts.score_rebuild.storage import digest, key, read_json
 
 SR=22050
 SHELVES=(-6,0,6)
 AMBIENCE=[(0,0)]  # D-v1.1 (12-18): fitted halls were metric fill on inaudible cells; no ambience stage
 SEARCH=4
 
-def load(folder,song_dir):
+def load(folder,song_dir,source=None):
     folder=Path(folder);song_dir=Path(song_dir)
     import os
-    song=refine.bind(inventory.collect(song_dir/'Mix.wav',song_dir/'stems'),Path(os.environ['PIPE_MIDI']))
+    song=refine.bind(source or inventory.collect(song_dir/'Mix.wav',song_dir/'stems'),Path(os.environ['PIPE_MIDI']))
     assert song.digest==folder.name,'song/folder mismatch'
     score=unattended.read_score(folder)
     sj=read_json(folder/'Score/performance.json')['score']
@@ -28,6 +28,12 @@ def load(folder,song_dir):
         if l.muted or p.clip is None or p.muted:continue
         parts[l.role]=dict(name=l.name,line=lj,stem=Path(p.clip.path),stemRms=p.clip.rms)
     return song,score,sj,nb,parts
+
+def evidence(folder, source, run, plan):
+    """Bind the structural/edit verdict to the inputs, performance, settings and actual WAVs."""
+    return dict(source=source.digest, performance=key(read_json(folder / 'Score/performance.json')['score']),
+                plan=key(plan), files={p.name: digest(p) for p in run.glob('*.wav')})
+
 
 def bars_of(sj,lj,nb):return [portion(lj,sj,j) for j in range(nb)]
 
@@ -56,37 +62,43 @@ def bar(x,y,b,m):
     from dv11 import measure
     return measure(x,y,note_spans(b),m)
 
-def gain_at(xs,ys,lag):
-    """Level match at a fixed lag: the calibration() LUFS rule (0 when either side is silent)."""
-    lv=lufs(np.concatenate(xs)),lufs(np.concatenate([shift(y,lag) for y in ys]))
-    return lv[0]-lv[1] if min(lv)>-120 else 0.
-
-def rows(ref,full,bars,search,mix,lag=None):
-    """Bar rows of one render. lag=None: the baseline; lag (and gain) are fitted on its search bars. Otherwise a candidate:
-    the baseline's lag is reused and only the gain is fitted, at that lag."""
-    raw=cuts(full,bars);xs=[ref[j] for j in search];ys=[raw[j] for j in search]
-    if lag is None:lag,_=calibration(xs,ys)
-    gain=gain_at(xs,ys,lag)
+def rows(ref,full,bars,search,mix):
+    """Bar rows of one render against its stem, both from the same start; only the level is matched, on the search bars."""
+    from dv11 import level_gain
+    raw=cuts(full,bars);gain=level_gain([ref[j] for j in search],[raw[j] for j in search])
     out=[]
     for x,y,b,m in zip(ref,raw,bars,mix):
-        r=bar(x,shift(y,lag)*10**(gain/20),b,m)
-        r['quiet']=bool(max(lufs(x),lufs(y))<-70)
+        r=bar(x,y*10**(gain/20),b,m)
+        r['quiet']=bool(max(lufs(x),lufs(y))<-70)   # the render as bounced; golden.py and stage_notefit.bar_rows judge the level-matched one
         out.append(r)
-    return out,lag,gain
+    return out,gain
+
+def made_as_is(folder):
+    """True when any part of this build took its notes as supplied (note-fit output) instead of from the front end."""
+    f=Path(folder)/'Score/performance.json';d=read_json(f)
+    if not d.get('measurements',{}).get('instruments'):raise ValueError(f'{f}: no record of how the notes were made')
+    return any((x.get('selection') or {}).get('method')=='as_is' for x in d['measurements']['instruments'])
 
 def reference_build(folder):
-    """The build whose original notes define the bar note spans: the build an as-is (note-fit) MIDI was fitted on
-    (LPM_MIDI_BANKS, from <midi_dir>/banks-from), else the build itself."""
+    """The build whose notes cut the bars: always the original. A build whose notes the front end made is its own original; an as-is
+    build must name the original it was fitted on (LPM_MIDI_BANKS, from <midi_dir>/banks-from). Its own notes never cut its bars."""
     import os
-    return Path(os.environ.get('LPM_MIDI_BANKS') or folder)
+    ref=Path(os.environ.get('LPM_MIDI_BANKS') or folder)
+    if made_as_is(ref):raise ValueError(f'original notes unknown: {ref} was itself made from as-is notes; name the build they were fitted on')
+    if read_json(ref/'Score/performance.json')['score']['clock']!=read_json(Path(folder)/'Score/performance.json')['score']['clock']:
+        raise ValueError(f'{ref} is not the original of {folder}: different bar clock')
+    return ref
 
 def reference_lines(folder):
-    """{role: score line} of the reference build (original notes; a rebuilt build's fitted notes never set the spans)."""
+    """{role: score line} of the original (a rebuilt build's fitted notes never set the spans)."""
     sj=read_json(reference_build(folder)/'Score/performance.json')['score']
     return {lj['role']:lj for lj in sj['lines']}
 
-def aggregate(base,cand,held,quiet,nb):
-    """maskcheck.py score(), verbatim semantics: base/cand {role:[bar dict d0,mean]}, held {role:[bar idx]}, quiet {role:[bool]}."""
+def aggregate(base,cand,held,quiet,nb,unchanged=()):
+    """maskcheck.py score(), verbatim semantics: base/cand {role:[bar dict d0,mean]}, held {role:[bar idx]}, quiet {role:[bool]}.
+    unchanged: parts whose input is shown to be the baseline's (same_input). Such a part has no veto while its interval is calculation error
+    (dv11.CALC_ERROR). vetoBefore and passesBefore are the same result without that exemption."""
+    from dv11 import CALC_ERROR
     import math as _m
     from stock_meter import uncertainty
     matrix=np.zeros((2,nb));errors=[];active=[];ci={}
@@ -101,7 +113,9 @@ def aggregate(base,cand,held,quiet,nb):
     med,p95=np.percentile(errors,[50,95]);n=sum(x<=10 for x in active)
     q=dict(median=float(med),p95=float(p95),n=int(n),active=len(active),gain=float(1-matrix[1].sum()/matrix[0].sum()),interval=[float(lo),float(hi)],
            veto=[r for r,v in ci.items() if v[1]<0],family={r:[float(v[0]),float(v[1])] for r,v in ci.items()})
-    q['passes']=bool(q['median']<=6 and q['p95']<=18 and q['n']>=.6*q['active'] and q['gain']>=.15 and q['interval'][0]>=.10 and not q['veto'])
+    level=q['median']<=6 and q['p95']<=18 and q['n']>=.6*q['active'] and q['gain']>=.15 and q['interval'][0]>=.10
+    q['vetoBefore']=q['veto'];q['veto']=[r for r in q['veto'] if not (r in unchanged and max(map(abs,ci[r]))<=CALC_ERROR)]
+    q['passes']=bool(level and not q['veto']);q['passesBefore']=bool(level and not q['vetoBefore'])
     return q
 
 def scorer_id():
@@ -114,6 +128,28 @@ def master_trim(m):
     """Level change Logic's Limiter applies below its ceiling: Output Level is a post-gain (LB-18: Gain 0 / Output -1 dB
     is a flat -1.00 dB), so the net is ceil+gain; the master runs Gain +1 to make that 0 dB."""
     return m['ceil']+m['gain']
+UNTOUCHED=dict(untouched=True,shelf=0,rt=0,wet=0,eq=0.0,ceil=None,gain=None,post=0.0)   # a plan entry with no effect on the part
+def part_input(build,role):
+    """sha256 of everything the build puts into this part: notes (onsets, lengths, keys, velocities), controllers, the program with its samples
+    and settings, and the mapping. None when any of it is missing or unreadable."""
+    import hashlib
+    try:
+        l=next(l for l in json.loads((Path(build)/'Score/performance.json').read_text())['score']['lines'] if l['role']==role);h=hashlib.sha256(json.dumps([l['name'],l['rows'],l.get('cc')]).encode())
+        for f in [*sorted((Path(build)/'Instruments'/l['name']).iterdir()),Path(build)/'Mappings'/(l['name']+'.json')]:h.update(f.name.encode()+b'\0'+hashlib.sha256(f.read_bytes()).digest())
+        return h.hexdigest()
+    except (OSError,StopIteration,KeyError,ValueError):return None
+def same_input(folder,reference,plan,roles):
+    """{role: the hash both builds share} for the parts that go into the scored bounce exactly as into the baseline: equal input, and a plan
+    entry without any effect, release or level. Where that cannot be shown the part is not listed."""
+    pairs={r:(part_input(folder,r),part_input(reference,r)) for r in roles if plan.get(r)==UNTOUCHED}
+    return {r:a for r,(a,b) in pairs.items() if a and a==b}
+def untouched_parts(folder,reference,roles):
+    """The parts the note fit skipped (<midi>/unfitted.json) that still are the original: same notes (onsets, lengths, keys, velocities)
+    and byte-identical program as in the build the MIDI was fitted on. If either differs the part counts as fitted."""
+    def lines(b):return {l['role']:l for l in json.loads((b/'Score/performance.json').read_text())['score']['lines']}
+    def program(b,n):return {str(f.relative_to(b)):f.read_bytes() for f in [*sorted((b/'Instruments'/n).iterdir()),b/'Mappings'/(n+'.json')]}
+    a,c=lines(reference),lines(folder)
+    return [r for r in roles if r in a and r in c and a[r]['name']==c[r]['name'] and a[r]['rows']==c[r]['rows'] and a[r].get('cc')==c[r].get('cc') and program(reference,a[r]['name'])==program(folder,c[r]['name'])]
 def edit_gate(edits,names):
     """Edit-study failures; an active part without its study row was never judged, so it fails."""
     return [e['name'] for e in edits if e['failures']]+['missing:'+n for n in sorted(set(names)-{e['name'] for e in edits})]

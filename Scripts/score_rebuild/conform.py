@@ -5,9 +5,8 @@ fail and only as far as the band needs, in this order, re-checking after each st
   velocity   vel_min below p1: raise to p1; vel_range above p99: keep the velocity window that holds the most notes
              and clip the rest into it; vel_distinct above p99: merge the closest pair of values (the rarer one
              moves) until the count fits.
-  polyphony  max_poly / p95_poly / frac_poly6 above p99: cap simultaneous notes at the largest K that passes,
-             keeping the loudest; a held quieter note ends where the new note starts, and a note is deleted only
-             when its own onset exceeds the cap (a chord wider than K). This is the only step that deletes notes.
+  polyphony  max_poly / p95_poly / frac_poly6 above p99: nothing is edited, the record warns (`warnings`: metric, value, human
+             band). How many notes sound together is for the stem to say; human tracks are no evidence against it.
   onsets     modal_ioi_share below p1 (onset jitter no human DAW part shows): snap onsets to the finest grid in
              1/128, 1/64, 1/32, 1/16 note that passes, durations kept. Producers place notes against the DAW
              grid, so the finest passing grid is the smallest quantisation that makes the part look edited.
@@ -67,6 +66,11 @@ def _failing(fails, names):
     return any(f.split("=")[0] in names for f in fails)
 
 
+def _voices(fails):
+    """(what may be edited, what is only a warning)"""
+    return [f for f in fails if not _failing([f], POLY)], [f for f in fails if _failing([f], POLY)]
+
+
 def _velocity(rows, fam, fails, count):
     rows = list(rows)
     if _failing(fails, ("vel_min",)):
@@ -98,30 +102,6 @@ def _velocity(rows, fam, fails, count):
                     rows[i] = (a, b, k, dst)
                     count["velocity_merged"] += 1
     return rows
-
-
-def cap(rows, limit, count):
-    """Keep at most `limit` sounding notes, keeping the loudest."""
-    notes = [list(r) for r in sorted(rows, key=lambda r: (r[0], -r[3], r[2]))]
-    active, out = [], []
-    for n in notes:
-        active = [x for x in active if x[1] > n[0]]
-        if len(active) >= limit:
-            victim = min(active + [n], key=lambda x: (x[3], -x[0]))
-            if victim is n or victim[0] >= n[0]:
-                victim[1] = victim[0]  # its own onset exceeds the cap
-            else:
-                victim[1] = n[0]
-                count["shortened"] += 1
-            active = [x for x in active if x is not victim]
-        if n[1] > n[0]:
-            active.append(n)
-    for x in notes:
-        if x[1] > x[0]:
-            out.append(tuple(x))
-        else:
-            count["deleted"] += 1
-    return out
 
 
 def _clean(rows, count):
@@ -196,14 +176,15 @@ def fold(score, rows, fam, stem, count):
 def line(score, item, stem=None):
     """Return (line, record). The line is the same object when it already passes."""
     fam, _, before = check(score, item)
-    record = dict(name=item.name, role=item.role, family=fam, before=before, after=before, edits={})
+    before, warnings = _voices(before)
+    record = dict(name=item.name, role=item.role, family=fam, before=before, after=before, edits={}, warnings=warnings)
     if not before or item.muted:
         return item, record
     count = Counter()
     rows = list(item.rows)
 
     def fails(r):
-        return check(score, replace(item, rows=tuple(sorted(r))))[2]
+        return _voices(check(score, replace(item, rows=tuple(sorted(r))))[2])[0]
 
     now = before
     if _failing(now, ("dup_onsets",)):
@@ -211,16 +192,6 @@ def line(score, item, stem=None):
         now = fails(rows)
     if _failing(now, ("vel_min", "vel_range", "vel_distinct")):
         rows = _velocity(rows, fam, now, count)
-        now = fails(rows)
-    if _failing(now, POLY):
-        top = max(1, int(_band(fam, "max_poly")["p99"]))
-        for k in range(top, 0, -1):
-            c = Counter()
-            trial = cap(rows, k, c)
-            if not _failing(fails(trial), POLY):
-                break
-        rows = trial
-        count.update(c)
         now = fails(rows)
     if _failing(now, ("out_of_range_share",)):
         rows = _clean(fold(score, rows, fam, stem() if stem else None, count), count)

@@ -20,14 +20,27 @@ def _track(events, end):
 
 
 def _tempi(clock):
-    return [(i * clock.bar, tempo) for i, tempo in enumerate(clock.tempi)
+    return [(clock.bars[i], tempo) for i, tempo in enumerate(clock.tempi)
             if not i or tempo != clock.tempi[i - 1]]
+
+
+def _meters(clock):
+    return [(clock.bars[i], *meter) for i, meter in enumerate(clock.meters)
+            if not i or meter != clock.meters[i - 1]]
+
+
+def _in_force(events):
+    """[(tick, *value)] without what Logic writes twice: its own 4/4 before another metre at the start, or a value that stays."""
+    last = {tick: value for tick, *value in events}
+    ticks = sorted(last)
+    return [(t, *last[t]) for i, t in enumerate(ticks) if not i or last[t] != last[ticks[i - 1]]]
 
 
 def smf(score, *, include_markers=True, channels=None):
     result = mido.MidiFile(type=1, ticks_per_beat=PPQ)
     clock = score.clock
-    conductor = [(0, 0, mido.MetaMessage("time_signature", numerator=clock.meter, denominator=4))]
+    conductor = [(tick, 0, mido.MetaMessage("time_signature", numerator=over, denominator=under))
+                 for tick, over, under in _meters(clock)]
     for tick, tempo in _tempi(clock):
         conductor.append((tick, 1, mido.MetaMessage("set_tempo", tempo=tempo)))
     if include_markers:
@@ -51,9 +64,33 @@ def smf(score, *, include_markers=True, channels=None):
 def host_import(score):
     """Avoid factory channel presets that transpose notes during import."""
     channels = [9 if line.channel == 9 else 0 for line in score.lines]
-    if not score.markers:
-        return smf(score, channels=channels)
-    return marker_import(score, channels=channels)
+    raw = smf(score, channels=channels) if not score.markers else marker_import(score, channels=channels)
+    return _after_a_bar(raw, score) if pickup(score.clock) else raw
+
+
+# Logic's import keeps its own 4/4 when the first bar is shorter than the second one (1/4, 2/4, 5/8: measured on 13), while the same short bar is read
+# right further on. So a pickup is imported behind one bar of 4/4, and that bar is cut out in Logic (locales.cut_lead), which moves the tempo map too.
+LEAD = "Lead-in"
+
+
+def pickup(clock):
+    return len(clock.bars) > 2 and clock.bars[1] < clock.bars[2] - clock.bars[1]
+
+
+def _after_a_bar(content, score):
+    raw, bar = mido.MidiFile(file=io.BytesIO(content)), 4 * PPQ
+    require(LEAD not in {line.region for line in score.lines} | {name for _, name in score.markers}, "ambiguous_marker")
+    conductor, *regions = raw.tracks
+    conductor[0:0] = [mido.MetaMessage("time_signature", numerator=4, denominator=4),
+                      mido.MetaMessage("set_tempo", tempo=score.clock.tempi[0])]
+    conductor[2].time += bar
+    for track in regions:
+        track[1].time += bar            # after the name
+    raw.tracks.append(_track([(0, 0, mido.MetaMessage("track_name", name=LEAD))] + [
+        (tick, 1, mido.Message("control_change", control=11, value=127, channel=0)) for tick in (0, bar - 2)], bar))
+    out = io.BytesIO()
+    raw.save(file=out)
+    return out.getvalue()
 
 
 def marker_import(score, *, channels=None):
@@ -150,7 +187,7 @@ def verify(expected, content, *, markers_required=False):
     """Return a score reconstructed from exported events, never the pre-import event array."""
     tempos, meters, markers, observed = _read(content)
     clock = expected.clock
-    require(meters == [(0, clock.meter, 4)], "meter_changed")
+    require(_in_force(meters) == _meters(clock), "meter_changed")
     require(not markers and not markers_required or markers == expected.markers, "markers_changed")
     wanted = _tempi(clock)
     require(len(tempos) == len(wanted) and all(t == u and abs(a - b) <= 5
@@ -158,7 +195,7 @@ def verify(expected, content, *, markers_required=False):
     changes = dict(tempos)
     value = changes[0]
     actual = []
-    for t in range(0, clock.end, clock.bar):
+    for t in clock.bars[:-1]:
         value = changes.get(t, value)
         actual.append(value)
     after = Clock.make(actual, clock.meter)

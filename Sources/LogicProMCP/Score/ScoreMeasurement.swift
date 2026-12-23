@@ -6,6 +6,8 @@ import Foundation
 public enum ScoreMeasurement {
     public static let version = "instrumental-v1"
 
+    static let strictVersion = version + "+issue1750"
+
     public enum Failure: String, Error, Sendable {
         case invalidPCM = "invalid_pcm"
         case incomplete = "incomplete_output"
@@ -135,6 +137,12 @@ public enum ScoreMeasurement {
     /// Boundaries include frame zero and the exclusive end on the 48 kHz clock.
     public static func freeze(sourceDigest: String, referenceClass: ReferenceClass, boundaries: [Int],
                               latencyFrames: Int, mix: Input, stems: [Input]) throws -> Reference {
+        try freeze(sourceDigest: sourceDigest, referenceClass: referenceClass, boundaries: boundaries,
+                   latencyFrames: latencyFrames, mix: mix, stems: stems, issue1750: false)
+    }
+
+    package static func freeze(sourceDigest: String, referenceClass: ReferenceClass, boundaries: [Int],
+                               latencyFrames: Int, mix: Input, stems: [Input], issue1750: Bool) throws -> Reference {
         try validate(sourceDigest: sourceDigest, latency: latencyFrames, bars: boundaries,
                      tonalMix: mix.tonal, ids: [mix.id] + stems.map(\.id))
         let ordered = stems.sorted { $0.id < $1.id }
@@ -147,7 +155,8 @@ public enum ScoreMeasurement {
             let binding = try Reference.Track(id: input.id, hash: file.hash(), pcmHash: decodedHash(source),
                                               tonal: input.tonal, sampleRate: source.rate, frames: source.count)
             let control = try ScoreComparison.compare(pcm, pcm.control(), binding: binding,
-                                                      mix: binding.id == mix.id, bars: boundaries, hash: "")
+                                                      mix: binding.id == mix.id, bars: boundaries, hash: "",
+                                                      issue1750: issue1750)
             try file.verify()
             guard control.bars.contains(where: { !$0.silent }) else { throw Failure.unresolved }
             guard control.pass else { throw Failure.floor }
@@ -155,7 +164,7 @@ public enum ScoreMeasurement {
             return binding
         }
         let reference = try Reference(
-            scorerVersion: version, sourceDigest: sourceDigest, referenceClass: referenceClass,
+            scorerVersion: issue1750 ? strictVersion : version, sourceDigest: sourceDigest, referenceClass: referenceClass,
             boundaries: boundaries, latencyFrames: latencyFrames, mix: track(mix),
             stems: ordered.map(track))
         for name in names { try name.verifyPath() }
@@ -164,7 +173,8 @@ public enum ScoreMeasurement {
 
     public static func measure(_ reference: Reference, digest: String, sources: [String: URL],
                                renders: [String: URL]) throws -> Report {
-        guard reference.scorerVersion == version else { throw Failure.unresolved }
+        let strict = reference.scorerVersion == strictVersion
+        guard strict || reference.scorerVersion == version else { throw Failure.unresolved }
         let tracks = [reference.mix] + reference.stems
         try validate(sourceDigest: reference.sourceDigest, latency: reference.latencyFrames,
                      bars: reference.boundaries, tonalMix: reference.mix.tonal, ids: tracks.map(\.id))
@@ -187,7 +197,7 @@ public enum ScoreMeasurement {
             let y = try native.converted().dropping(reference.latencyFrames)
             guard pcm.count == reference.boundaries.last, y.count >= pcm.count else { throw Failure.incomplete }
             let result = try ScoreComparison.compare(pcm, y, binding: binding, mix: binding.id == reference.mix.id,
-                                                     bars: reference.boundaries, hash: fingerprint)
+                                                     bars: reference.boundaries, hash: fingerprint, issue1750: strict)
             try file.verify()
             try render.verify()
             names += [file.binding, render.binding]
@@ -206,12 +216,12 @@ public enum ScoreMeasurement {
             }
             return priority(a.0, a.1) < priority(b.0, b.1)
         }!
-        return Report(referenceHash: digest, scorerVersion: version, referenceClass: reference.referenceClass,
+        return Report(referenceHash: digest, scorerVersion: reference.scorerVersion, referenceClass: reference.referenceClass,
                       pass: pass, failureCode: pass ? nil : (invalid ? "invalid_measurement" : "fidelity_unmet"),
                       worstPart: worst.0.id, worstBar: worst.1.number, comparisons: results)
     }
 
     private static let structuralFailures: Set<String> = [
-        "invalid_measurement", "missing_partial", "silence", "channel_silence", "tail", "clipped"
+        "invalid_measurement", "missing_partial", "silence", "channel_silence", "extra_channel_sound", "tail", "clipped"
     ]
 }

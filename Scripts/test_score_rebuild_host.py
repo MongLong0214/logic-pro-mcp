@@ -41,6 +41,72 @@ class TestRoundTrip(unittest.TestCase):
             self.assertTrue(any(m.time == 0 and not m.is_meta for m in track) or
                             next(m for m in track if not m.is_meta).time == 0, track.name)
 
+    def test_a_pickup_a_tempo_change_and_six_eight_survive_the_file_at_both_resolutions(self):
+        clock = beat.Clock.make([500000] * 3 + [600000] * 3, [[1, 4], [4, 4], [4, 4], [6, 8], [6, 8], [3, 4]])
+        self.assertEqual(clock.bars, (0, 960, 4800, 8640, 11520, 14400, 17280))
+        np.testing.assert_allclose(clock.starts, (0, .5, 2.5, 4.5, 6.3, 8.1, 9.9))
+        self.assertAlmostEqual(clock.bpm, 18 * 60 / 9.9)
+        for tick in range(0, clock.end, 2):
+            self.assertEqual(clock.tick(clock.seconds(tick)), tick)
+        # a strike on both sides of the change, one held over it, and the same key struck again at once
+        music = [notes.Note(4., 5., 48, 90), notes.Note(4.4, 4.5, 60, 70), notes.Note(4.5, 4.7, 60, 80), notes.Note(9.6, 9.9, 60, 81)]
+        score = arrange.make(clock, [(0, "keyboard", "keyboard", "", music)], ((0, "Intro"), (8640, "Ending")))
+        self.assertIn((7680, 9440, 48, 90), score.lines[0].rows)
+        doc = mido.MidiFile(file=io.BytesIO(midi.smf(score)))
+        for track in doc.tracks[1:]:
+            track.insert(1, mido.MetaMessage("instrument_name", name=score.lines[0].name))
+        for ppq in (960, 480):
+            tempo, metre = [], []
+            half = mido.MidiFile(type=1, ticks_per_beat=ppq)
+            for track in doc.tracks:
+                half.tracks.append(mido.MidiTrack(e.copy(time=e.time * ppq // 960) for e in track))
+            tick = 0
+            for e in half.tracks[0]:
+                tick += e.time
+                tempo += [(tick, e.tempo)] if e.type == "set_tempo" else []
+                metre += [(tick, e.numerator, e.denominator)] if e.type == "time_signature" else []
+            scale = 960 // ppq
+            self.assertEqual(tempo, [(0, 500000), (8640 // scale, 600000)])
+            self.assertEqual(metre, [(0, 1, 4), (960 // scale, 4, 4), (8640 // scale, 6, 8), (14400 // scale, 3, 4)])
+            out = io.BytesIO()
+            half.save(file=out)
+            after, proof = midi.verify(score, out.getvalue(), markers_required=True)
+            self.assertEqual((after, proof["peakClockErrorMs"]), (score, 0))
+        # Logic writes the 4/4 of a new project first when a file starts with another metre.
+        half.tracks[0].insert(0, mido.MetaMessage("time_signature", numerator=4, denominator=4))
+        out = io.BytesIO()
+        half.save(file=out)
+        self.assertEqual(midi.verify(score, out.getvalue())[0], score)
+        half.tracks[0] = mido.MidiTrack(e for e in half.tracks[0] if e.type != "time_signature" or e.denominator == 4)
+        out = io.BytesIO()
+        half.save(file=out)
+        with self.assertRaisesRegex(Refuse, "meter_changed"):
+            midi.verify(score, out.getvalue())
+
+    def test_a_pickup_is_imported_behind_one_bar_that_logic_cuts_out(self):
+        clock = beat.Clock.make([500000, 480000, 480000], [[1, 4], [4, 4], [4, 4]])
+        score = arrange.make(clock, [(0, "keyboard", "keyboard", "", [notes.Note(.5, 1., 60, 80)])], ((0, "Intro"), (4800, "Ending")))
+        self.assertTrue(midi.pickup(clock))
+        self.assertFalse(midi.pickup(self.clock))
+        plain, moved = [], []
+        for content, out, back in ((midi.marker_import(score, channels=[0]), plain, 0), (midi.host_import(score), moved, 3840)):
+            for track in mido.MidiFile(file=io.BytesIO(content)).tracks:
+                tick, name = 0, track.name
+                for e in track:
+                    tick += e.time
+                    if e.type not in ("track_name", "end_of_track"):
+                        out.append((name, tick - back, str(e.copy(time=0))))
+        extra = [v for v in moved if v not in plain]
+        self.assertEqual([v for v in moved if v in plain], plain)
+        self.assertEqual({(name, tick) for name, tick, _ in extra}, {("", -3840), (midi.LEAD, -3840), (midi.LEAD, -2)})
+
+    def test_a_constant_metre_is_one_number_however_it_is_given(self):
+        self.assertEqual(beat.Clock.make([500000] * 3, [[3, 4]] * 3), beat.Clock.make([500000] * 3, 3))
+        self.assertEqual(beat.Clock.make([500000] * 2, [[6, 8]] * 2).bars, (0, 2880, 5760))
+        for metre in (5, [[4, 4]], [[4, 3]] * 2, [[0, 4]] * 2):
+            with self.assertRaisesRegex(Refuse, "invalid_meter"):
+                beat.Clock.make([500000] * 2, metre)
+
     def test_track_render_may_end_within_the_bounce_tolerance(self):
         from Scripts.score_rebuild.qualification import shared_frames
         clock = beat.Clock.make([834386] * 69)  # 67e74358: 69 tempi, Logic bounce 30 frames short of 226.4 s
@@ -419,8 +485,11 @@ class TestRoundTrip(unittest.TestCase):
                 arrange.make(self.clock, [(0, role, "", "", [notes.Note(.1, .2, pitch, 80)])], ())
 
     def test_control_and_note_bounds(self):
+        from dataclasses import replace
         with self.assertRaises(Refuse):
-            arrange.make(self.clock, [(0, "bass", "Bass", "", self.keys)], ())
+            arrange.make(self.clock, [(0, "synth", "Synth", "Lead", self.keys)], ())
+        with self.assertRaisesRegex(Refuse, "more_than_16_voices"):
+            arrange.make(self.clock, [(0, "keyboard", "Keys", "", [replace(self.keys[0], key=40 + i) for i in range(17)])], ())
         with self.assertRaises(Refuse):
             arrange.make(self.clock, [(0, "keyboard", "Keys", "", self.keys * 2)], ())
         with self.assertRaises(Refuse):
@@ -465,7 +534,7 @@ class TestRoundTrip(unittest.TestCase):
         self.assertEqual(tags[0][0], 0)
         self.assertGreaterEqual(len(tags), 2)
         self.assertEqual(len(tags), len({name for tick, name in tags}))
-        self.assertTrue(all(b[0] - a[0] >= 2 * grid.bar for a, b in zip(tags, tags[1:])))
+        self.assertTrue(all(b[0] - a[0] >= 2 * grid.bars[1] for a, b in zip(tags, tags[1:])))
 
 
 import os  # noqa: E402
@@ -488,6 +557,12 @@ class SourceProgramGain(unittest.TestCase):
             for a,b in zip(zones,banks[l.name]):np.testing.assert_allclose(b.wave,a.wave*gains[l.name],atol=1e-6)
             self.assertAlmostEqual(voices.rms(sum(z.wave for z in banks[l.name])),song.parts[i].clip.rms,4)
         self.assertGreater(peak,1.)
+    def test_an_unfitted_part_keeps_its_own_program(self):
+        w=np.full((voices.RATE,2),.25,'f');z=[Zone(60,0,127,1,127,0,None,w)];l=[N(name=n,part=0,muted=False,compressed=False,role=n) for n in ('flute','bass')]
+        song=N(mix=N(seconds=1.),parts=[N(clip=N(rms=.2503))]);score=N(clock=N(starts=[0.,1.]),lines=l)
+        with mock.patch.dict(os.environ,LPM_MIDI_ASIS='1',LPM_MIDI_BANKS='/x',LPM_MIDI_UNFITTED='flute'),mock.patch.object(runner.instruments,'load',lambda *a:(z,None)),mock.patch.object(runner.render,'play',lambda c,l,z:(z[0].wave,None)):
+            _,banks,g=runner.balance(song,score,Path('/r'))
+        self.assertEqual(g['flute'],1.);self.assertIs(banks['flute'],z);self.assertNotEqual(g['bass'],1.)
     def test_gain_stops_at_sample_full_scale(self):
         w=np.zeros((voices.RATE,2),'f');w[::4000]=.9;z=[Zone(60,0,127,1,127,0,None,w)];l=N(name='A',part=0,muted=False,compressed=False,role='drums')
         song=N(mix=N(seconds=1.),parts=[N(clip=N(rms=.9))]);score=N(clock=N(starts=[0.,1.]),lines=[l])

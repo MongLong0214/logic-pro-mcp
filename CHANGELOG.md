@@ -8,6 +8,15 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) 
 
 ## [Unreleased]
 
+- `rename_region` changes a name only with `replace_existing: true`; without it the call is refused with `slot_occupied` and the present name (#1588).
+- Song rebuild (#1756, #1750) reports relative improvement separately. Publication requires two repeatable renders of the final mix and every instrumental stem to meet all fixed limits at the exact reference length.
+- Song rebuild (#1752): bar lines follow a pickup, tempo changes, 3/4, 6/8 and changes of metre. A recording whose downbeat or pulse is undecided is refused by name instead of becoming 4/4. Every supplied note is listed with what became of it. A metre has to last eight bars, and each refusal names its bars; `metre.json` beside the mix names the metres by hand and is checked against the recording; `"sure": true` in it overrules that check, and the report says so.
+- Song rebuild (#1755): comparable renders of one revision: mix, parts, mix without each part, silence, no notes.
+- Song rebuild (#1757): change single notes or a part's instrument in a new revision; everything else keeps its samples. `project_edits.py` does the same to an existing `.logicx`, in a copy written by the server's `offline_edit`; a request it already holds writes nothing.
+- Song rebuild (#1756): notes are corrected bar by bar against the recording; the run can be resumed and names every bar that stays outside the limits. `live_improved.py` builds the corrected version in Logic, and `improve.follow` compares its score with the offline one.
+- Song rebuild (#1749): the note fit computes what Logic's Sampler plays (`docs/logic-sampler-laws.md`) and reads two numbers per part from its stem, how long notes are held and how fast they fall. Fitted velocities, a choice of lengths and releases by score, and the keyboard pedal are gone.
+- Song rebuild (#1749), candidate: a supplied note is dropped only when its stem shows that it does not sound, no longer because it has no attack (`docs/score-rebuild.md`).
+- Fixed (#1749): the note fit could predict a sustain pedal that the rebuilt project never plays, because only notes are imported. Only predictions for the keyboard parts of Song 1 and 67e74358 were affected; no score of a real bounce, and none of the four target songs.
 - Release qualification now reports observed operation results separately from passed tests and checks the public summary against the annotated tag (#1586, #284, #816).
 - MIDI Key Commands setup now gives Metronome MIDI priority only after both presses succeed and Logic shows the toggle and restoration. Check identifies the four inspection-only rows (#1516).
 - Aux connections now preview the bus before approval. The session saga journal replays lost answers and retains the evidence needed to refuse unsafe cleanup (#967, #291).

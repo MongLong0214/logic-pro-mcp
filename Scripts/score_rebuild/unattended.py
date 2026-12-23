@@ -89,11 +89,19 @@ def stem_passes(score):
     return result
 
 
+def minus_one(root, score):
+    """Bounces of the mix without one part each, for a build that asks for them (an empty file "render-set" in it): {name: muted regions}."""
+    if not (root.parents[2] / "render-set").exists():
+        return {}
+    silent = {line.region for line in score.lines if line.muted}
+    return {"Without " + line.name: silent | {line.region} for line in score.lines if not line.muted}
+
+
 def outputs(root, score, kind):
     names = ["saved.mid", "reopened.mid", "Mix.wav"]
     if kind != "edits":
         names += ["Silence.wav"] + [line.name + ".wav" for line in score.lines]
-        names.extend(label + ".wav" for label in stem_passes(score))
+        names.extend(label + ".wav" for label in [*stem_passes(score), *minus_one(root, score)])
     require(len(names) == len({name.casefold() for name in names}), "conflicting_output_names")
     return {name: digest(root / name) for name in names}
 
@@ -205,6 +213,8 @@ def _work(s, folder, kind, score, path, hashes):
     publish(s.src, midi.host_import(score))
     if score.markers:
         lanes.update({label: None for _, label in score.markers})
+    if midi.pickup(score.clock):
+        lanes[midi.LEAD] = None
     s.meta = dict(lanes=lanes, digest=digest(s.src),
                   clock=dict(tempi=score.clock.tempi, bars=len(score.clock.tempi),
                              endtick=score.clock.end, end=score.clock.starts[-1]))
@@ -214,6 +224,9 @@ def _work(s, folder, kind, score, path, hashes):
         s.settings()
         require(logic.front(s.pid), "Logic lost focus")
         s.create(s.src)
+        if midi.pickup(score.clock):
+            locales.cut_lead(s)
+            s.probe("after cut_lead")
         if score.markers:
             locales.markers(s)
             s.probe("after markers")
@@ -258,6 +271,9 @@ def _work(s, folder, kind, score, path, hashes):
                     s.bounce(title, depth=depth)
                 for label, regions in stem_passes(score).items():
                     s.set_mutes({name: name not in regions for name in s.titles})
+                    s.bounce(label, depth=depth)
+                for label, muted in minus_one(s.root, score).items():
+                    s.set_mutes({name: name in muted for name in s.titles})
                     s.bounce(label, depth=depth)
                 s.set_mutes({name: True for name in s.titles})
                 s.bounce("Silence", depth=depth)
