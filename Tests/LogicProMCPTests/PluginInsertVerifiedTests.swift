@@ -9,7 +9,7 @@ import Testing
 // fail closed BEFORE the live-write boundary; once every gate passes, the op
 // drives an injected insert driver and maps its post-insert readback to:
 //   - State A  ONLY when the requested plugin is observed at the requested slot
-//   - State C  post_insert_readback_unavailable (readback subtree unreadable)
+//   - State B  readback_unavailable (readback subtree unreadable)
 //   - State C  insert_not_ax_automatable (every strategy ran, plugin never mounted)
 //   - State C  post_insert_plugin_mismatch (driver reports a mount elsewhere)
 // The post-insert readback gate is the SOLE State A path → a false verified
@@ -280,19 +280,19 @@ private func insertParams(
     #expect(path == ["Gain"])
 }
 
-// MARK: - State C: readback subtree unreadable after the insert
+// MARK: - State B: readback subtree unreadable after the insert
 
-@Test func testInsertVerifiedReadbackUnavailableIsStateC() async {
+@Test func testInsertVerifiedReadbackUnavailableIsStateB() async {
     let b = FakeAXRuntimeBuilder()
     let runtime = makeMixerFixture(b) { b in [addEmptySlot(b, 941)] }
     let fake = FakeInsertDriver(outcome: .readbackUnavailable)
     let obj = await runInsert(insertParams(insert: "0"), runtime: runtime, driver: fake.driver)
 
-    #expect(obj["state"] as? String == "C")
-    #expect(obj["error"] as? String == "post_insert_readback_unavailable")
+    #expect(obj["state"] as? String == "B")
+    #expect(obj["reason"] as? String == "readback_unavailable")
     #expect(!((obj["verified"] as? Bool)!))
     #expect((obj["write_attempted"] as? Bool)!)
-    #expect((obj["safe_to_retry"] as? Bool)!)
+    #expect(obj["safe_to_retry"] as? Bool == false)
     #expect(obj["select_trace"] != nil)
 }
 
@@ -314,7 +314,7 @@ private func insertParams(
     #expect(!((obj["write_attempted"] as? Bool)!))
 }
 
-@Test func testInsertVerifiedPostCommitTimeoutIsStateC() async {
+@Test func testInsertVerifiedPostCommitTimeoutIsStateB() async {
     let b = FakeAXRuntimeBuilder()
     let runtime = makeMixerFixture(b) { b in [addEmptySlot(b, 942)] }
     // The live driver stops after a strategy appears to dismiss/commit the dialog
@@ -323,10 +323,10 @@ private func insertParams(
     let fake = FakeInsertDriver(outcome: .postCommitTimeout(strategy: "slot_popup_axpick_menu_select"))
     let obj = await runInsert(insertParams(insert: "0"), runtime: runtime, driver: fake.driver)
 
-    #expect(obj["state"] as? String == "C")
-    #expect(obj["error"] as? String == "operation_timeout")
+    #expect(obj["state"] as? String == "B")
+    #expect(obj["reason"] as? String == "readback_unavailable")
     #expect(obj["commit_strategy"] as? String == "slot_popup_axpick_menu_select")
-    #expect((obj["safe_to_retry"] as? Bool)!)
+    #expect(obj["safe_to_retry"] as? Bool == false)
     #expect((obj["write_attempted"] as? Bool)!)
 }
 
@@ -899,6 +899,8 @@ enum Late1417Editor {
     /// The pick does not mount within the first 2 s poll; Gain mounts at the target slot about
     /// 2.4 s after the pick and its editor opens with it.
     case mountsLateWithItsEditor
+    case frontEditor
+    case slotLostOnClose
     case visibleWhenMixerRaised
     /// Nothing mounts; a Gain editor on the same track (one the user opened) appears instead.
     case foreignEditorWithoutMount
@@ -1201,6 +1203,10 @@ private func makeSlotPopupInsertFixture(
                b.attributeValue(slot, attribute) as? String == "Gain" {
                 classifyingMountedSlots.value = true
             }
+            if late1417Editor == .frontEditor, pickedAt.value != nil, !lateMounted.value,
+               CFEqual(element, stripName), attribute == kAXValueAttribute as String {
+                return .failure(.init(raw: AXError.cannotComplete.rawValue))
+            }
             if postOpenerDrift == .nameReadFailure, popupOpened.isOpened,
                CFEqual(element, stripName), attribute == kAXValueAttribute as String {
                 return .failure(AXHelpers.AXStatusError(raw: AXError.cannotComplete.rawValue))
@@ -1247,11 +1253,17 @@ private func makeSlotPopupInsertFixture(
             actions.record(elementID: elementID, action: action)
             if CFEqual(element, editorClose), action == kAXPressAction as String {
                 editorClosePresses.value += 1
+                if late1417Editor == .slotLostOnClose { b.setChildren(strip, [stripName]) }
                 b.setAttribute(app, kAXWindowsAttribute as String, [window])
                 return true
             }
             if CFEqual(element, headerRow), action == kAXPressAction as String {
                 bindingReadFailure.markSelected()
+            }
+            if late1417Editor == .frontEditor, pickedAt.value != nil,
+               elementID == windowKey, action == (kAXRaiseAction as String) {
+                lateMounted.value = true
+                b.setAttribute(app, kAXFocusedWindowAttribute as String, window)
             }
             if late1417Editor == .visibleWhenMixerRaised, pickedAt.value != nil,
                elementID == windowKey, action == (kAXRaiseAction as String) {
@@ -1280,7 +1292,13 @@ private func makeSlotPopupInsertFixture(
                 missingFirstGroup?.value = true
                 if mountGainOnLeafPick { mountGain() }
                 if late1417Editor != nil { pickedAt.value = Date() }
-                if late1417Editor == .foreignEditorWithoutMount || late1417Editor == .visibleWhenMixerRaised { openEditor() }
+                if late1417Editor == .frontEditor {
+                    b.setAttribute(editor, kAXModalAttribute as String, false)
+                    b.setAttribute(app, kAXWindowsAttribute as String, [editor, window])
+                    b.setAttribute(app, kAXFocusedWindowAttribute as String, editor)
+                }
+                if late1417Editor == .foreignEditorWithoutMount || late1417Editor == .visibleWhenMixerRaised
+                    || late1417Editor == .slotLostOnClose { openEditor() }
                 return leafPickResult
             }
             return true
@@ -1623,9 +1641,9 @@ private func testPlugin1108TerminalGuardReportsOnlyItsObservedSlotFacts(_ drift:
     let obj = await runRealInsert(runtime: fixture.runtime)
 
     let state = try #require(obj["state"] as? String)
-    #expect(state == "C")
-    let error = try #require(obj["error"] as? String)
-    #expect(error == "operation_timeout")
+    #expect(state == "B")
+    let error = try #require(obj["reason"] as? String)
+    #expect(error == "readback_unavailable")
     #expect(fixture.actions.contains(elementID: fixture.leafItemID, action: kAXPickAction as String))
     let verified = try #require(obj["verified"] as? Bool)
     #expect(!verified)
@@ -1772,7 +1790,7 @@ func testIssue862AmbiguousStripCannotAuthorizePostInsertCleanup(_ collision: Str
     } else {
         let result = await runRealInsert(runtime: fixture.runtime)
         #expect(fixture.actions.contains(elementID: fixture.leafItemID, action: kAXPickAction as String))
-        #expect(result["state"] as? String == (collision == "unreadable" ? "C" : "A"))
+        #expect(result["state"] as? String == (collision == "unreadable" ? "B" : "A"))
         receipt = try #require(result["select_trace"] as? [String: Any])
     }
     #expect(b.attributeValue(b.element(9006), kAXDescriptionAttribute as String) as? String == "Gain")
@@ -1820,6 +1838,43 @@ func testIssue862LegacyCleanupUsesNameFieldAndRecognizesChannelEQAlias(_ hasAlia
     }
 }
 
+@Test func testPlugin1417LostSlotAfterClosingEditorCannotVerifyInsert() async throws {
+    let f = makeSlotPopupInsertFixture(mountGainOnLeafPick: true, late1417Editor: .slotLostOnClose)
+    let result = await runRealInsert(runtime: f.runtime)
+    #expect(f.editorClosePresses.value == 1)
+    #expect(result["state"] as? String == "B")
+    #expect(result["write_attempted"] as? Bool == true)
+    #expect(result["safe_to_retry"] as? Bool == false)
+}
+
+@Test func testPlugin1417VisibleMixerWithMainAndFocusedEditorNeedsNoMenu() async throws {
+    let f = makeSlotPopupInsertFixture()
+    let b = f.builder, app = b.element(9000), project = b.element(9001), editor = b.element(9070)
+    b.setAttribute(project, kAXTitleAttribute as String, "QualFixtureR11.logicx - 트랙")
+    b.setAttribute(project, kAXDocumentAttribute as String, "file:///tmp/QualFixtureR11.logicx")
+    b.setAttribute(editor, kAXModalAttribute as String, false)
+    b.setAttribute(app, kAXWindowsAttribute as String, [editor, project])
+    b.setAttribute(app, kAXMainWindowAttribute as String, editor)
+    b.setAttribute(app, kAXFocusedWindowAttribute as String, editor)
+    let mixer = try #require(AXLogicProElements.getMixerArea(runtime: f.runtime))
+    #expect(CFEqual(mixer, b.element(9004)))
+    let result = await OperationTraceContext.$current.withValue(OperationTraceContext(mutationGateAcquired: true)) {
+        await AccessibilityChannel.defaultSetMixerVisibility(params: ["visible": "true"], runtime: f.runtime)
+    }
+    let body = try #require(sharedJSONObject(result.message))
+    #expect(body["state"] as? String == "A", "\(body)")
+    #expect(body["write_attempted"] as? Bool == false)
+    #expect(f.editorClosePresses.value == 0)
+}
+
+@Test func testPlugin1417FrontDialogDoesNotRequireReadableStripToRaiseProject() async throws {
+    let f = makeSlotPopupInsertFixture(mountGainOnLeafPick: true, late1417Editor: .frontEditor)
+    let result = await runRealInsert(runtime: f.runtime)
+    #expect(result["state"] as? String == "A", "\(result)")
+    #expect(f.editorClosePresses.value == 1)
+    #expect((result["select_trace"] as? [String: Any])?["late_mount_mixer_raised"] as? Bool == true)
+}
+
 @Test func testPlugin1417MixerBehindEditorShowsMountAfterRaise() async throws {
     let fixture = makeSlotPopupInsertFixture(leafPickResult: true, late1417Editor: .visibleWhenMixerRaised)
     let obj = await runRealInsert(runtime: fixture.runtime)
@@ -1831,7 +1886,7 @@ func testIssue862LegacyCleanupUsesNameFieldAndRecognizesChannelEQAlias(_ hasAlia
     let fixture = makeSlotPopupInsertFixture(leafPickResult: true, late1417Editor: .foreignEditorWithoutMount)
     let obj = await runRealInsert(runtime: fixture.runtime)
 
-    #expect(try #require(obj["error"] as? String) == "operation_timeout")
+    #expect(try #require(obj["reason"] as? String) == "readback_unavailable")
     #expect(fixture.editorClosePresses.value == 0)
     let trace = try #require(obj["select_trace"] as? [String: Any])
     #expect(obj["safe_to_retry"] as? Bool == false)

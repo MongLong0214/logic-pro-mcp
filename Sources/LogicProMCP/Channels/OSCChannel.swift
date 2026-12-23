@@ -427,16 +427,24 @@ actor OSCChannel: Channel {
     func setUp(timeoutMs: Int = 20_000) async -> SetupOutcome {
         // Read before anything is advertised: the connect alert brings Logic to the front.
         let frontBefore = host.frontmostApp()
+        let before = await link.sequence()
         host.enable()
         await startLink()
         guard started else { return .failed(startFailure ?? "OSC surface did not start") }
-        let before = await link.sequence()
         let setupWindowWasOpen = host.setupWindowOpen()
         let deadline = await link.milliseconds() + timeoutMs
         var alertPressed = false
+        var probe = 0
         while await link.milliseconds() < deadline {
-            // bank- is view-only, and a no-op at the first bank; a press is what raises the alert.
-            _ = await link.send("/1/bank-", [.float(1)])
+            // A press raises the initial consent alert. A retained binding at bank one
+            // can suppress every identical bank- message. Alternate view pages to
+            // elicit fresh feedback without stepping the bank again.
+            if probe == 0 || (probe == 1 && alertPressed) {
+                _ = await link.send("/1/bank-", [.float(1)])
+            } else {
+                await showPage(probe.isMultiple(of: 2) ? 1 : 3, force: true)
+            }
+            probe += 1
             for _ in 0..<15 {
                 let now = await link.sequence()
                 if now > before {

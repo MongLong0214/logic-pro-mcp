@@ -518,6 +518,32 @@ struct Issue1906OSCRaceTests {
         #expect((json(result)["error"] as? String) == "unexpected_side_effect")
     }
 
+    @Test("After osc_off a bound Logic at bank one only answers a page change")
+    func reconnectAtFirstBank() async {
+        actor Bound: OSCSurfaceLink {
+            var seq: UInt64 = 0
+            var time = 0
+            func start() async throws {}
+            func stop() async {}
+            func isConnected() async -> Bool { true }
+            func send(_ address: String, _ arguments: [OSCArgument]) async -> Bool {
+                if seq == 0 || address == "/3" { seq += 1 }
+                return true
+            }
+            func sequence() async -> UInt64 { seq }
+            func latest(_ address: String) async -> OSCEcho? { nil }
+            func milliseconds() async -> Int { time }
+            func pause(milliseconds: Int) async { time += milliseconds }
+        }
+        let host = OSCChannel.Host(enabled: { true }, trackNames: { nil }, boundStrip: { nil },
+                                   frontDocumentPath: { nil }, enable: {}, pageSettleMs: 0, echoTimeoutMs: 10,
+                                   latencyBoundMs: 1, closeSetupWindow: { true })
+        let channel = OSCChannel(link: Bound(), host: host)
+        #expect(await channel.setUp(timeoutMs: 500) == .connected(messages: 1, setupWindowClosed: true))
+        await channel.disable()
+        #expect(await channel.setUp(timeoutMs: 4000) == .connected(messages: 1, setupWindowClosed: true))
+    }
+
     @Test("setup closes the Control Surface Setup window Logic opens for a new surface, every time")
     func setupClosesTheSetupWindow() async {
         actor Answering: OSCSurfaceLink {

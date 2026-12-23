@@ -274,8 +274,7 @@ struct SystemDispatcher: OperationTraceDispatching {
             return toolTextResult(HonestContract.encodeStateC(
                 error: .readbackUnavailable,
                 hint: "The OSC surface \"\(UDPOSCSurface.serviceName)\" is advertised but Logic sent nothing to it. "
-                    + "No \"OSC app … wants to connect\" alert naming this surface was found to answer, so Logic "
-                    + "has not discovered the surface (check that this Mac has a LAN IPv4 address and Logic is running).",
+                    + "No new OSC feedback was verified during setup. Discovery and connection status are unknown.",
                 extras: ["surface": "osc", "write_attempted": true, "human_intervention_required": false]
             ), isError: true)
         case .failed(let reason):
