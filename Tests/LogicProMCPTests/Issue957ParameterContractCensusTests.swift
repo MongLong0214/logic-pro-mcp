@@ -32,7 +32,7 @@ struct Issue957ParameterContractCensusTests {
     }
 
     /// Samples that must exist on disk, made when a request carries the contract's placeholder:
-    /// open and the export commands take an existing project, import_file a server-managed .mid.
+    /// open and the export commands take an existing project, import_file a MIDI file.
     private static func materialize(_ spec: OperationSpec, _ params: [String: Value]) -> [String: Value] {
         var params = params
         let placeholder = OperationRegistry.parameterContracts[spec.id]?.params["path"]?.sample
@@ -56,7 +56,7 @@ struct Issue957ParameterContractCensusTests {
             }
         case "midi.import_file":
             if params["path"] == placeholder, let file = try? SMFWriter.temporaryMIDIFile() {
-                try? Data([0x4D, 0x54, 0x68, 0x64]).write(to: file.fileURL)
+                try? twoTrackMIDIFile.write(to: file.fileURL)
                 params["path"] = .string(file.fileURL.path)
             }
         default:

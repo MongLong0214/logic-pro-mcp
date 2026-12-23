@@ -260,7 +260,7 @@ struct ProductionHardeningReviewRegressionTests {
 
         let outsideSandbox = await MIDIDispatcher.handle(
             command: "import_file",
-            params: ["path": .string("/tmp/outside.mid")],
+            params: ["path": .string("/no/such/folder/outside.mid")],
             router: outsideRouter,
             cache: StateCache()
         )
@@ -268,7 +268,7 @@ struct ProductionHardeningReviewRegressionTests {
         await expectInvalidParamsWithoutRouting(
             outsideSandbox,
             channels: [outsideAX],
-            label: "import_file outside sandbox"
+            label: "import_file missing file"
         )
     }
 }

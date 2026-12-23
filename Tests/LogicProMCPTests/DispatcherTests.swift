@@ -4048,46 +4048,6 @@ func testProjectDispatcherLaunchReconcilesTimeoutOnlyWithObservedRunningState(_ 
     #expect(await coreMidi.executedOps.isEmpty)
 }
 
-@Test func testMIDIDispatcherRoutesImportFileCommand() async throws {
-    let router = ChannelRouter()
-    let ax = MockChannel(id: .accessibility)
-    await router.register(ax)
-    let tempFile = try SMFWriter.temporaryMIDIFile()
-    try Data([0x4D, 0x54, 0x68, 0x64]).write(to: tempFile.fileURL)
-    defer { SMFWriter.cleanupTemporaryMIDIFile(tempFile) }
-    let expectedPath = tempFile.fileURL.resolvingSymlinksInPath().standardizedFileURL.path
-
-    let result = await MIDIDispatcher.handle(
-        command: "import_file",
-        params: ["path": .string(tempFile.fileURL.path)],
-        router: router,
-        cache: StateCache()
-    )
-
-    let resultIsError = result.isError ?? false
-    #expect(!resultIsError)
-    expectExecutedOps(await ax.executedOps, equals: [
-        ("midi.import_file", ["path": expectedPath]),
-    ])
-}
-
-@Test func testMIDIDispatcherRejectsLegacyFixedTmpImportFileCommand() async {
-    let router = ChannelRouter()
-    let ax = MockChannel(id: .accessibility)
-    await router.register(ax)
-
-    let result = await MIDIDispatcher.handle(
-        command: "import_file",
-        params: ["path": .string("/private/tmp/LogicProMCP/acid.mid")],
-        router: router,
-        cache: StateCache()
-    )
-
-    #expect(result.isError!)
-    #expect(dispatcherText(result).contains("server-managed LogicProMCP temp .mid"))
-    #expect(await ax.executedOps.isEmpty)
-}
-
 @Test func testMIDIDispatcherUnknownCommandFailsInDispatcherSuite() async {
     let result = await MIDIDispatcher.handle(
         command: "panic_all_channels",

@@ -170,7 +170,7 @@ private func makeOperationTraceCensusContext() async throws -> OperationTraceCen
     try Data().write(to: resources.appendingPathComponent("ProjectInformation.plist"))
     try Data().write(to: alternative.appendingPathComponent("ProjectData"))
     let midiFile = try SMFWriter.temporaryMIDIFile()
-    try Data([0x4D, 0x54, 0x68, 0x64]).write(to: midiFile.fileURL)
+    try twoTrackMIDIFile.write(to: midiFile.fileURL)
 
     let routedLog = OperationTraceRoutedLog()
     let router = ChannelRouter()
@@ -320,7 +320,7 @@ extension OperationTraceTests {
         try Data().write(to: resources.appendingPathComponent("ProjectInformation.plist"))
         try Data().write(to: alternative.appendingPathComponent("ProjectData"))
         let midiFile = try SMFWriter.temporaryMIDIFile()
-        try Data([0x4D, 0x54, 0x68, 0x64]).write(to: midiFile.fileURL)
+        try twoTrackMIDIFile.write(to: midiFile.fileURL)
         defer { SMFWriter.cleanupTemporaryMIDIFile(midiFile) }
 
         let targetRegistry = TargetRegistry()
@@ -440,7 +440,7 @@ extension OperationTraceTests {
         try Data().write(to: resources.appendingPathComponent("ProjectInformation.plist"))
         try Data().write(to: alternative.appendingPathComponent("ProjectData"))
         let midiFile = try SMFWriter.temporaryMIDIFile()
-        try Data([0x4D, 0x54, 0x68, 0x64]).write(to: midiFile.fileURL)
+        try twoTrackMIDIFile.write(to: midiFile.fileURL)
         defer { SMFWriter.cleanupTemporaryMIDIFile(midiFile) }
 
         let fixtures = OperationTraceCoverageFixtures(

@@ -118,9 +118,10 @@ private func runPostGate(_ channel: PostGateChannel, operation: String,
     return result
 }
 
-private func postGateCG(_ runtime: CGEventChannel.Runtime) -> PostGateChannel {
+/// `key` stands for a plain letter key: no public route has one any more, so the router is given one that still ends here.
+private func postGateCG(_ runtime: CGEventChannel.Runtime, key: String? = nil) -> PostGateChannel {
     let cg = CGEventChannel(keys: keysOfEveryKind, runtime: runtime)
-    return PostGateChannel(id: .cgEvent) { await cg.execute(operation: $0, params: $1) }
+    return PostGateChannel(id: .cgEvent) { await cg.execute(operation: key ?? $0, params: $1) }
 }
 
 extension OperationTraceTests {
@@ -200,7 +201,7 @@ extension OperationTraceTests {
             asciiCapableLayoutID: { "com.apple.keylayout.ABC" },
             selectInputSource: { probe.select($0, success: true) }, layoutLetter: { _, _ in "y" },
             layoutIsEnabled: { _ in true })
-        let result = try await runPostGate(postGateCG(runtime), operation: "view.toggle_library", probe: probe)
+        let result = try await runPostGate(postGateCG(runtime, key: "view.toggle_library"), operation: "track.create_audio", probe: probe)
         #expect(!result.isSuccess)
         #expect(probe.counts.posts == 1)
         #expect(probe.counts.selections == (switched ? ["com.apple.keylayout.ABC", "fixture.original"] : []))
@@ -232,7 +233,7 @@ extension OperationTraceTests {
             selectInputSource: { probe.select($0, success: mode != "select_failed") },
             layoutLetter: { _, _ in mode == "letter_unread" ? nil : (mode == "wrong_letter" ? "x" : "y") },
             layoutIsEnabled: { _ in true })
-        let result = try await runPostGate(postGateCG(runtime), operation: "view.toggle_library", probe: probe)
+        let result = try await runPostGate(postGateCG(runtime, key: "view.toggle_library"), operation: "track.create_audio", probe: probe)
         #expect(!result.isSuccess)
         #expect(probe.counts.posts == 0)
         let expectedSelections = ["switch_unread", "switch_wrong"].contains(mode)

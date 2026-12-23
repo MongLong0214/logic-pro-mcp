@@ -397,3 +397,10 @@ let keysOfEveryKind = CGEventChannel.keyMap.merging([
     "edit.bounce_in_place": .control(11), "view.toggle_mixer": .key(7), "view.toggle_piano_roll": .key(35), "view.toggle_library": .key(16),
     "view.toggle_score_editor": .key(45), "nav.zoom_to_fit": .key(6), "automation.toggle_view": .key(0),
 ]) { own, _ in own }
+
+/// A Standard MIDI File of format 1 with two tracks of one note each.
+let twoTrackMIDIFile: Data = {
+    let track: [UInt8] = [0, 0x90, 60, 100, 0x83, 0x60, 0x80, 60, 0, 0, 0xFF, 0x2F, 0]
+    let chunk = [0x4D, 0x54, 0x72, 0x6B, 0, 0, 0, UInt8(track.count)] + track
+    return Data([0x4D, 0x54, 0x68, 0x64, 0, 0, 0, 6, 0, 1, 0, 2, 0x01, 0xE0] + chunk + chunk)
+}()

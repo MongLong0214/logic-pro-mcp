@@ -251,6 +251,7 @@ def unmet(expect, before, after, reply):
                                               for v in values_of(reply, k)) for k, w in want.items()),
             "near": lambda: all(abs(dig(reply, path) - value) <= by for path, (value, by) in want.items()),
             "strongest": lambda: all(abs(max(dig(reply, path), key=lambda b: abs(b[by]))[named] - value) <= near for path, (by, named, value, near) in want.items()),
+            "grows_with": lambda: after[-1] > 5 * after[0] and bool(dig(reply, want)),   # uneven, so there is something to even out
             "below": lambda: all(dig(reply, path) < value for path, value in want.items()),
             "reply_lines": lambda: bool(after) and all(x in reply["text"].splitlines() for x in after),
             "reply_notes": lambda: bool(after) and sorted([round(n["start_tick"] / reply["ppq"], 3), n["pitch"], n["velocity"], round(n["duration_ticks"] / reply["ppq"], 3)] for n in reply["notes"]) == after,
@@ -664,6 +665,12 @@ RunLoop.main.run()
     def read_strip_names(self):
         return [s["name"] for s in self.strips()]
 
+    def read_levels(self):
+        """Loudest and quietest quarter second of the uneven tone."""
+        with wave.open(self.names["uneven"]) as f:
+            data = struct.unpack(f"<{f.getnframes()}h", f.readframes(f.getnframes()))
+        return sorted(max(map(abs, data[i:i + 11025])) for i in range(0, 88200, 11025))[::7]
+
     def read_aux_input(self):
         return next(s for s in self.strips() if s["name"] not in self.read_tracks() and s["input"])["input"]
 
@@ -911,7 +918,7 @@ RunLoop.main.run()
             return key[-1]
         self.names.update(regions=[r["name"] for r in regions], project_ref=lambda: self.call("project.inspect_session", {"scope": "whole_project", "domains": ["tracks"]})[0]["project"]["project_ref"], track_ref2=lambda: self.track_field(2, "track_ref"),
                           strip0=lambda: self.reference(0), send0=self.send_ordinal, send0_level=self.read_send0_level, trace=lambda: self.trace[0],
-                          insert0=lambda: self.call("plugins.get_inventory", {"track": 0})[0]["plugins"][0]["plugin_insert_ref"], aux=self.aux_reference,
+                          insert0=lambda: self.call("plugins.get_inventory", {"track": 0})[0]["plugins"][0]["plugin_insert_ref"], aux=self.aux_reference, receipt=lambda: self.last["mixer.ensure_aux_bus_verified"]["receipt"],
                           insert1=lambda: self.call("plugins.get_inventory", {"track": 0})[0]["plugins"][1]["plugin_insert_ref"],
                           sorted_refs=lambda: [t["track_ref"] for t in sorted(self.resource("logic://tracks")["data"], key=lambda t: t["name"])],
                           dialog=lambda: self.call("system.dialog_state")[0]["dialog_ref"], saga_key=saga_key, saga_last=lambda: key[-1],
@@ -989,12 +996,12 @@ save(); AppHelper.runEventLoop()
 '''
 
 
-def tone(path, *partials):
-    """Two seconds of sines: (Hz, amplitude) each."""
+def tone(path, *partials, steps=(1.0,)):
+    """Two seconds of sines: (Hz, amplitude) each; `steps` are the levels it changes between, a quarter second each."""
     import math
     with wave.open(str(path), "wb") as f:
         f.setnchannels(1), f.setsampwidth(2), f.setframerate(44100)
-        f.writeframes(b"".join(struct.pack("<h", int(sum(a * math.sin(2 * math.pi * hz * i / 44100) for hz, a in partials))) for i in range(88200)))
+        f.writeframes(b"".join(struct.pack("<h", int(steps[i // 11025 % len(steps)] * sum(a * math.sin(2 * math.pi * hz * i / 44100) for hz, a in partials))) for i in range(88200)))
     return str(path)
 
 
@@ -1034,11 +1041,12 @@ def live(args):
         shutil.copytree(fixture, copy)
         shutil.copytree(fixture, out / "Second.logicx")
         (out / "bounces").mkdir()
-        track = b"\x00\xff\x03\x05Notes\x00\x90\x3c\x64\x83\x60\x80\x3c\x00\x00\xff\x2f\x00"
-        (out / "in.mid").write_bytes(b"MThd" + struct.pack(">IHHH", 6, 0, 1, 480) + b"MTrk" + struct.pack(">I", len(track)) + track)
+        note = b"\x00\x90\x3c\x64\x83\x60\x80\x3c\x00"
+        parts = [b"\x00\xff\x03\x05" + name + note * n + b"\x00\xff\x2f\x00" for name, n in ((b"First", 1), (b"Other", 2))]
+        (out / "in.mid").write_bytes(b"MThd" + struct.pack(">IHHH", 6, 1, 2, 480) + b"".join(b"MTrk" + struct.pack(">I", len(p)) + p for p in parts))
         it.names.update(tone=tone(out / "tone.wav", (1000, 16000)), tone2=tone(out / "tone2.wav", (3000, 16000)),
                         resonant=tone(out / "resonant.wav", *[(100 * 1.25 ** k, 700) for k in range(22)], (2500, 9000)),
-                        copy=str(copy), saved=str(out / "Saved.logicx"), second=str(out / "Second.logicx"), bounces=str(out / "bounces"),
+                        uneven=tone(out / "uneven.wav", (440, 20000), steps=(1.0, 0.1)), copy=str(copy), saved=str(out / "Saved.logicx"), second=str(out / "Second.logicx"), bounces=str(out / "bounces"),
                         midi_in=str(out / "in.mid"), midi_out=str(out / "out.mid"))
         it.copy = copy
         it.listen()

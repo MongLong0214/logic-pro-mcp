@@ -158,6 +158,7 @@ enum QualificationRecipes {
   "sequence":        [{"call": "tracks.record_sequence", "params": {"notes": "60,30,400,100;64,530,400,90", "bar": 9, "target_track": 2, "target_expected_name": "$track2"}}, {"regions": "new"}],
   "send":            [{"call": "mixer.set_send_output_verified", "params": {"target_ref": "$strip0", "ordinal": 0, "destination": {"kind": "stereo_output"}, "expected_current": {"kind": "no_send"}, "replace_existing": false}}],
   "aux":             [{"use": "send"}, {"call": "mixer.set_send_output_verified", "params": {"target_ref": "$strip0", "ordinal": "$send0", "destination": {"kind": "bus", "number": 5}, "expected_current": {"kind": "stereo_output"}, "replace_existing": true, "allow_create_aux": true}}],
+  "return_made":     [{"call": "mixer.ensure_aux_bus_verified", "params": {"track": 0, "via": "send", "name": "Recipe return"}}],
   "compressor":      [{"call": "mixer.insert_plugin", "params": {"track": 0, "plugin_name": "Compressor", "slot": 1, "confirmed": true}}],
   "go_to_dialog":    [{"menu": ["navigateMenuBar", "goToMenuItem", 0]}],
   "muted_by_hand":   [{"mute": 0}],
@@ -238,6 +239,8 @@ enum QualificationRecipes {
   {"op": "audio.compare_spectra", "params": {"before_path": "$tone", "after_path": "$tone2", "comparison_mode": "dominant_peak"}, "read": "tone", "expect": {"near": {"dominantPeakComparison.beforeHz": [1000, 60], "dominantPeakComparison.afterHz": [3000, 180], "dominantPeakComparison.deltaHz": [2000, 200]}}, "undo": [], "refuse": {"params": {"before_path": "$tone", "after_path": "/no/such/file.wav"}}},
   {"op": "audio.recommend_eq", "params": {"path": "$resonant"}, "read": "tone", "expect": {"strongest": {"bands": ["gainDb", "centerHz", 2500, 200]}, "below": {"bands.0.gainDb": 0}}, "undo": [], "refuse": {"params": {"path": "/no/such/file.wav"}}},
 
+  {"op": "audio.recommend_compressor", "params": {"path": "$uneven"}, "read": "levels", "expect": {"grows_with": "changes"}, "undo": [], "refuse": {"params": {"path": "/no/such/file.wav"}}},
+
   {"op": "system.health", "read": "logic_version", "expect": {"agrees": "logic_pro_version"}, "undo": []},
   {"op": "system.permissions", "read": "permission_lines", "expect": {"reply_lines": true}, "undo": []},
   {"op": "system.refresh_cache", "state": "muted_by_hand", "read": "cached_mute", "expect": {"is": true}, "undo": [{"mute": 0}], "inverse": false},
@@ -257,10 +260,12 @@ enum QualificationRecipes {
   {"op": "project.export_plan", "params": {"project": "$copy", "output_root": "$bounces"}, "read": "bounced", "expect": {"is": [], "reply_says": {"projects.0.project_path": "$copy", "status": "planned"}}, "undo": [], "refuse": {"params": {"project": "/no/such/project.logicx", "output_root": "$bounces"}}},
 
   {"op": "tracks.record_sequence", "params": {"notes": "60,0,500,100;64,500,500,90", "bar": 9, "target_track": 2, "target_expected_name": "$track2"}, "state": "tracks", "read": "notes2", "expect": {"adds": [[32.0, 60, 100, 1.0], [33.0, 64, 90, 1.0]]}, "undo": "edit", "moves": ["regions"], "refuse": {"params": {"notes": "200,0,50", "bar": 9}}},
+  {"op": "midi.import_file", "gate": false, "params": {"path": "$midi_in"}, "state": "tracks", "read": "region_names", "expect": {"delta": 2, "reply_says": {"tracks_in_file": 2, "notes_in_file": 3}}, "undo": "edit", "moves": ["tracks", "regions"], "refuse": {"params": {"path": "$tone"}}},
   {"op": "midi.export_track_midi", "params": {"project_ref": "$project_ref", "target_ref": "$track_ref2", "path": "$midi_out"}, "state": "sequence", "read": "exported", "expect": {"adds": [[32.06, 60, 100, 0.8], [33.06, 64, 90, 0.8]]}, "undo": [], "clean": "regions", "refuse": {"params": {"project_ref": "$project_ref", "target_ref": "trk_none", "path": "$midi_out"}}},
   {"op": "midi.read_track_notes", "params": {"project_ref": "$project_ref", "target_ref": "$track_ref2"}, "state": "sequence", "read": "notes2", "expect": {"reply_notes": true}, "undo": [], "clean": "regions"},
   {"op": "midi.read_selected_region_events", "state": "sequence", "read": "notes2", "expect": {"reply_pitches": true}, "undo": [], "clean": "regions"},
   {"op": "edit.quantize", "params": {"value": "1/4"}, "state": "sequence", "read": "notes2", "expect": {"adds": [[32.0, 60, 100, 0.8], [33.0, 64, 90, 0.8]]}, "undo": "edit", "clean": "regions", "moves": ["regions"], "refuse": {"params": {"value": "1/5"}}},
+  {"op": "edit.create_region", "gate": false, "params": {"track": 2, "track_name": "$track2", "start_bar": 7, "name": "Recipe made"}, "state": "tracks", "read": "region_names", "expect": {"adds": ["Recipe made"]}, "undo": "edit", "refuse": {"params": {"track": 2, "track_name": "not its name", "start_bar": 7}}},
   {"op": "edit.write_chord", "params": {"bar": 3, "root": "C", "quality": "major"}, "read": "chords", "expect": {"delta": 1}, "undo": "edit", "refuse": {"params": {"bar": 3, "root": "H", "quality": "major"}}},
   {"op": "edit.read_chords", "state": "chord", "read": "chords", "expect": {"reply_has_all": true}, "undo": [], "clean": "chords"},
 
@@ -277,6 +282,8 @@ enum QualificationRecipes {
   {"op": "mixer.set_send_level_verified", "params": {"target_ref": "$strip0", "ordinal": "$send0", "level_db": "-6", "expected_current": "$send0_level"}, "state": "send", "read": "send0_level", "expect": {"differs": true}, "undo": [], "clean": "strip0.sends", "refuse": {"params": {"target_ref": "$strip0", "ordinal": "$send0", "level_db": "-6", "expected_current": "-12"}}},
   {"op": "mixer.set_send_mode_verified", "params": {"target_ref": "$strip0", "ordinal": "$send0", "mode": "pre_fader", "expected_current": "post_pan"}, "state": "send", "read": "send0_mode", "expect": {"differs": true}, "undo": [{"call": "mixer.set_send_mode_verified", "params": {"target_ref": "$strip0", "ordinal": "$send0", "mode": "post_pan", "expected_current": "pre_fader"}}], "clean": "strip0.sends", "refuse": {"params": {"target_ref": "$strip0", "ordinal": "$send0", "mode": "sideways", "expected_current": "post_pan"}}},
 
+  {"op": "mixer.ensure_aux_bus_verified", "params": {"track": 0, "via": "send", "name": "Recipe return"}, "read": "strip_names", "expect": {"adds": ["Recipe return"]}, "undo": [{"call": "mixer.remove_aux_bus_verified", "params": {"receipt": "$receipt", "confirmed": true}}], "refuse": {"params": {"track": 99}}},
+  {"op": "mixer.remove_aux_bus_verified", "params": {"receipt": "$receipt", "confirmed": true}, "state": "return_made", "read": "strip_names", "expect": {"removes": ["Recipe return"]}, "undo": [], "refuse": {"params": {"receipt": "none", "confirmed": true}}},
   {"op": "mixer.insert_plugin", "params": {"track": 0, "plugin_name": "Compressor", "slot": 1, "confirmed": true}, "read": "strip0.inserts", "expect": {"adds": [["Compressor", false]]}, "undo": "edit", "refuse": {"params": {"track": 0, "plugin_name": "No Such Plug-in", "slot": 1, "confirmed": true}}},
   {"op": "mixer.remove_plugin", "params": {"track": 0, "slot": 1, "plugin_name": "Compressor", "confirmed": true}, "state": "compressor", "read": "strip0.inserts", "expect": {"removes": [["Compressor", false]]}, "undo": "edit", "clean": "strip0.inserts", "refuse": {"params": {"track": 0, "slot": 1, "plugin_name": "Limiter", "confirmed": true}}},
   {"op": "plugins.insert_verified", "params": {"track": 0, "insert": 1, "plugin": "Compressor", "expected_name": "$track0", "mode": "duplicate_applyback", "project_expected_path": "$copy"}, "read": "strip0.inserts", "expect": {"adds": [["Compressor", false]]}, "undo": "edit", "refuse": {"params": {"track": 0, "insert": 1, "plugin": "Compressor", "expected_name": "not its name", "mode": "duplicate_applyback", "project_expected_path": "$copy"}}},
