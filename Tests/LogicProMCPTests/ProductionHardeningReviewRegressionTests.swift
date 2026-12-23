@@ -271,33 +271,4 @@ struct ProductionHardeningReviewRegressionTests {
             label: "import_file outside sandbox"
         )
     }
-
-    @Test("set_plugin_param accepts numeric string value")
-    func testSetPluginParamAcceptsNumericStringValue() async {
-        let router = ChannelRouter()
-        let mcu = VerifiedSelectMockChannel(id: .mcu)
-        let scripter = MockChannel(id: .scripter)
-        await router.register(mcu)
-        await router.register(scripter)
-
-        let result = await MixerDispatcher.handle(
-            command: "set_plugin_param",
-            params: [
-                "track": .int(4),
-                "insert": .int(0),
-                "param": .int(5),
-                "value": .string("0.5"),
-            ],
-            router: router,
-            cache: StateCache(),
-            verifiedGate: VerifiedOpGate()
-        )
-
-        #expect(!(result.isError!), "numeric string value should remain compatible")
-        #expect(await mcu.executedOps.map(\.0) == ["track.select"])
-        let scripterOps = await scripter.executedOps
-        #expect(scripterOps.count == 1)
-        #expect(scripterOps.first?.0 == "plugin.set_param")
-        #expect(scripterOps.first?.1["value"] == "0.5")
-    }
 }

@@ -283,10 +283,8 @@ actor AccessibilityChannel: Channel {
             // Activation for set_instrument / Library open; nil activates nothing. Production
             // passes the real one (a test that relies on the defaults must never activate Logic).
             activateLogicPro: (@Sendable () -> Bool)? = nil,
-            // Production passes the real script (System Events + Logic); a direct construction
-            // (tests) runs nothing.
-            runTempoFallback: @escaping @Sendable (String) -> Bool = { _ in false },
-            // Likewise the Set Locators dialog script.
+            // Production passes the real Set Locators dialog script (System Events + Logic); a direct
+            // construction (tests) runs nothing.
             runCycleRangeFallback: @escaping @Sendable (String, String) -> Bool = { _, _ in false }
         ) -> Runtime {
             Runtime(
@@ -306,13 +304,10 @@ actor AccessibilityChannel: Channel {
                     AccessibilityChannel.defaultToggleStepInputKeyboard(runtime: logicRuntime)
                 },
                 setTempo: { params in
+                    // Showing the Tempo List moves the keyboard focus into its table, and it stays there when the
+                    // pane is hidden again (native qualification on Logic 13.0, 2026-12-23).
                     AccessibilityChannel.withFocusRestored(runtime: logicRuntime) {
-                        AccessibilityChannel.defaultSetTempo(
-                            params: params,
-                            runtime: logicRuntime,
-                            mouseRuntime: controlBarMouseRuntime,
-                            runFallback: runTempoFallback
-                        )
+                        AccessibilityChannel.defaultSetTempo(params: params, runtime: logicRuntime)
                     }
                 },
                 setCycleRange: {
@@ -361,7 +356,8 @@ actor AccessibilityChannel: Channel {
                 openMarkerList: { await AccessibilityChannel.defaultOpenMarkerList(runtime: logicRuntime) },
                 createMarker: { params in
                     // The dispatcher opens the list for this operation and releases it itself.
-                    await AccessibilityChannel.defaultCreateMarker(params: params, runtime: logicRuntime)
+                    await AccessibilityChannel.defaultCreateMarker(
+                        toBeNamed: params["to_be_named"] == "true", runtime: logicRuntime)
                 },
                 renameMarker: { params in
                     await AccessibilityChannel.withMarkerListRestored(runtime: logicRuntime) {
@@ -394,7 +390,6 @@ actor AccessibilityChannel: Channel {
                                                   menuActuators: .production,
                                                   frontDocumentPath: liveFrontDocumentPath,
                                                   activateLogicPro: { ProcessUtils.Runtime.production.activateLogicPro() },
-                                                  runTempoFallback: { AccessibilityChannel.runTempoFallbackScript(tempo: $0) },
                                                   runCycleRangeFallback: AccessibilityChannel.runCycleRangeFallbackScript)
     }
 
@@ -2140,10 +2135,22 @@ actor AccessibilityChannel: Channel {
             }
             return await AccessibilityChannel.defaultDuplicateRegions(scope: scope, runtime: runtime.logicRuntime)
 
-        case "edit.undo":
-            return await AccessibilityChannel.defaultUndoOrRedo(redo: false)
-        case "edit.redo":
-            return await AccessibilityChannel.defaultUndoOrRedo(redo: true)
+        case "edit.move_to_focused_track":
+            guard let move = RegionMove(params) else {
+                return .error(HonestContract.encodeStateC(error: .invalidParams, hint: "\(operation) needs 'from_track', 'region', 'to_track' and 'to_track_name'"))
+            }
+            return await AccessibilityChannel.runRegionEdit(.moveToFocusedTrack, move: move, runtime: runtime.logicRuntime)
+        case "edit.undo", "edit.redo":
+            return await AccessibilityChannel.runUndo(redo: operation == "edit.redo", runtime: runtime.logicRuntime)
+        case "edit.cut", "edit.copy", "edit.paste", "edit.delete", "edit.select_all", "edit.split", "edit.join":
+            let live = ProcessUtils.Runtime.production
+            return await AccessibilityChannel.runRegionEdit(
+                RegionEditCommand(rawValue: String(operation.dropFirst("edit.".count)))!,
+                runtime: runtime.logicRuntime,
+                processRuntime: .init(logicProPID: live.logicProPID, fallbackLogicProPID: live.fallbackLogicProPID,
+                                      logicProRunning: live.logicProRunning, activateLogicPro: runtime.activateLogicPro,
+                                      logicIsFrontmost: { ProcessUtils.logicIsTheFocusedApplication() }, logicProBundleURL: live.logicProBundleURL)
+            )
 
         case "transport.play":
             return runtime.toggleTransportButton("Play")
@@ -2374,6 +2381,14 @@ actor AccessibilityChannel: Channel {
         // MARK: - Project lifecycle via AX
         case "project.new":
             return await AccessibilityChannel.createEmptyProjectFromQualifiedState(runtime: runtime.logicRuntime)
+        case "project.save":
+            return await AccessibilityChannel.saveProject(path: params["path"], runtime: runtime.logicRuntime)
+        case "project.close":
+            return await AccessibilityChannel.closeProject(
+                path: params["path"], saving: params["saving"].map { $0 == "yes" }, runtime: runtime.logicRuntime)
+        case "project.quit":
+            return await AccessibilityChannel.quitLogic(
+                saving: params["saving"].map { $0 == "yes" }, runtime: runtime.logicRuntime)
         case "project.save_as":
             guard let path = params["path"] else {
                 return .error("Missing 'path' parameter for project.save_as")
@@ -2434,9 +2449,16 @@ actor AccessibilityChannel: Channel {
             return await AccessibilityChannel.trackStack(params: params, runtime: runtime.logicRuntime)
 
         case "track.delete":
-            return await AccessibilityChannel.defaultDeleteTrack(
-                runtime: runtime.logicRuntime
-            )
+            guard let index = params["index"].flatMap(Int.init), let name = params["name"] else {
+                return .error(HonestContract.encodeStateC(error: .invalidParams, hint: "track.delete needs 'index' and 'name'"))
+            }
+            return await AccessibilityChannel.defaultDeleteTrack(index: index, name: name, runtime: runtime.logicRuntime)
+
+        case "track.duplicate":
+            guard let index = params["index"].flatMap(Int.init), let name = params["name"] else {
+                return .error(HonestContract.encodeStateC(error: .invalidParams, hint: "track.duplicate needs 'index' and 'name'"))
+            }
+            return await AccessibilityChannel.defaultDuplicateTrack(index: index, name: name, runtime: runtime.logicRuntime)
 
         // MARK: - Mixer reads
         case "mixer.get_state":
@@ -2602,7 +2624,7 @@ actor AccessibilityChannel: Channel {
         case "plugin.insert_verified":
             return await AccessibilityChannel.defaultInsertVerified(
                 params: params, runtime: runtime.logicRuntime,
-                frontDocumentPath: runtime.frontDocumentPath ?? { nil }, menuActuators: runtime.menuActuators ?? .inert)
+                frontDocumentPath: runtime.frontDocumentPath ?? { nil })
         case "plugin.set_bypass_verified":
             return await AccessibilityChannel.insertBypassVerified(params: params, runtime: runtime.logicRuntime)
 

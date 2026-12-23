@@ -470,35 +470,12 @@ def window_appeared(before, after, extra):
     return len(after.get("windows") or []) > len(before.get("windows") or [])
 
 
-def saved(before, after, extra):
-    return extra.get("mtime_before") is not None and extra.get("mtime_after") is not None \
-        and extra["mtime_after"] > extra["mtime_before"]
-
-
 def usable(snap):
     """A snapshot whose readings the predicates compare: the control bar's boxes, the track count, the
     playhead's bar and the undo title all read. An AX window shell with nothing read is not a reading
     (#1091 review R2, R1091-06)."""
     return isinstance(snap, dict) and bool(snap.get("boxes")) and isinstance(snap.get("tracks"), int) \
         and snap.get("bar") is not None and snap.get("undo_title") is not None
-
-
-def fixture_windows():
-    """The names of the fixture's windows on screen (the arrange window and the Marker List the fixture
-    opens), or None when the window list did not read."""
-    try:
-        # The Marker List is a floating window, at layer 3 (measured in Korean, 2026-10-04).
-        return [name for layer, name in logic_windows() if layer in (0, 3) and name.startswith(L993.FIXTURE_NAME)]
-    except Exception:  # noqa: BLE001 - an unread list is not an empty one
-        return None
-
-
-def project_closed(before, after, extra):
-    """Close Project, not Close Window: every fixture window is gone, and more than one was open before
-    (the arrange window and the Marker List), so closing the front window alone cannot pass (#1091
-    review R2, R1091-06)."""
-    return extra.get("arrange_after") is False and len(extra.get("fixture_windows_before") or []) >= 2 \
-        and extra.get("fixture_windows_after") == []
 
 
 ZOOM_AXES = ("vertical", "horizontal")
@@ -743,33 +720,6 @@ def post_cancel_dialog(driver, ax, extra):
     extra["windows_after_escape"] = logic_windows()
 
 
-def project_data_mtime():
-    path = os.path.join(L993.FIXTURE, "Alternatives", "000", "ProjectData")
-    try:
-        return os.path.getmtime(path)
-    except OSError:
-        return None
-
-
-def setup_mtime(driver, ax, extra):
-    extra["mtime_before"] = project_data_mtime()
-
-
-def post_mtime(driver, ax, extra):
-    time.sleep(1.5)
-    extra["mtime_after"] = project_data_mtime()
-
-
-def setup_close(driver, ax, extra):
-    extra["fixture_windows_before"] = fixture_windows()
-
-
-def post_closed(driver, ax, extra):
-    time.sleep(1.5)
-    extra["arrange_after"] = A.arrange_window(ax) is not None
-    extra["fixture_windows_after"] = fixture_windows()
-
-
 OPS = [
     # Transport. Play and stop leave the playhead where it stops; the bar is allowed to move.
     ("transport.play", "logic_transport", "play", {}, None, set_to("transportPlayControl", 1), {"boxes:transportPlayControl", "bar"}),
@@ -822,8 +772,6 @@ OPS = [
     ("track.duplicate", "logic_tracks", "duplicate", {}, None, both(names_operation("track.duplicate", tracks_by(+1)), carries_source_settings), {"tracks", "structure", "sliders", "boxes:*", "regions_selected", "undo_title"}, setup_duplicate),
     ("track.delete", "logic_tracks", "delete", {}, None, names_operation("track.delete", tracks_by(-1)), {"tracks", "structure", "sliders", "boxes:*", "regions_selected", "undo_title"}, setup_selected_track),
     # The project: save, then close. Close is last, since nothing reads after it.
-    ("project.save", "logic_project", "save", {}, None, saved, {"windows", "undo_title"}, setup_mtime, post_mtime),
-    ("project.close", "logic_project", "close", {"confirmed": True, "saving": "no"}, None, project_closed, {"windows", "boxes:*", "tracks", "bar", "structure", "sliders", "regions", "regions_selected", "undo_title"}, setup_close, post_closed),
 ]
 
 

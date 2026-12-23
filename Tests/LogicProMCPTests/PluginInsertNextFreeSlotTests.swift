@@ -56,7 +56,8 @@ struct PluginInsertNextFreeSlotTests {
                 builder.setAttribute(slot, kAXSizeAttribute as String, axSize(58, 16))
                 rows.append(slot)
             }
-            builder.setChildren(strip, rows)
+            // The name field of addPluginTrackAssociation: an insert changes the rows, not the name.
+            builder.setChildren(strip, [builder.element(800_002)] + rows)
         }
     }
 
@@ -76,7 +77,7 @@ struct PluginInsertNextFreeSlotTests {
                 chain.set(after)
                 return .selected(.pressed(leaf: "Stereo"))
             },
-            rollback: { true },
+            rollback: { _ in .pressed },
             readbackTimeoutMs: 50
         )
         let json = (try? JSONSerialization.jsonObject(with: Data(result.message.utf8))) as? [String: Any] ?? [:]

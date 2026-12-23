@@ -678,14 +678,19 @@ class UI:
                 self.ax.cf.CFRelease(obj)
             self.ax.cf.CFRelease(attr)
 
-    def press(self, e, w=None, act="AXPress"):
+    def press(self, e, w=None, act="AXPress", closes=False):
+        """closes=True: the control closes its own window and the caller waits for that effect, bounded, right after. Then
+        -25205 is no failure by itself: the element can be gone before the answer although the press worked. Never pressed twice."""
         if w:
             self.at(w)
         else:
             self.active()
         e = self.reveal(e, w)
         rc = self.ax.perform(e, act)
-        ensure(rc in (0, axb.AX_CANNOT_COMPLETE), "press status " + str(rc))
+        if closes and rc == axb.AX_ATTRIBUTE_UNSUPPORTED:
+            note("late AX answer, judged by its effect", rc)
+        else:
+            ensure(rc in (0, axb.AX_CANNOT_COMPLETE), "press status " + str(rc))
         time.sleep(0.14)
         return e
 
@@ -865,7 +870,7 @@ class UI:
 
     def close_aux(self, w):
         ensure(self.fresh(w) and not self.same(w, self.own) and self.v(w, "Title") == "설정", "settings only")
-        self.press(self.el(w, "CloseButton"), w)
+        self.press(self.el(w, "CloseButton"), w, closes=True)
         wait(lambda: self.done(w), "settings closed")
 
     def key(self, w, go):
@@ -930,7 +935,7 @@ class UI:
                             self.collection is not None and state == self.collection,
                             "collection not restored",
                         )
-                        self.press(self.get(w, "Button", "취소"), w)
+                        self.press(self.get(w, "Button", "취소"), w, closes=True)
                         wait(self.in_project, "verify saved collection")
                         self.log("collection restored", state)
                         self.preferences.clear("collection", self.collection)
@@ -973,15 +978,8 @@ class UI:
                     not os.path.lexists(path) and not os.path.lexists(path.with_suffix("")),
                     "occupied filename",
                 )
-        try:
-            self.press(self.get(w, "Button", caption, ident="OKButton"), w)
-        except RuntimeError as e:
-            if str(e) != "press status -25205" or opening or caption != "바운스":
-                raise
-            ensure(
-                wait(lambda: self.done(w) and path.is_file(), "unconfirmed bounce", 18), "unconfirmed save"
-            )
-            self.log("late AX response verified at path", path.name)
+        # A save or bounce panel is judged by its effect below: it is gone, and the path, absent a moment ago, exists.
+        self.press(self.get(w, "Button", caption, ident="OKButton"), w, closes=not opening)
 
         def dissociated():
             try:
@@ -1005,12 +1003,26 @@ class UI:
                 self.log("busy package panel observation", dict(reason=str(exc), replay=False))
                 return False
 
-        wait(dissociated, "panel close", 75 if package else 30)
+        def seen(what):
+            try:
+                panel = "gone" if self.done(w) else "open"
+            except RuntimeError as exc:
+                panel = "unreadable (%s)" % exc
+            return "%s after %s: panel %s, %s %s" % (
+                what, caption, panel, path, "exists" if os.path.lexists(path) else "absent")
+
+        try:
+            wait(dissociated, "panel close", 75 if package else 30)
+        except TimeoutError as exc:
+            raise TimeoutError(seen("panel close")) from exc
         if package:
             self.active()
         self.last = None if opening else path.parent
         if not opening:
-            wait(path.exists, "save " + path.name, 120)
+            try:
+                wait(path.exists, "save " + path.name, 120)
+            except TimeoutError as exc:
+                raise TimeoutError(seen("save")) from exc
             private(path)
 
     def settings(self, mode="set"):
@@ -1105,7 +1117,7 @@ class UI:
                 ),
                 "empty template",
             )
-            self.press(self.get(w, "Button", "선택"), w)
+            self.press(self.get(w, "Button", "선택"), w, closes=True)
             wait(lambda: self.done(w), "template closed")
             w = wait(fresh, "new instrument", 30)
         ensure(
@@ -1139,7 +1151,7 @@ class UI:
         self.get(sheet, "PopUpButton", "기본 패치")
         self.get(sheet, "PopUpButton", "Stereo Output")
         ensure(str(self.v(self.get(sheet, "TextField", ident="_NS:601"), "Value")) == "1", "one track")
-        self.press(self.get(sheet, "Button", "생성"), w)
+        self.press(self.get(sheet, "Button", "생성"), w, closes=True)
         wait(lambda: not self.find(w, "Sheet", depth=1), "track ready")
         time.sleep(1.3)
         self.menu("파일", "가져오기", "MIDI 파일…")
@@ -1154,7 +1166,7 @@ class UI:
                 ),
                 "unexpected alert",
             )
-            self.press(self.get(alert, "Button", "템포 가져오기"), alert)
+            self.press(self.get(alert, "Button", "템포 가져오기"), alert, closes=True)
         wait(self.in_project, "imported", 45)
         time.sleep(3)
         ensure(sha(src) == self.meta["digest"], "input changed")
@@ -1217,7 +1229,7 @@ class UI:
             self.at(r)
             prior = [unquote(urlsplit(u).path) for u in self.prevdocs]
             ensure(p == self.doc(w) and matches(p, texts, prior), "not our discard panel")
-            self.press(self.get(r, "Button", "저장하지 않음"), r)
+            self.press(self.get(r, "Button", "저장하지 않음"), r, closes=True)
             wait(lambda: self.done(w), "discard own transient settings")
 
         def confirmed():
@@ -1491,10 +1503,10 @@ class Session(UI):
         try:
             self.configure(w, mode, depth)
         except BaseException:
-            self.press(self.get(w, "Button", "취소"), w)
+            self.press(self.get(w, "Button", "취소"), w, closes=True)
             wait(self.in_project, "bounce dialog closed")
             raise
-        self.press(self.get(w, "Button", "확인"), w)
+        self.press(self.get(w, "Button", "확인"), w, closes=True)
         self.log("request", dict(name=name, mutes=before, mode=mode))
         self.output_committed = True
         self.depth = depth if mode == "render" else self.output["812"]
@@ -1582,7 +1594,7 @@ class Session(UI):
             try:
                 self.configure(w, "verify")
             finally:
-                self.press(self.get(w, "Button", "취소"), w)
+                self.press(self.get(w, "Button", "취소"), w, closes=True)
                 wait(self.in_project, "restore dialog closed")
             self.preferences.clear("output", self.output)
             self.output = None

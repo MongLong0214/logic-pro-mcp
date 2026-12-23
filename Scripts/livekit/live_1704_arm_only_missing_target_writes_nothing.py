@@ -33,18 +33,11 @@ E.BIN = f"{WT}/.build/release/LogicProMCP"
 ev = E.Evidence(HEAD, os.environ["LPM_EVIDENCE_ROOT"], surface="non_ui")
 
 
-TRACKS_URI = "logic://tracks"
-# The refresh receipt names its sections by the resource they feed, so the section is derived
-# from the URI rather than spelled here.
-TRACKS_SECTION = TRACKS_URI.split("//", 1)[1]
-
-
 def flags(d):
-    """Refresh through the poller, then read every row's arm flag. The refresh receipt is kept so
-    the run can show the poller actually re-read the tracks rather than serving a stale cache."""
-    receipt = d.tool("logic_system", "refresh_cache") or {}
-    rows = [row.get("isArmed") for row in d.resource(TRACKS_URI).get("data", [])]
-    return rows, {"source": receipt.get("source"), "refreshed": receipt.get("refreshed"),
+    """Every row's arm flag from rows the poller re-read for this call. `fresh_tracks` raises when
+    the poller did not; the receipt is kept so the run shows it."""
+    tracks, receipt = d.fresh_tracks()
+    return [row.get("isArmed") for row in tracks], {"source": receipt.get("source"), "refreshed": receipt.get("refreshed"),
                   "changed_sections": receipt.get("changed_sections")}
 
 
@@ -80,11 +73,10 @@ ev.falsifiable(
 )
 
 ev.check("1704/every-read-came-from-a-fresh-poll",
-         all(r["source"] == "ax_fallback_poller" for r in reading["receipts"].values())
-         and reading["receipts"]["staged"]["refreshed"] is True
-         and TRACKS_SECTION in (reading["receipts"]["staged"]["changed_sections"] or []),
-         "every refresh ran the poller, and the refresh after the staging arm re-read the tracks "
-         "section, so the readbacks are not a stale cache",
+         all(r["source"] == "ax_fallback_poller" and r["refreshed"] is True
+             for r in reading["receipts"].values()),
+         "every refresh ran the poller and re-read the tracks section, the one after the refusal "
+         "included, so no readback is a stale cache",
          str(reading["receipts"]), None)
 
 ev.check("1704/the-staging-arm-ran",
@@ -92,5 +84,6 @@ ev.check("1704/the-staging-arm-ran",
          "the project started with no armed track and row 1 was armed before the call",
          f"before_arm={before_arm} arm_state={reading['arm_state']}", None)
 
-ev.write()
-print(__doc__)
+out = ev.write()
+print(out)
+sys.exit(0 if E.is_clean(out) else 1)

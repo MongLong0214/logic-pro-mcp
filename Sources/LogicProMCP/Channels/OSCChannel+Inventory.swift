@@ -22,14 +22,15 @@ extension OSCChannel {
             return refuse(operation, "missing or invalid 'track' (expected Int >= 0)")
         }
         if let refusal = await preflight(operation, params, write: false, project: false) { return refusal }
+        let project = await host.project()
         guard let selected = await selectTrack(index: track, expectedName: nil) else {
-            return refuse(operation, "the surface could not be proved to have track \(track) selected")
+            return refuse(operation, selectionRefusal ?? "the surface could not be proved to have track \(track) selected")
         }
         await showPage(3)
         var names: [String?] = []
         var active: [Double?] = []
         for slot in 0..<Self.insertSlotCount {
-            // Raw text: an empty slot reports "", which `latestText` folds into "not reported".
+            // Untrimmed text: an empty slot is "" (Logic's "--" is folded on receipt), which `latestText` folds into "not reported".
             names.append(await link.latest("/3/insertname\(slot + 1)")?.arguments.first?.text)
             active.append(await latestNumber(Self.insertBypassAddress(slot: slot)))
         }
@@ -40,7 +41,9 @@ extension OSCChannel {
             "operation": operation,
             "track": track,
             "track_name": selected.name,
+            // The surface does not say which Mixer strip this is; it says which track.
             "mixer_strip_index": NSNull(),
+            "surface_track_number": selected.number,
             "plugins_source": "osc",
             "plugins_fetched_at": ISO8601DateFormatter.cacheFormatter.string(from: Date()),
             "plugins_unknown_reason": NSNull(),
@@ -49,7 +52,11 @@ extension OSCChannel {
             "verify_source": "osc_echo",
             "write_attempted": false,
         ]
-        if let path = await host.frontDocumentPath(), !path.isEmpty { extras["project_file_path"] = path }
+        if let project, await host.project() == project {
+            extras.merge(AccessibilityChannel.inventoryProjectFields(project)) { _, new in new }
+        } else if let path = await host.frontDocumentPath(), !path.isEmpty {
+            extras["project_file_path"] = path
+        }
         return .success(HonestContract.encodeV2StateA(extras: extras))
     }
 
@@ -63,14 +70,15 @@ extension OSCChannel {
             guard let reported else { return nil }
             let name = reported.trimmingCharacters(in: .whitespaces)
             guard !name.isEmpty else {
-                items.append(["insert": slot, "read_status": "empty", "occupied": false,
+                items.append(["insert": slot, "read_status": AXLogicProElements.SlotReadStatus.empty.rawValue, "occupied": false,
                               "name": NSNull(), "plugin_id": NSNull(), "bypassed": NSNull()])
                 continue
             }
             let starred = name.hasPrefix("*")
             if slot < bypassActive.count, let active = bypassActive[slot], (active < 0.5) != starred { return nil }
             let plain = unbypassedName(name)
-            items.append(["insert": slot, "read_status": "occupied_readable", "occupied": true, "name": plain,
+            items.append(["insert": slot, "read_status": AXLogicProElements.SlotReadStatus.occupiedReadable.rawValue,
+                          "occupied": true, "name": plain,
                           "plugin_id": VerifiedPluginCatalog.pluginID(forObservedName: plain) ?? NSNull(),
                           "bypassed": starred])
         }
@@ -93,16 +101,28 @@ extension OSCChannel {
         guard let strip = await host.boundStrip() else {
             return refuse(operation, "the bound Mixer strip's name could not be read")
         }
+        guard let slots = await host.boundSends() else {
+            return refuse(operation, "the sends of '\(strip.name)' could not be read in the Mixer")
+        }
+        guard let slot = slots.first(where: { $0.ordinal == ordinal }), slot.state != .observedEmpty else {
+            return refuse(operation, "send \(ordinal) on '\(strip.name)' is empty")
+        }
         guard let selected = await selectTrack(index: nil, expectedName: strip.name) else {
-            return refuse(operation, "the selected track could not be proved to be '\(strip.name)'")
+            return refuse(operation, selectionRefusal ?? "the selected track could not be proved to be '\(strip.name)'")
         }
         await showPage(3)
-        let n = ordinal + 1
-        let control = "/3/sendlevel\(n)", display = "/3/sendval\(n)"
-        guard let sendName = await latestText("/3/sendname\(n)") else {
-            return refuse(operation, "send \(ordinal) on '\(selected.name)' is empty or was not reported")
+        var shown: [Int: Double] = [:]
+        for n in 1...Self.sendSlotCount {
+            if let level = await latestText("/3/sendval\(n)").flatMap(OSCDisplayValue.number) { shown[n] = level }
         }
-        let identity: [String: Any] = ["track_name": selected.name, "send_ordinal": ordinal, "send_name": sendName]
+        guard let n = Self.surfaceSend(of: slot, among: slots, shown: shown) else {
+            return refuse(operation, "send \(ordinal) on '\(selected.name)' could not be told apart on the surface: "
+                + "it shows \(shown.count) send(s), and not exactly one at \(slot.levelDescription ?? "an unread level")")
+        }
+        let control = "/3/sendlevel\(n)", display = "/3/sendval\(n)"
+        // A send to the stereo output has no name on the surface.
+        let identity: [String: Any] = ["track_name": selected.name, "send_ordinal": ordinal, "surface_send": n,
+                                       "send_name": await latestText("/3/sendname\(n)") ?? NSNull()]
         guard let currentText = await latestText(display), let current = OSCDisplayValue.number(currentText) else {
             return refuse(operation, "Logic has not reported the level of send \(ordinal)")
         }
@@ -112,18 +132,61 @@ extension OSCChannel {
                 extras: ["operation": operation, "channel": ChannelID.osc.rawValue, "target_identity": identity,
                          "write_attempted": false, "observed_display": currentText]))
         }
-        if target.isFinite {
-            return await drive(operation: operation, control: control, display: display, target: target,
-                               tolerance: 0.05, unit: "dB", identity: identity)
+        guard let startNorm = await latestNumber(control) else {
+            return refuse(operation, "Logic has not reported the level control of send \(ordinal)")
         }
-        return await silenceSend(operation, control: control, display: display, identity: identity, currentText: currentText)
+        let result = target.isFinite
+            ? await drive(operation: operation, control: control, display: display, target: target,
+                          tolerance: 0.05, unit: "dB", identity: identity)
+            : await silenceSend(operation, control: control, display: display, identity: identity, currentText: currentText)
+        guard result.isSuccess else { return result }
+        // Equal levels singled the surface send out, and equal levels can be a coincidence. The Mixer
+        // decides whose send was written: the addressed one shows the new level, the others are as before.
+        if await mixerSends({ after in
+            after.count == slots.count && zip(slots, after).allSatisfy { old, new in
+                old.ordinal == ordinal
+                    ? new.ordinal == ordinal && new.levelDescription.flatMap(OSCDisplayValue.number).map { Self.sameLevel($0, target) } == true
+                    : new == old
+            }
+        }) {
+            return .success(Self.merging(["mixer_send_confirmed": true], into: result.message))
+        }
+        let before = await link.sequence()
+        _ = await link.send(control, [.float(Float(startNorm))])
+        _ = await link.echo(control, after: before, timeoutMs: host.echoTimeoutMs)
+        await quiet(after: before)
+        let detail = "wrong send slot: surface send \(n) took the level, but the Mixer does not show it on send \(ordinal) alone"
+        guard await latestText(display) == currentText, await mixerSends({ $0 == slots }) else {
+            return unconfirmed(operation, identity: identity, detail: detail + "; the start levels could not be proved restored")
+        }
+        return mismatch(operation, identity: identity, detail: detail, restored: true)
+    }
+
+    /// Whether the strip's Mixer sends come to satisfy `holds`, read through AX for at most 1 s.
+    private func mixerSends(_ holds: ([SendSlotObservation]) -> Bool) async -> Bool {
+        let deadline = await link.milliseconds() + 1_000
+        while true {
+            if let sends = await host.boundSends(), holds(sends) { return true }
+            if await link.milliseconds() >= deadline { return false }
+            await link.pause(milliseconds: 25)
+        }
+    }
+
+    /// The surface's number for a Mixer send slot. The surface numbers occupied sends only, while the
+    /// Mixer's ordinal counts empty slots too, so the number is not derived from it: both must show
+    /// the same count of sends, and exactly one on the surface the level the Mixer shows for this one.
+    static func surfaceSend(of slot: SendSlotObservation, among slots: [SendSlotObservation], shown: [Int: Double]) -> Int? {
+        guard slots.filter({ $0.state != .observedEmpty }).count == shown.count,
+              let level = slot.levelDescription.flatMap(OSCDisplayValue.number) else { return nil }
+        let matches = shown.filter { sameLevel($0.value, level) }.map(\.key)
+        return matches.count == 1 ? matches[0] : nil
     }
 
     /// -∞ is the control's bottom: one write of 0 and the display must then read -∞.
     private func silenceSend(_ operation: String, control: String, display: String, identity: [String: Any],
                              currentText: String) async -> ChannelResult {
         let base: [String: Any] = ["requested": "-∞", "unit": "dB", "control_address": control, "display_address": display]
-        if OSCDisplayValue.number(currentText) == -.infinity, await isFresh(display, since: operationStart) {
+        if OSCDisplayValue.number(currentText) == -.infinity, await isFresh(display, since: trackMark) {
             return .success(HonestContract.encodeV2StateA(extras: stateAExtras(operation, identity: identity, extras: base
                 .merging(["observed_display": currentText, "no_op": true, "write_attempted": false]) { $1 })))
         }
@@ -193,9 +256,9 @@ extension OSCChannel {
         return list
     }()
 
-    /// Pure: builds the published echo block. Every value carries its age; a value older than
-    /// `maxAgeMs` is still shown (Logic only sends on change) but marked `stale`, so a reader never
-    /// takes an old echo for a fresh reading.
+    /// Pure: builds the published echo block. Every value carries its age. Logic sends an address only
+    /// while its page is shown, so a value older than `maxAgeMs` says nothing about now: `value` is
+    /// null then, `stale` is true and what Logic last sent moves to `last_value`.
     static func echoSnapshot(_ values: [String: OSCEcho], maxAgeMs: Int, now: Date) -> [String: Any] {
         func entry(_ address: String, flag: Bool = false) -> Any {
             guard let echo = values[address], let argument = echo.arguments.first else { return NSNull() }
@@ -205,7 +268,8 @@ extension OSCChannel {
             else if let number = argument.number { value = number }
             else if let text = argument.text { value = text }
             else { value = NSNull() }
-            return ["value": value, "age_ms": age, "stale": age > maxAgeMs]
+            return age > maxAgeMs ? ["value": NSNull(), "last_value": value, "age_ms": age, "stale": true]
+                : ["value": value, "age_ms": age, "stale": false]
         }
         let transport: [String: Any] = [
             "playing": entry("/1/play", flag: true), "recording": entry("/1/record", flag: true),
@@ -220,8 +284,10 @@ extension OSCChannel {
         }
         var sends: [[String: Any]] = []
         for n in 1...sendSlotCount {
-            guard let name = values["/3/sendname\(n)"]?.arguments.first?.text,
-                  !name.trimmingCharacters(in: .whitespaces).isEmpty else { continue }
+            // A send is there when it shows a level; one to the stereo output has no name.
+            guard ["/3/sendname\(n)", "/3/sendval\(n)"].contains(where: {
+                !(values[$0]?.arguments.first?.text ?? "").trimmingCharacters(in: .whitespaces).isEmpty
+            }) else { continue }
             sends.append(["ordinal": n - 1, "name": entry("/3/sendname\(n)"),
                           "level_norm": entry("/3/sendlevel\(n)"), "level_display": entry("/3/sendval\(n)")])
         }

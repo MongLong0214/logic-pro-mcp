@@ -23,7 +23,7 @@ def forecast_failures(folder):
         if q.get('muted'):continue
         if q.get('silentVoices'):out.append(f"{q.get('name')} silentVoices {q['silentVoices']}")
         if q.get('quietestNotePeak') is not None and q['quietestNotePeak']<=FLOOR:out.append(f"{q.get('name')} note below -60 dBFS ({q['quietestNotePeak']:.5f})")
-    if fc.get('forecastPeak') is not None and fc['forecastPeak']>=.97:out.append(f"forecastPeak {fc['forecastPeak']:.3f}")
+    if not fc.get('premaster') and fc.get('forecastPeak') is not None and fc['forecastPeak']>=.97:out.append(f"forecastPeak {fc['forecastPeak']:.3f}")
     return out
 def fail(why):print('not-ready: '+' '.join(str(why).split())[:160],flush=True);sys.exit(1)
 def main():
@@ -79,7 +79,7 @@ def main():
     # Windows/documents/foreground are not checked here: logic-run.sh cleans leftovers when it acquires the lock (owner grant 12-18).
     # READ-ONLY: report leftovers, never move them (cleanup runs inside the lock, own attempts only: front.py lease).
     if folder is not None:
-        for kind in ('arrangement','edits'):
+        for kind in ('arrangement','balanced','edits'):
             h=folder/'Host'/kind
             bad=[n.name for n in h.iterdir() if not n.name.isdecimal()] if h.is_dir() else []
             if bad:fail('non-decimal entries in Host/'+kind+': '+' '.join(bad[:3]))

@@ -21,6 +21,12 @@ private actor CatalogSelectorProbeChannel: Channel {
 
     func execute(operation: String, params: [String: String]) async -> ChannelResult {
         recorded.append(Invocation(operation: operation, params: params))
+        if operation == "nav.get_markers" {
+            return .success(sharedMarkersJSON([
+                MarkerState(id: 1, name: "Marker 1", position: "1.1.1.1"),
+                MarkerState(id: 7, name: "Marker 7", position: "7.1.1.1"),
+            ]))
+        }
         return .success(HonestContract.encodeStateA(extras: ["operation": operation]))
     }
 
@@ -123,7 +129,6 @@ struct OperationCatalogTests {
         .mixerSetSendModeVerified: ["ordinal", "mode", "expected_current"],
         .mixerSetMasterVolume: ["value", "volume"],
         .mixerBank: ["count", "direction"],
-        .mixerSetPluginParam: ["insert", "param", "value"],
         .mixerRemovePlugin: ["confirmed", "plugin_name", "slot"],
         .mixerInsertPlugin: [
             // #871 `configuration` (and its alias) name the CHANNEL CONFIGURATION, used only when
@@ -202,8 +207,9 @@ struct OperationCatalogTests {
         .editDuplicate: ["scope"],
         .projectOpen: ["confirmed", "path"],
         .projectSaveAs: ["confirmed", "path"],
-        .projectClose: ["confirmed", "saving"],
-        .projectQuit: ["confirmed"],
+        .projectSave: ["path", "project_ref"],
+        .projectClose: ["confirmed", "path", "project_ref", "saving"],
+        .projectQuit: ["confirmed", "saving"],
         .projectExportPlan: [
             "artifact", "artifacts", "collision_policy", "kind", "naming_policy",
             "outputRoot", "output_root", "path", "project", "projects",
@@ -296,10 +302,6 @@ struct OperationCatalogTests {
             params["value"] = .double(0.25)
         case .mixerSetOutputVerified:
             params["destination"] = .object(["kind": .string("bus"), "number": .int(1)])
-        case .mixerSetPluginParam:
-            params["insert"] = .int(0)
-            params["param"] = .int(0)
-            params["value"] = .double(0.3)
         case .mixerRemovePlugin:
             params["slot"] = .int(0)
             params["plugin_name"] = .string("Gain")
@@ -369,10 +371,6 @@ struct OperationCatalogTests {
         await cache.updateTracks((0...8).map {
             TrackState(id: $0, name: "Track \($0)", type: .audio)
         })
-        await cache.updateMarkers([
-            MarkerState(id: 1, name: "Marker 1", position: "1.1.1.1"),
-            MarkerState(id: 7, name: "Marker 7", position: "7.1.1.1"),
-        ])
         let params = try #require(
             Self.validSelectorParams(operationID: spec.id, key: key, value: value),
             "\(spec.id.rawValue).\(key) requires an explicit valid-selector fixture"

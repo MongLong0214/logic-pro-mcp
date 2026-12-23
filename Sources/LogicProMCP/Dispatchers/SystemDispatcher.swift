@@ -715,11 +715,12 @@ struct SystemDispatcher: OperationTraceDispatching {
             let ownsGate: @Sendable () -> Bool = { context?.ownsGate() ?? false }
             let runtime = MIDIKeyCommandSetup.Runtime(
                 inspect: { entries in
-                    await Task.detached(priority: .userInitiated) {
+                    let inspect = InputCutOff.carried {
                         MIDIKeyCommandCheckSession.inspect(
                             entries: entries, runtime: .production(ownsGate: ownsGate)
                         )
-                    }.value
+                    }
+                    return await Task.detached(priority: .userInitiated) { inspect() }.value
                 },
                 learn: { _ in
                     .failed(
@@ -1168,10 +1169,9 @@ struct SystemDispatcher: OperationTraceDispatching {
             // The drive is synchronous AX work: off the cooperative pool, so a long GUI wait cannot
             // starve the executor this dispatcher runs on.
             let csContext = OperationTraceContext.current
+            let drive = InputCutOff.carried { controlSurfaceSetup(true) }
             let csDrive = await Task.detached(priority: .userInitiated) {
-                OperationTraceContext.$current.withValue(csContext) {
-                    controlSurfaceSetup(true)
-                }
+                OperationTraceContext.$current.withValue(csContext) { drive() }
             }.value
             // The functional proof, taken AFTER the drive and from the application rather than from
             // the two popup labels this operation just wrote: Logic emits MCU feedback only once a
@@ -2727,7 +2727,7 @@ struct SystemDispatcher: OperationTraceDispatching {
                   toggle_metronome  -> {} — Toggle metronome
                   toggle_count_in   -> {} — Toggle count-in
                   toggle_autopunch  -> {} — Toggle Autopunch
-                  set_tempo         -> { tempo: Float } — Set BPM (5-999)
+                  set_tempo         -> { tempo: Float } — Set BPM (5-990)
                   goto_position     -> { bar: Int (1..43201) } or { position: String } — bar.beat.sub.tick or HH:MM:SS:FF SMPTE
                   set_cycle_range   -> { start: Int, end: Int } — Bar numbers (UNSUPPORTED/best-effort: Logic 12.x exposes no numeric cycle-locator fields; fails closed with State C not_implemented, cannot verify a write)
 
@@ -2772,9 +2772,8 @@ struct SystemDispatcher: OperationTraceDispatching {
                 logic_mixer commands:
                   set_volume        -> { track: Int, value: Float } (0.0-1.0)
                   set_pan           -> { track: Int, value: Float } (-1.0 to 1.0)
-                  set_master_volume -> { value: Float }
+                  set_master_volume -> { value: Float } — Logic's Master strip, which the Mixer must show; the reply names it
                   bank              -> { direction: "left"|"right", count?: Int (1-31) } — MCU bank window; State A from the LCD upper row
-                  set_plugin_param  -> { track: Int, insert: 0, param: Int, value: Float } — selected track via Scripter
 
                 Read state via resource: logic://mixer
                 """

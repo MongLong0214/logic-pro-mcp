@@ -18,8 +18,10 @@ extension PluginsDispatcher {
               track >= 0,
               let trackName = object["track_name"] as? String,
               !trackName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
-              let mixerStripIndex = object["mixer_strip_index"] as? Int,
-              mixerStripIndex >= 0,
+              // The track's association was observed: its Mixer strip, or the number the control
+              // surface reported while it named the track.
+              (object["mixer_strip_index"] as? Int).map({ $0 >= 0 }) == true
+                || (object["surface_track_number"] as? Int) == track + 1,
               let projectName = object["project_name"] as? String,
               !projectName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
               let projectFilePath = object["project_file_path"] as? String,

@@ -225,6 +225,9 @@ actor StateCache {
     private(set) var markersPollAttempted: Bool = false
     private(set) var markerPollFailure: MarkerPollFailure?
     private(set) var project = ProjectInfo()
+    /// The project this session last opened, or last returned to its caller. Never set by the poller,
+    /// which follows whatever project is in front.
+    private(set) var sessionProject: String?
     private(set) var mcuConnection = MCUConnectionState()
     private(set) var mcuDisplay = MCUDisplayState()
     /// How many times the LCD UPPER row has been written since this cache was made (#862).
@@ -290,6 +293,11 @@ actor StateCache {
     /// its send-time stamp so a stale cache value from a previous `set_volume`
     /// cannot masquerade as a fresh echo and produce a false `verified:true`.
     private var faderUpdatedAt: [Int: Date] = [:]
+
+    /// The master fader's last MCU echo. It has its own slot because the master is not a track:
+    /// kept as strip 8 it shared a volume and a timestamp with the ninth track, so that track's
+    /// echo could confirm a master write and a master echo overwrote that track's volume.
+    private var masterFaderEcho: (volume: Double?, updatedAt: Date?) = (nil, nil)
 
     /// v3.1.3 (#1) — per-strip V-Pot LED-ring echo write timestamp. Mirrors
     /// `faderUpdatedAt` for the pan path. `MCUChannel.pollPanEcho` compares
@@ -556,6 +564,8 @@ actor StateCache {
     func updateBlockingDialogButtons(_ buttons: [String]?) {
         blockingDialogButtons = buttons
     }
+
+    func setSessionProject(_ path: String?) { sessionProject = path }
 
     func clearProjectState() {
         project = ProjectInfo()
@@ -994,6 +1004,15 @@ actor StateCache {
     func getFaderEchoSnapshot(strip: Int) -> (volume: Double?, updatedAt: Date?) {
         return (channelStrips.indices.contains(strip) ? channelStrips[strip].volume : nil,
                 faderUpdatedAt[strip])
+    }
+
+    func updateMasterFader(volume: Double) {
+        masterFaderEcho = (volume, Date())
+    }
+
+    /// Master counterpart to `getFaderEchoSnapshot(strip:)`, read in the same single actor turn.
+    func getMasterFaderEchoSnapshot() -> (volume: Double?, updatedAt: Date?) {
+        masterFaderEcho
     }
 
     /// v3.4.5-rc5. Pan counterpart to

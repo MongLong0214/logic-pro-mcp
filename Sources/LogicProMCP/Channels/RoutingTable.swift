@@ -98,13 +98,8 @@ extension ChannelRouter {
         "track.create_instrument":    [.accessibility, .midiKeyCommands, .cgEvent],
         "track.create_drummer":       [.accessibility, .midiKeyCommands, .cgEvent],
         "track.create_external_midi": [.accessibility, .midiKeyCommands, .cgEvent],
-        // AX first: clicks "Track > 트랙 삭제" menu item directly. CGEvent
-        // fallback uses Cmd+Delete which actually deletes regions (not tracks)
-        // in Logic 12 — leaving it as last-resort only for environments where
-        // the menu path AX query fails. #1029: Apple's U.S. preset lists
-        // Command-Delete as Delete Track; the region reading above predates
-        // that join and was not re-measured.
-        "track.delete":               [.accessibility, .midiKeyCommands, .cgEvent],
+        // One route: a second one would act on whatever the first left selected.
+        "track.delete":               [.accessibility],
         "track.rename":               [.accessibility],
         // #448: menu-only structural reorder. The Accessibility channel reads
         // the full order before and after the measured menu action; no fallback
@@ -122,7 +117,7 @@ extension ChannelRouter {
         "track.set_arm":              [.mcu, .accessibility, .cgEvent],
         // #1693: header checkbox via AX press, read back by a fresh header lookup. No MCU or key route.
         "track.set_input_monitoring": [.accessibility],
-        "track.duplicate":            [.midiKeyCommands, .cgEvent],
+        "track.duplicate":            [.accessibility],
         "track.set_color":            [.accessibility],
         "track.set_automation":       [.mcu],  // §4.3.1 new command
         "track.create_stack":         [.midiKeyCommands, .cgEvent],
@@ -277,22 +272,19 @@ extension ChannelRouter {
         "nav.set_zoom_level":         [.accessibility, .midiKeyCommands, .cgEvent],
         "nav.set_vertical_zoom_level": [.accessibility],
 
-        // Editing — MIDIKeyCommands primary, CGEvent fallback
-        // #864 — AX FIRST. The MIDI key-command rung sends CC 30/31 on channel 16, which does
-        // nothing unless the operator bound it in Controller Assignments, and because a send-only
-        // channel succeeds at the wire the `.cgEvent` rung behind it was never reached. Measured:
-        // two inserted plug-ins survived two `edit.undo` calls that each answered success. The AX
-        // path presses Logic's own Edit-menu entry and reads the entry back, so it is the only rung
-        // that can report what it did.
-        "edit.undo":                  [.accessibility, .midiKeyCommands, .cgEvent],
-        "edit.redo":                  [.accessibility, .midiKeyCommands, .cgEvent],
-        "edit.cut":                   [.midiKeyCommands, .cgEvent],
-        "edit.copy":                  [.midiKeyCommands, .cgEvent],
-        "edit.paste":                 [.midiKeyCommands, .cgEvent],
-        "edit.delete":                [.midiKeyCommands, .cgEvent],
-        "edit.select_all":            [.midiKeyCommands, .cgEvent],
-        "edit.split":                 [.midiKeyCommands, .cgEvent],
-        "edit.join":                  [.midiKeyCommands, .cgEvent],
+        // Editing — Logic's Edit menu items, pressed once and judged by the regions read afterwards. One
+        // route: a second one would act on whatever the first one left selected.
+        "edit.undo":                  [.accessibility],
+        "edit.redo":                  [.accessibility],
+        "edit.cut":                   [.accessibility],
+        "edit.copy":                  [.accessibility],
+        "edit.paste":                 [.accessibility],
+        "edit.delete":                [.accessibility],
+        "edit.select_all":            [.accessibility],
+        "edit.split":                 [.accessibility],
+        "edit.join":                  [.accessibility],
+        // record_sequence's target form only; no tool command reaches it.
+        "edit.move_to_focused_track": [.accessibility],
         "edit.quantize":              [.accessibility],
         "edit.bounce_in_place":       [.midiKeyCommands, .cgEvent],
         "edit.normalize":             [.midiKeyCommands, .cgEvent],
@@ -307,16 +299,14 @@ extension ChannelRouter {
         // create an ambiguous document after this route rejects.
         "project.new":                [.accessibility],
         "project.open":               [.appleScript],
-        // #110: AppleScript-first — the direct `save front document` is the
-        // reliable writer and lets the channel verify the .logicx package was
-        // (re)written on disk (export/bounce prerequisite). KeyCmd/CGEvent
-        // remain as fallbacks (e.g. AppleScript automation denied).
-        "project.save":               [.appleScript, .midiKeyCommands, .cgEvent],
+        // One route: a command addressed to the document with the named path, sent once. A key, a menu
+        // item or an AppleScript "front document" acts on whatever is in front by then.
+        "project.save":               [.accessibility],
         // An AppleScript fallback can create the target bundle and then time
         // out behind Creator Studio's Save AXDialog, turning one operation into
         // a partial write. The exact AX route owns the whole interaction.
         "project.save_as":            [.accessibility],
-        "project.close":              [.appleScript, .cgEvent],
+        "project.close":              [.accessibility],
         "project.get_info":           [.accessibility],
         "project.get_tempo_map":      [.accessibility],
         "project.bounce":             [.accessibility, .midiKeyCommands, .cgEvent],
@@ -325,7 +315,7 @@ extension ChannelRouter {
         "project.bounce_pcm":         [.accessibility],
         "project.is_running":         [],
         "project.launch":             [.appleScript],
-        "project.quit":               [.appleScript],
+        "project.quit":               [.accessibility],
 
         // Views — MIDIKeyCommands primary
         // An explicit final state is AX-only: a blind key fallback cannot express it.

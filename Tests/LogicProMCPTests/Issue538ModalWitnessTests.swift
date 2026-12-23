@@ -772,11 +772,15 @@ struct Issue538ModalWitnessTests {
         builder.setAttribute(headers, kAXIdentifierAttribute as String, "Track Headers")
         builder.setChildren(headers, [header])
         builder.setAttribute(header, kAXRoleAttribute as String, kAXLayoutItemRole as String)
+        builder.setAttribute(header, kAXTitleAttribute as String, "Audio 1")
+        builder.setAttribute(header, kAXSelectedAttribute as String, true)
         builder.setChildren(menuBar, [trackMenu])
         builder.setAttribute(trackMenu, kAXTitleAttribute as String, "Track")
         builder.setAttribute(trackMenu, kAXSelectedAttribute as String, false)
         builder.setChildren(trackMenu, [deleteItem])
+        builder.setMenuRoles(bar: menuBar, menu: trackMenu, items: [deleteItem])
         builder.setAttribute(deleteItem, kAXTitleAttribute as String, "Delete Track")
+        builder.setAttribute(deleteItem, kAXEnabledAttribute as String, true)
         builder.setAttribute(sheet, kAXRoleAttribute as String, kAXSheetRole as String)
         builder.setAttribute(sheet, kAXDescriptionAttribute as String, "New Track")
         builder.setAttribute(create, kAXRoleAttribute as String, kAXButtonRole as String)
@@ -808,7 +812,7 @@ struct Issue538ModalWitnessTests {
             }
         )
 
-        let result = await AccessibilityChannel.defaultDeleteTrack(runtime: runtime)
+        let result = await AccessibilityChannel.defaultDeleteTrack(index: 0, name: "Audio 1", runtime: runtime)
         try #require(result.isSuccess, "delete must complete its observation path: \(result.message)")
         let envelope = try #require(
             try JSONSerialization.jsonObject(with: Data(result.message.utf8)) as? [String: Any]
@@ -1565,7 +1569,10 @@ struct Issue538ModalWitnessTests {
         let menuBar = builder.element(82)
         let selectedMenu = builder.element(83)
         let replacement = builder.element(84)
+        let menu = builder.element(89)
         let escaped = LockedFlag()
+        builder.setAttribute(menu, kAXRoleAttribute as String, kAXMenuRole as String)
+        builder.setChildren(selectedMenu, [menu])
 
         builder.setAttribute(app, kAXMainWindowAttribute as String, arrange)
         builder.setAttribute(app, kAXMenuBarAttribute as String, menuBar)
@@ -1586,10 +1593,10 @@ struct Issue538ModalWitnessTests {
                 return nil
             },
             setAttributeHandler: nil,
-            performActionHandler: nil,
-            executeAppleScript: { _ in
-                escaped.set()
-                return .success("escaped")
+            // Before: Escape through System Events, which goes to whatever holds the keyboard.
+            performActionHandler: { element, action in
+                if CFEqual(element, menu), action == kAXCancelAction as String { escaped.set() }
+                return true
             }
         )
 
@@ -1611,13 +1618,8 @@ struct Issue538ModalWitnessTests {
         #expect(!blockerSetClear)
     }
 
-    @Test("a failed Escape AppleScript is not reported as an attempt that happened")
-    func failedEscapeAppleScriptIsNotReportedAttempted() async throws {
-        // `sendEscapeKey` is one indivisible AppleScript call, unlike an AX element press that can
-        // be issued and then separately rejected. If the script itself never ran — for example a
-        // denied System Events automation grant — no key event reached Logic at all, so this must
-        // not be reported the same way as a successful Escape that simply arrived too late to close
-        // the menu.
+    @Test("an open menu that cannot be found is not reported as cancelled, and no key is sent for it")
+    func aMenuThatIsNotThereIsNotReportedCancelled() async throws {
         let builder = FakeAXRuntimeBuilder()
         let app = builder.element(85)
         let arrange = builder.element(86)
@@ -1635,7 +1637,10 @@ struct Issue538ModalWitnessTests {
             appElement: app,
             setAttributeHandler: nil,
             performActionHandler: nil,
-            executeAppleScript: { _ in .error("System Events automation denied") }
+            executeAppleScript: { _ in
+                Issue.record("a key or script was sent to close a menu")
+                return .error("not run")
+            }
         )
 
         let outcome = await AccessibilityChannel.reconcilePreflight(
@@ -1644,15 +1649,51 @@ struct Issue538ModalWitnessTests {
             witnessDelayNanoseconds: 0
         )
 
-        // Mutation `escape-attempted-regardless-of-script-result`: restore the hard-coded
-        // `actionAttempted: true` for `.escapeMenu`. A denied/failed AppleScript would then be
-        // reported the same way as a genuinely sent Escape key.
         #expect(outcome.kind == .strayMenu)
         #expect(
             !outcome.actionAttempted,
-            "a failed AppleScript never sent the Escape key, so this is not an attempt that happened"
+            "nothing was cancelled, so this is not an attempt that happened"
         )
         #expect(!outcome.performed)
+    }
+
+    @Test("a menu that refuses AXCancel and stays open is claimed by nothing and not tried again")
+    func aRefusedMenuCancelIsNotRepeated() async throws {
+        let builder = FakeAXRuntimeBuilder()
+        let app = builder.element(90), arrange = builder.element(91), menuBar = builder.element(92)
+        let selectedMenu = builder.element(93), menu = builder.element(94)
+        let cancels = LockedCounter()
+        builder.setAttribute(app, kAXMainWindowAttribute as String, arrange)
+        builder.setAttribute(app, kAXWindowsAttribute as String, [arrange])
+        builder.setAttribute(app, kAXMenuBarAttribute as String, menuBar)
+        builder.setAttribute(arrange, kAXModalAttribute as String, false)
+        builder.setAttribute(menu, kAXRoleAttribute as String, kAXMenuRole as String)
+        builder.setChildren(menuBar, [selectedMenu])
+        builder.setChildren(selectedMenu, [menu])
+        builder.setAttribute(selectedMenu, kAXSelectedAttribute as String, true)
+        let runtime = builder.makeLogicRuntime(
+            appElement: app,
+            setAttributeHandler: nil,
+            performActionHandler: { element, action in
+                if CFEqual(element, menu), action == kAXCancelAction as String { _ = cancels.next() }
+                return false
+            },
+            executeAppleScript: { _ in
+                Issue.record("a key or script was sent to close a menu")
+                return .error("not run")
+            }
+        )
+
+        let outcome = await AccessibilityChannel.reconcilePreflight(
+            runtime: runtime, witnessAttempts: 3, witnessDelayNanoseconds: 0
+        )
+        let summary = try #require(outcome.witnessSummary)
+        let blockerSetClear = try #require(summary.blockerSetClear as Bool?)
+        #expect(outcome.kind == .strayMenu)
+        #expect(!outcome.performed)
+        #expect(!summary.observedGone)
+        #expect(!blockerSetClear)
+        #expect(cancels.current() == 1)
     }
 
     @Test("an accepted Create with a gone bound sheet reports observations, not causation")
@@ -2093,10 +2134,14 @@ struct Issue538ModalWitnessTests {
         builder.setAttribute(headers, kAXIdentifierAttribute as String, "Track Headers")
         builder.setChildren(headers, [header])
         builder.setAttribute(header, kAXRoleAttribute as String, kAXLayoutItemRole as String)
+        builder.setAttribute(header, kAXTitleAttribute as String, "Audio 1")
+        builder.setAttribute(header, kAXSelectedAttribute as String, true)
         builder.setChildren(menuBar, [trackMenu])
         builder.setAttribute(trackMenu, kAXTitleAttribute as String, "Track")
         builder.setChildren(trackMenu, [deleteItem])
+        builder.setMenuRoles(bar: menuBar, menu: trackMenu, items: [deleteItem])
         builder.setAttribute(deleteItem, kAXTitleAttribute as String, "Delete Track")
+        builder.setAttribute(deleteItem, kAXEnabledAttribute as String, true)
         // Production shape: the sheet is modal, its HOST window is not. Leaving AXModal unset made
         // the fake answer success(nil), which classifies as unreadable — a state the real app does
         // not produce, and one that hides whether the act path can see the sheet at all.
@@ -2125,7 +2170,7 @@ struct Issue538ModalWitnessTests {
             }
         )
 
-        let result = await AccessibilityChannel.defaultDeleteTrack(runtime: runtime)
+        let result = await AccessibilityChannel.defaultDeleteTrack(index: 0, name: "Audio 1", runtime: runtime)
         let envelope = try #require(
             try JSONSerialization.jsonObject(with: Data(result.message.utf8)) as? [String: Any]
         )
@@ -2169,10 +2214,14 @@ struct Issue538ModalWitnessTests {
         builder.setAttribute(headers, kAXIdentifierAttribute as String, "Track Headers")
         builder.setChildren(headers, [header])
         builder.setAttribute(header, kAXRoleAttribute as String, kAXLayoutItemRole as String)
+        builder.setAttribute(header, kAXTitleAttribute as String, "Audio 1")
+        builder.setAttribute(header, kAXSelectedAttribute as String, true)
         builder.setChildren(menuBar, [trackMenu])
         builder.setAttribute(trackMenu, kAXTitleAttribute as String, "Track")
         builder.setChildren(trackMenu, [deleteItem])
+        builder.setMenuRoles(bar: menuBar, menu: trackMenu, items: [deleteItem])
         builder.setAttribute(deleteItem, kAXTitleAttribute as String, "Delete Track")
+        builder.setAttribute(deleteItem, kAXEnabledAttribute as String, true)
 
         let runtime = builder.makeLogicRuntime(
             appElement: app,
@@ -2191,7 +2240,7 @@ struct Issue538ModalWitnessTests {
             }
         )
 
-        let result = await AccessibilityChannel.defaultDeleteTrack(runtime: runtime)
+        let result = await AccessibilityChannel.defaultDeleteTrack(index: 0, name: "Audio 1", runtime: runtime)
         let postDeleteHeaderRead = AXLogicProElements.allTrackHeadersRead(in: window, runtime: runtime)
         let traversalWasUnreadable: Bool
         if case .unreadable = postDeleteHeaderRead {
@@ -2591,7 +2640,7 @@ struct Issue538ModalWitnessTests {
     func sequentialDeleteAndMandatorySheetEachReceiveOneAction() async throws {
         let fixture = makeSequentialDeleteSheetFixture()
 
-        let result = await AccessibilityChannel.defaultDeleteTrack(runtime: fixture.runtime)
+        let result = await AccessibilityChannel.defaultDeleteTrack(index: 0, name: "Audio 1", runtime: fixture.runtime)
         let envelope = try #require(
             try JSONSerialization.jsonObject(with: Data(result.message.utf8)) as? [String: Any]
         )
@@ -2694,26 +2743,15 @@ struct Issue538ModalWitnessTests {
         #expect(fixture.createPresses.current() == 0)
     }
 
-    @Test("an unreadable pre-delete rail is serialized as an unobserved count")
-    func deleteDoesNotReportUnreadableBeforeCountAsZero() async throws {
-        let runtime = makeUnreadableDeleteCountRuntime()
-
-        let result = await AccessibilityChannel.defaultDeleteTrack(runtime: runtime)
-        let envelope = try #require(
-            try JSONSerialization.jsonObject(with: Data(result.message.utf8)) as? [String: Any]
-        )
-        let verified = try #require(envelope["verified"] as? Bool)
-        let trackCountBeforeWasUnobserved = envelope["track_count_before"] is NSNull
-        let trackCountAfterWasUnobserved = envelope["track_count_after"] is NSNull
-        let observedDeltaWasUnobserved = envelope["observed_delta"] is NSNull
-
-        // Mutation `unreadable-before-count-zero`: restore
-        // `allTrackHeaders().count` for the before read. This unreadable rail is
-        // then serialized as the unobserved number zero rather than null.
-        #expect(!verified)
-        #expect(trackCountBeforeWasUnobserved)
-        #expect(trackCountAfterWasUnobserved)
-        #expect(observedDeltaWasUnobserved)
+    /// Before: Delete Track was pressed without knowing what was selected.
+    @Test("an unreadable pre-delete rail sends nothing")
+    func deleteSendsNothingWhenTheRailIsUnreadable() async throws {
+        let result = await AccessibilityChannel.defaultDeleteTrack(
+            index: 0, name: "Audio 1", runtime: makeUnreadableDeleteCountRuntime())
+        let envelope = try #require(sharedJSONObject(result.message))
+        #expect(envelope["error"] as? String == "readback_unavailable")
+        let writeAttempted = try #require(envelope["write_attempted"] as? Bool)
+        #expect(!writeAttempted)
     }
 
     @Test("invalidUIElement on the captured sheet is gone, but that is not absence of the sheet kind")
@@ -3362,10 +3400,14 @@ private func makeSequentialDeleteSheetFixture() -> SequentialDeleteSheetFixture 
     builder.setAttribute(trackHeaders, kAXIdentifierAttribute as String, "Track Headers")
     builder.setChildren(trackHeaders, [trackHeader])
     builder.setAttribute(trackHeader, kAXRoleAttribute as String, kAXLayoutItemRole as String)
+    builder.setAttribute(trackHeader, kAXTitleAttribute as String, "Audio 1")
+    builder.setAttribute(trackHeader, kAXSelectedAttribute as String, true)
     builder.setChildren(menuBar, [trackMenu])
     builder.setAttribute(trackMenu, kAXTitleAttribute as String, "Track")
     builder.setChildren(trackMenu, [deleteMenuItem])
+    builder.setMenuRoles(bar: menuBar, menu: trackMenu, items: [deleteMenuItem])
     builder.setAttribute(deleteMenuItem, kAXTitleAttribute as String, "Delete Track")
+    builder.setAttribute(deleteMenuItem, kAXEnabledAttribute as String, true)
 
     builder.setAttribute(deleteSheet, kAXRoleAttribute as String, kAXSheetRole as String)
     builder.setAttribute(deleteSheet, kAXDescriptionAttribute as String, "Delete Tracks")
@@ -3575,7 +3617,9 @@ private func makeUnreadableDeleteCountRuntime() -> AXLogicProElements.Runtime {
     builder.setChildren(menuBar, [trackMenu])
     builder.setAttribute(trackMenu, kAXTitleAttribute as String, "Track")
     builder.setChildren(trackMenu, [deleteItem])
+    builder.setMenuRoles(bar: menuBar, menu: trackMenu, items: [deleteItem])
     builder.setAttribute(deleteItem, kAXTitleAttribute as String, "Delete Track")
+    builder.setAttribute(deleteItem, kAXEnabledAttribute as String, true)
 
     return builder.makeLogicRuntime(
         appElement: app,

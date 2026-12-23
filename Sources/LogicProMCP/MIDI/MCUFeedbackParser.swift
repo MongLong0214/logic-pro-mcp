@@ -45,12 +45,14 @@ actor MCUFeedbackParser {
         case .pitchBend(let channel, let value):
             // Fader position. Channels 0-7 are the per-strip faders and follow
             // the bank offset. Channel 8 is the MASTER fader, which is
-            // bank-invariant (audit #6): adding the offset to it wrote the
-            // master volume onto an unrelated banked track (8 + offset) and
-            // broke set_master_volume's echo verification.
-            let trackIndex = channel == 8 ? 8 : Int(channel) + offset
+            // bank-invariant (audit #6) and is not a track, so it never lands
+            // in a track's slot: index 8 is the ninth track.
             let normalized = Double(value) / 16383.0
-            await cache.updateFader(strip: trackIndex, volume: normalized)
+            if channel == 8 {
+                await cache.updateMasterFader(volume: normalized)
+            } else {
+                await cache.updateFader(strip: Int(channel) + offset, volume: normalized)
+            }
 
         case .noteOn(_, let note, let velocity):
             if let button = MCUProtocol.decodeButton([0x90, note, velocity]) {

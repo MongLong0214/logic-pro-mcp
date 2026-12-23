@@ -53,6 +53,11 @@ def choose(line, ok):
     return None
 
 
+def study(score, record):
+    """The edit study prepare published (edit.json): the same lifts and the same voiced keys every time."""
+    return design(score, record.get("lifted"), record.get("picks"))
+
+
 def design(original, lifted=None, picks=None):
     """An independent reference and third make the chord test falsifiable by subtraction.
     lifted {line name: {"rows": [[index, velocity], ...]}}: A3 lifts of study notes (runner.programs, edit.json).

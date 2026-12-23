@@ -3304,6 +3304,11 @@ extension AccessibilityChannel {
         guard dataOwned, sourceAfter,
               (sendOrdinal != nil || extras["popup_menu_state"] as? String == "closed"),
               let first, second == first else {
+            // Which of the conditions did not hold: the hint is one text for all of them, and a refusal that
+            // happens once in a native run cannot be asked again.
+            extras["what_was_observed"] = "data_owned=\(dataOwned) source_after=\(sourceAfter) "
+                + "popup=\(extras["popup_menu_state"] as? String ?? "none") focus=\(extras["focus_restoration"] as? String ?? "none") "
+                + "first=\(first.map { "\($0)" } ?? "none") second=\(second.map { "\($0)" } ?? "none")"
             return refuse(.readbackUnavailable, "The checked output was unreadable, contradictory, or lost its original source/menu custody; no destination was selected.")
         }
         guard !observingSendMode || !requiringSendMode || modeEvidence != nil else {

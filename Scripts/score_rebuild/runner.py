@@ -66,6 +66,11 @@ def program_files(folder, line):
     return folder / "Instruments" / line.name, folder / "Mappings" / (line.name + ".json")
 
 
+def premaster(folder):
+    """True when the arrangement's forecast sum passes full scale (programs): bounce it in 32-bit float."""
+    return read_json(folder / "preview.json")["forecast"].get("premaster") is True
+
+
 def kit_curve(velocity):
     return 64 + velocity // 2
 
@@ -250,6 +255,24 @@ def balance(song, score, root):
     banks, envelopes, gains = {}, {}, {}
     active = [line for line in score.lines if not line.muted]
     require(active, "silent_mix")
+    src = os.environ.get("LPM_MIDI_BANKS") if os.environ.get("LPM_MIDI_ASIS") == "1" else None
+    if src:
+        # As-is notes were fitted on the source build's final programs. Re-levelling their layers changes the
+        # instrument (#1749 fed5 drums: 12.2 -> 6.6 pt), so every program is the source program times ONE gain per
+        # part, set to the stem level. A sum above full scale is the master bus's to catch, never the samples'.
+        frames = round(song.mix.seconds * voices.RATE)
+        preview = np.zeros((size, 2), "f")
+        for line in active:
+            zones = instruments.load(*program_files(Path(src), line))[0]
+            pcm = render.play(score.clock, line, zones)[0]
+            level = voices.rms(pcm[:frames])
+            require(level > 0, "silent_program")
+            # A 24-bit sample cannot pass full scale: the gain stops there and the fader pass makes up the rest.
+            gain = gains[line.name] = float(min(song.parts[line.part].clip.rms / level,
+                                                0.999 / max(voices.amplitude(z.wave) for z in zones)))
+            banks[line.name] = [replace(z, wave=(z.wave * gain).astype("f")) for z in zones]
+            preview += pcm * np.float32(gain)
+        return voices.amplitude(preview), banks, gains
     for line in active:
         zones, _ = instruments.load(*program_files(root, line))
         banks[line.name] = kit_layers(zones) if line.compressed else zones
@@ -346,7 +369,11 @@ def programs(song, score, folder, emit):
         if record["count"]:
             edit_lifted[line.name] = record
         scratch += render.play(exercise.clock, edited, actual)[0]
-    require(voices.amplitude(mix) < 0.97, "insufficient_headroom")
+    # Source programs keep their level (balance), so their sum may pass full scale: it is bounced pre-master as
+    # 32-bit float and headroom is judged after the master Limiter.
+    premaster = bool(song.supplied and source_banks([v for v in score.lines if not v.muted])
+                     and voices.amplitude(mix) >= 0.97)
+    require(premaster or voices.amplitude(mix) < 0.97, "insufficient_headroom")
     return dict(
         source=song.digest,
         peakBefore=peak,
@@ -357,6 +384,7 @@ def programs(song, score, folder, emit):
         lifted=lifted,
         editLifted=edit_lifted,
         **({"editPicks": picks} if picks else {}),
+        **({"premaster": True} if premaster else {}),
     )
 
 
@@ -448,7 +476,8 @@ def prepare(song, folder, freeze, emit=lambda *_: None):
     edit, plan = probe.design(score, edit_lifted, result["forecast"].get("editPicks"))
     for obj, label in ((score, "Arrangement"), (edit, "Edit Study")):
         publish(folder / (label + ".mid"), midi.smf(obj))
-    put_json(folder / "edit.json", dict(plan=plan, score=asdict(edit), lifted=edit_lifted))
+    put_json(folder / "edit.json", dict(plan=plan, score=asdict(edit), lifted=edit_lifted,
+                                         picks=result["forecast"].get("editPicks")))
     put_json(folder / "summary.json", dict(qualification="pending_host", lines=lines, **report))
     inventory.verify(song)
     require(freeze == revision(), "settings_changed")

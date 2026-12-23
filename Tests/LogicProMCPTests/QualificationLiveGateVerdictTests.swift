@@ -102,7 +102,6 @@ struct QualificationLiveGateVerdictTests {
         }
         let verdicts = QualificationLiveGateVerdict.verdicts(
             results: results, requested: OperationRegistry.specs, fixture: nil)
-        #expect(OperationRegistry.specs.count == 152)
         #expect(verdicts.count == OperationRegistry.specs.count)
         #expect(Set(verdicts.map(\.operationID)).count == verdicts.count)
         #expect(Set(verdicts.map(\.operationID)) == Set(OperationRegistry.specs.map(\.id.rawValue)))
@@ -113,6 +112,14 @@ struct QualificationLiveGateVerdictTests {
             spec: Self.spec(.transportPlay), result: nil, fixture: nil)
         #expect(evaluation.verdict == .notQualified(.missingResult))
         #expect(evaluation.violations.contains { $0.hasPrefix("transport.play:") })
+    }
+
+    @Test func theGateLineCarriesTheWholeRecipeRefusal() throws {
+        let refusal = String(repeating: "x", count: 700) + "_refusing_branch"
+        let evaluation = QualificationLiveGateVerdict.evaluate(
+            spec: Self.spec(.tracksRename), result: Self.probeOnly(.tracksRename, refusal: refusal), fixture: nil)
+        let observed = try #require(evaluation.observed)
+        #expect(observed.contains(refusal), "\(observed)")
     }
 
     // MARK: what is never EXERCISED

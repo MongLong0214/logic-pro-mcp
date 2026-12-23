@@ -582,13 +582,13 @@ actor LogicProServer {
         let mcuTransport = ProductionMCUTransport(portManager: portManager)
         let mcuAXReadback = MCUChannel.AXReadback(
             readVolume: { track in
-                guard let fader = AXLogicProElements.findFader(trackIndex: track) else { return nil }
+                guard let fader = AXLogicProElements.findTrackHeaderVolumeFader(at: track) else { return nil }
                 return AXValueExtractors.extractLogicMixerFaderValue(fader)
             },
             readPan: { track in
                 // The public pan contract (what mixer.set_pan is asked for and what the
                 // qualification re-reads), not the centred -64...63 split, which reads +1 as 1/63.
-                guard let pan = AXLogicProElements.findPanKnob(trackIndex: track),
+                guard let pan = AXLogicProElements.findTrackHeaderPanControl(at: track),
                       let range = AXValueExtractors.extractSliderRange(pan) else { return nil }
                 return AXValueExtractors.headerPanContract(pan, range: range)
             },
@@ -628,7 +628,8 @@ actor LogicProServer {
             },
             reconcileModal: AccessibilityChannel.automationModalReconciler(),
             // #1906 WP1: the header name the MCU LCD cell of the strip is compared with.
-            readTrackName: { track in AXLogicProElements.trackName(at: track) }
+            readTrackName: { track in AXLogicProElements.trackName(at: track) },
+            readStripFaders: { AXLogicProElements.stripFaders() }
         )
         // #1906 WP1: goto_position's MMC locates go out on the CoreMIDI output, where Logic listens
         // for MMC; the MCU port is its control-surface input.
@@ -1377,8 +1378,15 @@ actor LogicProServer {
                     if forwardsCallerCancellation && callerCancellation.isCancelled {
                         withUnsafeCurrentTask { $0?.cancel() }
                     }
-                    let result = await OperationTraceContext.$current.withValue(traceContext) {
-                        await work()
+                    let input = InputCutOff()
+                    var result = await InputCutOff.$current.withValue(input) {
+                        await OperationTraceContext.$current.withValue(traceContext) {
+                            await work()
+                        }
+                    }
+                    if case .text(let text, _, _)? = result.content.first,
+                       let answer = InputCutOff.answer(text, for: input.seen) {
+                        result = toolTextResult(answer.text, isError: answer.isError)
                     }
                     callerCancellation.clear()
                     // Invalidate before the gate opens, so no reader or successor sees an

@@ -151,7 +151,7 @@ import Testing
         #expect(LogicProTarget.resolveUncached(runtime: runtime).bundleID == expected)
         let script = LogicProTarget.appleScriptTarget(runtime: runtime)
         for fragment in [script.tellApplicationByBundleID, script.activateByBundleID,
-                         script.quitByBundleID, script.systemEventsProcessTarget] {
+                         script.systemEventsProcessTarget] {
             #expect(fragment.contains("\"\(expected)\""), "\(fragment)")
             #expect(!fragment.contains(other), "\(fragment)")
             #expect(!fragment.contains("process \""), "addressed by name: \(fragment)")

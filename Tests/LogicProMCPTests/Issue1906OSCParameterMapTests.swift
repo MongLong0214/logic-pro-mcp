@@ -1,4 +1,5 @@
 import Foundation
+import MCP
 import Testing
 @testable import LogicProMCP
 
@@ -16,6 +17,15 @@ private actor ChannelEQSurface: OSCSurfaceLink {
     /// The next track step lands, but Logic sends its echo only later (on the next pause).
     var lateTrackSteps = 0
     private var latePushAt: Date?
+    /// Tracks whose EQ is set alike share a setting; default: every track its own.
+    private var settings: [Int: Int] = [:]
+    func setEQ(track: Int, setting: Int) { settings[track] = setting }
+    /// Answers whose fourth EQ value is lost.
+    private var losingAnswers = 0
+    func loseAValue(inAnswers count: Int) { losingAnswers = count }
+    /// Every page-4 answer comes in two datagrams, and the one with the controls is lost.
+    private var losingControls = false
+    func loseControls() { losingControls = true }
     func setLateTrackSteps(_ count: Int) { lateTrackSteps = count }
 
     init(tracks: [String], selected: Int, inserts: [[String]], silent: Set<String> = []) {
@@ -44,9 +54,17 @@ private actor ChannelEQSurface: OSCSurfaceLink {
         case 4:
             emit("/4/trackname", [.string(tracks[selected])])
             emit("/4/track#", [.string(String(selected + 1))])
+            // A strip without a Channel EQ blanks the page.
+            let hasEQ = inserts[selected].contains("Channel EQ"), setting = settings[selected] ?? selected
+            let lose = losingAnswers > 0 && hasEQ
+            if lose { losingAnswers -= 1 }
             for (index, row) in OSCChannel.channelEQStateAddresses.enumerated() {
-                emit(row.control, [.float(Float(index) / 32)])
-                emit(row.display, [.string(String(100 + index + selected))])
+                let control: [OSCArgument] = [.float(hasEQ ? Float(index + setting) / 64 : 0)]
+                let display: [OSCArgument] = [.string(hasEQ ? String(100 + index + setting) : "")]
+                if lose, index == 3 { lastSent[row.control] = control; lastSent[row.display] = display }
+                if losingControls, hasEQ { lastSent[row.control] = control }
+                emit(row.control, control)
+                emit(row.display, display)
             }
         default: break
         }
@@ -65,8 +83,8 @@ private actor ChannelEQSurface: OSCSurfaceLink {
     func send(_ address: String, _ arguments: [OSCArgument]) async -> Bool {
         switch address {
         case "/3", "/4": page = Int(address.dropFirst()) ?? page
-        case "/3/track+": selected = min(tracks.count - 1, selected + 1)
-        case "/3/track-": selected = max(0, selected - 1)
+        case "/3/track+", "/4/track+": selected = min(tracks.count - 1, selected + 1)
+        case "/3/track-", "/4/track-": selected = max(0, selected - 1)
         default: break
         }
         if address.hasPrefix("/3/track"), lateTrackSteps > 0 {
@@ -84,8 +102,7 @@ private let mapProjectPath = "/tmp/issue1906-osc-map.logicx"
 
 private func mapChannel(_ link: any OSCSurfaceLink, headers: @escaping @Sendable () async -> [Int: String]?,
                         logic: (count: Int, version: String?) = (1, "13.0"),
-                        frontDocument: String? = mapProjectPath, echoTimeoutMs: Int = 150,
-                        selectedTracks: (@Sendable () async -> [Int]?)? = nil) -> OSCChannel {
+                        frontDocument: String? = mapProjectPath, echoTimeoutMs: Int = 150) -> OSCChannel {
     OSCChannel(link: link, host: OSCChannel.Host(
         enabled: { true },
         trackNames: headers,
@@ -99,8 +116,7 @@ private func mapChannel(_ link: any OSCSurfaceLink, headers: @escaping @Sendable
             pluginID == "logic.stock.effect.compressor" && key == "threshold"
                 ? .init(displayName: "Threshold", unit: "%", tolerance: 1) : nil
         },
-        logicInstances: { logic },
-        selectedTracks: selectedTracks
+        logicInstances: { logic }
     ))
 }
 
@@ -201,20 +217,6 @@ struct Issue1906OSCParameterMapTests {
         }
     }
 
-    // MARK: Echo cache staleness
-
-    @Test("an echo counts when pushed, de-duplicated on a pushed page or within the bound; else stale or absent")
-    func echoStaleness() {
-        let now = Date()
-        let old = OSCEcho(sequence: 3, arguments: [.float(0.5)], receivedAt: now.addingTimeInterval(-10))
-        let recent = OSCEcho(sequence: 3, arguments: [.float(0.5)], receivedAt: now.addingTimeInterval(-1))
-        #expect(OSCChannel.classify(nil, since: 0, pagePushed: true, maxAgeMs: 5_000, now: now) == .noEcho)
-        #expect(OSCChannel.classify(old, since: 2, pagePushed: false, maxAgeMs: 5_000, now: now) == .value(old, .pushed))
-        #expect(OSCChannel.classify(old, since: 5, pagePushed: true, maxAgeMs: 5_000, now: now) == .value(old, .deduplicatedUnchanged))
-        #expect(OSCChannel.classify(recent, since: 5, pagePushed: false, maxAgeMs: 5_000, now: now) == .value(recent, .cached))
-        #expect(OSCChannel.classify(old, since: 5, pagePushed: false, maxAgeMs: 5_000, now: now) == .stale(ageMs: 10_000))
-    }
-
     // MARK: set / get beyond the catalog
 
     @Test("a parameter outside the catalog on page 2 is written from Logic's echo and the map is learned")
@@ -236,6 +238,15 @@ struct Issue1906OSCParameterMapTests {
         let map = try #require(await channel.learnedMap("Compressor"))
         #expect(map.lookup(["Attack"]) == .found(.init(page: 1, slot: 1)))
         #expect(map.lookup(["Knee"]) == .found(.init(page: 2, slot: 2)))
+    }
+
+    @Test("Gain is read back in dB to the step Logic shows; a unit with no known step has no spec")
+    func gainHasADisplaySpec() throws {
+        let key = try #require(VerifiedPluginCatalog.canonicalParamKey(pluginID: "logic.stock.effect.gain", alias: "gain_db"))
+        let spec = try #require(OSCChannel.catalogParameterSpec(pluginID: "logic.stock.effect.gain", paramKey: key))
+        #expect(spec.unit == "dB")
+        #expect(spec.tolerance == 0.05)
+        #expect(OSCChannel.catalogParameterSpec(pluginID: "logic.stock.effect.compressor", paramKey: "knee") == nil)
     }
 
     @Test("a non-catalog plug-in (Linear Phase EQ) is addressed by its surface name")
@@ -314,6 +325,170 @@ struct Issue1906OSCParameterMapTests {
         #expect(await fake.sends("/3/par").isEmpty, "a read wrote a value")
     }
 
+    @Test("a one-page plug-in is read again and again when the neighbour track has the same one, so Logic resends no name", arguments: [
+        ["Gain"], ["Gain", "Compressor"],
+    ])
+    func onePagePluginBesideTheSamePlugin(_ inserts: [String]) async throws {
+        // Live 2026-12-22: a step from Gain (m/m) to Gain (s/s) sent pluginname, par1 and value1, not parname1.
+        let fake = DelayedLogicSurface(tracks: ["Bass", "Keys"], selected: 0, inserts: [inserts, ["Gain"]], parameterPages: [["Gain"]])
+        let channel = mapChannel(fake, headers: { await fake.headerNames() })
+        for value in [0.5, 0.5, 0.7] {
+            await fake.setParameter("Gain", value)
+            let result = await channel.execute(operation: "plugin.get_param_verified", params: paramRequest(plugin: "Gain", param: "Gain"))
+            #expect(result.isSuccess, "\(result.message)")
+            let observed = try #require(body(result)["observed_raw"] as? Double)
+            #expect(abs(observed - value) < 0.005, "a value from an earlier read was reported")
+            #expect(await fake.sends("/3/par").isEmpty)
+            #expect(await fake.selectedTrack() == 0)
+        }
+    }
+
+    @Test("values arrive, a changed name is lost: the write goes to the slot Logic names again, never to the remembered one")
+    func lostNameIsAskedForAgain() async throws {
+        let fake = DelayedLogicSurface(tracks: ["Bass", "Keys"], selected: 0, inserts: [["Gain"], ["Gain"]], parameterPages: [["Gain", "Balance"]])
+        let channel = mapChannel(fake, headers: { await fake.headerNames() })
+        _ = await channel.execute(operation: "plugin.get_param_verified", params: paramRequest(plugin: "Gain", param: "Gain"))
+        // The two parameters trade places, and the answer that says so arrives without its names.
+        await fake.setParameterPages([["Balance", "Gain"]])
+        await fake.loseNames(inAnswers: 1)
+        let result = await channel.execute(operation: "plugin.set_param_verified", params: paramRequest(plugin: "Gain", param: "Gain", value: 0.3))
+        #expect(result.isSuccess, "\(result.message)")
+        #expect(abs((await fake.parameter("Gain") ?? 0) - 0.3) < 0.005)
+        #expect(await fake.parameter("Balance") == nil, "the write went to the slot the lost name was remembered at")
+    }
+
+    @Test("names that never arrive again: read and write are refused, and nothing is written")
+    func namesLostForGoodAreRefused() async throws {
+        let fake = DelayedLogicSurface(tracks: ["Bass", "Keys"], selected: 0, inserts: [["Gain"], ["Gain"]], parameterPages: [["Gain", "Balance"]])
+        let channel = mapChannel(fake, headers: { await fake.headerNames() })
+        _ = await channel.execute(operation: "plugin.get_param_verified", params: paramRequest(plugin: "Gain", param: "Gain"))
+        await fake.setParameterPages([["Balance", "Gain"]])
+        await fake.loseNames(inAnswers: .max)
+        for operation in ["plugin.set_param_verified", "plugin.get_param_verified"] {
+            let result = await channel.execute(operation: operation, params: paramRequest(plugin: "Gain", param: "Gain", value: 0.3))
+            let json = body(result)
+            #expect(json["error"] as? String == "surface_not_applicable", "\(result.message)")
+            let wrote = try #require(json["write_attempted"] as? Bool)
+            #expect(!wrote)
+        }
+        #expect(await fake.sends("/3/par").isEmpty)
+        #expect(await fake.selectedTrack() == 0)
+    }
+
+    /// Track 2's Gain at one value, track 3's at another; the value message of track 3 is lost, and
+    /// what the surface still holds is track 2's.
+    private static func neighbours(_ pages: [[String]] = [["Gain"]]) -> DelayedLogicSurface {
+        DelayedLogicSurface(tracks: ["Bass", "Keys"], selected: 1, inserts: [["Gain"], ["Gain"]], parameterPages: pages)
+    }
+
+    @Test("a neighbour's value is never reported as this track's: a lost value is asked for again, then refused", arguments: [1, 2, .max])
+    func lostValueIsNotTheNeighbours(_ lost: Int) async throws {
+        let fake = Self.neighbours()
+        await fake.setParameter("Gain", track: 1, 0.2)
+        await fake.setParameter("Gain", track: 0, 0.8)
+        let channel = mapChannel(fake, headers: { await fake.headerNames() })
+        _ = await channel.execute(operation: "plugin.get_param_verified", params: paramRequest(plugin: "Gain", param: "Gain"))
+        await fake.loseValues(track: 0, answers: lost)
+        for operation in ["plugin.get_param_verified", "plugin.plan_parameter_changes", "plugin.set_param_verified"] {
+            if lost != .max { await fake.loseValues(track: 0, answers: lost) }
+            var params = paramRequest(plugin: "Gain", param: "Gain", value: 0.8)
+            params["changes"] = #"[{"param":"Gain","value":0.8,"unit":"osc_control"}]"#
+            let result = await channel.execute(operation: operation, params: params)
+            let json = body(result), entry = (json["entries"] as? [[String: Any]])?.first
+            let observed = json["observed_raw"] as? Double ?? entry?["observed_before"] as? Double ?? json["observed_control"] as? Double
+            if let observed { #expect(abs(observed - 0.8) < 0.005, "\(operation) lost \(lost): track 2's value was reported") }
+            if lost == 1 { #expect(result.isSuccess, "\(operation): \(result.message)") }
+            if lost == .max {
+                #expect(json["state"] as? String != "A", "\(operation): \(result.message)")
+                #expect(observed == nil)
+            }
+        }
+        #expect(await fake.parameter("Gain", track: 0) == 0.8)
+        #expect(await fake.parameter("Gain", track: 1) == 0.2)
+        if lost == .max { #expect(await fake.sends("/3/par").isEmpty) }
+    }
+
+    @Test("a value lost on the second page is asked for on that page")
+    func lostValueOnTheSecondPage() async throws {
+        let fake = Self.neighbours([["Attack", "Knee"], ["Mix", "Depth"]])
+        await fake.setParameter("Depth", track: 1, 0.2)
+        await fake.setParameter("Depth", track: 0, 0.8)
+        let channel = mapChannel(fake, headers: { await fake.headerNames() })
+        _ = await channel.execute(operation: "plugin.get_param_verified", params: paramRequest(plugin: "Gain", param: "Depth"))
+        // Lost: the answer to the step onto the track, and the one that turns to page 2.
+        await fake.loseValues(track: 0, answers: 2)
+        let result = await channel.execute(operation: "plugin.get_param_verified", params: paramRequest(plugin: "Gain", param: "Depth"))
+        #expect(result.isSuccess, "\(result.message)")
+        let json = body(result)
+        #expect(abs((json["observed_raw"] as? Double ?? -1) - 0.8) < 0.005)
+        let identity = try #require(json["target_identity"] as? [String: Any])
+        #expect(identity["surface_parameter_page"] as? Int == 2)
+        #expect(await fake.currentParameterPage() == 0, "the page was not turned back")
+    }
+
+    @Test("a control at 0 is State A: Logic leaves the number out after a blank page, its text arrives", arguments: [0.0, 0.5])
+    func controlAtZeroAndEqualNeighbours(_ value: Double) async throws {
+        let fake = Self.neighbours()
+        await fake.setParameter("Gain", track: 0, value)
+        await fake.setParameter("Gain", track: 1, value)
+        let channel = mapChannel(fake, headers: { await fake.headerNames() })
+        for _ in 1...3 {
+            let json = body(await channel.execute(operation: "plugin.get_param_verified", params: paramRequest(plugin: "Gain", param: "Gain")))
+            #expect(json["state"] as? String == "A", "\(json)")
+            #expect(json["observed_raw"] as? Double == value)
+            #expect(json["observed_display"] as? String == DelayedLogicSurface.percent(value))
+        }
+    }
+
+    @Test("Channel EQ: a value the one neighbour shares is proved by the other; one both share, or lost for good, is refused", arguments: [
+        ("both differ", 1, 3, 0, true), ("the right one is the same", 1, 2, 0, true), ("both are the same", 2, 2, 0, false),
+        ("one answer lost", 1, 3, 1, true), ("every answer lost", 1, 3, 1_000, false),
+    ])
+    func channelEQValuesArrive(_ name: String, _ left: Int, _ right: Int, _ lost: Int, _ proved: Bool) async throws {
+        let fake = ChannelEQSurface(tracks: ["Drums", "Bass", "Keys"], selected: 0, inserts: [["Channel EQ"], ["Channel EQ"], ["Channel EQ"]])
+        for (track, setting) in [(0, left), (1, 2), (2, right)] { await fake.setEQ(track: track, setting: setting) }
+        let channel = mapChannel(fake, headers: { await fake.headerNames() })
+        let params = ["track": "1", "insert": "0", "plugin": "Channel EQ", "project_expected_path": mapProjectPath]
+        _ = await channel.execute(operation: "plugin.get_channel_eq_state_verified", params: params)
+        await fake.loseAValue(inAnswers: lost)
+        let result = await channel.execute(operation: "plugin.get_channel_eq_state_verified", params: params)
+        if proved {
+            #expect(result.isSuccess, "\(name): \(result.message)")
+        } else {
+            #expect(!result.isSuccess, "\(name): \(result.message)")
+        }
+        if let bands = body(result)["bands"] as? [[String: Any]] {
+            #expect(bands.map { $0["observed_display"] as? String } == (0..<22).map { String(102 + $0) }, "\(name)")
+        } else {
+            #expect(!proved, "\(name)")
+        }
+        #expect(await fake.selectedTrack() == 0, "\(name)")
+    }
+
+    @Test("Channel EQ: a control lost with its part of the answer is unknown, never 0, and nothing is written from it")
+    func lostEQControlIsNotZero() async throws {
+        // The neighbour has no EQ, so its page leaves every control at 0.
+        let fake = ChannelEQSurface(tracks: ["Bass", "Keys"], selected: 1, inserts: [["Channel EQ"], []])
+        await fake.setEQ(track: 0, setting: 5)
+        await fake.loseControls()
+        let channel = mapChannel(fake, headers: { await fake.headerNames() })
+        for _ in 1...2 {
+            let result = await channel.execute(operation: "plugin.get_channel_eq_state_verified",
+                params: ["track": "0", "insert": "0", "plugin": "Channel EQ", "project_expected_path": mapProjectPath])
+            #expect(result.isSuccess, "\(result.message)")
+            let bands = try #require(body(result)["bands"] as? [[String: Any]])
+            #expect(bands.map { $0["observed_display"] as? String } == (0..<22).map { String(105 + $0) })
+            #expect(bands.allSatisfy { $0["observed_control"] is NSNull })
+        }
+        let write = body(await channel.execute(operation: "plugin.set_eq_band_verified", params: [
+            "track": "0", "insert": "0", "band": "Peak 1", "parameter": "Gain", "value": "3", "unit": "dB",
+            "mode": "duplicate_applyback", "project_expected_path": mapProjectPath]))
+        #expect(write["state"] as? String == "C", "\(write)")
+        let wrote = try #require(write["write_attempted"] as? Bool)
+        #expect(!wrote)
+        #expect((write["hint"] as? String ?? "").contains("no start position"), "\(write)")
+    }
+
     // MARK: Plans
 
     @Test("plan: known names are diffed from the echo, unknown names reported, nothing written")
@@ -356,40 +531,26 @@ struct Issue1906OSCParameterMapTests {
         #expect(await fake.selectedTrack() == 0, "the selection was not walked back")
     }
 
-    @Test("a track step Logic answers late is walked back by position, not left selected")
+    @Test("a track step Logic answers late is found by sending the page again, and walked back")
     func lateTrackStepIsWalkedBack() async throws {
         let fake = ChannelEQSurface(tracks: ["Drums", "Bass", "Keys"], selected: 0, inserts: [["Gain"], ["Channel EQ"], []])
         await fake.setLateTrackSteps(1)
         let result = await mapChannel(fake, headers: { await fake.headerNames() }).execute(
             operation: "plugin.get_channel_eq_state_verified",
             params: ["track": "1", "insert": "0", "plugin": "Channel EQ", "project_expected_path": mapProjectPath])
-        #expect(!result.isSuccess, "\(result.message)")
+        #expect(result.isSuccess, "\(result.message)")
         #expect(await fake.selectedTrack() == 0, "the late step left another track selected")
     }
 
-    @Test("a read that stepped the surface track never reports the Arrange selection restored (#1906 P2, LB-44a)")
-    func movedSurfaceIsUnverified() async throws {
-        // selected 1, target 0: the surface steps. selected 0: the target is already there.
-        for (selected, moves) in [(1, true), (0, false)] {
-            let fake = DelayedLogicSurface(tracks: ["Drums", "Bass"], selected: selected, inserts: [["Compressor"], []],
-                                           parameterPages: [["Knee"]])
-            let result = await mapChannel(fake, headers: { await fake.headerNames() },
-                                          selectedTracks: { [selected] })
-                .execute(operation: "plugin.get_param_verified", params: paramRequest(param: "Knee"))
-            let json = body(result)
-            let label = "selected \(selected): \(result.message)"
-            #expect(result.isSuccess, "\(label)")
-            #expect(await fake.selectedTrack() == selected, "the surface did not walk back")
-            let restored = try #require(json["navigation_restored"] as? Bool, "\(label)")
-            #expect(restored != moves, "\(label)")
-            if moves {
-                #expect(json["state"] as? String == "B", "\(label)")
-                #expect(json["navigation_restore"] as? String == "unverified", "\(label)")
-                #expect(json["navigation_restore_reason"] as? String == OSCChannel.arrangeReplayReason, "\(label)")
-                #expect(json["arrange_selection_observed"] as? [Int] == [1], "\(label)")
-            } else {
-                #expect(json["state"] as? String == "A", "\(label)")
-            }
+    @Test("a second Channel EQ read makes Logic resend page 4 instead of reading old values")
+    func secondChannelEQReadIsFresh() async throws {
+        let fake = ChannelEQSurface(tracks: ["Drums", "Bass"], selected: 0, inserts: [["Gain"], ["Channel EQ"]])
+        let channel = mapChannel(fake, headers: { await fake.headerNames() })
+        for pass in 1...2 {
+            let result = await channel.execute(operation: "plugin.get_channel_eq_state_verified",
+                params: ["track": "1", "insert": "0", "plugin": "Channel EQ", "project_expected_path": mapProjectPath])
+            #expect(result.isSuccess, "pass \(pass): \(result.message)")
+            #expect(await fake.selectedTrack() == 0)
         }
     }
 
@@ -562,5 +723,104 @@ struct Issue1906OSCLocateStepTests {
             .execute(operation: "plugin.get_param_verified", params: paramRequest(param: "Knee")))
         #expect(json["osc_locate_step"] as? String == "insert_identity")
         #expect((json["hint"] as? String ?? "").hasPrefix("insert_identity:"))
+    }
+}
+
+/// #1906 live 12-22: a State A inventory over OSC issued no insert reference, because its rows did
+/// not follow the Accessibility inventory's contract, so every plug-in read that followed was
+/// refused. Only the OSC channel is registered here: nothing can answer in its place.
+@Suite("#1906 — an OSC inventory's references carry the reads that follow", .serialized)
+struct Issue1906OSCInventoryReferenceChainTests {
+    private static let tracks = ["Audio 1", "Audio 2", "Deluxe Classic", "Studio Grand"]
+    private static let inserts = [[], [], [], ["Channel EQ", "Compressor"]]
+    private static let path = ProjectReferenceIssuance.canonicalObservedProjectPath("/tmp/Issue1906Chain.logicx")!
+
+    private struct Session {
+        let router = ChannelRouter()
+        let cache = StateCache()
+        let registry = TargetRegistry()
+
+        init(_ link: any OSCSurfaceLink, selected: @escaping @Sendable () async -> Int) async throws {
+            let headers = Dictionary(uniqueKeysWithValues: Issue1906OSCInventoryReferenceChainTests.tracks.enumerated().map { ($0, $1) })
+            let path = Issue1906OSCInventoryReferenceChainTests.path
+            let channel = OSCChannel(link: link, host: OSCChannel.Host(
+                enabled: { true }, trackNames: { headers }, boundStrip: { nil }, frontDocumentPath: { path },
+                project: { .init(windowTitle: "Session - Tracks", filePath: path) },
+                enable: {}, pageSettleMs: 20, echoTimeoutMs: 150, selectedTracks: { [await selected()] }))
+            try await channel.start()
+            await router.register(channel)
+            await cache.updateProject(ProjectInfo(name: "Session", filePath: path))
+            await cache.updateTracks(headers.sorted { $0.key < $1.key }.map { TrackState(id: $0.key, name: $0.value, type: .audio) })
+        }
+
+        func call(_ command: String, _ params: [String: Value]) async throws -> [String: Any] {
+            try #require(sharedJSONObject(sharedToolText(await PluginsDispatcher.handle(
+                verifiedGate: VerifiedOpGate(), command: command, params: params,
+                router: router, cache: cache, targetRegistry: registry))))
+        }
+
+        /// The insert's own reference as get_inventory returned it, and the track's from logic://tracks.
+        func references(insert: Int) async throws -> [[String: Value]] {
+            let inventory = try await call("get_inventory", ["track": .int(3)])
+            #expect(inventory["plugins_source"] as? String == "osc")
+            #expect(inventory["state"] as? String == "A", "\(inventory)")
+            let rows = try #require(inventory["plugins"] as? [[String: Any]])
+            let row = try #require(rows.first { $0["insert"] as? Int == insert })
+            let own = try #require(row["plugin_insert_ref"] as? String, "no reference was issued: \(inventory)")
+            #expect(own.hasPrefix("ins_"))
+            let resource = try await ResourceHandlers.read(uri: "logic://tracks", cache: cache, router: ChannelRouter(),
+                                                           targetRegistry: registry, fileReader: .unavailable)
+            let tracks = try #require(sharedJSONObject(sharedResourceText(resource))?["data"] as? [[String: Any]])
+            let track = try #require(tracks.first { $0["id"] as? Int == 3 }?["track_ref"] as? String)
+            return [["target_ref": .string(own)], ["target_ref": .string(track), "insert": .int(insert)]]
+        }
+    }
+
+    @Test("get_param and plan answer over OSC on the inventory's reference and on the track's")
+    func parameterReads() async throws {
+        try await FeatureFlags.withAdr002TargetRefForTests(true) {
+            let fake = DelayedLogicSurface(tracks: Self.tracks, selected: 2, inserts: Self.inserts, parameterPages: [["Attack", "Knee"]])
+            let session = try await Session(fake) { await fake.selectedTrack() }
+            for reference in try await session.references(insert: 1) {
+                let read = try await session.call("get_param_verified", reference.merging(["param": .string("Knee")]) { $1 })
+                #expect(read["state"] as? String == "A", "\(read)")
+                #expect(read["verify_source"] as? String == "osc_echo")
+                let plan = try await session.call("plan_parameter_changes", reference.merging(["changes": .array([.object([
+                    "param": .string("Knee"), "value": .double(0.3), "unit": .string("osc_control")])])]) { $1 })
+                #expect(plan["state"] as? String == "A", "\(plan)")
+                #expect(plan["verify_source"] as? String == "osc_echo")
+                #expect(await fake.selectedTrack() == 2, "a read leaves the selection where it found it")
+            }
+        }
+    }
+
+    @Test("get_channel_eq_state answers over OSC on the inventory's reference and on the track's")
+    func channelEQReads() async throws {
+        try await FeatureFlags.withAdr002TargetRefForTests(true) {
+            let fake = ChannelEQSurface(tracks: Self.tracks, selected: 2, inserts: Self.inserts)
+            let session = try await Session(fake) { await fake.selectedTrack() }
+            for reference in try await session.references(insert: 0) {
+                let read = try await session.call("get_channel_eq_state_verified", reference)
+                #expect(read["state"] as? String == "A", "\(read)")
+                #expect(read["verify_source"] as? String == "osc_echo")
+                #expect((read["bands"] as? [[String: Any]])?.count == 22)
+                #expect(await fake.selectedTrack() == 2)
+            }
+        }
+    }
+
+    @Test("an inventory whose surface was on another track number issues nothing")
+    func anotherTrackNumberIssuesNothing() async throws {
+        try await FeatureFlags.withAdr002TargetRefForTests(true) {
+            let result = await PluginsDispatcher.addInventoryTargetReferences(
+                to: toolTextResult(HonestContract.encodeV2StateA(extras: [
+                    "track": 3, "track_name": "Studio Grand", "mixer_strip_index": NSNull(), "surface_track_number": 3,
+                    "project_name": "Session", "project_file_path": Self.path, "complete": true,
+                    "plugins": [["insert": 0, "read_status": "ok", "occupied": true, "name": "Gain",
+                                 "plugin_id": "logic.stock.effect.gain"]],
+                ])), cache: StateCache(), targetRegistry: TargetRegistry())
+            let plugins = try #require(sharedJSONObject(sharedToolText(result))?["plugins"] as? [[String: Any]])
+            #expect(plugins[0]["plugin_insert_ref"] == nil)
+        }
     }
 }

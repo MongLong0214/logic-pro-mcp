@@ -610,7 +610,7 @@ class PolicyCoverage(unittest.TestCase):
         root = pathlib.Path(guard.REPO) / "Sources/LogicProMCP"
         for path, role, label in (
             ("Accessibility/ControlSurfaceSetup.swift", '"AXMenuButton"', "controlSurfaceNewMenuButton"),
-            ("Channels/AccessibilityChannel+MarkerNaming.swift", "kAXButtonRole", "markerListEditMenuButton"),
+            ("Channels/AccessibilityChannel+MarkerNaming.swift", "kAXCheckBoxRole", "markerListEditMenuButton"),
             ("Projects/ProjectStemExportPanelDriver.swift", "kAXMenuItemRole", "exportMenuItem"),
         ):
             with self.subTest(path=path):

@@ -573,9 +573,7 @@ extension AccessibilityChannel {
             mouse.sleepMicros(40_000)
             guard valid(), frame(el, runtime: runtime) == f, drive.frontmost(), canPostEvents(),
                   !Task.isCancelled, drive.hit(point, el) else { return false }
-            let down = mouse.postMouseEvent(.leftMouseDown, point, 2)
-            let up = mouse.postMouseEvent(.leftMouseUp, point, 2)
-            return down && up
+            return mouse.postMouseEvent(.leftMouseDown, point, 2) && mouse.postMouseEvent(.leftMouseUp, point, 2)
         }
 
         var target: AXUIElement
@@ -595,6 +593,13 @@ extension AccessibilityChannel {
         } else {
             guard let create = headerButton() else {
                 return await refuse(.readbackUnavailable, "A unique Create Chord control is required.")
+            }
+            // Before the display or the playhead changes: a covered button would be refused after both.
+            guard let place = frame(create, runtime: runtime) else {
+                return await refuse(.readbackUnavailable, "The Create Chord control has no readable place.")
+            }
+            if let cause = mouse.refusalBeforeMoving(clickAt: CGPoint(x: place.midX, y: place.midY)) {
+                return await refuse(.logicNotFrontmost, "Nothing was sent: \(cause).")
             }
             var observed = drive.position()
             if observed == nil {

@@ -100,6 +100,8 @@ enum AXMouseHelper {
         /// A denied post is discarded silently, so every route that needs one asks this first and
         /// refuses with `post_event_denied` instead of posting into nothing.
         let canPost: @Sendable () -> Bool
+        /// The check in front of every event; nil in a test runtime that has none.
+        let asking: InputGuard?
 
         init(
             postMouseEvent: @escaping @Sendable (CGEventType, CGPoint, Int64) -> Bool,
@@ -109,8 +111,10 @@ enum AXMouseHelper {
             postFlaggedKeyEvent: @escaping @Sendable (CGKeyCode, CGEventFlags) -> Bool = { _, _ in false },
             prepareMouseClick: (@Sendable (CGPoint, Int64) -> PreparedMouseClick?)? = nil,
             inputSource: KeyCommandInputSource = .unswitched,
-            canPost: @escaping @Sendable () -> Bool = { true }
+            canPost: @escaping @Sendable () -> Bool = { true },
+            asking: InputGuard? = nil
         ) {
+            self.asking = asking
             self.canPost = canPost
             self.inputSource = inputSource
             self.postMouseEvent = postMouseEvent
@@ -172,7 +176,67 @@ enum AXMouseHelper {
             return true
         }
 
-        static let production = Runtime(
+        /// This runtime with `asking` put directly before every event. An up goes out only for a down
+        /// that did, and then always: a button must not stay pressed.
+        func guarded(by asking: InputGuard) -> Runtime {
+            let base = self
+            let held = HeldButton()
+            return Runtime(
+                postMouseEvent: { type, point, count in
+                    if type == .leftMouseUp { return held.release() && base.postMouseEvent(type, point, count) }
+                    guard InputCutOff.admits(asking.pointRefusal(point)) else { return false }
+                    let posted = InputCutOff.sent(base.postMouseEvent(type, point, count), count: type == .leftMouseDown ? 1 : 0)
+                    if posted, type == .leftMouseDown { held.press() }
+                    return posted
+                },
+                postKeyEvent: { key in asking.postingKey { base.postKeyEvent(key) } },
+                postUnicodeScalar: { scalar in asking.postingKey { base.postUnicodeScalar(scalar) } },
+                sleepMicros: base.sleepMicros,
+                postFlaggedKeyEvent: { key, flags in asking.postingKey { base.postFlaggedKeyEvent(key, flags) } },
+                prepareMouseClick: { point, count in
+                    guard let click = base.prepareMouseClick(point, count) else { return nil }
+                    let held = HeldButton()
+                    return .init(
+                        postDown: {
+                            guard InputCutOff.admits(asking.pointRefusal(point)) else { return false }
+                            let posted = InputCutOff.sent(click.postDown())
+                            if posted { held.press() }
+                            return posted
+                        },
+                        postUp: { held.release() && click.postUp() })
+                },
+                inputSource: base.inputSource,
+                canPost: base.canPost,
+                asking: asking)
+        }
+
+        /// Asked before an operation moves something (the playhead, the selection) for an input that
+        /// would then be refused: nil when a click at `point` and a key would reach Logic now. Logic has
+        /// up to a second to take the keyboard. A refusal counts as one of the call.
+        func refusalBeforeMoving(clickAt point: CGPoint? = nil) -> String? {
+            guard let asking else { return nil }
+            var cause = asking.keyRefusal()
+            for _ in 0..<20 where cause != nil {
+                sleepMicros(50_000)
+                cause = asking.keyRefusal()
+            }
+            if cause == nil, let point { cause = asking.pointRefusal(point) }
+            _ = InputCutOff.admits(cause)
+            return cause
+        }
+
+        private final class HeldButton: @unchecked Sendable {
+            private let lock = NSLock()
+            private var down = false
+            func press() { lock.withLock { down = true } }
+            func release() -> Bool { lock.withLock { defer { down = false }; return down } }
+        }
+
+        static let production = unguarded.guarded(by: .production)
+
+        /// Posts without asking what is in front. For `guarded(by:)` only: `production` and a click on a
+        /// Library row, which asks for the row as well.
+        static let unguarded = Runtime(
             postMouseEvent: { type, point, clickCount in
                 guard CGPreflightPostEventAccess(), OperationTraceContext.admitPhysicalEffect() else { return false }
                 let source = CGEventSource(stateID: .combinedSessionState)
@@ -252,44 +316,43 @@ enum AXMouseHelper {
     /// callers can fall back to another injector on failure.
     @discardableResult
     static func doubleClick(at point: CGPoint, runtime: Runtime = .production) -> Bool {
-        let down1 = runtime.postMouseEvent(.leftMouseDown, point, 1)
-        let up1 = runtime.postMouseEvent(.leftMouseUp, point, 1)
+        guard runtime.postMouseEvent(.leftMouseDown, point, 1),
+              runtime.postMouseEvent(.leftMouseUp, point, 1) else { return false }
 
         // Inter-click pause must stay well under macOS's system-wide
         // double-click interval (default ~500 ms) — 40 ms is reliable.
         runtime.sleepMicros(40_000)
 
-        let down2 = runtime.postMouseEvent(.leftMouseDown, point, 2)
-        let up2 = runtime.postMouseEvent(.leftMouseUp, point, 2)
-        return down1 && up1 && down2 && up2
+        return runtime.postMouseEvent(.leftMouseDown, point, 2) && runtime.postMouseEvent(.leftMouseUp, point, 2)
     }
 
     /// Post a single native left-click at the screen point.
     @discardableResult
     static func click(at point: CGPoint, runtime: Runtime = .production) -> Bool {
-        let down = runtime.postMouseEvent(.leftMouseDown, point, 1)
+        guard runtime.postMouseEvent(.leftMouseDown, point, 1) else { return false }
         runtime.sleepMicros(20_000)
-        let up = runtime.postMouseEvent(.leftMouseUp, point, 1)
-        return down && up
+        return runtime.postMouseEvent(.leftMouseUp, point, 1)
     }
 
     /// Type a number into a focused Logic field as Unicode scalars, which no keyboard layout
     /// changes (#1939: on AZERTY the ANSI digit keys type `ç` and `è`). Only digits, `.`, `,` and
     /// `-` are posted; format the value with `FieldNumber.text` first so the separator is the one
-    /// Logic reads.
-    static func typeNumericString(_ s: String, runtime: Runtime = .production) {
+    /// Logic reads. Stops at the first one that is not sent and answers false.
+    @discardableResult
+    static func typeNumericString(_ s: String, runtime: Runtime = .production) -> Bool {
         for unit in s.utf16 {
             guard let scalar = Unicode.Scalar(unit), "0123456789.,-".unicodeScalars.contains(scalar) else { continue }
-            _ = runtime.postUnicodeScalar(unit)
+            guard runtime.postUnicodeScalar(unit) else { return false }
             runtime.sleepMicros(15_000)
         }
+        return true
     }
 
     /// Post `s` as real keystrokes, ONE UTF-16 code unit at a time. `isCancelled`
     /// is checked immediately BEFORE each unit, so a command deadline firing mid-
     /// string stops posting further units (no new key after the deadline, #413).
-    /// Returns true when the whole string was posted, false when cancellation
-    /// stopped it part-way so the caller can fail closed.
+    /// Returns true when the whole string was posted, false when cancellation or a
+    /// unit that was not sent stopped it part-way so the caller can fail closed.
     @discardableResult
     static func typeText(
         _ s: String,
@@ -298,7 +361,7 @@ enum AXMouseHelper {
     ) -> Bool {
         for codeUnit in s.utf16 {
             if isCancelled() { return false }
-            _ = runtime.postUnicodeScalar(codeUnit)
+            guard runtime.postUnicodeScalar(codeUnit) else { return false }
             runtime.sleepMicros(12_000)
         }
         return true

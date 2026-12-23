@@ -229,6 +229,42 @@ except E._ModalReadError:
 failed += 0 if unreadable_direct_sheet else 1
 print(f"{'ok  ' if unreadable_direct_sheet else 'FAIL'} an unreadable direct AXSheets role is cannot-tell, not clear")
 
+# A cell that answers -25200 to AXChildren is a leaf; the same status anywhere else is still an unread branch.
+class _FailingLeafAX:
+    window = object()
+    leaf = object()
+
+    def __init__(self, role):
+        self.role = role
+
+    def attribute(self, element, attribute, site):
+        if attribute == "AXSheets":
+            return []
+        if attribute == "AXRole":
+            return self.role
+        if element is self.window:
+            return [self.leaf]
+        raise E._ModalReadError("AXChildren", -25200)
+
+    def elements(self, value, site):
+        return value
+
+    def text(self, value, site):
+        return value
+
+    def definitive_absence(self, status):
+        return status in {-25205, -25212}
+
+
+for leaf_role, want in (("AXCell", "clear"), ("AXGroup", "unreadable")):
+    leaf_ax = _FailingLeafAX(leaf_role)
+    try:
+        got = "clear" if E._first_ax_sheet(leaf_ax, leaf_ax.window) is None else "sheet"
+    except E._ModalReadError:
+        got = "unreadable"
+    failed += 0 if got == want else 1
+    print(f"{'ok  ' if got == want else 'FAIL'} an {leaf_role} failing AXChildren with -25200 -> {got}")
+
 # The production AX scan itself, with AppKit and the C bridge replaced: a tooltip in AXWindows
 # answers AXModal with -25205 (measured 2026-09-27, #862), and it made every snapshot cannot-tell.
 # The scan must leave a help tag out, keep a window whose role it cannot read, and still find a
@@ -992,6 +1028,35 @@ for apps, want, why in [
     ok = got == want
     failed += 0 if ok else 1
     print(f"{'ok  ' if ok else 'FAIL'} _live_logic_apps -> {got!r} {why}")
+
+
+# `fresh_tracks` answers only with rows its own refresh wrote.
+class _RefreshingDriver(E.Driver):
+    def __init__(self, receipts):
+        self._receipts = list(receipts)
+
+    def tool(self, name, command, params=None):
+        return self._receipts.pop(0)
+
+    def resource(self, uri):
+        return {"data": [{"name": "row"}]}
+
+
+_WROTE_TRACKS = {"refreshed": True, "changed_sections": ["transport", "tracks"]}
+_WROTE_OTHER = {"refreshed": True, "changed_sections": ["transport"]}
+_WROTE_NOTHING = {"refreshed": False, "changed_sections": []}
+for receipts, want, why in [
+    ([_WROTE_TRACKS], [{"name": "row"}], "a refresh that wrote tracks is answered"),
+    ([_WROTE_OTHER, _WROTE_TRACKS], [{"name": "row"}], "a refresh that missed tracks is repeated"),
+    ([_WROTE_OTHER, _WROTE_NOTHING, _WROTE_NOTHING], None, "rows no refresh wrote are not evidence"),
+]:
+    try:
+        got = _RefreshingDriver(receipts).fresh_tracks()[0]
+    except RuntimeError:
+        got = None
+    ok = got == want
+    failed += 0 if ok else 1
+    print(f"{'ok  ' if ok else 'FAIL'} fresh_tracks -> {got!r} {why}")
 
 E.blocking_modal = _headless_blocking_modal
 print(f"\n{'FAILED' if failed else 'all cases behaved'} ({failed} unexpected)")

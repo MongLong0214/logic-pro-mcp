@@ -292,6 +292,11 @@ func blockingLogicDialogResult(
         hint = "Refusing \(operation): an alert is covering Logic (role \(info.role), "
             + "\(info.buttonTitles.count) button(s)\(info.title.isEmpty ? "" : ", \"\(label)\""))"
             + " and no write was attempted. See next_step. This refusal actuated no dialog control."
+        if let progressText = info.progressText {
+            extras["logic_is_working_on"] = progressText
+            extras["next_step"] = info.whatToDo + " This server does not cancel it. Then send this call again."
+            hint = "Refusing \(operation): \(info.whatToDo) No write was attempted."
+        }
     }
     // #1602: name Logic's System Overload alert, from the census that decided this refusal and only
     // when that census saw a modal. Every write family refuses through this one function, so the

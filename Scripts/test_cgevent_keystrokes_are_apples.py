@@ -75,8 +75,8 @@ class TheThreeMutantsTheRuleNames(unittest.TestCase):
                             for f in failures), failures)
 
     def test_an_op_added_without_a_row_is_refused(self):
-        source = _mutated(self, '        "edit.select_all":',
-                          '        "edit.delete":                .key(51),\n        "edit.select_all":')
+        source = _mutated(self, '        "edit.bounce_in_place":',
+                          '        "edit.delete":                .key(51),\n        "edit.bounce_in_place":')
         failures = guard.check(source, guard.CANON)
         self.assertTrue(any(f.startswith("edit.delete posts a keystroke but names no Apple row")
                             for f in failures), failures)
@@ -99,8 +99,8 @@ class TheGuardCatchesWhatItNames(unittest.TestCase):
         self.assertTrue(any(f.startswith("edit.bounce_in_place:") for f in guard.check(source, guard.CANON)))
 
     def test_a_line_it_cannot_read_is_refused_rather_than_skipped(self):
-        source = _mutated(self, '"edit.cut":                   .cmd(7),',
-                          '"edit.cut":                   Shortcut(keyCode: 7, flags: .maskCommand),')
+        source = _mutated(self, '"edit.bounce_in_place":       .control(11),',
+                          '"edit.bounce_in_place":       Shortcut(keyCode: 11, flags: .maskControl),')
         failures = guard.check(source, guard.CANON)
         self.assertTrue(any("cannot read, refused" in f for f in failures), failures)
 

@@ -90,7 +90,7 @@ private func parseEnvelope(_ message: String) -> [String: Any]? {
     let transport = MockKeyCmdTransport()
     let channel = MIDIKeyCommandsChannel(transport: transport)
 
-    let result = await channel.execute(operation: "edit.undo", params: [:])
+    let result = await channel.execute(operation: "edit.bounce_in_place", params: [:])
     #expect(result.isSuccess)
     guard let env = parseEnvelope(result.message) else {
         Issue.record("MIDI key command response is not valid JSON")
@@ -99,14 +99,14 @@ private func parseEnvelope(_ message: String) -> [String: Any]? {
     #expect((env["success"] as? Bool)!)
     #expect(!((env["verified"] as? Bool)!))
     #expect(env["reason"] as? String == "readback_unavailable")
-    #expect(env["operation"] as? String == "edit.undo")
+    #expect(env["operation"] as? String == "edit.bounce_in_place")
     #expect(env["method"] as? String == "midi_key_command")
-    #expect(env["cc"] as? Int == 30)
+    #expect(env["cc"] as? Int == 37)
     #expect(env["channel"] as? Int == 16)
     // Legacy free-text preserved inside `raw` for diagnostics.
     let raw = env["raw"] as? String ?? ""
     #expect(raw.contains("Key command triggered"))
-    #expect(raw.contains("CC 30"))
+    #expect(raw.contains("CC 37"))
 }
 
 @Test func testMIDIKeyCommandSendFailureReturnsTerminalHCEnvelope() async throws {
@@ -114,7 +114,7 @@ private func parseEnvelope(_ message: String) -> [String: Any]? {
     await transport.setSendError(.sendFailed)
     let channel = MIDIKeyCommandsChannel(transport: transport)
 
-    let result = await channel.execute(operation: "edit.undo", params: [:])
+    let result = await channel.execute(operation: "edit.bounce_in_place", params: [:])
     #expect(!result.isSuccess)
     let env = try #require(parseEnvelope(result.message))
     let success = try #require(env["success"] as? Bool)
@@ -126,7 +126,7 @@ private func parseEnvelope(_ message: String) -> [String: Any]? {
     #expect(!success)
     #expect(env["state"] as? String == "C")
     #expect(env["error"] as? String == "ax_write_failed")
-    #expect(env["operation"] as? String == "edit.undo")
+    #expect(env["operation"] as? String == "edit.bounce_in_place")
     #expect(terminal)
     #expect(env["terminal_scope"] as? String == "mcp_request_only")
     #expect(!humanInterventionRequired)

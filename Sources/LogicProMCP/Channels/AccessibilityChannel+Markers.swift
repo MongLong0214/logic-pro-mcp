@@ -161,6 +161,7 @@ extension AccessibilityChannel {
                     return false
                 }
                 return try text(window, kAXDocumentAttribute as String) == document
+                    && !AXLogicProElements.isMarkerTextWindow(window, runtime: runtime)
             }
         }
         func failure(_ error: HonestContract.FailureError = .readbackUnavailable, hint: String) -> ChannelResult {
@@ -173,6 +174,7 @@ extension AccessibilityChannel {
             case .failure(let error):
                 extras["marker_read_failure_site"] = error.site.rawValue
                 extras["marker_read_status"] = error.status.diagnosticLabel
+                extras.merge(error.unreadRowExtras) { _, new in new }
                 return nil
             }
         }
@@ -532,6 +534,8 @@ extension AccessibilityChannel {
         }
     }
 
+    /// The menu item is pressed through AX: no activation, click or key. An item Logic reports as
+    /// disabled is refused.
     static func defaultOpenMarkerList(
         runtime: AXLogicProElements.Runtime = .production
     ) async -> ChannelResult {
@@ -567,11 +571,13 @@ extension AccessibilityChannel {
                 ]
             ))
         }
-        let menuResult = await pressMarkerMenuItem(.openList)
+        let menuResult = clickMenuItem(
+            AXLocalePolicy.openMarkerListMenuItem, in: AXLocalePolicy.navigateMenuBar, runtime: runtime)
         guard menuResult.isSuccess else {
             return .error(HonestContract.encodeStateC(
                 error: .elementNotFound,
-                hint: "Navigate > Open Marker List was not found or could not be pressed."
+                hint: "Navigate > Open Marker List was not found or could not be pressed.",
+                extras: ["menu_press_error": menuResult.message]
             ))
         }
         for _ in 0..<20 {
@@ -603,14 +609,26 @@ extension AccessibilityChannel {
         ))
     }
 
+    /// Presses Create Marker and says whether a marker was made. A name is a separate step
+    /// (`nav.rename_marker`). With `toBeNamed` whatever is known to stop that step is refused here,
+    /// before a marker is made.
     static func defaultCreateMarker(
-        params: [String: String],
+        toBeNamed: Bool = false,
         runtime: AXLogicProElements.Runtime = .production
     ) async -> ChannelResult {
+        // Before the press nothing can have been created; after it, every answer says whether a
+        // marker may exist, because a caller that repeats a create that worked gets a second marker.
+        let nothingCreated: [String: Any] = [
+            "operation": "nav.create_marker", "write_attempted": false, "marker_may_exist": false,
+        ]
         let openResult = await defaultOpenMarkerList(runtime: runtime)
-        guard openResult.isSuccess,
-              let listWindow = AXLogicProElements.findMarkerListWindow(runtime: runtime) else {
-            return openResult
+        guard openResult.isSuccess else { return openResult }
+        guard let listWindow = AXLogicProElements.settledMarkerListWindow(runtime: runtime) else {
+            return .error(HonestContract.encodeStateC(
+                error: .readbackUnavailable,
+                hint: "The open Marker List could not be bound to the project in front; no marker was created.",
+                extras: nothingCreated
+            ))
         }
 
         guard case .success(let before) = AXLogicProElements.enumerateMarkersFromListWindow(
@@ -619,61 +637,93 @@ extension AccessibilityChannel {
         ) else {
             return .error(HonestContract.encodeStateC(
                 error: .readbackUnavailable,
-                hint: "Marker List rows could not be read before creating a marker."
+                hint: "Marker List rows could not be read before creating a marker.",
+                extras: nothingCreated
             ))
+        }
+        if toBeNamed {
+            func refusal(_ error: HonestContract.FailureError, _ stage: String, _ hint: String,
+                         _ more: [String: Any] = [:]) -> ChannelResult {
+                .error(HonestContract.encodeStateC(
+                    error: error,
+                    hint: hint + " No marker was created. create_marker without a name still works.",
+                    extras: nothingCreated.merging(more) { _, new in new }
+                        .merging(["name_write_failure_stage": stage]) { _, new in new }
+                ))
+            }
+            if let obstacle = markerNamingObstacle(runtime: runtime) {
+                return refusal(.readbackUnavailable, obstacle.stage, obstacle.hint)
+            }
+            if let other = markerIndistinguishable(from: nil, in: before) {
+                return refusal(.ambiguousTargetName, "target_not_unique", notDistinguishable(other), [
+                    "indistinguishable_marker_index": other.id, "indistinguishable_marker_name": other.name,
+                ])
+            }
         }
         guard focusArrangeWindow(runtime: runtime) else {
             return .error(HonestContract.encodeStateC(
                 error: .elementNotFound,
-                hint: "The arrange window could not be focused before creating a marker."
+                hint: "The arrange window could not be focused before creating a marker.",
+                extras: nothingCreated
             ))
         }
         // Logic's Create Marker selects the new marker and clears the region selection. Read it
         // here, immediately before the press; it is written back below. See
         // AccessibilityChannel+RegionSelectionRestore.swift.
         let regionSelectionBefore = regionSelectionReading(runtime: runtime)
-        let menuResult = await pressMarkerMenuItem(.create)
-        guard menuResult.isSuccess else {
+        let press = pressMenuItem(
+            AXLocalePolicy.createMarkerMenuItem, in: AXLocalePolicy.navigateMenuBar, runtime: runtime)
+        if case .notPressed(let reason) = press {
             return .error(HonestContract.encodeStateC(
                 error: .elementNotFound,
-                hint: "Navigate > Create Marker was not found or could not be pressed."
+                hint: "Navigate > Create Marker was not found or could not be pressed. If Logic Pro is in the "
+                    + "background, bring it to the front, then call create_marker again.",
+                extras: nothingCreated.merging(["menu_press_error": reason]) { _, new in new }
             ))
         }
 
-        var after = before
-        for _ in 0..<20 {
+        // The list, not the answer to the press, says whether a marker was made: a press can work
+        // although AX reported it as refused. `lastRead` is nil when the last look did not read.
+        var lastRead: [MarkerState]?
+        let deadline = DispatchTime.now().uptimeNanoseconds + 1_000_000_000
+        repeat {
             usleep(50_000)
-            guard let currentWindow = AXLogicProElements.findMarkerListWindow(runtime: runtime) else {
-                continue
+            lastRead = nil
+            if let currentWindow = AXLogicProElements.findMarkerListWindow(runtime: runtime),
+               case .success(let current) = AXLogicProElements.enumerateMarkersFromListWindow(
+                   currentWindow, runtime: runtime.ax
+               ) {
+                lastRead = current
+                if current.count > before.count { break }
             }
-            guard case .success(let current) = AXLogicProElements.enumerateMarkersFromListWindow(
-                currentWindow,
-                runtime: runtime.ax
-            ) else { continue }
-            after = current
-            if after.count > before.count {
-                break
+        } while DispatchTime.now().uptimeNanoseconds < deadline
+        let created = (lastRead?.count ?? 0) > before.count
+
+        if case .refused(let status) = press, !created {
+            let extras: [String: Any] = [
+                "operation": "nav.create_marker", "menu_press_error": status, "write_attempted": true,
+                "marker_count_before_channel": before.count,
+                "marker_count_after_channel": lastRead.map { $0.count as Any } ?? NSNull(),
+            ]
+            guard lastRead != nil else {
+                return .success(HonestContract.encodeStateB(
+                    reason: .readbackUnavailable,
+                    extras: extras.merging([
+                        "marker_may_exist": true, "safe_to_retry": false,
+                        "hint": "Logic reported the press on Navigate > Create Marker as refused, and the Marker "
+                            + "List could not be read afterwards, so a marker may have been created. Read "
+                            + "logic://markers before creating another.",
+                    ]) { _, new in new }
+                ))
             }
+            return .error(HonestContract.encodeStateC(
+                error: .axWriteFailed,
+                hint: "Logic refused the press on Navigate > Create Marker and the Marker List is unchanged; no "
+                    + "marker was created.",
+                extras: extras.merging(["marker_may_exist": false]) { _, new in new }
+            ))
         }
 
-        let requestedName = params["name"]
-        var nameApplied: Bool? = nil
-        var nameWriteAttempted: Bool? = nil
-        if let requestedName, !requestedName.isEmpty,
-           let currentWindow = AXLogicProElements.findMarkerListWindow(runtime: runtime) {
-            let write = await renameSelectedMarker(
-                requestedName,
-                in: currentWindow,
-                runtime: runtime
-            )
-            nameWriteAttempted = write.writeAttempted
-            if !write.writeAttempted {
-                nameApplied = false
-            }
-        }
-
-        // After the name: the name write acts on the selected marker, so the region selection is
-        // put back only once nothing here needs the new marker selected.
         let regionSelection = restoreRegionSelection(
             before: regionSelectionBefore,
             read: { regionSelectionReading(runtime: runtime) },
@@ -683,28 +733,25 @@ extension AccessibilityChannel {
             settle: { usleep(350_000) }
         )
 
-        var extras: [String: Any] = [
+        let extras: [String: Any] = [
             "operation": "nav.create_marker",
             "method": "accessibility_menu",
             "menu_path": "Navigate > Create Marker",
             "sent": true,
             "marker_count_before_channel": before.count,
-            "marker_count_after_channel": after.count,
+            "marker_count_after_channel": lastRead.map { $0.count as Any } ?? NSNull(),
+            "marker_may_exist": true,
             "region_selection": regionSelection.rawValue,
         ]
-        if let requestedName, !requestedName.isEmpty {
-            extras["requested_name"] = requestedName
-            if let nameApplied {
-                extras["name_applied"] = nameApplied
-            }
-            if let nameWriteAttempted {
-                extras["name_write_attempted"] = nameWriteAttempted
-            }
-        }
         return .success(HonestContract.encodeStateB(
             reason: .readbackUnavailable,
             extras: extras
         ))
+    }
+
+    private static func notDistinguishable(_ other: MarkerState) -> String {
+        "The marker cannot be told from marker \(other.id), '\(other.name)': Logic's marker text window does not say "
+            + "which marker it shows, and both can hold the same text."
     }
 
     static func defaultRenameMarker(
@@ -785,28 +832,68 @@ extension AccessibilityChannel {
             }
             return .success(HonestContract.encodeStateA(extras: extras))
         }
-        guard selectMarkerRow(index, in: window, runtime: runtime.ax) else {
-            return .error(HonestContract.encodeStateC(
-                error: .axWriteFailed,
-                hint: "Marker index \(index) could not be selected",
-                extras: ["write_attempted": false]
-            ))
-        }
-        let write = await renameSelectedMarker(name, in: window, runtime: runtime)
         var extras: [String: Any] = [
             "operation": "nav.rename_marker",
             "index": index,
             "previous_name": target.name,
             "requested_name": name,
-            "write_attempted": write.writeAttempted,
         ]
-        guard write.writeAttempted else {
+        guard stablePosition != nil else {
             return .error(HonestContract.encodeStateC(
-                error: write.failureError ?? .axWriteFailed,
-                hint: "The selected marker name write could not be attempted",
+                error: .ambiguousTargetName,
+                hint: "Marker \(index) shares its position with another marker, or its position could not be read, "
+                    + "so Logic's text editor cannot be tied to it. Nothing was written.",
+                extras: extras.merging([
+                    "target_position": target.position, "write_attempted": false,
+                    "name_write_failure_stage": "position_not_unique",
+                ]) { _, new in new }
+            ))
+        }
+        if let other = markerIndistinguishable(from: index, in: before) {
+            return .error(HonestContract.encodeStateC(
+                error: .ambiguousTargetName,
+                hint: notDistinguishable(other) + " Nothing was written.",
+                extras: extras.merging([
+                    "target_position": target.position, "write_attempted": false,
+                    "name_write_failure_stage": "target_not_unique",
+                    "indistinguishable_marker_index": other.id, "indistinguishable_marker_name": other.name,
+                ]) { _, new in new }
+            ))
+        }
+        if let obstacle = markerNamingObstacle(runtime: runtime) {
+            return .error(HonestContract.encodeStateC(
+                error: .readbackUnavailable, hint: obstacle.hint + " Nothing was written.",
+                extras: extras.merging([
+                    "target_position": target.position, "write_attempted": false,
+                    "name_write_failure_stage": obstacle.stage,
+                ]) { _, new in new }
+            ))
+        }
+        let written = writeMarkerName(name, toMarker: index, of: before, runtime: runtime)
+        let failedStage = written.failedStage
+        extras.merge(written.extras) { _, new in new }
+        if let stage = failedStage, stage != markerNameOutcomeUnknown {
+            let unproved = stage == "target_unproved"
+            extras["name_write_failure_stage"] = stage
+            extras["target_position"] = target.position
+            extras["write_attempted"] = false
+            return .error(HonestContract.encodeStateC(
+                error: unproved ? .readbackUnavailable : .axWriteFailed,
+                hint: unproved
+                    ? "Logic opens the marker text window on the marker under the playhead, and the playhead is "
+                        + "not at rest inside this one. Nothing was written."
+                    : "The marker name could not be written (\(stage)). Nothing was written.",
                 extras: extras
             ))
         }
+        extras["write_attempted"] = true
+        if let failedStage {
+            extras["name_write_failure_stage"] = failedStage
+            extras["safe_to_retry"] = false
+            extras["hint"] = "Logic answered the write with an error and its text could not be read afterwards, so the "
+                + "name may have been written. Read logic://markers before renaming again."
+        }
+        usleep(200_000)
 
         guard let stablePosition,
               let currentBinding = AXLogicProElements.markerListBinding(runtime: runtime),
@@ -835,131 +922,41 @@ extension AccessibilityChannel {
         }
         let observed = matches[0]
         extras["observed_name"] = observed.name
-        guard observed.name == name else {
+        let changed = markerChanges(from: before.filter { $0.id != index }, to: after.filter { $0.id != observed.id })
+        if !changed.isEmpty { extras["changed_markers"] = changed }
+        guard observed.name == name, changed.isEmpty else {
+            extras["safe_to_retry"] = false
+            extras["hint"] = changed.isEmpty
+                ? "The list does not show the requested name. Read logic://markers before renaming again."
+                : "Other markers changed as well; changed_markers holds what they were called before."
             return .success(HonestContract.encodeStateB(
                 reason: .readbackMismatch,
                 extras: extras
             ))
         }
+        // The list has the name, so an unread outcome of the write is known after all.
+        for key in ["name_write_failure_stage", "safe_to_retry", "hint"] { extras[key] = nil }
         return .success(HonestContract.encodeStateA(extras: extras))
     }
 
-    private static func selectMarkerRow(
-        _ index: Int,
-        in window: AXUIElement,
-        runtime: AXHelpers.Runtime
-    ) -> Bool {
-        guard let table = AXHelpers.findAllDescendants(
-            of: window,
-            role: kAXTableRole,
-            maxDepth: 8,
-            runtime: runtime
-        ).first else { return false }
-        let rows: [AXUIElement] = AXHelpers.getAttribute(
-            table,
-            "AXRows",
-            runtime: runtime
-        ) ?? AXHelpers.getChildren(table, runtime: runtime).filter {
-            AXHelpers.getRole($0, runtime: runtime) == (kAXRowRole as String)
+    /// The markers of `before` that are not in `after` as they were, compared in list order.
+    ///
+    /// Only the position identifies a marker: an automatic name is the word and the row's number, so
+    /// it changes whenever a marker is made or deleted before it. That is no change of the marker.
+    static func markerChanges(from before: [MarkerState], to after: [MarkerState]) -> [[String: Any]] {
+        func automaticStem(_ marker: MarkerState) -> Substring? {
+            let number = String(marker.id + 1)
+            return marker.name.hasSuffix(number) ? marker.name.dropLast(number.count) : nil
         }
-        guard rows.indices.contains(index) else { return false }
-        let row = rows[index]
-        if AXHelpers.setAttribute(
-            table,
-            kAXSelectedRowsAttribute,
-            [row] as CFArray,
-            runtime: runtime
-        ) {
-            return true
+        guard before.count == after.count else {
+            return [["marker_count_before": before.count, "marker_count_after": after.count]]
         }
-        return AXHelpers.setAttribute(
-            row,
-            kAXSelectedAttribute,
-            kCFBooleanTrue,
-            runtime: runtime
-        )
-    }
-
-    enum MarkerMenuAction {
-        case openList
-        case create
-    }
-
-    /// Kept internal so the #519 menu-locale regression tests can assert the exact generated
-    /// AppleScript (label coverage, canonical-first ordering, the Escape-on-error path) without
-    /// invoking Logic Pro. Pure text generation — no execution.
-    static func markerMenuActuationScript(_ action: MarkerMenuAction) -> String {
-        let target = LogicProTarget.appleScriptTarget()
-        let itemLabelSet: AXLocalePolicy.LabelSet
-        switch action {
-        case .openList:
-            itemLabelSet = AXLocalePolicy.openMarkerListMenuItem
-        case .create:
-            itemLabelSet = AXLocalePolicy.createMarkerMenuItem
+        return zip(before, after).compactMap { old, new in
+            if old.position == new.position,
+               old.name == new.name || automaticStem(old).map({ $0 == automaticStem(new) }) == true { return nil }
+            return ["position_before": old.position, "name_before": old.name,
+                    "position_after": new.position, "name_after": new.name]
         }
-        let focusBlock: String
-        switch action {
-        case .create:
-            // The arrange window's title suffix is localized, so it is resolved from the same
-            // LabelSet the rest of this file uses. It was an English/Korean literal pair, which
-            // made this script fail outright on a Japanese Logic and surface as a missing menu item.
-            let arrangeResolution = AppleScriptMenuResolution.windowWithTitleSuffix(
-                AXLocalePolicy.arrangeWindowTitleSuffix,
-                variableName: "targetWindow",
-                notFoundError: "ARRANGE_WINDOW_NOT_FOUND"
-            )
-            focusBlock = """
-                \(arrangeResolution)
-                set value of attribute "AXMain" of targetWindow to true
-                perform action "AXRaise" of targetWindow
-                delay 0.1
-            """
-        case .openList:
-            focusBlock = ""
-        }
-        // #519: resolve the Navigate bar/item names from AXLocalePolicy's LabelSets instead of
-        // hard-coding one EN/KO literal each — see AppleScriptMenuResolution for why.
-        let barResolution = AppleScriptMenuResolution.menuBarItem(
-            AXLocalePolicy.navigateMenuBar,
-            variableName: "barName",
-            notFoundError: "NAVIGATE_MENU_BAR_NOT_FOUND"
-        )
-        let itemResolution = AppleScriptMenuResolution.menuItem(
-            itemLabelSet,
-            under: "menu bar item barName of menu bar 1",
-            variableName: "itemName",
-            notFoundError: "NAVIGATE_MENU_ITEM_NOT_FOUND"
-        )
-        return """
-        \(target.activateByBundleID)
-        tell application "System Events"
-            tell \(target.systemEventsProcessTarget)
-                set frontmost to true
-        \(focusBlock)
-                \(barResolution)
-                click menu bar item barName of menu bar 1
-                delay 0.1
-                -- #346: once the menu is open, ANY failure (item missing on a
-                -- wrong locale, or disabled) must Escape it before erroring so
-                -- the Navigate menu is never left open (wedging Logic).
-                try
-                    \(itemResolution)
-                    set targetItem to menu item itemName of menu 1 of menu bar item barName of menu bar 1
-                    if enabled of targetItem is false then error "menu item disabled"
-                    click targetItem
-                on error errMsg
-                    key code 53
-                    delay 0.1
-                    error errMsg
-                end try
-            end tell
-        end tell
-        return "clicked"
-        """
-    }
-
-    private static func pressMarkerMenuItem(_ action: MarkerMenuAction) async -> ChannelResult {
-        await AppleScriptChannel.executeAppleScript(markerMenuActuationScript(action))
     }
 
     private static func focusArrangeWindow(runtime: AXLogicProElements.Runtime) -> Bool {

@@ -25,7 +25,7 @@ struct ProjectDispatcher: OperationTraceDispatching {
 
     static let tool = commandTool(
         name: "logic_project",
-        description: "Project lifecycle + read-only project state in Logic Pro. Commands: new, open, save, save_as, close, bounce, is_running, launch, quit, get_regions, export_plan, export_run, export_resume, audit, cleanup_plan, inspect_session, plan_session_repair, apply_session_repair, cleanup_apply, organize_plan, offline_read, offline_edit. Params: offline_read -> { path: absolute .logicx } reads a closed project file without Logic: in-use mixer channels by label (fader_db, pan -64..63, mute, solo), the constant tempo, the tempo map, markers (name, tick), and MIDI regions with their notes, slot and placements (container, entry_tick, length or null when open-ended, track_object); with midi_region (a unique region name) and midi_destination (a new absolute .mid path) it instead writes that region's notes as a format-0 SMF, PPQ 960, tick 0 at the region start, and succeeds only when the file reads back note for note; offline_edit -> { source: absolute .logicx saved by the current Logic, destination?: new absolute .logicx the tool creates (the default way), owned?: true (edit source in place after a backup beside it; only for a project an earlier offline_edit created as its destination), edits: [{ field: fader_db|pan|mute|solo, channel: mixer label such as \"Inst 1\", value } | { field: tempo, value: bpm } (a project with one constant tempo) | { field: transpose|velocity, region: unique MIDI region name, value } | { field: marker_tick, marker: unique marker name or \"#N\" (Nth in time order), value: tick (bar 1 = 38400, 960 per quarter; it must stay between its neighbours) } | { field: marker_name, marker, value: new name (printable ASCII, no braces or backslashes) } | { field: marker_delete, marker } | { field: track_name, channel, value } | { field: track_color, channel, value: palette index 0-255 } | { field: output, channel, value: a Bus N, Output N-M or Aux N label } | { field: input, channel, value: an Input N or Input N-M label, a Bus N on an aux, or none } | { field: send_level, channel, slot: 1-3, value: dB or \"-inf\" } | { field: send_destination, channel, slot: 1-3, value: bus number, which must feed an aux } | { field: send_add, channel, value: bus number, level_db?, mode?, bypass? } | { field: send_remove, channel, slot } | { field: send_mode, channel, slot, value: post pan, post fader or pre fader } | { field: track_sort, channel, before | after: channel label } | { field: plugin_insert, channel, slot?, value: plug-in name, donor_project?, donor_channel?, donor_slot? or donor_cst?: absolute .cst Logic saved at the project's version } | { field: plugin_replace, channel, slot, value, donor_*? } | { field: plugin_remove, channel, slot } | { field: track_create, value: audio or instrument, after: channel label, name } | { field: track_duplicate, channel, name? } | { field: track_stack, value: stack name, members: [channel labels] } | { field: instrument, channel, value: instrument name, donor_*? }], confirmed: true } edits bytes Logic itself saved in place and adds only blocks copied from ones Logic wrote (never synthesized), and refuses while Logic has any document open, for a file format other than the current Logic's, or when the installed Logic is not Logic 13 (version_gate names the file's Logic: format 2513 is 12.3.1, 2514 is 13.0). mode?: edit (default) | save_as { source, destination } copies a closed project | new { source: the template, an absolute .logicx Logic saved or a name in ~/Music/Audio Music Apps/Project Templates, destination } makes a project from a template | session_repair { source, destination, repair_plan: the object plan_session_repair returned } applies the plan's name, bus input, bus send and output steps to a copy, refusing the whole plan when its digest does not match, it has open questions, or any step (Mixer visibility, sort, aux creation, a non-live block) cannot be written offline; each mode is proven by the same two round trips. It reports State A only after two round trips in which Logic opens the edited project, the live tempo read matches (when tempo was edited), Logic saves and closes it, and the saved file reads back every edited value; otherwise State C readback_mismatch, with an owned project atomically restored from its backup once the document is proven closed, or State C document_left_open with no restore when Logic still holds it; open -> { path: String }; save_as -> { path: String }; close -> { saving?: \"yes\"|\"no\" }; bounce -> { output_dir: absolute existing folder, filename: String, file_type: wav|aiff|caf, bit_depth: 16|24|32f, sample_rate: 44100|48000|88200|96000|176400|192000, range?: project|cycle (default project), overwrite?: refuse|replace|unique (default refuse; refuse answers State C artifact_exists before any dialog; unique names \"<filename> 2\"), timeout_seconds?: 5-270 (default 240) } writes PCM through the Bounce dialog and returns the absolute path with file_type, bit_depth, sample_rate, channel_count, frame_count and duration_seconds read from the written file header (State A only when they match the request, else State B); a timeout answers State C bounce_timed_out, reports whether the dialog cancel was observed, and removes only files this request created; launch/quit -> {}; get_regions -> {} (returns { regions: [{ name, trackIndex, startBar, endBar, kind, rawHelp }], complete, scope, reason, returned_count }; Logic AX currently reports scope=visible_arrange_area and complete=false); export_plan -> { projects: [absolute .logicx], output_root: String, artifacts?: [bounce|stem|preview|variant], collision_policy?: fail_if_exists|skip_existing } dry-run only. Stem is narrower than the generic projects shape: it refuses unless exactly one currently scanned project has a fresh complete region inventory proving its populated tracks, and output_root is an existing directory; the Export panel must also expose that folder in its browser at execution. Stem filenames and output format are late-bound and unpromised. fail_if_exists examines only top-level non-directory entries with suffix wav|wave|aif|aiff|aifc|m4a|mp3, and it refuses if enumeration fails; skip_existing is refused for stem. export_run -> { ...same as export_plan, confirmed: Bool } GUARDED execution (re-plans, opens, verifies project identity by readback, drives the stem Export panel or bounces as appropriate, analyzes before/after-observed eligible stem outputs without guessing filename-to-track associations, records logic_pro_mcp_export_run.v1 with HC State A/B/C; never overwrites under fail_if_exists); export_resume -> { ...same as export_run } idempotent resume for known-path artifacts; it refuses stem runs because Logic assigns filenames only after export; audit -> read-only project/session audit JSON; cleanup_plan -> read-only serializable cleanup plan JSON; inspect_session -> { scope?: \"whole_project\"|\"selection\", domains?: [tracks|strips|associations|hierarchy|routing|color], allow_ui_navigation?: Bool, project_ref?: String, snapshot_id?: String } read-only logic_pro_mcp_session_population.v1 JSON from a request-owned fresh read of the currently exposed Arrange rail and Mixer, with optional owned Mixer reveal and nested stack exposure/restoration: every requested domain carries coverage complete|partial|unavailable|unstable plus reasons, tracks/strips rows come with witnesses, and unread data is reported as unread rather than absent. A fresh report has an opaque snapshot_id. snapshot_retention reports whether its observed project bundle path permits retention; an unbound project remains readable but retained=false (project_identity_unobserved) and its ID cannot be looked up. Bound reports are retained for 60 seconds, with at most 8 reports of at most 2 MiB each in this process-local cache. snapshot_id alone returns the original report bytes and original capture interval, not a fresh observation; expired, evicted, cross-session or changed-project handles fail stale_snapshot without regenerating. Lookup cannot combine project_ref or override scope/domains/navigation. Failed requested reads never borrow older cached rows. Missing windows yield unavailable without AX acquisition, text editing prevents unsafe AXHelp reads, and unstable live observations cannot serve as current repair baselines. Global hidden/stacked/virtualized population remains incomplete. allow_ui_navigation=true permits project/window-bound Mixer reveal through the existing View menu and temporary exposure through held stack disclosures. When associations are requested and no presentation exposure was needed, held exclusive selection and verified restoration of the original selection/focus can produce partial association pairs with current issued track and Mixer references; names and ordinals never establish a pair. These actions require retained physical-target, project/window, focus and operation ownership, with conditional reverse restoration and no global keys or activation. Acquired membership does not infer parent/depth; native restoration and complete population remain unqualified. UI effects and restoration/conflicts are reported separately; cache-only callers cannot navigate. Hidden/stacked/virtualized traversal remains incomplete; plan_session_repair -> { snapshot_id: String, policy: finite session intent object, names?: [{ target: declared handle, name: String }] } creates a read-only retained canonical draft; { plan_id: String, digest?: String } retrieves original bytes. Unknown intent is refused, unavailable exact-target and preservation adapters block tasks, and planning writes nothing. Plans expire with their baseline and are not write authority; apply_session_repair -> { plan_id: String, digest: String, confirmed: true, idempotency_key: String } with ADR-004 opt-in revalidates the exact retained canonical plan, digest, project and captured target/footprint authority before scheduling supported work through the existing Saga executor. The canonical preview describes executable tasks, unchanged goals and unsupported scope; it is not current write authority. Known-invalid complete plans refuse before writes; later lost custody or failed final verification stops dependent work and uses only actual owned inverses, reporting residuals. Already-satisfied goals require fresh independent observation and do not manufacture setter effects or inverse permission. saga_status and saga_cancel use the same idempotency key and session journal. Duplicate keys replay a retained historical outcome without a new read or write; detailed-outcome eviction does not permit reexecution, and restart does not recover old plans. Caller-supplied steps, serialized observations and approval claims never supply native authority. Native qualification and complete scenario coverage remain separately scoped; cleanup_apply -> { step_id: String, confirmed: Bool, names?: [String] (exact names aligned to the step's target track indices) | \"newA,newB\" (legacy CSV) | new_name?: String (single target) } executes ONE supported mutating cleanup-plan step (currently rename_* only) through the existing track.rename path so it inherits AX readback + Honest Contract State A/B/C. Fails closed (State C) when confirmed!=true, the step is unknown/unsupported/non-mutating, the audit shows stale/occluded inventory or a track readback gap, or rename names are missing/mismatched. Deletion steps are unsupported by construction and are always refused; organize_plan -> { snapshot_id: String (from inspect_session with allow_ui_navigation: true and the tracks, strips and associations domains; any other inspection is refused), overrides?: [{ target_ref: trk_..., group?: vocals|drums|bass|guitars|keys|orchestral|synths|fx|other, name?: String }] } dry run only, writes nothing: a track's type comes only from the Type and Number Label of its associated Mixer strip, and a track without one is excluded as track_type_unverified; classifies each eligible track by track type, then name keywords in ten languages, then overrides (each row records its signal; default names stay unclassified and the unclassified ratio is reported), and returns rename, color and move steps with their target_ref. Master/Output, Aux, Bus and stack headers are preserved. Renames are executable through logic_tracks rename with that target_ref; color and move steps are marked executable:false because no verified write exists for them. A stale or unknown snapshot is refused; others -> {}.",
+        description: "Project lifecycle + read-only project state in Logic Pro. Commands: new, open, save, save_as, close, bounce, is_running, launch, quit, get_regions, export_plan, export_run, export_resume, audit, cleanup_plan, inspect_session, plan_session_repair, apply_session_repair, cleanup_apply, organize_plan, offline_read, offline_edit. Params: offline_read -> { path: absolute .logicx } reads a closed project file without Logic: in-use mixer channels by label (fader_db, pan -64..63, mute, solo), the constant tempo, the tempo map, markers (name, tick), and MIDI regions with their notes, slot and placements (container, entry_tick, length or null when open-ended, track_object); with midi_region (a unique region name) and midi_destination (a new absolute .mid path) it instead writes that region's notes as a format-0 SMF, PPQ 960, tick 0 at the region start, and succeeds only when the file reads back note for note; offline_edit -> { source: absolute .logicx saved by the current Logic, destination?: new absolute .logicx the tool creates (the default way), owned?: true (edit source in place after a backup beside it; only for a project an earlier offline_edit created as its destination), edits: [{ field: fader_db|pan|mute|solo, channel: mixer label such as \"Inst 1\", value } | { field: tempo, value: bpm } (a project with one constant tempo) | { field: transpose|velocity, region: unique MIDI region name, value } | { field: marker_tick, marker: unique marker name or \"#N\" (Nth in time order), value: tick (bar 1 = 38400, 960 per quarter; it must stay between its neighbours) } | { field: marker_name, marker, value: new name (printable ASCII, no braces or backslashes) } | { field: marker_delete, marker } | { field: track_name, channel, value } | { field: track_color, channel, value: palette index 0-255 } | { field: output, channel, value: a Bus N, Output N-M or Aux N label } | { field: input, channel, value: an Input N or Input N-M label, a Bus N on an aux, or none } | { field: send_level, channel, slot: 1-3, value: dB or \"-inf\" } | { field: send_destination, channel, slot: 1-3, value: bus number, which must feed an aux } | { field: send_add, channel, value: bus number, level_db?, mode?, bypass? } | { field: send_remove, channel, slot } | { field: send_mode, channel, slot, value: post pan, post fader or pre fader } | { field: track_sort, channel, before | after: channel label } | { field: plugin_insert, channel, slot?, value: plug-in name, donor_project?, donor_channel?, donor_slot? or donor_cst?: absolute .cst Logic saved at the project's version } | { field: plugin_replace, channel, slot, value, donor_*? } | { field: plugin_remove, channel, slot } | { field: track_create, value: audio or instrument, after: channel label, name } | { field: track_duplicate, channel, name? } | { field: track_stack, value: stack name, members: [channel labels] } | { field: instrument, channel, value: instrument name, donor_*? }], confirmed: true } edits bytes Logic itself saved in place and adds only blocks copied from ones Logic wrote (never synthesized), and refuses while Logic has any document open, for a file format other than the current Logic's, or when the installed Logic is not Logic 13 (version_gate names the file's Logic: format 2513 is 12.3.1, 2514 is 13.0). mode?: edit (default) | save_as { source, destination } copies a closed project | new { source: the template, an absolute .logicx Logic saved or a name in ~/Music/Audio Music Apps/Project Templates, destination } makes a project from a template | session_repair { source, destination, repair_plan: the object plan_session_repair returned } applies the plan's name, bus input, bus send and output steps to a copy, refusing the whole plan when its digest does not match, it has open questions, or any step (Mixer visibility, sort, aux creation, a non-live block) cannot be written offline; each mode is proven by the same two round trips. It reports State A only after two round trips in which Logic opens the edited project, the live tempo read matches (when tempo was edited), Logic saves and closes it, and the saved file reads back every edited value; otherwise State C readback_mismatch, with an owned project atomically restored from its backup once the document is proven closed, or State C document_left_open with no restore when Logic still holds it; open -> { path: String }; save_as -> { path: String }; save -> { path?: absolute .logicx, project_ref?: prj_... } saves the project meant, once, also when another one is in front: the named one, else the one this session last opened or read; one that is not open, or an unreadable list of open projects, is refused with nothing sent and open_projects in the answer; State A when the file is newer and Logic shows no unsaved changes; close -> { path?, project_ref?, saving?: \"yes\"|\"no\" } closes that project once under the same rule and is State A when it is no longer open; with unsaved changes it is refused unless saving is given; a new project never saved under a name is refused by save, close and quit unless saving is no, because Logic deletes its file on closing: use save_as first; quit -> { saving?: \"yes\"|\"no\" } is refused while any open project has unsaved changes unless saving is given, which then applies to all of them; for all three, State B means the outcome is unknown and nothing is sent again; bounce -> { output_dir: absolute existing folder, filename: String, file_type: wav|aiff|caf, bit_depth: 16|24|32f, sample_rate: 44100|48000|88200|96000|176400|192000, range?: project|cycle (default project), overwrite?: refuse|replace|unique (default refuse; refuse answers State C artifact_exists before any dialog; unique names \"<filename> 2\"), timeout_seconds?: 5-270 (default 240) } writes PCM through the Bounce dialog and returns the absolute path with file_type, bit_depth, sample_rate, channel_count, frame_count and duration_seconds read from the written file header (State A only when they match the request, else State B); a timeout answers State C bounce_timed_out, reports whether the dialog cancel was observed, and removes only files this request created; launch -> {}; get_regions -> {} (returns { regions: [{ name, trackIndex, startBar, endBar, kind, rawHelp }], complete, scope, reason, returned_count }; Logic AX currently reports scope=visible_arrange_area and complete=false); export_plan -> { projects: [absolute .logicx], output_root: String, artifacts?: [bounce|stem|preview|variant], collision_policy?: fail_if_exists|skip_existing } dry-run only. Stem is narrower than the generic projects shape: it refuses unless exactly one currently scanned project has a fresh complete region inventory proving its populated tracks, and output_root is an existing directory; the Export panel must also expose that folder in its browser at execution. Stem filenames and output format are late-bound and unpromised. fail_if_exists examines only top-level non-directory entries with suffix wav|wave|aif|aiff|aifc|m4a|mp3, and it refuses if enumeration fails; skip_existing is refused for stem. export_run -> { ...same as export_plan, confirmed: Bool } GUARDED execution (re-plans, opens, verifies project identity by readback, drives the stem Export panel or bounces as appropriate, analyzes before/after-observed eligible stem outputs without guessing filename-to-track associations, records logic_pro_mcp_export_run.v1 with HC State A/B/C; never overwrites under fail_if_exists); export_resume -> { ...same as export_run } idempotent resume for known-path artifacts; it refuses stem runs because Logic assigns filenames only after export; audit -> read-only project/session audit JSON; cleanup_plan -> read-only serializable cleanup plan JSON; inspect_session -> { scope?: \"whole_project\"|\"selection\", domains?: [tracks|strips|associations|hierarchy|routing|color], allow_ui_navigation?: Bool, project_ref?: String, snapshot_id?: String } read-only logic_pro_mcp_session_population.v1 JSON from a request-owned fresh read of the currently exposed Arrange rail and Mixer, with optional owned Mixer reveal and nested stack exposure/restoration: every requested domain carries coverage complete|partial|unavailable|unstable plus reasons, tracks/strips rows come with witnesses, and unread data is reported as unread rather than absent. A fresh report has an opaque snapshot_id. snapshot_retention reports whether its observed project bundle path permits retention; an unbound project remains readable but retained=false (project_identity_unobserved) and its ID cannot be looked up. Bound reports are retained for 60 seconds, with at most 8 reports of at most 2 MiB each in this process-local cache. snapshot_id alone returns the original report bytes and original capture interval, not a fresh observation; expired, evicted, cross-session or changed-project handles fail stale_snapshot without regenerating. Lookup cannot combine project_ref or override scope/domains/navigation. Failed requested reads never borrow older cached rows. Missing windows yield unavailable without AX acquisition, text editing prevents unsafe AXHelp reads, and unstable live observations cannot serve as current repair baselines. Global hidden/stacked/virtualized population remains incomplete. allow_ui_navigation=true permits project/window-bound Mixer reveal through the existing View menu and temporary exposure through held stack disclosures. When associations are requested and no presentation exposure was needed, held exclusive selection and verified restoration of the original selection/focus can produce partial association pairs with current issued track and Mixer references; names and ordinals never establish a pair. These actions require retained physical-target, project/window, focus and operation ownership, with conditional reverse restoration and no global keys or activation. Acquired membership does not infer parent/depth; native restoration and complete population remain unqualified. UI effects and restoration/conflicts are reported separately; cache-only callers cannot navigate. Hidden/stacked/virtualized traversal remains incomplete; plan_session_repair -> { snapshot_id: String, policy: finite session intent object, names?: [{ target: declared handle, name: String }] } creates a read-only retained canonical draft; { plan_id: String, digest?: String } retrieves original bytes. Unknown intent is refused, unavailable exact-target and preservation adapters block tasks, and planning writes nothing. Plans expire with their baseline and are not write authority; apply_session_repair -> { plan_id: String, digest: String, confirmed: true, idempotency_key: String } with ADR-004 opt-in revalidates the exact retained canonical plan, digest, project and captured target/footprint authority before scheduling supported work through the existing Saga executor. The canonical preview describes executable tasks, unchanged goals and unsupported scope; it is not current write authority. Known-invalid complete plans refuse before writes; later lost custody or failed final verification stops dependent work and uses only actual owned inverses, reporting residuals. Already-satisfied goals require fresh independent observation and do not manufacture setter effects or inverse permission. saga_status and saga_cancel use the same idempotency key and session journal. Duplicate keys replay a retained historical outcome without a new read or write; detailed-outcome eviction does not permit reexecution, and restart does not recover old plans. Caller-supplied steps, serialized observations and approval claims never supply native authority. Native qualification and complete scenario coverage remain separately scoped; cleanup_apply -> { step_id: String, confirmed: Bool, names?: [String] (exact names aligned to the step's target track indices) | \"newA,newB\" (legacy CSV) | new_name?: String (single target) } executes ONE supported mutating cleanup-plan step (currently rename_* only) through the existing track.rename path so it inherits AX readback + Honest Contract State A/B/C. Fails closed (State C) when confirmed!=true, the step is unknown/unsupported/non-mutating, the audit shows stale/occluded inventory or a track readback gap, or rename names are missing/mismatched. Deletion steps are unsupported by construction and are always refused; organize_plan -> { snapshot_id: String (from inspect_session with allow_ui_navigation: true and the tracks, strips and associations domains; any other inspection is refused), overrides?: [{ target_ref: trk_..., group?: vocals|drums|bass|guitars|keys|orchestral|synths|fx|other, name?: String }] } dry run only, writes nothing: a track's type comes only from the Type and Number Label of its associated Mixer strip, and a track without one is excluded as track_type_unverified; classifies each eligible track by track type, then name keywords in ten languages, then overrides (each row records its signal; default names stay unclassified and the unclassified ratio is reported), and returns rename, color and move steps with their target_ref. Master/Output, Aux, Bus and stack headers are preserved. Renames are executable through logic_tracks rename with that target_ref; color and move steps are marked executable:false because no verified write exists for them. A stale or unknown snapshot is refused; others -> {}.",
         commandDescription: "Project command to execute"
     )
 
@@ -209,7 +209,8 @@ struct ProjectDispatcher: OperationTraceDispatching {
             // Lifecycle cache invalidation: a guarded run opens projects, so the
             // cache may now reflect the LAST opened project. Clear it on any run
             // that actually opened something, matching open/close semantics.
-            if run.projects.contains(where: { $0.opened }) {
+            if let opened = run.projects.last(where: { $0.opened }) {
+                await cache.setSessionProject(opened.projectPath)
                 await invalidateProjectState(cache: cache, targetRegistry: targetRegistry)
             }
             do {
@@ -253,6 +254,7 @@ struct ProjectDispatcher: OperationTraceDispatching {
             // mutation-free on actor state — safe to call on every success
             // even if the poller would have caught up eventually.
             await invalidateOnSuccess(command: command, result: result, cache: cache, targetRegistry: targetRegistry)
+            if result.isSuccess { await cache.setSessionProject(envelopeString(result, "document_path")) }
             return await finalizeTrace(toolTextResult(result), traceID: traceID)
 
         case "open":
@@ -295,11 +297,17 @@ struct ProjectDispatcher: OperationTraceDispatching {
                     params: ["path": path]
                 )
             }
+            if result.isSuccess { await cache.setSessionProject(path) }
             // v3.1.2 (P0-3) — same cache stale-after-lifecycle bug as `new`.
             await invalidateOnSuccess(command: command, result: result, cache: cache, targetRegistry: targetRegistry)
             return await finalizeTrace(toolTextResult(result), traceID: traceID)
 
         case "save":
+            let project: [String: String]
+            switch await meantProject(command, params, cache: cache, targetRegistry: targetRegistry) {
+            case .failure(let refusal): return refusal.result
+            case .success(let named): project = named
+            }
             let traceID = await startTraceIfEnabled(command: command)
             let gate = DialogGate(dialogPresent)
             if gate.blocked() {
@@ -310,12 +318,8 @@ struct ProjectDispatcher: OperationTraceDispatching {
                 )
             }
             audit(command, phase: .executed)
-            // #110: save is an export/bounce prerequisite. The read-back
-            // verification lives in the AppleScript channel (the reliable
-            // writer, now tried first) so it stays DI-testable like save_as;
-            // the dispatcher just routes + surfaces the channel's HC verdict.
             let result = await withWriteBoundaryArmed(traceID) {
-                await router.route(operation: "project.save")
+                await router.route(operation: "project.save", params: project)
             }
             return await finalizeTrace(toolTextResult(result), traceID: traceID)
 
@@ -359,21 +363,19 @@ struct ProjectDispatcher: OperationTraceDispatching {
                     params: ["path": path]
                 )
             }
+            if result.isSuccess { await cache.setSessionProject(envelopeString(result, "observed") ?? path) }
             if FeatureFlags.adr002TargetRef {
                 await invalidateOnSuccess(command: command, result: result, cache: cache, targetRegistry: targetRegistry)
             }
             return await finalizeTrace(toolTextResult(result), traceID: traceID)
 
         case "close":
-            let savingRaw = stringParam(params, "saving", default: "yes")
-            let saving = ["yes", "no"].contains(savingRaw) ? savingRaw : "yes"
-            if savingRaw != saving {
-                audit(command, phase: .rejected, reason: "invalid saving value")
-                return toolInvalidParamsResult(
-                    "close 'saving' must be one of: yes, no; interactive save prompts are unsupported (got: \(savingRaw))",
-                    extras: ["operation": "project.close"]
-                )
+            var channelParams: [String: String]
+            switch await meantProject(command, params, cache: cache, targetRegistry: targetRegistry) {
+            case .failure(let refusal): return refusal.result
+            case .success(let named): channelParams = named
             }
+            if let refusal = addSaving(command, params, to: &channelParams) { return refusal }
             let traceID = await startTraceIfEnabled(command: command)
             let confirmation = destructiveConfirmation(for: command)
             if let error = confirmation.error {
@@ -392,11 +394,9 @@ struct ProjectDispatcher: OperationTraceDispatching {
                 )
             }
             audit(command, phase: .executed)
+            let closeParams = channelParams
             let result = await withWriteBoundaryArmed(traceID) {
-                await router.route(
-                    operation: "project.close",
-                    params: ["saving": saving]
-                )
+                await router.route(operation: "project.close", params: closeParams)
             }
             // v3.1.2 (P0-3) — closing the project leaves the cache stuffed
             // with the just-closed tracks/regions/markers. Clear so resource
@@ -547,6 +547,7 @@ struct ProjectDispatcher: OperationTraceDispatching {
             }
             var report = SessionPopulationObservation.build(request: request, capture: capture)
             let bound = StateCache.sessionReportHasBoundPath(capture.project.filePath)
+            if bound { await cache.setSessionProject(capture.project.filePath) }
             report.snapshotRetention = .init(retained: bound,
                 reason: bound ? nil : "project_identity_unobserved")
             do {
@@ -880,19 +881,14 @@ struct ProjectDispatcher: OperationTraceDispatching {
                 )
             }
             audit(command, phase: .executed)
-            let result = await runLifecycleScript(
-                script: LogicProTarget.appleScriptTarget().activateByBundleID,
-                successMessage: "Logic Pro launched",
-                expectedRunning: true,
-                actionLabel: "launch",
-                execute: executeLifecycleScript,
-                isLogicProRunning: isLogicProRunning,
-                sleep: sleep,
-                traceID: traceID
-            )
+            let result = await runLaunchScript(
+                execute: executeLifecycleScript, isLogicProRunning: isLogicProRunning, sleep: sleep, traceID: traceID)
             return await finalizeTrace(result, traceID: traceID)
 
         case "quit":
+            var channelParams: [String: String] = [:]
+            if let refusal = addSaving(command, params, to: &channelParams) { return refusal }
+            let quitParams = channelParams
             let traceID = await startTraceIfEnabled(command: command)
             let confirmation = destructiveConfirmation(for: command)
             if let error = confirmation.error {
@@ -918,17 +914,11 @@ struct ProjectDispatcher: OperationTraceDispatching {
                 )
             }
             audit(command, phase: .executed)
-            let result = await runLifecycleScript(
-                script: LogicProTarget.appleScriptTarget().quitByBundleID,
-                successMessage: "Logic Pro quit",
-                expectedRunning: false,
-                actionLabel: "quit",
-                execute: executeLifecycleScript,
-                isLogicProRunning: isLogicProRunning,
-                sleep: sleep,
-                traceID: traceID
-            )
-            return await finalizeTrace(result, traceID: traceID)
+            let result = await withWriteBoundaryArmed(traceID) {
+                await router.route(operation: "project.quit", params: quitParams)
+            }
+            await invalidateOnSuccess(command: command, result: result, cache: cache, targetRegistry: targetRegistry)
+            return await finalizeTrace(toolTextResult(result), traceID: traceID)
 
         default:
             return Self.unhandledCommandResult(command, label: "project")
@@ -1455,6 +1445,57 @@ struct ProjectDispatcher: OperationTraceDispatching {
     /// `dirtySections` (currently `new` / `open` / `save_as` / `close` declare
     /// the full section set) — a call site cannot invalidate unless the
     /// registry entry declares impact, so no dispatcher-local list can drift.
+    private struct Refusal: Error { let result: CallTool.Result }
+
+    /// The project `save` or `close` means: the one named by `path` or `project_ref`, else the one this
+    /// session last opened or read. Empty when there is none; the channel then refuses and names the front one.
+    private static func meantProject(
+        _ command: String, _ params: [String: Value], cache: StateCache, targetRegistry: TargetRegistry?
+    ) async -> Result<[String: String], Refusal> {
+        func refused(_ hint: String) -> Result<[String: String], Refusal> {
+            audit(command, phase: .rejected, reason: "invalid project")
+            return .failure(Refusal(result: toolInvalidParamsResult(hint, extras: ["operation": "project.\(command)"])))
+        }
+        var path: String?
+        if params["path"] != nil {
+            let named = stringParam(params, "path")
+            guard AppleScriptSafety.isValidProjectPath(named, requireExisting: false) else {
+                return refused("\(command) 'path' must be an absolute .logicx project path")
+            }
+            path = named
+        }
+        // `handle` has already refused a stale reference.
+        if let reference = params["project_ref"]?.stringValue?.trimmingCharacters(in: .whitespacesAndNewlines) {
+            guard let referenced = await targetRegistry?.resolve(TargetReference(rawValue: reference))?.descriptor.projectFilePath,
+                  path.map({ AppleScriptChannel.projectPathsMatch($0, referenced) }) ?? true else {
+                return refused("\(command) 'path' and 'project_ref' name different projects")
+            }
+            path = referenced
+        }
+        if path == nil { path = await cache.sessionProject }
+        return .success(path.map { ["path": $0] } ?? [:])
+    }
+
+    /// Copies an explicit `saving` of yes or no; without one, unsaved changes are refused by the channel.
+    private static func addSaving(
+        _ command: String, _ params: [String: Value], to channelParams: inout [String: String]
+    ) -> CallTool.Result? {
+        guard params["saving"] != nil else { return nil }
+        let saving = stringParam(params, "saving")
+        guard ["yes", "no"].contains(saving) else {
+            audit(command, phase: .rejected, reason: "invalid saving value")
+            return toolInvalidParamsResult(
+                "\(command) 'saving' must be one of: yes, no; interactive save prompts are unsupported (got: \(saving))",
+                extras: ["operation": "project.\(command)"])
+        }
+        channelParams["saving"] = saving
+        return nil
+    }
+
+    private static func envelopeString(_ result: ChannelResult, _ key: String) -> String? {
+        ((try? JSONSerialization.jsonObject(with: Data(result.message.utf8))) as? [String: Any])?[key] as? String
+    }
+
     private static func invalidateOnSuccess(
         command: String,
         result: ChannelResult,
@@ -1625,63 +1666,43 @@ struct ProjectDispatcher: OperationTraceDispatching {
         }
     }
 
-    private static func runLifecycleScript(
-        script: String,
-        successMessage: String,
-        expectedRunning: Bool,
-        actionLabel: String,
+    private static func runLaunchScript(
         execute: (String) async -> LifecycleExecution,
         isLogicProRunning: () -> Bool,
         sleep: (UInt64) async -> Void,
         traceID: TraceID?
     ) async -> CallTool.Result {
-        // #389: no router involved — the AppleScript launch/quit IS the external
-        // effect, and it is about to run unconditionally, so the immediate emit
-        // is an honest observation of the genuine first write.
-        guard await recordWriteBoundary(
-            traceID,
-            deadlineStage: "project_\(actionLabel)"
-        ) else {
+        // #389: no router involved — the launch script IS the external effect, and it is about to
+        // run unconditionally, so the immediate emit is an honest observation of the first write.
+        guard await recordWriteBoundary(traceID, deadlineStage: "project_launch") else {
             return toolStateCResult(
                 .cancelled,
-                hint: "The request deadline won before the Logic Pro \(actionLabel) effect began.",
-                extras: [
-                    "operation": "project.\(actionLabel)",
-                    "write_attempted": false,
-                ]
+                hint: "The request deadline won before the Logic Pro launch effect began.",
+                extras: ["operation": "project.launch", "write_attempted": false]
             )
         }
-        let execution = await execute(script)
+        let execution = await execute(LogicProTarget.appleScriptTarget().activateByBundleID)
         if let executionError = execution.executionError {
-            return toolTextResult("Failed to \(actionLabel) Logic Pro: \(executionError)", isError: true)
+            return toolTextResult("Failed to launch Logic Pro: \(executionError)", isError: true)
         }
-        let launchTimedOut = expectedRunning && execution.timedOut
-        if execution.timedOut && !launchTimedOut {
-            return toolTextResult(
-                "Failed to \(actionLabel) Logic Pro: timed out after \(Int(ServerConfig.appleScriptTimeout))s",
-                isError: true
-            )
-        }
-        if !launchTimedOut && execution.terminationStatus != 0 {
+        if !execution.timedOut && execution.terminationStatus != 0 {
             let message = execution.stderrOutput.isEmpty
                 ? "osascript exited with status \(execution.terminationStatus)"
                 : execution.stderrOutput
-            return toolTextResult("Failed to \(actionLabel) Logic Pro: \(message)", isError: true)
+            return toolTextResult("Failed to launch Logic Pro: \(message)", isError: true)
         }
-
-        let statePolls = Int(max(1, ServerConfig.appleScriptTimeout * 10))
-        for _ in 0..<statePolls {
-            if isLogicProRunning() == expectedRunning {
-                return toolTextResult(launchTimedOut
-                    ? "Logic Pro is running after launch; AppleScript activation timed out after \(Int(ServerConfig.appleScriptTimeout))s"
-                    : successMessage)
+        let timeout = "timed out after \(Int(ServerConfig.appleScriptTimeout))s"
+        for _ in 0..<Int(max(1, ServerConfig.appleScriptTimeout * 10)) {
+            if isLogicProRunning() {
+                return toolTextResult(execution.timedOut
+                    ? "Logic Pro is running after launch; AppleScript activation \(timeout)"
+                    : "Logic Pro launched")
             }
             await sleep(100_000_000)
         }
-
         return toolTextResult(
-            launchTimedOut
-                ? "Failed to \(actionLabel) Logic Pro: timed out after \(Int(ServerConfig.appleScriptTimeout))s"
+            execution.timedOut
+                ? "Failed to launch Logic Pro: \(timeout)"
                 : "Lifecycle command completed but Logic Pro did not reach expected running state",
             isError: true
         )

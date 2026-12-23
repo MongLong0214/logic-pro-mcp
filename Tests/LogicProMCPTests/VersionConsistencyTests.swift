@@ -380,7 +380,7 @@ private func workflowStep(_ workflow: String, named name: String) -> String? {
     #expect(api.contains("exposes 10 tools, 19 static resources, and 12 resource templates"))
     #expect(api.contains("| `toggle_cycle` | — | text | Accessibility → MIDIKeyCommands → MCU → CGEvent |"))
     #expect(api.contains("| `toggle_autopunch` | — | State A/B/C contract envelope | Accessibility |"))
-    #expect(api.contains("| `set_tempo` | `{ tempo: number }` (5–999, matches Logic's actual accepted range) | text | Accessibility |"))
+    #expect(api.contains("| `set_tempo` | `{ tempo: number }` (5–990, Logic's own range; rounded to 0.001) | text | Accessibility |"))
     #expect(api.contains("`set_automation`"))
     // #1077: the MCU write now reads Logic's modal set after the press, and the page says what the
     // reply reports about it; the old one-line "no readback echo" contract went with that change.
@@ -473,13 +473,13 @@ private func workflowStep(_ workflow: String, named name: String) -> String? {
 // The verified-apply-back contract must stay stated in the shipped docs so it
 // cannot silently drift (the CI enforcement guardian flagged as missing).
 
-@Test func testScripterSetParamDocumentedAsLegacyStateB() throws {
-    // AC1 / R12: Scripter set_plugin_param is legacy unverified State B and must
-    // NOT be presented as the verified apply-back solution.
+@Test func testSetPluginParamDocumentedAsRefused() throws {
+    // AC1 / R12: set_plugin_param refuses and must NOT be presented as the verified
+    // apply-back solution.
     let api = try readRepoFile("docs/API.md")
     #expect(
-        api.contains("legacy unverified State B"),
-        "API.md must mark Scripter set_plugin_param as legacy unverified State B (R12/AC1)"
+        api.contains("`logic_mixer.set_plugin_param` always refuses"),
+        "API.md must say that set_plugin_param refuses (R12/AC1)"
     )
     #expect(
         api.contains("logic_plugins.set_param_verified"),

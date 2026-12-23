@@ -501,7 +501,7 @@ func invalidMultiSlotGeometryIsNotAnAddressableOrder(_ caseName: String) {
         rollback: { _, _, _, _ in
             Issue.record("nothing was written, so nothing is rolled back")
             return AccessibilityChannel.RollbackResult(
-                attempted: false, succeeded: false, retries: 0, lastClickResult: "missing")
+                undo: .refused("test"), succeeded: false, leftOnStrip: nil)
         }
     )
     let obj = decode(result.message)

@@ -160,16 +160,21 @@ extension AccessibilityChannel {
         return focusMatches()
     }
 
-    /// Runs a synchronous operation that moves the key view (a typed entry into a control-bar
-    /// field) and puts it back. The response says whether the re-read agrees.
+    /// Runs a synchronous operation that moves the key view (the Tempo List takes it) and puts it back.
+    /// The response says whether the re-read agrees. A region or the track content does not take the focus
+    /// from elsewhere, the Tracks area around it does (Logic 13.0): then that gets it, and the response says so.
     static func withFocusRestored(
         runtime: AXLogicProElements.Runtime,
         _ operation: () -> ChannelResult
     ) -> ChannelResult {
         guard let origin = markerListOrigin(runtime: runtime, listWasOpen: true) else { return operation() }
         let result = operation()
-        let restored = restoreFocus(origin, runtime: runtime)
-        return annotate(result, with: ["focus_restored": restored])
+        if restoreFocus(origin, runtime: runtime) { return annotate(result, with: ["focus_restored": true]) }
+        var facts: [String: Any] = ["focus_restored": false]
+        if let before = origin.focusedElement, isInTracksArea(before, runtime), focusTracksArea(runtime) != nil {
+            facts["focus_returned_to"] = "tracks_area"
+        }
+        return annotate(result, with: facts)
     }
 
     static func restoreMarkerListOrigin(

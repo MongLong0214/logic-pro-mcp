@@ -5,7 +5,7 @@ import Foundation
 /// Reads the MAIN WINDOW's sheet (native AX; `dialogPresent` scans only
 /// top-level windows and MISSES a main-window sheet) into `ModalSignals`,
 /// classifies + decides via the pure core, and performs the sanctioned recovery
-/// (click "Create" / confirm delete / Escape a stray menu). Unknown sheets fail
+/// (click "Create" / confirm delete / cancel a stray menu). Unknown sheets fail
 /// closed — never blindly dismissed.
 extension AccessibilityChannel {
 
@@ -1951,7 +1951,7 @@ extension AccessibilityChannel {
                 witnessSummary: summary
             )
         case .escapeMenu:
-            let actionAccepted = await sendEscapeKey(runtime: runtime)
+            let actionAccepted = cancelMenu(of: strayMenuTarget, runtime: runtime)
             var summary = await pollBoundStrayMenuWitness(
                 strayMenuTarget,
                 runtime: runtime,
@@ -1963,19 +1963,14 @@ extension AccessibilityChannel {
             )
             summary = summary.withBlockerSetClear(completeBlockerSetIsClear)
             Log.info(
-                "modal_menu_confirmation escape_accepted=\(actionAccepted) "
+                "modal_menu_confirmation menu_cancelled=\(actionAccepted) "
                     + "bound_menu_gone=\(summary.observedGone) blocker_set_clear=\(completeBlockerSetIsClear)",
                 subsystem: .ax
             )
             return ModalActionPerformResult(
-                // Escape has the same timing gap as a direct press: a menu may
-                // close for another reason before its bound target is polled.
+                // A menu may close for another reason before its bound target is polled, so the
+                // witness reports what it saw and nothing is claimed as performed.
                 performed: false,
-                // `sendEscapeKey` is monolithic — there is no press to accept
-                // independently of the script running, unlike an AX element
-                // press. A failed AppleScript (for example, denied System
-                // Events automation) never sent the key at all, so that is not
-                // an attempt that happened; only a successful call is.
                 actionAttempted: actionAccepted,
                 refusal: nil,
                 actionFailure: nil,
@@ -2149,18 +2144,14 @@ extension AccessibilityChannel {
         }
     }
 
-    /// Send Escape (key code 53) to close a stray open menu.
-    private static func sendEscapeKey(runtime: AXLogicProElements.Runtime) async -> Bool {
-        let target = LogicProTarget.appleScriptTarget()
-        let script = """
-        tell application "System Events"
-            tell \(target.systemEventsProcessTarget)
-                key code 53
-            end tell
-        end tell
-        return "escaped"
-        """
-        return await runtime.executeAppleScript(script).isSuccess
+    /// Closes the open menu of this menu-bar item by AXCancel on the menu itself; true when there was one to
+    /// cancel. Not Escape: a key goes to whatever holds the keyboard, and with a system question open that is
+    /// the question. Measured on Logic 13.0: AXCancel closed the Edit menu, and the item read unselected.
+    private static func cancelMenu(of item: AXUIElement?, runtime: AXLogicProElements.Runtime) -> Bool {
+        guard let item, let menu = AXHelpers.getChildren(item, runtime: runtime.ax)
+            .first(where: { AXHelpers.getRole($0, runtime: runtime.ax) == kAXMenuRole as String }) else { return false }
+        _ = AXHelpers.performAction(menu, kAXCancelAction as String, runtime: runtime.ax)
+        return true
     }
 
     // MARK: - Owned New Track sheet cleanup (#883)
@@ -2348,7 +2339,7 @@ extension AccessibilityChannel {
         case .clickCreate: return "click_create"
         case .confirmDelete: return "confirm_delete"
         case .acknowledgeAlert: return "acknowledge_alert"
-        case .escapeMenu: return "escape_menu"
+        case .escapeMenu: return "cancel_menu"
         case .failClosed: return "fail_closed"
         }
     }

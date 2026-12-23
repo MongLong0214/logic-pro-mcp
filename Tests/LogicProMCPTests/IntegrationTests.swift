@@ -141,7 +141,7 @@ import Foundation
     await router.register(keyCmd)
     await router.register(cgEvent)
 
-    let result = await router.route(operation: "edit.undo")
+    let result = await router.route(operation: "edit.bounce_in_place")
     #expect(result.isSuccess)
 
     let cgOps = await cgEvent.executedOps
@@ -223,7 +223,7 @@ import Foundation
     #expect(await mcu.executedOps.map(\.0) == ["mixer.set_volume"])
 
     // Edit (KeyCmd) should work
-    let editResult = await router.route(operation: "edit.undo")
+    let editResult = await router.route(operation: "edit.bounce_in_place")
     #expect(editResult.isSuccess)
 }
 
@@ -234,7 +234,7 @@ import Foundation
     await router.register(as_)
     await router.register(keyCmd)
 
-    // project.save should fallback to KeyCmd
-    let result = await router.route(operation: "project.save")
+    // A command with a key-command route still has it.
+    let result = await router.route(operation: "edit.bounce_in_place")
     #expect(result.isSuccess)
 }

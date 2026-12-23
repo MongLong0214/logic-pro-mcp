@@ -138,8 +138,7 @@ extension AccessibilityChannel {
             "human_dependent_transitions": 0,
         ]
 
-        // The strip, by the same ordinal convention `insert_plugin` uses, refusing when a Mixer
-        // child would not report a role: a dropped child shifts every later ordinal.
+        // The strip: the referenced one, or the one that carries the track's name.
         let lookup: AXLogicProElements.MixerAreaLookup = physical.map { .found($0.mixer) }
             ?? AXLogicProElements.mixerAreaLookup(runtime: runtime)
         guard let mixer = lookup.mixer else {
@@ -172,12 +171,15 @@ extension AccessibilityChannel {
             extras["mixer_strip_index"] = index
             strip = physical.strip
         } else {
-            guard index < strips.count else {
-                return refusal(.elementNotFound,
-                    "track index out of range for the visible Mixer; nothing was pressed.",
-                    terminalPreconditionFields)
+            var unproved = ""
+            guard let target = AXPluginTrackBinding.requestedStrip(
+                track: requestedIndex, mixer: mixer, runtime: runtime, onRefusal: { unproved = $0 }) else {
+                return refusal(.elementNotFound, AXPluginTrackBinding.unprovedStripHint + ".",
+                    terminalPreconditionFields.merging(["strip_unproved_reason": unproved]) { _, new in new })
             }
-            strip = strips[index]
+            index = target.index
+            extras["mixer_strip_index"] = index
+            strip = target.strip
         }
 
         // The current output, read by R1's reader. Unreadable is not absent, and a label this
@@ -519,13 +521,12 @@ extension AccessibilityChannel {
                                             cleaner: acquiredPopupCleaner(), permittingCleanup: popupSourceStillCurrent)
         extras.merge(closed) { _, new in new }
 
-        // The committed output, by R1's reader, from the strip at the SAME ordinal, found again on
+        // The committed output, by R1's reader, from the same strip, found again on
         // every poll the way the before-read found it. Logic replaces a strip's elements when its
         // output changes (measured ko, 2026-09-28: the held slot and its strip answer -25202 from
         // about 0.6 s after the press, while a fresh lookup reads the new output), so the element
-        // read before the press cannot be read after it. The ordinal names the same strip only
-        // while every Mixer child reads and the strip count has not moved; when it moved, nothing
-        // is read from it. The request and the menu entry are never the evidence.
+        // read before the press cannot be read after it. Nothing is
+        // read while a Mixer child does not read or after the strip count has moved. The request and the menu entry are never the evidence.
         var afterLabel: String?
         var after: OutputAssignment?
         var countAfter: Int?
@@ -547,8 +548,8 @@ extension AccessibilityChannel {
                         afterLabel = AXLogicProElements.outputSlotDestination(in: physical.strip, runtime: runtime.ax)
                         if physical.currentIndex(runtime: runtime) != index { afterLabel = nil }
                     }
-                } else {
-                    afterLabel = AXLogicProElements.outputSlotDestination(in: enumeration.strips[index], runtime: runtime.ax)
+                } else if let current = AXPluginTrackBinding.requestedStrip(track: requestedIndex, mixer: mixer, runtime: runtime) {
+                    afterLabel = AXLogicProElements.outputSlotDestination(in: current.strip, runtime: runtime.ax)
                 }
             }
             after = afterLabel.flatMap(OutputAssignment.observed(slotLabel:))
@@ -639,7 +640,10 @@ extension AccessibilityChannel {
         return (label, source.index, source.pair.source, source, observed.effects)
     }
 
-    struct OriginalHeaderSourceRenewal: Sendable {
+    /// Immutable, and a class only for its size: as a value it is about 950 bytes and most routing
+    /// proofs carry one, which made one debug frame of `getCheckedRoutingDestination` 381 KB of the
+    /// 544 KB stack its thread has.
+    final class OriginalHeaderSourceRenewal: Sendable {
         let pair: HeldSelectionAssociation.Pair
         let index: Int
         let original: AXMixerStripBinding.Binding
@@ -647,7 +651,18 @@ extension AccessibilityChannel {
         let observation: HeldSelectionAssociation
         /// The actual partial header/strip pairs observed by this owned read.
         /// Empty in older/manual witnesses; never inferred from labels or rows.
-        var observedPairs: [HeldSelectionAssociation.Pair] = []
+        let observedPairs: [HeldSelectionAssociation.Pair]
+
+        init(pair: HeldSelectionAssociation.Pair, index: Int, original: AXMixerStripBinding.Binding,
+             originalTrack: AXTrackBinding.Binding, observation: HeldSelectionAssociation,
+             observedPairs: [HeldSelectionAssociation.Pair] = []) {
+            self.pair = pair
+            self.index = index
+            self.original = original
+            self.originalTrack = originalTrack
+            self.observation = observation
+            self.observedPairs = observedPairs
+        }
 
         func focusedOriginalHeaderBaseline(runtime: AXLogicProElements.Runtime)
             -> HeldSelectionAssociation.OriginalHeaderFocusBaseline? {
@@ -656,7 +671,7 @@ extension AccessibilityChannel {
         }
 
         func sourceForOriginalHeader(_ prior: HeldSelectionAssociation.Pair,
-            runtime: AXLogicProElements.Runtime) -> Self? {
+            runtime: AXLogicProElements.Runtime) -> OriginalHeaderSourceRenewal? {
             guard permits(runtime: runtime), observation.effects.restoration == "restored",
                   prior.track.currentIndex(in: observation) != nil, CFEqual(prior.strip.window, original.window),
                   CFEqual(prior.strip.mixer, pair.strip.mixer),

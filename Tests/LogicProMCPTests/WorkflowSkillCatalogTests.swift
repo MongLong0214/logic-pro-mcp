@@ -405,6 +405,7 @@ struct WorkflowSkillCatalogTests {
         #expect(try! stepFields(guardedInsert, "read_gain_catalog") == ["entry", "validation"])
         #expect(try! stepFields(guardedInsert, "read_mixer_slots") == ["strips", "data_source"])
         #expect(try! stepFields(guardedInsert, "read_strip_after_insert") == ["strip"])
+        #expect(guardedInsert.prerequisites.contains { $0.contains("`track` is the index in logic://tracks") })
 
         let exportPlan = try! workflow("logic.workflow.export.batch_plan")
         #expect(try! stepFields(exportPlan, "plan_exports") == ["schema", "projects", "baseline_verification", "required_confirmations"])

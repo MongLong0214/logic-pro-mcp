@@ -54,7 +54,7 @@ private let operationsBySelector: [SelectorID: [OperationID]] = [
     .mixerStripVolumeFader: [.mixerSetVolume],
     .mixerStripSendSlot: [],
     .pluginWindowTitle: [.pluginsGetInventory, .pluginsInsertVerified],
-    .pluginParameterControl: [.pluginsGetParamVerified, .pluginsSetParamVerified, .pluginsSetEQBandVerified, .mixerSetPluginParam],
+    .pluginParameterControl: [.pluginsGetParamVerified, .pluginsSetParamVerified, .pluginsSetEQBandVerified],
     .projectSaveFilenameField: [.projectSaveAs],
 ]
 

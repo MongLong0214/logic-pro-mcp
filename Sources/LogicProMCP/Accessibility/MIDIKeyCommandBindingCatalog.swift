@@ -229,14 +229,6 @@ struct MIDIKeyCommandBindingCatalog {
 
     private static let queries: [Query] = [
         Query(operation: "transport.toggle_cycle", cc: 72, names: cycleNames),
-        Query(operation: "edit.undo", cc: 30, names: AXLocaleValues.midiCommandUndo),
-        Query(operation: "edit.redo", cc: 31, names: AXLocaleValues.midiCommandRedo),
-        Query(operation: "edit.cut", cc: 32, names: AXLocaleValues.midiCommandCut),
-        Query(operation: "edit.copy", cc: 33, names: AXLocaleValues.midiCommandCopy),
-        Query(operation: "edit.paste", cc: 34, names: AXLocaleValues.midiCommandPaste),
-        Query(operation: "edit.select_all", cc: 35, names: AXLocaleValues.midiCommandSelectAll),
-        Query(operation: "edit.split", cc: 95, names: AXLocaleValues.midiCommandSplit),
-        Query(operation: "edit.join", cc: 43, names: AXLocaleValues.midiCommandJoin),
         Query(operation: "edit.bounce_in_place", cc: 37, names: AXLocaleValues.midiCommandBounceInPlace),
     ]
 

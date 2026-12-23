@@ -28,6 +28,25 @@ enum OSCArgument: Equatable, Sendable {
 struct OSCMessage: Equatable, Sendable {
     let address: String
     let arguments: [OSCArgument]
+
+    /// What this message says about the surface's state. Logic 13 fills a slot that holds nothing
+    /// with a placeholder: "--" for an insert, plug-in or send name and "-" for a parameter name
+    /// (captured from the LogicTouch surface, #1906). Those become "", the empty value every reader
+    /// already knows. Any other address keeps its text: a track may really be named "--".
+    var stateArguments: [OSCArgument] {
+        guard case .string(let text)? = arguments.first, let placeholder = Self.emptyPlaceholder(address),
+              text.trimmingCharacters(in: .whitespaces) == placeholder else { return arguments }
+        return [.string("")] + arguments.dropFirst()
+    }
+
+    private static func emptyPlaceholder(_ address: String) -> String? {
+        guard let last = address.split(separator: "/").last.map(String.init) else { return nil }
+        switch last.trimmingCharacters(in: .decimalDigits) {
+        case "insertname", "pluginname", "sendname": return "--"
+        case "parname": return "-"
+        default: return nil
+        }
+    }
 }
 
 enum OSCCodecError: Error, Equatable {
@@ -143,12 +162,12 @@ private extension Data {
 }
 
 /// Reads the number out of a value Logic renders on the surface ("250", "1.20k", "-3.0 dB",
-/// "2.500sec", "-∞"). kHz becomes Hz and seconds become milliseconds so a reading compares
+/// "2.500sec", "-∞", and "-oo dB" for a silent send). kHz becomes Hz and seconds become milliseconds so a reading compares
 /// directly with a request in the base unit. Returns nil when there is no number.
 enum OSCDisplayValue {
     static func number(_ text: String) -> Double? {
         let trimmed = text.trimmingCharacters(in: .whitespaces)
-        if trimmed.hasPrefix("-∞") || trimmed.hasPrefix("-inf") { return -.infinity }
+        if ["-∞", "-inf", "-oo"].contains(where: trimmed.hasPrefix) { return -.infinity }
         guard let range = trimmed.range(of: #"[-+]?\d+(?:[.,]\d+)?"#, options: .regularExpression),
               let value = Double(trimmed[range].replacingOccurrences(of: ",", with: ".")) else {
             return nil

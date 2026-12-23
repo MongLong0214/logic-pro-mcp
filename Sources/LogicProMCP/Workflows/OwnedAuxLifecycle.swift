@@ -1292,7 +1292,6 @@ enum OwnedAuxLifecycle {
                                                                   menuActuators: .production,
                                                                   frontDocumentPath: AccessibilityChannel.liveFrontDocumentPath,
                                                                   activateLogicPro: { ProcessUtils.Runtime.production.activateLogicPro() },
-                                                                  runTempoFallback: { AccessibilityChannel.runTempoFallbackScript(tempo: $0) },
                                                                   runCycleRangeFallback: AccessibilityChannel.runCycleRangeFallbackScript))
                         .readFreshSessionPopulation(request: .init(scope: .selection,
                             domains: [.tracks, .strips, .associations], allowUINavigation: true),

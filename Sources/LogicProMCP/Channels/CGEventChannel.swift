@@ -152,9 +152,11 @@ actor CGEventChannel: Channel {
                 guard let down = LayoutKeyResolver.unicodeEvent(source: source, keyDown: true, units: units),
                       let up = LayoutKeyResolver.unicodeEvent(source: source, keyDown: false, units: units)
                 else { return false }
-                down.postToPid(pid)
-                up.postToPid(pid)
-                return true
+                return InputGuard.production.postingKey {
+                    down.postToPid(pid)
+                    up.postToPid(pid)
+                    return true
+                }
             }
         )
     }
@@ -375,14 +377,6 @@ actor CGEventChannel: Channel {
         "transport.goto_position":    .key(44),         // Go to Position: Slash
 
         // Editing
-        "edit.undo":                  .cmd(6),          // Undo: Command-Z
-        "edit.redo":                  .cmdShift(6),     // Redo: Shift-Command-Z
-        "edit.cut":                   .cmd(7),          // Cut: Command-X
-        "edit.copy":                  .cmd(8),          // Copy: Command-C
-        "edit.paste":                 .cmd(9),          // Paste: Command-V
-        "edit.select_all":            .cmd(0),          // Select All: Command-A
-        "edit.split":                 .cmd(17),         // Split Regions/Events at Playhead Position: Command-T
-        "edit.join":                  .cmd(38),         // Join Regions/Notes: Command-J
         // edit.quantize posts nothing: its `value` names a grid, and Apple's Q (Quantize Selected
         // Regions/Cells/Events) applies whatever quantize value Logic holds, which no key can set.
         // Measured 2026-10-03: Q changed the region's quantize parameter on one press in German
@@ -396,14 +390,10 @@ actor CGEventChannel: Channel {
         "view.toggle_score_editor":   .key(45),         // Show/Hide Score Editor: N
 
         // Project
-        "project.save":               .cmd(1),          // Save: Command-S
-        "project.close":              .cmdOption(13),   // Close Project: Option-Command-W
 
         // Tracks
         "track.create_audio":         .cmdOption(0),    // New Audio Track: Option-Command-A
         "track.create_instrument":    .cmdOption(1),    // New Software Instrument Track: Option-Command-S
-        "track.duplicate":            .cmd(2),          // New Track with Duplicate Settings: Command-D
-        "track.delete":               .cmd(51),         // Delete Track: Command-Delete
 
         // Navigation
         "nav.zoom_to_fit":            .key(6),          // Toggle Zoom to Fit Selection or All Contents: Z
@@ -711,9 +701,10 @@ actor CGEventChannel: Channel {
             event.flags = spec.flags
             events.append(event)
         }
-        for event in events {
-            event.postToPid(pid)
-        }
+        guard InputGuard.production.postingKey({
+            for event in events { event.postToPid(pid) }
+            return true
+        }) else { return false }
 
         Log.debug("Posted key \(keyCode) flags \(flags.rawValue) to PID \(pid)", subsystem: "cgEvent")
         return true

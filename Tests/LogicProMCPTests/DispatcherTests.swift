@@ -92,7 +92,8 @@ private func parseDispatcherObject(_ raw: String) -> [String: Any]? {
         command: "select",
         params: ["name": .string("vocal")],
         router: router,
-        cache: cache
+        cache: cache,
+        liveTrackNames: sharedLiveTrackNames([0: "Bass"])
     )
     expectStateC(missingTrack, error: "element_not_found", operation: "track.select")
 
@@ -363,8 +364,11 @@ private actor SequencedMarkersChannel: Channel {
             guard !markerSnapshots.isEmpty else {
                 return .error("missing marker snapshot")
             }
-            let next = markerSnapshots.removeFirst()
+            // The last list stays: a named create reads it again after the name.
+            let next = markerSnapshots.count > 1 ? markerSnapshots.removeFirst() : markerSnapshots[0]
             return .success(encodeDispatcherJSON(next))
+        case "nav.rename_marker":
+            return .success(HonestContract.encodeStateA(extras: ["write_attempted": true]))
         default:
             return .error("unexpected operation: \(operation)")
         }
@@ -1705,109 +1709,6 @@ func testTransportDispatcherStillnessRefusalsBeforeTheKeyAreStateC(
     #expect(ops.isEmpty)
 }
 
-@Test func testMixerDispatcherSetPluginParamRejectsMissingTargets() async {
-    let router = ChannelRouter()
-    let scripter = MockChannel(id: .scripter)
-    await router.register(scripter)
-
-    // Missing track
-    let noTrack = await MixerDispatcher.handle(
-        command: "set_plugin_param",
-        params: ["insert": .int(0), "param": .int(0), "value": .double(0.5)],
-        router: router, cache: StateCache(),
-        verifiedGate: VerifiedOpGate()
-    )
-    #expect(noTrack.isError!)
-    #expect(dispatcherText(noTrack).contains("requires explicit 'track'"))
-
-    // Missing insert
-    let noInsert = await MixerDispatcher.handle(
-        command: "set_plugin_param",
-        params: ["track": .int(0), "param": .int(0), "value": .double(0.5)],
-        router: router, cache: StateCache(),
-        verifiedGate: VerifiedOpGate()
-    )
-    #expect(noInsert.isError!)
-    #expect(dispatcherText(noInsert).contains("requires explicit 'insert'"))
-
-    // Missing param
-    let noParam = await MixerDispatcher.handle(
-        command: "set_plugin_param",
-        params: ["track": .int(0), "insert": .int(0), "value": .double(0.5)],
-        router: router, cache: StateCache(),
-        verifiedGate: VerifiedOpGate()
-    )
-    #expect(noParam.isError!)
-    #expect(dispatcherText(noParam).contains("requires explicit 'param'"))
-
-    // Missing value
-    let noValue = await MixerDispatcher.handle(
-        command: "set_plugin_param",
-        params: ["track": .int(0), "insert": .int(0), "param": .int(0)],
-        router: router, cache: StateCache(),
-        verifiedGate: VerifiedOpGate()
-    )
-    #expect(noValue.isError!)
-    // Phase 6 P1: message tightened to require a *numeric* value (strict parse
-    // before the track.select side effect).
-    #expect(dispatcherText(noValue).contains("requires explicit numeric 'value'"))
-
-    let ops = await scripter.executedOps
-    #expect(ops.isEmpty, "Router must not be invoked for any missing-target case")
-}
-
-@Test func testMixerDispatcherSetPluginParam() async {
-    let router = ChannelRouter()
-    let mcu = VerifiedSelectMockChannel(id: .mcu)
-    let scripter = MockChannel(id: .scripter)
-    await router.register(mcu)
-    await router.register(scripter)
-    let cache = StateCache()
-
-    let result = await MixerDispatcher.handle(
-        command: "set_plugin_param",
-        params: ["track": .int(1), "insert": .int(0), "param": .int(3), "value": .double(0.5)],
-        router: router, cache: cache,
-        verifiedGate: VerifiedOpGate()
-    )
-    #expect(!result.isError!)
-    let mcuOps = await mcu.executedOps
-    let scripterOps = await scripter.executedOps
-    expectExecutedOps(mcuOps, equals: [("track.select", ["index": "1"])])
-    expectExecutedOps(scripterOps, equals: [("plugin.set_param", ["track": "1", "insert": "0", "param": "3", "value": "0.5"])])
-}
-
-@Test func testMixerDispatcherSetPluginParamRejectsUnsupportedInsertAndSelectionFailure() async {
-    let invalidInsertResult = await MixerDispatcher.handle(
-        command: "set_plugin_param",
-        params: ["track": .int(1), "insert": .int(2), "param": .int(3), "value": .double(0.5)],
-        router: ChannelRouter(),
-        cache: StateCache(),
-        verifiedGate: VerifiedOpGate()
-    )
-    #expect(invalidInsertResult.isError!)
-    #expect(dispatcherText(invalidInsertResult).contains("insert: 0"))
-
-    let router = ChannelRouter()
-    let mcu = FailingExecuteChannel(id: .mcu, message: "selection failed")
-    let scripter = MockChannel(id: .scripter)
-    await router.register(mcu)
-    await router.register(scripter)
-
-    let selectionFailure = await MixerDispatcher.handle(
-        command: "set_plugin_param",
-        params: ["track": .int(1), "insert": .int(0), "param": .int(3), "value": .double(0.5)],
-        router: router,
-        cache: StateCache(),
-        verifiedGate: VerifiedOpGate()
-    )
-
-    #expect(selectionFailure.isError!)
-    #expect(dispatcherText(selectionFailure).contains("selection failed"))
-    let scripterOps = await scripter.executedOps
-    #expect(scripterOps.isEmpty)
-}
-
 @Test func testMixerDispatcherRoutesPanSendIOAndMasterCommands() async {
     let router = ChannelRouter()
     let mcu = MockChannel(id: .mcu)
@@ -2067,7 +1968,6 @@ func testTransportDispatcherStillnessRefusalsBeforeTheKeyAreStateC(
     let tool = MixerDispatcher.tool
     let description = tool.description ?? ""
     #expect(tool.name == "logic_mixer")
-    #expect(description.contains("set_plugin_param"))
     _ = tool.inputSchema
     #expect(description.contains("set_master_volume"))
     #expect(description.contains("bank -> { direction"))
@@ -2274,7 +2174,8 @@ func testTransportDispatcherStillnessRefusalsBeforeTheKeyAreStateC(
         command: "select",
         params: ["name": .string("lead")],
         router: indexRouter,
-        cache: cache
+        cache: cache,
+        liveTrackNames: sharedLiveTrackNames([0: "Kick", 1: "Lead Vocal"])
     )
 
     #expect(!indexResult.isError!)
@@ -2302,7 +2203,8 @@ func testTransportDispatcherStillnessRefusalsBeforeTheKeyAreStateC(
         command: "select",
         params: ["name": .string("vocal")],
         router: router,
-        cache: cache
+        cache: cache,
+        liveTrackNames: sharedLiveTrackNames([0: "Bass"])
     )
 
     #expect(missingParamResult.isError!)
@@ -2433,9 +2335,9 @@ func testTransportDispatcherStillnessRefusalsBeforeTheKeyAreStateC(
     // intentionally rejected by both gates.
     let successRouter = ChannelRouter()
     let mcu = VerifiedSelectMockChannel(id: .mcu)
-    let keyCmd = MockChannel(id: .midiKeyCommands)
+    let ax = MockChannel(id: .accessibility)
     await successRouter.register(mcu)
-    await successRouter.register(keyCmd)
+    await successRouter.register(ax)
     let cache = StateCache()
 
     // PRD-007: delete/duplicate are `.corroborated`, so reaching the selection
@@ -2459,18 +2361,18 @@ func testTransportDispatcherStillnessRefusalsBeforeTheKeyAreStateC(
     #expect(!deleteResult.isError!)
     #expect(!duplicateResult.isError!)
     let mcuOps = await mcu.executedOps
-    let keyCmdOps = await keyCmd.executedOps
+    let axOps = await ax.executedOps
     expectExecutedOps(mcuOps, equals: [
         ("track.select", ["index": "2"]),
         ("track.select", ["index": "2"]),
     ])
-    expectExecutedOps(keyCmdOps, equals: [
-        ("track.delete", [:]),
-        ("track.duplicate", [:]),
+    expectExecutedOps(axOps, equals: [
+        ("track.delete", ["index": "2", "name": "Bass"]),
+        ("track.duplicate", ["index": "2", "name": "Bass"]),
     ])
 
     let failureRouter = ChannelRouter()
-    await failureRouter.register(keyCmd)
+    await failureRouter.register(ax)
     // PRD-007: corroborate index 9 so this still exercises the SELECT-failure
     // path it was written for. Without it the call would fail closed earlier on
     // the binding proof and this assertion would pass for the wrong reason.
@@ -2551,8 +2453,8 @@ actor VerifiedSelectMockChannel: Channel {
 
 @Test func testTrackDispatcherDeleteRequiresExplicitIndex() async {
     let router = ChannelRouter()
-    let keyCmd = MockChannel(id: .midiKeyCommands)
-    await router.register(keyCmd)
+    let ax = MockChannel(id: .accessibility)
+    await router.register(ax)
 
     let result = await TrackDispatcher.handle(
         command: "delete",
@@ -2563,13 +2465,13 @@ actor VerifiedSelectMockChannel: Channel {
 
     #expect(result.isError!)
     #expect(dispatcherText(result).contains("explicit 'index'"))
-    #expect(await keyCmd.executedOps.isEmpty)
+    #expect(await ax.executedOps.isEmpty)
 }
 
 @Test func testTrackDispatcherDuplicateRequiresExplicitIndex() async {
     let router = ChannelRouter()
-    let keyCmd = MockChannel(id: .midiKeyCommands)
-    await router.register(keyCmd)
+    let ax = MockChannel(id: .accessibility)
+    await router.register(ax)
 
     let result = await TrackDispatcher.handle(
         command: "duplicate",
@@ -2580,7 +2482,7 @@ actor VerifiedSelectMockChannel: Channel {
 
     #expect(result.isError!)
     #expect(dispatcherText(result).contains("explicit 'index'"))
-    #expect(await keyCmd.executedOps.isEmpty)
+    #expect(await ax.executedOps.isEmpty)
 }
 
 @Test func testTrackDispatcherMuteRequiresExplicitIndex() async {
@@ -3352,15 +3254,6 @@ func testArmOnlyNeverForwardsSuccessfulChannelAfterLostSelection(_ lost: Int) as
 
 @Test func testEditDispatcherRoutesPrimaryCommands() async {
     let cases: [(command: String, operation: String)] = [
-        ("undo", "edit.undo"),
-        ("redo", "edit.redo"),
-        ("cut", "edit.cut"),
-        ("copy", "edit.copy"),
-        ("paste", "edit.paste"),
-        ("delete", "edit.delete"),
-        ("select_all", "edit.select_all"),
-        ("split", "edit.split"),
-        ("join", "edit.join"),
         ("bounce_in_place", "edit.bounce_in_place"),
         ("normalize", "edit.normalize"),
         // #1692: duplicate routes to Accessibility (Edit > Repeat > Once) with a named scope; see
@@ -3487,10 +3380,6 @@ func testEditDispatcherQuantizeCarriesTheExactValidAlias(_ input: String) async 
     let keyCmd = StaticResultChannel(
         id: .midiKeyCommands,
         results: [
-            "edit.select_all": .success(HonestContract.encodeStateB(
-                reason: .readbackUnavailable,
-                extras: ["method": "midi_key_command"]
-            )),
             "edit.quantize": .success(HonestContract.encodeStateB(
                 reason: .readbackUnavailable,
                 extras: ["method": "midi_key_command"]
@@ -3500,9 +3389,9 @@ func testEditDispatcherQuantizeCarriesTheExactValidAlias(_ input: String) async 
     await router.register(keyCmd)
     await router.register(StaticResultChannel(
         id: .accessibility,
-        results: ["edit.quantize": .success(HonestContract.encodeStateB(
-            reason: .readbackUnavailable, extras: ["method": "region_inspector"]
-        ))]
+        results: Dictionary(uniqueKeysWithValues: ["edit.quantize", "edit.select_all"].map {
+            ($0, .success(HonestContract.encodeStateB(reason: .readbackUnavailable, extras: [:])))
+        })
     ))
     let cache = StateCache()
 
@@ -3625,8 +3514,7 @@ func testEditDispatcherQuantizeCarriesTheExactValidAlias(_ input: String) async 
 
 @Test func testProjectDispatcherSaveNoConfirmation() async {
     let router = ChannelRouter()
-    let keyCmd = MockChannel(id: .midiKeyCommands)
-    await router.register(keyCmd)
+    await router.register(MockChannel(id: .accessibility))
     let cache = StateCache()
 
     let result = await ProjectDispatcher.handle(command: "save", params: [:], router: router, cache: cache)
@@ -3681,18 +3569,18 @@ func testEditDispatcherQuantizeCarriesTheExactValidAlias(_ input: String) async 
     expectExecutedOps(accessibilityOps, equals: [
         ("project.new", [:]),
         ("project.save_as", ["path": saveAsPath]),
+        ("project.close", ["path": saveAsPath]),
     ])
     expectExecutedOps(keyCmdOps, equals: [])
     expectExecutedOps(appleScriptOps, equals: [
         ("project.open", ["path": existingPath]),
-        ("project.close", ["saving": "yes"]),
     ])
 }
 
 @Test func testProjectDispatcherCloseHonoursSavingParameter() async {
     let router = ChannelRouter()
-    let appleScript = MockChannel(id: .appleScript)
-    await router.register(appleScript)
+    let accessibility = MockChannel(id: .accessibility)
+    await router.register(accessibility)
     let cache = StateCache()
 
     for saving in ["yes", "no"] {
@@ -3722,11 +3610,24 @@ func testEditDispatcherQuantizeCarriesTheExactValidAlias(_ input: String) async 
     )
     #expect(invalidResult.isError!)
 
-    let ops = await appleScript.executedOps
+    let ops = await accessibility.executedOps
     expectExecutedOps(ops, equals: [
         ("project.close", ["saving": "yes"]),
         ("project.close", ["saving": "no"]),
     ])
+}
+
+@Test("the session's project is the one opened or returned to the caller, never the one the poller sees")
+func projectDispatcherSessionProject() async {
+    let cache = StateCache(), router = ChannelRouter()
+    let accessibility = MockChannel(id: .accessibility)
+    await router.register(accessibility)
+    await cache.updateProject(ProjectInfo(name: "Same", filePath: "/Volumes/lpm/b/Same.logicx"))
+    _ = await ProjectDispatcher.handle(command: "save", params: [:], router: router, cache: cache)
+    await cache.setSessionProject("/Volumes/lpm/a/Same.logicx")
+    _ = await ProjectDispatcher.handle(command: "save", params: [:], router: router, cache: cache)
+    _ = await ProjectDispatcher.handle(command: "save", params: ["path": .string("/Volumes/lpm/b/Same.logicx")], router: router, cache: cache)
+    #expect(await accessibility.executedOps.map { $0.1["path"] } == [nil, "/Volumes/lpm/a/Same.logicx", "/Volumes/lpm/b/Same.logicx"])
 }
 
 @Test func testProjectDispatcherRejectsInvalidPathsAndUnknownCommands() async {
@@ -3896,34 +3797,18 @@ func testProjectDispatcherLaunchReconcilesTimeoutOnlyWithObservedRunningState(_ 
         sleep: { duration in await launchHarness.sleep(nanoseconds: duration) }
     )
 
-    let quitHarness = ProjectLifecycleHarness(
-        execution: .init(executionError: nil, timedOut: true, terminationStatus: 0, stderrOutput: ""),
-        runningStates: [true]
-    )
-    let quitResult = await ProjectDispatcher.handle(
-        command: "quit",
-        params: ["confirmed": .bool(true)],
-        router: ChannelRouter(),
-        cache: StateCache(),
-        isLogicProRunning: { quitHarness.isRunning() },
-        executeLifecycleScript: { script in await quitHarness.execute(script: script) },
-        sleep: { duration in await quitHarness.sleep(nanoseconds: duration) }
-    )
-
     #expect(launchResult.isError!)
     #expect(dispatcherText(launchResult).contains("spawn failed"))
-    #expect(quitResult.isError!)
-    #expect(dispatcherText(quitResult).contains("timed out"))
 }
 
 @Test func testProjectDispatcherLifecycleRunnerHandlesExitStatusAndStateMismatch() async {
     let statusHarness = ProjectLifecycleHarness(
         execution: .init(executionError: nil, timedOut: false, terminationStatus: 1, stderrOutput: ""),
-        runningStates: [true]
+        runningStates: [false]
     )
     let statusResult = await ProjectDispatcher.handle(
-        command: "quit",
-        params: ["confirmed": .bool(true)],
+        command: "launch",
+        params: [:],
         router: ChannelRouter(),
         cache: StateCache(),
         isLogicProRunning: { statusHarness.isRunning() },
@@ -3933,11 +3818,11 @@ func testProjectDispatcherLaunchReconcilesTimeoutOnlyWithObservedRunningState(_ 
 
     let mismatchHarness = ProjectLifecycleHarness(
         execution: .init(executionError: nil, timedOut: false, terminationStatus: 0, stderrOutput: ""),
-        runningStates: Array(repeating: true, count: 60)
+        runningStates: Array(repeating: false, count: 60)
     )
     let mismatchResult = await ProjectDispatcher.handle(
-        command: "quit",
-        params: ["confirmed": .bool(true)],
+        command: "launch",
+        params: [:],
         router: ChannelRouter(),
         cache: StateCache(),
         isLogicProRunning: { mismatchHarness.isRunning() },
@@ -3955,12 +3840,12 @@ func testProjectDispatcherLaunchReconcilesTimeoutOnlyWithObservedRunningState(_ 
 @Test func testProjectDispatcherLifecycleRunnerPrefersStderrForExitStatus() async {
     let harness = ProjectLifecycleHarness(
         execution: .init(executionError: nil, timedOut: false, terminationStatus: 1, stderrOutput: "permission denied"),
-        runningStates: [true]
+        runningStates: [false]
     )
 
     let result = await ProjectDispatcher.handle(
-        command: "quit",
-        params: ["confirmed": .bool(true)],
+        command: "launch",
+        params: [:],
         router: ChannelRouter(),
         cache: StateCache(),
         isLogicProRunning: { harness.isRunning() },
@@ -4257,15 +4142,14 @@ func testProjectDispatcherLaunchReconcilesTimeoutOnlyWithObservedRunningState(_ 
     let router = ChannelRouter()
     let mcu = MockChannel(id: .mcu)
     let keyCmd = MockChannel(id: .midiKeyCommands)
-    let ax = MockChannel(id: .accessibility)
+    let ax = MockChannel(id: .accessibility, successByOperation: ["nav.get_markers": sharedMarkersJSON([
+        MarkerState(id: 1, name: "Verse", position: "9.1.1.1"),
+        MarkerState(id: 2, name: "Chorus", position: "17.1.1.1"),
+    ])])
     await router.register(mcu)
     await router.register(keyCmd)
     await router.register(ax)
     let cache = StateCache()
-    await cache.updateMarkers([
-        MarkerState(id: 1, name: "Verse", position: "9.1.1.1"),
-        MarkerState(id: 2, name: "Chorus", position: "17.1.1.1"),
-    ])
 
     let gotoBarResult = await NavigateDispatcher.handle(
         command: "goto_bar",
@@ -4347,18 +4231,23 @@ func testProjectDispatcherLaunchReconcilesTimeoutOnlyWithObservedRunningState(_ 
     // the baseline transport.get_state read stays on AX.
     expectExecutedOps(mcuOps, equals: [
         ("transport.goto_position", ["position": "12.1.1.1"]),
-        // v3.1.10: both index- and name-based goto_marker resolve from cache and route via
+        // v3.1.10: both index- and name-based goto_marker resolve from the list and route via
         // transport.goto_position using the marker's `position` string (chorus at 17.1.1.1).
         ("transport.goto_position", ["position": "17.1.1.1"]),
         ("transport.goto_position", ["position": "17.1.1.1"]),
     ])
     expectExecutedOps(axOps, equals: [
         ("transport.get_state", [:]),
+        // Each goto_marker reads the list itself before it reads the playhead.
+        ("nav.get_markers", [:]),
         ("transport.get_state", [:]),
+        ("nav.get_markers", [:]),
         ("transport.get_state", [:]),
         ("nav.open_marker_list", [:]),
         ("nav.get_markers", [:]),
-        ("nav.create_marker", ["name": "Bridge"]),
+        // Where the marker would go is read before anything is created.
+        ("transport.get_state", [:]),
+        ("nav.create_marker", ["to_be_named": "true"]),
         // nav.delete_marker moved to the AX rung: the keycmd path only works after a manual MIDI
         // Learn, so on a default install it deleted nothing while reporting a readback problem.
         ("nav.delete_marker", ["index": "1"]),
@@ -4370,9 +4259,7 @@ func testProjectDispatcherLaunchReconcilesTimeoutOnlyWithObservedRunningState(_ 
         ("nav.set_zoom_level", ["level": "5"]),
     ])
     expectExecutedOps(keyCmdOps, equals: [
-        // v3.1.10 — `nav.goto_marker` keycmd path is reserved for the
-        // cold-cache fallback (cache empty, index supplied). Cached path
-        // routes to AX `transport.goto_position` (see axOps above).
+        // goto_marker never reaches the `nav.goto_marker` keycmd.
         ("nav.zoom_to_fit", [:]),
     ])
 }
@@ -4450,7 +4337,7 @@ func testProjectDispatcherLaunchReconcilesTimeoutOnlyWithObservedRunningState(_ 
     #expect(object["observed_marker_name"] as? String == "Marker 1")
     #expect(await cache.getMarkers().count == 2)
     #expect(await markersAX.executedOps.map(\.0) == [
-        "nav.open_marker_list", "nav.get_markers", "nav.create_marker", "nav.get_markers",
+        "nav.open_marker_list", "nav.get_markers", "transport.get_state", "nav.create_marker", "nav.get_markers",
     ])
 }
 
@@ -5351,6 +5238,17 @@ private actor TransportStateSequenceChannel: Channel {
     #expect(hint.contains("alert is covering Logic"))
     #expect(hint.contains("AXSystemDialog") && hint.contains("2 button"))
     #expect(try #require(object["next_step"] as? String).contains("send this call again"))
+}
+
+@Test func testRefusalDuringABounceSaysWhatRunsAndWhatToDo() throws {
+    let info = AXLogicProElements.BlockingDialogInfo(
+        title: "Logic Pro", role: "AXDialog", owningWindow: "Demo", buttonTitles: [],
+        recoveryAction: "", progressText: "Bouncing (Realtime)")
+    let object = try #require(parseDispatcherObject(dispatcherText(
+        blockingLogicDialogResult(operation: "project.close", info: info))))
+    #expect(object["logic_is_working_on"] as? String == "Bouncing (Realtime)")
+    #expect(try #require(object["hint"] as? String).contains("Bouncing (Realtime)"))
+    #expect(try #require(object["next_step"] as? String).contains("cancel it in Logic"))
 }
 
 @Test func testIssue1602AlertGoneNextTransportWriteIsNotRefused() async {

@@ -42,7 +42,13 @@ extension OfflineProjectEditor.Session {
                     """).flatMap { $0.isEmpty ? nil : $0 }
             },
             saveFront: { run("tell \(app) to save front document") != nil },
-            closeFront: { run("tell \(app) to close front document saving no") != nil },
+            // The product's own close: by path, once, and never while Logic bounces or has a dialog open.
+            close: { path in
+                let result = await AccessibilityChannel.closeProject(path: path, saving: false, runtime: .production)
+                let object = (try? JSONSerialization.jsonObject(with: Data(result.message.utf8))) as? [String: Any]
+                if object?["state"] as? String == "A" { return nil }
+                return (object?["hint"] ?? object?["reason_detail"]) as? String ?? result.message
+            },
             liveTempo: {
                 let result = await router.route(operation: "transport.get_state")
                 guard result.isSuccess, let data = result.message.data(using: .utf8),

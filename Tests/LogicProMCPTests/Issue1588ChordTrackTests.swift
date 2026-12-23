@@ -57,12 +57,36 @@ private final class ChordFake: @unchecked Sendable {
     var unreadableCell: AXUIElement?
     var menuReads = 0
     var itemPresses = 0
+    /// Everything that went out, in order: mouse events, keys and started scripts.
+    var timeline: [String] = []
+    var asking = InputGuard(pointRefusal: { _ in nil }, keyRefusal: { nil })
+
+    /// `mouse()` with each event in the timeline, behind the check.
+    func guardedMouse() -> AXMouseHelper.Runtime {
+        let base = mouse()
+        return AXMouseHelper.Runtime(
+            postMouseEvent: { [self] type, point, count in
+                timeline.append(type == .leftMouseDown ? "down" : type == .leftMouseUp ? "up" : "move")
+                return base.postMouseEvent(type, point, count)
+            },
+            postKeyEvent: { [self] key in timeline.append("key\(key)"); return base.postKeyEvent(key) },
+            postUnicodeScalar: { [self] scalar in timeline.append("text"); return base.postUnicodeScalar(scalar) },
+            sleepMicros: base.sleepMicros
+        ).guarded(by: asking)
+    }
 
     func drive() -> AccessibilityChannel.ChordDrive {
         .init(position: { [self] in
             positionReads += 1
             if Task.isCancelled || (startAfterFirstReading && positionReads > 1) { return nil }
             return self.compactDisplay || (self.transportStarted && !self.keys.isEmpty) ? nil : self.position }, move: { [self] next in
+            // The real move is a script that types: one input of the call, started only past the real check.
+            if let cause = ScriptedKeys.refusalBeforeStart(
+                "key code 36", guarded: asking, activate: { true }, sleepMicros: { _ in }) {
+                return ScriptedKeys.refused(sent: 0, cause: cause).isSuccess
+            }
+            InputCutOff.sent(true)
+            timeline.append("script")
             moves.append(next)
             if fault == .restore && moves.count > 1 { return false }
             position = fault == .wrongPosition && moves.count == 1 ? "8.1.1.1" : next
@@ -320,6 +344,74 @@ private func write(_ fake: ChordFake, _ params: [String: String]) async -> Chann
 
 @Suite("Issue1588 chord track")
 struct Issue1588ChordTrackTests {
+    /// Another app's window lies over the Create button: from the start, or once the playhead has moved.
+    @Test(arguments: [false, true])
+    func aCoveredButtonIsNotClicked(afterTheMove: Bool) async throws {
+        let fake = ChordFake()
+        fake.asking = InputGuard(
+            pointRefusal: { _ in !afterTheMove || !fake.moves.isEmpty ? "a window of Other is on top" : nil },
+            keyRefusal: { nil })
+        let log = InputCutOff()
+        let result = await InputCutOff.$current.withValue(log) {
+            await AccessibilityChannel.defaultWriteChord(
+                params: ["bar": "5", "root": "C", "quality": "major"], runtime: fake.runtime(),
+                mouse: fake.guardedMouse(), drive: fake.drive(), canPostEvents: { true }, sleep: { _ in })
+        }
+        let answer = try #require(InputCutOff.answer(result.message, for: log.seen))
+        let body = try #require(sharedJSONObject(answer.text))
+        #expect(fake.clicks.isEmpty)
+        #expect(fake.keys.isEmpty)
+        #expect(!fake.shown)
+        #expect(fake.groups.isEmpty)
+        if afterTheMove {
+            #expect(fake.moves == ["5.1.1.1"])
+            #expect(log.seen.sent == 1)
+            #expect(body["state"] as? String == "B")
+            let retry = try #require(body["safe_to_retry"] as? Bool)
+            #expect(!retry)
+        } else {
+            #expect(fake.moves.isEmpty)
+            #expect(fake.position == "2.3.1.1")
+            #expect(fake.displayRestores == 0)
+            #expect(log.seen.sent == 0)
+            #expect(body["state"] as? String == "C")
+            #expect(body["error"] as? String == "logic_not_frontmost")
+        }
+    }
+
+    /// One whole write; a window appears after `count` events or started scripts. Returns what went out.
+    private func timeline(coveredAfter count: Int, existing: [Int]) async throws -> (sent: [String], state: String?, cause: String?) {
+        let fake = ChordFake(existingAt: existing)
+        let covered: @Sendable () -> String? = { fake.timeline.count >= count ? "a window of Other is in front" : nil }
+        fake.asking = InputGuard(pointRefusal: { _ in covered() }, keyRefusal: covered)
+        let log = InputCutOff()
+        let result = await InputCutOff.$current.withValue(log) {
+            await AccessibilityChannel.defaultWriteChord(
+                params: ["bar": "5", "root": "D", "quality": "minor", "extensions": "7", "replace_existing": "true"],
+                runtime: fake.runtime(), mouse: fake.guardedMouse(), drive: fake.drive(),
+                canPostEvents: { true }, sleep: { _ in })
+        }
+        let text = InputCutOff.answer(result.message, for: log.seen)?.text ?? result.message
+        return (fake.timeline, sharedJSONObject(text)?["state"] as? String, log.seen.cause)
+    }
+
+    /// After the window nothing goes out, whatever the write still had to put back: no script that returns
+    /// the playhead, no Escape that closes the editor. Only the release of a button that is down.
+    @Test(arguments: [[], [5]] as [[Int]])
+    func nothingGoesOutAfterAWindowAppears(existing: [Int]) async throws {
+        let whole = try await timeline(coveredAfter: .max, existing: existing)
+        #expect(whole.state == "A")
+        #expect(whole.cause == nil)
+        #expect(whole.sent.contains("key53"), "the write closes its editor with Escape")
+        #expect(whole.sent.filter { $0 == "script" }.count == (existing.isEmpty ? 2 : 0), "the playhead there and back")
+        for count in whole.sent.indices.dropFirst() {
+            let run = try await timeline(coveredAfter: count, existing: existing)
+            let before = Array(whole.sent[..<count])
+            #expect(run.sent == before + (before.last == "down" ? ["up"] : []), "a window after \(count) of \(whole.sent)")
+            #expect(run.cause != nil)
+        }
+    }
+
     @Test("expected names follow Logic's measured readback")
     func expectedNames() throws {
         let dSlashFs = try #require(AccessibilityChannel.parseChordRequest(["bar": "5", "root": "D", "quality": "major", "bass": "F#"]))

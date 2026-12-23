@@ -1,5 +1,6 @@
 """Template renderer: synthesize a part from Logic-rendered single-note templates (manifest from the live template job).
-note(key, vel, dur, release) = template(key, layer(key,vel))[:dur] , then after note-off the same sample continues under a
+note(key, vel, dur, release) = template(key, layer(key,vel))[:dur] (a looped zone held past the template's note-off
+continues its sustain, see sustain()), then after note-off the same sample continues under a
 release envelope env(t) = 10^(-3 t / T60), T60 = C*release + R0 (fitted to the Logic release-ladder bounces), times the
 velocity gain from the part's ladder (cubic velocity curve with per-layer offsets removed, relative to the template's velocity).
 Missing (key, layer): nearest templated key of the same layer, resampled by the pitch ratio. Round-robin: cycle 0 only.
@@ -25,6 +26,16 @@ def env_db(t,release):
 def tail_s(release):
     if release in ENV:k,p=ENV[release];return min(release*(100/k)**(1/p),8.)
     return min(CAL['C']*release+CAL['R0'],8.)
+SUSTAIN_S,XFADE_S=.5,.05
+def sustain(w,hn,frames):
+    """A looped zone held past the template's note-off (hn frames): the template's last SUSTAIN_S before note-off repeats with
+    XFADE_S equal-power crossfades up to the note length (frames). The release part w[hn:] follows it."""
+    seg=w[hn-int(SUSTAIN_S*HR):hn].astype('f');x=int(XFADE_S*HR);fi=np.sin(np.linspace(0,np.pi/2,x))**2;fo=1-fi
+    body=[w[:hn].astype('f')];need=frames-hn
+    while need>0:
+        s=seg.copy();s[:x]=s[:x]*fi+body[-1][-x:]*fo;body[-1]=body[-1][:-x]
+        body.append(s);need-=len(s)-x
+    return np.concatenate(body)[:frames]
 class Bank:
     def __init__(self,manifest,folder,line):
         m=json.loads(Path(manifest).read_text());notes=[n for n in m['notes'] if n['track']==line.name]
@@ -56,7 +67,12 @@ class Bank:
         pos=np.arange(int(len(w)/2**((k-kk)/12)))*2**((k-kk)/12);return np.interp(pos,np.arange(len(w)),w).astype('f'),vt
     def note(self,k,v,frames,release):
         w,vt=self.template(k,v);tail=int(tail_s(release)*HR)+1
-        y=w[:frames+tail].copy()
+        z=int(self.map[0,k,v]);hold=self.hold.get((k,z))
+        if hold is None:   # missed key: shortest template hold of the same layer
+            same=[h for (kk,zi),h in self.hold.items() if self.zones[zi].soft==self.zones[z].soft] or list(self.hold.values());hold=min(same)
+        hn=int(hold*HR)
+        if self.zones[z].loop and frames>hn>int(SUSTAIN_S*HR):y=np.concatenate([sustain(w,hn,frames),w[hn:hn+tail].astype('f')])
+        else:y=w[:frames+tail].copy()
         if len(y)>frames:
             t=np.arange(len(y)-frames)/HR;y[frames:]*=10**(env_db(t,release)/20)
         return y*10**(self.gain_db(v,vt)/20)
