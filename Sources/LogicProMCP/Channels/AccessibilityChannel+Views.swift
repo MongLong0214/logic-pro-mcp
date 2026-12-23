@@ -14,13 +14,25 @@ extension AccessibilityChannel {
         case editors = "controlBar/editorsButton"
     }
 
-    /// Nil unless exactly one box of the control bar carries the pane's identifier.
-    static func paneBox(_ pane: MainWindowPane, runtime: AXLogicProElements.Runtime) -> AXUIElement? {
-        guard let bar = AXLogicProElements.getControlBar(runtime: runtime) else { return nil }
-        let boxes = AXLogicProElements.controlBarCheckboxes(in: bar, runtime: runtime).filter {
-            AXHelpers.getIdentifier($0, runtime: runtime.ax) == pane.rawValue
+    /// Only an absent button permits a menu fallback. A refused lookup is inconclusive.
+    static func paneBoxes(_ pane: MainWindowPane, runtime: AXLogicProElements.Runtime) -> [AXUIElement]? {
+        switch AXLogicProElements.controlBarResolution(runtime: runtime) {
+        case .refused: return nil
+        case .absent: return []
+        case .found(let bar):
+            return AXLogicProElements.controlBarCheckboxes(in: bar, runtime: runtime).filter {
+                AXHelpers.getIdentifier($0, runtime: runtime.ax) == pane.rawValue
+            }
         }
-        return boxes.count == 1 ? boxes[0] : nil
+    }
+
+    static func paneBox(_ pane: MainWindowPane, runtime: AXLogicProElements.Runtime) -> AXUIElement? {
+        guard let boxes = paneBoxes(pane, runtime: runtime), boxes.count == 1 else { return nil }
+        return boxes[0]
+    }
+
+    static func reachPane(_ box: AXUIElement, to desired: Bool?, runtime: AXLogicProElements.Runtime) -> Press.Outcome? {
+        Press.reach(box, to: desired, within: 2_000_000, runtime: runtime.ax) { isOn(box, runtime: runtime) }
     }
 
     static func isOn(_ element: AXUIElement, runtime: AXLogicProElements.Runtime) -> Bool? {
@@ -60,7 +72,7 @@ extension AccessibilityChannel {
 
     private static func togglePane(_ pane: MainWindowPane, _ operation: String, _ runtime: AXLogicProElements.Runtime) -> ChannelResult {
         guard let box = paneBox(pane, runtime: runtime),
-              let press = Press.reach(box, to: nil, within: 2_000_000, runtime: runtime.ax, read: { isOn(box, runtime: runtime) }) else {
+              let press = reachPane(box, to: nil, runtime: runtime) else {
             return viewRefusal(operation, .elementNotFound, customizedBar)
         }
         return viewResult(operation, before: press.before, target: press.target, after: press.after,
@@ -107,7 +119,7 @@ extension AccessibilityChannel {
             return open ? tab().flatMap { isOn($0, runtime: runtime) } : false
         }
         func pressBox(_ on: Bool) -> Bool {
-            Press.reach(box, to: on, within: 2_000_000, runtime: runtime.ax, read: { isOn(box, runtime: runtime) })?.reached == true
+            reachPane(box, to: on, runtime: runtime)?.reached == true
         }
         if open, shown() == true {
             _ = pressBox(false)

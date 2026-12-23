@@ -82,6 +82,41 @@ struct PatchBrowserTests {
         }
     }
 
+    @Test("Logic 13 ko lists the patch table without loading a patch", arguments: [true, false])
+    func listLibraryUsesTheButtonWhenPresent(hasButton: Bool) async throws {
+        let logic = Logic(), b = logic.b
+        let bar = b.element(40), group = b.element(41), box = b.element(42)
+        b.setRole(bar, kAXToolbarRole)
+        b.setAttribute(bar, kAXDescriptionAttribute, "컨트롤 막대")
+        b.setRole(group, kAXGroupRole)
+        b.setRole(box, kAXCheckBoxRole)
+        b.setAttribute(box, kAXDescriptionAttribute, "라이브러리")
+        b.setAttribute(box, kAXIdentifierAttribute, "controlBar/libraryButton")
+        b.setAttribute(box, kAXValueAttribute, 0)
+        b.setChildren(bar, [group])
+        b.setChildren(group, hasButton ? [box] : [])
+        b.setChildren(logic.window, [bar, logic.rail])
+        b.setAttribute(b.element(11), kAXTitleAttribute, "보기")
+        b.setAttribute(logic.menuItem, kAXTitleAttribute, "브라우저 보기")
+        let runtime = b.makeLogicRuntime(appElement: logic.app, setAttributeHandler: nil, performActionHandler: { el, action in
+            if action == kAXPressAction as String, el == box || el == logic.menuItem {
+                logic.shown.toggle()
+                b.setAttribute(box, kAXValueAttribute, logic.shown ? 1 : 0)
+                b.setChildren(logic.window, logic.shown ? [bar, logic.rail, logic.panel] : [bar, logic.rail])
+            }
+            return false
+        })
+        for _ in 0..<2 {
+            let result = await AccessibilityChannel.listLibrary(runtime: runtime)
+            try #require(result.isSuccess)
+            let inventory = try JSONDecoder().decode(LibraryAccessor.Inventory.self, from: Data(result.message.utf8))
+            #expect(inventory.presetsByCategory["Browser"] == logic.patches)
+        }
+        let expected = hasButton ? [box] : [b.element(11), logic.menuItem]
+        #expect(b.allActionCalls.map { $0.elementID } == expected.map { b.elementID($0) })
+        #expect(logic.shown && b.setCalls.isEmpty)
+    }
+
     static func library(_ paths: [String]) -> LibraryRoot {
         let folders = Dictionary(grouping: paths) { String($0.split(separator: "/")[0]) }
         let children = folders.keys.sorted().map { folder in
