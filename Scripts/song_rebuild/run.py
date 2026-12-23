@@ -92,4 +92,6 @@ sh(*HEAVY,SPY,'-B',P/'d11.py',folder,run,check=False)
 d11=json.loads((run/'d11.json').read_text()) if (run/'d11.json').exists() else None
 final=dict(d11=d11,song=str(song),folder=str(folder),iterations=i+1,plan=json.loads(plan.read_text()),result=res,
            PASS=bool(res['AC']['passes'] and res['D']['passes']))
+metre=json.loads((folder/'summary.json').read_text()).get('metre') if (folder/'summary.json').exists() else None
+if metre:final['metre']=metre   # the user named the metres (metre.json): the report says so, and whether the recording confirms it
 (out/'report.json').write_text(json.dumps(final,indent=1));print(json.dumps(final)[:2000],flush=True)

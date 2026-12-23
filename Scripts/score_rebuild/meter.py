@@ -473,17 +473,74 @@ WAY_OUT = "; name the metres in metre.json beside the mix"
 
 
 def given(raw):
-    """({bar: second it starts}, [(bar, metre)]) of a metre.json: {"downbeats": {"1": 0.48, "2": 2.48}, "bars": {"1": "4/4", "17": "6/8"}}."""
+    """({bar: second it starts}, [(bar, metre)], sure) of a metre.json: {"downbeats": {"1": 0.48, "2": 2.48}, "bars": {"1": "4/4", "17": "6/8"}},
+    with "sure": true when the user overrules the recording."""
     try:
         value = json.loads(raw)
         times = dict(sorted((int(k), v) for k, v in value["downbeats"].items()))
         rows = sorted((int(k), tuple(map(int, v.split("/")))) for k, v in value["bars"].items())
-        good = set(value) == {"downbeats", "bars"} and list(times)[:2] == [1, 2] and all(type(v) in (int, float) for v in times.values()) \
+        good = set(value) | {"sure"} == {"downbeats", "bars", "sure"} and type(value.get("sure", False)) is bool and list(times)[:2] == [1, 2] and all(type(v) in (int, float) for v in times.values()) \
             and 0 <= times[1] and all(a < b for a, b in zip(list(times.values()), list(times.values())[1:])) and rows[0][0] == 1 and all(m in BEATS for _, m in rows)
     except (ValueError, KeyError, TypeError, AttributeError, IndexError):
         good = False
     require(good, "invalid_metre_map: the start of bars 1 and 2 (others as needed) in seconds, bars from 1, metres " + ", ".join("%d/%d" % m for m in BEATS))
-    return times, rows
+    return times, rows, value.get("sure", False)
+
+
+# How many bars may follow each other without a time given by the user: with "sure", where nothing else places them, and in 12/8, whose beats
+# the network can hear in the wrong place.
+UNTIMED = 4
+
+
+def _ask(a, b, why):
+    require(False, "metre_map_needs_times: bars %d to %d %s; give the start of at least every fourth bar there in downbeats" % (a, b, why))
+
+
+def sure_lines(times, rows, duration):
+    """The bar lines of a map the user is sure of, in seconds, and the metres: evenly between the timed bars, and nothing taken from the recording."""
+    names, timed, lines, metres = dict(rows), list(times), [], []
+    require(times[timed[-1]] < duration, "metre_map_beyond_end: bar %d would start at %.2f s, the recording ends at %.2f s" % (timed[-1], times[timed[-1]], duration))
+    for bar in names:
+        if bar not in times:
+            _ask(bar, bar, "begin a metre or tempo and have no time")
+    metre = None
+    for a, b in zip(timed, timed[1:]):
+        if b - a > UNTIMED:
+            _ask(a, b, "are only timed at both ends")
+        metre = names.get(a, metre)
+        step = (times[b] - times[a]) / (b - a)
+        pulse = step / beat.quarters(metre)
+        require(.2 <= pulse <= QUARTER[1] / 50, "invalid_metre_map: bars %d to %d would run at %.0f quarters a minute" % (a, b, 60 / pulse))
+        lines += [times[a] + i * step for i in range(b - a)]
+        metres += [metre] * (b - a)
+    metre, at = names.get(timed[-1], metre), times[timed[-1]]
+    if metre != metres[-1]:
+        _ask(timed[-1], timed[-1] + 1, "begin a metre and the next bar has no time")
+    while duration - at > .1 * step:         # a shorter rest belongs to the last bar
+        lines.append(at)
+        metres.append(metre)
+        at += step
+    if len(lines) - timed[-1] >= UNTIMED:
+        _ask(timed[-1], len(lines), "have no time after the first")
+    return [*lines, at], metres
+
+
+def untimed(grid, bars, metres, times):
+    """Asks for more timed bars where the lines of a given map are not safe: in 12/8, and where they have left the beats of the recording for
+    four bars in a row, which is how a search slides from the given bars to others it prefers."""
+    timed = [*times, len(bars) + 1]
+    for a, b in zip(timed, timed[1:]):
+        if b - a > UNTIMED and (12, 8) in metres[a - 1:b - 1]:
+            _ask(a, b - 1, "are in 12/8, where the recording alone does not place them")
+    def marked(t, beats, n):return float(np.mean([grid.beat[int(round(t + n * i / beats))] for i in range(beats)]))
+    free = [(t, t + n, marked(t, beats, n)) for t, beats, n in grid.best()]
+    lost = []
+    for t, beats, n in bars:
+        there = [(min(b, t + n) - max(a, t), v) for a, b, v in free if min(b, t + n) > max(a, t)]
+        lost.append(sum(w * v for w, v in there) / sum(w for w, _ in there) - marked(t, beats, n) if there else 0.)
+    for i in range(len(bars) - UNTIMED + 1):
+        if np.mean(lost[i:i + UNTIMED]) > AGAINST and not set(times) & set(range(i + 2, i + UNTIMED + 1)):
+            _ask(i + 1, i + UNTIMED, "leave the beats of the recording")
 
 
 def _odds(grid, t, n, metre):
@@ -560,14 +617,29 @@ def contradicted(grid, bars, metres, named):
         _named(bars, a, b), " and ".join(sorted({"%d/%d" % m for m in metres[a:b]})))
 
 
-def read(field, curve, change, duration, map_=None):
+def read_given(field, curve, change, duration, map_):
+    """(clock, what to say about it) of a map given by hand."""
+    times, rows, sure = map_
+    grid = _Bars(field, curve, change)
+    if sure:
+        lines, metres = sure_lines(times, rows, duration)
+        at = [int(round(t * 50)) for t in lines]
+        bars = [(a, BEATS[m], b - a) for a, b, m in zip(at, at[1:], metres)]
+    else:
+        bars, metres = follow(grid, times, rows)
+    doubt = contradicted(grid, bars, metres, dict(rows))
+    if not sure:
+        require(doubt is None, 'metre_map_contradicted: %s; if you hear it as given, time every fourth bar and add "sure": true' % doubt)
+        untimed(grid, bars, metres, times)
+        lines = _lines(bars, metres, field[0].astype(float))
+    said = dict(by="user", confirmed=False, sure=sure, recording=doubt or "does not speak against it",
+                note="The metre was given by the user and is NOT confirmed by the recording." if sure else
+                     "The metre was given by the user; the recording does not contradict it.")
+    return _clock(lines, metres, duration), said
+
+
+def read(field, curve, change, duration):
     """Bars of any metre with a pickup and changes, from the network's two curves, the onsets and the changes of harmony. None without a pulse."""
-    if map_:
-        grid = _Bars(field, curve, change)
-        bars, metres = follow(grid, *map_)
-        doubt = contradicted(grid, bars, metres, dict(map_[1]))
-        require(doubt is None, "metre_map_contradicted: %s" % doubt)
-        return _clock(_lines(bars, metres, field[0].astype(float)), metres, duration)
     simple = fit(field, duration)
     if simple is None:
         return None
@@ -588,6 +660,10 @@ def read(field, curve, change, duration, map_=None):
     return clock
 
 
-def track(mix, fallback, map_=None):
-    clock = read(likelihood(mix), beat.novelty(fallback), harmony(mix), len(mix) / RATE, map_)
+def track(mix, fallback):
+    clock = read(likelihood(mix), beat.novelty(fallback), harmony(mix), len(mix) / RATE)
     return clock if clock else beat.infer(fallback)
+
+
+def track_given(mix, fallback, map_):
+    return read_given(likelihood(mix), beat.novelty(fallback), harmony(mix), len(mix) / RATE, map_)

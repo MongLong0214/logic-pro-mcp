@@ -77,18 +77,20 @@ def write(source, folder, fingerprint, emit=lambda *_: None):
         require(stored["source"] == base and stored["check"] == key(stored["clock"]),
                 "clock_receipt_changed")
         pulse = stored["clock"]
-        clock = beat.Clock.make(pulse["tempi"], pulse["meter"])
+        clock, said = beat.Clock.make(pulse["tempi"], pulse["meter"]), pulse.get("said")
         markers = tuple((t, name) for t, name in pulse["sections"])
     else:
         mix = inventory.decode(source.mix, beat.INPUT_RATE)
         named = meter.given(data(source.metre.path, 1 << 16)) if source.metre else None
-        clock = meter.track(inventory.decode(source.mix, meter.RATE), mix, named)
+        audio = inventory.decode(source.mix, meter.RATE)
+        clock, said = meter.track_given(audio, mix, named) if named else (meter.track(audio, mix), None)
+        del audio
         markers = arrange.sections(clock, mix)
         del mix
-        pulse = dict(tempi=clock.tempi, meter=clock.meter, sections=markers)
+        pulse = dict(tempi=clock.tempi, meter=clock.meter, sections=markers, **(dict(said=said) if said else {}))
         put_json(conductor, dict(source=base, check=key(pulse), clock=pulse))
     require(clock.starts[-1] >= source.mix.seconds - 1.e-6, "short_pulse_map")
-    emit("clock", dict(bars=len(clock.tempi), bpm=clock.bpm))
+    emit("clock", dict(bars=len(clock.tempi), bpm=clock.bpm, **(dict(metre=said) if said else {})))
     details, lanes, total = [], [], None
     played, fates = [], []
     for i, part in enumerate(source.parts):
@@ -159,6 +161,8 @@ def write(source, folder, fingerprint, emit=lambda *_: None):
             if row["part"] in dropped:
                 row["muted"] = True
     score, measured = _record(source, clock, lanes, details, markers)
+    if said:
+        measured = dict(measured, metre=said)
     record = dict(source=base, score=asdict(score), measurements=measured)
     put_json(folder / "performance.json", record)
     if source.supplied:

@@ -96,7 +96,7 @@ class Metre(unittest.TestCase):
         def named(first, second, bars=bars, **more):
             return meter.given(json.dumps(dict(downbeats={"1": first, "2": second, **more}, bars=bars)).encode())
         def read(map_, field=self.field, chords=self.curves[1]):
-            return meter.read(field, self.curves[0], chords, self.seconds, map_)
+            return meter.read_given(field, self.curves[0], chords, self.seconds, map_)[0]
         clock = read(named(.5, 2.5))
         self.assertEqual((clock.meters, clock.bars), (self.true.meters, self.true.bars))
         self.assertLess(np.abs(np.array(clock.starts) - self.true.starts).max(), .04)
@@ -118,6 +118,43 @@ class Metre(unittest.TestCase):
                       b'{"downbeats": {"1": 1, "2": 3}, "bars": {"1": "5/4"}}', b'{"downbeats": {"1": 1, "2": 3}, "bars": {"2": "4/4"}}'):
             with self.subTest(wrong), self.assertRaisesRegex(Refuse, "invalid_metre_map"):
                 meter.given(wrong)
+
+    def test_a_user_who_is_sure_overrules_the_check_and_nothing_else(self):
+        bars, times = {"1": "4/4", "9": "4/4", "17": "6/8", "25": "4/4"}, self.true.starts
+        def read(downbeats, sure=True, bars=bars):
+            raw = json.dumps(dict(downbeats=downbeats, bars=bars, sure=sure)).encode()
+            return meter.read_given(self.field, *self.curves, self.seconds, meter.given(raw))
+        late = {str(i): (times[i] + times[i + 1]) / 2 for i in (1, 2, 5, 9, 10, 13, 17, 18, 21, 25, 26, 29)}     # every bar half a bar late
+        with self.assertRaisesRegex(Refuse, r'metre_map_contradicted: bars \d+ to \d+ \(.* s\) .*"sure": true'):
+            read(late, sure=False)
+        clock, said = read(late)
+        for bar, second in late.items():
+            self.assertLess(min(abs(t - second) for t in clock.starts), .03)
+        self.assertEqual((said["by"], said["confirmed"], said["sure"]), ("user", False, True))
+        self.assertIn("NOT confirmed by the recording", said["note"])
+        self.assertIn("first beats elsewhere", said["recording"])
+        calm = read({"1": .5, "2": 2.5}, sure=False)[1]
+        self.assertEqual((calm["confirmed"], calm["recording"]), (False, "does not speak against it"))
+        without = lambda *gone: {k: v for k, v in late.items() if k not in gone}
+        for reason, downbeats in (("invalid_metre_map", without("2")), ("invalid_metre_map", dict(late, **{"5": .1})),
+                                  ("invalid_metre_map: bars 1 to 2 would run at .* quarters", dict(late, **{"2": late["1"] + .3})),
+                                  ("metre_map_needs_times: bars 2 to 9", without("5")), ("metre_map_needs_times: bars 17 to 17", without("17")),
+                                  ("metre_map_needs_times: bars 26 to 32", without("29")), ("metre_map_beyond_end", dict(late, **{"33": 500.}))):
+            with self.subTest(reason), self.assertRaisesRegex(Refuse, reason):
+                read(downbeats)
+
+    def test_a_reading_that_slides_off_a_given_map_asks_for_more_times(self):
+        field = np.full((2, 2200), -7., "f")
+        field[0, 100::50] = 5.                                  # a beat every second; the given bars lose them after the first eight
+        grid = meter._Bars(field, np.zeros(8800), np.full(2200, -1.))
+        good = [(100 + i * 200, 4, 200) for i in range(10)]
+        self.assertIsNone(meter.untimed(grid, good, [(4, 4)] * 10, {1: 2., 2: 6.}))
+        slid = good[:5] + [(t + 25, k, n) for t, k, n in good[5:]]
+        with self.assertRaisesRegex(Refuse, "metre_map_needs_times: bars [56] to [89] leave the beats"):
+            meter.untimed(grid, slid, [(4, 4)] * 10, {1: 2., 2: 6.})
+        with self.assertRaisesRegex(Refuse, "metre_map_needs_times: bars 2 to 10 are in 12/8"):
+            meter.untimed(grid, good, [(12, 8)] * 10, {1: 2., 2: 6.})
+        self.assertIsNone(meter.untimed(grid, good, [(12, 8)] * 10, {1: 2., 2: 6., 5: 18., 9: 34.}))
 
     def test_the_map_beside_the_mix_is_part_of_the_input(self):
         with tempfile.TemporaryDirectory() as folder:
