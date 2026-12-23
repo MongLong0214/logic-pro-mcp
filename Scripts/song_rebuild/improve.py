@@ -78,6 +78,7 @@ class Voice:
         """What may be wrong in this bar, in the order it is asked: notes too many, missing or of the wrong pitch, then time, length and force."""
         c, clock = self.P.clock, self.P.clock; first, end = clock.bars[j], clock.bars[j + 1]; rows = self.rows; here = [n for n in rows if first <= n[0] < end]; kit = self.role in UNPITCHED
         tick = lambda s: max(first, min(end - 2, int(round(clock.tick_at(s) / 2)) * 2)); swap = lambda old, new: sorted([n for n in rows if n not in old] + new)
+        low, high = (f(n[3] for n in self.original) for f in (min, max))      # the part keeps the range of force it was written in
         used = sorted({n[2] for n in rows}); a0 = clock.seconds(first); a1 = clock.seconds(end) if j + 1 < self.P.nb else len(self.stem) / SR
         # Silence is often nearer than a note that is only somewhat off, so distance alone would empty the part: a note goes only where the stem has no attack.
         for n in here:
@@ -99,9 +100,9 @@ class Voice:
             for s in [*near, t + .01, t - .01, t + .02, t - .02, t + .04, t - .04]:
                 at = tick(s); yield 'time', swap([n], [(at, max(at + 2, at + n[1] - n[0]), *n[2:])])
         for f in (12, -12, 24, -24):
-            if len(here) > 1:yield 'force of the bar', swap(here, [(*n[:3], max(1, min(127, n[3] + f))) for n in here])
+            if len(here) > 1:yield 'force of the bar', swap(here, [(*n[:3], max(low, min(high, n[3] + f))) for n in here])
         for n in here:
-            for f in (12, -12, 24, -24):yield 'force', swap([n], [(*n[:3], max(1, min(127, n[3] + f)))])
+            for f in (12, -12, 24, -24):yield 'force', swap([n], [(*n[:3], max(low, min(high, n[3] + f)))])
             for f in () if kit else (.5, .75, 1.5, 2.):yield 'length', swap([n], [(n[0], n[0] + max(2, round((n[1] - n[0]) * f / 2) * 2), *n[2:])])
 
     def heard(self, t, used, most=4):
