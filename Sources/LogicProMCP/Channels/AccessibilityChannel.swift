@@ -333,7 +333,11 @@ actor AccessibilityChannel: Channel {
                 },
                 renameMarker: { params in
                     await AccessibilityChannel.withMarkerListRestored(runtime: logicRuntime) {
-                        await AccessibilityChannel.defaultRenameMarker(params: params, runtime: logicRuntime)
+                        await AccessibilityChannel.defaultRenameMarker(params: params, runtime: logicRuntime, bringForward: {
+                            guard let activateLogicPro else { return }
+                            _ = FrontmostGate.prepare(isFrontmost: { ProcessUtils.logicIsTheFocusedApplication() },
+                                                      activate: activateLogicPro, sleepMicros: { usleep($0) })
+                        })
                     }
                 },
                 deleteMarker: { params in

@@ -434,6 +434,8 @@ import Testing
         /// Logic opens the field this long after the press; negative is never.
         var fieldDelay = 0.0
         private var paneTable: AXUIElement?, tracksGroup: AXUIElement?
+        /// Whether Logic is in front; behind another application the focus stays in the pane.
+        private(set) var isInFront = true, timesBroughtForward = 0
         private var walkedRows = 0
         private var texts: [String]
         private var head = (bar: 1, beat: 1, playing: false)
@@ -535,7 +537,8 @@ import Testing
         }
 
         /// The List Editors of the Tracks window have the focus; Rename Marker then opens no field.
-        func focusListEditors() {
+        func focusListEditors(behindAnotherApplication: Bool = false) {
+            isInFront = !behindAnotherApplication
             let group = builder.element(30), content = builder.element(31), pane = builder.element(32)
             builder.setAttribute(group, kAXRoleAttribute as String, kAXGroupRole as String)
             builder.setAttribute(content, kAXRoleAttribute as String, kAXGroupRole as String)
@@ -691,6 +694,7 @@ import Testing
                 setAttributeHandler: { [self] element, attribute, value in
                     if CFEqual(element, field) { builder.setAttribute(field, attribute, value) }
                     if let tracksGroup, CFEqual(element, tracksGroup), attribute == kAXFocusedAttribute as String {
+                        guard isInFront else { return true }
                         builder.setAttribute(app, kAXFocusedUIElementAttribute as String, tracksGroup)
                         return true
                     }
@@ -719,7 +723,8 @@ import Testing
 
         func rename(_ index: Int = 0, to name: String = "Verse") async throws -> [String: Any] {
             let result = await AccessibilityChannel.defaultRenameMarker(
-                params: ["index": String(index), "name": name], runtime: runtime)
+                params: ["index": String(index), "name": name], runtime: runtime,
+                bringForward: { isInFront = true; timesBroughtForward += 1 })
             return try #require(try JSONSerialization.jsonObject(with: Data(result.message.utf8)) as? [String: Any])
         }
     }
@@ -742,13 +747,15 @@ import Testing
         #expect(!screen.textWindowIsOpen)
     }
 
-    @Test func theFieldOpensAlsoWhenTheListEditorsHadTheFocus() async throws {
+    @Test(arguments: [false, true])
+    func theFieldOpensAlsoWhenTheListEditorsHadTheFocus(behindAnotherApplication: Bool) async throws {
         let screen = NamingScreen(bars: [1, 9, 17], texts: ["마커 ##", "마커 ##", "마커 ##"])
-        screen.focusListEditors()
+        screen.focusListEditors(behindAnotherApplication: behindAnotherApplication)
         let body = try await screen.rename()
         #expect(body["state"] as? String == "A", "\(body)")
         #expect(screen.stored == ["Verse", "마커 ##", "마커 ##"])
         #expect(screen.timesFieldOpened == 1)
+        #expect(screen.timesBroughtForward == 1)
     }
 
     /// Tries the switch again only while it still reads off, whatever AX answered to the press.

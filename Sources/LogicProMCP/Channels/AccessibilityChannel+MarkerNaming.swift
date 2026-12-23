@@ -314,7 +314,8 @@ extension AccessibilityChannel {
         _ name: String,
         toMarker index: Int,
         of markers: [MarkerState],
-        runtime: AXLogicProElements.Runtime
+        runtime: AXLogicProElements.Runtime,
+        bringForward: () -> Void = {}
     ) -> (failedStage: String?, extras: [String: Any]) {
         let ax = runtime.ax
         guard isABarAway(positionParts(markers[index].position), from: markers.filter { $0.id != markers[index].id }) else {
@@ -339,9 +340,13 @@ extension AccessibilityChannel {
         let mainBefore: AXUIElement? = AXHelpers.getAttribute(app, kAXMainWindowAttribute, runtime: ax)
         guard focusArrangeWindow(runtime: runtime), let window = AXLogicProElements.mainWindow(runtime: runtime),
               let ruler = tracksRuler(in: window, runtime: ax) else { return ("ruler", extras) }
-        // With the focus in a pane beside the tracks, like the List Editors, Rename Marker opens no field.
+        // With the focus in a pane beside the tracks, like the List Editors, Rename Marker opens no field. The
+        // focus is moved with Logic in front: behind another application the field did not open (2026-12-23).
         if let focused: AXUIElement = AXHelpers.getAttribute(app, kAXFocusedUIElementAttribute, runtime: ax),
-           !isInTracksArea(focused, runtime) { _ = focusTracksArea(runtime) }
+           !isInTracksArea(focused, runtime) {
+            bringForward()
+            _ = focusTracksArea(runtime)
+        }
         func markX() -> CGFloat? {
             AXHelpers.getChildren(ruler, runtime: ax)
                 .first { AXLocalePolicy.playheadThumb.matches(AXHelpers.getDescription($0, runtime: ax)) }

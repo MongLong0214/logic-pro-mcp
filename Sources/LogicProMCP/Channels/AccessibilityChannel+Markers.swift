@@ -775,7 +775,8 @@ extension AccessibilityChannel {
 
     static func defaultRenameMarker(
         params: [String: String],
-        runtime: AXLogicProElements.Runtime = .production
+        runtime: AXLogicProElements.Runtime = .production,
+        bringForward: () -> Void = {}
     ) async -> ChannelResult {
         guard let rawIndex = params["index"], let index = Int(rawIndex), index >= 0,
               let name = params["name"], !name.isEmpty else {
@@ -880,7 +881,7 @@ extension AccessibilityChannel {
         let other = markerIndistinguishable(from: index, in: before)
         let written = other == nil
             ? writeMarkerName(name, toMarker: index, of: before, runtime: runtime)
-            : writeMarkerNameInField(name, toMarker: index, of: before, runtime: runtime)
+            : writeMarkerNameInField(name, toMarker: index, of: before, runtime: runtime, bringForward: bringForward)
         let failedStage = written.failedStage
         extras.merge(written.extras) { _, new in new }
         let mayHaveChanged = [markerNameOutcomeUnknown] + markerFieldPressed
