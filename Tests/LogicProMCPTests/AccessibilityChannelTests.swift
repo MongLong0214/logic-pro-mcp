@@ -3026,7 +3026,8 @@ private func makeTempoSliderFixture(
     let object = decodeAccessibilityJSON(result.message)
     #expect((object["verified"] as? Bool)!)
     #expect(object["track_name"] as? String == "Audio 1")
-    #expect(object["press_returned"] as? Bool == answered)
+    let pressReturned = try #require(object["press_returned"] as? Bool)
+    if answered { #expect(pressReturned) } else { #expect(!pressReturned) }
     #expect(fixture.session.pressedTitles == ["Delete Track"])
 }
 
@@ -3122,8 +3123,10 @@ func testAccessibilityChannelCreateInstrumentFailsWhenTrackCountDoesNotIncrease(
     // untouched when no AX-bound confirmation target was read.
     #expect(!confirmation.value)
     #expect(!(try #require(receipt["dialog_confirmation_attempted"] as? Bool)))
-    #expect(receipt["safe_to_retry"] as? Bool == false)
-    #expect(receipt["write_attempted"] as? Bool == true)
+    let safeToRetry = try #require(receipt["safe_to_retry"] as? Bool)
+    #expect(!safeToRetry)
+    let writeAttempted = try #require(receipt["write_attempted"] as? Bool)
+    #expect(writeAttempted)
     if readable {
         #expect(!result.isSuccess)
         #expect(receipt["error"] as? String == "ax_write_failed")
@@ -3728,7 +3731,8 @@ func testLibraryPanelOpenUsesAXViewLibraryMenu(answered: Bool, opensPanel: Bool)
         }
     )
     await AccessibilityChannel.openLibraryPanelViaKeyCommand(runtime: runtime)
-    #expect(LibraryAccessor.isLibraryPanelOpen(runtime: runtime) == opensPanel)
+    let panelOpen = LibraryAccessor.isLibraryPanelOpen(runtime: runtime)
+    if opensPanel { #expect(panelOpen) } else { #expect(!panelOpen) }
     #expect(AccessibilityChannel.menuIsGone(of: viewMenu, runtime: runtime))
     let expected = opensPanel ? [viewMenu, libraryItem] : [viewMenu, libraryItem, menu]
     #expect(builder.allActionCalls.map { $0.elementID } == expected.map { builder.elementID($0) })

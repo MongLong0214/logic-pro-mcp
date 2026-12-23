@@ -183,7 +183,8 @@ struct Issue955ParameterListTests {
         if silent { await fake.stopFeedback() }
         let read = await channel.execute(operation: "plugin.get_parameters_verified", params: request("Phat FX"))
         #expect((body(read)["state"] as? String == "A") == !silent, "\(read.message)")
-        #expect(await channel.feedbackPending == silent)
+        let pending = await channel.feedbackPending
+        if silent { #expect(pending) } else { #expect(!pending) }
         #expect(await fake.writes.isEmpty)
     }
 
@@ -455,8 +456,10 @@ struct Issue955ParameterListTests {
             let result = body(await channel.execute(operation: "plugin.apply_parameters_verified",
                 params: request("Compressor", key: "gain", changes: changes)))
             #expect(result["state"] as? String == "C")
-            #expect(result["write_attempted"] as? Bool == false)
-            #expect((result["hint"] as? String)?.contains("Platinum Digital kept Auto Gain") == true)
+            let writeAttempted = try #require(result["write_attempted"] as? Bool)
+            #expect(!writeAttempted)
+            let mentionsAutoGain = try #require((result["hint"] as? String)?.contains("Platinum Digital kept Auto Gain"))
+            #expect(mentionsAutoGain)
             #expect(await fake.writes.isEmpty)
         }
         let allowed = body(await channel.execute(operation: "plugin.apply_parameters_verified",
@@ -473,9 +476,11 @@ struct Issue955ParameterListTests {
         let result = body(await channel.execute(operation: "plugin.apply_parameters_verified",
             params: request("Compressor", key: "a", changes: changes)))
         #expect(result["state"] as? String == "C")
-        #expect(result["write_attempted"] as? Bool == false)
+        let writeAttempted = try #require(result["write_attempted"] as? Bool)
+        #expect(!writeAttempted)
         #expect(statuses(result)["auto_release"] == "unsupported_circuit")
-        #expect((result["hint"] as? String)?.contains("Platinum Digital") == true)
+        let mentionsPlatinum = try #require((result["hint"] as? String)?.contains("Platinum Digital"))
+        #expect(mentionsPlatinum)
         #expect(await fake.writes.isEmpty)
 
         let allowed = body(await channel.execute(operation: "plugin.apply_parameters_verified",

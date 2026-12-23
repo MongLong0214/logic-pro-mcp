@@ -340,7 +340,8 @@ struct Issue1618InsertReviewTests {
             rollback: { _ in .pressed }, readbackTimeoutMs: 50, beforePress: {})
         let r = (try? JSONSerialization.jsonObject(with: Data(result.message.utf8))) as? [String: Any] ?? [:]
         #expect(r["state"] as? String == "B")
-        #expect(r["target_not_stable"] as? Bool == true)
+        let targetNotStable = try #require(r["target_not_stable"] as? Bool)
+        #expect(targetNotStable)
         #expect(r["post_insert_editor_close_attempts"] == nil)
         // #1618 review: no executable inverse for a strip that is no longer the one pressed.
         #expect(r["inverse"] == nil)
@@ -393,7 +394,8 @@ struct Issue1618InsertReviewTests {
         let undos = Undos()
         let r = await run(f, plugin: "Gain",
                           pressing: [.occupied("Channel EQ"), .unreadable, .empty], undos: undos)
-        #expect(r["safe_to_retry"] as? Bool == false)
+        let safeToRetry = try #require(r["safe_to_retry"] as? Bool)
+        #expect(!safeToRetry)
         #expect(r["state"] as? String == "B")
         #expect(undos.count == 0)
         #expect(r["chain_change_reason"] as? String == "chain_unreadable")
@@ -530,10 +532,11 @@ struct Issue1618InsertReviewTests {
 
     // MARK: review round 1 (1618-CHAIN, 1618-MENU)
 
-    @Test func aRowThatVanishedFromTheReadbackIsNotAVerifiedEmptySlot() async {
+    @Test func aRowThatVanishedFromTheReadbackIsNotAVerifiedEmptySlot() async throws {
         let f = Fixture(rows: [.occupied("Channel EQ"), .occupied("Compressor")])
         let r = await remove(f, slot: 1, expected: "Compressor", pressing: [.occupied("Channel EQ")])
-        #expect(r["safe_to_retry"] as? Bool == false)
+        let safeToRetry = try #require(r["safe_to_retry"] as? Bool)
+        #expect(!safeToRetry)
         #expect(r["state"] as? String == "B")
         let g = Fixture(rows: [.occupied("Channel EQ"), .occupied("Compressor")])
         let s = await remove(g, slot: 0, expected: "Channel EQ", pressing: [.empty])

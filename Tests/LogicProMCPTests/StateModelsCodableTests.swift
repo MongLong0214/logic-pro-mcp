@@ -133,7 +133,8 @@ struct StateModelsCodableTests {
             slot.levelDescription = label
             let wire = try #require(JSONSerialization.jsonObject(with: encoder().encode(slot)) as? [String: Any])
             #expect(wire["level_db"] as? String == expected)
-            #expect(wire.keys.contains("level_db") == (expected != nil))
+            let hasLevel = wire.keys.contains("level_db")
+            if expected != nil { #expect(hasLevel) } else { #expect(!hasLevel) }
         }
     }
 

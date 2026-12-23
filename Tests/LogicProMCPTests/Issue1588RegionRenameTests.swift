@@ -225,12 +225,13 @@ struct Issue1588RegionRenameTests {
     }
 
     @Test("a different element carrying the new name in the slot is not State A")
-    func differentElementIsNotStateA() async {
+    func differentElementIsNotStateA() async throws {
         let fake = RenameFake(regions: [(measuredName, measuredHelp, 108)])
         fake.swapOnConfirm = true
         let result = await AccessibilityChannel.defaultRenameRegion(params: params(), runtime: fake.runtime(), settle: {})
         let body = decode(result.message)
-        #expect(body["safe_to_retry"] as? Bool == false)
+        let safeToRetry = try #require(body["safe_to_retry"] as? Bool)
+        #expect(!safeToRetry)
         #expect(body["state"] as? String == "B")
     }
 
@@ -270,11 +271,12 @@ struct Issue1588RegionRenameTests {
     }
 
     @Test("logic_edit.rename_region is registered and routed to region.rename")
-    func registeredAndRouted() {
+    func registeredAndRouted() throws {
         let spec = OperationRegistry.spec(tool: "logic_edit", command: "rename_region")
         #expect(spec?.verification == .readbackRequired)
         #expect(spec?.mutability == .mutating)
-        #expect(spec?.allowedParams.contains("replace_existing") == true)
+        let allowsReplacement = try #require(spec?.allowedParams.contains("replace_existing"))
+        #expect(allowsReplacement)
         #expect(ChannelRouter.routingTable["region.rename"] == [.accessibility])
     }
 

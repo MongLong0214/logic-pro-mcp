@@ -783,7 +783,8 @@ func midiSetupRecordsOnlyAfterBothCompletePressesAndRestoration(failure: Int) as
     }
     let body = try #require(sharedJSONObject(sharedToolText(result)))
     #expect(body["state"] as? String == (failure == 0 ? "A" : "C"))
-    #expect(await channel.isReady(operation: operation) == (failure == 0))
+    let ready = await channel.isReady(operation: operation)
+    if failure == 0 { #expect(ready) } else { #expect(!ready) }
     #expect(!(await channel.isReady(operation: "edit.bounce_in_place")))
     let expected: Set<String> = failure == 0 ? [operation] : []
     #expect(history.operations == expected)
@@ -801,7 +802,8 @@ func midiSetupRecordsOnlyAfterBothCompletePressesAndRestoration(failure: Int) as
         #expect(!(await channel.isReady(operation: operation)))
         #expect(await transport.sentBytes == expectedBytes)
     } else {
-        #expect(body["safe_to_retry"] as? Bool == false)
+        let safeToRetry = try #require(body["safe_to_retry"] as? Bool)
+        #expect(!safeToRetry)
         #expect(await transport.sendAttempts == failure)
     }
 }

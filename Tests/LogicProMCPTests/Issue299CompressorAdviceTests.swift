@@ -26,10 +26,12 @@ struct Issue299CompressorAdviceTests {
         #expect(try #require(advice.expectedReductionDb) == CompressorRecommendation.largestReductionDb)
         #expect(advice.confidence == 1)
         #expect(!advice.changes.contains { $0.param == "auto_release" })
-        #expect(advice.autoReleaseNote?.contains("unknown") == true)
+        let mentionsUnknown = try #require(advice.autoReleaseNote?.contains("unknown"))
+        #expect(mentionsUnknown)
         #expect(!advice.changes.contains { $0.param == "auto_gain" })
         #expect(advice.autoGainNote != nil)
-        #expect(advice.changes.first { $0.param == "makeup" }?.reason.contains("manual offset") == true)
+        let mentionsManualOffset = try #require(advice.changes.first { $0.param == "makeup" }?.reason.contains("manual offset"))
+        #expect(mentionsManualOffset)
         #expect(advice.changes.allSatisfy { !$0.reason.isEmpty && !$0.unit.isEmpty })
     }
 
@@ -48,8 +50,10 @@ struct Issue299CompressorAdviceTests {
             #expect(advice.changes.first { $0.param == "auto_release" }?.value == .on(false))
             let held = circuit != "Vintage FET" && circuit != "Vintage Opto"
             let gain = advice.changes.first { $0.param == "auto_gain" }
-            #expect((gain?.value == .name("Off")) == held)
-            #expect((advice.autoGainNote == nil) == held)
+            let gainOff = (gain?.value == .name("Off"))
+            if held { #expect(gainOff) } else { #expect(!gainOff) }
+            let noGainNote = (advice.autoGainNote == nil)
+            if held { #expect(noGainNote) } else { #expect(!noGainNote) }
             #expect(value(advice, "makeup") == value(baseline, "makeup"))
             #expect(advice.autoReleaseNote == nil)
         }

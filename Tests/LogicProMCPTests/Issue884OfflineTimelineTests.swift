@@ -820,8 +820,10 @@ struct Issue884OfflineTimelineTests {
                                                       "edits": [Self.timing("flex_merge", 2)]])
         let logic = Base.FakeLogic()
         let out = await OfflineProjectEditor.run(request, session: logic.session())
-        #expect(out.json["write_attempted"] as? Bool == false)
-        #expect((out.json["hint"] as? String)?.contains("sound between") == true)
+        let writeAttempted = try #require(out.json["write_attempted"] as? Bool)
+        #expect(!writeAttempted)
+        let mentionsSound = try #require((out.json["hint"] as? String)?.contains("sound between"))
+        #expect(mentionsSound)
         #expect(logic.log.isEmpty && !FileManager.default.fileExists(atPath: dest.path))
 
         let b = try fixture(Self.noisyLine(), [(2304, 17541, 57), (31047, 17904, 59), (57554, 13888, 62),

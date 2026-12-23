@@ -451,7 +451,8 @@ struct Issue967AuxBusTests {
         let args: [String: Value] = ["track": .string("0")]
         let preview = try await request(f, journal, args)
         #expect(f.pressed.isEmpty)
-        #expect(preview["will_create_aux"] as? Bool == true)
+        let willCreateAux = try #require(preview["will_create_aux"] as? Bool)
+        #expect(willCreateAux)
         let approved = try approve(preview, args)
         f.strips[1].sends = [.init(label: "버스 1")]
         #expect(try await request(f, journal, approved)["state"] as? String == "C")
@@ -486,7 +487,9 @@ struct Issue967AuxBusTests {
         #expect(try await request(f, journal, conflict)["error"] as? String == "idempotency_key_conflict")
         #expect(try await remove(f, journal, made)["state"] as? String == "A")
         let removed = f.pressed
-        #expect(try await remove(f, journal, made)["aux_removed"] as? Bool == true)
+        let replay = try await remove(f, journal, made)
+        let auxRemoved = try #require(replay["aux_removed"] as? Bool)
+        #expect(auxRemoved)
         #expect(f.pressed == removed)
         #expect(f.strips.count == 3)
     }
@@ -534,11 +537,14 @@ struct Issue967AuxBusTests {
         f.editWhileDeleting = true
         let result = try await remove(f, journal, made)
         #expect(result["state"] as? String == "B")
-        #expect(result["connection_removed"] as? Bool == true)
-        #expect(result["mixer_view_restored"] as? Bool == true)
+        let connectionRemoved = try #require(result["connection_removed"] as? Bool)
+        #expect(connectionRemoved)
+        let mixerViewRestored = try #require(result["mixer_view_restored"] as? Bool)
+        #expect(mixerViewRestored)
         #expect(f.hidden && f.mode == "트랙")
         let selected = f.b.attributeValue(f.area, kAXSelectedChildrenAttribute as String) as? [AXUIElement]
-        #expect(selected?.isEmpty == true)
+        let selectionIsEmpty = try #require(selected?.isEmpty)
+        #expect(selectionIsEmpty)
         #expect(f.strips.count == 4)
         let pressed = f.pressed
         #expect(try await remove(f, journal, made)["state"] as? String == "B")
@@ -601,13 +607,15 @@ struct Issue967AuxBusTests {
         f.select(2) // Stereo Out shifts one position when the new Aux appears.
         let made = try await ensure(f, journal, ["track": "1", "name": "Hall", "level_db": "-6.0"])
         #expect(made["state"] as? String == "A", "\(made)")
-        #expect(made["mixer_view_restored"] as? Bool == true)
+        let restoredAfterCreation = try #require(made["mixer_view_restored"] as? Bool)
+        #expect(restoredAfterCreation)
         #expect(f.selection == [3])
         #expect(f.offFilters == ["Aux"])
         if rebuild { f.redraw(); f.select(3) }
         let removed = try await remove(f, journal, made)
         #expect(removed["state"] as? String == "A", "\(removed)")
-        #expect(removed["mixer_view_restored"] as? Bool == true)
+        let restoredAfterRemoval = try #require(removed["mixer_view_restored"] as? Bool)
+        #expect(restoredAfterRemoval)
         #expect(f.selection == [2])
         #expect(f.mode == "트랙")
         #expect(f.offFilters == ["Aux"])
@@ -623,7 +631,8 @@ struct Issue967AuxBusTests {
         f.redraw()
         let gone = try await remove(f, journal, made)
         #expect(gone["state"] as? String == "C")
-        #expect(gone["write_attempted"] as? Bool == false)
+        let writeAttempted = try #require(gone["write_attempted"] as? Bool)
+        #expect(!writeAttempted)
         #expect(f.strips.count == 4)
         #expect(f.strips[0].sends.count == 1)
     }
@@ -634,13 +643,17 @@ struct Issue967AuxBusTests {
         f.changePeerOnDelete = true
         let gone = try await remove(f, journal, made)
         #expect(gone["landing_failure"] as? String == "source_or_peer_mismatch")
-        #expect(gone["landing_stable"] as? Bool == true)
+        let landingStable = try #require(gone["landing_stable"] as? Bool)
+        #expect(landingStable)
         let rows = try #require(gone["observed_changes"] as? [[String: Any]])
         let peer = try #require(rows.first { $0["strip_index"] as? Int == 1 })
-        #expect((peer["changed_fields"] as? [String])?.contains("output") == true)
+        let outputChanged = try #require((peer["changed_fields"] as? [String])?.contains("output"))
+        #expect(outputChanged)
         #expect(gone["state"] as? String == "B")
-        #expect(gone["connection_removed"] as? Bool == true)
-        #expect(gone["aux_removed"] as? Bool != true)
+        let connectionRemoved = try #require(gone["connection_removed"] as? Bool)
+        #expect(connectionRemoved)
+        let auxRemoved = gone["aux_removed"] as? Bool
+        if let auxRemoved { #expect(!auxRemoved) }
     }
 
     @Test func outputConfigurationRebindsAfterRenameAndAgainAfterTheOutputPress() async throws {
@@ -662,7 +675,8 @@ struct Issue967AuxBusTests {
         f.redraw()
         let gone = try await remove(f, journal, made)
         #expect(gone["state"] as? String == "C")
-        #expect(gone["write_attempted"] as? Bool == false)
+        let writeAttempted = try #require(gone["write_attempted"] as? Bool)
+        #expect(!writeAttempted)
         #expect(f.strips[0].sends.count == 1)
     }
 
@@ -701,7 +715,8 @@ struct Issue967AuxBusTests {
         #expect(result["state"] as? String == "C")
         #expect(result["strip_index"] as? Int == 1)
         #expect(result["changed_since"] as? [String] == ["output"])
-        #expect(result["write_attempted"] as? Bool == false)
+        let writeAttempted = try #require(result["write_attempted"] as? Bool)
+        #expect(!writeAttempted)
     }
 
     @Test func secondSendMovesAnOccupiedPeerAndRemovalUsesFreshOrdinals() async throws {
@@ -768,20 +783,23 @@ struct Issue967AuxBusTests {
         f.mode = "트랙"; f.offFilters = ["Aux"]; f.narrow = narrow; f.hidden = hidden
         let r = try await ensure(f, kept)
         #expect(r["state"] as? String == "A", "\(r)")
-        #expect(r["mixer_view_restored"] as? Bool == true)
-        #expect(f.hidden == hidden)
+        let restoredAfterEnsure = try #require(r["mixer_view_restored"] as? Bool)
+        #expect(restoredAfterEnsure)
+        if hidden { #expect(f.hidden) } else { #expect(!f.hidden) }
         #expect(f.mode == "트랙")
         #expect(f.offFilters == ["Aux"])
         f.strips[2].volume += 1
         let refused = try await remove(f, kept, r)
         #expect(refused["state"] as? String == "C")
-        #expect(refused["mixer_view_restored"] as? Bool == true)
-        #expect(f.hidden == hidden)
+        let restoredAfterRefusal = try #require(refused["mixer_view_restored"] as? Bool)
+        #expect(restoredAfterRefusal)
+        if hidden { #expect(f.hidden) } else { #expect(!f.hidden) }
         f.strips[2].volume -= 1
         let gone = try await remove(f, kept, r)
         #expect(gone["state"] as? String == "A")
-        #expect(gone["mixer_view_restored"] as? Bool == true)
-        #expect(f.hidden == hidden)
+        let restoredAfterRemoval = try #require(gone["mixer_view_restored"] as? Bool)
+        #expect(restoredAfterRemoval)
+        if hidden { #expect(f.hidden) } else { #expect(!f.hidden) }
         #expect(f.mode == "트랙")
         #expect(f.offFilters == ["Aux"])
     }
@@ -792,7 +810,8 @@ struct Issue967AuxBusTests {
         let result = try await ensure(f, SagaJournal(), ["name": "Hall", "level_db": "-6.0"])
         #expect(result["state"] as? String == "B")
         #expect(result["receipt"] == nil)
-        #expect(result["mixer_view_restored"] as? Bool == true)
+        let mixerViewRestored = try #require(result["mixer_view_restored"] as? Bool)
+        #expect(mixerViewRestored)
     }
 
     @Test func unreadableFoldedFilterIsNeverToggledAsIfOff() async throws {
@@ -802,7 +821,8 @@ struct Issue967AuxBusTests {
         f.unreadableFilterMark = true
         let result = try await ensure(f, SagaJournal())
         #expect(result["state"] as? String == "C")
-        #expect(result["mixer_view_restored"] as? Bool == false)
+        let mixerViewRestored = try #require(result["mixer_view_restored"] as? Bool)
+        #expect(!mixerViewRestored)
         #expect(f.hidden && f.offFilters.isEmpty)
         #expect(f.pressed.isEmpty)
     }
@@ -815,7 +835,8 @@ struct Issue967AuxBusTests {
         f.refuseFilter = true
         let result = try await ensure(f, SagaJournal())
         #expect(result["state"] as? String == "C")
-        #expect(result["mixer_view_restored"] as? Bool == true)
+        let mixerViewRestored = try #require(result["mixer_view_restored"] as? Bool)
+        #expect(mixerViewRestored)
         #expect(f.hidden && f.mode == "트랙")
         #expect(f.offFilters == ["Aux"])
         #expect(f.pressed.isEmpty)
@@ -829,8 +850,10 @@ struct Issue967AuxBusTests {
         let result = try await request(f, SagaJournal(), ["track": .string("0")])
         #expect(result["state"] as? String == "C")
         #expect(result["confirmed_plan_hash"] == nil)
-        #expect(result["write_attempted"] as? Bool == false)
-        #expect(result["mixer_view_restored"] as? Bool == true)
+        let writeAttempted = try #require(result["write_attempted"] as? Bool)
+        #expect(!writeAttempted)
+        let mixerViewRestored = try #require(result["mixer_view_restored"] as? Bool)
+        #expect(mixerViewRestored)
         #expect(f.hidden && f.openMenus == 0)
     }
 
@@ -840,13 +863,15 @@ struct Issue967AuxBusTests {
         f.hideCheck = true
         let reused = try await ensure(f, journal, ["name": "Hall"])
         #expect(reused["state"] as? String == "C")
-        #expect(reused["write_attempted"] as? Bool == false)
+        let reuseWriteAttempted = try #require(reused["write_attempted"] as? Bool)
+        #expect(!reuseWriteAttempted)
         f.hideCheck = false
         let other = try await ensure(f, journal, ["track": "1", "name": "Hall"])
         f.replaceOnUnlink = true
         let result = try await remove(f, journal, other)
         #expect(result["state"] as? String == "A")
-        #expect(result["mixer_view_restored"] as? Bool == true)
+        let mixerViewRestored = try #require(result["mixer_view_restored"] as? Bool)
+        #expect(mixerViewRestored)
         #expect(f.strips.count == 4)
     }
 
@@ -868,7 +893,8 @@ struct Issue967AuxBusTests {
         let changes = try #require(r["observed_changes"] as? [[String: Any]])
         #expect(changes.count == 1)
         #expect(changes.first?["kind"] as? String == "source")
-        #expect(changes.first?["route_matches"] as? Bool == false)
+        let routeMatches = try #require(changes.first?["route_matches"] as? Bool)
+        #expect(!routeMatches)
     }
 
     @Test func missedNameFocusRetriesOnceAndReturnsToTheOriginalRegion() async throws {
@@ -883,7 +909,8 @@ struct Issue967AuxBusTests {
         #expect(f.tracksFocusWrites == 0)
         #expect(!f.lostEditor)
         let focused: AXUIElement? = AXHelpers.getAttribute(f.app, kAXFocusedUIElementAttribute as String, runtime: f.runtime.ax)
-        #expect(focused.map { CFEqual($0, region) } == true)
+        let regionFocused = try #require(focused.map { CFEqual($0, region) })
+        #expect(regionFocused)
     }
 
     @Test(arguments: [false, true])
@@ -910,7 +937,8 @@ struct Issue967AuxBusTests {
         #expect(f.nameFocusAttempts == 0)
         #expect(f.b.attributeValue(editor, kAXValueAttribute as String) as? String == "Aux 1")
         let focused: AXUIElement? = AXHelpers.getAttribute(f.app, kAXFocusedUIElementAttribute as String, runtime: f.runtime.ax)
-        #expect(focused.map { CFEqual($0, editor) } == true)
+        let editorFocused = try #require(focused.map { CFEqual($0, editor) })
+        #expect(editorFocused)
     }
 
     @Test func aNameThatDoesNotTakeIsSaidAndTheReceiptStillWorks() async throws {

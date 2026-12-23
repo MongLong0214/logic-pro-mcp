@@ -843,7 +843,8 @@ struct Issue1588ChordTrackTests {
         // The fake has no 6 behaviour, so a requested 6 never shows up in the name.
         let result = await write(fake, ["bar": "5", "root": "C", "quality": "major", "extensions": "6"])
         let body = decode(result.message)
-        #expect(body["safe_to_retry"] as? Bool == false)
+        let safeToRetry = try #require(body["safe_to_retry"] as? Bool)
+        #expect(!safeToRetry)
         #expect(body["state"] as? String == "B")
         #expect((try #require(body["write_attempted"] as? Bool)))
     }

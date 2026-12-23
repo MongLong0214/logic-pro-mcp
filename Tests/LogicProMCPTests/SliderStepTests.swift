@@ -224,7 +224,7 @@ struct SliderStepTests {
                     knob.b.setAttribute(knob.element, kAXValueDescriptionAttribute as String, "-12.1")
                 }
             })
-        #expect(slipped == afterLanding)
+        if afterLanding { #expect(slipped) } else { #expect(!slipped) }
         #expect(knob.bottomVisits == 1)
         #expect(knob.highestIndex <= zero)
         #expect(knob.moves <= 188)
@@ -450,7 +450,8 @@ struct MixerLevelWriteTests {
             let result = await MixerDispatcher.handle(command: command, params: request, router: router, cache: StateCache(), verifiedGate: VerifiedOpGate())
             let body = try #require(sharedJSONObject(sharedToolText(result)))
             #expect(body["state"] as? String == "C")
-            #expect(body["write_attempted"] as? Bool == false)
+            let writeAttempted = try #require(body["write_attempted"] as? Bool)
+            #expect(!writeAttempted)
             let hint = try #require(body["hint"] as? String)
             #expect(hint.contains("\"level_db\":\"-6.0\""))
             if command == "set_send_level_verified" {

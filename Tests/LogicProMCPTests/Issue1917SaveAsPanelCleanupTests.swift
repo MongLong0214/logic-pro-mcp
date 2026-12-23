@@ -473,7 +473,8 @@ struct Issue1917SaveAsPanelCleanupTests {
             stale, path: "/tmp/lpm-1917/out.logicx", drive: .seconds(20), cleanup: .seconds(3)
         )
         #expect(!staleSuccess)
-        #expect(staleEnvelope["safe_to_retry"] as? Bool == false)
+        let safeToRetry = try #require(staleEnvelope["safe_to_retry"] as? Bool)
+        #expect(!safeToRetry)
         #expect(staleEnvelope["error"] as? String == "ax_write_failed")
 
         let fresh = FakeLogic(savedPath: "/tmp/lpm-1917/out.logicx")

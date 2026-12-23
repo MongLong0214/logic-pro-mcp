@@ -282,7 +282,7 @@ private func insertParams(
 
 // MARK: - State B: readback subtree unreadable after the insert
 
-@Test func testInsertVerifiedReadbackUnavailableIsStateB() async {
+@Test func testInsertVerifiedReadbackUnavailableIsStateB() async throws {
     let b = FakeAXRuntimeBuilder()
     let runtime = makeMixerFixture(b) { b in [addEmptySlot(b, 941)] }
     let fake = FakeInsertDriver(outcome: .readbackUnavailable)
@@ -292,7 +292,8 @@ private func insertParams(
     #expect(obj["reason"] as? String == "readback_unavailable")
     #expect(!((obj["verified"] as? Bool)!))
     #expect((obj["write_attempted"] as? Bool)!)
-    #expect(obj["safe_to_retry"] as? Bool == false)
+    let safeToRetry = try #require(obj["safe_to_retry"] as? Bool)
+    #expect(!safeToRetry)
     #expect(obj["select_trace"] != nil)
 }
 
@@ -314,7 +315,7 @@ private func insertParams(
     #expect(!((obj["write_attempted"] as? Bool)!))
 }
 
-@Test func testInsertVerifiedPostCommitTimeoutIsStateB() async {
+@Test func testInsertVerifiedPostCommitTimeoutIsStateB() async throws {
     let b = FakeAXRuntimeBuilder()
     let runtime = makeMixerFixture(b) { b in [addEmptySlot(b, 942)] }
     // The live driver stops after a strategy appears to dismiss/commit the dialog
@@ -326,7 +327,8 @@ private func insertParams(
     #expect(obj["state"] as? String == "B")
     #expect(obj["reason"] as? String == "readback_unavailable")
     #expect(obj["commit_strategy"] as? String == "slot_popup_axpick_menu_select")
-    #expect(obj["safe_to_retry"] as? Bool == false)
+    let safeToRetry = try #require(obj["safe_to_retry"] as? Bool)
+    #expect(!safeToRetry)
     #expect((obj["write_attempted"] as? Bool)!)
 }
 
@@ -1895,8 +1897,10 @@ func testPlugin1417EitherStripMayRedrawAlone(peerOnly: Bool) async throws {
     let result = await runRealInsert(runtime: f.runtime)
     #expect(f.editorClosePresses.value == 1)
     #expect(result["state"] as? String == "B")
-    #expect(result["write_attempted"] as? Bool == true)
-    #expect(result["safe_to_retry"] as? Bool == false)
+    let writeAttempted = try #require(result["write_attempted"] as? Bool)
+    #expect(writeAttempted)
+    let safeToRetry = try #require(result["safe_to_retry"] as? Bool)
+    #expect(!safeToRetry)
 }
 
 @Test func testPlugin1417VisibleMixerWithMainAndFocusedEditorNeedsNoMenu() async throws {
@@ -1915,7 +1919,8 @@ func testPlugin1417EitherStripMayRedrawAlone(peerOnly: Bool) async throws {
     }
     let body = try #require(sharedJSONObject(result.message))
     #expect(body["state"] as? String == "A", "\(body)")
-    #expect(body["write_attempted"] as? Bool == false)
+    let writeAttempted = try #require(body["write_attempted"] as? Bool)
+    #expect(!writeAttempted)
     #expect(f.editorClosePresses.value == 0)
 }
 
@@ -1924,7 +1929,8 @@ func testPlugin1417EitherStripMayRedrawAlone(peerOnly: Bool) async throws {
     let result = await runRealInsert(runtime: f.runtime)
     #expect(result["state"] as? String == "A", "\(result)")
     #expect(f.editorClosePresses.value == 1)
-    #expect((result["select_trace"] as? [String: Any])?["late_mount_mixer_raised"] as? Bool == true)
+    let lateMountMixerRaised = try #require((result["select_trace"] as? [String: Any])?["late_mount_mixer_raised"] as? Bool)
+    #expect(lateMountMixerRaised)
 }
 
 @Test func testPlugin1417MixerBehindEditorShowsMountAfterRaise() async throws {
@@ -1941,7 +1947,8 @@ func testPlugin1417EitherStripMayRedrawAlone(peerOnly: Bool) async throws {
     #expect(try #require(obj["reason"] as? String) == "readback_unavailable")
     #expect(fixture.editorClosePresses.value == 0)
     let trace = try #require(obj["select_trace"] as? [String: Any])
-    #expect(obj["safe_to_retry"] as? Bool == false)
+    let safeToRetry = try #require(obj["safe_to_retry"] as? Bool)
+    #expect(!safeToRetry)
     #expect(try #require(trace["post_insert_editor_cleanup_reason"] as? String) == "mount_not_observed")
     #expect(try #require(trace["post_insert_new_windows_left_open"] as? Int) == 1)
 }

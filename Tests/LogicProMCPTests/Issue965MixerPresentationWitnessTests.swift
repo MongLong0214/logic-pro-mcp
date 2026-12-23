@@ -629,7 +629,11 @@ struct Issue965MixerPresentationWitnessTests {
             switch shape {
             case "width_buttons":
                 #expect(observed["mode"] as? String == "all")
-                #expect(filters.count == 8 && filters.values.allSatisfy { ($0 as? Bool) == true })
+                #expect(filters.count == 8)
+                for (name, value) in filters {
+                    let enabled = try #require(value as? Bool, "\(name)")
+                    #expect(enabled, "\(name)")
+                }
             case "width_buttons_unread":
                 #expect(observed["mode"] is NSNull)
             case "wanted_mode_without_description":

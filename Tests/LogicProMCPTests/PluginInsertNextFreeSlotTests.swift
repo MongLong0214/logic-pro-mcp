@@ -114,13 +114,14 @@ struct PluginInsertNextFreeSlotTests {
     }
 
     @Test("an explicit occupied slot is refused, never replaced")
-    func occupiedExplicitSlotRefuses() async {
+    func occupiedExplicitSlotRefuses() async throws {
         let chain = Chain(["Channel EQ", nil])
         let r = await insert(chain, params: ["plugin_name": "Gain", "slot": "0"], after: [])
         #expect(!r.ok)
         #expect(((r.json["hint"] as? String) ?? "").contains("slot_occupied"))
         #expect(r.json["error"] as? String == "slot_occupied")
-        #expect(r.json["write_attempted"] as? Bool == false)
+        let writeAttempted = try #require(r.json["write_attempted"] as? Bool)
+        #expect(!writeAttempted)
         #expect(chain.builder.actionCalls.isEmpty)
     }
 
