@@ -15,7 +15,7 @@ struct OfflineOrganizeTests {
     static let unusedBus: [UInt8] = [0xEE, 0, 0, 0, 0, 0, 0x80, 0, 0x80, 5, 0, 0, 0, 0, 0, 0]
 
     /// With `aux`, also `Input 1-2` and an unused `Aux 1`, as a summing stack needs them.
-    static func projectBytes(_ names: [String], aux: Bool = false) -> [UInt8] {
+    static func projectBytes(_ names: [String], aux: Bool = false, patches: [Int: (folder: String, name: String)] = [:]) -> [UInt8] {
         let rec = Create.rec, put = LogicProjectData.put32
         func uuid(_ n: Int) -> [UInt8] { [UInt8(n & 0xFF), UInt8(n >> 8)] + [UInt8](repeating: 0x5A, count: 14) }
         func channel(_ label: String, _ own: Int, out: Bool = true) -> [UInt8] {
@@ -43,7 +43,16 @@ struct OfflineOrganizeTests {
         for s in stride(from: 0, through: lastSlot, by: 4) { gnos += word(0x17) + word(s) + uuid(5000 + s)[0..<8] }
         var body = rec("gnoS", 0, 0xFFFF, 3, 0, gnos)
         body += rec("nCuA", 0, 0xFFFF, 1, 0, Edit.countRecord(inputs: 8))
-        for k in names.indices { body += rec("OCuA", k + 1, 0xFFFF, 7, 0, channel("Audio \(k + 1)", k + 1)) }
+        for k in names.indices {
+            body += rec("OCuA", k + 1, 0xFFFF, 7, 0, channel("Audio \(k + 1)", k + 1))
+            if let patch = patches[k + 1] {       // the reference Logic keeps to the Library setting a strip was loaded from
+                var p = [UInt8](repeating: 0, count: 192)
+                put(&p, 0, 196); put(&p, 4, 5)
+                p.replaceSubrange(16..<(16 + patch.name.utf8.count), with: Array(patch.name.utf8))
+                p.replaceSubrange(80..<(80 + patch.folder.utf8.count), with: Array(patch.folder.utf8))
+                body += rec("UCuA", k + 1, 14, 5, 0, p)
+            }
+        }
         body += rec("OCuA", 553, 0xFFFF, 7, 0, channel("Output 1-2", 553, out: false))
         if aux {
             var stub = channel("Aux 1", 700, out: false)
@@ -307,6 +316,56 @@ struct OfflineOrganizeTests {
         #expect(try route("Audio 1")[0] == "Output 1-2" && route("Audio 4")[0] == "Output 1-2")
         #expect(LogicProjectData.trackStacks(data.arrangeRows(try data.arrangeRun())).map(\.summing) == [true])
         #expect(try await Self.call("organize_plan", ["path": .string(source.path), "stack_type": .string("vca")])["error"] as? String == "invalid_params")
+    }
+
+    @Test("the Library patch of a strip decides over a name that says nothing or lies, in English and Korean", arguments: [
+        ["Audio 1", "Vocal", "Bass", "Guitar", "Untitled"], ["오디오 1", "보컬", "베이스", "기타", "무제"],
+    ])
+    func patchOverName(names: [String]) throws {
+        let bytes = Self.projectBytes(names, patches: [
+            1: ("Bass", "Fingerstyle.cst"), 2: ("01 Kicks", "Deep Kick.cst"), 3: ("Bass", "Picked"), 4: ("Mellotron", "M400"), 5: ("User Patches", "My Piano"),
+        ])
+        let data = try LogicProjectData(bytes: bytes)
+        #expect(data.stripPatches()[2] == .init(name: "Deep Kick", folder: "01 Kicks"))
+        let plan = try OfflineOrganize.plan(data, options: .init())
+        guard case .array(let tracks)? = plan.json["tracks"] else { Issue.record("no tracks"); return }
+        let rows = tracks.compactMap(\.objectValue)
+        #expect(rows.map { $0["group"]?.stringValue } == ["bass", "drums", "bass", "other", "keys"])
+        #expect(rows.map { $0["signal"]?.stringValue } == ["patch", "patch", "patch", "none", "patch_name"])
+        // Kicks against "Vocal": both are named, the patch decides. A folder of several kinds against a name: neither is sure.
+        #expect(rows.map { $0["disagree"]?.boolValue } == [false, true, false, true, false])
+        guard case .array(let said)? = rows[1]["evidence"] else { Issue.record("no evidence"); return }
+        #expect(said.map { $0.objectValue?["signal"]?.stringValue } == ["patch", "name_keyword"])
+        guard case .array(let left)? = plan.json["left_alone"] else { Issue.record("no left_alone"); return }
+        let reasons = left.compactMap { $0.objectValue?["reason"]?.stringValue }
+        #expect(reasons.contains { $0.contains("M400") && $0.contains(names[3]) && $0.contains("disagree") })
+        // The caller outranks them all.
+        let mine = try OfflineOrganize.plan(data, options: .init(overrides: [.init(channel: "Audio 2", group: .fx, name: nil, color: nil)]))
+        guard case .array(let again)? = mine.json["tracks"] else { Issue.record("no tracks"); return }
+        #expect(again[1].objectValue?["group"] == .string("fx") && again[1].objectValue?["signal"] == .string("override"))
+    }
+
+    @Test("a Session Player region is known by its own record and names its kind")
+    func sessionPlayer() throws {
+        func record(_ type: String, owner: Int, ownerType: Int = 0x17) -> [UInt8] {
+            let json = Array(#"{"RegionType":"\#(type)","rComp":0.5}"#.utf8)
+            var p = [UInt8](repeating: 0, count: 36) + json
+            LogicProjectData.put32(&p, 8, ownerType); LogicProjectData.put32(&p, 12, owner)
+            LogicProjectData.put32(&p, 24, 5); LogicProjectData.put32(&p, 28, json.count)
+            let rec = Create.rec
+            return rec("MneG", 0, 0xFFFF, 1, 4, p)
+        }
+        var bytes = Self.projectBytes(["Audio 1"])
+        bytes += record("Type_AcousticDrummerV2", owner: 32) + record("Type_ElectricBassV2", owner: 40) + record("Type_AcousticPianoV2", owner: 7, ownerType: 0x14)
+        LogicProjectData.put32(&bytes, 0x10, bytes.count - 24)
+        #expect(try LogicProjectData(bytes: bytes).sessionPlayerTypes() == [32: "Type_AcousticDrummerV2", 40: "Type_ElectricBassV2"])
+        let types = ["Type_ElectronicDrummerV2", "Type_PercussionV2", "Type_SynthSubBass", "Type_AcousticPianoV2", "Type_PadPlayerV2", "Type_DemoCharacter"]
+        #expect(types.map { OfflineOrganize.group(ofPlayer: $0) } == [.drums, .drums, .bass, .keys, .synths, nil])
+        let drums = OfflineOrganize.evidence(name: "Vocal", type: .softwareInstrument, patch: nil, players: ["Type_AcousticDrummerV2"], instrument: nil)
+        #expect(OfflineOrganize.decide(drums)?.signal == "session_player_region" && drums.map(\.group) == [.drums, .vocals])
+        let both = OfflineOrganize.evidence(name: "Inst 3", type: .softwareInstrument, patch: .init(name: "Felt", folder: "Acoustic Piano"),
+                                            players: ["Type_ElectricBassV2"], instrument: "Drum Kit Designer")
+        #expect(OfflineOrganize.decide(both)?.group == .keys && both.map(\.signal) == ["patch", "session_player_region", "instrument"])
     }
 
     @Test("malformed options are refused", arguments: [
