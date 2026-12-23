@@ -6,7 +6,7 @@ import json, os, subprocess, sys, time
 from pathlib import Path
 import numpy as np, soundfile as sf
 from Scripts.score_rebuild import exchange, locales, logic, proof, unattended as u
-from Scripts.score_rebuild.storage import private_dir, read_json, require
+from Scripts.score_rebuild.storage import Refuse, private_dir, read_json, require
 import edits, renders
 
 
@@ -15,7 +15,12 @@ def session(build, work=None):
     folder = private_dir(private_dir(private_dir(build / 'Host') / 'arrangement') / str(time.time_ns())); before = u._work
     try:
         if work:u._work = work
-        u.one_session(build, 'arrangement', folder.name)
+        end = time.monotonic() + 240        # another lane's unit tests make the claim fail before anything is touched: wait for them
+        while True:
+            try:u.one_session(build, 'arrangement', folder.name); break
+            except Refuse as e:
+                if str(e) != 'live_lane_busy' or time.monotonic() > end:raise
+                print('live lane busy, once more', flush=True); time.sleep(4)
     finally:u._work = before
     return folder
 
