@@ -288,6 +288,9 @@ extension OperationRegistry {
             ], required: [["target_ref"], ["ordinal"], ["destination"], ["expected_current"], ["replace_existing"]]),
 
             "mixer.ensure_aux_bus_verified": .init(params: [
+                "confirmed": .enforced(.boolean, .bool(false)), "allow_create_aux": .enforced(.boolean, .bool(false)),
+                "idempotency_key": .enforced(.string, .string("auxbus_preview")),
+                "confirmed_plan_hash": .enforced(.string, .string("preview_hash")),
                 "track": index(), "target_ref": targetRef, "project_ref": projectRef,
                 "via": .enforced(.scalar, .string("send"), allowed: ["send", "output"]),
                 "bus": index(1), "name": .enforced(.string, .string("Reverb")),

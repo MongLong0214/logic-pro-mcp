@@ -5,10 +5,11 @@ import Testing
 @testable import LogicProMCP
 
 /// A Mixer in memory that does what Logic 13.0 did in probe2-1223 (Korean): slot menus hang under the Mixer, a bus no
-/// strip reads makes an Aux before Stereo Out, every change redraws all strips, and Delete asks when the bus is still fed.
+/// strip reads makes an Aux before Stereo Out, edits redraw the controls of retained strips, and Delete asks when the bus is still fed.
 private final class FakeMixer: @unchecked Sendable {
     struct Send { var label: String; var level = 0 }
     struct Strip {
+        var identity = UUID()
         var name: String, input: String?, output: String?, sends: [Send] = [], plugins: [String] = [], volume = 173.0, slots = true
     }
     static let levels = ["-∞", "-12.0", "-6.0", "0.0"]
@@ -23,10 +24,14 @@ private final class FakeMixer: @unchecked Sendable {
     /// What the press of a menu leaf leaves undone.
     var deaf = false
     var renameWorks = true
+    var addTrackOnCreation = false
+    var editWhileDeleting = false
+    var hideCheck = false
     private(set) var pressed: [String] = []
     private(set) var asked = false
     private var actions: [Int: (String) -> Void] = [:]
     private var next = 91_000
+    private var stripElements: [UUID: AXUIElement] = [:]
     private var elements: [AXUIElement] = []
     private let rail: AXUIElement
     private var modes: [String: AXUIElement] = [:], filters: [String: AXUIElement] = [:]
@@ -52,7 +57,10 @@ private final class FakeMixer: @unchecked Sendable {
         }
         put(area, kAXLayoutAreaRole as String, "믹서"); put(rail, kAXGroupRole as String, "트랙 헤더")
         put(editButton, kAXMenuButtonRole as String); b.setAttribute(editButton, kAXTitleAttribute as String, "편집")
-        actions[b.elementID(editButton)] = { [unowned self] _ in openMenu(under: editButton, [("삭제", [])], identifier: "delete:") { _ in self.delete() } }
+        actions[b.elementID(editButton)] = { [unowned self] _ in
+            if editWhileDeleting { tracks.append("New automation") }
+            openMenu(under: editButton, [("삭제", [])], identifier: "delete:") { _ in self.delete() }
+        }
         let bar = make(kAXGroupRole as String, "컨트롤 막대"), record = make(kAXCheckBoxRole as String, "녹음")
         put(play, kAXCheckBoxRole as String, "재생")
         for box in [play, record] { b.setAttribute(box, kAXValueAttribute as String, 0) }
@@ -98,7 +106,9 @@ private final class FakeMixer: @unchecked Sendable {
 
     private func draw() {
         elements = strips.indices.map { index in
-            let strip = strips[index], item = make(kAXLayoutItemRole as String, strip.name)
+            let strip = strips[index], item = stripElements[strips[index].identity] ?? make(kAXLayoutItemRole as String, strip.name)
+            stripElements[strip.identity] = item
+            b.setAttribute(item, kAXDescriptionAttribute as String, strip.name)
             let field = make(kAXTextFieldRole as String, "이름")
             b.setAttribute(field, kAXValueAttribute as String, strip.name)
             on(field) { [unowned self] action in
@@ -115,7 +125,7 @@ private final class FakeMixer: @unchecked Sendable {
                 if let output = strip.output {
                     let slot = make(kAXButtonRole as String, output)
                     b.setAttribute(slot, kAXHelpAttribute as String, "출력 슬롯. 선택합니다.")
-                    on(slot) { [unowned self] _ in openMenu(under: area, slotMenu(send: false)) { self.route(index, send: nil, to: $0) } }
+                    on(slot) { [unowned self] _ in openRoute(index, send: nil) }
                     children.append(slot)
                 }
                 if let input = strip.input {
@@ -132,7 +142,7 @@ private final class FakeMixer: @unchecked Sendable {
                     let group = make(kAXGroupRole as String, send.label), bypass = make(kAXCheckBoxRole as String, "바이패스"), list = make(kAXButtonRole as String, "목록")
                     b.setAttribute(bypass, kAXValueAttribute as String, 0)
                     b.setChildren(group, [bypass, list])
-                    on(list) { [unowned self] _ in openMenu(under: area, slotMenu(send: true)) { self.route(index, send: number, to: $0) } }
+                    on(list) { [unowned self] _ in openRoute(index, send: number) }
                     let knob = make(kAXSliderRole as String, "센드 노브")
                     b.setAttribute(knob, kAXHelpAttribute as String, "센드 레벨 노브. 설정합니다.")
                     b.setAttribute(knob, kAXMinValueAttribute as String, 0.0); b.setAttribute(knob, kAXMaxValueAttribute as String, Double(FakeMixer.levels.count - 1))
@@ -165,6 +175,14 @@ private final class FakeMixer: @unchecked Sendable {
         b.setAttribute(knob, kAXValueDescriptionAttribute as String, FakeMixer.levels[level])
     }
 
+    private func openRoute(_ index: Int, send: Int?) {
+        let label = send.map { strips[index].sends[$0].label } ?? strips[index].output ?? ""
+        var items = slotMenu(send: send != nil)
+        let echo = items.flatMap { $0.1 }.first { $0.components(separatedBy: " → ")[0] == label } ?? "Stereo Output"
+        items.insert((echo, []), at: 0)
+        openMenu(under: area, items, mark: hideCheck ? nil : echo) { self.route(index, send: send, to: $0) }
+    }
+
     private func slotMenu(send: Bool) -> [(String, [String])] {
         let busses = (1...8).map { bus in
             let reader = strips.first { $0.input == "버스 \(bus)" }
@@ -181,6 +199,7 @@ private final class FakeMixer: @unchecked Sendable {
         else { now[index].output = label == "Stereo Output" ? "스테레오 출력" : label }
         if label.hasPrefix("버스"), !now.contains(where: { $0.input == label }) {
             let count = now.filter { $0.name.hasPrefix("Aux") }.count
+            if addTrackOnCreation { tracks.append("Added track") }
             now.insert(.init(name: "Aux \(count + 1)", input: label, output: "스테레오 출력"), at: now.count - 1)
         }
         strips = now
@@ -265,16 +284,141 @@ private final class FakeMixer: @unchecked Sendable {
 @Suite("#967 a track's return: made, found again, taken back", .serialized)
 struct Issue967AuxBusTests {
     private let timing = AccessibilityChannel.MixerPopupTiming(popup: 0.2, landing: 0.4, poll: 0.001)
-    private func object(_ result: ChannelResult) throws -> [String: Any] { try #require(sharedJSONObject(result.message)) }
-    private func ensure(_ f: FakeMixer, _ kept: AuxBusReceipts, _ params: [String: String] = [:]) async throws -> [String: Any] {
-        try object(await AccessibilityChannel.ensureAuxBus(params: ["track": "0"].merging(params) { $1 }, runtime: f.runtime, timing: timing, receipts: kept))
+    private func request(_ f: FakeMixer, _ journal: SagaJournal, _ params: [String: Value],
+                         removing: Bool = false) async throws -> [String: Any] {
+        let args = params.compactMapValues { $0.stringValue }
+        let gate = LogicMutationGate()
+        let claim = try #require(gate.tryAcquire(operation: "967-aux-bus"))
+        defer { gate.release(claim) }
+        let context = OperationTraceContext(mutationGateAcquired: true, ownsGate: { gate.stillOwns(claim) })
+        let result = await OperationTraceContext.$current.withValue(context) {
+            await MixerDispatcher.auxRequest(removing ? "remove_aux_bus_verified" : "ensure_aux_bus_verified",
+                                             params, journal) {
+                if removing {
+                    return toolTextResult(await AccessibilityChannel.removeAuxBus(params: args, runtime: f.runtime, timing: timing))
+                }
+                return toolTextResult(await AccessibilityChannel.ensureAuxBus(params: args, runtime: f.runtime, timing: timing))
+            }
+        }
+        guard case .text(let raw, _, _)? = result.content.first else { throw CocoaError(.coderReadCorrupt) }
+        return try #require(sharedJSONObject(raw))
     }
-    private func remove(_ f: FakeMixer, _ kept: AuxBusReceipts, _ made: [String: Any]) async throws -> [String: Any] {
-        try object(await AccessibilityChannel.removeAuxBus(params: ["receipt": try #require(made["receipt"] as? String)], runtime: f.runtime, timing: timing, receipts: kept))
+
+    private func approve(_ preview: [String: Any], _ params: [String: Value]) throws -> [String: Value] {
+        var approved = params
+        approved["confirmed"] = .bool(true)
+        approved["allow_create_aux"] = .bool(true)
+        for key in ["idempotency_key", "confirmed_plan_hash"] {
+            approved[key] = .string(try #require(preview[key] as? String))
+        }
+        return approved
+    }
+
+    private func ensure(_ f: FakeMixer, _ kept: SagaJournal, _ params: [String: String] = [:]) async throws -> [String: Any] {
+        let args = ["track": "0"].merging(params) { $1 }.mapValues { Value.string($0) }
+        let preview = try await request(f, kept, args)
+        guard preview["outcome"] as? String == "preview" else { return preview }
+        return try await request(f, kept, approve(preview, args))
+    }
+    private func remove(_ f: FakeMixer, _ kept: SagaJournal, _ made: [String: Any]) async throws -> [String: Any] {
+        let id = try #require(made["receipt"] as? String)
+        return try await request(f, kept, ["receipt": .string(id), "confirmed": .bool(true)], removing: true)
+    }
+
+    @Test func previewAndApprovalAreBoundToTheExactNamespace() async throws {
+        let f = FakeMixer(), journal = SagaJournal()
+        let args: [String: Value] = ["track": .string("0")]
+        let preview = try await request(f, journal, args)
+        #expect(f.pressed.isEmpty)
+        #expect(preview["will_create_aux"] as? Bool == true)
+        let approved = try approve(preview, args)
+        f.strips[1].sends = [.init(label: "버스 1")]
+        #expect(try await request(f, journal, approved)["state"] as? String == "C")
+        #expect(f.pressed.isEmpty)
+        #expect(f.strips.count == 3)
+        #expect(try await ensure(f, journal, ["bus": "1"])["state"] as? String == "C")
+    }
+
+    @Test func approvalRequiresBothLiteralBooleansAndTheOriginalSession() async throws {
+        let f = FakeMixer(), journal = SagaJournal()
+        let args: [String: Value] = ["track": .string("0")]
+        let approved = try approve(await request(f, journal, args), args)
+        var missing = approved
+        missing["allow_create_aux"] = nil
+        #expect(try await request(f, journal, missing)["state"] as? String == "C")
+        await journal.clear()
+        #expect(try await request(f, journal, approved)["state"] as? String == "C")
+        #expect(f.pressed.isEmpty)
+    }
+
+    @Test func lostAnswersReplayEvenWithoutABusOrName() async throws {
+        let f = FakeMixer(), journal = SagaJournal()
+        let args: [String: Value] = ["track": .string("0")]
+        let approved = try approve(await request(f, journal, args), args)
+        let made = try await request(f, journal, approved)
+        let pressed = f.pressed
+        let repeated = try await request(f, journal, approved)
+        #expect(repeated["receipt"] as? String == made["receipt"] as? String)
+        #expect(f.pressed == pressed)
+        var conflict = approved
+        conflict["via"] = .string("output")
+        #expect(try await request(f, journal, conflict)["error"] as? String == "idempotency_key_conflict")
+        #expect(try await remove(f, journal, made)["state"] as? String == "A")
+        let removed = f.pressed
+        #expect(try await remove(f, journal, made)["aux_removed"] as? Bool == true)
+        #expect(f.pressed == removed)
+        #expect(f.strips.count == 3)
+    }
+
+    @Test func evictedOrUncertainOutcomeDoesNotRepeatThePress() async throws {
+        let f = FakeMixer(), journal = SagaJournal(maxRecords: 1)
+        let args: [String: Value] = ["track": .string("0")]
+        let approved = try approve(await request(f, journal, args), args)
+        f.deaf = true
+        #expect(try await request(f, journal, approved)["state"] as? String == "B")
+        f.deaf = false
+        #expect(try await request(f, journal, approved)["state"] as? String == "B")
+        _ = await journal.begin(SagaPlan(steps: [], idempotencyKey: "other"))
+        #expect(try await request(f, journal, approved)["error"] as? String == "saga_outcome_unavailable")
+        #expect(f.pressed.count == 1)
+    }
+
+    @Test func aDisplayWithoutACheckmarkCannotAuthorizeRemoval() async throws {
+        let f = FakeMixer(), journal = SagaJournal()
+        let made = try await ensure(f, journal)
+        f.hideCheck = true
+        let pressed = f.pressed
+        #expect(try await remove(f, journal, made)["state"] as? String == "C")
+        #expect(f.pressed == pressed)
+        #expect(f.strips.count == 4)
+    }
+
+    @Test func unexpectedArrangeTrackStopsConfigurationAndRetainsEvidence() async throws {
+        let f = FakeMixer(), journal = SagaJournal()
+        f.addTrackOnCreation = true
+        let result = try await ensure(f, journal, ["name": "Hall"])
+        #expect(result["state"] as? String == "B")
+        #expect(result["created_aux"] != nil)
+        #expect((result["added_tracks"] as? [[String: Any]])?.count == 1)
+        #expect(result["receipt"] == nil)
+        #expect(f.strips[2].name == "Aux 1")
+    }
+
+    @Test func changedArrangeDuringDeleteLeavesTheAuxAndReplaysTheResidual() async throws {
+        let f = FakeMixer(), journal = SagaJournal()
+        let made = try await ensure(f, journal)
+        f.editWhileDeleting = true
+        let result = try await remove(f, journal, made)
+        #expect(result["state"] as? String == "B")
+        #expect(result["connection_removed"] as? Bool == true)
+        #expect(f.strips.count == 4)
+        let pressed = f.pressed
+        #expect(try await remove(f, journal, made)["state"] as? String == "B")
+        #expect(f.pressed == pressed)
     }
 
     @Test func aSendGetsAFreeBusItsAuxANameAndALevelAndIsTakenBack() async throws {
-        let f = FakeMixer(), kept = AuxBusReceipts()
+        let f = FakeMixer(), kept = SagaJournal()
         f.strips[1].sends = [.init(label: "버스 1", level: 1)]   // a bus somebody feeds, without a reader
         let r = try await ensure(f, kept, ["name": "Reverb", "level_db": "-6.0"])
         #expect(r["state"] as? String == "A", "\(r)")
@@ -316,11 +460,11 @@ struct Issue967AuxBusTests {
         #expect(f.strips.map(\.name) == ["오디오 1", "오디오 2", "Stereo Out"])
         #expect(f.strips[0].sends.isEmpty)
         #expect(!f.asked)
-        #expect(try await remove(f, kept, r)["state"] as? String == "C")
+        #expect(try await remove(f, kept, r)["state"] as? String == "A")
     }
 
     @Test func anOutputMakesASubgroupAndGoesBackToWhereItWas() async throws {
-        let f = FakeMixer(), kept = AuxBusReceipts()
+        let f = FakeMixer(), kept = SagaJournal()
         let r = try await ensure(f, kept, ["via": "output", "bus": "5"])
         #expect(r["state"] as? String == "A", "\(r)")
         #expect(f.strips[0].output == "버스 5")
@@ -330,9 +474,9 @@ struct Issue967AuxBusTests {
         #expect(f.strips[0].output == "스테레오 출력")
     }
 
-    @Test(arguments: ["volume", "name", "send", "plugin", "source", "track"])
+    @Test(arguments: ["volume", "name", "send", "plugin", "source", "track", "renamedTrack", "replacement"])
     func whatTheUserChangedStays(_ change: String) async throws {
-        let f = FakeMixer(), kept = AuxBusReceipts()
+        let f = FakeMixer(), kept = SagaJournal()
         let r = try await ensure(f, kept)
         #expect(r["state"] as? String == "A")
         switch change {
@@ -341,6 +485,8 @@ struct Issue967AuxBusTests {
         case "send": f.strips[2].sends = [.init(label: "버스 8")]
         case "plugin": f.strips[2].plugins = ["ChromaVerb"]
         case "source": f.strips[0].sends[0].level = 2
+        case "replacement": f.strips[2].identity = UUID()
+        case "renamedTrack": f.tracks.append("Different name")
         default: f.tracks.append("Aux 1")
         }
         let names = f.strips.map(\.name), sends = f.strips[0].sends.count, pressed = f.pressed.count
@@ -354,7 +500,7 @@ struct Issue967AuxBusTests {
     }
 
     @Test func theMixersViewIsWidenedAndPutBack() async throws {
-        let f = FakeMixer(), kept = AuxBusReceipts()
+        let f = FakeMixer(), kept = SagaJournal()
         f.mode = "트랙"; f.offFilters = ["Aux"]
         #expect(try await ensure(f, kept)["state"] as? String == "A")
         #expect(f.mode == "트랙")
@@ -362,16 +508,16 @@ struct Issue967AuxBusTests {
     }
 
     @Test func noFreeBusIsNamedWhileAStripDoesNotSayWhereItGoes() async throws {
-        let f = FakeMixer(), kept = AuxBusReceipts()
+        let f = FakeMixer(), kept = SagaJournal()
         f.strips[1].sends = [.init(label: "Vocal Verb")]
         let r = try await ensure(f, kept)
         #expect(r["error"] as? String == "routing_dependency_unknown")
         #expect(f.pressed.isEmpty)
-        #expect(try await ensure(f, kept, ["bus": "4"])["state"] as? String == "A")
+        #expect(try await ensure(f, kept, ["bus": "4"])["state"] as? String == "C")
     }
 
     @Test func aPressThatChangesNothingIsNotCalledDone() async throws {
-        let f = FakeMixer(), kept = AuxBusReceipts()
+        let f = FakeMixer(), kept = SagaJournal()
         f.deaf = true
         let r = try await ensure(f, kept)
         #expect(r["state"] as? String == "B")
@@ -379,7 +525,7 @@ struct Issue967AuxBusTests {
     }
 
     @Test func aNameThatDoesNotTakeIsSaidAndTheReceiptStillWorks() async throws {
-        let f = FakeMixer(), kept = AuxBusReceipts()
+        let f = FakeMixer(), kept = SagaJournal()
         f.renameWorks = false
         let r = try await ensure(f, kept, ["name": "Reverb"])
         #expect(r["state"] as? String == "B")
@@ -388,10 +534,27 @@ struct Issue967AuxBusTests {
     }
 
     @Test func nothingHappensWhileLogicPlays() async throws {
-        let f = FakeMixer(), kept = AuxBusReceipts()
+        let f = FakeMixer(), kept = SagaJournal()
         f.b.setAttribute(f.play, kAXValueAttribute as String, 1)
         #expect(try await ensure(f, kept)["state"] as? String == "C")
         #expect(f.pressed.isEmpty)
+    }
+
+    @Test func matchingBusCountsCannotHideAPeerSendEdit() {
+        func source(_ sends: [SendSlotObservation]) -> AuxBus.Strip {
+            AuxBus.Strip(name: "Source", input: .noSlot, output: .destination("Stereo Output"), sends: sends)
+        }
+        let old = SendSlotObservation(ordinal: 0, state: .occupiedUnknownDestination, levelRaw: 1,
+                                      levelDescription: nil, bypassed: false, destinationDisplay: "Bus 1")
+        var changed = old
+        changed.bypassed = true
+        let added = SendSlotObservation(ordinal: 1, state: .occupiedUnknownDestination, levelRaw: 0,
+                                        levelDescription: nil, bypassed: false, destinationDisplay: "Bus 2")
+        let aux = AuxBus.Strip(name: "Return", input: .source("Bus 2"), output: .destination("Stereo Output"), sends: [])
+        #expect(AuxBus.landed(before: [source([old])], now: [source([changed, added]), aux],
+                              source: 0, via: .send, bus: 2, mayCreate: true) == nil)
+        #expect(AuxBus.landed(before: [source([old])], now: [source([old, added])],
+                              source: 0, via: .send, bus: 2, mayCreate: true) == nil)
     }
 
     @Test func aFreeBusIsReadByNobodyFedByNobodyAndUnnamed() {

@@ -8,6 +8,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) 
 
 ## [Unreleased]
 
+- Aux connections now preview the bus before approval. The session saga journal replays lost answers and retains the evidence needed to refuse unsafe cleanup (#967, #291).
+
 - No tool command needs a MIDI or key binding any more, and views, zoom, pause, one bar back and forward, bounce in place and normalize send no key (#1516). They act on Logic's own controls and read back what happened. Except for `step_editor`, `normalize` and a first `goto_position`, they leave another app in front.
 - `toggle_view` presses the view's button in the control bar or the Tracks toolbar; `piano_roll` and `score` choose the tab of the editor pane; `step_editor` opens and closes Logic's own window. A button that was removed from the control bar is refused with nothing pressed.
 - `zoom_to_fit` sets both zoom sliders and scrolls to the selected regions, or to all of them when none is selected. It no longer toggles back on the second call.

@@ -654,7 +654,7 @@ struct HCGlobalInvariantTests {
                         router: router, cache: physicalCache, targetRegistry: registry, verifiedGate: VerifiedOpGate())
                 }
             }
-            return await MixerDispatcher.handle(command: routeCase.command, params: routeCase.params, router: router, cache: cache, verifiedGate: VerifiedOpGate())
+            return await MixerDispatcher.handle(command: routeCase.command, params: routeCase.params, router: router, cache: cache, sagaJournal: SagaJournal(), verifiedGate: VerifiedOpGate())
         case "logic_midi":
             return await MIDIDispatcher.handle(command: routeCase.command, params: routeCase.params, router: router, cache: cache,
                 trackFileExport: { _, _, _, _ in

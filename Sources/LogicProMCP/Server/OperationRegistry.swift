@@ -659,7 +659,7 @@ enum OperationRegistry {
         (.mixerSetSendLevelVerified, "set_send_level_verified", .none, .acceptsStableTarget, ["ordinal", "level_db", "expected_current"]),
         (.mixerSetSendModeVerified, "set_send_mode_verified", .none, .acceptsStableTarget, ["ordinal", "mode", "expected_current"]),
         // #967: a track's return, made or reused, and its removal by the receipt of the call that made it.
-        (.mixerEnsureAuxBusVerified, "ensure_aux_bus_verified", .none, .acceptsStableTarget, ["track", "via", "bus", "name", "level_db", "output"]),
+        (.mixerEnsureAuxBusVerified, "ensure_aux_bus_verified", .none, .acceptsStableTarget, ["track", "via", "bus", "name", "level_db", "output", "confirmed", "allow_create_aux", "idempotency_key", "confirmed_plan_hash"]),
         (.mixerRemoveAuxBusVerified, "remove_aux_bus_verified", .l2, .none, ["receipt", "confirmed"]),
         // #291 R4: the Side Chain pop-up in the header of a plug-in window. The read opens and closes that window,
         // so it is not a read-only operation, like edit.read_chords.

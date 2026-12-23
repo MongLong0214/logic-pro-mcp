@@ -32,6 +32,8 @@ actor SagaJournal {
     struct StoredOutcome: Equatable, Sendable {
         let body: String
         let isError: Bool
+        // Native inverse authority follows body eviction and session clear. Never decoded from wire data.
+        var auxReceipt: AuxBus.Receipt? = nil
     }
 
     /// WHICH terminal path a key finished on — NOT a claim that the caller's
@@ -132,6 +134,7 @@ actor SagaJournal {
         let plan: SagaPlan
         let claim: Claim
         var record: LiveRecord
+        var auxReceipt: AuxBus.Receipt? = nil
     }
 
     /// The append-only identity row. `planHash` replaces holding the whole plan
@@ -165,6 +168,19 @@ actor SagaJournal {
     ) {
         self.maxRecords = max(1, maxRecords)
         self.compactCapacity = max(max(1, maxRecords), compactCapacity)
+    }
+
+    private(set) var auxSession = UUID()
+
+    func owns(_ claim: Claim) -> Bool {
+        guard let entry = entries[claim.idempotencyKey] else { return false }
+        return entry.claim == claim && entry.record == .inProgress
+    }
+
+    func attachAux(_ receipt: AuxBus.Receipt, to claim: Claim) -> Bool {
+        guard owns(claim) else { return false }
+        entries[claim.idempotencyKey]?.auxReceipt = receipt
+        return true
     }
 
     func metrics() -> Metrics {
@@ -378,6 +394,8 @@ actor SagaJournal {
             // nothing.
             return (storedTerminalOutcome(for: claim.idempotencyKey) ?? proposed, false)
         }
+        var proposed = proposed
+        proposed.auxReceipt = entry.auxReceipt
         switch entry.record {
         case .inProgress:
             finalize(claim.idempotencyKey, record: .completed(proposed), sequence: claim.sequence)
@@ -453,6 +471,7 @@ actor SagaJournal {
     }
 
     func clear() {
+        auxSession = UUID()
         generation &+= 1
         entries.removeAll(keepingCapacity: true)
         idempotencySet.removeAll(keepingCapacity: true)

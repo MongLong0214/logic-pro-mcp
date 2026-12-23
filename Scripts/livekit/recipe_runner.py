@@ -383,6 +383,17 @@ class Live:
                   front_before=front, front_after=self.front(), reply=reply)
         return reply, refused
 
+    def recipe_call(self, op, params):
+        if op != "mixer.ensure_aux_bus_verified" or params != {"track": 0, "via": "send", "name": "Recipe return"}:
+            return self.call(op, params)
+        preview, refused = self.call(op, params)
+        if (refused or preview.get("outcome") != "preview" or preview.get("will_create_aux") is not True
+                or preview.get("write_attempted") is not False or preview.get("menu_closed") is not True):
+            raise RuntimeError("The disposable return recipe needs a fresh allocation preview")
+        approved = dict(params, confirmed=True, allow_create_aux=True, idempotency_key=preview["idempotency_key"],
+                        confirmed_plan_hash=preview["confirmed_plan_hash"])
+        return self.call(op, approved)
+
     def resource(self, uri):
         self.call("system.refresh_cache")
         return json.loads(self.send("resources/read", {"uri": uri})["result"]["contents"][0]["text"])
@@ -1010,7 +1021,7 @@ RunLoop.main.run()
                         self.ax.set(region, "AXSelected", True)   # a write toggles, whatever its value
             else:
                 params = fill(step.get("params", {}), self.names)
-                _, refused = self.call(step["call"], params)
+                _, refused = self.recipe_call(step["call"], params)
                 if refused and step["call"] == "transport.goto_position":
                     # The playhead already stood there: Logic shows bar and beat only, so the reply cannot say it moved.
                     refused = self.read_bar() != int(params["position"].split(".")[0])
@@ -1062,7 +1073,7 @@ RunLoop.main.run()
         before, view = self.read(what), self.whole()
         if self.behind:
             self.other()
-        reply, refused = self.type_while(lambda: self.call(r["op"], params)) if self.typing else self.call(r["op"], params)
+        reply, refused = self.type_while(lambda: self.recipe_call(r["op"], params)) if self.typing else self.recipe_call(r["op"], params)
         stayed = not self.behind or self.stayed()
         arrived = not self.typing or self.arrived()
         expect = fill(r["expect"], self.names)

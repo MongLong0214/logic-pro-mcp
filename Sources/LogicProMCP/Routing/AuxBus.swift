@@ -40,6 +40,35 @@ enum AuxBus {
             return parts
         }
 
+        /// A second send can turn individual knobs into one cluster. Compare the ordered raw
+        /// controls separately from the groups, without assigning a clustered knob to a slot.
+        func addingSend(to bus: Int, preserves old: Strip) -> Bool {
+            func levels(_ strip: Strip) -> [Double]? {
+                guard let slots = strip.sends,
+                      AccessibilityChannel.SendEvidence(slots: slots, clusters: strip.knobs).isComplete else { return nil }
+                var result: [Double] = []
+                for slot in strip.occupiedSends {
+                    if let level = slot.levelRaw { result.append(level) }
+                    else if let run = strip.knobs.first(where: { $0.ordinals.first == slot.ordinal }) {
+                        result += run.knobLevels.compactMap { $0 }
+                    }
+                }
+                return result.count == strip.occupiedSends.count ? result : nil
+            }
+            guard let prior = levels(old), let now = levels(self), now.count == prior.count + 1,
+                  !old.sendBuses.contains(bus), sendBuses.filter({ $0 == bus }).count == 1 else { return false }
+            let peers = occupiedSends.filter { $0.destinationDisplay.flatMap(AuxBus.number) != bus }
+            guard peers.count == prior.count, zip(peers, old.occupiedSends).allSatisfy({ new, previous in
+                new.destinationDisplay == previous.destinationDisplay && new.bypassed == previous.bypassed
+                    && new.checkedDestination == previous.checkedDestination
+            }) else { return false }
+            return now.indices.contains { index in
+                var remaining = now
+                remaining.remove(at: index)
+                return remaining == prior
+            }
+        }
+
         /// The strip without its sends and output, for the source of a write.
         func sameOutside(_ via: Via, _ other: Strip) -> Bool {
             switch via {
@@ -85,12 +114,11 @@ enum AuxBus {
                 switch via {
                 case .output: return new.outputBus == bus
                 case .send:
-                    return new.sendBuses.sorted() == (old.sendBuses + [bus]).sorted()
-                        && new.occupiedSends.count == old.occupiedSends.count + 1
+                    return new.addingSend(to: bus, preserves: old)
                 }
             }
         }
-        if now.count == before.count { return matches(now) ? Landed(source: source, created: nil) : nil }
+        if now.count == before.count { return !mayCreate && matches(now) ? Landed(source: source, created: nil) : nil }
         guard mayCreate, now.count == before.count + 1 else { return nil }
         let created = now.indices.filter { index in
             guard now[index].inputBus == bus else { return false }

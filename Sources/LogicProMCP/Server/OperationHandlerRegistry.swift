@@ -291,6 +291,7 @@ enum OperationHandlerRegistry {
                     params: params,
                     router: dependencies.router,
                     cache: dependencies.cache,
+                    sagaJournal: dependencies.sagaJournal,
                     targetRegistry: dependencies.targetRegistry,
                     // ADR-002 F5 — production dispatch supplies the live AX
                     // track-header reader so the target_ref mutation boundary
