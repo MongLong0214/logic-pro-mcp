@@ -900,7 +900,7 @@ enum Late1417Editor {
     /// 2.4 s after the pick and its editor opens with it.
     case mountsLateWithItsEditor
     case frontEditor
-    case redraw, redrawWithPeerEdit
+    case redraw, redrawWithPeerEdit, receiverRedraw, peerRedraw
     case slotLostOnClose
     case visibleWhenMixerRaised
     /// Nothing mounts; a Gain editor on the same track (one the user opened) appears instead.
@@ -996,6 +996,7 @@ private func makeSlotPopupInsertFixture(
     b.setChildren(strip, [stripName, slot])
 
     let redraw = late1417Editor == .redraw || late1417Editor == .redrawWithPeerEdit
+        || late1417Editor == .receiverRedraw || late1417Editor == .peerRedraw
     let drawPeer: @Sendable (Int, String) -> AXUIElement = { id, name in
         let peer = b.element(id), field = b.element(id + 1)
         b.setRole(peer, kAXLayoutItemRole as String)
@@ -1315,8 +1316,12 @@ private func makeSlotPopupInsertFixture(
                     b.setAttribute(field, kAXDescriptionAttribute as String, "Name")
                     b.setAttribute(field, kAXValueAttribute as String, "Track 1")
                     b.setChildren(fresh, [field, addOccupiedSlot(b, 9212, name: "Gain")])
-                    let peer = drawPeer(9220, late1417Editor == .redraw ? "Channel EQ" : "Compressor")
-                    b.setChildren(mixer, [fresh, peer])
+                    let peer = late1417Editor == .receiverRedraw ? b.element(9200)
+                        : drawPeer(9220, late1417Editor == .redrawWithPeerEdit ? "Compressor" : "Channel EQ")
+                    if late1417Editor == .peerRedraw {
+                        b.setChildren(strip, [stripName, addOccupiedSlot(b, 9232, name: "Gain")])
+                        b.setChildren(mixer, [strip, peer])
+                    } else { b.setChildren(mixer, [fresh, peer]) }
                     openEditor()
                 }
                 if late1417Editor == .frontEditor {
@@ -1871,6 +1876,22 @@ func testPlugin1417AllStripsRedrawnAfterPick(peerChanged: Bool) async throws {
     let result = await runRealInsert(runtime: f.runtime)
     #expect(result["state"] as? String == (peerChanged ? "B" : "A"), "\(result)")
     #expect(f.editorClosePresses.value == (peerChanged ? 0 : 1))
+    if peerChanged {
+        let trace = try #require(result["select_trace"] as? [String: Any])
+        #expect(trace["mount_last_refusal"] as? String == "chains[1]")
+    }
+}
+
+@Test(arguments: [false, true])
+func testPlugin1417OnlyReceiverMayRedrawAlone(peerOnly: Bool) async throws {
+    let f = makeSlotPopupInsertFixture(late1417Editor: peerOnly ? .peerRedraw : .receiverRedraw)
+    let result = await runRealInsert(runtime: f.runtime)
+    #expect(result["state"] as? String == (peerOnly ? "B" : "A"), "\(result)")
+    #expect(f.editorClosePresses.value == (peerOnly ? 0 : 1))
+    if peerOnly {
+        let trace = try #require(result["select_trace"] as? [String: Any])
+        #expect(trace["cleanup_refusal"] as? String == "elements_replaced=[1]")
+    }
 }
 
 @Test func testPlugin1417LostSlotAfterClosingEditorCannotVerifyInsert() async throws {

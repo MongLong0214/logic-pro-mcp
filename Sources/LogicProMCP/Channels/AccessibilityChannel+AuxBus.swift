@@ -97,18 +97,34 @@ extension AccessibilityChannel {
     /// Bind positions only inside one coherent read. The caller proves the exact
     /// allowed route delta before using these elements for any subsequent action.
     static func auxDrawing(_ whole: WholeMixer, runtime: AXHelpers.Runtime) -> AuxBus.Drawing? {
-        auxDrawing(runtime: runtime) { whole.strips(runtime: runtime) }
+        auxDrawing(runtime: runtime, strips: { whole.strips(runtime: runtime) })
     }
 
-    static func auxDrawing(runtime: AXHelpers.Runtime, strips: () -> [AXUIElement]?) -> AuxBus.Drawing? {
-        guard let elements = strips(), !elements.isEmpty else { return nil }
+    static func auxDrawing(runtime: AXHelpers.Runtime, onRefusal: ((String) -> Void)? = nil,
+                           strips: () -> [AXUIElement]?) -> AuxBus.Drawing? {
+        guard let elements = strips(), !elements.isEmpty else { onRefusal?("elements_unreadable"); return nil }
         let routes = elements.map { routing(of: $0, runtime: runtime) }
         let drawing = AuxBus.Drawing(elements: elements, routes: routes)
-        guard let end = strips(), end.elementsEqual(elements, by: { CFEqual($0, $1) }),
-              AuxBus.uniformRows(routes), routes.allSatisfy({ $0.complete }),
-              routes.indices.allSatisfy({ i in
-                  !routes[..<i].contains(routes[i]) && !elements[..<i].contains { CFEqual($0, elements[i]) }
-              }) else { return nil }
+        guard let end = strips(), end.elementsEqual(elements, by: { CFEqual($0, $1) }) else {
+            onRefusal?("elements_changed_during_read"); return nil
+        }
+        for i in routes.indices {
+            let route = routes[i]
+            guard route.complete else {
+                let field = route.name?.isEmpty != false ? "name" : (route.unknown.first ?? "sends")
+                onRefusal?("routes[\(i)].\(field)_unreadable"); return nil
+            }
+            guard !routes[..<i].contains(route) else { onRefusal?("routes[\(i)].duplicate"); return nil }
+            guard !elements[..<i].contains(where: { CFEqual($0, elements[i]) }) else {
+                onRefusal?("elements[\(i)].duplicate"); return nil
+            }
+        }
+        guard AuxBus.uniformRows(routes) else {
+            let counts = routes.map { $0.sends?.count ?? 0 }
+            let first = counts.first { $0 > 0 }
+            let i = counts.firstIndex { $0 > 0 && $0 != first } ?? 0
+            onRefusal?("routes[\(i)].send_rows"); return nil
+        }
         return drawing
     }
 

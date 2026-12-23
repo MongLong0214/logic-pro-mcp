@@ -27,7 +27,9 @@ struct Issue299CompressorAdviceTests {
         #expect(advice.confidence == 1)
         #expect(!advice.changes.contains { $0.param == "auto_release" })
         #expect(advice.autoReleaseNote?.contains("unknown") == true)
-        #expect(advice.changes.first { $0.param == "auto_gain" }?.value == .name("Off"))
+        #expect(!advice.changes.contains { $0.param == "auto_gain" })
+        #expect(advice.autoGainNote != nil)
+        #expect(advice.changes.first { $0.param == "makeup" }?.reason.contains("manual offset") == true)
         #expect(advice.changes.allSatisfy { !$0.reason.isEmpty && !$0.unit.isEmpty })
     }
 
@@ -44,7 +46,11 @@ struct Issue299CompressorAdviceTests {
         for circuit in ["Studio VCA", "Studio FET", "Classic VCA", "Vintage VCA", "Vintage FET", "Vintage Opto", "Studio A"] {
             let advice = CompressorRecommendation(take, circuitType: circuit)
             #expect(advice.changes.first { $0.param == "auto_release" }?.value == .on(false))
-            #expect(advice.changes.filter { $0.param != "auto_release" } == baseline.changes)
+            let held = circuit != "Vintage FET" && circuit != "Vintage Opto"
+            let gain = advice.changes.first { $0.param == "auto_gain" }
+            #expect((gain?.value == .name("Off")) == held)
+            #expect((advice.autoGainNote == nil) == held)
+            #expect(value(advice, "makeup") == value(baseline, "makeup"))
             #expect(advice.autoReleaseNote == nil)
         }
     }
@@ -98,7 +104,8 @@ struct Issue299CompressorAdviceTests {
         let fingerprint = try #require(dynamics["artifactFingerprint"] as? String)
         #expect(fingerprint.hasPrefix("sha256:"))
         #expect(abs((dynamics["levelRangeDb"] as? Double ?? 0) - 18) < 1)
-        #expect((object["changes"] as? [[String: Any]])?.count == 6)
+        #expect((object["changes"] as? [[String: Any]])?.count == 5)
+        #expect(object["autoGainNote"] is String)
         #expect(object["autoReleaseNote"] is String)
         let known = AudioDispatcher.handle(command: "recommend_compressor", params: [
             "path": .string(url.path), "circuit_type": .string("Studio VCA")])

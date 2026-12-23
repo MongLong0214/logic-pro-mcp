@@ -518,7 +518,7 @@ struct Issue1906OSCRaceTests {
         #expect((json(result)["error"] as? String) == "unexpected_side_effect")
     }
 
-    @Test("After osc_off a bound Logic at bank one only answers a page change")
+    @Test("After osc_off re-enable returns immediately without claiming fresh feedback")
     func reconnectAtFirstBank() async {
         actor Bound: OSCSurfaceLink {
             var seq: UInt64 = 0
@@ -546,7 +546,11 @@ struct Issue1906OSCRaceTests {
         #expect(await link.stops == 0)
         #expect(!(await channel.healthCheck()).available)
         #expect(await channel.echoSnapshot() == nil)
-        #expect(await channel.setUp(timeoutMs: 4000) == .connected(messages: 1, setupWindowClosed: true))
+        let before = await link.milliseconds()
+        #expect(await channel.setUp(timeoutMs: 4000) == .enabledPendingFeedback)
+        #expect(await link.milliseconds() == before)
+        #expect(await link.sequence() == 1)
+        #expect(await channel.echoSnapshot() == nil)
         #expect((await channel.healthCheck()).available)
         await channel.stop()
         #expect(await link.stops == 1)

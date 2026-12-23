@@ -87,30 +87,52 @@ enum OSCParameterTable {
     /// The parameter that decides which others the plug-in has; a list writes it first.
     static let typeKey = "circuit_type"
 
-    // train-d/m-141105/pairs.jsonl, Auto Rel (slot 6): types 1…6 returned
-    // 0/Off and 1/On. Type 0 stayed On (301 probes, no pairs). The #299
-    // full recommendation trace at 107.35 s confirmed On after both 0 writes.
-    enum AutoReleaseOff {
-        case supported, platinumDigital, unknown
+    // train-d/m-141105/pairs.jsonl: slot 6 returned Off for types 1…6,
+    // slot 8 for 1…4. Vintage FET/Opto gave no AutoGain pairs. Type 0
+    // returned only 0dB and -12dB for slot 8. The #299 traces at 107.35 s
+    // and 106.87 s confirm two failed zero writes apiece on Platinum Digital.
+    enum CompressorCircuit {
+        case platinumDigital, bothMeasured, releaseOnly, unknown
 
-        var note: String? {
+        init(_ name: String?) {
+            guard let name, let type = OSCParameterTable.entry(plugin: OSCParameterTable.compressor, param: OSCParameterTable.typeKey),
+                  case .success(let wanted) = type.wanted(name) else { self = .unknown; return }
+            switch wanted.display {
+            case "PltnDigt": self = .platinumDigital
+            case "Studio A", "Studio T", "ClassicA", "VintageA": self = .bothMeasured
+            case "VintageT", "VintgOpt": self = .releaseOnly
+            default: self = .unknown
+            }
+        }
+
+        var autoReleaseNote: String? {
             switch self {
-            case .supported: return nil
+            case .bothMeasured, .releaseOnly: return nil
             case .platinumDigital:
                 return "Platinum Digital kept Auto Release On when OSC requested Off. Logic varies the release time automatically instead of holding the proposed duration."
             case .unknown:
                 return "The circuit type is unknown, so Auto Release stays unchanged. If it is On, Logic varies the release time automatically instead of holding the proposed duration."
             }
         }
-    }
 
-    static func autoReleaseOff(circuitType: String?) -> AutoReleaseOff {
-        guard let circuitType, let type = entry(plugin: compressor, param: typeKey),
-              case .success(let wanted) = type.wanted(circuitType) else { return .unknown }
-        switch wanted.display {
-        case "PltnDigt": return .platinumDigital
-        case "Studio A", "Studio T", "ClassicA", "VintageA", "VintageT", "VintgOpt": return .supported
-        default: return .unknown
+        var autoGainNote: String? {
+            switch self {
+            case .bothMeasured: return nil
+            case .platinumDigital:
+                return "Platinum Digital kept Auto Gain at −12 dB when OSC requested Off. The proposed make-up gain is a manual adjustment and cannot predict the total gain."
+            case .releaseOnly, .unknown:
+                return "Auto Gain Off is unverified for this circuit. Auto Gain stays unchanged, so the manual make-up setting alone cannot predict the total gain."
+            }
+        }
+
+        // Missing measurements alone do not veto an explicit user request.
+        func refusalForOff(_ key: String) -> String? {
+            guard self == .platinumDigital else { return nil }
+            switch key {
+            case "auto_release": return autoReleaseNote
+            case "auto_gain": return autoGainNote
+            default: return nil
+            }
         }
     }
 

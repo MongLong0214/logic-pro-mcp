@@ -270,6 +270,11 @@ struct SystemDispatcher: OperationTraceDispatching {
                 "connect_alert_pressed": connectAlertPressed,
                 "setup_window_closed": setupWindowClosed.map { $0 as Any } ?? NSNull(),
             ]) { _, new in new }))
+        case .enabledPendingFeedback:
+            return toolTextResult(HonestContract.encodeStateB(reason: .readbackUnavailable, extras: [
+                "surface": "osc", "enabled": true, "feedback_pending": true, "messages_from_logic": 0,
+                "hint": "OSC is enabled. No fresh feedback yet. The first OSC parameter read will verify the connection.",
+            ]))
         case .waitingForConnect:
             return toolTextResult(HonestContract.encodeStateC(
                 error: .readbackUnavailable,
