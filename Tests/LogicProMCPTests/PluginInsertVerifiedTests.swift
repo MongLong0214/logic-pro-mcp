@@ -899,6 +899,7 @@ enum Late1417Editor {
     /// The pick does not mount within the first 2 s poll; Gain mounts at the target slot about
     /// 2.4 s after the pick and its editor opens with it.
     case mountsLateWithItsEditor
+    case visibleWhenMixerRaised
     /// Nothing mounts; a Gain editor on the same track (one the user opened) appears instead.
     case foreignEditorWithoutMount
 }
@@ -1252,6 +1253,10 @@ private func makeSlotPopupInsertFixture(
             if CFEqual(element, headerRow), action == kAXPressAction as String {
                 bindingReadFailure.markSelected()
             }
+            if late1417Editor == .visibleWhenMixerRaised, pickedAt.value != nil,
+               elementID == windowKey, action == (kAXRaiseAction as String) {
+                mountGain()
+            }
             if occupySlotOnWindowRaise,
                elementID == windowKey,
                action == (kAXRaiseAction as String) {
@@ -1275,7 +1280,7 @@ private func makeSlotPopupInsertFixture(
                 missingFirstGroup?.value = true
                 if mountGainOnLeafPick { mountGain() }
                 if late1417Editor != nil { pickedAt.value = Date() }
-                if late1417Editor == .foreignEditorWithoutMount { openEditor() }
+                if late1417Editor == .foreignEditorWithoutMount || late1417Editor == .visibleWhenMixerRaised { openEditor() }
                 return leafPickResult
             }
             return true
@@ -1815,6 +1820,13 @@ func testIssue862LegacyCleanupUsesNameFieldAndRecognizesChannelEQAlias(_ hasAlia
     }
 }
 
+@Test func testPlugin1417MixerBehindEditorShowsMountAfterRaise() async throws {
+    let fixture = makeSlotPopupInsertFixture(leafPickResult: true, late1417Editor: .visibleWhenMixerRaised)
+    let obj = await runRealInsert(runtime: fixture.runtime)
+    #expect(obj["state"] as? String == "A", "\(obj)")
+    #expect(fixture.editorClosePresses.value == 1)
+}
+
 @Test func testPlugin1417TimeoutWithoutAMountClosesNoEditorAndReportsIt() async throws {
     let fixture = makeSlotPopupInsertFixture(leafPickResult: true, late1417Editor: .foreignEditorWithoutMount)
     let obj = await runRealInsert(runtime: fixture.runtime)
@@ -1822,6 +1834,7 @@ func testIssue862LegacyCleanupUsesNameFieldAndRecognizesChannelEQAlias(_ hasAlia
     #expect(try #require(obj["error"] as? String) == "operation_timeout")
     #expect(fixture.editorClosePresses.value == 0)
     let trace = try #require(obj["select_trace"] as? [String: Any])
+    #expect(obj["safe_to_retry"] as? Bool == false)
     #expect(try #require(trace["post_insert_editor_cleanup_reason"] as? String) == "mount_not_observed")
     #expect(try #require(trace["post_insert_new_windows_left_open"] as? Int) == 1)
 }

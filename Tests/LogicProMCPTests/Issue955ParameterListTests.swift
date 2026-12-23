@@ -25,6 +25,8 @@ private actor PluginPagesSurface: OSCSurfaceLink {
     private var stuck: [String: Int] = [:]
     /// Written to right after the n-th write, as a user would.
     private var intruder: (after: Int, name: String, step: Int)?
+    private var echoOnly: String?
+    func echoWithoutHolding(_ name: String) { echoOnly = name }
     private var silentAfter: Int?
     /// Logic in front with the plug-in window closed: a write is taken and not answered until an insert press opens it.
     private var windowClosed = false
@@ -102,8 +104,10 @@ private actor PluginPagesSurface: OSCSurfaceLink {
             guard index < parameters.count, focused == 0, visible(index), let value = arguments.first?.number else { return true }
             writes.append(parameters[index].name)
             let last = Double(parameters[index].texts.count - 1)
+            let previous = steps[selected][index]
             steps[selected][index] = stuck.removeValue(forKey: parameters[index].name) ?? Int((value * last).rounded())
             if !windowClosed { push() }
+            if echoOnly == parameters[index].name { steps[selected][index] = previous }
             if let next = intruder, writes.count == next.after { intruder = nil; turn(next.name, to: next.step, track: selected) }
             return true
         }
@@ -264,6 +268,27 @@ struct Issue955ParameterListTests {
         #expect(await fake.writes.isEmpty)
         let good = body(await channel.execute(operation: "plugin.apply_parameters_verified", params: request("Phat FX", key: "a", changes: two)))
         #expect(good["state"] as? String == "A")
+    }
+
+    @Test("A page that echoes a change but retains the old value cannot verify a batch")
+    func echoIsNotPersistence() async throws {
+        let fake = PluginPagesSurface(insert: "Phat FX", parameters: Array(unknownPlugin.prefix(8)))
+        await fake.echoWithoutHolding("P3")
+        let result = body(await listChannel(fake).execute(operation: "plugin.apply_parameters_verified",
+            params: request("Phat FX", key: "echo", changes: [two[0]])))
+        #expect(result["state"] as? String == "C", "\(result)")
+        #expect(await fake.text("P3") == "5.0 dB")
+    }
+
+    @Test("A silent unchanged step is sent once more after refocus")
+    func missedDatagram() async throws {
+        let fake = PluginPagesSurface(insert: "Phat FX", parameters: unknownPlugin)
+        await fake.makeStuck("P19", at: 5)
+        let result = body(await listChannel(fake).execute(operation: "plugin.apply_parameters_verified",
+            params: request("Phat FX", key: "miss", changes: two)))
+        #expect(result["state"] as? String == "A", "\(result)")
+        #expect(await fake.writes == ["P3", "P19", "P19"])
+        #expect(await fake.text("P19") == "2.0 dB")
     }
 
     @Test("a write Logic does not take stops the list and puts back what was written before it")
@@ -440,6 +465,8 @@ struct Issue955ParameterListTests {
         #expect(await fake.writes.isEmpty)
         #expect(await set("circuit_type", "Studio FET", nil)["state"] as? String == "A")
         #expect(await set("input_gain", "3", "dB")["state"] as? String == "C")
+        await fake.echoWithoutHolding("Ratio")
+        #expect(await set("ratio", String(numbers[21]), ":1")["state"] as? String == "C")
     }
 
     @Test("a value between two steps is refused in a list, and taken to the closest step only when the row says so")

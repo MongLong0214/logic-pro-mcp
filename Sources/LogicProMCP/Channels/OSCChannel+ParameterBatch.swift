@@ -108,6 +108,21 @@ extension OSCChannel {
         return values
     }
 
+    private func stillFocused(_ plugin: FocusedPlugin) async -> Bool {
+        guard await latestText("/3/trackname") == plugin.selected.name,
+              await latestNumber("/3/track#") == Double(plugin.selected.number),
+              let focusedName = await latestText("/3/pluginname"), plugin.target.matches(surfaceName: focusedName),
+              await insertName(plugin.target, at: plugin.insert) == plugin.surfaceName else { return false }
+        return true
+    }
+
+    // A walk starting on page one can reuse the write echo (focusMark predates it).
+    // Force a blank and return before certifying either application or restoration.
+    private func verifiedSurfaceAfterWrites(_ plugin: FocusedPlugin) async -> [SurfaceValue]? {
+        guard await stillFocused(plugin), await refreshPage(), await stillFocused(plugin) else { return nil }
+        return await surfaceValues(plugin)
+    }
+
     static func row(_ value: SurfaceValue, plugin: String) -> [String: Any] {
         var row: [String: Any] = [
             "param": value.name, "position": value.position, "control": value.control.map { $0 as Any } ?? NSNull(),
@@ -325,7 +340,8 @@ extension OSCChannel {
     }
 
     /// Sends one control value and waits until Logic's own answer to it has held.
-    func writeSlot(_ slot: Int, _ control: Double) async -> SlotWrite {
+    func writeSlot(_ slot: Int, _ control: Double,
+                   retryIfUnchanged previous: (plugin: FocusedPlugin, value: SurfaceValue)? = nil) async -> SlotWrite {
         let address = "/3/par\(slot)", mark = await link.sequence()
         _ = await link.send(address, [.float(Float(control))])
         let sentAt = await link.milliseconds()
@@ -333,6 +349,16 @@ extension OSCChannel {
         guard await link.echo(address, after: mark, timeoutMs: writeAnswerMs) != nil else {
             guard let read = await valueAfterSilentWrite(slot) else {
                 return .unknown("Logic did not answer the value written to \(address), and its page could not be read again")
+            }
+            // A silent datagram can also be lost. Only repeat an absolute batch write when
+            // the refocused page still proves the exact starting value and the same target.
+            if let (plugin, value) = previous, read.display == value.display, read.control == value.control,
+               await stillFocused(plugin),
+               await latestNumber("/3/page#") == Double(value.location.page),
+               await latestText("/3/parname\(slot)") == value.name,
+               await latestNumber(address) == read.control, await latestText("/3/value\(slot)") == read.display,
+               !listStopped, !Task.isCancelled {
+                return await writeSlot(slot, control)
             }
             return .shown(control: read.control, display: read.display)
         }
@@ -365,7 +391,16 @@ extension OSCChannel {
         switch await writeSlot(location.slot, wanted.control) {
         case .unknown(let why): return unconfirmed(operation, identity: identity, detail: why, extras: base)
         case .shown(let control, let display):
-            if wanted.holds(control, display) { return done(control, display, wrote: true) }
+            if wanted.holds(control, display) {
+                guard let held = await valueAfterSilentWrite(location.slot),
+                      await latestText("/3/parname\(location.slot)") == name,
+                      await latestText("/3/trackname") == (identity["track_name"] as? String),
+                      wanted.holds(held.control, held.display) else {
+                    return unconfirmed(operation, identity: identity,
+                                       detail: "The refreshed page did not confirm \(entry.surfaceName)", extras: base)
+                }
+                return done(held.control, held.display, wrote: true)
+            }
             base["observed_display"] = display
             let detail = "Logic shows \(display) for \(entry.surfaceName) after \(requested) \(entry.unit) was written"
             let back = WantedValue(control: before.control, display: before.display)
@@ -441,7 +476,7 @@ extension OSCChannel {
             record.written.append(.init(param: row.param, position: was.position, name: was.name,
                                         before: .init(control: control, display: display), after: wanted))
             applied[key] = record
-            switch await writeSlot(current.location.slot, wanted.control) {
+            switch await writeSlot(current.location.slot, wanted.control, retryIfUnchanged: (plugin, current)) {
             case .unknown(let why):
                 failure = why; unknownOutcome = true; rows[index]["status"] = "unknown"
             case .shown(let held, let text):
@@ -462,7 +497,7 @@ extension OSCChannel {
             }
         }
         // The whole plug-in once more: what was asked for holds, and nothing else moved.
-        let after = record.written.isEmpty ? now : await surfaceValues(plugin)
+        let after = record.written.isEmpty ? now : await verifiedSurfaceAfterWrites(plugin)
         if failure == nil, let after {
             for (index, row) in checked.enumerated() {
                 guard let was = row.value, let wanted = row.wanted,
@@ -525,7 +560,7 @@ extension OSCChannel {
         let isType: (WrittenParameter) -> Bool = {
             OSCParameterTable.entry(plugin: plugin.target.identity, surfaceName: $0.name)?.key == OSCParameterTable.typeKey
         }
-        guard var values = await surfaceValues(plugin) else {
+        guard await stillFocused(plugin), var values = await surfaceValues(plugin) else {
             return ("outcome_unknown", written.map { ["param": $0.param, "status": "unknown"] })
         }
         for item in written.filter(isType) + written.filter({ !isType($0) }) {
@@ -551,7 +586,7 @@ extension OSCChannel {
             }
         }
         // Read once more: each one restored still shows its value from before.
-        if let last = await surfaceValues(plugin) {
+        if let last = await verifiedSurfaceAfterWrites(plugin) {
             for (index, item) in (written.filter(isType) + written.filter({ !isType($0) })).enumerated() where rows[index]["status"] as? String == "restored" {
                 guard let value = last.first(where: { $0.position == item.position && $0.name == item.name }),
                       let control = value.control, let display = value.display, item.before.holds(control, display) else {

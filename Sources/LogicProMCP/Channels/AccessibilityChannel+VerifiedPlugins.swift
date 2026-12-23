@@ -3019,7 +3019,13 @@ extension AccessibilityChannel {
         case finalTarget = "final_target"
     }
 
-    enum ReadContextCheck: String { case project, target, editor }
+    enum ReadContextCheck: String {
+        case project, target, editor
+        case editorUnreadable = "editor_unreadable"
+        case editorMissing = "editor_missing"
+        case editorAmbiguous = "editor_ambiguous"
+        case editorReplaced = "editor_replaced"
+    }
 
     /// Context loss invalidates the sampled value, not the observed cleanup history.
     /// Never let a later bookend turn a known view/editor side effect into silence.
@@ -4157,22 +4163,36 @@ extension AccessibilityChannel {
         var restoringView = false
         var restorationPickIssued = false
         let refreshPluginWindowForViewSelection: () -> AXUIElement? = {
-            switch AXLogicProElements.matchingPluginEditorWindows(
-                forTrackName: trackName,
-                matchingPluginID: pluginID,
-                matchingObservedPluginName: matchesTargetBoundObservedPluginName ? pluginID : nil,
-                runtime: runtime
-            ) {
+            func census() -> Result<[AXUIElement], AXHelpers.AXStatusError> {
+                AXLogicProElements.matchingPluginEditorWindows(
+                    forTrackName: trackName,
+                    matchingPluginID: pluginID,
+                    matchingObservedPluginName: matchesTargetBoundObservedPluginName ? pluginID : nil,
+                    runtime: runtime
+                )
+            }
+            var result = census()
+            // A view pick rebuilds AX. Discard one failed sample, never an observed
+            // absence, duplicate or replacement. The original identity check still applies.
+            if access.isRead, case .failure(let error) = result, error.isTransientDuringRebuild,
+               pluginOperationIsCurrent(), editorContextIsCurrent(closing: false) {
+                result = census()
+            }
+            let check: ReadContextCheck
+            switch result {
             case let .success(editors) where editors.count == 1:
                 if CFEqual(window, editors[0]) ||
                     (restoringView && restorationPickIssued && isNewWindow(editors[0])) {
                     return editors[0]
                 }
-            case .success, .failure:
-                break
+                check = .editorReplaced
+            case let .success(editors):
+                check = editors.isEmpty ? .editorMissing : .editorAmbiguous
+            case .failure:
+                check = .editorUnreadable
             }
             if restoringView { restorationWindowLost = true }
-            if access.isRead { endReadContext(.editorRefresh) } else { writeEditorLost = true }
+            if access.isRead { endReadContext(.editorRefresh, check: check) } else { writeEditorLost = true }
             return nil
         }
         let viewSession: ControlsViewBooleanParameterWriter.ViewSession
@@ -7029,7 +7049,7 @@ extension AccessibilityChannel {
                     "select_trace": trace,
                     "what_was_attempted": "wait for post-insert inventory to confirm the exact slot popup commit",
                     "what_was_observed": "the insert UI changed/closed before the requested plugin appeared in readback",
-                    "safe_to_retry": true,
+                    "safe_to_retry": (trace["post_insert_new_windows_left_open"] as? Int ?? 0) == 0,
                     "write_attempted": true,
                 ]
             ))
@@ -7297,10 +7317,17 @@ extension AccessibilityChannel {
             // up, and the editor it opened stayed open. Look once more, so a late mount is handled
             // by the mounted path below (exact-slot readback, then owned-editor cleanup) instead of
             // being reported as a timeout with its editor left behind.
+            // The editor opened by the pick can cover the mixer. Bring the same
+            // bound mixer back before polling it again. Never repeat the pick.
+            if pluginOperationIsCurrent(), authorizedPluginTrack != nil {
+                trace["late_mount_mixer_raised"] = raiseMixerWindow(runtime: runtime)
+            }
             let late = await pollStripInventoryUntil(
                 track: track, runtime: runtime, timeoutMs: 3_000, condition: mountObserved
             )
             trace["late_mount_poll_observed"] = late.satisfied != nil
+            trace["late_mount_inventory_readable"] = late.lastReadable != nil
+            trace["late_mount_occupied_slots"] = late.lastReadable.map { $0.keys.sorted() } ?? []
             if late.satisfied != nil || late.lastReadable != nil { poll = late }
         }
         guard let postInventory = poll.satisfied ?? poll.lastReadable else {
@@ -8039,15 +8066,19 @@ extension AccessibilityChannel {
     ) async -> ConditionPollResult {
         let deadline = Date().addingTimeInterval(Double(timeoutMs) / 1000.0)
         var lastReadable: [Int: InventoryEntry]? = nil
-        repeat {
+        while true {
             if let inv = fullStripInventory(track: track, runtime: runtime) {
                 lastReadable = inv
                 if condition(inv) {
                     return ConditionPollResult(satisfied: inv, lastReadable: inv)
                 }
             }
-            try? await Task.sleep(for: .milliseconds(120))
-        } while Date() < deadline
+            // The old loop could spend the end of the budget asleep and return
+            // the previous inventory without ever sampling the deadline.
+            let remaining = deadline.timeIntervalSinceNow
+            guard remaining > 0, !Task.isCancelled else { break }
+            try? await Task.sleep(for: .seconds(min(0.12, remaining)))
+        }
         return ConditionPollResult(satisfied: nil, lastReadable: lastReadable)
     }
 
