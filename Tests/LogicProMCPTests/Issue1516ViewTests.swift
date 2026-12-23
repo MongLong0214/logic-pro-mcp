@@ -153,7 +153,8 @@ struct Issue1516ViewTests {
         #expect(closed["state"] as? String == "A")
         let visible = try #require(closed["visible"] as? Bool)
         #expect(!visible)
-        #expect(AccessibilityChannel.isOn(w.boxes[.editors]!, runtime: w.runtime) == false)
+        let editorsAreOn = try #require(AccessibilityChannel.isOn(w.boxes[.editors]!, runtime: w.runtime))
+        #expect(!editorsAreOn)
     }
 
     /// With an audio track selected the pane has no such tab (measured).
@@ -164,7 +165,8 @@ struct Issue1516ViewTests {
         #expect(reply["state"] as? String == "C")
         let restored = try #require(reply["editors_restored"] as? Bool)
         #expect(restored)
-        #expect(AccessibilityChannel.isOn(w.boxes[.editors]!, runtime: w.runtime) == false)
+        let editorsAreOn = try #require(AccessibilityChannel.isOn(w.boxes[.editors]!, runtime: w.runtime))
+        #expect(!editorsAreOn)
     }
 
     @Test("automation is toggled by the Tracks toolbar's own button")
@@ -299,9 +301,10 @@ struct Issue1697RecipeTableTests {
     }
 
     @Test("the gate runs the rows whose readings the server gives, and only those")
-    func gateRows() {
+    func gateRows() throws {
         for id in [OperationID.editSplit, .editDuplicate, .editBounceInPlace, .tracksDuplicate, .tracksCreateAudio] {
-            #expect(QualificationTransport.mutationRestorePolicy(for: id)?.isValid == true, "\(id.rawValue)")
+            let policy = try #require(QualificationTransport.mutationRestorePolicy(for: id), "\(id.rawValue)")
+            #expect(policy.isValid, "\(id.rawValue)")
             #expect(QualificationRecipes.gateRow(for: id) != nil, "\(id.rawValue)")
         }
         #expect(QualificationRecipes.gateRow(for: .editCopy) == nil)         // the clipboard is read outside the server

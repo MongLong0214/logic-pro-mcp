@@ -77,9 +77,11 @@ struct Issue1906AutomationModeTests {
     }
 
     @Test("a mode that is on already opens nothing")
-    func already() {
+    func already() throws {
         let f = Fixture(), reply = f.set(0, "read")
-        #expect(reply["state"] as? String == "A" && reply["write_attempted"] as? Bool == false, "\(reply)")
+        let wrote = try #require(reply["write_attempted"] as? Bool)
+        #expect(!wrote, "\(reply)")
+        #expect(reply["state"] as? String == "A", "\(reply)")
         #expect(f.b.allActionCalls.isEmpty)
     }
 
@@ -90,9 +92,11 @@ struct Issue1906AutomationModeTests {
     }
 
     @Test("a mode the menu does not offer closes the menu again")
-    func notOffered() {
+    func notOffered() throws {
         let f = Fixture(items: ["읽기", "터치"]), reply = f.set(0, "latch")
-        #expect(reply["state"] as? String == "C" && reply["write_attempted"] as? Bool == false && f.cancelled == 1, "\(reply)")
+        let wrote = try #require(reply["write_attempted"] as? Bool)
+        #expect(!wrote, "\(reply)")
+        #expect(reply["state"] as? String == "C" && f.cancelled == 1, "\(reply)")
     }
 
     @Test("strips that are not the tracks' own are left alone")
