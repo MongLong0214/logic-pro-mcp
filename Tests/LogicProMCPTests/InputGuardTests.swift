@@ -83,6 +83,21 @@ struct InputGuardTests {
         }
     }
 
+    /// Notification Center's window covers the screen while a small banner shows.
+    @Test func onlyTheBannerItselfOfANotificationIsInTheWay() {
+        let center = pid_t(300), logic = FakeScreen.window(FakeScreen.logic)
+        func refusal(_ windows: [[String: Any]], receiver: pid_t?) -> String? {
+            InputGuard.pointRefusal(at: Self.at, windows: windows, logicPID: FakeScreen.logic, ownPID: 1,
+                                    isNotificationCenter: { $0 == center }, receiver: { _ in receiver })
+        }
+        let cover = FakeScreen.window(center, layer: 21)
+        #expect(refusal([cover, logic], receiver: FakeScreen.logic) == nil)
+        #expect(refusal([cover, logic], receiver: center) != nil, "on the banner")
+        #expect(refusal([cover, logic], receiver: nil) != nil, "not read")
+        #expect(refusal([cover, FakeScreen.window(FakeScreen.other), logic], receiver: FakeScreen.logic) != nil, "another app below")
+        #expect(refusal([FakeScreen.window(FakeScreen.other, layer: 8), logic], receiver: FakeScreen.logic) != nil, "any other owner")
+    }
+
     @Test func whatDoesNotReadIsARefusal() {
         #expect(refusal(nil) != nil)
         #expect(refusal([]) != nil)

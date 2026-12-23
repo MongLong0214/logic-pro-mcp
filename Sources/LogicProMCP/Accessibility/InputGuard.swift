@@ -1,4 +1,5 @@
-import CoreGraphics
+import AppKit
+import ApplicationServices
 import Foundation
 
 /// Mouse and key events posted at the HID tap go to whatever is there, and so does a key System
@@ -16,15 +17,24 @@ struct InputGuard: Sendable {
             pointRefusal(
                 at: point,
                 windows: CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as? [[String: Any]],
-                logicPID: ProcessUtils.logicProPID(), ownPID: getpid())
+                logicPID: ProcessUtils.logicProPID(), ownPID: getpid(),
+                isNotificationCenter: {
+                    NSRunningApplication(processIdentifier: $0)?.bundleIdentifier == "com.apple.notificationcenterui"
+                },
+                receiver: receiver(at:))
         },
         keyRefusal: { keyRefusal(ProcessUtils.keyboardOwnershipObservation()) }
     )
 
     /// The list is front to back. Every layer counts, because a permission question is not at the
     /// normal one. Only the pointer itself, fully transparent windows and our own are passed over.
+    ///
+    /// While one notification shows, Notification Center's window covers the whole screen, transparent
+    /// but for the banner in its corner (measured on macOS 26.3). For that window alone macOS is asked who
+    /// has the point: the banner's own points stay refused, and below it Logic still has to be on top.
     static func pointRefusal(
-        at point: CGPoint, windows: [[String: Any]]?, logicPID: pid_t?, ownPID: pid_t
+        at point: CGPoint, windows: [[String: Any]]?, logicPID: pid_t?, ownPID: pid_t,
+        isNotificationCenter: (pid_t) -> Bool = { _ in false }, receiver: (CGPoint) -> pid_t? = { _ in nil }
     ) -> String? {
         guard let windows else { return "the list of windows on screen could not be read" }
         guard let logicPID else { return "Logic Pro is not running" }
@@ -39,10 +49,19 @@ struct InputGuard: Sendable {
             if owner == ownPID || layer == pointerLayer || !frame.contains(point) { continue }
             if let alpha = (window[kCGWindowAlpha as String] as? NSNumber)?.doubleValue, alpha == 0 { continue }
             if owner == logicPID { return nil }
+            if isNotificationCenter(owner), receiver(point) == logicPID { continue }
             let name = window[kCGWindowOwnerName as String] as? String ?? "process \(owner)"
             return "a window of \(name) is on top at that point"
         }
         return "no window is on screen at that point"
+    }
+
+    /// The process whose element Accessibility finds at a point of the screen; nil when that did not read.
+    private static func receiver(at point: CGPoint) -> pid_t? {
+        var element: AXUIElement?, pid: pid_t = 0
+        guard AXUIElementCopyElementAtPosition(AXUIElementCreateSystemWide(), Float(point.x), Float(point.y), &element) == .success,
+              let element, AXUIElementGetPid(element, &pid) == .success else { return nil }
+        return pid
     }
 
     static func keyRefusal(_ seen: ProcessUtils.KeyboardOwnershipObservation) -> String? {
