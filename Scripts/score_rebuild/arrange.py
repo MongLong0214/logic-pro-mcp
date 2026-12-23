@@ -79,15 +79,16 @@ def sections(clock, mix):
                            for a, b in zip(samples, samples[1:])])
     level = 10 * np.log10(np.maximum(bar_energy, 1.e-9))
     split = [0]
+    lead = clock.bars[1] < clock.bars[2] - clock.bars[1]      # phrases count from the first whole bar after a pickup
     while length - split[-1] >= 12:
         base = split[-1]
         def contrast(k):
             strength = abs(np.median(level[k - 3:k]) - np.median(level[k:k + 3]))
-            return min(16., strength) + 3 * (k % 4 == 0) - abs(k - base - 8) * .60
+            return min(16., strength) + 3 * ((k - lead) % 4 == 0) - abs(k - base - 8) * .60
         split.append(max(range(base + 4, min(length - 3, base + 13)), key=contrast))
     if len(split) == 1 or length - split[-1] >= 7:
         split.append(length - min(4, (length - split[-1]) // 2))
-    return tuple((v * clock.bar, "Opening" if i == 0 else "Ending" if i == len(split) - 1
+    return tuple((clock.bars[v], "Opening" if i == 0 else "Ending" if i == len(split) - 1
                   else "Section " + str(i)) for i, v in enumerate(split))
 
 

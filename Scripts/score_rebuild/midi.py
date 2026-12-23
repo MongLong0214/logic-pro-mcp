@@ -20,14 +20,20 @@ def _track(events, end):
 
 
 def _tempi(clock):
-    return [(i * clock.bar, tempo) for i, tempo in enumerate(clock.tempi)
+    return [(clock.bars[i], tempo) for i, tempo in enumerate(clock.tempi)
             if not i or tempo != clock.tempi[i - 1]]
+
+
+def _meters(clock):
+    return [(clock.bars[i], *meter) for i, meter in enumerate(clock.meters)
+            if not i or meter != clock.meters[i - 1]]
 
 
 def smf(score, *, include_markers=True, channels=None):
     result = mido.MidiFile(type=1, ticks_per_beat=PPQ)
     clock = score.clock
-    conductor = [(0, 0, mido.MetaMessage("time_signature", numerator=clock.meter, denominator=4))]
+    conductor = [(tick, 0, mido.MetaMessage("time_signature", numerator=over, denominator=under))
+                 for tick, over, under in _meters(clock)]
     for tick, tempo in _tempi(clock):
         conductor.append((tick, 1, mido.MetaMessage("set_tempo", tempo=tempo)))
     if include_markers:
@@ -150,7 +156,7 @@ def verify(expected, content, *, markers_required=False):
     """Return a score reconstructed from exported events, never the pre-import event array."""
     tempos, meters, markers, observed = _read(content)
     clock = expected.clock
-    require(meters == [(0, clock.meter, 4)], "meter_changed")
+    require(meters == _meters(clock), "meter_changed")
     require(not markers and not markers_required or markers == expected.markers, "markers_changed")
     wanted = _tempi(clock)
     require(len(tempos) == len(wanted) and all(t == u and abs(a - b) <= 5
@@ -158,7 +164,7 @@ def verify(expected, content, *, markers_required=False):
     changes = dict(tempos)
     value = changes[0]
     actual = []
-    for t in range(0, clock.end, clock.bar):
+    for t in clock.bars[:-1]:
         value = changes.get(t, value)
         actual.append(value)
     after = Clock.make(actual, clock.meter)

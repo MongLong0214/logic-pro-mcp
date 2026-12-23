@@ -112,6 +112,10 @@ class RefineTests(unittest.TestCase):
             path = root / "Result.mid"
             events = inventory.events(inventory.File(path, storage.publish(path, midi.smf(score))))
             self.assertEqual({n.key for n in events}, {36, 42, 49})
+            part, = storage.read_json(root / "Output" / "correspondence.json")
+            self.assertEqual([v["source"] for v in part["notes"]], [[n.start, n.stop, n.key, n.velocity] for n in song.supplied[0]])
+            self.assertEqual(sorted(v["score"] for v in part["notes"] if "score" in v), sorted(map(list, score.lines[0].rows)))
+            self.assertTrue(all(v["score"][2] == v["source"][2] if "score" in v else v["dropped"] for v in part["notes"]))
             source.write_bytes(fixture("drums", 5))
             with self.assertRaisesRegex(storage.Refuse, "input_changed"):
                 inventory.verify(song)
@@ -142,8 +146,9 @@ class RefineTests(unittest.TestCase):
             doc.save(root / "Combined.mid")
             part = inventory.Part("Synth", "synth", None, ())
             song = inventory.Song("Test", None, (part,), (), (), root, "input")
-            self.assertEqual(refine.bind(song, root / "Combined.mid").supplied,
-                             ((Note(0., .25, 60, 71),),))
+            bound = refine.bind(song, root / "Combined.mid")
+            self.assertEqual(bound.supplied, ((Note(0., .25, 60, 71),),))
+            self.assertEqual(bound.doubled, ((Note(0., .25, 60, 71),),))
 
     def test_duration_tiers_preserve_strums_and_adjacent_retriggers(self):
         from .score_rebuild import arrange, beat
@@ -308,9 +313,11 @@ class SoundingTests(unittest.TestCase):
     def test_a_key_sounds_once_at_a_time_and_sixteen_voices_at_most(self):
         from collections import Counter
         self.assertEqual(refine._fit_voices([Note(0, 2, 40, 80), Note(1, 1.5, 40, 60), Note(1.2, 1.4, 52, 50)], Counter()),
-                         [Note(0, 1, 40, 80), Note(1, 1.5, 40, 60), Note(1.2, 1.4, 52, 50)])
+                         ([Note(0, 1, 40, 80), Note(1, 1.5, 40, 60), Note(1.2, 1.4, 52, 50)], [0, 1, 2]))
+        self.assertEqual(refine._fit_voices([Note(0, 1, 40, 80), Note(.004, 2, 40, 90), Note(1, 2, 52, 50)], Counter()),
+                         ([Note(.004, 2, 40, 90), Note(1, 2, 52, 50)], ["same_strike", 0, 1]))
         count = Counter()
-        kept = refine._fit_voices([Note(0, 2, 40 + i, 60 + i) for i in range(16)] + [Note(1, 2, 70, 90)], count)
+        kept, _ = refine._fit_voices([Note(0, 2, 40 + i, 60 + i) for i in range(16)] + [Note(1, 2, 70, 90)], count)
         self.assertEqual((len(kept), kept[0], count["voiceLimit"]), (17, Note(0, 1, 40, 60), 1))
 
     def test_a_bass_line_may_hold_two_notes(self):
@@ -751,7 +758,7 @@ class AsIsTests(unittest.TestCase):
     def test_clean_input_is_unchanged(self):
         rows = [Note(1, 2, 40, 80), Note(2, 3, 43, 70)]
         self.assertEqual(refine.as_is(rows, "bass", self.clock, 8.),
-                         (rows, dict(method="as_is", supplied=2, emitted=2, normalised={})))
+                         (rows, dict(method="as_is", supplied=2, emitted=2, normalised={}, fate=[0, 1])))
 
 
 class BassEvidenceTests(unittest.TestCase):

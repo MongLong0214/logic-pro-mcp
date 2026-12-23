@@ -94,6 +94,7 @@ class Song:
     folder: Path
     digest: str
     supplied: tuple = ()
+    doubled: tuple = ()     # per part: supplied notes that only repeat the strike of another channel
     exports: tuple = ()
     skipped: tuple = ()
     export_folder: Optional[Path] = None

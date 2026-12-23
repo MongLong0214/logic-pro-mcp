@@ -65,7 +65,7 @@ def design(original, lifted=None, picks=None):
     clock = beat.Clock.make([500000] * (2 + 4 * len(original.lines)))
     lines, plan = [], []
     for index, line in enumerate(original.lines):
-        start = clock.bar + index * 4 * clock.bar
+        start = clock.bars[1 + index * 4]
         keys = Counter(k for a, b, k, v in line.rows)
         root = keys.most_common(1)[0][0]
         kit = line.role in UNPITCHED

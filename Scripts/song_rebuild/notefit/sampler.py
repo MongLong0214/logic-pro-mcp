@@ -122,7 +122,7 @@ class Part:
         self.clock = Clock(sj['clock']['tempi'], sj['clock']['meter'])
         self.zones, _ = instruments.load(*program_files(folder, line)); self.map = layout(self.zones)
         if len(self.map) != 1:raise ValueError('round robin: not measured')
-        self.bars = [portion(lj, sj, j) for j in range(nb)]
+        self.bar = self.clock.bar; self.bars = [portion(lj, sj, j) for j in range(nb)]
         self.size = round(sum(u * (b - a) for u, a, b in zip(sj['clock']['tempi'], self.clock.bars, self.clock.bars[1:])) / 960 / 1e6 * HR)
 
     def play(self, rows, release=0., window=None):

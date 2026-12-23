@@ -30,7 +30,7 @@ def level(t, hold, release):
 class Reading:
     def __init__(self, play_held, stem, clock, rows, spans):
         """play_held(row, start, stop): the note alone, held on, at the scorer's rate."""
-        self.S, self.P, self.T, self.C, self.block = [], [], [], [], []; n = 0; near = []; bar = clock.bar
+        self.S, self.P, self.T, self.C, self.block = [], [], [], [], []; n = 0; near = []
         for a, b in spans:
             near.append([r for r in sorted(rows) if clock.seconds(r[0]) < b and clock.seconds(r[1]) > a - 2])
         self.count = sum(any(a <= clock.seconds(r[0]) < b for a, b in spans) for r in rows)

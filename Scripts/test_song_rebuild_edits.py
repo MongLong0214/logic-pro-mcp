@@ -1,0 +1,128 @@
+"""Renders of one revision and note edits on it, on a generated band with a pickup, a tempo change and 6/8."""
+import json, sys, tempfile, unittest
+from dataclasses import asdict, replace
+from pathlib import Path
+import numpy as np, soundfile as sf
+
+PIPE = Path(__file__).resolve().parent / 'song_rebuild'
+sys.path[:0] = [p for p in (str(PIPE), str(PIPE.parent), str(PIPE.parents[1])) if p not in sys.path]
+import edits, renders
+from Scripts import score_rebuild_metre_song as song
+from Scripts.score_rebuild import arrange, dynamics, instruments, midi, notes, runner
+from Scripts.score_rebuild.storage import Refuse, key, private_dir, publish, put_json, read_json
+
+BARS = song.BARS[:3] + song.BARS[9:11] + song.BARS[17:19] + song.BARS[25:27]      # pickup, 2 verse, 2 chorus, 2 of 6/8, 2 chorus
+
+
+def build(root):
+    clock, parts = song.clock(BARS), {}
+    for role, tick, length, k, v in song.score(BARS):
+        a = clock.seconds(tick); parts.setdefault(role, []).append(notes.Note(a, clock.seconds(min(clock.end, tick + length)), k, v))
+    order = ('bass', 'drums', 'keyboard')
+    score = arrange.make(clock, [(i, r, r, '', sorted(parts[r])) for i, r in enumerate(order)], ((0, 'Opening'),))
+    private_dir(root)
+    for line in score.lines:
+        instruments.save(line.name, dynamics.editing_bank(line), *runner.program_files(root, line))
+    put_json(root / 'Score/performance.json', dict(score=asdict(score), measurements=dict(performance=key(asdict(score)))))
+    publish(root / 'Arrangement.mid', midi.smf(score)); put_json(root / 'request.json', dict(project='Mix - Instrumental Rebuild v01'))
+    return score
+
+
+class Case(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.tmp = tempfile.TemporaryDirectory(); cls.root = Path(cls.tmp.name).resolve(); cls.build = cls.root / 'build'; cls.score = build(cls.build)
+        cls.lines = {l.role: l for l in cls.score.lines}
+
+    @classmethod
+    def tearDownClass(cls):cls.tmp.cleanup()
+
+
+class Renders(Case):
+    def test_a_set_is_complete_and_the_same_every_time(self):
+        a = renders.make(self.build, self.root / 'a'); b = renders.make(self.build, self.root / 'b'); r = read_json(a / 'record.json')
+        self.assertEqual(sorted(r['files']), sorted(['Mix', 'Silence', 'No Notes'] + [p + l.name for l in self.score.lines for p in ('', 'Without ')]))
+        self.assertEqual(renders.same(a, b, r), {}); self.assertEqual(renders.make(self.build, self.root / 'a'), a)
+        self.assertEqual((r['bars'][0], len(r['bars'])), (0, len(BARS) + 1))
+        for n, t in enumerate(self.score.clock.starts):self.assertAlmostEqual(r['bars'][n] / 44100, t, delta=.0005)
+        self.assertTrue(all((f['rate'], f['channels'], f['encoding'], f['frames']) == (44100, 2, 'PCM_24', r['bars'][-1]) for f in r['files'].values()))
+        self.assertEqual((r['files']['Silence']['peak'], r['files']['No Notes']['peak']), (0, 0))
+
+    def test_faults_are_named(self):
+        import shutil
+        good = renders.make(self.build, self.root / 'f'); r = read_json(good / 'record.json'); bass = self.lines['bass'].name
+        def fault(name, change):
+            bad = self.root / 'bad'; shutil.rmtree(bad, ignore_errors=True); shutil.copytree(good, bad); x, _ = sf.read(str(bad / (name + '.wav')), always_2d=True)
+            change(bad / (name + '.wav'), x); return renders.judge(bad, r)
+        put = lambda f: lambda p, x: sf.write(str(p), f(x), 44100, subtype='PCM_24')
+        self.assertEqual(renders.judge(good, r), [])
+        self.assertEqual(fault('Mix', put(lambda x: x[:-441])), ['truncated:Mix'])
+        self.assertEqual(fault('Mix', put(lambda x: np.vstack([x, x[:99]]))), ['extra_tail:Mix'])
+        self.assertIn('clipped:Mix', fault('Mix', put(lambda x: x * 50)))
+        self.assertEqual(fault('Silence', put(lambda x: x + 1e-4)), ['not_silent:Silence'])
+        self.assertIn('mix_is_not_the_sum', fault('Mix', put(lambda x: x + 1e-5)))                      # something hidden sounds in the mix
+        self.assertEqual(fault('Without ' + bass, put(lambda x: x * .99)), ['removal:' + bass])
+        self.assertIn('inaudible:' + bass, fault(bass, put(lambda x: x * 0)))
+        self.assertEqual(fault(bass, lambda p, x: p.rename(p.with_name('Renamed.wav'))), ['missing:' + bass])
+        self.assertEqual(fault(bass, lambda p, x: sf.write(str(p), x, 48000, subtype='PCM_24')), ['format:' + bass])
+
+
+class Edits(Case):
+    def edit(self, *edits, on=None, **more):return edits_make(on or self.build, dict(edits=list(edits), **more), self.root / 'revisions')
+
+    def last_bass(self):
+        """The last bass note of the second chorus (bar 9 as Logic counts)."""
+        a, b, k, v = self.lines['bass'].rows[-1]; return dict(region=self.lines['bass'].region, bar=9, beat=(a - self.score.clock.bars[8]) / 960 + 1, pitch=k), (a, b, k, v)
+
+    def test_one_note_moves_two_semitones_and_nothing_else_sounds_different(self):
+        who, (a, b, k, v) = self.last_bass(); request = dict(who, set=dict(pitch=k + 2)); folder, changes = self.edit(request)
+        self.assertEqual(changes, [dict(region=who['region'], before=[a, b, k, v], after=[a, b, k + 2, v])])
+        for line in edits.unattended.read_score(folder).lines:
+            old = next(l for l in self.score.lines if l.region == line.region)
+            self.assertEqual(sorted(set(line.rows) ^ set(old.rows)), [(a, b, k, v), (a, b, k + 2, v)] if line.role == 'bass' else [])
+        r = edits.compare(self.build, folder, changes, self.root / 'sets'); self.assertEqual(r['failures'], [])
+        self.assertEqual({n: p['changedSamples'] > 0 for n, p in r['parts'].items()}, {l.name: l.role == 'bass' for l in self.score.lines})
+        self.assertGreaterEqual(r['parts'][self.lines['bass'].name]['first'], int(self.score.clock.seconds(a) * 44100) - 1)
+        # the same request again: the same revision, and on the revision itself nothing at all
+        self.assertEqual(self.edit(request), (folder, changes)); self.assertEqual(self.edit(request, on=folder), (folder, []))
+        self.assertEqual(midi.smf(edits.unattended.read_score(folder)), (folder / 'Arrangement.mid').read_bytes())
+
+    def test_a_later_edit_keeps_the_earlier_ones(self):
+        keys, drums = self.lines['keyboard'], self.lines['drums']; first = self.score.clock.bars[1]
+        k = next(r for r in keys.rows if r[0] == first); d = next(r for r in drums.rows if r[0] == first and r[2] == 36)
+        one, _ = self.edit(dict(region=keys.region, bar=2, beat=1, pitch=k[2], set=dict(velocity=40)))
+        two, _ = self.edit(dict(region=drums.region, bar=2, beat=1, pitch=36, set=dict(beat=1.25)), on=one)
+        three, changes = self.edit(dict(region=keys.region, bar=6, beat=1, pitch=62, set=dict(length=1.45)), on=two)
+        now = {l.role: l for l in edits.unattended.read_score(three).lines}
+        self.assertIn((k[0], k[1], k[2], 40), now['keyboard'].rows); self.assertIn((d[0] + 240, d[1] + 240, 36, d[3]), now['drums'].rows)
+        a, b, *_ = changes[0]['after']; self.assertEqual((a, b - a), (self.score.clock.bars[5], 1392))
+        self.assertEqual(len(read_json(three / 'edits.json')['requests']), 3)
+        self.assertTrue(read_json(three / 'Score/performance.json')['measurements']['edited'])
+
+    def test_velocity_and_instrument_are_heard_in_their_part_only(self):
+        who, (_, _, _, v) = self.last_bass(); keys = self.lines['keyboard']
+        folder, changes = self.edit(dict(who, set=dict(velocity=v - 40)), dict(region=keys.region, set=dict(instrument=self.lines['bass'].name)))
+        r = edits.compare(self.build, folder, changes, self.root / 'sets'); self.assertEqual(r['failures'], [])
+        self.assertEqual({n for n, p in r['parts'].items() if p['changedSamples']}, {keys.name, self.lines['bass'].name})
+        self.assertNotEqual(renders.program(folder, keys), renders.program(self.build, keys))
+
+    def test_what_does_not_name_one_free_note_is_refused(self):
+        who, (a, b, k, v) = self.last_bass(); before = sorted(self.build.rglob('*')); region = who['region']
+        twin = replace(self.score, lines=tuple(replace(l, rows=(*l.rows[:-1], (a - 48, a - 2, k, v), l.rows[-1])) if l.role == 'bass' else l for l in self.score.lines))
+        with self.assertRaisesRegex(Refuse, 'ambiguous_note'):edits.apply(twin, [dict(who, set=dict(pitch=k + 2))])
+        for reason, *request in (
+                ('note_not_found', dict(who, pitch=k + 1, set=dict(velocity=9))), ('unknown_region', dict(who, region='Chorus', set=dict(velocity=9))),
+                ('conflicting_edit', dict(who, set=dict(velocity=9)), dict(who, set=dict(velocity=10))), ('no_such_bar', dict(who, bar=12, set=dict(velocity=9))),
+                ('no_such_beat', dict(region=region, bar=1, beat=2, pitch=k, set=dict(velocity=9))), ('pitch_out_of_range', dict(who, set=dict(pitch=120))),
+                ('unknown_field', dict(who, set=dict(transpose=2))), ('outside_song', dict(who, set=dict(length=9))), ('invalid_velocity', dict(who, set=dict(velocity=0))),
+                ('kit_and_melody_do_not_swap', dict(region=region, set=dict(instrument=self.lines['drums'].name)))):
+            with self.subTest(reason), self.assertRaisesRegex(Refuse, reason):self.edit(*request)
+        with self.assertRaisesRegex(Refuse, 'score_changed'):self.edit(dict(who, set=dict(velocity=9)), base='0' * 64)
+        c = self.lines['drums']; t = self.score.clock.bars[1]
+        with self.assertRaisesRegex(Refuse, 'overlaps_same_key'):self.edit(dict(region=c.region, bar=2, beat=1, pitch=42, set=dict(length=.6)))
+        self.assertEqual(sorted(self.build.rglob('*')), before)
+
+
+edits_make = edits.make
+
+if __name__ == '__main__':unittest.main()

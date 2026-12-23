@@ -1,4 +1,5 @@
 """Build a score without reading the evaluation models, their predictions or a target score."""
+from collections import Counter, defaultdict
 from dataclasses import asdict, replace
 import os
 import time
@@ -32,6 +33,26 @@ def _record(source, clock, lanes, details, markers):
                 "incorrect_source")
     return score, dict(instruments=details, tempo=clock.bpm, meter=clock.meter,
                        measures=len(clock.tempi), performance=key(asdict(score)))
+
+
+def correspondence(source, events, fates, score):
+    """Every supplied note, seconds in its own file, with the score row it became or the reason it was dropped."""
+    result = []
+    for i, part in enumerate(source.parts):
+        rows = defaultdict(list)
+        for line in score.lines:
+            if line.part == i:
+                for row in line.rows:
+                    rows[row[2]].append(row)
+        # Placing on the grid keeps the order of the strikes of one key.
+        seen, placed = Counter(), []
+        for n in events[i]:
+            placed.append(rows[n.key][seen[n.key]])
+            seen[n.key] += 1
+        result.append(dict(part=part.name, notes=[
+            dict(source=[n.start, n.stop, n.key, n.velocity], **(dict(dropped=f) if type(f) is str else dict(score=placed[f])))
+            for n, f in zip(source.supplied[i] + source.doubled[i], fates[i] + ["doubled"] * len(source.doubled[i]))]))
+    return result
 
 
 def _sum(parts, rate):
@@ -68,6 +89,7 @@ def write(source, folder, fingerprint, emit=lambda *_: None):
     require(clock.starts[-1] >= source.mix.seconds - 1.e-6, "short_pulse_map")
     emit("clock", dict(bars=len(clock.tempi), bpm=clock.bpm))
     details, lanes, total = [], [], None
+    played, fates = [], []
     for i, part in enumerate(source.parts):
         item = folder / ("source-%03d.json" % i)
         expected = dict(**base, index=i, audio=part.clip.sha if part.clip else None, midi=[v.sha for v in part.midi])
@@ -114,7 +136,9 @@ def write(source, folder, fingerprint, emit=lambda *_: None):
                           elapsed=time.monotonic() - start)
             put_json(item, dict(source=expected, check=key(result), take=result))
         events = [Note(**v) for v in result["notes"]]
-        decision = result["decision"]
+        decision = {k: v for k, v in (result["decision"] or {}).items() if k != "fate"}
+        played.append(events)
+        fates.append((result["decision"] or {}).get("fate", []))
         require(not events or (events == sorted(events) and
                 max(n.stop for n in events) <= (part.clip or source.mix).seconds + 1 / 8000), "invalid_span")
         if events:
@@ -136,6 +160,8 @@ def write(source, folder, fingerprint, emit=lambda *_: None):
     score, measured = _record(source, clock, lanes, details, markers)
     record = dict(source=base, score=asdict(score), measurements=measured)
     put_json(folder / "performance.json", record)
+    if source.supplied:
+        put_json(folder / "correspondence.json", correspondence(source, played, fates, score))
     return score, measured
 
 
