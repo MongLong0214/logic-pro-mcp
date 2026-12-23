@@ -62,9 +62,9 @@ struct TrackRows {
         func state(_ row: Int) -> (isStackHeader: Bool?, collapsed: Bool?) { AXValueExtractors.extractTrackStackState(from: headers[row], runtime: runtime) }
         let own = state(index)
         switch own.isStackHeader {
-        case false: return .success(false)
+        case false?: return .success(false)
         case nil: return .failure(.init(error: .readbackUnavailable, hint: "whether the track is a track stack could not be read"))
-        case true:
+        case true?:
             guard own.collapsed == false else {
                 return .failure(.init(error: .unsupportedState, hint: "the track stack is folded, and Logic deletes the tracks inside with it. Expand it to see them, then delete"))
             }
