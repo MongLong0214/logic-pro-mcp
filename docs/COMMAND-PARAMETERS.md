@@ -35,7 +35,7 @@ Each command's accepted parameters and the registry's policy words for it. "Clos
 | `split` | none | none | closed | mutating | none | none | none | never_automatic | default_install |
 | `toggle_step_input` | none | none | closed | mutating | none | none | none | never_automatic | requires_key_binding |
 | `undo` | none | none | closed | mutating | none | none | none | never_automatic | default_install |
-| `write_chord` | `bar`: integer, `bass`: string, `extensions`: array, `quality`: string (major, minor, sus2, sus4, 5, augmented, diminished), `replace_existing`: boolean, `root`: string | `bar`; `root`; `quality` | closed | mutating | none | none | readback_required | never_automatic | default_install |
+| `write_chord` | `bar`: integer, `bass`: string, `beat`: integer, `extensions`: array, `quality`: string (major, minor, sus2, sus4, 5, augmented, diminished), `replace_existing`: boolean, `root`: string | `bar`; `root`; `quality` | closed | mutating | none | none | readback_required | never_automatic | default_install |
 
 ## `logic_midi`
 

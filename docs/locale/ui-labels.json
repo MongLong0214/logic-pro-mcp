@@ -9,16 +9,16 @@
  "coverage_values": ["measured", "derived", "identifier", "unmeasured", "retired"],
  "currency_classes": ["current", "superseded", "unknown_version", "unverified", "derived", "unmeasured", "retired"],
  "currency": {
-  "en-US": {"current": 176, "superseded": 11, "unknown_version": 0, "unverified": 0, "derived": 123, "unmeasured": 1, "retired": 1, "not_measured_on_current": 135},
-  "ko-KR": {"current": 175, "superseded": 7, "unknown_version": 0, "unverified": 0, "derived": 128, "unmeasured": 1, "retired": 1, "not_measured_on_current": 136},
-  "ja-JP": {"current": 166, "superseded": 1, "unknown_version": 0, "unverified": 0, "derived": 142, "unmeasured": 2, "retired": 1, "not_measured_on_current": 145},
-  "de-DE": {"current": 168, "superseded": 3, "unknown_version": 0, "unverified": 0, "derived": 138, "unmeasured": 2, "retired": 1, "not_measured_on_current": 143},
-  "es-ES": {"current": 168, "superseded": 2, "unknown_version": 0, "unverified": 0, "derived": 139, "unmeasured": 2, "retired": 1, "not_measured_on_current": 143},
-  "fr-FR": {"current": 165, "superseded": 1, "unknown_version": 0, "unverified": 0, "derived": 143, "unmeasured": 2, "retired": 1, "not_measured_on_current": 146},
-  "it-IT": {"current": 160, "superseded": 1, "unknown_version": 0, "unverified": 0, "derived": 141, "unmeasured": 9, "retired": 1, "not_measured_on_current": 151},
-  "pt-BR": {"current": 139, "superseded": 0, "unknown_version": 0, "unverified": 0, "derived": 164, "unmeasured": 8, "retired": 1, "not_measured_on_current": 172},
-  "zh-CN": {"current": 164, "superseded": 2, "unknown_version": 0, "unverified": 0, "derived": 143, "unmeasured": 2, "retired": 1, "not_measured_on_current": 147},
-  "zh-TW": {"current": 153, "superseded": 1, "unknown_version": 0, "unverified": 0, "derived": 146, "unmeasured": 11, "retired": 1, "not_measured_on_current": 158}
+  "en-US": {"current": 176, "superseded": 11, "unknown_version": 0, "unverified": 0, "derived": 125, "unmeasured": 1, "retired": 1, "not_measured_on_current": 137},
+  "ko-KR": {"current": 175, "superseded": 7, "unknown_version": 0, "unverified": 0, "derived": 130, "unmeasured": 1, "retired": 1, "not_measured_on_current": 138},
+  "ja-JP": {"current": 166, "superseded": 1, "unknown_version": 0, "unverified": 0, "derived": 144, "unmeasured": 2, "retired": 1, "not_measured_on_current": 147},
+  "de-DE": {"current": 168, "superseded": 3, "unknown_version": 0, "unverified": 0, "derived": 140, "unmeasured": 2, "retired": 1, "not_measured_on_current": 145},
+  "es-ES": {"current": 168, "superseded": 2, "unknown_version": 0, "unverified": 0, "derived": 141, "unmeasured": 2, "retired": 1, "not_measured_on_current": 145},
+  "fr-FR": {"current": 165, "superseded": 1, "unknown_version": 0, "unverified": 0, "derived": 145, "unmeasured": 2, "retired": 1, "not_measured_on_current": 148},
+  "it-IT": {"current": 160, "superseded": 1, "unknown_version": 0, "unverified": 0, "derived": 143, "unmeasured": 9, "retired": 1, "not_measured_on_current": 153},
+  "pt-BR": {"current": 139, "superseded": 0, "unknown_version": 0, "unverified": 0, "derived": 166, "unmeasured": 8, "retired": 1, "not_measured_on_current": 174},
+  "zh-CN": {"current": 164, "superseded": 2, "unknown_version": 0, "unverified": 0, "derived": 145, "unmeasured": 2, "retired": 1, "not_measured_on_current": 149},
+  "zh-TW": {"current": 153, "superseded": 1, "unknown_version": 0, "unverified": 0, "derived": 148, "unmeasured": 11, "retired": 1, "not_measured_on_current": 160}
  },
  "labels": {
   "allMIDITracksAsMIDIFileMenuItem": {
@@ -1884,6 +1884,14 @@
    "match": "exact",
    "coverage": {"en-US": "derived", "ko-KR": "derived", "ja-JP": "derived", "de-DE": "derived", "es-ES": "derived", "fr-FR": "derived", "it-IT": "derived", "pt-BR": "derived", "zh-CN": "derived", "zh-TW": "derived"},
    "coverage_derived": {"en-US": "strings:en:ships_up_to_case:Hide Browser", "ko-KR": "strings:ko:ships_up_to_case:브라우저 가리기", "ja-JP": "strings:ja:ships_up_to_case:ブラウザを非表示", "de-DE": "strings:de:ships_up_to_case:Übersicht ausblenden", "es-ES": "strings:es:ships_up_to_case:Ocultar explorador", "fr-FR": "strings:fr:ships_up_to_case:Masquer le navigateur", "it-IT": "strings:it:ships_up_to_case:Nascondi browser", "pt-BR": "strings:pt:ships_up_to_case:Ocultar Navegador", "zh-CN": "strings:zh_CN:ships_up_to_case:隐藏浏览器", "zh-TW": "strings:zh_TW:ships_up_to_case:隱藏瀏覽器"}
+  },
+  "hideChordTrackMenuItem": {
+   "canonical": "Hide Chord Track",
+   "variants": ["코드 트랙 가리기", "コードトラックを非表示", "Akkordspur ausblenden", "Ocultar Pista de acordes", "Masquer Piste d’accords", "Nascondi Traccia Accordo", "Ocultar Pista de Acordes", "隐藏和弦轨道", "隱藏「和弦音軌」"],
+   "rationale": "Composed from Apple's `Hide %@` template and the Chord Track noun. ko `코드 트랙 보기` read in the ",
+   "match": "exact",
+   "coverage": {"en-US": "derived", "ko-KR": "derived", "ja-JP": "derived", "de-DE": "derived", "es-ES": "derived", "fr-FR": "derived", "it-IT": "derived", "pt-BR": "derived", "zh-CN": "derived", "zh-TW": "derived"},
+   "coverage_derived": {"en-US": "niblabels:en:composed_value:Hide Chord Track", "ko-KR": "niblabels:ko:composed_value:Hide Chord Track", "ja-JP": "niblabels:ja:composed_value:Hide Chord Track", "de-DE": "niblabels:de:composed_value:Hide Chord Track", "es-ES": "niblabels:es:composed_value:Hide Chord Track", "fr-FR": "niblabels:fr:composed_value:Hide Chord Track", "it-IT": "niblabels:it:composed_value:Hide Chord Track", "pt-BR": "niblabels:pt:composed_value:Hide Chord Track", "zh-CN": "niblabels:zh_CN:composed_value:Hide Chord Track", "zh-TW": "niblabels:zh_TW:composed_value:Hide Chord Track"}
   },
   "horizontalZoomSlider": {
    "canonical": "Horizontal Zoom",
@@ -4311,6 +4319,14 @@
    "match": "exact",
    "coverage": {"en-US": "derived", "ko-KR": "derived", "ja-JP": "derived", "de-DE": "derived", "es-ES": "derived", "fr-FR": "derived", "it-IT": "derived", "pt-BR": "derived", "zh-CN": "derived", "zh-TW": "derived"},
    "coverage_derived": {"en-US": "strings:en:ships_up_to_case:Show Browser", "ko-KR": "strings:ko:ships_up_to_case:브라우저 보기", "ja-JP": "strings:ja:ships_up_to_case:ブラウザを表示", "de-DE": "strings:de:ships_up_to_case:Übersicht einblenden", "es-ES": "strings:es:ships_up_to_case:Mostrar explorador", "fr-FR": "strings:fr:ships_up_to_case:Afficher le navigateur", "it-IT": "strings:it:ships_up_to_case:Mostra browser", "pt-BR": "strings:pt:ships_up_to_case:Mostrar Navegador", "zh-CN": "strings:zh_CN:ships_up_to_case:显示浏览器", "zh-TW": "strings:zh_TW:ships_up_to_case:顯示瀏覽器"}
+  },
+  "showChordTrackMenuItem": {
+   "canonical": "Show Chord Track",
+   "variants": ["코드 트랙 보기", "コードトラックを表示", "Akkordspur einblenden", "Mostrar Pista de acordes", "Afficher Piste d’accords", "Mostra Traccia Accordo", "Mostrar Pista de Acordes", "显示和弦轨道", "顯示「和弦音軌」"],
+   "rationale": "Composed from Apple's `Show %@` template and the Chord Track noun. ko `코드 트랙 보기` read in the ",
+   "match": "exact",
+   "coverage": {"en-US": "derived", "ko-KR": "derived", "ja-JP": "derived", "de-DE": "derived", "es-ES": "derived", "fr-FR": "derived", "it-IT": "derived", "pt-BR": "derived", "zh-CN": "derived", "zh-TW": "derived"},
+   "coverage_derived": {"en-US": "niblabels:en:composed_value:Show Chord Track", "ko-KR": "niblabels:ko:composed_value:Show Chord Track", "ja-JP": "niblabels:ja:composed_value:Show Chord Track", "de-DE": "niblabels:de:composed_value:Show Chord Track", "es-ES": "niblabels:es:composed_value:Show Chord Track", "fr-FR": "niblabels:fr:composed_value:Show Chord Track", "it-IT": "niblabels:it:composed_value:Show Chord Track", "pt-BR": "niblabels:pt:composed_value:Show Chord Track", "zh-CN": "niblabels:zh_CN:composed_value:Show Chord Track", "zh-TW": "niblabels:zh_TW:composed_value:Show Chord Track"}
   },
   "showLibraryMenuItem": {
    "canonical": "Show Library",

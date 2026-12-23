@@ -31,6 +31,21 @@
         "zh_TW": "%@ 標題"
       }
     },
+    "Hide %@": {
+      "unit": "Contents/Frameworks/Logic.framework/Versions/A/Resources/Localizable.strings",
+      "values": {
+        "de": "%@ ausblenden",
+        "en": "Hide %@",
+        "es": "Ocultar %@",
+        "fr": "Masquer %@",
+        "it": "Nascondi %@",
+        "ja": "%@を非表示",
+        "ko": "%@ 가리기",
+        "pt": "Ocultar %@",
+        "zh_CN": "隐藏%@",
+        "zh_TW": "隱藏「%@」"
+      }
+    },
     "Show %@": {
       "unit": "Contents/Frameworks/Logic.framework/Versions/A/Resources/Localizable.strings",
       "values": {

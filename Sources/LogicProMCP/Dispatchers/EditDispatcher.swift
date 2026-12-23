@@ -31,6 +31,8 @@ struct EditDispatcher: OperationTraceDispatching {
         "move_to_playhead": .unverifiedIsError("region.move_to_playhead"),
     ]
 
+    /// A bound for the parameter only: a beat the bar does not have fails the playhead's own reading.
+    static let maxChordBeat = 99
     static let chordQualities = AccessibilityChannel.ChordQuality.allCases.map(\.rawValue)
 
     static let validQuantizeGrids = [
@@ -62,14 +64,14 @@ struct EditDispatcher: OperationTraceDispatching {
             create_region -> { track: Int (≥0), track_name: String (its current name), start_bar: Int (≥1), name?: String } makes one empty MIDI region there with Create MIDI Region \
             in the shortcut menu of a software instrument track; Logic makes it one bar long and calls it after the track unless name is given. \
             Needs stopped transport; refused when that bar already has a region; \
-            write_chord -> { bar: Int (≥1), root: String (C, C#, Db … B), quality: major|minor|sus2|sus4|5|augmented|diminished, \
+            write_chord -> { bar: Int (≥1), beat?: Int (≥1, default 1), root: String (C, C#, Db … B), quality: major|minor|sus2|sus4|5|augmented|diminished, \
             extensions?: [String] (6, 7, maj7, 9, 11, 13, b5, #5, b9, #9, #11, b13), bass?: String, \
-            replace_existing?: Bool (default false) } moves the playhead to the bar, shows the Chord Track if hidden \
+            replace_existing?: Bool (default false) } moves the playhead to that beat, shows the Chord Track if hidden \
             (and hides it again after), creates a chord there and sets root, type, extensions and bass in Logic's chord \
-            editor. A chord already starting at that bar is refused before any write unless replace_existing is true. \
-            State A only when the Chord Track reads back exactly the requested chord name at that bar, e.g. \
+            editor. A chord already starting at that beat is refused before any write unless replace_existing is true. \
+            State A only when the Chord Track reads back exactly the requested chord name at that beat, e.g. \
             "d major/f sharp"; otherwise State B with the observed name; \
-            read_chords -> {} lists the visible chord groups on the Chord Track with start_bar and name; \
+            read_chords -> {} lists the visible chord groups on the Chord Track with start_bar, start_beat and name; \
             Most others -> {} (operate on current selection)
             """,
         inputSchema: .object([
@@ -204,6 +206,13 @@ struct EditDispatcher: OperationTraceDispatching {
             guard case .string(let quality)? = params["quality"], Self.chordQualities.contains(quality) else {
                 return toolInvalidParamsResult("write_chord requires 'quality': \(Self.chordQualities.joined(separator: ", "))")
             }
+            var beat = 1
+            if params["beat"] != nil {
+                guard let supplied = intParamOrNil(params, "beat"), (1...Self.maxChordBeat).contains(supplied) else {
+                    return toolInvalidParamsResult("write_chord 'beat' must be an Int in 1..\(Self.maxChordBeat)")
+                }
+                beat = supplied
+            }
             var extensions: [String] = []
             if let supplied = params["extensions"] {
                 guard case .array(let values) = supplied else {
@@ -236,7 +245,7 @@ struct EditDispatcher: OperationTraceDispatching {
             // The channel owns positioning, after occupancy checks and inside its cleanup scope.
             let result = await withWriteBoundaryArmed(traceID) {
                 await router.route(operation: "chord.write", params: [
-                    "bar": String(bar), "root": root, "quality": quality,
+                    "bar": String(bar), "beat": String(beat), "root": root, "quality": quality,
                     "extensions": extensions.joined(separator: ","), "bass": bass,
                     "replace_existing": replace ? "true" : "false",
                 ])

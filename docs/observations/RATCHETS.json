@@ -68,6 +68,7 @@
         "flattenStackMenuItem",
         "folderStackRadio",
         "hideBrowserMenuItem",
+        "hideChordTrackMenuItem",
         "keyCommandsControlSurfaceColumnTitle",
         "keyCommandsWindowTitle",
         "learnByKeyLabelCheckbox",
@@ -122,6 +123,7 @@
         "setLocatorsMenuItem",
         "settingPopupValue",
         "showBrowserMenuItem",
+        "showChordTrackMenuItem",
         "showLibraryMenuItem",
         "showMixerMenuItem",
         "sliderSendHint",
@@ -213,6 +215,7 @@
         "flattenStackMenuItem",
         "folderStackRadio",
         "hideBrowserMenuItem",
+        "hideChordTrackMenuItem",
         "keyCommandsControlSurfaceColumnTitle",
         "keyCommandsWindowTitle",
         "learnByKeyLabelCheckbox",
@@ -264,6 +267,7 @@
         "setLocatorsMenuItem",
         "settingPopupValue",
         "showBrowserMenuItem",
+        "showChordTrackMenuItem",
         "showLibraryMenuItem",
         "showMixerMenuItem",
         "sliderSendHint",
@@ -351,6 +355,7 @@
         "flattenStackMenuItem",
         "folderStackRadio",
         "hideBrowserMenuItem",
+        "hideChordTrackMenuItem",
         "keyCommandsControlSurfaceColumnTitle",
         "keyCommandsWindowTitle",
         "learnByKeyLabelCheckbox",
@@ -406,6 +411,7 @@
         "setLocatorsMenuItem",
         "settingPopupValue",
         "showBrowserMenuItem",
+        "showChordTrackMenuItem",
         "showLibraryMenuItem",
         "showMixerMenuItem",
         "sliderSendHint",
@@ -496,6 +502,7 @@
         "flattenStackMenuItem",
         "folderStackRadio",
         "hideBrowserMenuItem",
+        "hideChordTrackMenuItem",
         "horizontalZoomSlider",
         "keyCommandsControlSurfaceColumnTitle",
         "keyCommandsWindowTitle",
@@ -551,6 +558,7 @@
         "setLocatorsMenuItem",
         "settingPopupValue",
         "showBrowserMenuItem",
+        "showChordTrackMenuItem",
         "showLibraryMenuItem",
         "showMixerMenuItem",
         "sliderSendHint",
@@ -648,6 +656,7 @@
         "flattenStackMenuItem",
         "folderStackRadio",
         "hideBrowserMenuItem",
+        "hideChordTrackMenuItem",
         "inputSlotHelpKeyword",
         "inspectorChannelStripHelpPrefix",
         "keyCommandsControlSurfaceColumnTitle",
@@ -707,6 +716,7 @@
         "setLocatorsMenuItem",
         "settingPopupValue",
         "showBrowserMenuItem",
+        "showChordTrackMenuItem",
         "showLibraryMenuItem",
         "showMixerMenuItem",
         "sliderSendHint",
@@ -795,6 +805,7 @@
         "flattenStackMenuItem",
         "folderStackRadio",
         "hideBrowserMenuItem",
+        "hideChordTrackMenuItem",
         "keyCommandsControlSurfaceColumnTitle",
         "keyCommandsWindowTitle",
         "learnByKeyLabelCheckbox",
@@ -852,6 +863,7 @@
         "setLocatorsMenuItem",
         "settingPopupValue",
         "showBrowserMenuItem",
+        "showChordTrackMenuItem",
         "showLibraryMenuItem",
         "showMixerMenuItem",
         "sliderSendHint",
@@ -941,6 +953,7 @@
         "flattenStackMenuItem",
         "folderStackRadio",
         "hideBrowserMenuItem",
+        "hideChordTrackMenuItem",
         "keyCommandsControlSurfaceColumnTitle",
         "keyCommandsWindowTitle",
         "learnByKeyLabelCheckbox",
@@ -993,6 +1006,7 @@
         "setLocatorsMenuItem",
         "settingPopupValue",
         "showBrowserMenuItem",
+        "showChordTrackMenuItem",
         "showLibraryMenuItem",
         "showMixerMenuItem",
         "sliderSendHint",
@@ -1086,6 +1100,7 @@
         "flattenStackMenuItem",
         "folderStackRadio",
         "hideBrowserMenuItem",
+        "hideChordTrackMenuItem",
         "horizontalZoomSlider",
         "importMenuItem",
         "inputSlotHelpKeyword",
@@ -1159,6 +1174,7 @@
         "setLocatorsMenuItem",
         "settingPopupValue",
         "showBrowserMenuItem",
+        "showChordTrackMenuItem",
         "showLibraryMenuItem",
         "showMixerMenuItem",
         "sliderSendHint",
@@ -1256,6 +1272,7 @@
         "folderStackRadio",
         "goToPositionMenuItem",
         "hideBrowserMenuItem",
+        "hideChordTrackMenuItem",
         "keyCommandsControlSurfaceColumnTitle",
         "keyCommandsWindowTitle",
         "learnByKeyLabelCheckbox",
@@ -1313,6 +1330,7 @@
         "setLocatorsMenuItem",
         "settingPopupValue",
         "showBrowserMenuItem",
+        "showChordTrackMenuItem",
         "showLibraryMenuItem",
         "showMixerMenuItem",
         "sliderSendHint",
@@ -1407,6 +1425,7 @@
         "goToMenuItem",
         "goToPositionDialogTitle",
         "hideBrowserMenuItem",
+        "hideChordTrackMenuItem",
         "inputSlotHelpKeyword",
         "inspectorChannelStripHelpPrefix",
         "keyCommandsControlSurfaceColumnTitle",
@@ -1472,6 +1491,7 @@
         "setLocatorsMenuItem",
         "settingPopupValue",
         "showBrowserMenuItem",
+        "showChordTrackMenuItem",
         "showLibraryMenuItem",
         "showMixerMenuItem",
         "sliderSendHint",
@@ -2314,12 +2334,14 @@
         "browserMenuItem",
         "createMIDIRegionMenuItem",
         "hideBrowserMenuItem",
+        "hideChordTrackMenuItem",
         "levelUnit",
         "playheadThumb",
         "renameMarkerMenuItem",
-        "showBrowserMenuItem"
+        "showBrowserMenuItem",
+        "showChordTrackMenuItem"
       ],
-      "reason": "New rows derived from Logic's own strings: the Browser's View menu item and its two titles (set_instrument, #1939), the unit of a level (#1988), Create MIDI Region, Rename Marker and the playhead mark in the ruler. The commands were run on Korean Logic 13.0; no census of these places exists yet in every language."
+      "reason": "New rows derived from Logic's own strings: the Browser's View menu item and its two titles (set_instrument, #1939), the unit of a level (#1988), Create MIDI Region, Rename Marker and the playhead mark in the ruler. The commands were run on Korean Logic 13.0; no census of these places exists yet in every language. | the two refreshed titles of the Chord Track item (#1588), composed from Apple's Show %@ and Hide %@ templates and the Chord Track row; the Korean Show title was read on Logic 13.0 on 2026-12-23"
     },
     "cells_not_measured_on_current_version.en-US": {
       "date": "2026-12-23",
@@ -2327,12 +2349,14 @@
         "browserMenuItem",
         "createMIDIRegionMenuItem",
         "hideBrowserMenuItem",
+        "hideChordTrackMenuItem",
         "levelUnit",
         "playheadThumb",
         "renameMarkerMenuItem",
-        "showBrowserMenuItem"
+        "showBrowserMenuItem",
+        "showChordTrackMenuItem"
       ],
-      "reason": "New rows derived from Logic's own strings: the Browser's View menu item and its two titles (set_instrument, #1939), the unit of a level (#1988), Create MIDI Region, Rename Marker and the playhead mark in the ruler. The commands were run on Korean Logic 13.0; no census of these places exists yet in every language."
+      "reason": "New rows derived from Logic's own strings: the Browser's View menu item and its two titles (set_instrument, #1939), the unit of a level (#1988), Create MIDI Region, Rename Marker and the playhead mark in the ruler. The commands were run on Korean Logic 13.0; no census of these places exists yet in every language. | the two refreshed titles of the Chord Track item (#1588), composed from Apple's Show %@ and Hide %@ templates and the Chord Track row; the Korean Show title was read on Logic 13.0 on 2026-12-23"
     },
     "cells_not_measured_on_current_version.es-ES": {
       "date": "2026-12-23",
@@ -2340,12 +2364,14 @@
         "browserMenuItem",
         "createMIDIRegionMenuItem",
         "hideBrowserMenuItem",
+        "hideChordTrackMenuItem",
         "levelUnit",
         "playheadThumb",
         "renameMarkerMenuItem",
-        "showBrowserMenuItem"
+        "showBrowserMenuItem",
+        "showChordTrackMenuItem"
       ],
-      "reason": "New rows derived from Logic's own strings: the Browser's View menu item and its two titles (set_instrument, #1939), the unit of a level (#1988), Create MIDI Region, Rename Marker and the playhead mark in the ruler. The commands were run on Korean Logic 13.0; no census of these places exists yet in every language."
+      "reason": "New rows derived from Logic's own strings: the Browser's View menu item and its two titles (set_instrument, #1939), the unit of a level (#1988), Create MIDI Region, Rename Marker and the playhead mark in the ruler. The commands were run on Korean Logic 13.0; no census of these places exists yet in every language. | the two refreshed titles of the Chord Track item (#1588), composed from Apple's Show %@ and Hide %@ templates and the Chord Track row; the Korean Show title was read on Logic 13.0 on 2026-12-23"
     },
     "cells_not_measured_on_current_version.fr-FR": {
       "date": "2026-12-23",
@@ -2353,12 +2379,14 @@
         "browserMenuItem",
         "createMIDIRegionMenuItem",
         "hideBrowserMenuItem",
+        "hideChordTrackMenuItem",
         "levelUnit",
         "playheadThumb",
         "renameMarkerMenuItem",
-        "showBrowserMenuItem"
+        "showBrowserMenuItem",
+        "showChordTrackMenuItem"
       ],
-      "reason": "New rows derived from Logic's own strings: the Browser's View menu item and its two titles (set_instrument, #1939), the unit of a level (#1988), Create MIDI Region, Rename Marker and the playhead mark in the ruler. The commands were run on Korean Logic 13.0; no census of these places exists yet in every language."
+      "reason": "New rows derived from Logic's own strings: the Browser's View menu item and its two titles (set_instrument, #1939), the unit of a level (#1988), Create MIDI Region, Rename Marker and the playhead mark in the ruler. The commands were run on Korean Logic 13.0; no census of these places exists yet in every language. | the two refreshed titles of the Chord Track item (#1588), composed from Apple's Show %@ and Hide %@ templates and the Chord Track row; the Korean Show title was read on Logic 13.0 on 2026-12-23"
     },
     "cells_not_measured_on_current_version.it-IT": {
       "date": "2026-12-23",
@@ -2366,12 +2394,14 @@
         "browserMenuItem",
         "createMIDIRegionMenuItem",
         "hideBrowserMenuItem",
+        "hideChordTrackMenuItem",
         "levelUnit",
         "playheadThumb",
         "renameMarkerMenuItem",
-        "showBrowserMenuItem"
+        "showBrowserMenuItem",
+        "showChordTrackMenuItem"
       ],
-      "reason": "New rows derived from Logic's own strings: the Browser's View menu item and its two titles (set_instrument, #1939), the unit of a level (#1988), Create MIDI Region, Rename Marker and the playhead mark in the ruler. The commands were run on Korean Logic 13.0; no census of these places exists yet in every language."
+      "reason": "New rows derived from Logic's own strings: the Browser's View menu item and its two titles (set_instrument, #1939), the unit of a level (#1988), Create MIDI Region, Rename Marker and the playhead mark in the ruler. The commands were run on Korean Logic 13.0; no census of these places exists yet in every language. | the two refreshed titles of the Chord Track item (#1588), composed from Apple's Show %@ and Hide %@ templates and the Chord Track row; the Korean Show title was read on Logic 13.0 on 2026-12-23"
     },
     "cells_not_measured_on_current_version.ja-JP": {
       "date": "2026-12-23",
@@ -2379,12 +2409,14 @@
         "browserMenuItem",
         "createMIDIRegionMenuItem",
         "hideBrowserMenuItem",
+        "hideChordTrackMenuItem",
         "levelUnit",
         "playheadThumb",
         "renameMarkerMenuItem",
-        "showBrowserMenuItem"
+        "showBrowserMenuItem",
+        "showChordTrackMenuItem"
       ],
-      "reason": "New rows derived from Logic's own strings: the Browser's View menu item and its two titles (set_instrument, #1939), the unit of a level (#1988), Create MIDI Region, Rename Marker and the playhead mark in the ruler. The commands were run on Korean Logic 13.0; no census of these places exists yet in every language."
+      "reason": "New rows derived from Logic's own strings: the Browser's View menu item and its two titles (set_instrument, #1939), the unit of a level (#1988), Create MIDI Region, Rename Marker and the playhead mark in the ruler. The commands were run on Korean Logic 13.0; no census of these places exists yet in every language. | the two refreshed titles of the Chord Track item (#1588), composed from Apple's Show %@ and Hide %@ templates and the Chord Track row; the Korean Show title was read on Logic 13.0 on 2026-12-23"
     },
     "cells_not_measured_on_current_version.ko-KR": {
       "date": "2026-12-23",
@@ -2392,12 +2424,14 @@
         "browserMenuItem",
         "createMIDIRegionMenuItem",
         "hideBrowserMenuItem",
+        "hideChordTrackMenuItem",
         "levelUnit",
         "playheadThumb",
         "renameMarkerMenuItem",
-        "showBrowserMenuItem"
+        "showBrowserMenuItem",
+        "showChordTrackMenuItem"
       ],
-      "reason": "New rows derived from Logic's own strings: the Browser's View menu item and its two titles (set_instrument, #1939), the unit of a level (#1988), Create MIDI Region, Rename Marker and the playhead mark in the ruler. The commands were run on Korean Logic 13.0; no census of these places exists yet in every language."
+      "reason": "New rows derived from Logic's own strings: the Browser's View menu item and its two titles (set_instrument, #1939), the unit of a level (#1988), Create MIDI Region, Rename Marker and the playhead mark in the ruler. The commands were run on Korean Logic 13.0; no census of these places exists yet in every language. | the two refreshed titles of the Chord Track item (#1588), composed from Apple's Show %@ and Hide %@ templates and the Chord Track row; the Korean Show title was read on Logic 13.0 on 2026-12-23"
     },
     "cells_not_measured_on_current_version.pt-BR": {
       "date": "2026-12-23",
@@ -2405,12 +2439,14 @@
         "browserMenuItem",
         "createMIDIRegionMenuItem",
         "hideBrowserMenuItem",
+        "hideChordTrackMenuItem",
         "levelUnit",
         "playheadThumb",
         "renameMarkerMenuItem",
-        "showBrowserMenuItem"
+        "showBrowserMenuItem",
+        "showChordTrackMenuItem"
       ],
-      "reason": "New rows derived from Logic's own strings: the Browser's View menu item and its two titles (set_instrument, #1939), the unit of a level (#1988), Create MIDI Region, Rename Marker and the playhead mark in the ruler. The commands were run on Korean Logic 13.0; no census of these places exists yet in every language."
+      "reason": "New rows derived from Logic's own strings: the Browser's View menu item and its two titles (set_instrument, #1939), the unit of a level (#1988), Create MIDI Region, Rename Marker and the playhead mark in the ruler. The commands were run on Korean Logic 13.0; no census of these places exists yet in every language. | the two refreshed titles of the Chord Track item (#1588), composed from Apple's Show %@ and Hide %@ templates and the Chord Track row; the Korean Show title was read on Logic 13.0 on 2026-12-23"
     },
     "cells_not_measured_on_current_version.zh-CN": {
       "date": "2026-12-23",
@@ -2418,12 +2454,14 @@
         "browserMenuItem",
         "createMIDIRegionMenuItem",
         "hideBrowserMenuItem",
+        "hideChordTrackMenuItem",
         "levelUnit",
         "playheadThumb",
         "renameMarkerMenuItem",
-        "showBrowserMenuItem"
+        "showBrowserMenuItem",
+        "showChordTrackMenuItem"
       ],
-      "reason": "New rows derived from Logic's own strings: the Browser's View menu item and its two titles (set_instrument, #1939), the unit of a level (#1988), Create MIDI Region, Rename Marker and the playhead mark in the ruler. The commands were run on Korean Logic 13.0; no census of these places exists yet in every language."
+      "reason": "New rows derived from Logic's own strings: the Browser's View menu item and its two titles (set_instrument, #1939), the unit of a level (#1988), Create MIDI Region, Rename Marker and the playhead mark in the ruler. The commands were run on Korean Logic 13.0; no census of these places exists yet in every language. | the two refreshed titles of the Chord Track item (#1588), composed from Apple's Show %@ and Hide %@ templates and the Chord Track row; the Korean Show title was read on Logic 13.0 on 2026-12-23"
     },
     "cells_not_measured_on_current_version.zh-TW": {
       "date": "2026-12-23",
@@ -2431,12 +2469,14 @@
         "browserMenuItem",
         "createMIDIRegionMenuItem",
         "hideBrowserMenuItem",
+        "hideChordTrackMenuItem",
         "levelUnit",
         "playheadThumb",
         "renameMarkerMenuItem",
-        "showBrowserMenuItem"
+        "showBrowserMenuItem",
+        "showChordTrackMenuItem"
       ],
-      "reason": "New rows derived from Logic's own strings: the Browser's View menu item and its two titles (set_instrument, #1939), the unit of a level (#1988), Create MIDI Region, Rename Marker and the playhead mark in the ruler. The commands were run on Korean Logic 13.0; no census of these places exists yet in every language."
+      "reason": "New rows derived from Logic's own strings: the Browser's View menu item and its two titles (set_instrument, #1939), the unit of a level (#1988), Create MIDI Region, Rename Marker and the playhead mark in the ruler. The commands were run on Korean Logic 13.0; no census of these places exists yet in every language. | the two refreshed titles of the Chord Track item (#1588), composed from Apple's Show %@ and Hide %@ templates and the Chord Track row; the Korean Show title was read on Logic 13.0 on 2026-12-23"
     },
     "manual_reverify": {
       "date": "2026-12-23",

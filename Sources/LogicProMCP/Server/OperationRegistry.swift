@@ -906,7 +906,7 @@ enum OperationRegistry {
         // #1588: an empty MIDI region through the track's shortcut menu, read back from the Tracks area.
         (.editCreateRegion, "create_region", .defaultInstall, .readbackRequired, ["track", "track_name", "start_bar", "name"]),
         // #1588: one chord on the global Chord Track at a bar, read back from the Chord Track.
-        (.editWriteChord, "write_chord", .defaultInstall, .readbackRequired, ["bar", "root", "quality", "extensions", "bass", "replace_existing"]),
+        (.editWriteChord, "write_chord", .defaultInstall, .readbackRequired, ["bar", "beat", "root", "quality", "extensions", "bass", "replace_existing"]),
         // Mutating only in that it shows a hidden Chord Track for the read and hides it again.
         (.editReadChords, "read_chords", .defaultInstall, .readbackRequired, []),
     ] as [(OperationID, String, AvailabilityPolicy, VerificationPolicy, Set<String>)]).map { entry in

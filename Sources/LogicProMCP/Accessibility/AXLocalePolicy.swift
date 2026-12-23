@@ -1695,6 +1695,28 @@ enum AXLocalePolicy {
         derivedFrom: "logic-canon://strings/Contents%2FFrameworks%2FLogic.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/en/Chord%20Track#value"
     )
 
+    /// Track > Global Tracks > Show Chord Track, the title Logic gives the item once its menu was refreshed.
+    /// Until then the same item is called `Chord Track` (`chordTrackMenuItem`), and it can keep an old verb, so
+    /// the lane says whether the track is shown, not the title. Composed from `Show %@` and `Chord Track`.
+    static let showChordTrackMenuItem = LabelSet(
+        canonical: "Show Chord Track",
+        variants: ["코드 트랙 보기", "コードトラックを表示", "Akkordspur einblenden", "Mostrar Pista de acordes", "Afficher Piste d’accords", "Mostra Traccia Accordo", "Mostrar Pista de Acordes", "显示和弦轨道", "顯示「和弦音軌」"],
+        rationale: "Composed from Apple's `Show %@` template and the Chord Track noun. ko `코드 트랙 보기` read in the "
+            + "Global Tracks submenu of Logic 13.0 (7801) on 2026-12-23."
+    )
+
+    /// Track > Global Tracks > Hide Chord Track, the title Logic gives the item once its menu was refreshed.
+    /// Until then the same item is called `Chord Track` (`chordTrackMenuItem`), and it can keep an old verb, so
+    /// the lane says whether the track is shown, not the title. Composed from `Hide %@` and `Chord Track`.
+    /// logic-canon://strings/Contents%2FFrameworks%2FLogic.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/en/Hide%20%25%40#value
+    /// en: "Hide %@"
+    static let hideChordTrackMenuItem = LabelSet(
+        canonical: "Hide Chord Track",
+        variants: ["코드 트랙 가리기", "コードトラックを非表示", "Akkordspur ausblenden", "Ocultar Pista de acordes", "Masquer Piste d’accords", "Nascondi Traccia Accordo", "Ocultar Pista de Acordes", "隐藏和弦轨道", "隱藏「和弦音軌」"],
+        rationale: "Composed from Apple's `Hide %@` template and the Chord Track noun. ko `코드 트랙 보기` read in the "
+            + "Global Tracks submenu of Logic 13.0 (7801) on 2026-12-23."
+    )
+
     static let chordTrackLane = LabelSet(
         canonical: "Chord Track",
         variants: ["코드 트랙", "コードトラック", "Akkordspur", "Pista de acordes", "Piste d’accords", "traccia Accordo", "Pista de Acordes", "和弦轨道", "和弦音軌"],
@@ -4174,6 +4196,8 @@ enum AXLocalePolicy {
     static let allLabelSets: [LabelSet] = [
         chordTrackGlobalTracksMenuItem,
         chordTrackMenuItem,
+        showChordTrackMenuItem,
+        hideChordTrackMenuItem,
         chordTrackLane,
         chordTrackCreateChordButton,
         chordTrackChordContainer,

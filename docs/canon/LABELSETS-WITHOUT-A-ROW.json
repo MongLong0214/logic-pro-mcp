@@ -159,6 +159,74 @@
       "why_no_row": "`arm` is a lowercase fragment, never a whole label: the transport reader looks for it inside a control's lowercased description so that a record-arm control is not read as the transport's Record (AXValueExtractors, beside transportRecordControl). It is the value of no English row in any pinned corpus. The one other member, the Korean reading, is not a value of an `arm` row either: in Korean it is the value of two `Enable` rows in ControllerAssignments.strings and of `Active` in PrefsAudio.strings, none of them keyed to this control, so naming one would carry a different word into nine languages than the one this exclusion was written for.",
       "date": "2026-09-28",
       "issue": 904
+    },
+    "showChordTrackMenuItem": {
+      "why_no_row": "Logic assembles this menu title from the `Show %@` template and the Chord Track noun; Apple ships no string for the whole. The Global Tracks submenu of a Korean Logic 13.0 read `코드 트랙 보기` beside `템포 트랙 보기` and the others on 2026-12-23.",
+      "date": "2026-12-23",
+      "issue": 1588,
+      "composed_from": {
+        "template": "logic-canon://strings/Contents%2FFrameworks%2FLogic.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/en/Show%20%25%40#value",
+        "noun": "logic-canon://strings/Contents%2FFrameworks%2FLogic.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/en/Chord%20Track#value",
+        "why_this_noun": "The same item is titled with the plain `Chord Track` row until its menu is refreshed (chordTrackMenuItem), and the composed Korean title carries that value. `Chord Track#acc` is the row of accessibility descriptions, not of menu titles.",
+        "template_values": {
+          "en": "Show %@",
+          "ko": "%@ 보기",
+          "ja": "%@を表示",
+          "de": "%@ einblenden",
+          "es": "Mostrar %@",
+          "fr": "Afficher %@",
+          "it": "Mostra %@",
+          "pt": "Mostrar %@",
+          "zh_CN": "显示%@",
+          "zh_TW": "顯示「%@」"
+        },
+        "noun_values": {
+          "en": "Chord Track",
+          "ko": "코드 트랙",
+          "ja": "コードトラック",
+          "de": "Akkordspur",
+          "es": "Pista de acordes",
+          "fr": "Piste d’accords",
+          "it": "Traccia Accordo",
+          "pt": "Pista de Acordes",
+          "zh_CN": "和弦轨道",
+          "zh_TW": "和弦音軌"
+        }
+      }
+    },
+    "hideChordTrackMenuItem": {
+      "why_no_row": "Logic assembles this menu title from the `Hide %@` template and the Chord Track noun; Apple ships no string for the whole. The Global Tracks submenu of a Korean Logic 13.0 read `코드 트랙 보기` beside `템포 트랙 보기` and the others on 2026-12-23.",
+      "date": "2026-12-23",
+      "issue": 1588,
+      "composed_from": {
+        "template": "logic-canon://strings/Contents%2FFrameworks%2FLogic.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/en/Hide%20%25%40#value",
+        "noun": "logic-canon://strings/Contents%2FFrameworks%2FLogic.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/en/Chord%20Track#value",
+        "why_this_noun": "The same item is titled with the plain `Chord Track` row until its menu is refreshed (chordTrackMenuItem), and the composed Korean title carries that value. `Chord Track#acc` is the row of accessibility descriptions, not of menu titles.",
+        "template_values": {
+          "en": "Hide %@",
+          "ko": "%@ 가리기",
+          "ja": "%@を非表示",
+          "de": "%@ ausblenden",
+          "es": "Ocultar %@",
+          "fr": "Masquer %@",
+          "it": "Nascondi %@",
+          "pt": "Ocultar %@",
+          "zh_CN": "隐藏%@",
+          "zh_TW": "隱藏「%@」"
+        },
+        "noun_values": {
+          "en": "Chord Track",
+          "ko": "코드 트랙",
+          "ja": "コードトラック",
+          "de": "Akkordspur",
+          "es": "Pista de acordes",
+          "fr": "Piste d’accords",
+          "it": "Traccia Accordo",
+          "pt": "Pista de Acordes",
+          "zh_CN": "和弦轨道",
+          "zh_TW": "和弦音軌"
+        }
+      }
     }
   }
 }

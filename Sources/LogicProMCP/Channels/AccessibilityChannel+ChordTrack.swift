@@ -71,6 +71,7 @@ extension AccessibilityChannel {
 
     struct ChordRequest: Equatable {
         let bar: Int
+        let beat: Int
         let root: Int
         let quality: ChordQuality
         let extensions: [String]
@@ -97,7 +98,8 @@ extension AccessibilityChannel {
     static func parseChordRequest(_ params: [String: String]) -> ChordRequest? {
         guard let bar = params["bar"].flatMap(Int.init), bar >= 1,
               let root = params["root"].flatMap(chordNoteIndex),
-              let quality = params["quality"].flatMap({ ChordQuality(rawValue: $0.lowercased()) }) else { return nil }
+              let quality = params["quality"].flatMap({ ChordQuality(rawValue: $0.lowercased()) }),
+              let beat = Int(params["beat"] ?? "1"), beat >= 1 else { return nil }
         let exts = (params["extensions"] ?? "").split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }
             .filter { !$0.isEmpty }
         guard exts.allSatisfy({ chordExtensionSymbols[$0] != nil }), Set(exts).count == exts.count else { return nil }
@@ -106,14 +108,18 @@ extension AccessibilityChannel {
             guard let idx = chordNoteIndex(b) else { return nil }
             bass = idx
         }
-        return ChordRequest(bar: bar, root: root, quality: quality, extensions: exts, bass: bass)
+        return ChordRequest(bar: bar, beat: beat, root: root, quality: quality, extensions: exts, bass: bass)
     }
 
+    /// One chord. `element` is its chord group, which can hold several.
     struct ChordGroupReading {
         let element: AXUIElement
         let name: String?
-        let startBar: Int?
+        let start: ChordStart?
         let description: String
+        /// The chord's own part of its group, where it can be read.
+        var place: CGRect?
+        var sharesGroup = false
     }
 
     /// The chord name inside a group description, through the localized `chord group %@` template.
@@ -130,10 +136,37 @@ extension AccessibilityChannel {
         return nil
     }
 
-    /// The group's start bar: the first integer of its AXHelp (`코드 그룹은 5 마디 에서 시작하여 …`).
-    static func chordStartBar(fromHelp help: String?) -> Int? {
-        guard let help, let range = help.range(of: "[0-9]+", options: .regularExpression) else { return nil }
-        return Int(help[range])
+    /// Where a chord group starts. `remainder` is what lies beyond the beat, as Logic numbers it.
+    struct ChordStart: Equatable {
+        let bar: Int
+        let beat: Int
+        var remainder = ""
+
+        func isAt(bar: Int, beat: Int) -> Bool { self.bar == bar && self.beat == beat && remainder.isEmpty }
+    }
+
+    /// The group's start from its AXHelp: `코드 그룹은 5 마디 에서 시작하여 …` starts on the first beat, and a
+    /// later start names the beat after the bar. A number belongs to the start only while the word
+    /// after it is one of Logic's own position words, so the end bar is never taken for a beat.
+    static func chordStart(fromHelp help: String?) -> ChordStart? {
+        guard let help else { return nil }
+        let numbers = help.matches(of: /[0-9]+/)
+        guard let first = numbers.first, let bar = Int(first.output) else { return nil }
+        func unit(after index: Int, is labels: [String]) -> Bool {
+            let word = help[numbers[index].range.upperBound...].drop(while: \.isWhitespace)
+            return labels.contains {
+                word.range(of: $0, options: [.anchored, .caseInsensitive, .diacriticInsensitive]) != nil
+            }
+        }
+        guard numbers.count > 1,
+              unit(after: 1, is: AXLocalePolicy.beatSliderLabel.labels + AXLocalePolicy.beatsDisplayModeItem.labels),
+              let beat = Int(numbers[1].output) else { return ChordStart(bar: bar, beat: 1) }
+        var remainder: [String] = []
+        for (index, labels) in [(2, AXLocalePolicy.subdivisionSliderLabel.labels), (3, AXLocalePolicy.tickSliderLabel.labels)]
+        where index < numbers.count && unit(after: index, is: labels) {
+            remainder.append(String(numbers[index].output))
+        }
+        return ChordStart(bar: bar, beat: beat, remainder: remainder.joined(separator: "."))
     }
 
     private static func chordLanes(runtime: AXLogicProElements.Runtime) -> [AXUIElement]? {
@@ -209,15 +242,63 @@ extension AccessibilityChannel {
             guard case .success(let role?) = reading else { return nil }
             guard role == kAXLayoutItemRole as String else { continue }
             let desc = AXHelpers.getDescription(group, runtime: runtime.ax) ?? ""
+            let place = frame(group, runtime: runtime)
+            let help = AXHelpers.getHelp(group, runtime: runtime.ax)
+            if let names = chordName(fromGroupDescription: desc)?.components(separatedBy: ", "), names.count > 1 {
+                // A chord made within the length of another joins its group: `코드 그룹 d minor, c major` with the
+                // help `… 6 마디 , d minor 5 마디 , c major 5 마디 3 비트 에서 …`. Only the first of them is an element
+                // of its own, so of two chords the second fills the rest (LB-151).
+                let starts = chordStarts(of: names, inHelp: help ?? "")
+                let first = firstChordFrame(in: group, runtime: runtime)
+                for (index, name) in names.enumerated() {
+                    var part: CGRect?
+                    if let place, let first, index == 0 { part = first.intersection(place) }
+                    if let place, let first, index == 1, names.count == 2 {
+                        part = CGRect(x: first.maxX, y: place.minY, width: place.maxX - first.maxX, height: place.height)
+                    }
+                    groups.append(.init(element: group, name: name, start: starts[index], description: name,
+                                        place: part, sharesGroup: true))
+                }
+                continue
+            }
             groups.append(.init(element: group, name: chordName(fromGroupDescription: desc),
-                startBar: chordStartBar(fromHelp: AXHelpers.getHelp(group, runtime: runtime.ax)), description: desc))
+                start: chordStart(fromHelp: help), description: desc, place: place))
         }
         return groups
     }
 
+    /// The place Logic's help gives each chord of a group, in the order of `names`; nil where it does not read.
+    static func chordStarts(of names: [String], inHelp help: String) -> [ChordStart?] {
+        var rest = Substring(help)
+        var texts: [Substring?] = []
+        for name in names {
+            guard let found = rest.range(of: NSRegularExpression.escapedPattern(for: name) + " +(?=[0-9]+ )", options: .regularExpression) else {
+                texts.append(nil)
+                continue
+            }
+            if let before = texts.indices.last, let text = texts[before] { texts[before] = text[..<max(text.startIndex, found.lowerBound)] }
+            rest = rest[found.upperBound...]
+            texts.append(rest)
+        }
+        return texts.map { $0.flatMap { chordStart(fromHelp: String($0)) } }
+    }
+
+    private static func firstChordFrame(in group: AXUIElement, runtime: AXLogicProElements.Runtime) -> CGRect? {
+        AXHelpers.getChildren(group, runtime: runtime.ax)
+            .first { AXHelpers.getRole($0, runtime: runtime.ax) == kAXLayoutAreaRole as String }
+            .flatMap { AXHelpers.getChildren($0, runtime: runtime.ax).first }
+            .flatMap { frame($0, runtime: runtime) }
+    }
+
+    /// The one item that shows and hides the track. Its title is `Chord Track` until Logic refreshes the menu
+    /// and `Show Chord Track` or `Hide Chord Track` afterwards.
     static func chordTrackMenuItem(runtime: AXLogicProElements.Runtime) -> AXUIElement? {
         AXLogicProElements.menuItem(labelPath: [AXLocalePolicy.trackMenuBar, AXLocalePolicy.chordTrackGlobalTracksMenuItem,
-                                                AXLocalePolicy.chordTrackMenuItem], runtime: runtime)
+                                                AXLocalePolicy.showChordTrackMenuItem], runtime: runtime)
+            ?? AXLogicProElements.menuItem(labelPath: [AXLocalePolicy.trackMenuBar, AXLocalePolicy.chordTrackGlobalTracksMenuItem,
+                                                       AXLocalePolicy.hideChordTrackMenuItem], runtime: runtime)
+            ?? AXLogicProElements.menuItem(labelPath: [AXLocalePolicy.trackMenuBar, AXLocalePolicy.chordTrackGlobalTracksMenuItem,
+                                                       AXLocalePolicy.chordTrackMenuItem], runtime: runtime)
     }
 
     private struct ChordWindow {
@@ -250,13 +331,28 @@ extension AccessibilityChannel {
                                          sleep: @Sendable (UInt64) async -> Void) async -> (wasShown: Bool, lane: AXUIElement)? {
         guard owner.held(runtime), let lanes = chordLanes(runtime: runtime), owner.held(runtime), lanes.count <= 1 else { return nil }
         if let lane = lanes.first { return (true, lane) }
+        // The item belongs to the Tracks window and stays disabled while another window is Logic's main
+        // one, such as the Marker List.
+        if let app = AXLogicProElements.appRoot(runtime: runtime),
+           let main: AXUIElement = AXHelpers.getAttribute(app, kAXMainWindowAttribute, runtime: runtime.ax),
+           !CFEqual(main, owner.element) {
+            _ = AXHelpers.setAttribute(owner.element, kAXMainAttribute, kCFBooleanTrue, runtime: runtime.ax)
+            _ = AXHelpers.performAction(owner.element, kAXRaiseAction, runtime: runtime.ax)
+            await sleep(100_000_000)
+        }
         guard !Task.isCancelled, let item = chordTrackMenuItem(runtime: runtime), owner.held(runtime) else { return nil }
         attempted = true
         Press.once(item, runtime: runtime.ax) // the lane decides (#1991)
-        for _ in 0..<24 {
+        for look in 0..<24 {
             await sleep(250_000_000)
             guard owner.held(runtime) else { return nil }
             if let lane = chordTrackLane(runtime: runtime), owner.held(runtime) { return (false, lane) }
+            // A press on an item that is still disabled only refreshes its menu, and Logic then replaces
+            // the item and its title (LB-149). The lane reads as absent, so a press on the new item shows it.
+            if [1, 3, 5].contains(look), !Task.isCancelled, chordLanes(runtime: runtime)?.isEmpty == true,
+               let item = chordTrackMenuItem(runtime: runtime), owner.held(runtime) {
+                Press.once(item, runtime: runtime.ax)
+            }
         }
         return nil
     }
@@ -307,6 +403,16 @@ extension AccessibilityChannel {
         return found
     }
 
+    /// Where the playhead stands on the screen: the middle of its mark in the Tracks ruler.
+    private static func playheadX(in window: AXUIElement, runtime: AXLogicProElements.Runtime) -> CGFloat? {
+        tracksRuler(in: window, runtime: runtime.ax)
+            .flatMap { ruler in
+                AXHelpers.getChildren(ruler, runtime: runtime.ax)
+                    .first { AXLocalePolicy.playheadThumb.matches(AXHelpers.getDescription($0, runtime: runtime.ax)) }
+            }
+            .flatMap { frame($0, runtime: runtime)?.midX }
+    }
+
     private static func frame(_ el: AXUIElement, runtime: AXLogicProElements.Runtime) -> CGRect? {
         guard let p = AXHelpers.getPosition(el, runtime: runtime.ax), let s = AXHelpers.getSize(el, runtime: runtime.ax),
               s.width > 0, s.height > 0, s.width < 10_000, s.height < 10_000 else { return nil }
@@ -340,13 +446,15 @@ extension AccessibilityChannel {
                 hint: "Chord lane enumeration failed.", extras: ["operation": "chord.read", "chord_track_restored": restored]))
         }
         let chords: [[String: Any]] = groups.map {
-            ["start_bar": $0.startBar as Any? ?? NSNull(), "name": $0.name as Any? ?? NSNull(), "description": $0.description]
+            ["start_bar": $0.start?.bar as Any? ?? NSNull(), "start_beat": $0.start?.beat as Any? ?? NSNull(),
+             "start_position": $0.start.map { "\($0.bar).\($0.beat)" + ($0.remainder.isEmpty ? "" : ".\($0.remainder)") }
+                as Any? ?? NSNull(), "name": $0.name as Any? ?? NSNull(), "description": $0.description]
         }
         let extras = base.merging([
             "chords": chords, "count": chords.count, "visible_only": true,
             "chord_track_was_shown": shown.wasShown, "chord_track_restored": restored,
         ]) { _, new in new }
-        if !restored || groups.contains(where: { $0.name == nil || $0.startBar == nil }) {
+        if !restored || groups.contains(where: { $0.name == nil || $0.start == nil }) {
             return .success(HonestContract.encodeStateB(reason: .readbackUnavailable, extras: extras))
         }
         return .success(HonestContract.encodeStateA(extras: extras))
@@ -406,13 +514,13 @@ extension AccessibilityChannel {
     ) async -> ChannelResult {
         guard let request = parseChordRequest(params) else {
             return .error(HonestContract.encodeStateC(error: .invalidParams,
-                hint: "chord.write requires bar (Int ≥ 1), root (C, C#, Db … B), quality "
+                hint: "chord.write requires bar (Int ≥ 1), optional beat (Int ≥ 1), root (C, C#, Db … B), quality "
                     + "(\(ChordQuality.allCases.map(\.rawValue).joined(separator: "|"))), optional extensions "
                     + "(comma list of \(chordExtensionSymbols.keys.sorted().joined(separator: ", "))) and optional bass",
                 extras: ["operation": "chord.write", "write_attempted": false]))
         }
         let replace = params["replace_existing"] == "true"
-        var extras: [String: Any] = ["operation": "chord.write", "bar": request.bar, "requested": request.expectedName,
+        var extras: [String: Any] = ["operation": "chord.write", "bar": request.bar, "beat": request.beat, "requested": request.expectedName,
                                      "write_attempted": false]
         let drive = injected ?? ChordDrive.live(runtime)
         var wasShown = true
@@ -426,18 +534,22 @@ extension AccessibilityChannel {
                 hint: "The project window and mouse access are required.", extras: extras))
         }
         let window = owner.element
+        let place = "bar \(request.bar) beat \(request.beat)"
+        func startsThere(_ group: ChordGroupReading) -> Bool {
+            group.start?.isAt(bar: request.bar, beat: request.beat) == true
+        }
         func sameWindow() -> Bool { owner.held(runtime) }
         var editorTarget: AXUIElement?
         var expectedLane: AXUIElement?
         func heldGroups() -> [ChordGroupReading]? {
             guard let expectedLane, sameWindow(), let lane = chordTrackLane(runtime: runtime), CFEqual(lane, expectedLane),
                   let groups = chordGroups(in: lane, runtime: runtime),
-                  groups.allSatisfy({ $0.startBar != nil }) else { return nil }
+                  groups.allSatisfy({ $0.start != nil }) else { return nil }
             return groups
         }
 
         func uniqueEditor() -> AXUIElement? {
-            // The editor is centred immediately below its chord group. Require
+            // The editor is centred immediately below its chord. Require
             // one matching anchor in the retained lane, including before Escape.
             guard let target = editorTarget, sameWindow(), let pops = popovers(in: window, runtime: runtime), pops.count == 1,
                   let pop = pops.first, editor.map({ CFEqual($0, pop) }) ?? true,
@@ -445,13 +557,17 @@ extension AccessibilityChannel {
                   let groups = heldGroups() else { return nil }
             var anchors: [ChordGroupReading] = []
             for group in groups {
-                guard let rect = frame(group.element, runtime: runtime) else { return nil }
-                if abs(rect.midX - box.midX) <= 1 && abs(rect.maxY - box.minY) <= 2 {
+                guard let whole = frame(group.element, runtime: runtime) else { return nil }
+                guard abs(whole.maxY - box.minY) <= 2 else { continue }
+                if let rect = group.place {
+                    if abs(rect.midX - box.midX) <= 1 { anchors.append(group) }
+                } else if startsThere(group), box.midX > whole.minX, box.midX < whole.maxX {
+                    // A later chord of three or more has no readable place; its group and its start name it.
                     anchors.append(group)
                 }
             }
-            guard groups.filter({ $0.startBar == request.bar }).count == 1,
-                  anchors.count == 1, let anchor = anchors.first, anchor.startBar == request.bar,
+            guard groups.filter(startsThere).count == 1,
+                  anchors.count == 1, let anchor = anchors.first, startsThere(anchor),
                   CFEqual(anchor.element, target),
                   AXHelpers.findAllDescendants(of: pop, role: kAXButtonRole as String, maxDepth: 10,
                     runtime: runtime.ax).contains(where: {
@@ -460,13 +576,33 @@ extension AccessibilityChannel {
                   }) else { return nil }
             return pop
         }
+        /// The editor on this write's chord. While the chord is not known yet, the only popover with a root note:
+        /// none was open before the click.
+        func ownEditor() -> AXUIElement? {
+            if editorTarget != nil { return uniqueEditor() }
+            guard sameWindow(), let pops = popovers(in: window, runtime: runtime), pops.count == 1 else { return nil }
+            return AXHelpers.findAllDescendants(of: pops[0], role: kAXButtonRole as String, maxDepth: 10, runtime: runtime.ax)
+                .contains { AXLocalePolicy.chordEditorRootNote.matches(
+                    AXHelpers.getDescription($0, runtime: runtime.ax)?.components(separatedBy: ", ").first) } ? pops[0] : nil
+        }
         func finish(_ result: (inout [String: Any]) -> ChannelResult) async -> ChannelResult {
-            if editor != nil, drive.frontmost(), uniqueEditor() != nil {
-                _ = mouse.postKeyEvent(53)
+            // The editor this write opened is closed by its own AXCancel, which also works once the input
+            // was cut off because something came between (a notification over the point to click).
+            if clicked, editor == nil { await sleep(500_000_000) }
+            if clicked, let own = ownEditor() {
+                _ = AXHelpers.performAction(own, kAXCancelAction, runtime: runtime.ax)
                 await sleep(500_000_000)
+                if editor != nil, drive.frontmost(), uniqueEditor() != nil {
+                    _ = mouse.postKeyEvent(53)
+                    await sleep(500_000_000)
+                }
             }
             let closed = !clicked || popovers(in: window, runtime: runtime)?.isEmpty == true
             extras["editor_closed"] = closed
+            if extras["write_attempted"] as? Bool == true {
+                // What the lane holds there now, whatever step the write ended at.
+                extras["observed_at_bar"] = heldGroups().map { $0.filter(startsThere).map { $0.name ?? $0.description } } as Any? ?? NSNull()
+            }
             var restored = false
             if sameWindow(), closed {
                 restored = await restoreChordTrack(owner: owner, wasShown: wasShown, runtime: runtime, sleep: sleep)
@@ -532,36 +668,37 @@ extension AccessibilityChannel {
         wasShown = shown.wasShown
         extras["chord_track_was_shown"] = wasShown
         guard let before = chordGroups(in: shown.lane, runtime: runtime),
-              !before.contains(where: { $0.startBar == nil || $0.name == nil }) else {
+              !before.contains(where: { $0.start == nil || $0.name == nil }) else {
             return await refuse(.readbackUnavailable, "A chord group's start position could not be read; nothing was written.")
         }
-        let occupants = before.filter { $0.startBar == request.bar }
+        let occupants = before.filter(startsThere)
         extras["existing"] = occupants.map { $0.name ?? $0.description }
         if !occupants.isEmpty && !replace {
             return await refuse(.slotOccupied,
-                "A chord already starts at bar \(request.bar); pass replace_existing:true to change it. Nothing was written.")
+                "A chord already starts at \(place); pass replace_existing:true to change it. Nothing was written.")
         }
         guard occupants.count <= 1 else {
-            return await refuse(.ambiguousTargetName, "\(occupants.count) chord groups start at bar \(request.bar); nothing was written.")
+            return await refuse(.ambiguousTargetName, "\(occupants.count) chord groups start at \(place); nothing was written.")
         }
 
         /// Move to the element's centre, then click (measured: the editor's toggles ignore a click
         /// that is not preceded by a move; a double-click on a chord group opens its editor).
-        let requested = "\(request.bar).1.1.1"
+        let requested = "\(request.bar).\(request.beat).1.1"
         func headerButton() -> AXUIElement? {
             let matches = AXHelpers.findAllDescendants(of: window, role: kAXButtonRole as String,
                 maxDepth: 12, outsideContentTables: true, runtime: runtime.ax).filter {
                     AXLocalePolicy.chordTrackCreateChordButton.matches(AXHelpers.getDescription($0, runtime: runtime.ax))
                 }
             guard matches.count == 1, let button = matches.first, let rect = frame(button, runtime: runtime),
+                  // The lane is as long as the song, so it starts left of the header once the view is scrolled.
                   let origin = AXHelpers.getPosition(shown.lane, runtime: runtime.ax),
                   let size = AXHelpers.getSize(shown.lane, runtime: runtime.ax),
-                  rect.maxX <= origin.x, rect.midY >= origin.y, rect.midY < origin.y + size.height else { return nil }
+                  rect.midY >= origin.y, rect.midY < origin.y + size.height else { return nil }
             return button
         }
-        func clickCentre(_ el: AXUIElement, count: Int = 1, valid: () -> Bool) -> Bool {
+        func clickCentre(_ el: AXUIElement, at own: CGPoint? = nil, count: Int = 1, valid: () -> Bool) -> Bool {
             guard canPostEvents(), drive.frontmost(), let f = frame(el, runtime: runtime) else { return false }
-            let point = CGPoint(x: f.midX, y: f.midY)
+            let point = own ?? CGPoint(x: f.midX, y: f.midY)
             guard mouse.postMouseEvent(.mouseMoved, point, 0) else { return false }
             mouse.sleepMicros(80_000)
             guard valid(), frame(el, runtime: runtime) == f, drive.frontmost(), canPostEvents(),
@@ -576,31 +713,8 @@ extension AccessibilityChannel {
             return mouse.postMouseEvent(.leftMouseDown, point, 2) && mouse.postMouseEvent(.leftMouseUp, point, 2)
         }
 
-        var target: AXUIElement
-        if let existing = occupants.first {
-            target = existing.element
-            // An existing chord group's editor opens on a double-click (measured p14; AXPress on the
-            // group or its chord item does not open it).
-            if Task.isCancelled { return await refuse(.cancelled, "Cancelled before the chord editor was opened; nothing was written.") }
-            guard clickCentre(existing.element, count: 2, valid: {
-                guard popovers(in: window, runtime: runtime)?.isEmpty == true,
-                      let hits = heldGroups()?.filter({ $0.startBar == request.bar }), hits.count == 1,
-                      let hit = hits.first else { return false }
-                return CFEqual(existing.element, hit.element) && hit.name == existing.name
-            }) else {
-                return await refuse(.axWriteFailed, "The target could not be verified throughout the double-click.")
-            }
-        } else {
-            guard let create = headerButton() else {
-                return await refuse(.readbackUnavailable, "A unique Create Chord control is required.")
-            }
-            // Before the display or the playhead changes: a covered button would be refused after both.
-            guard let place = frame(create, runtime: runtime) else {
-                return await refuse(.readbackUnavailable, "The Create Chord control has no readable place.")
-            }
-            if let cause = mouse.refusalBeforeMoving(clickAt: CGPoint(x: place.midX, y: place.midY)) {
-                return await refuse(.logicNotFrontmost, "Nothing was sent: \(cause).")
-            }
+        /// Puts the playhead on the requested beat, which also brings that beat into view. Nil when it is there.
+        func movePlayheadThere(unchanged: () -> Bool) async -> ChannelResult? {
             var observed = drive.position()
             if observed == nil {
                 guard !Task.isCancelled, drive.frontmost(), sameWindow() else {
@@ -630,9 +744,8 @@ extension AccessibilityChannel {
                 }
             }
             guard let position = observed, sameWindow(), !Task.isCancelled,
-                  let current = headerButton(), CFEqual(current, create),
-                  let groups = heldGroups(), !groups.contains(where: { $0.startBar == request.bar }) else {
-                return await refuse(.readbackUnavailable, "A complete stopped position and an unchanged empty slot are required.")
+                  unchanged() else {
+                return await refuse(.readbackUnavailable, "A complete stopped position and an unchanged slot are required.")
             }
             if position != requested {
                 guard sameWindow(), drive.frontmost(), drive.position() == position, !Task.isCancelled else {
@@ -643,9 +756,60 @@ extension AccessibilityChannel {
                     return await refuse(.readbackUnavailable, "The playhead move was not verified.")
                 }
             }
+            return nil
+        }
+
+        var target: AXUIElement
+        if let existing = occupants.first {
+            // Outside the visible part of the lane there is nothing to click, and a later chord of three or
+            // more starts where the playhead stands on it.
+            func inView(_ place: CGRect?) -> Bool {
+                guard let place, let whole = frame(window, runtime: runtime),
+                      let header = headerButton().flatMap({ frame($0, runtime: runtime) }) else { return place != nil }
+                return place.midX > header.maxX && place.midX < whole.maxX
+            }
+            if !inView(existing.place), let refusal = await movePlayheadThere(unchanged: {
+                heldGroups().map { $0.filter(startsThere).count == 1 } == true
+            }) { return refusal }
+            let own: CGPoint
+            if let place = heldGroups()?.first(where: startsThere)?.place {
+                own = CGPoint(x: place.midX, y: place.midY)
+            } else if let group = frame(existing.element, runtime: runtime), let head = playheadX(in: window, runtime: runtime),
+                      head >= group.minX - 1, head < group.maxX - 6 {
+                own = CGPoint(x: head + 5, y: group.minY + 6) // clear of the edge handles in the lower half
+            } else {
+                return await refuse(.readbackUnavailable, "The chord's place inside its group could not be read; nothing was written.")
+            }
+            target = existing.element
+            // An existing chord group's editor opens on a double-click (measured p14; AXPress on the
+            // group or its chord item does not open it).
+            if Task.isCancelled { return await refuse(.cancelled, "Cancelled before the chord editor was opened; nothing was written.") }
+            guard clickCentre(existing.element, at: own, count: 2, valid: {
+                guard popovers(in: window, runtime: runtime)?.isEmpty == true,
+                      let hits = heldGroups()?.filter(startsThere), hits.count == 1,
+                      let hit = hits.first else { return false }
+                return CFEqual(existing.element, hit.element) && hit.name == existing.name
+            }) else {
+                return await refuse(.axWriteFailed, "The target could not be verified throughout the double-click.")
+            }
+        } else {
+            guard let create = headerButton() else {
+                return await refuse(.readbackUnavailable, "A unique Create Chord control is required.")
+            }
+            // Before the display or the playhead changes: a covered button would be refused after both.
+            guard let place = frame(create, runtime: runtime) else {
+                return await refuse(.readbackUnavailable, "The Create Chord control has no readable place.")
+            }
+            if let cause = mouse.refusalBeforeMoving(clickAt: CGPoint(x: place.midX, y: place.midY)) {
+                return await refuse(.logicNotFrontmost, "Nothing was sent: \(cause).")
+            }
+            if let refusal = await movePlayheadThere(unchanged: {
+                guard let current = headerButton(), CFEqual(current, create), let groups = heldGroups() else { return false }
+                return !groups.contains(where: startsThere)
+            }) { return refusal }
             guard clickCentre(create, valid: {
                 guard popovers(in: window, runtime: runtime)?.isEmpty == true, let current = headerButton(), CFEqual(current, create),
-                      let groups = heldGroups(), !groups.contains(where: { $0.startBar == request.bar }) else { return false }
+                      let groups = heldGroups(), !groups.contains(where: startsThere) else { return false }
                 return drive.position() == requested
             }) else {
                 return await refuse(.axWriteFailed, "Create Chord could not be safely completed.")
@@ -654,7 +818,8 @@ extension AccessibilityChannel {
             for _ in 0..<16 {
                 await sleep(250_000_000)
                 guard let now = heldGroups() else { break }
-                let added = now.filter { g in !before.contains { CFEqual($0.element, g.element) } }
+                // By place: a chord that joins a group gives that group's chords new elements.
+                let added = now.filter { g in !before.contains { $0.start == g.start } }
                 guard added.count <= 1 else { break }
                 created = added.first
                 if created != nil { break }
@@ -662,11 +827,12 @@ extension AccessibilityChannel {
             guard let created else {
                 return await refuse(.axWriteFailed, "The creation attempt could not be verified.")
             }
-            extras["created_at_bar"] = created.startBar as Any? ?? NSNull()
-            guard created.startBar == request.bar else {
+            extras["created_at_bar"] = created.start?.bar as Any? ?? NSNull()
+            extras["created_at_beat"] = created.start?.beat as Any? ?? NSNull()
+            guard startsThere(created) else {
                 return await finish { extras in
                     extras["observed"] = created.name as Any? ?? NSNull()
-                    extras["hint"] = "Logic created the chord at bar \(created.startBar.map(String.init) ?? "?"), not \(request.bar); "
+                    extras["hint"] = "Logic created the chord at \(created.start.map { "bar \($0.bar) beat \($0.beat)" } ?? "an unread position"), not \(place); "
                         + "the playhead was not where the request needs it. The new chord was left in place."
                     return .success(HonestContract.encodeStateB(reason: .readbackMismatch, extras: extras))
                 }
@@ -683,7 +849,6 @@ extension AccessibilityChannel {
             return await refuse(.elementNotFound, "Logic did not open the chord editor.")
         }
         extras["write_attempted"] = true
-
         func heldEditor() -> AXUIElement? {
             guard drive.frontmost(), !Task.isCancelled else { return nil }
             return uniqueEditor()
@@ -762,7 +927,16 @@ extension AccessibilityChannel {
             }
         }
 
-        var steps: [String] = []
+        // Of three or more chords in a group the editor's place says less, so it has to show this chord's root.
+        if let existing = occupants.first, existing.place == nil {
+            let shown = menuButton(AXLocalePolicy.chordEditorRootNote)
+                .flatMap { AXHelpers.getDescription($0, runtime: runtime.ax)?.components(separatedBy: ", ").last }
+                .flatMap(chordNoteIndex)
+            guard let shown, existing.name?.hasPrefix(chordReadbackNote(shown) + " ") == true else {
+                return await refuse(.staleSnapshot, "The editor that opened shows another chord of the group; nothing was changed in it.")
+            }
+        }
+        var steps: [String] = [] { didSet { extras["steps_confirmed"] = steps } }
         guard await pickNote(AXLocalePolicy.chordEditorRootNote, witness: AXLocalePolicy.chordTrackNoChordMenuItem,
                              witnessIndex: 17, index: request.root) else {
             return await refuse(.axWriteFailed, "Root selection was not verified.")
@@ -789,7 +963,6 @@ extension AccessibilityChannel {
             return await refuse(.axWriteFailed, "Bass selection was not verified.")
         }
         steps.append("bass")
-        extras["steps_confirmed"] = steps
         guard heldEditor() != nil, mouse.postKeyEvent(53) else {
             return await refuse(.axWriteFailed, "Editor dismissal failed.")
         }
@@ -797,7 +970,7 @@ extension AccessibilityChannel {
         guard let after = heldGroups() else {
             return await refuse(.readbackUnavailable, "The final chord lane was unreadable.")
         }
-        let landed = after.filter { $0.startBar == request.bar }
+        let landed = after.filter(startsThere)
         // Before the write no other group started at this bar (or exactly the one being replaced),
         // so the single group there now is the one this request wrote.
         let observed = landed.count == 1 ? landed[0].name : nil
@@ -805,7 +978,13 @@ extension AccessibilityChannel {
         return await finish { extras in
             extras["observed"] = observed as Any? ?? NSNull()
             extras["observed_at_bar"] = landed.map { $0.name ?? $0.description }
-            if let observed, observed == request.expectedName, extras["same_element"] as? Bool == true {
+            // The other chords of the group are what an edit of the wrong one would change.
+            let others = { (all: [ChordGroupReading]) in
+                all.filter { !startsThere($0) }.map { "\($0.start.map { "\($0.bar).\($0.beat).\($0.remainder)" } ?? "?") \($0.name ?? "?")" }
+            }
+            let changed = others(before) != others(after)
+            if changed { extras["other_chords_changed"] = ["before": others(before), "after": others(after)] }
+            if let observed, observed == request.expectedName, !changed, extras["same_element"] as? Bool == true {
                 return .success(HonestContract.encodeStateA(extras: extras))
             }
             return .success(HonestContract.encodeStateB(reason: observed == nil ? .readbackUnavailable : .readbackMismatch,

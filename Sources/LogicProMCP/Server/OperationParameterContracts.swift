@@ -329,7 +329,8 @@ extension OperationRegistry {
                 "start_bar": .enforced(.integer, .int(5)), "name": .enforced(.string, .string("First line")),
             ], required: [["track"], ["track_name"], ["start_bar"]]),
             "edit.write_chord": .init(params: [
-                "bar": .enforced(.integer, .int(5)), "root": .enforced(.string, .string("D")),
+                "bar": .enforced(.integer, .int(5)), "beat": .enforced(.integer, .int(3)),
+                "root": .enforced(.string, .string("D")),
                 "quality": .enforced(.string, .string("major"), allowed: EditDispatcher.chordQualities),
                 "extensions": .enforced(.array, .array([.string("7")])),
                 "bass": .enforced(.string, .string("F#")),

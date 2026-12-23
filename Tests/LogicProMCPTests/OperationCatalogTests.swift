@@ -206,7 +206,7 @@ struct OperationCatalogTests {
         .editQuantize: ["grid", "value"],
         .editRenameRegion: ["current_name", "name", "start_bar", "track"],
         .editCreateRegion: ["name", "start_bar", "track", "track_name"],
-        .editWriteChord: ["bar", "bass", "extensions", "quality", "replace_existing", "root"],
+        .editWriteChord: ["bar", "bass", "beat", "extensions", "quality", "replace_existing", "root"],
         .editDuplicate: ["scope"],
         .projectOpen: ["confirmed", "path"],
         .projectSaveAs: ["confirmed", "path"],
