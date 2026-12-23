@@ -16,20 +16,34 @@ extension AccessibilityChannel {
         runtime: AXLogicProElements.Runtime = .production,
         activate: @escaping @Sendable () -> Bool = { true }
     ) async -> ChannelResult {
-        var panelOpenAttempted = false
-        if !LibraryAccessor.isLibraryPanelOpen(runtime: runtime) {
-            panelOpenAttempted = true
+        func patchBrowser() -> PatchBrowser? {
+            AXLogicProElements.mainWindow(runtime: runtime).flatMap { PatchBrowser(in: $0, runtime: runtime.ax) }
+        }
+        var browser = patchBrowser()
+        let panelOpenAttempted = browser == nil && !LibraryAccessor.isLibraryPanelOpen(runtime: runtime)
+        if panelOpenAttempted {
             await openLibraryPanelViaKeyCommand(runtime: runtime, activate: activate)
-            try? await Task.sleep(nanoseconds: 400_000_000)
+        }
+        // The pane can be visible before Logic publishes its patch rows.
+        if panelOpenAttempted || browser != nil {
+            _ = await waitForEffect(5) {
+                browser = patchBrowser()
+                if let browser { return !browser.rows.isEmpty }
+                return LibraryAccessor.isLibraryPanelOpen(runtime: runtime)
+            }
         }
 
-        let panelOpen = LibraryAccessor.isLibraryPanelOpen(runtime: runtime)
-        let inventory = panelOpen
-            ? LibraryAccessor.enumerate(
-                runtime: runtime,
-                requireExplicitLibraryIdentity: true
-            )
-            : nil
+        let panelOpen = browser != nil || LibraryAccessor.isLibraryPanelOpen(runtime: runtime)
+        let inventory: LibraryAccessor.Inventory?
+        if let browser {
+            // Logic 13 exposes a flat results table without folder names. Never select a row to list it.
+            let names = browser.rows.compactMap { browser.name(of: $0) }
+            let group = AXLocalePolicy.browserMenuItem.canonical
+            inventory = names.isEmpty ? nil : LibraryAccessor.Inventory(
+                categories: [group], presetsByCategory: [group: names], currentCategory: nil, currentPreset: nil)
+        } else {
+            inventory = panelOpen ? LibraryAccessor.enumerate(runtime: runtime, requireExplicitLibraryIdentity: true) : nil
+        }
         guard let inventory else {
             return .error(HonestContract.encodeStateC(
                 error: .libraryPanelUnavailable,
@@ -498,16 +512,17 @@ extension AccessibilityChannel {
         return "Library path '\(path)' resolves to \(kindLabel); set_instrument accepts only leaf preset paths."
     }
 
-    /// Best-effort Library-panel open via the View menu. Avoid user key-command
-    /// mappings here because live #222 testing showed shortcut drift can open
-    /// Controller Assignments instead of the Library panel.
-    /// No verification here — the caller re-checks `isLibraryPanelOpen` after
-    /// a settle. v3.6.x (#131/#135/#141), hardened for #222.
+    /// Use toggle_view's control with an explicit target. Never follow a press with another route.
     static func openLibraryPanelViaKeyCommand(
         runtime: AXLogicProElements.Runtime = .production,
         // Production passes the real activation; a direct call (tests) activates nothing.
         activate: @Sendable () -> Bool = { true }
     ) async {
+        guard let boxes = paneBoxes(.library, runtime: runtime) else { return }
+        if !boxes.isEmpty {
+            if boxes.count == 1 { _ = reachPane(boxes[0], to: true, runtime: runtime) }
+            return
+        }
         _ = activate()
         try? await Task.sleep(nanoseconds: 150_000_000)
         guard let menuBar = AXLogicProElements.getMenuBar(runtime: runtime),
@@ -525,13 +540,13 @@ extension AccessibilityChannel {
             Press.once(viewMenu, runtime: runtime.ax)
             try? await Task.sleep(nanoseconds: 120_000_000)
         }
-        if let item = AXLocalePolicy.findMenuItem(
-            under: viewMenu,
-            matching: AXLocalePolicy.showLibraryMenuItem,
-            mode: .exact,
-            runtime: runtime.ax
-        ), AXHelpers.getAttribute(item, kAXEnabledAttribute, runtime: runtime.ax) as Bool? != false {
-            Press.once(item, runtime: runtime.ax)
+        for label in [AXLocalePolicy.showLibraryMenuItem, AXLocalePolicy.showBrowserMenuItem, AXLocalePolicy.browserMenuItem] {
+            guard let item = AXLocalePolicy.findMenuItem(under: viewMenu, matching: label, mode: .exactStrict,
+                                                        runtime: runtime.ax) else { continue }
+            if AXHelpers.getAttribute(item, kAXEnabledAttribute, runtime: runtime.ax) as Bool? != false {
+                Press.once(item, runtime: runtime.ax)
+            }
+            break
         }
         if menuIsShown(of: viewMenu, runtime: runtime) {
             _ = await closeMenu(of: viewMenu, runtime: runtime)
