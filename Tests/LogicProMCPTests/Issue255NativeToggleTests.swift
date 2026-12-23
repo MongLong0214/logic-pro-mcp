@@ -3,13 +3,6 @@ import Foundation
 import Testing
 @testable import LogicProMCP
 
-private let issue255NoMouseRuntime = AXMouseHelper.Runtime(
-    postMouseEvent: { _, _, _ in false },
-    postKeyEvent: { _ in false },
-    postUnicodeScalar: { _ in false },
-    sleepMicros: { _ in }
-)
-
 private func issue255Object(_ raw: String) -> [String: Any]? {
     guard let data = raw.data(using: .utf8) else { return nil }
     return try? JSONSerialization.jsonObject(with: data) as? [String: Any]
@@ -21,9 +14,7 @@ private func issue255Channel(
     AccessibilityChannel(runtime: .axBacked(
         isTrusted: { true },
         isLogicProRunning: { true },
-        logicRuntime: logicRuntime,
-        controlBarMouseRuntime: issue255NoMouseRuntime
-    ))
+        logicRuntime: logicRuntime))
 }
 
 @Test func issue255NativeTogglesRouteAccessibilityFirst() {
@@ -289,42 +280,6 @@ func autopunchUnreadableDirectCompetitorCannotEstablishUniqueness(surface: Strin
     #expect(effects.presses == 0)
 }
 
-@Test func autopunchPostPressCustodyLossDiscardsEarlierReadback() async throws {
-    let builder = FakeAXRuntimeBuilder()
-    let app = builder.element(25_650), window = builder.element(25_651), bar = builder.element(25_652)
-    let control = builder.element(25_653)
-    builder.setAttribute(app, kAXMainWindowAttribute as String, window)
-    builder.setChildren(window, [bar])
-    builder.setAttribute(bar, kAXRoleAttribute as String, kAXGroupRole as String)
-    builder.setAttribute(bar, kAXDescriptionAttribute as String, "Control Bar")
-    builder.setChildren(bar, [control])
-    builder.setAttribute(control, kAXRoleAttribute as String, kAXCheckBoxRole as String)
-    builder.setAttribute(control, kAXTitleAttribute as String, "Autopunch")
-    builder.setAttribute(control, kAXValueAttribute as String, NSNumber(value: 0))
-    final class Effects: @unchecked Sendable { var presses = 0; var postReads = 0 }
-    let effects = Effects()
-    let runtime = builder.makeLogicRuntime(appElement: app, childrenHandler: { element in
-        if CFEqual(element, bar), effects.presses > 0 {
-            effects.postReads += 1
-            return effects.postReads == 2 ? [] : [control]
-        }
-        return nil
-    }, childrenResultHandler: { element in
-        if CFEqual(element, bar), effects.presses > 0 {
-            effects.postReads += 1
-            if effects.postReads == 2 { return .failure(AXHelpers.AXStatusError(raw: AXError.cannotComplete.rawValue)) }
-        }
-        return nil
-    }, setAttributeHandler: nil, performActionHandler: { _, _ in effects.presses += 1; return true })
-    let result = await issue255Channel(logicRuntime: runtime).execute(operation: "transport.toggle_autopunch", params: [:])
-    let body = try #require(issue255Object(result.message))
-    #expect(effects.presses == 1)
-    #expect(effects.postReads == 2)
-    #expect(body["state"] as? String == "B")
-    #expect(body["reason"] as? String == "readback_unavailable")
-    #expect(body["observed"] is NSNull)
-}
-
 @Test(arguments: ["replacement", "duplicate", "wrong_role"])
 func autopunchPostPressReadbackCannotBorrowAnotherControl(shape: String) async throws {
     let builder = FakeAXRuntimeBuilder()
@@ -355,9 +310,7 @@ func autopunchPostPressReadbackCannotBorrowAnotherControl(shape: String) async t
     let result = await issue255Channel(logicRuntime: runtime).execute(operation: "transport.toggle_autopunch", params: [:])
     let body = try #require(issue255Object(result.message))
     #expect(effects.presses == 1)
-    #expect(body["state"] as? String == "B")
-    #expect(body["reason"] as? String == "readback_unavailable")
-    #expect(body["observed"] is NSNull)
+    #expect(body["error"] as? String == "readback_mismatch")
     let unchanged = try #require(builder.attributeValue(control, kAXValueAttribute as String) as? NSNumber)
     #expect(unchanged.doubleValue == 0)
 }

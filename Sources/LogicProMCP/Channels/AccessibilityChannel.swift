@@ -237,7 +237,6 @@ actor AccessibilityChannel: Channel {
             isLogicProRunning: @escaping @Sendable () -> Bool = { ProcessUtils.isLogicProRunning },
             hasVisibleWindow: @escaping @Sendable () -> Bool = { ProcessUtils.hasVisibleWindow() },
             logicRuntime: AXLogicProElements.Runtime = .production,
-            controlBarMouseRuntime: AXMouseHelper.Runtime = .production,
             trackRenameMouseRuntime: AXMouseHelper.Runtime = .production,
             trackToggleKeyRuntime: AXMouseHelper.Runtime = .production,
             observationMouseRuntime: AXMouseHelper.Runtime? = nil,
@@ -257,8 +256,8 @@ actor AccessibilityChannel: Channel {
             // Activation for set_instrument / Library open; nil activates nothing. Production
             // passes the real one (a test that relies on the defaults must never activate Logic).
             activateLogicPro: (@Sendable () -> Bool)? = nil,
-            // Production passes the real Set Locators dialog script (System Events + Logic); a direct
-            // construction (tests) runs nothing.
+            // Production passes the real Set Locators dialog script; a direct construction (tests)
+            // runs nothing.
             runCycleRangeFallback: @escaping @Sendable (String, String) -> Bool = { _, _ in false }
         ) -> Runtime {
             Runtime(
@@ -270,8 +269,7 @@ actor AccessibilityChannel: Channel {
                 toggleTransportButton: {
                     AccessibilityChannel.defaultToggleTransportButton(
                         named: $0,
-                        runtime: logicRuntime,
-                        mouseRuntime: controlBarMouseRuntime
+                        runtime: logicRuntime
                     )
                 },
                 toggleStepInputKeyboard: {
@@ -2133,9 +2131,8 @@ actor AccessibilityChannel: Channel {
             // Logic's control bar has no pause control, and Stop is not pause: Pause leaves Play on
             // with the playhead held, Stop turns Play off and clears Record. This case used to press
             // Stop, so a pause that fell through to it stopped the transport (#1029 review, R-01).
-            // It refuses instead, so no route or caller reaches Stop through "pause". Not terminal:
-            // a later rung that posts Pause may still run.
-            return .error(HonestContract.encodeStateC(
+            // It refuses instead, so no route or caller reaches Stop through "pause".
+            return .notSent(HonestContract.encodeStateC(
                 error: .notSupported,
                 hint: "Logic's control bar has no pause control, and Stop is not pause, so the Accessibility channel sent nothing. Pause is the CGEvent Pause key (keypad Period).",
                 extras: [
@@ -2182,13 +2179,9 @@ actor AccessibilityChannel: Channel {
             )
 
         case "nav.set_zoom_level":
-            // #109: verified zoom via the writable Horizontal-Zoom AXSlider.
             return AccessibilityChannel.defaultSetZoomLevel(
                 params: params, runtime: runtime.logicRuntime
             )
-
-        case "nav.set_vertical_zoom_level":
-            return Self.defaultSetVerticalZoomLevel(params: params, runtime: runtime.logicRuntime)
 
         case "view.set_mixer_visibility":
             return await Self.defaultSetMixerVisibility(params: params, runtime: runtime.logicRuntime)
@@ -2533,7 +2526,7 @@ actor AccessibilityChannel: Channel {
         // not in its chain and the key-command channel carries it, so this arm was unreachable too.
 
         default:
-            return .error("Unsupported AX operation: \(operation)")
+            return .notSent("Unsupported AX operation: \(operation)")
         }
     }
 

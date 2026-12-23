@@ -216,11 +216,9 @@ struct Issue112CommandDeadlineTests {
         #expect(!afterDrainIsError)
     }
 
-    @Test("operation_timeout is a terminal error code")
-    func timeoutIsTerminal() {
-        #expect(HonestContract.terminalErrorCodes.contains(HonestContract.FailureError.operationTimeout.rawValue))
+    @Test("the timeout codes keep their wire names")
+    func timeoutCodeNames() {
         #expect(HonestContract.FailureError.operationTimeout.rawValue == "operation_timeout")
-        #expect(HonestContract.terminalErrorCodes.contains(HonestContract.FailureError.mutatingOperationInProgress.rawValue))
         #expect(HonestContract.FailureError.mutatingOperationInProgress.rawValue == "mutating_operation_in_progress")
     }
 

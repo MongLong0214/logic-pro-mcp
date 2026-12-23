@@ -1,4 +1,5 @@
 import Foundation
+import MCP
 import Testing
 @testable import LogicProMCP
 
@@ -74,12 +75,41 @@ private func movingReader(front: URL?, count: Int,
     )
 }
 
+private final class ReadCounter: @unchecked Sendable {
+    private let lock = NSLock()
+    private var value = 0
+    var count: Int { lock.withLock { value } }
+    func increment() { lock.withLock { value += 1 } }
+}
+
 private func gap(_ report: ProjectSessionAudit.AuditReport) -> ProjectSessionAudit.Finding? {
     report.findings.first { $0.id == "track_readback_gap" }
 }
 
 @Suite("#965 O3: the audit reads the session as the inspection does")
 struct Issue965AuditReadsTheSharedObservationTests {
+    /// The server has one source for the front project's path. `audit` and `cleanup_plan` used to
+    /// start AppleScript themselves whatever source the server was given.
+    @Test("every audit surface of the server asks the server's own project reader")
+    func theServersReaderServesEveryAuditSurface() async throws {
+        let asked = ReadCounter()
+        let handlers = await LogicProServer(pollerRuntime: .init(
+            hasVisibleWindow: { false },
+            projectFileReader: movingReader(front: nil, count: 0) { asked.increment() }
+        )).makeHandlers()
+        var expected = 0
+        for command in ["audit", "cleanup_plan"] {
+            _ = await handlers.callTool(.init(name: "logic_project", arguments: ["command": .string(command)]))
+            expected += 1
+            #expect(asked.count == expected, "\(command)")
+        }
+        for uri in ["logic://project/audit", "logic://project/cleanup-plan"] {
+            _ = try await handlers.readResource(.init(uri: uri))
+            expected += 1
+            #expect(asked.count == expected, "\(uri)")
+        }
+    }
+
     @Test func anotherProjectsTrackCountRaisesNoGap() async throws {
         // Mutation killed: `buildAudit(cache:)` reading `LogicProjectFileReader.read(...)?.trackCount`
         // itself again, as it did before #965 O3 (the gap comes back).

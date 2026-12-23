@@ -228,7 +228,7 @@ private func makeBankingChannel(
     ]
 
     for (operation, function) in cases {
-        let result = await channel.execute(operation: operation, params: [:])
+        let result = await channel.execute(operation: operation, params: ["state_known": "true"])
         #expect(result.isSuccess)
         let sent = await transport.sentBytes
         #expect(Array(sent.suffix(2)) == [
@@ -484,7 +484,7 @@ private func decodeMCUJSON(_ s: String) -> [String: Any] {
         "transport.play", "transport.stop", "transport.record", "transport.toggle_cycle",
         "transport.toggle_metronome"
     ] {
-        let result = await channel.execute(operation: op, params: [:])
+        let result = await channel.execute(operation: op, params: ["state_known": "true"])
         #expect(result.isSuccess, "\(op) should produce State B envelope")
         let obj = decodeMCUJSON(result.message)
         #expect((obj["success"] as? Bool)!, "\(op): envelope success:true")

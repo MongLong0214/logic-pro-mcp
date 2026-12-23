@@ -872,7 +872,7 @@ extension AccessibilityChannel {
                 reason: .readbackMismatch,
                 extras: extrasBase.merging(["note": "no position change"]) { _, new in new }
             ))
-        case .error(let msg):
+        case .error(let msg), .notSent(let msg):
             return .error(HonestContract.encodeStateC(
                 error: .axWriteFailed,
                 hint: "region.move_to_playhead failed: \(msg)"

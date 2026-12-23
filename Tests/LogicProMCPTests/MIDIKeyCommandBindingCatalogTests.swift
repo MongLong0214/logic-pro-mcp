@@ -33,7 +33,7 @@ func midiKeyCommandSearchQueryUsesTheExactPolicyCandidate(
 @Suite struct MIDIKeyCommandBindingCatalogTests {
     @Test func checkCatalogMatchesTheChannelAcrossAllLanguages() {
         let entries = MIDIKeyCommandBindingCatalog.checkEntries
-        #expect(entries.count == 6)
+        #expect(entries.count == 5)
         #expect(Set(entries.map(\.operation)).count == entries.count)
         #expect(Set(entries.map(\.cc)).count == entries.count)
         for entry in entries {
@@ -53,8 +53,7 @@ func midiKeyCommandSearchQueryUsesTheExactPolicyCandidate(
             #expect(!queries.contains { $0.isEmpty || $0.contains("%@") })
         }
         #expect(entries.dropLast(3).map(\.commandName) == [
-            "Toggle Metronome Click", "Toggle Cycle Mode",
-            "Bounce Regions/Cells in Place",
+            "Toggle Metronome Click", "Bounce Regions/Cells in Place",
         ])
         #expect(Array(entries.suffix(3)) == [
             .init(operation: "region.toggle_loop", commandName: "Loop Regions/Cells/Folders On/Off",

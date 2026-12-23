@@ -12997,46 +12997,6 @@
     "de-DE": "current"
    }
   },
-  "midiCommandCycleMode": {
-   "canonical": "Cycle Mode",
-   "variants": [
-    "사이클 모드",
-    "サイクルモード",
-    "Cycle-Modus",
-    "Modo ciclo",
-    "Mode Cycle",
-    "Modalità ciclo",
-    "Modo de Repetição",
-    "循环模式",
-    "循環模式"
-   ],
-   "rationale": "Localized search text for the fixed MIDI Key Commands check. A matching label cannot identify the source port.",
-   "match": "exact",
-   "coverage": {
-    "en-US": "derived",
-    "ko-KR": "derived",
-    "ja-JP": "derived",
-    "de-DE": "derived",
-    "es-ES": "derived",
-    "fr-FR": "derived",
-    "it-IT": "derived",
-    "pt-BR": "derived",
-    "zh-CN": "derived",
-    "zh-TW": "derived"
-   },
-   "coverage_derived": {
-    "en-US": "quickhelp:en:ships_up_to_case:Cycle Mode",
-    "ko-KR": "quickhelp:ko:ships_up_to_case:사이클 모드",
-    "ja-JP": "quickhelp:ja:ships_up_to_case:サイクルモード",
-    "de-DE": "quickhelp:de:ships_up_to_case:Cycle-Modus",
-    "es-ES": "quickhelp:es:ships_up_to_case:Modo ciclo",
-    "fr-FR": "strings:fr:ships_up_to_case:Mode Cycle",
-    "it-IT": "strings:it:ships_up_to_case:Modalità ciclo",
-    "pt-BR": "strings:pt:ships_up_to_case:Modo de Repetição",
-    "zh-CN": "quickhelp:zh_CN:ships_up_to_case:循环模式",
-    "zh-TW": "strings:zh_TW:ships_up_to_case:循環模式"
-   }
-  },
   "midiCommandRegionEnd": {
    "canonical": "Set Region/Event/Marquee End to Playhead Position",
    "variants": [
@@ -13155,46 +13115,6 @@
     "pt-BR": "strings:pt:ships_up_to_case:Definir Início da Região/Evento/Marquee na Posição do Cursor de Reprodução",
     "zh-CN": "strings:zh_CN:ships_up_to_case:将片段/事件/选取框开头设定到播放头位置",
     "zh-TW": "strings:zh_TW:ships_up_to_case:將區段/事件/跑馬燈起點設為播放磁頭位置"
-   }
-  },
-  "midiCommandToggleFormat": {
-   "canonical": "Toggle %@",
-   "variants": [
-    "토글 %@",
-    "%@を切り替え",
-    "%@ ein/aus",
-    "Activar/desactivar %@",
-    "Activer/Désactiver %@",
-    "Attiva/disattiva %@",
-    "Alternar %@",
-    "开关%@",
-    "切換 %@"
-   ],
-   "rationale": "Localized search text for the fixed MIDI Key Commands check. A matching label cannot identify the source port.",
-   "match": "exact",
-   "coverage": {
-    "en-US": "derived",
-    "ko-KR": "derived",
-    "ja-JP": "derived",
-    "de-DE": "derived",
-    "es-ES": "derived",
-    "fr-FR": "derived",
-    "it-IT": "derived",
-    "pt-BR": "derived",
-    "zh-CN": "derived",
-    "zh-TW": "derived"
-   },
-   "coverage_derived": {
-    "en-US": "strings:en:ships_up_to_case:Toggle %@",
-    "ko-KR": "strings:ko:ships_up_to_case:토글 %@",
-    "ja-JP": "strings:ja:ships_up_to_case:%@を切り替え",
-    "de-DE": "strings:de:ships_up_to_case:%@ ein/aus",
-    "es-ES": "strings:es:ships_up_to_case:Activar/desactivar %@",
-    "fr-FR": "strings:fr:ships_up_to_case:Activer/Désactiver %@",
-    "it-IT": "strings:it:ships_up_to_case:Attiva/disattiva %@",
-    "pt-BR": "strings:pt:ships_up_to_case:Alternar %@",
-    "zh-CN": "strings:zh_CN:ships_up_to_case:开关%@",
-    "zh-TW": "strings:zh_TW:ships_up_to_case:切換 %@"
    }
   },
   "midiEffectSlotHelpKeyword": {

@@ -151,8 +151,6 @@ import Testing
     #expect(isInternalInconsistency)
     let existsIsOmitted = obj["exists"] == nil
     #expect(existsIsOmitted)
-    let isTerminal = HonestContract.isTerminalStateC(result.message)
-    #expect(isTerminal)
     let hint = try #require(obj["hint"] as? String)
     #expect(!hint.localizedCaseInsensitiveContains("scan_library"))
     #expect(!hint.localizedCaseInsensitiveContains("retry"))

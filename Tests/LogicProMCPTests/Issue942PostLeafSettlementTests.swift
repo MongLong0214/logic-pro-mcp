@@ -730,7 +730,7 @@ final class Issue942ScriptedWindowServer: @unchecked Sendable {
     static func envelope(_ result: ChannelResult) throws -> [String: Any] {
         let payload: String
         switch result {
-        case let .success(text), let .error(text):
+        case let .success(text), let .error(text), let .notSent(text):
             payload = text
         }
         return try #require(JSONSerialization.jsonObject(with: Data(payload.utf8)) as? [String: Any])

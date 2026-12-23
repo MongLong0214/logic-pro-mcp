@@ -401,9 +401,9 @@ actor MCUChannel: Channel {
         case "transport.record":
             return await sendTransport(.record)
         case "transport.toggle_cycle":
-            return await sendToggle(.cycle)
+            return await sendToggle(.cycle, stateKnown: params["state_known"] == "true")
         case "transport.toggle_metronome":
-            return await sendToggle(.click)
+            return await sendToggle(.click, stateKnown: params["state_known"] == "true")
         case "transport.goto_position":
             return await executeGotoPosition(params)
         // #1692: the shuttle. Logic keeps winding after the press until a stop.
@@ -426,7 +426,7 @@ actor MCUChannel: Channel {
         case "track.set_automation":
             return await executeAutomation(params)
         default:
-            return .error("Unknown MCU operation: \(operation)")
+            return .notSent("Unknown MCU operation: \(operation)")
         }
     }
 
@@ -639,11 +639,9 @@ actor MCUChannel: Channel {
             : false
         let extras: [String: Any] = ["function": "transport", "command": "\(command)",
                                      "mcu_press_sent": pressSent, "mcu_release_sent": releaseSent]
-        // A refused press is a confirmed no-send: not terminal, write_attempted false, so a route
-        // with a later rung (play, stop, record) still tries it. A refused release after a sent
-        // press may already have acted, so it forbids fallback: a second rung would press again.
+        // A refused press sent nothing. A refused release after a sent press may already have acted.
         guard pressSent else {
-            return .error(HonestContract.encodeStateC(
+            return .notSent(HonestContract.encodeStateC(
                 error: .axWriteFailed,
                 hint: "CoreMIDI refused the MCU button press; nothing was sent",
                 extras: extras.merging(["write_attempted": false]) { _, b in b }
@@ -693,7 +691,7 @@ actor MCUChannel: Channel {
 
     /// `track.select` through the MCU Select button (#1906 phase 1: tried before the AX click).
     /// The press is confirmed only by the AX selected-track reading naming `track` afterwards.
-    /// With no reading before the press nothing is sent and the refusal is non-terminal, so the
+    /// With no reading before the press the answer is `notSent`, so the
     /// router walks on to the Accessibility rung. A track already selected sends nothing.
     private func executeSelect(track: Int, operation: String) async -> ChannelResult {
         var extras: [String: Any] = [
@@ -710,7 +708,7 @@ actor MCUChannel: Channel {
                 extras["observed"] = NSNull()
                 extras["operation"] = operation
                 extras["channel"] = "MCU"
-                return .error(HonestContract.encodeStateC(
+                return .notSent(HonestContract.encodeStateC(
                     error: .trackStateUnreadable,
                     hint: "\(operation) sent nothing: the selected track could not be read, so an MCU "
                         + "Select press could not be confirmed. Another channel may still select it.",
@@ -723,8 +721,7 @@ actor MCUChannel: Channel {
                 return .success(HonestContract.encodeStateA(extras: extras))
             }
             // A Select press that lands on another track proves the bank is stale (#1906 review
-            // 1): restore the selection, mark the bank untrusted and refuse non-terminally so the
-            // Accessibility rung selects the requested track.
+            // 1): restore the selection, mark the bank untrusted and answer with what was selected.
             var mismatch: (strip: Int, observed: Int?)?
             var lcdMismatch: (strip: Int, observed: String)?
             let result = await self.bankedStripWrite(targetTrack: track, operation: operation) { strip in
@@ -762,7 +759,7 @@ actor MCUChannel: Channel {
             return await self.stripBindingRefusal(
                 operation: operation, track: track, strip: mismatch.strip,
                 selectionProbeAttempted: true, observedSelectedTrack: mismatch.observed,
-                selectionBefore: before, selectionRestored: restored,
+                selectionBefore: before, selectionRestored: restored, pressedOperation: true,
                 reason: "the MCU Select press on strip \(mismatch.strip) selected track "
                     + "\(mismatch.observed.map { String($0) } ?? "unreadable") rather than \(track); the bank "
                     + "position is stale"
@@ -773,7 +770,7 @@ actor MCUChannel: Channel {
     /// Runs `write` on the MCU strip for `track` only after the #1020 Select probe proved that strip
     /// is `track`, all under one bank lock. Unproven: nothing is written, the selection is
     /// restored, the bank is marked untrusted on a wrong-track probe, and the refusal is
-    /// non-terminal so the router walks on (#1906 review 1).
+    /// `notSent`, so the router walks on (#1906 review 1).
     private func withProbedStripWrite(
         track: Int,
         operation: String,
@@ -900,7 +897,7 @@ actor MCUChannel: Channel {
     /// velocity-0 note that Logic ignored.
     ///
     /// With no reading before the press there is no way to know which way a press would move the
-    /// track, so nothing is sent and the refusal carries a NON-terminal code: `ChannelRouter` walks
+    /// track, so nothing is sent and the answer is `notSent`: `ChannelRouter` walks
     /// past it to the next channel, where a terminal one would end the walk with nothing done.
     /// After a press the readback did not confirm, nothing is pressed again — a second press on a
     /// toggle is the opposite write — and the answer is State B with `write_attempted: true`.
@@ -931,7 +928,7 @@ actor MCUChannel: Channel {
                 extras["observed"] = NSNull()
                 extras["operation"] = operation
                 extras["channel"] = "MCU"
-                return .error(HonestContract.encodeStateC(
+                return .notSent(HonestContract.encodeStateC(
                     error: .trackStateUnreadable,
                     hint: "\(operation) sent nothing: the MCU \(function) button toggles, and track \(track)'s "
                         + "\(function) state could not be read from its track header, so one press could set "
@@ -1080,7 +1077,7 @@ actor MCUChannel: Channel {
     }
 
     /// A strip select is a non-destructive identity probe; the actual mute / solo / arm toggle was
-    /// not sent. This error is intentionally non-terminal so the router may use another channel.
+    /// not sent. For `track.select` the press is the operation itself (`pressedOperation`).
     private func stripBindingRefusal(
         operation: String,
         track: Int,
@@ -1089,6 +1086,7 @@ actor MCUChannel: Channel {
         observedSelectedTrack: Int?,
         selectionBefore: Int? = nil,
         selectionRestored: Bool? = nil,
+        pressedOperation: Bool = false,
         reason: String
     ) async -> ChannelResult {
         var extras: [String: Any] = [
@@ -1096,18 +1094,18 @@ actor MCUChannel: Channel {
             "channel": "MCU",
             "track": track,
             "strip": strip,
-            "write_attempted": false,
+            "write_attempted": pressedOperation,
             "selection_probe_attempted": selectionProbeAttempted,
             "observed_selected_track": observedSelectedTrack.map { $0 as Any } ?? NSNull(),
         ]
         if let selectionBefore { extras["selection_before"] = selectionBefore }
         if let selectionRestored { extras["selection_restored"] = selectionRestored }
         for (key, value) in await mcuConnectionExtras() { extras[key] = value }
-        return .error(HonestContract.encodeStateC(
-            error: .bankWalkUnverified,
-            hint: "\(operation) sent no strip toggle: \(reason). Another channel may still set it.",
-            extras: extras
-        ))
+        let hint = pressedOperation
+            ? "\(operation) pressed Select: \(reason). Nothing more was sent."
+            : "\(operation) sent no strip toggle: \(reason). Another channel may still set it."
+        let message = HonestContract.encodeStateC(error: .bankWalkUnverified, hint: hint, extras: extras)
+        return pressedOperation ? .error(message) : .notSent(message)
     }
 
     /// #1906: the Select probe moved the user's selection. A value that landed while the selection
@@ -1916,7 +1914,7 @@ actor MCUChannel: Channel {
     ///   (`probeAmbiguousRightStep`) and the walk continues only when the probe proves it full;
     /// - a step that did not move, or moved but may have moved fewer than eight strips and was not
     ///   proved full, stops the walk, the strip is NOT pressed, every step that moved the window is walked back, and the
-    ///   answer is State C `bank_walk_unverified`, which is not terminal, so the router moves on;
+    ///   answer is State C `bank_walk_unverified`, sent as `notSent`, so the router moves on;
     /// - after the write, a walk-home step that did not move stops the walk home; the write's own
     ///   reply stands and carries `bank_restored: false`.
     private func withBanking(
@@ -2060,7 +2058,7 @@ actor MCUChannel: Channel {
         }
         let hint = "\(operation): strip \(strip) was not pressed for track \(track): \(reason). \(home) "
             + "Another channel may still do it."
-        return .error(HonestContract.encodeStateC(error: .bankWalkUnverified, hint: hint, extras: extras))
+        return .notSent(HonestContract.encodeStateC(error: .bankWalkUnverified, hint: hint, extras: extras))
     }
 }
 
@@ -2189,11 +2187,18 @@ extension MCUChannel {
     // MARK: Cycle / Click with the LED read before and after
 
     /// `toggle_cycle` / `toggle_metronome`: the LED Logic lit for the button is read before the
-    /// press and polled after it. A flip is State A from the surface itself. A cold LED (never drawn
-    /// since this connection started) or one that did not flip stays unverified, and the
-    /// dispatcher's transport-state read before and after decides, as it did before.
-    fileprivate func sendToggle(_ command: MCUProtocol.TransportCommand) async -> ChannelResult {
+    /// press and polled after it. A flip is State A from the surface itself. With a cold LED (never
+    /// drawn since this connection started) the press needs the dispatcher's own reading before it
+    /// (`stateKnown`), and that reading decides afterwards too; with neither, nothing is pressed.
+    fileprivate func sendToggle(_ command: MCUProtocol.TransportCommand, stateKnown: Bool) async -> ChannelResult {
         let before = transportLEDs.state(for: command)
+        guard before != nil || stateKnown else {
+            return .notSent(HonestContract.encodeStateC(
+                error: .readbackUnavailable,
+                hint: "The state of \(command) could not be read before the press, so nothing was pressed.",
+                extras: ["function": "transport", "command": "\(command)", "mcu_press_sent": false, "write_attempted": false]
+            ))
+        }
         let result = await sendTransport(command)
         guard case .success(let message) = result else { return result }
         guard let before else {
@@ -2232,9 +2237,10 @@ extension MCUChannel {
             "verify_source": "mcu_time_display",
         ]
         all.merge(extras) { _, new in new }
-        return .error(HonestContract.encodeStateC(
+        let message = HonestContract.encodeStateC(
             error: error, hint: "transport.goto_position via MMC locate: " + hint, extras: all
-        ))
+        )
+        return writeAttempted ? .error(message) : .notSent(message)
     }
 
     /// Waits for Logic to redraw the time display after a locate and then for the redraw to end.

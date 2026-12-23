@@ -196,14 +196,9 @@ enum HonestContract {
         // exists at all, so reporting one as stale would send the caller
         // hunting a token they never held.
         //
-        // CLASSIFICATION (CTO ruling, PRD-007 P2-5): these four are deliberately
-        // NOT added to `terminalErrorCodes`. Every one is raised pre-route and
-        // pre-write, and every one is caller-correctable in place — supply or fix
-        // `expected_name` (or switch to `target_ref`) and retry. That is exactly
-        // the retryable posture of `.targetRefUnavailable`, not a terminal
-        // channel-exhaustion or unsupported-surface failure. Re-classifying to
-        // terminal is a separate decision, warranted only if live soak shows
-        // callers hammering an uncorrectable case; nothing here is uncorrectable.
+        // Every one is raised pre-route and pre-write, and every one is
+        // caller-correctable in place: supply or fix `expected_name` (or switch
+        // to `target_ref`) and retry.
         /// A `.corroborated` op was called with a bare index and no
         /// `expected_name` (and no `target_ref`), so the ordinal is unproven.
         /// Nothing was read or written — supplying either binding is a safe retry.
@@ -489,125 +484,6 @@ enum HonestContract {
         return str
     }
 
-    // MARK: - Terminal-state inspection (router fallback gate)
-
-    /// Errors that mean "no other channel will do better either" — invalid
-    /// caller input, missing element, explicit not-implemented. The router
-    /// uses this to short-circuit the fallback chain so an AX honest State C
-    /// does not silently regress into a vacuous MCU success on the next
-    /// channel down (v3.1.2 P1-1).
-    ///
-    /// `ax_write_failed` and `permission_denied` are intentionally NOT
-    /// terminal: a different channel (CGEvent, AppleScript, MCU) may still
-    /// be able to deliver the operation.
-    static let terminalErrorCodes: Set<String> = [
-        FailureError.elementNotFound.rawValue,
-        FailureError.invalidParams.rawValue,
-        FailureError.notImplemented.rawValue,
-        FailureError.portUnavailable.rawValue,
-        FailureError.systemEventsAutomationDenied.rawValue,
-        FailureError.readbackUnavailable.rawValue,
-        FailureError.channelsExhausted.rawValue,
-        // #140 — the file-open sheet never appeared; the menu route was driven
-        // but no dialog surfaced, so no other channel can recover the missing
-        // element. Terminal, mirroring `.elementNotFound`.
-        FailureError.dialogNotFound.rawValue,
-        // HC v2 verified-plugin path: every failure is terminal. The verified
-        // surface routes through `[.accessibility]` alone (no fallback chain),
-        // and falling back to Scripter/MCU would fabricate a false verified
-        // result — so the router must never continue past any of these. These
-        // codes were exclusive to `logic_plugins.*` when this set was written, and
-        // that is no longer literally true: `transport.set_tempo` emits
-        // `readbackLostAfterWrite` when Logic's modal state blocks or defeats the
-        // readback (2026-09-14, #304). The CONCLUSION still holds and the reason is
-        // worth stating rather than re-deriving — `transport.set_tempo` routes to
-        // `[.accessibility]` alone, and `ChannelRouter` returns a single-channel
-        // chain's State C envelope verbatim, so no fallback exists for this
-        // classification to suppress. A MULTI-channel op adopting one of these codes
-        // WOULD change its fallback behaviour, and that is the thing to check before
-        // reusing them.
-        // `readbackMismatch` is deliberately NOT added here — it predates v2
-        // and is shared with channels where fallback is still legitimate.
-        FailureError.unsupportedMode.rawValue,
-        FailureError.projectPathRequired.rawValue,
-        FailureError.projectIdentityMismatch.rawValue,
-        FailureError.unknownPluginIdentity.rawValue,
-        FailureError.unsupportedParamReadback.rawValue,
-        FailureError.incompleteInventory.rawValue,
-        FailureError.targetPluginMismatch.rawValue,
-        FailureError.pluginWindowPluginMismatch.rawValue,
-        FailureError.duplicatePluginEditorAlreadyOpen.rawValue,
-        FailureError.duplicatePluginEditorCountMismatch.rawValue,
-        FailureError.slotOccupied.rawValue,
-        // #291 R2: `mixer.set_output_verified` routes to `[.accessibility]` alone, so these change
-        // no fallback; they are listed because no other channel could observe what they report.
-        FailureError.busHasNoReceiver.rawValue,
-        FailureError.routingCycle.rawValue,
-        FailureError.routingDependencyUnknown.rawValue,
-        FailureError.unexpectedSideEffect.rawValue,
-        FailureError.trackSelectionFailed.rawValue,
-        FailureError.staleSnapshot.rawValue,
-        FailureError.staleTargetReference.rawValue,
-        FailureError.windowOpenFailed.rawValue,
-        FailureError.windowIdentityUnresolved.rawValue,
-        FailureError.pluginViewNotConfirmed.rawValue,
-        FailureError.paramControlNotFound.rawValue,
-        FailureError.readbackLostAfterWrite.rawValue,
-        FailureError.incrementWalkNoProgress.rawValue,
-        FailureError.incrementWalkBudgetExhausted.rawValue,
-        FailureError.incrementWalkOvershot.rawValue,
-        FailureError.postInsertPluginMismatch.rawValue,
-        FailureError.postInsertReadbackUnavailable.rawValue,
-        FailureError.insertNotAxAutomatable.rawValue,
-        FailureError.insertSetupFailed.rawValue,
-        FailureError.insertLandedAtDifferentSlot.rawValue,
-        FailureError.rollbackFailed.rawValue,
-        FailureError.verifiedOpInProgress.rawValue,
-        FailureError.mutatingOperationInProgress.rawValue,
-        FailureError.operationTimeout.rawValue,
-        FailureError.postEventDenied.rawValue,
-        // #144: `project.save` on an untitled document fails fast as terminal
-        // State C `unsupported_state` — no fallback channel can save a document
-        // that has no on-disk path; the caller must use `project.save_as`.
-        FailureError.unsupportedState.rawValue,
-        // #202: a deliberately not-exposed command token is terminal — no channel
-        // can expose a surface the production contract intentionally omits.
-        FailureError.commandNotExposed.rawValue,
-        // #200: an out-of-range/empty indexed resource template read is terminal
-        // — retrying the same index against the same project state can't succeed;
-        // the client must read the parent collection for valid indices.
-        FailureError.indexOutOfRange.rawValue,
-        FailureError.folderNotPreset.rawValue,
-        FailureError.pluginWindowUnavailable.rawValue,
-        FailureError.internalInconsistency.rawValue,
-        // #219: an unknown help category is terminal — no channel/retry can turn
-        // a bad category token into a valid one; the caller must pick a listed
-        // category. (help doesn't route through the fallback chain; listed for
-        // classification consistency.)
-        FailureError.unknownCategory.rawValue,
-        FailureError.supportBundleExportFailed.rawValue,
-        // PRD-015: a trace-clear receipt-write failure is terminal for this MCP
-        // request — no channel can create a path denied by the current
-        // environment, and the store is left intact without human handoff.
-        FailureError.traceClearReceiptFailed.rawValue,
-        FailureError.idempotencyKeyConflict.rawValue,
-        FailureError.sagaJournalCapacityExceeded.rawValue,
-        // LPMCP-PRD-005: an evicted outcome body is terminal — no other channel
-        // and no retry can reconstruct a body this session no longer holds. The
-        // caller must reconcile with a live read.
-        FailureError.sagaOutcomeUnavailable.rawValue,
-    ]
-
-    /// Returns true if the given message is a State-C envelope whose `error`
-    /// is in `terminalErrorCodes`. Free-form (non-JSON) messages and State A
-    /// / State B envelopes always return false. Used by `ChannelRouter` to
-    /// suppress fallback when the primary channel has already reported an
-    /// error the next channel cannot improve on.
-    static func isTerminalStateC(_ message: String) -> Bool {
-        guard let errorCode = stateCErrorCode(message) else { return false }
-        return terminalErrorCodes.contains(errorCode)
-    }
-
     /// Returns the stable State C error code for a valid Honest Contract
     /// failure envelope, or nil for free-form text / State A / State B.
     static func stateCErrorCode(_ message: String) -> String? {
@@ -622,28 +498,6 @@ enum HonestContract {
             return nil
         }
         return obj["error"] as? String
-    }
-
-    /// Returns true when a valid State C envelope explicitly forbids the
-    /// router from attempting the operation through another channel. This is
-    /// distinct from `safe_to_retry`: callers may safely retry after changing
-    /// state (for example, restoring keyboard focus) while a fallback channel
-    /// would still be unsafe to invoke.
-    static func isFallbackUnsafeStateC(_ message: String) -> Bool {
-        guard message.hasPrefix("{") else { return false }
-        guard let data = message.data(using: .utf8),
-              let raw = try? JSONSerialization.jsonObject(with: data),
-              let obj = raw as? [String: Any] else {
-            return false
-        }
-        // Encoders merge extras after their canonical fields, so `success:false` alone does not
-        // prove State C. Require the complete State C shape before honoring this router directive.
-        guard let success = obj["success"] as? Bool, success == false,
-              let state = obj["state"] as? String, state == "C",
-              obj["error"] as? String != nil else {
-            return false
-        }
-        return obj["fallback_unsafe"] as? Bool == true
     }
 
     // MARK: - JSON serialization

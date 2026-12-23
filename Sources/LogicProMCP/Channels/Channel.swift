@@ -1,9 +1,24 @@
 import Foundation
 
 /// Result of a channel operation.
+///
+/// What the router may do next follows from the case alone. The target could not be proved, or
+/// this channel does not carry the operation: `notSent`, and another channel may be tried.
+/// Anything else, a time-out, a refused press and a lost read included, may have reached Logic:
+/// `error`, and the operation is not sent a second time.
 enum ChannelResult: Sendable {
     case success(String)
     case error(String)
+    case notSent(String)
+
+    /// The same outcome with another message.
+    func with(message: String) -> ChannelResult {
+        switch self {
+        case .success: return .success(message)
+        case .error: return .error(message)
+        case .notSent: return .notSent(message)
+        }
+    }
 
     var isSuccess: Bool {
         if case .success = self { return true }
@@ -12,8 +27,7 @@ enum ChannelResult: Sendable {
 
     var message: String {
         switch self {
-        case .success(let msg): return msg
-        case .error(let msg): return msg
+        case .success(let msg), .error(let msg), .notSent(let msg): return msg
         }
     }
 }

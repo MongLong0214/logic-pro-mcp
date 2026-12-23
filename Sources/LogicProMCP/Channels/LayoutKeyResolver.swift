@@ -174,16 +174,3 @@ struct LayoutKeyResolver: Sendable {
         return event
     }
 }
-
-/// A number as Logic's fields read it: integral values with no separator ("97"), fractional ones
-/// with the decimal separator of the locale Logic formats with ("97,5" in fr-FR, "97.5" in en-US).
-///
-/// Logic follows the system region for its number fields, and this server runs as the same user
-/// under the same region, so `Locale.current` is that locale. (A per-app language override changes
-/// Logic's UI language, not its region, so it does not move the separator.)
-enum FieldNumber {
-    static func text(_ value: Double, decimalSeparator: String = Locale.current.decimalSeparator ?? ".") -> String {
-        if value.rounded() == value, abs(value) < 1e15 { return String(Int64(value)) }
-        return String(value).replacingOccurrences(of: ".", with: decimalSeparator)
-    }
-}

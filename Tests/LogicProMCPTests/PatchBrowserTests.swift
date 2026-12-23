@@ -242,7 +242,6 @@ struct OpenBrowserWindowSearchTests {
         _ = AXLogicProElements.getMixerArea(runtime: runtime)
         _ = AXLogicProElements.getTransportBar(runtime: runtime)
         _ = AXLogicProElements.getArrangementArea(runtime: runtime)
-        _ = AXLogicProElements.findHorizontalZoomSlider(runtime: runtime)
         #expect(reads.rows == 0)
 
         // A search that wants what is in the table still gets it.

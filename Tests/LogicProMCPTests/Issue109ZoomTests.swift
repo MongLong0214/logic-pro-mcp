@@ -87,9 +87,9 @@ struct Issue109ZoomTests {
         }
     }
 
-    @Test("A vertical-height request cannot fall back to an unrelated zoom key command")
+    @Test("A zoom level cannot fall back to an unrelated zoom key command")
     func verticalZoomHasOnlyItsExpressibleNativeRoute() {
-        #expect(ChannelRouter.routingTable["nav.set_vertical_zoom_level"] == [.accessibility])
+        #expect(ChannelRouter.routingTable["nav.set_zoom_level"] == [.accessibility])
     }
 
     @Test("Vertical zoom refuses incomplete, ambiguous, foreign or malformed controls without writing",
@@ -127,7 +127,7 @@ struct Issue109ZoomTests {
             let attempted = try #require(body["write_attempted"] as? Bool)
             #expect(!attempted)
             #expect(b.setCalls.isEmpty)
-            #expect(b.actionCalls.isEmpty)
+            #expect(b.allActionCalls.isEmpty)
         }
     }
 
@@ -156,12 +156,12 @@ struct Issue109ZoomTests {
             _ = await NavigateDispatcher.handle(command: "set_zoom",
                 params: ["level": .string(level), "axis": .string("vertical")], router: router, cache: StateCache())
             let last = try #require(await ax.executedOps.last)
-            #expect(last.0 == "nav.set_vertical_zoom_level")
+            #expect(last.0 == "nav.set_zoom_level")
             #expect(last.1 == ["level": expected, "axis": "vertical"])
         }
         #expect(await keys.executedOps.isEmpty)
         let failedRouter = ChannelRouter()
-        let absentAX = MockChannel(id: .accessibility, failWith: "native slider unavailable")
+        let absentAX = MockChannel(id: .accessibility, notSent: "native slider unavailable")
         await failedRouter.register(absentAX)
         await failedRouter.register(keys)
         let result = await NavigateDispatcher.handle(command: "set_zoom",
@@ -210,7 +210,7 @@ struct Issue109ZoomTests {
             #expect(body["state"] as? String == "B")
             let attempted = try #require(body["write_attempted"] as? Bool)
             #expect(attempted)
-            #expect(b.actionCalls.isEmpty)
+            #expect(b.allActionCalls.isEmpty)
         }
     }
 
@@ -288,6 +288,22 @@ struct Issue109ZoomTests {
         }
     }
 
+    @Test("Level 4 as Logic 13.0 reads it back, one Float step above 3/9, is confirmed")
+    func verticalZoomLevelFourLands() throws {
+        let f = verticalFixture(), b = f.builder
+        let runtime = b.makeLogicRuntime(appElement: f.app, setAttributeHandler: { element, attribute, _ in
+            b.setAttribute(element, attribute, 0.3333333730697632)
+            return true
+        }, performActionHandler: nil)
+        let context = OperationTraceContext(mutationGateAcquired: true, ownsGate: { true })
+        try OperationTraceContext.$current.withValue(context) {
+            let body = try #require(obj(AccessibilityChannel.defaultSetZoomLevel(
+                params: ["level": "4", "axis": "vertical"], runtime: runtime)))
+            #expect(body["state"] as? String == "A")
+            #expect(body["observed"] as? Double == 0.3333333730697632)
+        }
+    }
+
     @Test("Actual native nested split groups retain the same original Tracks area")
     func verticalZoomAcceptsContiguousNativeSplitChain() throws {
         let f = verticalFixture(), b = f.builder
@@ -349,188 +365,92 @@ struct Issue109ZoomTests {
         ("zh_TW", "水平縮放"),
     ]
 
-    private static let verticalZoomRows: [(String, String)] = [
-        ("en", "Vertical Zoom"),
-        ("ko", "수직 확대/축소"),
-        ("ja", "縦方向にズーム"),
-        ("de", "Vertikal-Zoom"),
-        ("es", "Zoom vertical"),
-        ("fr", "Zoom vertical"),
-        ("it", "Zoom verticale"),
-        ("pt", "Zoom vertical"),
-        ("zh_CN", "垂直缩放"),
-        ("zh_TW", "垂直縮放"),
-    ]
-
-    private func expectZoomWrite(description: String) throws {
-        let f = zoomFixture(start: 0.18, description: description)
-        let result = AccessibilityChannel.defaultSetZoomLevel(
-            params: ["level": "8"], runtime: f.builder.makeLogicRuntime(appElement: f.app)
-        )
-        let target = 7.0 / 9.0
-        // Independent actuator evidence: the same physical fixture element is
-        // written exactly once, and its stored AXValue actually changes.
-        #expect(f.builder.setCalls.count == 1)
-        #expect(f.builder.setCalls.allSatisfy {
-            $0.elementID == f.builder.elementID(f.slider) && $0.attribute == (kAXValueAttribute as String)
-        })
-        let stored = try #require((f.builder.attributeValue(f.slider, kAXValueAttribute as String) as? NSNumber)?.doubleValue)
-        #expect(abs(stored - target) < 0.001)
-        #expect(result.isSuccess)
-        let payload = try #require(obj(result))
-        let verified = try #require(payload["verified"] as? Bool)
-        #expect(verified)
-        #expect(payload["verify_source"] as? String == "ax_zoom_slider")
-        let observed = try #require(payload["observed"] as? Double)
-        #expect(abs(observed - stored) < 0.001)
+    /// The Tracks area with its own two sliders, behind an open Piano Roll whose slider has the
+    /// same name and comes first in the window (both measured on Logic 13.0, 2026-12-22).
+    private func horizontalFixture(
+        description: String = "Horizontal Zoom"
+    ) -> (builder: FakeAXRuntimeBuilder, app: AXUIElement, slider: AXUIElement, editorSlider: AXUIElement) {
+        let f = verticalFixture(), b = f.builder
+        let window = b.element(7701), editor = b.element(7730), bar = b.element(7731), other = b.element(7732)
+        for slider in [f.slider, other] {
+            b.setRole(slider, kAXSliderRole as String)
+            b.setAttribute(slider, kAXDescriptionAttribute as String, description)
+            b.setAttribute(slider, kAXValueAttribute as String, 0.18)
+            b.setAttribute(slider, kAXMinValueAttribute as String, 0.0)
+            b.setAttribute(slider, kAXMaxValueAttribute as String, 1.0)
+            b.setAttribute(slider, kAXWindowAttribute as String, window)
+            b.setAttributeSettable(slider, kAXValueAttribute as String, true)
+            b.setChildren(slider, [])
+        }
+        b.setRole(editor, kAXGroupRole as String)
+        b.setRole(bar, kAXGroupRole as String)
+        b.setChildren(bar, [other])
+        b.setChildren(editor, [bar])
+        b.setChildren(window, [editor, b.element(7711)])
+        return (b, f.app, f.slider, other)
     }
 
-    @Test("#904 horizontal zoom locator returns the supplied row's actual slider", arguments: horizontalZoomRows)
-    func zoomLocatorFindsOwnCorpusRow(locale: String, description: String) throws {
-        let f = zoomFixture(start: 0.18, description: description)
-        let located = try #require(AXLogicProElements.findHorizontalZoomSlider(
-            runtime: f.builder.makeLogicRuntime(appElement: f.app)
-        ), "locale=\(locale)")
-        #expect(CFEqual(located, f.slider))
-        #expect(f.builder.setCalls.isEmpty)
-        #expect(f.builder.actionCalls.isEmpty)
-    }
-
-    @Test("#904 each own-row zoom value reaches the real setter and independent readback", arguments: horizontalZoomRows)
-    func zoomWritesOwnCorpusRow(locale: String, description: String) throws {
-        try expectZoomWrite(description: description)
-    }
-
-    @Test("#904 the two pre-existing Korean tolerance spellings still write", arguments: ["가로 확대/축소", "가로 확대"])
-    func zoomPreservesLegacyKoreanTolerance(description: String) throws {
-        // Historical tolerance only: neither string is asserted to be the
-        // installed row or a newly qualified native observation.
-        try expectZoomWrite(description: description)
-    }
-
-    @Test("#904 a matching description on the wrong role cannot receive a zoom write")
-    func zoomRejectsWrongRoleWithoutWriting() throws {
-        let f = zoomFixture(start: 0.18)
-        f.builder.setAttribute(f.slider, kAXRoleAttribute as String, kAXButtonRole as String)
-        let runtime = f.builder.makeLogicRuntime(appElement: f.app)
-        #expect(AXLogicProElements.findHorizontalZoomSlider(runtime: runtime) == nil)
-        let result = AccessibilityChannel.defaultSetZoomLevel(params: ["level": "8"], runtime: runtime)
-        #expect(!result.isSuccess)
-        #expect(!HonestContract.isTerminalStateC(result.message))
-        #expect(f.builder.setCalls.isEmpty)
-        #expect(f.builder.actionCalls.isEmpty)
-        let stored = try #require((f.builder.attributeValue(f.slider, kAXValueAttribute as String) as? NSNumber)?.doubleValue)
-        #expect(abs(stored - 0.18) < 0.001)
-    }
-
-    @Test("#904 vertical zoom is not a horizontal zoom target in any row locale", arguments: verticalZoomRows)
-    func zoomRejectsVerticalDescriptionWithoutWriting(locale: String, description: String) throws {
-        let f = zoomFixture(start: 0.18, description: description)
-        let runtime = f.builder.makeLogicRuntime(appElement: f.app)
-        #expect(AXLogicProElements.findHorizontalZoomSlider(runtime: runtime) == nil, "locale=\(locale)")
-        let result = AccessibilityChannel.defaultSetZoomLevel(params: ["level": "8"], runtime: runtime)
-        #expect(!result.isSuccess)
-        #expect(!HonestContract.isTerminalStateC(result.message))
-        #expect(f.builder.setCalls.isEmpty)
-        #expect(f.builder.actionCalls.isEmpty)
-        let stored = try #require((f.builder.attributeValue(f.slider, kAXValueAttribute as String) as? NSNumber)?.doubleValue)
-        #expect(abs(stored - 0.18) < 0.001)
-    }
-
-    @Test("#904 a detached slider is not written when the window has no slider")
-    func zoomRejectsMissingSliderWithoutWriting() throws {
-        let f = zoomFixture(start: 0.18)
-        let runtime = f.builder.makeLogicRuntime(appElement: f.app)
-        let observedWindow: AXUIElement? = AXHelpers.getAttribute(f.app, kAXMainWindowAttribute, runtime: runtime.ax)
-        let window = try #require(observedWindow)
-        f.builder.setChildren(window, [])
-        #expect(AXLogicProElements.findHorizontalZoomSlider(runtime: runtime) == nil)
-        let result = AccessibilityChannel.defaultSetZoomLevel(params: ["level": "8"], runtime: runtime)
-        #expect(!result.isSuccess)
-        #expect(!HonestContract.isTerminalStateC(result.message))
-        #expect(f.builder.setCalls.isEmpty)
-        #expect(f.builder.actionCalls.isEmpty)
-        let stored = try #require((f.builder.attributeValue(f.slider, kAXValueAttribute as String) as? NSNumber)?.doubleValue)
-        #expect(abs(stored - 0.18) < 0.001)
-    }
-
-    @Test("set_zoom_level writes the horizontal zoom slider and verifies (State A)")
-    func zoomVerifies() {
-        let f = zoomFixture(start: 0.18)
-        let result = AccessibilityChannel.defaultSetZoomLevel(
-            params: ["level": "8"], runtime: f.builder.makeLogicRuntime(appElement: f.app)
-        )
-        #expect(result.isSuccess)
-        let o = obj(result)
-        #expect((o?["verified"] as? Bool)!)
-        #expect(o?["verify_source"] as? String == "ax_zoom_slider")
-        // level 8 → (8-1)/9 = 0.777…
-        #expect(abs((o?["observed"] as? Double ?? -9) - (7.0 / 9.0)) < 0.02)
-        // The slider's stored AX value actually moved.
-        let stored = (f.builder.attributeValue(f.slider, kAXValueAttribute as String) as? NSNumber)?.doubleValue
-            ?? (f.builder.attributeValue(f.slider, kAXValueAttribute as String) as? Double)
-        #expect(abs((stored ?? -9) - (7.0 / 9.0)) < 0.001)
-    }
-
-    @Test("set_zoom_level maps level 1 to fully out and 10 to fully in")
-    func zoomLevelMapping() {
-        for (level, expected) in [(1, 0.0), (10, 1.0), (5, 4.0 / 9.0)] {
-            let f = zoomFixture(start: 0.5)
-            let result = AccessibilityChannel.defaultSetZoomLevel(
-                params: ["level": String(level)], runtime: f.builder.makeLogicRuntime(appElement: f.app)
-            )
-            #expect(abs((obj(result)?["observed"] as? Double ?? -9) - expected) < 0.02, "level \(level) → \(expected)")
+    private func setHorizontal(_ params: [String: String], _ b: FakeAXRuntimeBuilder, _ app: AXUIElement) -> ChannelResult {
+        let context = OperationTraceContext(mutationGateAcquired: true, ownsGate: { true })
+        return OperationTraceContext.$current.withValue(context) {
+            AccessibilityChannel.defaultSetZoomLevel(params: params, runtime: b.makeLogicRuntime(appElement: app))
         }
     }
 
-    @Test("set_zoom_level falls back (non-terminal plain error) when no slider exists")
-    func zoomFallsBackWhenNoSlider() {
-        let b = FakeAXRuntimeBuilder()
-        let app = b.element(7800)
-        let window = b.element(7801)
-        b.setAttribute(app, kAXMainWindowAttribute as String, window)
-        b.setChildren(window, []) // no zoom slider
-        let result = AccessibilityChannel.defaultSetZoomLevel(
-            params: ["level": "8"], runtime: b.makeLogicRuntime(appElement: app)
-        )
-        #expect(!result.isSuccess)
-        // Plain (non-HC) error → non-terminal → the router falls back to keycmd.
-        #expect(!HonestContract.isTerminalStateC(result.message))
+    private func value(_ b: FakeAXRuntimeBuilder, _ slider: AXUIElement) throws -> Double {
+        try #require((b.attributeValue(slider, kAXValueAttribute as String) as? NSNumber)?.doubleValue)
     }
 
-    @Test("set_zoom is AX-first with key-command fallback in the router")
-    func routingIsAXFirst() {
-        let chain = ChannelRouter.routingTable["nav.set_zoom_level"]
-        #expect(chain?.first == .accessibility)
-        #expect((chain?.contains(.midiKeyCommands))!)
+    /// Old code took the first slider of that name in the window: here the Piano Roll's.
+    @Test("horizontal zoom writes the Tracks area's slider, not an editor's of the same name",
+          arguments: horizontalZoomRows)
+    func horizontalZoomWritesTheTracksSlider(locale: String, description: String) throws {
+        let f = horizontalFixture(description: description)
+        let result = setHorizontal(["level": "8"], f.builder, f.app)
+        #expect(result.isSuccess, "\(locale): \(result.message)")
+        #expect(f.builder.setCalls.count == 1)
+        #expect(f.builder.setCalls.allSatisfy { $0.elementID == f.builder.elementID(f.slider) })
+        #expect(abs(try value(f.builder, f.slider) - 7.0 / 9.0) < 0.001)
+        #expect(try value(f.builder, f.editorSlider) == 0.18)
+        let reply = try #require(obj(result))
+        #expect(reply["state"] as? String == "A")
+        #expect(reply["axis"] as? String == "horizontal")
+        #expect(reply["verify_source"] as? String == "ax_zoom_slider")
     }
 
-    @Test(
-        "set_zoom_level rejects malformed level with TERMINAL State C invalid_params",
-        arguments: [
-            ["level": "0"],     // below range
-            ["level": "11"],    // above range
-            ["level": "-1"],    // negative
-            ["level": "abc"],   // non-numeric
-            ["level": ""],      // empty
-            [:],                // missing entirely
-        ]
-    )
-    func zoomInvalidParamsAreTerminal(params: [String: String]) throws {
-        let f = zoomFixture(start: 0.5)
-        let result = AccessibilityChannel.defaultSetZoomLevel(
-            params: params, runtime: f.builder.makeLogicRuntime(appElement: f.app)
-        )
+    @Test("horizontal zoom maps level 1 to fully out and 10 to fully in")
+    func horizontalZoomLevelMapping() throws {
+        for (level, expected) in [(1, 0.0), (10, 1.0), (5, 4.0 / 9.0)] {
+            let f = horizontalFixture()
+            _ = setHorizontal(["level": String(level)], f.builder, f.app)
+            #expect(abs(try value(f.builder, f.slider) - expected) < 0.001, "level \(level)")
+        }
+    }
+
+    @Test("horizontal zoom writes nothing without its own slider in the Tracks area",
+          arguments: ["missing", "vertical_only", "wrong_role"])
+    func horizontalZoomRefusesWithoutItsSlider(fault: String) throws {
+        let f = horizontalFixture(), b = f.builder
+        switch fault {
+        case "missing": b.setChildren(b.element(7717), [])
+        case "vertical_only": b.setChildren(b.element(7717), [b.element(7710)])
+        default: b.setRole(f.slider, kAXButtonRole as String)
+        }
+        let result = setHorizontal(["level": "8"], b, f.app)
         #expect(!result.isSuccess)
-        let o = try #require(obj(result))
-        #expect(!((o["success"] as? Bool)!))
-        #expect(o["error"] as? String == "invalid_params")
-        // Terminal → the router MUST suppress fallback to the key-command
-        // channel (which doesn't validate and would fire a generic zoom).
-        #expect(HonestContract.isTerminalStateC(result.message))
-        // Guard must fire before any slider write: the fixture slider is untouched.
-        let stored = (f.builder.attributeValue(f.slider, kAXValueAttribute as String) as? NSNumber)?.doubleValue
-            ?? (f.builder.attributeValue(f.slider, kAXValueAttribute as String) as? Double)
-        #expect(abs((stored ?? -9) - 0.5) < 0.001)
+        #expect(b.setCalls.isEmpty)
+        #expect(b.allActionCalls.isEmpty)
+    }
+
+    @Test("a malformed level or axis is refused before any write", arguments: [
+        ["level": "0"], ["level": "11"], ["level": "-1"], ["level": "abc"], ["level": ""], [:],
+        ["level": "8", "axis": "diagonal"],
+    ])
+    func malformedZoomIsRefused(params: [String: String]) throws {
+        let f = horizontalFixture()
+        let result = setHorizontal(params, f.builder, f.app)
+        #expect(!result.isSuccess)
+        #expect(try #require(obj(result))["error"] as? String == "invalid_params")
+        #expect(f.builder.setCalls.isEmpty)
     }
 }

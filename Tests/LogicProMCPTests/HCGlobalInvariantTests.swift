@@ -327,7 +327,7 @@ struct HCGlobalInvariantTests {
                 command: "mmc_locate",
                 params: ["bar": .int(1)],
                 operation: "transport.goto_position",
-                destinations: [.mcu, .accessibility, .coreMIDI, .cgEvent],
+                destinations: [.accessibility, .mcu, .cgEvent],
                 invariant: .minimumV1
             ),
 
@@ -477,13 +477,13 @@ struct HCGlobalInvariantTests {
                 // Bar-based MMC locate shares goto_position's observed-effect
                 // contract: it reads a live baseline, then performs exactly one
                 // primary seek carrying the complete requested position.
-                // #1906 WP1: the seek goes to MCU first; the baseline read stays on AX.
-                let baselineOps = await channels[.accessibility]?.executedOps ?? []
-                #expect(executedOps.count == 1, "mmc_locate bar must seek once")
-                #expect(baselineOps.first?.0 == "transport.get_state")
-                #expect(baselineOps.first?.1 == [:])
-                #expect(executedOps.last?.0 == routeCase.operation)
-                #expect(executedOps.last?.1 == ["position": "\(bar).1.1.1"])
+                let seeks = executedOps.filter { $0.0 == routeCase.operation }
+                #expect(seeks.count == 1, "mmc_locate bar must seek once")
+                #expect(executedOps.first?.0 == "transport.get_state")
+                #expect(executedOps.first?.1 == [:])
+                #expect(seeks.first?.1 == ["position": "\(bar).1.1.1"])
+                let mcu = try #require(channels[.mcu])
+                #expect(await mcu.executedOps.isEmpty)
                 continue
             }
             #expect(executedOps.count == 1, "\(routeCase.command) should execute exactly one primary route")
@@ -661,7 +661,7 @@ struct HCGlobalInvariantTests {
                 params: routeCase.params,
                 router: router,
                 cache: cache,
-                cleanupAuditFileReader: Self.headlessAuditFileReader
+                projectFileReader: Self.headlessAuditFileReader
             )
         case "logic_system":
             return await SystemDispatcher.handle(

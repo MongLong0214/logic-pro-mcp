@@ -219,7 +219,7 @@ private extension ChannelResult {
     var asToolResult: CallTool.Result {
         switch self {
         case .success(let message): toolTextResult(message)
-        case .error(let message): toolTextResult(message, isError: true)
+        case .error(let message), .notSent(let message): toolTextResult(message, isError: true)
         }
     }
 }

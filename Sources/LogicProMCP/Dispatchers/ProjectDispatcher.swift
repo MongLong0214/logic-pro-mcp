@@ -52,7 +52,9 @@ struct ProjectDispatcher: OperationTraceDispatching {
         // export-readiness blocker instead of a false green. Defaults to the same
         // live source the transport path uses; tests inject a fixture.
         blockingDialogInfo: @escaping @Sendable () -> AXLogicProElements.BlockingDialogInfo? = { AXLogicProElements.blockingDialogInfo() },
-        cleanupAuditFileReader: LogicProjectFileReader.Runtime = .production,
+        /// Where the front project's path and MetaData.plist come from, for every command here. Inert
+        /// unless given, so that only a server wired to Logic asks Logic for a path.
+        projectFileReader: LogicProjectFileReader.Runtime = .unavailable,
         // #27 Phase 2 — injectable export-execution seams (identity readback,
         // audio analysis, file polling). Defaults to the live wiring; tests
         // inject fakes so the guarded state machine is unit-testable headless.
@@ -176,8 +178,8 @@ struct ProjectDispatcher: OperationTraceDispatching {
                     extras: ["operation": "project.\(command)"]
                 ), traceID: traceID)
             }
-            let existingFirstWrite = exportOptions.onFirstWrite
             var tracedExportOptions = exportOptions
+            let existingFirstWrite = tracedExportOptions.onFirstWrite
             tracedExportOptions.onFirstWrite = {
                 guard await existingFirstWrite() else { return false }
                 return await recordWriteBoundary(
@@ -454,6 +456,7 @@ struct ProjectDispatcher: OperationTraceDispatching {
         case "audit":
             let report = await ProjectSessionAudit.buildAudit(
                 cache: cache,
+                fileReader: projectFileReader,
                 blockingDialogButtons: blockingDialogInfo().map(\.buttonTitles)
             )
             do {
@@ -546,7 +549,7 @@ struct ProjectDispatcher: OperationTraceDispatching {
                 // Explicit legacy/headless seam: the registered server handler supplies the real producer.
                 capture = await SessionPopulationObservation.capture(
                     cache: cache, targetRegistry: targetRegistry,
-                    fileReader: cleanupAuditFileReader, requestedProjectRef: request.projectRef
+                    fileReader: projectFileReader, requestedProjectRef: request.projectRef
                 )
             }
             capturedUIEffects = capture.freshPopulation?.uiEffects ?? .init()
@@ -778,7 +781,7 @@ struct ProjectDispatcher: OperationTraceDispatching {
             return toolTextResult(json)
 
         case "cleanup_plan":
-            let report = await ProjectSessionAudit.buildCleanupPlan(cache: cache)
+            let report = await ProjectSessionAudit.buildCleanupPlan(cache: cache, fileReader: projectFileReader)
             do {
                 return toolTextResult(try encodeJSONStrict(report, compact: true))
             } catch {
@@ -802,7 +805,7 @@ struct ProjectDispatcher: OperationTraceDispatching {
                 params: params,
                 router: router,
                 cache: cache,
-                auditFileReader: cleanupAuditFileReader,
+                auditFileReader: projectFileReader,
                 traceID: traceID
             )
             return await finalizeTrace(result, traceID: traceID)
@@ -972,7 +975,7 @@ struct ProjectDispatcher: OperationTraceDispatching {
         params: [String: Value],
         router: ChannelRouter,
         cache: StateCache,
-        auditFileReader: LogicProjectFileReader.Runtime = .production,
+        auditFileReader: LogicProjectFileReader.Runtime = .unavailable,
         traceID: TraceID? = nil
     ) async -> CallTool.Result {
         let stepID = stringParam(params, "step_id", "stepId")

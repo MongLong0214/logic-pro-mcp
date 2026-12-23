@@ -129,7 +129,7 @@ func testScanPresetsRejectsUnownedMenu(_ scenario: String) async {
     )
 
     #expect(!result.isSuccess)
-    #expect(HonestContract.isTerminalStateC(result.message))
+    #expect(!result.isSuccess && !result.isNotSent)
     #expect(object["error"] as? String == "plugin_window_unavailable")
     #expect(object["operation"] as? String == "plugin.scan_presets")
     #expect(object["precondition"] as? String == "focused_plugin_window_unavailable")

@@ -68,7 +68,16 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) 
 - Commands stay fast while Logic's Browser is open. The searches for the track rail, the Tracks area, the Mixer and the transport read every row of the Browser's list, so one mute, solo or arm took 16 to 26 s on Logic 13, around the 25 s limit after which it answers `operation_timeout` (#1967, #1939).
 - `logic_tracks rename` works when another track is selected and the Mixer is hidden. Logic 13 moves the selection only through the Mixer or a control surface, so `select` shows a hidden Mixer for the write and hides it again, and `rename` selects through it (#1939).
 - **Breaking:** `logic_tracks scan_library` reads Logic's patch files on disk only. Modes `ax` and `both` clicked through the Library, and Logic loads a patch on the selected track when its row is selected; afterwards they "restored" a patch by loading it.
-- The MIDI key-command and keyboard routes of these eleven commands are gone, and `setup_midi_key_commands` no longer checks eight of them.
+- The MIDI key-command and keyboard routes of these eleven commands are gone, and `setup_midi_key_commands` no longer checks eight of them, nor Cycle, which has no key-command route.
+- One request sends one write. Another channel is tried only when the first one sent nothing. A time-out, a press Logic answers as refused, or a value that did not land now ends the request with what was read; before, `close`, `save`, `play`, `record`, track creation and others could be sent a second time by another route.
+- Most operations have one route now. Track creation, deletion and undo use Logic's menus, `play`, `stop` and `record` the control bar, with MCU only when the control is not there; the MMC, AppleScript and key routes behind them are gone. A keyboard shortcut is left where Logic offers nothing else.
+- `goto_position`, `goto_bar` and `goto_marker` use Logic's Go To Position dialog first, which brings Logic to the front. Before, MMC locates were sent first.
+- `play`, `stop`, `record` and the control bar toggles press once and are judged by the state read afterwards, not by the answer to the press. When the state cannot be read before the press, nothing is sent. The check boxes of an open Customize Control Bar popover are no longer taken for the controls.
+- `set_zoom` writes the slider of the Tracks area. An open editor has a slider of the same name, and that one could be moved instead.
+- `goto_position` with a time (`HH:MM:SS:FF`) is no longer typed into the Go To Position dialog, where Logic read it as a bar and went to bar 1. It goes over MCU, or is refused.
+- `audit` and `cleanup_plan`, as tools and as resources, read the open project through the same reader as every other operation.
+- A press Logic answers as failed may have worked, so the state read afterwards decides (#1991): track creation reads the track list and no other channel creates a second track; `track.stack`, `save_as`, the region and track name editors, the Marker List, the Tempo List and the Chord Track read what the press was for. A Create Track Stack sheet that stays open after Create is cancelled and reported.
+- `record`, and `stop` after a recording, say in `recording_note` that the recording is kept: on an audio track a new region and an audio file even when nothing was played.
 
 ---
 

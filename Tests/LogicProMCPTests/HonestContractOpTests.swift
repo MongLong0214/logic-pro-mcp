@@ -360,13 +360,7 @@ func testSetCycleRangeTransportWithoutLocatorFieldsIsTerminal(
     let hint = obj["hint"] as? String ?? ""
     #expect(hint.contains("Track color") && hint.contains("no Undo entry"), "expected hint to mention Track color, got: \(hint)")
 
-    // The router uses isTerminalStateC to suppress fallback when the
-    // primary channel reports an error no other channel can improve on.
-    // `not_implemented` is in `terminalErrorCodes`, so this must be true.
-    #expect(
-        HonestContract.isTerminalStateC(result.message),
-        "set_color State C must be classified as terminal so router skips fallback"
-    )
+    #expect(!result.isNotSent)
 }
 
 /// #1686: the public refusal names what was measured on Logic 13.0 (7801): a swatch AXPress that

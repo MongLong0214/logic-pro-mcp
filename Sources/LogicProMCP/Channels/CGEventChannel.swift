@@ -365,15 +365,10 @@ actor CGEventChannel: Channel {
     /// `ChannelRouter.routingTable` and `MIDIKeyCommandsChannel.mappingTable`.
     static let keyMap: [String: Shortcut] = [
         // Transport
-        "transport.play":             .keypad(76),      // Play: keypad Enter
-        "transport.stop":             .keypad(82),      // Stop: keypad 0
-        "transport.record":           .key(15),         // Record: R
         "transport.pause":            .keypad(65),      // Pause: keypad Period
         "transport.resume":           .keypad(76),      // Play: keypad Enter, sent only when paused
         "transport.rewind":           .key(43),         // Rewind: Comma
         "transport.fast_forward":     .key(47),         // Forward: Period
-        "transport.toggle_cycle":     .key(8),          // Toggle Cycle Mode: C
-        "transport.toggle_metronome": .key(40),         // Toggle Metronome Click: K
         "transport.goto_position":    .key(44),         // Go to Position: Slash
 
         // Editing
@@ -416,13 +411,13 @@ actor CGEventChannel: Channel {
 
     func execute(operation: String, params: [String: String]) async -> ChannelResult {
         guard let pid = runtime.logicProPID() else {
-            return .error("Logic Pro is not running")
+            return .notSent("Logic Pro is not running")
         }
 
         if operation == "transport.goto_position" {
             let position = params["position"] ?? params["time"] ?? "1.1.1.1"
             guard let sequence = Self.gotoPositionSequence(for: position) else {
-                return .error("Unsupported position format for CGEvent fallback: \(position)")
+                return .notSent("Unsupported position format for CGEvent fallback: \(position)")
             }
             // #440 D: prepare BEFORE the sequence, not per keystroke. A sequence
             // that lost the keyboard halfway would leave the Go To Position
@@ -443,12 +438,12 @@ actor CGEventChannel: Channel {
             switch openGotoPositionDialog(opener: sequence[0], pid: pid) {
             case .openerNotPosted:
                 return Self.retainingFrontmostError(
-                    "Failed to post CGEvent sequence for \(operation)", from: observedPreparation)
+                    .error("Failed to post CGEvent sequence for \(operation)"), from: observedPreparation)
             case let .refused(reason, openerPosted, reading):
                 return Self.retainingFrontmostError(Self.gotoDialogRefusal(
                     position: position, preparation: preparation, reason: reason,
                     openerPosted: openerPosted, reading: reading
-                ).message, from: observedPreparation)
+                ), from: observedPreparation)
             case let .open(polls, reading):
                 dialogObservation = ["polls": polls, "read": reading]
             }
@@ -470,12 +465,12 @@ actor CGEventChannel: Channel {
                 ))
             } else {
                 return Self.retainingFrontmostError(
-                    "Failed to post CGEvent sequence for \(operation)", from: observedPreparation)
+                    .error("Failed to post CGEvent sequence for \(operation)"), from: observedPreparation)
             }
         }
 
         guard let shortcut = Self.keyMap[operation] else {
-            return .error("No keyboard shortcut mapped for: \(operation)")
+            return .notSent("No keyboard shortcut mapped for: \(operation)")
         }
 
         // #440 D: same gate as the sequence path. A mapped chord posted while
@@ -516,7 +511,7 @@ actor CGEventChannel: Channel {
             return Self.retainingFrontmostError(Self.inputSourceRefusal(
                 operation: operation, source: refusal.source, switchFailure: refusal.failure,
                 restore: refusal.restore
-            ).message, from: observedPreparation)
+            ), from: observedPreparation)
         case let .posted(wasSent, how):
             sent = wasSent
             posting = how
@@ -556,7 +551,7 @@ actor CGEventChannel: Channel {
                         + "be selected back: it reads \(restore.after?.id ?? "unreadable"), not "
                         + "\(switched.originalID). No further selection was attempted."
             }
-            return Self.retainingFrontmostError(message, from: observedPreparation)
+            return Self.retainingFrontmostError(.error(message), from: observedPreparation)
         }
     }
 
@@ -564,17 +559,17 @@ actor CGEventChannel: Channel {
     /// refusals retain their fields; a legacy posting error gains only diagnostics and its original
     /// message, not a State C, event count, write verdict or retry promise it never established.
     private static func retainingFrontmostError(
-        _ message: String, from preparation: FrontmostGate.ObservedPreparation
+        _ result: ChannelResult, from preparation: FrontmostGate.ObservedPreparation
     ) -> ChannelResult {
-        guard preparation.observation != nil else { return .error(message) }
-        var object = message.data(using: .utf8).flatMap {
+        guard preparation.observation != nil else { return result }
+        var object = result.message.data(using: .utf8).flatMap {
             (try? JSONSerialization.jsonObject(with: $0)) as? [String: Any]
-        } ?? ["message": message]
+        } ?? ["message": result.message]
         object["frontmost_preparation"] = preparation.preparation.rawValue
         object.merge(preparation.diagnosticExtras) { _, new in new }
         guard let data = try? JSONSerialization.data(withJSONObject: object, options: [.sortedKeys]),
-              let encoded = String(data: data, encoding: .utf8) else { return .error(message) }
-        return .error(encoded)
+              let encoded = String(data: data, encoding: .utf8) else { return result }
+        return result.with(message: encoded)
     }
 
     // MARK: - #1039 input-source switch
@@ -636,9 +631,10 @@ actor CGEventChannel: Channel {
     /// production runtime posts as Unicode (#1939: on AZERTY the U.S. digit keys type `à`, `&`...).
     /// The key code is the U.S. position, kept for runtimes that post keys only.
     static func keyStroke(for character: Character) -> Shortcut? {
-        guard "0123456789.:".contains(character),
-              let code = LayoutKeyResolver.usKeyCodes[character == ":" ? ";" : character] else { return nil }
-        return Shortcut(keyCode: code, flags: character == ":" ? .maskShift : [], text: character)
+        // No colon: a time typed into the dialog's bar field is read as a bar, 00:00:08:12 went to
+        // bar 1 (Logic 13.0, 2026-12-23).
+        guard "0123456789.".contains(character), let code = LayoutKeyResolver.usKeyCodes[character] else { return nil }
+        return Shortcut(keyCode: code, flags: [], text: character)
     }
 
     /// One event `performKeyEvent` posts.
@@ -784,7 +780,7 @@ actor CGEventChannel: Channel {
             hint = "The current keyboard layout types '\(character)' on no unmodified key, so the key "
                 + "command bound to '\(character)' cannot be posted without running another command "
                 + "(#1939). No event was posted."
-            return .error(HonestContract.encodeStateC(error: .notSupported, hint: hint, extras: extras))
+            return .notSent(HonestContract.encodeStateC(error: .notSupported, hint: hint, extras: extras))
         }
         if let source {
             let name = source.id ?? "unnamed"
@@ -820,7 +816,7 @@ actor CGEventChannel: Channel {
                 + "Logic as a letter is unknown (under 2-Set Korean, Q, N and X ran nothing). No event "
                 + "was posted. The bounded automatic input-source preparation terminated."
         }
-        return .error(HonestContract.encodeStateC(error: .notSupported, hint: hint, extras: extras))
+        return .notSent(HonestContract.encodeStateC(error: .notSupported, hint: hint, extras: extras))
     }
 
     /// State C for a refused posting-permission preflight. `write_attempted`
@@ -832,7 +828,7 @@ actor CGEventChannel: Channel {
     /// Logic is brought forward, so a refusal moves nothing.
     func postingAuthorizationRefusal(operation: String) -> ChannelResult? {
         guard !runtime.canPostEvents() else { return nil }
-        return .error(HonestContract.encodeStateC(
+        return .notSent(HonestContract.encodeStateC(
             error: .permissionDenied,
             hint: "This process is not authorized to post keyboard events ("
                 + (PermissionGuidance.usesAppProtectionOverride()
@@ -875,7 +871,7 @@ actor CGEventChannel: Channel {
             "human_dependent_transitions": 0,
         ]
         if let observation { extras["frontmost_observation"] = observation.diagnostic }
-        return .error(HonestContract.encodeStateC(
+        return .notSent(HonestContract.encodeStateC(
             error: .axWriteFailed,
             hint: "CGEvent keystrokes are delivered to the frontmost application; Logic Pro did not own the "
                 + "keyboard after the bounded automatic ownership attempt, so no event was posted. "
@@ -962,7 +958,7 @@ actor CGEventChannel: Channel {
                 + "dialog observation terminated without another key or cleanup action."
             : "The window list did not read before the Go To Position key, so a dialog could not have been "
                 + "told apart from what was already on screen. The operation terminated before posting anything."
-        return .error(HonestContract.encodeStateC(
+        let message = HonestContract.encodeStateC(
             error: .dialogNotFound,
             hint: hint,
             extras: [
@@ -984,7 +980,8 @@ actor CGEventChannel: Channel {
                 "human_intervention_requests": 0,
                 "human_dependent_transitions": 0,
             ]
-        ))
+        )
+        return openerPosted ? .error(message) : .notSent(message)
     }
 
     private func postShortcutSequence(_ sequence: [Shortcut], pid: pid_t) -> Bool {

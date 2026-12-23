@@ -814,7 +814,7 @@ extension OperationTraceTests {
                     router: ChannelRouter(),
                     cache: StateCache(),
                     dialogPresent: { true },
-                    cleanupAuditFileReader: operationTraceCoverageFileReader,
+                    projectFileReader: operationTraceCoverageFileReader,
                     exportOptions: fastOptions(identity: { nil })
                 )
             }
@@ -983,7 +983,7 @@ private func dispatchOperationTraceCoverageSpec(
                 )
             },
             sleep: { _ in },
-            cleanupAuditFileReader: operationTraceCoverageFileReader,
+            projectFileReader: operationTraceCoverageFileReader,
             exportOptions: fastOptions(identity: { nil })
         )
     case .logicMidi:

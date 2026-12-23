@@ -198,15 +198,15 @@ extension OperationTraceTests {
             postKeyEvent: { _, _, _ in probe.post() }, sleepMicros: { _ in },
             observeFrontmost: { probe.observe() }, currentInputSource: { probe.source() },
             asciiCapableLayoutID: { "com.apple.keylayout.ABC" },
-            selectInputSource: { probe.select($0, success: true) }, layoutLetter: { _, _ in "r" },
+            selectInputSource: { probe.select($0, success: true) }, layoutLetter: { _, _ in "y" },
             layoutIsEnabled: { _ in true })
-        let result = try await runPostGate(postGateCG(runtime), operation: "transport.record", probe: probe)
+        let result = try await runPostGate(postGateCG(runtime), operation: "view.toggle_library", probe: probe)
         #expect(!result.isSuccess)
         #expect(probe.counts.posts == 1)
         #expect(probe.counts.selections == (switched ? ["com.apple.keylayout.ABC", "fixture.original"] : []))
         let object = try #require(sharedJSONObject(result.message))
         let message = try #require(object["message"] as? String)
-        #expect(message.hasPrefix("Failed to post CGEvent for transport.record"))
+        #expect(message.hasPrefix("Failed to post CGEvent for view.toggle_library"))
         if switched { #expect(message.contains("reads fixture.original again")) }
         #expect(object["state"] == nil)
         #expect(object["events_posted"] == nil)
@@ -230,9 +230,9 @@ extension OperationTraceTests {
             observeFrontmost: { probe.observe() }, currentInputSource: { probe.source() },
             asciiCapableLayoutID: { mode == "no_layout" ? nil : "com.apple.keylayout.ABC" },
             selectInputSource: { probe.select($0, success: mode != "select_failed") },
-            layoutLetter: { _, _ in mode == "letter_unread" ? nil : (mode == "wrong_letter" ? "x" : "r") },
+            layoutLetter: { _, _ in mode == "letter_unread" ? nil : (mode == "wrong_letter" ? "x" : "y") },
             layoutIsEnabled: { _ in true })
-        let result = try await runPostGate(postGateCG(runtime), operation: "transport.record", probe: probe)
+        let result = try await runPostGate(postGateCG(runtime), operation: "view.toggle_library", probe: probe)
         #expect(!result.isSuccess)
         #expect(probe.counts.posts == 0)
         let expectedSelections = ["switch_unread", "switch_wrong"].contains(mode)

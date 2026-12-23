@@ -366,7 +366,7 @@ actor OSCChannel: Channel {
                          "fallback_unsafe": true,
                          "write_attempted": inner?["write_attempted"] as? Bool ?? !readOnly]) { _, new in new }))
         }
-        return .error(Self.merging(["navigation_restored": true, "editor_window_restored": true], into: result.message))
+        return result.with(message: Self.merging(["navigation_restored": true, "editor_window_restored": true], into: result.message))
     }
 
     // MARK: - Setup
@@ -672,7 +672,7 @@ actor OSCChannel: Channel {
         var extras: [String: Any] = ["operation": operation, "channel": ChannelID.osc.rawValue, "write_attempted": false,
                                      "osc_locate_step": failure.step]
         extras.merge(failure.observed) { _, new in new }
-        return .error(HonestContract.encodeStateC(error: .surfaceNotApplicable,
+        return .notSent(HonestContract.encodeStateC(error: .surfaceNotApplicable,
                                                   hint: "\(failure.step): \(failure.hint)", extras: extras))
     }
 
@@ -818,7 +818,7 @@ actor OSCChannel: Channel {
     }
 
     private func readRefusal(_ operation: String, status: String, detail: String) -> ChannelResult {
-        .error(HonestContract.encodeStateC(
+        .notSent(HonestContract.encodeStateC(
             error: .surfaceNotApplicable, hint: detail,
             extras: ["operation": operation, "channel": ChannelID.osc.rawValue, "write_attempted": false,
                      "osc_read_status": status]))
@@ -1310,7 +1310,7 @@ actor OSCChannel: Channel {
         }
         guard (now < 0.5) == desired else {
             if (now < 0.5) == (active < 0.5) {
-                // Logic reports the state it had before: nothing changed, Accessibility may try.
+                // Logic reports the state it had before.
                 return mismatch(operation, identity: identity, detail: "slot \(slot) stayed \(now)", restored: true)
             }
             return unconfirmed(operation, identity: identity, detail: "slot \(slot) reported \(now)")
@@ -1860,14 +1860,13 @@ actor OSCChannel: Channel {
     }
 
     func refuse(_ operation: String, _ detail: String) -> ChannelResult {
-        .error(HonestContract.encodeStateC(
+        .notSent(HonestContract.encodeStateC(
             error: .surfaceNotApplicable, hint: detail,
             extras: ["operation": operation, "channel": ChannelID.osc.rawValue, "write_attempted": false]
         ))
     }
 
-    /// The write was proved not to have changed anything it was not undone from: Accessibility
-    /// may run next.
+    /// The write went out and Logic's own reading is not the requested value.
     func mismatch(_ operation: String, identity: [String: Any], detail: String, restored: Bool,
                           extras: [String: Any] = [:]) -> ChannelResult {
         var fields = extras

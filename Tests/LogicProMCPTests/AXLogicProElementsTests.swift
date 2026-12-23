@@ -88,8 +88,6 @@ import Testing
 
     let runtime = builder.makeLogicRuntime(appElement: app)
 
-    #expect(AXLogicProElements.findTransportButton(named: "Play", runtime: runtime) == playButton)
-    #expect(AXLogicProElements.findTransportButton(named: "Record", runtime: runtime) == recordButton)
     #expect(AXLogicProElements.findTrackHeader(at: 0, runtime: runtime) == trackHeader)
     #expect(AXLogicProElements.allTrackHeaders(runtime: runtime) == [trackHeader])
     #expect(AXLogicProElements.findTrackMuteButton(trackIndex: 0, runtime: runtime) == muteButton)
@@ -260,7 +258,6 @@ import Testing
     #expect(AXLogicProElements.getArrangementArea(runtime: runtime) == arrangementScroll)
     #expect(AXLogicProElements.findTrackHeader(at: -1, runtime: runtime) == nil)
     #expect(AXLogicProElements.findTrackHeader(at: 1, runtime: runtime) == nil)
-    #expect(AXLogicProElements.findTransportButton(named: "Stop", runtime: runtime) == nil)
 }
 
 @Test func testAXLogicProElementsFallsBackToLegacyMainWindowWhenOnlyDialogsAreEnumerable() {

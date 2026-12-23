@@ -633,8 +633,7 @@ struct Issue1020MCUStripButtonSetTests {
         // The shape ChannelRouter walks past (ChannelRouter.swift, the `.error` arm after the
         // fallback-unsafe and terminal checks): a typed State C whose code is not terminal.
         #expect(HonestContract.stateCErrorCode(result.message) == "track_state_unreadable")
-        #expect(!HonestContract.isTerminalStateC(result.message))
-        #expect(!HonestContract.isFallbackUnsafeStateC(result.message))
+        #expect(result.isNotSent)
         #expect(await rig.sleeper.requested.isEmpty)
     }
 
@@ -653,9 +652,9 @@ struct Issue1020MCUStripButtonSetTests {
         #expect(health.ready, "the router must execute MCU, not skip it: \(health.detail)")
 
         let router = ChannelRouter()
-        let cgEvent = MockChannel(id: .cgEvent, successEnvelope: HonestContract.encodeStateA(extras: ["track": 2]))
+        let ax = MockChannel(id: .accessibility, successEnvelope: HonestContract.encodeStateA(extras: ["track": 2]))
         await router.register(channel)
-        await router.register(cgEvent)
+        await router.register(ax)
 
         let result = await router.route(operation: "track.set_mute", params: ["index": "2", "enabled": "true"])
 
@@ -665,7 +664,7 @@ struct Issue1020MCUStripButtonSetTests {
         #expect(obj["state"] as? String == "A")
         #expect(obj["fallback_from_channel"] as? String == ChannelID.mcu.rawValue)
         #expect(obj["fallback_from_error"] as? String == "track_state_unreadable")
-        let executed = await cgEvent.executedOps
+        let executed = await ax.executedOps
         #expect(executed.count == 1)
         #expect(executed.first?.0 == "track.set_mute")
         #expect(executed.first?.1 == ["index": "2", "enabled": "true"])
@@ -776,16 +775,15 @@ struct Issue1020MCUStripButtonSetTests {
         #expect(obj["channel"] as? String == "MCU")
         let hint = try #require(obj["hint"] as? String)
         #expect(hint.contains("not pressed"))
-        #expect(!HonestContract.isTerminalStateC(result.message))
-        #expect(!HonestContract.isFallbackUnsafeStateC(result.message))
+        #expect(result.isNotSent)
 
         // The same cadence through the real router: the refusal is walked past to the next channel.
         let routed = await makeBankedSetRig(states: states, absorbedBankPresses: [2])
         await routed.channel.handleFeedback(.noteOn(channel: 0, note: 0x5E, velocity: 0x7F))
         let router = ChannelRouter()
-        let cgEvent = MockChannel(id: .cgEvent, successEnvelope: HonestContract.encodeStateA(extras: ["track": 16]))
+        let ax = MockChannel(id: .accessibility, successEnvelope: HonestContract.encodeStateA(extras: ["track": 16]))
         await router.register(routed.channel)
-        await router.register(cgEvent)
+        await router.register(ax)
 
         let routedResult = await router.route(operation: "track.set_arm", params: ["index": "16", "enabled": "false"])
 
@@ -794,7 +792,7 @@ struct Issue1020MCUStripButtonSetTests {
         let routedObj = try setEnvelope(routedResult)
         #expect(routedObj["fallback_from_channel"] as? String == ChannelID.mcu.rawValue)
         #expect(routedObj["fallback_from_error"] as? String == "bank_walk_unverified")
-        #expect(await cgEvent.executedOps.count == 1)
+        #expect(await ax.executedOps.count == 1)
     }
 
     /// Two banks, every step moving: one strip press, on strip 0 of bank 2, State A, and the walk
@@ -850,15 +848,15 @@ struct Issue1020MCUStripButtonSetTests {
         #expect(obj["banks_requested"] as? Int == 2)
         let windows = try #require(obj["step_windows"] as? [String])
         #expect(windows.isEmpty)
-        #expect(!HonestContract.isTerminalStateC(result.message))
+        #expect(result.isNotSent)
         #expect(await rig.sleeper.requested.isEmpty)
 
         let routed = await makeBankedSetRig(states: states, seedUpperRow: false)
         await routed.channel.handleFeedback(.noteOn(channel: 0, note: 0x5E, velocity: 0x7F))
         let router = ChannelRouter()
-        let cgEvent = MockChannel(id: .cgEvent, successEnvelope: HonestContract.encodeStateA(extras: ["track": 16]))
+        let ax = MockChannel(id: .accessibility, successEnvelope: HonestContract.encodeStateA(extras: ["track": 16]))
         await router.register(routed.channel)
-        await router.register(cgEvent)
+        await router.register(ax)
 
         let routedResult = await router.route(operation: "track.set_arm", params: ["index": "16", "enabled": "false"])
 
@@ -866,7 +864,7 @@ struct Issue1020MCUStripButtonSetTests {
         let routedObj = try setEnvelope(routedResult)
         #expect(routedObj["state"] as? String == "A")
         #expect(routedObj["fallback_from_error"] as? String == "bank_walk_unverified")
-        #expect(await cgEvent.executedOps.count == 1)
+        #expect(await ax.executedOps.count == 1)
     }
 
     /// The strip write happened and was confirmed; the one restore press was absorbed. The
@@ -935,7 +933,7 @@ struct Issue1020MCUStripButtonSetTests {
         #expect(!unaligned)
         let hint = try #require(obj["hint"] as? String)
         #expect(hint.contains("fewer than eight strips"))
-        #expect(!HonestContract.isTerminalStateC(result.message))
+        #expect(result.isNotSent)
 
         // Home and aligned again: a bank-0 write needs no walk and lands on its own track.
         let bank0 = await rig.channel.execute(operation: "track.set_arm", params: ["index": "3", "enabled": "true"])
@@ -994,7 +992,7 @@ struct Issue1020MCUStripButtonSetTests {
             #expect(!attempted)
             let unaligned = try #require(obj["bank_window_unaligned"] as? Bool)
             #expect(unaligned)
-            #expect(!HonestContract.isTerminalStateC(arm.message))
+            #expect(arm.isNotSent)
         }
         #expect(await rig.surface.sentBytes.count == sentAfterBank, "nothing is sent on an unaligned window")
         #expect(await rig.surface.buttonPresses.isEmpty)
@@ -1065,7 +1063,7 @@ struct Issue1020MCUStripButtonSetTests {
         #expect(short)
         let restored = try #require(obj["bank_restored"] as? Bool)
         #expect(restored)
-        #expect(!HonestContract.isTerminalStateC(result.message))
+        #expect(result.isNotSent)
     }
 
     /// `mixer.bank` right on the Korean rows: the step reads as a slide, the probe proves it full,
@@ -1122,7 +1120,7 @@ struct Issue1020MCUStripButtonSetTests {
         #expect(unresolved)
         let restored = try #require(obj["bank_restored"] as? Bool)
         #expect(restored)
-        #expect(!HonestContract.isTerminalStateC(result.message))
+        #expect(result.isNotSent)
     }
 
     /// `track.select` is not a toggle: one press, confirmed State A by the AX selected-track read

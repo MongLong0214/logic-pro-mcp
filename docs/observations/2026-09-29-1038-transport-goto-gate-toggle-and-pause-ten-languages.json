@@ -29,7 +29,7 @@
   "Sources/LogicProMCP/Channels/CGEventChannel.swift:openGotoPositionDialog",
   "Sources/LogicProMCP/Channels/CGEventChannel.swift:gotoDialogRefusal",
   "Sources/LogicProMCP/Accessibility/AXLocalePolicy.swift:goToPositionDialogTitle",
-  "Sources/LogicProMCP/Channels/AccessibilityChannel+Transport.swift:setControlBarCheckboxValue",
+  "Sources/LogicProMCP/Channels/AccessibilityChannel+Transport.swift:defaultToggleTransportButton",
   "Sources/LogicProMCP/Accessibility/AXLocalePolicy.swift:transportCycleControl",
   "Sources/LogicProMCP/Accessibility/AXLocalePolicy.swift:transportPlayControl",
   "Sources/LogicProMCP/State/StateModels.swift:TransportState"

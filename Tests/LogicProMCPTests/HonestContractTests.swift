@@ -96,10 +96,6 @@ import Testing
     #expect(obj["hint"] as? String == "write executed but could not be verified")
 }
 
-@Test func testReadbackUnavailableInTerminalErrorCodes() {
-    #expect(HonestContract.terminalErrorCodes.contains("readback_unavailable"))
-}
-
 @Test func testStateCErrorCodeExtraction() {
     let terminal = HonestContract.encodeStateC(error: .elementNotFound)
     let nonTerminal = HonestContract.encodeStateC(error: .axWriteFailed)

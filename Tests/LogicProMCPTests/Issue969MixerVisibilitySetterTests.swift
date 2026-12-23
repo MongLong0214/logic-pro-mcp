@@ -916,7 +916,7 @@ struct Issue969MixerVisibilitySetterTests {
             await channel.execute(operation: "view.set_mixer_visibility", params: ["visible": "true"])
         }
         let message: String
-        switch result { case .success(let value), .error(let value): message = value }
+        switch result { case .success(let value), .error(let value), .notSent(let value): message = value }
         let body = try #require(sharedJSONObject(message))
         #expect(body["state"] as? String == "B")
         #expect(body["reason"] as? String == "readback_unavailable")

@@ -492,7 +492,7 @@ struct Issue1906OSCRaceTests {
         await fake.setDelays(delays)
         let result = await channel.execute(operation: "plugin.set_bypass_verified", params: ["slot": "0", "bypassed": "true"])
         #expect(!result.isSuccess)
-        #expect(HonestContract.isTerminalStateC(result.message) || HonestContract.isFallbackUnsafeStateC(result.message),
+        #expect(!result.isNotSent,
                 "\(result.message)")
     }
 

@@ -8,28 +8,15 @@ extension ChannelRouter {
     /// V2 routing table: MCU primary for mixer/transport/track state, MIDIKeyCommands for editing.
     /// PRD §4.3 + §4.3.1 contract changes.
     static let v2RoutingTable: [String: [ChannelID]] = [
-        // Transport — #1906 phase 1: channels that need neither a click nor Logic frontmost go
-        // first (AppleScript, MCU), AX control-bar click after them. Every play / stop / record
-        // is still confirmed by TransportDispatcher's live transport readback, so a send-only
-        // State B from any rung is never reported as done. On Creator Studio 12.3 MMC can return
-        // a successful send-only State B while playback remains stopped; once a send-only
-        // channel crosses the write boundary it cannot safely fall through, so the
-        // AppleScript path goes before MMC.
-        "transport.play":             [.appleScript, .mcu, .accessibility, .coreMIDI, .cgEvent],
-        // Stop differs from Play/Record: in live 12.2 sessions the AX Play
-        // checkbox can refuse to clear while playback is active, and MMC /
-        // AppleScript "stop" can still leave transport running. The
-        // spacebar-equivalent CGEvent path proved to be the first reliable
-        // non-AX fallback, so prefer it before MIDI/AppleScript fallbacks and
-        // let the dispatcher's live readback gate decide success. #1029: the
-        // keystroke is now Apple's Stop (keypad 0), because Space is Play or
-        // Stop and starts playback when transport is stopped; the keypad key
-        // has not been driven live yet, so the proof above is Space's.
-        // #1906 phase 1: the MCU Stop button goes first. It stops a wind with no focus
-        // (#1692, live 2026-12-08) and needs no keyboard focus, which the CGEvent rung does;
-        // the dispatcher's two-still-reads stop readback still decides success.
-        "transport.stop":             [.mcu, .cgEvent, .accessibility, .coreMIDI, .appleScript],
-        "transport.record":           [.mcu, .appleScript, .accessibility, .coreMIDI, .cgEvent],
+        // A row has a second channel only where the first one can answer `notSent`: its control is
+        // not there, or its target could not be proved. An answer after something was sent ends the
+        // request (`ChannelResult`).
+        //
+        // Transport: the control bar's own controls. They take a press with another app in front
+        // (measured on Logic 13.0, 2026-12-22). MCU carries a control bar without the control.
+        "transport.play":             [.accessibility, .mcu],
+        "transport.stop":             [.accessibility, .mcu],
+        "transport.record":           [.accessibility, .mcu],
         // #1029: CGEvent alone. Apple's Pause key (keypad Period) freezes the
         // playhead and leaves Play on; driven live in ko on 2026-09-27, it
         // paused at 120 and 60 BPM. No other rung pauses. The Accessibility
@@ -62,10 +49,11 @@ extension ChannelRouter {
         "transport.stop_wind":               [.mcu],
         // #1906 phase 1: MCU first. The dispatcher reads cycle / metronome before the press and
         // again after it, and an MCU press is State A only when the reading flipped (#1516).
-        "transport.toggle_cycle":     [.mcu, .accessibility, .midiKeyCommands, .cgEvent],
+        "transport.toggle_cycle":     [.mcu, .accessibility],
         // #1516: MCU Click toggled `Metronome Click` with TextEdit frontmost (ko, Logic 13, 2026-12-12);
-        // CGEvent postToPid did not. MCU goes before CGEvent so the fallback does not take focus.
-        "transport.toggle_metronome": [.mcu, .accessibility, .midiKeyCommands, .cgEvent],
+        // CGEvent postToPid did not. No CGEvent route: a key cannot tell which
+        // way a toggle goes. The learned MIDI key command is last.
+        "transport.toggle_metronome": [.mcu, .accessibility, .midiKeyCommands],
         // AX only — MIDIKeyCommands / CGEvent can't convey the tempo value
         // (MCU set_tempo CC fires blindly, no shortcut actually sets value).
         // Router fallback just obscures the real AX error message.
@@ -75,29 +63,29 @@ extension ChannelRouter {
         // read. transport.get_state cannot say so, because its tempo keeps the model's 120 default.
         // Pause and play size their stillness gap from this.
         "transport.get_tempo":        [.accessibility],
-        // #1906 WP1: MCU first. It sends MMC locates on the CoreMIDI output and reads the landing on
-        // the MCU time display (Beats mode for bar.beat.div.tick, SMPTE mode for HH:MM:SS:FF), State A
-        // only on an exact display match. Cold / other-mode display, a moving playhead, Logic not
-        // following MMC, or no exact landing is a non-terminal refusal, so the AX Go To Position
-        // path runs as before. navigate.goto_bar and goto_marker reach Logic through this row.
-        "transport.goto_position":    [.mcu, .accessibility, .coreMIDI, .cgEvent],
+        // Logic's own Go To Position dialog first. The MCU route searches with MMC locates, which
+        // Apple does not list among the MMC commands Logic obeys: where Logic ignores them, or no
+        // locate time lands exactly, it has already sent something and must end the request. It
+        // carries what the dialog route does not (SMPTE positions). navigate.goto_bar and
+        // goto_marker reach Logic through this row.
+        "transport.goto_position":    [.accessibility, .mcu, .cgEvent],
         "transport.set_cycle_range":  [.accessibility],
-        "transport.toggle_count_in":  [.accessibility, .midiKeyCommands, .cgEvent],
+        "transport.toggle_count_in":  [.accessibility],
         "transport.toggle_autopunch": [.accessibility],
-        "transport.capture_recording":[.midiKeyCommands, .cgEvent],
+        "transport.capture_recording":[.midiKeyCommands],
 
         // Track state reading
         "track.get_tracks":           [.accessibility],
         "track.get_selected":         [.accessibility],
 
-        // Track mutation — MCU for mute/solo/arm/select, KeyCmd for creation
+        // Track mutation — MCU for mute/solo/arm/select, the Track menu for creation
         // #1906 phase 1: MCU Select first; the MCU handler reads the selected track before and
         // after the press and refuses, sending nothing, when it cannot, so AX takes over.
         "track.select":               [.mcu, .accessibility],
-        "track.create_audio":         [.accessibility, .midiKeyCommands, .cgEvent],
-        "track.create_instrument":    [.accessibility, .midiKeyCommands, .cgEvent],
-        "track.create_drummer":       [.accessibility, .midiKeyCommands, .cgEvent],
-        "track.create_external_midi": [.accessibility, .midiKeyCommands, .cgEvent],
+        "track.create_audio":         [.accessibility, .cgEvent],
+        "track.create_instrument":    [.accessibility, .cgEvent],
+        "track.create_drummer":       [.accessibility],
+        "track.create_external_midi": [.accessibility],
         // One route: a second one would act on whatever the first left selected.
         "track.delete":               [.accessibility],
         "track.rename":               [.accessibility],
@@ -110,17 +98,17 @@ extension ChannelRouter {
         // #1906 phase 1: MCU first, AX after it. The MCU Mute / Solo / Rec buttons TOGGLE on a
         // press, so the MCU handler reads the same track-header state the AX rung reads,
         // presses only when it differs, confirms by reading again, and with no reading (or an
-        // unproven strip binding) sends nothing and refuses non-terminally so the router walks
+        // unproven strip binding) sends nothing (`notSent`) and the router walks
         // on to AX (#1020, #862).
-        "track.set_mute":             [.mcu, .accessibility, .cgEvent],
-        "track.set_solo":             [.mcu, .accessibility, .cgEvent],
-        "track.set_arm":              [.mcu, .accessibility, .cgEvent],
+        "track.set_mute":             [.mcu, .accessibility],
+        "track.set_solo":             [.mcu, .accessibility],
+        "track.set_arm":              [.mcu, .accessibility],
         // #1693: header checkbox via AX press, read back by a fresh header lookup. No MCU or key route.
         "track.set_input_monitoring": [.accessibility],
         "track.duplicate":            [.accessibility],
         "track.set_color":            [.accessibility],
         "track.set_automation":       [.mcu],  // §4.3.1 new command
-        "track.create_stack":         [.midiKeyCommands, .cgEvent],
+        "track.create_stack":         [.midiKeyCommands],
         "track.set_instrument":       [.accessibility],  // Browser row through its element, no click
         "library.list":               [.accessibility],
         "library.scan_all":           [.accessibility],
@@ -134,7 +122,7 @@ extension ChannelRouter {
         // table was promising a fallback that did not exist. A row states that an operation is real
         // and declares which surfaces may carry it; for these it declared a channel order for a
         // refusal. They come back when there is something behind them.
-        "mixer.get_state":            [.mcu, .accessibility],
+        "mixer.get_state":            [.accessibility],
         "mixer.set_volume":           [.accessibility],
         "mixer.set_pan":              [.accessibility],
         // #291 R2: the output popup and the slot it is read back from are AX only.
@@ -154,7 +142,7 @@ extension ChannelRouter {
         // who found one would have reached an exhausted chain. That is a stronger case than the two
         // system entries retired earlier, which at least had a channel that would have answered.
         "mixer.set_send":             [.mcu],
-        "mixer.get_channel_strip":    [.mcu, .accessibility],
+        "mixer.get_channel_strip":    [.accessibility],
         "mixer.set_master_volume":    [.accessibility],
         // #862: a bank move is an MCU verb and its only readback is the MCU LCD upper row, so
         // no other surface can carry it or prove it.
@@ -165,15 +153,13 @@ extension ChannelRouter {
         // Verified plugin surface (logic_plugins.*) — T3 / R16. AX-only, NO
         // fallback: a verified op that fell back to Scripter/MCU would fabricate
         // a false verified result and bury the real AX error (same rationale as
-        // transport.set_tempo). Every verified-path State C is terminal
-        // (HonestContract.terminalErrorCodes), so the router never continues
-        // past them.
+        // transport.set_tempo).
         //
         // #1906 Phase 2: the three writes below try the OSC surface first. It is a verifying
         // channel, not a send-only one: it sends nothing unless Logic's own reports prove the
         // track, insert and parameter, and it answers State A only from the value Logic echoes
-        // after the write. Whatever it cannot prove is `surface_not_applicable` (non-terminal,
-        // nothing sent) and the operation goes on to Accessibility, as it always did.
+        // after the write. Whatever it cannot prove is `surface_not_applicable` (nothing
+        // sent) and the operation goes on to Accessibility, as it always did.
         "plugin.get_inventory":       [.osc, .accessibility],
         "plugin.get_host_parameter_manifest": [.accessibility],
         // #1906 Phase 2 (WP2): reads and the read-only change plan go to OSC first too; OSC
@@ -244,7 +230,7 @@ extension ChannelRouter {
         // via the router) still resolve to the keycmd path; from the
         // primary `logic_navigate` tool surface this entry is now dead
         // weight by design.
-        "nav.goto_marker":            [.midiKeyCommands, .cgEvent],
+        "nav.goto_marker":            [.midiKeyCommands],
         "nav.open_marker_list":       [.accessibility],
         "nav.release_marker_list":    [.accessibility],
         "nav.create_marker":          [.accessibility],
@@ -256,13 +242,9 @@ extension ChannelRouter {
         "nav.rename_marker":          [.accessibility],
         "nav.get_markers":            [.accessibility],
         "nav.capture_markers":        [.accessibility],
-        "nav.zoom_to_fit":            [.midiKeyCommands, .cgEvent],
-        // #109: AX-first — the arrange Horizontal-Zoom AXSlider honours AXValue
-        // writes (unlike faders/playhead), so set_zoom now lands a verified
-        // zoom level instead of an unmappable, unverifiable key command. Keeps
-        // the key-command + CGEvent fallbacks for when the slider isn't found.
-        "nav.set_zoom_level":         [.accessibility, .midiKeyCommands, .cgEvent],
-        "nav.set_vertical_zoom_level": [.accessibility],
+        "nav.zoom_to_fit":            [.cgEvent],
+        // Accessibility alone: the slider of the Tracks area. No key says a level or an area.
+        "nav.set_zoom_level":         [.accessibility],
 
         // Editing — Logic's Edit menu items, pressed once and judged by the regions read afterwards. One
         // route: a second one would act on whatever the first one left selected.
@@ -278,9 +260,9 @@ extension ChannelRouter {
         // record_sequence's target form only; no tool command reaches it.
         "edit.move_to_focused_track": [.accessibility],
         "edit.quantize":              [.accessibility],
-        "edit.bounce_in_place":       [.midiKeyCommands, .cgEvent],
-        "edit.normalize":             [.midiKeyCommands, .cgEvent],
-        "edit.toggle_step_input":     [.accessibility, .midiKeyCommands, .cgEvent],
+        "edit.bounce_in_place":       [.cgEvent],
+        "edit.normalize":             [.midiKeyCommands],
+        "edit.toggle_step_input":     [.accessibility],
         // #1692: Edit > Repeat > Once through Accessibility, scope named and region count read back.
         // No key-command rung: it would repeat whatever is selected, whatever scope was asked for.
         "edit.duplicate":             [.accessibility],
@@ -307,18 +289,18 @@ extension ChannelRouter {
         "project.launch":             [.appleScript],
         "project.quit":               [.accessibility],
 
-        // Views — MIDIKeyCommands primary
+        // Views
         // An explicit final state is AX-only: a blind key fallback cannot express it.
         "view.set_mixer_visibility":  [.accessibility],
-        "view.toggle_mixer":          [.midiKeyCommands, .cgEvent],
-        "view.toggle_piano_roll":     [.midiKeyCommands, .cgEvent],
-        "view.toggle_score_editor":   [.midiKeyCommands, .cgEvent],
-        "view.toggle_step_editor":    [.midiKeyCommands, .cgEvent],
-        "view.toggle_library":        [.midiKeyCommands, .cgEvent],
-        "view.toggle_inspector":      [.midiKeyCommands, .cgEvent],
-        "view.toggle_smart_controls": [.midiKeyCommands, .cgEvent],
-        "view.toggle_automation":     [.midiKeyCommands, .cgEvent],
-        "view.toggle_plugin_windows": [.midiKeyCommands, .cgEvent],
+        "view.toggle_mixer":          [.cgEvent],
+        "view.toggle_piano_roll":     [.cgEvent],
+        "view.toggle_score_editor":   [.cgEvent],
+        "view.toggle_step_editor":    [.midiKeyCommands],
+        "view.toggle_library":        [.cgEvent],
+        "view.toggle_inspector":      [.midiKeyCommands],
+        "view.toggle_smart_controls": [.midiKeyCommands],
+        "view.toggle_automation":     [.midiKeyCommands],
+        "view.toggle_plugin_windows": [.midiKeyCommands],
 
         // Regions
         //
@@ -347,14 +329,14 @@ extension ChannelRouter {
         "plugin.scan_presets":        [.accessibility],  // F2 — AX-only ladder (AXShowMenu→AXPress); ADR-001 removed the CGEvent popup last-resort
 
         // Automation
-        "automation.set_mode":        [.mcu, .midiKeyCommands, .cgEvent],
-        "automation.toggle_view":     [.midiKeyCommands, .cgEvent],
+        "automation.set_mode":        [.midiKeyCommands],
+        "automation.toggle_view":     [.cgEvent],
 
         // Note manipulation
-        "note.up_semitone":           [.midiKeyCommands, .cgEvent],
-        "note.down_semitone":         [.midiKeyCommands, .cgEvent],
-        "note.up_octave":             [.midiKeyCommands, .cgEvent],
-        "note.down_octave":           [.midiKeyCommands, .cgEvent],
+        "note.up_semitone":           [.midiKeyCommands],
+        "note.down_semitone":         [.midiKeyCommands],
+        "note.up_octave":             [.midiKeyCommands],
+        "note.down_octave":           [.midiKeyCommands],
 
         // System — no channel needed. An empty chain is not a defect here: these are answered by
         // the dispatcher itself, and the entry exists so the router knows the operation is real.

@@ -950,7 +950,7 @@ struct ADR002ATargetKindTests {
                 descriptor: descriptor,
                 fingerprint: descriptor.fingerprint
             )
-            let (duplicateRouter, _) = await router(ids: [.accessibility, .midiKeyCommands, .cgEvent])
+            let (duplicateRouter, _) = await router(ids: [.accessibility, .cgEvent])
             let result = await TrackDispatcher.handle(
                 command: "duplicate",
                 params: ["index": .int(2), "expected_name": .string("Bass")],

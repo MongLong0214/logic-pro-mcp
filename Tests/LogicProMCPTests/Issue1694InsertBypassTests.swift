@@ -46,7 +46,7 @@ private func flag(_ body: [String: Any], _ key: String) -> String {
             params: ["slot": String(slot), "bypassed": bypassed ? "true" : "false"],
             read: { strip.read($0) }, press: { strip.press($0) }, transportStopped: { true })
         let text: String
-        switch result { case .success(let body), .error(let body): text = body }
+        switch result { case .success(let body), .error(let body), .notSent(let body): text = body }
         return (try? JSONSerialization.jsonObject(with: Data(text.utf8)) as? [String: Any]) ?? [:]
     }
 
@@ -220,7 +220,7 @@ extension Issue1694InsertBypassTests {
             params: ["slot": "2", "bypassed": "true"],
             read: read ?? { strip.read($0) }, press: press ?? { strip.press($0) }, transportStopped: stopped ?? { true })
         let text: String
-        switch result { case .success(let body), .error(let body): text = body }
+        switch result { case .success(let body), .error(let body), .notSent(let body): text = body }
         return (try? JSONSerialization.jsonObject(with: Data(text.utf8)) as? [String: Any]) ?? [:]
     }
 

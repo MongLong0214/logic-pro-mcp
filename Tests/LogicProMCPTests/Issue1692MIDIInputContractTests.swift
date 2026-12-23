@@ -713,27 +713,27 @@ private actor HealthyMCUFront: Channel {
         #expect(await router.windState.isActive())
     }
 
-    /// A refused MCU press on play is a confirmed no-send, so the next rung (CoreMIDI) still runs.
-    @Test func aRefusedPlayPressFallsThroughToTheNextRung() async throws {
-        let play = MCUProtocol.transportButton(.play)
-        let router = try await router(refusing: MCUProtocol.encodeButton(play, strip: 0, on: true))
-        let coreMIDI = MockChannel(id: .coreMIDI)
-        await router.register(coreMIDI)
-        let result = await router.route(operation: "transport.play")
+    /// A refused MCU press is a confirmed no-send, so the next channel still runs.
+    @Test func aRefusedPressGoesOnToTheNextChannel() async throws {
+        let cycle = MCUProtocol.transportButton(.cycle)
+        let router = try await router(refusing: MCUProtocol.encodeButton(cycle, strip: 0, on: true))
+        let ax = MockChannel(id: .accessibility)
+        await router.register(ax)
+        let result = await router.route(operation: "transport.toggle_cycle", params: ["state_known": "true"])
         #expect(result.isSuccess)
-        #expect(await coreMIDI.executedOps.map(\.0) == ["transport.play"])
+        #expect(await ax.executedOps.map(\.0) == ["transport.toggle_cycle"])
     }
 
-    /// A refused release after a sent press may have acted: no second rung presses again.
-    @Test func aRefusedPlayReleaseDoesNotFallThrough() async throws {
-        let play = MCUProtocol.transportButton(.play)
-        let router = try await router(refusing: MCUProtocol.encodeButton(play, strip: 0, on: false))
-        let coreMIDI = MockChannel(id: .coreMIDI)
-        await router.register(coreMIDI)
-        let result = await router.route(operation: "transport.play")
+    /// A refused release after a sent press may have acted: no second channel presses again.
+    @Test func aRefusedReleaseDoesNotGoOn() async throws {
+        let cycle = MCUProtocol.transportButton(.cycle)
+        let router = try await router(refusing: MCUProtocol.encodeButton(cycle, strip: 0, on: false))
+        let ax = MockChannel(id: .accessibility)
+        await router.register(ax)
+        let result = await router.route(operation: "transport.toggle_cycle", params: ["state_known": "true"])
         #expect(!result.isSuccess)
         #expect(result.message.contains("mcu_press_sent"))
-        #expect(await coreMIDI.executedOps.isEmpty)
+        #expect(await ax.executedOps.isEmpty)
     }
 
     /// The wind belongs to the router that started it: a fresh router's Stop is the ordinary one.
@@ -749,9 +749,8 @@ private actor HealthyMCUFront: Channel {
         await fresh.register(mcu); await fresh.register(cgEvent)
         #expect(!(await fresh.windState.isActive()))
         _ = await TransportDispatcher.handle(command: "stop", params: [:], router: fresh, cache: StateCache(), sleep: { _ in })
-        #expect(!(await mcu.executedOps.map(\.0).contains("transport.stop_wind")))
-        // #1906: the ordinary stop takes the MCU rung first, so it is MCU that carries it.
-        #expect(await mcu.executedOps.map(\.0).contains("transport.stop"))
+        // The ordinary stop needs a reading of the transport, and there is none here.
+        #expect(await mcu.executedOps.isEmpty)
         #expect(await cgEvent.executedOps.isEmpty)
     }
 }

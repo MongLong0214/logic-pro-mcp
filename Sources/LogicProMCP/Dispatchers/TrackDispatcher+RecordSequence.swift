@@ -153,9 +153,9 @@ extension TrackDispatcher {
         }
         let requestedTempo: Double?
         if params["tempo"] != nil {
-            guard let parsed = doubleParamOrNil(params, "tempo"), (5.0...999.0).contains(parsed) else {
+            guard let parsed = doubleParamOrNil(params, "tempo"), TransportDispatcher.supportedTempoRange.contains(parsed) else {
                 return toolInvalidParamsResult(
-                    "record_sequence 'tempo' must be numeric in 5..999"
+                    "record_sequence 'tempo' must be numeric in 5..990"
                 )
             }
             requestedTempo = parsed

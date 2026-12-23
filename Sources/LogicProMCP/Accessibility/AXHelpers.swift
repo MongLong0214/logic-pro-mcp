@@ -1309,11 +1309,12 @@ enum AXHelpers {
         outsideContentTables: Bool = false,
         runtime: Runtime = .production,
         batchingRoleAndChildren: Bool = false,
+        notEntering skippedRole: String? = nil,
         observingRole: (AXUIElement, String?) -> Void = { _, _ in },
         observingChildren: (AXUIElement, [AXUIElement]) -> Void = { _, _ in }
     ) -> [AXUIElement] {
         var results: [AXUIElement] = []
-        collectDescendants(of: element, role: role, maxDepth: maxDepth, outsideContentTables: outsideContentTables, runtime: runtime,
+        collectDescendants(of: element, role: role, notEntering: skippedRole, maxDepth: maxDepth, outsideContentTables: outsideContentTables, runtime: runtime,
             batchingRoleAndChildren: batchingRoleAndChildren,
             observingRole: observingRole, observingChildren: observingChildren, into: &results)
         return results
@@ -1322,6 +1323,7 @@ enum AXHelpers {
     private static func collectDescendants(
         of element: AXUIElement,
         role: String?,
+        notEntering skippedRole: String?,
         maxDepth: Int,
         outsideContentTables: Bool,
         runtime: Runtime,
@@ -1350,6 +1352,7 @@ enum AXHelpers {
                     } else { childChildren = [] }
                 } else { observedRole = getRole(child, runtime: runtime) }
                 observingRole(child, observedRole)
+                if let skippedRole, observedRole == skippedRole { continue }
                 matches = observedRole == role
             } else {
                 if outsideContentTables { observedRole = getRole(child, runtime: runtime) }
@@ -1359,7 +1362,7 @@ enum AXHelpers {
                 results.append(child)
             }
             if outsideContentTables, let observedRole, contentTableRoles.contains(observedRole) { continue }
-            collectDescendants(of: child, role: role, maxDepth: maxDepth - 1, outsideContentTables: outsideContentTables, runtime: runtime,
+            collectDescendants(of: child, role: role, notEntering: skippedRole, maxDepth: maxDepth - 1, outsideContentTables: outsideContentTables, runtime: runtime,
                 batchingRoleAndChildren: batchingRoleAndChildren, sampledChildren: childChildren,
                 observingRole: observingRole, observingChildren: observingChildren, into: &results)
         }

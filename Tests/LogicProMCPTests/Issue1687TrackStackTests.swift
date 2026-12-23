@@ -31,6 +31,7 @@ import Testing
         var toggles = 0
         var failToggleOnRestore = false
         var createButtonWorks = true
+        var createLeavesTheSheet = false // Create was pressed and nothing happened (#1991)
         var mixerSelects = true
         var unknownHeader: String?       // this row's stack-header status does not read
         var unreadMute: String?          // this row's mute does not read
@@ -103,6 +104,7 @@ import Testing
         }
         func chooseInSheet(_ kind: TrackStackKind) -> Bool { guard sheet != nil else { return false }; sheet = .some(kind); return true }
         func pressSheetCreate() -> Bool {
+            if createLeavesTheSheet { return true }
             guard createButtonWorks, case .some(.some(let kind)) = sheet else { return false }
             sheet = nil
             let chosen = visible.filter { selected.contains(ObjectIdentifier($0)) }
@@ -133,7 +135,7 @@ import Testing
 
     static func json(_ result: ChannelResult) -> [String: Any] {
         let text: String
-        switch result { case .success(let t), .error(let t): text = t }
+        switch result { case .success(let t), .error(let t), .notSent(let t): text = t }
         return (try? JSONSerialization.jsonObject(with: Data(text.utf8))) as? [String: Any] ?? [:]
     }
 
@@ -260,6 +262,17 @@ import Testing
         #expect(!logic.sheetIsOpen())
         #expect(logic.rows()!.map(\.name) == ["A", "B"])
         #expect(body["residual_state"] != nil)
+    }
+
+    @Test("a sheet that stays open after Create is cancelled and reported")
+    func createSheetStaysOpen() throws {
+        let logic = FakeLogic(["A", "B"])
+        logic.createLeavesTheSheet = true
+        let body = Self.json(TrackStackEngine.create(logic, kind: .folder, indices: [0, 1]))
+        #expect(body["reason"] as? String == "create_sheet_stayed_open")
+        #expect(logic.log == ["create-menu", "cancel"])
+        #expect(!logic.sheetIsOpen())
+        #expect(logic.rows()!.map(\.name) == ["A", "B"])
     }
 
     @Test("create with a selection the Mixer will not take sends no stack command")

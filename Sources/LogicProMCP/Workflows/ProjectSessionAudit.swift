@@ -289,7 +289,7 @@ enum ProjectSessionAudit {
     static func buildAudit(
         cache: StateCache,
         now: Date = Date(),
-        fileReader: LogicProjectFileReader.Runtime = .production,
+        fileReader: LogicProjectFileReader.Runtime,
         blockingDialogButtons: [String]? = nil
     ) async -> AuditReport {
         // #965 O3: the audit observes the session through the inspection's producer: one atomic
@@ -325,7 +325,7 @@ enum ProjectSessionAudit {
     static func buildCleanupPlan(
         cache: StateCache,
         now: Date = Date(),
-        fileReader: LogicProjectFileReader.Runtime = .production
+        fileReader: LogicProjectFileReader.Runtime
     ) async -> CleanupPlanReport {
         let audit = await buildAudit(cache: cache, now: now, fileReader: fileReader)
         return CleanupPlanReport(

@@ -470,7 +470,7 @@ struct OperationCatalogTests {
 
     @Test("trace commands use the registered strict MCP path")
     func traceCommandsUseRegisteredStrictMCPPath() async throws {
-        let handlers = await LogicProServer().makeHandlers()
+        let handlers = await LogicProServer(pollerRuntime: .fastTest).makeHandlers()
 
         try await withOperationTraceEnvironment {
             await OperationTraceStore.shared.clear()
@@ -617,7 +617,7 @@ struct OperationCatalogTests {
 
     @Test("strict: advertised selectors use dispatcher proof or explicit live qualification")
     func advertisedSelectorsUseDispatcherProofOrLiveQualification() async throws {
-        let handlers = await LogicProServer().makeHandlers()
+        let handlers = await LogicProServer(pollerRuntime: .fastTest).makeHandlers()
         let advertised = OperationRegistry.specs.flatMap { spec in
             ["index", "track"].compactMap { key -> (OperationSpec, String)? in
                 spec.allowedParams.contains(key) ? (spec, key) : nil
@@ -692,7 +692,7 @@ struct OperationCatalogTests {
 
     @Test("strict: registered command rejects unknown params as typed State C")
     func strictUnknownParamsRejectedBeforeDispatch() async throws {
-        let handlers = await LogicProServer().makeHandlers()
+        let handlers = await LogicProServer(pollerRuntime: .fastTest).makeHandlers()
         let result = await handlers.callTool(
             CallTool.Parameters(
                 name: "logic_system",
@@ -750,7 +750,7 @@ struct OperationCatalogTests {
 
     @Test("strict: target_ref allowance exactly follows target policy")
     func targetRefAllowanceMatchesTargetPolicy() async throws {
-        let handlers = await LogicProServer().makeHandlers()
+        let handlers = await LogicProServer(pollerRuntime: .fastTest).makeHandlers()
 
         for spec in OperationRegistry.specs {
             let requiresTarget = spec.target == .acceptsStableTarget
@@ -886,7 +886,7 @@ struct OperationCatalogTests {
     @Test("compatibility: strict flag defaults on and flag-off preserves legacy pass-through")
     func compatibilityStrictFlagOff() async {
         #expect(FeatureFlags.adr003StrictParams)
-        let handlers = await LogicProServer().makeHandlers()
+        let handlers = await LogicProServer(pollerRuntime: .fastTest).makeHandlers()
 
         await FeatureFlags.withAdr003StrictParamsForTests(false) {
             #expect(
@@ -1027,7 +1027,7 @@ struct OperationCatalogTests {
 
     @Test("catalog: exact URI is advertised only by resources/templates/list")
     func catalogUsesLiteralTemplateDiscoverySurface() async {
-        let handlers = await LogicProServer().makeHandlers()
+        let handlers = await LogicProServer(pollerRuntime: .fastTest).makeHandlers()
         let resources = await handlers.listResources(ListResources.Parameters())
         let templates = await handlers.listResourceTemplates(ListResourceTemplates.Parameters())
 
@@ -1037,7 +1037,7 @@ struct OperationCatalogTests {
 
     @Test("unregistered commands stay rejected regardless of raw params")
     func unregisteredCommandRejectionIgnoresRawParams() async {
-        let handlers = await LogicProServer().makeHandlers()
+        let handlers = await LogicProServer(pollerRuntime: .fastTest).makeHandlers()
         let baseline = await handlers.callTool(
             CallTool.Parameters(
                 name: "logic_system",

@@ -55,22 +55,17 @@ private func makeCGEventRuntime(
     #expect((sequence?.contains(where: { $0.keyCode == 47 }))!) // period
 }
 
-@Test func testCGEventGotoPositionSequenceForTimecode() {
-    let sequence = CGEventChannel.gotoPositionSequence(for: "01:02:03:04")
-    #expect(sequence != nil)
-    #expect((sequence?.contains(where: { $0.keyCode == 41 && $0.flags.contains(.maskShift) }))!)
-}
-
 @Test func testCGEventGotoPositionSequenceRejectsUnsupportedCharacters() {
     let sequence = CGEventChannel.gotoPositionSequence(for: "Verse-A")
     #expect(sequence == nil)
+    #expect(CGEventChannel.gotoPositionSequence(for: "01:02:03:04") == nil)
 }
 
 @Test func testCGEventKeyStrokeMapsSupportedCharacters() {
     #expect(CGEventChannel.keyStroke(for: "0") == .init(keyCode: 29, flags: [], text: "0"))
     #expect(CGEventChannel.keyStroke(for: "7") == .init(keyCode: 26, flags: [], text: "7"))
     #expect(CGEventChannel.keyStroke(for: ".") == .init(keyCode: 47, flags: [], text: "."))
-    #expect(CGEventChannel.keyStroke(for: ":") == .init(keyCode: 41, flags: .maskShift, text: ":"))
+    #expect(CGEventChannel.keyStroke(for: ":") == nil)
     #expect(CGEventChannel.keyStroke(for: "V") == nil)
     #expect(CGEventChannel.Shortcut.option(12) == .init(keyCode: 12, flags: .maskAlternate))
 }
@@ -95,7 +90,7 @@ private func makeCGEventRuntime(
 
 @Test func testCGEventExecuteRequiresRunningLogicProProcess() async {
     let channel = CGEventChannel(runtime: makeCGEventRuntime(pid: nil))
-    let result = await channel.execute(operation: "transport.play", params: [:])
+    let result = await channel.execute(operation: "transport.pause", params: [:])
     #expect(!result.isSuccess)
     #expect(result.message.contains("not running"))
 }
@@ -165,10 +160,10 @@ private func makeCGEventRuntime(
 
     let aliasResult = await aliasChannel.execute(
         operation: "transport.goto_position",
-        params: ["time": "01:02:03:04"]
+        params: ["time": "7.1.1.1"]
     )
     #expect(aliasResult.isSuccess)
-    #expect(aliasResult.message.contains("\"position\":\"01:02:03:04\""))
+    #expect(aliasResult.message.contains("\"position\":\"7.1.1.1\""))
 
     let defaultRecorder = CGEventRecorder()
     let defaultChannel = CGEventChannel(runtime: makeCGEventRuntime(recorder: defaultRecorder, screen: GotoDialogScreen(pid: 42)))

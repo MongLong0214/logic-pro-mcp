@@ -11,13 +11,6 @@ import Testing
 // These tests drive the real router and the real Accessibility channel over a fake control bar and
 // read the tempo the way the dispatcher does, through `TransportDispatcher.observedTempo(router:)`.
 
-private let observedTempoNoMouseRuntime = AXMouseHelper.Runtime(
-    postMouseEvent: { _, _, _ in false },
-    postKeyEvent: { _ in false },
-    postUnicodeScalar: { _ in false },
-    sleepMicros: { _ in }
-)
-
 /// A control bar holding a tempo slider with this description and value, or no slider when `slider`
 /// is nil. A nil `value` is a slider whose value does not read.
 private func observedTempoRouter(slider: (description: String, value: Any?)?) async -> ChannelRouter {
@@ -44,9 +37,7 @@ private func observedTempoRouter(slider: (description: String, value: Any?)?) as
         isTrusted: { true },
         isLogicProRunning: { true },
         hasVisibleWindow: { true },
-        logicRuntime: builder.makeLogicRuntime(appElement: app),
-        controlBarMouseRuntime: observedTempoNoMouseRuntime
-    ))
+        logicRuntime: builder.makeLogicRuntime(appElement: app)))
     let router = ChannelRouter()
     await router.register(channel)
     return router

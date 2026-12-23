@@ -293,9 +293,6 @@ extension AccessibilityChannel {
         for (key, value) in extras { object[key] = value }
         guard let encoded = try? JSONSerialization.data(withJSONObject: object, options: [.sortedKeys]),
               let text = String(data: encoded, encoding: .utf8) else { return result }
-        switch result {
-        case .success: return .success(text)
-        case .error: return .error(text)
-        }
+        return result.with(message: text)
     }
 }

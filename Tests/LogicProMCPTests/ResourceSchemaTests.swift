@@ -506,7 +506,7 @@ func testHealthResponseOmitsRemovedExternalClickDependencySection() async throws
     #expect(envelope["source"] != nil)
 }
 
-@Test func testMIDIPortsResourcePassesThroughRouterListing() async {
+@Test func testMIDIPortsResourcePassesThroughRouterListing() async throws {
     let cache = StateCache()
     let router = ChannelRouter()
     let coreMIDI = MockChannel(id: .coreMIDI)
@@ -517,7 +517,7 @@ func testHealthResponseOmitsRemovedExternalClickDependencySection() async throws
     let json = try! sharedParseJSON(resourceText(result)) as! [String: Any]
     #expect(json["message"] as? String == "Mock: midi.list_ports")
     let ops = await coreMIDI.executedOps
-    #expect(ops.count == 1)
+    try #require(ops.count == 1)
     #expect(ops[0].0 == "midi.list_ports")
 }
 

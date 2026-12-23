@@ -448,10 +448,10 @@ struct Issue1600TrackSelectLogic13Tests {
         #expect(!channelResultIsVerified(result))
 
         let select = FixedSelectChannel(result: result)
-        let keyCmd = MockChannel(id: .midiKeyCommands)
+        let keys = MockChannel(id: .cgEvent)
         let router = ChannelRouter()
         await router.register(select)
-        await router.register(keyCmd)
+        await router.register(keys)
         for command in ["delete", "duplicate"] {
             let answer = await TrackDispatcher.handle(
                 command: command, params: ["index": .int(0), "expected_name": .string("A")],
@@ -460,7 +460,8 @@ struct Issue1600TrackSelectLogic13Tests {
             #expect(refused)
         }
         #expect(await select.selects == 2)
-        #expect(await keyCmd.executedOps.isEmpty)
+        #expect(await select.others.isEmpty)
+        #expect(await keys.executedOps.isEmpty)
     }
 
     /// Two rows selected: there is no single header whose strip the Mixer names, so nothing binds.
@@ -521,11 +522,13 @@ private actor FixedSelectChannel: Channel {
     nonisolated let id: ChannelID = .accessibility
     let result: ChannelResult
     private(set) var selects = 0
+    private(set) var others: [String] = []
     init(result: ChannelResult) { self.result = result }
     func start() async throws {}
     func stop() async {}
     func execute(operation: String, params: [String: String]) async -> ChannelResult {
         if operation == "track.select" { selects += 1; return result }
+        others.append(operation)
         return .error("unexpected \(operation)")
     }
     func healthCheck() async -> ChannelHealth { .healthy(detail: "fixed select") }

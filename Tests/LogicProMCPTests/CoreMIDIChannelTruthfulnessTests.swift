@@ -507,7 +507,7 @@ private func expectCoreMIDIStateB(
     #expect(try #require(object["note_cleanup_attempted"] as? Bool))
     #expect(object["note_cleanup_status"] as? String == "send_failed")
     #expect(object["note_cleanup_send_failures"] as? Int == 2)
-    #expect(HonestContract.isFallbackUnsafeStateC(result.message))
+    #expect(!result.isSuccess && !result.isNotSent)
     #expect(await engine.noteOffAttempts == 2)
     #expect(await engine.shortMessages == [
         .noteOn(channel: 0, note: 60, velocity: 100),
@@ -539,7 +539,7 @@ private func expectCoreMIDIStateB(
     #expect(try #require(object["terminal"] as? Bool))
     #expect(try #require(object["fallback_unsafe"] as? Bool))
     #expect(!(try #require(object["safe_to_retry"] as? Bool)))
-    #expect(HonestContract.isFallbackUnsafeStateC(result.message))
+    #expect(!result.isSuccess && !result.isNotSent)
     #expect(await engine.noteOnAttempts == 2)
     #expect(await engine.noteOffAttempts == 2)
     #expect(await engine.shortMessages == [

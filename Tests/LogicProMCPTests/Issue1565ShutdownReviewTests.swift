@@ -391,7 +391,7 @@ struct Issue1565ShutdownReviewTests {
                                          responseLedger: ledger)
             }
         )
-        let server = LogicProServer(runtimeOverrides: overrides, mutationGate: gate)
+        let server = LogicProServer(runtimeOverrides: overrides, pollerRuntime: .fastTest, mutationGate: gate)
         let shutdown = DisconnectShutdown(
             inFlightMutation: { server.inFlightMutation() },
             pendingReplies: { ledger.pending },

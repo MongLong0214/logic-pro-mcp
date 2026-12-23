@@ -191,18 +191,12 @@ extension AccessibilityChannel {
     /// Adds `extras` to a reply whether it succeeded or failed; a reply that is not a JSON object
     /// is returned as it was.
     static func mergingInventoryExtras(_ extras: [String: Any], into result: ChannelResult) -> ChannelResult {
-        func merged(_ raw: String) -> String {
-            guard var object = (try? JSONSerialization.jsonObject(with: Data(raw.utf8))) as? [String: Any]
-            else { return raw }
-            for (key, value) in extras { object[key] = value }
-            guard let data = try? JSONSerialization.data(withJSONObject: object, options: [.sortedKeys]),
-                  let text = String(data: data, encoding: .utf8) else { return raw }
-            return text
-        }
-        switch result {
-        case let .success(raw): return .success(merged(raw))
-        case let .error(raw): return .error(merged(raw))
-        }
+        guard var object = (try? JSONSerialization.jsonObject(with: Data(result.message.utf8))) as? [String: Any]
+        else { return result }
+        for (key, value) in extras { object[key] = value }
+        guard let data = try? JSONSerialization.data(withJSONObject: object, options: [.sortedKeys]),
+              let text = String(data: data, encoding: .utf8) else { return result }
+        return result.with(message: text)
     }
 
     private static func inventoryReply(

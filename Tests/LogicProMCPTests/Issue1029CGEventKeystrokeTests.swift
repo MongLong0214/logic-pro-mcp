@@ -43,10 +43,6 @@ struct RemovedKeystroke: Sendable, CustomTestStringConvertible {
 @Suite("#1029 CGEvent keystrokes are Apple's U.S. defaults")
 struct Issue1029CGEventKeystrokeTests {
     static let corrected: [CorrectedKeystroke] = [
-        .init(operation: "transport.play", keyCode: 76, flags: .maskNumericPad,
-              appleRow: "Play | keypad Enter", killsRestoring: ".key(49) Space bar = Play or Stop"),
-        .init(operation: "transport.stop", keyCode: 82, flags: .maskNumericPad,
-              appleRow: "Stop | keypad 0", killsRestoring: ".key(49) Space bar = Play or Stop"),
         .init(operation: "transport.pause", keyCode: 65, flags: .maskNumericPad,
               appleRow: "Pause | keypad Period", killsRestoring: ".key(49) Space bar = Play or Stop"),
         .init(operation: "transport.rewind", keyCode: 43, flags: [],
@@ -78,6 +74,10 @@ struct Issue1029CGEventKeystrokeTests {
               killsRestoring: "\"edit.quantize\": .key(12)"),
         .init(operation: "nav.create_marker", why: "its chain is [.accessibility]; Create Marker is Option-Apostrophe",
               killsRestoring: "\"nav.create_marker\": .cmdOption(39)"),
+        .init(operation: "transport.play", why: "the control bar's Play; a key goes to whatever has the keyboard",
+              killsRestoring: "\"transport.play\": .keypad(76)"),
+        .init(operation: "track.delete", why: "the Track menu; Command-Delete deletes what the focused area has selected",
+              killsRestoring: "\"track.delete\": .cmd(51)"),
     ]
 
     @Test("a corrected op posts exactly Apple's key and modifiers", arguments: corrected)

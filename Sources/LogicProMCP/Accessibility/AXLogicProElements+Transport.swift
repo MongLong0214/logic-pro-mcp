@@ -346,25 +346,6 @@ extension AXLogicProElements {
         return named.count == 1 ? named : []
     }
 
-    /// Find a specific transport button by its title or description.
-    static func findTransportButton(named name: String, runtime: Runtime = .production) -> AXUIElement? {
-        guard let transport = getTransportBar(runtime: runtime) else { return nil }
-        // Try by title first
-        if let button = AXHelpers.findDescendant(
-            of: transport, role: kAXButtonRole, title: name, runtime: runtime.ax
-        ) {
-            return button
-        }
-        // Try by description (some buttons use AXDescription instead of AXTitle)
-        let buttons = AXHelpers.findAllDescendants(of: transport, role: kAXButtonRole, maxDepth: 4, runtime: runtime.ax)
-        for button in buttons {
-            if AXHelpers.getDescription(button, runtime: runtime.ax) == name {
-                return button
-            }
-        }
-        return nil
-    }
-
     /// Locate Logic Pro's control bar (컨트롤 막대 / Control Bar) — the AXGroup/AXToolbar
     /// below the main arrange area that contains Play, Record, Cycle, Metronome,
     /// etc. as AXCheckBox widgets.
@@ -992,12 +973,14 @@ extension AXLogicProElements {
     /// `readControlBarCheckboxValue` — all of it in `getControlBar`'s
     /// `AXHelpers.collectDescendants`, none of it in the dialog the operation exists to drive.
     /// The route was diagnosed as a German locale failure twice before the stack said otherwise.
+    /// Not the open Customize popover: it hangs in the bar's own tree with a check box of the same
+    /// name for every control, and pressing that one hides or shows the control (Logic 13.0, 2026-12-23).
     static func controlBarCheckboxes(
         in controlBar: AXUIElement,
         runtime: Runtime = .production
     ) -> [AXUIElement] {
         AXHelpers.findAllDescendants(
-            of: controlBar, role: kAXCheckBoxRole, maxDepth: 4, runtime: runtime.ax
+            of: controlBar, role: kAXCheckBoxRole, maxDepth: 4, runtime: runtime.ax, notEntering: "AXPopover"
         )
     }
 

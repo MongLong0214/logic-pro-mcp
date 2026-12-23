@@ -79,7 +79,6 @@ actor MIDIKeyCommandsChannel: KeyCmdCCChannel, OperationReadinessProviding {
         // CC 70 would silently do nothing useful (Logic just triggers whatever
         // the user bound to CC 70, ignoring the BPM parameter). set_tempo must
         // go through the Accessibility channel which writes the actual value.
-        "transport.toggle_cycle":       72,
         "transport.capture_recording":  73,
 
         // Note manipulation (CC 90-93)
@@ -92,13 +91,11 @@ actor MIDIKeyCommandsChannel: KeyCmdCCChannel, OperationReadinessProviding {
         "edit.normalize":               96,
         "edit.duplicate":               97,
         "transport.toggle_metronome":   98,
-        "transport.toggle_count_in":    99,
 
         // Navigation (reusing CC range with CH16 — no conflict)
         "nav.goto_marker":              38,
         "nav.create_marker":            39,
         "nav.zoom_to_fit":              46,
-        "nav.set_zoom_level":           47,
 
         // Track/View/Automation extras
         "track.create_drummer":         26,
@@ -230,7 +227,7 @@ actor MIDIKeyCommandsChannel: KeyCmdCCChannel, OperationReadinessProviding {
         hint: String,
         writeAttempted: Bool
     ) -> ChannelResult {
-        .error(HonestContract.encodeStateC(
+        let message = HonestContract.encodeStateC(
             error: error,
             hint: hint,
             extras: [
@@ -243,7 +240,8 @@ actor MIDIKeyCommandsChannel: KeyCmdCCChannel, OperationReadinessProviding {
                 "safe_to_retry": false,
                 "write_attempted": writeAttempted,
             ]
-        ))
+        )
+        return writeAttempted ? .error(message) : .notSent(message)
     }
 
     func execute(operation: String, params: [String: String]) async -> ChannelResult {

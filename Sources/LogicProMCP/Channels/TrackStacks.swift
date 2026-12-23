@@ -409,7 +409,15 @@ enum TrackStackEngine {
                           hint: "The \(kind.rawValue) choice or Create could not be pressed in the sheet; it was cancelled and nothing was created.",
                           action: action, written: true, residual: residualRows(surface))
         }
-        _ = surface.wait(3) { !surface.sheetIsOpen() }
+        guard surface.wait(3, until: { !surface.sheetIsOpen() }) else {
+            _ = surface.pressSheetCancel()
+            let closed = surface.wait(2) { !surface.sheetIsOpen() }
+            if closed, let original, !original.isEmpty { _ = surface.select(rows: original) }
+            return stateC(.axWriteFailed, reason: "create_sheet_stayed_open",
+                          hint: "Create was pressed, but the sheet stayed open"
+                            + (closed ? "; it was cancelled." : " and could not be cancelled."),
+                          action: action, written: true, residual: residualRows(surface))
+        }
         return nil
     }
 
@@ -713,8 +721,8 @@ struct AXTrackStackSurface: TrackStackSurface {
                 && AXLocalePolicy.mixerTrackStackSwitch.matches(AXHelpers.getDescription($0, runtime: ax))
         }
         guard switches.count == 1 else { return false }
-        if original != nil { return AXHelpers.performAction(switches[0], kAXPressAction, runtime: ax) }
-        return Self.actuate { AXHelpers.performAction(switches[0], kAXPressAction, runtime: ax) }
+        if original != nil { Press.once(switches[0], runtime: ax); return true }
+        return Self.actuate { Press.once(switches[0], runtime: ax); return true }
     }
 
     func select(rows wanted: [Int]) -> Bool {
@@ -737,7 +745,7 @@ struct AXTrackStackSurface: TrackStackSurface {
     private func pressMenu(_ item: AXLocalePolicy.LabelSet) -> Bool {
         guard let element = AXLogicProElements.menuItem(labelPath: [AXLocalePolicy.trackMenuBar, item], runtime: runtime),
               AXHelpers.getAttribute(element, kAXEnabledAttribute as String, runtime: ax) as Bool? == true else { return false }
-        return Self.actuate { AXHelpers.performAction(element, kAXPressAction, runtime: ax) }
+        return Self.actuate { Press.once(element, runtime: ax); return true }
     }
 
     func pressCreateTrackStack() -> Bool { pressMenu(AXLocalePolicy.createTrackStackMenuItem) }
@@ -768,13 +776,13 @@ struct AXTrackStackSurface: TrackStackSurface {
         func value(_ element: AXUIElement) -> Int? {
             (AXHelpers.getAttribute(element, kAXValueAttribute as String, runtime: ax) as NSNumber?)?.intValue
         }
-        if value(radio) != 1 { guard Self.actuate({ AXHelpers.performAction(radio, kAXPressAction, runtime: ax) }) else { return false } }
+        if value(radio) != 1 { guard Self.actuate({ Press.once(radio, runtime: ax); return true }) else { return false } }
         return wait(1) { value(radio) == 1 && value(otherRadio) == 0 }
     }
 
     func pressSheetCreate() -> Bool {
         guard let button = sheetChild(role: kAXButtonRole as String, AXLocalePolicy.createButton) else { return false }
-        return Self.actuate { AXHelpers.performAction(button, kAXPressAction, runtime: ax) }
+        return Self.actuate { Press.once(button, runtime: ax); return true }
     }
 
     func pressSheetCancel() -> Bool {
@@ -782,6 +790,7 @@ struct AXTrackStackSurface: TrackStackSurface {
         return AXHelpers.performAction(button, kAXPressAction, runtime: ax)
     }
 
+    /// True when the press went out; what it did is read by the caller, never taken from the answer (#1991).
     /// The actuation seam: after every lookup, immediately before the AX write. A cancelled task or
     /// a request whose deadline has won starts no new write (#1734 STACK-5). Cancel and restoring
     /// presses are cleanup and do not pass through here.

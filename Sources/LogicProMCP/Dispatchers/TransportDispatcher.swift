@@ -26,7 +26,7 @@ struct TransportDispatcher: OperationTraceDispatching {
 
     static let tool = Tool(
         name: "logic_transport",
-        description: "Control Logic Pro transport. Commands: play, stop, record, pause, rewind, fast_forward, rewind_continuous, fast_forward_continuous, toggle_cycle, toggle_metronome, set_tempo, goto_position, set_cycle_range, toggle_count_in, toggle_autopunch. Params: set_tempo -> { tempo: Float } (5.0-990.0); goto_position -> { bar: Int (1..43201) } or { position: String } where String is bar.beat.sub.tick (e.g. \"9.1.1.1\") or HH:MM:SS:FF SMPTE (e.g. \"00:00:08:12\"); set_cycle_range -> { start: Int, end: Int } (UNSUPPORTED/best-effort: Logic 12.x exposes no numeric cycle-locator fields, so this fails closed with State C not_implemented and CANNOT verify a write); rewind/fast_forward move the playhead one bar and stop; rewind_continuous/fast_forward_continuous start winding (MCU Rewind/Forward buttons) that keeps going until stop; others -> {}.",
+        description: "Control Logic Pro transport. Commands: play, stop, record, pause, rewind, fast_forward, rewind_continuous, fast_forward_continuous, toggle_cycle, toggle_metronome, set_tempo, goto_position, set_cycle_range, toggle_count_in, toggle_autopunch. Params: set_tempo -> { tempo: Float } (5.0-990.0); goto_position -> { bar: Int (1..43201) } or { position: String } where String is bar.beat.sub.tick (e.g. \"9.1.1.1\"), sent through Logic's Go To Position dialog, which brings Logic to the front, or HH:MM:SS:FF SMPTE (e.g. \"00:00:08:12\"), sent over the control surface (MCU) and refused without it; set_cycle_range -> { start: Int, end: Int } (UNSUPPORTED/best-effort: Logic 12.x exposes no numeric cycle-locator fields, so this fails closed with State C not_implemented and CANNOT verify a write); rewind/fast_forward move the playhead one bar and stop; rewind_continuous/fast_forward_continuous start winding (MCU Rewind/Forward buttons) that keeps going until stop; others -> {}.",
         inputSchema: commandParamsToolSchema(commandDescription: "Transport command to execute")
     )
 
@@ -122,8 +122,12 @@ struct TransportDispatcher: OperationTraceDispatching {
         case "toggle_cycle", "toggle_metronome":
             let traceID = await startTraceIfEnabled(command: command)
             let beforeTransport = await liveTransportState(router: router, cache: cache)
+            let observed: (TransportState) -> Bool? = {
+                command == "toggle_cycle" ? $0.observedCycleEnabled : $0.isMetronomeEnabled
+            }
+            let stateKnown = beforeTransport.flatMap(observed) != nil
             let result = await withWriteBoundaryArmed(traceID) {
-                await router.route(operation: "transport.\(command)")
+                await router.route(operation: "transport.\(command)", params: ["state_known": String(stateKnown)])
             }
             // Only the MCU fallback needs new Cycle verification. Preserve the
             // other channels' receipts, including any refused or partial write.
@@ -133,9 +137,10 @@ struct TransportDispatcher: OperationTraceDispatching {
             let finalized = await finalizeToggleResult(
                 result,
                 beforeTransport: beforeTransport,
-                observed: { command == "toggle_cycle" ? $0.observedCycleEnabled : $0.isMetronomeEnabled },
+                observed: observed,
                 router: router,
-                cache: cache
+                cache: cache,
+                sleep: sleep
             )
             return await finalizeTrace(finalized, traceID: traceID)
 
@@ -296,6 +301,12 @@ struct TransportDispatcher: OperationTraceDispatching {
         }
     }
 
+    /// Measured on Logic 13.0 (2026-12-23), Record and Stop with nothing played: an audio track kept a new
+    /// region and its audio file, an instrument track neither, and Undo named the recording on both.
+    static let recordingLeftBehind = "Stop keeps what was recorded: on an audio track a new region and an audio file "
+        + "even when nothing was played, on an instrument track no region when no note was played. This answer does not "
+        + "name them; Logic's Undo takes a recording back."
+
     private static func verifiedStopResult(
         router: ChannelRouter,
         cache: StateCache,
@@ -310,6 +321,7 @@ struct TransportDispatcher: OperationTraceDispatching {
         // wind pending (a stale flag must not block a normal playback stop).
         let winding = await windState.isActive()
         let beforeState = await readTransportState(router: router)
+        guard beforeState != nil || winding else { return stateUnreadBeforeWrite("transport.stop") }
         let playbackObserved = beforeState.map { $0.isPlaying || $0.isRecording } ?? false
         if winding && !playbackObserved {
             return await verifiedWindStopResult(router: router, cache: cache, sleep: sleep,
@@ -355,11 +367,12 @@ struct TransportDispatcher: OperationTraceDispatching {
 
             afterState = liveState
             await cache.updateTransport(liveState)
-            let observedExtras = stopObservedExtras(
+            var observedExtras = stopObservedExtras(
                 for: liveState,
                 pollAttempts: attempts,
                 writePayload: writePayload
             )
+            if beforeState?.isRecording == true { observedExtras["recording_note"] = recordingLeftBehind }
 
             if liveState.isPlaying == false, liveState.isRecording == false {
                 // The verified ordinary Stop also ends any wind this server started.
@@ -756,8 +769,10 @@ struct TransportDispatcher: OperationTraceDispatching {
         sleep: @escaping (UInt64) async -> Void,
         traceID: TraceID?
     ) async -> CallTool.Result {
-        let first = await readTransportState(router: router)
-        guard let first, first.isPlaying else {
+        guard let first = await readTransportState(router: router) else {
+            return stateUnreadBeforeWrite("transport.play")
+        }
+        guard first.isPlaying else {
             return await routeAndVerifyTransportCommand(
                 action: .play, beforeState: first, router: router, sleep: sleep, traceID: traceID
             )
@@ -1166,7 +1181,8 @@ struct TransportDispatcher: OperationTraceDispatching {
         beforeTransport: TransportState?,
         observed: (TransportState) -> Bool?,
         router: ChannelRouter,
-        cache: StateCache
+        cache: StateCache,
+        sleep: (UInt64) async -> Void
     ) async -> CallTool.Result {
         guard result.isSuccess else {
             return toolTextResult(result)
@@ -1174,10 +1190,15 @@ struct TransportDispatcher: OperationTraceDispatching {
         guard channelResultIsUnverified(result) else {
             return toolTextResult(result)
         }
-        guard let beforeTransport,
-              let previousEnabled = observed(beforeTransport),
-              let afterTransport = await liveTransportState(router: router, cache: cache),
-              let observedEnabled = observed(afterTransport) else {
+        let previous = beforeTransport.flatMap(observed)
+        var after: Bool?
+        for pause in Self.verifyPollSleepNanoseconds {
+            // A later reading that fails does not take back an earlier one.
+            after = await liveTransportState(router: router, cache: cache).flatMap(observed) ?? after
+            if previous == nil || (after != nil && after != previous) { break }
+            await sleep(pause)
+        }
+        guard let previousEnabled = previous, let observedEnabled = after else {
             return toolTextResult(
                 HonestContract.addExtras(
                     ["verification_source": "transport_state"],
@@ -1238,8 +1259,10 @@ struct TransportDispatcher: OperationTraceDispatching {
         sleep: @escaping (UInt64) async -> Void,
         traceID: TraceID?
     ) async -> CallTool.Result {
-        let beforeState = await readTransportState(router: router)
-        if let beforeState, action.matches(beforeState) {
+        guard let beforeState = await readTransportState(router: router) else {
+            return stateUnreadBeforeWrite(action.operation)
+        }
+        if action.matches(beforeState) {
             return toolTextResult(.success(HonestContract.encodeStateA(
                 extras: [
                     "operation": action.operation,
@@ -1292,6 +1315,7 @@ struct TransportDispatcher: OperationTraceDispatching {
                     if let beforeState {
                         extras["observed_before"] = transportStateSummary(beforeState)
                     }
+                    if action == .record { extras["recording_note"] = recordingLeftBehind }
                     if !writeResult.isSuccess {
                         extras["write_result_error"] = writeResult.message
                     }
@@ -1334,6 +1358,25 @@ struct TransportDispatcher: OperationTraceDispatching {
         return toolTextResult(HonestContract.encodeStateB(
             reason: .readbackUnavailable,
             extras: extras
+        ), isError: true)
+    }
+
+    /// Stop on a stopped transport moves the playhead to the start, Record on a recording one ends
+    /// it, and Play on a playing one restarts it. Without the state none of them is sent.
+    private static func stateUnreadBeforeWrite(_ operation: String) -> CallTool.Result {
+        toolTextResult(HonestContract.encodeStateC(
+            error: .readbackUnavailable,
+            hint: "\(operation) sent nothing: whether Logic is playing or recording could not be read. This MCP request terminated.",
+            extras: [
+                "operation": operation,
+                "write_attempted": false,
+                "safe_to_retry": true,
+                "terminal": true,
+                "terminal_scope": "mcp_request_only",
+                "human_intervention_required": false,
+                "human_intervention_requests": 0,
+                "human_dependent_transitions": 0,
+            ]
         ), isError: true)
     }
 

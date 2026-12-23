@@ -112,12 +112,11 @@ struct InputGuardTests {
         let clicked = AXMouseHelper.click(at: screen.point, runtime: mouse)
         let doubled = AXMouseHelper.doubleClick(at: screen.point, runtime: mouse)
         let typed = AXMouseHelper.typeText("ab", runtime: mouse)
-        let numbered = AXMouseHelper.typeNumericString("12", runtime: mouse)
+        let numbered = AXMouseHelper.typeText("12", runtime: mouse)
         let chord = mouse.postFlaggedKeyEvent(40, .maskAlternate)
         let moved = mouse.postMouseEvent(.mouseMoved, screen.point, 0)
         let loneUp = mouse.postMouseEvent(.leftMouseUp, screen.point, 1)
         #expect([clicked, doubled, typed, numbered, chord, moved, loneUp].allSatisfy { !$0 })
-        AXMouseHelper.pressReturn(runtime: mouse)
         AXMouseHelper.pressEscape(runtime: mouse)
         #expect(screen.events.isEmpty)
     }
@@ -131,7 +130,7 @@ struct InputGuardTests {
         (5, ["move", "down1", "up1", "down2", "up2"]),
         (6, ["move", "down1", "up1", "down2", "up2", "1"]),
         (7, ["move", "down1", "up1", "down2", "up2", "1", "2"]),
-        (99, ["move", "down1", "up1", "down2", "up2", "1", "2", "key36"]),
+        (99, ["move", "down1", "up1", "down2", "up2", "1", "2", "key53"]),
     ] as [(Int, [String])])
     func aQuestionInTheMiddleEndsTheInput(after count: Int, sent: [String]) {
         let screen = FakeScreen(coverAfter: count)
@@ -140,8 +139,8 @@ struct InputGuardTests {
         InputCutOff.$current.withValue(log) {
             _ = mouse.postMouseEvent(.mouseMoved, screen.point, 0)
             AXMouseHelper.doubleClick(at: screen.point, runtime: mouse)
-            AXMouseHelper.typeNumericString("12", runtime: mouse)
-            AXMouseHelper.pressReturn(runtime: mouse)
+            _ = AXMouseHelper.typeText("12", runtime: mouse)
+            AXMouseHelper.pressEscape(runtime: mouse)
         }
         #expect(screen.events == sent)
         if count == 99 { #expect(log.seen.cause == nil) } else { #expect(log.seen.cause != nil) }

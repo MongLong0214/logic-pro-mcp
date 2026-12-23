@@ -1122,7 +1122,7 @@ import Testing
     // MARK: - Dispatcher / server envelope mapping
 
     @Test func serverConsentGateReturnsConsentRequiredWithoutTrace() async throws {
-        let server = LogicProServer()
+        let server = LogicProServer(pollerRuntime: .fastTest)
         let handlers = await server.makeHandlers()
         let result = await handlers.callTool(.init(
             name: "logic_system",

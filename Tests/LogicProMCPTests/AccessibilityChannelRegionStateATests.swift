@@ -1051,7 +1051,7 @@ func moveToPlayheadRefusesAMultiRegionSelection() async throws {
     let obj = decodeJSON(result.message)
     let isError: Bool
     switch result {
-    case .error:
+    case .error, .notSent:
         isError = true
     case .success:
         isError = false

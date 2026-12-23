@@ -334,20 +334,6 @@ enum AXMouseHelper {
         return runtime.postMouseEvent(.leftMouseUp, point, 1)
     }
 
-    /// Type a number into a focused Logic field as Unicode scalars, which no keyboard layout
-    /// changes (#1939: on AZERTY the ANSI digit keys type `ç` and `è`). Only digits, `.`, `,` and
-    /// `-` are posted; format the value with `FieldNumber.text` first so the separator is the one
-    /// Logic reads. Stops at the first one that is not sent and answers false.
-    @discardableResult
-    static func typeNumericString(_ s: String, runtime: Runtime = .production) -> Bool {
-        for unit in s.utf16 {
-            guard let scalar = Unicode.Scalar(unit), "0123456789.,-".unicodeScalars.contains(scalar) else { continue }
-            guard runtime.postUnicodeScalar(unit) else { return false }
-            runtime.sleepMicros(15_000)
-        }
-        return true
-    }
-
     /// Post `s` as real keystrokes, ONE UTF-16 code unit at a time. `isCancelled`
     /// is checked immediately BEFORE each unit, so a command deadline firing mid-
     /// string stops posting further units (no new key after the deadline, #413).
@@ -365,11 +351,6 @@ enum AXMouseHelper {
             runtime.sleepMicros(12_000)
         }
         return true
-    }
-
-    /// Post a Return key tap.
-    static func pressReturn(runtime: Runtime = .production) {
-        postKey(0x24, runtime: runtime)   // kVK_Return = 0x24
     }
 
     /// Post an Escape key tap (used to dismiss unwanted popups on error).

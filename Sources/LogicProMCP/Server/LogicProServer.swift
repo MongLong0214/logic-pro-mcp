@@ -522,6 +522,8 @@ actor LogicProServer {
     private let cgEventChannel: CGEventChannel
     private let appleScriptChannel: AppleScriptChannel
     private let runtimeOverrides: LogicProServerRuntimeOverrides?
+    /// The poller's reader, also used by every tool and resource: one source for the front project.
+    private let projectFileReader: LogicProjectFileReader.Runtime
     /// #201: after the command deadline abandons a mutating op, the gate is
     /// reclaimable this many seconds later so one hung op cannot pin the whole
     /// write surface for the full stale-holder TTL. Single source of truth for
@@ -555,6 +557,8 @@ actor LogicProServer {
         let resourceNotifier = ResourceUpdateNotifier(registry: resourceSubscriptions)
 
         self.runtimeOverrides = runtimeOverrides
+        let projectFileReader = pollerRuntime.projectFileReader
+        self.projectFileReader = projectFileReader
         self.startupReadinessTimeout = startupReadinessTimeout
         self.server = server
         self.router = router
@@ -676,7 +680,8 @@ actor LogicProServer {
                             uri: uri,
                             cache: cache,
                             router: router,
-                            targetRegistry: targetRegistry
+                            targetRegistry: targetRegistry,
+                            fileReader: projectFileReader
                         )
                     },
                     stopBeforeEachRead: stopBeforeNextRead
@@ -728,6 +733,7 @@ actor LogicProServer {
         let mutationGate = self.mutationGate
         let targetRegistry = self.targetRegistry
         let sagaJournal = self.sagaJournal
+        let projectFileReader = self.projectFileReader
         let handlerDependencies = HandlerDependencies(
             router: router,
             cache: cache,
@@ -736,7 +742,8 @@ actor LogicProServer {
             dialogPresent: dialogPresent,
             supportBundleExporter: supportBundleExporter,
             sagaJournal: sagaJournal,
-            mutationGate: mutationGate
+            mutationGate: mutationGate,
+            projectFileReader: projectFileReader
         )
 
         return LogicProServerHandlers(
@@ -951,6 +958,7 @@ actor LogicProServer {
                         cache: cache,
                         router: router,
                         targetRegistry: targetRegistry,
+                        fileReader: projectFileReader,
                         populateColdTracks: { [poller] in
                             // #1565: wake the guarded background loop and wait for its track
                             // commit; never an unguarded cycle, never one left queued.
@@ -2126,6 +2134,7 @@ actor LogicProServer {
 
     func publishResourceChangesForTesting(_ cacheKeys: [ResourceCacheKey]) async {
         let targetRegistry = self.targetRegistry
+        let projectFileReader = self.projectFileReader
         await resourceNotifier.publishChangedResources(
             cacheKeys: cacheKeys,
             cache: cache,
@@ -2135,7 +2144,8 @@ actor LogicProServer {
                     uri: uri,
                     cache: cache,
                     router: router,
-                    targetRegistry: targetRegistry
+                    targetRegistry: targetRegistry,
+                    fileReader: projectFileReader
                 )
             }
         ) { uri in

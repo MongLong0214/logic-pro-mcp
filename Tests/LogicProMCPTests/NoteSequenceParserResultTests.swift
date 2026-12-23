@@ -205,7 +205,7 @@ import MCP
     switch result {
     case .success:
         Issue.record("expected .error from invalid notes, got .success")
-    case .error(let message):
+    case .error(let message), .notSent(let message):
         #expect(
             message.lowercased().contains("channel")
                 || message.lowercased().contains("parse")

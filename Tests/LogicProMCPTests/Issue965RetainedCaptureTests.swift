@@ -15,7 +15,7 @@ struct Issue965RetainedCaptureTests {
     private func inspect(_ cache: StateCache, params: [String: Value] = [:]) async -> CallTool.Result {
         await ProjectDispatcher.handle(
             command: "inspect_session", params: params, router: ChannelRouter(),
-            cache: cache, cleanupAuditFileReader: .unavailable
+            cache: cache, projectFileReader: .unavailable
         )
     }
 

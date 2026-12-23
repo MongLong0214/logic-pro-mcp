@@ -214,7 +214,7 @@ struct Issue965FreshPopulationAcquisitionTests {
                 logicIsFrontmost: { true }, logicProBundleURL: { nil })
             return AccessibilityChannel(runtime: .axBacked(
                 isTrusted: { true }, isLogicProRunning: { true }, hasVisibleWindow: { true },
-                logicRuntime: logic, controlBarMouseRuntime: mouse, trackRenameMouseRuntime: mouse,
+                logicRuntime: logic, trackRenameMouseRuntime: mouse,
                 trackToggleKeyRuntime: mouse, observationMouseRuntime: observationMouse, processRuntime: process,
                 confirmNewTrackDialog: { Issue.record("fixture forbids Return") }, canPostEvents: { observationMouse != nil }))
         }
@@ -6198,7 +6198,7 @@ struct Issue965FreshPopulationAcquisitionTests {
             await cache.updateProject(ProjectInfo(name: "Session", filePath: "/tmp/Session.logicx"))
             let result = await ProjectDispatcher.handle(
                 command: "inspect_session", params: [:], router: ChannelRouter(), cache: cache,
-                dialogPresent: { false }, cleanupAuditFileReader: .unavailable,
+                dialogPresent: { false }, projectFileReader: .unavailable,
                 acquireSessionPopulation: { _ in
                     let cause: Error
                     switch causeName {
@@ -6259,7 +6259,7 @@ struct Issue965FreshPopulationAcquisitionTests {
         let context = revokedGate ? OperationTraceContext(mutationGateAcquired: true, ownsGate: { false }) : nil
         let result = await OperationTraceContext.$current.withValue(context) {
             await ProjectDispatcher.handle(command: "inspect_session", params: [:], router: ChannelRouter(), cache: cache,
-                dialogPresent: { false }, cleanupAuditFileReader: .unavailable, acquireSessionPopulation: { _ in
+                dialogPresent: { false }, projectFileReader: .unavailable, acquireSessionPopulation: { _ in
                     try SessionPopulationObservation.requireOwnedAcquisition()
                     throw SessionPopulationObservation.AcquisitionError.pollerStopped
                 })
@@ -6290,7 +6290,7 @@ struct Issue965FreshPopulationAcquisitionTests {
             let result = await OperationTraceContext.$current.withValue(context) {
                 await ProjectDispatcher.handle(
                     command: "inspect_session", params: [:], router: ChannelRouter(), cache: cache,
-                    dialogPresent: { false }, cleanupAuditFileReader: .unavailable,
+                    dialogPresent: { false }, projectFileReader: .unavailable,
                     acquireSessionPopulation: { _ in capture }
                 )
             }
@@ -6321,7 +6321,7 @@ struct Issue965FreshPopulationAcquisitionTests {
                 await OperationTraceContext.$current.withValue(context) {
                     await ProjectDispatcher.handle(
                         command: "inspect_session", params: [:], router: ChannelRouter(), cache: cache,
-                        dialogPresent: { false }, cleanupAuditFileReader: .unavailable,
+                        dialogPresent: { false }, projectFileReader: .unavailable,
                         acquireSessionPopulation: { _ in capture }
                     )
                 }

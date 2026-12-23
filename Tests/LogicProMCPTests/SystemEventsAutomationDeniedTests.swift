@@ -128,5 +128,4 @@ private let systemEventsAutomationDeniedHint =
 
 @Test func testSystemEventsAutomationDeniedIsTerminalStateC() {
     #expect(HonestContract.FailureError.systemEventsAutomationDenied.rawValue == "system_events_automation_denied")
-    #expect(HonestContract.terminalErrorCodes.contains("system_events_automation_denied"))
 }

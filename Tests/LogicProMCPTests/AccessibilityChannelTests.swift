@@ -625,12 +625,6 @@ private func makeAXBackedAccessibilityChannel(
     logicRuntime: AXLogicProElements.Runtime? = nil,
     isTrusted: Bool = true,
     isRunning: Bool = true,
-    controlBarMouseRuntime: AXMouseHelper.Runtime = AXMouseHelper.Runtime(
-        postMouseEvent: { _, _, _ in false },
-        postKeyEvent: { _ in false },
-        postUnicodeScalar: { _ in false },
-        sleepMicros: { _ in }
-    ),
     trackRenameMouseRuntime: AXMouseHelper.Runtime = AXMouseHelper.Runtime(
         postMouseEvent: { _, _, _ in false },
         postKeyEvent: { _ in false },
@@ -651,7 +645,6 @@ private func makeAXBackedAccessibilityChannel(
         isTrusted: { isTrusted },
         isLogicProRunning: { isRunning },
         logicRuntime: logicRuntime ?? builder.makeLogicRuntime(appElement: app),
-        controlBarMouseRuntime: controlBarMouseRuntime,
         trackRenameMouseRuntime: trackRenameMouseRuntime,
         trackToggleKeyRuntime: trackToggleKeyRuntime,
         processRuntime: processRuntime,
@@ -1686,10 +1679,6 @@ private final class MarkerWindowReadSequence: @unchecked Sendable {
     #expect(transportState.tempo == 120.0)
     #expect(transportState.position == "9.1.1.1")
 
-    let toggleResult = await channel.execute(operation: "transport.toggle_cycle", params: [:])
-    #expect(toggleResult.isSuccess)
-    #expect(builder.actionCalls.contains { $0.elementID == builder.elementID(cycle) && $0.action == kAXPressAction as String })
-
     let cycleMissing = await channel.execute(operation: "transport.set_cycle_range", params: [:])
     #expect(!cycleMissing.isSuccess)
     #expect(cycleMissing.message.contains("\"error\":\"invalid_params\""))
@@ -1877,9 +1866,7 @@ private final class MarkerWindowReadSequence: @unchecked Sendable {
     let channel = makeAXBackedAccessibilityChannel(
         builder: builder,
         app: app,
-        logicRuntime: logicRuntime,
-        controlBarMouseRuntime: mouse.runtime()
-    )
+        logicRuntime: logicRuntime)
 
     let result = await channel.execute(operation: "transport.toggle_cycle", params: [:])
     let object = decodeAccessibilityJSON(result.message)
@@ -1934,9 +1921,7 @@ private final class MarkerWindowReadSequence: @unchecked Sendable {
     let channel = makeAXBackedAccessibilityChannel(
         builder: builder,
         app: app,
-        logicRuntime: logicRuntime,
-        controlBarMouseRuntime: mouse.runtime()
-    )
+        logicRuntime: logicRuntime)
 
     let result = await channel.execute(operation: "transport.toggle_count_in", params: [:])
     let object = decodeAccessibilityJSON(result.message)
@@ -1946,95 +1931,6 @@ private final class MarkerWindowReadSequence: @unchecked Sendable {
     #expect(try #require(object["action"] as? String) == "axpress")
     #expect(try #require(builder.attributeValue(countIn, kAXValueAttribute as String) as? NSNumber).boolValue)
     // Load-bearing (ADR-001): no coordinate rung remains for Count-In.
-    #expect(mouse.mouseEvents.isEmpty)
-}
-
-@Test func testAccessibilityChannelControlBarToggleReturnsHonestStateBWhenValueUnreadable() async throws {
-    // ADR-001 + honesty edge case: a control-bar checkbox that exposes NO readable
-    // value but accepts AXPress is reported as State B readback_unavailable (never
-    // a fabricated State A), and still posts ZERO mouse events.
-    let builder = FakeAXRuntimeBuilder()
-    let app = builder.element(160)
-    let window = builder.element(161)
-    let controlBar = builder.element(162)
-    let cycle = builder.element(163)
-
-    builder.setAttribute(app, kAXMainWindowAttribute as String, window)
-    builder.setChildren(window, [controlBar])
-    builder.setAttribute(controlBar, kAXRoleAttribute as String, kAXGroupRole as String)
-    builder.setAttribute(controlBar, kAXDescriptionAttribute as String, "Control Bar")
-    builder.setChildren(controlBar, [cycle])
-
-    builder.setAttribute(cycle, kAXRoleAttribute as String, kAXCheckBoxRole as String)
-    builder.setAttribute(cycle, kAXTitleAttribute as String, "Cycle")
-    // Deliberately NO kAXValueAttribute → controlBarCheckboxValue == nil.
-    builder.setAttribute(cycle, kAXPositionAttribute as String, axPoint(100, 200))
-    builder.setAttribute(cycle, kAXSizeAttribute as String, axSize(24, 18))
-
-    let logicRuntime = builder.makeLogicRuntime(
-        appElement: app,
-        setAttributeHandler: nil,
-        performActionHandler: { element, action in
-            element == cycle && action == kAXPressAction as String
-        }
-    )
-    let mouse = ControlBarMouseRecorder()
-    let channel = makeAXBackedAccessibilityChannel(
-        builder: builder, app: app, logicRuntime: logicRuntime, controlBarMouseRuntime: mouse.runtime()
-    )
-
-    let result = await channel.execute(operation: "transport.toggle_cycle", params: [:])
-    let object = decodeAccessibilityJSON(result.message)
-
-    #expect(result.isSuccess)   // State B is success:true, verified:false
-    #expect(try #require(object["state"] as? String) == "B")
-    #expect(try #require(object["reason"] as? String) == "readback_unavailable")
-    #expect(try #require(object["action"] as? String) == "axpress")
-    // Load-bearing (ADR-001): no coordinate rung even on the unverifiable path.
-    #expect(mouse.mouseEvents.isEmpty)
-}
-
-@Test func testAccessibilityChannelControlBarToggleFailsClosedWhenAllAXActionsRejected() async throws {
-    // ADR-001 CORE guarantee: with the coordinate rung gone, a checkbox whose
-    // value is unreadable AND which rejects EVERY AX action fails CLOSED (State C
-    // ax_write_failed). It must never silently "succeed" via a mouse click, and
-    // must post ZERO mouse events even though a clickable frame + mouse runtime
-    // are both present.
-    let builder = FakeAXRuntimeBuilder()
-    let app = builder.element(170)
-    let window = builder.element(171)
-    let controlBar = builder.element(172)
-    let cycle = builder.element(173)
-
-    builder.setAttribute(app, kAXMainWindowAttribute as String, window)
-    builder.setChildren(window, [controlBar])
-    builder.setAttribute(controlBar, kAXRoleAttribute as String, kAXGroupRole as String)
-    builder.setAttribute(controlBar, kAXDescriptionAttribute as String, "Control Bar")
-    builder.setChildren(controlBar, [cycle])
-
-    builder.setAttribute(cycle, kAXRoleAttribute as String, kAXCheckBoxRole as String)
-    builder.setAttribute(cycle, kAXTitleAttribute as String, "Cycle")
-    // Clickable frame present (a re-introduced mouse rung would fire); no value.
-    builder.setAttribute(cycle, kAXPositionAttribute as String, axPoint(100, 200))
-    builder.setAttribute(cycle, kAXSizeAttribute as String, axSize(24, 18))
-
-    let logicRuntime = builder.makeLogicRuntime(
-        appElement: app,
-        setAttributeHandler: nil,
-        performActionHandler: { _, _ in false }   // every AX action rejected
-    )
-    let mouse = ControlBarMouseRecorder()
-    let channel = makeAXBackedAccessibilityChannel(
-        builder: builder, app: app, logicRuntime: logicRuntime, controlBarMouseRuntime: mouse.runtime()
-    )
-
-    let result = await channel.execute(operation: "transport.toggle_cycle", params: [:])
-    let object = decodeAccessibilityJSON(result.message)
-
-    #expect(!result.isSuccess)
-    #expect(try #require(object["state"] as? String) == "C")
-    #expect(try #require(object["error"] as? String) == "ax_write_failed")
-    // Load-bearing (ADR-001): fail-closed, never a silent coordinate "success".
     #expect(mouse.mouseEvents.isEmpty)
 }
 
@@ -2097,7 +1993,7 @@ private final class MarkerWindowReadSequence: @unchecked Sendable {
     #expect(!(try #require(object["human_intervention_required"] as? Bool)))
     #expect(try #require(object["human_intervention_requests"] as? Int) == 0)
     #expect(try #require(object["human_dependent_transitions"] as? Int) == 0)
-    #expect(HonestContract.isFallbackUnsafeStateC(result.message))
+    #expect(!result.isSuccess && !result.isNotSent)
 }
 
 @Test func testAccessibilityChannelTrackSelectPreservesPrewriteFailureSemantics() async throws {
@@ -2273,7 +2169,7 @@ private final class MarkerWindowReadSequence: @unchecked Sendable {
     #expect(try #require(object["action"] as? String) == "axpress")
 }
 
-@Test func toggle_autopunch_returns_stateB_when_state_readback_unavailable() async throws {
+@Test func toggle_autopunch_that_cannot_be_read_after_the_press_is_not_verified() async throws {
     let builder = FakeAXRuntimeBuilder()
     let app = builder.element(1_020)
     let window = builder.element(1_021)
@@ -2298,12 +2194,12 @@ private final class MarkerWindowReadSequence: @unchecked Sendable {
     let result = await channel.execute(operation: "transport.toggle_autopunch", params: [:])
     let object = decodeAccessibilityJSON(result.message)
 
-    #expect(result.isSuccess)
-    #expect(try #require(object["success"] as? Bool))
-    let v1 = try #require(object["verified"] as? Bool)
-    #expect(!v1)
-    #expect(try #require(object["state"] as? String) == "B")
-    #expect(try #require(object["reason"] as? String) == "readback_unavailable")
+    #expect(!result.isSuccess && !result.isNotSent)
+    #expect(object["error"] as? String == "readback_mismatch")
+    #expect(object["observed"] is NSNull)
+    #expect(try #require(object["write_attempted"] as? Bool))
+    let retry = try #require(object["safe_to_retry"] as? Bool)
+    #expect(!retry)
     #expect(try #require(object["button"] as? String) == "Autopunch")
 }
 
@@ -2344,9 +2240,8 @@ private final class MarkerWindowReadSequence: @unchecked Sendable {
     #expect(!(try #require(object["safe_to_retry"] as? Bool)))
     #expect(!writeAttempted)
     let hint = try #require(object["hint"] as? String)
-    #expect(hint.contains("Control Bar"))
-    #expect(hint.contains("Autopunch"))
-    #expect(hint.localizedCaseInsensitiveContains("terminated"))
+    #expect(hint.contains("could not be proved"))
+    #expect(hint.contains("Nothing was pressed"))
     #expect(!hint.localizedCaseInsensitiveContains("customize"))
     #expect(!hint.localizedCaseInsensitiveContains("retry"))
     #expect(object["recovery_hint"] == nil)
@@ -2374,7 +2269,7 @@ private final class MarkerWindowReadSequence: @unchecked Sendable {
     let missingButton = await missingTransportChannel.execute(operation: "transport.toggle_metronome", params: [:])
     #expect(!missingButton.isSuccess)
     #expect(missingButton.message.contains("\"error\":\"element_not_found\""))
-    #expect(missingButton.message.contains("transport button 'Metronome' not located"))
+    #expect(missingButton.message.contains("The control bar control 'Metronome' could not be proved"))
     let missingButtonObject = try #require(sharedJSONObject(missingButton.message))
     #expect(try #require(missingButtonObject["terminal"] as? Bool))
     #expect(missingButtonObject["terminal_scope"] as? String == "mcp_request_only")
@@ -2383,10 +2278,9 @@ private final class MarkerWindowReadSequence: @unchecked Sendable {
     #expect(!(try #require(missingButtonObject["safe_to_retry"] as? Bool)))
     #expect(missingButtonObject["human_intervention_requests"] as? Int == 0)
     #expect(missingButtonObject["human_dependent_transitions"] as? Int == 0)
-    #expect(try #require(missingButtonObject["automatic_transport_lookup_exhausted"] as? Bool))
     #expect(missingButtonObject["recovery_hint"] == nil)
     let missingButtonHint = try #require(missingButtonObject["hint"] as? String)
-    #expect(missingButtonHint.localizedCaseInsensitiveContains("terminated"))
+    #expect(missingButtonHint.contains("Nothing was pressed"))
     #expect(!missingButtonHint.localizedCaseInsensitiveContains("bring"))
     #expect(!missingButtonHint.localizedCaseInsensitiveContains("dismiss"))
 
@@ -2406,8 +2300,10 @@ private final class MarkerWindowReadSequence: @unchecked Sendable {
 
     let metronome = builder.element(153)
     builder.setChildren(transport, [metronome])
-    builder.setAttribute(metronome, kAXRoleAttribute as String, kAXButtonRole as String)
+    builder.setAttribute(transport, kAXDescriptionAttribute as String, "Control Bar")
+    builder.setAttribute(metronome, kAXRoleAttribute as String, kAXCheckBoxRole as String)
     builder.setAttribute(metronome, kAXDescriptionAttribute as String, "Metronome")
+    builder.setAttribute(metronome, kAXValueAttribute as String, NSNumber(value: 0))
 
     let failingRuntime = builder.makeLogicRuntime(
         appElement: app,
@@ -2419,13 +2315,12 @@ private final class MarkerWindowReadSequence: @unchecked Sendable {
     let failingChannel = makeAXBackedAccessibilityChannel(builder: builder, app: app, logicRuntime: failingRuntime)
     let pressFailure = await failingChannel.execute(operation: "transport.toggle_metronome", params: [:])
     #expect(!pressFailure.isSuccess)
-    #expect(pressFailure.message.contains("\"error\":\"ax_write_failed\""))
-    #expect(pressFailure.message.contains("AXPress was attempted on transport button 'Metronome'"))
-    #expect(HonestContract.isFallbackUnsafeStateC(pressFailure.message))
+    #expect(pressFailure.message.contains("\"error\":\"readback_mismatch\""))
+    #expect(!pressFailure.isSuccess && !pressFailure.isNotSent)
     let pressFailureObject = try #require(sharedJSONObject(pressFailure.message))
     #expect(try #require(pressFailureObject["terminal"] as? Bool))
     #expect(try #require(pressFailureObject["write_attempted"] as? Bool))
-    #expect(try #require(pressFailureObject["fallback_unsafe"] as? Bool))
+    #expect(pressFailureObject["ax_status"] != nil)
     #expect(!(try #require(pressFailureObject["safe_to_retry"] as? Bool)))
     #expect(pressFailureObject["action"] as? String == "axpress")
     #expect(pressFailureObject["terminal_scope"] as? String == "mcp_request_only")
@@ -2568,7 +2463,7 @@ private final class MarkerWindowReadSequence: @unchecked Sendable {
 
 // MARK: - #189 set_tempo slider-increment fail-closed
 
-/// What a test's own press handler was asked to press; the builder records only presses it handles itself.
+/// The elements a test's own press handler was asked to press.
 private final class Presses: @unchecked Sendable {
     private let lock = NSLock()
     private var all: [AXUIElement] = []
@@ -2932,9 +2827,7 @@ private func makeTempoSliderFixture(
     #expect(obj["missing_element"] as? String == "file_open_sheet")
     let fileOpenSeen = try #require(obj["file_open_dialog_seen"] as? Bool)
     #expect(!fileOpenSeen)
-    // dialog_not_found is terminal — the router must not fall through to a
-    // vacuous next-channel success.
-    #expect(HonestContract.terminalErrorCodes.contains("dialog_not_found"))
+    #expect(!result.isNotSent)
     // No track-count delta should be read once we know the dialog never opened:
     // the path keystroke was never issued so there is no import to verify.
     #expect(spy.reads == 1, "only the before-count read should occur on the dialog_not_found path")
@@ -3053,7 +2946,8 @@ private func makeTempoSliderFixture(
     #expect((object["control_bar_checkbox_labels"] as? [String]) == [])
 }
 
-@Test func testAccessibilityChannelCreateInstrumentVerifiesTrackCountIncrease() async {
+/// #1991: Logic answers some presses as failed although they took; the track list decides.
+@Test(arguments: [true, false]) func testAccessibilityChannelCreateInstrumentVerifiesTrackCountIncrease(answered: Bool) async {
     let builder = FakeAXRuntimeBuilder()
     let app = builder.element(180)
     let window = builder.element(181)
@@ -3095,7 +2989,7 @@ private func makeTempoSliderFixture(
             if builder.elementID(element) == builder.elementID(createItem), action == kAXPressAction as String {
                 builder.setChildren(trackList, [trackHeader, createdTrackHeader])
             }
-            return true
+            return answered
         }
     )
     let channel = makeAXBackedAccessibilityChannel(builder: builder, app: app, logicRuntime: runtime)
@@ -3111,6 +3005,9 @@ private func makeTempoSliderFixture(
     #expect(result.message.contains("\"observed_track_type\":\"software_instrument\""))
     #expect(result.message.contains("\"track_type_verification_source\":\"observed_header\""))
     #expect(result.message.contains("\"verification_source\":\"track_count_delta\""))
+    #expect(builder.allActionCalls.filter { $0.elementID == builder.elementID(createItem) }.count == 1)
+    let status = decodeAccessibilityJSON(result.message)["ax_status"]
+    if answered { #expect(status == nil) } else { #expect(status != nil) }
 }
 
 @Test func testDeleteTrackUsesExactEnglishMenuItemAndReportsClickedTitle() async throws {
@@ -3164,7 +3061,8 @@ private func makeTempoSliderFixture(
     #expect(fixture.session.pressedTitles.isEmpty)
 }
 
-@Test func testAccessibilityChannelCreateInstrumentFailsWhenTrackCountDoesNotIncrease() async throws {
+/// #1991: Logic answers some presses as failed although they took; the track list decides.
+@Test(arguments: [true, false]) func testAccessibilityChannelCreateInstrumentFailsWhenTrackCountDoesNotIncrease(answered: Bool) async throws {
     let builder = FakeAXRuntimeBuilder()
     let app = builder.element(190)
     let window = builder.element(191)
@@ -3193,7 +3091,7 @@ private func makeTempoSliderFixture(
     let runtime = builder.makeLogicRuntime(
         appElement: app,
         setAttributeHandler: nil,
-        performActionHandler: { _, _ in true }
+        performActionHandler: { _, _ in answered }
     )
     let confirmation = LockedFlag()
     let channel = makeAXBackedAccessibilityChannel(
@@ -3216,6 +3114,11 @@ private func makeTempoSliderFixture(
     #expect(result.message.contains("\"error\":\"ax_write_failed\""))
     #expect(result.message.contains("track count did not increase"))
     #expect(result.message.contains("\"observed_delta\":0"))
+    #expect(builder.allActionCalls.filter { $0.elementID == builder.elementID(createItem) }.count == 1)
+    let status = decodeAccessibilityJSON(result.message)["ax_status"]
+    if answered { #expect(status == nil) } else { #expect(status != nil) }
+    // Once the item was pressed no other channel may create a second track.
+    #expect(!result.isNotSent)
 }
 
 @Test func testAccessibilityChannelCreateInstrumentTerminatesWithoutHumanWaitWhenModalPersists() async throws {
@@ -4819,12 +4722,7 @@ private func makeTempoFixtureWithAlert(
     // the refusal itself rests on the blocker being present NOW, whoever raised it.
     #expect(!((obj["blocker_present_before_write"] as? Bool)!))
     #expect(obj["blocker_scan_before_write"] as? String == "complete")
-    // `readback_lost_after_write` is in `terminalErrorCodes`, a set whose own comment said these
-    // codes were exclusive to `logic_plugins.*`. This operation now emits one, so the reason that
-    // is still safe gets asserted rather than re-argued: `transport.set_tempo` routes to
-    // `[.accessibility]` alone, and a single-channel chain's State C envelope is returned verbatim,
-    // so the caller receives THIS envelope rather than a `channels_exhausted` wrapper.
-    #expect(HonestContract.terminalErrorCodes.contains("readback_lost_after_write"))
+    #expect(!result.isNotSent)
     #expect(ChannelRouter.v2RoutingTable["transport.set_tempo"] == [ChannelID.accessibility])
     #expect(obj["state"] as? String == "C")
     #expect((obj["write_attempted"] as? Bool)!)
@@ -5273,9 +5171,7 @@ func semanticOracleAcceptsTheControlBarToggleReceipt(operation: String, title: S
     let channel = makeAXBackedAccessibilityChannel(
         builder: builder,
         app: app,
-        logicRuntime: logicRuntime,
-        controlBarMouseRuntime: ControlBarMouseRecorder().runtime()
-    )
+        logicRuntime: logicRuntime)
 
     let result = await channel.execute(operation: operation, params: [:])
     let object = decodeAccessibilityJSON(result.message)

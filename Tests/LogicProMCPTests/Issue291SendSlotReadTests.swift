@@ -756,7 +756,7 @@ struct Issue291AssignedSendAsDumpedTests {
             logicIsFrontmost: { true }, logicProBundleURL: { nil })
         let channel = AccessibilityChannel(runtime: .axBacked(
             isTrusted: { true }, isLogicProRunning: { true }, hasVisibleWindow: { true }, logicRuntime: fixture.logic,
-            controlBarMouseRuntime: mouse, trackRenameMouseRuntime: mouse, trackToggleKeyRuntime: mouse,
+            trackRenameMouseRuntime: mouse, trackToggleKeyRuntime: mouse,
             processRuntime: process,
             confirmNewTrackDialog: { Issue.record("read-only fixture forbids Return") }, canPostEvents: { false }))
         let registry = TargetRegistry()

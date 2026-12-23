@@ -123,6 +123,5 @@ struct Issue200IndexedTemplateEmptyStateTests {
     @Test("index_out_of_range is a terminal, classifiable error code")
     func indexOutOfRangeTerminal() {
         #expect(HonestContract.FailureError.indexOutOfRange.rawValue == "index_out_of_range")
-        #expect(HonestContract.terminalErrorCodes.contains("index_out_of_range"))
     }
 }

@@ -252,7 +252,7 @@ extension AccessibilityChannel {
         if let lane = lanes.first { return (true, lane) }
         guard !Task.isCancelled, let item = chordTrackMenuItem(runtime: runtime), owner.held(runtime) else { return nil }
         attempted = true
-        guard AXHelpers.performAction(item, kAXPressAction, runtime: runtime.ax) else { return nil }
+        Press.once(item, runtime: runtime.ax) // the lane decides (#1991)
         for _ in 0..<24 {
             await sleep(250_000_000)
             guard owner.held(runtime) else { return nil }
@@ -267,8 +267,8 @@ extension AccessibilityChannel {
         guard owner.held(runtime), let lanes = chordLanes(runtime: runtime), owner.held(runtime), lanes.count <= 1 else { return false }
         if wasShown { return lanes.count == 1 }
         guard !lanes.isEmpty else { return true }
-        guard let item = chordTrackMenuItem(runtime: runtime), owner.held(runtime),
-              AXHelpers.performAction(item, kAXPressAction, runtime: runtime.ax) else { return false }
+        guard let item = chordTrackMenuItem(runtime: runtime), owner.held(runtime) else { return false }
+        Press.once(item, runtime: runtime.ax)
         for _ in 0..<12 {
             await sleep(250_000_000)
             guard owner.held(runtime) else { return false }
@@ -702,8 +702,9 @@ extension AccessibilityChannel {
         }
         /// Open one note menu and press its item at `index`; the menu is recognised by `witness` at `witnessIndex`.
         func pickNote(_ label: AXLocalePolicy.LabelSet, witness: AXLocalePolicy.LabelSet, witnessIndex: Int, index: Int) async -> Bool {
-            guard let button = menuButton(label), AXHelpers.performAction(button, kAXPressAction, runtime: runtime.ax),
+            guard let button = menuButton(label),
                   let window = AXLogicProElements.mainWindow(runtime: runtime) else { return false }
+            Press.once(button, runtime: runtime.ax)
             await sleep(500_000_000)
             let menus = AXHelpers.findAllDescendants(of: window, role: kAXMenuRole as String,
                                                      maxDepth: 14, outsideContentTables: true, runtime: runtime.ax)
@@ -718,9 +719,10 @@ extension AccessibilityChannel {
             guard AXHelpers.getRole(item, runtime: runtime.ax) == kAXMenuItemRole as String,
                   let title = AXHelpers.getTitle(item, runtime: runtime.ax), !title.isEmpty,
                   drive.frontmost(), !Task.isCancelled else { return false }
-            let ok = AXHelpers.performAction(item, kAXPressAction, runtime: runtime.ax)
+            // The chord read from the lane at the end decides whether the note was taken (#1991).
+            Press.once(item, runtime: runtime.ax)
             await sleep(500_000_000)
-            return ok
+            return true
         }
         func toggle(in group: AXLocalePolicy.LabelSet, matching: (String) -> Bool) -> AXUIElement? {
             guard let pop = heldEditor() else { return nil }

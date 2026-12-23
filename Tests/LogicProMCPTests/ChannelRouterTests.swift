@@ -4,13 +4,22 @@ import Testing
 @testable import LogicProMCP
 
 // Mock channel for router tests
+extension ChannelResult {
+    var isNotSent: Bool {
+        if case .notSent = self { return true }
+        return false
+    }
+}
+
 actor MockChannel: Channel {
     nonisolated let id: ChannelID
     var executedOps: [(String, [String: String])] = []
     var isAvailable: Bool = true
     let healthOverride: ChannelHealth?
-    /// When set, `execute` refuses with this raw message instead of succeeding.
+    /// When set, `execute` fails with this raw message instead of succeeding.
     let failWith: String?
+    /// When set, `execute` says that nothing was sent, with this message.
+    let notSent: String?
     /// When set, a successful `execute` answers with this body instead of the plain mock string.
     /// Needed because router evidence rides on a HonestContract ENVELOPE, and the default mock
     /// answer is not one.
@@ -23,6 +32,7 @@ actor MockChannel: Channel {
         available: Bool = true,
         healthOverride: ChannelHealth? = nil,
         failWith: String? = nil,
+        notSent: String? = nil,
         successEnvelope: String? = nil,
         successByOperation: [String: String] = [:]
     ) {
@@ -30,6 +40,7 @@ actor MockChannel: Channel {
         self.isAvailable = available
         self.healthOverride = healthOverride
         self.failWith = failWith
+        self.notSent = notSent
         self.successEnvelope = successEnvelope
         self.successByOperation = successByOperation
     }
@@ -39,6 +50,7 @@ actor MockChannel: Channel {
 
     func execute(operation: String, params: [String: String]) async -> ChannelResult {
         executedOps.append((operation, params))
+        if let notSent { return .notSent(notSent) }
         if let failWith { return .error(failWith) }
         return .success(successByOperation[operation] ?? successEnvelope ?? "Mock: \(operation)")
     }
@@ -310,31 +322,31 @@ func testRouterLevelsGoToAccessibilityOnly(_ operation: String) async {
     #expect(await mcu.executedOps.isEmpty)
 }
 
-@Test func testRouterEditGoesToKeyCmd() async {
+@Test func testRouterUndoGoesToTheEditMenu() async {
     let router = ChannelRouter()
-    let keyCmd = MockChannel(id: .midiKeyCommands)
-    await router.register(keyCmd)
+    let menu = MockChannel(id: .accessibility)
+    await router.register(menu)
 
-    let result = await router.route(operation: "edit.bounce_in_place")
+    let result = await router.route(operation: "edit.undo")
     #expect(result.isSuccess)
 
-    let ops = await keyCmd.executedOps
+    let ops = await menu.executedOps
     #expect(ops.count == 1)
 }
 
 @Test func testRouterEditFallbackCGEvent() async {
     let router = ChannelRouter()
-    let keyCmd = MockChannel(id: .midiKeyCommands, available: false)
+    let menu = MockChannel(id: .accessibility, available: false)
     let cgEvent = MockChannel(id: .cgEvent)
-    await router.register(keyCmd)
+    await router.register(menu)
     await router.register(cgEvent)
 
     let result = await router.route(operation: "edit.bounce_in_place")
     #expect(result.isSuccess)
 
-    let keyCmdOps = await keyCmd.executedOps
+    let menuOps = await menu.executedOps
     let cgOps = await cgEvent.executedOps
-    #expect(keyCmdOps.count == 0) // skipped (unavailable)
+    #expect(menuOps.count == 0) // skipped (unavailable)
     #expect(cgOps.count == 1)     // fallback used
 }
 
@@ -566,26 +578,7 @@ private func decodeRouterJSON(_ text: String) -> [String: Any] {
     (try? JSONSerialization.jsonObject(with: Data(text.utf8))) as? [String: Any] ?? [:]
 }
 
-@Test func testRouterTransportFallsBackToAppleScript() async {
-    let router = ChannelRouter()
-    let mcu = MockChannel(id: .mcu, available: false)
-    let coreMIDI = MockChannel(id: .coreMIDI, available: false)
-    let cgEvent = MockChannel(id: .cgEvent, available: false)
-    let appleScript = MockChannel(id: .appleScript)
-    await router.register(mcu)
-    await router.register(coreMIDI)
-    await router.register(cgEvent)
-    await router.register(appleScript)
-
-    let result = await router.route(operation: "transport.stop")
-    #expect(result.isSuccess)
-
-    let appleScriptOps = await appleScript.executedOps
-    #expect(appleScriptOps.count == 1)
-    #expect(appleScriptOps[0].0 == "transport.stop")
-}
-
-@Test func testRouterTransportPlayFallsBackToAppleScriptAfterAXLookupMiss() async {
+@Test func testRouterTransportPlayFallsBackToMCUAfterAXLookupMiss() async {
     let router = ChannelRouter()
     let ax = TerminalStateCChannel(
         id: .accessibility,
@@ -602,42 +595,39 @@ private func decodeRouterJSON(_ text: String) -> [String: Any] {
                 "human_intervention_requests": 0,
                 "human_dependent_transitions": 0,
             ]
-        )
+        ),
+        reachedLogic: false
     )
-    let mcu = MockChannel(id: .mcu, available: false)
-    let coreMIDI = MockChannel(id: .coreMIDI, available: false)
-    let cgEvent = MockChannel(id: .cgEvent, available: false)
+    let mcu = MockChannel(id: .mcu)
     let appleScript = MockChannel(id: .appleScript)
     await router.register(ax)
     await router.register(mcu)
-    await router.register(coreMIDI)
-    await router.register(cgEvent)
     await router.register(appleScript)
 
     let result = await router.route(operation: "transport.play")
     #expect(result.isSuccess, "transport.play should fall through after AX element_not_found")
 
-    let appleScriptOps = await appleScript.executedOps
-    #expect(appleScriptOps.count == 1)
-    #expect(appleScriptOps[0].0 == "transport.play")
+    let mcuOps = await mcu.executedOps
+    #expect(mcuOps.map(\.0) == ["transport.play"])
+    #expect(await appleScript.executedOps.isEmpty, "AppleScript is no route for play")
 }
 
 @Test func testRouterSkipsUnattendedUnavailableChannelsAndFallsBackToRuntimeReadyChannel() async {
     let router = ChannelRouter()
-    let keyCmd = MockChannel(id: .midiKeyCommands, healthOverride: .healthy(
+    let skipped = MockChannel(id: .accessibility, healthOverride: .healthy(
         detail: "Preset installation is not verifiable programmatically",
         verificationStatus: .unattendedUnavailable
     ))
     let cgEvent = MockChannel(id: .cgEvent)
-    await router.register(keyCmd)
+    await router.register(skipped)
     await router.register(cgEvent)
 
     let result = await router.route(operation: "edit.bounce_in_place")
     #expect(result.isSuccess)
 
-    let keyCmdOps = await keyCmd.executedOps
+    let skippedOps = await skipped.executedOps
     let cgOps = await cgEvent.executedOps
-    #expect(keyCmdOps.isEmpty)
+    #expect(skippedOps.isEmpty)
     #expect(cgOps.count == 1)
 }
 
@@ -731,17 +721,19 @@ private func decodeRouterJSON(_ text: String) -> [String: Any] {
 actor TerminalStateCChannel: Channel {
     nonisolated let id: ChannelID
     let envelope: String
+    let reachedLogic: Bool
 
-    init(id: ChannelID, envelope: String) {
+    init(id: ChannelID, envelope: String, reachedLogic: Bool = true) {
         self.id = id
         self.envelope = envelope
+        self.reachedLogic = reachedLogic
     }
 
     func start() async throws {}
     func stop() async {}
 
     func execute(operation: String, params: [String: String]) async -> ChannelResult {
-        .error(envelope)
+        reachedLogic ? .error(envelope) : .notSent(envelope)
     }
 
     func healthCheck() async -> ChannelHealth { .healthy(detail: "Mock OK") }
@@ -778,42 +770,11 @@ actor TerminalStateCChannel: Channel {
     )
 }
 
-@Test func testNonTerminalStateCStillFallsThrough() async {
-    // `ax_write_failed` is non-terminal: the AX write may have failed for
-    // reasons (focus stolen, plugin window grabbing input) that the next
-    // channel down can route around. Router must keep the existing fallback
-    // behavior in that case so we don't over-correct the P1-1 fix.
-    let router = ChannelRouter()
-    let nonTerminalEnvelope = HonestContract.encodeStateC(
-        error: .axWriteFailed,
-        hint: "AX write returned -25212"
-    )
-    let ax = TerminalStateCChannel(id: .accessibility, envelope: nonTerminalEnvelope)
-    let mcu = MockChannel(id: .mcu)
-    await router.register(ax)
-    await router.register(mcu)
-
-    let result = await router.route(
-        operation: "track.set_mute",
-        params: ["index": "0", "enabled": "true"]
-    )
-    #expect(result.isSuccess, "non-terminal State C should advance to MCU fallback")
-    let mcuOps = await mcu.executedOps
-    #expect(mcuOps.count == 1, "MCU fallback should fire on ax_write_failed")
-}
-
 // MARK: - P2 (verified-plugin envelope fidelity): single-channel non-terminal
 // State C must surface VERBATIM (not wrapped in channels_exhausted).
 //
-// `ax_write_failed` / `readback_mismatch` are deliberately non-terminal (so a
-// MULTI-channel chain can still fall back — guarded by
-// testNonTerminalStateCStillFallsThrough above). But the verified-plugin ops
-// (`plugin.set_param_verified` / `insert_verified`) route through a SINGLE
-// `[.accessibility]` chain. Before the fix, those non-terminal envelopes fell
-// through the loop and got wrapped in `channels_exhausted`, stripping AC8's
-// post-write fidelity (write_attempted, rollback_*, target_identity, hc_schema,
-// state). The router must instead return the channel's State C verbatim because
-// a single-channel chain has no fallback target to mask it.
+// A wrapper would strip AC8's post-write fidelity (write_attempted, rollback_*, target_identity,
+// hc_schema, state).
 
 /// Build the exact `readback_mismatch` envelope `performVerifiedParamWrite`
 /// emits on a tolerance miss (AccessibilityChannel+VerifiedPlugins.swift
@@ -975,27 +936,7 @@ private func verifiedReadbackMismatchEnvelope() -> String {
     #expect(!(try #require(obj["safe_to_retry"] as? Bool)))
 }
 
-@Test func testFreeFormErrorStillFallsThrough() async {
-    // Plain non-JSON error strings (legacy channels that haven't been
-    // promoted to the contract yet) must keep the existing fallback
-    // behavior — `isTerminalStateC` only short-circuits on real State C
-    // envelopes with a known terminal error code.
-    let router = ChannelRouter()
-    let ax = TerminalStateCChannel(id: .accessibility, envelope: "free-form: something went wrong")
-    let mcu = MockChannel(id: .mcu)
-    await router.register(ax)
-    await router.register(mcu)
-
-    let result = await router.route(
-        operation: "track.set_arm",
-        params: ["index": "1", "enabled": "true"]
-    )
-    #expect(result.isSuccess, "free-form error should not be treated as terminal")
-    let mcuOps = await mcu.executedOps
-    #expect(mcuOps.count == 1)
-}
-
-@Test func testTransportToggleAXButtonMissFallsThroughToKeyCmd() async {
+@Test func testTransportToggleAXButtonMissFallsThroughToKeyCmd() async throws {
     let router = ChannelRouter()
     let ax = TerminalStateCChannel(
         id: .accessibility,
@@ -1003,7 +944,8 @@ private func verifiedReadbackMismatchEnvelope() -> String {
             error: .elementNotFound,
             hint: "transport button 'Metronome' not located in control bar",
             extras: ["button": "Metronome"]
-        )
+        ),
+        reachedLogic: false
     )
     let keyCmd = MockChannel(id: .midiKeyCommands)
     await router.register(ax)
@@ -1013,7 +955,7 @@ private func verifiedReadbackMismatchEnvelope() -> String {
 
     #expect(result.isSuccess, "transport toggle should fall through when AX control-bar lookup misses")
     let keyCmdOps = await keyCmd.executedOps
-    #expect(keyCmdOps.count == 1)
+    try #require(keyCmdOps.count == 1)
     #expect(keyCmdOps[0].0 == "transport.toggle_metronome")
 }
 
@@ -1025,7 +967,8 @@ private func verifiedReadbackMismatchEnvelope() -> String {
             error: .elementNotFound,
             hint: "transport button 'Cycle' not located in control bar",
             extras: ["button": "Cycle"]
-        )
+        ),
+        reachedLogic: false
     )
     let keyCmd = MockChannel(id: .midiKeyCommands)
     let mcu = MockChannel(id: .mcu)
@@ -1117,7 +1060,7 @@ private func verifiedReadbackMismatchEnvelope() -> String {
     )
     let router = ChannelRouter()
     // #1906: set_arm tries MCU first, so MCU is the rung that refuses and Accessibility answers.
-    let mcu = MockChannel(id: .mcu, failWith: refusal)
+    let mcu = MockChannel(id: .mcu, notSent: refusal)
     let ax = MockChannel(
         id: .accessibility,
         successEnvelope: HonestContract.encodeStateB(reason: .readbackUnavailable, extras: [:])
@@ -1148,9 +1091,9 @@ private func verifiedReadbackMismatchEnvelope() -> String {
 /// would put noise where an actionable sentence belongs.
 @Test func routerCarriesNothingFromAnUntypedFailure() async {
     let router = ChannelRouter()
-    let ax = MockChannel(id: .accessibility, failWith: "Cannot find Record button on track 0")
+    let ax = MockChannel(id: .mcu, notSent: "Cannot find Record button on track 0")
     let mcu = MockChannel(
-        id: .mcu,
+        id: .accessibility,
         successEnvelope: HonestContract.encodeStateB(reason: .readbackUnavailable, extras: [:])
     )
     await router.register(ax)
@@ -1169,18 +1112,16 @@ private func verifiedReadbackMismatchEnvelope() -> String {
 /// The FIRST refusal is the one the routing table preferred, so it is the one worth reporting.
 @Test func routerKeepsTheFirstRefusalNotTheLast() async {
     let first = HonestContract.encodeStateC(error: .axWriteFailed, hint: "first refusal")
-    // Both refusals use a NON-terminal code on purpose: a terminal State C stops the walk, and
-    // this test is about which refusal survives a walk that continues.
     let second = HonestContract.encodeStateC(error: .axWriteFailed, hint: "second refusal")
     let router = ChannelRouter()
-    await router.register(MockChannel(id: .mcu, failWith: first))
-    await router.register(MockChannel(id: .accessibility, failWith: second))
+    await router.register(MockChannel(id: .mcu, notSent: first))
+    await router.register(MockChannel(id: .accessibility, notSent: second))
     await router.register(MockChannel(
-        id: .cgEvent,
+        id: .midiKeyCommands,
         successEnvelope: HonestContract.encodeStateA(extras: [:])
     ))
 
-    guard case .success(let body) = await router.route(operation: "track.set_arm"),
+    guard case .success(let body) = await router.route(operation: "transport.toggle_metronome"),
           let data = body.data(using: .utf8),
           let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
         Issue.record("expected a JSON envelope")
@@ -1252,65 +1193,37 @@ private func verifiedReadbackMismatchEnvelope() -> String {
 /// nothing) answered "No keyboard shortcut mapped", and that text became the reply's hint.
 @Test func testExhaustedHintComesFromTheChannelThatTried() async throws {
     let router = ChannelRouter()
-    let axHint = "track 1 Mute=true: read-back never matched. Key command not observed after 3 key post(s); "
+    let axHint = "undo: read-back never matched. Key command not observed after 3 key post(s); "
         + "active input source com.apple.inputmethod.Korean.2SetKorean."
     let ax = TerminalStateCChannel(
         id: .accessibility,
         envelope: HonestContract.encodeStateC(error: .axWriteFailed, hint: axHint)
     )
-    let cg = TerminalStateCChannel(id: .cgEvent, envelope: "No keyboard shortcut mapped for: track.set_mute")
+    let cg = TerminalStateCChannel(id: .cgEvent, envelope: "No keyboard shortcut mapped for: edit.undo", reachedLogic: false)
     await router.register(ax)
     await router.register(cg)
 
-    let result = await router.route(operation: "track.set_mute", params: ["index": "1", "enabled": "true"])
+    let result = await router.route(operation: "edit.undo")
 
     #expect(!result.isSuccess)
     let obj = try #require(try JSONSerialization.jsonObject(with: Data(result.message.utf8)) as? [String: Any])
-    #expect(obj["error"] as? String == "channels_exhausted")
+    #expect(obj["error"] as? String == "ax_write_failed")
     #expect(obj["hint"] as? String == axHint)
-    #expect(obj["failed_channel"] as? String == "Accessibility")
-    #expect(obj["failed_error"] as? String == "ax_write_failed")
-    #expect(obj["last_channel_error"] as? String == "No keyboard shortcut mapped for: track.set_mute")
 }
 
 /// Review round 1 (IME-04): the production chain for mute, solo and arm is Accessibility, MCU,
 /// CGEvent. AX posts keys and exhausts its read-back; MCU refuses typed with write_attempted false;
 /// CGEvent has no mapping. The reply must name AX's failure and keep its input-source detail.
-@Test(arguments: ["track.set_mute", "track.set_solo", "track.set_arm"])
-func testExhaustedHintSkipsANoSendRefusal(_ operation: String) async throws {
-    let router = ChannelRouter()
-    let axHint = "Key command not observed after 3 key post(s); active input source "
-        + "com.apple.inputmethod.Korean.2SetKorean."
-    let ax = TerminalStateCChannel(id: .accessibility, envelope: HonestContract.encodeStateC(
-        error: .axWriteFailed, hint: axHint,
-        extras: ["input_source_id": "com.apple.inputmethod.Korean.2SetKorean", "keys_posted": 3]))
-    let mcu = TerminalStateCChannel(id: .mcu, envelope: HonestContract.encodeStateC(
-        error: .trackStateUnreadable, hint: "\(operation) sent nothing", extras: ["write_attempted": false]))
-    let cg = TerminalStateCChannel(id: .cgEvent, envelope: "No keyboard shortcut mapped for: \(operation)")
-    await router.register(ax)
-    await router.register(mcu)
-    await router.register(cg)
-
-    let result = await router.route(operation: operation, params: ["index": "1", "enabled": "true"])
-
-    let obj = try #require(try JSONSerialization.jsonObject(with: Data(result.message.utf8)) as? [String: Any])
-    #expect(obj["error"] as? String == "channels_exhausted")
-    #expect(obj["failed_channel"] as? String == "Accessibility")
-    #expect(obj["hint"] as? String == axHint)
-    let lastError = try #require(obj["last_error"] as? String)
-    #expect(lastError.contains("com.apple.inputmethod.Korean.2SetKorean"))
-}
-
 /// Review round 2 (IME-07): when no channel attempted the write, MCU's typed no-send refusal is the
 /// diagnosis, not CGEvent's "No keyboard shortcut mapped".
 @Test func testExhaustedKeepsTypedNoSendRefusalWhenNothingAttempted() async throws {
     let router = ChannelRouter()
     let mcuHint = "track.set_mute sent nothing: the MCU mute button state did not read"
     let mcu = TerminalStateCChannel(id: .mcu, envelope: HonestContract.encodeStateC(
-        error: .trackStateUnreadable, hint: mcuHint, extras: ["write_attempted": false]))
-    let cg = TerminalStateCChannel(id: .cgEvent, envelope: "No keyboard shortcut mapped for: track.set_mute")
+        error: .trackStateUnreadable, hint: mcuHint, extras: ["write_attempted": false]), reachedLogic: false)
+    let ax = TerminalStateCChannel(id: .accessibility, envelope: "no typed refusal for: track.set_mute", reachedLogic: false)
     await router.register(mcu)
-    await router.register(cg)
+    await router.register(ax)
 
     let result = await router.route(operation: "track.set_mute", params: ["index": "1", "enabled": "true"])
 

@@ -378,7 +378,7 @@ private func workflowStep(_ workflow: String, named name: String) -> String? {
     // v3.15.0 two releases later. The history now lives in CHANGELOG alone; the counts stay, and
     // are pinned here as the README's are.
     #expect(api.contains("exposes 10 tools, 19 static resources, and 12 resource templates"))
-    #expect(api.contains("| `toggle_cycle` | — | text | Accessibility → MIDIKeyCommands → MCU → CGEvent |"))
+    #expect(api.contains("| `toggle_cycle` | — | text | MCU → Accessibility |"))
     #expect(api.contains("| `toggle_autopunch` | — | State A/B/C contract envelope | Accessibility |"))
     #expect(api.contains("| `set_tempo` | `{ tempo: number }` (5–990, Logic's own range; rounded to 0.001) | text | Accessibility |"))
     #expect(api.contains("`set_automation`"))

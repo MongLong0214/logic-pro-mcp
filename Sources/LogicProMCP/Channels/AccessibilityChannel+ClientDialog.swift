@@ -373,17 +373,10 @@ enum ClientDialogCommands {
                 extras: ["operation": operation, "refusal": "deadline_passed", "write_attempted": false]
             )
         }
-        switch AXHelpers.performActionResult(button.element, kAXPressAction as String, runtime: runtime.ax) {
-        case .failure(let error):
-            return toolStateCResult(
-                .axWriteFailed,
-                hint: "Logic did not accept the press.",
-                extras: ["operation": operation, "write_attempted": true, "ax_status": error.diagnosticLabel,
-                         "button": button.label, "role": button.role.rawValue]
-            )
-        case .success:
-            break
-        }
+        // Logic answers some presses as failed although they took (#1991): recorded, not believed.
+        var refusal: String?
+        if case .failure(let error) = AXHelpers.performActionResult(
+            button.element, kAXPressAction as String, runtime: runtime.ax) { refusal = error.diagnosticLabel }
         // Readback from complete scans only: the answered element must be gone. Another dialog that
         // the press opened is reported, never read as "closed".
         let clock = ContinuousClock()
@@ -399,7 +392,7 @@ enum ClientDialogCommands {
             if answered || clock.now >= deadline { break }
             try? await Task.sleep(for: .milliseconds(100))
         }
-        let extras: [String: Any] = [
+        var extras: [String: Any] = [
             "operation": operation,
             "pressed": button.label,
             "role": button.role.rawValue,
@@ -408,6 +401,7 @@ enum ClientDialogCommands {
             "dialog_closed": answered && !otherOpen,
             "another_dialog_open": otherOpen,
         ]
+        if let refusal { extras["ax_status"] = refusal }
         let text = answered
             ? HonestContract.encodeStateA(extras: extras)
             : HonestContract.encodeStateB(reason: .readbackUnavailable, extras: extras)

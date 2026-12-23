@@ -177,7 +177,7 @@ private actor LEDLogic: MCUTransportProtocol {
     // transport read before and after decides, exactly as before WP1.
     let logic = LEDLogic(flips: true)
     let channel = MCUChannel(transport: logic, cache: StateCache(), sleep: { _ in })
-    let result = await channel.execute(operation: "transport.toggle_metronome", params: [:])
+    let result = await channel.execute(operation: "transport.toggle_metronome", params: ["state_known": "true"])
     let obj = wp1Decode(result.message)
     #expect(!(try #require(obj["verified"] as? Bool)))
     #expect(obj["led_state"] as? String == "cold")
@@ -302,7 +302,7 @@ private func seekChannel(_ logic: SeekLogic) async -> MCUChannel {
     #expect(!result.isSuccess)
     let obj = wp1Decode(result.message)
     #expect(obj["error"] as? String == "readback_mismatch")
-    #expect(!HonestContract.isTerminalStateC(result.message))
+    #expect(!result.isNotSent)
     let first = await logic.locates
     #expect(first == 2)
     let again = await channel.execute(operation: "transport.goto_position", params: ["position": "9.1.1.1"])
@@ -310,14 +310,14 @@ private func seekChannel(_ logic: SeekLogic) async -> MCUChannel {
     #expect(await logic.locates == first)
 }
 
-@Test func wp1GotoPastTheProjectEndIsNotReachedAndFallsThrough() async throws {
+@Test func wp1GotoPastTheProjectEndIsAnsweredAsNotReached() async throws {
     let logic = SeekLogic()
     let channel = await seekChannel(logic)
     await logic.prime(ticks: 0)
     let result = await channel.execute(operation: "transport.goto_position", params: ["position": "500.1.1.1"])
     #expect(!result.isSuccess)
     #expect(wp1Decode(result.message)["error"] as? String == "readback_mismatch")
-    #expect(!HonestContract.isTerminalStateC(result.message))
+    #expect(!result.isNotSent)
 }
 
 @Test func wp1GotoWithARefusedMMCSendReportsNothingSent() async throws {
@@ -336,16 +336,18 @@ private func seekChannel(_ logic: SeekLogic) async -> MCUChannel {
     #expect(!flag9)
 }
 
-@Test func wp1GotoWithoutMMCWiringFallsThroughToAX() async {
+@Test func wp1GotoWithoutMMCWiringSendsNothingAndGoesOn() async {
     let router = ChannelRouter()
     let mcu = MCUChannel(transport: MockMCUTransport(), cache: StateCache())
     await mcu.handleFeedback(.noteOn(channel: 0, note: 0x72, velocity: 0x7F))
-    let accessibility = MockChannel(id: .accessibility)
+    let dialog = MockChannel(id: .accessibility, notSent: "no Go To Position dialog")
+    let keys = MockChannel(id: .cgEvent)
     await router.register(mcu)
-    await router.register(accessibility)
+    await router.register(dialog)
+    await router.register(keys)
     let result = await router.route(operation: "transport.goto_position", params: ["position": "9.1.1.1"])
     #expect(result.isSuccess)
-    #expect(await accessibility.executedOps.map(\.0) == ["transport.goto_position"])
+    #expect(await keys.executedOps.map(\.0) == ["transport.goto_position"])
 }
 
 // #1906: a strip toggle that left the user's selection moved is never State A.

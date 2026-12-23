@@ -123,30 +123,9 @@ private func decode(_ json: String) -> [String: Any] {
         HonestContract.encodeV2StateB(reason: .readbackUnavailable)))
 }
 
-@Test func testV2StateCIsTerminalForVerifiedCodes() {
-    // Every verified-path failure is terminal (AX-only, no fallback).
+@Test func testV2StateCCarriesItsErrorCode() {
     let json = HonestContract.encodeV2StateC(error: .windowOpenFailed)
-    #expect(HonestContract.isTerminalStateC(json))
     #expect(HonestContract.stateCErrorCode(json) == "window_open_failed")
-}
-
-@Test func testV2NewTerminalCodesRegistered() {
-    let mustBeTerminal: [HonestContract.FailureError] = [
-        .unsupportedMode, .projectPathRequired, .projectIdentityMismatch,
-        .unknownPluginIdentity, .unsupportedParamReadback, .incompleteInventory,
-        .targetPluginMismatch, .pluginWindowPluginMismatch,
-        .duplicatePluginEditorAlreadyOpen, .duplicatePluginEditorCountMismatch, .slotOccupied,
-        .trackSelectionFailed, .staleSnapshot,
-        .windowOpenFailed, .windowIdentityUnresolved, .paramControlNotFound,
-        .readbackLostAfterWrite, .postInsertPluginMismatch,
-        .postInsertReadbackUnavailable, .insertNotAxAutomatable,
-        .insertSetupFailed, .insertLandedAtDifferentSlot, .rollbackFailed, .verifiedOpInProgress,
-        .mutatingOperationInProgress, .operationTimeout,
-    ]
-    for err in mustBeTerminal {
-        #expect(HonestContract.terminalErrorCodes.contains(err.rawValue),
-                "\(err.rawValue) must be terminal for the verified path")
-    }
 }
 
 @Test func testV1StateCStillHasStateButNoVerifiedOrSchemaKeys() {
@@ -164,11 +143,4 @@ private func decode(_ json: String) -> [String: Any] {
     let stateB = decode(HonestContract.encodeStateB(reason: .readbackUnavailable))
     #expect(stateB["state"] as? String == "B", "v1 State B must carry state")
     #expect(stateB["hc_schema"] == nil, "v1 State B must not carry hc_schema")
-}
-
-@Test func testReadbackMismatchNotAddedToTerminalCodes() {
-    // readbackMismatch predates v2 and is shared with channels where fallback
-    // is still legitimate — it must stay non-terminal.
-    #expect(!(HonestContract.terminalErrorCodes.contains(
-        HonestContract.FailureError.readbackMismatch.rawValue)))
 }

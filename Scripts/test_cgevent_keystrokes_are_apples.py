@@ -84,14 +84,14 @@ class TheThreeMutantsTheRuleNames(unittest.TestCase):
 
 class TheGuardCatchesWhatItNames(unittest.TestCase):
     def test_a_keypad_row_posted_on_the_main_row_is_refused(self):
-        source = _mutated(self, '"transport.stop":             .keypad(82)',
-                          '"transport.stop":             .key(82)')
-        self.assertTrue(any(f.startswith("transport.stop:") for f in guard.check(source, guard.CANON)))
+        source = _mutated(self, '"transport.pause":            .keypad(65)',
+                          '"transport.pause":            .key(65)')
+        self.assertTrue(any(f.startswith("transport.pause:") for f in guard.check(source, guard.CANON)))
 
-    def test_the_old_space_bar_stop_is_refused(self):
-        source = _mutated(self, '"transport.stop":             .keypad(82)',
-                          '"transport.stop":             .key(49)')
-        self.assertTrue(any(f.startswith("transport.stop:") for f in guard.check(source, guard.CANON)))
+    def test_a_space_bar_play_is_refused(self):
+        source = _mutated(self, '"transport.resume":           .keypad(76)',
+                          '"transport.resume":           .key(49)')
+        self.assertTrue(any(f.startswith("transport.resume:") for f in guard.check(source, guard.CANON)))
 
     def test_a_constructor_whose_flags_change_is_refused(self):
         source = _mutated(self, "Shortcut(keyCode: code, flags: .maskControl)",

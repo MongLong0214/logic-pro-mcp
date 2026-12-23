@@ -276,7 +276,7 @@ struct Issue1906OSCParameterMapTests {
         let result = await mapChannel(fake, headers: { await fake.headerNames() })
             .execute(operation: "plugin.set_param_verified", params: paramRequest(param: "Sidechain Filter", value: 0.5))
         #expect(body(result)["error"] as? String == "surface_not_applicable")
-        #expect(!HonestContract.isTerminalStateC(result.message))
+        #expect(result.isNotSent)
         #expect(await fake.sends("/3/par").isEmpty)
         #expect(await fake.currentParameterPage() == 0, "the page walk was not walked back")
     }
@@ -676,14 +676,16 @@ struct Issue1906BlockingWorkTests {
         #expect(label == "logic-pro-mcp.blocking-process")
     }
 
+    /// Only the other async work lets the waits go, so waits that held the async threads would never
+    /// be let go. A clock cannot tell that apart from the rest of the suite using those threads.
     @Test("many blocked waits do not hold up other async work")
     func blockedWaitsDoNotStallThePool() async {
-        let blockers = (0..<32).map { _ in Task { await BlockingWork.run { Thread.sleep(forTimeInterval: 0.5); return true } } }
-        let started = Date()
-        let other = await Task { 1 + 1 }.value
-        #expect(other == 2)
-        #expect(Date().timeIntervalSince(started) < 0.4, "async work waited behind blocked threads")
-        for blocker in blockers { _ = await blocker.value }
+        let gate = DispatchSemaphore(value: 0)
+        let blockers = (0..<32).map { _ in
+            Task { await BlockingWork.run { gate.wait(timeout: .now() + 30) == .success } }
+        }
+        Task { for _ in blockers { gate.signal() } }
+        for blocker in blockers { #expect(await blocker.value) }
     }
 
     @Test("AppleScript with no Logic answers without spawning anything")

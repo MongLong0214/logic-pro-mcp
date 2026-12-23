@@ -173,14 +173,14 @@ private func parseEnvelope(_ msg: String) -> [String: Any]? {
     //   - channelsExhausted: chain-level aggregate when no channel could
     //     handle the op (Logic not running, permissions, healthcheck
     //     failures across the entire chain).
-    let nonBypassResult = await router.route(operation: "edit.bounce_in_place")
+    let nonBypassResult = await router.route(operation: "edit.normalize")
     if case .error(let msg) = nonBypassResult {
         let nonBypassParsed = parseEnvelope(msg)
         #expect(
             nonBypassParsed?["error"] as? String == "channels_exhausted",
             "non-bypass chain exhaustion must be channels_exhausted, not port_unavailable"
         )
-        #expect(nonBypassParsed?["operation"] as? String == "edit.bounce_in_place")
+        #expect(nonBypassParsed?["operation"] as? String == "edit.normalize")
         #expect(
             nonBypassParsed?["last_error"] != nil,
             "chain-exhaustion path must carry last_error for diagnostics"
@@ -191,12 +191,12 @@ private func parseEnvelope(_ msg: String) -> [String: Any]? {
 // MARK: - Test #4 — Non-bypass uses standard readiness gate
 
 @Test func testNonBypassOpUsesStandardReadinessGate() async {
-    // edit.undo (non-bypass) + unattended_unavailable keyCmd channel
+    // edit.undo (non-bypass) + unattended_unavailable menu channel
     // must skip the channel (existing behavior). The bypass logic must not
     // accidentally let it through.
     let router = ChannelRouter()
-    let keyCmd = BypassMockChannel(
-        id: .midiKeyCommands,
+    let menu = BypassMockChannel(
+        id: .accessibility,
         health: .healthy(
             detail: "mapped operations unavailable for unattended execution",
             verificationStatus: .unattendedUnavailable
@@ -206,15 +206,15 @@ private func parseEnvelope(_ msg: String) -> [String: Any]? {
         id: .cgEvent,
         health: .healthy(detail: "OK", verificationStatus: .runtimeReady)
     )
-    await router.register(keyCmd)
+    await router.register(menu)
     await router.register(cgEvent)
 
     let result = await router.route(operation: "edit.bounce_in_place")
     #expect(result.isSuccess, "fallback chain should reach cgEvent")
 
-    let keyCmdOps = await keyCmd.executedOps
+    let menuOps = await menu.executedOps
     let cgOps = await cgEvent.executedOps
-    #expect(keyCmdOps.isEmpty, "non-bypass op must skip unattended_unavailable channel")
+    #expect(menuOps.isEmpty, "non-bypass op must skip unattended_unavailable channel")
     #expect(cgOps.count == 1, "fallback to cgEvent should fire")
 }
 
@@ -246,26 +246,6 @@ private func parseEnvelope(_ msg: String) -> [String: Any]? {
     #expect(
         parsed?["operation"] as? String == "midi.send_note.keycmd",
         "envelope must carry the original op key in extras"
-    )
-}
-
-// MARK: - Test #7 — portUnavailable terminal: no fallthrough
-
-@Test func testPortUnavailableTerminalDoesNotFallthrough() {
-    // `port_unavailable` must be in `terminalErrorCodes` so router suppresses
-    // fallback when a primary channel produces this envelope. (T1 wired
-    // this in; T4 depends on the wiring being present.)
-    let envelope = HonestContract.encodeStateC(
-        error: .portUnavailable,
-        hint: "test"
-    )
-    #expect(
-        HonestContract.isTerminalStateC(envelope),
-        "port_unavailable must be classified as terminal State C"
-    )
-    #expect(
-        HonestContract.terminalErrorCodes.contains("port_unavailable"),
-        "terminalErrorCodes must include port_unavailable"
     )
 }
 

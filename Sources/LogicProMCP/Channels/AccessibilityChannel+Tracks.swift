@@ -4985,9 +4985,9 @@ extension AccessibilityChannel {
             return refusal("Held name field could not be opened")
         }
         attempted = true
-        guard AXHelpers.performAction(field, kAXPressAction, runtime: runtime.ax) else {
-            return refusal("Held name field opening was attempted but unverified")
-        }
+        // Neither answer is consulted: the name read afterwards decides, and an editor the press opened is
+        // confirmed below instead of being left open (#1991).
+        Press.once(field, runtime: runtime.ax)
         // Opening the editor is not proof that its target or raw value survived.
         // This deciding live read precedes the setter, including the early no-op path above.
         let setterFocus = ExactTrackNameAdapter.captureCoupledWriteFocus(runtime: runtime)
@@ -5003,9 +5003,11 @@ extension AccessibilityChannel {
         let confirmFocus = ExactTrackNameAdapter.captureCoupledWriteFocus(runtime: runtime)
         guard ExactTrackNameAdapter.coupledWritePermitted(allowOwnPreview: true, ownedEditor: field),
               targetStillHeld(requiringExclusiveSelection: true),
-              ExactTrackNameAdapter.coupledWriteFocusMatches(confirmFocus, runtime: runtime),
-              AXHelpers.performAction(field, kAXConfirmAction, runtime: runtime.ax),
-              let after = readHeldName(), after.utf8.elementsEqual(desired.utf8) else {
+              ExactTrackNameAdapter.coupledWriteFocusMatches(confirmFocus, runtime: runtime) else {
+            return refusal("Exact rename was attempted but its held-target readback is unavailable")
+        }
+        _ = AXHelpers.performAction(field, kAXConfirmAction, runtime: runtime.ax)
+        guard let after = readHeldName(), after.utf8.elementsEqual(desired.utf8) else {
             return refusal("Exact rename was attempted but its held-target readback is unavailable")
         }
         return .success(HonestContract.encodeStateA(extras: [
@@ -5282,9 +5284,11 @@ extension AccessibilityChannel {
     ///
     /// The receipt names the spelling Logic rendered, not the one the caller asked for, which is
     /// the only way a reader can tell WHICH language the menu was in.
-    private static func clickedTitle(from result: ChannelResult) -> String? {
+    private static func clickedTitle(from result: ChannelResult) -> String? { menuReceipt(result, "menu_clicked") }
+
+    private static func menuReceipt(_ result: ChannelResult, _ key: String) -> String? {
         let parsed = (try? JSONSerialization.jsonObject(with: Data(result.message.utf8)))
-        return (parsed as? [String: String])?["menu_clicked"]
+        return (parsed as? [String: String])?[key]
     }
 
     // MARK: - Track Creation via Menu
@@ -5424,6 +5428,7 @@ extension AccessibilityChannel {
 
         return await verifyTrackCreation(
             title: menuClickedTitle,
+            pressRefusal: Self.menuReceipt(result, "ax_status"),
             expectedTrackType: expectedTrackType,
             beforeTracks: beforeTracks,
             arrangeWindow: arrangeWindow,
@@ -5454,6 +5459,7 @@ extension AccessibilityChannel {
 
     private static func verifyTrackCreation(
         title: String,
+        pressRefusal: String?,
         expectedTrackType: TrackType,
         beforeTracks: [TrackState]?,
         arrangeWindow: AXLogicProElements.ArrangeWindowRead,
@@ -5475,6 +5481,7 @@ extension AccessibilityChannel {
             "dialog_confirmation_attempted": dialogConfirmationAttempted,
             "verification_source": "track_count_delta"
         ]
+        if let pressRefusal { extras["ax_status"] = pressRefusal }
         // #348: note any pre-create reconciliation (alert acknowledged / stray
         // menu escaped). No-op when nothing was blocking, so the clean create
         // path stays byte-identical.
@@ -6061,14 +6068,13 @@ extension AccessibilityChannel {
                     continue
                 }
                 guard permittingWrite?() ?? true else { return .error("Track menu target changed before actuation") }
-                guard AXHelpers.performAction(item, kAXPressAction, runtime: runtime.ax) else {
-                    return .error("Failed to click menu item: \(itemTitle)")
-                }
-                return .success("{\"menu_clicked\":\"\(itemTitle)\"}")
+                // The tracks decide, not the answer: a press answered as failed may have worked (#1991).
+                let refusal = Press.once(item, runtime: runtime.ax)
+                return .success("{\"menu_clicked\":\"\(itemTitle)\"" + (refusal.map { ",\"ax_status\":\"\($0)\"" } ?? "") + "}")
             }
         }
         let joinedTitles = menuItemTitles.joined(separator: " | ")
-        return .error("Cannot find menu item: \(AXLocalePolicy.trackMenuBar.canonical) > \(joinedTitles)")
+        return .notSent("Cannot find menu item: \(AXLocalePolicy.trackMenuBar.canonical) > \(joinedTitles)")
     }
 
 }

@@ -105,9 +105,8 @@ extension AccessibilityChannel {
         if Task.isCancelled {
             return refused(.cancelled, "Cancelled before the name editor was opened; nothing was renamed.")
         }
-        guard AXHelpers.performAction(field, kAXPressAction, runtime: runtime.ax) else {
-            return refused(.axWriteFailed, "Logic refused to open the region's name editor; nothing was renamed.")
-        }
+        // The editor decides, not the answer (#1991); one that opened is closed on every way out below.
+        Press.once(field, runtime: runtime.ax)
         await settle()
         // The editor must be open on THIS region's name before anything is typed into it.
         guard let editor: AXUIElement = AXHelpers.getAttribute(app, kAXFocusedUIElementAttribute, runtime: runtime.ax),

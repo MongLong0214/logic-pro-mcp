@@ -1811,20 +1811,6 @@ enum AXLocalePolicy {
         derivedFrom: "logic-canon://strings/Contents%2FFrameworks%2FLogic.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/en/StrToolbTooltip%7C%7C%7CBounce%20Regions%2FCells%20in%20Place#value"
     )
 
-    static let midiCommandCycleMode = LabelSet(
-        canonical: "Cycle Mode",
-        variants: ["사이클 모드", "サイクルモード", "Cycle-Modus", "Modo ciclo", "Mode Cycle", "Modalità ciclo", "Modo de Repetição", "循环模式", "循環模式"],
-        rationale: "Localized search text for the fixed MIDI Key Commands check. A matching label cannot identify the source port.",
-        derivedFrom: "logic-canon://strings/Contents%2FFrameworks%2FLogic.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/en/Cycle%20Mode#value"
-    )
-
-    static let midiCommandToggleFormat = LabelSet(
-        canonical: "Toggle %@",
-        variants: ["토글 %@", "%@を切り替え", "%@ ein/aus", "Activar/desactivar %@", "Activer/Désactiver %@", "Attiva/disattiva %@", "Alternar %@", "开关%@", "切換 %@"],
-        rationale: "Localized search text for the fixed MIDI Key Commands check. A matching label cannot identify the source port.",
-        derivedFrom: "logic-canon://strings/Contents%2FFrameworks%2FLogic.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/en/Toggle%20%25%40#value"
-    )
-
     /// The catalog's existing English Key Commands name is reproduced by substituting the localized
     /// `Metronome Click` noun into Logic's localized `Toggle %@` template. The composed title is not
     /// a standalone row in the shipped tables, so it deliberately has no `derivedFrom` citation.
@@ -4172,8 +4158,6 @@ enum AXLocalePolicy {
         midiCommandRegionStart,
         midiCommandRegionEnd,
         midiCommandBounceInPlace,
-        midiCommandCycleMode,
-        midiCommandToggleFormat,
         metronomeClickKeyCommandName,
         keyCommandsControlSurfaceColumnTitle,
         learnByKeyLabelCheckbox,

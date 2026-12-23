@@ -52,7 +52,7 @@ import Foundation
 
 // MARK: - Router End-to-End
 
-@Test func testRouterToChannelEndToEnd() async {
+@Test func testRouterToChannelEndToEnd() async throws {
     let router = ChannelRouter()
     let mcu = MockChannel(id: .mcu) // Always available mock
     await router.register(mcu)
@@ -61,7 +61,7 @@ import Foundation
     #expect(result.isSuccess)
 
     let ops = await mcu.executedOps
-    #expect(ops.count == 1)
+    try #require(ops.count == 1)
     #expect(ops[0].0 == "transport.play")
 }
 
@@ -92,11 +92,11 @@ import Foundation
     }
 }
 
-@Test func testKeyCommandFallbackToCGEvent() async {
+@Test func testUnavailableMenuFallsBackToCGEvent() async {
     let router = ChannelRouter()
-    let keyCmd = MockChannel(id: .midiKeyCommands, available: false)
+    let menu = MockChannel(id: .accessibility, available: false)
     let cgEvent = MockChannel(id: .cgEvent)
-    await router.register(keyCmd)
+    await router.register(menu)
     await router.register(cgEvent)
 
     let result = await router.route(operation: "edit.bounce_in_place")
@@ -136,14 +136,14 @@ import Foundation
 
 @Test func testDegradedModeNoAXPermission() async {
     // When AX channel is unavailable, mixer writes now fail closed while
-    // unrelated KeyCmd surfaces continue to work.
+    // unrelated keyboard surfaces continue to work.
     let router = ChannelRouter()
     let ax = MockChannel(id: .accessibility, available: false)
     let mcu = MockChannel(id: .mcu)
-    let keyCmd = MockChannel(id: .midiKeyCommands)
+    let keys = MockChannel(id: .cgEvent)
     await router.register(ax)
     await router.register(mcu)
-    await router.register(keyCmd)
+    await router.register(keys)
 
     // Edit (KeyCmd) should work
     let editResult = await router.route(operation: "edit.bounce_in_place")
@@ -158,6 +158,6 @@ import Foundation
     await router.register(keyCmd)
 
     // A command with a key-command route still has it.
-    let result = await router.route(operation: "edit.bounce_in_place")
+    let result = await router.route(operation: "edit.normalize")
     #expect(result.isSuccess)
 }

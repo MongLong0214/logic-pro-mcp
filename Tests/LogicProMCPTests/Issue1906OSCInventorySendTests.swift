@@ -197,7 +197,7 @@ struct Issue1906OSCInventorySendTests {
         let fake = FakeSendSurface(tracks: ["Bass"], selected: 0, inserts: [["Compressor"]])
         let result = await makeChannel(fake).execute(operation: "plugin.get_inventory", params: ["track": "3"])
         #expect(envelope(result)["error"] as? String == "surface_not_applicable")
-        #expect(!HonestContract.isTerminalStateC(result.message))
+        #expect(result.isNotSent)
     }
 
     @Test("Logic not running, two Logic processes, or a Logic that is not 13.x: refused before anything is sent",

@@ -145,7 +145,7 @@ struct Issue965OwnedMixerNavigationTests {
                 logicIsFrontmost: { true }, logicProBundleURL: { nil })
             return AccessibilityChannel(runtime: .axBacked(
                 isTrusted: { true }, isLogicProRunning: { true }, hasVisibleWindow: { true }, logicRuntime: logic,
-                controlBarMouseRuntime: deniedMouse, trackRenameMouseRuntime: deniedMouse,
+                trackRenameMouseRuntime: deniedMouse,
                 trackToggleKeyRuntime: deniedMouse, observationMouseRuntime: observationMouse,
                 processRuntime: process, confirmNewTrackDialog: { Issue.record("no Return") },
                 canPostEvents: { true }))
@@ -705,7 +705,7 @@ struct Issue965OwnedMixerNavigationTests {
             let context = OperationTraceContext(mutationGateAcquired: true, ownsGate: { false })
             let result = await OperationTraceContext.$current.withValue(context) {
                 await ProjectDispatcher.handle(command: "inspect_session", params: [:], router: ChannelRouter(),
-                    cache: cache, cleanupAuditFileReader: .unavailable, acquireSessionPopulation: { _ in capture })
+                    cache: cache, projectFileReader: .unavailable, acquireSessionPopulation: { _ in capture })
             }
             let body = try #require(sharedJSONObject(sharedToolText(result)))
             #expect(body["error"] as? String == "readback_unavailable")
@@ -735,7 +735,7 @@ struct Issue965OwnedMixerNavigationTests {
             let context = OperationTraceContext(mutationGateAcquired: true, ownsGate: { true })
             let result = await OperationTraceContext.$current.withValue(context) {
                 await ProjectDispatcher.handle(command: "inspect_session", params: [:], router: ChannelRouter(),
-                    cache: cache, targetRegistry: registry, cleanupAuditFileReader: .unavailable,
+                    cache: cache, targetRegistry: registry, projectFileReader: .unavailable,
                     acquireSessionPopulation: { _ in capture })
             }
             let body = try #require(sharedJSONObject(sharedToolText(result)))
@@ -771,7 +771,7 @@ struct Issue965OwnedMixerNavigationTests {
         let result = await OperationTraceContext.$current.withValue(context) {
             await ProjectDispatcher.handle(command: "inspect_session",
                 params: ["domains": .array([.string("strips")]), "allow_ui_navigation": .bool(true)],
-                router: ChannelRouter(), cache: cache, cleanupAuditFileReader: .unavailable,
+                router: ChannelRouter(), cache: cache, projectFileReader: .unavailable,
                 acquireSessionPopulation: { request in
                     try await poller.acquireSessionPopulation(request: request, targetRegistry: nil)
                 })

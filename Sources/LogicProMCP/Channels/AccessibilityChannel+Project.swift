@@ -632,9 +632,8 @@ extension AccessibilityChannel {
         guard chooseButtons.count == 1, chooseEnabled, let chooseButton = chooseButtons.first else {
             return .error("Logic's project chooser is not the exact enabled Empty Project selection")
         }
-        guard AXHelpers.performAction(chooseButton, kAXPressAction as String, runtime: runtime.ax) else {
-            return .error("Failed to press the project chooser's Choose button")
-        }
+        // The answer is not consulted, as for File > New: the project window decides (#1991).
+        _ = AXHelpers.performAction(chooseButton, kAXPressAction as String, runtime: runtime.ax)
         return await observeProjectCreationOutcome(
             runtime: runtime,
             selection: AXLocalePolicy.projectChooserEmptyProjectLabel.canonical,
@@ -1822,15 +1821,15 @@ extension AccessibilityChannel {
         ).filter {
             AXLocalePolicy.elementMatches($0, AXLocalePolicy.saveConfirmationButton, runtime: runtime.ax)
         }
-        guard saveButtons.count == 1,
-              let saveButton = saveButtons.first,
-              AXHelpers.performAction(saveButton, kAXPressAction, runtime: runtime.ax) else {
+        guard saveButtons.count == 1, let saveButton = saveButtons.first else {
             return .refused(
                 .axWriteFailed,
                 "Could not press the Save button: expected exactly one, found \(saveButtons.count).",
                 ["save_buttons": saveButtons.count]
             )
         }
+        // The written file decides, not the answer to the press (#1991).
+        _ = AXHelpers.performAction(saveButton, kAXPressAction, runtime: runtime.ax)
         clock.mark("save_pressed")
 
         // Step 5: Verify the project was WRITTEN (up to 5s). A project already at the path —
@@ -1873,7 +1872,9 @@ extension AccessibilityChannel {
     ) -> ChannelResult {
         switch pressMenuItem(item, in: menuBar, runtime: runtime) {
         case .pressed: return .success("{\"menu_clicked\":\"\(item.canonical)\"}")
-        case .refused(let status): return .error("Failed to click: \(item.canonical) (\(status))")
+        // It may have worked, so the caller reads what the press was for (#1991).
+        case .refused(let status):
+            return .success("{\"menu_clicked\":\"\(item.canonical)\",\"ax_status\":\"\(status)\"}")
         case .notPressed(let reason): return .error(reason)
         }
     }

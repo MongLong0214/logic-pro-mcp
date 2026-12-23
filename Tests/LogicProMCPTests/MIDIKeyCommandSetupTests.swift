@@ -152,7 +152,7 @@ func midiSetupRejectsRegionMappingBeforeInspection(mode: MIDIKeyCommandSetup.Mod
 }
 
 @Test func midiSetupServerRefusesConsentBeforeStrictParameterValidation() async throws {
-    let server = LogicProServer()
+    let server = LogicProServer(pollerRuntime: .fastTest)
     let handlers = await server.makeHandlers()
     let result = await handlers.callTool(.init(
         name: "logic_system",
@@ -206,7 +206,7 @@ func midiSetupRejectsRegionMappingBeforeInspection(mode: MIDIKeyCommandSetup.Mod
             #expect(mode == .check)
             return .checked([
                 .init(operation: "transport.toggle_metronome", inspection: .matchingLabelUnverifiedSource),
-                .init(operation: "transport.toggle_cycle", inspection: .conflicting),
+                .init(operation: "edit.bounce_in_place", inspection: .conflicting),
                 .init(operation: "edit.undo", inspection: .missing),
             ])
         }
@@ -227,7 +227,7 @@ func midiSetupRejectsRegionMappingBeforeInspection(mode: MIDIKeyCommandSetup.Mod
     #expect(cleanupConfirmed)
     #expect(body["bound_operations"] as? [String] == [])
     #expect(body["catalog_count"] as? Int == 3)
-    #expect(body["conflicting_operations"] as? [String] == ["transport.toggle_cycle"])
+    #expect(body["conflicting_operations"] as? [String] == ["edit.bounce_in_place"])
     #expect(body["missing_operations"] as? [String] == ["edit.undo"])
     #expect((body["inspections"] as? [String: String])?["edit.undo"] == "missing")
     #expect(body["source_unverified_operations"] as? [String] == ["transport.toggle_metronome"])

@@ -45,13 +45,6 @@ private final class PostedKeys: @unchecked Sendable {
     }
 }
 
-private let pauseTestNoMouseRuntime = AXMouseHelper.Runtime(
-    postMouseEvent: { _, _, _ in false },
-    postKeyEvent: { _ in false },
-    postUnicodeScalar: { _ in false },
-    sleepMicros: { _ in }
-)
-
 /// A playing control bar: Play on, Record off. A press on either checkbox flips it, as Logic's does.
 private struct PlayingControlBar {
     let builder: FakeAXRuntimeBuilder
@@ -100,9 +93,7 @@ private struct PlayingControlBar {
             isTrusted: { true },
             isLogicProRunning: { true },
             hasVisibleWindow: { true },
-            logicRuntime: logicRuntime,
-            controlBarMouseRuntime: pauseTestNoMouseRuntime
-        ))
+            logicRuntime: logicRuntime))
     }
 }
 

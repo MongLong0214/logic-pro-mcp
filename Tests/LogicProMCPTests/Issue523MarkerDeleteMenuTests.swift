@@ -1152,7 +1152,7 @@ private func issue523Envelope(_ result: ChannelResult) throws -> [String: Any] {
     #expect(try #require(envelope["hint"] as? String).contains("not available"))
     #expect(!writeAttempted)
     #expect(safeToRetry)
-    #expect(HonestContract.isFallbackUnsafeStateC(result.message))
+    #expect(!result.isSuccess && !result.isNotSent)
     #expect(fixture.actions.actionCount(
         elementID: fixture.toolbarEditID, action: kAXShowMenuAction as String
     ) == 0)

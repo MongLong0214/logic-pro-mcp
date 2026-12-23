@@ -152,25 +152,6 @@ struct RoutingAuditInvariantTests {
         #expect(chain == [.cgEvent], "transport.pause chain \(chain) may hold only the channel that posts Pause")
     }
 
-    @Test("transport play prefers AppleScript before send-only fallbacks")
-    func playPrefersAppleScriptBeforeSendOnlyFallbacks() throws {
-        let chain = try #require(ChannelRouter.routingTable["transport.play"])
-        let appleScriptIndex = try #require(chain.firstIndex(of: .appleScript))
-        for channel in [ChannelID.coreMIDI, .cgEvent] {
-            let sendOnlyIndex = try #require(chain.firstIndex(of: channel))
-            #expect(appleScriptIndex < sendOnlyIndex,
-                    "transport.play chain \(chain) must try AppleScript before send-only \(channel)")
-        }
-    }
-
-    @Test("transport stop prefers CGEvent before AX while already running")
-    func stopLikeCommandsPreferCGEventBeforeAX() throws {
-        let chain = try #require(ChannelRouter.routingTable["transport.stop"])
-        let cgIndex = try #require(chain.firstIndex(of: .cgEvent))
-        let axIndex = try #require(chain.firstIndex(of: .accessibility))
-        #expect(cgIndex < axIndex, "transport.stop chain \(chain) must use CGEvent before AX once the dispatcher has confirmed transport is running")
-    }
-
     @Test("transport.toggle_autopunch is AX-only and has no set_autopunch sibling")
     func autopunchRoutesOnlyThroughAXToggle() throws {
         #expect(try #require(ChannelRouter.routingTable["transport.toggle_autopunch"]) == [.accessibility])

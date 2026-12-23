@@ -13,7 +13,7 @@ import Testing
 struct Issue1906BypassTargetTests {
     private func body(_ result: ChannelResult) -> [String: Any] {
         let text: String
-        switch result { case .success(let value), .error(let value): text = value }
+        switch result { case .success(let value), .error(let value), .notSent(let value): text = value }
         return (try? JSONSerialization.jsonObject(with: Data(text.utf8)) as? [String: Any]) ?? [:]
     }
 

@@ -409,7 +409,7 @@ def run_main(scenario, driver=RecordingCanned, acknowledge=lambda: None, park=fa
             L993.window_names = lambda: [title(R.RESTORE)]
             R.acknowledge_alert, R.park_pointer = acknowledge, park
             del PARKS[:]
-            del R.ACKNOWLEDGED_ALERTS[:]  # a module list, like SYSTEM_EVENTS_RESTARTS: one run each
+            del R.ACKNOWLEDGED_ALERTS[:]  # a module list, like SYSTEM_EVENTS_REFUSALS: one run each
             with contextlib.redirect_stdout(io.StringIO()):  # main prints every row
                 code = R.main(["live_904", os.path.dirname(HERE), "0" * 40, "de"])
             runner = None
@@ -639,16 +639,16 @@ def watch_with(run):
 
     L993.subprocess = types.SimpleNamespace(run=fake_run, TimeoutExpired=subprocess.TimeoutExpired)
     L993.time = R.time = clock
-    del L993.SYSTEM_EVENTS_RESTARTS[:]
+    del L993.SYSTEM_EVENTS_REFUSALS[:]
     try:
         try:
             got = REAL_ACKNOWLEDGE_ALERT()
         except Exception as error:  # a FAIL line, not a crash that hides the cases after it
             got = repr(error)
-        return got, calls, clock.now, list(L993.SYSTEM_EVENTS_RESTARTS)
+        return got, calls, clock.now, list(L993.SYSTEM_EVENTS_REFUSALS)
     finally:
         L993.subprocess, L993.time, R.time = saved
-        del L993.SYSTEM_EVENTS_RESTARTS[:]
+        del L993.SYSTEM_EVENTS_REFUSALS[:]
 
 
 def blocked(argv, timeout, clock):
@@ -664,9 +664,7 @@ def late_press(argv, timeout, clock):
 
 
 def refusing(argv, timeout, clock):
-    """A System Events that refuses GUI scripting (-25211) after 1.5 s; the kill answers at once."""
-    if argv[0].endswith("killall"):
-        return subprocess.CompletedProcess(argv, 0, "", "")
+    """A System Events that refuses GUI scripting (-25211) after 1.5 s."""
     clock.now += 1.5
     return subprocess.CompletedProcess(argv, 1, "", "execution error: (-25211)")
 
@@ -680,90 +678,12 @@ check("a probe that blocks is cut at the deadline: its osascript is given the wa
 got, calls, now, _ = watch_with(late_press)
 expect("a press reported after the deadline is not taken as a press, and is kept as late",
        got, dict(UNREAD, unreadable_why=["after_deadline:pressed"]))
-got, calls, now, restarts = watch_with(refusing)
-check("a System Events restart inside the watch ends at the deadline: the kill gets the 0.5 s left, "
-      "the relaunch wait is cut to it, and no retry starts",
-      calls == [("osascript", R.ALERT_WAIT), ("killall", R.ALERT_WAIT - 1.5)]
-      and now == R.ALERT_WAIT and len(restarts) == 1
-      and got == dict(UNREAD, unreadable_why=["no_reply"]), (got, calls, now, restarts))
-
-
-def osa_reading(readings):
-    """L993.osa with a 2.0 s deadline, a clock that answers `readings` in order (the last repeats),
-    an osascript refused with -25211 and a kill that answers at once: (calls, restarts)."""
-    calls, reads = [], list(readings)
-    saved = (L993.subprocess, L993.time)
-
-    def fake_run(argv, timeout=None, **_):
-        calls.append((os.path.basename(argv[0]), None if timeout is None else round(timeout, 6)))
-        if argv[0].endswith("killall"):
-            return subprocess.CompletedProcess(argv, 0, "", "")
-        return subprocess.CompletedProcess(argv, 1, "", "execution error: (-25211)")
-
-    L993.subprocess = types.SimpleNamespace(run=fake_run, TimeoutExpired=subprocess.TimeoutExpired)
-    L993.time = types.SimpleNamespace(monotonic=lambda: reads.pop(0) if len(reads) > 1 else reads[0],
-                                      sleep=lambda seconds: None)
-    del L993.SYSTEM_EVENTS_RESTARTS[:]
-    try:
-        L993.osa("x", deadline=2.0)
-        return calls, list(L993.SYSTEM_EVENTS_RESTARTS)
-    finally:
-        L993.subprocess, L993.time = saved
-        del L993.SYSTEM_EVENTS_RESTARTS[:]
-
-
-def osa_bookkeeping(osascript_ends, bookkeeping):
-    """L993.osa with a 2.0 s deadline on one clock: the refused osascript ends at `osascript_ends`,
-    building the restart record advances the clock by `bookkeeping`, and each subprocess.run records
-    the clock at the moment it is invoked: (calls as (program, timeout, clock), restarts)."""
-    clock, calls = Clock(), []
-    saved = (L993.subprocess, L993.time, L993.datetime)
-
-    def fake_run(argv, timeout=None, **_):
-        calls.append((os.path.basename(argv[0]), None if timeout is None else round(timeout, 6),
-                      round(clock.now, 6)))
-        if argv[0].endswith("killall"):
-            return subprocess.CompletedProcess(argv, 0, "", "")
-        clock.now = osascript_ends
-        return subprocess.CompletedProcess(argv, 1, "", "execution error: (-25211)")
-
-    class FakeDatetime:
-        @staticmethod
-        def now():
-            clock.now += bookkeeping
-            return datetime.datetime(2026, 10, 2, tzinfo=datetime.timezone.utc)
-
-    L993.subprocess = types.SimpleNamespace(run=fake_run, TimeoutExpired=subprocess.TimeoutExpired)
-    L993.time = clock
-    L993.datetime = types.SimpleNamespace(datetime=FakeDatetime)
-    del L993.SYSTEM_EVENTS_RESTARTS[:]
-    try:
-        L993.osa("x", deadline=clock.now + 2.0)
-        return calls, list(L993.SYSTEM_EVENTS_RESTARTS)
-    finally:
-        L993.subprocess, L993.time, L993.datetime = saved
-        del L993.SYSTEM_EVENTS_RESTARTS[:]
-
-
-# Review R3 of #1081: the budget was read before the restart record was built; building it took the
-# clock from 1.9 to 2.1 and the kill started after the deadline with the 0.1 s read before. The
-# kill's own invocation time is what is checked: it must be inside the deadline, or not happen.
-calls, restarts = osa_bookkeeping(1.9, 0.2)
-check("a restart whose record takes the clock past the deadline launches no kill and records nothing",
-      [c[0] for c in calls] == ["osascript"] and restarts == [], (calls, restarts))
-calls, restarts = osa_bookkeeping(1.5, 0.2)
-check("a restart inside the deadline launches the kill before it, given the time left at its launch",
-      [c[0] for c in calls] == ["osascript", "killall"] and calls[1][2] < 2.0
-      and abs(calls[1][1] + calls[1][2] - 2.0) < 1e-6 and len(restarts) == 1, (calls, restarts))
-
-# Review R2 of #1081: the clock read 1.9 when the restart was allowed and 2.1 when the kill launched,
-# and the kill was given -0.1. The budget is read once and that reading is the one the kill gets.
-calls, restarts = osa_reading([0.0, 1.9, 2.1])
-expect("a restart allowed at 1.9 gives the kill the 0.1 s it was allowed, never a budget read later",
-       calls, [("osascript", 2.0), ("killall", 0.1)])
-calls, restarts = osa_reading([0.0, 2.1])
-check("a restart whose budget has run out when it is read is neither recorded nor launched",
-      calls == [("osascript", 2.0)] and restarts == [], (calls, restarts))
+got, calls, now, refusals = watch_with(refusing)
+check("a System Events that refuses is recorded and asked again only by the watch's own polls; no "
+      "other program runs, and nothing runs past the deadline",
+      {c[0] for c in calls} == {"osascript"} and len(refusals) == len(calls) and refusals
+      and now <= R.ALERT_WAIT + 1.5 and got["button"] is None and got["text"] is None,
+      (got, calls, now, refusals))
 
 
 def default_osa(answers):
@@ -774,8 +694,6 @@ def default_osa(answers):
 
     def fake_run(argv, timeout=None, **_):
         calls.append((os.path.basename(argv[0]), timeout))
-        if argv[0].endswith("killall"):
-            return subprocess.CompletedProcess(argv, 0, "", "")
         return subprocess.CompletedProcess(argv, *queue.pop(0))
 
     L993.subprocess = types.SimpleNamespace(run=fake_run, TimeoutExpired=subprocess.TimeoutExpired)
@@ -788,14 +706,12 @@ def default_osa(answers):
         return got, calls, sleeps
     finally:
         L993.subprocess, L993.time = saved
-        del L993.SYSTEM_EVENTS_RESTARTS[:]
+        del L993.SYSTEM_EVENTS_REFUSALS[:]
 
 
 got, calls, sleeps = default_osa([(1, "", "execution error: (-25211)"), (0, "ok\n", "")])
-check("L993.osa without a deadline is unchanged for its other callers: 20 s per osascript, a kill "
-      "with no timeout, the whole relaunch wait, and no clock read",
-      got == "ok" and calls == [("osascript", 20), ("killall", None), ("osascript", 20)]
-      and sleeps == [L993.SYSTEM_EVENTS_RELAUNCH_WAIT], (got, calls, sleeps))
+check("L993.osa without a deadline: 20 s for one osascript, no second one, no wait and no clock read",
+      got is None and calls == [("osascript", 20)] and sleeps == [], (got, calls, sleeps))
 
 # pick_park_point: every rect is [x, y, w, h] in global display points, as CGDisplayBounds and
 # kCGWindowBounds give them.

@@ -25,7 +25,7 @@ private func parseEnvelope(_ message: String) -> [String: Any]? {
     )
     let channel = CGEventChannel(runtime: runtime)
 
-    let result = await channel.execute(operation: "transport.play", params: [:])
+    let result = await channel.execute(operation: "transport.pause", params: [:])
     #expect(result.isSuccess)
     guard let env = parseEnvelope(result.message) else {
         Issue.record("CGEvent response is not valid JSON")
@@ -34,7 +34,7 @@ private func parseEnvelope(_ message: String) -> [String: Any]? {
     #expect((env["success"] as? Bool)!)
     #expect(!((env["verified"] as? Bool)!))
     #expect(env["reason"] as? String == "readback_unavailable")
-    #expect(env["operation"] as? String == "transport.play")
+    #expect(env["operation"] as? String == "transport.pause")
     #expect(env["method"] as? String == "cgevent")
     #expect((env["sent"] as? Bool)!)
 }
@@ -78,7 +78,7 @@ private func parseEnvelope(_ message: String) -> [String: Any]? {
     )
     let channel = CGEventChannel(runtime: runtime)
 
-    let result = await channel.execute(operation: "transport.play", params: [:])
+    let result = await channel.execute(operation: "transport.pause", params: [:])
     #expect(!result.isSuccess)
     #expect(result.message.contains("Failed to post CGEvent"))
     // Errors stay free-text so the router's terminal-state detection still

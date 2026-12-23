@@ -705,7 +705,7 @@ def main(argv):
                "sets": list(SETS), "matrix": matrix, "incomplete_locales": incomplete,
                "unnamed_errors": rows.unnamed, "locale_failures": failures,
                "languages": languages, "korean_restore": restored,
-               "system_events_restarts": list(L993.SYSTEM_EVENTS_RESTARTS),
+               "system_events_refusals": list(L993.SYSTEM_EVENTS_REFUSALS),
                "acknowledged_alerts": list(ACKNOWLEDGED_ALERTS)}
     with open(os.path.join(ev.dir, "live_904_labelset_summary.json"), "w", encoding="utf-8") as handle:
         json.dump(summary, handle, ensure_ascii=False, indent=1)

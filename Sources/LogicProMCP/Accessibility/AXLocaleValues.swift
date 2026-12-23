@@ -35,29 +35,6 @@ enum AXLocaleValues {
     ]
 
     /// MIDIKeyCommandBindingCatalog.searchQuery selects the exact Key Commands filter text.
-    /// Apple's row: logic-canon://strings/Contents%2FFrameworks%2FLogic.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/en/Cycle%20Mode#value
-    static let midiCommandCycleMode: [String: String] = [
-        "en-US": "Cycle Mode",
-        "ko-KR": "사이클 모드",
-        "ja-JP": "サイクルモード",
-        "de-DE": "Cycle-Modus",
-        "es-ES": "Modo ciclo",
-        "fr-FR": "Mode Cycle",
-        "it-IT": "Modalità ciclo",
-        "pt-BR": "Modo de Repetição",
-        "zh-CN": "循环模式",
-        "zh-TW": "循環模式",
-        "de": "Cycle-Modus",
-        "en": "Cycle Mode",
-        "es": "Modo ciclo",
-        "fr": "Mode Cycle",
-        "it": "Modalità ciclo",
-        "ja": "サイクルモード",
-        "ko": "사이클 모드",
-        "pt": "Modo de Repetição",
-    ]
-
-    /// MIDIKeyCommandBindingCatalog.searchQuery selects the exact Key Commands filter text.
     /// Apple's row: logic-canon://strings/Contents%2FFrameworks%2FLogic.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/en/Set%20Region%2FEvent%2FMarquee%20End%20to%20Playhead%20Position#value
     static let midiCommandRegionEnd: [String: String] = [
         "en-US": "Set Region/Event/Marquee End to Playhead Position",
@@ -124,29 +101,6 @@ enum AXLocaleValues {
         "ja": "リージョン/イベント/マーキーの開始位置を再生ヘッドの位置に設定",
         "ko": "리전/이벤트/마키 시작점을 재생헤드 위치로 설정",
         "pt": "Definir Início da Região/Evento/Marquee na Posição do Cursor de Reprodução",
-    ]
-
-    /// MIDIKeyCommandBindingCatalog.searchQuery selects the exact Key Commands filter text.
-    /// Apple's row: logic-canon://strings/Contents%2FFrameworks%2FLogic.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/en/Toggle%20%25%40#value
-    static let midiCommandToggleFormat: [String: String] = [
-        "en-US": "Toggle %@",
-        "ko-KR": "토글 %@",
-        "ja-JP": "%@を切り替え",
-        "de-DE": "%@ ein/aus",
-        "es-ES": "Activar/desactivar %@",
-        "fr-FR": "Activer/Désactiver %@",
-        "it-IT": "Attiva/disattiva %@",
-        "pt-BR": "Alternar %@",
-        "zh-CN": "开关%@",
-        "zh-TW": "切換 %@",
-        "de": "%@ ein/aus",
-        "en": "Toggle %@",
-        "es": "Activar/desactivar %@",
-        "fr": "Activer/Désactiver %@",
-        "it": "Attiva/disattiva %@",
-        "ja": "%@を切り替え",
-        "ko": "토글 %@",
-        "pt": "Alternar %@",
     ]
 
     /// ArmKeyCommandSetup.searchQuery types this into the Key Commands filter, and the filter is a

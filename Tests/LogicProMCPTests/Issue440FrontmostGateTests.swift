@@ -74,8 +74,8 @@ private final class PostRecorder: @unchecked Sendable {
 }
 
 private func refusalReason(_ result: ChannelResult) -> String? {
-    guard case let .error(payload) = result,
-          let object = sharedJSONObject(payload) else { return nil }
+    guard !result.isSuccess,
+          let object = sharedJSONObject(result.message) else { return nil }
     return object["frontmost_preparation"] as? String
 }
 
@@ -88,7 +88,7 @@ struct Issue440FrontmostGateTests {
         let recorder = PostRecorder(frontmostReadings: [false], frontmostAfterActivation: false)
         let channel = CGEventChannel(runtime: recorder.runtime())
 
-        let result = await channel.execute(operation: "transport.play", params: [:])
+        let result = await channel.execute(operation: "transport.pause", params: [:])
 
         #expect(recorder.postCount == 0, "no event may be created when Logic does not own the keyboard")
         #expect(!result.isSuccess)
@@ -124,7 +124,7 @@ struct Issue440FrontmostGateTests {
         )
         let channel = CGEventChannel(runtime: recorder.runtime())
 
-        let result = await channel.execute(operation: "transport.play", params: [:])
+        let result = await channel.execute(operation: "transport.pause", params: [:])
 
         #expect(recorder.postCount == 0)
         #expect(refusalReason(result) == "activation_refused")
@@ -139,7 +139,7 @@ struct Issue440FrontmostGateTests {
         let recorder = PostRecorder(frontmostReadings: [true, true])
         let channel = CGEventChannel(runtime: recorder.runtime())
 
-        let result = await channel.execute(operation: "transport.play", params: [:])
+        let result = await channel.execute(operation: "transport.pause", params: [:])
 
         #expect(recorder.postCount == 1, "the mapped chord must actually be delivered")
         #expect(recorder.activationCount == 0, "no activation when Logic already owns the keyboard")
@@ -175,7 +175,7 @@ struct Issue440FrontmostGateTests {
         )
         let channel = CGEventChannel(runtime: recorder.runtime())
 
-        let result = await channel.execute(operation: "transport.play", params: [:])
+        let result = await channel.execute(operation: "transport.pause", params: [:])
 
         #expect(recorder.postCount == 0, "an unstable frontmost observation must not authorise a post")
         #expect(!result.isSuccess)

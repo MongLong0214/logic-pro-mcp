@@ -53,12 +53,9 @@ does not prove the binding.
 
 Corrected: the op now posts the key Apple's row gives this command (JOIN above).
 
-    transport.play and transport.resume, keypad Enter
+    transport.resume, keypad Enter
         logic-canon://quickhelp/QuickHelp/en/KCE_032_Play#Title
         value: Play
-    transport.stop, keypad 0
-        logic-canon://quickhelp/QuickHelp/en/KCE_034_Stop#Title
-        value: Stop
     transport.pause, keypad Period
         logic-canon://strings/Contents%2FFrameworks%2FLogic.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/en/Pause#value
         value: Pause
@@ -126,9 +123,6 @@ CANON = os.environ.get("LPM_KEYCMD_CANON") or os.path.join(
 
 #: op -> (pinned page, Apple's Function cell). The judgement of which function an op performs.
 JOIN = {
-    "transport.play": ("global-commands", "Play"),
-    "transport.stop": ("global-commands", "Stop"),
-    "transport.record": ("global-commands", "Record"),
     "transport.pause": ("global-commands", "Pause"),
     # The play dispatcher's route for a paused transport: the same Play command, by key.
     "transport.resume": ("global-commands", "Play"),
@@ -136,8 +130,6 @@ JOIN = {
     # `Forward | Period`, the counterpart of `Rewind | Comma` and of the control bar's Forward
     # button. `Fast Forward | Shift-Period` is a different command in the same table.
     "transport.fast_forward": ("global-commands", "Forward"),
-    "transport.toggle_cycle": ("global-commands", "Toggle Cycle Mode"),
-    "transport.toggle_metronome": ("global-commands", "Toggle Metronome Click"),
     "transport.goto_position": ("global-commands", "Go to Position"),
     # The op acts on the selection; `Bounce Tracks in Place | Control-Command-B` is the track form.
     "edit.bounce_in_place": ("main-window-tracks", "Bounce Regions/Cells in Place"),

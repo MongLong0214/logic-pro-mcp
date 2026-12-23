@@ -24,7 +24,7 @@ import Testing
 @Suite("Issue220 concurrent large reads")
 struct Issue220ConcurrentLargeReadTests {
     private func makeHandlers() async -> LogicProServerHandlers {
-        await LogicProServer().makeHandlers()
+        await LogicProServer(pollerRuntime: .fastTest).makeHandlers()
     }
 
     /// The large read-only surfaces named in #220 plus the always-present static

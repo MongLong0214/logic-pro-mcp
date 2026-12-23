@@ -56,7 +56,10 @@ final class FakeAXRuntimeBuilder: @unchecked Sendable {
     var controlBatchReadsEnabled = false
     var beforeBatchRead: (@Sendable (AXUIElement, [String]) -> Void)?
     private(set) var setCalls: [(elementID: Int, attribute: String)] = []
+    /// Only the actions no handler of the test's own took: empty for a test that has one, whatever was pressed.
     private(set) var actionCalls: [(elementID: Int, action: String)] = []
+    /// Every action, also those a test's own handler took.
+    private(set) var allActionCalls: [(elementID: Int, action: String)] = []
 
     func element(_ id: Int) -> AXUIElement {
         if let element = elements[id] {
@@ -198,6 +201,7 @@ final class FakeAXRuntimeBuilder: @unchecked Sendable {
                 return children[key(for: element)] ?? []
             },
             performAction: { [self] element, action in
+                allActionCalls.append((key(for: element), action))
                 if let performActionHandler {
                     return performActionHandler(element, action)
                 }

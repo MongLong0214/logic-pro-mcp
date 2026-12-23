@@ -304,7 +304,7 @@ struct Issue544OutputSchemaContractTests {
             if let previousRoot { setenv(rootKey, previousRoot, 1) } else { unsetenv(rootKey) }
         }
 
-        let server = LogicProServer()
+        let server = LogicProServer(pollerRuntime: .fastTest)
         let handlers = await server.makeHandlers()
         var invoked = 0
         var listedExceptions = 0

@@ -22,7 +22,7 @@ struct Issue1602PreWriteDialogTests {
     }
 
     @Test func mixerWriteIsRefusedWhileAnAlertIsOpen() async throws {
-        let server = LogicProServer()
+        let server = LogicProServer(pollerRuntime: .fastTest)
         let handlers = await server.makeHandlers(dialogPresent: { true })
         let result = await handlers.callTool(CallTool.Parameters(
             name: "logic_mixer",
@@ -56,7 +56,7 @@ struct Issue1602PreWriteDialogTests {
             if let previousRoot { setenv(rootKey, previousRoot, 1) } else { unsetenv(rootKey) }
         }
         let reached = ExporterCallCounter()
-        let handlers = await LogicProServer().makeHandlers(
+        let handlers = await LogicProServer(pollerRuntime: .fastTest).makeHandlers(
             dialogPresent: { true },
             supportBundleExporter: { directory, _ in
                 reached.increment()

@@ -38,7 +38,7 @@ struct Issue965InspectSessionCommandTests {
             router: ChannelRouter(),
             cache: cache,
             targetRegistry: targetRegistry,
-            cleanupAuditFileReader: .unavailable
+            projectFileReader: .unavailable
         )
     }
 

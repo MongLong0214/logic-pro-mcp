@@ -438,13 +438,12 @@ private func liveTransportJSON(
 // MARK: - TransportDispatcher
 
 @Test func testTransportDispatcherRoutesPrimaryCommands() async throws {
+    // play and record send nothing without a reading of the transport (NativePressTests).
     // NOTE: `pause` is intentionally absent here — it is now a verified
     // Honest-Contract command (see verifiedPauseResult / the dedicated
     // pause tests below) and can no longer succeed against a plain
     // MockChannel that does not answer transport.get_state.
     let cases: [(command: String, operation: String)] = [
-        ("play", "transport.play"),
-        ("record", "transport.record"),
         ("rewind", "transport.rewind"),
         ("fast_forward", "transport.fast_forward"),
         ("toggle_cycle", "transport.toggle_cycle"),
@@ -457,7 +456,8 @@ private func liveTransportJSON(
         let router = ChannelRouter()
         let channelID: ChannelID = switch testCase.operation {
         case "transport.toggle_autopunch": .accessibility
-        case "transport.toggle_metronome", "transport.toggle_count_in": .midiKeyCommands
+        case "transport.toggle_count_in": .accessibility
+        case "transport.toggle_metronome": .midiKeyCommands
         // #1092: a step is Apple's Rewind/Forward key; the MCU buttons shuttle.
         case "transport.rewind", "transport.fast_forward": .cgEvent
         default: .mcu
@@ -474,12 +474,7 @@ private func liveTransportJSON(
             sleep: { _ in }
         )
 
-        if testCase.command == "play" || testCase.command == "record" {
-            #expect(try #require(result.isError as Bool?), "Expected \(testCase.command) State B to be surfaced as an error")
-            #expect(dispatcherText(result).contains(#""verified":false"#))
-        } else {
-            #expect(!(try #require(result.isError as Bool?)), "Expected \(testCase.command) to succeed")
-        }
+        #expect(!(try #require(result.isError as Bool?)), "Expected \(testCase.command) to succeed")
         let ops = await channel.executedOps
         let op = try #require(ops.first, "\(testCase.command) should execute exactly one route")
         #expect(ops.count == 1)
@@ -538,8 +533,7 @@ private func liveTransportJSON(
     expectExecutedOps(tempoOps, equals: [("transport.set_tempo", ["bpm": "128.5"])])
 
     let gotoRouter = ChannelRouter()
-    // #1906 WP1: MCU goes first for goto_position; this test pins the AX path, so MCU is absent.
-    let mcu = MockChannel(id: .mcu, available: false)
+    let mcu = MockChannel(id: .mcu)
     let ax = MockChannel(id: .accessibility)
     await gotoRouter.register(mcu)
     await gotoRouter.register(ax)
@@ -676,7 +670,7 @@ private func liveTransportJSON(
 @Test func testTransportDispatcherToggleMetronomeVerifiesViaTransportStateReadback() async throws {
     let router = ChannelRouter()
     let ax = SequencedTransportReadbackChannel(
-        toggleResult: .error(HonestContract.encodeStateC(
+        toggleResult: .notSent(HonestContract.encodeStateC(
             error: .elementNotFound,
             hint: "transport button not visible"
         )),
@@ -732,7 +726,7 @@ private func liveTransportJSON(
     ] as [(Bool?, Bool?, String?)] {
         let router = ChannelRouter()
         let ax = SequencedTransportReadbackChannel(
-            toggleResult: .error(HonestContract.encodeStateC(
+            toggleResult: .notSent(HonestContract.encodeStateC(
                 error: .elementNotFound, hint: "metronome checkbox absent"
             )),
             transportStates: [
@@ -1630,7 +1624,7 @@ func testTransportDispatcherStillnessRefusalsBeforeTheKeyAreStateC(
 
 // MARK: - MixerDispatcher
 
-@Test func testMixerDispatcherSetVolume() async {
+@Test func testMixerDispatcherSetVolume() async throws {
     let router = ChannelRouter()
     let accessibility = MockChannel(id: .accessibility)
     await router.register(accessibility)
@@ -1645,6 +1639,7 @@ func testTransportDispatcherStillnessRefusalsBeforeTheKeyAreStateC(
     #expect(!result.isError!)
 
     let ops = await accessibility.executedOps
+    try #require(!ops.isEmpty)
     #expect(ops[0].0 == "mixer.set_volume")
     #expect(ops[0].1["index"] == "2")
     #expect(ops[0].1["level_db"] == "-12.0")
@@ -1991,7 +1986,7 @@ func testTransportDispatcherStillnessRefusalsBeforeTheKeyAreStateC(
 
 // MARK: - TrackDispatcher
 
-@Test func testTrackDispatcherMuteUsesEnabled() async {
+@Test func testTrackDispatcherMuteUsesEnabled() async throws {
     let router = ChannelRouter()
     let mcu = MockChannel(id: .mcu)
     await router.register(mcu)
@@ -2004,6 +1999,7 @@ func testTransportDispatcherStillnessRefusalsBeforeTheKeyAreStateC(
     )
 
     let ops = await mcu.executedOps
+    try #require(!ops.isEmpty)
     #expect(ops[0].1["enabled"] == "true") // not "muted"
 }
 
@@ -2395,9 +2391,9 @@ actor VerifiedSelectMockChannel: Channel {
 @Test func testTrackDispatcherDuplicateReturnsSelectionFailure() async {
     let router = ChannelRouter()
     let mcu = FailingExecuteChannel(id: .mcu, message: "selection failed")
-    let keyCmd = MockChannel(id: .midiKeyCommands)
+    let keys = MockChannel(id: .cgEvent)
     await router.register(mcu)
-    await router.register(keyCmd)
+    await router.register(keys)
 
     // PRD-007: corroborate so this still reaches the selection-failure path
     // rather than stopping at the binding gate.
@@ -2411,7 +2407,7 @@ actor VerifiedSelectMockChannel: Channel {
 
     #expect(result.isError!)
     #expect(dispatcherText(result).contains("selection failed"))
-    #expect(await keyCmd.executedOps.isEmpty)
+    #expect(await keys.executedOps.isEmpty)
 }
 
 // MARK: - Explicit-index hardening (v2.4.0+)
@@ -3212,8 +3208,8 @@ func testArmOnlyNeverForwardsSuccessfulChannelAfterLostSelection(_ lost: Int) as
 
 @Test func testEditDispatcherToggleStepInput() async {
     let router = ChannelRouter()
-    let keyCmd = MockChannel(id: .midiKeyCommands)
-    await router.register(keyCmd)
+    let ax = MockChannel(id: .accessibility)
+    await router.register(ax)
     let cache = StateCache()
 
     let result = await EditDispatcher.handle(command: "toggle_step_input", params: [:], router: router, cache: cache)
@@ -3221,17 +3217,17 @@ func testArmOnlyNeverForwardsSuccessfulChannelAfterLostSelection(_ lost: Int) as
 }
 
 @Test func testEditDispatcherRoutesPrimaryCommands() async {
-    let cases: [(command: String, operation: String)] = [
-        ("bounce_in_place", "edit.bounce_in_place"),
-        ("normalize", "edit.normalize"),
+    let cases: [(command: String, operation: String, channel: ChannelID)] = [
+        ("bounce_in_place", "edit.bounce_in_place", .cgEvent),
+        ("normalize", "edit.normalize", .midiKeyCommands),
         // #1692: duplicate routes to Accessibility (Edit > Repeat > Once) with a named scope; see
         // Issue1692EditTransportContractTests.
     ]
 
     for testCase in cases {
         let router = ChannelRouter()
-        let keyCmd = MockChannel(id: .midiKeyCommands)
-        await router.register(keyCmd)
+        let channel = MockChannel(id: testCase.channel)
+        await router.register(channel)
         let cache = StateCache()
 
         let result = await EditDispatcher.handle(
@@ -3242,13 +3238,13 @@ func testArmOnlyNeverForwardsSuccessfulChannelAfterLostSelection(_ lost: Int) as
         )
 
         #expect(!result.isError!, "Expected \(testCase.command) to succeed")
-        let ops = await keyCmd.executedOps
+        let ops = await channel.executedOps
         #expect(ops.count == 1)
         #expect(ops.first?.0 == testCase.operation)
     }
 }
 
-@Test func testEditDispatcherQuantizeRequiresExplicitGrid() async {
+@Test func testEditDispatcherQuantizeRequiresExplicitGrid() async throws {
     let explicitRouter = ChannelRouter()
     let explicitKeyCmd = MockChannel(id: .accessibility)
     await explicitRouter.register(explicitKeyCmd)
@@ -3263,7 +3259,7 @@ func testArmOnlyNeverForwardsSuccessfulChannelAfterLostSelection(_ lost: Int) as
 
     #expect(!explicitResult.isError!)
     let explicitOps = await explicitKeyCmd.executedOps
-    #expect(explicitOps.count == 1)
+    try #require(explicitOps.count == 1)
     #expect(explicitOps[0].0 == "edit.quantize")
     #expect(explicitOps[0].1["value"] == "1/8")
 
@@ -3346,7 +3342,7 @@ func testEditDispatcherQuantizeCarriesTheExactValidAlias(_ input: String) async 
 @Test func testEditDispatcherTreatsUnverifiedStateBAsError() async {
     let router = ChannelRouter()
     let keyCmd = StaticResultChannel(
-        id: .midiKeyCommands,
+        id: .cgEvent,
         results: [
             "edit.quantize": .success(HonestContract.encodeStateB(
                 reason: .readbackUnavailable,
@@ -4109,13 +4105,13 @@ func testProjectDispatcherLaunchReconcilesTimeoutOnlyWithObservedRunningState(_ 
 @Test func testNavigateDispatcherRoutesMarkerAndZoomCommands() async {
     let router = ChannelRouter()
     let mcu = MockChannel(id: .mcu)
-    let keyCmd = MockChannel(id: .midiKeyCommands)
+    let keys = MockChannel(id: .cgEvent)
     let ax = MockChannel(id: .accessibility, successByOperation: ["nav.get_markers": sharedMarkersJSON([
         MarkerState(id: 1, name: "Verse", position: "9.1.1.1"),
         MarkerState(id: 2, name: "Chorus", position: "17.1.1.1"),
     ])])
     await router.register(mcu)
-    await router.register(keyCmd)
+    await router.register(keys)
     await router.register(ax)
     let cache = StateCache()
 
@@ -4193,24 +4189,20 @@ func testProjectDispatcherLaunchReconcilesTimeoutOnlyWithObservedRunningState(_ 
     #expect(!zoomCustomResult.isError!)
 
     let mcuOps = await mcu.executedOps
-    let keyCmdOps = await keyCmd.executedOps
+    let keyOps = await keys.executedOps
     let axOps = await ax.executedOps
-    // #1906 WP1: transport.goto_position is MCU first (MMC locate + time-display readback);
-    // the baseline transport.get_state read stays on AX.
-    expectExecutedOps(mcuOps, equals: [
-        ("transport.goto_position", ["position": "12.1.1.1"]),
-        // v3.1.10: both index- and name-based goto_marker resolve from the list and route via
-        // transport.goto_position using the marker's `position` string (chorus at 17.1.1.1).
-        ("transport.goto_position", ["position": "17.1.1.1"]),
-        ("transport.goto_position", ["position": "17.1.1.1"]),
-    ])
+    // Logic's Go To Position dialog is the first route and it answered, so MCU gets nothing.
+    #expect(mcuOps.isEmpty)
     expectExecutedOps(axOps, equals: [
         ("transport.get_state", [:]),
+        ("transport.goto_position", ["position": "12.1.1.1"]),
         // Each goto_marker reads the list itself before it reads the playhead.
         ("nav.get_markers", [:]),
         ("transport.get_state", [:]),
+        ("transport.goto_position", ["position": "17.1.1.1"]),
         ("nav.get_markers", [:]),
         ("transport.get_state", [:]),
+        ("transport.goto_position", ["position": "17.1.1.1"]),
         ("nav.open_marker_list", [:]),
         ("nav.get_markers", [:]),
         // Where the marker would go is read before anything is created.
@@ -4220,13 +4212,13 @@ func testProjectDispatcherLaunchReconcilesTimeoutOnlyWithObservedRunningState(_ 
         // Learn, so on a default install it deleted nothing while reporting a readback problem.
         ("nav.delete_marker", ["index": "1"]),
         ("nav.rename_marker", ["index": "2", "name": "Big Chorus"]),
-        // #109 — set_zoom is now AX-first (writable Horizontal-Zoom slider);
-        // zoom_to_fit stays on the key-command path (no slider equivalent).
-        ("nav.set_zoom_level", ["level": "8"]),
-        ("nav.set_zoom_level", ["level": "2"]),
-        ("nav.set_zoom_level", ["level": "5"]),
+        // #109 — set_zoom writes the Horizontal Zoom slider;
+        // zoom_to_fit is a key (no slider equivalent).
+        ("nav.set_zoom_level", ["level": "8", "axis": "horizontal"]),
+        ("nav.set_zoom_level", ["level": "2", "axis": "horizontal"]),
+        ("nav.set_zoom_level", ["level": "5", "axis": "horizontal"]),
     ])
-    expectExecutedOps(keyCmdOps, equals: [
+    expectExecutedOps(keyOps, equals: [
         // goto_marker never reaches the `nav.goto_marker` keycmd.
         ("nav.zoom_to_fit", [:]),
     ])
@@ -4434,20 +4426,11 @@ func testProjectDispatcherLaunchReconcilesTimeoutOnlyWithObservedRunningState(_ 
 
 @Test func testNavigateDispatcherZoomCommandsTreatUnverifiedStateBAsError() async {
     let router = ChannelRouter()
-    let keyCmd = StaticResultChannel(
-        id: .midiKeyCommands,
-        results: [
-            "nav.zoom_to_fit": .success(HonestContract.encodeStateB(
-                reason: .readbackUnavailable,
-                extras: ["method": "midi_key_command"]
-            )),
-            "nav.set_zoom_level": .success(HonestContract.encodeStateB(
-                reason: .readbackUnavailable,
-                extras: ["method": "midi_key_command"]
-            )),
-        ]
-    )
-    await router.register(keyCmd)
+    for (id, operation) in [(ChannelID.cgEvent, "nav.zoom_to_fit"), (.accessibility, "nav.set_zoom_level")] {
+        await router.register(StaticResultChannel(id: id, results: [
+            operation: .success(HonestContract.encodeStateB(reason: .readbackUnavailable, extras: [:])),
+        ]))
+    }
     let cache = StateCache()
 
     let fitResult = await NavigateDispatcher.handle(
@@ -4498,8 +4481,8 @@ func testProjectDispatcherLaunchReconcilesTimeoutOnlyWithObservedRunningState(_ 
 
 @Test func testNavigateDispatcherZoomAndViewRejectMissingSemanticPayloads() async {
     let router = ChannelRouter()
-    let keyCmd = MockChannel(id: .midiKeyCommands)
-    await router.register(keyCmd)
+    let channels = ChannelID.allCases.map { MockChannel(id: $0) }
+    for channel in channels { await router.register(channel) }
     let cache = StateCache()
 
     let zoomResult = await NavigateDispatcher.handle(
@@ -4519,7 +4502,7 @@ func testProjectDispatcherLaunchReconcilesTimeoutOnlyWithObservedRunningState(_ 
     #expect(viewResult.isError!)
     #expect(dispatcherText(zoomResult).contains("invalid_params"))
     #expect(dispatcherText(viewResult).contains("invalid_params"))
-    #expect(await keyCmd.executedOps.isEmpty)
+    for channel in channels { #expect(await channel.executedOps.isEmpty) }
 }
 
 @Test func testNavigateDispatcherDeleteMarkerRejectsNegativeIndex() async {
@@ -4602,21 +4585,23 @@ func testProjectDispatcherLaunchReconcilesTimeoutOnlyWithObservedRunningState(_ 
 
 @Test func testNavigateDispatcherToggleViewAndErrors() async {
     let router = ChannelRouter()
-    let keyCmd = MockChannel(id: .midiKeyCommands)
-    await router.register(keyCmd)
+    let learned = MockChannel(id: .midiKeyCommands)
+    let keys = MockChannel(id: .cgEvent)
+    await router.register(learned)
+    await router.register(keys)
     let cache = StateCache()
 
-    let viewCases: [(String, String)] = [
-        ("mixer", "view.toggle_mixer"),
-        ("piano_roll", "view.toggle_piano_roll"),
-        ("score", "view.toggle_score_editor"),
-        ("step_editor", "view.toggle_step_editor"),
-        ("library", "view.toggle_library"),
-        ("inspector", "view.toggle_inspector"),
-        ("automation", "automation.toggle_view"),
+    let viewCases: [(String, String, MockChannel)] = [
+        ("mixer", "view.toggle_mixer", keys),
+        ("piano_roll", "view.toggle_piano_roll", keys),
+        ("score", "view.toggle_score_editor", keys),
+        ("step_editor", "view.toggle_step_editor", learned),
+        ("library", "view.toggle_library", keys),
+        ("inspector", "view.toggle_inspector", learned),
+        ("automation", "automation.toggle_view", keys),
     ]
 
-    for (view, operation) in viewCases {
+    for (view, operation, channel) in viewCases {
         let result = await NavigateDispatcher.handle(
             command: "toggle_view",
             params: ["view": .string(view)],
@@ -4624,7 +4609,7 @@ func testProjectDispatcherLaunchReconcilesTimeoutOnlyWithObservedRunningState(_ 
             cache: cache
         )
         #expect(!result.isError!, "Expected toggle_view for \(view) to succeed")
-        let ops = await keyCmd.executedOps
+        let ops = await channel.executedOps
         #expect(ops.last?.0 == operation)
     }
 
@@ -4742,8 +4727,8 @@ func testProjectDispatcherLaunchReconcilesTimeoutOnlyWithObservedRunningState(_ 
     _ = tool.inputSchema
 
     let router = ChannelRouter()
-    let keyCmd = MockChannel(id: .midiKeyCommands)
-    await router.register(keyCmd)
+    let keys = MockChannel(id: .cgEvent)
+    await router.register(keys)
 
     let fitResult = await NavigateDispatcher.handle(
         command: "set_zoom",
@@ -4753,7 +4738,7 @@ func testProjectDispatcherLaunchReconcilesTimeoutOnlyWithObservedRunningState(_ 
     )
 
     #expect(!fitResult.isError!)
-    let ops = await keyCmd.executedOps
+    let ops = await keys.executedOps
     expectExecutedOps(ops, equals: [("nav.zoom_to_fit", [:])])
 }
 
@@ -4801,7 +4786,7 @@ private actor TransportStateSequenceChannel: Channel {
     }
 }
 
-@Test func testTransportDispatcherPlayFallsBackAndReturnsVerifiedStateA() async {
+@Test func testTransportDispatcherPlayFallsBackAndReturnsVerifiedStateA() async throws {
     let router = ChannelRouter()
     let ax = TransportStateSequenceChannel(
         id: .accessibility,
@@ -4810,15 +4795,15 @@ private actor TransportStateSequenceChannel: Channel {
             #"{"isPlaying":true,"isRecording":false,"position":"1.1.1.1","tempo":120}"#
         ],
         mutationResults: [
-            "transport.play": .error(HonestContract.encodeStateC(
+            "transport.play": .notSent(HonestContract.encodeStateC(
                 error: .elementNotFound,
                 hint: "transport button 'Play' not located"
             ))
         ]
     )
-    let coreMIDI = MockChannel(id: .coreMIDI)
+    let mcu = MockChannel(id: .mcu)
     await router.register(ax)
-    await router.register(coreMIDI)
+    await router.register(mcu)
 
     let result = await TransportDispatcher.handle(
         command: "play",
@@ -4833,9 +4818,9 @@ private actor TransportStateSequenceChannel: Channel {
     #expect(text.contains(#""verified":true"#))
     #expect(text.contains(#""operation":"transport.play""#))
     #expect(text.contains(#""write_attempted":true"#))
-    let coreOps = await coreMIDI.executedOps
-    #expect(coreOps.count == 1)
-    #expect(coreOps[0].0 == "transport.play")
+    let mcuOps = await mcu.executedOps
+    try #require(mcuOps.count == 1)
+    #expect(mcuOps[0].0 == "transport.play")
 }
 
 @Test func testTransportDispatcherStopReturnsVerifiedUnchangedWhenAlreadyStopped() async {
@@ -4875,15 +4860,15 @@ private actor TransportStateSequenceChannel: Channel {
             #"{"isPlaying":true,"isRecording":false,"position":"1.1.1.1","tempo":120}"#
         ],
         mutationResults: [
-            "transport.record": .error(HonestContract.encodeStateC(
+            "transport.record": .notSent(HonestContract.encodeStateC(
                 error: .elementNotFound,
                 hint: "transport button 'Record' not located"
             ))
         ]
     )
-    let coreMIDI = MockChannel(id: .coreMIDI)
+    let mcu = MockChannel(id: .mcu)
     await router.register(ax)
-    await router.register(coreMIDI)
+    await router.register(mcu)
 
     let result = await TransportDispatcher.handle(
         command: "record",
@@ -4919,16 +4904,18 @@ private actor TransportStateSequenceChannel: Channel {
     #expect(axOps.first?.0 == "transport.get_state")
     #expect(axOps.dropFirst().first?.0 == "transport.record")
     #expect(axOps.dropFirst(2).allSatisfy { $0.0 == "transport.get_state" })
-    let coreOps = await coreMIDI.executedOps
-    #expect(coreOps.count == 1)
-    #expect(coreOps[0].0 == "transport.record")
+    let mcuOps = await mcu.executedOps
+    try #require(mcuOps.count == 1)
+    #expect(mcuOps[0].0 == "transport.record")
 }
 
 @Test func testTransportDispatcherPlayStateBReadbackUnavailableIsError() async throws {
     let router = ChannelRouter()
     let ax = TransportStateSequenceChannel(
         id: .accessibility,
-        states: [],
+        states: [
+            #"{"isPlaying":false,"isRecording":false,"position":"1.1.1.1","tempo":120}"#, "unreadable",
+        ],
         mutationResults: [
             "transport.play": .success(HonestContract.encodeStateB(
                 reason: .readbackUnavailable,
@@ -4991,9 +4978,9 @@ private actor TransportStateSequenceChannel: Channel {
             )
         ],
         mutationResults: [
-            "transport.stop": .error(HonestContract.encodeStateC(
-                error: .readbackMismatch,
-                hint: "play checkbox did not clear on first AX attempt"
+            "transport.stop": .notSent(HonestContract.encodeStateC(
+                error: .elementNotFound,
+                hint: "transport button 'Stop' not located"
             ))
         ]
     )
@@ -5017,8 +5004,8 @@ private actor TransportStateSequenceChannel: Channel {
     #expect(!((json["observed_isPlaying"] as? Bool)!))
     #expect(!((json["observed_isRecording"] as? Bool)!))
     #expect(json["observed_position"] as? String == "9.1.1.1")
-    // MCU is the first rung for stop (#1906); its write is promoted by the AX readback pair.
-    #expect(await ax.executedOps.map(\.0) == ["transport.get_state", "transport.get_state"])
+    // The control bar had no Stop; the MCU write is promoted by the AX readback pair.
+    #expect(await ax.executedOps.map(\.0) == ["transport.get_state", "transport.stop", "transport.get_state"])
     #expect(await mcu.executedOps.map(\.0) == ["transport.stop"])
 
     let cached = await cache.getTransport()
@@ -5050,9 +5037,7 @@ private actor TransportStateSequenceChannel: Channel {
         ],
         mutationResults: [:]
     )
-    let cgEvent = MockChannel(id: .cgEvent)
     await router.register(ax)
-    await router.register(cgEvent)
     let cache = StateCache()
 
     let result = await TransportDispatcher.handle(
@@ -5071,70 +5056,10 @@ private actor TransportStateSequenceChannel: Channel {
     #expect(!((json["observed_isPlaying"] as? Bool)!))
     #expect(await ax.executedOps.map(\.0) == [
         "transport.get_state",
+        "transport.stop",
         "transport.get_state",
         "transport.get_state"
     ])
-    #expect(await cgEvent.executedOps.map(\.0) == ["transport.stop"])
-}
-
-@Test func testTransportDispatcherStopFailsClosedWhenLiveReadbackUnavailable() async throws {
-    let router = ChannelRouter()
-    let ax = ScriptedTransportChannel(id: .accessibility, results: [
-        "transport.stop": .success(HonestContract.encodeStateB(
-            reason: .readbackUnavailable,
-            extras: ["button": "Stop"]
-        )),
-        "transport.get_state": .error(HonestContract.encodeStateC(
-            error: .elementNotFound,
-            hint: "Cannot locate transport bar"
-        )),
-    ])
-    await router.register(ax)
-    let cache = StateCache()
-    await cache.updateTransport(TransportState(
-        isPlaying: true,
-        isRecording: true,
-        position: "96.1.1.1",
-        lastUpdated: Date(timeIntervalSinceNow: -18)
-    ))
-
-    let result = await TransportDispatcher.handle(
-        command: "stop",
-        params: [:],
-        router: router,
-        cache: cache,
-        sleep: { _ in }
-    )
-
-    let json = try! sharedParseJSON(dispatcherText(result)) as! [String: Any]
-    #expect(result.isError!)
-    #expect(json["error"] as? String == "readback_unavailable")
-    #expect(json["refresh_error"] as? String == "element_not_found")
-    #expect(json["cached_source"] as? String == "cache")
-    #expect((json["cache_age_sec"] as? Double ?? 0) > 0)
-    #expect(try #require(json["write_attempted"] as? Bool))
-    #expect(try #require(json["safe_to_retry"] as? Bool))
-    #expect(json["poll_attempts"] as? Int == 12)
-    let terminal = try #require(json["terminal"] as? Bool)
-    #expect(terminal)
-    #expect(try #require(json["terminal_scope"] as? String) == "mcp_request_only")
-    let humanInterventionRequired = try #require(json["human_intervention_required"] as? Bool)
-    #expect(!humanInterventionRequired)
-    #expect(try #require(json["human_intervention_requests"] as? Int) == 0)
-    #expect(try #require(json["human_dependent_transitions"] as? Int) == 0)
-    let attemptsExhausted = try #require(json["automatic_read_attempts_exhausted"] as? Bool)
-    #expect(attemptsExhausted)
-    let hint = json["hint"] as? String ?? ""
-    #expect(hint.contains("12 automatic live readback attempts"))
-    #expect(hint.contains("terminated"))
-    for request in ["focus", "dismiss", "retry", "click", "run "] {
-        #expect(!hint.lowercased().contains(request))
-    }
-    let operations = await ax.executedOps
-    #expect(operations.first == "transport.get_state")
-    #expect(operations.filter { $0 == "transport.stop" }.count == 1)
-    #expect(operations.filter { $0 == "transport.get_state" }.count == 13)
-    #expect(operations.dropFirst(2).allSatisfy { $0 == "transport.get_state" })
 }
 
 @Test func testTransportDispatcherStopFailsClosedWhenLiveStateStillReportsPlayback() async throws {
@@ -5350,8 +5275,9 @@ private func windTransportJSON(isPlaying: Bool, isRecording: Bool, bar: Int, bea
     let json = try #require(try sharedParseJSON(dispatcherText(result)) as? [String: Any])
     #expect(json["state"] as? String == "A")
     #expect(json["wind_was_active"] == nil)
-    // The ordinary stop takes the MCU rung first now (#1906), not the wind stop and not CGEvent.
-    #expect(await mcu.executedOps.map(\.0) == ["transport.stop"])
+    // The ordinary stop presses the control bar's Stop, not the wind stop.
+    #expect(await ax.executedOps.contains { $0.0 == "transport.stop" })
+    #expect(await mcu.executedOps.isEmpty)
     #expect(await cgEvent.executedOps.isEmpty)
     #expect(!(await wind.isActive()))
 }
@@ -5506,7 +5432,7 @@ final class WindTestClock: @unchecked Sendable {
     ] as [(Bool?, Bool?, String?)] {
         let router = ChannelRouter()
         let ax = SequencedTransportReadbackChannel(
-            toggleResult: .error(HonestContract.encodeStateC(
+            toggleResult: .notSent(HonestContract.encodeStateC(
                 error: .elementNotFound, hint: "Cycle press unavailable"
             )),
             transportStates: [
@@ -5545,20 +5471,21 @@ final class WindTestClock: @unchecked Sendable {
 }
 
 @Test(arguments: [false, true])
-func issue1516CycleKeyboardFallbackOnlyBeforeMCUPress(pressSent: Bool) async {
+func issue1516CycleGoesOnToAccessibilityOnlyBeforeMCUPress(pressSent: Bool) async {
     let router = ChannelRouter()
-    let mcu = MockChannel(id: .mcu, failWith: HonestContract.encodeStateC(
+    let refusal = HonestContract.encodeStateC(
         error: pressSent ? .portUnavailable : .axWriteFailed,
         hint: "MCU send refused",
-        extras: ["mcu_press_sent": pressSent, "mcu_release_sent": false,
-                 "write_attempted": pressSent, "fallback_unsafe": pressSent]
-    ))
-    let keyboard = MockChannel(id: .cgEvent)
+        extras: ["mcu_press_sent": pressSent, "mcu_release_sent": false, "write_attempted": pressSent]
+    )
+    let mcu = pressSent
+        ? MockChannel(id: .mcu, failWith: refusal) : MockChannel(id: .mcu, notSent: refusal)
+    let ax = MockChannel(id: .accessibility)
     await router.register(mcu)
-    await router.register(keyboard)
+    await router.register(ax)
     let result = await router.route(operation: "transport.toggle_cycle")
     #expect(await mcu.executedOps.count == 1)
-    #expect(await keyboard.executedOps.count == (pressSent ? 0 : 1))
+    #expect(await ax.executedOps.count == (pressSent ? 0 : 1))
     if pressSent {
         #expect(!result.isSuccess)
     } else {

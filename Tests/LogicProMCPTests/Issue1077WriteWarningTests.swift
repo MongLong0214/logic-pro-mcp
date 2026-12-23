@@ -559,7 +559,7 @@ struct Issue1077WriteWarningTests {
     /// The server's own MCU channel reads the modal set after a press; the tests above build their
     /// own channel, so without this nothing pins the production wiring.
     @Test func theServerWiresTheModalWatch() async throws {
-        let server = LogicProServer()
+        let server = LogicProServer(pollerRuntime: .fastTest)
         #expect(await server.mcuObservesModalAfterAutomationPressForTesting)
     }
 

@@ -65,8 +65,6 @@ LOCALE_KEYED = {
     "midiCommandRegionStart": "MIDIKeyCommandBindingCatalog.searchQuery selects the exact Key Commands filter text.",
     "midiCommandRegionEnd": "MIDIKeyCommandBindingCatalog.searchQuery selects the exact Key Commands filter text.",
     "midiCommandBounceInPlace": "MIDIKeyCommandBindingCatalog.searchQuery selects the exact Key Commands filter text.",
-    "midiCommandCycleMode": "MIDIKeyCommandBindingCatalog.searchQuery selects the exact Key Commands filter text.",
-    "midiCommandToggleFormat": "MIDIKeyCommandBindingCatalog.searchQuery selects the exact Key Commands filter text.",
     "recordArmKeyCommandName":
         "ArmKeyCommandSetup.searchQuery types this into the Key Commands filter, and the filter is "
         "a live search -- the wrong language collapses the list to nothing and the setup then "

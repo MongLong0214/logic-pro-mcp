@@ -15,13 +15,13 @@ extension ISO8601DateFormatter {
 extension ResourceHandlers {
     /// Handle a ReadResource request by URI.
     /// `fileReader` (v3.1.8): injectable LogicProjectFileReader.Runtime for
-    /// project-info / tracks tier-merge fallback. Defaults to production.
+    /// project-info, tracks, audit and cleanup-plan. Inert unless given.
     static func read(
         uri: String,
         cache: StateCache,
         router: ChannelRouter,
         targetRegistry: TargetRegistry? = nil,
-        fileReader: LogicProjectFileReader.Runtime = .production,
+        fileReader: LogicProjectFileReader.Runtime = .unavailable,
         populateColdTracks: (@Sendable () async -> Void)? = nil
     ) async throws -> ReadResource.Result {
         // Health must be side-effect free so the resource stays aligned with the tool contract.
@@ -141,10 +141,10 @@ extension ResourceHandlers {
             )
 
         case "logic://project/audit":
-            return try await readProjectAudit(cache: cache, uri: uri)
+            return try await readProjectAudit(cache: cache, uri: uri, fileReader: fileReader)
 
         case "logic://project/cleanup-plan":
-            return try await readProjectCleanupPlan(cache: cache, uri: uri)
+            return try await readProjectCleanupPlan(cache: cache, uri: uri, fileReader: fileReader)
 
         case "logic://midi/ports":
             return try await readMIDIPorts(router: router, uri: uri)

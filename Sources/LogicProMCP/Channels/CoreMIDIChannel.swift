@@ -137,7 +137,7 @@ actor CoreMIDIChannel: Channel {
         // Without this, every send returns .success even though no MIDI is
         // actually transmitted (silent failure — see prod-hardening review #5).
         if !(await engine.isActive) {
-            return .error(HonestContract.encodeStateC(
+            return .notSent(HonestContract.encodeStateC(
                 error: .portUnavailable,
                 hint: "CoreMIDI engine not active (virtual source not published)",
                 extras: ["operation": operation, "channel": "CoreMIDI"]
@@ -694,7 +694,7 @@ actor CoreMIDIChannel: Channel {
             )
 
         case "transport.goto_position":
-            return .error("CoreMIDI cannot position the playhead directly; use MCU or CGEvent fallback")
+            return .notSent("CoreMIDI cannot position the playhead directly; use MCU or CGEvent fallback")
 
         case "mmc.play":
             let bytes = MMCCommands.play()

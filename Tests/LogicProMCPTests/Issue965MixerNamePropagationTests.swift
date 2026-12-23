@@ -238,7 +238,7 @@ struct Issue965MixerNamePropagationTests {
                 command: "inspect_session",
                 params: ["domains": .array([.string("strips"), .string("associations")])],
                 router: ChannelRouter(), cache: cache, targetRegistry: nil,
-                cleanupAuditFileReader: .unavailable
+                projectFileReader: .unavailable
             )
             let isError = result.isError ?? false
             #expect(!isError)

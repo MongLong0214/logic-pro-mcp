@@ -182,10 +182,10 @@ actor AppleScriptChannel: Channel {
             return Self.wrapMutatingResult(raw, operation: operation)
 
         case "transport.pause":
-            return .error("Unsupported AppleScript operation: \(operation)")
+            return .notSent("Unsupported AppleScript operation: \(operation)")
 
         default:
-            return .error("Unsupported AppleScript operation: \(operation)")
+            return .notSent("Unsupported AppleScript operation: \(operation)")
         }
     }
 
@@ -377,7 +377,7 @@ actor AppleScriptChannel: Channel {
         switch probe {
         case .success:
             return .healthy(detail: "AppleScript ready")
-        case .error(let message):
+        case .error(let message), .notSent(let message):
             return .unavailable(message)
         }
     }
@@ -397,7 +397,7 @@ actor AppleScriptChannel: Channel {
         // and asking spawned `osascript` from resource reads after Logic quit (live: three
         // document-path queries 20-55 s after the process was gone). Launching goes through
         // NSWorkspace, not this runner.
-        guard logicPresent() else { return .error("Logic Pro is not running") }
+        guard logicPresent() else { return .notSent("Logic Pro is not running") }
         let types = ScriptedKeys.holdsKeys(source) || ScriptedKeys.uncheckedKey(in: source) != nil
         if types, let cause = await BlockingWork.run({ ScriptedKeys.refusalBeforeStart(source) }) {
             return ScriptedKeys.refused(sent: 0, cause: cause)
@@ -411,9 +411,9 @@ actor AppleScriptChannel: Channel {
                 outputLimitBytes: 128 * 1024
             )
             let result = channelResult(forAppleScriptExecution: execution)
-            if case .error(let message) = result {
+            if !result.isSuccess {
                 Log.error("AppleScript child process failed: \(execution)", subsystem: "appleScript")
-                Log.error("AppleScript error: \(message)", subsystem: "appleScript")
+                Log.error("AppleScript error: \(result.message)", subsystem: "appleScript")
             }
             guard types, case let .completed(output) = execution else { return (result, nil) }
             return (result, ScriptedKeys.cutOff(in: output.stderr))
@@ -425,6 +425,8 @@ actor AppleScriptChannel: Channel {
 
     static func channelResult(forAppleScriptExecution execution: BoundedProcessRunner.Result) -> ChannelResult {
         guard case let .completed(output) = execution else {
+            // A child that never started sent nothing. One that ran out of time may have.
+            if case .spawnFailed = execution { return .notSent("AppleScript error: \(execution)") }
             return .error("AppleScript error: \(execution)")
         }
 
@@ -441,7 +443,10 @@ actor AppleScriptChannel: Channel {
             }
 
             let message = stderrOutput.isEmpty ? "osascript exited with status \(output.exitCode)" : stderrOutput
-            return .error("AppleScript error: \(message)")
+            // Not permitted to talk to Logic: no statement of the script reached it. Every other error
+            // can come from a later statement, after an earlier one acted.
+            return message.contains("(-1743)")
+                ? .notSent("AppleScript error: \(message)") : .error("AppleScript error: \(message)")
         }
 
         let result = normalizedAppleScriptResult(output.stdout)
@@ -511,7 +516,7 @@ actor AppleScriptChannel: Channel {
         switch initialVerification {
         case .success:
             return .success("Opened: \(path)")
-        case .error(let initialMessage):
+        case .error(let initialMessage), .notSent(let initialMessage):
             let logicProRunning = runtime.isLogicProRunning()
             let documentAfterInitialVerification: FrontDocumentIdentity?
             if logicProRunning {

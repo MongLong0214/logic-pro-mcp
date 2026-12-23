@@ -189,7 +189,7 @@ private func writeAttempted(_ result: CallTool.Result) -> Bool? {
     #expect(axOps.isEmpty)
 }
 
-@Test func testDeleteWithUniqueMatchingNameProceeds() async {
+@Test func testDeleteWithUniqueMatchingNameProceeds() async throws {
     let router = ChannelRouter()
     let mcu = VerifiedSelectMockChannel(id: .mcu)
     let ax = MockChannel(id: .accessibility)
@@ -285,7 +285,7 @@ private func writeAttempted(_ result: CallTool.Result) -> Bool? {
     #expect(axOps.isEmpty)
 }
 
-@Test func testDuplicateWithUniqueMatchingNameProceeds() async {
+@Test func testDuplicateWithUniqueMatchingNameProceeds() async throws {
     let router = ChannelRouter()
     let mcu = VerifiedSelectMockChannel(id: .mcu)
     let ax = MockChannel(id: .accessibility)
@@ -375,7 +375,7 @@ private func writeAttempted(_ result: CallTool.Result) -> Bool? {
     #expect(axOps.isEmpty, "the wrong track's instrument must NOT be replaced")
 }
 
-@Test func testSetInstrumentWithUniqueMatchingNameProceeds() async {
+@Test func testSetInstrumentWithUniqueMatchingNameProceeds() async throws {
     let router = ChannelRouter()
     let ax = MockChannel(id: .accessibility, successEnvelope: HonestContract.encodeStateA(extras: [:]))
     await router.register(ax)
@@ -535,7 +535,7 @@ private func writeAttempted(_ result: CallTool.Result) -> Bool? {
 
 // MARK: - Controls (must be unaffected by the ratchet)
 
-@Test func testNonSeedMuteIsUnaffectedByCorroboration() async {
+@Test func testNonSeedMuteIsUnaffectedByCorroboration() async throws {
     // `tracks.mute` is `.legacyIndexAllowed`: a reversible toggle. The ratchet
     // must not silently widen to every target-bearing op.
     let router = ChannelRouter()
@@ -552,7 +552,7 @@ private func writeAttempted(_ result: CallTool.Result) -> Bool? {
 
     #expect(corroborationErrorCode(result) != "index_binding_corroboration_required")
     let axOps = await ax.executedOps
-    #expect(axOps.count == 1, "legacy index path stays open for reversible ops")
+    try #require(axOps.count == 1, "legacy index path stays open for reversible ops")
     guard axOps.count == 1 else { return }
     #expect(axOps[0].0 == "track.set_mute")
 }

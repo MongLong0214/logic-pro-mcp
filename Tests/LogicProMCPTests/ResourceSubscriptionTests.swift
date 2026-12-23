@@ -269,7 +269,7 @@ struct ResourceSubscriptionTests {
 
     @Test("initialize_subscribe_change_emits_resource_updated_frame")
     func initializeSubscribeChangeEmitsResourceUpdatedFrame() async throws {
-        let server = LogicProServer()
+        let server = LogicProServer(pollerRuntime: .fastTest)
         let transport = MCPProtocolProbeTransport()
         try await server.startProtocolProbe(transport: transport)
         defer { Task { await server.stopProtocolProbe() } }

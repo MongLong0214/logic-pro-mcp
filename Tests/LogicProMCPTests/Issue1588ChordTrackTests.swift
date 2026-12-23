@@ -39,6 +39,8 @@ private final class ChordFake: @unchecked Sendable {
         case reveal, header, enumeration, role, unverifiedMove, wrongPosition, hit, staleFrame, restore, dismissal, menu, hide
     }
     var fault: Fault?
+    /// Presses on the Chord Track menu item take, and are answered as failed.
+    var menuAnswersFailed = false
     var loseSecondHit = false
     var replaceEditor = false
     var wrongAnchor = false
@@ -260,7 +262,11 @@ private final class ChordFake: @unchecked Sendable {
             shown = true
             return false
         }
-        if CFEqual(el, chordItem) { if shown && fault == .hide { return false }; shown.toggle(); relayout(); return !(shown && fault == .reveal) }
+        if CFEqual(el, chordItem) {
+            if fault == (shown ? .hide : .reveal) { return false }
+            shown.toggle(); relayout()
+            return !menuAnswersFailed
+        }
         if CFEqual(el, create) { return true } // measured: success, nothing happens
         if let pop = popover, action == kAXPressAction as String {
             let d = b.attributeValue(el, kAXDescriptionAttribute as String) as? String ?? ""
@@ -591,6 +597,16 @@ struct Issue1588ChordTrackTests {
         #expect(fake.presses.count == 1)
         #expect(!(try #require(decode(result.message)["chord_track_restored"] as? Bool)))
         #expect(fake.clicks.isEmpty && fake.moves.isEmpty)
+    }
+
+    /// #1991: Logic answers some presses as failed although they took. The lane decides.
+    @Test func menuPressesAnsweredAsFailedStillShowAndHideTheChordTrack() async throws {
+        let fake = ChordFake()
+        fake.menuAnswersFailed = true
+        let body = decode(await write(fake, ["bar": "5", "root": "C", "quality": "minor"]).message)
+        #expect(body["state"] as? String == "A")
+        #expect(try #require(body["chord_track_restored"] as? Bool))
+        #expect(!fake.shown)
     }
 
     @Test func replacementPopoverReceivesNeitherToggleNorEscape() async throws {

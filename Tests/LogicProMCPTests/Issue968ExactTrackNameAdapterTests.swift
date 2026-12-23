@@ -38,6 +38,8 @@ private final class ExactNameFixture: @unchecked Sendable {
     var renameMenuItem: AXUIElement?
     var selectionWrites: [AXUIElement] = []
     var pressReportsFailure = false
+    /// The name field takes no value.
+    var nameSetterRefuses = false
     var boundaryOwnership = true
     var onSelection: (@Sendable () -> Void)?
     var onRenameMenuRead: (@Sendable () -> Void)?
@@ -219,7 +221,7 @@ private final class ExactNameFixture: @unchecked Sendable {
                         Issue.record("Unexpected exact-name fixture setter")
                         return false
                     }
-                    if passiveHeaderNameLabel, CFEqual(element, field) { return false }
+                    if nameSetterRefuses || (passiveHeaderNameLabel && CFEqual(element, field)) { return false }
                     writes.append(name)
                     actedNameFields.append(element)
                     builder.setAttribute(element, kAXDescriptionAttribute as String, name)
@@ -1391,6 +1393,7 @@ struct Issue968ExactTrackNameAdapterTests {
                 f.onPress = {
                     let secondPress = f.actedNameFields.last.map { CFEqual($0, otherName) } == true
                     f.pressReportsFailure = secondPress && ["refuse_second", "newer_first"].contains(outcome)
+                    f.nameSetterRefuses = secondPress && outcome == "refuse_second"
                     if secondPress && outcome == "newer_first" {
                         f.builder.setAttribute(f.field, kAXDescriptionAttribute as String, "Human")
                         f.builder.setAttribute(mirror, kAXValueAttribute as String, "Human")
@@ -3822,14 +3825,26 @@ struct Issue968ExactTrackNameAdapterTests {
         #expect(f.writes.isEmpty)
     }
 
-    @Test(arguments: ["name", "ownership", "false_ack"])
-    func anEditorPressIsAnAttemptEvenWhenTheDecidingReadOrAcknowledgementFails(failure: String) async throws {
+    @Test("an editor press answered as failed still gives the name, and the name read afterwards decides")
+    func anEditorPressAnsweredAsFailedIsNotTheVerdict() async throws {
+        try await FeatureFlags.withAdr002TargetRefForTests(true) {
+            let f = ExactNameFixture()
+            let (project, target) = try await f.prepare(typedProducer: true)
+            f.pressReportsFailure = true
+            let receipt = await f.apply(project: project, target: target, before: "A", after: "C")
+            let body = try #require(sharedJSONObject(sharedToolText(receipt.result)))
+            #expect(body["state"] as? String == "A")
+            #expect(body["observed"] as? String == "C")
+        }
+    }
+
+    @Test(arguments: ["name", "ownership"])
+    func anEditorPressIsAnAttemptEvenWhenTheDecidingReadFails(failure: String) async throws {
         try await FeatureFlags.withAdr002TargetRefForTests(true) {
             let f = ExactNameFixture()
             let (project, target) = try await f.prepare(typedProducer: true)
             if failure == "name" { f.editOnPress = "User edit" }
             if failure == "ownership" { f.onPress = { f.boundaryOwnership = false } }
-            f.pressReportsFailure = failure == "false_ack"
             let context = OperationTraceContext(ownsGate: { f.boundaryOwnership })
             let receipt = await OperationTraceContext.$current.withValue(context) {
                 await f.apply(project: project, target: target, before: "A", after: "C")
@@ -3843,10 +3858,7 @@ struct Issue968ExactTrackNameAdapterTests {
             #expect(attempted)
             #expect(body["state"] as? String == "B")
             #expect(body["reason"] as? String == "readback_unavailable")
-            let expectedHint = failure == "false_ack"
-                ? "Held name field opening was attempted but unverified"
-                : "Exact rename precondition changed before the setter"
-            #expect(body["hint"] as? String == expectedHint)
+            #expect(body["hint"] as? String == "Exact rename precondition changed before the setter")
         }
     }
 

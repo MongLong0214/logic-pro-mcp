@@ -771,7 +771,9 @@ extension ResourceHandlers {
         )
     }
 
-    static func readProjectAudit(cache: StateCache, uri: String) async throws -> ReadResource.Result {
+    static func readProjectAudit(
+        cache: StateCache, uri: String, fileReader: LogicProjectFileReader.Runtime
+    ) async throws -> ReadResource.Result {
         // #432: source the blocking-dialog signal from the cache (populated every
         // poll by StatePoller from AXLogicProElements.blockingDialogInfo()) rather
         // than making a live AX call here — resources are cache-only projections.
@@ -780,6 +782,7 @@ extension ResourceHandlers {
         // false green and agrees with the tool for the same blocking-modal state.
         let report = await ProjectSessionAudit.buildAudit(
             cache: cache,
+            fileReader: fileReader,
             blockingDialogButtons: await cache.getBlockingDialogButtons()
         )
         // Honest Contract: never emit a success-shaped body that is missing the
@@ -792,8 +795,10 @@ extension ResourceHandlers {
         }
     }
 
-    static func readProjectCleanupPlan(cache: StateCache, uri: String) async throws -> ReadResource.Result {
-        let report = await ProjectSessionAudit.buildCleanupPlan(cache: cache)
+    static func readProjectCleanupPlan(
+        cache: StateCache, uri: String, fileReader: LogicProjectFileReader.Runtime
+    ) async throws -> ReadResource.Result {
+        let report = await ProjectSessionAudit.buildCleanupPlan(cache: cache, fileReader: fileReader)
         do {
             let json = try encodeJSONStrict(report, compact: true)
             return ReadResource.Result(contents: [.text(json, uri: uri, mimeType: "application/json")])

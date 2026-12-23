@@ -197,7 +197,7 @@ struct InitializeExperimentalFilterTests {
             _ = bytes.withUnsafeBytes { Darwin.write(writeEnd, $0.baseAddress, $0.count) }
         }
 
-        let server = LogicProServer()
+        let server = LogicProServer(pollerRuntime: .fastTest)
         try await server.startProtocolProbe(
             transport: SerializedStdioTransport(input: input[0], output: output[1]))
         var received = Data()

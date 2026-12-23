@@ -1810,7 +1810,7 @@ struct SagaSurfaceTests {
     func protocolSurfaceReturnsTypedSagaOutcomes() async throws {
         let journal = SagaJournal()
         let mutationGate = LogicMutationGate()
-        let server = LogicProServer(sagaJournal: journal, mutationGate: mutationGate)
+        let server = LogicProServer(pollerRuntime: .fastTest, sagaJournal: journal, mutationGate: mutationGate)
         let transport = MCPProtocolProbeTransport()
         try await server.startProtocolProbe(transport: transport)
         defer { Task { await server.stopProtocolProbe() } }
