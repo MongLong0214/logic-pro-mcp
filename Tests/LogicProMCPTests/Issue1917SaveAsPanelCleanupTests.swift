@@ -328,7 +328,8 @@ struct Issue1917SaveAsPanelCleanupTests {
             fake, path: "/tmp/lpm-1917/out.logicx", drive: .seconds(20), cleanup: .seconds(3))
         #expect(!success)
         #expect(fake.keystrokesDelivered.isEmpty)
-        #expect((envelope["hint"] as? String)?.contains("did not have the focus") == true)
+        let hint = try #require(envelope["hint"] as? String)
+        #expect(hint.contains("did not have the focus"))
         #expect(!fake.saved)
     }
 
