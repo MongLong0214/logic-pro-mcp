@@ -242,6 +242,12 @@ extension AccessibilityChannel {
     static let markerFieldElsewhere = "field_place"
     /// The name was written and the field did not close.
     static let markerFieldStillOpen = "field_open"
+    /// Rename Marker was pressed and no field was seen; one may still come.
+    static let markerFieldNotSeen = "rename_field"
+    /// The field was open and did not take the name.
+    static let markerFieldValue = "field_value"
+    /// The steps that failed after Rename Marker was pressed.
+    static let markerFieldPressed = [markerFieldElsewhere, markerFieldStillOpen, markerFieldNotSeen, markerFieldValue]
 
     private static func positionParts(_ position: String) -> [Int] { position.split(separator: ".").compactMap { Int($0) } }
 
@@ -293,7 +299,8 @@ extension AccessibilityChannel {
 
     /// The Tracks area's ruler: the topmost one of the window that shows the playhead.
     static func tracksRuler(in window: AXUIElement, runtime: AXHelpers.Runtime) -> AXUIElement? {
-        AXHelpers.findAllDescendants(of: window, role: kAXValueIndicatorRole, maxDepth: 14, runtime: runtime)
+        AXHelpers.findAllDescendants(
+            of: window, role: kAXValueIndicatorRole, maxDepth: 14, outsideContentTables: true, runtime: runtime)
             .filter { AXLocalePolicy.playheadThumb.matches(AXHelpers.getDescription($0, runtime: runtime)) }
             .compactMap { thumb in AXHelpers.getPosition(thumb, runtime: runtime).map { (thumb, $0.y) } }
             .min { $0.1 < $1.1 }
@@ -301,8 +308,8 @@ extension AccessibilityChannel {
     }
 
     /// Writes `name` into the field Navigate > Rename Marker opens on marker `index`, for a marker the
-    /// Marker Text window cannot be tied to. Results as in `writeMarkerName`; after
-    /// `markerFieldElsewhere` and `markerFieldStillOpen` something may have changed.
+    /// Marker Text window cannot be tied to. Results as in `writeMarkerName`; after one of
+    /// `markerFieldPressed` something may have changed.
     static func writeMarkerNameInField(
         _ name: String,
         toMarker index: Int,
@@ -337,34 +344,40 @@ extension AccessibilityChannel {
                 .first { AXLocalePolicy.playheadThumb.matches(AXHelpers.getDescription($0, runtime: ax)) }
                 .flatMap { AXHelpers.getPosition($0, runtime: ax)?.x }
         }
-        let scrolled = bringMarkerFieldIntoView(ruler: ruler, window: window, markX: markX, runtime: runtime)
+        let view = bringMarkerFieldIntoView(ruler: ruler, window: window, markX: markX, runtime: runtime)
         defer {
-            if let scrolled {
-                _ = AXHelpers.setAttribute(scrolled.bar, kAXValueAttribute, scrolled.was, runtime: ax)
-            }
+            if case .scrolled(let bar, let was, _) = view { _ = AXHelpers.setAttribute(bar, kAXValueAttribute, was, runtime: ax) }
             if let mainBefore, !CFEqual(mainBefore, window) {
                 _ = AXHelpers.setAttribute(mainBefore, kAXMainAttribute, kCFBooleanTrue, runtime: ax)
             }
         }
-        guard scrolled?.inView ?? true else { return ("field_out_of_view", extras) }
+        switch view {
+        case .fits, .scrolled(_, _, inView: true): break
+        case .unknown, .scrolled(_, _, inView: false): return ("field_out_of_view", extras)
+        }
 
         func write() -> String? {
-            var field: AXUIElement?
+            var opened: AXUIElement?
+            var pressed = false
             // A press on the item while it is still disabled only refreshes its menu, and Logic then may
-            // replace the item (LB-149), so it is looked up for every press.
-            for attempt in 1...3 where field == nil {
-                if attempt > 1, let late = openField() {
-                    field = late
-                    break
-                }
+            // replace the item (LB-149), so it is looked up for every press. The field of an earlier press
+            // can come late: after the first press nothing here ends without looking for it.
+            for _ in 1...3 where opened == nil {
                 guard let item = AXLogicProElements.menuItem(
                     labelPath: [AXLocalePolicy.navigateMenuBar, AXLocalePolicy.renameMarkerMenuItem], runtime: runtime)
-                else { return "rename_menu" }
-                guard let mark = markX(), atStart(), openField() == nil, markX() == mark else { return "target_unproved" }
+                else {
+                    if pressed { break }
+                    return "rename_menu"
+                }
+                guard let mark = markX(), atStart(), openField() == nil, markX() == mark else {
+                    if pressed { break }
+                    return "target_unproved"
+                }
+                pressed = true
                 _ = AXHelpers.performAction(item, kAXPressAction, runtime: ax)
-                field = settled { openField() }
+                opened = settled { openField() }
             }
-            guard let field else { return "rename_field" }
+            guard let field = opened ?? settled({ openField() }) else { return markerFieldNotSeen }
             func leave() -> Bool {
                 _ = AXHelpers.performAction(field, kAXConfirmAction, runtime: ax)
                 return settled({ openField() == nil ? true : nil }) != nil
@@ -382,41 +395,49 @@ extension AccessibilityChannel {
             }
             guard AXHelpers.setAttribute(field, kAXValueAttribute, name as CFString, runtime: ax)
                     || AXHelpers.getAttribute(field, kAXValueAttribute, runtime: ax) == name else {
-                return leave() ? "field_value" : markerFieldStillOpen
+                return leave() ? markerFieldValue : markerFieldStillOpen
             }
             return leave() ? nil : markerFieldStillOpen
         }
         return (write(), extras)
     }
 
+    private enum MarkerFieldView {
+        case fits
+        case scrolled(bar: AXUIElement, was: NSNumber, inView: Bool)
+        /// Whether the field would fit could not be read, or the view could not be scrolled.
+        case unknown
+    }
+
     /// Logic pushes the field left where it would pass the ruler's right end, and its place then names
-    /// no marker, so the view is scrolled first. Nil when it already fits.
+    /// no marker, so the view is scrolled first.
     private static func bringMarkerFieldIntoView(
         ruler: AXUIElement, window: AXUIElement, markX: () -> CGFloat?, runtime logic: AXLogicProElements.Runtime
-    ) -> (bar: AXUIElement, was: NSNumber, inView: Bool)? {
+    ) -> MarkerFieldView {
         let runtime = logic.ax
         guard let origin = AXHelpers.getPosition(ruler, runtime: runtime),
-              let size = AXHelpers.getSize(ruler, runtime: runtime) else { return nil }
+              let size = AXHelpers.getSize(ruler, runtime: runtime) else { return .unknown }
         func fits() -> Bool {
             guard let mark = markX() else { return false }
             return mark > origin.x && mark + markerFieldOffset + markerFieldWidth < origin.x + size.width - 4
         }
-        if fits() { return nil }
-        let bars = AXHelpers.findAllDescendants(of: window, role: kAXScrollAreaRole, maxDepth: 14, runtime: runtime)
+        if fits() { return .fits }
+        let bars = AXHelpers.findAllDescendants(
+            of: window, role: kAXScrollAreaRole, maxDepth: 14, outsideContentTables: true, runtime: runtime)
             .filter { area in AXHelpers.getPosition(area, runtime: runtime).map { abs($0.x - origin.x) < 2 } == true }
             .compactMap { AXHelpers.getAttribute($0, kAXHorizontalScrollBarAttribute, runtime: runtime) as AXUIElement? }
         guard let bar = bars.first,
               let was: NSNumber = AXHelpers.getAttribute(bar, kAXValueAttribute, runtime: runtime),
               case .success(let content) = trackContent(in: window, runtime: logic),
-              let width = AXHelpers.getSize(content, runtime: runtime)?.width, width > size.width else { return nil }
+              let width = AXHelpers.getSize(content, runtime: runtime)?.width, width > size.width else { return .unknown }
         for _ in 1...4 {
             guard let mark = markX(),
                   let value: NSNumber = AXHelpers.getAttribute(bar, kAXValueAttribute, runtime: runtime) else { break }
             let wanted = value.doubleValue + Double((mark - origin.x - 150) / (width - size.width))
             _ = AXHelpers.setAttribute(bar, kAXValueAttribute, min(1, max(0, wanted)) as CFNumber, runtime: runtime)
             usleep(100_000)
-            if fits() { return (bar, was, true) }
+            if fits() { return .scrolled(bar: bar, was: was, inView: true) }
         }
-        return (bar, was, false)
+        return .scrolled(bar: bar, was: was, inView: false)
     }
 }

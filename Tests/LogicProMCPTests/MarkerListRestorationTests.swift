@@ -431,6 +431,9 @@ import Testing
         /// Runs when Rename Marker is pressed, before Logic opens the field, and once it is open.
         var beforeFieldOpens: @Sendable (NamingScreen) -> Void = { _ in }
         var whenFieldOpen: @Sendable (NamingScreen) -> Void = { _ in }
+        /// Logic opens the field this long after the press; negative is never.
+        var fieldDelay = 0.0
+        private var walkedRows = 0
         private var texts: [String]
         private var head = (bar: 1, beat: 1, playing: false)
         private var bound = 0
@@ -519,7 +522,12 @@ import Testing
             }
             builder.setAttribute(table, "AXRows", rows)
             builder.setChildren(table, rows)
-            builder.setChildren(arrange, [controlBar.bar, ruler])
+            // The Browser, whose thousands of rows nobody asks for.
+            let browser = builder.element(28), browserRow = builder.element(29)
+            builder.setAttribute(browser, kAXRoleAttribute as String, kAXTableRole as String)
+            builder.setAttribute(browserRow, kAXRoleAttribute as String, kAXRowRole as String)
+            builder.setChildren(browser, [browserRow])
+            builder.setChildren(arrange, [controlBar.bar, browser, ruler])
             builder.setChildren(list, [table])
             builder.setChildren(textWindow, [catching, edit, editor])
             refresh()
@@ -544,9 +552,18 @@ import Testing
 
         /// Navigate > Rename Marker: the field shows the first line, and the notes are gone (LB-96, 24 of 24).
         private func openField() {
+            let pressedOn = lock.withLock { underPlayhead }
             beforeFieldOpens(self)
+            if fieldDelay < 0 { return }
+            if fieldDelay > 0 {
+                DispatchQueue.global().asyncAfter(deadline: .now() + fieldDelay) { [self] in showField(on: pressedOn) }
+            } else {
+                showField(on: lock.withLock { underPlayhead })
+            }
+        }
+
+        private func showField(on marker: Int) {
             lock.withLock {
-                let marker = underPlayhead
                 fieldsOpened += 1
                 fieldOn = marker
                 texts[marker] = String(texts[marker].prefix { !$0.isNewline })
@@ -568,6 +585,16 @@ import Testing
         }
 
         var timesFieldOpened: Int { lock.withLock { fieldsOpened } }
+        var fieldIsOpen: Bool { lock.withLock { fieldOn != nil } }
+        var browserRowsWalked: Int { lock.withLock { walkedRows } }
+        /// The ruler's width, or nil when Logic does not say it.
+        func setRuler(width: CGFloat?) {
+            if let width {
+                builder.setAttribute(ruler, kAXSizeAttribute as String, axSize(width, 40))
+            } else {
+                builder.removeAttribute(ruler, kAXSizeAttribute as String)
+            }
+        }
 
         func movePlayhead(bar: Int, beat: Int = 1, playing: Bool = false) {
             lock.withLock { head = (bar, beat, playing); refresh() }
@@ -639,6 +666,10 @@ import Testing
                     }
                     return late.fails(element, attribute, counting: true)
                         || unread.fails(element, attribute, counting: true) ? .some(nil) : nil
+                },
+                childrenHandler: { [self] element in
+                    if CFEqual(element, builder.element(29)) { lock.withLock { walkedRows += 1 } }
+                    return nil
                 },
                 setAttributeHandler: { [self] element, attribute, value in
                     if CFEqual(element, field) { builder.setAttribute(field, attribute, value) }
@@ -889,6 +920,58 @@ import Testing
         #expect(try #require(body["other_marker_notes_may_be_lost"] as? Bool))
         #expect(!(try #require(body["safe_to_retry"] as? Bool)))
         #expect(screen.stored == ["마커 ##", "마커 ##"])
+    }
+
+    /// The field comes after the wait for it, and the playhead has moved on by then.
+    @Test func aLateFieldIsLeftAndTheAnswerSaysSo() async throws {
+        let screen = NamingScreen(bars: [1, 9], texts: ["마커 ##", "마커 ##"])
+        screen.fieldDelay = 0.7
+        screen.beforeFieldOpens = { $0.movePlayhead(bar: 9) }
+        let body = try await screen.rename(0, to: "Bridge")
+        try await Task.sleep(for: .milliseconds(500))
+        #expect(screen.timesFieldOpened == 1)
+        #expect(!screen.fieldIsOpen)
+        #expect(body["state"] as? String == "B", "\(body)")
+        #expect(body["name_write_failure_stage"] as? String == "field_place")
+        #expect(try #require(body["write_attempted"] as? Bool))
+        #expect(screen.stored == ["마커 ##", "마커 ##"])
+    }
+
+    @Test func aLateFieldOnItsMarkerGetsTheName() async throws {
+        let screen = NamingScreen(bars: [1, 9], texts: ["마커 ##", "마커 ##"])
+        screen.fieldDelay = 0.7
+        let body = try await screen.rename(0, to: "Bridge")
+        #expect(body["state"] as? String == "A", "\(body)")
+        #expect(screen.stored == ["Bridge", "마커 ##"])
+    }
+
+    /// A field that was asked for can still come, so this is not an answer that nothing was done.
+    @Test func aFieldThatWasNotSeenIsNotAnUntouchedProject() async throws {
+        let screen = NamingScreen(bars: [1, 9], texts: ["마커 ##", "마커 ##"])
+        screen.fieldDelay = -1
+        let body = try await screen.rename(0, to: "Bridge")
+        #expect(body["state"] as? String == "B", "\(body)")
+        #expect(body["name_write_failure_stage"] as? String == "rename_field")
+        #expect(try #require(body["write_attempted"] as? Bool))
+        #expect(!(try #require(body["safe_to_retry"] as? Bool)))
+    }
+
+    /// Whether the field would fit does not read, or it would not and nothing scrolls.
+    @Test(arguments: [nil, 200] as [CGFloat?])
+    func aFieldThatMayNotBeInViewIsNotOpened(rulerWidth: CGFloat?) async throws {
+        let screen = NamingScreen(bars: [1, 9], texts: ["마커 ##", "마커 ##"])
+        screen.setRuler(width: rulerWidth)
+        let body = try await screen.rename(0, to: "Bridge")
+        #expect(body["state"] as? String == "C", "\(body)")
+        #expect(body["name_write_failure_stage"] as? String == "field_out_of_view")
+        #expect(!(try #require(body["write_attempted"] as? Bool)))
+        #expect(screen.timesFieldOpened == 0)
+    }
+
+    @Test func theFieldIsFoundWithoutWalkingTheBrowser() async throws {
+        let screen = NamingScreen(bars: [1, 9], texts: ["마커 ##", "마커 ##"])
+        #expect(try await screen.rename(0, to: "Bridge")["state"] as? String == "A")
+        #expect(screen.browserRowsWalked == 0)
     }
 
     @Test func markersLessThanABarApartAreTooCloseForTheField() {

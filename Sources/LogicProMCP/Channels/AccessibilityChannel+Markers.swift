@@ -865,7 +865,7 @@ extension AccessibilityChannel {
             : writeMarkerNameInField(name, toMarker: index, of: before, runtime: runtime)
         let failedStage = written.failedStage
         extras.merge(written.extras) { _, new in new }
-        let mayHaveChanged = [markerNameOutcomeUnknown, markerFieldElsewhere, markerFieldStillOpen]
+        let mayHaveChanged = [markerNameOutcomeUnknown] + markerFieldPressed
         if let other, let stage = failedStage, ["marker_has_notes", "notes_unread", "neighbour_too_close"].contains(stage) {
             let reason = switch stage {
             case "marker_has_notes": "it has notes, which Logic's Rename Marker field would delete"
