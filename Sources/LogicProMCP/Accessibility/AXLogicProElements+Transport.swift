@@ -391,9 +391,12 @@ extension AXLogicProElements {
         var element: AXUIElement? { if case .found(let bar) = self { return bar } else { return nil } }
     }
 
-    static func controlBarResolution(runtime: Runtime = .production) -> ControlBarResolution {
+    static func controlBarResolution(in window: AXUIElement? = nil, runtime: Runtime = .production) -> ControlBarResolution {
         let box = ControlBarRefusal()
-        let bar = ControlBarRefusal.$current.withValue(box) { getControlBar(runtime: runtime) }
+        let bar = ControlBarRefusal.$current.withValue(box) {
+            if let window { return getControlBar(in: window, runtime: runtime.ax) }
+            return getControlBar(runtime: runtime)
+        }
         if let bar { return .found(bar) }
         if Task.isCancelled { return .refused("cancelled") }
         if let reason = box.reason { return .refused(reason) }

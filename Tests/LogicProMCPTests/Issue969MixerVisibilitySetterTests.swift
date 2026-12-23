@@ -22,6 +22,8 @@ struct Issue969MixerVisibilitySetterTests {
         let toggle: AXUIElement
         let mixer: AXUIElement
         var showing: Bool
+        var mixerButton: AXUIElement?
+        var buttonChangesArea = true
         var extraWindowChildren: [AXUIElement] = []
         var afterVisibilityChange: (@Sendable () -> Void)?
         var attributeReadObserver: (@Sendable (AXUIElement, String) -> Void)?
@@ -94,6 +96,22 @@ struct Issue969MixerVisibilitySetterTests {
             builder.setRole(mixer, kAXGroupRole as String)
             builder.setAttribute(mixer, kAXIdentifierAttribute as String, "Mixer")
             builder.setChildren(mixer, [])
+            updateVisibility()
+        }
+
+        func installMixerButton() {
+            let bar = builder.element(969_900), group = builder.element(969_901), box = builder.element(969_902)
+            builder.setRole(bar, kAXToolbarRole)
+            builder.setAttribute(bar, kAXDescriptionAttribute, "컨트롤 막대")
+            builder.setRole(group, kAXGroupRole)
+            builder.setRole(box, kAXCheckBoxRole)
+            builder.setAttribute(box, kAXIdentifierAttribute, "controlBar/mixerButton")
+            builder.setAttribute(box, kAXDescriptionAttribute, "믹서")
+            builder.setAttribute(box, kAXValueAttribute, showing ? 1 : 0)
+            builder.setChildren(bar, [group])
+            builder.setChildren(group, [box])
+            extraWindowChildren.append(bar)
+            mixerButton = box
             updateVisibility()
         }
 
@@ -172,6 +190,13 @@ struct Issue969MixerVisibilitySetterTests {
                     }
                     events.append("unexpected_setter"); Issue.record("visibility must not set an AX attribute"); return false
                 }, performActionHandler: { [self] element, action in
+                    if let mixerButton, CFEqual(element, mixerButton), action == kAXPressAction {
+                        events.append("mixer_button")
+                        builder.setAttribute(mixerButton, kAXValueAttribute, showing ? 0 : 1)
+                        if buttonChangesArea { showing.toggle(); updateVisibility() }
+                        afterVisibilityChange?()
+                        return false // the button took, although AX reported failure
+                    }
                     if CFEqual(element, view) && action == kAXPressAction as String
                         || CFEqual(element, viewMenu) && action == kAXCancelAction as String {
                         if action == kAXPressAction as String {
@@ -217,6 +242,68 @@ struct Issue969MixerVisibilitySetterTests {
                 projectInfo: { .error("unused") }, confirmNewTrackDialog: { Issue.record("Return forbidden") },
                 canPostEvents: { false }, logicRuntime: logic))
         }
+    }
+
+    @Test(arguments: ["workspace", "unreadable_focus", "unreadable_selection"])
+    func organizedProjectUsesOnlyTheMixerButton(profile: String) async throws {
+        let f = Fixture(showing: false)
+        let workspace = f.builder.element(969_910)
+        f.builder.setRole(workspace, kAXLayoutAreaRole)
+        f.extraWindowChildren = [workspace]
+        f.builder.setAttribute(f.app, kAXFocusedUIElementAttribute, workspace)
+        if profile == "unreadable_focus" { f.builder.removeAttribute(f.app, kAXFocusedUIElementAttribute) }
+        if profile == "unreadable_selection" {
+            let header = f.builder.element(969_911)
+            f.builder.setRole(header, kAXLayoutItemRole)
+            f.builder.setChildren(f.rail, [header])
+        }
+        f.installMixerButton()
+        f.afterVisibilityChange = {
+            f.builder.setAttribute(f.app, kAXFocusedUIElementAttribute, f.showing ? f.mixer : workspace)
+        }
+        for desired in [true, true, false, false] {
+            let before = f.showing
+            let body = try await set(f, visible: desired)
+            #expect(body["state"] as? String == "A")
+            #expect(body["after_visible"] as? Bool == desired)
+            #expect(body["write_attempted"] as? Bool == (before != desired))
+            #expect(body["focus_restore_attempted"] as? Bool == false)
+        }
+        #expect(f.events == ["mixer_button", "mixer_button"])
+    }
+
+    @Test(arguments: ["wrong_project", "other_window", "dialog", "unreadable", "identifier", "duplicate", "lost_after", "button_only"])
+    func mixerButtonNeedsProjectAndAreaProof(fault: String) async throws {
+        let f = Fixture(showing: false)
+        f.installMixerButton()
+        let button = try #require(f.mixerButton)
+        if fault == "unreadable" { f.builder.removeAttribute(button, kAXValueAttribute) }
+        if fault == "identifier" { f.failedMetadata = (button, kAXIdentifierAttribute) }
+        if fault == "duplicate" {
+            let other = f.builder.element(969_913)
+            f.builder.setRole(other, kAXCheckBoxRole)
+            f.builder.setAttribute(other, kAXIdentifierAttribute, "controlBar/mixerButton")
+            f.builder.setChildren(f.builder.element(969_901), [button, other])
+        }
+        if fault == "button_only" { f.buttonChangesArea = false }
+        if fault == "lost_after" { f.afterVisibilityChange = { f.logicPID += 1 } }
+        f.attributeReadObserver = { element, attribute in
+            guard CFEqual(element, button), attribute == kAXValueAttribute else { return }
+            if fault == "other_window" { f.builder.setAttribute(f.app, kAXFocusedWindowAttribute, f.builder.element(969_914)) }
+            if fault == "wrong_project" { f.builder.setAttribute(f.window, kAXDocumentAttribute, "file:///tmp/Other.logicx") }
+            if fault == "dialog" {
+                let sheet = f.builder.element(969_912)
+                f.builder.setRole(sheet, kAXSheetRole)
+                f.extraWindowChildren.append(sheet)
+                f.updateVisibility()
+            }
+        }
+        let body = try await set(f, visible: true)
+        let attempted = fault == "lost_after" || fault == "button_only"
+        #expect(body["state"] as? String == (attempted ? "B" : "C"))
+        #expect(body["write_attempted"] as? Bool == attempted)
+        #expect(f.events == (attempted ? ["mixer_button"] : []))
+        if attempted { #expect(body["safe_to_retry"] as? Bool == false) }
     }
 
     @Test(arguments: ["AXLayoutArea", kAXLayoutItemRole as String, kAXButtonRole as String],
