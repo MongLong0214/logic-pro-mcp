@@ -470,6 +470,8 @@ extension AccessibilityChannel {
 
         var selectFullDisplay: () -> ControlBarDisplayMode.Switch = { .unavailable("unobserved") }
         var restoreDisplay: (ControlBarDisplayMode.Lease) -> ControlBarDisplayMode.Restore = { _ in .refused("unobserved") }
+        /// The names of what lies at a point, the innermost first.
+        var under: @Sendable (CGPoint) -> [String] = { _ in [] }
 
         static func live(_ runtime: AXLogicProElements.Runtime) -> Self {
             @Sendable func stoppedState() -> TransportState? {
@@ -492,22 +494,27 @@ extension AccessibilityChannel {
                     && body["dialog_cleanup"] as? String == "closed"
                     && body["dialog_submission_attempted"] as? Bool == true
             }, frontmost: ProcessUtils.Runtime.production.logicIsFrontmost, hit: { point, element in
-                guard let app = AXLogicProElements.appRoot(runtime: runtime),
-                      let hit = runtime.ax.elementAtPosition,
-                      case .success(let actual?) = hit(app, point) else { return false }
-                // A chord of a group answers for its point itself, although the group does not list it as a child.
-                var under: AXUIElement? = actual
-                for _ in 0..<5 {
-                    guard let current = under else { return false }
-                    if CFEqual(element, current) { return true }
-                    under = AXHelpers.getAttribute(current, kAXParentAttribute, runtime: runtime.ax)
-                }
-                return false
+                elementsAt(point, runtime: runtime).contains { CFEqual(element, $0) }
             }, selectFullDisplay: {
                 guard let fields = stoppedState()?.positionReadback?.observedComponents,
                       fields == [.bar, .beat] else { return .unavailable("position_unobserved") }
                 return ControlBarDisplayMode.selectBeats(runtime: runtime)
-            }, restoreDisplay: { ControlBarDisplayMode.restore($0, runtime: runtime) })
+            }, restoreDisplay: { ControlBarDisplayMode.restore($0, runtime: runtime) }, under: { point in
+                elementsAt(point, runtime: runtime).map { element in
+                    let name = AXHelpers.getDescription(element, runtime: runtime.ax) ?? AXHelpers.getTitle(element, runtime: runtime.ax) ?? ""
+                    return (AXHelpers.getRole(element, runtime: runtime.ax) ?? "?") + (name.isEmpty ? "" : " '\(name)'")
+                }
+            })
+        }
+
+        /// What Logic names at a point of the screen, and up to five elements around it.
+        static func elementsAt(_ point: CGPoint, runtime: AXLogicProElements.Runtime) -> [AXUIElement] {
+            guard let app = AXLogicProElements.appRoot(runtime: runtime), let hit = runtime.ax.elementAtPosition,
+                  case .success(let actual?) = hit(app, point) else { return [] }
+            var found = [actual]
+            while found.count < 6, let above: AXUIElement = AXHelpers.getAttribute(
+                found[found.count - 1], kAXParentAttribute, runtime: runtime.ax) { found.append(above) }
+            return found
         }
     }
 
@@ -703,21 +710,44 @@ extension AccessibilityChannel {
                   rect.midY >= origin.y, rect.midY < origin.y + size.height else { return nil }
             return button
         }
-        func clickCentre(_ el: AXUIElement, at own: CGPoint? = nil, count: Int = 1, valid: () -> Bool) -> Bool {
-            guard canPostEvents(), drive.frontmost(), let f = frame(el, runtime: runtime) else { return false }
+        /// Nil when the click went out. Otherwise the check that stopped it, also in `click_refused_by`; `valid`
+        /// names what is no longer as it was.
+        func clickCentre(_ el: AXUIElement, at own: CGPoint? = nil, count: Int = 1, valid: () -> String?) -> String? {
+            func refused(_ check: String) -> String {
+                extras["click_refused_by"] = check
+                return check
+            }
+            guard canPostEvents() else { return refused("mouse_events_not_allowed") }
+            guard drive.frontmost() else { return refused("logic_not_in_front") }
+            guard let f = frame(el, runtime: runtime) else { return refused("place_unread") }
             let point = own ?? CGPoint(x: f.midX, y: f.midY)
-            guard mouse.postMouseEvent(.mouseMoved, point, 0) else { return false }
+            func changed() -> String? {
+                if Task.isCancelled { return refused("cancelled") }
+                if !drive.frontmost() { return refused("logic_not_in_front") }
+                if !canPostEvents() { return refused("mouse_events_not_allowed") }
+                if let reason = valid() { return refused(reason) }
+                if let now = frame(el, runtime: runtime), now != f {
+                    return refused("moved from \(Int(f.minX)),\(Int(f.minY)) to \(Int(now.minX)),\(Int(now.minY))")
+                }
+                guard frame(el, runtime: runtime) == f else { return refused("place_unread") }
+                guard drive.hit(point, el) else {
+                    return refused("covered at \(Int(point.x)),\(Int(point.y)) by \(drive.under(point).joined(separator: " in "))")
+                }
+                return nil
+            }
+            guard mouse.postMouseEvent(.mouseMoved, point, 0) else { return refused("mouse_move_not_sent") }
             mouse.sleepMicros(80_000)
-            guard valid(), frame(el, runtime: runtime) == f, drive.frontmost(), canPostEvents(),
-                  !Task.isCancelled, drive.hit(point, el) else { return false }
+            if let reason = changed() { return reason }
             clicked = true
             extras["write_attempted"] = true
-            if count == 1 { return AXMouseHelper.click(at: point, runtime: mouse) }
-            guard AXMouseHelper.click(at: point, runtime: mouse) else { return false }
+            guard AXMouseHelper.click(at: point, runtime: mouse) else { return refused("click_not_sent") }
+            if count == 1 { return nil }
             mouse.sleepMicros(40_000)
-            guard valid(), frame(el, runtime: runtime) == f, drive.frontmost(), canPostEvents(),
-                  !Task.isCancelled, drive.hit(point, el) else { return false }
-            return mouse.postMouseEvent(.leftMouseDown, point, 2) && mouse.postMouseEvent(.leftMouseUp, point, 2)
+            if let reason = changed() { return reason }
+            guard mouse.postMouseEvent(.leftMouseDown, point, 2), mouse.postMouseEvent(.leftMouseUp, point, 2) else {
+                return refused("second_click_not_sent")
+            }
+            return nil
         }
 
         /// Puts the playhead on the requested beat, which also brings that beat into view. Nil when it is there.
@@ -766,18 +796,6 @@ extension AccessibilityChannel {
             return nil
         }
 
-        /// The view scrolls on after the playhead has jumped (LB-129): waits until `element` reads the same place
-        /// twice, for at most two seconds. The click itself still refuses a place that moves.
-        func viewAtRest(_ element: AXUIElement) async {
-            var last = frame(element, runtime: runtime)
-            for _ in 0..<20 {
-                await sleep(100_000_000)
-                let now = frame(element, runtime: runtime)
-                if now != nil, now == last { return }
-                last = now
-            }
-        }
-
         /// The place of a later chord of three or more, with the playhead already on its start: from there to
         /// where the playhead stands on the next chord of the group, or to the end of the group.
         func placeByPlayhead(of chord: ChordGroupReading) async -> CGRect? {
@@ -785,7 +803,6 @@ extension AccessibilityChannel {
                 guard let group = frame(chord.element, runtime: runtime), let head = playheadX(in: window, runtime: runtime) else { return nil }
                 return head - group.minX
             }
-            await viewAtRest(chord.element)
             guard let from = offset(), let all = heldGroups()?.filter({ CFEqual($0.element, chord.element) }),
                   let index = all.firstIndex(where: startsThere) else { return nil }
             var to = frame(chord.element, runtime: runtime)?.width
@@ -793,7 +810,6 @@ extension AccessibilityChannel {
                 guard let next = all[index + 1].start, next.remainder.isEmpty else { return nil }
                 let position = "\(next.bar).\(next.beat).1.1"
                 guard sameWindow(), await drive.move(position), drive.position() == position else { return nil }
-                await viewAtRest(chord.element)
                 to = offset()
             }
             guard let to, let group = frame(chord.element, runtime: runtime), from >= -1, to > from + 4, to <= group.width + 1 else { return nil }
@@ -812,7 +828,6 @@ extension AccessibilityChannel {
             if !inView(existing.place), let refusal = await movePlayheadThere(unchanged: {
                 heldGroups().map { $0.filter(startsThere).count == 1 } == true
             }) { return refusal }
-            await viewAtRest(existing.element)
             let own: CGPoint
             if let place = heldGroups()?.first(where: startsThere)?.place {
                 own = CGPoint(x: place.midX, y: place.midY)
@@ -825,13 +840,15 @@ extension AccessibilityChannel {
             // An existing chord group's editor opens on a double-click (measured p14; AXPress on the
             // group or its chord item does not open it).
             if Task.isCancelled { return await refuse(.cancelled, "Cancelled before the chord editor was opened; nothing was written.") }
-            guard clickCentre(existing.element, at: own, count: 2, valid: {
-                guard popovers(in: window, runtime: runtime)?.isEmpty == true,
-                      let hits = heldGroups()?.filter(startsThere), hits.count == 1,
-                      let hit = hits.first else { return false }
-                return CFEqual(existing.element, hit.element) && hit.name == existing.name
-            }) else {
-                return await refuse(.axWriteFailed, "The target could not be verified throughout the double-click.")
+            if let reason = clickCentre(existing.element, at: own, count: 2, valid: {
+                guard popovers(in: window, runtime: runtime)?.isEmpty == true else { return "popover_open_or_unread" }
+                guard let groups = heldGroups() else { return "chord_lane_unread" }
+                let hits = groups.filter(startsThere)
+                guard hits.count == 1, let hit = hits.first else { return "\(hits.count) chords start there" }
+                guard CFEqual(existing.element, hit.element) else { return "chord_group_replaced" }
+                return hit.name == existing.name ? nil : "chord_renamed to \(hit.name ?? "?")"
+            }) {
+                return await refuse(.axWriteFailed, "The chord was not opened (\(reason)).")
             }
         } else {
             guard let create = headerButton() else {
@@ -848,12 +865,14 @@ extension AccessibilityChannel {
                 guard let current = headerButton(), CFEqual(current, create), let groups = heldGroups() else { return false }
                 return !groups.contains(where: startsThere)
             }) { return refusal }
-            guard clickCentre(create, valid: {
-                guard popovers(in: window, runtime: runtime)?.isEmpty == true, let current = headerButton(), CFEqual(current, create),
-                      let groups = heldGroups(), !groups.contains(where: startsThere) else { return false }
-                return drive.position() == requested
-            }) else {
-                return await refuse(.axWriteFailed, "Create Chord could not be safely completed.")
+            if let reason = clickCentre(create, valid: {
+                guard popovers(in: window, runtime: runtime)?.isEmpty == true else { return "popover_open_or_unread" }
+                guard let current = headerButton(), CFEqual(current, create) else { return "create_button_replaced" }
+                guard let groups = heldGroups() else { return "chord_lane_unread" }
+                if groups.contains(where: startsThere) { return "a chord starts there now" }
+                return drive.position() == requested ? nil : "playhead_moved"
+            }) {
+                return await refuse(.axWriteFailed, "Create Chord was not clicked (\(reason)).")
             }
             var created: ChordGroupReading?
             for _ in 0..<16 {
@@ -951,7 +970,9 @@ extension AccessibilityChannel {
             guard let el = find(), let initial = isOn(el) else { return false }
             if initial == on { return true }
             if Task.isCancelled { return false }
-            guard clickCentre(el, valid: { find().map { CFEqual($0, el) } == true && isOn(el) == initial }) else { return false }
+            guard clickCentre(el, valid: {
+                find().map { CFEqual($0, el) } == true && isOn(el) == initial ? nil : "editor_control_changed"
+            }) == nil else { return false }
             await sleep(400_000_000)
             return find().map { isOn($0) == on } ?? false
         }
