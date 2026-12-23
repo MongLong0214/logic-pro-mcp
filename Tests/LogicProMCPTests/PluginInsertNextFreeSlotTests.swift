@@ -119,6 +119,8 @@ struct PluginInsertNextFreeSlotTests {
         let r = await insert(chain, params: ["plugin_name": "Gain", "slot": "0"], after: [])
         #expect(!r.ok)
         #expect(((r.json["hint"] as? String) ?? "").contains("slot_occupied"))
+        #expect(r.json["error"] as? String == "slot_occupied")
+        #expect(r.json["write_attempted"] as? Bool == false)
         #expect(chain.builder.actionCalls.isEmpty)
     }
 

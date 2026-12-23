@@ -242,12 +242,13 @@ extension AccessibilityChannel {
         let targetSlot = slots[slotIndex]
         guard targetSlot.isEmpty else {
             return .error(HonestContract.encodeStateC(
-                error: .axWriteFailed,
+                error: .slotOccupied,
                 hint: "slot_occupied: refusing to replace existing plugin",
                 extras: [
                     "track": track,
                     "slot": slotIndex,
                     "existing_plugin_name": targetSlot.name ?? NSNull(),
+                    "write_attempted": false,
                 ]
             ))
         }
