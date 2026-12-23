@@ -233,6 +233,13 @@ final class Logic13SelectFixture: @unchecked Sendable {
         events.append(shows ? "mixer_shown" : "mixer_hidden")
     }
 
+    func foldMixerToolbar() {
+        let more = b.element(1_600_070)
+        b.setAttribute(more, kAXRoleAttribute as String, kAXMenuButtonRole as String)
+        b.setChildren(more, [])
+        b.setChildren(b.element(1_600_006), [more])
+    }
+
     func setDocument(_ document: String) { b.setAttribute(window, kAXDocumentAttribute as String, document) }
 
     /// Show the Mixer in All view: the Mixer route refuses it.
@@ -376,6 +383,19 @@ struct Issue1600TrackSelectLogic13Tests {
         #expect(AccessibilityChannel.isNotSelectedAlone(f.rows[1], runtime: f.runtime))
         f.alsoSelect(1)
         #expect(AccessibilityChannel.isNotSelectedAlone(f.rows[3], runtime: f.runtime))
+    }
+
+    /// Beside an open Browser the Mixer is narrow and folds its view switch and type filters into a menu button.
+    @Test func aNarrowMixerSelectsByItsNamesWhenEachIsUnique() async {
+        let f = Logic13SelectFixture(headers: names, strips: inOrder(names) + [.init("Stereo Out", nil)], selected: 2)
+        f.foldMixerToolbar()
+        #expect(f.outcome(3) == .selected)
+        #expect(await f.verify(3) == .verified)
+
+        let shared = Logic13SelectFixture(headers: ["Keys", "Keys", "Bass"], strips: inOrder(["Keys", "Keys", "Bass"]), selected: 2)
+        shared.foldMixerToolbar()
+        #expect(shared.outcome(0) == .mixerRefused("mixer_view_folded_and_names_not_unique"))
+        #expect(shared.events == ["rail_write"])
     }
 
     /// The View menu's way refuses while a region has the focus, which is where a click on one leaves it.

@@ -1009,24 +1009,31 @@ extension AXLogicProElements {
         }
         // Single, Tracks, All: Tracks is the selected radio at position 1, and the three titles are
         // those labels in that order.
-        guard modeGroups.count == 1, let modes = modeGroups.first else { return "mixer_view_unread" }
-        let modeLabels = [AXLocalePolicy.mixerPresentationSingle, AXLocalePolicy.mixerPresentationTracks,
-                          AXLocalePolicy.mixerPresentationAll]
-        let selected = modes.map(flag)
-        guard selected.allSatisfy({ $0 != nil }), selected.filter({ $0 == true }).count == 1,
-              zip(modes, modeLabels).allSatisfy({ $1.containsNormalized(string($0, kAXDescriptionAttribute as String)) })
-        else { return "mixer_view_unread" }
-        guard selected[1] == true else { return "mixer_not_in_tracks_view" }
-        guard filterGroups.count == 1, let filters = filterGroups.first else { return "mixer_type_filters_unread" }
-        let filterValues = filters.map(flag)
-        guard filterValues.allSatisfy({ $0 != nil }) else { return "mixer_type_filters_unread" }
-        guard filterValues.allSatisfy({ $0 == true }) else { return "mixer_type_filter_off" }
+        // A narrow Mixer, as beside an open Browser, folds both away into one menu button (measured on Logic
+        // 13.0). The names below then have to say which strip is whose, so no two tracks may share one.
+        let folded = modeGroups.isEmpty && filterGroups.isEmpty
+            && controls.contains { role($0) == kAXMenuButtonRole as String }
+        if !folded {
+            guard modeGroups.count == 1, let modes = modeGroups.first else { return "mixer_view_unread" }
+            let modeLabels = [AXLocalePolicy.mixerPresentationSingle, AXLocalePolicy.mixerPresentationTracks,
+                              AXLocalePolicy.mixerPresentationAll]
+            let selected = modes.map(flag)
+            guard selected.allSatisfy({ $0 != nil }), selected.filter({ $0 == true }).count == 1,
+                  zip(modes, modeLabels).allSatisfy({ $1.containsNormalized(string($0, kAXDescriptionAttribute as String)) })
+            else { return "mixer_view_unread" }
+            guard selected[1] == true else { return "mixer_not_in_tracks_view" }
+            guard filterGroups.count == 1, let filters = filterGroups.first else { return "mixer_type_filters_unread" }
+            let filterValues = filters.map(flag)
+            guard filterValues.allSatisfy({ $0 != nil }) else { return "mixer_type_filters_unread" }
+            guard filterValues.allSatisfy({ $0 == true }) else { return "mixer_type_filter_off" }
+        }
         // Every header's strip: the strip at its row carries its name in its own name field.
         let headers = allTrackHeaders(runtime: runtime)
         guard !headers.isEmpty, census.count >= headers.count else { return "mixer_strips_differ_from_track_headers" }
         func firstTextField(_ element: AXUIElement) -> AXUIElement? {
             children(element)?.first { role($0) == kAXTextFieldRole as String }
         }
+        var names = Set<String>()
         for (row, header) in headers.enumerated() {
             guard let headerField = firstTextField(header),
                   let headerName = string(headerField, kAXDescriptionAttribute as String),
@@ -1035,6 +1042,7 @@ extension AXLogicProElements {
                 return "mixer_strip_names_unread"
             }
             guard headerName.utf8.elementsEqual(stripName.utf8) else { return "mixer_strips_differ_from_track_headers" }
+            guard names.insert(headerName).inserted || !folded else { return "mixer_view_folded_and_names_not_unique" }
         }
         return nil
     }
