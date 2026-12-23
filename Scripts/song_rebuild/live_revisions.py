@@ -59,6 +59,14 @@ def again(package):
     return work
 
 
+CHOOSER = '''tell application "System Events" to tell process "Logic Pro"
+  repeat with w in (every window whose name is "프로젝트 선택")
+    click (first button of w whose subrole is "AXCloseButton")
+  end repeat
+  return count windows
+end tell'''
+
+
 def restart():
     """Quit Logic, which has no document open, and start it again."""
     from AppKit import NSRunningApplication
@@ -67,7 +75,10 @@ def restart():
     while running():require(time.monotonic() < end, 'logic_did_not_quit'); time.sleep(1)
     time.sleep(3); subprocess.run(['open', '-a', 'Logic Pro'], timeout=30, check=True); end = time.monotonic() + 90
     while not (running() and running()[0].isFinishedLaunching()):require(time.monotonic() < end, 'logic_did_not_start'); time.sleep(1)
-    time.sleep(12); require(running()[0].processIdentifier() != old, 'same_logic')
+    require(running()[0].processIdentifier() != old, 'same_logic'); end = time.monotonic() + 60; clear = 0
+    while clear < 4:      # a fresh Logic opens its project chooser after a while: close that window, by its own button, and no other
+        require(time.monotonic() < end, 'start_window_stays'); time.sleep(3)
+        left = subprocess.run(['osascript', '-e', CHOOSER], capture_output=True, text=True, timeout=30, check=True).stdout.strip(); clear = clear + 1 if left == '0' else 0
 
 
 def against(root, record):
