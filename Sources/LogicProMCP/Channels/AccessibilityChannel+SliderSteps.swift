@@ -30,7 +30,7 @@ extension AccessibilityChannel {
     /// not used; each next move waits for the reading of the one before.
     static func stepSlider(
         _ slider: AXUIElement, runtime: AXHelpers.Runtime, isCurrent: () -> Bool,
-        expectedStart: SliderReading? = nil, verifyLevel: Bool = true,
+        expectedStart: SliderReading? = nil, verifyLevel: Bool = true, sendTarget: Double? = nil,
         willMove: () -> Void = {}, distance: (SliderReading) -> Double?,
         wait: () -> Void = { usleep(2_000) }, polls: Int = 250,
         sampleDelay: () -> Void = { usleep(50_000) }
@@ -62,6 +62,49 @@ extension AccessibilityChannel {
         }
         guard let range = AXValueExtractors.extractSliderRange(slider, runtime: runtime), range.max > range.min,
               var now = read(), expectedStart == nil || expectedStart == now, var left = distance(now) else { return .stopped(nil) }
+        // LB-107 measured 0 dB at this raw send value. AXValue normally
+        // moves just one step, but even a direct set must not ask for boost.
+        let upper = sendTarget.map { $0 <= 0 ? min(range.max, 1_509_949_696) : range.max } ?? range.max
+
+        // An offset can survive every 1 dB step (e.g. -12.1 to -11.1).
+        // Only a bracket with BOTH ends off the measured send scale qualifies.
+        // This is a terminal branch, so a second miss cannot start another trip.
+        func realignSend(_ start: SliderReading, other: SliderReading) -> SliderStepResult? {
+            guard let target = sendTarget, target.isFinite, target <= -6,
+                  LevelScale.send.neighbours(of: target).isEmpty,
+                  let a = start.text.flatMap(level), let b = other.text.flatMap(level),
+                  min(a, b) < target, target < max(a, b),
+                  !LevelScale.send.neighbours(of: a).isEmpty,
+                  !LevelScale.send.neighbours(of: b).isEmpty else { return nil }
+
+            var point = start, db = a, ascending = true
+            // Fewer than 70 measured steps from the bottom to the fine band,
+            // plus margin for crossing the boundary and returning.
+            for _ in 0..<160 {
+                if ascending && db > -6 {
+                    guard db <= 0, LevelScale.send.neighbours(of: db).isEmpty,
+                          held(point) == point else { return .stopped(point) }
+                    ascending = false
+                }
+                guard isCurrent(), read() == point else { return .stopped(nil) }
+                willMove()
+                _ = AXHelpers.setAttribute(slider, kAXValueAttribute as String,
+                                           NSNumber(value: ascending ? upper : range.min), runtime: runtime)
+                let next = firstMovement(after: point)
+                guard let value = next.text.flatMap(level), value <= 0,
+                      (ascending ? value > db : value < db) else { return .stopped(next) }
+                if !ascending && value <= target {
+                    guard let final = held(next), let actual = final.text.flatMap(level),
+                          isCurrent(), read() == final else { return .stopped(nil) }
+                    if actual == target { return .reached(final) }
+                    if actual < target { return .nearest(final, other: point) }
+                    return .stopped(final)
+                }
+                (point, db) = (next, value)
+            }
+            return .stopped(point)
+        }
+
         var coarse = true
         for move in 0..<80 {
             if left == 0 {
@@ -74,21 +117,26 @@ extension AccessibilityChannel {
                 guard move > 0, abs(gap) <= 0.100001 else { return .stopped(stable) }
                 willMove()
                 _ = AXHelpers.setAttribute(slider, kAXValueAttribute as String,
-                                           NSNumber(value: gap > 0 ? range.max : range.min), runtime: runtime)
+                                           NSNumber(value: gap > 0 ? upper : range.min), runtime: runtime)
                 guard let final = held(firstMovement(after: stable)), let remaining = distance(final),
                       isCurrent(), read() == final else { return .stopped(nil) }
                 if remaining == 0 { return .reached(final) }
-                if (remaining > 0) != (gap > 0) { return .nearest(final, other: stable) }
+                if (remaining > 0) != (gap > 0) {
+                    return realignSend(final, other: stable) ?? .nearest(final, other: stable)
+                }
                 return .stopped(final)
             }
             guard isCurrent() else { return .stopped(now) }
             willMove()
             let up = left > 0
+            if up, let sendTarget, sendTarget <= 0, let db = now.text.flatMap(level), db >= -1 {
+                coarse = false
+            }
             if coarse {
                 _ = AXHelpers.performAction(slider, up ? kAXIncrementAction : kAXDecrementAction, runtime: runtime)
             } else {
                 _ = AXHelpers.setAttribute(slider, kAXValueAttribute as String,
-                                           NSNumber(value: up ? range.max : range.min), runtime: runtime)
+                                           NSNumber(value: up ? upper : range.min), runtime: runtime)
             }
             let next = firstMovement(after: now)
             guard next != now, let nextLeft = distance(next) else {
@@ -99,10 +147,11 @@ extension AccessibilityChannel {
             let crossed = (nextLeft > 0) != up && nextLeft != 0
             if crossed, !coarse {
                 guard held(next) == next else { return .stopped(nil) }
+                if let recovered = realignSend(next, other: now) { return recovered }
                 if abs(nextLeft) <= abs(left) { return .nearest(next, other: now) }
                 guard isCurrent() else { return .stopped(next) }
                 _ = AXHelpers.setAttribute(slider, kAXValueAttribute as String,
-                                           NSNumber(value: up ? range.min : range.max), runtime: runtime)
+                                           NSNumber(value: up ? range.min : upper), runtime: runtime)
                 let back = firstMovement(after: next)
                 return back == now && held(back) == back ? .nearest(back, other: next) : .stopped(back)
             }
@@ -136,8 +185,8 @@ extension AccessibilityChannel {
         return level == target ? 0 : max(-1_000, min(1_000, target - level))
     }
 
-    /// The rule by which Logic 13.0 spaces the levels of a control (LB-107). It serves only to refuse a
-    /// level between two steps before anything moves; that a level was reached is read off the control.
+    /// Logic 13.0's measured scale (LB-107) identifies invalid requests and
+    /// off-grid send steps. Only the held control reading establishes success.
     enum LevelScale {
         case fader, send
 

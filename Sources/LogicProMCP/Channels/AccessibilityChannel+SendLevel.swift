@@ -59,7 +59,8 @@ extension AccessibilityChannel {
                     && AXLogicProElements.assignedSendMenuControl(in: physical.strip, ordinal: ordinal, runtime: runtime.ax)
                         .map(control.matches) == true
             },
-            expectedStart: .init(raw: raw, text: display), willMove: { extras["write_attempted"] = true },
+            expectedStart: .init(raw: raw, text: display), sendTarget: target,
+            willMove: { extras["write_attempted"] = true },
             distance: { desired == current ? 0 : levelDistance(from: $0.text, to: target) })
         if desired == current {
             guard case .reached(let reading) = result, reading.raw == raw, reading.text == display,

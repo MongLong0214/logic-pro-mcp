@@ -322,7 +322,8 @@ enum ExactTrackNameAdapter {
     /// This qualifies footprint reads only; it grants no key or setter action.
     static func permitsCoupledEditorRead(_ editor: AXUIElement,
         pair: AccessibilityChannel.HeldSelectionAssociation.Pair, names: [String],
-        transportProof: AccessibilityChannel.HeldSelectionAssociation? = nil
+        transportProof: AccessibilityChannel.HeldSelectionAssociation? = nil,
+        editorOnly: Bool = false
     ) -> Bool {
         let runtime = pair.track.runtime
         // This is itself used by the enclosing Help read's stop predicate.
@@ -353,7 +354,7 @@ enum ExactTrackNameAdapter {
               // The held proof above freshly renews the complete original
               // native paths/census. Do not repeat global Mixer discovery for each
               // guarded Help read; unowned callers keep both original checks.
-              transportProof != nil || (pair.track.currentIndex() != nil && pair.strip.currentIndex(runtime: runtime) != nil),
+              editorOnly || transportProof != nil || (pair.track.currentIndex() != nil && pair.strip.currentIndex(runtime: runtime) != nil),
               let final: AXUIElement = AXHelpers.getAttribute(app, kAXFocusedUIElementAttribute as String, runtime: runtime.ax),
               CFEqual(final, editor), operationPermitted() else { return false }
         return true
@@ -545,7 +546,7 @@ enum ExactTrackNameAdapter {
             return renewed
         }
 
-        private func membershipStillHeld(ownedEditor: AXUIElement? = nil) -> Bool {
+        private func membershipStillHeld() -> Bool {
             let trackSources = [pair.track] + preservedTracks.compactMap(\.physicalBinding)
             let stripSources = [pair.strip] + preservedStrips.compactMap(\.physicalBinding)
             func stripMembership(_ current: [AXUIElement]) -> Bool {
@@ -559,7 +560,7 @@ enum ExactTrackNameAdapter {
                     && held.filter({ CFEqual($0, pair.strip.strip) }).count == 1
                     && zip(held, current).allSatisfy { CFEqual($0, $1) }
             }
-            guard operationPermitted(), ownedEditor != nil || (renewal.map({ $0.permits(runtime: pair.track.runtime) }) ?? true),
+            guard operationPermitted(), (renewal.map({ $0.permits(runtime: pair.track.runtime) }) ?? true),
                   trackSources.count == preservedTracks.count + 1,
                   stripSources.count == preservedStrips.count + 1,
                   case .read(let headers) = AXLogicProElements.allTrackHeadersVerifiedRead(
@@ -571,13 +572,13 @@ enum ExactTrackNameAdapter {
                   enumeration.strips.count == stripSources.count,
                   stripMembership(enumeration.strips),
                   operationPermitted() else { return false }
-            return ownedEditor != nil || (renewal.map({ $0.permits(runtime: pair.track.runtime) }) ?? true)
+            return (renewal.map({ $0.permits(runtime: pair.track.runtime) }) ?? true)
         }
 
-        private func renewedPeerStripNames(ownedEditor: AXUIElement? = nil) -> [String]? {
-            guard membershipStillHeld(ownedEditor: ownedEditor),
+        private func renewedPeerStripNames() -> [String]? {
+            guard membershipStillHeld(),
                   let names = readRenewedPeerStripNames(),
-                  membershipStillHeld(ownedEditor: ownedEditor), operationPermitted() else { return nil }
+                  membershipStillHeld(), operationPermitted() else { return nil }
             return names
         }
 
@@ -596,11 +597,11 @@ enum ExactTrackNameAdapter {
             return names
         }
 
-        private func peerNamesStillHeld(ownedEditor: AXUIElement? = nil) -> Bool {
+        private func peerNamesStillHeld() -> Bool {
             // These pure name reads share fresh complete CF membership
             // bookends and the caller's deciding original-pair owner checks.
-            guard membershipStillHeld(ownedEditor: ownedEditor), peerNameValuesStillHeld() else { return false }
-            return membershipStillHeld(ownedEditor: ownedEditor) && operationPermitted()
+            guard membershipStillHeld(), peerNameValuesStillHeld() else { return false }
+            return membershipStillHeld() && operationPermitted()
         }
 
         private func peerNameValuesStillHeld() -> Bool {
@@ -662,29 +663,26 @@ enum ExactTrackNameAdapter {
             return true
         }
 
-        func namesStillHeld(before: String, after: String? = nil, ownedEditor: AXUIElement? = nil) -> Bool {
+        func namesStillHeld(before: String, after: String? = nil) -> Bool {
             let guardHelp = AXHelpers.HelpReadGuard(allowHelpReads: false, stop: { !operationPermitted() })
             return AXHelpers.HelpReadGuard.$current.withValue(guardHelp) {
-                if ownedEditor == nil, let renewal {
+                if let renewal {
                     return renewedNamesStillHeld(before: before, after: after, source: renewal)
                 }
                 func matches(_ name: String) -> Bool {
                     name.utf8.elementsEqual(before.utf8) || after.map { name.utf8.elementsEqual($0.utf8) } == true
                 }
-                let names = [before] + (after.map { [$0] } ?? [])
-                guard ownedEditor.map({ permitsCoupledEditorRead($0, pair: pair, names: names) }) ?? true,
-                      operationPermitted(), membershipStillHeld(ownedEditor: ownedEditor), pair.track.currentIndex() != nil,
+                guard operationPermitted(), membershipStillHeld(), pair.track.currentIndex() != nil,
                       pair.strip.currentIndex(runtime: pair.track.runtime) != nil,
                       // Peer reads can redraw or change the pair. Its deciding
                       // native name/custody reads must follow the last peer read.
-                      peerNamesStillHeld(ownedEditor: ownedEditor),
+                      peerNamesStillHeld(),
                       case .success(.some(let stripName)) = AXPluginInstanceIdentity.stripNameResult(pair.strip.strip,
                         runtime: pair.track.runtime.ax), permitsStripName(stripName, before: before, after: after),
                       case .success(.some(let trackName)) = AXValueExtractors.extractTrackNameResult(
                         from: pair.track.header, runtime: pair.track.runtime.ax), matches(trackName),
                       pair.strip.currentIndex(runtime: pair.track.runtime) != nil,
-                      pair.track.currentIndex() != nil, operationPermitted(),
-                      ownedEditor.map({ permitsCoupledEditorRead($0, pair: pair, names: names) }) ?? true else { return false }
+                      pair.track.currentIndex() != nil, operationPermitted() else { return false }
                 return true
             }
         }
@@ -898,16 +896,22 @@ enum ExactTrackNameAdapter {
         let prewrite: (@Sendable (Bool, AXUIElement?) -> Bool)?
         if let mirror {
             prewrite = { allowPreview, editor in
-                let activeEditor: AXUIElement?
-                if holdsEditorCustody, let editor,
-                   let app = AXLogicProElements.appRoot(runtime: mirror.pair.track.runtime),
+                // The writer calls this before opening the editor and applyChecked
+                // revalidates both populations after the commit. While the editor
+                // owns focus, a Mixer walk can itself dismiss it. Keep the local
+                // editor checks here and the full checks for passive fields.
+                let runtime = mirror.pair.track.runtime
+                if let editor, let app = AXLogicProElements.appRoot(runtime: runtime),
                    let focus: AXUIElement = AXHelpers.getAttribute(app, kAXFocusedUIElementAttribute as String,
-                        runtime: mirror.pair.track.runtime.ax), CFEqual(focus, editor) {
-                    activeEditor = editor
-                } else { activeEditor = nil }
-                return mirror.namesStillHeld(before: action.expectedBefore, after: allowPreview ? action.desiredAfter : nil,
-                    ownedEditor: activeEditor)
-                    && (preservingFootprint?(allowPreview, activeEditor) ?? true)
+                        runtime: runtime.ax), CFEqual(focus, editor) {
+                    guard operationPermitted() else { return false }
+                    guard holdsEditorCustody else { return true }
+                    let names = allowPreview ? [action.expectedBefore, action.desiredAfter] : [action.expectedBefore]
+                    return permitsCoupledEditorRead(editor, pair: mirror.pair, names: names, editorOnly: true)
+                }
+                if editor != nil && coupledMenuEditor != nil { return false }
+                return mirror.namesStillHeld(before: action.expectedBefore, after: allowPreview ? action.desiredAfter : nil)
+                    && (preservingFootprint?(allowPreview, nil) ?? true)
             }
         } else { prewrite = nil }
         let menuRail = !holdsEditorCustody ? nil : mirror.flatMap { mirror in

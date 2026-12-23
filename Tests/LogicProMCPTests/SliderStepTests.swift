@@ -16,6 +16,10 @@ final class SliderModel: @unchecked Sendable {
     private(set) var index: Int
     /// Moves after which the control no longer follows.
     var stuckAfter = Int.max
+    var offsetSend = false
+    var retainOffsetAfterFineBand = false
+    private(set) var fineBandEntries = 0
+    private(set) var highestIndex = 0
 
     init(_ texts: [String], lowest: Int = 0, at index: Int, in b: FakeAXRuntimeBuilder = .init(), element: AXUIElement? = nil) {
         self.b = b; self.element = element ?? b.element(91_000)
@@ -27,7 +31,17 @@ final class SliderModel: @unchecked Sendable {
     }
     private func show() {
         b.setAttribute(element, kAXValueAttribute as String, lowest + index)
-        b.setAttribute(element, kAXValueDescriptionAttribute as String, texts[index])
+        highestIndex = max(highestIndex, index)
+        var shown = texts[index]
+        if offsetSend, let db = Double(shown) {
+            if db <= -6 {
+                shown = AccessibilityChannel.levelText(db - 0.1)
+            } else {
+                fineBandEntries += 1
+                offsetSend = retainOffsetAfterFineBand
+            }
+        }
+        b.setAttribute(element, kAXValueDescriptionAttribute as String, shown)
     }
     private func move(_ steps: Int) {
         moves += 1
@@ -181,6 +195,39 @@ struct SliderStepTests {
         #expect(knob.moves == 3)
         if exact {
             guard case .reached(let reading) = result else { Issue.record("correction failed"); return }
+            #expect(reading.text == "-12.0")
+        } else {
+            #expect(result.neighbours == ["-12.1", "-11.1"])
+        }
+    }
+
+    @Test(arguments: [true, false], [true, false])
+    func anOffsetSendEntersTheFineBandOnlyOnce(_ resets: Bool, afterLanding: Bool) throws {
+        let levels = SliderModel.send
+        let target = try #require(levels.firstIndex(of: "-12.0"))
+        let zero = try #require(levels.firstIndex(of: "0.0"))
+        let knob = SliderModel(levels, at: afterLanding ? target - 10 : target + 3)
+        knob.offsetSend = !afterLanding
+        knob.retainOffsetAfterFineBand = !resets
+        var slipped = false
+        let result = AccessibilityChannel.stepSlider(knob.element, runtime: knob.runtime,
+            isCurrent: { true }, sendTarget: -12,
+            distance: { AccessibilityChannel.levelDistance(from: $0.text, to: -12) },
+            wait: {}, polls: 1, sampleDelay: {
+                // The first -12.0 settles at -12.1. Every subsequent 1 dB
+                // step keeps that offset until the knob leaves the band.
+                if afterLanding && !slipped && knob.index == target {
+                    slipped = true
+                    knob.offsetSend = true
+                    knob.b.setAttribute(knob.element, kAXValueDescriptionAttribute as String, "-12.1")
+                }
+            })
+        #expect(slipped == afterLanding)
+        #expect(knob.fineBandEntries == 1)
+        #expect(knob.highestIndex <= zero)
+        #expect(knob.moves < 25)
+        if resets {
+            guard case .reached(let reading) = result else { Issue.record("send did not realign"); return }
             #expect(reading.text == "-12.0")
         } else {
             #expect(result.neighbours == ["-12.1", "-11.1"])

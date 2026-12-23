@@ -34,6 +34,10 @@ private final class FakeMixer: @unchecked Sendable {
     var changePeerOnDelete = false
     var deaf = false
     var ignoreFirstNameFocus = false
+    var popupLeavesMixerFocused = false
+    private(set) var tracksFocusWrites = 0
+    private var editingName = false
+    private(set) var lostEditor = false
     private(set) var nameFocusAttempts = 0
     var renameWorks = true
     var acknowledgeIgnoredName = false
@@ -284,6 +288,7 @@ private final class FakeMixer: @unchecked Sendable {
         }
         if rebuildOnWrite && !replaceOnUnlink { retireDrawing() }
         strips = now
+        if popupLeavesMixerFocused { b.setAttribute(app, kAXFocusedUIElementAttribute as String, pane!) }
     }
     private func delete() {
         guard let chosen = b.attributeValue(area, kAXSelectedChildrenAttribute as String) as? [AXUIElement], chosen.count == 1,
@@ -342,6 +347,12 @@ private final class FakeMixer: @unchecked Sendable {
 
     var runtime: AXLogicProElements.Runtime {
         b.makeLogicRuntime(appElement: app, attributeValueResultHandler: { [self] element, key in
+            // Reproduce focus.log: a census while the name editor is open
+            // transfers focus to the header controls before the setter runs.
+            if editingName && (CFEqual(element, window) || CFEqual(element, play)) {
+                lostEditor = true
+                b.setAttribute(app, kAXFocusedUIElementAttribute as String, play)
+            }
             guard unreadableFilterMark, key == "AXMenuItemMarkChar",
                   b.attributeValue(element, kAXTitleAttribute as String) as? String == "Aux" else { return nil }
             return .failure(.init(raw: AXError.cannotComplete.rawValue))
@@ -361,6 +372,9 @@ private final class FakeMixer: @unchecked Sendable {
                         return true
                     }
                 }
+                let role = b.attributeValue(element, kAXRoleAttribute as String) as? String
+                editingName = role == kAXTextFieldRole as String
+                if role == kAXGroupRole as String && !CFEqual(element, pane) { tracksFocusWrites += 1 }
                 b.setAttribute(app, kAXFocusedUIElementAttribute as String, element)
                 return true
             }
@@ -371,6 +385,7 @@ private final class FakeMixer: @unchecked Sendable {
             b.setAttribute(element, attribute, value)
             return true
         }, performActionHandler: { [self] element, action in
+            if action == kAXConfirmAction as String { editingName = false }
             actions[b.elementID(element)]?(action)
             return false   // AX answers -25204 to presses that worked
         })
@@ -836,13 +851,31 @@ struct Issue967AuxBusTests {
     @Test func missedNameFocusRetriesOnceAndReturnsToTheOriginalRegion() async throws {
         let f = FakeMixer(), region = f.b.element(87_000)
         f.b.setRole(region, kAXLayoutItemRole as String)
+        f.b.setAttribute(region, kAXParentAttribute as String, f.window)
         f.b.setAttribute(f.app, kAXFocusedUIElementAttribute as String, region)
         f.ignoreFirstNameFocus = true
         let r = try await ensure(f, SagaJournal(), ["name": "Hall"])
         #expect(r["state"] as? String == "A")
         #expect(f.nameFocusAttempts == 2)
+        #expect(f.tracksFocusWrites == 0)
+        #expect(!f.lostEditor)
         let focused: AXUIElement? = AXHelpers.getAttribute(f.app, kAXFocusedUIElementAttribute as String, runtime: f.runtime.ax)
         #expect(focused.map { CFEqual($0, region) } == true)
+    }
+
+    @Test(arguments: [false, true])
+    func regionFocusIsUsedDirectlyOrRecoveredAfterTheMenu(_ menuTookFocus: Bool) async throws {
+        let f = FakeMixer(), region = f.b.element(87_002)
+        f.b.setRole(region, kAXLayoutItemRole as String)
+        f.b.setAttribute(region, kAXParentAttribute as String, f.window)
+        f.b.setAttribute(f.app, kAXFocusedUIElementAttribute as String, region)
+        f.popupLeavesMixerFocused = menuTookFocus
+        let result = try await ensure(f, SagaJournal(), ["name": "Hall"])
+        #expect(result["state"] as? String == "A")
+        #expect(f.tracksFocusWrites == 0)
+        #expect(f.nameFocusAttempts == 1)
+        #expect(!f.lostEditor)
+        #expect(f.strips[2].name == "Hall")
     }
 
     @Test func anAlreadyFocusedEditorIsLeftAlone() async throws {

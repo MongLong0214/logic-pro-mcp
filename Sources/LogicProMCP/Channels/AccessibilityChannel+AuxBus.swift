@@ -201,6 +201,9 @@ extension AccessibilityChannel {
             return refuse(.unsupportedState, "Logic is playing or recording, or its transport did not read. Nothing was changed.")
         }
 
+        let beforePopups: AXUIElement? = AXLogicProElements.appRoot(runtime: runtime).flatMap {
+            AXHelpers.getAttribute($0, kAXFocusedUIElementAttribute as String, runtime: ax)
+        }
         return await WholeMixer.withView(runtime: runtime, timing: timing, refusing: { hint, restored in
             refuse(.elementNotFound, hint, ["mixer_view_restored": restored])
         }, body: connect)
@@ -485,7 +488,7 @@ extension AccessibilityChannel {
                         return live.contains { CFEqual($0.knob, knob) }
                             && live.filter { !CFEqual($0.knob, knob) }.map(\.level) == knobsBefore
                     }
-                    let result = stepSlider(knob, runtime: ax, isCurrent: knobHeld,
+                    let result = stepSlider(knob, runtime: ax, isCurrent: knobHeld, sendTarget: level,
                                             distance: { levelDistance(from: $0.text, to: level) })
                     guard case .reached(let reading) = result, knobHeld(),
                           AXValueExtractors.extractSliderValue(knob, runtime: ax) == reading.raw,
@@ -565,11 +568,13 @@ extension AccessibilityChannel {
                     guard let active = whole.rebound() else { return unsure(.readbackUnavailable, "The Mixer disappeared.") }
                     if let failure = await renameStrip(
                         drawing.elements[created], at: created, to: wantedName, in: active, timing: timing,
-                        runtime: runtime, isCurrent: { current() && drawing.held(in: whole, runtime: ax) }
+                        beforePopups: beforePopups, runtime: runtime, isCurrent: { current() && drawing.held(in: whole, runtime: ax) }
                     ) {
                         missed += ["name", failure.rawValue]
                         extras["not_done"] = missed
                     }
+                    // AXConfirm can redraw the Mixer. Reprove the complete drawing
+                    // here instead of requiring the pre-confirmation elements to live.
                     guard await journal.owns(claim), refresh(name: wantedName) else {
                         return unsure(.readbackMismatch, "The Mixer changed outside the approved rename.")
                     }

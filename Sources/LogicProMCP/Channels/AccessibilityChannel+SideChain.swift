@@ -181,34 +181,93 @@ extension AccessibilityChannel {
     /// LB-159 also wrote the outer field. Here only the focused editor takes the value.
     /// A fresh read after focus leaves the editor outweighs an AX error on the write.
     static func renameStrip(_ strip: AXUIElement, at index: Int, to name: String, in whole: WholeMixer, timing: MixerPopupTiming,
-                            runtime: AXLogicProElements.Runtime, isCurrent: () -> Bool) async -> StripRenameFailure? {
+                            beforePopups: AXUIElement?, runtime: AXLogicProElements.Runtime,
+                            isCurrent: () -> Bool) async -> StripRenameFailure? {
         let ax = runtime.ax
         func reads() -> Bool {
             guard let strips = whole.strips(runtime: ax), strips.indices.contains(index),
                   case .success(let now?) = AXPluginInstanceIdentity.stripNameResult(strips[index], runtime: ax) else { return false }
             return now.utf8.elementsEqual(name.utf8)
         }
-        if reads() { return nil }
-        guard let app = AXLogicProElements.appRoot(runtime: runtime),
-              case .success(let old?) = AXPluginInstanceIdentity.stripNameResult(strip, runtime: ax) else { return .fieldNotFound }
-        let fields = AXHelpers.getChildren(strip, runtime: ax).filter {
-            AXHelpers.getRole($0, runtime: ax) == kAXTextFieldRole as String
-                && AXHelpers.getDescription($0, runtime: ax).map { AXLocalePolicy.mixerStripNameField.matches($0, mode: .exact) } == true
-        }
-        guard fields.count == 1 else { return .fieldNotFound }
-        guard isCurrent() else { return .notCurrent }
+        guard let app = AXLogicProElements.appRoot(runtime: runtime) else { return .notCurrent }
         func focus() -> AXUIElement? { AXHelpers.getAttribute(app, kAXFocusedUIElementAttribute as String, runtime: ax) }
+
+        // A descendant of the pane can be a group, strip or individual control.
+        // A detached element is not a proven return point in this window.
+        func inMixer(_ item: AXUIElement) -> Bool? {
+            var node = item
+            for _ in 0..<24 {
+                if CFEqual(node, whole.pane) || CFEqual(node, whole.mixer) { return true }
+                if CFEqual(node, whole.window) { return false }
+                guard let parent: AXUIElement = AXHelpers.getAttribute(node, kAXParentAttribute as String, runtime: ax)
+                else { return nil }
+                node = parent
+            }
+            return nil
+        }
+
+        func leaveMixer() -> Bool {
+            if let saved = beforePopups, inMixer(saved) == false,
+               readLogicKeyboardFocus(of: saved, runtime: runtime).readsAsNoEditor {
+                _ = AXHelpers.setAttribute(saved, kAXFocusedAttribute as String, kCFBooleanTrue, runtime: ax)
+            }
+            guard let current = focus(), let inside = inMixer(current),
+                  readLogicKeyboardFocus(of: current, runtime: runtime).readsAsNoEditor else { return false }
+            if !inside { return true }
+            guard let row = AXLogicProElements.allTrackHeaders(runtime: runtime).first else { return false }
+            return focusTracksGroup(above: row, app: app, runtime: runtime)
+        }
+
+        func stableOutsideFocus() async -> AXUIElement? {
+            // Logic can acknowledge Tracks focus and then walk the headers.
+            var last: AXUIElement?
+            var since = ContinuousClock.now
+            return await poll(3, every: timing.poll) { () -> AXUIElement? in
+                guard let item = focus() else { last = nil; return nil }
+                if last.map({ CFEqual($0, item) }) != true {
+                    last = item
+                    since = ContinuousClock.now
+                    return nil
+                }
+                guard since.duration(to: ContinuousClock.now) >= .milliseconds(500), inMixer(item) == false,
+                      readLogicKeyboardFocus(of: item, runtime: runtime).readsAsNoEditor else { return nil }
+                return item
+            }
+        }
+
         guard let had = focus(), readLogicKeyboardFocus(of: had, runtime: runtime).readsAsNoEditor else {
-            // Never blur or overwrite an editor that was already open.
             return .editorNotFocused
         }
-        defer { _ = AXHelpers.setAttribute(had, kAXFocusedAttribute as String, kCFBooleanTrue, runtime: ax) }
+        if reads() { return nil }
+        guard case .success(let old?) = AXPluginInstanceIdentity.stripNameResult(strip, runtime: ax) else { return .fieldNotFound }
+        defer {
+            if focus().map({ CFEqual($0, had) }) != true {
+                _ = AXHelpers.setAttribute(had, kAXFocusedAttribute as String, kCFBooleanTrue, runtime: ax)
+            }
+        }
         var opened: AXUIElement?
+        var detoured = false
         for _ in 0..<2 {
-            guard isCurrent(), let row = AXLogicProElements.allTrackHeaders(runtime: runtime).first else { return .notCurrent }
-            guard let prior = focus(), readLogicKeyboardFocus(of: prior, runtime: runtime).readsAsNoEditor else { break }
-            guard focusTracksGroup(above: row, app: app, runtime: runtime) else { continue }
-            guard isCurrent() else { return .notCurrent }
+            guard let prior = focus(), readLogicKeyboardFocus(of: prior, runtime: runtime).readsAsNoEditor,
+                  let inside = inMixer(prior) else { break }
+            if inside {
+                guard isCurrent(), !Task.isCancelled else { return .notCurrent }
+                guard focus().map({ CFEqual($0, prior) }) == true else { continue }
+                detoured = true
+                guard leaveMixer() else { continue }
+            }
+            let outside: AXUIElement?
+            if detoured { outside = await stableOutsideFocus() } else { outside = prior }
+            guard let outside else { continue }
+            guard isCurrent(), !Task.isCancelled else { return .notCurrent }
+            guard focus().map({ CFEqual($0, outside) }) == true else { continue }
+            let fields = AXHelpers.getChildren(strip, runtime: ax).filter {
+                AXHelpers.getRole($0, runtime: ax) == kAXTextFieldRole as String
+                    && AXHelpers.getDescription($0, runtime: ax).map { AXLocalePolicy.mixerStripNameField.matches($0, mode: .exact) } == true
+            }
+            guard fields.count == 1,
+                  (AXHelpers.getAttribute(fields[0], kAXValueAttribute as String, runtime: ax) as String?)?.utf8.elementsEqual(old.utf8) == true
+            else { return .fieldNotFound }
             _ = AXHelpers.setAttribute(fields[0], kAXFocusedAttribute as String, kCFBooleanTrue, runtime: ax)
             opened = await poll(1.5, every: timing.poll) { () -> AXUIElement? in
                 guard let now = focus(), AXHelpers.getRole(now, runtime: ax) == kAXTextFieldRole as String,
@@ -218,9 +277,10 @@ extension AccessibilityChannel {
             if opened != nil { break }
         }
         guard let editor = opened else { return .editorNotFocused }
-        guard isCurrent() else { return .notCurrent }
+        // A header or Mixer census here can take focus away from the editor.
         guard focus().map({ CFEqual($0, editor) }) == true else { return .editorNotFocused }
         let accepted = AXHelpers.setAttribute(editor, kAXValueAttribute as String, name as CFString, runtime: ax)
+        guard focus().map({ CFEqual($0, editor) }) == true else { return .editorNotFocused }
         _ = AXHelpers.performAction(editor, kAXConfirmAction as String, runtime: ax)
         let renamed = await poll(timing.popup, every: timing.poll) {
             focus().map { CFEqual($0, editor) } != true && reads() ? true : nil
