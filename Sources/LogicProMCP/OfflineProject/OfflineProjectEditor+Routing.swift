@@ -166,7 +166,15 @@ extension LogicProjectData {
         guard d.label.hasPrefix("Bus ") || d.label.hasPrefix("Output ") || d.label.hasPrefix("Aux ") else {
             throw Failure.outOfRange("an output is a Bus, an Output pair or an Aux channel, not \(destination)")
         }
+        if d.label.hasPrefix("Bus ") { try requireAux(fedFrom: d, "output") }
         try stampRoute(c.owner, label: label, fromEnd: 32, uuid: d.own)
+    }
+
+    /// A bus that feeds no aux strip is silent: Logic makes the aux when it routes to such a bus, this editor does not.
+    private func requireAux(fedFrom bus: RoutedChannel, _ what: String) throws {
+        guard routedChannels().contains(where: { $0.label.hasPrefix("Aux ") && $0.inUse && $0.input == bus.own }) else {
+            throw Failure.outOfRange("\(bus.label) feeds no aux strip; creating its aux is not supported offline, so the \(what) would go nowhere")
+        }
     }
 
     /// Feeds channel `label` from `source` (`Input N`, `Input N-M`, or a `Bus N` on an aux), or no input.
@@ -241,9 +249,7 @@ extension LogicProjectData {
         guard (1...256).contains(bus) else { throw Failure.outOfRange("a send bus is 1 to 256") }
         let s = try send(label, slot: slot)
         let b = try target("Bus \(bus)", "bus")
-        guard routedChannels().contains(where: { $0.label.hasPrefix("Aux ") && $0.inUse && $0.input == b.own }) else {
-            throw Failure.outOfRange("Bus \(bus) feeds no aux strip; creating its aux is not supported offline, so the send would go nowhere")
-        }
+        try requireAux(fedFrom: b, "send")
         let p = s.record.payload, word = bus + sendBase()
         bytes[p + Send.busAt] = UInt8(word & 0xFF)
         bytes[p + Send.busAt + 1] = UInt8(word >> 8)

@@ -135,6 +135,9 @@ struct Issue1906OfflineTracksEditTests {
         #expect(LogicProjectData.u16(d.bytes, first.payload + 92) == 0)
         // Routing to a bus the project does not have, to itself, or to an input.
         #expect(throws: LogicProjectData.Failure.self) { try d.setOutput("Audio 1", to: "Bus 9") }
+        let before = d.bytes
+        #expect(throws: LogicProjectData.Failure.self, "Bus 2 feeds no aux: the track would be silent") { try d.setOutput("Audio 1", to: "Bus 2") }
+        #expect(d.bytes == before)
         #expect(throws: LogicProjectData.Failure.self) { try d.setOutput("Bus 1", to: "Bus 1") }
         #expect(throws: LogicProjectData.Failure.self) { try d.setOutput("Audio 1", to: "Input 1") }
     }
