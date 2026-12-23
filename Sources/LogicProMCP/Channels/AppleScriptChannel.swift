@@ -474,6 +474,15 @@ actor AppleScriptChannel: Channel {
         """
     }
 
+    /// Logic's front document was read after the request and has the requested path, whether it was opened now or
+    /// was open before.
+    private func openedAndRead(_ path: String) -> ChannelResult {
+        .success(HonestContract.encodeStateA(extras: [
+            "operation": "project.open", "method": "applescript", "path": path, "raw": "Opened: \(path)",
+            "verify_source": "front_document_path",
+        ]))
+    }
+
     private func openProjectViaWorkspace(path: String) async -> ChannelResult {
         // #1917: with a modal panel up (a Save panel a failed save_as left behind, say) Logic does
         // not open the document, and the verification below then reads "0 documents" — an absence
@@ -515,7 +524,7 @@ actor AppleScriptChannel: Channel {
         let initialVerification = await runScript(verifyOpenedProjectScript(path: path))
         switch initialVerification {
         case .success:
-            return .success("Opened: \(path)")
+            return openedAndRead(path)
         case .error(let initialMessage), .notSent(let initialMessage):
             let logicProRunning = runtime.isLogicProRunning()
             let documentAfterInitialVerification: FrontDocumentIdentity?
@@ -527,7 +536,7 @@ actor AppleScriptChannel: Channel {
 
             if let currentDocumentPath = documentAfterInitialVerification?.path,
                projectPathsMatch(currentDocumentPath, path) {
-                return .success("Opened: \(path)")
+                return openedAndRead(path)
             }
 
             let identityClassification: String

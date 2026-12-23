@@ -185,13 +185,12 @@ private func makeAppleScriptRuntime(
 
     let opened = await channel.execute(operation: "project.open", params: ["path": path])
     #expect(opened.isSuccess)
-    // v3.1.1 (P2-2) — successes from mutating ops are now wrapped in a
-    // Honest Contract State B envelope (`verified:false /
-    // readback_unavailable`). The legacy free-text "Opened: <path>" is
-    // preserved inside `raw` for diagnostic continuity.
+    // The script reads the path of Logic's front document after the request, so the answer is proven.
+    // The legacy free-text "Opened: <path>" is preserved inside `raw`.
     #expect(opened.message.contains("\"success\":true"))
-    #expect(opened.message.contains("\"verified\":false"))
-    #expect(opened.message.contains("\"reason\":\"readback_unavailable\""))
+    #expect(opened.message.contains("\"state\":\"A\""))
+    #expect(opened.message.contains("\"verified\":true"))
+    #expect(opened.message.contains("\"verify_source\":\"front_document_path\""))
     #expect(opened.message.contains("\"operation\":\"project.open\""))
     #expect(opened.message.contains("\"method\":\"applescript\""))
     #expect(opened.message.contains("Opened: \\/tmp\\/session.logicx"))
