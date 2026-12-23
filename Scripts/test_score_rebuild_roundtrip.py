@@ -36,6 +36,17 @@ class Roundtrip(unittest.TestCase):
         self.score = trip.fixture()
         self.raw = midi.smf(self.score)
 
+    def test_only_a_ramp_between_supplied_expression_values_is_logics_own(self):
+        given = [(0, "cc", 11, 10, 0), (960, "cc", 11, 14, 0)]
+        ends = [(0, "cc", 11, 10, 0), (480, "cc", 11, 14, 0)]
+        ramp = [(120, "cc", 11, 11, 0), (240, "cc", 11, 12, 0), (360, "cc", 11, 13, 0)]
+        self.assertEqual(trip.without_ramps(given, ends[:1] + ramp + ends[1:]), (ends, 3))
+        for odd in ((240, "cc", 11, 15, 0), (600, "cc", 11, 12, 0), (240, "cc", 64, 12, 0), (240, "note", 60, 90, 0)):
+            self.assertEqual(trip.without_ramps(given, ends + [odd]), (ends + [odd], 0))
+        back = [(120, "cc", 11, 13, 0), (240, "cc", 11, 12, 0)]
+        self.assertEqual(trip.without_ramps(given, back), (back[1:], 1))
+        self.assertEqual(trip.without_ramps(given, ends[:1])[0], ends[:1])
+
     def test_mido_reads_every_source_event(self):
         doc = mido.MidiFile(file=io.BytesIO(self.raw))
         self.assertEqual((doc.type, doc.ticks_per_beat, len(doc.tracks)), (1, 960, 4))

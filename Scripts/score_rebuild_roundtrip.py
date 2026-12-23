@@ -64,6 +64,26 @@ def events(raw):
     return doc.ticks_per_beat, tempo, meters, tracks
 
 
+def without_ramps(expected, actual):
+    """Logic 13 joins two different CC11 values with a ramp in single steps and keeps both (measured). Only
+    values strictly between two supplied neighbours, in order, count as its ramp; anything else stays an added event."""
+    points = sorted({(t, value) for t, kind, number, value, _ in expected if (kind, number) == ("cc", 11)})
+    kept, added, last = [], 0, {}
+    for row in actual:
+        t, kind, number, value, _ = row
+        if (kind, number) == ("cc", 11) and all(abs(p/2 - t) > 1 or v != value for p, v in points):
+            i = next((i for i, (a, b) in enumerate(zip(points, points[1:])) if a[0]/2 < t < b[0]/2), None)
+            if i is not None:
+                (_, a), (_, b) = points[i:i+2]
+                before = last.get(i, a)
+                if min(a, b) < value < max(a, b) and (value - before) * (b - a) > 0:
+                    last[i] = value
+                    added += 1
+                    continue
+        kept.append(row)
+    return kept, added
+
+
 def compare(raw, exported):
     ppq, tempo, meters, tracks = events(raw)
     out, after, signatures, observed = events(exported)
@@ -75,9 +95,10 @@ def compare(raw, exported):
     names = {line.region: line.name for line in fixture().lines}
     for track in mido.MidiFile(file=io.BytesIO(exported)).tracks[1:]:
         require([e.name for e in track if e.type == "instrument_name"] == [names[track.name]], "instrument_changed")
-    errors, rewritten = [], {}
+    errors, rewritten, filled = [], {}, {}
     for name, expected in tracks.items():
         actual = observed[name]
+        actual, filled[name] = without_ramps(expected, actual)
         require(len(expected) == len(actual), "event_count_changed:" + name)
         # Pair repeated events in order within each identity. Concurrent
         # controllers need not be serialized in the same order by Logic.
@@ -89,7 +110,7 @@ def compare(raw, exported):
             rewritten[name] += a[4] != b[4]
             errors.append(abs(a[0]/2 - b[0]))
     require(max(errors) <= 1, "event_displaced")
-    return dict(ppq=out, tempo=after, events=len(errors), maxTicks=max(errors), toChannel1=rewritten)
+    return dict(ppq=out, tempo=after, events=len(errors), maxTicks=max(errors), toChannel1=rewritten, rampValuesAdded=filled)
 
 
 def project_hash(path):
