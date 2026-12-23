@@ -254,6 +254,7 @@ extension AccessibilityChannel {
         if !menuIsOpen, let name = params["name"], let first = made, first.trackIndex == track, first.startBar == startBar {
             let named = await defaultRenameRegion(params: [
                 "track": String(track), "start_bar": String(startBar), "current_name": first.name, "name": name,
+                "replace_existing": "true", // Initial name of the sole new region verified above.
             ], runtime: runtime, settle: { await pause(400_000_000) })
             let answer = (try? JSONSerialization.jsonObject(with: Data(named.message.utf8))) as? [String: Any]
             extras["requested_name"] = name

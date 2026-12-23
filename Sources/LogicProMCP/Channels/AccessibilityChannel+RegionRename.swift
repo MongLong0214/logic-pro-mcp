@@ -92,6 +92,12 @@ extension AccessibilityChannel {
             ))
         }
 
+        guard params["replace_existing"] == "true" else {
+            return refused(.slotOccupied,
+                "Changing this region's name requires replace_existing:true. Nothing was renamed.",
+                ["observed": target.info.name])
+        }
+
         guard let field = AXHelpers.getChildren(target.item, runtime: runtime.ax)
                 .first(where: { AXHelpers.getRole($0, runtime: runtime.ax) == kAXTextFieldRole }),
               let app = AXLogicProElements.appRoot(runtime: runtime) else {

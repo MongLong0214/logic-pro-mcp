@@ -347,6 +347,7 @@ extension OperationRegistry {
                 "track": .enforced(.integer, .int(0)), "start_bar": .enforced(.integer, .int(1)),
                 "current_name": .enforced(.string, .string("MIDI Region")),
                 "name": .enforced(.string, .string("Verse")),
+                "replace_existing": .enforced(.boolean, .bool(true)),
             ], required: [["track"], ["start_bar"], ["current_name"], ["name"]]),
             "edit.create_region": .init(params: [
                 "track": .enforced(.integer, .int(0)), "track_name": .enforced(.string, .string("Lyrics")),

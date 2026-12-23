@@ -937,7 +937,7 @@ enum OperationRegistry {
         // there.
         (.editMoveToPlayhead, "move_to_playhead", .defaultInstall, .readbackRequired, []),
         // #1588: names the region by (track, start_bar, current_name) and reads the new name back.
-        (.editRenameRegion, "rename_region", .defaultInstall, .readbackRequired, ["track", "start_bar", "current_name", "name"]),
+        (.editRenameRegion, "rename_region", .defaultInstall, .readbackRequired, ["track", "start_bar", "current_name", "name", "replace_existing"]),
         // #1588: an empty MIDI region through the track's shortcut menu, read back from the Tracks area.
         (.editCreateRegion, "create_region", .defaultInstall, .readbackRequired, ["track", "track_name", "start_bar", "name"]),
         // #1588: one chord on the global Chord Track at a bar, read back from the Chord Track.

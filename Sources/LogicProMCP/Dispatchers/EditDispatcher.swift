@@ -57,8 +57,8 @@ struct EditDispatcher: OperationTraceDispatching {
             unavailable, when the region did not move, or when the selection changed underneath \
             the operation; \
             rename_region -> { track: Int (≥0), start_bar: Int (≥1), current_name: String, \
-            name: String } renames the one visible region that starts at start_bar on that track \
-            and is currently named current_name; refused before any write when no region or more \
+            name: String, replace_existing?: Bool (default false) } renames the one visible region that starts at start_bar on that track \
+            and is currently named current_name. Changing the name requires replace_existing:true. Refused when no region or more \
             than one occupies that slot or its name differs; State A only when a fresh read of the \
             region shows the new name; \
             create_region -> { track: Int (≥0), track_name: String (its current name), start_bar: Int (≥1), name?: String } makes one empty MIDI region there with Create MIDI Region \
@@ -164,11 +164,14 @@ struct EditDispatcher: OperationTraceDispatching {
                 return toolInvalidParamsResult(
                     "rename_region 'name' must be 1-255 characters with no control characters")
             }
+            guard case .bool(let replace) = params["replace_existing"] ?? .bool(false) else {
+                return toolInvalidParamsResult("rename_region 'replace_existing' must be a literal boolean")
+            }
             let traceID = await startTraceIfEnabled(command: command)
             let result = await withWriteBoundaryArmed(traceID) {
                 await router.route(operation: "region.rename", params: [
                     "track": String(track), "start_bar": String(startBar),
-                    "current_name": expected, "name": name,
+                    "current_name": expected, "name": name, "replace_existing": replace ? "true" : "false",
                 ])
             }
             return await finalizeTrace(toolTextResultTreatingUnverifiedAsError(result), traceID: traceID)
