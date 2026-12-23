@@ -495,7 +495,14 @@ extension AccessibilityChannel {
                 guard let app = AXLogicProElements.appRoot(runtime: runtime),
                       let hit = runtime.ax.elementAtPosition,
                       case .success(let actual?) = hit(app, point) else { return false }
-                return CFEqual(element, actual)
+                // A chord of a group answers for its point itself, although the group does not list it as a child.
+                var under: AXUIElement? = actual
+                for _ in 0..<5 {
+                    guard let current = under else { return false }
+                    if CFEqual(element, current) { return true }
+                    under = AXHelpers.getAttribute(current, kAXParentAttribute, runtime: runtime.ax)
+                }
+                return false
             }, selectFullDisplay: {
                 guard let fields = stoppedState()?.positionReadback?.observedComponents,
                       fields == [.bar, .beat] else { return .unavailable("position_unobserved") }
@@ -759,6 +766,26 @@ extension AccessibilityChannel {
             return nil
         }
 
+        /// The place of a later chord of three or more, with the playhead already on its start: from there to
+        /// where the playhead stands on the next chord of the group, or to the end of the group.
+        func placeByPlayhead(of chord: ChordGroupReading) async -> CGRect? {
+            func offset() -> CGFloat? {
+                guard let group = frame(chord.element, runtime: runtime), let head = playheadX(in: window, runtime: runtime) else { return nil }
+                return head - group.minX
+            }
+            guard let from = offset(), let all = heldGroups()?.filter({ CFEqual($0.element, chord.element) }),
+                  let index = all.firstIndex(where: startsThere) else { return nil }
+            var to = frame(chord.element, runtime: runtime)?.width
+            if all.indices.contains(index + 1) {
+                guard let next = all[index + 1].start, next.remainder.isEmpty else { return nil }
+                let position = "\(next.bar).\(next.beat).1.1"
+                guard sameWindow(), await drive.move(position), drive.position() == position else { return nil }
+                to = offset()
+            }
+            guard let to, let group = frame(chord.element, runtime: runtime), from >= -1, to > from + 4, to <= group.width + 1 else { return nil }
+            return CGRect(x: group.minX + from, y: group.minY, width: to - from, height: group.height)
+        }
+
         var target: AXUIElement
         if let existing = occupants.first {
             // Outside the visible part of the lane there is nothing to click, and a later chord of three or
@@ -774,9 +801,8 @@ extension AccessibilityChannel {
             let own: CGPoint
             if let place = heldGroups()?.first(where: startsThere)?.place {
                 own = CGPoint(x: place.midX, y: place.midY)
-            } else if let group = frame(existing.element, runtime: runtime), let head = playheadX(in: window, runtime: runtime),
-                      head >= group.minX - 1, head < group.maxX - 6 {
-                own = CGPoint(x: head + 5, y: group.minY + 6) // clear of the edge handles in the lower half
+            } else if let place = await placeByPlayhead(of: existing) {
+                own = CGPoint(x: place.midX, y: place.midY)
             } else {
                 return await refuse(.readbackUnavailable, "The chord's place inside its group could not be read; nothing was written.")
             }
