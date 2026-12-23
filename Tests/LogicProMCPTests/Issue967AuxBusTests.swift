@@ -58,7 +58,7 @@ private final class FakeMixer: @unchecked Sendable {
         put(area, kAXLayoutAreaRole as String, "믹서"); put(rail, kAXGroupRole as String, "트랙 헤더")
         put(editButton, kAXMenuButtonRole as String); b.setAttribute(editButton, kAXTitleAttribute as String, "편집")
         actions[b.elementID(editButton)] = { [unowned self] _ in
-            if editWhileDeleting { tracks.append("New automation") }
+            if editWhileDeleting { self.tracks.append("New automation") }
             openMenu(under: editButton, [("삭제", [])], identifier: "delete:") { _ in self.delete() }
         }
         let bar = make(kAXGroupRole as String, "컨트롤 막대"), record = make(kAXCheckBoxRole as String, "녹음")
