@@ -40,6 +40,8 @@ struct Issue1906AutomationModeTests {
             b.setAttribute(rail, kAXIdentifierAttribute as String, "Track Headers")
             let window = make(9003, kAXWindowRole, children: [rail, mixer])
             app = b.element(9000)
+            b.setAttribute(window, kAXModalAttribute as String, false)
+            b.setAttribute(window, kAXSubroleAttribute as String, kAXStandardWindowSubrole as String)
             b.setAttribute(app, kAXMainWindowAttribute as String, window)
             b.setAttribute(app, kAXFocusedWindowAttribute as String, window)
             b.setAttribute(app, kAXWindowsAttribute as String, [window])

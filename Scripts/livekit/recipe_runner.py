@@ -497,7 +497,19 @@ class Live:
         return self.resource("logic://markers")["data"]
 
     def read_markers(self):
-        return [m["name"] for m in self.marker_rows()]
+        """The names in Logic's Marker List, opened and closed by this script when it is not open."""
+        names = self.read_marker_window()
+        if names:
+            return names
+        own = [w for w in self.get(self.app(), "AXWindows") or []]
+        self.press_menu(["navigateMenuBar", "openMarkerListMenuItem"])
+        end = time.monotonic() + 5
+        while not names and time.monotonic() < end:
+            names = self.read_marker_window()
+        for window in self.get(self.app(), "AXWindows") or []:
+            if window not in own and (button := self.get(window, "AXCloseButton")) is not None:
+                self.ax.perform(button, "AXPress")
+        return names
 
     def read_marker_count(self):
         """The rows Logic's Marker List has now. The markers resource keeps the last list the server read."""
@@ -810,7 +822,7 @@ RunLoop.main.run()
     def read_project_facts(self):
         import plistlib
         facts = plistlib.loads((self.copy / "Alternatives/000/MetaData.plist").read_bytes())
-        return {"track_count": len(self.read_tracks()), "sample_rate": facts["SampleRate"], "tempo": float(facts["BeatsPerMinute"])}
+        return {"track_count": len(self.read_tracks()), "tempo": float(facts["BeatsPerMinute"])}
 
     def read_autopunch(self):
         return bool(self.get(self.pane("autopunch"), "AXValue"))
@@ -850,6 +862,13 @@ RunLoop.main.run()
     def notes(self, index):
         """The notes of a track in the MIDI file Logic itself writes, read here byte for byte."""
         self.exports = getattr(self, "exports", 0) + 1
+        # The export takes a project only while every track and the whole timeline are in view.
+        chosen = [e for e in self.regions() if self.get(e, "AXSelected")]
+        for region in chosen:
+            self.ax.set(region, "AXSelected", True)
+        self.call("navigate.zoom_to_fit")
+        for region in chosen:
+            self.ax.set(region, "AXSelected", True)
         path = self.out / f"notes-{self.exports}.mid"
         _, refused = self.call("midi.export_track_midi", {"project_ref": self.names["project_ref"](), "target_ref": self.track_field(index, "track_ref"), "path": str(path)})
         return [] if refused or not path.exists() else smf(path)
@@ -903,6 +922,17 @@ RunLoop.main.run()
                 return True
             self.call("edit.undo")
         return self.settle(what, lambda x: x == first) == first
+
+    def reopen(self, fixture):
+        """A fresh copy for the rows that follow one that could not take its work back."""
+        self.close_own()
+        shutil.rmtree(self.copy)
+        shutil.copytree(fixture, self.copy)
+        self.held = None
+        subprocess.run(["open", "-b", "com.apple.logic10", str(self.copy)], check=True, timeout=30)
+        self.bring("com.apple.logic10")
+        self.ready()
+        self.learn()
 
     def learn(self):
         lists = self.pane("listEditors")   # beside them the server cannot tie a strip to its track
@@ -1071,8 +1101,8 @@ def live(args):
             it.note(row=r["op"], wrong=wrong, lost=lost, before=before, after=after, seconds=round(time.monotonic() - begin, 1))
             print("ok  " if not wrong else "FAIL", r["op"], f"{time.monotonic() - begin:.1f}s", "; ".join(wrong), flush=True)
             if lost:
-                print("the project is no longer the one the next rows expect:", lost)
-                break
+                print("     the project was changed by it, a fresh copy is opened:", lost, flush=True)
+                it.reopen(fixture)
     finally:
         signal.alarm(0)
         if it.server:
