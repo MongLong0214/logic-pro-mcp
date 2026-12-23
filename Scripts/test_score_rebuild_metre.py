@@ -61,6 +61,15 @@ class Metre(unittest.TestCase):
         still = np.zeros_like(self.curves[1])                   # and no chord changes
         with self.assertRaisesRegex(Refuse, "ambiguous_downbeat"):
             meter.read(flat, self.curves[0], still, self.seconds)
+        # The last eight bars, after the 6/8, in which the third beat is as good a first as the first one are refused too.
+        twice, chords = self.field.copy(), self.curves[1].copy()
+        for bar in range(25, 33):
+            first, end = (int(round(t * 50)) for t in self.true.starts[bar:bar + 2])
+            half = (end - first) // 2
+            for curve in (twice[1], chords):
+                curve[first + half - 3:first + half + 4] = curve[first - 3:first + 4]
+        with self.assertRaisesRegex(Refuse, "ambiguous_downbeat"):
+            meter.read(twice, self.curves[0], chords, self.seconds)
         doubt = np.full((2, 3000), -7., "f")
         doubt[0, ::50], doubt[0, 25::50], doubt[1, ::200] = 5., 0., 5.
         with self.assertRaisesRegex(Refuse, "ambiguous_half_time"):

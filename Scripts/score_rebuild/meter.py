@@ -415,7 +415,21 @@ def margins(bars, metres, grid):
 
 
 # Below these the recording does not say which beat is the first of the bar, or whether the pulse is half or twice as fast (log odds per bar).
-CLEAR_DOWNBEAT, CLEAR_PULSE = .3, .3
+# At 3 the bar line is twenty times as likely as the next best beat. The development songs have 7.6 to 9.6; music that repeats every half bar
+# has .6 to 2.3 and is as easily read half a bar off as right.
+CLEAR_DOWNBEAT, CLEAR_PULSE = 3., .3
+
+
+def weakest_downbeat(bars, metres, grid):
+    """The smallest margin of the bar lines, of the song and of every run of eight bars or more in one metre: within a run the
+    clear bars settle the others, but a bar of 2/4 or a new metre can move the lines that follow it by half a bar."""
+    runs, i = [margins(bars, metres, grid)[0]], 0
+    for _, run in groupby(metres):
+        n = len(list(run))
+        if n >= 8:
+            runs.append(margins(bars[i:i + n], metres[i:i + n], grid)[0])
+        i += n
+    return min(runs)
 
 
 def read(field, curve, change, duration):
@@ -426,8 +440,8 @@ def read(field, curve, change, duration):
     grid = _Bars(field, curve, change)
     bars = grid.best()
     metres = _accents(bars, grid)
-    first, twice, half = margins(bars, metres, grid)
-    require(first >= CLEAR_DOWNBEAT, "ambiguous_downbeat")
+    _, twice, half = margins(bars, metres, grid)
+    require(weakest_downbeat(bars, metres, grid) >= CLEAR_DOWNBEAT, "ambiguous_downbeat")
     require(twice <= -CLEAR_PULSE and half >= CLEAR_PULSE, "ambiguous_half_time")
     clock = _clock(_lines(bars, metres, field[0].astype(float)), metres, duration)
     # One metre from the first beat to the last: the constant or drifting grid of fit, when it says the same.
