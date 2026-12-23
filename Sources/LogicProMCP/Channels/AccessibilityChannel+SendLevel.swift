@@ -47,7 +47,7 @@ extension AccessibilityChannel {
             return refused(.readbackUnavailable, "Send \(ordinal) of this strip shows no level knob of its own with a level; nothing was moved.")
         }
         extras["before"] = display
-        extras["level_db"] = display
+        extras["level_db"] = slot.levelDB
         extras["level_raw"] = raw
         extras["verify_source"] = "ax_send_level_display"
         guard expected == current else {
@@ -74,7 +74,7 @@ extension AccessibilityChannel {
               let landed = after.first(where: { $0.ordinal == ordinal }), let text = landed.levelDescription else {
             return unverified(.readbackUnavailable, "The knob was moved, but the strip or its sends no longer read as before. Read the level again.")
         }
-        extras["level_db"] = text
+        extras["level_db"] = landed.levelDB ?? NSNull()
         extras["level_raw"] = landed.levelRaw ?? NSNull()
         extras["changed"] = text != display
         guard case .reached = result, sendLevelToken(text) == desired else {

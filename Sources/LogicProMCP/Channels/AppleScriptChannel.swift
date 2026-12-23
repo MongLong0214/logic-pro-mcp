@@ -639,8 +639,7 @@ actor AppleScriptChannel: Channel {
         """)
     }
 
-    /// v3.1.8 (Issue #7) — file-scoped helper for `LogicProjectFileReader` so it
-    /// can resolve the open project's path without instantiating a channel.
+    /// Explicit channel requests only. Background metadata reads use Logic’s windows (#1903).
     /// Returns nil when no document is open, TCC is denied, or AppleScript
     /// fails for any reason.
     @Sendable

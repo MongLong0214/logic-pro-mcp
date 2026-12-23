@@ -356,8 +356,13 @@ struct OutputSlotObservation: Sendable, Codable, Equatable {
 struct SendState: Sendable, Codable {
     var index: Int
     var destination: String
-    var level: Double
+    var levelDB: String?
     var isPreFader: Bool
+
+    enum CodingKeys: String, CodingKey {
+        case index, destination, isPreFader
+        case levelDB = "level_db"
+    }
 }
 
 /// What one send slot was seen to be (#291, ADR-008 section 5's endpoint-and-edge-observations requirement).
@@ -387,6 +392,10 @@ struct SendSlotObservation: Sendable, Codable, Equatable {
     var state: SendSlotState
     var levelRaw: Double?
     var levelDescription: String?
+    /// Only the display establishes dB. The raw knob position is retained for change detection.
+    var levelDB: String? {
+        levelDescription.flatMap(AccessibilityChannel.level).map(AccessibilityChannel.levelText)
+    }
     /// The qualified assigned group's own binary checkbox, never an enabled default.
     /// Unknown/legacy slots carry no bypass observation and acquire no write authority.
     var bypassed: Bool? = nil
@@ -423,6 +432,28 @@ struct SendSlotObservation: Sendable, Codable, Equatable {
         case mode
         case independentPan = "independent_pan"
         case modeSource = "mode_source"
+    }
+
+    // Derive the public level on every encode, including after a cached slot is decoded or masked.
+    private enum DisplayKey: String, CodingKey { case levelDB = "level_db" }
+
+    func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(ordinal, forKey: .ordinal)
+        try c.encode(state, forKey: .state)
+        try c.encodeIfPresent(levelRaw, forKey: .levelRaw)
+        try c.encodeIfPresent(levelDescription, forKey: .levelDescription)
+        try c.encodeIfPresent(bypassed, forKey: .bypassed)
+        try c.encodeIfPresent(destinationDisplay, forKey: .destinationDisplay)
+        try c.encodeIfPresent(checkedDestination, forKey: .checkedDestination)
+        try c.encodeIfPresent(destinationSource, forKey: .destinationSource)
+        try c.encodeIfPresent(checkedNonRoutingTitles, forKey: .checkedNonRoutingTitles)
+        try c.encodeIfPresent(nonRoutingSource, forKey: .nonRoutingSource)
+        try c.encodeIfPresent(mode, forKey: .mode)
+        try c.encodeIfPresent(independentPan, forKey: .independentPan)
+        try c.encodeIfPresent(modeSource, forKey: .modeSource)
+        var display = encoder.container(keyedBy: DisplayKey.self)
+        try display.encodeIfPresent(levelDB, forKey: .levelDB)
     }
 }
 

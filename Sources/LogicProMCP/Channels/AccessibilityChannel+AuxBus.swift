@@ -357,7 +357,7 @@ extension AccessibilityChannel {
             if let source = stripAt(landed.source), let knob = newSendKnob(in: source, before: knobsBefore, runtime: ax),
                case .reached(let reading) = stepSlider(knob, runtime: ax, isCurrent: { current() },
                                                        distance: { levelDistance(from: $0.text, to: level) }) {
-                extras["send_level_db"] = reading.text ?? NSNull()
+                extras["send_level_db"] = reading.text.flatMap(Self.level).map(levelText) ?? NSNull()
             } else { missed.append("level_db") }
         }
         if let created = landed.created {

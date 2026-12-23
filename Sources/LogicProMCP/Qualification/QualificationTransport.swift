@@ -6298,11 +6298,15 @@ struct QualificationTransport: Sendable {
                 switch state {
                 case .observedEmpty, .unreadable:
                     guard slot["bypassed"] == nil, slot["destination_display"] == nil,
-                          slot["level_raw"] == nil, slot["level_description"] == nil else { return nil }
+                          slot["level_db"] == nil, slot["level_raw"] == nil, slot["level_description"] == nil else { return nil }
                     continue
                 case .occupiedUnknownDestination, .occupiedKnownDestination:
                     if let raw = slot["level_raw"], JSONInspector.number(of: raw)?.isFinite != true { return nil }
                     if let label = slot["level_description"], !(label is String) { return nil }
+                    if let db = slot["level_db"] {
+                        guard let text = db as? String, let label = slot["level_description"] as? String,
+                              AccessibilityChannel.level(label).map(AccessibilityChannel.levelText) == text else { return nil }
+                    }
                     if let display = slot["destination_display"], !(display is String) { return nil }
                 }
                 let target: [String: Any] = ["target_ref": reference, "ordinal": ordinal]

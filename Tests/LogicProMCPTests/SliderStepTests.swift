@@ -335,21 +335,47 @@ struct MixerLevelWriteTests {
     }
 
     /// The 0 to 1 scale is refused before a channel is asked, with the new form.
-    @Test(arguments: ["set_volume", "set_master_volume"], ["value", "volume"])
+    @Test(arguments: ["set_volume", "set_master_volume", "set_send_level_verified", "ensure_aux_bus_verified"], ["value", "volume"])
     func theOldScaleIsRefused(_ command: String, _ key: String) async throws {
         let router = ChannelRouter(), channel = MockChannel(id: .accessibility)
         await router.register(channel)
         var params: [String: Value] = [key: .double(0.6), "level_db": .string("-6.0")]
-        if command == "set_volume" { params["track"] = .int(0) }
+        if command == "set_volume" || command == "ensure_aux_bus_verified" { params["track"] = .int(0) }
+        if command == "set_send_level_verified" {
+            params["target_ref"] = .string("mix_test")
+            params["ordinal"] = .int(0)
+            params["expected_current"] = .string("-∞")
+        }
         for request in [params, params.filter { $0.key != "level_db" }] {
             #expect(LogicProServer.strictParamValidationResult(tool: "logic_mixer", command: command, params: request) == nil)
             let result = await MixerDispatcher.handle(command: command, params: request, router: router, cache: StateCache(), verifiedGate: VerifiedOpGate())
             let body = try #require(sharedJSONObject(sharedToolText(result)))
             #expect(body["state"] as? String == "C")
+            #expect(body["write_attempted"] as? Bool == false)
             let hint = try #require(body["hint"] as? String)
             #expect(hint.contains("\"level_db\":\"-6.0\""))
+            if command == "set_send_level_verified" {
+                #expect(hint.contains("target_ref") && hint.contains("ordinal") && hint.contains("expected_current"))
+            }
         }
         #expect(await channel.executedOps.isEmpty)
+    }
+
+    @Test func oldSendLevelPointsToTheVerifiedCommand() async throws {
+        for command in ["set_send", "set_send_level_verified", "ensure_aux_bus_verified"] {
+            let params: [String: Value] = ["level": .double(0.33)]
+            #expect(LogicProServer.strictParamValidationResult(tool: "logic_mixer", command: command, params: params) == nil)
+            let result = await MixerDispatcher.handle(command: command, params: params, router: ChannelRouter(),
+                                                       cache: StateCache(), verifiedGate: VerifiedOpGate())
+            let body = try #require(sharedJSONObject(sharedToolText(result)))
+            let hint = try #require(body["hint"] as? String)
+            #expect(body["state"] as? String == "C")
+            #expect(hint.contains("\"level_db\":\"-6.0\""))
+            if command == "set_send" {
+                #expect(body["error"] as? String == "command_not_exposed")
+                #expect(hint.contains("set_send_level_verified"))
+            }
+        }
     }
 
     @Test(arguments: [(.string("-6.0"), "-6.0"), (.int(-6), "-6.0"), (.double(-6.2), "-6.2"), (.string("-∞"), "-∞"), (.string("-6 dB"), "-6.0")] as [(Value, String)])

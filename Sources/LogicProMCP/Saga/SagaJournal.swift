@@ -1155,7 +1155,7 @@ enum SagaWire {
 
     /// LPMCP-PRD-004: saga observations carry structured provenance so an
     /// operator can audit WHERE a rollback value came from — not just a prose
-    /// string. `evidence` stays the human summary (`ax_live tracks[3].volume
+    /// string. `evidence` stays the human summary (`ax_live tracks[3].level_db
     /// (header_fader)`).
     private static func observedState(_ state: ObservedState) -> [String: Any] {
         var object: [String: Any] = [

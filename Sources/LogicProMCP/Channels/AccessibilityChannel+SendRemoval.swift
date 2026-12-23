@@ -299,6 +299,7 @@ extension AccessibilityChannel {
         extras["after"] = OutputAssignment.stereoOutput.json; extras["changed"] = true
         extras["send_ordinal_after"] = final.ordinal
         if let slot = finalSlots.first(where: { $0.ordinal == final.ordinal }) {
+            extras["level_db"] = slot.levelDB
             extras["level_raw"] = slot.levelRaw; extras["level_description"] = slot.levelDescription
             extras["bypassed"] = slot.bypassed
         }

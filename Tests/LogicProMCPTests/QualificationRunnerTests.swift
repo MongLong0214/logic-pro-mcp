@@ -759,6 +759,7 @@ struct QualificationRunnerTests {
                             "ordinal": 3,
                             "state": "occupied_unknown_destination",
                             "level_raw": 0.5, "destination_display": "Monitor",
+                            "level_db": "-6.0", "level_description": "-6 dB",
                             "bypassed": false,
                         ],
                     ],
@@ -1137,6 +1138,7 @@ struct QualificationRunnerTests {
             ["checked_nonrouting_titles": ["Output 3-4"]],
             ["checked_nonrouting_titles": ["No Output"]],
             ["nonrouting_source": "display"], ["mode": "unknown"], ["mode_source": "display"],
+            ["level_db": 0.5], ["level_db": "-6.0", "level_description": "-∞"],
             ["independent_pan": 1], ["level_raw": true], ["level_description": 1], ["destination_display": false],
         ]
         var malformedSlots = malformedMenuFields.map { fields in complete.merging(fields) { _, new in new } }
@@ -1153,6 +1155,7 @@ struct QualificationRunnerTests {
             [checked],
             [checked, occupied],
             [occupied, ["ordinal": 2, "state": "occupied_unknown_destination"]],
+            [["ordinal": 0, "state": "observed_empty", "level_db": "-∞"]],
             [["ordinal": 0, "state": "observed_empty", "level_raw": 0.5]],
             [["ordinal": 0, "state": "unreadable", "destination_display": "Monitor"]],
             [occupied, ["ordinal": 1, "state": "observed_empty", "level_description": "low"]],

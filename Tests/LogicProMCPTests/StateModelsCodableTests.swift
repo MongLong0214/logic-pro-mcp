@@ -93,7 +93,7 @@ struct StateModelsCodableTests {
             trackIndex: 2,
             levelDB: "-6.0",
             pan: 0.25,
-            sends: [SendState(index: 0, destination: "Bus 1", level: 0.5, isPreFader: false)],
+            sends: [SendState(index: 0, destination: "Bus 1", levelDB: "-6.0", isPreFader: false)],
             plugins: [PluginSlotState(index: 0, name: "Gain", isBypassed: false)],
             pluginsSource: "ax",
             pluginsReadError: nil
@@ -127,8 +127,18 @@ struct StateModelsCodableTests {
                 "an old missing field is not positive no-output-slot evidence")
     }
 
+    @Test func sendLevelComesOnlyFromTheDisplay() throws {
+        var slot = SendSlotObservation(ordinal: 0, state: .occupiedUnknownDestination, levelRaw: 0.5)
+        for (label, expected) in [("−6,0 dB", "-6.0"), ("-∞", "-∞"), ("unreadable", nil), (nil, nil)] as [(String?, String?)] {
+            slot.levelDescription = label
+            let wire = try #require(JSONSerialization.jsonObject(with: encoder().encode(slot)) as? [String: Any])
+            #expect(wire["level_db"] as? String == expected)
+            #expect(wire.keys.contains("level_db") == (expected != nil))
+        }
+    }
+
     @Test func sendAndPluginSlotRoundTrip() throws {
-        try assertRoundTrips(SendState(index: 1, destination: "Reverb", level: 0.8, isPreFader: true), "SendState")
+        try assertRoundTrips(SendState(index: 1, destination: "Reverb", levelDB: "-∞", isPreFader: true), "SendState")
         try assertRoundTrips(PluginSlotState(index: 2, name: "Channel EQ", isBypassed: true), "PluginSlotState")
     }
 

@@ -102,6 +102,8 @@ struct OperationCatalogTests {
     private static let dispatcherRejectedParams: [OperationID: Set<String>] = [
         .mixerSetVolume: ["value", "volume"],
         .mixerSetMasterVolume: ["value", "volume"],
+        .mixerSetSendLevelVerified: ["value", "volume", "level"],
+        .mixerEnsureAuxBusVerified: ["value", "volume", "level"],
         .midiPlaySequence: ["channel"],
         .midiSendSysEx: ["port"],
         .midiImportFile: ["port"],

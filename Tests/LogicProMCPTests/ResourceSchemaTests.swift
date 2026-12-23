@@ -316,14 +316,17 @@ private func normalizedHealthJSON(_ text: String) throws -> [String: Any] {
     let json = try! sharedParseJSON(resourceText(result)) as! [String: Any]
     #expect((json["mcu_connected"] as? Bool)!)
     #expect((json["registered"] as? Bool)!)
-    #expect((json["strips"] as? [[String: Any]])?.count == 1)
+    let strips = json["strips"] as? [[String: Any]]
+    #expect(strips?.count == 1)
+    #expect(strips?.first?["level_db"] as? String == "-6.0")
+    #expect(strips?.first?["volume"] == nil)
 }
 
 @Test func testTrackResourceReturnsRequestedIndex() async {
     let cache = StateCache()
     await cache.updateTracks([
         TrackState(id: 0, name: "Kick", type: .audio),
-        TrackState(id: 1, name: "Bass", type: .softwareInstrument),
+        TrackState(id: 1, name: "Bass", type: .softwareInstrument, levelDB: "-∞"),
     ])
     let router = ChannelRouter()
 
@@ -332,6 +335,8 @@ private func normalizedHealthJSON(_ text: String) throws -> [String: Any] {
     #expect(json["id"] as? Int == 1)
     #expect(json["name"] as? String == "Bass")
     #expect(json["type"] as? String == "software_instrument")
+    #expect(json["level_db"] as? String == "-∞")
+    #expect(json["volume"] == nil)
 }
 
 @Test func testTrackResourceRejectsMissingIndex() async throws {

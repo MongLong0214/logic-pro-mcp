@@ -484,6 +484,8 @@ enum OperationRegistry {
         // The 0 to 1 scale of earlier versions: refused with the new form.
         .mixerSetVolume: ["value", "volume"],
         .mixerSetMasterVolume: ["value", "volume"],
+        .mixerSetSendLevelVerified: ["value", "volume", "level"],
+        .mixerEnsureAuxBusVerified: ["value", "volume", "level"],
         .midiPlaySequence: ["channel"],
         .midiSendSysEx: ["port"],
         .midiImportFile: ["port"],

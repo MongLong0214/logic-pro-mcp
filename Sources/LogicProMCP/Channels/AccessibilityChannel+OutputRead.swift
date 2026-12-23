@@ -2315,6 +2315,7 @@ extension AccessibilityChannel {
             if let mode = request.modeChange {
                 extras["before"] = mode.expected.rawValue; extras["mode"] = mode.desired.rawValue
                 extras["checked_destination"] = first?.json
+                extras["level_db"] = slotState?.levelDB
                 extras["level_raw"] = slotState?.levelRaw; extras["bypassed"] = slotState?.bypassed
                 extras["independent_pan"] = modeEvidence?.independentPan
                 extras["protected_nonrouting_titles"] = modeEvidence?.otherChecks

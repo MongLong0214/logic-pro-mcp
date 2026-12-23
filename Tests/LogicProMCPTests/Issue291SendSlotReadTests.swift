@@ -398,6 +398,8 @@ struct Issue291SendSlotReadTests {
         let slots = try #require(strips.first?["send_slots"] as? [[String: Any]])
         #expect(slots.map { $0["state"] as? String } == ["observed_empty", "occupied_unknown_destination"])
         #expect(slots.map { $0["ordinal"] as? Int } == [0, 1])
+        #expect(slots[0]["level_db"] == nil)
+        #expect(slots[1]["level_db"] as? String == "-12.0")
         #expect(slots[1]["level_raw"] as? Double == 0.25)
         #expect(slots[1]["level_description"] as? String == "-12.0 dB")
         // The plain simple strip has no send button at all: read, and none.
@@ -728,6 +730,7 @@ struct Issue291AssignedSendAsDumpedTests {
             #expect(slots[0]["destination_display"] == nil)
             #expect(slots[1]["state"] as? String == "occupied_unknown_destination")
             #expect(slots[1]["destination_display"] as? String == (korean ? "버스 256" : "B256"))
+            #expect(slots[1]["level_db"] as? String == "-∞")
             switch slots[1]["bypassed"] as? Bool {
             case .some(let bypassed): #expect(!bypassed)
             case .none: Issue.record("the archived assigned send's own unchecked checkbox must be published")

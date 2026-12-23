@@ -54,39 +54,33 @@ enum LogicProjectFileReader {
         let mtime: @Sendable (URL) -> Date?
         let sleep: @Sendable (UInt64) async -> Void
 
-        static let production: Runtime = .init(
-            currentDocumentPath: { await AppleScriptChannel.currentDocumentPath() },
-            now: Date.init,
-            readPlistData: { url in
-                guard let file = try? FileHandle(forReadingFrom: url) else { return nil }
-                defer { try? file.close() }
-                // Read one sentinel byte beyond the limit, never the whole oversized file.
-                guard let data = try? file.read(upToCount: maxPlistBytes + 1),
-                      data.count <= maxPlistBytes else { return nil }
-                return data
-            },
-            mtime: { url in
-                (try? FileManager.default.attributesOfItem(atPath: url.path)[.modificationDate]) as? Date
-            },
-            sleep: { nanos in try? await Task.sleep(nanoseconds: nanos) }
-        )
+        static let production = polling()
 
-        /// For the poller, which asks every few seconds for as long as Logic is open: the path is read
-        /// from Logic's windows in this process. Only when that gives no one answer is a script started
-        /// (#1903: every osascript run costs WindowServer a Mach port on some macOS versions).
+        /// Shared by idle ticks, subscription refreshes and requests. An ambiguous or unreadable
+        /// window means no metadata this time. Never start a process or reuse a previous path (#1903).
         static func polling(
-            front: @escaping @Sendable () -> String? = { AccessibilityChannel.frontProjectPath(runtime: .production) },
-            script: @escaping @Sendable () async -> String? = production.currentDocumentPath
+            front: @escaping @Sendable () -> String? = { AccessibilityChannel.frontProjectPath(runtime: .production) }
         ) -> Runtime {
             .init(
-                currentDocumentPath: { if let path = front() { return path }; return await script() },
-                now: production.now, readPlistData: production.readPlistData,
-                mtime: production.mtime, sleep: production.sleep
+                currentDocumentPath: { front() },
+                now: Date.init,
+                readPlistData: { url in
+                    guard let file = try? FileHandle(forReadingFrom: url) else { return nil }
+                    defer { try? file.close() }
+                    // Read one sentinel byte beyond the limit, never the whole oversized file.
+                    guard let data = try? file.read(upToCount: maxPlistBytes + 1),
+                          data.count <= maxPlistBytes else { return nil }
+                    return data
+                },
+                mtime: { url in
+                    (try? FileManager.default.attributesOfItem(atPath: url.path)[.modificationDate]) as? Date
+                },
+                sleep: { nanos in try? await Task.sleep(nanoseconds: nanos) }
             )
         }
 
         /// A deliberately inert dependency for headless cache tests.  The
-        /// poller opts into `.production` explicitly; ordinary injected poller
+        /// poller opts into `.polling()` explicitly; ordinary injected poller
         /// runtimes must not spawn an AppleScript read merely because a test
         /// refreshed its synthetic AX cache.
         static let unavailable: Runtime = .init(
@@ -98,7 +92,7 @@ enum LogicProjectFileReader {
         )
     }
 
-    /// Top-level entry: query the current Logic document path via AppleScript,
+    /// Top-level entry: query the current Logic document path from its window,
     /// validate the bundle, and read its `MetaData.plist`. Returns nil for
     /// every failure mode (no document, path validation fail, parse error,
     /// persistent mtime jitter).
