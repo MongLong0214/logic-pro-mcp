@@ -182,9 +182,7 @@ enum AXTrackBinding {
         }
 
         var projectPath: String? {
-            guard let url = URL(string: document), url.isFileURL,
-                  url.host == nil || url.host == "" || url.host == "localhost" else { return nil }
-            return url.standardizedFileURL.path
+            AXMixerStripBinding.projectPath(ofDocument: document)
         }
 
         private func sharesCarrier(with other: Binding) -> Bool {

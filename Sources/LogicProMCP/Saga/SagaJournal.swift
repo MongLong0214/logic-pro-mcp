@@ -171,6 +171,19 @@ actor SagaJournal {
     }
 
     private(set) var auxSession = UUID()
+    private var auxEpoch: UInt64 = 0
+
+    // Preserve journal tombstones. Rotate only the authority to approve or
+    // reverse an Aux operation, including a return to the same project file.
+    func auxSession(for epoch: UInt64) -> UUID? {
+        guard epoch >= auxEpoch else { return nil }
+        if epoch != auxEpoch {
+            auxEpoch = epoch
+            auxSession = UUID()
+            auxPreviews.removeAll()
+        }
+        return auxSession
+    }
 
     // Returning from All can retire the very mix_ element used for preview.
     // Bound these read-only witnesses independently of write claims and replay.
@@ -487,6 +500,7 @@ actor SagaJournal {
 
     func clear() {
         auxSession = UUID()
+        auxEpoch = 0
         auxPreviews.removeAll()
         generation &+= 1
         entries.removeAll(keepingCapacity: true)

@@ -173,6 +173,7 @@ actor StatePoller {
     // Note: Kept as "StatePoller" for backward compatibility with LogicProServer.
     private let axChannel: AccessibilityChannel
     private let cache: StateCache
+    private let targetRegistry: TargetRegistry?
     private let runtime: Runtime
     /// Publishes the sections a cycle wrote. The closure it is given answers whether to stop before
     /// the next resource read; it answers false outside a background cycle. Returns false when it
@@ -224,11 +225,13 @@ actor StatePoller {
         axChannel: AccessibilityChannel,
         cache: StateCache,
         runtime: Runtime = .production,
+        targetRegistry: TargetRegistry? = nil,
         postPoll: @escaping PostPoll = { _, _ in true }
     ) {
         self.axChannel = axChannel
         self.cache = cache
         self.runtime = runtime
+        self.targetRegistry = targetRegistry
         self.postPoll = postPoll
     }
 
@@ -610,6 +613,7 @@ actor StatePoller {
                 cycleInProgress = true
                 absenceCleared = true
                 await cache.updateDocumentState(false)
+                await targetRegistry?.observedClosure()
                 await cache.updateAXOccluded(false)
                 await cache.updateBlockingDialogButtons(nil)
                 // Keys a yielded cycle held name resources of the app that is gone; publishing
@@ -926,6 +930,7 @@ actor StatePoller {
             if await cache.applyObservedProjectChooser() {
                 cacheKeys.append(.document)
             }
+            await targetRegistry?.observedClosure()
             // Keep finishPoll: a document transition still needs its normal
             // publication path, whose resource reads are independent of the
             // project/track AX reads skipped by this poll cycle.
@@ -937,6 +942,11 @@ actor StatePoller {
             // focus). Only flip hasDocument=false after `failureThreshold`
             // consecutive misses so resource reads don't error during the
             // transient window.
+            // Hiding Logic does not close a document. Process exit and the chooser
+            // are handled separately, with positive evidence.
+            if await cache.hasObservedRail, runtime.logicProcessExists() {
+                return await finishPoll(cacheKeys, yieldingToTextEditing: yieldingToTextEditing)
+            }
             consecutiveWindowMisses += 1
             if consecutiveWindowMisses >= Self.failureThreshold {
                 await cache.updateDocumentState(false)
@@ -964,12 +974,23 @@ actor StatePoller {
         // #1079 review R3: set when the path query yields. The update returning false says only
         // that nothing was written, so the cycle reads this to end where the yield was decided
         // rather than asking the focus again, which may not read.
+        let registryVersion = await targetRegistry?.currentSnapshot
+        let projectVersion = await cache.currentVersion(for: .project)
+        var unownedProject: ProjectInfo?
         var yieldedAtPathQuery = false
         let projectReady = await poll(
             operation: "project.get_info", label: "ProjectInfo",
             section: .project,
             axChannel: axChannel, cache: cache, as: ProjectInfo.self
         ) { cache, info, observed in
+            // With a live registry, publish the project together with its own rail below.
+            // A separate file read can be unavailable or belong to a different window.
+            if targetRegistry != nil {
+                var display = info
+                display.filePath = nil
+                unownedProject = display
+                return false
+            }
             var identityBacked = info
             if (identityBacked.filePath ?? "").isEmpty {
                 // #1079 review R2: a yield here must not write the pathless info. The cache reads a
@@ -993,20 +1014,22 @@ actor StatePoller {
         let tracksVersion = await cache.currentVersion(for: .tracks)
         // #1079: the track walk reads AXHelp of every header's elements, and that read ends an
         // inline rename (measured 2026-10-02). The background cycle's walk asks before each header.
-        let trackRead: (states: [TrackState]?, yielded: Bool)
-        if yieldingToTextEditing {
-            let focus = runtime.keyboardFocus
-            trackRead = await axChannel.readTrackStates(stoppingWhen: {
-                Self.backgroundReadYields(to: focus())
-            })
-        } else {
-            // Explicit refreshes do not yield to text editing, but they are still poller cycles.
-            // Keep them on the same bounded population transport as the background loop; the
-            // ordinary foreground reader retains its depth-32 compatibility discovery.
-            trackRead = await axChannel.readTrackStates(stoppingWhen: { false })
-        }
+        let focusForTracks = runtime.keyboardFocus
+        let trackRead = await axChannel.readTrackStates(stoppingWhen: {
+            yieldingToTextEditing && Self.backgroundReadYields(to: focusForTracks())
+        })
         if trackRead.yielded || Self.helpReadsStopped { return yieldCycle(cacheKeys) }
-        if let tracks = trackRead.states {
+        var uncertain = false
+        if targetRegistry != nil, trackRead.document == nil {
+            uncertain = await cache.deferUnidentifiedRail(ifCurrent: tracksVersion, ambiguous: trackRead.ambiguous)
+            // An unsaved first project can still supply a display title.
+            if !uncertain, let unownedProject, await cache.updateProject(unownedProject, ifCurrent: projectVersion) {
+                cacheKeys.append(.project)
+            }
+        }
+        if uncertain {
+            tracksReady = PollOutcome(readable: trackRead.states != nil, applied: false)
+        } else if let tracks = trackRead.states {
             // The read succeeded, so tracks are readable regardless of what the write does. The
             // write outcome is a separate answer and has to come from the CAS, not be assumed:
             // this fast path bypasses `poll`, so it is the one place the old `_ =` discard could
@@ -1016,8 +1039,18 @@ actor StatePoller {
             // Comparing revisions out here needs a second actor call, and another writer to this
             // section can advance it in that window and be credited to this poll.
             // One cache turn for rows, document state and occlusion (#1565, review of #1672).
-            let applied = await cache.applyTrackObservation(tracks, ifCurrent: tracksVersion)
-            tracksReady = PollOutcome(readable: true, applied: applied)
+            if let targetRegistry, let registryVersion, let document = trackRead.document {
+                let commit = await cache.applyRail(tracks, document: document,
+                    tracksVersion: tracksVersion, projectVersion: projectVersion)
+                if commit.project { cacheKeys.append(.project) } else { uncertain = true }
+                if commit.tracks {
+                    await targetRegistry.acceptRail(document, ifCurrent: registryVersion)
+                }
+                tracksReady = PollOutcome(readable: true, applied: commit.tracks)
+            } else {
+                let applied = await cache.applyTrackObservation(tracks, ifCurrent: tracksVersion)
+                tracksReady = PollOutcome(readable: true, applied: applied)
+            }
         } else {
             tracksReady = await poll(
                 operation: "track.get_tracks", label: AXLocalePolicy.trackMenuBar.canonical,
@@ -1059,6 +1092,7 @@ actor StatePoller {
                 // treat freshness as a contract still see staleness.
                 return await finishPoll(cacheKeys, yieldingToTextEditing: yieldingToTextEditing)
             }
+            if uncertain { return await finishPoll(cacheKeys, yieldingToTextEditing: yieldingToTextEditing) }
             consecutivePollMisses += 1
             if consecutivePollMisses >= Self.failureThreshold {
                 await cache.updateDocumentState(false)
@@ -1074,7 +1108,7 @@ actor StatePoller {
         // it can never pair new rows with the previous cycle's `ax_occluded`.
         if tracksReady.applied { resolveTracksWaiters() }
 
-        guard hasDocument else {
+        guard hasDocument, !uncertain else {
             return await finishPoll(cacheKeys, yieldingToTextEditing: yieldingToTextEditing)
         }
 
@@ -1091,9 +1125,11 @@ actor StatePoller {
         if backgroundCycleYields(yieldingToTextEditing) { return yieldCycle(cacheKeys) }
         let mixerVersion = await cache.currentVersion(for: .mixer)
         let focus = runtime.keyboardFocus
-        let mixerRead = await axChannel.readMixerStates(stoppingWhen: {
-            yieldingToTextEditing && Self.backgroundReadYields(to: focus())
-        })
+        let mixerRead = await AccessibilityChannel.$pollMixerOwner.withValue(trackRead.document) {
+            await axChannel.readMixerStates(stoppingWhen: {
+                yieldingToTextEditing && Self.backgroundReadYields(to: focus())
+            })
+        }
         if mixerRead.yielded || Self.helpReadsStopped { return yieldCycle(cacheKeys) }
         let mixerReady: PollOutcome
         if mixerRead.provided {

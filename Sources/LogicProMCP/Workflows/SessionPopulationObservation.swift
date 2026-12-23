@@ -505,6 +505,9 @@ enum SessionPopulationObservation {
         accepted: AcceptedPopulation? = nil,
         stoppingWhen stop: @Sendable () -> Bool = { false }
     ) async -> Capture {
+        // Fence cache-only issuance before sampling rows. A switch between the
+        // two reads must not let old rows acquire the replacement window's epoch.
+        let initialSnapshot = await targetRegistry?.currentSnapshot
         let beganAt = accepted?.population.beganAt ?? now()
         let before: StateCache.CaptureBoundary
         let observed: Reading
@@ -518,22 +521,21 @@ enum SessionPopulationObservation {
         let snapshot = observed.state
 
         let targetSnapshot: TargetRegistrySnapshot?
-        if !stop(), FeatureFlags.adr002TargetRef, let targetRegistry {
-            let current = await targetRegistry.currentSnapshot
+        if !stop(), FeatureFlags.adr002TargetRef, let targetRegistry, let initialSnapshot, initialSnapshot.allowsReferences {
             if accepted != nil, accepted?.population.stable == true {
                 targetSnapshot = await targetRegistry.snapshotForObservedProject(
-                    snapshot.project, ifCurrent: current, stoppingWhen: stop
+                    snapshot.project, ifCurrent: initialSnapshot, stoppingWhen: stop
                 )
             } else {
-                targetSnapshot = current
+                targetSnapshot = initialSnapshot
             }
         } else {
             targetSnapshot = nil
         }
 
         // The registry accepted the reference because it names the registry's current project,
-        // but an external switch moves the cache without touching the registry until some reader
-        // binds the new project. Compare before issuing, so a mismatch neither reports nor binds
+        // but the cache and registry are separate actors. Compare before issuing,
+        // so a mismatch neither reports nor binds
         // the project the caller did not name.
         var requestedProjectMatches: Bool?
         if let requestedProjectRef {

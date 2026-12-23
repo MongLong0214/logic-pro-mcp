@@ -188,6 +188,30 @@ enum AXLogicProElements {
             ?? candidates.first
     }
 
+    /// #1997 only. AXWindows order alone cannot prove a project change.
+    /// An editor or a failed read leaves the last observation intact.
+    enum PollWindow { case found(AXUIElement), ambiguous, unavailable }
+
+    static func pollWindow(runtime: Runtime) -> PollWindow {
+        guard let app = appRoot(runtime: runtime),
+              case .success(.elements(let windows)) = AXHelpers.getAXUIElementArrayRead(
+                app, kAXWindowsAttribute as String, runtime: runtime.ax),
+              !windows.isEmpty else { return .unavailable }
+        let candidates = windows.filter { !isDialogWindow($0, runtime: runtime.ax) }
+        let titled = candidates.filter { hasLocalizedArrangeWindowTitle($0, runtime: runtime.ax) }
+        let arrange = titled.isEmpty ? candidates : titled
+        guard !arrange.isEmpty else { return .unavailable }
+        if arrange.count == 1 { return .found(arrange[0]) }
+        guard case .success(let observed) = AXHelpers.getAttributeResult(
+            app, kAXMainWindowAttribute as String, runtime: runtime.ax
+        ) as Result<AXUIElement?, AXHelpers.AXStatusError> else { return .unavailable }
+        guard let main = observed else { return .ambiguous }
+        let matches = arrange.filter { CFEqual($0, main) }
+        if matches.count == 1 { return .found(main) }
+        if windows.contains(where: { CFEqual($0, main) }) && matches.isEmpty { return .unavailable }
+        return .ambiguous
+    }
+
     /// Resolve the non-dialog arrange candidate once for a verification poll.
     /// The caller carries the returned element to every dependent observation;
     /// it must not re-run `mainWindow()` for a count, sheet scan, or presence

@@ -10,6 +10,19 @@ import Foundation
 extension AccessibilityChannel {
     // MARK: - Tracks
 
+    struct RailDocument: @unchecked Sendable {
+        let window: AXUIElement
+        let path: String?
+        let rawDocument: String?
+        let name: String
+        func owns(_ candidate: AXUIElement) -> Bool { CFEqual(window, candidate) }
+        func sameWindow(as other: RailDocument) -> Bool { owns(other.window) }
+    }
+
+    // The typed poll can observe an empty rail too. Keep this evidence out of
+    // Codable rows and out of independent project/file metadata reads.
+    typealias RailRead = (states: [TrackState]?, yielded: Bool, document: RailDocument?, ambiguous: Bool)
+
     static func defaultGetTracks(runtime: AXLogicProElements.Runtime = .production) -> ChannelResult {
         guard let states = defaultGetTrackStates(runtime: runtime) else {
             return .error("Track population unavailable: the Arrange track rail could not be read.")
@@ -28,35 +41,53 @@ extension AccessibilityChannel {
     static func defaultGetTrackStates(
         runtime: AXLogicProElements.Runtime = .production,
         preferringShallowExactRail: Bool = false,
+        observingDocument: Bool = false,
         stoppingWhen stop: () -> Bool
-    ) -> (states: [TrackState]?, yielded: Bool) {
+    ) -> RailRead {
         // Keep acquisition failure distinct from a successfully observed empty rail.
         // The shared reader tolerates unrelated loading subtrees, but rejects an
         // unreadable rail or row role rather than shifting the remaining row indices.
-        guard case .found(let window) = AXLogicProElements.arrangeWindowRead(runtime: runtime)
-        else { return (nil, false) }
+        let window: AXUIElement
+        let openingDocument: String?
+        if observingDocument {
+            switch AXLogicProElements.pollWindow(runtime: runtime) {
+            case .found(let front): window = front
+            case .ambiguous: return (nil, false, nil, true)
+            case .unavailable: return (nil, false, nil, false)
+            }
+            guard case .success(let value) = AXLogicProElements.projectPickerDocumentRead(window, runtime: runtime)
+            else { return (nil, false, nil, false) }
+            openingDocument = value
+        } else {
+            guard case .found(let front) = AXLogicProElements.arrangeWindowRead(runtime: runtime)
+            else { return (nil, false, nil, false) }
+            window = front
+            openingDocument = nil
+        }
         let headerRead = preferringShallowExactRail
             ? AXLogicProElements.shallowExactTrackHeadersRead(in: window, runtime: runtime)
                 ?? AXLogicProElements.allTrackHeadersRead(in: window, runtime: runtime)
             : AXLogicProElements.allTrackHeadersRead(in: window, runtime: runtime)
-        guard case .read(let headers) = headerRead else { return (nil, false) }
-        return readTrackStates(from: headers, in: window, runtime: runtime, stoppingWhen: stop)
+        guard case .read(let headers) = headerRead else { return (nil, false, nil, false) }
+        return readTrackStates(from: headers, in: window, runtime: runtime,
+                               observingDocument: observingDocument, openingDocument: openingDocument, stoppingWhen: stop)
     }
 
     /// Read the retained rail, rather than rediscovering a possibly different window.
     static func readTrackStates(
         from headers: [AXUIElement], in window: AXUIElement? = nil,
         runtime: AXLogicProElements.Runtime, exposure: AXTrackBinding.Exposure? = nil,
-        readingTypeHelp: Bool = true, stoppingWhen stop: () -> Bool
-    ) -> (states: [TrackState]?, yielded: Bool) {
+        readingTypeHelp: Bool = true, observingDocument: Bool = false, openingDocument: String? = nil, stoppingWhen stop: () -> Bool
+    ) -> RailRead {
         let document: String?
-        if let window, case .success(let observed?) = AXLogicProElements.projectPickerDocumentRead(window, runtime: runtime) {
+        if observingDocument { document = openingDocument }
+        else if let window, case .success(let observed?) = AXLogicProElements.projectPickerDocumentRead(window, runtime: runtime) {
             document = observed
         } else { document = nil }
         var states: [TrackState] = []
         states.reserveCapacity(headers.count)
         for (index, header) in headers.enumerated() {
-            if stop() { return (nil, true) }
+            if stop() { return (nil, true, nil, false) }
             func extract() -> TrackState? {
                 AXValueExtractors.extractTrackState(
                     from: header, index: index, runtime: runtime.ax,
@@ -70,7 +101,7 @@ extension AccessibilityChannel {
             // extraction. Keep non-Help scalar evidence and the ordinary reader.
             let extracted = readingTypeHelp ? extract() : AXHelpers.HelpReadGuard.$current.withValue(
                 AXHelpers.HelpReadGuard(allowHelpReads: false, stop: { false }), operation: extract)
-            guard var state = extracted else { return (nil, true) }
+            guard var state = extracted else { return (nil, true, nil, false) }
             if !readingTypeHelp, let window {
                 state.hideButtonReadback = readTrackHideButton(header, in: window, runtime: runtime, exposure: exposure)
             }
@@ -93,7 +124,26 @@ extension AccessibilityChannel {
             }
             states.append(state)
         }
-        return (states, false)
+        guard observingDocument, let window,
+              case .found(let front) = AXLogicProElements.pollWindow(runtime: runtime),
+              CFEqual(front, window),
+              case .success(let end) = AXLogicProElements.projectPickerDocumentRead(window, runtime: runtime)
+        else { return (states, false, nil, false) }
+        guard end == document else { return (nil, false, nil, true) }
+        let title: String = AXHelpers.getAttribute(window, kAXTitleAttribute, runtime: runtime.ax) ?? ""
+        let name = projectName(fromWindowTitle: title).trimmingCharacters(in: .whitespacesAndNewlines)
+        var path: String? = nil
+        if let document {
+            guard let local = AXMixerStripBinding.projectPath(ofDocument: document),
+                  (local as NSString).pathExtension.lowercased() == "logicx"
+            else { return (nil, false, nil, true) }
+            if !ProjectCommandEnvironment().isProvisional(local, runtime.logicProPID()) { path = local }
+        } else if !isCreatedProjectWindowTitle(title) {
+            return (states, false, nil, false)
+        }
+        let label = name.isEmpty ? path.map { URL(fileURLWithPath: $0).deletingPathExtension().lastPathComponent } : name
+        guard let label else { return (states, false, nil, false) }
+        return (states, false, RailDocument(window: window, path: path, rawDocument: document, name: label), false)
     }
 
     /// Read the one direct physical Hide checkbox, never an aggregate/name/ordinal join.

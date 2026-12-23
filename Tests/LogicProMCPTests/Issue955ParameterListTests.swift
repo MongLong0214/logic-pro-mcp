@@ -250,6 +250,27 @@ struct Issue955ParameterListTests {
         #expect(await fake.writes.isEmpty)
     }
 
+    @Test func earlierListCannotReplayOrUndoOnAnIdenticalInsert() async throws {
+        let fake = PluginPagesSurface(insert: "Phat FX", parameters: unknownPlugin)
+        let channel = listChannel(fake)
+        var params = request("Phat FX", key: "switch", changes: two)
+        params["project_epoch"] = "0"
+        let made = body(await channel.execute(operation: "plugin.apply_parameters_verified", params: params))
+        #expect(made["state"] as? String == "A")
+        await fake.forgetWrites()
+        for (epoch, path) in [("1", "/Other/Same.logicx"), ("2", listProject)] {
+            params["project_epoch"] = epoch
+            params["project_expected_path"] = path
+            let apply = body(await channel.execute(operation: "plugin.apply_parameters_verified", params: params))
+            #expect(apply["idempotency_conflict"] as? Bool == true)
+            #expect(apply["write_attempted"] as? Bool == false)
+            let undo = body(await channel.execute(operation: "plugin.undo_parameters_verified", params: params))
+            #expect(undo["error"] as? String == "stale_target_reference")
+            #expect(undo["write_attempted"] as? Bool == false)
+            #expect(await fake.writes.isEmpty)
+        }
+    }
+
     @Test("one key writes once: a repeat gives the first answer, another list under it is refused")
     func idempotency() async throws {
         let fake = PluginPagesSurface(insert: "Phat FX", parameters: unknownPlugin)

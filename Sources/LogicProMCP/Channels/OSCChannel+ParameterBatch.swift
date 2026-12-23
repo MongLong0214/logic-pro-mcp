@@ -573,7 +573,7 @@ extension OSCChannel {
     }
 
     private static func appliedTarget(_ params: [String: String]) -> [String] {
-        [params["project_expected_path"] ?? "", params["expected_track_name"] ?? params["track"] ?? "", params["insert"] ?? "", params["plugin"] ?? ""]
+        [params["project_epoch"] ?? "", params["project_expected_path"] ?? "", params["expected_track_name"] ?? params["track"] ?? "", params["insert"] ?? "", params["plugin"] ?? ""]
     }
 
     // MARK: - Put back
