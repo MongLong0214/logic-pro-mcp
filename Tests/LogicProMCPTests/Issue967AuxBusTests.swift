@@ -17,7 +17,8 @@ private final class FakeMixer: @unchecked Sendable {
     let b = FakeAXRuntimeBuilder()
     let app: AXUIElement, window: AXUIElement, area: AXUIElement, editButton: AXUIElement, toolbar: AXUIElement
     let play: AXUIElement
-    var strips: [Strip] { didSet { draw() } }
+    var strips: [Strip] { didSet { if !quiet { draw() } } }
+    private var quiet = false
     var mode = "모두" { didSet { drawView() } }
     var offFilters: Set<String> = [] { didSet { drawView() } }
     /// Beside an open Browser Logic puts the view and the types into one nameless menu button.
@@ -319,10 +320,9 @@ private final class FakeMixer: @unchecked Sendable {
     }
     /// A knob moves without a redraw.
     private func quietly(_ change: () -> Void) {
-        let children = b.makeAXRuntime().children(area)
+        quiet = true
         change()
-        b.setChildren(area, children)
-        elements = children
+        quiet = false
     }
 }
 
