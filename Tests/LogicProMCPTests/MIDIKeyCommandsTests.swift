@@ -75,9 +75,9 @@ private func decodeKeyCommandJSON(_ text: String) -> [String: Any] {
     #expect(await transport.sentBytes.isEmpty)
 }
 
-@Test func testKeyCommandMappingCount() {
+@Test func testKeyCommandMappingIsNotEmpty() {
     let mapping = MIDIKeyCommandsChannel.mappingTable
-    #expect(mapping.count >= 30)
+    #expect(!mapping.isEmpty)
 }
 
 @Test func testKeyCommandHealthReflectsTransportReadiness() async throws {

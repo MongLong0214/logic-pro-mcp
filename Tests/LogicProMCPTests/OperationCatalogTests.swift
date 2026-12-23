@@ -132,7 +132,7 @@ struct OperationCatalogTests {
         .pluginsUndoParametersVerified: ["idempotency_key", "insert"],
         .mixerSetSendLevelVerified: ["ordinal", "level_db", "expected_current"],
         .mixerSetSendModeVerified: ["ordinal", "mode", "expected_current"],
-        .mixerEnsureAuxBusVerified: ["via", "bus", "name", "level_db", "output"],
+        .mixerEnsureAuxBusVerified: ["via", "bus", "name", "level_db", "output", "allow_create_aux", "confirmed", "confirmed_plan_hash", "idempotency_key"],
         .mixerRemoveAuxBusVerified: ["receipt", "confirmed"],
         .mixerGetSideChainVerified: ["slot", "plugin_name"],
         .mixerSetSideChainVerified: ["slot", "plugin_name", "source", "expected_current"],

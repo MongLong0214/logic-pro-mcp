@@ -150,10 +150,12 @@ struct Issue1917SaveAsPanelCleanupTests {
                 }
                 panelKids.append(split)
             }
+            // By identity: an element's ID is its address, which has no order.
+            let fileIDs = Set((0..<filesInView).map { b.elementID(b.element(50_000 + $0)) })
             return b.makeLogicRuntime(
                 appElement: app,
                 attributeValueHandler: { [self] element, _ in
-                    if b.elementID(element) >= b.elementID(b.element(50_000)) { lock.withLock { fileReads += 1 } }
+                    if fileIDs.contains(b.elementID(element)) { lock.withLock { fileReads += 1 } }
                     if axDelayMicros > 0 { advance(UInt64(axDelayMicros) * 1_000) }
                     return nil
                 },
