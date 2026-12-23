@@ -214,7 +214,7 @@ struct OperationCatalogTests {
             "insert", "mode", "plugin", "plugin_id", "plugin_name", "project_expected_path", "slot",
         ],
         .editQuantize: ["grid", "value"],
-        .editRenameRegion: ["current_name", "name", "start_bar", "track"],
+        .editRenameRegion: ["current_name", "name", "replace_existing", "start_bar", "track"],
         .editCreateRegion: ["name", "start_bar", "track", "track_name"],
         .editWriteChord: ["bar", "bass", "beat", "extensions", "quality", "replace_existing", "root"],
         .editDuplicate: ["scope"],
