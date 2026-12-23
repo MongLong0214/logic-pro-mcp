@@ -156,6 +156,7 @@ extension AccessibilityChannel {
         if let hidden = selectionAnswer?["mixer_shown_and_hidden_again"] { extras["mixer_shown_and_hidden_again"] = hidden }
         guard channelResultIsVerified(selection) else {
             extras["selection_error"] = selectionAnswer?["error"] ?? selectionAnswer?["reason"] ?? NSNull()
+            if let detail = selectionAnswer?["mixer_show_error"] ?? selectionAnswer?["mixer_refusal"] { extras["selection_detail"] = detail }
             return refused(.axWriteFailed, "Track \(track) could not be selected.")
         }
         // Logic may show the bar and the beat only, and "5.1" is also what it shows for 5.1.3.1.

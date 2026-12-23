@@ -192,6 +192,36 @@ final class Logic13SelectFixture: @unchecked Sendable {
             rungMemory: rungMemory)
     }
 
+    private var mixerButton: AXUIElement?
+    private var mixerPane: [AXUIElement] = []
+    var mixerIsShown: Bool { b.makeAXRuntime().children(window).contains { child in mixerPane.contains { CFEqual($0, child) } } }
+
+    /// Hides the Mixer behind the control bar's button, with a region in focus as after a click on one.
+    func hideMixerWithRegionInFocus() {
+        let bar = b.element(1_600_060), button = b.element(1_600_061), region = b.element(1_600_062)
+        let play = b.element(1_600_063)
+        b.setAttribute(bar, kAXRoleAttribute as String, kAXGroupRole as String)
+        b.setAttribute(bar, kAXDescriptionAttribute as String, "Control Bar")
+        for (box, name) in [(button, "Mixer"), (play, "Play")] {
+            b.setAttribute(box, kAXRoleAttribute as String, kAXCheckBoxRole as String)
+            b.setAttribute(box, kAXDescriptionAttribute as String, name)
+            b.setAttribute(box, kAXValueAttribute as String, NSNumber(value: 0))
+        }
+        b.setChildren(bar, [play, button])
+        b.setAttribute(region, kAXRoleAttribute as String, kAXLayoutItemRole as String)
+        b.setAttribute(app, kAXFocusedUIElementAttribute as String, region)
+        mixerButton = button
+        mixerPane = [b.element(1_600_005)]
+        b.setChildren(window, [rail, bar])
+    }
+
+    private func pressMixerButton() {
+        let shows = !mixerIsShown
+        b.setAttribute(mixerButton!, kAXValueAttribute as String, NSNumber(value: shows ? 1 : 0))
+        b.setChildren(window, [rail, b.element(1_600_060)] + (shows ? mixerPane : []))
+        events.append(shows ? "mixer_shown" : "mixer_hidden")
+    }
+
     func setDocument(_ document: String) { b.setAttribute(window, kAXDocumentAttribute as String, document) }
 
     /// Show the Mixer in All view: the Mixer route refuses it.
@@ -256,7 +286,8 @@ final class Logic13SelectFixture: @unchecked Sendable {
                 events.append("other_write:\(attribute)")
                 return false
             },
-            performActionHandler: { [self] _, action in
+            performActionHandler: { [self] element, action in
+                if let mixerButton, CFEqual(element, mixerButton) { pressMixerButton(); return true }
                 events.append("action:\(action)")
                 return false
             }
@@ -325,6 +356,17 @@ struct Issue1600TrackSelectLogic13Tests {
         #expect(f.events == ["rail_write", "mixer_write:3"])
         // Logic already owns the keyboard: nothing to activate.
         #expect(f.activations == 0)
+    }
+
+    /// The View menu's way refuses while a region has the focus, which is where a click on one leaves it.
+    @Test func aHiddenMixerIsShownForTheSelectionWhileARegionHasTheFocus() async throws {
+        let f = Logic13SelectFixture(headers: names, strips: inOrder(names) + [.init("Stereo Out", nil)], selected: 3)
+        f.hideMixerWithRegionInFocus()
+        let body = try #require(decodedJSONObject(await f.publicSelect(2).message))
+        #expect(body["state"] as? String == "A", "\(body)")
+        #expect(try #require(body["mixer_shown_and_hidden_again"] as? Bool))
+        #expect(!f.mixerIsShown)
+        #expect(f.events.filter { $0.hasPrefix("mixer_") } == ["mixer_shown", "mixer_write:2", "mixer_hidden"])
     }
 
     @Test func defaultSelectTrackActivatesALogicThatIsNotFrontmost() async {

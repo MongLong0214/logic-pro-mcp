@@ -2328,6 +2328,25 @@ extension AccessibilityChannel {
         return .error("No track is currently selected")
     }
 
+    /// Brings the Mixer to `visible` with the control bar's Mixer button, which works from any focus and opens no
+    /// menu (LB-137). Nil when the bar has no such button or it does not read; nothing was pressed then.
+    private static func pressMixerButton(to visible: Bool, runtime: AXLogicProElements.Runtime) -> Press.Outcome? {
+        guard case .found(let controlBar) = AXLogicProElements.controlBarResolution(runtime: runtime) else { return nil }
+        let labels = AXLocalePolicy.controlBarMixerToggle
+        let found = AXLogicProElements.controlBarCheckboxes(in: controlBar, runtime: runtime)
+            .filter { AXLocalePolicy.elementMatches($0, labels, mode: .exactStrict, runtime: runtime.ax) }
+        guard found.count == 1 else { return nil }
+        return Press.reach(found[0], to: visible, within: 1_500_000, runtime: runtime.ax) {
+            AXLogicProElements.readControlBarCheckboxValue(among: found, matching: labels, runtime: runtime)
+        }
+    }
+
+    private static func mixerIsReadable(runtime: AXLogicProElements.Runtime) -> Bool {
+        guard case .found(let window) = AXLogicProElements.arrangeWindowRead(runtime: runtime),
+              case .found(let mixer) = AXMixerStripBinding.currentMixerLookup(in: window, runtime: runtime) else { return false }
+        return AXLogicProElements.mixerChannelStripsIfCompletelyRead(in: mixer, runtime: runtime.ax) != nil
+    }
+
     static func defaultSelectTrack(
         params: [String: String],
         runtime: AXLogicProElements.Runtime = .production,
@@ -2385,11 +2404,22 @@ extension AccessibilityChannel {
         var outcome = select()
         // Logic 13 moves the selection only through the Mixer. A hidden one is shown for the write and hidden again.
         var mixerHidden: Bool?
-        if outcome == .mixerRefused("mixer_unavailable"),
-           let shown = decodedJSONObject(await defaultSetMixerVisibility(params: ["visible": "true"], runtime: runtime).message),
-           shown["before_visible"] as? Bool == false, shown["after_visible"] as? Bool == true {
-            outcome = select()
-            mixerHidden = channelResultIsVerified(await defaultSetMixerVisibility(params: ["visible": "false"], runtime: runtime))
+        var mixerShowError: Any?
+        if outcome == .mixerRefused("mixer_unavailable") {
+            if let shown = pressMixerButton(to: true, runtime: runtime) {
+                if shown.pressed {
+                    if shown.reached, await waitForEffect(2, { mixerIsReadable(runtime: runtime) }) { outcome = select() }
+                    mixerHidden = pressMixerButton(to: false, runtime: runtime)?.reached ?? false
+                }
+            } else {
+                // A control bar without the button. The View menu needs a focus it can give back, so it refuses
+                // while a region has the focus.
+                let shown = decodedJSONObject(await defaultSetMixerVisibility(params: ["visible": "true"], runtime: runtime).message)
+                if shown?["before_visible"] as? Bool == false, shown?["after_visible"] as? Bool == true {
+                    outcome = select()
+                    mixerHidden = channelResultIsVerified(await defaultSetMixerVisibility(params: ["visible": "false"], runtime: runtime))
+                } else { mixerShowError = shown?["navigation_reason"] }
+            }
         }
         if outcome == .mixerUnsettled {
             // A Mixer strip was written and the requested header did not settle as the only
@@ -2448,6 +2478,7 @@ extension AccessibilityChannel {
             base["mixer_refusal"] = reason
         }
         if let mixerHidden { base["mixer_shown_and_hidden_again"] = mixerHidden }
+        if let mixerShowError { base["mixer_show_error"] = mixerShowError }
         switch verification {
         case .verified:
             return .success(HonestContract.encodeStateA(extras: base.merging([
