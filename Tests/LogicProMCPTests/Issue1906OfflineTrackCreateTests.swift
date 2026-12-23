@@ -487,7 +487,8 @@ struct Issue1906OfflineTrackCreateTests {
             var ours = original
             try ours.moveTrack(try #require(second.label), before: try #require(first.label))
 
-            let dir = try Issue1906OfflineEditorTests.tempDir()
+            let (dir, scratch) = try Issue1906OfflineEditorTests.tempDir()
+            defer { scratch.remove() }
             let input = dir.appendingPathComponent("in"), output = dir.appendingPathComponent("out")
             try Data(original.bytes).write(to: input)
             let script = """
@@ -509,7 +510,8 @@ struct Issue1906OfflineTrackCreateTests {
 
     /// Runs `script` under the oracle Python with `args`; the written project's bytes.
     static func logicxkit(_ script: String, _ input: [UInt8], _ args: [String]) throws -> [UInt8] {
-        let dir = try Issue1906OfflineEditorTests.tempDir()
+        let (dir, scratch) = try Issue1906OfflineEditorTests.tempDir()
+        defer { scratch.remove() }
         let inURL = dir.appendingPathComponent("in"), outURL = dir.appendingPathComponent("out")
         try Data(input).write(to: inURL)
         let p = Process()

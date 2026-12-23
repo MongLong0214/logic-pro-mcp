@@ -181,7 +181,8 @@ struct Issue1906OfflineSendsTests {
                 try removed.removeSend(sending.label, slot: s + 1)
             }
 
-            let dir = try Base.tempDir()
+            let (dir, scratch) = try Base.tempDir()
+            defer { scratch.remove() }
             let input = dir.appendingPathComponent("in")
             let addOut = dir.appendingPathComponent("add"), removeOut = dir.appendingPathComponent("remove")
             try Data(original.bytes).write(to: input)

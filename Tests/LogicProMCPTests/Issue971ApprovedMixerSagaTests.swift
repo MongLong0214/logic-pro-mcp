@@ -103,6 +103,7 @@ struct Issue971ApprovedMixerSagaTests {
         let router = ChannelRouter()
         let journal: SagaJournal
         let gate = LogicMutationGate()
+        private var scratch: TestScratch?
         let bundle: URL
         let play: AXUIElement
         let record: AXUIElement
@@ -113,9 +114,9 @@ struct Issue971ApprovedMixerSagaTests {
             self.cache = cache; self.journal = journal
             view = .init(showing: showing)
             view.builder.setAttributeSettable(view.rail, kAXFocusedAttribute as String, true)
-            bundle = FileManager.default.temporaryDirectory
-                .appendingPathComponent("ApprovedMixer-\(UUID().uuidString).logicx", isDirectory: true)
-            try FileManager.default.createDirectory(at: bundle, withIntermediateDirectories: false)
+            let folder = try TestScratch.directory("ApprovedMixer-", suffix: ".logicx")
+            scratch = folder
+            bundle = folder.url
             view.builder.setAttribute(view.window, kAXDocumentAttribute as String, bundle.absoluteString)
             let transport = view.builder.element(971_001)
             play = view.builder.element(971_002)
@@ -146,7 +147,13 @@ struct Issue971ApprovedMixerSagaTests {
                 liveTrackNames: { [:] }, projectFileReader: projectFileReader, verifiedGate: VerifiedOpGate())
         }
 
-        deinit { try? FileManager.default.removeItem(at: bundle) }
+        // Test callbacks can retain the fixture after the test has finished.
+        func removeBundle() {
+            scratch?.remove()
+            scratch = nil
+        }
+
+        deinit { removeBundle() }
 
         func call(_ command: String, params: [String: Value], lifecycleDeadline: ContinuousClock.Instant? = nil,
                   afterHandler: (@Sendable () async -> Void)? = nil) async throws -> [String: Any] {
@@ -259,6 +266,7 @@ struct Issue971ApprovedMixerSagaTests {
                 var freshFocusReads: [Int] = []
                 for leafCount in [0, 64] {
                     let f = try Fixture(showing: true)
+                    defer { f.removeBundle() }
                     for index in 0..<leafCount {
                         let leaf = f.view.builder.element(971_800 + index)
                         f.view.builder.setRole(leaf, kAXButtonRole as String)
@@ -300,6 +308,7 @@ struct Issue971ApprovedMixerSagaTests {
         try await FeatureFlags.withAdr002TargetRefForTests(true) {
             try await FeatureFlags.withAdr004MutationSagaForTests(true) {
                 let f = try Fixture(showing: false)
+                defer { f.removeBundle() }
                 let names = ["Bass", "  e\u{301}, \"Lead\"  "]
                 let headers = names.enumerated().map { index, name in
                     let header = f.view.builder.element(971_800 + index)
@@ -390,6 +399,7 @@ struct Issue971ApprovedMixerSagaTests {
         try await FeatureFlags.withAdr002TargetRefForTests(true) {
             try await FeatureFlags.withAdr004MutationSagaForTests(true) {
                 let f = try Fixture(showing: false)
+                defer { f.removeBundle() }
                 // These actors own independent counters. A normal lifecycle can
                 // advance one without advancing the other; equality is not identity.
                 if cacheAhead { await f.cache.clearProjectState() }
@@ -427,6 +437,7 @@ struct Issue971ApprovedMixerSagaTests {
         try await FeatureFlags.withAdr002TargetRefForTests(true) {
             try await FeatureFlags.withAdr004MutationSagaForTests(true) {
                 let f = try Fixture(showing: initial)
+                defer { f.removeBundle() }
                 await f.router.register(f.view.channel())
                 let plan = try await f.plan(desired: !initial)
                 let executable = try #require(plan["executable"] as? Bool)
@@ -464,6 +475,7 @@ struct Issue971ApprovedMixerSagaTests {
         try await FeatureFlags.withAdr002TargetRefForTests(true) {
             try await FeatureFlags.withAdr004MutationSagaForTests(true) {
                 let f = try Fixture(showing: false)
+                defer { f.removeBundle() }
                 await f.router.register(f.view.channel())
                 _ = f.installNameHeaders(["Bass", "e\u{301}"])
                 let plan = try await f.namesPlan(["Bass", "e\u{301}"], policyExtras: includeView
@@ -501,6 +513,7 @@ struct Issue971ApprovedMixerSagaTests {
         try await FeatureFlags.withAdr002TargetRefForTests(true) {
             try await FeatureFlags.withAdr004MutationSagaForTests(true) {
                 let f = try Fixture(showing: false)
+                defer { f.removeBundle() }
                 await f.router.register(f.view.channel())
                 let plan = try await f.plan(desired: true)
                 let executable = try #require(plan["executable"] as? Bool)
@@ -538,6 +551,7 @@ struct Issue971ApprovedMixerSagaTests {
         try await FeatureFlags.withAdr002TargetRefForTests(true) {
             try await FeatureFlags.withAdr004MutationSagaForTests(true) {
                 let f = try Fixture(showing: false)
+                defer { f.removeBundle() }
                 await f.cache.clearProjectState()
                 _ = f.installNameHeaders(["Bass"])
                 let channel = AfterVerifiedSetterChannel(base: f.view.channel(), journal: f.journal,
@@ -578,6 +592,7 @@ struct Issue971ApprovedMixerSagaTests {
         try await FeatureFlags.withAdr002TargetRefForTests(true) {
             try await FeatureFlags.withAdr004MutationSagaForTests(true) {
                 let f = try Fixture(showing: false)
+                defer { f.removeBundle() }
                 f.installNameHeaders(["Bass", "e\u{301}"])
                 let plan = try await f.namesPlan(["Bass", "e\u{301}"])
                 let body = try await f.call("apply_session_repair", params: f.applyParameters(plan, key: "oracle-matching-names"))
@@ -620,6 +635,7 @@ struct Issue971ApprovedMixerSagaTests {
         try await FeatureFlags.withAdr002TargetRefForTests(true) {
             try await FeatureFlags.withAdr004MutationSagaForTests(true) {
                 let f = try Fixture(showing: false)
+                defer { f.removeBundle() }
                 _ = f.installNameHeaders(["Bass"])
                 let report = try await f.call("inspect_session", params: ["domains": .array([.string("tracks")])])
                 let snapshot = try #require(report["snapshot_id"] as? String)
@@ -680,6 +696,7 @@ struct Issue971ApprovedMixerSagaTests {
         try await FeatureFlags.withAdr002TargetRefForTests(true) {
             try await FeatureFlags.withAdr004MutationSagaForTests(true) {
                 let f = try Fixture(showing: false)
+                defer { f.removeBundle() }
                 f.installNameHeaders(["Bass", "Piano"])
                 let plan = try await f.namesPlan(["Bass", "Piano"])
                 let body = try await f.call("apply_session_repair", params: f.applyParameters(plan, key: "oracle-every-matching-name"))
@@ -714,6 +731,7 @@ struct Issue971ApprovedMixerSagaTests {
                 var names = ["Bass", "Piano"]
                 names[row] = original
                 let f = try Fixture(showing: false)
+                defer { f.removeBundle() }
                 f.installNameHeaders(names)
                 let plan = try await f.namesPlan(names)
                 let body = try await f.call("apply_session_repair", params: f.applyParameters(plan, key: "oracle-name-bytes"))
@@ -757,6 +775,7 @@ struct Issue971ApprovedMixerSagaTests {
         try await FeatureFlags.withAdr002TargetRefForTests(true) {
             try await FeatureFlags.withAdr004MutationSagaForTests(false) {
                 let f = try Fixture(showing: false)
+                defer { f.removeBundle() }
                 f.installNameHeaders(["Bass", "Piano"])
                 let plan = try await f.namesPlan(["Bass", "Piano"])
                 let executable = try #require(plan["executable"] as? Bool)
@@ -778,6 +797,7 @@ struct Issue971ApprovedMixerSagaTests {
         try await FeatureFlags.withAdr002TargetRefForTests(true) {
             try await FeatureFlags.withAdr004MutationSagaForTests(true) {
                 let f = try Fixture(showing: false)
+                defer { f.removeBundle() }
                 let names = ["Bass", "e\u{301}"]
                 let headers = f.installNameHeaders(names)
                 let plan = try await f.namesPlan(names)
@@ -825,6 +845,7 @@ struct Issue971ApprovedMixerSagaTests {
         try await FeatureFlags.withAdr002TargetRefForTests(true) {
             try await FeatureFlags.withAdr004MutationSagaForTests(true) {
                 let f = try Fixture(showing: false)
+                defer { f.removeBundle() }
                 let names = ["Bass", "Lead"]
                 let headers = f.installNameHeaders(names)
                 let plan = try await f.namesPlan(names)
@@ -873,6 +894,7 @@ struct Issue971ApprovedMixerSagaTests {
         try await FeatureFlags.withAdr002TargetRefForTests(true) {
             try await FeatureFlags.withAdr004MutationSagaForTests(true) {
                 let f = try Fixture(showing: false)
+                defer { f.removeBundle() }
                 let names = ["Bass", "Lead"]
                 let headers = f.installNameHeaders(names)
                 let plan = try await f.namesPlan(names)
@@ -918,6 +940,7 @@ struct Issue971ApprovedMixerSagaTests {
         try await FeatureFlags.withAdr002TargetRefForTests(true) {
             try await FeatureFlags.withAdr004MutationSagaForTests(true) {
                 let f = try Fixture(showing: false)
+                defer { f.removeBundle() }
                 let names = ["Bass", "Lead"]
                 let headers = f.installNameHeaders(names)
                 let plan = try await f.namesPlan(names)
@@ -952,6 +975,7 @@ struct Issue971ApprovedMixerSagaTests {
         try await FeatureFlags.withAdr002TargetRefForTests(true) {
             try await FeatureFlags.withAdr004MutationSagaForTests(true) {
                 let f = try Fixture(showing: false)
+                defer { f.removeBundle() }
                 let names = ["Bass", "Lead"]
                 _ = f.installNameHeaders(names)
                 // Unread children can hide a Mixer. Unavailable exclusion-only
@@ -974,6 +998,7 @@ struct Issue971ApprovedMixerSagaTests {
         try await FeatureFlags.withAdr002TargetRefForTests(true) {
             try await FeatureFlags.withAdr004MutationSagaForTests(true) {
                 let f = try Fixture(showing: false)
+                defer { f.removeBundle() }
                 let names = ["Bass", "Lead"]
                 _ = f.installNameHeaders(names)
                 let report = try await f.call("inspect_session", params: ["domains": .array([.string("tracks")])])
@@ -1004,6 +1029,7 @@ struct Issue971ApprovedMixerSagaTests {
         try await FeatureFlags.withAdr002TargetRefForTests(true) {
             try await FeatureFlags.withAdr004MutationSagaForTests(true) {
                 let f = try Fixture(showing: false)
+                defer { f.removeBundle() }
                 await f.router.register(f.view.channel())
                 let names = ["Bass", "  e\u{301}, \"Lead\"  "]
                 let headers = f.installNameHeaders(names)
@@ -1076,6 +1102,7 @@ struct Issue971ApprovedMixerSagaTests {
         try await FeatureFlags.withAdr002TargetRefForTests(true) {
             try await FeatureFlags.withAdr004MutationSagaForTests(true) {
                 let f = try Fixture(showing: false)
+                defer { f.removeBundle() }
                 await f.router.register(f.view.channel())
                 let names = ["Bass", "Lead"]
                 let headers = f.installNameHeaders(names)
@@ -1102,6 +1129,7 @@ struct Issue971ApprovedMixerSagaTests {
         try await FeatureFlags.withAdr002TargetRefForTests(true) {
             try await FeatureFlags.withAdr004MutationSagaForTests(true) {
                 let f = try Fixture(showing: true)
+                defer { f.removeBundle() }
                 let ancestor = f.view.builder.element(971_990)
                 f.view.builder.setRole(ancestor, kAXGroupRole as String)
                 f.view.builder.setChildren(ancestor, [f.view.rail])
@@ -1132,6 +1160,7 @@ struct Issue971ApprovedMixerSagaTests {
         try await FeatureFlags.withAdr002TargetRefForTests(true) {
             try await FeatureFlags.withAdr004MutationSagaForTests(true) {
                 let f = try Fixture(showing: true)
+                defer { f.removeBundle() }
                 let ancestor = f.view.builder.element(971_991)
                 let foreign = f.view.builder.element(971_992)
                 f.view.builder.setRole(ancestor, kAXGroupRole as String)
@@ -1183,6 +1212,7 @@ struct Issue971ApprovedMixerSagaTests {
         try await FeatureFlags.withAdr002TargetRefForTests(true) {
             try await FeatureFlags.withAdr004MutationSagaForTests(true) {
                 let f = try Fixture(showing: true)
+                defer { f.removeBundle() }
                 let focus: AXUIElement
                 if container {
                     let wrapper = f.view.builder.element(971_301)
@@ -1225,6 +1255,7 @@ struct Issue971ApprovedMixerSagaTests {
         try await FeatureFlags.withAdr002TargetRefForTests(true) {
             try await FeatureFlags.withAdr004MutationSagaForTests(true) {
                 let f = try Fixture(showing: initial)
+                defer { f.removeBundle() }
                 await f.router.register(f.view.channel())
                 let names = ["Bass", "Lead"]
                 let headers = f.installNameHeaders(names)
@@ -1280,6 +1311,7 @@ struct Issue971ApprovedMixerSagaTests {
             try await FeatureFlags.withAdr004MutationSagaForTests(true) {
                 let noOp = kind == "no_op_goal_loss"
                 let f = try Fixture(showing: noOp)
+                defer { f.removeBundle() }
                 let names = ["Bass", "Lead"]
                 let headers = f.installNameHeaders(names)
                 let hook = DecidingMixerReplacement()
@@ -1350,6 +1382,7 @@ struct Issue971ApprovedMixerSagaTests {
         try await FeatureFlags.withAdr002TargetRefForTests(true) {
             try await FeatureFlags.withAdr004MutationSagaForTests(true) {
                 let f = try Fixture(showing: false)
+                defer { f.removeBundle() }
                 await f.router.register(f.view.channel())
                 let names = ["Bass", "Lead"]
                 let headers = f.installNameHeaders(names)
@@ -1384,6 +1417,7 @@ struct Issue971ApprovedMixerSagaTests {
         try await FeatureFlags.withAdr002TargetRefForTests(true) {
             try await FeatureFlags.withAdr004MutationSagaForTests(true) {
                 let f = try Fixture(showing: false)
+                defer { f.removeBundle() }
                 await f.router.register(f.view.channel())
                 let names = ["e\u{301}", "Lead"]
                 let headers = f.installNameHeaders(names)
@@ -1419,6 +1453,7 @@ struct Issue971ApprovedMixerSagaTests {
         try await FeatureFlags.withAdr002TargetRefForTests(true) {
             try await FeatureFlags.withAdr004MutationSagaForTests(true) {
                 let f = try Fixture(showing: false)
+                defer { f.removeBundle() }
                 let names = ["Bass", "Lead"]
                 let headers = f.installNameHeaders(names)
                 let hook = DecidingMixerReplacement()
@@ -1465,6 +1500,7 @@ struct Issue971ApprovedMixerSagaTests {
         try await FeatureFlags.withAdr002TargetRefForTests(true) {
             try await FeatureFlags.withAdr004MutationSagaForTests(true) {
                 let f = try Fixture(showing: false)
+                defer { f.removeBundle() }
                 let names = ["Bass", "Lead"]
                 let headers = f.installNameHeaders(names)
                 let hook = DecidingMixerReplacement()
@@ -1523,6 +1559,7 @@ struct Issue971ApprovedMixerSagaTests {
         try await FeatureFlags.withAdr002TargetRefForTests(true) {
             try await FeatureFlags.withAdr004MutationSagaForTests(true) {
                 let f = try Fixture(showing: false)
+                defer { f.removeBundle() }
                 let names = ["Bass", "Lead"]
                 _ = f.installNameHeaders(names)
                 let approved: [String]?
@@ -1568,6 +1605,7 @@ struct Issue971ApprovedMixerSagaTests {
         try await FeatureFlags.withAdr002TargetRefForTests(true) {
             try await FeatureFlags.withAdr004MutationSagaForTests(true) {
                 let f = try Fixture(showing: false)
+                defer { f.removeBundle() }
                 let names = ["Bass", "Lead"]
                 _ = f.installNameHeaders(names)
                 let plan = try await f.namesPlan(names)
@@ -1605,6 +1643,7 @@ struct Issue971ApprovedMixerSagaTests {
                 let clock = Clock()
                 let f = try Fixture(showing: false, cache: StateCache(sessionCaptureNow: { clock.now() }),
                     journal: SagaJournal(maxRecords: 1))
+                defer { f.removeBundle() }
                 let names = ["Bass", "Lead"]
                 let headers = f.installNameHeaders(names)
                 let plan = try await f.namesPlan(names)
@@ -1632,6 +1671,7 @@ struct Issue971ApprovedMixerSagaTests {
                 let result: [String: Any]
                 if kind == "restart" {
                     let restarted = try Fixture(showing: false)
+                    defer { restarted.removeBundle() }
                     result = try await restarted.call("apply_session_repair", params: params)
                     #expect(restarted.view.events.isEmpty)
                 } else { result = try await f.call("apply_session_repair", params: params) }
@@ -1656,6 +1696,7 @@ struct Issue971ApprovedMixerSagaTests {
     func freshRegisteredCaptureCarriesActualViewAndTransportBaseline(showing: Bool) async throws {
         try await FeatureFlags.withAdr002TargetRefForTests(true) {
             let fixture = try Fixture(showing: showing)
+            defer { fixture.removeBundle() }
             let body = try await fixture.call("inspect_session", params: ["domains": .array([.string("strips")])])
             let observation = try #require(body["presentation_observation"] as? [String: Any])
             let observedVisibility = try #require(observation["mixer_visible"] as? Bool)
@@ -1678,6 +1719,7 @@ struct Issue971ApprovedMixerSagaTests {
         try await FeatureFlags.withAdr002TargetRefForTests(true) {
             try await FeatureFlags.withAdr004MutationSagaForTests(true) {
                 let fixture = try Fixture(showing: false)
+                defer { fixture.removeBundle() }
                 let observedNames = ["Piano", "Bass"]
                 let headers = observedNames.enumerated().map { index, name in
                     let header = fixture.view.builder.element(971_100 + index)
@@ -1783,6 +1825,7 @@ struct Issue971ApprovedMixerSagaTests {
         try await FeatureFlags.withAdr002TargetRefForTests(true) {
             try await FeatureFlags.withAdr004MutationSagaForTests(true) {
                 let fixture = try Fixture(showing: false)
+                defer { fixture.removeBundle() }
                 let input = try await observedSortInput(fixture)
                 var sort: [String: Value] = ["criterion": .string("track_name"),
                     "expected_order": .array(input.order.reversed().map(Value.string)),
@@ -1819,6 +1862,7 @@ struct Issue971ApprovedMixerSagaTests {
         try await FeatureFlags.withAdr002TargetRefForTests(true) {
             try await FeatureFlags.withAdr004MutationSagaForTests(true) {
                 let fixture = try Fixture(showing: false)
+                defer { fixture.removeBundle() }
                 await fixture.router.register(fixture.view.channel())
                 let stacked = layout == "expanded" || layout == "collapsed"
                 let names = layout == "duplicates" ? ["Bass", "Bass"] : ["Piano", "Bass"]
@@ -1859,6 +1903,7 @@ struct Issue971ApprovedMixerSagaTests {
         try await FeatureFlags.withAdr002TargetRefForTests(true) {
             try await FeatureFlags.withAdr004MutationSagaForTests(true) {
                 let fixture = try Fixture(showing: false)
+                defer { fixture.removeBundle() }
                 await fixture.router.register(fixture.view.channel())
                 let input = try await observedSortInput(fixture)
                 let requested: [String]
@@ -1896,6 +1941,7 @@ struct Issue971ApprovedMixerSagaTests {
         try await FeatureFlags.withAdr002TargetRefForTests(true) {
             try await FeatureFlags.withAdr004MutationSagaForTests(true) {
                 let fixture = try Fixture(showing: false)
+                defer { fixture.removeBundle() }
                 let input = try await observedSortInput(fixture)
                 var digests: [String] = []
                 for inverse in ["creation_date", "track_name"] {
@@ -1925,6 +1971,7 @@ struct Issue971ApprovedMixerSagaTests {
         try await FeatureFlags.withAdr002TargetRefForTests(true) {
             try await FeatureFlags.withAdr004MutationSagaForTests(true) {
                 let fixture = try Fixture(showing: false)
+                defer { fixture.removeBundle() }
                 let titlesByLocale = [
                     "ko-KR": ["파일", "편집", "트랙"],
                     "en-US": ["File", "Edit", "Track"],
@@ -1982,6 +2029,7 @@ struct Issue971ApprovedMixerSagaTests {
         try await FeatureFlags.withAdr002TargetRefForTests(true) {
             try await FeatureFlags.withAdr004MutationSagaForTests(true) {
                 let fixture = try Fixture(showing: false)
+                defer { fixture.removeBundle() }
                 if kind != "absent" {
                     let titles = kind == "ambiguous" ? ["파일", "편집", "트랙", "File", "Edit", "Track"] : ["파일", "편집", "트랙"]
                     let menus = Self.installLocaleMenus(fixture.view, titles: titles)
@@ -2025,6 +2073,7 @@ struct Issue971ApprovedMixerSagaTests {
                             return nil
                         }, sleep: { _ in })
                 })
+                defer { fixture.removeBundle() }
                 let input = try await observedSortInput(fixture)
                 #expect(hook.count == 1)
                 let retained = try #require(await fixture.cache.retainedInspection(id: input.snapshot))
@@ -2049,6 +2098,7 @@ struct Issue971ApprovedMixerSagaTests {
         try await FeatureFlags.withAdr002TargetRefForTests(true) {
             try await FeatureFlags.withAdr004MutationSagaForTests(true) {
                 let fixture = try Fixture(showing: false)
+                defer { fixture.removeBundle() }
                 Self.installLocaleMenus(fixture.view, titles: ["파일", "편집", "트랙"])
                 let hook = LocaleChange()
                 fixture.view.afterVisibilityChange = { [view = fixture.view] in
@@ -2095,6 +2145,7 @@ struct Issue971ApprovedMixerSagaTests {
     func consentTransportDoesNotUseMissingAmbiguousOrTruncatedControls(kind: String) async throws {
         try await FeatureFlags.withAdr002TargetRefForTests(true) {
             let f = try Fixture(showing: false)
+            defer { f.removeBundle() }
             let bar = f.view.builder.element(971_001)
             switch kind {
             case "missing_record": f.view.builder.setChildren(bar, [f.play])
@@ -2135,6 +2186,7 @@ struct Issue971ApprovedMixerSagaTests {
     @Test(arguments: ["play", "record"])
     func observedActiveTransportIsNotDefaultedToStopped(control: String) async throws {
         let f = try Fixture(showing: false)
+        defer { f.removeBundle() }
         f.view.builder.setAttribute(control == "play" ? f.play : f.record, kAXValueAttribute as String, 1)
         let body = try await f.call("inspect_session", params: ["domains": .array([.string("strips")])])
         let observation = try #require(body["presentation_observation"] as? [String: Any])
@@ -2146,6 +2198,7 @@ struct Issue971ApprovedMixerSagaTests {
     @Test
     func temporaryRevealDoesNotBecomeTheApprovedBeforeVisibility() async throws {
         let f = try Fixture(showing: false)
+        defer { f.removeBundle() }
         let body = try await f.call("inspect_session", params: ["domains": .array([.string("strips")]), "allow_ui_navigation": .bool(true)])
         let observation = try #require(body["presentation_observation"] as? [String: Any])
         let visible = try #require(observation["mixer_visible"] as? Bool)
@@ -2160,6 +2213,7 @@ struct Issue971ApprovedMixerSagaTests {
     @Test
     func sameValuedTransportReplacementAfterRestorationDoesNotRetainOldCustody() async throws {
         let f = try Fixture(showing: false)
+        defer { f.removeBundle() }
         let replacementBar = f.view.builder.element(971_201)
         let replacementPlay = f.view.builder.element(971_202)
         let replacementRecord = f.view.builder.element(971_203)
@@ -2196,6 +2250,7 @@ struct Issue971ApprovedMixerSagaTests {
         try await FeatureFlags.withAdr002TargetRefForTests(true) {
             try await FeatureFlags.withAdr004MutationSagaForTests(true) {
                 let f = try Fixture(showing: initial)
+                defer { f.removeBundle() }
                 let background = f.view.builder.element(971_901)
                 f.view.builder.setRole(background, kAXLayoutAreaRole as String)
                 f.view.builder.setChildren(background, [])
@@ -2228,6 +2283,7 @@ struct Issue971ApprovedMixerSagaTests {
         try await FeatureFlags.withAdr002TargetRefForTests(true) {
             try await FeatureFlags.withAdr004MutationSagaForTests(true) {
                 let f = try Fixture(showing: false)
+                defer { f.removeBundle() }
                 let background = f.view.builder.element(971_902)
                 f.view.builder.setRole(background, kAXGroupRole as String)
                 f.view.builder.setChildren(background, [])
@@ -2261,6 +2317,7 @@ struct Issue971ApprovedMixerSagaTests {
         try await FeatureFlags.withAdr002TargetRefForTests(true) {
             try await FeatureFlags.withAdr004MutationSagaForTests(true) {
                 let f = try Fixture(showing: initial)
+                defer { f.removeBundle() }
                 await f.router.register(f.view.channel())
                 let report = try await f.call("inspect_session", params: ["domains": .array([.string("strips")])])
                 let snapshot = try #require(report["snapshot_id"] as? String)
@@ -2330,6 +2387,7 @@ struct Issue971ApprovedMixerSagaTests {
         try await FeatureFlags.withAdr002TargetRefForTests(true) {
             try await FeatureFlags.withAdr004MutationSagaForTests(true) {
                 let f = try Fixture(showing: false)
+                defer { f.removeBundle() }
                 let channel = AfterVerifiedSetterChannel(base: f.view.channel(), journal: f.journal, cancel: cancel)
                 await f.router.register(channel)
                 let report = try await f.call("inspect_session", params: ["domains": .array([.string("strips")])])
@@ -2388,6 +2446,7 @@ struct Issue971ApprovedMixerSagaTests {
         try await FeatureFlags.withAdr002TargetRefForTests(true) {
             try await FeatureFlags.withAdr004MutationSagaForTests(true) {
                 let f = try Fixture(showing: initial)
+                defer { f.removeBundle() }
                 await f.router.register(f.view.channel())
                 let plan = try await f.plan(desired: !initial)
                 let blocked = BlockedRead()
@@ -2437,6 +2496,7 @@ struct Issue971ApprovedMixerSagaTests {
         try await FeatureFlags.withAdr002TargetRefForTests(true) {
             try await FeatureFlags.withAdr004MutationSagaForTests(false) {
                 let f = try Fixture(showing: false)
+                defer { f.removeBundle() }
                 await f.router.register(f.view.channel())
                 let plan = try await f.plan(desired: true)
                 let executable = try #require(plan["executable"] as? Bool)
@@ -2458,6 +2518,7 @@ struct Issue971ApprovedMixerSagaTests {
         try await FeatureFlags.withAdr002TargetRefForTests(true) {
             try await FeatureFlags.withAdr004MutationSagaForTests(true) {
                 let f = try Fixture(showing: false)
+                defer { f.removeBundle() }
                 await f.router.register(f.view.channel())
                 switch kind {
                 case "play": f.view.builder.setAttribute(f.play, kAXValueAttribute as String, 1)
@@ -2485,6 +2546,7 @@ struct Issue971ApprovedMixerSagaTests {
         try await FeatureFlags.withAdr002TargetRefForTests(true) {
             try await FeatureFlags.withAdr004MutationSagaForTests(true) {
                 let f = try Fixture(showing: false)
+                defer { f.removeBundle() }
                 await f.router.register(f.view.channel())
                 let plan = try await f.plan(desired: true)
                 var params = try f.applyParameters(plan, key: "stale-approval")
@@ -2510,6 +2572,7 @@ struct Issue971ApprovedMixerSagaTests {
             try await FeatureFlags.withAdr004MutationSagaForTests(true) {
                 let clock = Clock()
                 let f = try Fixture(showing: false, cache: StateCache(sessionCaptureNow: { clock.now() }))
+                defer { f.removeBundle() }
                 await f.router.register(f.view.channel())
                 let plan = try await f.plan(desired: true)
                 let params = try f.applyParameters(plan, key: "ttl-view")
@@ -2540,6 +2603,7 @@ struct Issue971ApprovedMixerSagaTests {
         try await FeatureFlags.withAdr002TargetRefForTests(true) {
             try await FeatureFlags.withAdr004MutationSagaForTests(true) {
                 let f = try Fixture(showing: false, journal: SagaJournal(maxRecords: 1))
+                defer { f.removeBundle() }
                 await f.router.register(f.view.channel())
                 let firstPlan = try await f.plan(desired: true)
                 let firstParams = try f.applyParameters(firstPlan, key: "evicted-view")
@@ -2560,6 +2624,7 @@ struct Issue971ApprovedMixerSagaTests {
         try await FeatureFlags.withAdr002TargetRefForTests(true) {
             try await FeatureFlags.withAdr004MutationSagaForTests(true) {
                 let f = try Fixture(showing: false, journal: SagaJournal(maxRecords: 1))
+                defer { f.removeBundle() }
                 await f.router.register(AfterVerifiedSetterChannel(base: f.view.channel(), journal: f.journal, cancel: true))
                 let plan = try await f.plan(desired: true)
                 let params = try f.applyParameters(plan, key: "cancel-approved-view")
@@ -2573,6 +2638,7 @@ struct Issue971ApprovedMixerSagaTests {
                 #expect(evicted["error"] as? String == HonestContract.FailureError.sagaOutcomeUnavailable.rawValue)
                 #expect(f.view.events == events)
                 let newContext = try Fixture(showing: false)
+                defer { newContext.removeBundle() }
                 await newContext.router.register(newContext.view.channel())
                 let unavailable = try await newContext.call("apply_session_repair", params: params)
                 #expect(unavailable["state"] as? String == "C")
@@ -2588,6 +2654,7 @@ struct Issue971ApprovedMixerSagaTests {
             try await FeatureFlags.withAdr004MutationSagaForTests(true) {
                 let clock = Clock()
                 let f = try Fixture(showing: false, cache: StateCache(sessionCaptureNow: { clock.now() }))
+                defer { f.removeBundle() }
                 await f.router.register(f.view.channel())
                 let plan = try await f.plan(desired: true)
                 clock.advance(.seconds(StateCache.sessionCaptureLifetimeSeconds))
@@ -2604,6 +2671,7 @@ struct Issue971ApprovedMixerSagaTests {
         try await FeatureFlags.withAdr002TargetRefForTests(true) {
             try await FeatureFlags.withAdr004MutationSagaForTests(true) {
                 let f = try Fixture(showing: false)
+                defer { f.removeBundle() }
                 await f.router.register(f.view.channel())
                 let first = try await f.plan(desired: true)
                 let originalID = try #require(first["plan_id"] as? String)
@@ -2639,6 +2707,7 @@ struct Issue971ApprovedMixerSagaTests {
         try await FeatureFlags.withAdr002TargetRefForTests(true) {
             try await FeatureFlags.withAdr004MutationSagaForTests(true) {
                 let f = try Fixture(showing: false)
+                defer { f.removeBundle() }
                 let channel = AfterVerifiedSetterChannel(base: f.view.channel(), journal: f.journal,
                     cancel: false, cancelBeforeForward: true)
                 await f.router.register(channel)
@@ -2659,6 +2728,7 @@ struct Issue971ApprovedMixerSagaTests {
         try await FeatureFlags.withAdr002TargetRefForTests(true) {
             try await FeatureFlags.withAdr004MutationSagaForTests(true) {
                 let f = try Fixture(showing: false)
+                defer { f.removeBundle() }
                 let replacement = f.view.builder.element(971_401)
                 f.view.builder.setRole(replacement, kAXGroupRole as String)
                 f.view.builder.setAttribute(replacement, kAXIdentifierAttribute as String, "Mixer")
@@ -2697,6 +2767,7 @@ struct Issue971ApprovedMixerSagaTests {
         try await FeatureFlags.withAdr002TargetRefForTests(true) {
             try await FeatureFlags.withAdr004MutationSagaForTests(true) {
                 let f = try Fixture(showing: true)
+                defer { f.removeBundle() }
                 await f.router.register(f.view.channel())
                 let plan = try await f.plan(desired: false)
                 f.view.afterDecisiveMixerRead = { withUnsafeCurrentTask { $0?.cancel() } }
@@ -2727,6 +2798,7 @@ struct Issue971ApprovedMixerSagaTests {
         try await FeatureFlags.withAdr002TargetRefForTests(true) {
             try await FeatureFlags.withAdr004MutationSagaForTests(true) {
                 let f = try Fixture(showing: false)
+                defer { f.removeBundle() }
                 let replacement = f.view.builder.element(971_602)
                 f.view.builder.setRole(replacement, kAXGroupRole as String)
                 f.view.builder.setAttribute(replacement, kAXIdentifierAttribute as String, "Mixer")
@@ -2798,6 +2870,7 @@ struct Issue971ApprovedMixerSagaTests {
         try await FeatureFlags.withAdr002TargetRefForTests(true) {
             try await FeatureFlags.withAdr004MutationSagaForTests(true) {
                 let f = try Fixture(showing: true)
+                defer { f.removeBundle() }
                 let channel = AfterVerifiedSetterChannel(base: f.view.channel(), journal: f.journal, cancel: true)
                 await f.router.register(channel)
                 let plan = try await f.plan(desired: false)
@@ -2843,6 +2916,7 @@ struct Issue971ApprovedMixerSagaTests {
             try await FeatureFlags.withAdr004MutationSagaForTests(true) {
                 let inverse = kind == "owned_inverse_hide"
                 let f = try Fixture(showing: !inverse)
+                defer { f.removeBundle() }
                 let replacement = f.view.builder.element(971_601)
                 f.view.builder.setRole(replacement, kAXGroupRole as String)
                 f.view.builder.setAttribute(replacement, kAXIdentifierAttribute as String, "Mixer")
@@ -2940,6 +3014,7 @@ struct Issue971ApprovedMixerSagaTests {
         try await FeatureFlags.withAdr002TargetRefForTests(true) {
             try await FeatureFlags.withAdr004MutationSagaForTests(true) {
                 let f = try Fixture(showing: false)
+                defer { f.removeBundle() }
                 await f.router.register(f.view.channel())
                 let plan = try await f.plan(desired: true)
                 let claim = try #require(f.gate.tryAcquire(operation: "other-operation"))
@@ -2957,6 +3032,7 @@ struct Issue971ApprovedMixerSagaTests {
         try await FeatureFlags.withAdr002TargetRefForTests(true) {
             try await FeatureFlags.withAdr004MutationSagaForTests(true) {
                 let f = try Fixture(showing: false)
+                defer { f.removeBundle() }
                 await f.router.register(f.view.channel())
                 let plan = try await f.plan(desired: true)
                 let bar = f.view.builder.element(971_501)
@@ -2985,6 +3061,7 @@ struct Issue971ApprovedMixerSagaTests {
         try await FeatureFlags.withAdr002TargetRefForTests(true) {
             try await FeatureFlags.withAdr004MutationSagaForTests(true) {
                 let f = try Fixture(showing: false)
+                defer { f.removeBundle() }
                 let delayed = DelayedSetter()
                 let before: (@Sendable () async -> Void)?
                 let after: (@Sendable () async -> Void)?
@@ -3036,6 +3113,7 @@ struct Issue971ApprovedMixerSagaTests {
         try await FeatureFlags.withAdr002TargetRefForTests(true) {
             try await FeatureFlags.withAdr004MutationSagaForTests(true) {
                 let f = try Fixture(showing: false)
+                defer { f.removeBundle() }
                 await f.router.register(f.view.channel())
                 let plan = try await f.plan(desired: true)
                 let params = try f.applyParameters(plan, key: "availability-wedge")
@@ -3082,6 +3160,7 @@ struct Issue971ApprovedMixerSagaTests {
         try await FeatureFlags.withAdr002TargetRefForTests(true) {
             try await FeatureFlags.withAdr004MutationSagaForTests(true) {
                 let f = try Fixture(showing: false)
+                defer { f.removeBundle() }
                 await f.router.register(f.view.channel())
                 let plan = try await f.plan(desired: true)
                 let steps = try #require(plan["steps"] as? [[String: Any]])
@@ -3118,6 +3197,7 @@ struct Issue971ApprovedMixerSagaTests {
     @Test
     func callerSuppliedPlanOrObservationJSONCannotReplaceTheRetainedNativeSource() async throws {
         let f = try Fixture(showing: false)
+        defer { f.removeBundle() }
         let invalid = try #require(LogicProServer.strictParamValidationResult(tool: "logic_project", command: "apply_session_repair",
             params: ["plan_id": .string("plan_unknown"), "digest": .string(String(repeating: "0", count: 64)),
                 "confirmed": .bool(true), "idempotency_key": .string("json-view"),
@@ -3135,6 +3215,7 @@ struct Issue971ApprovedMixerSagaTests {
         try await FeatureFlags.withAdr002TargetRefForTests(true) {
             try await FeatureFlags.withAdr004MutationSagaForTests(true) {
                 let f = try Fixture(showing: initial)
+                defer { f.removeBundle() }
                 await f.router.register(f.view.channel())
                 let plan = try await f.plan(desired: desired)
                 let body = try await f.call("apply_session_repair", params: f.applyParameters(plan, key: "oracle-approved-view"))

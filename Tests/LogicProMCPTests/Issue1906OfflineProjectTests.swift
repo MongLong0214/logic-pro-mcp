@@ -56,7 +56,8 @@ struct Issue1906OfflineProjectTests {
 
     @Test("the installed version is read from the bundle's Info.plist without launching it")
     func installedVersion() throws {
-        let dir = try Base.tempDir()
+        let (dir, scratch) = try Base.tempDir()
+        defer { scratch.remove() }
         let app = dir.appendingPathComponent("Logic Pro.app")
         try FileManager.default.createDirectory(at: app.appendingPathComponent("Contents"), withIntermediateDirectories: true)
         try (["CFBundleShortVersionString": "13.0"] as NSDictionary).write(to: app.appendingPathComponent("Contents/Info.plist"))
@@ -66,7 +67,8 @@ struct Issue1906OfflineProjectTests {
 
     @Test("a 12.3.1 project is refused before any copy, open or write")
     func gateRefusesOldFormat() async throws {
-        let dir = try Base.tempDir()
+        let (dir, scratch) = try Base.tempDir()
+        defer { scratch.remove() }
         let src = try Base.makeProject(in: dir, bytes: Base.projectBytes(format: 2513))
         let dst = dir.appendingPathComponent("Copy.logicx")
         let logic = Base.FakeLogic()
@@ -82,7 +84,8 @@ struct Issue1906OfflineProjectTests {
 
     @Test("an installed Logic other than 13 refuses an edit")
     func gateRefusesInstalledLogic12() async throws {
-        let dir = try Base.tempDir()
+        let (dir, scratch) = try Base.tempDir()
+        defer { scratch.remove() }
         let src = try Base.makeProject(in: dir)
         let logic = Base.FakeLogic()
         var session = logic.session()
@@ -100,7 +103,8 @@ struct Issue1906OfflineProjectTests {
 
     @Test("offline_read reports the file's Logic version with Logic not running")
     func readReportsVersion() throws {
-        let dir = try Base.tempDir()
+        let (dir, scratch) = try Base.tempDir()
+        defer { scratch.remove() }
         let src = try Base.makeProject(in: dir)
         let out = OfflineProjectEditor.readWithVersion(path: src.path)
         #expect(out.success)
@@ -116,7 +120,8 @@ struct Issue1906OfflineProjectTests {
 
     @Test("save_as copies a closed project and is proven by two Logic round trips")
     func saveAs() async throws {
-        let dir = try Base.tempDir()
+        let (dir, scratch) = try Base.tempDir()
+        defer { scratch.remove() }
         let src = try Base.makeProject(in: dir)
         let dst = dir.appendingPathComponent("Saved As.logicx")
         let logic = Base.FakeLogic()   // Logic not running: no open documents
@@ -133,7 +138,8 @@ struct Issue1906OfflineProjectTests {
 
     @Test("save_as refuses while Logic holds documents, in any number of windows")
     func saveAsWithOpenDocuments() async throws {
-        let dir = try Base.tempDir()
+        let (dir, scratch) = try Base.tempDir()
+        defer { scratch.remove() }
         let src = try Base.makeProject(in: dir)
         let logic = Base.FakeLogic()
         logic.open = ["/Users/x/A.logicx", "/Users/x/B.logicx"]
@@ -146,7 +152,8 @@ struct Issue1906OfflineProjectTests {
 
     @Test("unreadable open documents (a second Logic instance) refuse before any write")
     func secondInstance() async throws {
-        let dir = try Base.tempDir()
+        let (dir, scratch) = try Base.tempDir()
+        defer { scratch.remove() }
         let src = try Base.makeProject(in: dir)
         var session = Base.FakeLogic().session()
         session.openDocuments = { nil }
@@ -159,7 +166,8 @@ struct Issue1906OfflineProjectTests {
 
     @Test("an untitled project has no file to copy: save_as refuses it honestly")
     func saveAsUntitled() async throws {
-        let dir = try Base.tempDir()
+        let (dir, scratch) = try Base.tempDir()
+        defer { scratch.remove() }
         let request = try OfflineProjectEditor.parseProjectMode(
             .saveAs, params: params(["source": dir.appendingPathComponent("Untitled.logicx").path,
                                      "destination": dir.appendingPathComponent("C.logicx").path]))
@@ -170,7 +178,8 @@ struct Issue1906OfflineProjectTests {
 
     @Test("a copy Logic's save changes is a readback mismatch, not a success")
     func saveAsMismatch() async throws {
-        let dir = try Base.tempDir()
+        let (dir, scratch) = try Base.tempDir()
+        defer { scratch.remove() }
         let src = try Base.makeProject(in: dir)
         let logic = Base.FakeLogic()
         logic.resave = { bytes in var d = try! LogicProjectData(bytes: bytes); try! d.setPan("Inst 1", 30); return d.bytes }
@@ -182,7 +191,8 @@ struct Issue1906OfflineProjectTests {
 
     @Test("new copies a template by absolute path or by name from the templates folder")
     func newFromTemplate() async throws {
-        let dir = try Base.tempDir()
+        let (dir, scratch) = try Base.tempDir()
+        defer { scratch.remove() }
         let templates = dir.appendingPathComponent("Project Templates")
         try FileManager.default.createDirectory(at: templates, withIntermediateDirectories: true)
         _ = try Base.makeProject(in: templates, name: "Band")
@@ -225,7 +235,8 @@ struct Issue1906OfflineProjectTests {
 
     @Test("a Korean Logic's channel labels survive save_as unchanged")
     func koreanLabels() async throws {
-        let dir = try Base.tempDir()
+        let (dir, scratch) = try Base.tempDir()
+        defer { scratch.remove() }
         let bytes = Self.relabelled("악기 1")
         let src = try Base.makeProject(in: dir, bytes: bytes)
         #expect(try OfflineProjectEditor.load(src).channels().map(\.label).contains("악기 1"))
@@ -238,7 +249,8 @@ struct Issue1906OfflineProjectTests {
 
     @Test("the dispatcher runs save_as through offline_edit and labels the mode")
     func dispatcherSaveAs() async throws {
-        let dir = try Base.tempDir()
+        let (dir, scratch) = try Base.tempDir()
+        defer { scratch.remove() }
         let src = try Base.makeProject(in: dir)
         let out = await ProjectDispatcher.handle(
             command: "offline_edit",
@@ -346,7 +358,9 @@ struct Issue1906OfflineProjectTests {
 
     @Test("presets are read from the factory and user folders with their categories")
     func presetScan() throws {
-        let roots = try Self.presetRoots(try Base.tempDir())
+        let (dir, scratch) = try Base.tempDir()
+        defer { scratch.remove() }
+        let roots = try Self.presetRoots(dir)
         let out = OfflinePresetScan.scan(plugin: "Channel EQ", roots: roots)
         let wrote = try #require(out.json["write_attempted"] as? Bool)
         #expect(out.success && out.json["state"] as? String == "A" && !wrote)
@@ -358,7 +372,9 @@ struct Issue1906OfflineProjectTests {
 
     @Test("a localized plug-in name finds no folder and lists the ones there are")
     func presetScanLocalizedName() throws {
-        let roots = try Self.presetRoots(try Base.tempDir())
+        let (dir, scratch) = try Base.tempDir()
+        defer { scratch.remove() }
+        let roots = try Self.presetRoots(dir)
         let out = OfflinePresetScan.scan(plugin: "채널 EQ", roots: roots)
         #expect(!out.success && out.json["error"] as? String == "element_not_found")
         #expect(out.json["available_plugins"] as? [String] == ["Channel EQ"])

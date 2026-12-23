@@ -26,7 +26,8 @@ struct Issue1906OfflineTracksRoutingTests {
     /// Runs offline_edit through the dispatcher and checks the refusal shape and that nothing moved.
     private func expectRefused(_ edits: [Value], field: String, logic: Base.FakeLogic = .init(),
                                bytes: [UInt8] = Base.projectBytes()) async throws {
-        let dir = try Base.tempDir()
+        let (dir, scratch) = try Base.tempDir()
+        defer { scratch.remove() }
         let src = try Base.makeProject(in: dir, bytes: bytes)
         let dst = dir.appendingPathComponent("E.logicx")
         let r = await ProjectDispatcher.handle(
@@ -118,7 +119,8 @@ struct Issue1906OfflineTracksRoutingTests {
 
     @Test("a locked project folder: the write fails honestly and the source is unchanged")
     func lockedFile() async throws {
-        let dir = try Base.tempDir()
+        let (dir, scratch) = try Base.tempDir()
+        defer { scratch.remove() }
         let src = try Base.makeProject(in: dir)
         let logic = Base.FakeLogic()
         OfflineProjectEditor.recordOwned(src, ledger: logic.ledger)
@@ -139,7 +141,8 @@ struct Issue1906OfflineTracksRoutingTests {
 
     @Test("the backup beside an owned project cannot be written: nothing is edited")
     func backupFailure() async throws {
-        let dir = try Base.tempDir()
+        let (dir, scratch) = try Base.tempDir()
+        defer { scratch.remove() }
         let src = try Base.makeProject(in: dir)
         let logic = Base.FakeLogic()
         OfflineProjectEditor.recordOwned(src, ledger: logic.ledger)

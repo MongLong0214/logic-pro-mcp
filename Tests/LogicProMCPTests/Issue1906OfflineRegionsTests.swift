@@ -464,7 +464,8 @@ struct Issue1906OfflineRegionsTests {
 
     @Test("region, marker and tempo-map edits verify through two round trips; the import reports a tempo mismatch")
     func editorRoundTrip() async throws {
-        let dir = try Base.tempDir()
+        let (dir, scratch) = try Base.tempDir()
+        defer { scratch.remove() }
         let src = try Base.makeProject(in: dir, bytes: Self.projectBytes())
         let mid = dir.appendingPathComponent("in.mid")
         try Self.smf(ppq: 480, bpm: 100, [(0, 240, 40)]).write(to: mid)
@@ -501,7 +502,8 @@ struct Issue1906OfflineRegionsTests {
 
     @Test("Logic's save moving a region back fails verification as readback_mismatch")
     func editorReadbackMismatch() async throws {
-        let dir = try Base.tempDir()
+        let (dir, scratch) = try Base.tempDir()
+        defer { scratch.remove() }
         let src = try Base.makeProject(in: dir, bytes: Self.projectBytes())
         let logic = Base.FakeLogic()
         logic.resave = { b in
@@ -518,7 +520,8 @@ struct Issue1906OfflineRegionsTests {
 
     @Test("with Logic holding a document, in another file format, or Logic's open state unreadable, nothing is written")
     func editorGuards() async throws {
-        let dir = try Base.tempDir()
+        let (dir, scratch) = try Base.tempDir()
+        defer { scratch.remove() }
         let ops: [OfflineProjectEditor.Operation] = [.markerCreate(name: "B", tick: 115_200), .regionRename(region: "Lead", name: "X")]
         // Logic running with a project open (several windows or instances count alike).
         let src = try Base.makeProject(in: dir, bytes: Self.projectBytes())
@@ -667,7 +670,8 @@ struct Issue1906OfflineRegionsTests {
 
     @Test("a WAV import through the editor copies the file into the edited bundle and verifies")
     func importWAVEditor() async throws {
-        let dir = try Base.tempDir()
+        let (dir, scratch) = try Base.tempDir()
+        defer { scratch.remove() }
         let src = try Base.makeProject(in: dir, bytes: Self.audioProjectBytes())
         let wavURL = dir.appendingPathComponent("Clap.wav")
         try Data(Self.wav()).write(to: wavURL)
@@ -697,7 +701,8 @@ struct Issue1906OfflineRegionsTests {
               let pd = try? OfflineProjectEditor.projectDataURL(URL(fileURLWithPath: fixture)) else { return }
         let original = try LogicProjectData(bytes: [UInt8](Data(contentsOf: pd)))
         guard let target = original.regions().first(where: { $0.kind == .midi && $0.aliases == 1 && !$0.keyEvent }) else { return }
-        let dir = try Base.tempDir()
+        let (dir, scratch) = try Base.tempDir()
+        defer { scratch.remove() }
         func oracleFile(_ args: [String], from input: String) throws -> [UInt8] {
             let out = dir.appendingPathComponent(UUID().uuidString)
             let p = Process()

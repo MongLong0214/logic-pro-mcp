@@ -124,7 +124,9 @@ struct OfflineOrganizeTests {
 
     @Test("30 and 60 tracks: the dry run is what the copy holds; the original is untouched", arguments: [30, 60])
     func wholeSession(count: Int) async throws {
-        let dir = try Base.tempDir(), names = Self.session(count), bytes = Self.projectBytes(names)
+        let (dir, scratch) = try Base.tempDir()
+        defer { scratch.remove() }
+        let names = Self.session(count), bytes = Self.projectBytes(names)
         let source = try Base.makeProject(in: dir, bytes: bytes), copy = dir.appendingPathComponent("Organized.logicx")
         let plan = try await Self.call("organize_plan", ["path": .string(source.path)])
         #expect(plan["track_count"] as? Int == count)
@@ -171,7 +173,9 @@ struct OfflineOrganizeTests {
 
     @Test("a changed file, a changed option or a changed digest is stale; nothing is written")
     func stale() async throws {
-        let dir = try Base.tempDir(), bytes = Self.projectBytes(["Bass", "Vox", "Kick"])
+        let (dir, scratch) = try Base.tempDir()
+        defer { scratch.remove() }
+        let bytes = Self.projectBytes(["Bass", "Vox", "Kick"])
         let source = try Base.makeProject(in: dir, bytes: bytes), copy = dir.appendingPathComponent("E.logicx")
         let plan = try await Self.call("organize_plan", ["path": .string(source.path)])
         var other = try Self.applying(plan, to: copy)
@@ -200,7 +204,9 @@ struct OfflineOrganizeTests {
 
     @Test("Logic's save that takes a track out of its stack or changes the order is State C")
     func lostStack() async throws {
-        let dir = try Base.tempDir(), bytes = Self.projectBytes(["Bass", "Vox", "Vox 2", "Take"])
+        let (dir, scratch) = try Base.tempDir()
+        defer { scratch.remove() }
+        let bytes = Self.projectBytes(["Bass", "Vox", "Vox 2", "Take"])
         let source = try Base.makeProject(in: dir, bytes: bytes)
         let plan = try await Self.call("organize_plan", ["path": .string(source.path)])
         let damages: [(inout LogicProjectData) throws -> Void] = [{ d in
@@ -287,7 +293,9 @@ struct OfflineOrganizeTests {
 
     @Test("summing stacks when asked for: the members feed the stack's strip, the first takes the free Aux, the next a new one")
     func summing() async throws {
-        let dir = try Base.tempDir(), copy = dir.appendingPathComponent("S.logicx")
+        let (dir, scratch) = try Base.tempDir()
+        defer { scratch.remove() }
+        let copy = dir.appendingPathComponent("S.logicx")
         let source = try Base.makeProject(in: dir, bytes: Self.projectBytes(["Kick", "Lead Vox", "Snare", "Take", "Vox 2"], aux: true))
         let folder = try await Self.call("organize_plan", ["path": .string(source.path)])
         let plan = try await Self.call("organize_plan", ["path": .string(source.path), "stack_type": .string("summing")])
@@ -382,7 +390,8 @@ struct OfflineOrganizeTests {
 
     @Test("a session repair and an organize plan go into one copy; two names for one track are refused")
     func withSessionRepair() async throws {
-        let dir = try Base.tempDir()
+        let (dir, scratch) = try Base.tempDir()
+        defer { scratch.remove() }
         let source = try Base.makeProject(in: dir, bytes: Self.projectBytes(["Take", "Bass", "Vox.wav"]))
         let copy = dir.appendingPathComponent("R.logicx")
         let plan = try await Self.call("organize_plan", ["path": .string(source.path)])
@@ -402,7 +411,8 @@ struct OfflineOrganizeTests {
 
     @Test("a repair step finds its channel by the track name the live Mixer showed; a name two tracks share is refused")
     func repairByTrackName() async throws {
-        let dir = try Base.tempDir()
+        let (dir, scratch) = try Base.tempDir()
+        defer { scratch.remove() }
         let source = try Base.makeProject(in: dir, bytes: Self.projectBytes(["Drums", "Lead", "Take", "Take"]))
         func edit(_ strip: String, _ n: Int) async throws -> [String: Any] {
             let plan = try Issue1906OfflineProjectTests.plan(steps: [Issue1906OfflineProjectTests.nameStep("trk_a", strip: strip, to: "Lead Vox")])
@@ -433,7 +443,9 @@ struct OfflineOrganizeTests {
         var bytes = Create.addProjectBytes()
         let old = Array(" Inst 1".utf8), new = Array(" Inst 9".utf8)
         for i in 0..<(bytes.count - old.count) where Array(bytes[i..<(i + old.count)]) == old { bytes.replaceSubrange(i..<(i + old.count), with: new) }
-        let dir = try Base.tempDir(), source = try Base.makeProject(in: dir, bytes: bytes)
+        let (dir, scratch) = try Base.tempDir()
+        defer { scratch.remove() }
+        let source = try Base.makeProject(in: dir, bytes: bytes)
         let done = try await Self.call("offline_edit", ["source": .string(source.path), "destination": .string(dir.appendingPathComponent("I.logicx").path),
             "confirmed": .bool(true), "edits": .array([.object(["field": .string("track_create"), "value": .string("instrument"),
                                                                "after": .string("Audio 1"), "name": .string("New")])])])

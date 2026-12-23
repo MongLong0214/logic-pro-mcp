@@ -15,6 +15,7 @@ struct Issue291PhysicalStripReferenceTests {
     final class Fixture: @unchecked Sendable {
         let b = FakeAXRuntimeBuilder()
         let pid: pid_t = 2_910_900
+        private var scratch: TestScratch?
         let bundle: URL
         let app: AXUIElement
         let window: AXUIElement
@@ -51,9 +52,9 @@ struct Issue291PhysicalStripReferenceTests {
         init(aux: Bool = false, duplicateNames: Bool = false, secondAux: Bool = false) throws {
             let builder = b
             let stripCount = secondAux ? 4 : (aux ? 3 : 2)
-            bundle = FileManager.default.temporaryDirectory
-                .appendingPathComponent("lpm291-physical-\(UUID().uuidString).logicx", isDirectory: true)
-            try FileManager.default.createDirectory(at: bundle, withIntermediateDirectories: false)
+            let folder = try TestScratch.directory("lpm291-physical-", suffix: ".logicx")
+            scratch = folder
+            bundle = folder.url
             app = b.element(2_910_000); window = b.element(2_910_001)
             mixer = b.element(2_910_002)
             let rail = b.element(2_910_003)
@@ -137,7 +138,13 @@ struct Issue291PhysicalStripReferenceTests {
             b.setActionNames(root, [kAXCancelAction as String])
         }
 
-        deinit { try? FileManager.default.removeItem(at: bundle) }
+        // Test callbacks can retain the fixture after the test has finished.
+        func removeBundle() {
+            scratch?.remove()
+            scratch = nil
+        }
+
+        deinit { removeBundle() }
 
         private func slider(_ element: AXUIElement, value: Double, min: Double, max: Double, description: String) {
             b.setRole(element, kAXSliderRole as String)
@@ -376,6 +383,7 @@ struct Issue291PhysicalStripReferenceTests {
                       "late_document", "late_transport", "late_slot", "late_popup", "disabled_leaf"])
     func physicalNoOutputRecoveryUsesOwnedNativePopup(fault: String) async throws {
         let f = try Fixture()
+        defer { f.removeBundle() }
         let wrapper = f.b.element(2_919_980), noOutput = f.b.element(2_919_981)
         f.b.setAttribute(f.app, kAXFrontmostAttribute as String, true)
         f.b.setRole(wrapper, kAXPopUpButtonRole as String)
@@ -464,6 +472,7 @@ struct Issue291PhysicalStripReferenceTests {
                       "late_leaf_retired", "late_second_popup", "late_root_owner"])
     func physicalNoOutputDestinationRequiresItsOwnSafeRecoveryContract(fault: String) async throws {
         let f = try Fixture()
+        defer { f.removeBundle() }
         f.b.setAttribute(f.app, kAXFrontmostAttribute as String, true)
         let echo = f.b.element(2_919_984), stereo = f.b.element(2_919_985)
         let parent = f.b.element(2_910_202), submenu = f.b.element(2_910_203)
@@ -871,6 +880,7 @@ struct Issue291PhysicalStripReferenceTests {
     func registeredPhysicalTypeLabelDoesNotGuessFromTheMutableName(shape: String) async throws {
         try await FeatureFlags.withAdr002TargetRefForTests(true) {
             let fixture = try Fixture(aux: true)
+            defer { fixture.removeBundle() }
             let strip = fixture.strips[2]
             let name = fixture.b.element(2_910_124)
             fixture.b.setAttribute(name, kAXValueAttribute as String,
@@ -915,6 +925,7 @@ struct Issue291PhysicalStripReferenceTests {
     func fixedTypeLabelRequiresTheMeasuredASCIIDecimalForm(label: String) async throws {
         try await FeatureFlags.withAdr002TargetRefForTests(true) {
             let fixture = try Fixture(aux: true)
+            defer { fixture.removeBundle() }
             _ = addTypeLabel(fixture, strip: fixture.strips[2], id: 2_919_110, label: label)
             let inspected = try await inspectTypeLabels(fixture)
             let nodes = try #require((inspected.body["routing"] as? [String: Any])?["nodes"] as? [[String: Any]])
@@ -927,6 +938,7 @@ struct Issue291PhysicalStripReferenceTests {
     func registeredTypeLabelRefusesIncompleteOrChangedOwnControl(fault: String) async throws {
         try await FeatureFlags.withAdr002TargetRefForTests(true) {
             let fixture = try Fixture(aux: true), b = fixture.b
+            defer { fixture.removeBundle() }
             let strip = fixture.strips[2]
             let label = addTypeLabel(fixture, strip: strip, id: 2_919_120, label: "Aux 1")
             if fault == "duplicate" { _ = addTypeLabel(fixture, strip: strip, id: 2_919_121, label: "Audio 2") }
@@ -977,6 +989,7 @@ struct Issue291PhysicalStripReferenceTests {
     func typeLabelDisplayCannotImportNativeAuxCustody(fault: String) async throws {
         try await FeatureFlags.withAdr002TargetRefForTests(true) {
             let fixture = try Fixture(aux: true)
+            defer { fixture.removeBundle() }
             _ = addTypeLabel(fixture, strip: fixture.strips[2], id: 2_919_130, label: "Aux 1")
             let inspected = try await inspectTypeLabels(fixture)
             let native = await inspected.cache.getChannelStrips()
@@ -1002,6 +1015,7 @@ struct Issue291PhysicalStripReferenceTests {
     func physicalSourceNodesUseTheSameActualReferencesAsResourcesAndInspection(order: String) async throws {
         try await FeatureFlags.withAdr002TargetRefForTests(true) {
             let fixture = try Fixture(duplicateNames: true, secondAux: true)
+            defer { fixture.removeBundle() }
             if order == "aux_only" {
                 let rail = try #require(fixture.b.makeAXRuntime().children(fixture.window).first)
                 fixture.b.setChildren(rail, [])
@@ -1071,6 +1085,7 @@ struct Issue291PhysicalStripReferenceTests {
     func capturedPhysicalInputSlotsReachTheSameResourceAndInspectionNodes(background: Bool) async throws {
         try await FeatureFlags.withAdr002TargetRefForTests(true) {
             let fixture = try Fixture(duplicateNames: true, secondAux: true)
+            defer { fixture.removeBundle() }
             let rail = try #require(fixture.b.makeAXRuntime().children(fixture.window).first)
             fixture.b.setChildren(rail, [])
             let sources = ["Bus 1", "Input 3"]
@@ -1135,6 +1150,7 @@ struct Issue291PhysicalStripReferenceTests {
     @Test func sameLabelInputReplacementBetweenBookendsDoesNotAdoptNewSlotCustody() async throws {
         try await FeatureFlags.withAdr002TargetRefForTests(true) {
             let fixture = try Fixture(duplicateNames: true)
+            defer { fixture.removeBundle() }
             let old = fixture.b.element(2_911_100)
             let replacement = fixture.b.element(2_911_101)
             let unaffected = fixture.b.element(2_911_102)
@@ -1220,6 +1236,7 @@ struct Issue291PhysicalStripReferenceTests {
     func earlierInputSampleCannotBeForgottenAcrossPopulationRetries(gap: String) async throws {
         try await FeatureFlags.withAdr002TargetRefForTests(true) {
             let fixture = try Fixture(duplicateNames: true)
+            defer { fixture.removeBundle() }
             // The existing legacy-ID shape gives this fixture a decisive Mixer lookup, so
             // unread_population_retry fails the population enumeration, not an unrelated walk.
             fixture.b.setRole(fixture.mixer, kAXGroupRole as String)
@@ -1332,6 +1349,7 @@ struct Issue291PhysicalStripReferenceTests {
     func incompleteOrAmbiguousInputReadsDoNotPublishPhysicalSlotCustody(shape: String) async throws {
         try await FeatureFlags.withAdr002TargetRefForTests(true) {
             let fixture = try Fixture()
+            defer { fixture.removeBundle() }
             let strip = fixture.strips[0]
             let originalChildren = fixture.b.makeAXRuntime().children(strip)
             let input = addInput(fixture, strip: strip, id: 2_911_200, source: shape == "blank" ? "" : "Bus 1")
@@ -1380,6 +1398,7 @@ struct Issue291PhysicalStripReferenceTests {
     func ordinaryAndScheduledTypedInputCustodyFollowsPhysicalReferencesThroughReorder(scheduled: Bool) async throws {
         try await FeatureFlags.withAdr002TargetRefForTests(true) {
             let fixture = try Fixture(duplicateNames: true)
+            defer { fixture.removeBundle() }
             fixture.b.setChildren(fixture.b.element(2_910_003), [])
             _ = addInput(fixture, strip: fixture.strips[0], id: 2_911_300, source: "Bus 1")
             _ = addInput(fixture, strip: fixture.strips[1], id: 2_911_301, source: "Input 3")
@@ -1416,6 +1435,7 @@ struct Issue291PhysicalStripReferenceTests {
     @Test func encodedInputDisplayCannotReconstructOwnControlCustody() async throws {
         try await FeatureFlags.withAdr002TargetRefForTests(true) {
             let fixture = try Fixture()
+            defer { fixture.removeBundle() }
             _ = addInput(fixture, strip: fixture.strips[0], id: 2_911_400)
             let (cache, registry, router, _) = try await publish(fixture, background: true)
             let native = await cache.getChannelStrips()
@@ -1442,6 +1462,7 @@ struct Issue291PhysicalStripReferenceTests {
     func JSONFallbackAndUnreadTypedMixerCannotPublishInputControlCustody(typedUnread: Bool) async throws {
         try await FeatureFlags.withAdr002TargetRefForTests(true) {
             let fixture = try Fixture()
+            defer { fixture.removeBundle() }
             _ = addInput(fixture, strip: fixture.strips[0], id: 2_911_500)
             let cache = StateCache(); let registry = TargetRegistry(); let router = ChannelRouter()
             let channel = fixture.channel(typedMixer: typedUnread, typedUnread: typedUnread)
@@ -1461,6 +1482,7 @@ struct Issue291PhysicalStripReferenceTests {
     @Test func scheduledPhysicalSourceNodePublicationNeedsNoArrangeOrPreliminaryResource() async throws {
         try await FeatureFlags.withAdr002TargetRefForTests(true) {
             let fixture = try Fixture(secondAux: true)
+            defer { fixture.removeBundle() }
             fixture.b.setChildren(fixture.b.element(2_910_003), [])
             let cache = StateCache(); let registry = TargetRegistry(); let router = ChannelRouter()
             let channel = fixture.channel(); await router.register(channel)
@@ -1492,6 +1514,7 @@ struct Issue291PhysicalStripReferenceTests {
     @Test func physicalSourceIdentityDoesNotUseNamesOrMixerOrdinalsAndNeverGrantsTrackWriteAuthority() async throws {
         try await FeatureFlags.withAdr002TargetRefForTests(true) {
             let fixture = try Fixture(duplicateNames: true, secondAux: true)
+            defer { fixture.removeBundle() }
             let (cache, registry, router, original) = try await publish(fixture, background: true)
             let originalRefs = original.compactMap { $0["mixer_strip_ref"] as? String }
             var duplicateOrdinals = await cache.getChannelStrips()
@@ -1527,6 +1550,7 @@ struct Issue291PhysicalStripReferenceTests {
     func physicalSourcePublicationCannotManufactureUniqueOwnership(loss: String) async throws {
         try await FeatureFlags.withAdr002TargetRefForTests(loss != "disabled") {
             let fixture = try Fixture()
+            defer { fixture.removeBundle() }
             let (cache, registry, router, _) = try await publish(fixture, background: true)
             let typed = await cache.getChannelStrips()
             if loss == "json" {
@@ -1549,6 +1573,7 @@ struct Issue291PhysicalStripReferenceTests {
     @Test func stalePhysicalReferenceIssuanceMakesInspectionUnstableWithoutPublishingAuthority() async throws {
         try await FeatureFlags.withAdr002TargetRefForTests(true) {
             let fixture = try Fixture()
+            defer { fixture.removeBundle() }
             fixture.reportedProjectPath = "/injected-other.logicx"
             let cache = StateCache(); let registry = TargetRegistry()
             let channel = fixture.channel()
@@ -1572,6 +1597,7 @@ struct Issue291PhysicalStripReferenceTests {
     @Test func physicalSourceCaptureMovementAndCancellationNeverPublishCurrentAuthority() async throws {
         try await FeatureFlags.withAdr002TargetRefForTests(true) {
             let fixture = try Fixture()
+            defer { fixture.removeBundle() }
             let (cache, registry, _, _) = try await publish(fixture, background: true)
             let fileReader = LogicProjectFileReader.Runtime(currentDocumentPath: {
                 await cache.updateAXOccluded(true)
@@ -1599,6 +1625,7 @@ struct Issue291PhysicalStripReferenceTests {
     @Test func physicalSourceReferencesReissueThroughTheSameCaptureAfterRegistryMovement() async throws {
         try await FeatureFlags.withAdr002TargetRefForTests(true) {
             let fixture = try Fixture()
+            defer { fixture.removeBundle() }
             let (cache, registry, router, rows) = try await publish(fixture, background: true)
             let old = rows.compactMap { $0["mixer_strip_ref"] as? String }
             await registry.bumpTopologyGeneration()
@@ -1621,6 +1648,7 @@ struct Issue291PhysicalStripReferenceTests {
     func publishedReversedReferenceWritesOnlyPhysicalB(command: String, background: Bool) async throws {
         try await FeatureFlags.withAdr002TargetRefForTests(true) {
             let fixture = try Fixture()
+            defer { fixture.removeBundle() }
             let (cache, registry, router, rows) = try await publish(fixture, background: background)
             #expect(rows.compactMap { $0["name"] as? String } == ["B", "A"])
             let reference = try #require(rows[0]["mixer_strip_ref"] as? String)
@@ -1641,6 +1669,7 @@ struct Issue291PhysicalStripReferenceTests {
     @Test func publishedReferenceSurvivesSamePhysicalStripReorderForOutput() async throws {
         try await FeatureFlags.withAdr002TargetRefForTests(true) {
             let fixture = try Fixture()
+            defer { fixture.removeBundle() }
             let (cache, registry, router, rows) = try await publish(fixture)
             let reference = try #require(rows[0]["mixer_strip_ref"] as? String)
             fixture.reorder([1, 0])
@@ -1662,6 +1691,7 @@ struct Issue291PhysicalStripReferenceTests {
     func malformedTransportDoesNotClaimPlayingOrRecording(value: Double, control: String) async throws {
         try await FeatureFlags.withAdr002TargetRefForTests(true) {
             let fixture = try Fixture()
+            defer { fixture.removeBundle() }
             let (cache, registry, router, rows) = try await publish(fixture)
             let reference = try #require(rows[0]["mixer_strip_ref"] as? String)
             let checkbox = fixture.b.element(control == "play" ? 2_910_301 : 2_910_302)
@@ -1694,6 +1724,7 @@ struct Issue291PhysicalStripReferenceTests {
     func mixerOnlyAuxGetsIndependentUsableReference(background: Bool) async throws {
         try await FeatureFlags.withAdr002TargetRefForTests(true) {
             let fixture = try Fixture(aux: true)
+            defer { fixture.removeBundle() }
             let (cache, registry, router, rows) = try await publish(fixture, background: background)
             let reference = try #require(rows[2]["mixer_strip_ref"] as? String)
             #expect(Set(rows.compactMap { $0["mixer_strip_ref"] as? String }).count == 3)
@@ -1709,6 +1740,7 @@ struct Issue291PhysicalStripReferenceTests {
     @Test func mismatchedProjectMetadataCannotIssuePhysicalAuthority() async throws {
         try await FeatureFlags.withAdr002TargetRefForTests(true) {
             let fixture = try Fixture()
+            defer { fixture.removeBundle() }
             fixture.reportedProjectPath = fixture.bundle.appendingPathComponent("other.logicx").path
             var refused = false
             do { _ = try await publish(fixture, background: true) }
@@ -1722,6 +1754,7 @@ struct Issue291PhysicalStripReferenceTests {
     func duplicateDisplayNamesAndResourceReadOrderRetainIndependentPhysicalReferences(tracksFirst: Bool) async throws {
         try await FeatureFlags.withAdr002TargetRefForTests(true) {
             let fixture = try Fixture(aux: true, duplicateNames: true)
+            defer { fixture.removeBundle() }
             let (cache, registry, router, rows) = try await publish(fixture, background: true, tracksFirst: tracksFirst)
             let references = rows.compactMap { $0["mixer_strip_ref"] as? String }
             #expect(references.count == 3 && Set(references).count == 3)
@@ -1744,6 +1777,7 @@ struct Issue291PhysicalStripReferenceTests {
     @Test func physicalReferenceIsStableAcrossTypedRefreshAfterReorder() async throws {
         try await FeatureFlags.withAdr002TargetRefForTests(true) {
             let fixture = try Fixture(aux: true)
+            defer { fixture.removeBundle() }
             let (cache, registry, router, before) = try await publish(fixture, background: true)
             let bReference = try #require(before[0]["mixer_strip_ref"] as? String)
             let auxReference = try #require(before[2]["mixer_strip_ref"] as? String)
@@ -1767,6 +1801,7 @@ struct Issue291PhysicalStripReferenceTests {
     func stalePhysicalOwnerOrMembershipNeverActs(change: String) async throws {
         try await FeatureFlags.withAdr002TargetRefForTests(true) {
             let fixture = try Fixture()
+            defer { fixture.removeBundle() }
             let (cache, registry, router, rows) = try await publish(fixture)
             let reference = try #require(rows[0]["mixer_strip_ref"] as? String)
             switch change {
@@ -1791,6 +1826,7 @@ struct Issue291PhysicalStripReferenceTests {
     func trackReferenceAndExplicitIndexPreserveArrangeHeaderWrites(useReference: Bool) async throws {
         try await FeatureFlags.withAdr002TargetRefForTests(true) {
             let fixture = try Fixture()
+            defer { fixture.removeBundle() }
             let (cache, registry, router, _) = try await publish(fixture)
             let resource = try await ResourceHandlers.read(uri: "logic://tracks", cache: cache, router: router,
                                                          targetRegistry: registry, fileReader: .unavailable)
@@ -1810,6 +1846,7 @@ struct Issue291PhysicalStripReferenceTests {
     @Test func jsonRoundTripCannotManufacturePhysicalAuthority() async throws {
         try await FeatureFlags.withAdr002TargetRefForTests(true) {
             let fixture = try Fixture()
+            defer { fixture.removeBundle() }
             let (cache, registry, router, _) = try await publish(fixture)
             let native = await cache.getChannelStrips()
             let imported = try JSONDecoder().decode([ChannelStripState].self, from: JSONEncoder().encode(native))
@@ -1825,6 +1862,7 @@ struct Issue291PhysicalStripReferenceTests {
     func coldIndividualStripFirstBootstrapsTheSamePhysicalReference(auxOnly: Bool) async throws {
         try await FeatureFlags.withAdr002TargetRefForTests(true) {
             let fixture = try Fixture(aux: true)
+            defer { fixture.removeBundle() }
             let cache = StateCache(); let registry = TargetRegistry(); let router = ChannelRouter()
             if auxOnly { fixture.b.setChildren(fixture.b.element(2_910_003), []) }
             let channel = fixture.channel(); await router.register(channel)
@@ -1855,6 +1893,7 @@ struct Issue291PhysicalStripReferenceTests {
     func changedCurrentProjectCannotReviveAnOldPhysicalReference(publishProjectReference: Bool) async throws {
         try await FeatureFlags.withAdr002TargetRefForTests(true) {
             let fixture = try Fixture()
+            defer { fixture.removeBundle() }
             let (cache, registry, router, rows) = try await publish(fixture, background: true)
             let reference = try #require(rows[0]["mixer_strip_ref"] as? String)
             let changedPath = fixture.bundle.appendingPathComponent("other.logicx").path
@@ -1877,6 +1916,7 @@ struct Issue291PhysicalStripReferenceTests {
     @Test func physicalControlReplacementImmediatelyBeforeActionIsStaleWithoutActuation() async throws {
         try await FeatureFlags.withAdr002TargetRefForTests(true) {
             let fixture = try Fixture()
+            defer { fixture.removeBundle() }
             let (cache, registry, router, rows) = try await publish(fixture)
             let reference = try #require(rows[0]["mixer_strip_ref"] as? String)
             let replacement = fixture.b.element(2_912_000)
@@ -1904,6 +1944,7 @@ struct Issue291PhysicalStripReferenceTests {
     func physicalPanNeverUsesControlOrderOrFirstDuplicate(duplicate: Bool) async throws {
         try await FeatureFlags.withAdr002TargetRefForTests(true) {
             let fixture = try Fixture()
+            defer { fixture.removeBundle() }
             var children = fixture.b.makeAXRuntime().children(fixture.strips[0])
             if duplicate {
                 fixture.b.setAttribute(fixture.pans[0], kAXDescriptionAttribute as String, "Pan")
@@ -1939,6 +1980,7 @@ struct Issue291PhysicalStripReferenceTests {
     @Test func nativePhysicalRowsDoNotInventPositionalTrackRoutingEdges() async throws {
         try await FeatureFlags.withAdr002TargetRefForTests(true) {
             let fixture = try Fixture()
+            defer { fixture.removeBundle() }
             fixture.b.setAttribute(fixture.outputs[0], kAXDescriptionAttribute as String, "Bus 1")
             let (cache, registry, router, rows) = try await publish(fixture, background: true)
             #expect(rows[0]["output"] as? String == "Bus 1")
@@ -1958,6 +2000,7 @@ struct Issue291PhysicalStripReferenceTests {
     func physicalPanRequiresEveryPotentialCandidateExamined(shape: String) async throws {
         try await FeatureFlags.withAdr002TargetRefForTests(true) {
             let fixture = try Fixture()
+            defer { fixture.removeBundle() }
             fixture.b.setAttribute(fixture.pans[0], kAXDescriptionAttribute as String, "Pan")
             let (cache, registry, router, rows) = try await publish(fixture)
             let reference = try #require(rows[0]["mixer_strip_ref"] as? String)
@@ -2008,6 +2051,7 @@ struct Issue291PhysicalStripReferenceTests {
     func physicalMembershipAndWindowOwnerMustRemainUnique(change: String) async throws {
         try await FeatureFlags.withAdr002TargetRefForTests(true) {
             let fixture = try Fixture()
+            defer { fixture.removeBundle() }
             let (cache, registry, router, rows) = try await publish(fixture)
             let reference = try #require(rows[0]["mixer_strip_ref"] as? String)
             if change == "duplicate_membership" {
@@ -2026,6 +2070,7 @@ struct Issue291PhysicalStripReferenceTests {
 
     @Test func disablingReferencesDoesNotDisableLegacyTrackWritesOrIssuePhysicalRefs() async throws {
         let fixture = try Fixture()
+        defer { fixture.removeBundle() }
         let (cache, registry, router, reference) = try await FeatureFlags.withAdr002TargetRefForTests(true) {
             let (cache, registry, router, rows) = try await publish(fixture, background: true)
             return (cache, registry, router, try #require(rows[0]["mixer_strip_ref"] as? String))
@@ -2050,6 +2095,7 @@ struct Issue291PhysicalStripReferenceTests {
     @Test func scheduledBackgroundCycleRetainsIndependentPhysicalMixerAuthority() async throws {
         try await FeatureFlags.withAdr002TargetRefForTests(true) {
             let fixture = try Fixture(aux: true)
+            defer { fixture.removeBundle() }
             fixture.b.setChildren(fixture.b.element(2_910_003), [])
             let cache = StateCache(); let registry = TargetRegistry(); let router = ChannelRouter()
             let channel = fixture.channel(); await router.register(channel)
@@ -2078,6 +2124,7 @@ struct Issue291PhysicalStripReferenceTests {
     func JSONFallbackCannotManufacturePhysicalAuthorityAndTypedFailureNeverFallsBack(typedUnread: Bool) async throws {
         try await FeatureFlags.withAdr002TargetRefForTests(true) {
             let fixture = try Fixture()
+            defer { fixture.removeBundle() }
             let jsonRead = Once()
             let cache = StateCache(); let registry = TargetRegistry(); let router = ChannelRouter()
             let channel = fixture.channel(typedMixer: typedUnread, typedUnread: typedUnread,
@@ -2105,6 +2152,7 @@ struct Issue291PhysicalStripReferenceTests {
     func physicalWriteReceiptsDoNotClaimArrangeTrackAssociation(command: String) async throws {
         try await FeatureFlags.withAdr002TargetRefForTests(true) {
             let fixture = try Fixture(aux: true)
+            defer { fixture.removeBundle() }
             let (cache, registry, router, rows) = try await publish(fixture, background: true)
             let reference = try #require(rows[0]["mixer_strip_ref"] as? String)
             fixture.reorder([2, 1, 0])
@@ -2133,6 +2181,7 @@ struct Issue291PhysicalStripReferenceTests {
     func physicalVolumeRequiresEveryPotentialCandidateExamined(shape: String) async throws {
         try await FeatureFlags.withAdr002TargetRefForTests(true) {
             let fixture = try Fixture()
+            defer { fixture.removeBundle() }
             let (cache, registry, router, rows) = try await publish(fixture)
             let reference = try #require(rows[0]["mixer_strip_ref"] as? String)
             let late = fixture.b.element(2_915_000)
@@ -2183,6 +2232,7 @@ struct Issue291PhysicalStripReferenceTests {
     func physicalPanEliminationCannotReacceptAnExplicitNonPan(identity: String) async throws {
         try await FeatureFlags.withAdr002TargetRefForTests(true) {
             let fixture = try Fixture()
+            defer { fixture.removeBundle() }
             let (cache, registry, router, rows) = try await publish(fixture)
             let reference = try #require(rows[0]["mixer_strip_ref"] as? String)
             fixture.b.setChildren(fixture.pans[0], [])
@@ -2201,6 +2251,7 @@ struct Issue291PhysicalStripReferenceTests {
     @Test func physicalOutputCannotVerifyAnotherStripAfterPreReadReorder() async throws {
         try await FeatureFlags.withAdr002TargetRefForTests(true) {
             let fixture = try Fixture()
+            defer { fixture.removeBundle() }
             // Existing legacy Mixer shape makes the first children read the physical membership
             // census, and the next the output operation's own census. Neither shape is a native claim.
             fixture.b.setRole(fixture.mixer, kAXGroupRole as String)
@@ -2233,6 +2284,7 @@ struct Issue291PhysicalStripReferenceTests {
     @Test(arguments: ["slot_help", "mixer_membership"])
     func physicalOutputRenewsProjectAfterLastPopupSourceRead(boundary: String) async throws {
         let fixture = try Fixture()
+        defer { fixture.removeBundle() }
         let original = AXMixerStripBinding.Binding(window: fixture.window, mixer: fixture.mixer,
             strip: fixture.strips[0], document: fixture.bundle.absoluteString)
         let firstCensus = Once(), drift = Once()
@@ -2276,6 +2328,7 @@ struct Issue291PhysicalStripReferenceTests {
     @Test(arguments: ["source", "slot"])
     func physicalOutputRenewsControlsAfterFinalHelpRead(replacement: String) async throws {
         let fixture = try Fixture()
+        defer { fixture.removeBundle() }
         let original = AXMixerStripBinding.Binding(window: fixture.window, mixer: fixture.mixer,
             strip: fixture.strips[0], document: fixture.bundle.absoluteString)
         let successor = fixture.b.element(2_916_000)
