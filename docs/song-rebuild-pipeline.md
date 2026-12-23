@@ -109,6 +109,23 @@ accompaniment. It is an upper bound and not part of PASS.
   plan values are inside Logic's ranges, the build's settings match the code revision, no competing server or test
   run, Logic is running with no other documents open.
 
+## Compare, edit and improve a finished build
+
+These run offline on a build folder and write new folders only. The exact
+Sampler (`docs/logic-sampler-laws.md`) plays the notes, before any effect.
+
+- `renders.py BUILD OUT` writes the mix, each part, the mix without each part, silence and the score without notes,
+  with `record.json`: frames, format, bar bounds, digests of score and instruments.
+- `edits.py BUILD request.json OUT` makes a revision with changed notes or another instrument for a part. A request
+  names one note by region, bar, beat and pitch and gives the wanted values, so making it twice changes nothing the
+  second time. It then renders both revisions and fails when anything but the named notes sounds different. It also
+  prints the same edits for `offline_edit` on the project file.
+- `improve.py BUILD SONG OUT [--visits N]` corrects notes bar by bar, worst bar first: pitch, missing and extra
+  notes, time, length, force. A second start goes on where the first stopped. The report says `matched` or
+  `fidelity_unmet`, with every bar and part that is not right, and never publishes. Its MIDI folder is input for
+  `run.py`. Only `accept()`, given two equal Logic runs that passed, makes a version the current one.
+- `live_revisions.py BUILD EDITED OUT` checks a build and its revision in Logic, with a restart of Logic between.
+
 ## Live lane
 
 Live stages run through `$LPM_COORD_DIR/logic-run.sh <lane> <priority> -- <command…>`, a local wrapper that holds
@@ -123,4 +140,4 @@ lane `lane-1749` and passes it to the front end through `LPM_LOGIC_LANE` (the fr
 - `sync.py --pipeline DIR --scorer DIR --norms DIR` diffs this folder against the working copy it was developed in
   (`--write` updates it). Each file is the source with a fixed list of path substitutions; a substitution that no
   longer matches is reported.
-- Tests: `python -m unittest Scripts.test_song_rebuild_pipeline` (Python 3.10+, `score_rebuild/requirements.txt`).
+- Tests: `python -m unittest Scripts.test_song_rebuild_pipeline Scripts.test_song_rebuild_edits Scripts.test_song_rebuild_improve` (Python 3.10+, `score_rebuild/requirements.txt`).

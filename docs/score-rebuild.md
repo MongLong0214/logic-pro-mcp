@@ -44,6 +44,19 @@ The offline pass produces `Arrangement.mid`, an edit study, zone mappings,
 instruments and a forecast. Inspect the region names and note ranges in a
 MIDI editor. Predictions do not measure Sampler playback.
 
+### Tempo, metre and bar lines
+
+Tempo and bar lines are read from the mix, never from the supplied MIDI. The
+grid may start with a pickup, change its tempo and change between 4/4, 3/4,
+6/8 and single bars of 2/4. Two refusals mean that the recording does not
+decide: `ambiguous_downbeat` (no beat stands out as the first of the bar) and
+`ambiguous_half_time` (the pulse could as well be half or twice as fast).
+A shuffle or 12/8 is written as 4/4. When a song keeps stressing the third
+beat, all its bar lines can lie half a bar off.
+
+`Transcription/correspondence.json` lists every supplied note with the score
+row it became, or the reason it was dropped.
+
 ## Refine an exported MIDI performance
 
 Use a combined file with named instrument tracks or a directory of individual

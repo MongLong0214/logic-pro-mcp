@@ -160,14 +160,24 @@ def cut_lead(s):
     from .logic import wait
     from .midi import LEAD
 
-    draft(s)
-    select(s, [LEAD])
+    w = draft(s)
+
+    def regions():
+        # Logic puts the bar on the track of a part that starts after it, so a row can hold two regions here (mapping() refuses that).
+        return [((s.v(e, "Description") or "").split(",")[0].strip(), e) for area in s.rows()[1]
+                for e in s.find(area, "LayoutItem", depth=1)]
+
+    require(sorted(name for name, _ in regions()) == sorted(s.meta["lanes"]), "incomplete_import")
+    for name, region in regions():
+        if bool(s.v(region, "Selected")) != (name == LEAD):
+            s.set(region, name == LEAD, w, "Selected")
+    require([name for name, region in regions() if s.v(region, "Selected")] == [LEAD], "region_selection_changed")
     s.menu("탐색", "선택 범위로 로케이터 설정 및 사이클 활성화")
     time.sleep(0.6)
     s.menu(*CUT_SECTION)
     del s.meta["lanes"][LEAD]
-    wait(lambda: set(s.mapping(False)) == set(s.meta["lanes"]), "bar before the pickup removed")
-    s.mapping()
+    wait(lambda: sorted(name for name, _ in regions()) == sorted(s.meta["lanes"]), "bar before the pickup removed")
+    s.select_all()          # also turns the cycle off that setting the locators turned on
 
 
 def remove_empty(s):
