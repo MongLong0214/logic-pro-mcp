@@ -2244,7 +2244,7 @@ actor AccessibilityChannel: Channel {
         case "track.set_arm":
             return runtime.setTrackToggle(params, AXLocalePolicy.trackRecordButton.canonical)
         case "track.set_automation":
-            return AccessibilityChannel.setAutomationMode(params: params, runtime: runtime.logicRuntime)
+            return await AccessibilityChannel.setAutomationMode(params: params, runtime: runtime.logicRuntime)
 
         case "track.set_input_monitoring":
             return Self.defaultSetTrackInputMonitoring(params: params, runtime: runtime.logicRuntime)

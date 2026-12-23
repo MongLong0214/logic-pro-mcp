@@ -8,10 +8,10 @@ import Testing
 @Suite("#1906 automation mode by the strip's menu")
 struct Issue1906AutomationModeTests {
     private final class Fixture: @unchecked Sendable {
-        let b = FakeAXRuntimeBuilder(), app: AXUIElement, mixer: AXUIElement, menu: AXUIElement, strips: [AXUIElement]
+        let b = FakeAXRuntimeBuilder(), app: AXUIElement, mixer: AXUIElement, popUp: AXUIElement, strips: [AXUIElement]
         var acts = true, cancelled = 0
 
-        init(names: [String] = ["Bass", "Drums"], items: [String] = ["읽기", "터치", "래치", "쓰기"]) {
+        init(names: [String] = ["Bass", "Drums"], items: [String] = ["Read", "Touch", "Latch", "Write"]) {
             let b = self.b
             func make(_ id: Int, _ role: String, _ description: String? = nil, title: String? = nil, children: [AXUIElement] = []) -> AXUIElement {
                 let element = b.element(id)
@@ -32,7 +32,10 @@ struct Issue1906AutomationModeTests {
             self.strips = strips
             mixer = make(9002, kAXGroupRole, "믹서", children: strips)
             b.setAttribute(mixer, kAXIdentifierAttribute as String, AXLocalePolicy.controlBarMixerToggle.canonical)
-            menu = make(9300, kAXMenuRole, children: items.enumerated().map { make(9301 + $0.offset, kAXMenuItemRole, title: $0.element) })
+            // Logic adds a pop-up button to the Mixer while the menu is open; the menu is its child.
+            popUp = make(9299, kAXPopUpButtonRole, children: [
+                make(9300, kAXMenuRole, children: items.enumerated().map { make(9301 + $0.offset, kAXMenuItemRole, title: $0.element) }),
+            ])
             let rail = make(9001, kAXListRole, children: headers)
             b.setAttribute(rail, kAXIdentifierAttribute as String, "Track Headers")
             let window = make(9003, kAXWindowRole, children: [rail, mixer])
@@ -51,11 +54,11 @@ struct Issue1906AutomationModeTests {
                 if action == kAXCancelAction as String { cancelled += 1; b.setChildren(mixer, strips); return true }
                 for strip in 0..<2 where CFEqual(element, b.element(9204 + strip * 10)) {
                     opened = strip
-                    b.setChildren(mixer, strips + [menu])
+                    b.setChildren(mixer, strips + [popUp])
                     return false   // Logic answers -25204 although its menu is open
                 }
                 if let title = b.attributeValue(element, kAXTitleAttribute as String) as? String, let opened {
-                    if acts { b.setAttribute(b.element(9202 + opened * 10), kAXDescriptionAttribute as String, "\(title), 오토메이션이 활성화됨") }
+                    if acts { b.setAttribute(b.element(9202 + opened * 10), kAXDescriptionAttribute as String, "\(["Read": "읽기", "Touch": "터치", "Latch": "래치", "Write": "쓰기"][title] ?? title), 오토메이션이 활성화됨") }
                     b.setChildren(mixer, strips)
                 }
                 return true
@@ -63,22 +66,22 @@ struct Issue1906AutomationModeTests {
         }
         private var opened: Int?
 
-        func set(_ index: Int, _ mode: String) -> [String: Any] {
-            sharedJSONObject(AccessibilityChannel.setAutomationMode(params: ["index": String(index), "mode": mode], runtime: runtime,
+        func set(_ index: Int, _ mode: String) async -> [String: Any] {
+            sharedJSONObject(await AccessibilityChannel.setAutomationMode(params: ["index": String(index), "mode": mode], runtime: runtime,
                                                                    wait: { _, check in check() }).message) ?? [:]
         }
     }
 
     @Test("the asked track's strip changes, no other, and the strip says it")
-    func changes() {
-        let f = Fixture(), reply = f.set(1, "touch")
+    func changes() async {
+        let f = Fixture(), reply = await f.set(1, "touch")
         #expect(reply["state"] as? String == "A" && reply["observed_mode"] as? String == "touch", "\(reply)")
         #expect(f.mode(1) == "터치, 오토메이션이 활성화됨" && f.mode(0) == "읽기, 오토메이션이 활성화됨")
     }
 
     @Test("a mode that is on already opens nothing")
-    func already() throws {
-        let f = Fixture(), reply = f.set(0, "read")
+    func already() async throws {
+        let f = Fixture(), reply = await f.set(0, "read")
         let wrote = try #require(reply["write_attempted"] as? Bool)
         #expect(!wrote, "\(reply)")
         #expect(reply["state"] as? String == "A", "\(reply)")
@@ -86,23 +89,23 @@ struct Issue1906AutomationModeTests {
     }
 
     @Test("a press that changed nothing is not reported as done")
-    func nothingHappened() {
+    func nothingHappened() async {
         let f = Fixture(); f.acts = false
-        #expect(f.set(0, "write")["state"] as? String == "B")
+        #expect(await f.set(0, "write")["state"] as? String == "B")
     }
 
     @Test("a mode the menu does not offer closes the menu again")
-    func notOffered() throws {
-        let f = Fixture(items: ["읽기", "터치"]), reply = f.set(0, "latch")
+    func notOffered() async throws {
+        let f = Fixture(items: ["Read", "Touch"]), reply = await f.set(0, "latch")
         let wrote = try #require(reply["write_attempted"] as? Bool)
         #expect(!wrote, "\(reply)")
         #expect(reply["state"] as? String == "C" && f.cancelled == 1, "\(reply)")
     }
 
     @Test("strips that are not the tracks' own are left alone")
-    func otherStrips() {
+    func otherStrips() async {
         let f = Fixture(names: ["Drums", "Bass"])
-        #expect(f.set(0, "touch")["state"] as? String == "C" && f.b.allActionCalls.isEmpty)
+        #expect(await f.set(0, "touch")["state"] as? String == "C" && f.b.allActionCalls.isEmpty)
     }
 
     @Test("the group's words name one mode or none", arguments: [

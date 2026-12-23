@@ -3,9 +3,10 @@ import Foundation
 
 /// `track.set_automation`: the automation menu of the track's own Mixer strip.
 ///
-/// The strip carries a group described "Read, automation enabled" with a list button that opens the mode menu
-/// under the Mixer. It needs no focus and no control surface, and the group says afterwards which mode is on. The
-/// track header shows the same group only while automation is shown.
+/// The strip carries a group described "Read, automation enabled" with a list button. Pressing it opens the mode
+/// menu under a pop-up button that Logic adds to the Mixer for as long as the menu is open (measured on 13.0). It
+/// needs no focus and no control surface, and the group says afterwards which mode is on. The track header shows the
+/// same group only while automation is shown. Choosing Write brings Logic's own warning (#1077).
 extension AccessibilityChannel {
     private static let automationModes: [(mode: AutomationMode, label: AXLocalePolicy.LabelSet)] = [
         (.read, AXLocalePolicy.automationModeRead), (.touch, AXLocalePolicy.automationModeTouch),
@@ -22,10 +23,11 @@ extension AccessibilityChannel {
     }
 
     static func setAutomationMode(
-        params: [String: String], runtime: AXLogicProElements.Runtime, wait: (Double, () -> Bool) -> Bool = {
+        params: [String: String], runtime: AXLogicProElements.Runtime,
+        wait: (Double, () -> Bool) -> Bool = {
             ReadbackPoll.until(bound: UInt32($0 * 1_000_000), step: 50_000, confirm: false, check: $1)
         }
-    ) -> ChannelResult {
+    ) async -> ChannelResult {
         let ax = runtime.ax, operation = "track.set_automation"
         func refuse(_ error: HonestContract.FailureError, _ hint: String) -> ChannelResult {
             .error(HonestContract.encodeStateC(error: error, hint: hint + "; the mode was not changed",
@@ -56,7 +58,10 @@ extension AccessibilityChannel {
         }
         func observed() -> AutomationMode? { group().flatMap { automationMode(named: AXHelpers.getDescription($0, runtime: ax)) } }
         func menus() -> [AXUIElement] {
-            AXHelpers.getChildren(mixer.mixer, runtime: ax).filter { AXHelpers.getRole($0, runtime: ax) == (kAXMenuRole as String) }
+            AXHelpers.getChildren(mixer.mixer, runtime: ax)
+                .filter { AXHelpers.getRole($0, runtime: ax) == (kAXPopUpButtonRole as String) }
+                .flatMap { AXHelpers.getChildren($0, runtime: ax) }
+                .filter { AXHelpers.getRole($0, runtime: ax) == (kAXMenuRole as String) }
         }
         guard let control = group(), let before = observed() else {
             return refuse(.elementNotFound, "The automation control of track \(track)'s strip could not be read")
@@ -83,6 +88,18 @@ extension AccessibilityChannel {
         }
         Press.once(items[0], runtime: ax)
         _ = wait(2) { observed() == requested }
-        return finish(true)
+        // Two clean reads after the mode: the warning can come a moment later than the mode does.
+        var modal = AutomationModalWatch()
+        let reconcileModal = automationModalReconciler(runtime: runtime)
+        for _ in 0..<10 where modal.cleanStreak < 2 {
+            await modal.poll(reconcileModal)
+            _ = wait(0.05) { false }
+        }
+        modal.apply(to: &extras)
+        switch modal.lastRead {
+        case .open: return .success(HonestContract.encodeStateB(reason: .modalLeftOpen, extras: extras))
+        case .unreadable: return .success(HonestContract.encodeStateB(reason: .readbackUnavailable, extras: extras))
+        case .clear: return finish(true)
+        }
     }
 }
