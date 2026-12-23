@@ -97,7 +97,7 @@ extension AccessibilityChannel {
         }
 
         func restore(runtime: AXLogicProElements.Runtime) -> Bool {
-            guard let box else { return true }
+            guard let box else { return AXLogicProElements.mixerAreaLookup(runtime: runtime).mixer != nil }
             return Press.reach(box, to: false, within: 2_000_000, runtime: runtime.ax, read: { isOn(box, runtime: runtime) })?.reached == true
         }
     }
@@ -233,16 +233,39 @@ extension AccessibilityChannel {
         let mixer: AXUIElement
         /// The pane that holds the strips, the view buttons and the Mixer's own menus.
         let pane: AXUIElement
-        private let selection: [AXUIElement]?
+        private let view: MixerView
+        private let selection: [SelectedStrip]?
+
+        private struct SelectedStrip: Sendable {
+            let name: String
+            let input: AXLogicProElements.InputSlotReading
+            let identifier: String?
+
+            init?(_ strip: AXUIElement, runtime: AXHelpers.Runtime) {
+                guard case .success(let name?) = AXPluginInstanceIdentity.stripNameResult(strip, runtime: runtime) else { return nil }
+                self.name = name
+                let reading = AXLogicProElements.inputSlotReading(in: strip, runtime: runtime)
+                guard reading != .unreadable else { return nil }
+                input = reading
+                identifier = AXHelpers.getIdentifier(strip, runtime: runtime)
+            }
+        }
+
+        // A mode or topology change may retire the area and its menu hosts too.
+        func rebound() -> WholeMixer? {
+            guard let binding = view.binding(), let pane = binding.owners.last else { return nil }
+            return WholeMixer(window: window, mixer: binding.mixer, pane: pane, view: view, selection: selection)
+        }
+
         var canRestoreSelection: Bool { selection != nil }
 
         static func withView(runtime: AXLogicProElements.Runtime, timing: MixerPopupTiming,
                              refusing: (String, Bool) -> ChannelResult,
                              body: (WholeMixer) async -> ChannelResult) async -> ChannelResult {
-            var restored = false
+            var setupRestored = false
             guard case .found(let window) = AXLogicProElements.arrangeWindowRead(runtime: runtime),
-                  let shown = await ShownMixer.show(runtime: runtime, timing: timing, onFailure: { restored = $0 }) else {
-                return refusing("The Mixer could not be shown or read.", restored)
+                  let shown = await ShownMixer.show(runtime: runtime, timing: timing, onFailure: { setupRestored = $0 }) else {
+                return refusing("The Mixer could not be shown or read.", setupRestored)
             }
             let view = MixerView(runtime: runtime, timing: timing, window: window)
             guard let before = await view.state(), let binding = view.binding(),
@@ -250,43 +273,62 @@ extension AccessibilityChannel {
                 _ = shown.restore(runtime: runtime)
                 return refusing("The Mixer's original view did not read.", false)
             }
-            let whole = WholeMixer(window: window, mixer: binding.mixer, pane: pane,
-                                   selection: AXHelpers.getAttribute(binding.mixer, kAXSelectedChildrenAttribute as String, runtime: runtime.ax))
+            let selected: [AXUIElement]? = AXHelpers.getAttribute(binding.mixer, kAXSelectedChildrenAttribute as String, runtime: runtime.ax)
+            let saved = selected?.compactMap { SelectedStrip($0, runtime: runtime.ax) }
+            let whole = WholeMixer(window: window, mixer: binding.mixer, pane: pane, view: view,
+                                   selection: saved?.count == selected?.count ? saved : nil)
             let all = MixerView.State(mode: "all", types: Dictionary(uniqueKeysWithValues: MixerView.types.map { ($0.key, true) }))
             // Even a failed transition may already have changed the mode or some filters.
             let result: ChannelResult
-            if await view.reach(all), let current = view.binding(), CFEqual(current.mixer, whole.mixer), !Task.isCancelled {
-                result = await body(whole)
+            if await view.reach(all), let current = whole.rebound(), !Task.isCancelled {
+                result = await body(current)
             } else {
                 result = refusing("The Mixer did not show all strips.", false)
             }
-            let putBack = await Task {
-                var reached = await view.reach(before)
-                if !reached { reached = await view.reach(before) }
-                let selected = reached && whole.restoreSelection(runtime: runtime.ax)
-                let hiddenAgain = shown.restore(runtime: runtime)
-                return selected && hiddenAgain
+            let answer = SagaWire.jsonObject(result.message) as? [String: Any]
+            let deletedBus: Int? = answer?["aux_removed"] as? Bool == true ? (answer?["bus"] as? Int) : nil
+            let restored = await Task {
+                if !(await view.reach(before)) { _ = await view.reach(before) }
+                let selected = await whole.restoreSelection(deletedBus: deletedBus)
+                let verified = await view.state() == before
+                let visibility = shown.restore(runtime: runtime)
+                return (verified, selected, visibility)
             }.value
-            return mergingInventoryExtras(["mixer_view_restored": putBack], into: result)
+            return mergingInventoryExtras(["mixer_view_restored": restored.0 && restored.1 && restored.2,
+                                           "mixer_filters_restored": restored.0, "mixer_selection_restored": restored.1,
+                                           "mixer_visibility_restored": restored.2], into: result)
         }
 
-        // Delete requires an exclusive selection. Restore surviving strips by identity, never by position.
-        private func restoreSelection(runtime: AXHelpers.Runtime) -> Bool {
-            guard let selection else { return true }
-            guard let live = strips(runtime: runtime) else { return false }
-            let wanted = selection.filter { old in live.contains { CFEqual(old, $0) } }
-            func matches() -> Bool {
-                guard let now: [AXUIElement] = AXHelpers.getAttribute(mixer, kAXSelectedChildrenAttribute as String, runtime: runtime) else { return false }
-                return now.count == wanted.count && wanted.allSatisfy { old in now.contains { CFEqual(old, $0) } }
-            }
-            if matches() { return true }
-            _ = AXHelpers.setAttribute(mixer, kAXSelectedChildrenAttribute as String, wanted as CFArray, runtime: runtime)
-            return matches()
+        // Never turn an expired AX handle into an instruction to clear the selection.
+        private func restoreSelection(deletedBus: Int?) async -> Bool {
+            guard let selection else { return false }
+            let ax = view.runtime.ax
+            var attempted = false
+            return await poll(view.timing.popup, every: view.timing.poll) { () -> Bool? in
+                guard let current = rebound(), let live = current.strips(runtime: ax),
+                      let now: [AXUIElement] = AXHelpers.getAttribute(current.mixer, kAXSelectedChildrenAttribute as String, runtime: ax) else { return nil }
+                var wanted: [AXUIElement] = []
+                for old in selection {
+                    if let deletedBus, busNumber(feeding: old.input) == deletedBus { continue }
+                    let matches = live.filter { strip in
+                        guard let fresh = SelectedStrip(strip, runtime: ax) else { return false }
+                        return fresh.name == old.name && fresh.identifier == old.identifier && fresh.input == old.input
+                    }
+                    guard matches.count == 1, !wanted.contains(where: { CFEqual($0, matches[0]) }) else { return nil }
+                    wanted.append(matches[0])
+                }
+                if now.count == wanted.count && wanted.allSatisfy({ item in now.contains { CFEqual(item, $0) } }) { return true }
+                if !attempted {
+                    attempted = true
+                    _ = AXHelpers.setAttribute(current.mixer, kAXSelectedChildrenAttribute as String, wanted as CFArray, runtime: ax)
+                }
+                return nil
+            } == true
         }
 
         /// Every strip, or nil when one child did not say what it is.
         func strips(runtime: AXHelpers.Runtime) -> [AXUIElement]? {
-            guard let read = AXLogicProElements.stripEnumeration(in: mixer, runtime: runtime), read.unreadableChildren == 0 else { return nil }
+            guard let binding = view.binding(), let read = AXLogicProElements.stripEnumeration(in: binding.mixer, runtime: runtime), read.unreadableChildren == 0 else { return nil }
             return read.strips
         }
 
@@ -300,6 +342,6 @@ extension AccessibilityChannel {
         let sends = sendEvidence(of: strip, runtime: runtime)
         return AuxBus.Strip(name: name, input: AXLogicProElements.inputSlotReading(in: strip, runtime: runtime),
                             output: AXLogicProElements.outputSlotReading(in: strip, runtime: runtime),
-                            sends: sends?.slots, knobs: sends?.clusters ?? [])
+                            sends: sends?.slots, knobs: sends?.clusters ?? [], identifier: AXHelpers.getIdentifier(strip, runtime: runtime))
     }
 }

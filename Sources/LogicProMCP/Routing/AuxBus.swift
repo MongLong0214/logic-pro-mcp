@@ -11,6 +11,14 @@ enum AuxBus {
         let sends: [SendSlotObservation]?
         var knobs: [AccessibilityChannel.StripFacts.KnobCluster] = []
 
+        // Optional independent owner evidence. Never synthesize an identifier from a position.
+        var identifier: String? = nil
+
+        var complete: Bool {
+            guard let name, !name.isEmpty, unknown.isEmpty, let sends else { return false }
+            return AccessibilityChannel.SendEvidence(slots: sends, clusters: knobs).isComplete
+        }
+
         var inputBus: Int? { AccessibilityChannel.busNumber(feeding: input) }
         var outputBus: Int? {
             guard case .destination(let label) = output else { return nil }
@@ -72,6 +80,7 @@ enum AuxBus {
 
         /// The strip without its sends and output, for the source of a write.
         func sameOutside(_ via: Via, _ other: Strip) -> Bool {
+            guard identifier == other.identifier else { return false }
             switch via {
             case .output:
                 return name == other.name && input == other.input && sends == other.sends && knobs == other.knobs
@@ -129,6 +138,15 @@ enum AuxBus {
             && old.knobs == new.knobs && new.sameOutside(.send, old))
     }
 
+    /// The inverse of first-send padding. No occupied peer or knob may disappear.
+    static func unlinked(before: [Strip], now: [Strip], source: Int, original: Strip, via: Via) -> Bool {
+        guard now.count == before.count, before.indices.contains(source) else { return false }
+        let lastSend = via == .send && original.sends == [empty] && before[source].occupiedSends.count == 1
+            && before.indices.allSatisfy { $0 == source || before[$0].occupiedSends.isEmpty }
+        guard peerHeld(original, now[source], padding: lastSend) else { return false }
+        return before.indices.allSatisfy { $0 == source || peerHeld(now[$0], before[$0], padding: lastSend) }
+    }
+
     // Diagnostic alignment only. An unread input must not turn an insertion before
     // Stereo Out into unrelated edits of Stereo Out and Master.
     static func observedChanges(before: [Strip], now: [Strip]?, source: Int, via: Via, bus: Int,
@@ -174,6 +192,7 @@ enum AuxBus {
                 row["before_index"] = oldIndex
                 row["before"] = old.report
                 var fields: [String] = []
+                if old.identifier != strip.identifier { fields.append("identifier") }
                 if old.name != strip.name { fields.append("name") }
                 if old.input != strip.input { fields.append("input") }
                 if old.output != strip.output { fields.append("output") }
@@ -248,6 +267,7 @@ private extension AuxBus.Strip {
 
     var report: [String: Any] {
         var result: [String: Any] = ["name": name as Any? ?? NSNull(), "unread": unreadFields]
+        result["identifier"] = identifier
         switch input {
         case .source(let label): result["input"] = label
         case .noSlot: result["input"] = "no_slot"

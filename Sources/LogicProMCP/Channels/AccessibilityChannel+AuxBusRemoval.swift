@@ -22,7 +22,7 @@ extension AccessibilityChannel {
         guard let id = params["receipt"], let execution = AuxBus.execution, execution.key == "remove_" + id,
               let journal = execution.journal, let claim = execution.claim,
               case .completed(let outcome)? = await journal.record(for: id),
-              let receipt = outcome.auxReceipt, receipt.id == id else {
+              let receipt = outcome.auxReceipt, receipt.id == id, receipt.session == execution.session else {
             return refuse(.staleSnapshot, "No retained creation outcome in this session. Inspect the Mixer. Nothing was removed.")
         }
         extras["idempotency_key"] = execution.key
@@ -38,13 +38,14 @@ extension AccessibilityChannel {
             guard CFEqual(whole.window, receipt.window), document(of: whole.window, runtime: runtime) == receipt.document else {
                 return refuse(.projectIdentityMismatch, "Another project is in front than the one this was made in. Nothing was removed.")
             }
-            guard let before = whole.routing(runtime: ax), let elements = whole.strips(runtime: ax), elements.count == before.count else {
+            guard let start = auxDrawing(whole, runtime: ax) else {
                 return refuse(.readbackUnavailable, "The Mixer's strips did not all read. Nothing was removed.")
             }
 
-            // Everything still as it was left?
+            let before = start.routes, elements = start.elements
+            // The receipt records the ordered drawing. Only current elements are actionable.
             let sources = before.indices.filter { before[$0] == receipt.source }
-            guard sources.count == 1, let source = sources.first, CFEqual(elements[source], receipt.sourceElement) else {
+            guard sources.count == 1, let source = sources.first, source == receipt.sourceIndex, start.follows(receipt.drawing) else {
                 return refuse(.staleSnapshot, "The strip '\(receipt.source.name ?? "?")' no longer reads as this call left it: its sends, output, input or name changed. "
                     + "What was made stays.", ["left": "everything"])
             }
@@ -54,7 +55,7 @@ extension AccessibilityChannel {
                     return refuse(.readbackUnavailable, "The Mixer selection did not read. Nothing was removed.")
                 }
                 let readers = AuxBus.receivers(of: receipt.bus, in: before)
-                guard readers.count == 1, let owned = receipt.aux, CFEqual(owned, elements[readers[0]]), let face = auxFace(of: elements[readers[0]], runtime: runtime) else {
+                guard readers.count == 1, readers[0] == receipt.auxIndex, let face = auxFace(of: elements[readers[0]], runtime: runtime) else {
                     return refuse(.staleSnapshot, "Bus \(receipt.bus) is no longer read by just the Aux that was made. What was made stays.",
                                   ["left": "everything", "receivers": readers])
                 }
@@ -79,16 +80,23 @@ extension AccessibilityChannel {
                 aux = readers[0]
             }
 
-            func stillOwned(_ routes: [AuxBus.Strip]) -> Bool {
-                guard (try? SessionPopulationObservation.requireOwnedAcquisition()) != nil, auxStopped(runtime),
-                      document(of: whole.window, runtime: runtime) == receipt.document,
-                      !AXLogicProElements.dialogPresenceReason(runtime: runtime).isBlocked,
-                      AXLogicProElements.trackNames(runtime: runtime) == receipt.tracks,
-                      whole.routing(runtime: ax) == routes, let now = whole.strips(runtime: ax),
-                      now.count == routes.count, CFEqual(now[source], receipt.sourceElement) else { return false }
+            func current() -> Bool {
+                (try? SessionPopulationObservation.requireOwnedAcquisition()) != nil && auxStopped(runtime)
+                    && document(of: whole.window, runtime: runtime) == receipt.document
+                    && !AXLogicProElements.dialogPresenceReason(runtime: runtime).isBlocked
+                    && AXLogicProElements.trackNames(runtime: runtime) == receipt.tracks
+                    && AXLogicProElements.allTrackHeaders(runtime: runtime).elementsEqual(receipt.headers, by: { CFEqual($0, $1) })
+            }
+            func stillOwned(_ drawing: AuxBus.Drawing) -> Bool {
+                guard current(), whole.routing(runtime: ax) == drawing.routes,
+                      drawing.held(in: whole, runtime: ax) else { return false }
                 guard let aux else { return true }
-                guard let owned = receipt.aux, CFEqual(now[aux], owned) else { return false }
-                return auxFace(of: owned, runtime: runtime) == receipt.created
+                guard let live = auxFace(of: drawing.elements[aux], runtime: runtime),
+                      live.routing == drawing.routes[aux], live.controls == receipt.created?.controls else { return false }
+                return drawing.held(in: whole, runtime: ax)
+            }
+            guard before == receipt.drawing.routes, current() else {
+                return refuse(.staleSnapshot, "The Mixer population or Arrange ownership changed. Nothing was removed.")
             }
             if receipt.via == .output, case .bus(let original)? = receipt.outputBefore,
                case .refused = busCheck(into: original, from: source, strips: elements, runtime: ax) {
@@ -104,7 +112,7 @@ extension AccessibilityChannel {
                 : receipt.outputBefore.map { outputMenuChoice(for: $0, in: popup.menu, runtime: ax) } ?? .notOffered(offered: [])
             guard case .item(let item, _) = choice, await journal.owns(claim),
                   auxConnectionChecks(receipt.via, bus: receipt.bus, menu: popup.menu, runtime: ax) == receipt.sourceChecks,
-                  stillOwned(before), popup.isOpen(runtime: ax),
+                  stillOwned(start), popup.isOpen(runtime: ax),
                   AXHelpers.getAttribute(item, kAXEnabledAttribute as String, runtime: ax) as Bool? == true else {
                 let closed = await popup.close(timing: timing, runtime: ax)
                 return refuse(.staleSnapshot, "The menu does not offer the way back, or the Mixer changed while it was open. Nothing was removed.", ["menu_closed": closed])
@@ -116,12 +124,13 @@ extension AccessibilityChannel {
             let unlinked = await poll(timing.landing, every: timing.poll) { () -> [AuxBus.Strip]? in
                 let now = whole.routing(runtime: ax)
                 defer { last = now }
-                guard let now, now == last, now.count == before.count,
-                      now.indices.allSatisfy({ $0 == source || now[$0] == before[$0] }),
-                      now[source] == receipt.original else { return nil }
+                guard let now, now == last,
+                      AuxBus.unlinked(before: before, now: now, source: source, original: receipt.original, via: receipt.via)
+                else { return nil }
                 return now
             }
-            guard let unlinked, await journal.owns(claim), stillOwned(unlinked) else {
+            guard let unlinked, await journal.owns(claim), let disconnected = auxDrawing(whole, runtime: ax),
+                  disconnected.routes == unlinked, disconnected.follows(start), stillOwned(disconnected) else {
                 return unsure(.readbackMismatch, "The connection was taken back, but the Mixer does not show just that. The Aux stays. Look at the Mixer before the next write.")
             }
             extras["connection_removed"] = true
@@ -131,11 +140,12 @@ extension AccessibilityChannel {
             }
 
             // The Aux: selected in the Mixer, then the Mixer's own Edit > Delete.
-            guard let strips = whole.strips(runtime: ax), strips.count == unlinked.count,
-                  await selectOnly(strips[aux], in: whole, timing: timing, runtime: ax) else {
+            let target = disconnected.elements[aux]
+            guard let active = whole.rebound(), disconnected.held(in: active, runtime: ax),
+                  await selectOnly(target, in: active, timing: timing, runtime: ax) else {
                 return unsure(.readbackUnavailable, "The connection is gone, but the Aux could not be selected by itself. It stays.")
             }
-            guard let edit = mixerMenuButton(AXLocalePolicy.editMenuBar, in: whole.pane, runtime: ax),
+            guard let edit = mixerMenuButton(AXLocalePolicy.editMenuBar, in: active.pane, runtime: ax),
                   let menu = await MixerPopup.open(edit.button, in: edit.hosts, timing: timing, runtime: ax) else {
                 return unsure(.readbackUnavailable, "The connection is gone, but the Mixer's Edit menu did not open. The Aux stays.")
             }
@@ -143,8 +153,8 @@ extension AccessibilityChannel {
                 AXHelpers.getAttribute($0, kAXIdentifierAttribute as String, runtime: ax) as String? == "delete:"
                     && AXHelpers.getAttribute($0, kAXEnabledAttribute as String, runtime: ax) as Bool? == true
             }
-            guard deletes.count == 1, await journal.owns(claim), stillOwned(unlinked), menu.isOpen(runtime: ax),
-                  isSelectedOnly(strips[aux], in: whole.mixer, runtime: ax) else {
+            guard deletes.count == 1, await journal.owns(claim), stillOwned(disconnected), menu.isOpen(runtime: ax),
+                  isSelectedOnly(target, in: active.mixer, runtime: ax) else {
                 _ = await menu.close(timing: timing, runtime: ax)
                 return unsure(.readbackUnavailable, "The connection is gone, but the Mixer's Edit menu offers no Delete for just the Aux. It stays.")
             }
@@ -161,11 +171,9 @@ extension AccessibilityChannel {
                 defer { last = now }
                 return now == rest && now == last ? true : nil
             }
-            guard gone == true, await journal.owns(claim), auxStopped(runtime),
-                  (try? SessionPopulationObservation.requireOwnedAcquisition()) != nil,
-                  let survivors = whole.strips(runtime: ax),
-                  survivors.elementsEqual(elements.indices.filter { $0 != aux }.map { elements[$0] }, by: { CFEqual($0, $1) }),
-                  whole.routing(runtime: ax) == rest else {
+            guard gone == true, await journal.owns(claim), current(),
+                  let survivors = auxDrawing(whole, runtime: ax), survivors.routes == rest,
+                  survivors.follows(disconnected, deleted: aux), current() else {
                 return unsure(.readbackMismatch, gone == false ? "A dialog or project change interrupted verification. Inspect the project and logic_system dialog_state."
                     : "Delete was chosen, but the Mixer does not show just the Aux gone.")
             }

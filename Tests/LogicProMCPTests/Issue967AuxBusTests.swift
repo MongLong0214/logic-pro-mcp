@@ -28,6 +28,10 @@ private final class FakeMixer: @unchecked Sendable {
     private var fold: AXUIElement!, pane: AXUIElement!, mixerBox: AXUIElement!, above: [AXUIElement] = []
     var tracks: [String] { didSet { drawTracks() } }
     /// What the press of a menu leaf leaves undone.
+    var rebuildOnWrite = true
+    var exposeOwnerIDs = false
+    var padEmptyRows = false
+    var changePeerOnDelete = false
     var deaf = false
     var renameWorks = true
     var moveSendDuringRename = false
@@ -139,16 +143,39 @@ private final class FakeMixer: @unchecked Sendable {
         b.setChildren(window, above + (hidden ? [] : [pane]))
     }
 
+    // AX objects retire together. The strip model (including its owner) survives.
+    private func retireDrawing() {
+        for old in elements { b.setChildren(old, []) }
+        stripElements.removeAll()
+        levelOf.removeAll()
+    }
+
+    func redraw() {
+        retireDrawing()
+        draw()
+    }
+
+    func select(_ index: Int) {
+        b.setAttribute(area, kAXSelectedChildrenAttribute as String, [elements[index]])
+    }
+
+    var selection: [Int] {
+        let selected = b.attributeValue(area, kAXSelectedChildrenAttribute as String) as? [AXUIElement] ?? []
+        return selected.compactMap { item in elements.firstIndex { CFEqual($0, item) } }
+    }
+
     private func draw() {
         elements = strips.indices.map { index in
             let strip = strips[index], item = stripElements[strips[index].identity] ?? make(kAXLayoutItemRole as String, strip.name)
             stripElements[strip.identity] = item
+            if exposeOwnerIDs { b.setAttribute(item, kAXIdentifierAttribute as String, strip.identity.uuidString) }
             b.setAttribute(item, kAXDescriptionAttribute as String, strip.name)
             let field = make(kAXTextFieldRole as String, "이름")
             b.setAttribute(field, kAXValueAttribute as String, strip.name)
             on(field) { [unowned self] action in
                 guard action == kAXConfirmAction as String, renameWorks, let text = b.attributeValue(field, kAXValueAttribute as String) as? String else { return }
                 b.setAttribute(app, kAXFocusedUIElementAttribute as String, area)
+                if rebuildOnWrite { retireDrawing() }
                 strips[index].name = text
                 if moveSendDuringRename { strips[0].sends[0].level = 1 }
             }
@@ -169,10 +196,13 @@ private final class FakeMixer: @unchecked Sendable {
                     b.setAttribute(slot, kAXHelpAttribute as String, "입력 슬롯. 선택합니다.")
                     children.append(slot)
                 }
-                let empty = make(kAXButtonRole as String, "보내기 버튼")
-                b.setAttribute(empty, kAXHelpAttribute as String, "센드 슬롯. 보냅니다.")
-                on(empty) { [unowned self] _ in openMenu(under: area, slotMenu(send: true)) { self.route(index, send: -1, to: $0) } }
-                children.append(empty)
+                let padded = padEmptyRows && strip.sends.isEmpty && strips.contains { !$0.sends.isEmpty }
+                for _ in 0..<(padded ? 2 : 1) {
+                    let empty = make(kAXButtonRole as String, "보내기 버튼")
+                    b.setAttribute(empty, kAXHelpAttribute as String, "센드 슬롯. 보냅니다.")
+                    on(empty) { [unowned self] _ in openMenu(under: area, slotMenu(send: true)) { self.route(index, send: -1, to: $0) } }
+                    children.append(empty)
+                }
                 var knobs: [AXUIElement] = []   // several sends: all groups, then all knobs
                 for (number, send) in strip.sends.enumerated() {
                     let group = make(kAXGroupRole as String, send.label), bypass = make(kAXCheckBoxRole as String, "바이패스"), list = make(kAXButtonRole as String, "목록")
@@ -240,6 +270,7 @@ private final class FakeMixer: @unchecked Sendable {
             if addTrackOnCreation { tracks.append("Added track") }
             now.insert(.init(name: "Aux \(count + 1)", input: label, output: "스테레오 출력"), at: now.count - 1)
         }
+        if rebuildOnWrite && !replaceOnUnlink { retireDrawing() }
         strips = now
     }
     private func delete() {
@@ -247,7 +278,9 @@ private final class FakeMixer: @unchecked Sendable {
               let index = elements.firstIndex(where: { CFEqual($0, chosen[0]) }) else { return }
         let input = strips[index].input
         if strips.contains(where: { $0.output == input || $0.sends.contains { $0.label == input } }) { asked = true; return }
+        if rebuildOnWrite { retireDrawing() }
         strips.remove(at: index)
+        if changePeerOnDelete { strips[1].output = "버스 8" }
     }
 
     private func openMenu(under host: AXUIElement, _ content: [(String, [String])], identifier: String? = nil, mark: String? = nil, marks: Set<String> = [],
@@ -513,6 +546,77 @@ struct Issue967AuxBusTests {
         #expect(f.strips[0].sends.isEmpty)
         #expect(!f.asked)
         #expect(try await remove(f, kept, r)["state"] as? String == "A")
+    }
+
+    @Test(arguments: [true, false])
+    func orderedRebindingRestoresSelectionAndTracksAcrossCreationAndDelete(_ rebuild: Bool) async throws {
+        let f = FakeMixer(), journal = SagaJournal()
+        f.rebuildOnWrite = rebuild
+        f.padEmptyRows = true
+        f.narrow = true
+        f.mode = "트랙"
+        f.offFilters = ["Aux"]
+        f.select(2) // Stereo Out shifts one position when the new Aux appears.
+        let made = try await ensure(f, journal, ["track": "1", "name": "Hall", "level_db": "-6.0"])
+        #expect(made["state"] as? String == "A", "\(made)")
+        #expect(made["mixer_view_restored"] as? Bool == true)
+        #expect(f.selection == [3])
+        #expect(f.offFilters == ["Aux"])
+        if rebuild { f.redraw(); f.select(3) }
+        let removed = try await remove(f, journal, made)
+        #expect(removed["state"] as? String == "A", "\(removed)")
+        #expect(removed["mixer_view_restored"] as? Bool == true)
+        #expect(f.selection == [2])
+        #expect(f.mode == "트랙")
+        #expect(f.offFilters == ["Aux"])
+    }
+
+    @Test(arguments: [0, 2])
+    func anotherOwnerWithIdenticalFieldsCannotRideAFullRedraw(_ index: Int) async throws {
+        let f = FakeMixer(), journal = SagaJournal()
+        f.exposeOwnerIDs = true
+        f.redraw()
+        let made = try await ensure(f, journal)
+        f.strips[index].identity = UUID()
+        f.redraw()
+        let gone = try await remove(f, journal, made)
+        #expect(gone["state"] as? String == "C")
+        #expect(gone["write_attempted"] as? Bool == false)
+        #expect(f.strips.count == 4)
+        #expect(f.strips[0].sends.count == 1)
+    }
+
+    @Test func aRedrawDoesNotHideAPeerEditDuringDeletion() async throws {
+        let f = FakeMixer(), journal = SagaJournal()
+        let made = try await ensure(f, journal)
+        f.changePeerOnDelete = true
+        let gone = try await remove(f, journal, made)
+        #expect(gone["state"] as? String == "B")
+        #expect(gone["connection_removed"] as? Bool == true)
+        #expect(gone["aux_removed"] as? Bool != true)
+    }
+
+    @Test func outputConfigurationRebindsAfterRenameAndAgainAfterTheOutputPress() async throws {
+        let f = FakeMixer(), journal = SagaJournal()
+        f.strips[1].input = "버스 8"
+        let made = try await ensure(f, journal, ["name": "Hall", "output": "bus:8"])
+        #expect(made["state"] as? String == "A", "\(made)")
+        #expect(f.strips[2].output == "버스 8")
+        let gone = try await remove(f, journal, made)
+        #expect(gone["state"] as? String == "A", "\(gone)")
+        #expect(f.strips[1].input == "버스 8")
+    }
+
+    @Test func unchangedNamesCannotAuthorizeReplacementArrangeHeaders() async throws {
+        let f = FakeMixer(), journal = SagaJournal()
+        let made = try await ensure(f, journal)
+        let sameNames = f.tracks
+        f.tracks = sameNames
+        f.redraw()
+        let gone = try await remove(f, journal, made)
+        #expect(gone["state"] as? String == "C")
+        #expect(gone["write_attempted"] as? Bool == false)
+        #expect(f.strips[0].sends.count == 1)
     }
 
     @Test func anOutputMakesASubgroupAndGoesBackToWhereItWas() async throws {

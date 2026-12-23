@@ -173,7 +173,7 @@ extension AccessibilityChannel {
     /// A strip's name through its own Name field, without a click: the field takes the focus, its editor takes the
     /// value and AXConfirm ends it (LB-159). The focus goes back to where it was.
     static func renameStrip(_ strip: AXUIElement, at index: Int, to name: String, in whole: WholeMixer, timing: MixerPopupTiming,
-                            runtime: AXLogicProElements.Runtime) async -> Bool {
+                            runtime: AXLogicProElements.Runtime, isCurrent: () -> Bool) async -> Bool {
         let ax = runtime.ax
         func reads() -> Bool {
             guard let strips = whole.strips(runtime: ax), strips.indices.contains(index),
@@ -187,7 +187,7 @@ extension AccessibilityChannel {
             AXHelpers.getRole($0, runtime: ax) == kAXTextFieldRole as String
                 && AXHelpers.getDescription($0, runtime: ax).map { AXLocalePolicy.mixerStripNameField.matches($0, mode: .exact) } == true
         }
-        guard fields.count == 1 else { return false }
+        guard fields.count == 1, isCurrent() else { return false }
         func focus() -> AXUIElement? { AXHelpers.getAttribute(app, kAXFocusedUIElementAttribute as String, runtime: ax) }
         let had = focus()
         _ = AXHelpers.setAttribute(fields[0], kAXFocusedAttribute as String, kCFBooleanTrue, runtime: ax)
@@ -196,6 +196,7 @@ extension AccessibilityChannel {
                   (AXHelpers.getAttribute(now, kAXValueAttribute as String, runtime: ax) as String?)?.utf8.elementsEqual(old.utf8) == true else { return nil }
             return now
         }) else { return false }
+        guard isCurrent(), focus().map({ CFEqual($0, editor) }) == true else { return false }
         _ = AXHelpers.setAttribute(editor, kAXValueAttribute as String, name as CFString, runtime: ax)
         _ = AXHelpers.performAction(editor, kAXConfirmAction as String, runtime: ax)
         let renamed = await poll(timing.popup, every: timing.poll) {
