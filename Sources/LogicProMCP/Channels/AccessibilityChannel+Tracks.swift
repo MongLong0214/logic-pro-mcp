@@ -2360,7 +2360,9 @@ extension AccessibilityChannel {
         // Measured on Logic 13.0 (7801), ko-KR, at b024d60c: with Track > Rename Track open on
         // track 2 holding "Pending1600", select index 0 answered State A, the field was gone and
         // track 2 was named "Pending1600", in 3 of 3 trials.
-        if let refusal = textEditorFocusedRefusal(runtime: runtime, operation: "track selection", sendsNoKey: true) {
+        if let refusal = textEditorFocusedRefusal(runtime: runtime, operation: "track selection", sendsNoKey: true),
+           !(refusal.extras["focus_guard"] as? String == kAXTextFieldRole as String
+             && leaveUnchangedNameField(runtime: runtime)) {
             return .error(HonestContract.encodeStateC(
                 error: refusal.error,
                 hint: refusal.hint,
@@ -4302,7 +4304,7 @@ extension AccessibilityChannel {
         )
     }
 
-    /// Leave a track-name field that holds no pending edit, so a toggle can run after a click on
+    /// Leave a track-name field that holds no pending edit, so selection or a toggle can run after a click on
     /// a track name. Measured on Logic 13 (7801, ko-KR): a click or AXFocused on a header's name
     /// puts focus on an AXTextField that is the child of the name AXTextField, with its whole
     /// name selected; writing AXFocused on the Tracks group moves focus there, and AXPress on the

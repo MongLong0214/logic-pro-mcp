@@ -2579,6 +2579,27 @@ struct CoordFreeTrackToggleTests {
         return CFEqual(focused as CFTypeRef, element)
     }
 
+    @Test(arguments: ["Bass", "Pending"])
+    func selectLeavesOnlyAnUnchangedTrackName(_ typed: String) async {
+        let f = makeToggleFixture(trackCount: 2, selected: [1])
+        let name = focusTrackNameField(f, typed: typed, committed: "Bass")
+        let channel = makeChannel(f, keyRuntime: KeyMouseRecorder().runtime(), setAttribute: { element, attribute, value in
+            if attribute == kAXFocusedAttribute as String, element == name.tracksGroup {
+                f.builder.setAttribute(f.app, kAXFocusedUIElementAttribute as String, element)
+            } else if attribute == kAXSelectedChildrenAttribute as String, let rows = value as? [AXUIElement] {
+                for header in f.headers {
+                    f.builder.setAttribute(header, kAXSelectedAttribute as String, rows.contains { CFEqual(header, $0) })
+                }
+            } else { return false }
+            return true
+        })
+        let result = await channel.execute(operation: "track.select", params: ["index": "0"])
+        let unchanged = typed == "Bass"
+        #expect(object(result.message)?["state"] as? String == (unchanged ? "A" : "C"))
+        #expect(selectedRows(f) == (unchanged ? [0] : [1]))
+        #expect(focusIs(f, unchanged ? name.tracksGroup : name.field))
+    }
+
     @Test("after a name click, the toggle moves focus to the Tracks group, verifies it, then posts the key",
           arguments: [
             ("track.set_mute", "keyboard-mute"), ("track.set_solo", "keyboard-solo"),
