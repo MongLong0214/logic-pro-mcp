@@ -415,21 +415,51 @@ def margins(bars, metres, grid):
 
 
 # Below these the recording does not say which beat is the first of the bar, or whether the pulse is half or twice as fast (log odds per bar).
-# At 3 the bar line is twenty times as likely as the next best beat. The development songs have 7.6 to 9.6; music that repeats every half bar
-# has .6 to 2.3 and is as easily read half a bar off as right.
-CLEAR_DOWNBEAT, CLEAR_PULSE = 3., .3
+# The development songs have 7.6 to 9.6, the test band 6.4; generated music that repeats every half bar has .2 to 3.9 over six seeds and is
+# as easily read half a bar off as right.
+CLEAR_DOWNBEAT, CLEAR_PULSE = 5., .3
 
 
 def weakest_downbeat(bars, metres, grid):
-    """The smallest margin of the bar lines, of the song and of every run of eight bars or more in one metre: within a run the
-    clear bars settle the others, but a bar of 2/4 or a new metre can move the lines that follow it by half a bar."""
-    runs, i = [margins(bars, metres, grid)[0]], 0
+    """(margin, first bar, end) of the bar lines, the smallest of the song and of every run of eight bars or more in one metre:
+    within a run the clear bars settle the others, but a new metre can move the lines that follow it by half a bar."""
+    runs, i = [(margins(bars, metres, grid)[0], 0, len(bars))], 0
     for _, run in groupby(metres):
         n = len(list(run))
-        if n >= 8:
-            runs.append(margins(bars[i:i + n], metres[i:i + n], grid)[0])
+        if n >= SECTION:
+            runs.append((margins(bars[i:i + n], metres[i:i + n], grid)[0], i, i + n))
         i += n
     return min(runs)
+
+
+# A new metre or bar length has to last a section. The curves prefer a false bar of 2/4 in music that repeats every half bar as clearly as
+# they prefer a real one, and a bar of odd length before a stretch read across its bars: which it is, they do not say.
+SECTION, JUMP = 8, .15                    # bars; log ratio of the quarters of neighbouring bars
+
+
+def undecided_metre(bars, metres):
+    """A stretch whose metre the recording leaves open, in words, or None: a section of fewer than eight bars, or 3/4 beside 6/8."""
+    sections = []
+    for i, ((_, _, n), metre) in enumerate(zip(bars, metres)):
+        pulse = n / beat.quarters(metre)
+        if not i or metre != metres[i - 1] or abs(np.log(pulse / last)) >= JUMP:
+            sections.append([i, i])
+        sections[-1][1], last = i + 1, pulse
+    if len(sections) == 1:
+        return None
+    named = lambda a, b: "%s are read as %d/%d" % (_named(bars, a, b), *metres[a])
+    a, b = min(sections, key=lambda x: x[1] - x[0])
+    if b - a < SECTION:
+        return named(a, b) + ", a metre or tempo that does not last %d bars" % SECTION
+    for a, b in sections[1:]:
+        if bars[a][1] == bars[a - 1][1] == 3:
+            return named(a, b) + ", but 3/4 and 6/8 side by side are not told apart"
+    return None
+
+
+def _named(bars, a, b):
+    """Bars a to b, counted from the first full bar, with their times: the refused grid itself is not shown to anybody."""
+    return "bars %d to %d (%.1f to %.1f s)" % (a + 1, b, bars[a][0] / 50, (bars[b - 1][0] + bars[b - 1][2]) / 50)
 
 
 def read(field, curve, change, duration):
@@ -441,8 +471,11 @@ def read(field, curve, change, duration):
     bars = grid.best()
     metres = _accents(bars, grid)
     _, twice, half = margins(bars, metres, grid)
-    require(weakest_downbeat(bars, metres, grid) >= CLEAR_DOWNBEAT, "ambiguous_downbeat")
-    require(twice <= -CLEAR_PULSE and half >= CLEAR_PULSE, "ambiguous_half_time")
+    first, a, b = weakest_downbeat(bars, metres, grid)
+    require(first >= CLEAR_DOWNBEAT, "ambiguous_downbeat: no beat stands out as the first in " + _named(bars, a, b))
+    require(twice <= -CLEAR_PULSE and half >= CLEAR_PULSE, "ambiguous_half_time: the pulse could be half or twice as fast in " + _named(bars, 0, len(bars)))
+    doubt = undecided_metre(bars, metres)
+    require(doubt is None, "ambiguous_metre: %s" % doubt)
     clock = _clock(_lines(bars, metres, field[0].astype(float)), metres, duration)
     # One metre from the first beat to the last: the constant or drifting grid of fit, when it says the same.
     if clock.meter == simple.meter and abs(len(clock.starts) - len(simple.starts)) <= 1 and all(

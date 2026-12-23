@@ -75,6 +75,19 @@ class Metre(unittest.TestCase):
         with self.assertRaisesRegex(Refuse, "ambiguous_half_time"):
             meter.read(doubt, np.zeros(12000), np.zeros(3000), 60.)
 
+    def test_a_metre_that_does_not_last_a_section_is_refused_with_its_bars(self):
+        four = [(i * 100, 4, 100) for i in range(10)]
+        after = lambda start: [(start + i * 100, 4, 100) for i in range(10)]
+        self.assertIsNone(meter.undecided_metre(four, [(4, 4)] * 10))
+        lone = four + [(1000, 2, 50)] + after(1050)
+        self.assertRegex(meter.undecided_metre(lone, [(4, 4)] * 10 + [(2, 4)] + [(4, 4)] * 10), r"bars 11 to 11 \(20.0 to 21.0 s\) are read as 2/4.*not last 8 bars")
+        odd = four + [(1000, 4, 70)] + after(1070)
+        self.assertRegex(meter.undecided_metre(odd, [(4, 4)] * 21), "bars 11 to 11 .*not last 8 bars")
+        slower = four + [(1000 + i * 120, 4, 120) for i in range(8)]
+        self.assertIsNone(meter.undecided_metre(slower, [(4, 4)] * 18))
+        threes = [(i * 75, 3, 75) for i in range(16)]
+        self.assertRegex(meter.undecided_metre(threes, [(3, 4)] * 8 + [(6, 8)] * 8), "bars 9 to 16 .*3/4 and 6/8 side by side")
+
     @unittest.skipUnless(os.environ.get("LPM_MODEL_DIR"), "set LPM_MODEL_DIR to run the network itself")
     def test_the_kept_curves_are_what_the_network_says(self):
         self.assertLess(np.abs(meter.likelihood(self.mix) - self.field).max(), .1)
