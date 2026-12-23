@@ -221,6 +221,7 @@ struct Issue965PopulationAcquisitionStatusTests {
         }
         f.builder.setChildren(deep.last!, [])
         f.builder.setChildren(f.window, [deep[0], f.rail])
+        f.builder.setAttribute(f.app, kAXWindowsAttribute as String, [f.window])
         let deepReads = ReadCounter()
         let runtime = f.builder.makeLogicRuntime(
             appElement: f.app,

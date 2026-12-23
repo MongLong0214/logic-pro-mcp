@@ -844,8 +844,12 @@ struct Issue291PhysicalStripReferenceTests {
     private func resourceRows(_ cache: StateCache, _ registry: TargetRegistry, _ router: ChannelRouter) async throws -> [[String: Any]] {
         let result = try await ResourceHandlers.read(uri: "logic://mixer", cache: cache, router: router,
                                                    targetRegistry: registry, fileReader: .unavailable)
-        return try #require(sharedJSONObject(sharedResourceText(result))?["strips"] as? [[String: Any]])
+        let body = try #require(sharedJSONObject(sharedResourceText(result)))
+        if body["error"] as? String == "stale_snapshot", body["retryable"] as? Bool == true { throw StaleRead() }
+        return try #require(body["strips"] as? [[String: Any]])
     }
+
+    private struct StaleRead: Error {}
 
     private func addTypeLabel(_ fixture: Fixture, strip: AXUIElement, id: Int, label: String) -> AXUIElement {
         let control = fixture.b.element(id)
@@ -1742,10 +1746,8 @@ struct Issue291PhysicalStripReferenceTests {
             let fixture = try Fixture()
             defer { fixture.removeBundle() }
             fixture.reportedProjectPath = fixture.bundle.appendingPathComponent("other.logicx").path
-            var refused = false
-            do { _ = try await publish(fixture, background: true) }
-            catch { refused = true }
-            #expect(refused, "a physical B-document observation cannot be issued under another cached project")
+            // A physical B-document observation cannot be issued under another cached project.
+            await #expect(throws: StaleRead.self) { try await publish(fixture, background: true) }
             #expect(fixture.mutations.isEmpty)
         }
     }
