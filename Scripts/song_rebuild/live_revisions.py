@@ -1,7 +1,8 @@
 """One run in Logic for a build and an edited revision of it: each becomes a project of its own from its MIDI and instruments, is saved, reopened
 without its staging folders, exported and bounced whole, part by part, without each part and silent. Between the two Logic is quit and started,
 the first project is opened again and bounced a second time. Then, offline: the samples of both openings, both sets against the exact Sampler,
-and what the edit changed. argv: build edited_build out   (through logic-run.sh, LPM_LOGIC_LANE = its label)"""
+and what the edit changed. argv: build edited_build out [further builds, each made
+and bounced once]   (through logic-run.sh, LPM_LOGIC_LANE = its label)"""
 import json, os, subprocess, sys, time
 from pathlib import Path
 import numpy as np, soundfile as sf
@@ -109,4 +110,10 @@ if __name__ == '__main__':
     if 'build' not in runs:keep('build', session(build))
     if 'again' not in runs:restart(); keep('again', session(build, again(package(build, runs['build']))))
     if 'edited' not in runs:keep('edited', session(edited))
-    r = judge(build, edited, out, runs); (out / 'result.json').write_text(json.dumps(r, indent=1)); print(json.dumps(r)); raise SystemExit(bool(r['failures']))
+    r = judge(build, edited, out, runs); (out / 'result.json').write_text(json.dumps(r, indent=1)); print(json.dumps(r), flush=True)
+    for b in (Path(x).resolve() for x in sys.argv[4:]):
+        (b / 'render-set').touch(); root = renders.make(b, out / 'Sets'); q = renders.bounced(read_json(root / 'record.json')); q['root'] = root
+        if b.name not in runs:keep(b.name, session(b))
+        r[b.name] = against(runs[b.name], q); r['failures'] += [b.name + ':' + f for f in renders.judge(runs[b.name], q, slack=max(7, 2 * len(q['metre'])))]
+        (out / 'result.json').write_text(json.dumps(r, indent=1)); print(b.name, json.dumps(r[b.name]), flush=True)
+    raise SystemExit(bool(r['failures']))

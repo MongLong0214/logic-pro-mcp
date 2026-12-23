@@ -8,6 +8,7 @@ class Rows(logic.Session):
     """Track rows and their lanes as the accessibility tree gives them, without Logic."""
 
     def __init__(self, rows, lanes):
+        self.radio = dict(Value=0)
         self.meta = dict(lanes=dict.fromkeys(name for _, name in lanes))
         self.heads = [dict(kind="row", Description=title, Position=dict(x=0, y=60 * i), Size=dict(w=200, h=60)) for i, title in enumerate(rows)]
         self.areas = [dict(Description=rows[i], Position=dict(x=200, y=60 * i), Size=dict(w=900, h=60),
@@ -19,8 +20,8 @@ class Rows(logic.Session):
     def find(self, e, *_, **__):
         return e["regions"]
 
-    def get(self, e, *_, **__):
-        return dict(Value=0)
+    def get(self, e, kind, *_, **__):
+        return self.radio if kind == "RadioButton" else dict(Value=0)
 
     def v(self, e, name):
         return e.get(name)
@@ -59,6 +60,8 @@ class CutLead(unittest.TestCase):
                 after(s)
 
         s.select_all = lambda: None
+        s.ax, s.el, s.log, s.kids = mock.Mock(), lambda *_: {}, lambda *_: None, lambda *_: ()
+        s.press = lambda e, w: e.update(Value=1)
         s.menu, s.set = menu, lambda e, value, w, name: e.update({name: value})
         with mock.patch.object(locales, "draft", return_value=None), mock.patch.object(locales.time, "sleep"), \
                 mock.patch.object(logic, "wait", lambda ready, why, *_: ready() or self.fail(why)):

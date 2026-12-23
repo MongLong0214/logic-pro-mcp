@@ -168,12 +168,29 @@ def cut_lead(s):
                 for e in s.find(area, "LayoutItem", depth=1)]
 
     require(sorted(name for name, _ in regions()) == sorted(s.meta["lanes"]), "incomplete_import")
+    # Without a focused track the Edit menu holds only the commands every window has. Focus comes first: it selects the regions of the track.
+    first = next(row for row in s.rows()[0] if s.v(row, "Description") == next(
+        s.v(area, "Description") for area in s.rows()[1] if any(
+            (s.v(e, "Description") or "").split(",")[0].strip() == LEAD for e in s.find(area, "LayoutItem", depth=1))))
+    radio = s.get(first, "RadioButton", "포커스 있음")
+    s.press(radio, w)
+    time.sleep(0.4)
+    if s.v(radio, "Value") != 1:
+        s.click(w, radio)
+    require(s.v(radio, "Value") == 1, "track_not_focused")
     for name, region in regions():
         if bool(s.v(region, "Selected")) != (name == LEAD):
             s.set(region, name == LEAD, w, "Selected")
     require([name for name, region in regions() if s.v(region, "Selected")] == [LEAD], "region_selection_changed")
     s.menu("탐색", "선택 범위로 로케이터 설정 및 사이클 활성화")
     time.sleep(0.6)
+    edit = s.get(s.get(s.el(s.ax.app, "MenuBar"), "MenuBarItem", CUT_SECTION[0], depth=1), "Menu", depth=1)
+    for _ in range(8):
+        titles = [s.v(item, "Title") for item in s.kids(edit)]
+        if CUT_SECTION[1] in titles:
+            break
+        time.sleep(0.5)
+    s.log("edit menu", titles)
     s.menu(*CUT_SECTION)
     del s.meta["lanes"][LEAD]
     wait(lambda: sorted(name for name, _ in regions()) == sorted(s.meta["lanes"]), "bar before the pickup removed")
