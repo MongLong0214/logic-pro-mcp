@@ -130,8 +130,9 @@ struct TransportDispatcher: OperationTraceDispatching {
                 await router.route(operation: "transport.\(command)", params: ["state_known": String(stateKnown)])
             }
             // Only the MCU fallback needs new Cycle verification. Preserve the
-            // other channels' receipts, including any refused or partial write.
-            if command == "toggle_cycle", !mcuPressSent(result) {
+            // other channels' receipts, including any refused write. A press that failed its own
+            // short wait may still land, so that one is read again.
+            if command == "toggle_cycle", !mcuPressSent(result), !failedAfterWrite(result) {
                 return await finalizeTrace(toolTextResult(result), traceID: traceID)
             }
             let finalized = await finalizeToggleResult(
@@ -348,7 +349,8 @@ struct TransportDispatcher: OperationTraceDispatching {
         let writeResult = await withWriteBoundaryArmed(traceID) {
             await router.route(operation: "transport.stop")
         }
-        guard writeResult.isSuccess else {
+        // The control bar waits 0.6 s for its press; the end of a recording can take longer.
+        guard writeResult.isSuccess || failedAfterWrite(writeResult) else {
             return toolTextResult(writeResult)
         }
         let writePayload = jsonValue(from: writeResult.message)
@@ -382,6 +384,7 @@ struct TransportDispatcher: OperationTraceDispatching {
 
             if attempt < 12 { await sleep(Self.verifyPollSleepNanoseconds[attempt - 1]) }
         }
+        guard writeResult.isSuccess else { return toolTextResult(writeResult) }
 
         guard let afterState else {
             let cachedState = await cache.getTransport()
@@ -482,6 +485,11 @@ struct TransportDispatcher: OperationTraceDispatching {
     static func mcuPressSent(_ result: ChannelResult) -> Bool {
         guard let object = jsonValue(from: result.message) as? [String: Any] else { return false }
         return object["mcu_press_sent"] as? Bool == true
+    }
+
+    /// The channel answered an error, and what it sent may still take effect.
+    static func failedAfterWrite(_ result: ChannelResult) -> Bool {
+        !result.isSuccess && (jsonValue(from: result.message) as? [String: Any])?["write_attempted"] as? Bool == true
     }
 
     /// Time the MCU Stop gets to take effect before the first read.
@@ -1184,10 +1192,8 @@ struct TransportDispatcher: OperationTraceDispatching {
         cache: StateCache,
         sleep: (UInt64) async -> Void
     ) async -> CallTool.Result {
-        guard result.isSuccess else {
-            return toolTextResult(result)
-        }
-        guard channelResultIsUnverified(result) else {
+        let failed = failedAfterWrite(result)
+        guard failed || channelResultIsUnverified(result) else {
             return toolTextResult(result)
         }
         let previous = beforeTransport.flatMap(observed)
@@ -1198,6 +1204,7 @@ struct TransportDispatcher: OperationTraceDispatching {
             if previous == nil || (after != nil && after != previous) { break }
             await sleep(pause)
         }
+        if failed, previous == nil || after == nil || after == previous { return toolTextResult(result) }
         guard let previousEnabled = previous, let observedEnabled = after else {
             return toolTextResult(
                 HonestContract.addExtras(
@@ -1208,7 +1215,10 @@ struct TransportDispatcher: OperationTraceDispatching {
             )
         }
 
-        var extras = honestContractExtras(from: result.message)
+        // What the failed press answered was true when it was read, not any more, so it stands apart.
+        var extras: [String: Any] = failed
+            ? ["write_attempted": true, "write_result": jsonValue(from: result.message)]
+            : honestContractExtras(from: result.message)
         extras["verification_source"] = "transport_state"
         extras["previous_enabled"] = previousEnabled
         extras["requested_enabled"] = !previousEnabled
