@@ -8,6 +8,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) 
 
 ## [Unreleased]
 
+- Fixed (#1997): after another project is opened in Logic, `logic://tracks` and `logic://mixer` read it without a server restart. References, cached values and Aux receipts of the earlier project end and are refused before anything is written. When Logic does not say which project is in front, the answer is `stale_snapshot` with `retryable: true`.
+- Fixed (#1998): 0 as the first OSC write to a plug-in setting on a new connection arrives. Auto Release and Auto Gain can be turned off on every Compressor circuit, Platinum Digital included.
+- `toggle_view` shows and hides the Mixer with the control bar's button, also in a project whose tracks could not be read (#1991).
+- `inspect_session` returns every track and strip pair it can prove; `associations.unresolved` names the reason for each other track (#965, #971).
 - A notification on screen no longer stops commands that click in Logic. Notification Center's window then covers the whole screen, and every click was refused with `logic_not_frontmost`. Only a point under the banner itself is refused now.
 - `rename_region` changes a name only with `replace_existing: true`; without it the call is refused with `slot_occupied` and the present name (#1588).
 - Song rebuild (#1756, #1750) reports relative improvement separately. Publication requires two repeatable renders of the final mix and every instrumental stem to meet all fixed limits at the exact reference length.
