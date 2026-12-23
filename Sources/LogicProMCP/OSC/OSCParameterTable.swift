@@ -87,6 +87,33 @@ enum OSCParameterTable {
     /// The parameter that decides which others the plug-in has; a list writes it first.
     static let typeKey = "circuit_type"
 
+    // train-d/m-141105/pairs.jsonl, Auto Rel (slot 6): types 1…6 returned
+    // 0/Off and 1/On. Type 0 stayed On (301 probes, no pairs). The #299
+    // full recommendation trace at 107.35 s confirmed On after both 0 writes.
+    enum AutoReleaseOff {
+        case supported, platinumDigital, unknown
+
+        var note: String? {
+            switch self {
+            case .supported: return nil
+            case .platinumDigital:
+                return "Platinum Digital kept Auto Release On when OSC requested Off. Logic varies the release time automatically instead of holding the proposed duration."
+            case .unknown:
+                return "The circuit type is unknown, so Auto Release stays unchanged. If it is On, Logic varies the release time automatically instead of holding the proposed duration."
+            }
+        }
+    }
+
+    static func autoReleaseOff(circuitType: String?) -> AutoReleaseOff {
+        guard let circuitType, let type = entry(plugin: compressor, param: typeKey),
+              case .success(let wanted) = type.wanted(circuitType) else { return .unknown }
+        switch wanted.display {
+        case "PltnDigt": return .platinumDigital
+        case "Studio A", "Studio T", "ClassicA", "VintageA", "VintageT", "VintgOpt": return .supported
+        default: return .unknown
+        }
+    }
+
     /// Parameters the plug-in window has and Logic's OSC pages do not.
     static let notOnSurface: [String: [String]] = [compressor: ["Input Gain", "Output Gain"]]
 

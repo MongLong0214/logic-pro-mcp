@@ -249,6 +249,33 @@ extension OSCChannel {
         }
         let counts = Dictionary(grouping: rows.compactMap { $0.value?.position }, by: { $0 }).mapValues(\.count)
         for index in rows.indices where (rows[index].value.map { counts[$0.position] ?? 0 } ?? 0) > 1 { rows[index].status = "duplicate_parameter" }
+        // Apply writes the requested circuit first. Resolve raw type controls only
+        // at a measured choice, without guessing how Logic rounds between steps.
+        if plugin == OSCParameterTable.compressor,
+           let type = OSCParameterTable.entry(plugin: plugin, param: OSCParameterTable.typeKey),
+           case .choices(let choices) = type.scale {
+            let circuit: String?
+            if let requested = rows.first(where: { $0.isType })?.wanted {
+                circuit = choices.indices.first { index in
+                    abs(Double(index) / Double(choices.count - 1) - requested.control) <= controlEchoTolerance
+                }.map { choices[$0].text }
+            } else {
+                let observed = values.filter { OSCParameterTable.entry(plugin: plugin, surfaceName: $0.name)?.key == type.key }
+                circuit = observed.count == 1 ? observed.first?.display : nil
+            }
+            let support = OSCParameterTable.autoReleaseOff(circuitType: circuit)
+            if support == .platinumDigital {
+                for index in rows.indices {
+                    let row = rows[index]
+                    guard row.status == "change" || row.status == "unchanged",
+                          let value = row.value, row.wanted?.control == 0,
+                          OSCParameterTable.entry(plugin: plugin, surfaceName: value.name)?.key == "auto_release"
+                    else { continue }
+                    rows[index].status = "unsupported_circuit"
+                    rows[index].detail = support.note
+                }
+            }
+        }
         return rows
     }
 

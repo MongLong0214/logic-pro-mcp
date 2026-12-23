@@ -270,24 +270,25 @@ extension AccessibilityChannel {
                   census.unreadableChildren == 0, census.strips.indices.contains(position) else { return nil }
             return census.strips
         }
-        // A send can create a strip between inventory and insertion. Prove the
-        // bus on the retained receiver, not just its ordinal or display name.
-        // #1618, measured on Logic 13.0 (7801), ko: once the plug-in is selected, Logic rebuilds the
-        // receiving Aux strip's AX element in place (same ordinal, same name, same count). Before the
-        // press the retained element is required. After it, an element at the same ordinal is the same
-        // receiver only when every other strip is still the exact element from the inventory, the strip
-        // count is unchanged, the name is unchanged and it still reads the bus; reads then follow it.
+        let population = PluginDrawing.read(mixer, runtime: runtime)
+        func samePopulation(_ current: [AXUIElement]) -> Bool {
+            guard let population else { return current.elementsEqual(strips, by: { CFEqual($0, $1) }) }
+            guard CFEqual(population.window, window),
+                  population.drawing.elements.elementsEqual(strips, by: { CFEqual($0, $1) }),
+                  let next = population.after(position: position, slot: slotIndex,
+                                              receiverOnly: expectedBus != nil, runtime: runtime),
+                  next.drawing.elements.elementsEqual(current, by: { CFEqual($0, $1) }),
+                  let name = next.chains[position][slotIndex]?.name else { return false }
+            return spec.matches(name)
+        }
+        // #1618 also measured an isolated rebuild of the one bus receiver.
         var receiver = strip
         var selectionPressed = false
         func receiverIsCurrent() -> Bool {
             guard let expectedBus else { return true }
             guard let current = currentStrips() else { return false }
             if !CFEqual(current[position], receiver) {
-                guard selectionPressed, current.count == strips.count,
-                      current.indices.allSatisfy({ $0 == position || CFEqual(current[$0], strips[$0]) }),
-                      let name = stripNames[position],
-                      AXPluginInstanceIdentity.nameForComparison(current[position], runtime: runtime.ax)?.utf8.elementsEqual(name.utf8) == true
-                else { return false }
+                guard selectionPressed, samePopulation(current) else { return false }
                 receiver = current[position]
             }
             for (index, peer) in current.enumerated() where index != position {
@@ -453,6 +454,7 @@ extension AccessibilityChannel {
         case .unreadable: extras["preexisting_slots_unchanged"] = NSNull()
         }
         func unverifiedReceiver() -> ChannelResult {
+            extras["write_attempted"] = true
             extras.removeValue(forKey: "inverse")
             extras["safe_to_retry"] = false
             extras["rollback_attempted"] = false
@@ -464,6 +466,10 @@ extension AccessibilityChannel {
             guard !lostReceiver, receiverIsCurrent() else { return unverifiedReceiver() }
         }
         if let observed, spec.matches(observed), outcome == .mounted {
+            guard let confirmed = currentStrips(), samePopulation(confirmed) else {
+                extras["target_not_stable"] = true
+                return unverifiedReceiver()
+            }
             // Only now is the requested plug-in confirmed at the requested slot of the retained
             // strip, so only now may the editor it opened be closed. The editor is matched by the
             // REQUESTED plug-in's full name, never by what a slot read back, and only while this
@@ -482,6 +488,7 @@ extension AccessibilityChannel {
             func stillOwnsEditor() -> Bool {
                 guard let stripName = editorNames[position],
                       let current = stableOrdinal(),
+                      current.elementsEqual(confirmed, by: { CFEqual($0, $1) }),
                       zip(current, editorNames).allSatisfy({ strip, original in
                           guard let name = AXPluginInstanceIdentity.stripName(strip, runtime: runtime.ax) else { return false }
                           return original?.utf8.elementsEqual(name.utf8) == true
@@ -506,6 +513,10 @@ extension AccessibilityChannel {
                 extras["post_insert_editor_cleanup_observed"] = false
                 extras["post_insert_editor_cleanup_reason"] = "target_not_stable"
             }
+            if (extras["post_insert_editor_close_attempts"] as? Int ?? 0) > 0 {
+                guard let final = currentStrips(), samePopulation(final), readChain() == afterSnapshot
+                else { return unverifiedReceiver() }
+            }
             if let expectedBus {
                 guard !lostReceiver, receiverIsCurrent() else { return unverifiedReceiver() }
                 extras["observed_input_bus"] = expectedBus
@@ -520,7 +531,8 @@ extension AccessibilityChannel {
         var undo = PluginInsertUndo.refused("chain_unchanged")
         switch outcome {
         case .wrongPluginAtTarget:
-            let unchangedSinceRead = readChain() == afterSnapshot && pluginOperationIsCurrent()
+            let unchangedSinceRead = currentStrips()?.elementsEqual(strips, by: { CFEqual($0, $1) }) == true
+                && readChain() == afterSnapshot && pluginOperationIsCurrent()
             undo = unchangedSinceRead ? await rollback(runtime) : .refused("chain_unreadable")
         case .unchanged, .mounted: break
         case .unexpectedChange: undo = .refused("unexpected_chain_change")
@@ -556,7 +568,79 @@ extension AccessibilityChannel {
         ))
     }
 
-    /// One insert row as read: its status and name. Equality is how two chains are compared.
+    /// Evidence for crossing an insert-induced redraw. No AX action is authorized
+    /// by the old strip after a pick. Compare the same visible Mixer in place,
+    /// without changing its filters or selection to acquire a WholeMixer.
+    struct PluginDrawing: @unchecked Sendable {
+        struct Insert: Equatable {
+            let name: String
+            let bypassed: Bool?
+        }
+        let window: AXUIElement
+        let mixer: AXUIElement
+        let project: String
+        let headers: [AXUIElement]
+        let names: [String]
+        let drawing: AuxBus.Drawing
+        let chains: [[Int: Insert]]
+
+        static func read(_ mixer: AXUIElement, runtime: AXLogicProElements.Runtime) -> Self? {
+            func elements() -> [AXUIElement]? {
+                AXLogicProElements.mixerChannelStripsIfCompletelyRead(in: mixer, runtime: runtime.ax)?.strips
+            }
+            guard case .found(let window) = AXLogicProElements.arrangeWindowVerifiedRead(runtime: runtime),
+                  let project = AccessibilityChannel.document(of: window, runtime: runtime), !project.isEmpty,
+                  case .read(let headers) = AXLogicProElements.allTrackHeadersVerifiedRead(in: window, runtime: runtime),
+                  !headers.isEmpty,
+                  let drawing = AccessibilityChannel.auxDrawing(runtime: runtime.ax, strips: elements) else { return nil }
+            var names: [String] = []
+            for header in headers {
+                guard case .success(let name?) = AXValueExtractors.extractTrackNameResult(from: header, runtime: runtime.ax)
+                else { return nil }
+                names.append(name)
+            }
+            var chains: [[Int: Insert]] = []
+            for strip in drawing.elements {
+                guard let slots = AccessibilityChannel.verifiedInsertSlots(in: strip, runtime: runtime.ax) else { return nil }
+                var chain: [Int: Insert] = [:]
+                for slot in slots where !slot.isEmpty {
+                    guard slot.readStatus == .occupiedReadable, let name = slot.name else { return nil }
+                    chain[slot.index] = Insert(name: name, bypassed: slot.isBypassed)
+                }
+                chains.append(chain)
+            }
+            guard let live = elements(), live.elementsEqual(drawing.elements, by: { CFEqual($0, $1) }),
+                  let area = AXLogicProElements.mixerAreaLookup(in: window, runtime: runtime).mixer, CFEqual(area, mixer),
+                  AccessibilityChannel.document(of: window, runtime: runtime) == project else { return nil }
+            return Self(window: window, mixer: mixer, project: project, headers: headers, names: names,
+                        drawing: drawing, chains: chains)
+        }
+
+        /// The caller separately verifies the exact requested name or empty row.
+        func after(position: Int, slot: Int, removing: Bool = false, receiverOnly: Bool = false,
+                   runtime: AXLogicProElements.Runtime) -> Self? {
+            guard chains.indices.contains(position), let next = Self.read(mixer, runtime: runtime),
+                  CFEqual(next.window, window), project.utf8.elementsEqual(next.project.utf8),
+                  next.headers.elementsEqual(headers, by: { CFEqual($0, $1) }),
+                  next.names.elementsEqual(names, by: { $0.utf8.elementsEqual($1.utf8) }),
+                  next.drawing.routes == drawing.routes,
+                  next.drawing.routes.elementsEqual(drawing.routes, by: {
+                      $0.name?.utf8.elementsEqual(($1.name ?? "").utf8) == true
+                  }),
+                  next.drawing.follows(drawing) || (receiverOnly &&
+                    next.drawing.follows(drawing, inserted: position, deleted: position)) else { return nil }
+            var expected = chains
+            if removing {
+                guard expected[position].removeValue(forKey: slot) != nil else { return nil }
+            } else {
+                guard expected[position][slot] == nil, let mounted = next.chains[position][slot] else { return nil }
+                expected[position][slot] = mounted
+            }
+            return expected == next.chains ? next : nil
+        }
+    }
+
+    /// One insert row as read: its status and name.
     struct InsertSlotSnapshot: Equatable {
         let status: AXLogicProElements.SlotReadStatus
         let name: String?

@@ -32,6 +32,7 @@ struct Issue1618InsertReviewTests {
             strip = b.element(903)
             strip2 = b.element(904)
             b.setAttribute(app, kAXMainWindowAttribute as String, window)
+            b.setAttribute(window, kAXDocumentAttribute as String, "file:///tmp/InsertReview.logicx")
             b.setChildren(window, [mixer])
             b.setAttribute(mixer, kAXRoleAttribute as String, "AXLayoutArea")
             b.setAttribute(mixer, kAXDescriptionAttribute as String, "Mixer")
@@ -338,9 +339,9 @@ struct Issue1618InsertReviewTests {
             selectPlugin: { _, _, _, _ in f.set(after); f.replaceTargetWithSecondStrip(); return .selected(.pressed(leaf: "Mono")) },
             rollback: { _ in .pressed }, readbackTimeoutMs: 50, beforePress: {})
         let r = (try? JSONSerialization.jsonObject(with: Data(result.message.utf8))) as? [String: Any] ?? [:]
-        #expect(r["state"] as? String == "A")
-        #expect(r["post_insert_editor_cleanup_reason"] as? String == "target_not_stable")
-        #expect(try !flag(r, "post_insert_editor_cleanup_observed"))
+        #expect(r["state"] as? String == "B")
+        #expect(r["target_not_stable"] as? Bool == true)
+        #expect(r["post_insert_editor_close_attempts"] == nil)
         // #1618 review: no executable inverse for a strip that is no longer the one pressed.
         #expect(r["inverse"] == nil)
     }
@@ -424,6 +425,27 @@ struct Issue1618InsertReviewTests {
             },
             readbackTimeoutMs: 50)
         return (try? JSONSerialization.jsonObject(with: Data(result.message.utf8))) as? [String: Any] ?? [:]
+    }
+
+    @Test(arguments: [false, true])
+    func removalAcrossRedraw(peerChanged: Bool) async throws {
+        let f = Fixture(rows: [.occupied("Gain")], secondStripNamed: "Source")
+        let result = await AccessibilityChannel.defaultRemovePlugin(
+            params: ["track": "0", "slot": "0", "plugin_name": "Gain"], runtime: f.runtime,
+            openMenu: { _, _ in true }, pressNoPlugin: { _, _ in
+                f.set([.empty])
+                if peerChanged { f.input("Bus 2", peer: true) }
+                let first = f.b.element(941), second = f.b.element(942)
+                for (old, fresh) in [(f.strip, first), (f.strip2, second)] {
+                    f.b.setRole(fresh, kAXLayoutItemRole as String)
+                    f.b.setAttribute(fresh, kAXDescriptionAttribute as String, CFEqual(old, f.strip) ? "Audio 1" : "Source")
+                    f.b.setChildren(fresh, f.b.makeAXRuntime().children(old))
+                }
+                f.b.setChildren(f.mixer, [first, second])
+                return true
+            }, readbackTimeoutMs: 20)
+        let answer = try #require(sharedJSONObject(result.message))
+        #expect(answer["state"] as? String == (peerChanged ? "B" : "A"), "\(answer)")
     }
 
     @Test func removeEmptiesTheNamedSlotAndPublishesTheInsertAsItsInverse() async throws {
