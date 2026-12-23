@@ -4676,14 +4676,11 @@ extension AXLocalePolicy {
 
 /// Track-name keywords the session organize plan classifies by (#1688), per group name.
 extension AXLocalePolicy {
-    /// What Logic 13 (build 7801) puts on a copy: Logic.framework Localizable.strings, keys `*copied`
-    /// and `Copy of %@`, in en, de, es, fr, it, ja, ko, pt, zh_CN and zh_TW.
+    /// What Logic 13 (build 7801) puts on a copy: the whole values of Logic.framework's Localizable.strings
+    /// for the keys `*copied` and `Copy of %@`, in en, de, es, fr, it, ja, ko, pt, zh_CN and zh_TW.
     static let copyMarks = ["*copied", "*kopiert", "*copiada", "*copié", "*copiato", "*コピー", "*복사됨", "*cópia", "*拷贝", "*已拷貝"]
-    static let copyQuotes: [(String, String)] = [("Kopie von „", "“"), ("“", "”的拷贝"), ("「", "」的拷貝")]
-    static let copyPrefixes = ["Copy of ", "Copia de ", "Copie de ", "Copia di ", "Cópia de "]
-    /// The endings of `Copy of %@` in ja and ko, and what macOS gives a copied file, which a track made
-    /// from that file keeps: Finder LocalizableMerged.strings, N4_V1 and N4_V2 (with a number), same languages.
-    static let copySuffixes = [" copy", " Kopie", " copia", " copie", "のコピー", " 복사본", " - cópia", "副本", "拷貝"]
+    static let copyTemplates = ["Copy of %@", "Kopie von „%@“", "Copia de %@", "Copie de %@", "Copia di %@", "%@のコピー", "%@ 복사본",
+                                "Cópia de %@", "“%@”的拷贝", "「%@」的拷貝"]
 
     static let organizeTokenKeywords: [(String, Set<String>)] = [
         ("vocals", ["vocal", "vocals", "vox", "voice", "bgv", "choir", "gesang", "stimme", "voz", "voix",

@@ -45,9 +45,15 @@ struct Issue1688OrganizePlanTests {
     }
 
     @Test("Logic's own mark of a copy goes also when it stands once", arguments: AXLocalePolicy.copyMarks.map { "Kick " + $0 }
-        + AXLocalePolicy.copyQuotes.map { $0.0 + "Kick" + $0.1 })
+        + ["Kopie von „Kick“", "“Kick”的拷贝", "「Kick」的拷貝"])
     func logicCopyMark(name: String) {
         #expect(SessionOrganizePlanner.clean(name, taken: []) == .init(name: "Kick", rules: ["copy_suffix"]))
+    }
+
+    @Test("the Finder's words for a copied file are read from this Mac in Logic's ten languages")
+    func finderWords() {
+        let forms = SessionOrganizePlanner.finderCopyForms.map { $0.open + "X" + $0.close }
+        #expect(forms == ["X copy", "X Kopie", "X copia", "X copie", "X copia", "Xのコピー", "X 복사본", "X - cópia", "X 副本", "X拷貝"])
     }
 
     @Test("a name that may mean the word is kept and named", arguments: ["Hard copy", "Hard copy 2", "Copia de seguridad", "Safety copy", "백업 복사본"])

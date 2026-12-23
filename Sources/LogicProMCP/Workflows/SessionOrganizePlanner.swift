@@ -134,6 +134,25 @@ enum SessionOrganizePlanner {
         return result
     }
 
+    /// What the Finder puts around the name of a copied file, which a track made from that file keeps:
+    /// "Kick copy", and with a number "Kick copy 2". Read from the Finder on this Mac (key `N4_V1` of
+    /// `LocalizableMerged.strings`, seen in macOS 26.3, 25D125), in the ten languages Logic has.
+    static let finderCopyForms: [(open: String, close: String)] = ["en", "de", "es", "fr", "it", "ja", "ko", "pt_BR", "zh_CN", "zh_TW"].compactMap {
+        let path = "/System/Library/CoreServices/Finder.app/Contents/Resources/\($0).lproj/LocalizableMerged.strings"
+        guard let data = FileManager.default.contents(atPath: path),
+              let table = try? PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any],
+              let form = table["N4_V1"] as? String else { return nil }
+        return copyForm(form, name: "^=1")
+    }
+
+    /// The text before and after `name` in `template`, as a cleaned track name has it.
+    private static func copyForm(_ template: String, name: String) -> (open: String, close: String)? {
+        let parts = template.replacingOccurrences(of: "_", with: " ").components(separatedBy: name)
+        return parts.count == 2 && parts[0] + parts[1] != "" ? (parts[0], parts[1]) : nil
+    }
+
+    private static let logicCopyForms = AXLocalePolicy.copyTemplates.compactMap { copyForm($0, name: "%@") }
+
     /// A cleaned name, the rules that changed it, and why a copy suffix was left on it.
     struct CleanedName: Equatable {
         var name: String
@@ -180,15 +199,17 @@ enum SessionOrganizePlanner {
             let text = cleanName(String(s))
             return text.contains { $0.isLetter || $0.isNumber } ? (text, certain) : nil
         }
-        for (open, close) in AXLocalePolicy.copyQuotes where name.hasPrefix(open) && name.hasSuffix(close) && name.count > open.count + close.count {
+        for (open, close) in logicCopyForms where !open.isEmpty && !close.isEmpty && name.hasPrefix(open) && name.hasSuffix(close) && name.count > open.count + close.count {
             return rest(name.dropFirst(open.count).dropLast(close.count), true)
         }
         // "copy 2": the number belongs to the mark.
         let digits = name.reversed().prefix { ("0"..."9").contains($0) }.count
         let unnumbered = digits == 0 ? name : name.dropLast(digits).trimmingCharacters(in: .whitespaces)
         for mark in AXLocalePolicy.copyMarks where unnumbered.hasSuffix(mark) { return rest(unnumbered.dropLast(mark.count), true) }
-        for suffix in AXLocalePolicy.copySuffixes where unnumbered.hasSuffix(suffix) { return rest(unnumbered.dropLast(suffix.count), false) }
-        for prefix in AXLocalePolicy.copyPrefixes where name.hasPrefix(prefix) { return rest(name.dropFirst(prefix.count), false) }
+        for (open, close) in logicCopyForms + finderCopyForms where open.isEmpty != close.isEmpty {
+            if open.isEmpty, unnumbered.hasSuffix(close) { return rest(unnumbered.dropLast(close.count), false) }
+            if close.isEmpty, name.hasPrefix(open) { return rest(name.dropFirst(open.count), false) }
+        }
         return nil
     }
 
