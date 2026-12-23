@@ -112,7 +112,7 @@ def workflow_problems(workflow):
     native = job_body(workflow, "native-logic-e2e") or ""
     build = job_body(workflow, "build") or ""
     release = job_body(workflow, "release-build") or ""
-    shards = job_body(workflow, "test-shards") or ""
+    shards = job_body(workflow, "test-build") or ""
     build_needs = re.search(r"^    needs:\s*(.*)$", build, re.M)
     build_dependencies = build_needs.group(1) if build_needs else ""
     if not canon:
@@ -194,7 +194,7 @@ def workflow_problems(workflow):
 
 # Only these jobs build or execute the arm64 artifacts. The profile reader on Linux
 # consumes the same instrumented binary as data.
-MACOS_JOBS = ("release-build", "test-build", "test-shards")
+MACOS_JOBS = ("release-build", "test-build")
 MACOS_LABEL = "macos-15"
 
 
@@ -203,7 +203,7 @@ SHARD_SCRIPT = "Scripts/ci-run-test-shards.sh"
 
 def shard_problems(workflow, script=None):
     """The N-way shard split: every shard runs, every test is in exactly one, coverage is merged.
-    `script` is the text of Scripts/ci-run-test-shards.sh, which both shard jobs run."""
+    `script` is the text of Scripts/ci-run-test-shards.sh, which test-build runs for both gates."""
     problems = []
     if script is None:
         script = read(SHARD_SCRIPT)
@@ -213,28 +213,17 @@ def shard_problems(workflow, script=None):
     if declared != ["4"]:
         problems.append("expected exactly four serial manifests")
     build = job_body(workflow, "test-build") or ""
-    shards = job_body(workflow, "test-shards") or ""
-    if "matrix:" in build or "outputs.shards" in workflow:
-        problems.append("test-build must not fan out; integration shards belong to test-shards")
+    if "matrix:" in build or "outputs.shards" in workflow or job_body(workflow, "test-shards"):
+        problems.append("test-build must run the shards without fan-out")
     if '--shards "$TEST_SHARD_COUNT"' not in build or "ci-test-shard-manifest.py partition" not in build:
         problems.append("test-build does not deal the inventory into TEST_SHARD_COUNT shards")
     if "TEST_SHARD_SELECTOR" in workflow:
         problems.append("a hand-written suite selector is back")
     for needle, message in (
-        ("    needs: [change-scope, release-build, test-build]\n", "test-shards does not wait for its producers"),
-        ("    if: ${{ !cancelled() && needs.change-scope.outputs.gate == 'build' && "
-         "needs.release-build.result == 'success' && needs.test-build.result == 'success' }}\n",
-         "test-shards does not run exactly for integration"),
-        ("      fail-fast: false\n", "one failed shard cancels its siblings"),
-        ("      max-parallel: 4\n", "integration shards are not run at once"),
-        ("        shard: [0, 1, 2, 3]\n", "missing integration shards"),
-        ("          SHARD_INDEX: ${{ matrix.shard }}\n", "a shard job does not pass its own index"),
-        ('        run: bash Scripts/ci-run-test-shards.sh "$SHARD_INDEX"\n', "a shard job does not run its shard"),
-        ("name: test-shard-${{ matrix.shard }}-${{ github.run_id }}", "missing integration shard upload"),
-    ):
-        if needle not in shards:
-            problems.append(message)
-    for needle, message in (
+        ("    needs: [change-scope, release-build]\n", "test-build does not wait for release-build"),
+        ("        run: bash Scripts/ci-run-test-shards.sh 0 1 2 3\n", "missing integration shards"),
+        ("      - name: Keep shard evidence\n        if: always()\n", "a failure can hide shard evidence"),
+        ("path: ${{ runner.temp }}/test-shard-results", "missing shard evidence directory"),
         ("        if: ${{ needs.change-scope.outputs.gate == 'source-smoke' }}\n", "smoke shards are not smoke only"),
         ("        run: bash Scripts/ci-run-test-shards.sh 0 2\n", "missing smoke shards"),
         ("name: test-shard-results-${{ github.run_id }}", "missing shard upload"),
@@ -242,7 +231,7 @@ def shard_problems(workflow, script=None):
         if needle not in build:
             problems.append(message)
     for needle, message in (
-        ('  test "${#indices[@]}" = 1\n', "an integration shard job may run more than its own shard"),
+        ('  test "${indices[*]}" = "0 1 2 3"\n', "wrong integration shard sequence"),
         ('  test "${indices[*]}" = "0 2"\n', "missing smoke shards"),
         ('for index in "${indices[@]}"; do', "missing shard loop"),
         ('run_serial_shard "$index" &', "missing serial shard"),
@@ -259,7 +248,9 @@ def shard_problems(workflow, script=None):
     if re.search(r"--skip(?![-\w])", build + script):
         problems.append("a shard selects by exclusion instead of by its own manifest")
     validation = job_body(workflow, "product-validation") or ""
-    if 'test "$SHARDS" = success' not in validation:
+    if "name: test-shard-results-${{ github.run_id }}" not in validation:
+        problems.append("product-validation does not download the shard evidence")
+    if 'test "$TEST_BUILD" = success' not in validation:
         problems.append("product-validation does not require every integration shard")
     ordered = [validation.find(needle) for needle in (
         "ci-test-shard-manifest.py verify-union", "llvm-profdata-20 merge -sparse",
@@ -308,7 +299,7 @@ def runner_problems(workflow, script=None):
     if 'test "$(lipo -archs "$test_binary")" = arm64' not in build:
         problems.append("test-build does not assert the coverage test binary is arm64")
     problems.extend(shard_problems(workflow, script))
-    for dependency in ("release-build", "test-build", "test-shards"):
+    for dependency in MACOS_JOBS:
         needs = re.search(r"^    needs:\s*(.*)$", job_body(workflow, "product-validation") or "", re.M)
         if not needs or dependency not in needs.group(1):
             problems.append(f"product-validation does not wait for {dependency}")
@@ -330,32 +321,26 @@ class RequiredVerificationWorkflow(unittest.TestCase):
         workflow = read(".github/workflows/ci.yml")
         script = step_script(workflow, "change-scope", "Classify candidate")
         shards = job_body(workflow, "test-build")
-        integration = job_body(workflow, "test-shards")
         product = job_body(workflow, "product-validation")
         native = job_body(workflow, "native-logic-e2e")
         verdict = job_body(workflow, "build")
         jobs = {name: job_body(workflow, name) for name in re.findall(r"^  ([a-zA-Z0-9_-]+):$", workflow, re.M)}
         mac = {name for name, body in jobs.items() if body and re.search(r"^    runs-on: macos-", body, re.M)}
-        self.assertEqual(mac, {"test-build", "release-build", "test-shards"})
-        self.assertIn("    needs: change-scope\n", shards)
+        self.assertEqual(mac, {"test-build", "release-build"})
+        self.assertIn("    needs: [change-scope, release-build]\n", shards)
+        self.assertIn("    needs: [change-scope, release-build]\n", native)
         self.assertIn("    timeout-minutes: 360\n", shards)
         self.assertIn("    if: ${{ !cancelled() && needs.change-scope.result == 'success' && "
-                      "(needs.change-scope.outputs.gate == 'source-smoke' || needs.change-scope.outputs.gate == 'build') }}\n",
-                      shards)
+                      "(needs.change-scope.outputs.gate == 'source-smoke' || (needs.change-scope.outputs.gate == 'build' "
+                      "&& needs.release-build.result == 'success')) }}\n", shards)
         self.assertIn("    if: ${{ needs.change-scope.outputs.gate == 'build' }}\n", jobs["release-build"])
-        # Only the integration shards read the release executable; test-build no longer does.
-        self.assertNotIn("release-runtime", shards)
-        self.assertNotIn("needs.release-build", shards)
-        self.assertIn("    needs: [change-scope, release-build, test-build]\n", integration)
-        self.assertIn("    if: ${{ !cancelled() && needs.change-scope.outputs.gate == 'build' && "
-                      "needs.release-build.result == 'success' && needs.test-build.result == 'success' }}\n",
-                      integration)
-        for step in ("Download test runtime", "Check the release executable artifact name",
-                     "Download release executable", "Run exact serial shard"):
-            self.assertIn(f"      - name: {step}\n", integration)
+        for step in ("Check the release executable artifact name", "Download release executable",
+                     "Run all integration shards"):
+            self.assertIn(f"      - name: {step}\n"
+                          "        if: ${{ needs.change-scope.outputs.gate == 'build' }}\n", shards)
         self.assertIn("      - name: Run exact serial shards\n"
                       "        if: ${{ needs.change-scope.outputs.gate == 'source-smoke' }}\n", shards)
-        self.assertNotRegex(shards + integration + verdict, r"(?m)^ +continue-on-error:")
+        self.assertNotRegex(shards + verdict, r"(?m)^ +continue-on-error:")
         with tempfile.TemporaryDirectory() as directory:
             root = pathlib.Path(directory)
             def git(*args):
@@ -385,7 +370,7 @@ class RequiredVerificationWorkflow(unittest.TestCase):
                     self.assertEqual(plan.get("gate"), "source-smoke" if source else "build")
                     self.assertNotIn("shards", plan)
                     scheduled = mac if plan["gate"] == "build" else {"test-build"}
-                    self.assertEqual(len(scheduled), 1 if source else 3)
+                    self.assertEqual(len(scheduled), 1 if source else 2)
                     # The legacy driver watches the native-required marker.
                     # A smoke-only source must not request a native handoff.
                     self.assertEqual(plan["native-required"], "false" if source else "true")
@@ -457,7 +442,7 @@ class RequiredVerificationWorkflow(unittest.TestCase):
             with self.subTest(metadata_verdict=env):
                 result = subprocess.run([BASH32, "-c", metadata], env=env)
                 self.assertEqual(result.returncode == 0, ok)
-        for producer in ("release-build", "test-build", "test-shards", "product-validation", "native-logic-e2e",
+        for producer in ("release-build", "test-build", "product-validation", "native-logic-e2e",
                          "change-scope", "canon-locales", "linux-listing"):
             self.assertIn(producer, re.search(r"^    needs: (.+)$", verdict, re.M)[1])
 
@@ -1025,7 +1010,7 @@ echo REACHED_THE_END_OF_THE_TAIL
     def test_shards_download_what_release_build_published_whichever_attempt_ran_it(self):
         workflow = read(".github/workflows/ci.yml")
         release = job_body(workflow, "release-build") or ""
-        shards = job_body(workflow, "test-shards") or ""
+        shards = job_body(workflow, "test-build") or ""
         # One name expression, evaluated in the attempt that ran release-build, feeds both the
         # upload and the job output the shards read.
         self.assertEqual(release.count("release-runtime-${{ github.run_id }}-${{ github.run_attempt }}"), 2)
@@ -1035,12 +1020,11 @@ echo REACHED_THE_END_OF_THE_TAIL
         self.assertEqual(shards.count("needs.release-build.outputs.runtime-artifact"), 2)
         self.assertNotIn("github.run_attempt", shards.split("Check the release executable artifact name")[1])
 
-    def test_a_delayed_failed_shard_can_still_read_its_producers_and_successful_sibling(self):
+    def test_a_delayed_retry_can_still_read_all_producer_artifacts(self):
         workflow = read(".github/workflows/ci.yml")
         uploads = [block for block in re.split(r"^      - ", workflow, flags=re.M)
                    if "uses: actions/upload-artifact@" in block]
-        for prefix in ("release-runtime-", "listing-macos-", "listing-debug-", "test-runtime-", "test-shard-results-",
-                       "test-shard-${{ matrix.shard }}-"):
+        for prefix in ("release-runtime-", "listing-macos-", "listing-debug-", "test-runtime-", "test-shard-results-"):
             with self.subTest(input=prefix):
                 transfer, = [block for block in uploads if "          name: " + prefix in block]
                 days = int(re.search(r"^          retention-days: (\d+)$", transfer, re.M).group(1))
@@ -1083,7 +1067,7 @@ echo REACHED_THE_END_OF_THE_TAIL
             self.assertTrue(workflow_problems(workflow.replace(old, new)), old)
 
     def run_artifact_name_check(self, name, run_id="123", attempt="2"):
-        script = step_script(read(".github/workflows/ci.yml"), "test-shards",
+        script = step_script(read(".github/workflows/ci.yml"), "test-build",
                              "Check the release executable artifact name")
         return subprocess.run(
             [BASH32, "-c", script],
@@ -1663,22 +1647,16 @@ echo REACHED_THE_END_OF_THE_TAIL
         for needle, replacement in (
             ('          test "$(lipo -archs .build/release/LogicProMCP)" = arm64\n', ""),
             ('          test "$(lipo -archs "$test_binary")" = arm64\n', ""),
-            ("shard: [0, 1, 2, 3]", "shard: [0, 1]"),
+            ("ci-run-test-shards.sh 0 1 2 3", "ci-run-test-shards.sh 0 1"),
             ("name: test-shard-results-", "name: other-"),
-            ("name: test-shard-${{ matrix.shard }}-", "name: other-"),
-            ("name: product-validation\n    needs: [change-scope, release-build, test-build, test-shards]",
-             "name: product-validation\n    needs: [change-scope, release-build, test-build]"),
-            ('test "$SHARDS" = success', "true"),
+            ("name: product-validation\n    needs: [change-scope, release-build, test-build]",
+             "name: product-validation\n    needs: [change-scope, release-build]"),
+            ('test "$TEST_BUILD" = success', "true"),
         ):
             with self.subTest(needle=needle):
                 mutant, mutant_script = mutate_shard_inputs(workflow, script, needle, replacement)
                 self.assertNotEqual((mutant, mutant_script), (workflow, script))
                 self.assertTrue(runner_problems(mutant, mutant_script))
-        # The integration shards run on the measured label too.
-        body = job_body(workflow, "test-shards")
-        moved = workflow.replace(body, body.replace(f"runs-on: {MACOS_LABEL}\n", "runs-on: macos-26\n", 1), 1)
-        self.assertNotEqual(moved, workflow)
-        self.assertTrue(runner_problems(moved))
 
     def test_shard_split_is_exact_and_merged_in_the_real_workflow(self):
         workflow = read(".github/workflows/ci.yml")
@@ -1824,18 +1802,11 @@ sys.exit(17 if str(index) == os.environ["FAIL_SHARD"] else 0)
                                                   GITHUB_SHA=candidate, GITHUB_WORKSPACE=str(workspace),
                                                   RUNNER_TEMP=directory, TEST_SHARD_COUNT="4",
                                                   GATE=gate, FAIL_SHARD=failing))
-                    # Integration: one test-shards job per index. Source smoke: test-build runs 0 and 2.
                     refused = run(0, 1) if gate == "build" else run(0, 1, 2, 3)
                     self.assertNotEqual(refused.returncode, 0, "the script ran a shard set its gate does not allow")
                     self.assertFalse((root / "order").exists())
-                    if gate == "build":
-                        for index in expected:
-                            result = run(index)
-                            self.assertEqual(result.returncode == 0, str(index) != failing,
-                                             result.stdout + result.stderr)
-                    else:
-                        result = run(*expected)
-                        self.assertEqual(result.returncode == 0, not failing, result.stdout + result.stderr)
+                    result = run(*expected)
+                    self.assertEqual(result.returncode == 0, not failing, result.stdout + result.stderr)
                     self.assertEqual((root / "order").read_text().splitlines(), list(map(str, expected)))
                     self.assertFalse(list(root.glob("checkout-*")))
                     for index in expected:
@@ -1850,11 +1821,11 @@ sys.exit(17 if str(index) == os.environ["FAIL_SHARD"] else 0)
         script = read(SHARD_SCRIPT)
         for name, needle, replacement in (
             ("count raised", "TEST_SHARD_COUNT: '4'", "TEST_SHARD_COUNT: '5'"),
-            ("integration shard dropped", "shard: [0, 1, 2, 3]", "shard: [0, 1, 2]"),
-            ("integration job runs several shards", '  test "${#indices[@]}" = 1\n', ""),
-            ("integration shards not fanned out", "      max-parallel: 4\n", "      max-parallel: 1\n"),
-            ("one failure cancels siblings", "      fail-fast: false\n", ""),
-            ("shard job ignores its index", 'ci-run-test-shards.sh "$SHARD_INDEX"', "ci-run-test-shards.sh 0"),
+            ("integration shard dropped", "ci-run-test-shards.sh 0 1 2 3", "ci-run-test-shards.sh 0 1 2"),
+            ("unchecked integration set", '  test "${indices[*]}" = "0 1 2 3"\n', ""),
+            ("one failure hides evidence", "Keep shard evidence\n        if: always()", "Keep shard evidence"),
+            ("partial upload", "path: ${{ runner.temp }}/test-shard-results", "path: shard-0"),
+            ("wrong download", "name: test-shard-results-${{ github.run_id }}\n          path: ${{ runner.temp }}/test-shards", "name: other"),
             ("smoke shard dropped", "ci-run-test-shards.sh 0 2", "ci-run-test-shards.sh 0"),
             ("smoke script shard dropped", 'test "${indices[*]}" = "0 2"', 'test "${indices[*]}" = "0"'),
             ("ignore failure", 'wait "$!" || failed=1', 'wait "$!" || true'),

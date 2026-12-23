@@ -1,17 +1,15 @@
 #!/usr/bin/env bash
 # Run exact serial test shards from the test-build runtime.
 # Usage: GATE=build|source-smoke ci-run-test-shards.sh INDEX...
-# Called by .github/workflows/ci.yml: test-shards (one index per job) and test-build (source smoke: 0 2).
+# Called by .github/workflows/ci.yml: test-build (integration: 0 1 2 3, source smoke: 0 2).
 set -euo pipefail
 runtime="$RUNNER_TEMP/test-runtime"
 test "$TEST_SHARD_COUNT" = 4
 test "$(cat "$runtime/candidate-sha.txt")" = "$GITHUB_SHA"
-# Integration runs each of the four shards in its own test-shards job, next to the exact
-# release executable. A source PR runs shards 0 and 2 one after another in test-build.
 indices=("$@")
 if [ "$GATE" = build ]; then
   test "$(cat "$RUNNER_TEMP/release-runtime/candidate-sha.txt")" = "$GITHUB_SHA"
-  test "${#indices[@]}" = 1
+  test "${indices[*]}" = "0 1 2 3"
 else
   test "$GATE" = source-smoke
   test "${indices[*]}" = "0 2"

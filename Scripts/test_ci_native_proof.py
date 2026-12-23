@@ -43,13 +43,11 @@ def fixture(sha, head, base, digest):
     start = dict(status, state="pending", id=39, created_at=at(10), creator=creator,
                  description=f"Native RUN a=1 id=9 i={fingerprint}")
     jobs = []
-    for name in sorted(proof.PRODUCERS - proof.SHARDS | {proof.SKIPPED_SHARDS} | set(proof.CONSUMERS)):
+    for name in sorted(proof.PRODUCERS | set(proof.CONSUMERS)):
         job = dict(run_id=7, run_attempt=1, head_sha=head, name=name, started_at=at(1), completed_at=at(8),
                    status="completed", conclusion="success", steps=[], runner_name="hosted", runner_id=57)
         if name == "test-build":
             job.update(conclusion="cancelled", labels=["macos-15"], runner_id=0, runner_name="")
-        if name == proof.SKIPPED_SHARDS:  # as the API returned it for run 50954747462
-            job.update(conclusion="skipped", labels=["macos-15"], runner_id=None, runner_name=None)
         if name in proof.CONSUMERS:
             job.update(conclusion="failure", steps=[dict(name=proof.CONSUMERS[name], conclusion="failure")])
         jobs.append(job)
@@ -60,19 +58,8 @@ def fixture(sha, head, base, digest):
                 statuses=[dict(status, creator=creator), start])
 
 
-def expand_shards(data, attempt=1):
-    """Replace the skipped matrix entry of one attempt with its four successful shards."""
-    page = data["jobs"][0]
-    entry, = [j for j in page["jobs"] if j["run_attempt"] == attempt and j["name"] == proof.SKIPPED_SHARDS]
-    at_index = page["jobs"].index(entry)
-    page["jobs"][at_index:at_index + 1] = [dict(entry, name=name, conclusion="success", runner_id=57,
-                                                runner_name="hosted") for name in sorted(proof.SHARDS)]
-    page["total_count"] = len(page["jobs"])
-
-
 def successful(data):
     data["attempt-1"]["conclusion"] = "success"
-    expand_shards(data)
     for job in data["jobs"][0]["jobs"]:
         job.update(conclusion="success", steps=[], runner_id=57, runner_name="hosted")
     return data
@@ -134,11 +121,9 @@ class NativeProof(unittest.TestCase):
 
     def test_required_jobs_match_the_full_workflow(self):
         jobs = set(re.findall(r"^  ([a-z][a-z0-9-]+):$", WORKFLOW.read_text().split("\njobs:\n")[1], re.M))
-        self.assertIn("        shard: [0, 1, 2, 3]\n", WORKFLOW.read_text())
-        self.assertIn(f"    name: {proof.SKIPPED_SHARDS}\n", WORKFLOW.read_text())
-        jobs = jobs - {"test-shards"} | proof.SHARDS
+        self.assertIn("        run: bash Scripts/ci-run-test-shards.sh 0 1 2 3\n", WORKFLOW.read_text())
         self.assertEqual(jobs, proof.PRODUCERS | set(proof.CONSUMERS))
-        for name in jobs - proof.SHARDS | {proof.SKIPPED_SHARDS}:
+        for name in jobs:
             partial = copy.deepcopy(self.data)
             page, = partial["jobs"]
             page["jobs"] = [job for job in page["jobs"] if job["name"] != name]
@@ -156,14 +141,13 @@ class NativeProof(unittest.TestCase):
         data["jobs"] = [dict(total_count=len(rows), jobs=part) for part in (rows[:6], rows[6:])]
         self.check(data)
         data["jobs"] = [dict(total_count=len(rows), jobs=rows)]
-        expand_shards(data)
         jobs = {j["name"]: j for j in rows}
         jobs["test-build"].update(conclusion="success", runner_id=7, runner_name="hosted")
         jobs["product-validation"].update(conclusion="cancelled", runner_name="", runner_id=0,
                                            labels=["ubuntu-latest"], steps=[])
         self.check(data)
 
-    def test_skipped_matrix_stands_for_the_shards_only_when_test_build_never_started(self):
+    def test_only_a_test_build_that_never_started_counts_as_capacity_loss(self):
         self.check(self.data)
         # Native does not wait for the tests: with a PASS its own job succeeds in the lost attempt.
         for native, valid in ((dict(conclusion="success", steps=[]), True), (dict(conclusion="cancelled"), False),
@@ -180,46 +164,23 @@ class NativeProof(unittest.TestCase):
         for name, change in (
                 ("test-build", dict(started, conclusion="success")), ("test-build", dict(started, conclusion="failure")),
                 ("test-build", started), ("test-build", dict(started, status="in_progress", conclusion=None)),
-                ("test-build", dict(conclusion="skipped")),
-                (proof.SKIPPED_SHARDS, dict(conclusion="success")), (proof.SKIPPED_SHARDS, dict(conclusion="failure")),
-                (proof.SKIPPED_SHARDS, dict(conclusion="cancelled")), (proof.SKIPPED_SHARDS, dict(runner_id=57)),
-                (proof.SKIPPED_SHARDS, dict(steps=[{"name": "started"}])),
-                (proof.SKIPPED_SHARDS, dict(name="test-shards")), (proof.SKIPPED_SHARDS, dict(name="test-shards (0)"))):
+                ("test-build", dict(conclusion="skipped"))):
             data = copy.deepcopy(self.data)
             next(j for j in data["jobs"][0]["jobs"] if j["name"] == name).update(change)
             with self.subTest(name=name, change=change), self.assertRaises(ValueError):
                 self.check(data)
 
-    def test_partial_or_mixed_shard_sets_are_refused(self):
-        entry = next(j for j in self.data["jobs"][0]["jobs"] if j["name"] == proof.SKIPPED_SHARDS)
-        lost = dict(conclusion="cancelled", labels=["macos-15"], runner_id=0, runner_name="", steps=[])
-        expanded = copy.deepcopy(self.data)
-        expand_shards(expanded)
-        with self.assertRaisesRegex(ValueError, "do not match"):  # shards cannot run without test-build
-            self.check(expanded)
-        rows = {j["name"]: j for j in expanded["jobs"][0]["jobs"]}
-        rows["test-build"].update(conclusion="success", runner_id=57, runner_name="hosted")
-        with self.assertRaisesRegex(ValueError, "no unassigned cancellation"):
-            self.check(expanded)
-        rows["test-shards (2)"].update(lost)
-        self.check(expanded)  # a shard that never got a runner is the same capacity loss
-        for case in ("both", "missing", "skipped", "failed", "started"):
-            data = copy.deepcopy(expanded)
+    def test_unexpected_shard_jobs_are_refused(self):
+        for name in ("test-shards", "test-shards (0)", "test-shards (${{ matrix.shard }})"):
+            data = copy.deepcopy(self.data)
             page = data["jobs"][0]
-            shard = next(j for j in page["jobs"] if j["name"] == "test-shards (1)")
-            if case == "both":
-                page["jobs"].append(copy.deepcopy(entry))
-            elif case == "missing":
-                page["jobs"].remove(shard)
-            else:
-                shard.update({"skipped": dict(conclusion="skipped"), "failed": dict(conclusion="failure"),
-                              "started": dict(lost, runner_id=57)}[case])
-            page["total_count"] = len(page["jobs"])
-            with self.subTest(case=case), self.assertRaises(ValueError):
+            page["jobs"].append(dict(page["jobs"][0], name=name))
+            page["total_count"] += 1
+            with self.subTest(name=name), self.assertRaisesRegex(ValueError, "incomplete or unexpected"):
                 self.check(data)
 
     def carry_rows(self):
-        """Attempt 2 repeats test-build; no shard and no release row is listed yet."""
+        """Attempt 2 repeats test-build; no release row is listed yet."""
         rows = [j for j in copy.deepcopy(self.data["jobs"][0]["jobs"]) if j["run_attempt"] == 1]
         previous = {j["name"]: j for j in rows}
         rows.append(dict(previous["change-scope"], run_attempt=2))
@@ -227,17 +188,33 @@ class NativeProof(unittest.TestCase):
                          runner_name="hosted", started_at=at(41), completed_at=None))
         return rows
 
-    def carry(self, rows, attempt=2):
+    def carry(self, rows, attempt=2, *, live=False):
         run = dict(self.data["run"], run_attempt=attempt)
         write(self.root, dict(run=run, attempt=run, jobs=[dict(total_count=len(rows), jobs=rows)]))
-        proof.verify_carry(self.root, 7, attempt, 1)
+        proof.verify_carry(self.root, 7, attempt, 1, live=live)
+
+    def test_full_rerun_cannot_carry_the_previous_release(self):
+        # Same run ID and head. The jobs API may show test-build before either
+        # of its predecessors. No such snapshot proves a failed-only retry.
+        for visible in ("neither", "scope", "release", "both"):
+            rows = self.carry_rows()
+            scope, build = rows[-2:]
+            build.update(started_at=at(46))
+            if visible in ("scope", "both"):
+                scope.update(started_at=at(41), completed_at=at(42))
+            else:
+                rows.remove(scope)
+            if visible in ("release", "both"):
+                source = next(j for j in rows if j["name"] == "release-build")
+                rows.append(dict(source, run_attempt=2, started_at=at(43), completed_at=at(45)))
+            for live in (False, True):
+                with self.subTest(visible=visible, live=live), self.assertRaises(ValueError):
+                    self.carry(rows, live=live)
 
     def test_a_repeated_test_build_proves_the_carry_before_any_shard_starts(self):
         self.carry(self.carry_rows())
         rows = self.carry_rows()
         rows[-1].update(status="completed", conclusion="success", completed_at=at(42))
-        self.carry(rows)
-        rows.append(dict(rows[-1], name="test-shards (0)", status="queued", conclusion=None, runner_id=0))
         self.carry(rows)
         for case in ("no scope", "new scope", "running scope", "no runner", "queued", "failed", "old build"):
             rows = self.carry_rows()
@@ -537,8 +514,6 @@ git() {
         retries = [dict(job, run_attempt=attempt, conclusion="success", steps=[], runner_id=57)
                    for job in page["jobs"] if job["run_attempt"] == 1 and job["conclusion"] != "success"]
         page["jobs"].extend(retries)
-        if any(job["name"] == proof.SKIPPED_SHARDS for job in retries):
-            expand_shards(data, attempt)
         page["total_count"] = len(page["jobs"])
         original = data["statuses"][0]
         latest = dict(original, id=41, created_at=at(45),
@@ -618,7 +593,6 @@ git() {
     def test_recovery_requires_the_newly_cancelled_build(self):
         data = self.capacity_gap(self.data)
         page = data["jobs"][0]
-        expand_shards(data)
         for job in page["jobs"]:
             if job["run_attempt"] == 1 and job["name"] == "test-build":
                 job.update(conclusion="success", runner_id=57, runner_name="hosted")
@@ -651,7 +625,6 @@ git() {
     def test_successful_origin_gap_rejects_real_build_failure(self):
         data = self.capacity_gap(self.data)
         data["attempt-1"]["conclusion"] = "success"
-        expand_shards(data)
         for job in data["jobs"][0]["jobs"]:
             if job["run_attempt"] == 1:
                 job.update(conclusion="success", steps=[], runner_id=57, runner_name="hosted")
@@ -834,7 +807,6 @@ git() {
         for mode in ("native", "test-build", "running", "too-early"):
             with self.subTest(mode=mode):
                 page = copy.deepcopy(publisher.data["jobpage"])
-                expand_shards({"jobs": [page]})
                 rows = page["jobs"]
                 carried = rows.pop()
                 active = dict(carried, runner_id=105, status="in_progress", conclusion=None,
@@ -846,12 +818,13 @@ git() {
                     rows.append(dict(active, name="native-logic-e2e", steps=[
                         dict(name=proof.CONSUMERS["native-logic-e2e"], status="in_progress", conclusion=None)]))
                 else:
-                    previous["test-shards (1)"].update(conclusion="failure")
+                    previous["test-build"].update(conclusion="failure")
+                    rows.append(dict(previous["change-scope"], run_attempt=2))
                     if mode == "test-build":
-                        rows.append(dict(active, name="test-shards (1)", status="completed",
+                        rows.append(dict(active, name="test-build", status="completed",
                                          conclusion="success", completed_at=at(42)))
                     else:
-                        rows.append(dict(active, name="test-shards (1)", runner_id=105 if mode == "running" else 0))
+                        rows.append(dict(active, name="test-build", runner_id=105 if mode == "running" else 0))
                 page["total_count"] = len(rows)
                 write(self.root, {"jobpage": page})
                 publisher.post.unlink(missing_ok=True)

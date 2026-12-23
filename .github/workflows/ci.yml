@@ -17,7 +17,7 @@ defaults:
     shell: bash
 
 env:
-  # Integration runs the four serial manifests as four test-shards jobs; smoke runs 0 and 2 in test-build.
+  # test-build runs all four manifests serially for integration, or just 0 and 2 for smoke.
   TEST_SHARD_COUNT: '4'
 
 # Every macOS job below runs on `macos-15`, an arm64 image: the architecture the product ships
@@ -396,11 +396,12 @@ jobs:
 
   test-build:
     name: test-build
-    # Compiles beside release-build. Only the integration shards (test-shards) need the release
-    # executable, for the fault-injection tests; a source PR runs its two shards here.
-    needs: change-scope
-    if: ${{ !cancelled() && needs.change-scope.result == 'success' && (needs.change-scope.outputs.gate == 'source-smoke' || needs.change-scope.outputs.gate == 'build') }}
+    # Integration needs the release executable for fault injection. Native qualification
+    # can start independently of this job. Smoke needs no release artifact.
+    needs: [change-scope, release-build]
+    if: ${{ !cancelled() && needs.change-scope.result == 'success' && (needs.change-scope.outputs.gate == 'source-smoke' || (needs.change-scope.outputs.gate == 'build' && needs.release-build.result == 'success')) }}
     runs-on: macos-15
+    # Allow for a cold build and four serial shards (typically 25 + 4 x 15 minutes).
     timeout-minutes: 360
     outputs:
       listing-artifact: listing-debug-${{ github.run_id }}-${{ github.run_attempt }}
@@ -529,68 +530,10 @@ jobs:
           if-no-files-found: error
           overwrite: true
 
-      - name: Run exact serial shards
-        if: ${{ needs.change-scope.outputs.gate == 'source-smoke' }}
-        env:
-          GATE: ${{ needs.change-scope.outputs.gate }}
-        run: bash Scripts/ci-run-test-shards.sh 0 2
-
-      - name: Keep shard evidence
-        if: ${{ always() && needs.change-scope.outputs.gate == 'source-smoke' }}
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
-        with:
-          name: test-shard-results-${{ github.run_id }}
-          path: ${{ runner.temp }}/test-shard-results
-          retention-days: 31
-          if-no-files-found: warn
-          overwrite: true
-
-  # Integration: one job per shard, so the four shards run at once instead of one after another
-  # (with release-build and test-build done by then, at most four macOS jobs per run). A
-  # failed-only rerun repeats just the failed shard; artifact names carry no attempt.
-  test-shards:
-    name: test-shards (${{ matrix.shard }})
-    needs: [change-scope, release-build, test-build]
-    if: ${{ !cancelled() && needs.change-scope.outputs.gate == 'build' && needs.release-build.result == 'success' && needs.test-build.result == 'success' }}
-    runs-on: macos-15
-    timeout-minutes: 120
-    strategy:
-      fail-fast: false
-      max-parallel: 4
-      matrix:
-        shard: [0, 1, 2, 3]
-    env:
-      DEVELOPER_DIR: /Library/Developer/CommandLineTools
-    steps:
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
-        with:
-          lfs: true
-          fetch-depth: 0
-
-      - name: Cache SwiftPM downloads
-        uses: actions/cache@0400d5f644dc74513175e3cd8d07132dd4860809 # v4.2.4
-        with:
-          path: ~/Library/Caches/org.swift.swiftpm
-          key: spm-${{ runner.os }}-${{ runner.arch }}-clt-${{ hashFiles('Package.resolved', 'Package.swift') }}
-          restore-keys: |
-            spm-${{ runner.os }}-${{ runner.arch }}-clt-
-
-      - name: Use Command Line Tools
-        run: |
-          set -euo pipefail
-          test -d /Library/Developer/CommandLineTools
-          echo "DEVELOPER_DIR=/Library/Developer/CommandLineTools" >> "$GITHUB_ENV"
-          DEVELOPER_DIR=/Library/Developer/CommandLineTools swift --version
-
-      - name: Download test runtime
-        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
-        with:
-          name: test-runtime-${{ github.run_id }}
-          path: ${{ runner.temp }}/test-runtime
-
       # An empty name makes download-artifact fetch every artifact of the run, so refuse anything
       # that is not this run's release-runtime artifact from this attempt or an earlier one.
       - name: Check the release executable artifact name
+        if: ${{ needs.change-scope.outputs.gate == 'build' }}
         env:
           RUNTIME_ARTIFACT: ${{ needs.release-build.outputs.runtime-artifact }}
         run: |
@@ -600,30 +543,37 @@ jobs:
           test "${BASH_REMATCH[1]}" -le "$GITHUB_RUN_ATTEMPT"
 
       - name: Download release executable
+        if: ${{ needs.change-scope.outputs.gate == 'build' }}
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           name: ${{ needs.release-build.outputs.runtime-artifact }}
           path: ${{ runner.temp }}/release-runtime
 
-      - name: Run exact serial shard
+      - name: Run all integration shards
+        if: ${{ needs.change-scope.outputs.gate == 'build' }}
         env:
           GATE: ${{ needs.change-scope.outputs.gate }}
-          SHARD_INDEX: ${{ matrix.shard }}
-        run: bash Scripts/ci-run-test-shards.sh "$SHARD_INDEX"
+        run: bash Scripts/ci-run-test-shards.sh 0 1 2 3
+
+      - name: Run exact serial shards
+        if: ${{ needs.change-scope.outputs.gate == 'source-smoke' }}
+        env:
+          GATE: ${{ needs.change-scope.outputs.gate }}
+        run: bash Scripts/ci-run-test-shards.sh 0 2
 
       - name: Keep shard evidence
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
-          name: test-shard-${{ matrix.shard }}-${{ github.run_id }}
+          name: test-shard-results-${{ github.run_id }}
           path: ${{ runner.temp }}/test-shard-results
           retention-days: 31
-          if-no-files-found: warn
+          if-no-files-found: error
           overwrite: true
 
   product-validation:
     name: product-validation
-    needs: [change-scope, release-build, test-build, test-shards]
+    needs: [change-scope, release-build, test-build]
     if: ${{ always() && needs.change-scope.outputs.gate == 'build' }}
     # The Mach-O test bundle is input to llvm-cov. Only the shards execute it.
     runs-on: ubuntu-latest
@@ -636,10 +586,9 @@ jobs:
           SCOPE: ${{ needs.change-scope.result }}
           RELEASE: ${{ needs.release-build.result }}
           TEST_BUILD: ${{ needs.test-build.result }}
-          SHARDS: ${{ needs.test-shards.result }}
         run: |
           set -euo pipefail
-          for job in RELEASE TEST_BUILD SHARDS; do
+          for job in RELEASE TEST_BUILD; do
             if [ "${!job}" = cancelled ]; then
               echo "No macOS runner came for $job (cancelled by GitHub). No test ran; rerun failed jobs." | tee -a "$GITHUB_STEP_SUMMARY" >&2
             fi
@@ -647,16 +596,15 @@ jobs:
           test "$SCOPE" = success
           test "$RELEASE" = success
           test "$TEST_BUILD" = success
-          test "$SHARDS" = success
 
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
-        if: ${{ needs.release-build.result == 'success' && needs.test-build.result == 'success' && needs.test-shards.result == 'success' }}
+        if: ${{ needs.release-build.result == 'success' && needs.test-build.result == 'success' }}
         with:
           lfs: true
           fetch-depth: 0
 
       - name: Select LLVM for the macOS profiles
-        if: ${{ needs.release-build.result == 'success' && needs.test-build.result == 'success' && needs.test-shards.result == 'success' }}
+        if: ${{ needs.release-build.result == 'success' && needs.test-build.result == 'success' }}
         run: |
           set -euo pipefail
           if ! command -v llvm-profdata-20 || ! command -v llvm-cov-20; then
@@ -667,22 +615,22 @@ jobs:
           llvm-cov-20 --version
 
       - name: Download test runtime
-        if: ${{ needs.release-build.result == 'success' && needs.test-build.result == 'success' && needs.test-shards.result == 'success' }}
+        if: ${{ needs.release-build.result == 'success' && needs.test-build.result == 'success' }}
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           name: test-runtime-${{ github.run_id }}
           path: ${{ runner.temp }}/test-runtime
 
       - name: Download every shard result
-        if: ${{ needs.release-build.result == 'success' && needs.test-build.result == 'success' && needs.test-shards.result == 'success' }}
+        if: ${{ needs.release-build.result == 'success' && needs.test-build.result == 'success' }}
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
-          pattern: test-shard-*-${{ github.run_id }}
+          name: test-shard-results-${{ github.run_id }}
           path: ${{ runner.temp }}/test-shards
 
       - name: Verify exact union and merge coverage
         id: product
-        if: ${{ needs.release-build.result == 'success' && needs.test-build.result == 'success' && needs.test-shards.result == 'success' }}
+        if: ${{ needs.release-build.result == 'success' && needs.test-build.result == 'success' }}
         run: |
           set -euo pipefail
           runtime="$RUNNER_TEMP/test-runtime"
@@ -929,7 +877,7 @@ jobs:
     # verdict may carry that name. The source verdict still fails on any bad producer.
     name: ${{ needs.change-scope.outputs.gate == 'metadata' && 'build' || needs.change-scope.outputs.gate || 'unclassified' }}
     runs-on: ubuntu-latest
-    needs: [change-scope, canon-locales, linux-listing, native-logic-e2e, product-validation, release-build, test-build, test-shards]
+    needs: [change-scope, canon-locales, linux-listing, native-logic-e2e, product-validation, release-build, test-build]
     if: always()
     timeout-minutes: 5
     steps:

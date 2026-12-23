@@ -171,7 +171,7 @@ private func workflowStep(_ workflow: String, named name: String) -> String? {
 
     // The unit suite runs without that token, as native qualification runs it, so a unit test
     // that needs GitHub fails in CI as well rather than only on the Logic host.
-    for name in ["Run exact serial shards", "Run exact serial shard"] {
+    for name in ["Run exact serial shards", "Run all integration shards"] {
         let shardStep = try #require(workflowStep(workflow, named: name))
         #expect(shardStep.contains("bash Scripts/ci-run-test-shards.sh"))
         #expect(!shardStep.contains("GH_TOKEN"))
