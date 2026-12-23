@@ -23,7 +23,7 @@
     "cost": "A disposable project copy and an empty output folder; no save."
   },
   "depends": [
-    "Sources/LogicProMCP/Projects/ProjectStemExportPanelDriver.swift:selectListedComponent"
+    "Sources/LogicProMCP/Projects/ExportPanel.swift:lists"
   ],
   "evidence": [],
   "method": "Reproduced on main (9664b4f1) in List view, then dumped the panel through Accessibility in Column and List view, probed row selection and disclosure writes on the browser outline with readbacks, pressed Export with a folder row selected and with nothing selected, and ran the fixed build for eight exports starting in List view (the start view was read from the View Options mark in five of them and was the persisted List setting in the rest).",

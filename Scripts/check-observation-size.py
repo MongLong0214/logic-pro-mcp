@@ -48,7 +48,7 @@ LOCALES = 10
 POLICY = os.path.join("Sources", "LogicProMCP", "Accessibility", "AXLocalePolicy.swift")
 #: Machine-maintained paths (globs, repo-relative) that must be `linguist-generated`.
 GENERATED = ("docs/observations/RATCHETS.json", "docs/locale/ui-labels.json", "docs/locale/holds.json",
-             "docs/locale/census-areas.json", "docs/canon/MANIFEST.json", "Scripts/logic_ui_labels.py",
+             "docs/locale/census-areas.json", "docs/canon/MANIFEST.json",
              "Sources/LogicProMCP/Accessibility/AXLocaleValues.swift")
 GENERATED_DIRS = ("docs/canon/index", "docs/canon/ledger")
 

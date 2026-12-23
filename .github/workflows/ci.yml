@@ -309,7 +309,6 @@ jobs:
             Scripts/test_logic_variants.py
             Scripts/test_logic_session_bootstrap.py
             Scripts/test_logic_session_bootstrap_action.py
-            Scripts/test_bounce_modules.py
             Scripts/test_score_inputs.py
             Scripts/test_logic_key_event.py
             Scripts/test_logic_controller_learn_mode.py
@@ -319,7 +318,6 @@ jobs:
             Scripts/test_ci_coverage_gate.py
             Scripts/test_ci_test_shard_manifest.py
             Scripts/test_ci_incremental_build.py
-            Scripts/run-helper-suites.py
           )
           pids=()
           for test_file in "${tests[@]}"; do

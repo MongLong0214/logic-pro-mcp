@@ -42,12 +42,6 @@ ARCHIVE_MEMBERS = [
     "Scripts/uninstall-keycmds.sh",
     "Scripts/keycmd-preset.plist",
     "Scripts/LogicProMCP-Scripter.js",
-    "Scripts/logic_bounce.py",
-    "Scripts/logic_bounce_ui.py",
-    "Scripts/logic_ui_jxa.py",
-    "Scripts/logic_input_source.py",
-    "Scripts/logic_variants.py",
-    "Scripts/logic_ui_labels.py",
 ]
 SHA = re.compile(r"[0-9a-f]{40}")
 SHA256 = re.compile(r"[0-9a-f]{64}")

@@ -61,6 +61,7 @@ extension ProjectExportExecutor {
 
     static func preflightArtifactOutcome(
         _ artifact: ProjectExportPlanArtifact,
+        project: ProjectExportPlanProject,
         plan: ProjectExportPlan,
         options: Options
     ) -> RunArtifact? {
@@ -83,7 +84,7 @@ extension ProjectExportExecutor {
                     error: "artifact_blocked: \(artifact.verification.issues.joined(separator: ","))"
                 )
             }
-            return skippedArtifact(artifact, options: options, outputRoot: plan.outputRoot)
+            return skippedArtifact(artifact, project: project, plan: plan, options: options)
         }
         guard artifact.verification.issues.isEmpty else {
             return failedArtifact(
@@ -96,139 +97,66 @@ extension ProjectExportExecutor {
 
     static func produceArtifacts(
         artifact: ProjectExportPlanArtifact,
+        project: ProjectExportPlanProject,
         plan: ProjectExportPlan,
-        router: ChannelRouter,
         options: Options
     ) async -> [RunArtifact] {
-        if artifact.filenamesLateBound == true {
-            return await produceStem(artifact: artifact, plan: plan, options: options)
+        if let blocked = overwriteBlockedArtifact(artifact, plan: plan, options: options) {
+            return subjectScopedArtifacts(blocked, for: artifact)
         }
-        return [await produce(artifact: artifact, plan: plan, router: router, options: options)]
+        if artifact.filenamesLateBound == true {
+            return await produceStems(artifact: artifact, project: project, plan: plan, options: options)
+        }
+        return [await produceBounce(artifact: artifact, project: project, plan: plan, options: options)]
     }
 
-    private static func produce(
+    private static func produceBounce(
         artifact: ProjectExportPlanArtifact,
+        project: ProjectExportPlanProject,
         plan: ProjectExportPlan,
-        router: ChannelRouter,
         options: Options
     ) async -> RunArtifact {
-        if let overwriteBlocked = overwriteBlockedArtifact(artifact, plan: plan, options: options) {
-            return overwriteBlocked
+        let target = URL(fileURLWithPath: artifact.path), folder = target.deletingLastPathComponent().path
+        do {
+            try options.fileManager.createDirectory(atPath: folder, withIntermediateDirectories: true)
+        } catch {
+            return failedArtifact(artifact, error: "output_folder_unavailable: \(error.localizedDescription)")
         }
-        if !artifact.verification.issues.isEmpty {
-            return failedArtifact(
-                artifact,
-                error: "artifact_blocked: \(artifact.verification.issues.joined(separator: ","))"
+        guard OperationTraceContext.claimDeadlineEffect("project_export_bounce") else {
+            return failedArtifact(artifact, error: "deadline_won_before_bounce")
+        }
+        let outcome = await options.bounce(ProjectBounce.Request(
+            projectPath: project.projectPath, outputDir: folder,
+            filename: target.deletingPathExtension().lastPathComponent, fileType: .wav,
+            bitDepth: plan.settings.bitDepth, sampleRate: plan.settings.sampleRate, range: plan.settings.range,
+            overwrite: .refuse, timeoutSeconds: ProjectBounce.defaultTimeoutSeconds
+        ))
+        func result(_ state: String, error: String? = nil, reason: String? = nil, evidence: ArtifactEvidence? = nil) -> RunArtifact {
+            RunArtifact(
+                kind: artifact.kind, path: outcome.path, state: state, verified: state == "A", bounceFired: outcome.fired,
+                writeAttempted: outcome.fired, error: error, reason: reason, evidence: evidence, settings: outcome.settings,
+                format: outcome.header, recovered: outcome.recovered, unfinished: outcome.unfinished
             )
         }
+        let why = [outcome.stage, outcome.hint].compactMap { $0 }.joined(separator: ": ")
+        if outcome.state == .refused { return result("C", error: why) }
+        guard outcome.header != nil else { return result("B", reason: why) }
 
-        let producedPath: String
-        if let bounce = options.bounceToPath {
-            guard OperationTraceContext.claimDeadlineEffect("project_export_bounce") else {
-                return failedArtifact(
-                    artifact,
-                    error: "deadline_won_before_bounce",
-                    bounceFired: false
-                )
-            }
-            let bounceResult = await bounce(artifact.path)
-            guard let produced = bounceResult.artifactPath else {
-                return RunArtifact(
-                    kind: artifact.kind,
-                    path: artifact.path,
-                    state: "C",
-                    verified: false,
-                    bounceFired: bounceResult.bounceFired,
-                    writeAttempted: bounceResult.bounceFired,
-                    error: "bounce_helper_failed: \(bounceResult.error ?? "no verified artifact produced for \(artifact.path)")",
-                    reason: nil,
-                    evidence: nil
-                )
-            }
-            guard ProjectExportArtifactPathPolicy.helperProducedPathMatchesPlannedStem(
-                producedPath: produced,
-                plannedPath: artifact.path
-            ) else {
-                return failedArtifact(
-                    artifact,
-                    error: "bounce_helper_unexpected_artifact_path: expected stem \(ProjectExportArtifactPathPolicy.standardizedStemPath(artifact.path)) but helper returned \(produced)",
-                    bounceFired: true
-                )
-            }
-            producedPath = produced
-        } else {
-            let bounceResult = await router.route(operation: "project.bounce")
-            guard bounceResult.isSuccess else {
-                return RunArtifact(
-                    kind: artifact.kind,
-                    path: artifact.path,
-                    state: "C",
-                    verified: false,
-                    bounceFired: false,
-                    writeAttempted: false,
-                    error: "bounce_failed: \(bounceResult.message)",
-                    reason: nil,
-                    evidence: nil
-                )
-            }
-            let appeared = await waitForArtifact(path: artifact.path, options: options)
-            guard appeared else {
-                return RunArtifact(
-                    kind: artifact.kind,
-                    path: artifact.path,
-                    state: "B",
-                    verified: false,
-                    bounceFired: true,
-                    writeAttempted: true,
-                    error: nil,
-                    reason: "artifact_not_observed_within_poll_window",
-                    evidence: nil
-                )
-            }
-            producedPath = artifact.path
-        }
-
-        let analysis = options.analyze(producedPath, analysisPolicy(plan: plan, options: options))
+        let analysis = options.analyze(outcome.path, analysisPolicy(plan: plan, options: options))
         if analysis.verification.reasons.contains("unsafe_path") {
-            return failedArtifact(
-                artifact,
-                error: "artifact_path_unsafe: \(analysis.verification.detail ?? analysis.verification.reasons.joined(separator: ","))",
-                bounceFired: true
-            )
+            return result("C", error: "artifact_path_unsafe: \(analysis.verification.detail ?? analysis.verification.reasons.joined(separator: ","))")
         }
         let evidence = ArtifactEvidence(from: analysis, source: "audio_analyzer")
-        if analysis.verification.status == .pass {
-            return RunArtifact(
-                kind: artifact.kind,
-                path: producedPath,
-                state: "A",
-                verified: true,
-                bounceFired: true,
-                writeAttempted: true,
-                error: nil,
-                reason: nil,
-                evidence: evidence
-            )
+        if outcome.state == .uncertain { return result("B", reason: why, evidence: evidence) }
+        guard analysis.verification.status == .pass else {
+            return result("B", reason: "artifact_unverified: \(analysis.verification.reasons.joined(separator: ","))", evidence: evidence)
         }
-        return RunArtifact(
-            kind: artifact.kind,
-            path: producedPath,
-            state: "B",
-            verified: false,
-            bounceFired: true,
-            writeAttempted: true,
-            error: nil,
-            reason: "artifact_unverified: \(analysis.verification.reasons.joined(separator: ","))",
-            evidence: evidence
-        )
+        return result("A", reason: outcome.recovered ? "made_by_an_earlier_call" : nil, evidence: evidence)
     }
 
-    /// Produce a stem batch exactly once, then record the eligible files in
-    /// the destination's before/after delta. The file list is observed only
-    /// after the progress window disappears; it is never fabricated from track
-    /// names or mistaken for a filename-to-subject binding.
-    private static func produceStem(
+    private static func produceStems(
         artifact: ProjectExportPlanArtifact,
+        project: ProjectExportPlanProject,
         plan: ProjectExportPlan,
         options: Options
     ) async -> [RunArtifact] {
@@ -239,164 +167,22 @@ extension ProjectExportExecutor {
                 error: "stem_subject_list_unavailable_at_execution: refusing export without populated-track subjects"
             )]
         }
-        guard artifact.verification.issues.isEmpty else {
-            return stemSubjectArtifacts(
-                artifact: artifact,
-                destination: destination,
-                subjects: subjects,
-                state: "C",
-                bounceFired: false,
-                writeAttempted: false,
-                error: artifact.planningReason ?? "late_bound_stem_blocked: \(artifact.verification.issues.joined(separator: ","))",
-                reason: nil,
-                observations: nil
-            )
-        }
-        guard let drive = options.driveStemExport else {
-            return stemSubjectArtifacts(
-                artifact: artifact,
-                destination: destination,
-                subjects: subjects,
-                state: "C",
-                bounceFired: false,
-                writeAttempted: false,
-                error: "stem_export_panel_unavailable: refusing to use project.bounce for a stem artifact",
-                reason: nil,
-                observations: nil
-            )
-        }
-        // The plan's collision read can become stale before the panel opens.
-        // This later, immediately-pre-export snapshot is authoritative: if it
-        // is no longer empty under fail_if_exists, do not drive the panel.
-        let before: [String]
-        switch ProjectExportArtifactPathPolicy.supportedAudioEntries(
-            in: destination,
-            fileManager: options.fileManager
-        ) {
-        case .files(let files) where plan.collisionPolicy == "fail_if_exists" && !files.isEmpty:
-            return stemSubjectArtifacts(
-                artifact: artifact,
-                destination: destination,
-                subjects: subjects,
-                state: "C",
-                bounceFired: false,
-                writeAttempted: false,
-                error: "overwrite_blocked: collision_policy=fail_if_exists and the authoritative immediately-pre-export stem snapshot contains \(files.count) suffix-qualified top-level audio entry/entries",
-                reason: nil,
-                observations: nil
-            )
-        case .files(let files):
-            before = files
-        case .unreadable(let reason):
-            return stemSubjectArtifacts(
-                artifact: artifact,
-                destination: destination,
-                subjects: subjects,
-                state: "C",
-                bounceFired: false,
-                writeAttempted: false,
-                error: "stem_output_snapshot_unavailable_before_export: \(reason)",
-                reason: nil,
-                observations: nil
-            )
-        }
-
         guard OperationTraceContext.claimDeadlineEffect("project_export_stem") else {
-            return stemSubjectArtifacts(
-                artifact: artifact,
-                destination: destination,
-                subjects: subjects,
-                state: "C",
-                bounceFired: false,
-                writeAttempted: false,
-                error: "deadline_won_before_stem_export",
-                reason: nil,
-                observations: nil
+            return subjectScopedArtifacts(failedArtifact(artifact, error: "deadline_won_before_stem_export"), for: artifact)
+        }
+        let outcome = await options.stems(project.projectPath, destination, subjects.count)
+        let why = [outcome.stage, outcome.hint].compactMap { $0 }.joined(separator: ": ")
+        let observations = outcome.files.map { stemOutputObservation(path: $0, plan: plan, options: options) }
+        return subjects.map { subject in
+            RunArtifact(
+                kind: artifact.kind, path: outcome.folder ?? destination, state: outcome.state == .refused ? "C" : "B", verified: false,
+                bounceFired: outcome.fired, writeAttempted: outcome.fired, error: outcome.state == .refused ? why : nil,
+                reason: outcome.state == .verified
+                    ? "stem_subject_file_binding_unestablished: \(observations.count) files for \(subjects.count) tracks" : outcome.state == .uncertain ? why : nil,
+                evidence: nil, subject: subject, observedStemOutputs: observations.isEmpty ? nil : observations,
+                settings: outcome.settings, unfinished: outcome.unfinished
             )
         }
-        switch await drive(destination) {
-        case .refused(let error):
-            return stemSubjectArtifacts(
-                artifact: artifact,
-                destination: destination,
-                subjects: subjects,
-                state: "C",
-                bounceFired: false,
-                writeAttempted: false,
-                error: error,
-                reason: nil,
-                observations: nil
-            )
-        case let .uncertain(reason, exportEffectObserved):
-            return stemSubjectArtifacts(
-                artifact: artifact,
-                destination: destination,
-                subjects: subjects,
-                state: "B",
-                // A status-success AXPress is not evidence that the export
-                // fired. `bounceFired` is true only when the driver observed
-                // the progress dialog after the press. `writeAttempted` records
-                // the distinct fact that the driver had reached the Export
-                // actuator before this post-press observation phase.
-                bounceFired: exportEffectObserved,
-                writeAttempted: true,
-                error: nil,
-                reason: reason,
-                observations: nil
-            )
-        case .completed:
-            break
-        }
-
-        let after: [String]
-        switch ProjectExportArtifactPathPolicy.supportedAudioEntries(
-            in: destination,
-            fileManager: options.fileManager
-        ) {
-        case .files(let files):
-            after = files
-        case .unreadable(let reason):
-            return stemSubjectArtifacts(
-                artifact: artifact,
-                destination: destination,
-                subjects: subjects,
-                state: "B",
-                bounceFired: true,
-                writeAttempted: true,
-                error: nil,
-                reason: "stem_output_snapshot_unavailable_after_export: \(reason)",
-                observations: nil
-            )
-        }
-
-        let beforeSet = Set(before)
-        let appeared = after.filter { !beforeSet.contains($0) }
-        let observations = appeared.map {
-            stemOutputObservation(path: $0, plan: plan, options: options)
-        }
-        let reason: String
-        if appeared.isEmpty {
-            reason = "stem_audio_files_not_observed_after_progress_completion: observed=0 expected=\(subjects.count)"
-        } else if appeared.count != subjects.count {
-            reason = "stem_subject_count_mismatch: observed=\(appeared.count) expected=\(subjects.count); file-to-subject binding and output attribution were not established, so post-snapshot entries may have been created concurrently"
-        } else {
-            reason = "stem_subject_file_binding_unestablished: observed=\(appeared.count) expected=\(subjects.count); filenames are late-bound, no name-matching rule is used, and post-snapshot entries may have been created concurrently"
-        }
-        // One result per populated track is preserved, but none is promoted to
-        // State A: the observed output list has no evidence that a particular
-        // file belongs to a particular subject. The observations carry the
-        // real per-file analyzer results without inventing that association.
-        return stemSubjectArtifacts(
-            artifact: artifact,
-            destination: destination,
-            subjects: subjects,
-            state: "B",
-            bounceFired: true,
-            writeAttempted: true,
-            error: nil,
-            reason: reason,
-            observations: observations
-        )
     }
 
     private static func stemOutputObservation(
@@ -428,34 +214,6 @@ extension ProjectExportExecutor {
             reason: "artifact_unverified: \(analysis.verification.reasons.joined(separator: ","))",
             evidence: evidence
         )
-    }
-
-    static func stemSubjectArtifacts(
-        artifact: ProjectExportPlanArtifact,
-        destination: String,
-        subjects: [ProjectExportStemSubject],
-        state: String,
-        bounceFired: Bool,
-        writeAttempted: Bool,
-        error: String?,
-        reason: String?,
-        observations: [ProjectExportObservedStemOutput]?
-    ) -> [RunArtifact] {
-        subjects.map { subject in
-            RunArtifact(
-                kind: artifact.kind,
-                path: destination,
-                state: state,
-                verified: false,
-                bounceFired: bounceFired,
-                writeAttempted: writeAttempted,
-                error: error,
-                reason: reason,
-                evidence: nil,
-                subject: subject,
-                observedStemOutputs: observations
-            )
-        }
     }
 
     /// A late-bound stem has one result per requested subject even when it
@@ -495,26 +253,11 @@ extension ProjectExportExecutor {
         return policy
     }
 
-    static func waitForArtifact(path: String, options: Options) async -> Bool {
-        var attempt = 0
-        while attempt < max(1, options.pollAttempts) {
-            var isDir: ObjCBool = false
-            if options.fileManager.fileExists(atPath: path, isDirectory: &isDir), !isDir.boolValue {
-                return true
-            }
-            attempt += 1
-            if attempt < options.pollAttempts {
-                await options.sleep(options.pollIntervalNanos)
-            }
-        }
-        var isDir: ObjCBool = false
-        return options.fileManager.fileExists(atPath: path, isDirectory: &isDir) && !isDir.boolValue
-    }
-
     static func skippedArtifact(
         _ artifact: ProjectExportPlanArtifact,
-        options: Options,
-        outputRoot: String
+        project: ProjectExportPlanProject,
+        plan: ProjectExportPlan,
+        options: Options
     ) -> RunArtifact {
         guard artifact.verification.exists,
               artifact.verification.issues.isEmpty else {
@@ -562,11 +305,7 @@ extension ProjectExportExecutor {
                 evidence: nil
             )
         }
-        var policy = AudioAnalyzer.AnalysisPolicy.default
-        policy.outputRoot = outputRoot
-        policy.minimumDurationSeconds = options.minimumDurationSeconds
-        policy.minimumFileSizeBytes = 1
-        let analysis = options.analyze(existingPath, policy)
+        let analysis = options.analyze(existingPath, analysisPolicy(plan: plan, options: options))
         if analysis.verification.reasons.contains("unsafe_path") {
             return RunArtifact(
                 kind: artifact.kind,
@@ -581,6 +320,13 @@ extension ProjectExportExecutor {
             )
         }
         let evidence = ArtifactEvidence(from: analysis, source: "skip_reverify")
+        let header = try? PCMFileHeader.read(path: existingPath).get()
+        if let doubt = existingArtifactDoubt(existingPath, header, project: project, plan: plan) {
+            return RunArtifact(
+                kind: artifact.kind, path: existingPath, state: "B", verified: false, bounceFired: false, writeAttempted: false,
+                error: nil, reason: doubt, evidence: evidence, format: header
+            )
+        }
         guard analysis.verification.status == .pass else {
             return RunArtifact(
                 kind: artifact.kind,
@@ -603,22 +349,35 @@ extension ProjectExportExecutor {
             writeAttempted: false,
             error: nil,
             reason: "skipped_already_verified",
-            evidence: evidence
+            evidence: evidence,
+            format: header
         )
+    }
+
+    /// Why an existing file may not be the result that is asked for. It is neither exported again nor replaced.
+    private static func existingArtifactDoubt(
+        _ path: String, _ header: PCMFileHeader?, project: ProjectExportPlanProject, plan: ProjectExportPlan
+    ) -> String? {
+        let asked = BounceSettings(bitDepth: plan.settings.bitDepth?.rawValue, sampleRate: plan.settings.sampleRate)
+        if let difference = header.flatMap(asked.mismatch) { return "existing_artifact_differs: it has \(difference)" }
+        let saved = ExportStaging.ProjectState.read(project.projectPath, unsaved: nil).files.values.map { $0[1] }.max()
+        if let saved, let made = ExportStaging.identity(path)?[3], saved > made {
+            return "existing_artifact_older_than_project: the project was saved after this file was made"
+        }
+        return nil
     }
 
     static func failedArtifact(
         _ artifact: ProjectExportPlanArtifact,
-        error: String,
-        bounceFired: Bool = false
+        error: String
     ) -> RunArtifact {
         RunArtifact(
             kind: artifact.kind,
             path: artifact.path,
             state: "C",
             verified: false,
-            bounceFired: bounceFired,
-            writeAttempted: bounceFired,
+            bounceFired: false,
+            writeAttempted: false,
             error: error,
             reason: nil,
             evidence: nil

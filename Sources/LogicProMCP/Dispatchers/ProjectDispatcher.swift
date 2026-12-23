@@ -141,6 +141,11 @@ struct ProjectDispatcher: OperationTraceDispatching {
             // executor. The executor then re-runs the planner itself for the
             // authoritative manifest — the dispatcher's call is purely the
             // caller-input gate.
+            // While Logic exports, its tracks do not read and nothing may be started.
+            if exportOptions.isExporting() == true {
+                audit(command, phase: .rejected, reason: "Logic is exporting")
+                return toolTextResult(ExportRun.stillExporting(operation: "project.\(command)"))
+            }
             let stemSubjects = await stemSubjectInventory(params: params, cache: cache)
             do {
                 _ = try ProjectExportPlanner.plan(
@@ -407,15 +412,26 @@ struct ProjectDispatcher: OperationTraceDispatching {
         case "bounce":
             // #1695: an explicit PCM contract. Parameter and overwrite refusals happen before any
             // dialog opens; the result's PCM properties are read from the file header.
-            let traceID = await startTraceIfEnabled(command: command)
-            if case .success = ProjectBounce.parse(params), dialogPresent() {
-                audit(command, phase: .rejected, reason: "blocking dialog")
-                return await finalizeTrace(blockingLogicDialogResult(operation: "project.bounce"), traceID: traceID)
+            let project: String
+            switch await meantProject(command, params, cache: cache, targetRegistry: targetRegistry) {
+            case .failure(let refusal): return refusal.result
+            case .success(let named): project = named["path"] ?? ""
             }
-            // The helper's launch is the write boundary, so an outer timeout after it cannot report write_attempted=false.
-            let result = await ProjectBounce.run(params: params, execute: { channelParams in
-                await withWriteBoundaryArmed(traceID) { await router.route(operation: "project.bounce_pcm", params: channelParams) }
-            })
+            let traceID = await startTraceIfEnabled(command: command)
+            if case .success = ProjectBounce.parse(params) {
+                if exportOptions.isExporting() == true {
+                    audit(command, phase: .rejected, reason: "Logic is exporting")
+                    return await finalizeTrace(toolTextResult(ExportRun.stillExporting(operation: "project.bounce")), traceID: traceID)
+                }
+                if dialogPresent() {
+                    audit(command, phase: .rejected, reason: "blocking dialog")
+                    return await finalizeTrace(blockingLogicDialogResult(operation: "project.bounce"), traceID: traceID)
+                }
+            }
+            // The one press is behind this boundary, so an outer timeout after it cannot report write_attempted=false.
+            let result = await ProjectBounce.run(params: params, project: project) { channelParams in
+                await withWriteBoundaryArmed(traceID) { await router.route(operation: "project.bounce", params: channelParams) }
+            }
             audit(command, phase: result.isSuccess ? .executed : .rejected, reason: result.isSuccess ? nil : "bounce failed")
             return await finalizeTrace(toolTextResult(result), traceID: traceID)
 
@@ -1581,7 +1597,7 @@ struct ProjectDispatcher: OperationTraceDispatching {
         guard snapshot.regionsFetchedAt > .distantPast,
               now.timeIntervalSince(snapshot.regionsFetchedAt) <= stemSubjectInventoryMaximumAge,
               snapshot.regionsComplete else {
-            return .unavailable(reason: "a fresh complete region inventory is required to prove which tracks are populated")
+            return .unavailable(reason: "a fresh complete region inventory is required to prove which tracks are populated; call logic_project get_regions right before this")
         }
         let project = snapshot.project
         guard let observedPath = project.filePath, !observedPath.isEmpty else {

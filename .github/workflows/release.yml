@@ -200,7 +200,7 @@ jobs:
           fi
           test "$("$LOGIC_PRO_MCP_INSTALL_DIR/LogicProMCP" --version)" = "${RELEASE_VERSION#v}"
           "$LOGIC_PRO_MCP_INSTALL_DIR/LogicProMCP" --help >/dev/null
-          test -f "$LOGIC_PRO_MCP_SHARE_DIR/logic_ui_jxa.py"
+          test -f "$LOGIC_PRO_MCP_SHARE_DIR/install-keycmds.sh"
 
   resolve-candidate:
     if: github.event_name == 'push'
@@ -376,7 +376,7 @@ jobs:
           fi
           test "$("$LOGIC_PRO_MCP_INSTALL_DIR/LogicProMCP" --version)" = "${VERSION#v}"
           "$LOGIC_PRO_MCP_INSTALL_DIR/LogicProMCP" --help >/dev/null
-          test -f "$LOGIC_PRO_MCP_SHARE_DIR/logic_ui_jxa.py"
+          test -f "$LOGIC_PRO_MCP_SHARE_DIR/install-keycmds.sh"
 
   publish:
     if: github.event_name == 'push'

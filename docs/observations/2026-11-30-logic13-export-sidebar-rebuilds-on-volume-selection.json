@@ -22,10 +22,7 @@
     "expected": "Each List-view run writes the stem file into the requested folder (state B stem_subject_file_binding_unestablished, as in Column view). The polled volume row answers kAXErrorInvalidUIElement shortly after the sidebar write and the selection holds the outline's single row with the exact volume name. Before the fix the same List-view runs refuse with stem_destination_volume_root_not_confirmed:<volume>:/ and write nothing.",
     "cost": "A disposable project copy and empty output folders; no save."
   },
-  "depends": [
-    "Sources/LogicProMCP/Projects/ProjectStemExportPanelDriver.swift:selectVolumeRoot",
-    "Sources/LogicProMCP/Projects/ProjectStemExportPanelDriver.swift:waitsForSidebarSelection"
-  ],
+  "depends": [],
   "evidence": [],
   "method": "Ran export_run against a release build of main (5fd1d31a) in List and Column view, then repeated List-view runs that each followed a Column-view export, with the server's sidebar step instrumented in a temporary build and the sidebar outline polled every 50 ms from a separate process. Then ran the same sequence on the fixed release build.",
   "observations": [

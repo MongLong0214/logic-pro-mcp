@@ -937,8 +937,8 @@ enum OperationRegistry {
             VerificationPolicy.none,
             DeadlineClass.short,
             [
-                "artifact", "artifacts", "collision_policy", "kind", "naming_policy",
-                "outputRoot", "output_root", "path", "project", "projects",
+                "artifact", "artifacts", "bit_depth", "collision_policy", "kind", "naming_policy",
+                "outputRoot", "output_root", "path", "project", "projects", "range", "sample_rate",
             ]
         ),
         (
@@ -949,8 +949,8 @@ enum OperationRegistry {
             VerificationPolicy.readbackRequired,
             DeadlineClass.long,
             [
-                "artifact", "artifacts", "collision_policy", "confirmed", "kind", "naming_policy",
-                "outputRoot", "output_root", "path", "project", "projects",
+                "artifact", "artifacts", "bit_depth", "collision_policy", "confirmed", "kind", "naming_policy",
+                "outputRoot", "output_root", "path", "project", "projects", "range", "sample_rate",
             ]
         ),
         (
@@ -961,8 +961,8 @@ enum OperationRegistry {
             VerificationPolicy.readbackRequired,
             DeadlineClass.long,
             [
-                "artifact", "artifacts", "collision_policy", "confirmed", "kind", "naming_policy",
-                "outputRoot", "output_root", "path", "project", "projects",
+                "artifact", "artifacts", "bit_depth", "collision_policy", "confirmed", "kind", "naming_policy",
+                "outputRoot", "output_root", "path", "project", "projects", "range", "sample_rate",
             ]
         ),
         (.projectAudit, "audit", Mutability.readOnly, ConfirmationPolicy.none, VerificationPolicy.none, DeadlineClass.short, []),

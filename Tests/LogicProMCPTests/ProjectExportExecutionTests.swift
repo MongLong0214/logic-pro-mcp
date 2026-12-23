@@ -1,20 +1,23 @@
 import Foundation
+import MCP
 import Testing
 @testable import LogicProMCP
 
 @Suite("Project export guarded execution")
 struct ProjectExportExecutionTests {
-    @Test("full run opens, verifies identity, bounces, and records each artifact as State A")
+    @Test("full run opens, finds the project by its path, bounces, and records each artifact as State A")
     func fullRunVerifiesAndRecords() async throws {
         let projDir = try makeExecTempDir()
         let outputRoot = try makeExecTempDir()
         let project = try makeLogicxProject(in: projDir, named: "Run Song")
         let bouncePath = plannedArtifactPath(outputRoot: outputRoot, displayName: "Run Song", kind: "bounce")
 
-        let router = await makeExportRouter(bounceSideEffect: {
+        let router = await makeExportRouter()
+        var options = fastOptions(identity: { project.path })
+        options.bounce = { request in
             _ = try? writeToneWav(at: URL(fileURLWithPath: bouncePath))
-        })
-        let options = fastOptions(identity: { project.path })
+            return bounceOutcome(request)
+        }
 
         let run = await ProjectExportExecutor.run(
             params: [
@@ -68,10 +71,12 @@ struct ProjectExportExecutionTests {
         try writeToneWav(at: URL(fileURLWithPath: bouncePath))
 
         // The bounce route writes whichever known-path artifact is still missing (the preview).
-        let router = await makeExportRouter(bounceSideEffect: {
+        let router = await makeExportRouter()
+        var options = fastOptions(identity: { project.path })
+        options.bounce = { request in
             _ = try? writeToneWav(at: URL(fileURLWithPath: previewPath))
-        })
-        let options = fastOptions(identity: { project.path })
+            return bounceOutcome(request)
+        }
 
         let run = await ProjectExportExecutor.run(
             params: [
@@ -115,12 +120,14 @@ struct ProjectExportExecutionTests {
         let bouncePath = plannedArtifactPath(outputRoot: outputRoot, displayName: "Identity Song", kind: "bounce")
 
         let bounceFired = BoolFlag()
-        let router = await makeExportRouter(bounceSideEffect: {
+        let router = await makeExportRouter()
+        // Front document reports a DIFFERENT project than the one we planned.
+        var options = fastOptions(identity: { "/Users/someone/OtherProject.logicx" })
+        options.bounce = { request in
             bounceFired.set()
             _ = try? writeToneWav(at: URL(fileURLWithPath: bouncePath))
-        })
-        // Front document reports a DIFFERENT project than the one we planned.
-        let options = fastOptions(identity: { "/Users/someone/OtherProject.logicx" })
+            return bounceOutcome(request)
+        }
 
         let run = await ProjectExportExecutor.run(
             params: [
@@ -161,8 +168,11 @@ struct ProjectExportExecutionTests {
 
         // Bounce SUCCEEDS at the channel level but writes NOTHING — the artifact
         // never appears. Must NOT be reported as verified.
-        let router = await makeExportRouter(bounceSideEffect: { /* intentionally empty */ })
-        let options = fastOptions(identity: { project.path })
+        let router = await makeExportRouter()
+        var options = fastOptions(identity: { project.path })
+        options.bounce = { request in
+                        return bounceOutcome(request)
+        }
 
         let run = await ProjectExportExecutor.run(
             params: [
@@ -183,7 +193,7 @@ struct ProjectExportExecutionTests {
         #expect(artifact.state == "B")
         #expect(!artifact.verified)
         #expect(artifact.bounceFired)
-        #expect(artifact.reason == "artifact_not_observed_within_poll_window")
+        #expect(artifact.reason == "result_incomplete: no file was written")
     }
 
     @Test("silent artifact after bounce gives State B (uncertain), not State A")
@@ -194,10 +204,12 @@ struct ProjectExportExecutionTests {
         let bouncePath = plannedArtifactPath(outputRoot: outputRoot, displayName: "Silent Song", kind: "bounce")
 
         // Bounce writes a fully-silent WAV — present + non-zero but analysis fails.
-        let router = await makeExportRouter(bounceSideEffect: {
+        let router = await makeExportRouter()
+        var options = fastOptions(identity: { project.path })
+        options.bounce = { request in
             _ = try? writeSilentWav(at: URL(fileURLWithPath: bouncePath))
-        })
-        let options = fastOptions(identity: { project.path })
+            return bounceOutcome(request)
+        }
 
         let run = await ProjectExportExecutor.run(
             params: [
@@ -223,4 +235,113 @@ struct ProjectExportExecutionTests {
         let evidence = try #require(artifact.evidence)
         #expect(evidence.silenceRatio >= 0.98)
     }
+
+    private func run(
+        _ project: URL, _ outputRoot: URL, _ options: ProjectExportExecutor.Options, resume: Bool = true,
+        extra: [String: Value] = [:]
+    ) async throws -> ProjectExportRunResult {
+        await ProjectExportExecutor.run(
+            params: ["project": .string(project.path), "output_root": .string(outputRoot.path), "confirmed": .bool(true)]
+                .merging(extra) { $1 },
+            router: await makeExportRouter(), resume: resume, options: options
+        )
+    }
+
+    @Test("the request names project, folder, name and only the settings the caller named")
+    func requestCarriesWhatWasAsked() async throws {
+        let project = try makeLogicxProject(in: makeExecTempDir(), named: "Asked")
+        let outputRoot = try makeExecTempDir()
+        let seen = RequestBox()
+        var options = fastOptions(identity: { project.path })
+        options.bounce = { seen.set($0); return bounceOutcome($0) }
+        _ = try await run(project, outputRoot, options, resume: false, extra: ["bit_depth": .int(16), "range": .string("cycle")])
+        let request = try #require(seen.value)
+        #expect(request.projectPath == project.path)
+        #expect(request.finalPath == plannedArtifactPath(outputRoot: outputRoot, displayName: "Asked", kind: "bounce"))
+        #expect(request.bitDepth == .b16)
+        #expect(request.sampleRate == nil)
+        #expect(request.range == .cycle)
+        #expect(request.overwrite == .refuse)
+    }
+
+    @Test("a project that is open already is not opened again, whichever one is in front")
+    func openProjectIsNotOpenedAgain() async throws {
+        let project = try makeLogicxProject(in: makeExecTempDir(), named: "Open")
+        let opened = BoolFlag()
+        let router = await makeExportRouter(openSucceeds: false, openSideEffect: { opened.set() })
+        let result = await ProjectExportExecutor.run(
+            params: ["project": .string(project.path), "output_root": .string(try makeExecTempDir().path), "confirmed": .bool(true)],
+            router: router, resume: false, options: fastOptions(identity: { project.path })
+        )
+        #expect(!opened.isSet)
+        #expect(result.projects.first?.observedProjectPath == project.path)
+        #expect(result.artifactsFailed == 0)
+    }
+
+    @Test("while Logic exports, or its windows do not read, nothing is opened or started", arguments: [true, nil])
+    func nothingStartsDuringAnExport(_ exporting: Bool?) async throws {
+        let project = try makeLogicxProject(in: makeExecTempDir(), named: "Busy")
+        let bounced = BoolFlag()
+        var options = fastOptions(identity: { project.path })
+        options.isExporting = { exporting }
+        options.bounce = { bounced.set(); return bounceOutcome($0) }
+        let result = try await run(project, try makeExecTempDir(), options)
+        #expect(!bounced.isSet)
+        let first = try #require(result.projects.first)
+        #expect(!first.opened)
+        #expect(first.artifacts.first?.state == "B")
+        #expect(result.status == "uncertain")
+        #expect(!result.safeToRetry)
+    }
+
+    @Test("resume does not take a file from before the project was last saved, nor one with other settings")
+    func existingFileFromAnotherVersion() async throws {
+        let project = try makeLogicxProject(in: makeExecTempDir(), named: "Older")
+        let outputRoot = try makeExecTempDir()
+        let path = plannedArtifactPath(outputRoot: outputRoot, displayName: "Older", kind: "bounce")
+        ExportPanelLogicModel.writePCM(path, seconds: 1, rate: 48_000, bits: 24)
+        let bounced = BoolFlag()
+        var options = fastOptions(identity: { project.path })
+        options.bounce = { bounced.set(); return bounceOutcome($0) }
+        let skip: [String: Value] = ["collision_policy": .string("skip_existing")]
+        #expect(try await run(project, outputRoot, options, extra: skip).artifactsSkipped == 1)
+
+        let other = try await run(project, outputRoot, options, extra: skip.merging(["bit_depth": .int(16)]) { $1 })
+        let differs = try #require(other.projects.first?.artifacts.first?.reason)
+        #expect(differs.hasPrefix("existing_artifact_differs"))
+
+        let data = project.appendingPathComponent("Alternatives/000")
+        try FileManager.default.createDirectory(at: data, withIntermediateDirectories: true)
+        try Data([1]).write(to: data.appendingPathComponent("ProjectData"))
+        try FileManager.default.setAttributes([.modificationDate: Date().addingTimeInterval(60)],
+                                              ofItemAtPath: data.appendingPathComponent("ProjectData").path)
+        let older = try await run(project, outputRoot, options, extra: skip)
+        let old = try #require(older.projects.first?.artifacts.first?.reason)
+        #expect(old.hasPrefix("existing_artifact_older_than_project"))
+        #expect(older.artifactsUncertain == 1)
+        #expect(!bounced.isSet)
+    }
+
+    @Test("a refused bounce is State C with nothing sent; an unproved one is State B with its folder")
+    func outcomesKeepTheirState() async throws {
+        let project = try makeLogicxProject(in: makeExecTempDir(), named: "States")
+        var options = fastOptions(identity: { project.path })
+        options.bounce = { .init(state: .refused, stage: "folder_not_proved", hint: "No.", path: $0.finalPath) }
+        let refused = try #require(try await run(project, try makeExecTempDir(), options).projects.first?.artifacts.first)
+        #expect(refused.state == "C")
+        #expect(refused.error == "folder_not_proved: No.")
+        #expect(!refused.writeAttempted)
+        options.bounce = { .init(state: .uncertain, stage: "timed_out", hint: "Later.", fired: true, path: $0.finalPath, unfinished: "/x") }
+        let open = try #require(try await run(project, try makeExecTempDir(), options).projects.first?.artifacts.first)
+        #expect(open.state == "B")
+        #expect(open.writeAttempted)
+        #expect(open.unfinished == "/x")
+    }
+}
+
+private final class RequestBox: @unchecked Sendable {
+    private let lock = NSLock()
+    private var stored: ProjectBounce.Request?
+    var value: ProjectBounce.Request? { lock.withLock { stored } }
+    func set(_ request: ProjectBounce.Request) { lock.withLock { stored = request } }
 }

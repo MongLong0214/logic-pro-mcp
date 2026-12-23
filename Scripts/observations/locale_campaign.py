@@ -84,7 +84,7 @@ STEP_ORDER = ("precheck", "clean", "lock", "switch", "census", "navigate", "prun
               "reclassify", "ratchet", "checks", "commit", "preflight", "lfs", "push")
 #: Files a campaign writes and commits. Nothing else is staged: a campaign must not carry along whatever
 #: else was lying in the tree.
-COMMIT_PATHS = ("docs", "Scripts/logic_ui_labels.py", "Sources/LogicProMCP/Accessibility")
+COMMIT_PATHS = ("docs", "Sources/LogicProMCP/Accessibility")
 GAPS = tuple(k for k in CURRENCY_CLASSES if k not in ("current", "derived", "retired"))
 
 # Only exact, fixed diagnostics from label-census.py may enter the public RESULT.

@@ -45,20 +45,8 @@ class LogicProMcp < Formula
     pkgshare.install "Scripts/uninstall-keycmds.sh"
     pkgshare.install "Scripts/keycmd-preset.plist"
     pkgshare.install "Scripts/LogicProMCP-Scripter.js"
-    pkgshare.install "Scripts/logic_bounce.py" if (buildpath/"Scripts/logic_bounce.py").exist?
-    pkgshare.install "Scripts/logic_bounce_ui.py" if (buildpath/"Scripts/logic_bounce_ui.py").exist?
-    pkgshare.install "Scripts/logic_ui_jxa.py" if (buildpath/"Scripts/logic_ui_jxa.py").exist?
-    pkgshare.install "Scripts/logic_input_source.py" if (buildpath/"Scripts/logic_input_source.py").exist?
-    # #427: shared dependency imported by logic_bounce.py / logic_bounce_ui.py /
-    # logic_ui_jxa.py. Omitting it shipped a package that failed at runtime with
-    # ModuleNotFoundError on the bounce/export path. The import-closure gate in
-    # release-verify-formula-install-paths.sh now fails the release if this (or any
-    # other transitively-imported logic_* helper) is not installed.
-    pkgshare.install "Scripts/logic_variants.py" if (buildpath/"Scripts/logic_variants.py").exist?
-    # #919: generated from AXLocalePolicy and imported by logic_bounce_ui.py. Same rule as
-    # logic_variants.py above -- release-verify-formula-install-paths.sh walks the import closure
-    # and fails if a logic_* module a shipped helper imports is not installed.
-    pkgshare.install "Scripts/logic_ui_labels.py" if (buildpath/"Scripts/logic_ui_labels.py").exist?
+    # Releases up to v3.22.1 bounce through Python helpers; later archives have none.
+    Dir["Scripts/logic_*.py"].each { |helper| pkgshare.install helper }
   end
 
   def caveats

@@ -210,19 +210,10 @@ struct OperationCatalogTests {
         .projectSave: ["path", "project_ref"],
         .projectClose: ["confirmed", "path", "project_ref", "saving"],
         .projectQuit: ["confirmed", "saving"],
-        .projectExportPlan: [
-            "artifact", "artifacts", "collision_policy", "kind", "naming_policy",
-            "outputRoot", "output_root", "path", "project", "projects",
-        ],
-        .projectExportRun: [
-            "artifact", "artifacts", "collision_policy", "confirmed", "kind", "naming_policy",
-            "outputRoot", "output_root", "path", "project", "projects",
-        ],
-        .projectExportResume: [
-            "artifact", "artifacts", "collision_policy", "confirmed", "kind", "naming_policy",
-            "outputRoot", "output_root", "path", "project", "projects",
-        ],
-        .projectBounce: ["bit_depth", "file_type", "filename", "output_dir", "overwrite", "range", "sample_rate", "timeout_seconds"],
+        .projectExportPlan: ["artifact", "artifacts", "bit_depth", "collision_policy", "kind", "naming_policy", "outputRoot", "output_root", "path", "project", "projects", "range", "sample_rate"],
+        .projectExportRun: ["artifact", "artifacts", "bit_depth", "collision_policy", "confirmed", "kind", "naming_policy", "outputRoot", "output_root", "path", "project", "projects", "range", "sample_rate"],
+        .projectExportResume: ["artifact", "artifacts", "bit_depth", "collision_policy", "confirmed", "kind", "naming_policy", "outputRoot", "output_root", "path", "project", "projects", "range", "sample_rate"],
+        .projectBounce: ["bit_depth", "file_type", "filename", "output_dir", "overwrite", "path", "project_ref", "range", "sample_rate", "timeout_seconds"],
         .projectCleanupApply: ["confirmed", "name", "names", "new_name", "stepId", "step_id"],
         .projectPlanSessionRepair: ["allow_create_aux", "allow_replace_send", "allow_stack_membership_change", "digest", "names", "on_ambiguity", "plan_id", "policy", "snapshot_id"],
         .projectApplySessionRepair: ["confirmed", "digest", "idempotency_key", "plan_id"],

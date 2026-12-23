@@ -367,11 +367,9 @@ def main():
     doc = labels.build(unbound=[])
     tmp = Path(tempfile.mkdtemp())
     for name, render in (("labels.json", labels.render(doc)),
-                         ("labels.py", labels.render_python(doc)),
                          ("values.swift", labels.render_swift(doc))):
         (tmp / name).write_text(render, encoding="utf-8")
-    paths = dict(json_path=str(tmp / "labels.json"), py_path=str(tmp / "labels.py"),
-                 swift_path=str(tmp / "values.swift"))
+    paths = dict(json_path=str(tmp / "labels.json"), swift_path=str(tmp / "values.swift"))
     case("freshly generated artifacts are not stale", labels.stale_artifacts(doc, **paths) == [])
     # A byte in the PROSE `note`, which no label comparison sees -- the hole the old check had.
     text = (tmp / "labels.json").read_text(encoding="utf-8")

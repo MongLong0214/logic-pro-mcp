@@ -12,12 +12,9 @@ struct NativeEventBackendRegressionTests {
             .deletingLastPathComponent()
             .deletingLastPathComponent()
         let paths = [
-            "Sources/LogicProMCP/Projects/ProjectExportExecutorBounceHelper.swift",
-            "Sources/LogicProMCP/Projects/ProjectExportExecutorBounceHelperResolution.swift",
+            "Sources/LogicProMCP/Projects/ExportPanel.swift",
             "Sources/LogicProMCP/Utilities/SetupDoctor.swift",
             "Sources/LogicProMCP/Dispatchers/SystemDispatcher.swift",
-            "Scripts/logic_bounce.py",
-            "Scripts/logic_bounce_ui.py",
         ]
 
         for path in paths {

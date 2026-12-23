@@ -115,65 +115,6 @@ extension ProjectExportExecutor {
         )
     }
 
-    /// `export_resume` needs a stable before-run artifact identity. Stem names
-    /// are assigned by Logic after the panel export, so claiming to resume them
-    /// would silently skip nothing. Refuse the whole batch before project.open
-    /// so a caller cannot read a partial non-stem run as a successful resume.
-    static func unsupportedStemResumeRun(plan: ProjectExportPlan) -> RunResult {
-        let reason = "export_resume_unsupported_for_stem: Logic assigns stem filenames only after export, so existing artifact identity cannot be established before the run."
-        let projects = plan.projects.map { project in
-            RunProject(
-                index: project.index,
-                projectPath: project.projectPath,
-                displayName: project.displayName,
-                observedProjectPath: nil,
-                identityVerified: false,
-                opened: false,
-                artifacts: project.expectedArtifacts.flatMap { artifact in
-                    subjectScopedArtifacts(
-                        RunArtifact(
-                            kind: artifact.kind,
-                            path: artifact.path,
-                            state: "C",
-                            verified: false,
-                            bounceFired: false,
-                            writeAttempted: false,
-                            error: reason,
-                            reason: nil,
-                            evidence: nil
-                        ),
-                        for: artifact
-                    )
-                }
-            )
-        }
-        let failed = projects.flatMap(\.artifacts).count
-        return RunResult(
-            schema: schema,
-            runID: plan.runID,
-            mode: "resume",
-            confirmed: true,
-            status: "failed",
-            success: false,
-            terminal: true,
-            safeToRetry: false,
-            humanInterventionRequired: false,
-            humanInterventionRequests: 0,
-            humanDependentTransitions: 0,
-            outputRoot: plan.outputRoot,
-            collisionPolicy: plan.collisionPolicy,
-            projectCount: projects.count,
-            artifactsTotal: failed,
-            artifactsVerified: 0,
-            artifactsSkipped: 0,
-            artifactsUncertain: 0,
-            artifactsFailed: failed,
-            projects: projects,
-            diagnostic: nil,
-            nextSafeAction: "none_terminal"
-        )
-    }
-
     static func failedRun(
         runID: String,
         mode: String,

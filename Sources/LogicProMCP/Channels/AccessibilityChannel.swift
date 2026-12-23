@@ -2394,13 +2394,13 @@ actor AccessibilityChannel: Channel {
                 return .error("Missing 'path' parameter for project.save_as")
             }
             return await AccessibilityChannel.saveAsViaAXDialog(path: path, runtime: runtime.logicRuntime)
-        case "project.bounce_pcm":
-            // #1695: the dispatcher's PCM contract, run by the dialog-driving helper.
-            let channelParams = params
-            // The helper process is waited for on a dedicated queue, never on the cooperative pool.
-            return await BlockingWork.run { ProjectBounce.runHelper(channelParams) }
         case "project.bounce":
-            return await AccessibilityChannel.openBounceDialogViaMenu()
+            guard let request = params[ProjectBounce.requestKey].flatMap({
+                try? JSONDecoder().decode(ProjectBounce.Request.self, from: Data($0.utf8))
+            }) else { return .error("Missing request for project.bounce") }
+            // Logic is waited for on a dedicated queue, never on the cooperative pool.
+            let logic = ExportRun.Logic.live(runtime.logicRuntime)
+            return await BlockingWork.run { ProjectBounce.envelope(ProjectBounce.perform(request, logic: logic), request) }
 
         // MARK: - Track creation via menu click
         case "track.create_instrument":

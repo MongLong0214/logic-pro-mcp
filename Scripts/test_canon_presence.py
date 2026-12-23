@@ -40,7 +40,6 @@ def _load(name, filename):
 
 CITATIONS = _load("canon_citations_for_presence", "check-canon-citations.py")
 POLICY = _load("policy_literals_for_presence", "check-policy-literals-against-canon.py")
-SHIPPED = _load("shipped_python_for_presence", "check-shipped-python-has-no-ui-literals.py")
 NEW_LABELSETS = _load("new_labelsets_for_presence", "check-new-labelsets-name-a-row.py")
 
 #: The string whose prefix is in the set and which the full comparison says Logic does not ship.
@@ -376,17 +375,6 @@ class PresenceTests(unittest.TestCase):
         found = self._near_misses(COLLIDER)
         self.assertEqual(len(found), 1, found)
         self.assertIn("confirm", found[0])
-
-    # -- check-shipped-python-has-no-ui-literals.py: 165 -------------------------------------
-
-    def test_a_confirmed_collision_is_not_a_value_apple_ships(self):
-        self._collision(canon)
-        with self.corpus.aimed(canon):
-            self.assertIsNone(SHIPPED._apple_ships(canon, COLLIDER))
-            self.assertEqual(SHIPPED._apple_ships(canon, SHIPPED_VALUE), "strings/en")
-        self._unconfirmed(canon)
-        with self.corpus.aimed(canon):
-            self.assertIn("unconfirmed", SHIPPED._apple_ships(canon, COLLIDER))
 
     # -- check-new-labelsets-name-a-row.py: 189 ----------------------------------------------
 

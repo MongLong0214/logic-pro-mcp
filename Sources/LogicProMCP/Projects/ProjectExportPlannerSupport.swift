@@ -128,81 +128,34 @@ extension ProjectExportPlanner {
     }
 
     static func unsupportedOrBlockedSteps(artifactKinds: [String]) -> [ProjectExportBlockedStep] {
-        var steps = [
+        let steps = [
             ProjectExportBlockedStep(
                 operation: "cloud_delivery",
                 reason: "Cloud upload, email, and external sharing are explicitly out of scope.",
                 safeAlternative: "Write artifacts only under the approved local output root."
             ),
         ]
-        if artifactKinds.contains("stem") {
-            steps.append(ProjectExportBlockedStep(
-                operation: "export_resume",
-                reason: "Stem filenames are assigned by Logic after export, so existing artifact identity cannot be established before a run.",
-                safeAlternative: "No automatic resume is available; partial stem artifacts remain unchanged and this request terminates."
-            ))
-        }
         return steps
     }
 
-    /// #369: the export_run artifact step's real execution dependencies, so the manifest
-    /// is honest about what the run needs instead of only reporting
-    /// `validation_status: valid`. The default export path drives Logic's Bounce
-    /// dialog out-of-process with the bundled `logic_bounce.py` helper. This is
-    /// an internal phase of confirmed export_run, separate from standalone project.bounce.
+    /// #369: what the run needs from this Mac, so the manifest says it before the run fails on it.
     static func executionPreconditions(artifactKinds: [String]) -> [ProjectExportPrecondition] {
-        var preconditions: [ProjectExportPrecondition] = []
-        if artifactKinds.contains(where: { $0 != "stem" }) {
-            preconditions += [
+        [
+            ProjectExportPrecondition(
+                requirement: "accessibility_permission",
+                appliesToCommands: ["export_run", "export_resume"],
+                detail: "Logic's own Bounce and Export panels are driven through Accessibility. Settings, folder and name are "
+                    + "read back before the one press.",
+                verifyWith: "LogicProMCP --check-permissions"
+            ),
             ProjectExportPrecondition(
                 requirement: "automation_permission",
-                appliesToCommands: ["export_run"],
-                detail: "The bounce/export step drives Logic Pro's Bounce dialog out-of-process: it issues "
-                    + "Logic's default Bounce command (Cmd+B, or File > Bounce > Project or Section) and confirms "
-                    + "the settings and save panel through System Events, so Automation approval for BOTH System "
-                    + "Events and Logic Pro is required or the run fails at the bounce step. This dialog-driven "
-                    + "phase is export_run's own; standalone project.bounce (#1695) drives the same dialog "
-                    + "with an explicit PCM contract and is not part of this plan.",
+                appliesToCommands: ["export_run", "export_resume"],
+                detail: "The panel's Go to Folder sheet opens only by its key, which System Events sends while that panel is in "
+                    + "front. Logic Pro itself needs Automation approval for opening projects.",
                 verifyWith: "LogicProMCP --check-permissions"
             ),
-            ProjectExportPrecondition(
-                requirement: "post_event_access",
-                appliesToCommands: ["export_run"],
-                detail: "The Bounce settings and save panel (filename entry, destination navigation, and the "
-                    + "confirm button) is driven with native CGEvent, which requires trusted PostEvent access "
-                    + "(granted through the launcher app's Accessibility entry).",
-                verifyWith: "LogicProMCP doctor (permissions.post_event_access)"
-            ),
-            ProjectExportPrecondition(
-                requirement: "bounce_helper_available",
-                appliesToCommands: ["export_run"],
-                detail: "The export step runs the bundled logic_bounce.py helper; it must resolve on the install "
-                    + "share path, pass the ownership-trust check, and have a python3 interpreter available.",
-                verifyWith: "LogicProMCP doctor"
-            ),
-            ProjectExportPrecondition(
-                requirement: "input_source_available",
-                appliesToCommands: ["export_run"],
-                detail: "The export step types the destination filename into Logic's Bounce/save panel with "
-                    + "synthetic keystrokes, so the helper first switches the active keyboard input source to an "
-                    + "ABC or US layout (com.apple.keylayout.ABC or com.apple.keylayout.US); one of those must be "
-                    + "enabled in System Settings > Keyboard > Input Sources. If neither is enabled the helper FAILS "
-                    + "CLOSED with input_source_switch_failed instead of continuing (a Mac with only a French/AZERTY "
-                    + "source enabled hits this once the project has opened). Failing closed is correct because "
-                    + "keystroke automation on a non-ABC/US layout would type the wrong characters into the filename.",
-                verifyWith: "LogicProMCP doctor (bundled logic_input_source.py helper)"
-            ),
-            ]
-        }
-        if artifactKinds.contains("stem") {
-            preconditions.append(ProjectExportPrecondition(
-                requirement: "accessibility_export_panel",
-                appliesToCommands: ["export_run"],
-                detail: "The stem phase is executed only inside logic_project export_run; there is no standalone stem command. It opens Logic's File > Export > All Tracks as Audio Files panel through Accessibility, selects an existing destination folder that is visible in the panel browser, requires the observed One File per Track value, and waits for the progress window to disappear. A dry plan validates only the filesystem directory: browser visibility is an execution-time precondition that can be observed only after the panel opens, where an unreachable folder is refused before Export is pressed. It does not use project.bounce or the keyboard-driven bounce helper. Eligible outputs are only top-level non-directory entries with suffix wav, wave, aif, aiff, aifc, m4a, or mp3; no output format is selected or promised by this driver.",
-                verifyWith: "LogicProMCP --check-permissions"
-            ))
-        }
-        return preconditions
+        ]
     }
 
     static func projectPaths(from params: [String: Value]) throws -> [String] {

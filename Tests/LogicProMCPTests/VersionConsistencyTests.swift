@@ -415,40 +415,14 @@ private func workflowStep(_ workflow: String, named name: String) -> String? {
 
     let pkgsharePaths = installPaths("pkgshare")
     let binPaths = installPaths("bin")
-    // ELEVEN since 2026-09-19: `Scripts/logic_ui_labels.py` joined them (#919). It is generated
-    // from AXLocalePolicy by `Scripts/locale_labels.py --write` and imported by
-    // `logic_bounce_ui.py`, which drove Logic's Bounce dialog through hand-typed
-    // English-and-Korean tables until then. A count is the right shape for this assertion --
-    // adding an asset to the Formula and not to the tarball is how v3.11.0 shipped
-    // `logic_bounce.py` without `logic_variants.py` -- so the number moves deliberately.
     #expect(
-        pkgsharePaths.count == 11,
-        "expected the 11 helper assets in Formula pkgshare.install; parser or Formula drifted: \(pkgsharePaths)"
+        pkgsharePaths.count == 5,
+        "expected the 5 helper assets in Formula pkgshare.install; parser or Formula drifted: \(pkgsharePaths)"
     )
     #expect(binPaths == ["LogicProMCP"], "Formula bin.install drifted: \(binPaths)")
-    #expect(
-        formula.contains("pkgshare.install \"Scripts/logic_bounce.py\" if (buildpath/\"Scripts/logic_bounce.py\").exist?"),
-        "Formula must keep logic_bounce.py optional so brew install stays compatible with published tarballs that predate project-helper scripts"
-    )
-    #expect(
-        formula.contains("pkgshare.install \"Scripts/logic_bounce_ui.py\" if (buildpath/\"Scripts/logic_bounce_ui.py\").exist?"),
-        "Formula must keep logic_bounce_ui.py optional so brew install stays compatible with published tarballs that predate project-helper scripts"
-    )
-    #expect(
-        formula.contains("pkgshare.install \"Scripts/logic_ui_jxa.py\" if (buildpath/\"Scripts/logic_ui_jxa.py\").exist?"),
-        "Formula must keep logic_ui_jxa.py optional so brew install stays compatible with published tarballs that predate project-helper scripts"
-    )
-    #expect(
-        formula.contains("pkgshare.install \"Scripts/logic_input_source.py\" if (buildpath/\"Scripts/logic_input_source.py\").exist?"),
-        "Formula must keep logic_input_source.py optional so brew install stays compatible with published tarballs that predate project-helper scripts"
-    )
-    // #427: logic_variants.py is the shared dependency of the bounce/export helpers;
-    // it must be packaged (its omission shipped a ModuleNotFoundError in v3.11.0) and
-    // kept optional for compatibility with pre-existing tarballs.
-    #expect(
-        formula.contains("pkgshare.install \"Scripts/logic_variants.py\" if (buildpath/\"Scripts/logic_variants.py\").exist?"),
-        "Formula must package logic_variants.py (shared bounce/export dependency, #427) and keep it optional"
-    )
+    // brew installs this Formula from main, which names a published release: up to v3.22.1 that
+    // release needs its Python helpers, and later archives have none.
+    #expect(formula.contains("Dir[\"Scripts/logic_*.py\"].each { |helper| pkgshare.install helper }"))
 
     let root = repositoryRootURL()
     for path in pkgsharePaths {

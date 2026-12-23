@@ -597,6 +597,8 @@ extension OperationRegistry {
                                      required: [["path"]]),
             // #1695: ProjectBounce.parse checks every value and refuses before any dialog opens.
             "project.bounce": .init(params: [
+                "path": .unconstrained("an open project; the one this session last opened or read when absent", sample: .string("/tmp/lpm-957.logicx")),
+                "project_ref": projectRef,
                 "output_dir": .unconstrained("an existing absolute folder, checked by ProjectBounce.parse", sample: .string("/tmp")),
                 "filename": .unconstrained("a plain file name, checked by ProjectBounce.parse", sample: .string("lpm-957-bounce")),
                 "file_type": .unconstrained("wav, aiff or caf, checked by ProjectBounce.parse", sample: .string("wav")),
@@ -673,6 +675,9 @@ extension OperationRegistry {
                 "path", "project", "projects",
             ].map { ($0, ParamRule.unconstrained("checked by ProjectExportPlanner.plan, whose refusals are not yet recorded by kind",
                                                  sample: exportSamples[$0])) })
+            params["bit_depth"] = .unconstrained("16, 24 or 32f, checked by ProjectBounce.parseSettings")
+            params["sample_rate"] = .unconstrained("a rate Logic offers, checked by ProjectBounce.parseSettings")
+            params["range"] = .unconstrained("project or cycle, checked by ProjectBounce.parseSettings")
             if op != "export_plan" { params["confirmed"] = .enforced(.boolean, .bool(false)) }
             // The planner refuses a request with no project or no output folder as invalid_params
             // (ProjectExportPlanner.projectPaths and .outputRoot; #1104 review R3, R3-01).

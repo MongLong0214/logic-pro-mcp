@@ -1,0 +1,365 @@
+import ApplicationServices
+import Foundation
+
+/// Logic's bounce and track export panels, driven on their own elements.
+///
+/// Measured on Logic 13.0: a panel opens on the folder that was used last, whichever project that
+/// belonged to, so an open panel proves nothing about the place. `press` therefore reads project, folder
+/// and name back in one step, and only then presses, once. A step that fails ends the run.
+struct ExportPanel: @unchecked Sendable {
+    struct Refusal: Error, Equatable {
+        let stage: String
+        let hint: String
+    }
+
+    let runtime: AXLogicProElements.Runtime
+    /// Sends one key to the open panel, only while that panel is Logic's front window.
+    var key: (PanelKey) -> Bool = PanelKey.send
+    var pause: (TimeInterval) -> Void = { Thread.sleep(forTimeInterval: $0) }
+    var now: () -> TimeInterval = { ProcessInfo.processInfo.systemUptime }
+
+    /// AppKit's identifiers, the same in every language.
+    enum Identifier {
+        static let panels: Set<String> = ["save-panel", "open-panel"]
+        static let name = "saveAsNameTextField"
+        static let confirm = "OKButton"
+        static let cancel = "CancelButton"
+        static let folderPath = "PathTextField"
+    }
+
+    // MARK: Reading Logic
+
+    /// Whether Logic bounces or exports; nil when that did not read. Its progress dialog comes late, so while
+    /// no dialog is open File > Open decides.
+    func isExporting() -> Bool? {
+        let census = AXLogicProElements.dialogCensus(runtime: runtime)
+        if census.info?.progressText != nil { return true }
+        guard !census.reason.isBlocked else { return census.reason.namesAnActualDialog ? false : nil }
+        return AccessibilityChannel.openIsOn(runtime: runtime).map { !$0 }
+    }
+
+    func state(of project: String) -> ExportRun.Logic.State? {
+        guard runtime.logicProPID() != nil else { return .init(exporting: false, unsaved: false) }
+        guard let exporting = isExporting(), let open = AccessibilityChannel.readOpenProjects(runtime: runtime) else { return nil }
+        guard let found = open.project(project) else { return .init(exporting: exporting, unsaved: false) }
+        return .init(exporting: exporting, unsaved: found.unsaved)
+    }
+
+    func windows() -> [AXUIElement]? {
+        guard let app = AXLogicProElements.appRoot(runtime: runtime) else { return nil }
+        switch AXHelpers.getAXUIElementArrayRead(app, kAXWindowsAttribute as String, runtime: runtime.ax) {
+        case .success(.elements(let windows)): return windows
+        case .success(.absent): return []
+        case .success(.malformed), .failure: return nil
+        }
+    }
+
+    private func dialogs() -> [AXUIElement]? {
+        windows()?.filter { AXHelpers.getAttribute($0, kAXSubroleAttribute as String, runtime: runtime.ax) == kAXDialogSubrole as String }
+    }
+
+    // MARK: Opening
+
+    /// Makes `project` Logic's main window, whichever project was in front.
+    func bringForward(_ project: String) throws {
+        // Logic's File items are off while it is behind another application.
+        guard let app = AXLogicProElements.appRoot(runtime: runtime) else {
+            throw Refusal(stage: "logic_not_running", hint: "Logic is not running.")
+        }
+        func isFrontmost() -> Bool { AXHelpers.getAttribute(app, kAXFrontmostAttribute as String, runtime: runtime.ax) == true }
+        if !isFrontmost() { AXHelpers.setAttribute(app, kAXFrontmostAttribute as String, kCFBooleanTrue, runtime: runtime.ax) }
+        guard wait(3, isFrontmost) else {
+            throw Refusal(stage: "logic_not_frontmost", hint: "Logic did not come to the front.")
+        }
+        guard let open = AccessibilityChannel.readOpenProjects(runtime: runtime) else {
+            throw Refusal(stage: "projects_unreadable", hint: "Logic's open projects could not be read.")
+        }
+        guard open.project(project) != nil else {
+            throw Refusal(stage: "project_not_open", hint: "\(project) is not open in Logic.")
+        }
+        guard open.dialogs.isEmpty else {
+            throw Refusal(stage: "dialog_open", hint: "Logic has a dialog open.")
+        }
+        if isInFront(project) { return }
+        guard let window = windows()?.first(where: {
+            AccessibilityChannel.projectPath(of: $0, runtime: runtime).map {
+                AppleScriptChannel.projectPathsMatch($0, project)
+            } ?? false
+        }) else {
+            throw Refusal(stage: "project_window_missing", hint: "\(project) has no window that could be read.")
+        }
+        AXHelpers.performAction(window, kAXRaiseAction as String, runtime: runtime.ax)
+        AXHelpers.setAttribute(window, kAXMainAttribute as String, kCFBooleanTrue, runtime: runtime.ax)
+        guard wait(3, { isInFront(project) }) else {
+            throw Refusal(stage: "project_not_in_front", hint: "\(project) did not come to the front in Logic.")
+        }
+    }
+
+    func isInFront(_ project: String) -> Bool {
+        AccessibilityChannel.readOpenProjects(runtime: runtime)?.front
+            .map { AppleScriptChannel.projectPathsMatch($0, project) } ?? false
+    }
+
+    /// Whether an open window of the export is `project`'s. It can be Logic's main window itself; the project it
+    /// belongs to is then the topmost one.
+    func owns(_ project: String, _ panel: AXUIElement) -> Bool {
+        guard let app = AXLogicProElements.appRoot(runtime: runtime),
+              let main: AXUIElement = AXHelpers.getAttribute(app, kAXMainWindowAttribute as String, runtime: runtime.ax) else { return false }
+        let window = CFEqual(main, panel) ? windows()?.first { document($0) != nil } : main
+        return window.flatMap { AccessibilityChannel.projectPath(of: $0, runtime: runtime) }
+            .map { AppleScriptChannel.projectPathsMatch($0, project) } ?? false
+    }
+
+    /// Presses a File menu item once and returns the window `isWanted` recognises.
+    func open(_ path: [AXLocalePolicy.LabelSet], isWanted: (AXUIElement) -> Bool) throws -> AXUIElement {
+        guard let item = AXLogicProElements.menuItem(labelPath: path, runtime: runtime) else {
+            throw Refusal(stage: "menu_item_missing", hint: "\(path.last?.canonical ?? "") was not found in Logic's File menu.")
+        }
+        func isOn() -> Bool { AXHelpers.getAttribute(item, kAXEnabledAttribute as String, runtime: runtime.ax) == true }
+        if !wait(2, isOn) {
+            // A closed menu can keep showing an item off after another project came to the front. Opening the
+            // menu makes Logic decide again. It is closed before the press: a panel opened out of an open menu
+            // takes neither its folder nor Cancel.
+            guard let bar = AXLogicProElements.getMenuBar(runtime: runtime), let menu = AXLocalePolicy.findMenuBarItem(
+                in: bar, matching: AXLocalePolicy.fileMenuBar, runtime: runtime.ax
+            ) else { throw Refusal(stage: "menu_item_missing", hint: "Logic's File menu was not found.") }
+            func isOpen() -> Bool { AXHelpers.getAttribute(menu, kAXSelectedAttribute as String, runtime: runtime.ax) == true }
+            AXHelpers.performAction(menu, kAXPressAction as String, runtime: runtime.ax)
+            _ = wait(3) { isOpen() && isOn() }
+            if let list = children(menu).first(where: { role($0) == kAXMenuRole as String }) {
+                AXHelpers.performAction(list, kAXCancelAction as String, runtime: runtime.ax)
+            }
+            guard wait(3, { !isOpen() }) else {
+                throw Refusal(stage: "menu_stays_open", hint: "Logic's File menu did not close.")
+            }
+            guard isOn() else {
+                throw Refusal(stage: "menu_item_off", hint: "Logic has \(path.last?.canonical ?? "") switched off.")
+            }
+        }
+        AXHelpers.performAction(item, kAXPressAction as String, runtime: runtime.ax)
+        return try appears(isWanted, stage: "panel_missing", hint: "Logic did not open the panel.")
+    }
+
+    func appears(_ isWanted: (AXUIElement) -> Bool, stage: String, hint: String) throws -> AXUIElement {
+        var found: AXUIElement?
+        _ = wait(10) {
+            found = windows()?.first { document($0) == nil && isWanted($0) }
+            return found != nil
+        }
+        guard let found else { throw Refusal(stage: stage, hint: hint) }
+        return found
+    }
+
+    func isFilePanel(_ window: AXUIElement) -> Bool {
+        identifier(window).map(Identifier.panels.contains) ?? false
+    }
+
+    // MARK: Folder, name, press
+
+    /// Takes the panel to `folder` through its own Go to Folder sheet. No attribute of the panel sets the
+    /// folder, and a path written into the name field becomes the file's name.
+    func go(to folder: String, in panel: AXUIElement) throws {
+        guard key(.goToFolder), wait(4, { folderField(in: panel) != nil }), let field = folderField(in: panel) else {
+            throw Refusal(stage: "folder_sheet_missing", hint: "The panel did not open its Go to Folder sheet.")
+        }
+        let wanted = folder.hasSuffix("/") ? folder : folder + "/"
+        AXHelpers.setAttribute(field, kAXFocusedAttribute as String, kCFBooleanTrue, runtime: runtime.ax)
+        AXHelpers.setAttribute(field, kAXValueAttribute as String, wanted as CFString, runtime: runtime.ax)
+        guard wait(2, { text(field) == wanted }) else {
+            throw Refusal(stage: "folder_not_written", hint: "The Go to Folder sheet did not take \(folder).")
+        }
+        guard key(.confirm), wait(4, { folderField(in: panel) == nil }) else {
+            throw Refusal(stage: "folder_sheet_stays", hint: "The Go to Folder sheet did not close.")
+        }
+    }
+
+    func setName(_ name: String, in panel: AXUIElement) throws {
+        guard let field = element(Identifier.name, in: panel) else {
+            throw Refusal(stage: "name_field_missing", hint: "The panel has no name field.")
+        }
+        AXHelpers.setAttribute(field, kAXValueAttribute as String, name as CFString, runtime: runtime.ax)
+        guard wait(2, { text(field) == name }) else {
+            throw Refusal(stage: "name_not_written", hint: "The name field did not take \(name).")
+        }
+    }
+
+    /// The one press. The panel must show the folder of `marker` by its full path: the path pop-up shows only
+    /// the last name, which can exist elsewhere. Either the folder is the innermost one selected in the
+    /// browser, or the browser lists `marker`, a file this request wrote there.
+    func press(
+        _ panel: AXUIElement, project: String, marker: String, name: String?, beforePress: () throws -> Void
+    ) throws {
+        func confirmIsOn() -> Bool {
+            element(Identifier.confirm, in: panel).flatMap {
+                AXHelpers.getAttribute($0, kAXEnabledAttribute as String, runtime: runtime.ax)
+            } == true
+        }
+        // The panel takes a moment after its folder sheet. The checks that count follow, once each.
+        _ = wait(5) { confirmIsOn() && owns(project, panel) && shows(marker, in: panel) }
+        guard owns(project, panel) else {
+            throw Refusal(stage: "project_changed", hint: "Another project came to the front.")
+        }
+        guard shows(marker, in: panel) else {
+            throw Refusal(stage: "folder_not_proved", hint: "The panel does not show the folder that was set.")
+        }
+        if let name {
+            guard element(Identifier.name, in: panel).flatMap(text) == name else {
+                throw Refusal(stage: "name_changed", hint: "The name field no longer reads \(name).")
+            }
+        }
+        guard confirmIsOn(), let confirm = element(Identifier.confirm, in: panel) else {
+            throw Refusal(stage: "confirm_button_off", hint: "The panel's confirm button is missing or off.")
+        }
+        try beforePress()
+        AXHelpers.performAction(confirm, kAXPressAction as String, runtime: runtime.ax)
+    }
+
+    private func shows(_ marker: String, in panel: AXUIElement) -> Bool {
+        let folder = (marker as NSString).deletingLastPathComponent
+        let browser = splitGroups(in: panel).flatMap { children($0) }.filter { role($0) == kAXSplitGroupRole as String }
+        let lists = browser.flatMap { descendants(of: $0, depth: 5) }.filter {
+            [kAXListRole as String, kAXOutlineRole as String].contains(role($0))
+        }
+        let selected = lists.compactMap { list -> [String]? in
+            let chosen: [AXUIElement]? = AXHelpers.getAttribute(list, kAXSelectedChildrenAttribute as String, runtime: runtime.ax)
+            return chosen.flatMap { $0.isEmpty ? nil : $0.flatMap(paths) }
+        }.last
+        if let selected, selected.count == 1, Self.isSame(selected[0], folder) { return true }
+        // A folder of many files answers slowly; its innermost column comes last.
+        let end = now() + 10
+        return lists.reversed().contains { list in
+            children(list).contains { now() < end && paths(of: $0).contains { Self.isSame($0, marker) } }
+        }
+    }
+
+    /// The full paths a browser entry stands for. AppKit gives them as file references.
+    private func paths(of entry: AXUIElement) -> [String] {
+        ([entry] + descendants(of: entry, depth: 2)).filter { role($0) == kAXTextFieldRole as String }.compactMap {
+            let url: NSURL? = AXHelpers.getAttribute($0, kAXURLAttribute as String, runtime: runtime.ax)
+            return url.map { ($0.filePathURL ?? $0 as URL).path }
+        }
+    }
+
+    private static func isSame(_ one: String, _ other: String) -> Bool {
+        URL(fileURLWithPath: one).resolvingSymlinksInPath().path == URL(fileURLWithPath: other).resolvingSymlinksInPath().path
+    }
+
+    // MARK: Closing
+
+    /// Presses Cancel on every sheet and panel that is open; true once none is left.
+    @discardableResult
+    func cancel() -> Bool {
+        for _ in 0..<4 {
+            guard let open = dialogs() else { return false }
+            if open.isEmpty { return true }
+            for window in open {
+                let sheet = children(window).first { role($0) == kAXSheetRole as String }
+                if let button = cancelButton(in: sheet ?? window) {
+                    AXHelpers.performAction(button, kAXPressAction as String, runtime: runtime.ax)
+                }
+            }
+            _ = wait(3) { dialogs()?.isEmpty == true }
+        }
+        return false
+    }
+
+    /// Closes what is open and says so in the refusal when a panel stays.
+    func closing(_ refusal: Refusal) -> Refusal {
+        cancel() ? refusal : Refusal(stage: refusal.stage, hint: refusal.hint + " A Logic panel may still be open.")
+    }
+
+    private func cancelButton(in window: AXUIElement) -> AXUIElement? {
+        element(Identifier.cancel, in: window) ?? descendants(of: window, depth: 2).first {
+            role($0) == kAXButtonRole as String && AXLocalePolicy.elementMatches($0, AXLocalePolicy.cancelButton, runtime: runtime.ax)
+        }
+    }
+
+    // MARK: Elements
+
+    func document(_ window: AXUIElement) -> String? {
+        AXHelpers.getAttribute(window, kAXDocumentAttribute as String, runtime: runtime.ax)
+    }
+    func role(_ element: AXUIElement) -> String? { AXHelpers.getRole(element, runtime: runtime.ax) }
+    func identifier(_ element: AXUIElement) -> String? { AXHelpers.getIdentifier(element, runtime: runtime.ax) }
+    func text(_ element: AXUIElement) -> String? { AXHelpers.getValue(element, runtime: runtime.ax) as? String }
+    /// Logic's label for a control: its title, its title element, or else the text to its left in the same row.
+    /// The Mode and Normalize pop-ups have neither of the first two.
+    func label(of control: AXUIElement, among siblings: [AXUIElement]) -> String {
+        let linked: AXUIElement? = AXHelpers.getAttribute(control, kAXTitleUIElementAttribute as String, runtime: runtime.ax)
+        if let label = linked.flatMap(text) ?? AXHelpers.getTitle(control, runtime: runtime.ax), !label.isEmpty { return label }
+        guard let frame = frame(control) else { return "" }
+        return siblings.filter { role($0) == kAXStaticTextRole as String }
+            .compactMap { sibling in self.frame(sibling).map { (sibling, $0) } }
+            .filter { abs($0.1.midY - frame.midY) < 8 && $0.1.maxX <= frame.minX + 8 }
+            .max { $0.1.maxX < $1.1.maxX }.flatMap { text($0.0) } ?? ""
+    }
+    private func frame(_ element: AXUIElement) -> CGRect? {
+        guard let origin = AXHelpers.getPosition(element, runtime: runtime.ax),
+              let size = AXHelpers.getSize(element, runtime: runtime.ax) else { return nil }
+        return CGRect(origin: origin, size: size)
+    }
+    func isOn(_ box: AXUIElement) -> Bool? { (AXHelpers.getValue(box, runtime: runtime.ax) as? NSNumber)?.boolValue }
+    func children(_ element: AXUIElement) -> [AXUIElement] { AXHelpers.getChildren(element, runtime: runtime.ax) }
+
+    func descendants(of element: AXUIElement, depth: Int) -> [AXUIElement] {
+        guard depth > 0 else { return [] }
+        return children(element).flatMap { [$0] + descendants(of: $0, depth: depth - 1) }
+    }
+
+    private func splitGroups(in panel: AXUIElement) -> [AXUIElement] {
+        children(panel).filter { role($0) == kAXSplitGroupRole as String }
+    }
+
+    /// A control of a file panel: a direct child of the panel's split view, never something in its browser.
+    func element(_ wanted: String, in panel: AXUIElement) -> AXUIElement? {
+        (children(panel) + splitGroups(in: panel).flatMap { children($0) }).first { identifier($0) == wanted }
+    }
+
+    /// Every control of a file panel outside its browser and sidebar.
+    func controls(of panel: AXUIElement) -> [AXUIElement] { splitGroups(in: panel).flatMap { children($0) } }
+
+    private func folderField(in panel: AXUIElement) -> AXUIElement? {
+        children(panel).filter { role($0) == kAXSheetRole as String }
+            .flatMap { descendants(of: $0, depth: 4) }.first { identifier($0) == Identifier.folderPath }
+    }
+
+    func wait(_ seconds: TimeInterval, _ isDone: () -> Bool) -> Bool {
+        let end = now() + seconds
+        while true {
+            if isDone() { return true }
+            guard now() < end else { return false }
+            pause(0.05)
+        }
+    }
+}
+
+/// The two keys the panels need. The check and the key are one script, so no other window can take the
+/// front between them. Return goes out only while the open sheet's path field has the focus.
+enum PanelKey: String {
+    case goToFolder = "keystroke \"g\" using {command down, shift down}"
+    case confirm = "key code 36"
+
+    private static let fieldHasFocus = """
+    if not (exists sheet 1 of window 1) then return "withheld"
+                    if (value of attribute "AXIdentifier" of (value of attribute "AXFocusedUIElement")) is not "\(ExportPanel.Identifier.folderPath)" then return "withheld"
+    """
+
+    static func send(_ key: PanelKey) -> Bool {
+        let identifiers = ExportPanel.Identifier.panels.sorted().map { "\"\($0)\"" }.joined(separator: ", ")
+        let script = """
+        tell application "System Events"
+            tell \(LogicProTarget.appleScriptTarget().systemEventsProcessTarget)
+                if frontmost is false then return "withheld"
+                if (value of attribute "AXIdentifier" of window 1) is not in {\(identifiers)} then return "withheld"
+                \(key == .confirm ? fieldHasFocus : "")
+                \(key.rawValue)
+            end tell
+        end tell
+        return "sent"
+        """
+        guard case .completed(let output) = BoundedProcessRunner.run(
+            executable: "/usr/bin/osascript", arguments: ["-e", script], timeout: 8
+        ) else { return false }
+        return output.exitCode == 0 && output.stdout.trimmingCharacters(in: .whitespacesAndNewlines) == "sent"
+    }
+}

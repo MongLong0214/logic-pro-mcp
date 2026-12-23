@@ -34,7 +34,6 @@ STRICT_LIVE = os.environ.get("LOGIC_PRO_MCP_STRICT_LIVE", "0") == "1"
 TRANSPORT = os.environ.get("LOGIC_PRO_MCP_E2E_TRANSPORT", "tmux" if STRICT_LIVE else "popen")
 FRESH_BOOTSTRAP = os.environ.get("LOGIC_PRO_MCP_BOOTSTRAP_FRESH", "1" if STRICT_LIVE else "0") == "1"
 TIMEOUT = int(os.environ.get("LOGIC_PRO_MCP_E2E_TIMEOUT", "40" if STRICT_LIVE else "10"))
-from logic_bounce_ui import send_ui_events  # noqa: E402
 
 
 def coverage_environment():
@@ -675,12 +674,7 @@ def ui_stop_logic_transport():
         capture_output=True,
         text=True,
     )
-    if result.returncode == 0:
-        return True
-    try:
-        return send_ui_events("kp:space")
-    except (OSError, RuntimeError):
-        return False
+    return result.returncode == 0
 
 
 def dismiss_safe_logic_dialog():

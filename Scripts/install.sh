@@ -32,8 +32,7 @@ path_writable_without_sudo(){ local path="$1"; if [ -e "$path" ]; then [ -w "$pa
 require_command(){ local name="$1" install_hint="$2"; if command -v "$name" >/dev/null 2>&1; then return 0; fi; echo "  Error: required dependency missing: $name"; echo "    $install_hint"; exit 1; }
 run_with_optional_sudo(){ local use_sudo="$1"; shift; if [ "$use_sudo" = "1" ]; then sudo "$@"; else "$@"; fi; }
 install_release_asset(){ local use_sudo="$1" mode="$2" source="$3" destination="$4"; run_with_optional_sudo "$use_sudo" install -m "$mode" "$source" "$destination"; }
-install_optional_release_asset(){ local use_sudo="$1" mode="$2" source="$3" destination="$4"; if [ -e "$source" ]; then install_release_asset "$use_sudo" "$mode" "$source" "$destination"; fi; }
-install_extracted_assets(){ local use_sudo="$1"; run_with_optional_sudo "$use_sudo" mkdir -p "$INSTALL_DIR" "$SHARE_DIR"; run_with_optional_sudo "$use_sudo" mv "$EXTRACTED_BINARY" "$INSTALL_DIR/$BINARY"; install_release_asset "$use_sudo" 0644 "$EXTRACTED_SETUP" "$SHARE_DIR/SETUP.md"; install_release_asset "$use_sudo" 0755 "$EXTRACTED_INSTALL_KEYCMDS" "$SHARE_DIR/install-keycmds.sh"; install_release_asset "$use_sudo" 0755 "$EXTRACTED_UNINSTALL_KEYCMDS" "$SHARE_DIR/uninstall-keycmds.sh"; install_release_asset "$use_sudo" 0644 "$EXTRACTED_KEYCMD_PRESET" "$SHARE_DIR/keycmd-preset.plist"; install_release_asset "$use_sudo" 0644 "$EXTRACTED_SCRIPTER" "$SHARE_DIR/LogicProMCP-Scripter.js"; install_optional_release_asset "$use_sudo" 0755 "$EXTRACTED_BOUNCE" "$SHARE_DIR/logic_bounce.py"; install_optional_release_asset "$use_sudo" 0755 "$EXTRACTED_BOUNCE_UI" "$SHARE_DIR/logic_bounce_ui.py"; install_optional_release_asset "$use_sudo" 0755 "$EXTRACTED_UI_JXA" "$SHARE_DIR/logic_ui_jxa.py"; install_optional_release_asset "$use_sudo" 0755 "$EXTRACTED_INPUT_SOURCE" "$SHARE_DIR/logic_input_source.py"; install_optional_release_asset "$use_sudo" 0755 "$EXTRACTED_VARIANTS" "$SHARE_DIR/logic_variants.py"; install_optional_release_asset "$use_sudo" 0755 "$EXTRACTED_UI_LABELS" "$SHARE_DIR/logic_ui_labels.py"; }
+install_extracted_assets(){ local use_sudo="$1"; run_with_optional_sudo "$use_sudo" mkdir -p "$INSTALL_DIR" "$SHARE_DIR"; run_with_optional_sudo "$use_sudo" mv "$EXTRACTED_BINARY" "$INSTALL_DIR/$BINARY"; install_release_asset "$use_sudo" 0644 "$EXTRACTED_SETUP" "$SHARE_DIR/SETUP.md"; install_release_asset "$use_sudo" 0755 "$EXTRACTED_INSTALL_KEYCMDS" "$SHARE_DIR/install-keycmds.sh"; install_release_asset "$use_sudo" 0755 "$EXTRACTED_UNINSTALL_KEYCMDS" "$SHARE_DIR/uninstall-keycmds.sh"; install_release_asset "$use_sudo" 0644 "$EXTRACTED_KEYCMD_PRESET" "$SHARE_DIR/keycmd-preset.plist"; install_release_asset "$use_sudo" 0644 "$EXTRACTED_SCRIPTER" "$SHARE_DIR/LogicProMCP-Scripter.js"; }
 '
 fi
 
@@ -64,7 +63,7 @@ validate_release_archive_manifest() {
             /*|../*|*/../*|*/..|..)
                 fail_install "release archive contains unsafe path: $path"
                 ;;
-            LogicProMCP|docs|docs/|docs/SETUP.md|Scripts|Scripts/|Scripts/install-keycmds.sh|Scripts/uninstall-keycmds.sh|Scripts/keycmd-preset.plist|Scripts/LogicProMCP-Scripter.js|Scripts/logic_bounce.py|Scripts/logic_bounce_ui.py|Scripts/logic_ui_jxa.py|Scripts/logic_input_source.py|Scripts/logic_variants.py|Scripts/logic_ui_labels.py)
+            LogicProMCP|docs|docs/|docs/SETUP.md|Scripts|Scripts/|Scripts/install-keycmds.sh|Scripts/uninstall-keycmds.sh|Scripts/keycmd-preset.plist|Scripts/LogicProMCP-Scripter.js)
                 ;;
             *)
                 fail_install "release archive contains unexpected path: $path"
@@ -80,13 +79,6 @@ validate_extracted_asset_file() {
     fi
     if [ -L "$path" ] || [ ! -f "$path" ]; then
         fail_install "release archive asset must be a regular file: $path"
-    fi
-}
-
-validate_optional_extracted_asset_file() {
-    local path="$1"
-    if [ -e "$path" ]; then
-        validate_extracted_asset_file "$path"
     fi
 }
 
@@ -184,19 +176,7 @@ if fetch_release_archive "$TMP_ARCHIVE"; then
     EXTRACTED_UNINSTALL_KEYCMDS="$TMP_DIR/Scripts/uninstall-keycmds.sh"
     EXTRACTED_KEYCMD_PRESET="$TMP_DIR/Scripts/keycmd-preset.plist"
     EXTRACTED_SCRIPTER="$TMP_DIR/Scripts/LogicProMCP-Scripter.js"
-    EXTRACTED_BOUNCE="$TMP_DIR/Scripts/logic_bounce.py"
-    EXTRACTED_BOUNCE_UI="$TMP_DIR/Scripts/logic_bounce_ui.py"
-    EXTRACTED_UI_JXA="$TMP_DIR/Scripts/logic_ui_jxa.py"
-    EXTRACTED_INPUT_SOURCE="$TMP_DIR/Scripts/logic_input_source.py"
-    EXTRACTED_VARIANTS="$TMP_DIR/Scripts/logic_variants.py"
-    EXTRACTED_UI_LABELS="$TMP_DIR/Scripts/logic_ui_labels.py"
     for required in "$EXTRACTED_BINARY" "$EXTRACTED_SETUP" "$EXTRACTED_INSTALL_KEYCMDS" "$EXTRACTED_UNINSTALL_KEYCMDS" "$EXTRACTED_KEYCMD_PRESET" "$EXTRACTED_SCRIPTER"; do validate_extracted_asset_file "$required"; done
-    validate_optional_extracted_asset_file "$EXTRACTED_BOUNCE"
-    validate_optional_extracted_asset_file "$EXTRACTED_BOUNCE_UI"
-    validate_optional_extracted_asset_file "$EXTRACTED_UI_JXA"
-    validate_optional_extracted_asset_file "$EXTRACTED_INPUT_SOURCE"
-    validate_optional_extracted_asset_file "$EXTRACTED_VARIANTS"
-    validate_optional_extracted_asset_file "$EXTRACTED_UI_LABELS"
 
     chmod +x "$EXTRACTED_BINARY"
     echo "  Installing to $INSTALL_DIR/$BINARY..."

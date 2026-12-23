@@ -71,7 +71,6 @@ actor MIDIKeyCommandsChannel: KeyCmdCCChannel, OperationReadinessProviding {
 
         // Project (CC 60-63)
         "project.save_as":              61,
-        "project.bounce":               62,
 
         // Transport extras (CC 70-73)
         //

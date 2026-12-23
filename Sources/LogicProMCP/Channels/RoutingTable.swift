@@ -309,10 +309,8 @@ extension ChannelRouter {
         "project.close":              [.accessibility],
         "project.get_info":           [.accessibility],
         "project.get_tempo_map":      [.accessibility],
-        "project.bounce":             [.accessibility, .midiKeyCommands, .cgEvent],
-        // #1695: the PCM-contract helper. Accessibility only: a key-command fallback would open the
-        // dialog without the contract's settings.
-        "project.bounce_pcm":         [.accessibility],
+        // Accessibility only: a key would open the panel without the caller's settings, folder and name.
+        "project.bounce":             [.accessibility],
         "project.is_running":         [],
         "project.launch":             [.appleScript],
         "project.quit":               [.accessibility],

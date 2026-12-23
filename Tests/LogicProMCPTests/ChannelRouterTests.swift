@@ -702,12 +702,11 @@ private func decodeRouterJSON(_ text: String) -> [String: Any] {
     #expect(result.isSuccess)
 }
 
-@Test func testProjectBounceRoutesOnlyToTheAccessibilityHelper() throws {
+@Test func testProjectBounceRoutesOnlyToAccessibility() throws {
     // #1695: a key-command fallback would open the dialog without the contract's settings.
-    let chain = try #require(ChannelRouter.routingTable["project.bounce_pcm"])
+    let chain = try #require(ChannelRouter.routingTable["project.bounce"])
 
     #expect(chain == [.accessibility])
-    #expect(ChannelRouter.routingTable["project.bounce"]?.first == .accessibility)
 }
 
 @Test func testRouterAllOperationsHaveChannel() async {

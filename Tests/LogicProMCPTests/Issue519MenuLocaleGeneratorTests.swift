@@ -209,21 +209,6 @@ struct Issue519FileMenuDriveSiteTests {
         #expect(secondary.contains("enabled of ib"))
     }
 
-    @Test("retired standalone Bounce generates no locale-dependent menu script")
-    func standaloneBounceDoesNotGenerateMenuScript() async throws {
-        let probe = MenuScriptProbe()
-        let result = await AccessibilityChannel.openBounceDialogViaMenu(
-            systemEventsAuthorized: { true },
-            executeScript: { script in
-                probe.capture(script)
-                return .success("unexpected")
-            }
-        )
-        #expect(!result.isSuccess)
-        #expect(result.message.contains("standalone_bounce_unattended_unavailable"))
-        #expect(probe.script.isEmpty)
-    }
-
     @Test("textContainsAny escapes a quote or backslash inside its candidate list")
     func textContainsAnyEscapesSafely() {
         let hostile = AXLocalePolicy.LabelSet(

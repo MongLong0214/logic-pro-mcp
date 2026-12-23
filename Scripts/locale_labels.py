@@ -47,57 +47,7 @@ import textwrap
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SWIFT = os.path.join(REPO, "Sources", "LogicProMCP", "Accessibility", "AXLocalePolicy.swift")
 JSON_PATH = os.path.join(REPO, "docs", "locale", "ui-labels.json")
-#: The SHIPPED projection. `docs/locale/ui-labels.json` is for this repository's own tools; the
-#: Python helpers `Scripts/install.sh` installs beside the binary cannot read it, because it is not
-#: in the release tarball and adding it there would ship a 400 KB ledger to answer six questions.
-#:
-#: So the labels those helpers need are generated INTO a module that ships, the way
-#: `logic_variants.py` already does for a different shared concern. Generated, because the
-#: alternative is a hand-maintained second copy -- and this repository measured what that costs
-#: this week: `Scripts/livekit/evidence.py` carried a German label the policy lacked for six days
-#: while the guard that noticed printed a warning and exited 0.
-PY_PATH = os.path.join(REPO, "Scripts", "logic_ui_labels.py")
-
-#: Which LabelSets the shipped helpers need, and under what name each is exported. Adding a row
-#: here is what puts a label in the release tarball, so it is a short explicit list rather than a
-#: dump of all 179 -- a helper that needs a label it did not ask for is a helper reading a table it
-#: does not understand.
-SHIPPED_LABELS = {
-    "BOUNCE_CONFIRM_BUTTONS": ("okButton",),
-    "BOUNCE_DIALOG_KEYWORDS": ("bounceMenuItem",),
-    "BOUNCE_SETTINGS_MARKERS": ("bounceRealtimeSetting", "bounceOfflineSetting",
-                                "bounceNormalizeSetting"),
-    "SAVE_PANEL_CONFIRM_BUTTONS": ("bounceMenuItem",),
-    "SAVE_PANEL_CANCEL_BUTTONS": ("cancelButton",),
-    "FILE_MENU_BAR_ITEM": ("fileMenuBar",),
-    "BOUNCE_PROJECT_OR_SECTION": ("projectOrSectionMenuItem",),
-    # #1695: the PCM contract's popups, destination row and Add to Project checkbox.
-    "BOUNCE_FILE_TYPE_POPUP": ("bounceFileTypeLabel",),
-    "BOUNCE_BIT_DEPTH_POPUP": ("bounceBitDepthLabel",),
-    "BOUNCE_SAMPLE_RATE_POPUP": ("bounceSampleRateLabel",),
-    "BOUNCE_PCM_DESTINATION": ("bounceUncompressedDestination",),
-    "BOUNCE_ADD_TO_PROJECT": ("bounceAddToProjectSetting",),
-    "BOUNCE_FILE_TYPE_WAV": ("bounceFileTypeWave",),
-    "BOUNCE_FILE_TYPE_AIFF": ("bounceFileTypeAiff",),
-    "BOUNCE_FILE_TYPE_CAF": ("bounceFileTypeCaf",),
-}
-
-
-#: Literals Apple does NOT translate, kept beside the generated tables because matching them by
-#: literal is locale-independent by construction -- the same condition that exempts `MIDI` and
-#: `Audio Units` from `check-ax-comparisons-use-labelsets.py`. Verified 2026-09-19 with
-#: `canon.is_translated`: both answer False.
-#:
-#: They are listed rather than dropped because the check that reads them is an ANY over the
-#: sheet's static texts, so each one is a chance to recognise the sheet and none of them can be
-#: wrong in a language.
-UNTRANSLATED_EXTRAS = {
-    "BOUNCE_SETTINGS_MARKERS": ("pcm", "audio tail"),
-}
-
-
-#: The Swift side of the same problem, and it is NOT the same shape. `logic_ui_labels.py` hands its
-#: consumers a flat folded tuple because they MATCH against a reading; these consumers have to
+#: Most of the product MATCHES a reading against a set of spellings; these consumers have to
 #: CHOOSE one string to type, and a set cannot answer that. `ArmKeyCommandSetup.searchQuery` types
 #: the command name into the Key Commands filter, and an English name typed into a Korean Logic
 #: collapses the list to nothing -- so the pick has to be per locale.
@@ -108,8 +58,7 @@ UNTRANSLATED_EXTRAS = {
 #: `docs/canon/index/` and a wrong entry is impossible rather than unlikely.
 SWIFT_PATH = os.path.join(REPO, "Sources", "LogicProMCP", "Accessibility", "AXLocaleValues.swift")
 
-#: Which LabelSets need a locale-keyed table, and why each one does. Short and explicit for the
-#: same reason `SHIPPED_LABELS` is: a label appears here only because some call site must PICK a
+#: Which LabelSets need a locale-keyed table, and why each one does. Short and explicit: a label appears here only because some call site must PICK a
 #: single spelling, and every entry is a call site somebody has to point at.
 LOCALE_KEYED = {
     "midiCommandRegionLoop": "MIDIKeyCommandBindingCatalog.searchQuery selects the exact Key Commands filter text.",
@@ -297,64 +246,6 @@ def render_swift(doc: dict) -> str:
                          f"A generated table cannot invent a label.")
     return "\n".join(lines)
 
-
-def render_python(doc: dict) -> str:
-    """The shipped module: one lowercase-folded tuple per name in `SHIPPED_LABELS`.
-
-    Lowercased because every consumer compares against a lowercased AX reading, and folding here
-    means a helper cannot forget to. Sorted and de-duplicated so the file is stable across runs --
-    a generated file that reorders itself turns every regeneration into a diff nobody can read.
-
-    THE FOLD IS LOAD-BEARING IN TWO PLACES AND ONLY ONE IS OBVIOUS. The Python side compares
-    against `value.lower()`. The AppleScript side splices these into element specifiers --
-    `menu bar item (barName as text)` -- and that works because AppleScript string comparison
-    ignores case unless a script says `considering case`, which none of ours does. If that ever
-    stops being true the menu drive silently stops finding anything, so it is written down here
-    rather than left as a property somebody would have to rediscover.
-    """
-    labels = doc["labels"]
-    lines = [
-        '"""Logic label tables, per control, in every language Logic ships.',
-        "",
-        "GENERATED by Scripts/locale_labels.py --write from",
-        "Sources/LogicProMCP/Accessibility/AXLocalePolicy.swift. Do not edit: the next --write",
-        "overwrites it, and the policy is where a label is added, cited and checked.",
-        "",
-        "This module SHIPS -- Scripts/install.sh installs it beside the helpers that import it --",
-        "because those helpers drove Logic's interface through hand-typed English-and-Korean",
-        "tables, which is two of the ten languages Logic has.",
-        '"""',
-        "",
-        "from typing import Final",
-        "",
-    ]
-    missing = []
-    for export, names in sorted(SHIPPED_LABELS.items()):
-        values = []
-        for name in names:
-            entry = labels.get(name)
-            if entry is None:
-                missing.append(name)
-                continue
-            for value in [entry["canonical"]] + list(entry.get("variants") or []):
-                folded = value.casefold()
-                if folded not in values:
-                    values.append(folded)
-        for extra in UNTRANSLATED_EXTRAS.get(export, ()):
-            if extra.casefold() not in values:
-                values.append(extra.casefold())
-        rendered = ", ".join(repr(v) for v in sorted(values))
-        note = " + ".join(names)
-        if UNTRANSLATED_EXTRAS.get(export):
-            note += (" + literals Apple does not translate: "
-                     + ", ".join(UNTRANSLATED_EXTRAS[export]))
-        lines.append(f"#: {note}")
-        lines.append(f"{export}: Final[tuple[str, ...]] = ({rendered},)")
-        lines.append("")
-    if missing:
-        raise SystemExit(f"SHIPPED_LABELS names {missing}, which AXLocalePolicy does not declare. "
-                         f"A generated table cannot invent a label.")
-    return "\n".join(lines)
 
 # canonical / variants / rationale, in the named `static let X = LabelSet(...)` shape.
 DECL = re.compile(
@@ -1497,7 +1388,7 @@ def _compact():
     return _CANON_CACHE["compact_json"]
 
 
-def stale_artifacts(doc, json_path=None, py_path=None, swift_path=None):
+def stale_artifacts(doc, json_path=None, swift_path=None):
     """Repo-relative paths of generated artifacts whose BYTES differ from what the generator renders.
 
     BYTES, and the whole file. Until 2026-09-19 `--check` compared the JSON's parsed `labels` alone, so
@@ -1506,7 +1397,6 @@ def stale_artifacts(doc, json_path=None, py_path=None, swift_path=None):
     """
     stale = []
     for path, rendered in ((json_path or JSON_PATH, render(doc)),
-                           (py_path or PY_PATH, render_python(doc)),
                            (swift_path or SWIFT_PATH, render_swift(doc))):
         try:
             with open(path, encoding="utf-8", newline="") as fh:
@@ -1580,12 +1470,9 @@ def main():
         os.makedirs(os.path.dirname(JSON_PATH), exist_ok=True)
         with open(JSON_PATH, "w", encoding="utf-8") as fh:
             fh.write(render(doc))
-        with open(PY_PATH, "w", encoding="utf-8") as fh:
-            fh.write(render_python(doc))
         with open(SWIFT_PATH, "w", encoding="utf-8") as fh:
             fh.write(render_swift(doc))
-        print(f"wrote {len(doc['labels'])} labels to docs/locale/ui-labels.json, "
-              f"{len(SHIPPED_LABELS)} shipped table(s) to Scripts/logic_ui_labels.py and "
+        print(f"wrote {len(doc['labels'])} labels to docs/locale/ui-labels.json and "
               f"{len(LOCALE_KEYED)} resource tables and one measured row table to "
               f"Sources/LogicProMCP/Accessibility/AXLocaleValues.swift")
         return 0
@@ -1600,7 +1487,7 @@ def main():
             print(line)
         if stale or problems:
             return 1
-        print(f"{len(doc['labels'])} labels agree, and {len(SHIPPED_LABELS) + len(LOCALE_KEYED) + 1} "
+        print(f"{len(doc['labels'])} labels agree, and {len(LOCALE_KEYED) + 1} "
               f"generated table(s) match what this run would write; every measured cell is bound "
               f"to its record, and the current Logic is declared once")
         return 0

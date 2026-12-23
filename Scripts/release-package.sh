@@ -7,12 +7,6 @@ source_members=(
   Scripts/uninstall-keycmds.sh
   Scripts/keycmd-preset.plist
   Scripts/LogicProMCP-Scripter.js
-  Scripts/logic_bounce.py
-  Scripts/logic_bounce_ui.py
-  Scripts/logic_ui_jxa.py
-  Scripts/logic_input_source.py
-  Scripts/logic_variants.py
-  Scripts/logic_ui_labels.py
 )
 if [ "${1:-}" = --list-members ]; then
   printf '%s\n' LogicProMCP ${source_members[@]+"${source_members[@]}"}

@@ -1863,33 +1863,6 @@ extension AccessibilityChannel {
         )
     }
 
-    static func openBounceDialogViaMenu(
-        systemEventsAuthorized _: @Sendable () -> Bool = { PermissionChecker.checkSystemEventsAutomation() },
-        executeScript _: @escaping @Sendable (String) async -> ChannelResult = {
-            await AppleScriptChannel.executeAppleScript($0)
-        }
-    ) async -> ChannelResult {
-        return .error(HonestContract.encodeStateC(
-            error: .unsupportedState,
-            hint: "Standalone project.bounce cannot complete an artifact without a human-owned dialog. "
-                + "The registered unattended artifact path is logic_project export_run.",
-            extras: [
-                "operation": "project.bounce",
-                "failure_stage": "standalone_bounce_unattended_unavailable",
-                "automated_alternative": "logic_project.export_run",
-                "verified": false,
-                "write_attempted": false,
-                "safe_to_retry": false,
-                "automatic_attempts_exhausted": true,
-                "terminal": true,
-                "terminal_scope": "mcp_request_only",
-                "human_intervention_required": false,
-                "human_intervention_requests": 0,
-                "human_dependent_transitions": 0,
-            ]
-        ))
-    }
-
     /// Locale-resolved menu click (#519). Same gate as the literal overload: an item whose
     /// `AXEnabled` does not read `true` is refused rather than pressed, because a press on a disabled
     /// item reports success.
