@@ -32,14 +32,26 @@ extension AccessibilityChannel {
         return encodeResult(states)
     }
 
+    @TaskLocal static var pollMixerOwner: RailDocument?
+
     /// Typed poll transport retains the same native extraction's physical observations.
     static func defaultGetMixerStates(
         runtime: AXLogicProElements.Runtime, stoppingWhen stop: () -> Bool
     ) -> (states: [ChannelStripState]?, yielded: Bool) {
         enum PollYield: Error { case requested }
         if stop() { return (nil, true) }
-        guard case .found(let window) = AXLogicProElements.arrangeWindowRead(runtime: runtime)
-        else { return (nil, false) }
+        let window: AXUIElement
+        if let owner = pollMixerOwner {
+            guard case .found(let front) = AXLogicProElements.pollWindow(runtime: runtime),
+                  owner.owns(front),
+                  case .success(let document) = AXLogicProElements.projectPickerDocumentRead(front, runtime: runtime),
+                  document == owner.rawDocument else { return (nil, false) }
+            window = front
+        } else {
+            guard case .found(let front) = AXLogicProElements.arrangeWindowRead(runtime: runtime)
+            else { return (nil, false) }
+            window = front
+        }
         let lookup: AXLogicProElements.MixerAreaLookup
         do {
             let shallow = try AXLogicProElements.shallowOwnedMixerPopulationAreaBinding(
@@ -68,6 +80,10 @@ extension AccessibilityChannel {
             from: enumeration.strips, runtime: runtime, window: window, mixer: mixer,
             sharingHelpWithinBoundStripRead: true, stoppingWhen: stop
         )
+        if let owner = pollMixerOwner {
+            guard case .success(let end) = AXLogicProElements.projectPickerDocumentRead(window, runtime: runtime),
+                  end == owner.rawDocument else { return (nil, false) }
+        }
         return (states, stop())
     }
 

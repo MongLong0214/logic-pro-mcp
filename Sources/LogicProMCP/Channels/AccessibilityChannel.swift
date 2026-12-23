@@ -112,7 +112,7 @@ actor AccessibilityChannel: Channel {
         /// way when the user starts typing must stop at the next header, not at the next read of
         /// the cycle. The default, for a runtime that does not set it, reads `trackStates` and never
         /// stops.
-        let trackStatesStopping: @Sendable (@escaping @Sendable () -> Bool) -> (states: [TrackState]?, yielded: Bool)
+        let trackStatesStopping: @Sendable (@escaping @Sendable () -> Bool) -> RailRead
         let selectedTrack: @Sendable () -> ChannelResult
         let selectTrack: @Sendable ([String: String]) async -> ChannelResult
         let setTrackToggle: @Sendable ([String: String], String) -> ChannelResult
@@ -162,6 +162,7 @@ actor AccessibilityChannel: Channel {
             tracks: @escaping @Sendable () -> ChannelResult,
             trackStates: @escaping @Sendable () -> [TrackState]? = { nil },
             trackStatesStopping: (@Sendable (@escaping @Sendable () -> Bool) -> (states: [TrackState]?, yielded: Bool))? = nil,
+            pollRail: (@Sendable (@escaping @Sendable () -> Bool) -> RailRead)? = nil,
             selectedTrack: @escaping @Sendable () -> ChannelResult,
             selectTrack: @escaping @Sendable ([String: String]) async -> ChannelResult,
             setTrackToggle: @escaping @Sendable ([String: String], String) -> ChannelResult,
@@ -208,7 +209,10 @@ actor AccessibilityChannel: Channel {
             self.setCycleRange = setCycleRange
             self.tracks = tracks
             self.trackStates = trackStates
-            self.trackStatesStopping = trackStatesStopping ?? { _ in (trackStates(), false) }
+            self.trackStatesStopping = pollRail ?? { stop in
+                let read = trackStatesStopping?(stop) ?? (trackStates(), false)
+                return (read.0, read.1, nil, false)
+            }
             self.selectedTrack = selectedTrack
             self.selectTrack = selectTrack
             self.setTrackToggle = setTrackToggle
@@ -292,11 +296,9 @@ actor AccessibilityChannel: Channel {
                 },
                 tracks: { AccessibilityChannel.defaultGetTracks(runtime: logicRuntime) },
                 trackStates: { AccessibilityChannel.defaultGetTrackStates(runtime: logicRuntime) },
-                trackStatesStopping: { stop in
-                    let read = AccessibilityChannel.defaultGetTrackStates(
-                        runtime: logicRuntime, preferringShallowExactRail: true, stoppingWhen: stop
-                    )
-                    return (read.states, read.yielded)
+                pollRail: { stop in
+                    AccessibilityChannel.defaultGetTrackStates(runtime: logicRuntime,
+                        preferringShallowExactRail: true, observingDocument: true, stoppingWhen: stop)
                 },
                 selectedTrack: { AccessibilityChannel.defaultGetSelectedTrack(runtime: logicRuntime) },
                 selectTrack: {
@@ -2014,13 +2016,13 @@ actor AccessibilityChannel: Channel {
     /// `stop` answers true (`AccessibilityChannel.Runtime.trackStatesStopping`).
     nonisolated func readTrackStates(
         stoppingWhen stop: @escaping @Sendable () -> Bool
-    ) async -> (states: [TrackState]?, yielded: Bool) {
+    ) async -> RailRead {
         await admitted { $0.readTrackStatesAdmitted(stoppingWhen: stop) }
     }
 
     private func readTrackStatesAdmitted(
         stoppingWhen stop: @escaping @Sendable () -> Bool
-    ) -> (states: [TrackState]?, yielded: Bool) {
+    ) -> RailRead {
         let token = occupancy.enter("track.read_track_states")
         defer { occupancy.exit(token) }
         return runtime.trackStatesStopping(stop)

@@ -671,6 +671,7 @@ actor LogicProServer {
             axChannel: axChannel,
             cache: cache,
             runtime: runtimeWithGate,
+            targetRegistry: targetRegistry,
             postPoll: { cacheKeys, stopBeforeNextRead in
                 await resourceNotifier.publishChangedResources(
                     cacheKeys: cacheKeys,

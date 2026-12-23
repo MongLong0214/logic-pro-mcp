@@ -423,7 +423,7 @@ private final class FakeMixer: @unchecked Sendable {
 struct Issue967AuxBusTests {
     private let timing = AccessibilityChannel.MixerPopupTiming(popup: 0.2, landing: 0.4, poll: 0.001)
     private func request(_ f: FakeMixer, _ journal: SagaJournal, _ params: [String: Value],
-                         removing: Bool = false) async throws -> [String: Any] {
+                         removing: Bool = false, epoch: UInt64 = 0) async throws -> [String: Any] {
         let args = params.compactMapValues { $0.stringValue }
         let gate = LogicMutationGate()
         let claim = try #require(gate.tryAcquire(operation: "967-aux-bus"))
@@ -431,7 +431,7 @@ struct Issue967AuxBusTests {
         let context = OperationTraceContext(mutationGateAcquired: true, ownsGate: { gate.stillOwns(claim) })
         let result = await OperationTraceContext.$current.withValue(context) {
             await MixerDispatcher.auxRequest(removing ? "remove_aux_bus_verified" : "ensure_aux_bus_verified",
-                                             params, journal) {
+                                             params, journal, projectEpoch: epoch) {
                 if removing {
                     return toolTextResult(await AccessibilityChannel.removeAuxBus(params: args, runtime: f.runtime, timing: timing))
                 }
@@ -516,6 +516,25 @@ struct Issue967AuxBusTests {
         await journal.clear()
         #expect(try await request(f, journal, approved)["state"] as? String == "C")
         #expect(f.pressed.isEmpty)
+    }
+
+    @Test func projectSwitchRefusesAuxReceiptAndCachedSuccessBeforeDispatch() async throws {
+        let f = FakeMixer(), journal = SagaJournal()
+        let args: [String: Value] = ["track": .string("0")]
+        let approved = try approve(await request(f, journal, args), args)
+        let made = try await request(f, journal, approved)
+        let id = try #require(made["receipt"] as? String)
+        let pressed = f.pressed
+        // Same names, controls and document URL, even on reopening A.
+        for epoch: UInt64 in [1, 2] {
+            let replay = try await request(f, journal, approved, epoch: epoch)
+            #expect(replay["error"] as? String == "idempotency_key_conflict")
+            let remove = try await request(f, journal, ["receipt": .string(id), "confirmed": .bool(true)],
+                                           removing: true, epoch: epoch)
+            #expect(remove["error"] as? String == "stale_snapshot")
+            #expect(remove["write_attempted"] as? Bool == false)
+            #expect(f.pressed == pressed)
+        }
     }
 
     @Test func lostAnswersReplayEvenWithoutABusOrName() async throws {

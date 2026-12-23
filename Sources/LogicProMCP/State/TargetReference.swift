@@ -110,6 +110,7 @@ struct TargetBinding: Sendable {
 struct TargetRegistrySnapshot: Equatable, Sendable {
     let projectEpoch: UInt64
     let topologyGeneration: UInt64
+    var allowsReferences = true
 }
 
 actor TargetRegistry {
@@ -118,6 +119,25 @@ actor TargetRegistry {
     private var topologyGeneration: UInt64 = 0
     private var bindings: [TargetReference: TargetBinding] = [:]
     private var currentProjectDescriptor: TargetDescriptor?
+    private var polledDocument: AccessibilityChannel.RailDocument?
+
+    /// Only a committed rail observation can change this owner. A title edit
+    /// within the same window is not a new project lifetime.
+    func acceptRail(_ document: AccessibilityChannel.RailDocument, ifCurrent snapshot: TargetRegistrySnapshot) {
+        guard currentSnapshot == snapshot else { return }
+        if let previous = polledDocument {
+            if !previous.sameWindow(as: document) || previous.path != document.path { bumpProjectEpoch() }
+        } else if let path = currentProjectDescriptor?.projectFilePath, path != document.path {
+            bumpProjectEpoch()
+        }
+        polledDocument = document
+        currentProjectDescriptor = ProjectReferenceIssuance.descriptor(
+            name: document.name, filePath: document.path, epoch: projectEpoch)
+    }
+
+    func observedClosure() {
+        if polledDocument != nil || currentProjectDescriptor != nil || !bindings.isEmpty { bumpProjectEpoch() }
+    }
 
     init(serverSessionID: UUID = UUID()) {
         self.serverSessionID = serverSessionID
@@ -129,7 +149,8 @@ actor TargetRegistry {
     var currentSnapshot: TargetRegistrySnapshot {
         TargetRegistrySnapshot(
             projectEpoch: projectEpoch,
-            topologyGeneration: topologyGeneration
+            topologyGeneration: topologyGeneration,
+            allowsReferences: polledDocument == nil || polledDocument?.path != nil
         )
     }
 
@@ -139,7 +160,7 @@ actor TargetRegistry {
         _ project: ProjectInfo, ifCurrent snapshot: TargetRegistrySnapshot,
         stoppingWhen stop: @Sendable () -> Bool
     ) -> TargetRegistrySnapshot? {
-        guard !stop(), snapshot.projectEpoch == projectEpoch,
+        guard !stop(), currentSnapshot.allowsReferences, snapshot.projectEpoch == projectEpoch,
               snapshot.topologyGeneration == topologyGeneration else { return nil }
         let observed = ProjectReferenceIssuance.descriptor(
             name: project.name, filePath: project.filePath, epoch: projectEpoch
@@ -239,13 +260,19 @@ actor TargetRegistry {
               snapshot.topologyGeneration == topologyGeneration else {
             return nil
         }
+        // A concurrent resource may still carry the cache from the previous poll.
+        guard currentSnapshot.allowsReferences else { return nil }
+        if kind == .project, let path = polledDocument?.path,
+           descriptor.projectFilePath?.utf8.elementsEqual(path.utf8) != true { return nil }
         if let physicalTrack {
-            guard kind == .track, let path = physicalTrack.projectPath else { return nil }
+            guard kind == .track, let path = physicalTrack.projectPath,
+                  polledDocument?.owns(physicalTrack.window) != false else { return nil }
             if let projectPath = currentProjectDescriptor?.projectFilePath,
                !path.utf8.elementsEqual(projectPath.utf8) { return nil }
         }
         if let physicalMixerStrip {
             guard kind == .mixerStrip, let path = physicalMixerStrip.projectPath,
+                  polledDocument?.owns(physicalMixerStrip.window) != false,
                   let observedPath = currentProjectDescriptor?.projectFilePath,
                   path.utf8.elementsEqual(observedPath.utf8) else { return nil }
         }
@@ -376,6 +403,7 @@ actor TargetRegistry {
     }
 
     func bumpProjectEpoch() {
+        polledDocument = nil
         projectEpoch += 1
         bindings.removeAll(keepingCapacity: true)
         currentProjectDescriptor = nil

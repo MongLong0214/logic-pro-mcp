@@ -31,6 +31,8 @@ struct Issue291PhysicalStripReferenceTests {
         private var currentStrips: [AXUIElement]
         private var openedSlot: AXUIElement?
         var reportedProjectPath: String?
+        var visible = true
+        var dialog = false
         var onAttributeRead: (@Sendable (AXUIElement, String) -> Void)?
         var attributeReadResult: (@Sendable (AXUIElement, String) -> Result<AnyObject?, AXHelpers.AXStatusError>?)?
         var childrenReadResult: (@Sendable (AXUIElement) -> Result<[AXUIElement], AXHelpers.AXStatusError>?)?
@@ -276,7 +278,7 @@ struct Issue291PhysicalStripReferenceTests {
                 setCycleRange: { _ in Issue.record("cycle forbidden"); return .error("forbidden") },
                 tracks: { AccessibilityChannel.defaultGetTracks(runtime: runtime) },
                 trackStates: { AccessibilityChannel.defaultGetTrackStates(runtime: runtime) },
-                trackStatesStopping: { AccessibilityChannel.defaultGetTrackStates(runtime: runtime, stoppingWhen: $0) },
+                pollRail: { AccessibilityChannel.defaultGetTrackStates(runtime: runtime, observingDocument: true, stoppingWhen: $0) },
                 selectedTrack: { AccessibilityChannel.defaultGetSelectedTrack(runtime: runtime) },
                 selectTrack: { _ in Issue.record("select forbidden"); return .error("forbidden") },
                 setTrackToggle: { _, _ in Issue.record("toggle forbidden"); return .error("forbidden") },
@@ -539,6 +541,263 @@ struct Issue291PhysicalStripReferenceTests {
         #expect(f.mutations.count == 2)
         let lastAction = try #require(f.mutations.last)
         #expect(CFEqual(lastAction.0, f.pair))
+    }
+
+    @Test(arguments: ["track", "mixer", "insert", "cache"])
+    func sameNamesNeverAuthorizeAnEarlierProject(kind: String) async throws {
+        try await FeatureFlags.withAdr002TargetRefForTests(true) {
+            let f = try Fixture(), other = try Fixture()
+            let cache = StateCache(), registry = TargetRegistry(), router = ChannelRouter()
+            let channel = f.channel()
+            await router.register(channel)
+            let poller = StatePoller(axChannel: channel, cache: cache,
+                runtime: .init(hasVisibleWindow: { true }), targetRegistry: registry)
+            #expect(await poller.refreshNow())
+            let rows = try await resourceRows(cache, registry, router)
+            let mix = try #require(rows.first?["mixer_strip_ref"] as? String)
+            let tracks = try await ResourceHandlers.read(uri: "logic://tracks", cache: cache, router: router,
+                targetRegistry: registry, fileReader: .unavailable)
+            let data = try #require(sharedJSONObject(sharedResourceText(tracks))?["data"] as? [[String: Any]])
+            let track = try #require(data.first?["track_ref"] as? String)
+            let name = try #require(data.first?["name"] as? String)
+            let inventory: [String: Any] = ["state": "A", "complete": true, "track": 0, "track_name": name,
+                "mixer_strip_index": 1, "project_name": "Session", "project_file_path": f.bundle.path,
+                "plugins": [["insert": 0, "occupied": true, "read_status": "ok", "name": "Gain"] as [String: Any]]]
+            let issued = await PluginsDispatcher.addInventoryTargetReferences(
+                to: toolTextResult(ResourceHandlers.encodeJSONObject(inventory)), cache: cache, targetRegistry: registry)
+            let plugins = try #require(sharedJSONObject(sharedToolText(issued))?["plugins"] as? [[String: Any]])
+            let insert = try #require(plugins.first?["plugin_insert_ref"] as? String)
+            let before = await cache.getTracks()
+            let version = await cache.currentVersion(for: .tracks)
+            let project = await cache.getProject()
+            #expect(await cache.retainSessionReport(id: "A", json: "{}", capturedEpoch: version.projectEpoch,
+                capturedPath: project.filePath))
+            #expect(await cache.retainedSessionReport(id: "A") == "{}")
+            // Reuse the entire AX tree, including every name, index and control.
+            f.b.setAttribute(f.window, kAXDocumentAttribute as String, other.bundle.absoluteString)
+            #expect(await poller.refreshNow())
+            let after = await cache.getTracks()
+            #expect(after.map(\.name) == before.map(\.name))
+            #expect(await cache.getProject().filePath == other.bundle.resolvingSymlinksInPath().path)
+            let result: CallTool.Result
+            switch kind {
+            case "track":
+                result = await TrackDispatcher.handle(command: "mute", params: ["target_ref": .string(track), "enabled": .bool(true)],
+                    router: router, cache: cache, targetRegistry: registry)
+            case "mixer":
+                result = await MixerDispatcher.handle(command: "set_pan", params: ["target_ref": .string(mix), "value": .double(1)],
+                    router: router, cache: cache, targetRegistry: registry)
+            case "insert":
+                result = await PluginsDispatcher.handle(verifiedGate: VerifiedOpGate(), command: "set_param_verified",
+                    params: ["target_ref": .string(insert), "param": .string("gain"), "value": .double(0.5),
+                             "mode": .string("duplicate_applyback"), "project_expected_path": .string(other.bundle.path)],
+                    router: router, cache: cache, targetRegistry: registry, axRuntime: f.logic)
+            default:
+                #expect(await cache.retainedSessionReport(id: "A") == nil)
+                var stale = before
+                stale[0].pan = 0.75
+                let applied = await cache.updateTracks(stale, ifCurrent: version)
+                #expect(!applied)
+                #expect(await cache.getTracks().first?.pan == after.first?.pan)
+                #expect(f.mutations.isEmpty)
+                return
+            }
+            let refused = try #require(sharedJSONObject(sharedToolText(result)))
+            #expect(refused["error"] as? String == "stale_target_reference")
+            #expect(refused["write_attempted"] as? Bool == false)
+            #expect(f.mutations.isEmpty)
+        }
+    }
+
+    @Test(arguments: ["absent", "provisional"])
+    func newUnsavedWindowHasRowsWithoutAuthority(form: String) async throws {
+        try await FeatureFlags.withAdr002TargetRefForTests(true) {
+            let f = try Fixture(), other = try Fixture()
+            let cache = StateCache(), registry = TargetRegistry(), router = ChannelRouter()
+            let channel = f.channel()
+            await router.register(channel)
+            let poller = StatePoller(axChannel: channel, cache: cache,
+                runtime: .init(hasVisibleWindow: { true }), targetRegistry: registry)
+            #expect(await poller.refreshNow())
+            let first = try await resourceRows(cache, registry, router)
+            let original = try #require(first.first?["mixer_strip_ref"] as? String)
+            let epoch = await registry.currentProjectEpoch
+            let window = f.b.element(2_919_812)
+            f.b.setRole(window, kAXWindowRole as String)
+            f.b.setAttribute(window, kAXTitleAttribute as String, "Untitled 42 - Tracks")
+            if form == "provisional" {
+                let folder = other.bundle.appendingPathComponent("Resources")
+                try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+                let info = try PropertyListSerialization.data(fromPropertyList: ["Example": true], format: .binary, options: 0)
+                try info.write(to: folder.appendingPathComponent("ProjectInformation.plist"))
+                f.b.setAttribute(window, kAXDocumentAttribute as String, other.bundle.absoluteString)
+            }
+            f.b.setChildren(window, f.b.makeAXRuntime().children(f.window))
+            f.b.setAttribute(f.app, kAXWindowsAttribute as String, [window])
+            f.b.setAttribute(f.app, kAXMainWindowAttribute as String, window)
+            for _ in 0..<2 {
+                #expect(await poller.refreshNow())
+                #expect(await registry.currentProjectEpoch == epoch + 1)
+                #expect(await registry.resolve(TargetReference(rawValue: original)) == nil)
+                #expect(await cache.getProject().filePath == nil)
+                let strips = try await resourceRows(cache, registry, router)
+                #expect(strips.count == first.count)
+                #expect(strips.allSatisfy { $0["mixer_strip_ref"] == nil })
+                let read = try await ResourceHandlers.read(uri: "logic://tracks", cache: cache, router: router,
+                    targetRegistry: registry, fileReader: .unavailable)
+                let rows = try #require(sharedJSONObject(sharedResourceText(read))?["data"] as? [[String: Any]])
+                #expect(rows.count == 2)
+                #expect(rows.allSatisfy { $0["track_ref"] == nil })
+            }
+        }
+    }
+
+    @Test(arguments: ["slow", "dialog", "editor", "hidden"])
+    func temporaryLossKeepsTheLastGoodRail(gap: String) async throws {
+        try await FeatureFlags.withAdr002TargetRefForTests(true) {
+            let f = try Fixture(), other = try Fixture()
+            let cache = StateCache(), registry = TargetRegistry(), router = ChannelRouter()
+            let channel = f.channel()
+            await router.register(channel)
+            let poller = StatePoller(axChannel: channel, cache: cache,
+                runtime: .init(hasVisibleWindow: { f.visible }, dialogPresent: { f.dialog }), targetRegistry: registry)
+            #expect(await poller.refreshNow())
+            let first = try await resourceRows(cache, registry, router)
+            let ref = try #require(first.first?["mixer_strip_ref"] as? String)
+            let epoch = await registry.currentProjectEpoch
+            f.visible = gap != "hidden"
+            f.dialog = gap == "dialog"
+            if gap == "editor" {
+                let second = f.b.element(2_919_820), editor = f.b.element(2_919_821)
+                f.b.setRole(second, kAXWindowRole as String)
+                f.b.setAttribute(second, kAXTitleAttribute as String, "Session - Tracks")
+                f.b.setAttribute(second, kAXDocumentAttribute as String, other.bundle.absoluteString)
+                f.b.setRole(editor, kAXWindowRole as String)
+                f.b.setAttribute(editor, kAXSubroleAttribute as String, kAXDialogSubrole as String)
+                f.b.setAttribute(f.app, kAXWindowsAttribute as String, [second, f.window, editor])
+                f.b.setAttribute(f.app, kAXMainWindowAttribute as String, editor)
+                let legacy = try #require(AXLogicProElements.mainWindow(runtime: f.logic))
+                #expect(CFEqual(legacy, second))
+                guard case .found(let verified) = AXLogicProElements.arrangeWindowVerifiedRead(runtime: f.logic)
+                else { Issue.record("lost legacy verified reader"); return }
+                #expect(CFEqual(verified, second))
+            } else if f.visible {
+                f.attributeReadResult = { _, key in
+                    key == kAXDocumentAttribute as String ? .failure(.init(raw: AXError.cannotComplete.rawValue)) : nil
+                }
+            }
+            for _ in 0..<4 { _ = await poller.refreshNow() }
+            let kept = try await resourceRows(cache, registry, router)
+            #expect(kept.first?["mixer_strip_ref"] as? String == ref)
+            #expect(await cache.getTracks().count == 2)
+            #expect(await registry.currentProjectEpoch == epoch)
+            f.attributeReadResult = nil
+            f.visible = true
+            f.dialog = false
+            f.b.setAttribute(f.app, kAXWindowsAttribute as String, [f.window])
+            f.b.setAttribute(f.app, kAXMainWindowAttribute as String, f.window)
+            #expect(await poller.refreshNow())
+            #expect(await registry.resolve(TargetReference(rawValue: ref)) != nil)
+        }
+    }
+
+    @Test(arguments: ["unreadable", "ambiguous"])
+    func uncertainDocumentDoesNotRetargetTheRegistry(gap: String) async throws {
+        try await FeatureFlags.withAdr002TargetRefForTests(true) {
+            let f = try Fixture(), other = try Fixture()
+            let cache = StateCache(), registry = TargetRegistry(), router = ChannelRouter()
+            let channel = f.channel()
+            await router.register(channel)
+            let poller = StatePoller(axChannel: channel, cache: cache,
+                runtime: .init(hasVisibleWindow: { true }), targetRegistry: registry)
+            #expect(await poller.refreshNow())
+            let rows = try await resourceRows(cache, registry, router)
+            let ref = try #require(rows.first?["mixer_strip_ref"] as? String)
+            let epoch = await registry.currentProjectEpoch
+            f.reportedProjectPath = other.bundle.path
+            if gap == "unreadable" {
+                f.b.setAttribute(f.window, kAXDocumentAttribute as String, "file://remote/Other.logicx")
+            } else {
+                let second = f.b.element(2_919_802)
+                f.b.setRole(second, kAXWindowRole as String)
+                f.b.setAttribute(second, kAXTitleAttribute as String, "Session - Tracks")
+                f.b.setAttribute(second, kAXDocumentAttribute as String, other.bundle.absoluteString)
+                f.b.setAttribute(f.app, kAXWindowsAttribute as String, [second, f.window])
+                f.b.setAttribute(f.app, kAXMainWindowAttribute as String, f.b.element(2_919_803))
+            }
+            _ = await poller.refreshNow()
+            for uri in ["logic://tracks", "logic://mixer"] {
+                let read = try await ResourceHandlers.read(uri: uri, cache: cache, router: router,
+                    targetRegistry: registry, fileReader: .unavailable)
+                let body = try #require(sharedJSONObject(sharedResourceText(read)))
+                #expect(body["error"] as? String == "stale_snapshot")
+                #expect(body["retryable"] as? Bool == true)
+            }
+            #expect(await registry.currentProjectEpoch == epoch)
+            f.b.setAttribute(f.window, kAXDocumentAttribute as String, f.bundle.absoluteString)
+            f.b.setAttribute(f.app, kAXMainWindowAttribute as String, f.window)
+            #expect(await poller.refreshNow())
+            let again = try await resourceRows(cache, registry, router)
+            #expect(again.first?["mixer_strip_ref"] as? String == ref)
+            #expect(await registry.currentProjectEpoch == epoch)
+        }
+    }
+
+    @Test(arguments: ["replace", "front", "reopen", "sameWindow"])
+    func externalProjectChangeRetiresPhysicalReferences(change: String) async throws {
+        try await FeatureFlags.withAdr002TargetRefForTests(true) {
+            let fixture = try Fixture(), other = try Fixture()
+            let cache = StateCache(), registry = TargetRegistry(), router = ChannelRouter()
+            let channel = fixture.channel()
+            await router.register(channel)
+            // The independent project reader continues reporting A throughout.
+            let poller = StatePoller(axChannel: channel, cache: cache,
+                runtime: .init(hasVisibleWindow: { true }), targetRegistry: registry)
+            func references(mixerFirst: Bool) async throws -> [TargetReference] {
+                var result: [TargetReference] = []
+                for mixer in [mixerFirst, !mixerFirst] {
+                    let read = try await ResourceHandlers.read(uri: mixer ? "logic://mixer" : "logic://tracks",
+                        cache: cache, router: router, targetRegistry: registry, fileReader: .unavailable)
+                    let body = try #require(sharedJSONObject(sharedResourceText(read)))
+                    let rows = try #require(body[mixer ? "strips" : "data"] as? [[String: Any]])
+                    let raw = try #require(rows.first?[mixer ? "mixer_strip_ref" : "track_ref"] as? String)
+                    result.append(TargetReference(rawValue: raw))
+                }
+                return mixerFirst ? result : Array(result.reversed())
+            }
+            #expect(await poller.refreshNow())
+            let original = try await references(mixerFirst: true)
+            let epoch = await registry.currentProjectEpoch
+            let builder = fixture.b
+            let replacement = change == "sameWindow" ? fixture.window : builder.element(2_919_801)
+            let next = change == "reopen" ? fixture.bundle : other.bundle
+            builder.setRole(replacement, kAXWindowRole as String)
+            builder.setAttribute(replacement, kAXTitleAttribute as String, "Session - Tracks")
+            builder.setAttribute(replacement, kAXDocumentAttribute as String, next.absoluteString)
+            builder.setChildren(replacement, builder.makeAXRuntime().children(fixture.window))
+            let windows = change == "front" ? [fixture.window, replacement] : [replacement]
+            builder.setAttribute(fixture.app, kAXWindowsAttribute as String, windows)
+            builder.setAttribute(fixture.app, kAXMainWindowAttribute as String, replacement)
+            #expect(await poller.refreshNow())
+            #expect(await registry.currentProjectEpoch == epoch + 1)
+            #expect(await cache.getProject().filePath == next.resolvingSymlinksInPath().path)
+            for old in original { #expect(await registry.resolve(old) == nil) }
+            let fresh = try await references(mixerFirst: change == "front")
+            for ref in fresh { #expect(await registry.resolve(ref) != nil) }
+            #expect(await poller.refreshNow())
+            #expect(try await references(mixerFirst: true) == fresh)
+            #expect(await registry.currentProjectEpoch == epoch + 1)
+            if change != "reopen" {
+                builder.setAttribute(fixture.window, kAXDocumentAttribute as String, fixture.bundle.absoluteString)
+                builder.setAttribute(fixture.app, kAXWindowsAttribute as String,
+                    change == "front" ? windows : [fixture.window])
+                builder.setAttribute(fixture.app, kAXMainWindowAttribute as String, fixture.window)
+                #expect(await poller.refreshNow())
+                #expect(await registry.currentProjectEpoch == epoch + 2)
+                _ = try await references(mixerFirst: false)
+                for old in original + fresh { #expect(await registry.resolve(old) == nil) }
+            }
+        }
     }
 
     private func publish(_ fixture: Fixture, background: Bool = false, tracksFirst: Bool = false) async throws -> (StateCache, TargetRegistry, ChannelRouter, [[String: Any]]) {
