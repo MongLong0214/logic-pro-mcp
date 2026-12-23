@@ -100,7 +100,7 @@ extension AccessibilityChannel {
     static func auxConnectionSlot(_ via: AuxBus.Via, bus: Int, strip: AXUIElement, route: AuxBus.Strip,
                                   runtime: AXHelpers.Runtime) -> AXUIElement? {
         if via == .output { return AXLogicProElements.outputSlotButton(in: strip, runtime: runtime) }
-        let matches = route.occupiedSends.filter { $0.destinationDisplay.flatMap(AuxBus.number) == bus }
+        let matches = route.occupiedSends.filter { $0.destinationDisplay.flatMap(AuxBus.sendNumber) == bus }
         guard matches.count == 1 else { return nil }
         return AXLogicProElements.assignedSendMenuControl(in: strip, ordinal: matches[0].ordinal, runtime: runtime)?.list
     }
@@ -122,12 +122,6 @@ extension AccessibilityChannel {
         extras["write_attempted"] = false
         func refuse(_ error: HonestContract.FailureError, _ hint: String, _ more: [String: Any] = [:]) -> ChannelResult {
             .error(HonestContract.encodeStateC(error: error, hint: hint, extras: extras.merging(more) { $1 }))
-        }
-        func unsure(_ reason: HonestContract.UncertainReason, _ hint: String) -> ChannelResult {
-            extras["hint"] = hint
-            extras["safe_to_retry"] = false
-            extras["outcome"] = extras["created_aux"] == nil ? "outcome_unknown" : "configuration_partial"
-            return .success(HonestContract.encodeStateB(reason: reason, extras: extras))
         }
         let track = params["track"].flatMap(Int.init)
         guard AXMixerStripBinding.current != nil || (track ?? -1) >= 0,
@@ -225,7 +219,8 @@ extension AccessibilityChannel {
             case .send:
                 var empty: [AXUIElement] = []
                 _ = AXLogicProElements.sendSlotObservations(in: strip, runtime: ax, observingEmptySlot: { empty.append($0.control) })
-                slot = empty.first
+                // On an entirely empty strip the last row avoids adding a row across the Mixer (#1618).
+                slot = before[source].occupiedSends.isEmpty ? empty.last : empty.first
             }
             guard let slot else {
                 return refuse(.elementNotFound, via == .send ? "This strip has no empty send slot. Nothing was changed." : "This strip has no output slot. Nothing was changed.")
@@ -303,22 +298,72 @@ extension AccessibilityChannel {
 
             // Two equal readings: Logic rebuilds the strips when it makes one.
             var last: [AuxBus.Strip]?
+            var previous: [AuxBus.Strip]?
+            var lastElements: [AXUIElement]?
+            var samples = 0
             let landed = await poll(timing.landing, every: timing.poll) { () -> AuxBus.Landed? in
-                let now = whole.routing(runtime: ax)
-                defer { last = now }
+                samples += 1
+                lastElements = whole.strips(runtime: ax)
+                let now = lastElements?.map { routing(of: $0, runtime: ax) }
+                defer { previous = last; last = now }
                 guard let now, now == last else { return nil }
                 return AuxBus.landed(before: before, now: now, source: source, via: via, bus: bus, mayCreate: receivers.isEmpty)
+            }
+            func unsure(_ reason: HonestContract.UncertainReason, _ hint: String) -> ChannelResult {
+                // Keep the actual failed poll. For later failures show the configuration as it now reads.
+                let live = landed == nil ? lastElements : whole.strips(runtime: ax)
+                let routes = landed == nil ? last : live?.map { routing(of: $0, runtime: ax) }
+                var inserted = live?.count == elements.count + 1 ? landed?.created : nil
+                var replaced = Set<Int>()
+                if let live {
+                    if inserted == nil, live.count == elements.count + 1 {
+                        let fresh = live.indices.filter { i in !elements.contains { CFEqual($0, live[i]) } }
+                        if fresh.count == 1 { inserted = fresh[0] }
+                    }
+                    if live.count == elements.count || inserted != nil {
+                        for (old, index) in live.indices.filter({ $0 != inserted }).enumerated()
+                            where elements.indices.contains(old) && !CFEqual(elements[old], live[index]) {
+                            replaced.insert(index)
+                        }
+                    }
+                }
+                extras["observed_changes"] = AuxBus.observedChanges(before: before, now: routes, source: source,
+                    via: via, bus: bus, inserted: inserted, replaced: replaced)
+                if let routes {
+                    extras["observed_receivers"] = AuxBus.receivers(of: bus, in: routes).map { index -> [String: Any] in
+                        ["strip_index": index, "name": routes[index].name as Any? ?? NSNull()]
+                    }
+                } else {
+                    extras["observed_receivers"] = NSNull()
+                }
+                extras["strip_count_before"] = before.count
+                extras["strip_count_after"] = routes?.count as Any? ?? NSNull()
+                if landed == nil {
+                    extras["landing_samples"] = samples
+                    let stable = last != nil && last == previous
+                    extras["landing_stable"] = stable
+                    if let last {
+                        if !stable { extras["landing_failure"] = "no_two_equal_reads" }
+                        else if last.count != before.count + (creating ? 1 : 0) { extras["landing_failure"] = "strip_count" }
+                        else if creating && AuxBus.receivers(of: bus, in: last).count != 1 {
+                            extras["landing_failure"] = "receiver_input"
+                        } else { extras["landing_failure"] = "source_or_peer_mismatch" }
+                    } else { extras["landing_failure"] = "strip_enumeration" }
+                    if let previous, previous != last {
+                        extras["previous_changes"] = AuxBus.observedChanges(before: before, now: previous,
+                            source: source, via: via, bus: bus)
+                    }
+                }
+                extras["hint"] = hint
+                extras["safe_to_retry"] = false
+                extras["outcome"] = extras["created_aux"] == nil ? "outcome_unknown" : "configuration_partial"
+                return .success(HonestContract.encodeStateB(reason: reason, extras: extras))
             }
             let currentTracks = AXLogicProElements.trackNames(runtime: runtime)
             extras["added_tracks"] = currentTracks?.keys.sorted().filter { tracks[$0] == nil }.map {
                 ["index": $0, "name": currentTracks?[$0] as Any]
             }
             guard let landed, landed.created != nil || !receivers.isEmpty, let after = last else {
-                extras["observed_receivers"] = last?.indices.filter { last?[$0].inputBus == bus }.map {
-                    ["strip_index": $0, "name": last?[$0].name as Any]
-                }
-                extras["strip_count_before"] = before.count
-                extras["strip_count_after"] = last?.count ?? NSNull()
                 return unsure(.readbackMismatch, "Bus \(bus) was chosen, but the Mixer does not show just that change. Look at it before the next write; nothing was put back.")
             }
             extras["changed"] = true
@@ -328,7 +373,6 @@ extension AccessibilityChannel {
             guard let observed = whole.strips(runtime: ax), observed.count == after.count,
                   observed.indices.filter({ $0 != landed.created }).map({ observed[$0] }).elementsEqual(elements, by: { CFEqual($0, $1) }),
                   whole.routing(runtime: ax) == after else {
-                extras["observed_receivers"] = AuxBus.receivers(of: bus, in: after)
                 return unsure(.readbackMismatch, "Strip identities changed. Inspect the observed receivers before cleanup.")
             }
             let initial = landed.created.map { observed[$0] }
@@ -336,7 +380,7 @@ extension AccessibilityChannel {
                 return unsure(.readbackMismatch, "The receiver was already present. Creation could not be attributed.")
             }
             if via == .send {
-                extras["send_ordinal"] = after[landed.source].occupiedSends.first { $0.destinationDisplay.flatMap(AuxBus.number) == bus }?.ordinal
+                extras["send_ordinal"] = after[landed.source].occupiedSends.first { $0.destinationDisplay.flatMap(AuxBus.sendNumber) == bus }?.ordinal
             }
             let initialFace = initial.flatMap { auxFace(of: $0, runtime: runtime) }
             if let index = landed.created {

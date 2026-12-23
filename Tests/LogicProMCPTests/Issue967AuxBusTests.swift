@@ -654,6 +654,10 @@ struct Issue967AuxBusTests {
         let r = try await ensure(f, kept)
         #expect(r["state"] as? String == "B")
         #expect(r["receipt"] == nil)
+        let changes = try #require(r["observed_changes"] as? [[String: Any]])
+        #expect(changes.count == 1)
+        #expect(changes.first?["kind"] as? String == "source")
+        #expect(changes.first?["route_matches"] as? Bool == false)
     }
 
     @Test func aNameThatDoesNotTakeIsSaidAndTheReceiptStillWorks() async throws {
@@ -670,6 +674,58 @@ struct Issue967AuxBusTests {
         f.b.setAttribute(f.play, kAXValueAttribute as String, 1)
         #expect(try await ensure(f, kept)["state"] as? String == "C")
         #expect(f.pressed.isEmpty)
+    }
+
+    @Test func firstSendPadsEmptyPeersAndInsertsBeforeStereoOut() throws {
+        let empty = SendSlotObservation(ordinal: 0, state: .observedEmpty)
+        let padded = [empty, SendSlotObservation(ordinal: 1, state: .observedEmpty)]
+        let send = SendSlotObservation(ordinal: 1, state: .occupiedUnknownDestination, levelRaw: 0,
+                                       levelDescription: "-∞", bypassed: false, destinationDisplay: "버스 1")
+        func channel(_ name: String, _ sends: [SendSlotObservation]) -> AuxBus.Strip {
+            let input: AXLogicProElements.InputSlotReading
+            switch name {
+            case "오디오 1", "오디오 2": input = .source("입력 1")
+            case "Preview": input = .source("입력")
+            default: input = .noSlot
+            }
+            return .init(name: name, input: input, output: .destination("스테레오 출력"), sends: sends)
+        }
+        let peers = ["오디오 1", "오디오 2", "Preview", "Deluxe Classic", "Studio Grand", "Click"]
+        let tail = ["Stereo Out", "Master"].map { AuxBus.Strip(name: $0, input: .noSlot, output: .noSlot, sends: []) }
+        let before = peers.map { channel($0, [empty]) } + tail
+        let aux = AuxBus.Strip(name: "Aux 1", input: .source("버스 1"), output: .destination("스테레오 출력"), sends: padded)
+        var now = peers.map { channel($0, padded) } + [aux] + tail
+        now[1] = channel(peers[1], [empty, send])
+        func landed() -> AuxBus.Landed? {
+            AuxBus.landed(before: before, now: now, source: 1, via: .send, bus: 1, mayCreate: true)
+        }
+        #expect(landed() == AuxBus.Landed(source: 1, created: 6))
+        var decorated = send
+        decorated.destinationDisplay = "버스 1 → Aux 27"
+        now[1] = channel(peers[1], [empty, decorated])
+        #expect(landed()?.created == 6)
+        #expect(AuxBus.sendNumber("Aux 1 → 버스 1") == nil)
+        #expect(AuxBus.sendNumber("버스 12 → Aux 1") == 12)
+        decorated.levelRaw = nil
+        now[1] = channel(peers[1], [empty, decorated])
+        #expect(landed() == nil)
+        now[1] = channel(peers[1], [empty, send])
+        now[0] = channel(peers[0], padded + [.init(ordinal: 2, state: .observedEmpty)])
+        #expect(landed() == nil)
+        now[0] = channel(peers[0], [empty, send])
+        #expect(landed() == nil)
+        now[0] = .init(name: peers[0], input: .source("입력 1"), output: .destination("버스 3"), sends: padded)
+        #expect(landed() == nil)
+        now[6] = .init(name: nil, input: .unreadable, output: .unreadable, sends: nil)
+        let changes = AuxBus.observedChanges(before: before, now: now, source: 1, via: .send, bus: 1)
+        #expect(JSONSerialization.isValidJSONObject(changes))
+        let changed = try #require(changes.first { $0["strip_index"] as? Int == 0 })
+        #expect((changed["before"] as? [String: Any])?["output"] as? String == "스테레오 출력")
+        #expect((changed["after"] as? [String: Any])?["output"] as? String == "버스 3")
+        let added = try #require(changes.first { $0["kind"] as? String == "added" })
+        #expect(added["strip_index"] as? Int == 6)
+        #expect(Set(added["unread"] as? [String] ?? []) == Set(["name", "input", "output", "sends"]))
+        #expect(changes.compactMap { $0["strip_index"] as? Int } == [0, 1, 6])
     }
 
     @Test func matchingBusCountsCannotHideAPeerSendEdit() {
