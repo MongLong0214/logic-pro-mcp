@@ -248,7 +248,7 @@ class ProjectEdits(Case):
         bank = [replace(z, wave=z.wave[::-1].copy()) for z in instruments.load(*runner.program_files(self.build, self.lines['keyboard']))[0]]; instruments.save('Strings', bank, *runner.program_files(first, strings))
         put_json(first / 'Score/performance.json', dict(score=asdict(score), measurements=dict(performance=key(asdict(score))))); publish(first / 'Arrangement.mid', midi.smf(score))
         edited, _ = edits.make(first, dict(edits=[dict(self.name, set=dict(pitch=self.last[2] + 2))]), root / 'Revisions'); self.server.score = score; project = self.server.project(root / 'P.logicx')
-        made, _ = P.write(self.server, project, first, edited, root); self.assertEqual(set(made), {'notes', 'force', 'instrument'}); second = made['force'][0]; to, source = P.twins(score)
+        made, _ = P.write(self.server, project, first, edited, root); self.assertEqual(set(made), {'notes', 'force', 'instrument'}); second = made['force'][0]; to, source = P.twins(first)
         swapped, _ = edits.make(first, dict(edits=[dict(region=next(l.region for l in score.lines if l.name == to), set=dict(instrument=source))]), root / 'Revisions'); runs = {}
         for k, b in dict(build=first, edited=edited, notes=edited, force=second, instrument=swapped).items():
             runs[k] = root / 'wav' / k; runs[k].mkdir(parents=True); s = edits.unattended.read_score(b); x = {l.name: renders.part(b, s, l)[0] for l in s.lines}; x.update(Mix=sum(x.values()), Silence=x['Strings'] * 0)

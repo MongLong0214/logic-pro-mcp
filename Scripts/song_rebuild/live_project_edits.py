@@ -3,6 +3,7 @@ one track. Each is one request to project_edits.py, asked twice; each new projec
 argv: build its_run edited_build its_run out   (LPM_SERVER; through logic-run.sh). edited_build: edits.py's revision with the same notes, already bounced from
 a project of its own: the edited project has to sound the same, sample for sample."""
 import json, os, sys
+from dataclasses import replace
 from pathlib import Path
 import numpy as np, soundfile as sf
 from Scripts.score_rebuild.beat import PPQ
@@ -15,15 +16,19 @@ def where(score, line, row):
     bar = score.clock.bar_at(row[0]); return dict(region=line.region, bar=bar + 1, beat=(row[0] - score.clock.bars[bar]) / PPQ + 1, pitch=row[2])
 
 
-def twins(score):
-    """Two parts that play the same keys: each can take the other's instrument and Logic has a recording for every note."""
-    keys = {l.name: {r[2] for r in l.rows} for l in score.lines if l.channel != 9}; return next((a, b) for a in keys for b in keys if a > b and keys[a] == keys[b])
+def twins(build):
+    """Two parts that play the same keys on instruments that sound different: each can take the other's, and Logic has a recording for every note."""
+    score = edits.unattended.read_score(build); lines = [l for l in score.lines if l.channel != 9]; keys = {l.name: {r[2] for r in l.rows} for l in lines}
+    for a in lines:
+        for b in lines:
+            if a.name > b.name and keys[a.name] == keys[b.name] and not np.array_equal(renders.part(build, score, a)[0], renders.part(build, score, replace(b, rows=a.rows))[0]):return a.name, b.name
+    raise ValueError('no two instruments to exchange')
 
 
 def requests(build, edited):
     """The three requests: what edited_build has, one more on top of it, and an instrument on the first project."""
     score = edits.unattended.read_score(edited); drums, keys = (next(l for l in score.lines if l.role == r) for r in ('drums', 'keyboard')); half = score.clock.bars[len(score.clock.tempi) // 2]
-    kick = next(r for r in drums.rows if r[0] >= half and r[2] == 36); chord = next(r for r in keys.rows if r[0] >= half); a, b = twins(score)
+    kick = next(r for r in drums.rows if r[0] >= half and r[2] == 36); chord = next(r for r in keys.rows if r[0] >= half); a, b = twins(build)
     force = [dict(where(score, drums, kick), set=dict(velocity=60)), dict(where(score, keys, chord), set=dict(velocity=45))]
     return dict(edits=read_json(edited / 'edits.json')['requests'][-1]['edits']), dict(edits=force), dict(edits=[dict(track=a, set=dict(instrument=b))])
 
@@ -41,7 +46,7 @@ def write(server, project, build, edited, out):
 
 def judge(build, edited, second, runs, out):
     """runs: folders with the bounces of build, edited (built anew), notes, force, instrument."""
-    r, failures = {}, []; score = edits.unattended.read_score(build); names = [l.name for l in score.lines if not l.muted]; to, source = twins(score); wave = lambda k, n:sf.read(str(runs[k] / (n + '.wav')), always_2d=True)[0]
+    r, failures = {}, []; score = edits.unattended.read_score(build); names = [l.name for l in score.lines if not l.muted]; to, source = twins(build); wave = lambda k, n:sf.read(str(runs[k] / (n + '.wav')), always_2d=True)[0]
     for name, a, b, x, y, swapped in (('notes', build, edited, 'build', 'notes', ()), ('force', edited, second, 'notes', 'force', ()), ('instrument', build, build, 'build', 'instrument', (to,))):
         r[name], wrong = L.heard(a, b, runs[x], runs[y], swapped); failures += [name + ':' + w for w in wrong]
     r['notAsBuiltAnew'] = [n for n in ('Mix', *names) if not np.array_equal(wave('notes', n), wave('edited', n))]; failures += ['not_as_built_anew:' + n for n in r['notAsBuiltAnew']]
