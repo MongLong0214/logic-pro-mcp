@@ -25,6 +25,8 @@ final class ExportPanelLogicModel: @unchecked Sendable {
 
     // What goes wrong.
     var folderSheetOpens = true
+    /// The folder sheet opens without the keyboard focus.
+    var focusStaysAway = false
     var folderSheetArrivesAt: String?
     var offersDepths = ["16비트", "24비트", "32비트 부동소수"]
     var ignoresDepth = false
@@ -201,6 +203,8 @@ final class ExportPanelLogicModel: @unchecked Sendable {
         case kAXMenuBarAttribute as String where id == 0: return e(ID.menuBar)
         case kAXWindowsAttribute as String where id == 0: return windows.map(e) as NSArray
         case kAXMainWindowAttribute as String where id == 0: return e(userPanel != nil ? ID.userPanel : filePanelIsOpen ? ID.panel : ID.window + front)
+        case kAXFocusedUIElementAttribute as String where id == 0:
+            return e(sheet != nil && !focusStaysAway ? ID.path : ID.name)
         case kAXDocumentAttribute as String where projects.indices.contains(project):
             return URL(fileURLWithPath: projects[project], isDirectory: true).absoluteString
         case kAXCloseButtonAttribute as String where projects.indices.contains(project): return e(ID.close + project)

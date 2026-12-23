@@ -1197,9 +1197,7 @@ extension AccessibilityChannel {
                 let sheet = AXHelpers.getChildren(panel, runtime: runtime.ax).first {
                     AXHelpers.getRole($0, runtime: runtime.ax) == (kAXSheetRole as String)
                 }
-                let buttons = AXHelpers.findAllDescendants(
-                    of: sheet ?? panel, role: kAXButtonRole as String, maxDepth: 12, runtime: runtime.ax
-                ).filter {
+                let buttons = panelControls(kAXButtonRole as String, in: sheet ?? panel, runtime: runtime).filter {
                     (sheet != nil && AXHelpers.getIdentifier($0, runtime: runtime.ax) == "CloseButton")
                         || AXLocalePolicy.elementMatches($0, AXLocalePolicy.cancelButton, runtime: runtime.ax)
                 }
@@ -1249,49 +1247,27 @@ extension AccessibilityChannel {
     }
 
     /// The one key save_as sends: Return into the Go to Folder sheet, which closes by nothing else
-    /// (`AXConfirm` on its field answers success and leaves it open). Guarded INSIDE the same System
-    /// Events script (#1917 review): right before the key goes out, Logic's front window must be the
-    /// Save panel (a dialog with the panel's title) or host it as a sheet, and the sheet's path field
-    /// must have the focus. Otherwise nothing is typed and the script answers "withheld".
-    static func confirmFolderScript() -> String {
-        let titles = AXLocalePolicy.savePanelWindowTitle.labels
-            .map { "\"" + $0.replacingOccurrences(of: "\"", with: "") + "\"" }
-            .joined(separator: ", ")
-        return """
-        tell application "System Events"
-            tell \(LogicProTarget.appleScriptTarget().systemEventsProcessTarget)
-                set frontmost to true
-                delay 0.2
-                set panelTitles to {\(titles)}
-                set ok to false
-                try
-                    set w to window 1
-                    if (name of w) is in panelTitles and (value of attribute "AXSubrole" of w) is "AXDialog" then set ok to true
-                    if not ok then
-                        repeat with s in (sheets of w)
-                            if (name of s) is in panelTitles then set ok to true
-                        end repeat
-                    end if
-                end try
-                try
-                    if (value of attribute "AXIdentifier" of (value of attribute "AXFocusedUIElement")) is not "PathTextField" then set ok to false
-                on error
-                    set ok to false
-                end try
-                if not ok or frontmost is false then return "withheld"
-                key code 36
-            end tell
-        end tell
-        return "sent"
-        """
-    }
-
-    /// Runs `confirmFolderScript` inside the clock's time; true only when the key went out.
-    private static func confirmFolder(runtime: AXLogicProElements.Runtime, clock: SaveAsClock) async -> Bool {
-        guard let timeout = clock.scriptTimeout(cap: 5) else { return false }
-        let result = await runtime.executeAppleScriptWithTimeout(confirmFolderScript(), timeout)
+    /// (`AXConfirm` on its field answers success and leaves it open). True only when the key went out: the
+    /// sheet's path field has the focus and the panel, or the window that holds it, is Logic's front window.
+    private static func confirmFolder(
+        _ field: AXUIElement, in panel: AXUIElement, runtime: AXLogicProElements.Runtime, clock: SaveAsClock
+    ) async -> Bool {
+        let isWindow = AXHelpers.getRole(panel, runtime: runtime.ax) == (kAXWindowRole as String)
+        let host: AXUIElement? = isWindow ? panel : AXHelpers.getAttribute(panel, kAXWindowAttribute as String, runtime: runtime.ax)
+        guard let title = host.flatMap({ AXHelpers.getTitle($0, runtime: runtime.ax) }), !title.isEmpty else { return false }
+        for _ in 0..<10 where !PanelKey.hasFocus(field, runtime: runtime) { await clock.pause(100_000_000) }
+        guard PanelKey.hasFocus(field, runtime: runtime), let timeout = clock.scriptTimeout(cap: 5) else { return false }
+        let result = await runtime.executeAppleScriptWithTimeout(PanelKey.confirm.script(to: title), timeout)
         return AppleScriptChannel.appleScriptResultText(from: result)?
             .trimmingCharacters(in: .whitespacesAndNewlines) == "sent"
+    }
+
+    /// The controls of one role in a Save panel, without its file browser's entries.
+    private static func panelControls(
+        _ role: String, in panel: AXUIElement, runtime: AXLogicProElements.Runtime
+    ) -> [AXUIElement] {
+        AXHelpers.findOutsideFileLists(in: panel, maxDepth: 12, runtime: runtime.ax)
+            .filter { AXHelpers.getRole($0, runtime: runtime.ax) == role }
     }
 
     /// What each candidate window looked like to the classifier (#604).
@@ -1328,18 +1304,12 @@ extension AccessibilityChannel {
                     "descendants_walked": false,
                 ]
             }
-            let filenameFields = AXHelpers.findAllDescendants(
-                of: candidate, role: kAXTextFieldRole as String, maxDepth: 12, runtime: runtime.ax
-            ).filter { AXHelpers.getDescription($0, runtime: runtime.ax) == "text field" }
-            let buttons = AXHelpers.findAllDescendants(
-                of: candidate, role: kAXButtonRole as String, maxDepth: 12, runtime: runtime.ax
-            )
+            let filenameFields = panelControls(kAXTextFieldRole as String, in: candidate, runtime: runtime).filter { AXHelpers.getDescription($0, runtime: runtime.ax) == "text field" }
+            let buttons = panelControls(kAXButtonRole as String, in: candidate, runtime: runtime)
             let saveButtons = buttons.filter {
                 AXLocalePolicy.elementMatches($0, AXLocalePolicy.saveConfirmationButton, runtime: runtime.ax)
             }
-            let radios = AXHelpers.findAllDescendants(
-                of: candidate, role: kAXRadioButtonRole as String, maxDepth: 12, runtime: runtime.ax
-            )
+            let radios = panelControls(kAXRadioButtonRole as String, in: candidate, runtime: runtime)
             let enabled: Bool? = saveButtons.first.flatMap {
                 AXHelpers.getAttribute($0, kAXEnabledAttribute as String, runtime: runtime.ax)
             }
@@ -1395,9 +1365,7 @@ extension AccessibilityChannel {
         in container: AXUIElement,
         runtime: AXLogicProElements.Runtime
     ) -> [AXUIElement] {
-        AXHelpers.findAllDescendants(
-            of: container, role: kAXTextFieldRole as String, maxDepth: 12, runtime: runtime.ax
-        ).filter {
+        panelControls(kAXTextFieldRole as String, in: container, runtime: runtime).filter {
             (AXHelpers.getAttribute($0, kAXFocusedAttribute as String, runtime: runtime.ax) as Bool?) == true
         }
     }
@@ -1411,9 +1379,7 @@ extension AccessibilityChannel {
         let candidates = panelShapedSurfaces(runtime: runtime) ?? []
         let matches = candidates.filter { candidate in
             let filenameFields = filenameFieldCandidates(in: candidate, runtime: runtime)
-            let buttons = AXHelpers.findAllDescendants(
-                of: candidate, role: kAXButtonRole as String, maxDepth: 12, runtime: runtime.ax
-            )
+            let buttons = panelControls(kAXButtonRole as String, in: candidate, runtime: runtime)
             let saveButtons = buttons.filter {
                 AXLocalePolicy.elementMatches($0, AXLocalePolicy.saveConfirmationButton, runtime: runtime.ax)
             }
@@ -1423,9 +1389,7 @@ extension AccessibilityChannel {
             let saveEnabled: Bool = saveButtons.first.flatMap {
                 AXHelpers.getAttribute($0, kAXEnabledAttribute as String, runtime: runtime.ax)
             } ?? false
-            let radios = AXHelpers.findAllDescendants(
-                of: candidate, role: kAXRadioButtonRole as String, maxDepth: 12, runtime: runtime.ax
-            )
+            let radios = panelControls(kAXRadioButtonRole as String, in: candidate, runtime: runtime)
             return saveAsDialogSelectionIsUnambiguous(
                 containerRole: AXHelpers.getRole(candidate, runtime: runtime.ax),
                 containerSubrole: AXHelpers.getAttribute(
@@ -1763,7 +1727,7 @@ extension AccessibilityChannel {
                 ["directory": directory]
             )
         }
-        guard await confirmFolder(runtime: runtime, clock: clock) else {
+        guard await confirmFolder(goToFolder, in: saveDialog, runtime: runtime, clock: clock) else {
             return .refused(
                 .axWriteFailed,
                 "Return was not sent to the Go to Folder sheet: the Save panel was not Logic's front "
@@ -1834,9 +1798,7 @@ extension AccessibilityChannel {
         if let beside = dialogBeside(saveDialog, runtime: runtime) { return beside }
 
         // Step 4: Find and click Save button
-        let saveButtons = AXHelpers.findAllDescendants(
-            of: saveDialog, role: kAXButtonRole as String, maxDepth: 12, runtime: runtime.ax
-        ).filter {
+        let saveButtons = panelControls(kAXButtonRole as String, in: saveDialog, runtime: runtime).filter {
             AXLocalePolicy.elementMatches($0, AXLocalePolicy.saveConfirmationButton, runtime: runtime.ax)
         }
         guard saveButtons.count == 1, let saveButton = saveButtons.first else {

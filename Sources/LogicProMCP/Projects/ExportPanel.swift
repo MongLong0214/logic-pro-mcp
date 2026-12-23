@@ -198,7 +198,7 @@ struct ExportPanel: @unchecked Sendable {
         guard wait(2, { text(field) == wanted }) else {
             throw Refusal(stage: "folder_not_written", hint: "The Go to Folder sheet did not take \(folder).")
         }
-        guard key(.confirm, name) else {
+        guard wait(1, { PanelKey.hasFocus(field, runtime: runtime) }), key(.confirm, name) else {
             throw Refusal(stage: "folder_key_withheld", hint: "Return was not sent: the Go to Folder sheet did not have the focus.")
         }
         guard wait(4, { folderField(in: panel) == nil }) else {
@@ -252,7 +252,7 @@ struct ExportPanel: @unchecked Sendable {
     private func shows(_ marker: String, in panel: AXUIElement) -> Bool {
         let folder = (marker as NSString).deletingLastPathComponent
         let browser = splitGroups(in: panel).flatMap { children($0) }.filter { role($0) == kAXSplitGroupRole as String }
-        let lists = browser.flatMap { descendants(of: $0, depth: 5) }.filter {
+        let lists = browser.flatMap { AXHelpers.findOutsideFileLists(in: $0, maxDepth: 5, runtime: runtime.ax) }.filter {
             [kAXListRole as String, kAXOutlineRole as String].contains(role($0))
         }
         let selected = lists.compactMap { list -> [String]? in
@@ -382,34 +382,39 @@ struct ExportPanel: @unchecked Sendable {
     }
 }
 
-/// The two keys the panels need. The check and the key are one script, so no other window can take the
-/// front between them. Return goes out only while the open sheet's path field has the focus.
+/// The two keys the file panels need. The script asks only what System Events answers at once. Asking it for
+/// the focus took 11 s beside 2000 files, so `hasFocus` reads that itself, right before Return.
 enum PanelKey: String {
     case goToFolder = "keystroke \"g\" using {command down, shift down}"
     case confirm = "key code 36"
 
-    private static let fieldHasFocus = """
-    if not (exists sheet 1 of window 1) then return "withheld"
-                    if (value of attribute "AXIdentifier" of (value of attribute "AXFocusedUIElement")) is not "\(ExportPanel.Identifier.folderPath)" then return "withheld"
-    """
+    /// Whether Logic's keyboard focus is on the path field of the open Go to Folder sheet.
+    static func hasFocus(_ field: AXUIElement, runtime: AXLogicProElements.Runtime) -> Bool {
+        guard AXHelpers.getIdentifier(field, runtime: runtime.ax) == ExportPanel.Identifier.folderPath,
+              let app = AXLogicProElements.appRoot(runtime: runtime),
+              let focus: AXUIElement = AXHelpers.getAttribute(app, kAXFocusedUIElementAttribute as String, runtime: runtime.ax)
+        else { return false }
+        return CFEqual(focus, field)
+    }
 
-    static func send(_ key: PanelKey, to title: String) -> Bool {
+    /// Sends the key only while Logic is in front and its front window has this title.
+    func script(to title: String) -> String {
         let name = title.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "\"", with: "\\\"")
-        let identifiers = ExportPanel.Identifier.panels.sorted().map { "\"\($0)\"" }.joined(separator: ", ")
-        let script = """
+        return """
         tell application "System Events"
             tell \(LogicProTarget.appleScriptTarget().systemEventsProcessTarget)
                 if frontmost is false then return "withheld"
-                if (value of attribute "AXIdentifier" of window 1) is not in {\(identifiers)} then return "withheld"
                 if (value of attribute "AXTitle" of window 1) is not "\(name)" then return "withheld"
-                \(key == .confirm ? fieldHasFocus : "")
-                \(key.rawValue)
+                \(rawValue)
             end tell
         end tell
         return "sent"
         """
+    }
+
+    static func send(_ key: PanelKey, to title: String) -> Bool {
         guard case .completed(let output) = BoundedProcessRunner.run(
-            executable: "/usr/bin/osascript", arguments: ["-e", script], timeout: 8
+            executable: "/usr/bin/osascript", arguments: ["-e", key.script(to: title)], timeout: 8
         ) else { return false }
         return output.exitCode == 0 && output.stdout.trimmingCharacters(in: .whitespacesAndNewlines) == "sent"
     }

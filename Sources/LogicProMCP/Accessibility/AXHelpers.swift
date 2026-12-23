@@ -1301,6 +1301,16 @@ enum AXHelpers {
         }
     }
 
+    /// Everything in a file panel but the entries of its lists: a folder in view can hold thousands, and each costs
+    /// several reads.
+    static func findOutsideFileLists(in element: AXUIElement, maxDepth: Int, runtime: Runtime = .production) -> [AXUIElement] {
+        guard maxDepth > 0 else { return [] }
+        return getChildren(element, runtime: runtime).flatMap { child -> [AXUIElement] in
+            if let role = getRole(child, runtime: runtime), role == kAXListRole as String || contentTableRoles.contains(role) { return [child] }
+            return [child] + findOutsideFileLists(in: child, maxDepth: maxDepth - 1, runtime: runtime)
+        }
+    }
+
     /// Collect all descendants matching criteria. Useful for enumerating track headers, etc.
     static func findAllDescendants(
         of element: AXUIElement,

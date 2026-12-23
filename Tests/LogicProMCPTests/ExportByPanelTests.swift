@@ -81,7 +81,7 @@ struct ExportByPanelTests {
     }
 
     enum Trouble: CaseIterable {
-        case folderSheetMissing, sameLastNameElsewhere, foreignFolderStays, nameChanged, otherProjectInFront, depthNotOffered, depthNotTaken, notOpen
+        case folderSheetMissing, folderSheetWithoutFocus, sameLastNameElsewhere, foreignFolderStays, nameChanged, otherProjectInFront, depthNotOffered, depthNotTaken, notOpen
     }
 
     @Test("whatever fails before the press ends the run: no press, no file in either folder, no panel left", arguments: Trouble.allCases)
@@ -91,6 +91,7 @@ struct ExportByPanelTests {
         var stage = ""
         switch trouble {
         case .folderSheetMissing: (model.folderSheetOpens, stage) = (false, "folder_sheet_missing")
+        case .folderSheetWithoutFocus: (model.focusStaysAway, stage) = (true, "folder_key_withheld")
         case .sameLastNameElsewhere:
             // The panel ends on a folder of the same last name in another place, which holds the same record.
             let record = ExportStaging.bounce(project: place.mine, target: place.target).record as NSString
@@ -115,7 +116,7 @@ struct ExportByPanelTests {
         #expect(outcome.stage == stage)
         #expect(!outcome.fired)
         #expect(model.presses == 0)
-        if trouble == .folderSheetMissing { #expect(model.keys == [.goToFolder]) }
+        if [.folderSheetMissing, .folderSheetWithoutFocus].contains(trouble) { #expect(model.keys == [.goToFolder]) }
         #expect(!model.panelIsOpen())
         #expect(place.files(place.out).isEmpty)
         #expect(place.files(place.foreign) == before)

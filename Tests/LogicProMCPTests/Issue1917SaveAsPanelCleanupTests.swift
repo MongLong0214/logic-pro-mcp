@@ -27,6 +27,11 @@ struct Issue1917SaveAsPanelCleanupTests {
         /// A button of the panel was pressed with the bounce dialog beside it, which confirms the bounce.
         var bounceConfirmed = false
         var focusPanel = true
+        /// The Go to Folder sheet opens without the keyboard focus.
+        var focusStaysAway = false
+        /// Files in a column of the panel's browser, and how many of them were read.
+        var filesInView = 0
+        private(set) var fileReads = 0
         /// How long each AX read takes, on the virtual clock (no real sleep, so load cannot change it).
         var axDelayMicros: UInt32 = 0
         /// Virtual time since the fake was made; AX reads and save_as's pauses advance it.
@@ -55,6 +60,7 @@ struct Issue1917SaveAsPanelCleanupTests {
 
         func setSheet(_ open: Bool) {
             b.setChildren(panel, open ? panelKids + [sheet] : panelKids)
+            b.setAttribute(app, kAXFocusedUIElementAttribute as String, b.element(open && !focusStaysAway ? 31 : 21))
         }
 
         var app: AXUIElement { b.element(0) }
@@ -118,6 +124,7 @@ struct Issue1917SaveAsPanelCleanupTests {
             b.setChildren(close, [])
             b.setAttribute(sheetField, kAXRoleAttribute as String, kAXTextFieldRole as String)
             b.setAttribute(sheetField, kAXFocusedAttribute as String, false)
+            b.setAttribute(sheetField, kAXIdentifierAttribute as String, "PathTextField")
             b.setChildren(sheetField, [])
 
             setPanelOpen(false)
@@ -135,9 +142,18 @@ struct Issue1917SaveAsPanelCleanupTests {
         }
 
         func runtime() -> AXLogicProElements.Runtime {
-            b.makeLogicRuntime(
+            if filesInView > 0 {
+                let split = b.element(60), browser = b.element(61), list = b.element(62), files = (0..<filesInView).map { b.element(50_000 + $0) }
+                for (element, role, kids) in [(split, kAXSplitGroupRole, [browser]), (browser, kAXBrowserRole, [list]), (list, kAXListRole, files)] {
+                    b.setAttribute(element, kAXRoleAttribute as String, role as String)
+                    b.setChildren(element, kids)
+                }
+                panelKids.append(split)
+            }
+            return b.makeLogicRuntime(
                 appElement: app,
-                attributeValueHandler: { [self] _, _ in
+                attributeValueHandler: { [self] element, _ in
+                    if b.elementID(element) >= b.elementID(b.element(50_000)) { lock.withLock { fileReads += 1 } }
                     if axDelayMicros > 0 { advance(UInt64(axDelayMicros) * 1_000) }
                     return nil
                 },
@@ -181,7 +197,7 @@ struct Issue1917SaveAsPanelCleanupTests {
                 },
                 executeAppleScript: { [self] script in
                     lock.withLock { scripts.append(script) }
-                    if script.contains("panelTitles") {
+                    if script.contains("key code 36") {
                         // The script's own front-window check, as Logic would answer it.
                         guard panelOpen, focusPanel, !frontStolenBeforeKeystroke else { return .success("withheld") }
                         lock.withLock { keystrokesDelivered.append(script) }
@@ -298,8 +314,32 @@ struct Issue1917SaveAsPanelCleanupTests {
         fake.goToFolderOpens = true
         _ = try await run(fake, path: "/tmp/lpm-1917/out.logicx", drive: .seconds(20), cleanup: .seconds(3))
         #expect(fake.keystrokesDelivered.count == 1)
-        #expect(fake.keystrokesDelivered.allSatisfy { $0.contains("key code 36") && $0.contains("PathTextField") })
+        #expect(fake.keystrokesDelivered.allSatisfy { $0.contains("key code 36") && $0.contains("\"Save\"") })
+        // System Events needs 11 s for the focus beside 2000 files; the server reads it itself.
+        #expect(fake.keystrokesDelivered.allSatisfy { !$0.contains("AXFocusedUIElement") })
         #expect(!fake.scripts.contains { $0.contains("keystroke") || $0.contains("key code 53") })
+    }
+
+    @Test("no Return goes out while the folder sheet's field has not the focus")
+    func returnNeedsTheFocus() async throws {
+        let fake = FakeLogic(savedPath: "/tmp/lpm-1917/out.logicx")
+        (fake.goToFolderOpens, fake.focusStaysAway, fake.cancelCloses) = (true, true, true)
+        let (envelope, success, _) = try await run(
+            fake, path: "/tmp/lpm-1917/out.logicx", drive: .seconds(20), cleanup: .seconds(3))
+        #expect(!success)
+        #expect(fake.keystrokesDelivered.isEmpty)
+        #expect((envelope["hint"] as? String)?.contains("did not have the focus") == true)
+        #expect(!fake.saved)
+    }
+
+    @Test("a large folder in the panel is not read file by file")
+    func largeFolderInView() async throws {
+        let fake = FakeLogic(savedPath: "/tmp/lpm-1917/out.logicx")
+        (fake.goToFolderOpens, fake.filesInView) = (true, 2_000)
+        let (envelope, _, _) = try await run(
+            fake, path: "/tmp/lpm-1917/out.logicx", drive: .seconds(20), cleanup: .seconds(3))
+        #expect(envelope["state"] as? String == "A")
+        #expect(fake.fileReads == 0)
     }
 
     @Test("an export that started after the request is refused with nothing pressed or typed")

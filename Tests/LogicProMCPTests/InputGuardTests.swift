@@ -325,7 +325,7 @@ struct InputGuardTests {
             executeScript: { scripts.add($0); return .error("stopped") }, trackCount: { 0 }, trackNames: { [] })
         let importing = try #require(scripts.last)
         let sources: [(String, Int)] = [
-            (importing, 8), (AccessibilityChannel.confirmFolderScript(), 1),
+            (importing, 8), (PanelKey.confirm.script(to: "Save"), 1), (PanelKey.goToFolder.script(to: "Save"), 1),
             (AccessibilityChannel.gotoPositionViaDialogAppleScript(bar: 5), 5),
             (AccessibilityChannel.cycleRangeLocatorScript(startPos: "1.1.1.1", endPos: "2.1.1.1"), 4),
         ]
