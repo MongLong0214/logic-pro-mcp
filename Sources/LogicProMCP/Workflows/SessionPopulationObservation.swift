@@ -994,9 +994,10 @@ enum SessionPopulationObservation {
         let coverage: Coverage
         let reasons: [Reason]
         var rows: [AssociationRow]? = nil
+        var unresolved: [AssociationGap]? = nil
         var disclosureExposures: [DisclosureExposureRow]? = nil
         enum CodingKeys: String, CodingKey {
-            case coverage, reasons, rows
+            case coverage, reasons, rows, unresolved
             case disclosureExposures = "disclosure_exposures"
         }
     }
@@ -1038,6 +1039,15 @@ enum SessionPopulationObservation {
             }
         }
         return parents
+    }
+
+    struct AssociationGap: Encodable, Sendable {
+        let row: Int
+        let trackIndex: Int
+        let reason: String
+        enum CodingKeys: String, CodingKey {
+            case row, trackIndex = "track_index", reason
+        }
     }
 
     struct AssociationRow: Encodable, Sendable {
@@ -1448,36 +1458,48 @@ enum SessionPopulationObservation {
         }
         // An ordinal or name join between a strip and a track is not evidence of association.
         var associations = deferred(.noObservedAssociationEvidence)
-        if movementReason == nil, request.allowUINavigation, request.domains.contains(.associations),
-           let pairs = capture.freshPopulation?.selectionAssociations, !pairs.isEmpty {
-            var rows: [AssociationRow] = []
-            var heldTracks: [AXTrackBinding.Binding] = []
-            var qualified = true
-            for pair in pairs {
-                let trackMatches = live.indices.filter { live[$0].physicalBinding?.matches(pair.track) == true }
-                let stripMatches = capture.channelStrips.indices.filter { capture.channelStrips[$0].physicalBinding?.matches(pair.strip) == true }
-                guard trackMatches.count == 1, stripMatches.count == 1,
-                      let trackRow = trackMatches.first, let stripRow = stripMatches.first,
-                      !heldTracks.contains(where: { $0.matches(pair.track) }),
-                      let trackRef = allRows[trackRow].trackRef,
-                      let stripRef = capture.mixerReference(at: stripRow)?.rawValue else { qualified = false; break }
-                // Several independently selected original headers may share one
-                // held strip. Observation does not grant its consumers unique
-                // header ownership or permission to write through that alias.
-                heldTracks.append(pair.track)
-                if request.scope == .wholeProject || live[trackRow].selectionReadback == true {
-                    rows.append(.init(trackIndex: live[trackRow].id, trackRef: trackRef, mixerStripRef: stripRef,
-                        source: pair.source))
+        if movementReason == nil, request.allowUINavigation, request.domains.contains(.associations) {
+            let pairs = capture.freshPopulation?.selectionAssociations ?? []
+            var proven: [AssociationRow] = []
+            var gaps: [AssociationGap] = []
+            // Resolve independently within the stable capture. Reject every competing
+            // proof for a header, but allow distinct headers to share a held strip.
+            for row in tracks.rows {
+                func missing(_ reason: String) {
+                    gaps.append(.init(row: row.row, trackIndex: row.trackIndex, reason: reason))
                 }
+                guard let binding = live[row.row].physicalBinding else {
+                    missing("track_binding_unavailable"); continue
+                }
+                let candidates = pairs.filter { CFEqual(binding.header, $0.track.header) }
+                guard let pair = candidates.first else {
+                    missing("selection_transition_not_observed"); continue
+                }
+                guard candidates.count == 1 else {
+                    missing("competing_selection_proofs"); continue
+                }
+                guard binding.matches(pair.track) else { missing("track_binding_mismatch"); continue }
+                guard live.filter({ $0.physicalBinding?.matches(pair.track) == true }).count == 1 else {
+                    missing("track_binding_ambiguous"); continue
+                }
+                guard let trackRef = row.trackRef else { missing("track_ref_unavailable"); continue }
+                let matches = capture.channelStrips.indices.filter {
+                    capture.channelStrips[$0].physicalBinding?.matches(pair.strip) == true
+                }
+                guard let strip = matches.first else { missing("strip_binding_unavailable"); continue }
+                guard matches.count == 1 else { missing("strip_binding_ambiguous"); continue }
+                guard let stripRef = capture.mixerReference(at: strip)?.rawValue else {
+                    missing("mixer_strip_ref_unavailable"); continue
+                }
+                proven.append(.init(trackIndex: row.trackIndex, trackRef: trackRef,
+                    mixerStripRef: stripRef, source: pair.source))
             }
-            if qualified, !rows.isEmpty {
-                // Each row already required a distinct held physical header and
-                // its actual current strip. Only an independently complete whole
-                // track population can make those exhaustive observations complete.
-                let complete = request.scope == .wholeProject && tracksCoverage == .complete && rows.count == live.count
+            if !proven.isEmpty {
+                let complete = request.scope == .wholeProject && tracksCoverage == .complete && proven.count == live.count
                 associations = .init(coverage: complete ? .complete : .partial,
-                    reasons: complete ? [] : [.associationPopulationNotObserved], rows: rows)
+                    reasons: complete ? [] : [.associationPopulationNotObserved], rows: proven)
             }
+            if !gaps.isEmpty { associations.unresolved = gaps }
         }
         var hierarchy = deferred(.parentDepthNotObserved)
         // An exhaustive fresh flat population has no possible stack parent.

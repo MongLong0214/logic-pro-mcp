@@ -122,6 +122,12 @@ extension AccessibilityChannel {
         /// #1688: the association step now running and the rail's selected-header count when it
         /// began, for the refusal diagnostic below.
         private var diagnosticStep = "entry"
+        // Entry failures cannot sample AX after losing custody. Preserve the
+        // deciding checkpoint without performing another read on that path.
+        private var entryCheckpoint: String?
+        private func markEntry(_ checkpoint: String) {
+            if entryCheckpoint != nil { entryCheckpoint = checkpoint }
+        }
         private var diagnosticSelectionBefore: Int?
 
         private struct MemberIdentity: Equatable {
@@ -212,7 +218,7 @@ extension AccessibilityChannel {
         private func logRefusal(_ reason: String) {
             // The held focus, not a fresh application focus read: a diagnostic must not sample
             // (and so take part in) a focus transition the refusal has just declined to wait for.
-            Log.info(Self.refusalDiagnosticLine(reason: reason, step: diagnosticStep,
+            Log.info(Self.refusalDiagnosticLine(reason: reason, step: entryCheckpoint ?? diagnosticStep,
                 selectionBefore: diagnosticSelectionBefore,
                 selectionAfter: diagnosticStep == "entry" ? nil : diagnosticSelectionCount(),
                 focusRole: maySampleDiagnostics ? AXHelpers.getRole(expectedFocus, runtime: logic.ax) : nil),
@@ -313,7 +319,10 @@ extension AccessibilityChannel {
                 guard case .observed(let child) = selectedChildRead() else { return nil }
                 originalSelectedChild = child; expectedSelectedChild = child
             }
-            guard permitsRead(), AXHelpers.isAttributeSettable(rail, kAXSelectedChildrenAttribute as String,
+            entryCheckpoint = "entry_selection"
+            guard permitsRead() else { return nil }
+            entryCheckpoint = nil
+            guard AXHelpers.isAttributeSettable(rail, kAXSelectedChildrenAttribute as String,
                 runtime: logic.ax) == true else { return nil }
         }
 
@@ -943,7 +952,11 @@ extension AccessibilityChannel {
             // after their bookend, rather than repeating the same population census
             // twice for every caller's guarded AX read. Selection writes also
             // require the final scoped action boundary in select().
-            passiveReadBegins() && owned() && passiveReadEnds()
+            guard passiveReadBegins() else { return false }
+            markEntry("entry_ownership")
+            guard owned() else { return false }
+            markEntry("entry_final_selection_focus")
+            return passiveReadEnds()
         }
 
         private func passiveReadBegins() -> Bool {
@@ -951,6 +964,7 @@ extension AccessibilityChannel {
                   Self.exclusiveIndex(headers, ax: logic.ax) == expectedIndex else {
                 lost = true; return false
             }
+            markEntry("entry_focus")
             return passiveFocusMatches()
         }
 
@@ -1144,7 +1158,11 @@ extension AccessibilityChannel {
         }
 
         private func passiveAssociationFocusMatches(_ focus: AXUIElement) -> Bool {
-            if strips.contains(where: { CFEqual($0, focus) }) { return passiveStripMatches(focus) }
+            if strips.contains(where: { CFEqual($0, focus) }) {
+                markEntry("entry_passive_strip")
+                return passiveStripMatches(focus)
+            }
+            markEntry("entry_passive_rail_or_window")
             if CFEqual(focus, window) {
                 // Logic can leave keyboard focus on the exact project window
                 // while the Track rail owns selection and the reciprocal Mixer
@@ -1494,6 +1512,7 @@ extension AccessibilityChannel {
 
         private func railMetadataRetainsStripCustody() -> Bool {
             guard originalRailFocus != nil else { return true }
+            markEntry("entry_rail_strip_census")
             // R965-RAIL-C001: the new rail metadata reads can retire an old
             // selected child while leaving its old parent/relationship readable.
             guard let current = AXLogicProElements.mixerChannelStripsIfCompletelyRead(in: mixer, runtime: logic.ax) else { return false }
@@ -1502,11 +1521,13 @@ extension AccessibilityChannel {
 
         private func selectedChildCustodyMatches() -> Bool {
             guard let expectedSelectedChild else { return true }
+            markEntry("entry_selected_child")
             guard case .observed(let child) = selectedChildRead(), CFEqual(child, expectedSelectedChild),
                   Self.exclusiveIndex(headers, ax: logic.ax) == expectedIndex,
                   let focus: AXUIElement = AXHelpers.getAttribute(app, kAXFocusedUIElementAttribute as String,
                     runtime: logic.ax), CFEqual(focus, expectedFocus), passiveAssociationFocusMatches(focus),
                   railMetadataRetainsStripCustody() else { lost = true; return false }
+            markEntry("entry_final_window")
             // One fresh same-app window decision; retain the preceding rail
             // renewal and the following document/PID bookends independently.
             let windows = AXHelpers.getNonHelpAttributes(app,
