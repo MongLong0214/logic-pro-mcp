@@ -35,6 +35,7 @@ enum Press {
         _ element: AXUIElement,
         to desired: Bool?,
         within bound: UInt32 = 600_000,
+        permittingPress: () -> Bool = { true },
         runtime: AXHelpers.Runtime,
         read: () -> Bool?
     ) -> Outcome? {
@@ -43,6 +44,7 @@ enum Press {
         guard before != target else {
             return Outcome(before: before, target: target, after: before, pressed: false, refusal: nil)
         }
+        guard permittingPress() else { return nil }
         let refusal = once(element, runtime: runtime)
         var after: Bool?
         _ = ReadbackPoll.until(bound: bound, confirm: false) {

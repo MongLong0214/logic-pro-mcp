@@ -225,6 +225,19 @@ struct Issue965OwnedMixerNavigationTests {
         return try #require(sharedJSONObject(sharedToolText(result)))
     }
 
+    @Test func temporaryInspectionRestoresWithTheSameButtonWithoutOpeningView() async throws {
+        let fixture = Issue969MixerVisibilitySetterTests.Fixture(showing: false)
+        let tracks = Issue969MixerVisibilitySetterTests.installTracksWithFocusMovingHelp(in: fixture)
+        fixture.builder.setAttributeSettable(tracks, kAXFocusedAttribute, true)
+        fixture.installMixerButton()
+        let body = try await inspectVisibilityFixture(fixture)
+        #expect(fixture.events == ["mixer_button", "mixer_button"])
+        #expect(!fixture.showing)
+        let focus = try #require(fixture.builder.attributeValue(fixture.app, kAXFocusedUIElementAttribute))
+        #expect(CFEqual(focus as AnyObject, tracks))
+        #expect((body["ui_effects"] as? [String: Any])?["restoration"] as? String == "restored")
+    }
+
     @Test func temporaryInspectionPreservesTracksFocusAndClosesView() async throws {
         let fixture = Issue969MixerVisibilitySetterTests.Fixture(showing: false)
         let tracks = Issue969MixerVisibilitySetterTests.installTracksWithFocusMovingHelp(in: fixture)

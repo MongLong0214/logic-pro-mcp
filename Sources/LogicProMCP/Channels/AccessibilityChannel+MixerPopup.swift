@@ -62,6 +62,15 @@ extension AccessibilityChannel {
         }
     }
 
+    /// A missing area proves hidden only when the window could be searched completely.
+    static func mixerVisibility(in window: AXUIElement, runtime: AXLogicProElements.Runtime) -> Bool? {
+        switch AXLogicProElements.mixerAreaLookup(in: window, runtime: runtime, requiresCompleteAbsence: true) {
+        case .found: return true
+        case .notFound: return false
+        case .childrenUnread: return nil
+        }
+    }
+
     /// The Mixer shown when it was hidden, by the control bar's own button, and the way back.
     struct ShownMixer: @unchecked Sendable {
         let mixer: AXUIElement
@@ -72,12 +81,8 @@ extension AccessibilityChannel {
                          onFailure: (Bool) -> Void = { _ in }) async -> ShownMixer? {
             if let mixer = AXLogicProElements.mixerAreaLookup(runtime: runtime).mixer { return .init(mixer: mixer, box: nil) }
             guard let box = paneBox(.mixer, runtime: runtime), isOn(box, runtime: runtime) == false else { return nil }
-            func reach(_ visible: Bool) -> Bool {
-                Press.reach(box, to: visible, within: 2_000_000, runtime: runtime.ax,
-                            read: { isOn(box, runtime: runtime) })?.reached == true
-            }
-            guard reach(true) else {
-                onFailure(reach(false))
+            guard reachPane(box, to: true, runtime: runtime)?.reached == true else {
+                onFailure(hide(box, runtime: runtime))
                 return nil
             }
             // The strips come after the button; the same count twice is a Mixer that has been drawn.
@@ -90,7 +95,7 @@ extension AccessibilityChannel {
                 return last == read.strips.count ? mixer : nil
             }
             guard let drawn else {
-                onFailure(reach(false))
+                onFailure(hide(box, runtime: runtime))
                 return nil
             }
             return .init(mixer: drawn, box: box)
@@ -98,7 +103,15 @@ extension AccessibilityChannel {
 
         func restore(runtime: AXLogicProElements.Runtime) -> Bool {
             guard let box else { return AXLogicProElements.mixerAreaLookup(runtime: runtime).mixer != nil }
-            return Press.reach(box, to: false, within: 2_000_000, runtime: runtime.ax, read: { isOn(box, runtime: runtime) })?.reached == true
+            return Self.hide(box, runtime: runtime)
+        }
+
+        private static func hide(_ box: AXUIElement, runtime: AXLogicProElements.Runtime) -> Bool {
+            guard let window = AXLogicProElements.mainWindow(runtime: runtime),
+                  reachPane(box, to: false, runtime: runtime)?.reached == true else { return false }
+            return ReadbackPoll.until(bound: 2_000_000, step: 100_000, confirm: false) {
+                mixerVisibility(in: window, runtime: runtime) == false
+            }
         }
     }
 

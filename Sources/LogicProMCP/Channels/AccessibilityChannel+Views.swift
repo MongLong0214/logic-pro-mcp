@@ -15,14 +15,22 @@ extension AccessibilityChannel {
     }
 
     /// Only an absent button permits a menu fallback. A refused lookup is inconclusive.
-    static func paneBoxes(_ pane: MainWindowPane, runtime: AXLogicProElements.Runtime) -> [AXUIElement]? {
-        switch AXLogicProElements.controlBarResolution(runtime: runtime) {
+    static func paneBoxes(_ pane: MainWindowPane, in window: AXUIElement? = nil, runtime: AXLogicProElements.Runtime) -> [AXUIElement]? {
+        switch AXLogicProElements.controlBarResolution(in: window, runtime: runtime) {
         case .refused: return nil
         case .absent: return []
         case .found(let bar):
-            return AXLogicProElements.controlBarCheckboxes(in: bar, runtime: runtime).filter {
-                AXHelpers.getIdentifier($0, runtime: runtime.ax) == pane.rawValue
+            var matches: [AXUIElement] = []
+            for box in AXLogicProElements.controlBarCheckboxes(in: bar, runtime: runtime) {
+                let id: Result<String?, AXHelpers.AXStatusError> = AXHelpers.getAttributeResult(
+                    box, kAXIdentifierAttribute, runtime: runtime.ax)
+                switch id {
+                case .success(let value) where value == pane.rawValue: matches.append(box)
+                case .failure(let error) where !error.isDefinitiveAbsence: return nil
+                default: break
+                }
             }
+            return matches
         }
     }
 
@@ -31,8 +39,11 @@ extension AccessibilityChannel {
         return boxes[0]
     }
 
-    static func reachPane(_ box: AXUIElement, to desired: Bool?, runtime: AXLogicProElements.Runtime) -> Press.Outcome? {
-        Press.reach(box, to: desired, within: 2_000_000, runtime: runtime.ax) { isOn(box, runtime: runtime) }
+    static func reachPane(_ box: AXUIElement, to desired: Bool?, runtime: AXLogicProElements.Runtime,
+                          permittingPress: () -> Bool = { true }) -> Press.Outcome? {
+        Press.reach(box, to: desired, within: 2_000_000, permittingPress: permittingPress, runtime: runtime.ax) {
+            isOn(box, runtime: runtime)
+        }
     }
 
     static func isOn(_ element: AXUIElement, runtime: AXLogicProElements.Runtime) -> Bool? {
