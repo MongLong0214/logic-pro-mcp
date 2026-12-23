@@ -8,6 +8,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) 
 
 ## [Unreleased]
 
+- A notification on screen no longer stops commands that click in Logic. Notification Center's window then covers the whole screen, and every click was refused with `logic_not_frontmost`. Only a point under the banner itself is refused now.
 - `rename_region` changes a name only with `replace_existing: true`; without it the call is refused with `slot_occupied` and the present name (#1588).
 - Song rebuild (#1756, #1750) reports relative improvement separately. Publication requires two repeatable renders of the final mix and every instrumental stem to meet all fixed limits at the exact reference length.
 - Song rebuild (#1752): bar lines follow a pickup, tempo changes, 3/4, 6/8 and changes of metre. A recording whose downbeat or pulse is undecided is refused by name instead of becoming 4/4. Every supplied note is listed with what became of it. A metre has to last eight bars, and each refusal names its bars; `metre.json` beside the mix names the metres by hand and is checked against the recording; `"sure": true` in it overrules that check, and the report says so.
