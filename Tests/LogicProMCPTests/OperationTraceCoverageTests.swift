@@ -408,6 +408,37 @@ extension OperationTraceTests {
         await OperationTraceStore.shared.clear()
     }
 
+    @Test func auxReplaysCompleteFreshTracesWithoutAnotherWrite() async throws {
+        let previous = replaceOperationTraceCoverageFlag(with: "1")
+        defer { _ = replaceOperationTraceCoverageFlag(with: previous) }
+        for id in [OperationID.mixerEnsureAuxBusVerified, .mixerRemoveAuxBusVerified] {
+            let spec = try #require(OperationRegistry.specs.first { $0.id == id })
+            let contract = try #require(OperationRegistry.parameterContracts[id])
+            let params = contract.params.compactMapValues(\.sample)
+            let router = ChannelRouter(), journal = SagaJournal(), cache = StateCache()
+            await cache.updateTracks([TrackState(id: 0, name: "Track 1", type: .audio)])
+            let channel = MockChannel(id: .accessibility, successEnvelope: #"{"state":"A","success":true}"#)
+            await router.register(channel)
+            var ids = Set<TraceID>()
+            for replay in [false, true] {
+                let context = OperationTraceContext()
+                let result = await OperationTraceContext.$current.withValue(context) {
+                    await MixerDispatcher.handle(command: spec.command, params: params, router: router,
+                                                 cache: cache, sagaJournal: journal, verifiedGate: VerifiedOpGate())
+                }
+                let traceID = try #require(context.traceID)
+                let stored = await OperationTraceStore.shared.trace(traceID)
+                let trace = try #require(stored)
+                #expect(sharedJSONObject(sharedToolText(result))?["trace_id"] as? String == traceID.rawValue)
+                #expect(trace.completedAt != nil)
+                #expect(trace.events.contains { $0.phase == .writeBoundaryCrossed } == !replay)
+                ids.insert(traceID)
+            }
+            #expect(ids.count == 2)
+            #expect(await channel.executedOps.count == 1)
+        }
+    }
+
     /// ADR-005 zero-write census (inverse gate). Read-only ops start no trace
     /// by design, so the contract is an ABSENCE: for EVERY read-only registry
     /// spec — not a hand-picked sample — invoking the real bound handler must
@@ -913,6 +944,7 @@ private func dispatchOperationTraceCoverageSpec(
             params: params,
             router: router,
             cache: cache,
+            sagaJournal: SagaJournal(),
             verifiedGate: VerifiedOpGate()
         )
     case .logicNavigate:
@@ -1051,7 +1083,8 @@ private func operationTraceCoverageParams(
     case .mixerSetSendModeVerified:
         return ["ordinal": .int(1), "mode": .string("pre_fader"), "expected_current": .string("post_fader")]
     case .mixerEnsureAuxBusVerified:
-        return ["track": .int(0)]
+        return ["track": .int(0), "confirmed": .bool(true), "idempotency_key": .string("auxbus_trace"),
+                "confirmed_plan_hash": .string(String(repeating: "a", count: 64))]
     case .mixerRemoveAuxBusVerified:
         return ["receipt": .string("auxbus_none"), "confirmed": .bool(true)]
     case .mixerGetSideChainVerified:

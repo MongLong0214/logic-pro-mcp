@@ -98,9 +98,26 @@ struct PatchBrowserTests {
         b.setChildren(logic.window, [bar, logic.rail])
         b.setAttribute(b.element(11), kAXTitleAttribute, "보기")
         b.setAttribute(logic.menuItem, kAXTitleAttribute, "브라우저 보기")
-        let runtime = b.makeLogicRuntime(appElement: logic.app, setAttributeHandler: nil, performActionHandler: { el, action in
+        b.setAttribute(logic.app, kAXFocusedWindowAttribute, logic.window)
+        b.setAttribute(logic.app, kAXFocusedUIElementAttribute, logic.rail)
+        // The table fills after the pane is shown: one row for the first 0.4 seconds.
+        let opened = LockedValue<ContinuousClock.Instant?>(nil)
+        let first = b.element(200)
+        let runtime = b.makeLogicRuntime(appElement: logic.app, attributeValueHandler: { element, attribute in
+            guard element == logic.table, attribute == kAXRowsAttribute as String,
+                  let since = opened.value, ContinuousClock.now - since < .milliseconds(400) else { return nil }
+            return .some([first] as CFArray)
+        }, setAttributeHandler: { element, attribute, _ in
+            if attribute == kAXFocusedAttribute as String, element == logic.rail { b.setAttribute(logic.app, kAXFocusedUIElementAttribute, logic.rail) }
+            return true
+        }, performActionHandler: { el, action in
             if action == kAXPressAction as String, el == box || el == logic.menuItem {
                 logic.shown.toggle()
+                // Logic gives the patch table the keyboard focus when the Browser opens.
+                if logic.shown {
+                    opened.value = .now
+                    b.setAttribute(logic.app, kAXFocusedUIElementAttribute, logic.panel)
+                }
                 b.setAttribute(box, kAXValueAttribute, logic.shown ? 1 : 0)
                 b.setChildren(logic.window, logic.shown ? [bar, logic.rail, logic.panel] : [bar, logic.rail])
             }
@@ -111,10 +128,26 @@ struct PatchBrowserTests {
             try #require(result.isSuccess)
             let inventory = try JSONDecoder().decode(LibraryAccessor.Inventory.self, from: Data(result.message.utf8))
             #expect(inventory.presetsByCategory["Browser"] == logic.patches)
+            #expect(AXHelpers.getAttribute(logic.app, kAXFocusedUIElementAttribute, runtime: runtime.ax) == logic.rail)
         }
-        let expected = hasButton ? [box] : [b.element(11), logic.menuItem]
+        let expected = hasButton ? [box, box, box, box] : [b.element(11), logic.menuItem]
         #expect(b.allActionCalls.map { $0.elementID } == expected.map { b.elementID($0) })
-        #expect(logic.shown && b.setCalls.isEmpty)
+        #expect(logic.shown == !hasButton)
+    }
+
+    @Test("A long patch table gives its first rows and says how many there are")
+    func listLibraryOfThousands() async throws {
+        let logic = Logic()
+        logic.patches = (0..<1_000).map { "Patch \($0)" }
+        logic.shown = true
+        logic.draw(filter: nil)
+        let result = await AccessibilityChannel.listLibrary(runtime: logic.runtime)
+        let inventory = try JSONDecoder().decode(LibraryAccessor.Inventory.self, from: Data(result.message.utf8))
+        #expect(inventory.presetsByCategory["Browser"] == Array(logic.patches.prefix(AccessibilityChannel.libraryListLimit)))
+        let object = try #require(sharedJSONObject(result.message))
+        let complete = try #require(object["complete"] as? Bool)
+        #expect(!complete)
+        #expect(object["rows_shown"] as? Int == 1_000)
     }
 
     static func library(_ paths: [String]) -> LibraryRoot {
@@ -300,5 +333,15 @@ struct OpenBrowserWindowSearchTests {
         #expect(AXLogicProElements.inspectorStripReading(expectedName: "피아노 Übung", runtime: runtime) == .instrumentFamily)
         #expect(AXLogicProElements.inspectorStripButtons(expectedName: "피아노 Übung", runtime: runtime) == ["Vintage Upright"])
         #expect(AXLogicProElements.inspectorStripButtons(expectedName: "Imported take", runtime: runtime) == nil)
+    }
+}
+
+private final class LockedValue<Value>: @unchecked Sendable {
+    private let lock = NSLock()
+    private var stored: Value
+    init(_ value: Value) { stored = value }
+    var value: Value {
+        get { lock.withLock { stored } }
+        set { lock.withLock { stored = newValue } }
     }
 }

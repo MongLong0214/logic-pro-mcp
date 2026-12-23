@@ -287,7 +287,7 @@ extension AccessibilityChannel {
         return annotate(result, with: extras)
     }
 
-    private static func annotate(_ result: ChannelResult, with extras: [String: Any]) -> ChannelResult {
+    static func annotate(_ result: ChannelResult, with extras: [String: Any]) -> ChannelResult {
         guard let data = result.message.data(using: .utf8),
               var object = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else { return result }
         for (key, value) in extras { object[key] = value }

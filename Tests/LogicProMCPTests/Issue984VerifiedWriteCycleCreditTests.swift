@@ -223,8 +223,10 @@ struct Issue984VerifiedWriteCycleCreditTests {
             selected: [false, true, true, false], changedRow: 2).verifiedCycleShape)
     }
 
-    @Test func historyRestoreMustReadBackTheSameTrack() {
-        #expect(Self.trackRecord(
+    @Test func runnerOnlyUndoCannotEarnRestoreCreditFromARename() {
+        #expect(QualificationRecipes.provedByRunner(.editUndo))
+        #expect(QualificationTransport.mutationRestorePolicy(for: .editUndo) == nil)
+        #expect(!Self.trackRecord(
             operation: .editUndo, field: "name", before: #""before""#,
             changed: #""after""#, restoredRef: "track-1"
         ).verifiedCycleShape)
