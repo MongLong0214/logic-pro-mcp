@@ -122,6 +122,32 @@ struct SliderStepTests {
         #expect(scale.neighbours(of: 6.1) == ["6.0"])
     }
 
+    /// The fader's text in the census of each language, `volume fader level, 0.0 dB` in English.
+    @Test(arguments: ["en-US", "ko-KR", "ja-JP", "de-DE", "es-ES", "fr-FR", "it-IT", "pt-BR", "zh-CN", "zh-TW"])
+    func aLevelIsReadInEveryLanguage(_ locale: String) throws {
+        let census = try scriptContents("docs/observations/2026-12-12-\(locale)-mixer-channel_strips-census.json")
+        let written = try #require(census.firstMatch(of: /, (0\.0 [^"]+)"/)?.1)
+        let unit = String(written.dropFirst(4))
+        #expect(AccessibilityChannel.level(String(written)) == 0)
+        #expect(AccessibilityChannel.level("-6.0\u{A0}\(unit)") == -6)
+        #expect(AccessibilityChannel.level("+0.7\(unit)") == 0.7)
+        #expect(AccessibilityChannel.level("-∞\(unit)") == -.infinity)
+        let fader = SliderModel(SliderModel.fader.map { $0 == "-∞" ? $0 : "\($0) \(unit)" }, at: 173)
+        #expect(AXValueExtractors.levelDB(of: fader.element, runtime: fader.runtime) == "0.0")
+        guard case .reached = go(fader, to: "-6.0") else { Issue.record("not reached"); return }
+        #expect(fader.text == "-6.0 \(unit)")
+    }
+
+    @Test func aLevelIsReadWithTheRegionsDecimalMarkAndMinusSign() {
+        #expect(AccessibilityChannel.level("-6,0") == -6)
+        #expect(AccessibilityChannel.level("+0,7dB") == 0.7)
+        #expect(AccessibilityChannel.level("\u{2212}6,0 dB") == -6)
+        for text in ["", "dB", "-6,0,0", "-6.0 Hz", "dB 6", "left"] { #expect(AccessibilityChannel.level(text) == nil, "\(text)") }
+        let knob = SliderModel(SliderModel.send.map { $0.replacingOccurrences(of: ".", with: ",") }, at: 40)
+        guard case .reached = go(knob, to: "-6.0") else { Issue.record("not reached"); return }
+        #expect(knob.text == "-6,0")
+    }
+
     @Test func theExamplesOfTheRequest() {
         #expect(AccessibilityChannel.LevelScale.send.neighbours(of: -6.05) == ["-7.0", "-6.0"])
         #expect(AccessibilityChannel.LevelScale.send.neighbours(of: -50) == ["-51.0", "-49.0"])

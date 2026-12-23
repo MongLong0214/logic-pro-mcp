@@ -3784,6 +3784,14 @@ enum AXLocalePolicy {
         derivedFrom: "logic-canon://strings/Contents%2FFrameworks%2FLogic.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/en/OK#value"
     )
 
+    /// #1988: the unit Logic writes behind a level, for example `-6.0 dB` on a fader.
+    static let levelUnit = LabelSet(
+        canonical: "dB",
+        variants: ["分貝"],
+        rationale: "The unit of a level on a fader. Nine locales write `dB`; Traditional Chinese writes `0.0 分貝` (census 2026-12-12).",
+        derivedFrom: "logic-canon://strings/Contents%2FFrameworks%2FMAMixer.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/en/dB#value"
+    )
+
     /// #1695: The Bounce dialog's file-type popup, matched by its AX title (measured ko-KR 2026-12-08: `파일 유형:`).
     static let bounceFileTypeLabel = LabelSet(
         canonical: "File Type:",
@@ -4400,6 +4408,7 @@ enum AXLocalePolicy {
         inspectorChannelStripHelpPrefix,
         assignControlHelpKeyword,
         okButton,
+        levelUnit,
         bounceFileTypeLabel,
         bounceBitDepthLabel,
         bounceSampleRateLabel,
