@@ -94,6 +94,11 @@ follows the map.
 
 `Transcription/correspondence.json` lists every supplied note with the score
 row it became, or the reason it was dropped.
+Unless the MIDI is taken as it is, each note also says how well the recording
+supports it: `attack`, `pitch` and `confidence` from 0 to 1, `moved` in seconds
+and `disagrees`. These values change no note. On made recordings they rank a
+late, invented or wrong-key note below a right one in at least 99 % of pairs,
+but a wrong drum piece in only 75 %: do not rely on them for that.
 
 ## Refine an exported MIDI performance
 

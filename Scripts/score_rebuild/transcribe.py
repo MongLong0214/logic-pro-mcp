@@ -49,9 +49,20 @@ def correspondence(source, events, fates, score):
         for n in events[i]:
             placed.append(rows[n.key][seen[n.key]])
             seen[n.key] += 1
-        result.append(dict(part=part.name, notes=[
-            dict(source=[n.start, n.stop, n.key, n.velocity], **(dict(dropped=f) if type(f) is str else dict(score=placed[f])))
-            for n, f in zip(source.supplied[i] + source.doubled[i], fates[i] + ["doubled"] * len(source.doubled[i]))]))
+        evidence = None
+        if os.environ.get("LPM_MIDI_ASIS") != "1":
+            from . import confidence
+            stem = inventory.decode(part.clip, confidence.RATE) if part.clip else None
+            evidence = confidence.Evidence(stem, part.role)
+        notes = []
+        for n, fate in zip(source.supplied[i] + source.doubled[i], fates[i] + ["doubled"] * len(source.doubled[i])):
+            row = None if isinstance(fate, str) else placed[fate]
+            item = dict(source=[n.start, n.stop, n.key, n.velocity])
+            item.update(dict(dropped=fate) if row is None else dict(score=row))
+            if evidence is not None:
+                item.update(evidence.measure(n, row, score.clock))
+            notes.append(item)
+        result.append(dict(part=part.name, notes=notes))
     return result
 
 
