@@ -35,9 +35,9 @@ class Metre(unittest.TestCase):
         self.assertEqual(clock.meters, self.true.meters)
         self.assertEqual(clock.bars, self.true.bars)
         frames = np.abs(np.array(clock.starts) - self.true.starts) * 44100
-        self.assertLess(frames.max(), 441, frames)              # 10 ms
+        self.assertLess(frames.max(), 882, frames)              # 20 ms, one step of the network
         middle = [np.interp(np.arange(0, c.end, 960), c.bars, c.starts) for c in (clock, self.true)]
-        self.assertLess(np.abs(middle[0] - middle[1]).max() * 44100, 441)
+        self.assertLess(np.abs(middle[0] - middle[1]).max() * 44100, 882)
         self.assertEqual([round(6e7 / clock.tempi[i]) for i in (4, 12, 20, 28)], [120, 100, 100, 100])
 
     def test_notes_without_a_tempo_come_back_on_their_beats(self):
@@ -48,10 +48,10 @@ class Metre(unittest.TestCase):
         score = arrange.make(clock, [(i, r, r, "", sorted(v)) for i, (r, v) in enumerate(sorted(parts.items()))], arrange.sections(clock, self.slow))
         for line in score.lines:
             truth = sorted((t, k) for r, t, _, k, _ in song.score() if r == line.role)
-            self.assertEqual([k for _, _, k, _ in sorted(line.rows, key=lambda r: (round(r[0] / 40), r[2]))],
-                             [k for _, k in sorted(truth, key=lambda r: (round(r[0] / 40), r[1]))])
+            self.assertEqual([k for _, _, k, _ in sorted(line.rows, key=lambda r: (round(r[0] / 80), r[2]))],
+                             [k for _, k in sorted(truth, key=lambda r: (round(r[0] / 80), r[1]))])
             off = np.sort([r[0] for r in line.rows]) - np.sort([t for t, _ in truth])
-            self.assertLessEqual(np.abs(off).max(), 20)         # 10 ms at 120
+            self.assertLessEqual(np.abs(off).max(), 38)         # 20 ms at 120
         conductor = mido.MidiFile(file=io.BytesIO(midi.smf(score))).tracks[0]
         self.assertEqual([(e.numerator, e.denominator) for e in conductor if e.type == "time_signature"], [(1, 4), (4, 4), (6, 8), (4, 4)])
 

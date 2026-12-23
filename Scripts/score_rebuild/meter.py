@@ -196,11 +196,11 @@ def fit(field, duration):
 
 
 # The bar model: a song is a pickup and then bars of three kinds, each with its own length in frames of 20 ms. The kind "three" is a bar of 3/4 or
-# 6/8: the network marks its beats in thirds, in halves, or now one now the other; which it is, the accents of the recording say (see accents).
+# 6/8: the network marks its beats in thirds, in halves, in eighths, or now one now the other; which it is, the accents of the recording say.
 KINDS = (4, 3, 2)
 QUARTER = 14, 60                          # frames of a quarter: 214 to 50 per minute
 MARK, DOWN = (-3., 5.), (-4., 5.)         # the network's logits count only within these bounds
-DRIFT, TURN, HALF_BAR = 400., 6., 3.      # cost of a slow change of tempo (times log ratio squared), of a sudden one or a new metre, of each bar of 2/4
+DRIFT, TURN, HALF_BAR = 400., 6., 3.      # cost of a slow change of tempo (times log ratio squared), of a sudden one or a new metre (both at once: twice), of each bar of 2/4
 
 
 def harmony(x):
@@ -251,6 +251,7 @@ class _Bars:
         split = np.mean([at(self.onset, i, 6) for i in (1, 2, 4, 5)], axis=0) - np.maximum(at(self.onset, 1, 4), at(self.onset, 3, 4))
         half = at(self.beat, 1, 2)
         three = np.maximum(thirds, half + np.clip(8. * split, -9., 3.) - 2.)
+        three = np.maximum(three, thirds + half + at(self.beat, 1, 6) + at(self.beat, 5, 6))
         return self.beat[t] + self.down[t] + np.choose(self.kind, [four, three, half - HALF_BAR])
 
     def best(self):
@@ -268,6 +269,8 @@ class _Bars:
             near.append((j, np.where(ok & (self.kind[j] == self.kind) & (abs(ratio) < .06), DRIFT * ratio ** 2, np.inf)))
         index, cost = np.array([j for j, _ in near]), np.array([c for _, c in near])
         quarter = n / np.array(KINDS)[self.kind]
+        groups = [np.flatnonzero(self.kind == k) for k in range(len(KINDS))]
+        even = np.array([[group[np.argmin(abs(quarter[group] - q))] for q in quarter] for group in groups])     # the other metre at the same tempo
         for t in range(self.size):
             here = value[t]
             top = np.argmax(here)
@@ -283,7 +286,10 @@ class _Bars:
                 smooth = here[index] - cost
                 which = np.argmax(smooth, axis=0)
                 smooth = smooth[which, np.arange(reach)]
-                for v, s in ((smooth, index[which, np.arange(reach)]), (here[top] - TURN, top)):
+                sudden = np.array([group[np.argmax(here[group])] for group in groups])[self.kind]
+                same = even[np.argmax(here[even], axis=0), np.arange(reach)]
+                for v, s in ((smooth, index[which, np.arange(reach)]), (here[sudden] - TURN, sudden), (here[same] - TURN, same),
+                             (here[top] - 2 * TURN, top)):
                     source = np.where(v > best, s, source)
                     best = np.maximum(best, v)
             total = best + self.score(t)
@@ -311,13 +317,15 @@ def _peak(values, t):
 
 
 def _accents(bars, grid):
-    """(numerator, denominator) of each bar. A run of bars in three is 6/8 when the recording stresses their middle more than their thirds."""
+    """(numerator, denominator) of each bar. A run of bars in three is 6/8 when the network counts its
+    eighths, or the recording stresses the middle of the bars more than their thirds."""
     result = []
     for kind, run in groupby(bars, key=lambda b: b[1]):
         run = list(run)
-        def strength(share):return np.mean([grid.onset[int(round(t + n * share))] for t, _, n in run])
+        def mean(x, share):return np.mean([x[int(round(t + n * share))] for t, _, n in run])
+        eighths = mean(grid.beat, 1 / 6) > 0 and mean(grid.beat, 5 / 6) > 0
         metre = (2, 4) if kind == 2 else (4, 4) if kind == 4 else \
-            (6, 8) if strength(1 / 2) > .5 * (strength(1 / 3) + strength(2 / 3)) else (3, 4)
+            (6, 8) if eighths or mean(grid.onset, 1 / 2) > .5 * (mean(grid.onset, 1 / 3) + mean(grid.onset, 2 / 3)) else (3, 4)
         result += [metre] * len(run)
     return result
 
@@ -366,7 +374,7 @@ def _clock(lines, metres, duration):
         metre = (eighths, 8) if eighths % 2 else (eighths // 2, 4)
         lines[0:0], metres[0:0], widths[0:0] = [0.], [metre], [beat.quarters(metre)]
     lines[0] = 0.
-    while len(metres) > 1 and lines[-2] >= duration - .016 * (lines[-1] - lines[-2]):
+    while len(metres) > 1 and lines[-2] >= duration - .03 * (lines[-1] - lines[-2]):
         for rows in (lines, metres, widths):
             rows.pop()
     lines[-1] = max(lines[-1], duration)
@@ -391,14 +399,16 @@ def _clock(lines, metres, duration):
     return beat.Clock.make(us, metres)
 
 
-def margins(bars, grid):
+def margins(bars, metres, grid):
     """What the reading rests on, in log odds per bar: the bar line against the best other beat, and the beats against twice and half as many."""
     down, mid, thin = [], [], []
-    for kind in {k for _, k, _ in bars}:
-        rows = [(t, n) for t, k, n in bars if k == kind]
+    for metre in set(metres):
+        rows = [(t, n) for (t, _, n), m in zip(bars, metres) if m == metre]
+        kind = 2 if metre == (6, 8) else metre[0]
         def mean(x, share):return float(np.mean([x[int(round(t + n * share))] for t, n in rows]))
         down.append((len(rows), mean(grid.down, 0) - max(mean(grid.down, i / kind) for i in range(1, kind))))
-        mid.append((len(rows), mean(grid.beat, .5 / kind)))
+        # in 6/8 the pulse asked about is the eighth where the network counts eighths
+        mid.append((len(rows), mean(grid.beat, 1 / 12 if metre == (6, 8) and mean(grid.beat, 1 / 6) > 0 else .5 / kind)))
         thin.append((len(rows), min(mean(grid.beat, i / kind) for i in range(kind))))
     total = sum(n for n, _ in down)
     return tuple(sum(n * v for n, v in x) / total for x in (down, mid, thin))
@@ -415,10 +425,10 @@ def read(field, curve, change, duration):
         return None
     grid = _Bars(field, curve, change)
     bars = grid.best()
-    first, twice, half = margins(bars, grid)
+    metres = _accents(bars, grid)
+    first, twice, half = margins(bars, metres, grid)
     require(first >= CLEAR_DOWNBEAT, "ambiguous_downbeat")
     require(twice <= -CLEAR_PULSE and half >= CLEAR_PULSE, "ambiguous_half_time")
-    metres = _accents(bars, grid)
     clock = _clock(_lines(bars, metres, field[0].astype(float)), metres, duration)
     # One metre from the first beat to the last: the constant or drifting grid of fit, when it says the same.
     if clock.meter == simple.meter and abs(len(clock.starts) - len(simple.starts)) <= 1 and all(

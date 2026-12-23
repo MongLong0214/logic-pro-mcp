@@ -15,7 +15,7 @@ def clock(bars=BARS):
 def score(bars=BARS):
     """(role, tick, ticks, key, velocity), as a player would write them down."""
     c, out = clock(bars), []
-    roots = dict(pickup=(43,), verse=(36, 33, 41, 43), chorus=(41, 43, 40, 45), episode=(38, 43, 36, 45))
+    roots = dict(pickup=(43,), verse=(36, 33, 41, 43), chorus=(41, 43, 40, 45), episode=(38, 43, 36, 45), waltz=(36, 45, 41, 43))
     place = {}
     for i, (metre, _, name) in enumerate(bars):
         first = c.bars[i]
@@ -41,6 +41,15 @@ def score(bars=BARS):
                 add("bass", at, .9 if at < 2 else .4, root + step, 96)
             for at, step in enumerate((0, third, 7, 12, 7, third)):
                 add("keyboard", at / 2, .45, root + 24 + step, 90 if at % 3 == 0 else 70)
+        elif metre == (3, 4):
+            for at in range(6):
+                add("drums", at / 2, .2, 42, 86 if at % 2 == 0 else 60)
+            add("drums", 0, .3, 36, 108)
+            for at in (1, 2):
+                add("drums", at, .3, 38, 84)
+                for step in (0, third, 7):
+                    add("keyboard", at, .8, root + 24 + step, 72)
+            add("bass", 0, 2.8, root, 98)
         else:
             for at in range(8):
                 add("drums", at / 2, .2, 42, 86 if at % 2 == 0 else 64)
@@ -53,8 +62,9 @@ def score(bars=BARS):
             for at, step in ((0, 0), (1, 0), (2, 7), (3, 12)) if name == "verse" else ((0, 0), (1.5, 7), (2, 12), (3.5, third)):
                 add("bass", at, .8 if at == int(at) else .4, root + step, 98)
             for step in (0, third, 7):
-                add("keyboard", 0, 1.9 if name == "verse" else .9, root + 24 + step, 88)
-                add("keyboard", 2, 1.9, root + 24 + step, 76)
+                add("keyboard", 0, 1.9 if name == "verse" else 3.9, root + 24 + step, 88)
+                if name == "verse":
+                    add("keyboard", 2, 1.9, root + 24 + step, 76)
     return sorted(out, key=lambda e: e[1])
 
 
