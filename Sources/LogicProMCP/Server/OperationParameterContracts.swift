@@ -287,6 +287,27 @@ extension OperationRegistry {
                 "allow_create_aux": .enforced(.boolean, .bool(false)),
             ], required: [["target_ref"], ["ordinal"], ["destination"], ["expected_current"], ["replace_existing"]]),
 
+            "mixer.ensure_aux_bus_verified": .init(params: [
+                "track": index(), "target_ref": targetRef, "project_ref": projectRef,
+                "via": .enforced(.scalar, .string("send"), allowed: ["send", "output"]),
+                "bus": index(1), "name": .enforced(.string, .string("Reverb")),
+                "level_db": .enforced(.scalar, .string("-6.0")),
+                "output": .enforced(.object, .object(["kind": "stereo_output"])),
+            ], required: [["track", "target_ref"]]),
+            "mixer.remove_aux_bus_verified": .init(params: [
+                "receipt": .enforced(.string, .string("auxbus_lpm_contract_967")), "confirmed": .enforced(.boolean, .bool(false)),
+            ], required: [["receipt"]]),
+            "mixer.get_side_chain_verified": .init(params: [
+                "track": index(), "target_ref": targetRef, "project_ref": projectRef,
+                "slot": index(), "plugin_name": .enforced(.string, .string("Compressor")),
+            ], required: [["track", "target_ref"], ["slot"], ["plugin_name"]]),
+            "mixer.set_side_chain_verified": .init(params: [
+                "track": index(), "target_ref": targetRef, "project_ref": projectRef,
+                "slot": index(), "plugin_name": .enforced(.string, .string("Compressor")),
+                "source": .enforced(.object, .object(["kind": "bus", "number": .int(1)])),
+                "expected_current": .enforced(.object, .object(["kind": "none"])),
+            ], required: [["track", "target_ref"], ["slot"], ["plugin_name"], ["source"]]),
+
             // logic_navigate
             "navigate.goto_bar": .init(params: ["bar": index(9)], required: [["bar"]]),
             "navigate.goto_marker": .init(params: [

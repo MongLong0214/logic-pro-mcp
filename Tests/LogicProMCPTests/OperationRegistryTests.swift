@@ -42,6 +42,10 @@ struct OperationRegistryTests {
         (.mixerSetSendBypassVerified, "set_send_bypass_verified"),
         (.mixerSetSendLevelVerified, "set_send_level_verified"),
         (.mixerSetSendModeVerified, "set_send_mode_verified"),
+        (.mixerEnsureAuxBusVerified, "ensure_aux_bus_verified"),
+        (.mixerRemoveAuxBusVerified, "remove_aux_bus_verified"),
+        (.mixerGetSideChainVerified, "get_side_chain_verified"),
+        (.mixerSetSideChainVerified, "set_side_chain_verified"),
     ]
 
     private static let navigateCommands: [(String, String)] = [
@@ -63,7 +67,8 @@ struct OperationRegistryTests {
     private static func mixerDeadline(_ id: OperationID) -> Double {
         if id == .mixerSetOutputVerified { return 300 }
         return [.mixerSetInputBusVerified, .mixerSetSendOutputVerified,
-                .mixerSetSendLevelVerified, .mixerSetSendModeVerified].contains(id) ? 90 : 25
+                .mixerSetSendLevelVerified, .mixerSetSendModeVerified, .mixerEnsureAuxBusVerified, .mixerRemoveAuxBusVerified,
+                .mixerGetSideChainVerified, .mixerSetSideChainVerified].contains(id) ? 90 : 25
     }
 
     private static let navigateAvailabilityOverrides: [String: AvailabilityPolicy] = [
@@ -184,7 +189,7 @@ struct OperationRegistryTests {
     @Test("all mixer metadata matches current runtime truth")
     func mixerMetadata() throws {
         let mixerSpecs = OperationRegistry.specs.filter { $0.tool == .logicMixer }
-        let targetBearingCommands: Set<String> = ["set_volume", "set_pan", "insert_plugin", "remove_plugin", "set_output_verified", "get_output_verified", "get_input_bus_verified", "set_input_bus_verified", "get_send_destination_verified", "set_send_output_verified", "get_send_bypass_verified", "set_send_bypass_verified", "set_send_level_verified", "set_send_mode_verified"]
+        let targetBearingCommands: Set<String> = ["set_volume", "set_pan", "insert_plugin", "remove_plugin", "set_output_verified", "get_output_verified", "get_input_bus_verified", "set_input_bus_verified", "get_send_destination_verified", "set_send_output_verified", "get_send_bypass_verified", "set_send_bypass_verified", "set_send_level_verified", "set_send_mode_verified", "ensure_aux_bus_verified", "get_side_chain_verified", "set_side_chain_verified"]
         #expect(Set(Self.mixerCommands.map(\.1)) == Set(mixerSpecs.map(\.command)))
 
         for (id, command) in Self.mixerCommands {
@@ -193,14 +198,15 @@ struct OperationRegistryTests {
             #expect(spec.tool == .logicMixer)
             #expect(spec.command == command)
             #expect(spec.mutability == (["get_output_verified", "get_input_bus_verified", "get_send_destination_verified", "get_send_bypass_verified"].contains(command) ? .readOnly : .mutating))
-            #expect(spec.confirmation == (["insert_plugin", "remove_plugin"].contains(command) ? .l2 : .none))
+            #expect(spec.confirmation == (["insert_plugin", "remove_plugin", "remove_aux_bus_verified"].contains(command) ? .l2 : .none))
             #expect(spec.target == (targetBearingCommands.contains(command) ? .acceptsStableTarget : .none))
             #expect(spec.verification == .readbackRequired)
             #expect(spec.retry == .neverAutomatic)
             let expectedDeadline: DeadlineClass = id == .mixerSetOutputVerified
                 ? .long
                 : [OperationID.mixerSetInputBusVerified, .mixerSetSendOutputVerified,
-                   .mixerSetSendLevelVerified, .mixerSetSendModeVerified].contains(id) ? .medium : .short
+                   .mixerSetSendLevelVerified, .mixerSetSendModeVerified, .mixerEnsureAuxBusVerified, .mixerRemoveAuxBusVerified,
+                   .mixerGetSideChainVerified, .mixerSetSideChainVerified].contains(id) ? .medium : .short
             #expect(spec.deadline == expectedDeadline)
             #expect(spec.availability == .defaultInstall)
             #expect(spec.capability.rawValue == id.rawValue)
@@ -214,7 +220,8 @@ struct OperationRegistryTests {
             let expectedDeadline = id == .mixerSetOutputVerified
                 ? 300.0
                 : [OperationID.mixerSetInputBusVerified, .mixerSetSendOutputVerified,
-                   .mixerSetSendLevelVerified, .mixerSetSendModeVerified].contains(id) ? 90.0 : 25.0
+                   .mixerSetSendLevelVerified, .mixerSetSendModeVerified, .mixerEnsureAuxBusVerified, .mixerRemoveAuxBusVerified,
+                   .mixerGetSideChainVerified, .mixerSetSideChainVerified].contains(id) ? 90.0 : 25.0
             #expect(OperationRegistry.deadlineSeconds(tool: ToolID.logicMixer.rawValue, command: command) == expectedDeadline)
             let isMutating = LogicProServer.isMutatingCommand(tool: ToolID.logicMixer.rawValue, command: command)
             if ["get_output_verified", "get_input_bus_verified", "get_send_destination_verified", "get_send_bypass_verified"].contains(command) { #expect(!isMutating) }
@@ -828,6 +835,7 @@ struct OperationRegistryTests {
         ("logic_project", "export_resume", .l2),
         ("logic_mixer", "insert_plugin", .l2),
         ("logic_mixer", "remove_plugin", .l2),
+        ("logic_mixer", "remove_aux_bus_verified", .l2),
         ("logic_system", "clear_traces", .l2),
         ("logic_tracks", "sort_verified", .l2),
         ("logic_plugins", "apply_parameters_verified", .l2),

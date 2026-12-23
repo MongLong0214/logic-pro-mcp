@@ -132,6 +132,10 @@ struct OperationCatalogTests {
         .pluginsUndoParametersVerified: ["idempotency_key", "insert"],
         .mixerSetSendLevelVerified: ["ordinal", "level_db", "expected_current"],
         .mixerSetSendModeVerified: ["ordinal", "mode", "expected_current"],
+        .mixerEnsureAuxBusVerified: ["via", "bus", "name", "level_db", "output"],
+        .mixerRemoveAuxBusVerified: ["receipt", "confirmed"],
+        .mixerGetSideChainVerified: ["slot", "plugin_name"],
+        .mixerSetSideChainVerified: ["slot", "plugin_name", "source", "expected_current"],
         .mixerSetMasterVolume: ["level_db"],
         .mixerBank: ["count", "direction"],
         .mixerRemovePlugin: ["confirmed", "plugin_name", "slot"],
@@ -300,6 +304,12 @@ struct OperationCatalogTests {
             params["value"] = .double(0.25)
         case .mixerSetOutputVerified:
             params["destination"] = .object(["kind": .string("bus"), "number": .int(1)])
+        case .mixerEnsureAuxBusVerified:
+            break
+        case .mixerGetSideChainVerified, .mixerSetSideChainVerified:
+            params["slot"] = .int(0)
+            params["plugin_name"] = .string("Compressor")
+            if operationID == .mixerSetSideChainVerified { params["source"] = .object(["kind": .string("none")]) }
         case .mixerRemovePlugin:
             params["slot"] = .int(0)
             params["plugin_name"] = .string("Gain")

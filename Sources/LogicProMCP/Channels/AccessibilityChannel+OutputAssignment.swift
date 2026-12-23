@@ -939,6 +939,15 @@ extension AccessibilityChannel {
         }
     }
 
+    /// Every bus the open slot menu offers with its title, or nil when the menu did not read whole.
+    /// Logic writes ` → <strip>` behind a bus that a strip reads (`버스 7 → Aux 1`).
+    static func busMenuEntries(in root: AXUIElement, runtime: AXHelpers.Runtime) -> [(number: Int, title: String)]? {
+        guard let roots = titledMenuItems(of: root, runtime: runtime),
+              case .found(let title, let menu) = submenu(titled: AXLocalePolicy.outputPopupBusSubmenuTitle, among: roots, runtime: runtime),
+              let leaves = leafItems(under: menu, path: [title], depth: 0, runtime: runtime) else { return nil }
+        return leaves.compactMap { leaf in OutputAssignment.busNumber(ofMenuItemTitle: leaf.title).map { ($0, leaf.title) } }
+    }
+
     /// Send output choices have an additional Mono/Stereo branch in Logic.
     /// This remains observation only; callers must retain source/menu custody.
     static func sendMenuChoice(for destination: OutputAssignment, in root: AXUIElement,
@@ -1480,8 +1489,8 @@ extension AccessibilityChannel {
         if receivers.isEmpty, creatingAux, !inputs.values.contains(.unreadable) { return .receivers([]) }
         guard !receivers.isEmpty else {
             return .refused(.busHasNoReceiver, "No other strip in the Mixer reads Bus \(number) as its "
-                + "input. Logic creates an aux when a strip is sent to an unused bus; pass allow_create_aux:true on "
-                + "set_send_output_verified to allow it (a track output and an input never create one, #967)",
+                + "input. Logic creates an aux when a strip is sent to an unused bus; ensure_aux_bus_verified makes a "
+                + "return that way, or pass allow_create_aux:true on set_send_output_verified",
                 ["bus": number, "strips_with_input_not_read": ordinals.filter { inputs[$0] == .unreadable }])
         }
         return .receivers(receivers)

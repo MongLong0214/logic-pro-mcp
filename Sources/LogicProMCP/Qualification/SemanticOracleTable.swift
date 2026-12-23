@@ -348,6 +348,18 @@ enum SemanticOracleTable {
         .mixerSetSendModeVerified:
             "semantic oracle pending — occupied-send mode requires its own audited write-and-restore "
             + "recipe and independent readback oracle; a same-host checked-menu receipt is not independent qualification evidence",
+        .mixerEnsureAuxBusVerified:
+            "semantic oracle pending — a bounded native run exists (#967), but no audited qualification "
+            + "write-and-restore recipe reads the made Aux independently",
+        .mixerRemoveAuxBusVerified:
+            "semantic oracle pending — it takes the receipt of ensure_aux_bus_verified in the same server (#967); "
+            + "no audited qualification recipe exists",
+        .mixerGetSideChainVerified:
+            "semantic oracle pending — it opens and closes the plug-in's window to read the pop-up (#291 R4); no "
+            + "logic:// resource publishes a side chain source independently",
+        .mixerSetSideChainVerified:
+            "semantic oracle pending — a bounded native run exists (#291 R4), but no logic:// resource publishes "
+            + "a side chain source independently",
         .mixerRemovePlugin:
             "semantic oracle pending — a bounded native insert-then-remove round trip exists "
             + "(#1618), but no audited qualification write-and-restore recipe or independent "

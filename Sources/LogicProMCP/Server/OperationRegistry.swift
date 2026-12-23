@@ -30,6 +30,10 @@ enum OperationID: String, CaseIterable, Codable, Sendable, Hashable {
     case mixerSetSendBypassVerified = "mixer.set_send_bypass_verified"
     case mixerSetSendLevelVerified = "mixer.set_send_level_verified"
     case mixerSetSendModeVerified = "mixer.set_send_mode_verified"
+    case mixerEnsureAuxBusVerified = "mixer.ensure_aux_bus_verified"
+    case mixerRemoveAuxBusVerified = "mixer.remove_aux_bus_verified"
+    case mixerGetSideChainVerified = "mixer.get_side_chain_verified"
+    case mixerSetSideChainVerified = "mixer.set_side_chain_verified"
     case navigateGotoBar = "navigate.goto_bar"
     case navigateGotoMarker = "navigate.goto_marker"
     case navigateCaptureMarkers = "navigate.capture_markers"
@@ -345,6 +349,7 @@ enum OperationRegistry {
             "mixer.set_volume", "mixer.set_pan", "mixer.set_master_volume",
             "mixer.insert_plugin", "mixer.remove_plugin", "mixer.bank",
             "mixer.set_output_verified", "mixer.get_output_verified", "mixer.get_input_bus_verified", "mixer.set_input_bus_verified", "mixer.get_send_destination_verified", "mixer.set_send_output_verified", "mixer.get_send_bypass_verified", "mixer.set_send_bypass_verified", "mixer.set_send_level_verified", "mixer.set_send_mode_verified",
+            "mixer.ensure_aux_bus_verified", "mixer.remove_aux_bus_verified", "mixer.get_side_chain_verified", "mixer.set_side_chain_verified",
         ],
         ToolID.logicNavigate.rawValue: [
             "navigate.goto_bar", "navigate.goto_marker", "navigate.create_marker",
@@ -412,6 +417,7 @@ enum OperationRegistry {
         ToolID.logicMixer.rawValue: [
             "set_volume", "set_pan", "set_master_volume", "insert_plugin",
             "remove_plugin", "bank", "set_output_verified", "get_output_verified", "get_input_bus_verified", "set_input_bus_verified", "get_send_destination_verified", "set_send_output_verified", "get_send_bypass_verified", "set_send_bypass_verified", "set_send_level_verified", "set_send_mode_verified",
+            "ensure_aux_bus_verified", "remove_aux_bus_verified", "get_side_chain_verified", "set_side_chain_verified",
         ],
         ToolID.logicNavigate.rawValue: [
             "goto_bar", "goto_marker", "create_marker", "delete_marker", "rename_marker",
@@ -652,6 +658,13 @@ enum OperationRegistry {
         (.mixerSetSendBypassVerified, "set_send_bypass_verified", .none, .acceptsStableTarget, ["ordinal", "bypassed", "expected_current"]),
         (.mixerSetSendLevelVerified, "set_send_level_verified", .none, .acceptsStableTarget, ["ordinal", "level_db", "expected_current"]),
         (.mixerSetSendModeVerified, "set_send_mode_verified", .none, .acceptsStableTarget, ["ordinal", "mode", "expected_current"]),
+        // #967: a track's return, made or reused, and its removal by the receipt of the call that made it.
+        (.mixerEnsureAuxBusVerified, "ensure_aux_bus_verified", .none, .acceptsStableTarget, ["track", "via", "bus", "name", "level_db", "output"]),
+        (.mixerRemoveAuxBusVerified, "remove_aux_bus_verified", .l2, .none, ["receipt", "confirmed"]),
+        // #291 R4: the Side Chain pop-up in the header of a plug-in window. The read opens and closes that window,
+        // so it is not a read-only operation, like edit.read_chords.
+        (.mixerGetSideChainVerified, "get_side_chain_verified", .none, .acceptsStableTarget, ["track", "slot", "plugin_name"]),
+        (.mixerSetSideChainVerified, "set_side_chain_verified", .none, .acceptsStableTarget, ["track", "slot", "plugin_name", "source", "expected_current"]),
     ] as [(OperationID, String, ConfirmationPolicy, TargetPolicy, Set<String>)]).map { entry in
         OperationSpec(
             id: entry.0,
@@ -668,7 +681,8 @@ enum OperationRegistry {
             // 32-track/38-strip run measured 177s before its verified State A.
             deadline: entry.0 == .mixerSetOutputVerified ? .long
                 : [.mixerSetInputBusVerified, .mixerSetSendOutputVerified,
-                   .mixerSetSendLevelVerified, .mixerSetSendModeVerified].contains(entry.0) ? .medium : .short,
+                   .mixerSetSendLevelVerified, .mixerSetSendModeVerified, .mixerEnsureAuxBusVerified, .mixerRemoveAuxBusVerified,
+                   .mixerGetSideChainVerified, .mixerSetSideChainVerified].contains(entry.0) ? .medium : .short,
             availability: .defaultInstall,
             allowedParams: allowedParams(
                 for: entry.0,

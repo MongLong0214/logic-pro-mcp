@@ -1050,6 +1050,14 @@ private func operationTraceCoverageParams(
         return ["ordinal": .int(1), "level_db": .string("-6"), "expected_current": .string("-∞")]
     case .mixerSetSendModeVerified:
         return ["ordinal": .int(1), "mode": .string("pre_fader"), "expected_current": .string("post_fader")]
+    case .mixerEnsureAuxBusVerified:
+        return ["track": .int(0)]
+    case .mixerRemoveAuxBusVerified:
+        return ["receipt": .string("auxbus_none"), "confirmed": .bool(true)]
+    case .mixerGetSideChainVerified:
+        return ["track": .int(0), "slot": .int(0), "plugin_name": .string("Compressor")]
+    case .mixerSetSideChainVerified:
+        return ["track": .int(0), "slot": .int(0), "plugin_name": .string("Compressor"), "source": .object(["kind": .string("none")])]
     case .mixerRemovePlugin:
         return ["track": .int(0), "slot": .int(0), "plugin_name": .string("Gain"), "confirmed": .bool(true)]
     case .mixerInsertPlugin:

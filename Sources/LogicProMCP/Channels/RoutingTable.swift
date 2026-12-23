@@ -136,6 +136,10 @@ extension ChannelRouter {
         "mixer.set_send_bypass_verified": [.accessibility],
         "mixer.set_send_level_verified": [.accessibility],
         "mixer.set_send_mode_verified": [.accessibility],
+        "mixer.ensure_aux_bus_verified": [.accessibility],
+        "mixer.remove_aux_bus_verified": [.accessibility],
+        "mixer.get_side_chain_verified": [.accessibility],
+        "mixer.set_side_chain_verified": [.accessibility],
         // #575: `mixer.set_output_volume`, `mixer.get_bus_routing` and `automation.get_parameter`
         // were removed from this table. Each had no caller AND no implementation — the channel they
         // named answers `Unsupported AX operation` / `Unknown MCU operation` for them, so a caller

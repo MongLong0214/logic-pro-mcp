@@ -151,6 +151,10 @@ struct HCGlobalInvariantTests {
                 "target_ref": .string("mix_hc_fixture"), "ordinal": .int(1),
                 "mode": .string("pre_fader"), "expected_current": .string("post_fader")],
                 operation: "mixer.set_send_mode_verified", destinations: [], invariant: .minimumV1),
+            RouteCase(tool: "logic_mixer", command: "ensure_aux_bus_verified", params: ["track": .int(0)], operation: "mixer.ensure_aux_bus_verified", destinations: [], invariant: .minimumV1),
+            RouteCase(tool: "logic_mixer", command: "remove_aux_bus_verified", params: ["receipt": .string("auxbus_none"), "confirmed": .bool(true)], operation: "mixer.remove_aux_bus_verified", destinations: [], invariant: .minimumV1),
+            RouteCase(tool: "logic_mixer", command: "get_side_chain_verified", params: ["track": .int(0), "slot": .int(0), "plugin_name": .string("Compressor")], operation: "mixer.get_side_chain_verified", destinations: [], invariant: .minimumV1),
+            RouteCase(tool: "logic_mixer", command: "set_side_chain_verified", params: ["track": .int(0), "slot": .int(0), "plugin_name": .string("Compressor"), "source": .object(["kind": .string("none")])], operation: "mixer.set_side_chain_verified", destinations: [], invariant: .minimumV1),
             RouteCase(tool: "logic_mixer", command: "insert_plugin", params: ["track": .int(0), "slot": .int(0), "plugin_name": .string("Gain"), "confirmed": .bool(true)], operation: "plugin.insert", destinations: [], invariant: .minimumV1),
             RouteCase(tool: "logic_mixer", command: "remove_plugin", params: ["track": .int(0), "slot": .int(0), "plugin_name": .string("Gain"), "confirmed": .bool(true)], operation: "plugin.remove", destinations: [], invariant: .minimumV1),
 

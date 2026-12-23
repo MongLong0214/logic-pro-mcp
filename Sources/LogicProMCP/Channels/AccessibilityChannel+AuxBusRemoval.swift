@@ -1,0 +1,183 @@
+@preconcurrency import ApplicationServices
+import Foundation
+
+extension AccessibilityChannel {
+    /// `remove_aux_bus_verified` (#967): takes back what one `ensure_aux_bus_verified` made, the connection first and then
+    /// the Aux. Anything the user changed on either since, or another strip that uses the bus, and nothing is touched.
+    static func removeAuxBus(
+        params: [String: String], runtime: AXLogicProElements.Runtime = .production,
+        timing: MixerPopupTiming = .live, receipts: AuxBusReceipts = .shared
+    ) async -> ChannelResult {
+        let ax = runtime.ax
+        var extras: [String: Any] = ["operation": "mixer.remove_aux_bus_verified", "write_attempted": false]
+        func refuse(_ error: HonestContract.FailureError, _ hint: String, _ more: [String: Any] = [:]) -> ChannelResult {
+            .error(HonestContract.encodeStateC(error: error, hint: hint, extras: extras.merging(more) { $1 }))
+        }
+        func unsure(_ reason: HonestContract.UncertainReason, _ hint: String) -> ChannelResult {
+            extras["hint"] = hint
+            return .success(HonestContract.encodeStateB(reason: reason, extras: extras))
+        }
+        guard let id = params["receipt"], let receipt = receipts.find(id) else {
+            return refuse(.staleSnapshot, "This server holds no such receipt. Receipts end with the server that gave them. Nothing was removed.")
+        }
+        extras.merge(["receipt": id, "bus": receipt.bus, "via": receipt.via.rawValue]) { $1 }
+        guard auxStopped(runtime) else {
+            return refuse(.unsupportedState, "Logic is playing or recording, or its transport did not read. Nothing was removed.")
+        }
+        let whole: WholeMixer
+        switch await WholeMixer.show(runtime: runtime, timing: timing) {
+        case .success(let shown): whole = shown
+        case .failure(.noMixer): return refuse(.elementNotFound, "The Mixer is not visible or did not read. Nothing was removed.")
+        case .failure(.view(let why)): return refuse(.elementNotFound, "All strips have to be in view, and \(why). Nothing was removed.")
+        }
+        defer { whole.restore(runtime: ax) }
+        guard document(of: whole.window, runtime: runtime) == receipt.document else {
+            return refuse(.projectIdentityMismatch, "Another project is in front than the one this was made in. Nothing was removed.")
+        }
+        guard let before = whole.routing(runtime: ax), let elements = whole.strips(runtime: ax), elements.count == before.count else {
+            return refuse(.readbackUnavailable, "The Mixer's strips did not all read. Nothing was removed.")
+        }
+
+        // Everything still as it was left?
+        let sources = before.indices.filter { before[$0] == receipt.source }
+        guard sources.count == 1, let source = sources.first else {
+            return refuse(.staleSnapshot, "The strip '\(receipt.source.name ?? "?")' no longer reads as this call left it: its sends, output, input or name changed. "
+                + "What was made stays.", ["left": "everything"])
+        }
+        var aux: Int?
+        if let created = receipt.created {
+            let readers = AuxBus.receivers(of: receipt.bus, in: before)
+            guard readers.count == 1, let face = auxFace(of: elements[readers[0]], runtime: ax) else {
+                return refuse(.staleSnapshot, "Bus \(receipt.bus) is no longer read by just the Aux that was made. What was made stays.",
+                              ["left": "everything", "receivers": readers])
+            }
+            guard face == created else {
+                return refuse(.staleSnapshot, "The Aux was changed since it was made. It stays, and so does its connection.",
+                              ["left": "everything", "changed_since": created.changes(to: face)])
+            }
+            let unread = before.indices.filter { $0 != source && !before[$0].unknown.isEmpty }
+            let others = before.indices.filter { $0 != source && before[$0].feeds(receipt.bus) }
+            guard others.isEmpty, unread.isEmpty else {
+                return refuse(.staleSnapshot, others.isEmpty ? "Some strips do not say which bus they feed. What was made stays."
+                    : "Other strips send to bus \(receipt.bus) by now. What was made stays.",
+                              ["left": "everything", "strips": others.isEmpty ? unread : others])
+            }
+            // A track of the Aux can carry automation that the Mixer does not show.
+            guard let tracks = AXLogicProElements.trackNames(runtime: runtime) else {
+                return refuse(.readbackUnavailable, "The track headers did not read, so a track of the Aux cannot be ruled out. What was made stays.", ["left": "everything"])
+            }
+            guard !tracks.values.contains(where: { $0 == face.routing.name }) else {
+                return refuse(.staleSnapshot, "A track has the name of the Aux; it can hold automation. What was made stays.", ["left": "everything"])
+            }
+            aux = readers[0]
+        }
+
+        // The connection.
+        let slot: AXUIElement?
+        switch receipt.via {
+        case .output: slot = AXLogicProElements.outputSlotButton(in: elements[source], runtime: ax)
+        case .send:
+            slot = before[source].occupiedSends.first { $0.destinationDisplay.flatMap(AuxBus.number) == receipt.bus }.flatMap {
+                AXLogicProElements.assignedSendMenuControl(in: elements[source], ordinal: $0.ordinal, runtime: ax)?.list
+            }
+        }
+        guard let slot, let popup = await MixerPopup.open(slot, in: [whole.mixer], timing: timing, runtime: ax) else {
+            return refuse(.elementNotFound, "The slot of the connection opened no menu. Nothing was removed.")
+        }
+        let choice: OutputMenuChoice = receipt.via == .send ? sendRemovalMenuChoice(in: popup.menu, runtime: ax)
+            : receipt.outputBefore.map { outputMenuChoice(for: $0, in: popup.menu, runtime: ax) } ?? .notOffered(offered: [])
+        guard case .item(let item, _) = choice, whole.routing(runtime: ax) == before, auxStopped(runtime),
+              document(of: whole.window, runtime: runtime) == receipt.document, !Task.isCancelled else {
+            let closed = await popup.close(timing: timing, runtime: ax)
+            return refuse(.staleSnapshot, "The menu does not offer the way back, or the Mixer changed while it was open. Nothing was removed.", ["menu_closed": closed])
+        }
+        extras["write_attempted"] = true
+        _ = AXHelpers.performAction(item, kAXPressAction as String, runtime: ax)
+        extras["menu_closed"] = await popup.close(chosen: true, timing: timing, runtime: ax)
+        let expectedOutput = receipt.outputBefore
+        var last: [AuxBus.Strip]?
+        let unlinked = await poll(timing.landing, every: timing.poll) { () -> [AuxBus.Strip]? in
+            let now = whole.routing(runtime: ax)
+            defer { last = now }
+            guard let now, now == last, now.count == before.count,
+                  now.indices.allSatisfy({ $0 == source || now[$0] == before[$0] }),
+                  now[source].sameOutside(receipt.via, before[source]) else { return nil }
+            switch receipt.via {
+            case .output: return now[source].outputAssignment == expectedOutput ? now : nil
+            case .send:
+                return !now[source].sendBuses.contains(receipt.bus)
+                    && now[source].occupiedSends.count == before[source].occupiedSends.count - 1 ? now : nil
+            }
+        }
+        guard let unlinked else {
+            return unsure(.readbackMismatch, "The connection was taken back, but the Mixer does not show just that. The Aux stays. Look at the Mixer before the next write.")
+        }
+        extras["connection_removed"] = true
+        guard let aux else {
+            receipts.forget(id)
+            extras["aux_removed"] = false
+            return .success(HonestContract.encodeStateA(extras: extras))
+        }
+        extras["aux_removed"] = false
+
+        // The Aux: selected in the Mixer, then the Mixer's own Edit > Delete.
+        guard let strips = whole.strips(runtime: ax), strips.count == unlinked.count, auxFace(of: strips[aux], runtime: ax) == receipt.created,
+              await selectOnly(strips[aux], in: whole, timing: timing, runtime: ax) else {
+            return unsure(.readbackUnavailable, "The connection is gone, but the Aux could not be selected by itself. It stays.")
+        }
+        guard let edit = mixerMenuButton(AXLocalePolicy.editMenuBar, in: whole.pane, runtime: ax),
+              let menu = await MixerPopup.open(edit.button, in: edit.hosts, timing: timing, runtime: ax) else {
+            return unsure(.readbackUnavailable, "The connection is gone, but the Mixer's Edit menu did not open. The Aux stays.")
+        }
+        let deletes = AXHelpers.getChildren(menu.menu, runtime: ax).filter {
+            AXHelpers.getAttribute($0, kAXIdentifierAttribute as String, runtime: ax) as String? == "delete:"
+                && AXHelpers.getAttribute($0, kAXEnabledAttribute as String, runtime: ax) as Bool? == true
+        }
+        guard deletes.count == 1, isSelectedOnly(strips[aux], in: whole.mixer, runtime: ax), whole.routing(runtime: ax) == unlinked, !Task.isCancelled else {
+            _ = await menu.close(timing: timing, runtime: ax)
+            return unsure(.readbackUnavailable, "The connection is gone, but the Mixer's Edit menu offers no Delete for just the Aux. It stays.")
+        }
+        _ = AXHelpers.performAction(deletes[0], kAXPressAction as String, runtime: ax)
+        _ = await menu.close(chosen: true, timing: timing, runtime: ax)
+        var rest = unlinked
+        rest.remove(at: aux)
+        let gone = await poll(timing.landing, every: timing.poll) { () -> Bool? in
+            AXLogicProElements.dialogPresenceReason(runtime: runtime).isBlocked ? false : (whole.routing(runtime: ax) == rest ? true : nil)
+        }
+        guard gone == true else {
+            return unsure(.readbackMismatch, gone == false ? "Logic asks something about deleting the Aux. It was not answered; read logic_system dialog_state."
+                : "Delete was chosen, but the Mixer does not show just the Aux gone.")
+        }
+        receipts.forget(id)
+        extras["aux_removed"] = true
+        return .success(HonestContract.encodeStateA(extras: extras))
+    }
+
+    static func isSelectedOnly(_ strip: AXUIElement, in mixer: AXUIElement, runtime: AXHelpers.Runtime) -> Bool {
+        let chosen: [AXUIElement]? = AXHelpers.getAttribute(mixer, kAXSelectedChildrenAttribute as String, runtime: runtime)
+        return chosen?.count == 1 && CFEqual(chosen![0], strip)
+    }
+
+    static func selectOnly(_ strip: AXUIElement, in whole: WholeMixer, timing: MixerPopupTiming, runtime: AXHelpers.Runtime) async -> Bool {
+        if isSelectedOnly(strip, in: whole.mixer, runtime: runtime) { return true }
+        _ = AXHelpers.setAttribute(whole.mixer, kAXSelectedChildrenAttribute as String, [strip] as CFArray, runtime: runtime)
+        return await poll(timing.popup, every: timing.poll) { isSelectedOnly(strip, in: whole.mixer, runtime: runtime) ? true : nil } == true
+    }
+
+    /// One of the Mixer's own menu buttons, and where Logic may hang its menu: the button, its parents, the pane.
+    static func mixerMenuButton(_ label: AXLocalePolicy.LabelSet, in pane: AXUIElement,
+                                runtime: AXHelpers.Runtime) -> (button: AXUIElement, hosts: [AXUIElement])? {
+        func search(_ element: AXUIElement, _ path: [AXUIElement], _ depth: Int) -> [(AXUIElement, [AXUIElement])] {
+            AXHelpers.getChildren(element, runtime: runtime).flatMap { child -> [(AXUIElement, [AXUIElement])] in
+                let role = AXHelpers.getRole(child, runtime: runtime)
+                if role == kAXMenuButtonRole as String {
+                    let title = AXHelpers.getTitle(child, runtime: runtime) ?? AXHelpers.getDescription(child, runtime: runtime) ?? ""
+                    return label.containsNormalized(title) ? [(child, [child] + path)] : []
+                }
+                return depth > 0 && role == kAXGroupRole as String ? search(child, [child] + path, depth - 1) : []
+            }
+        }
+        let found = search(pane, [pane], 2)
+        return found.count == 1 ? (found[0].0, found[0].1) : nil
+    }
+}

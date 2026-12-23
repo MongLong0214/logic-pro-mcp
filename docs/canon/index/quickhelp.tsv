@@ -71,6 +71,9 @@ QuickHelp	de	KCE_476_Delete	Title#cit	2f6be48d8af2
 QuickHelp	de	KCE_521_ToggleTrackZoom	Title	f0a2f3253e55
 QuickHelp	de	KCE_521_ToggleTrackZoom	Title#ci	6de4dfeca1c7
 QuickHelp	de	KCE_521_ToggleTrackZoom	Title#cit	6de4dfeca1c7
+QuickHelp	de	PIW_009_SidechainMenu	Title	69cf21857158
+QuickHelp	de	PIW_009_SidechainMenu	Title#ci	f71413bcefe5
+QuickHelp	de	PIW_009_SidechainMenu	Title#cit	f71413bcefe5
 QuickHelp	de	TRA_073_TunerButton	composed	435829968454
 QuickHelp	de	TRA_073_TunerButton	composed#ci	555ce9b6fb3e
 QuickHelp	de	TRA_073_TunerButton	composed#cit	555ce9b6fb3e
@@ -146,6 +149,9 @@ QuickHelp	en	KCE_476_Delete	Title#cit	6197595503f0
 QuickHelp	en	KCE_521_ToggleTrackZoom	Title	bc5ebd98b425
 QuickHelp	en	KCE_521_ToggleTrackZoom	Title#ci	fc0773b13142
 QuickHelp	en	KCE_521_ToggleTrackZoom	Title#cit	fc0773b13142
+QuickHelp	en	PIW_009_SidechainMenu	Title	8452e66a3a1e
+QuickHelp	en	PIW_009_SidechainMenu	Title#ci	9ba64d1d39b5
+QuickHelp	en	PIW_009_SidechainMenu	Title#cit	9ba64d1d39b5
 QuickHelp	en	TRA_073_TunerButton	composed	11439ef31808
 QuickHelp	en	TRA_073_TunerButton	composed#ci	5fbfe2fd565b
 QuickHelp	en	TRA_073_TunerButton	composed#cit	5fbfe2fd565b
@@ -218,6 +224,9 @@ QuickHelp	es	KCE_476_Delete	Title#cit	9146d32959b7
 QuickHelp	es	KCE_521_ToggleTrackZoom	Title	35d52b4dcba0
 QuickHelp	es	KCE_521_ToggleTrackZoom	Title#ci	3374f274e1bc
 QuickHelp	es	KCE_521_ToggleTrackZoom	Title#cit	3374f274e1bc
+QuickHelp	es	PIW_009_SidechainMenu	Title	96b504d2e3e3
+QuickHelp	es	PIW_009_SidechainMenu	Title#ci	0de9e7272f77
+QuickHelp	es	PIW_009_SidechainMenu	Title#cit	0de9e7272f77
 QuickHelp	es	TRA_073_TunerButton	composed	af7c173ee169
 QuickHelp	es	TRA_073_TunerButton	composed#ci	a8fe862adba7
 QuickHelp	es	TRA_073_TunerButton	composed#cit	a8fe862adba7
@@ -290,6 +299,9 @@ QuickHelp	fr	KCE_476_Delete	Title#cit	834289eb0c27
 QuickHelp	fr	KCE_521_ToggleTrackZoom	Title	3189626d2b40
 QuickHelp	fr	KCE_521_ToggleTrackZoom	Title#ci	ef56e9e4d1e2
 QuickHelp	fr	KCE_521_ToggleTrackZoom	Title#cit	baec177494be
+QuickHelp	fr	PIW_009_SidechainMenu	Title	0941bfc9c1e6
+QuickHelp	fr	PIW_009_SidechainMenu	Title#ci	1e6af721a9e3
+QuickHelp	fr	PIW_009_SidechainMenu	Title#cit	efd5baad3508
 QuickHelp	fr	TRA_073_TunerButton	composed	1d84d7930b2f
 QuickHelp	fr	TRA_073_TunerButton	composed#ci	8568abf00978
 QuickHelp	fr	TRA_073_TunerButton	composed#cit	8568abf00978
@@ -362,6 +374,9 @@ QuickHelp	it	KCE_476_Delete	Title#cit	not_localized
 QuickHelp	it	KCE_521_ToggleTrackZoom	Title	not_localized
 QuickHelp	it	KCE_521_ToggleTrackZoom	Title#ci	not_localized
 QuickHelp	it	KCE_521_ToggleTrackZoom	Title#cit	not_localized
+QuickHelp	it	PIW_009_SidechainMenu	Title	not_localized
+QuickHelp	it	PIW_009_SidechainMenu	Title#ci	not_localized
+QuickHelp	it	PIW_009_SidechainMenu	Title#cit	not_localized
 QuickHelp	it	TRA_073_TunerButton	composed	not_localized
 QuickHelp	it	TRA_073_TunerButton	composed#ci	not_localized
 QuickHelp	it	TRA_073_TunerButton	composed#cit	not_localized
@@ -434,6 +449,9 @@ QuickHelp	ja	KCE_476_Delete	Title#cit	6197595503f0
 QuickHelp	ja	KCE_521_ToggleTrackZoom	Title	6bc808d397f0
 QuickHelp	ja	KCE_521_ToggleTrackZoom	Title#ci	6bc808d397f0
 QuickHelp	ja	KCE_521_ToggleTrackZoom	Title#cit	6bc808d397f0
+QuickHelp	ja	PIW_009_SidechainMenu	Title	31e8c3f86d81
+QuickHelp	ja	PIW_009_SidechainMenu	Title#ci	31e8c3f86d81
+QuickHelp	ja	PIW_009_SidechainMenu	Title#cit	31e8c3f86d81
 QuickHelp	ja	TRA_073_TunerButton	composed	bea4642f21f5
 QuickHelp	ja	TRA_073_TunerButton	composed#ci	bea4642f21f5
 QuickHelp	ja	TRA_073_TunerButton	composed#cit	bea4642f21f5
@@ -509,6 +527,9 @@ QuickHelp	ko	KCE_476_Delete	Title#cit	6139b6c3ed73
 QuickHelp	ko	KCE_521_ToggleTrackZoom	Title	8c00b3ebeba5
 QuickHelp	ko	KCE_521_ToggleTrackZoom	Title#ci	8c00b3ebeba5
 QuickHelp	ko	KCE_521_ToggleTrackZoom	Title#cit	8c00b3ebeba5
+QuickHelp	ko	PIW_009_SidechainMenu	Title	c52a123cedba
+QuickHelp	ko	PIW_009_SidechainMenu	Title#ci	c52a123cedba
+QuickHelp	ko	PIW_009_SidechainMenu	Title#cit	c52a123cedba
 QuickHelp	ko	TRA_073_TunerButton	composed	c38f856a12db
 QuickHelp	ko	TRA_073_TunerButton	composed#ci	c38f856a12db
 QuickHelp	ko	TRA_073_TunerButton	composed#cit	c38f856a12db
@@ -581,6 +602,9 @@ QuickHelp	pt	KCE_476_Delete	Title#cit	not_localized
 QuickHelp	pt	KCE_521_ToggleTrackZoom	Title	not_localized
 QuickHelp	pt	KCE_521_ToggleTrackZoom	Title#ci	not_localized
 QuickHelp	pt	KCE_521_ToggleTrackZoom	Title#cit	not_localized
+QuickHelp	pt	PIW_009_SidechainMenu	Title	not_localized
+QuickHelp	pt	PIW_009_SidechainMenu	Title#ci	not_localized
+QuickHelp	pt	PIW_009_SidechainMenu	Title#cit	not_localized
 QuickHelp	pt	TRA_073_TunerButton	composed	not_localized
 QuickHelp	pt	TRA_073_TunerButton	composed#ci	not_localized
 QuickHelp	pt	TRA_073_TunerButton	composed#cit	not_localized
@@ -653,6 +677,9 @@ QuickHelp	zh_CN	KCE_476_Delete	Title#cit	2f9daa828907
 QuickHelp	zh_CN	KCE_521_ToggleTrackZoom	Title	9080f26ad86f
 QuickHelp	zh_CN	KCE_521_ToggleTrackZoom	Title#ci	9080f26ad86f
 QuickHelp	zh_CN	KCE_521_ToggleTrackZoom	Title#cit	9080f26ad86f
+QuickHelp	zh_CN	PIW_009_SidechainMenu	Title	c0e9a2d4f2f1
+QuickHelp	zh_CN	PIW_009_SidechainMenu	Title#ci	c0e9a2d4f2f1
+QuickHelp	zh_CN	PIW_009_SidechainMenu	Title#cit	c0e9a2d4f2f1
 QuickHelp	zh_CN	TRA_073_TunerButton	composed	22425fe8d922
 QuickHelp	zh_CN	TRA_073_TunerButton	composed#ci	22425fe8d922
 QuickHelp	zh_CN	TRA_073_TunerButton	composed#cit	22425fe8d922
@@ -725,6 +752,9 @@ QuickHelp	zh_TW	KCE_476_Delete	Title#cit	not_localized
 QuickHelp	zh_TW	KCE_521_ToggleTrackZoom	Title	not_localized
 QuickHelp	zh_TW	KCE_521_ToggleTrackZoom	Title#ci	not_localized
 QuickHelp	zh_TW	KCE_521_ToggleTrackZoom	Title#cit	not_localized
+QuickHelp	zh_TW	PIW_009_SidechainMenu	Title	not_localized
+QuickHelp	zh_TW	PIW_009_SidechainMenu	Title#ci	not_localized
+QuickHelp	zh_TW	PIW_009_SidechainMenu	Title#cit	not_localized
 QuickHelp	zh_TW	TRA_073_TunerButton	composed	not_localized
 QuickHelp	zh_TW	TRA_073_TunerButton	composed#ci	not_localized
 QuickHelp	zh_TW	TRA_073_TunerButton	composed#cit	not_localized

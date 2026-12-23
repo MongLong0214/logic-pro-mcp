@@ -104,6 +104,9 @@ struct IndexBindingCensusTests {
             .mixerSetPan,              // reversible pan write
             .mixerSetOutputVerified,   // reversible: the reply carries the observed `before` (#291 R2)
             .mixerInsertPlugin,        // reversible: remove_plugin; the index names the track, its strip is proved by name
+            .mixerEnsureAuxBusVerified, // reversible: remove_aux_bus_verified by its receipt; strip as for insert_plugin
+            .mixerGetSideChainVerified, // changes nothing; opens and closes the plug-in's window
+            .mixerSetSideChainVerified, // reversible: the reply carries `before`; the slot must hold the named plug-in
             .mixerRemovePlugin,        // the slot must hold the named plug-in; strip as for insert_plugin
             .pluginsSetParamVerified,  // reversible param write (verified readback)
             .pluginsSetEQBandVerified, // reversible named-EQ parameter write

@@ -2381,6 +2381,12 @@ actor AccessibilityChannel: Channel {
             return await Self.setSendLevelVerified(params: params, runtime: runtime.logicRuntime)
         case "mixer.set_send_mode_verified":
             return await Self.setSendModeVerified(params: params, runtime: runtime.logicRuntime)
+        case "mixer.ensure_aux_bus_verified":
+            return await Self.ensureAuxBus(params: params, runtime: runtime.logicRuntime)
+        case "mixer.remove_aux_bus_verified":
+            return await Self.removeAuxBus(params: params, runtime: runtime.logicRuntime)
+        case "mixer.get_side_chain_verified", "mixer.set_side_chain_verified":
+            return await Self.sideChain(params: params, writing: operation == "mixer.set_side_chain_verified", runtime: runtime.logicRuntime)
         case "mixer.get_send_bypass_verified", "mixer.set_send_bypass_verified":
             return await AccessibilityChannel.sendBypassVerified(params: params,
                 writing: operation == "mixer.set_send_bypass_verified", runtime: runtime.logicRuntime)

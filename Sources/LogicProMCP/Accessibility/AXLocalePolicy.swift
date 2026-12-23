@@ -2927,6 +2927,23 @@ enum AXLocalePolicy {
         derivedFrom: "logic-canon://strings/Contents%2FFrameworks%2FMAMixer.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/en/gain%20reduction%20meter#value"
     )
 
+    static let mixerPeakLevelMeter = LabelSet(
+        canonical: "peak level meter",
+        variants: ["피크 레벨 측정기", "ピークレベルメーター", "Spitzenpegelmesser", "medidor de nivel pico",
+                   "affichage du niveau de crête", "misuratore livello di picco", "medidor de nível de pico",
+                   "峰值电平指示器", "峰值音量計"],
+        rationale: "The strip button whose value moves with the signal, left out when a strip is compared with an earlier reading of itself (#967). Values are the installed MAMixer row's.",
+        derivedFrom: "logic-canon://strings/Contents%2FFrameworks%2FMAMixer.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/en/peak%20level%20meter#value"
+    )
+
+    static let sideChainPopupHelp = LabelSet(
+        canonical: "Side Chain pop-up menu",
+        variants: ["사이드 체인 팝업 메뉴", "「サイドチェーン」ポップアップメニュー", "Einblendmenü „Side Chain“",
+                   "Menú desplegable “Cadena lateral”", "Menu local Side Chain", "“侧链”弹出式菜单"],
+        rationale: "Finds the Side Chain pop-up in a plug-in window's header by the first sentence of its help (#291 R4); it, pt and zh_TW keep the English title.",
+        derivedFrom: "logic-canon://quickhelp/QuickHelp/en/PIW_009_SidechainMenu#Title"
+    )
+
     // Mixer-own toolbar descriptions, matched only inside the retained strip area's owner.
     // EN native roles/descriptions: Docs/tickets/issue-234/axdump234.out:19-40.
     // KO descriptions were read on the bound 12.3 Mixer on 2026-10-06. Remaining members
@@ -4405,7 +4422,7 @@ enum AXLocalePolicy {
         transportKeywordFalseFriends,
         mixerInspectorContext,
         mixerNamedElement,
-        controlBarMixerToggle, mixerCreateAuxiliaryChannelStrip, mixerAppendTracksForSelectedStrips, mixerChannelModeControl, mixerGainReductionMeterControl,
+        controlBarMixerToggle, mixerCreateAuxiliaryChannelStrip, mixerAppendTracksForSelectedStrips, mixerChannelModeControl, mixerGainReductionMeterControl, mixerPeakLevelMeter, sideChainPopupHelp,
         mixerPresentationSingle, mixerPresentationTracks, mixerPresentationAll, mixerScrollToMenuItem, mixerScrollToOutputsMenuItem,
         mixerTypeFilterAudio, mixerTypeFilterInstrument, mixerSoftwareInstrument, mixerStripTypeNumberLabel, mixerTypeFilterAux, mixerTypeFilterBus,
         mixerTypeFilterInput, mixerTypeFilterOutput, mixerTypeFilterMasterVCA, mixerTypeFilterMIDI,
