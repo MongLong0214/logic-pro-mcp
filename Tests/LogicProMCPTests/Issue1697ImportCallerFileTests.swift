@@ -74,7 +74,9 @@ struct Issue1697ImportCallerFileTests {
         default: break
         }
         let (reply, failed, seen) = await run(name == "relative.mid" ? name : file.path)
-        #expect(failed && seen.isEmpty && reply["state"] as? String == "C" && reply["write_attempted"] as? Bool == false, "\(reply)")
-        #expect((reply["hint"] as? String)?.contains("Nothing was sent to Logic") == true)
+        #expect(failed && seen.isEmpty && reply["state"] as? String == "C", "\(reply)")
+        let attempted = try #require(reply["write_attempted"] as? Bool), hint = try #require(reply["hint"] as? String)
+        #expect(!attempted)
+        #expect(hint.contains("Nothing was sent to Logic"))
     }
 }

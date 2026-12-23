@@ -1,16 +1,16 @@
 #!/usr/bin/env python3
 """Run the qualification recipes (#1697) and show which of them need Logic in front (#1906, #1516).
 
-  live_1697_recipes.py --check [--labels ui-labels.json]
+  recipe_runner.py --check [--labels ui-labels.json]
       Offline. Table against docs/COMMAND-PARAMETERS.md, and every menu path in ten languages
       against the Logic 13.0 menu censuses: the product's labels must lead to the same item.
-  live_1697_recipes.py --menus
+  recipe_runner.py --menus
       The same menu check against the running Logic, in whatever language it has. Reads only.
-  live_1697_recipes.py --binary SERVER [--behind | --typing] [--only edit.split,tracks.delete]
+  recipe_runner.py --binary SERVER [--behind | --typing] [--only edit.split,tracks.delete]
       Live, only under logic-run.sh. --behind brings Finder to the front before each call and
       records whether it stayed there. --typing does it with a text window of its own, types into it
       while the command works, and every character must arrive there.
-  live_1697_recipes.py --binary SERVER --release
+  recipe_runner.py --binary SERVER --release
       What a release qualification runs: the rows of every operation that is off the NOT_QUALIFIED
       list and that the gate cannot read itself, on a copy of the project that is open in Logic.
 

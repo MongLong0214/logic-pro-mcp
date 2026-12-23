@@ -4721,7 +4721,7 @@ struct QualificationTransport: Sendable {
     }
 
     /// One row of `QualificationRecipes`: put the fixture in the row's state, call, read by another path, undo, read
-    /// again. The same rows run in `Scripts/livekit/live_1697_recipes.py`, there with the readings the server cannot give.
+    /// again. The same rows run in `Scripts/livekit/recipe_runner.py`, there with the readings the server cannot give.
     private func recipeCycle(
         _ session: QualificationSubprocessSession, nextID: inout Int, spec: OperationSpec, row: QualificationRecipe
     ) throws -> QualificationMutationRestoreRecord {

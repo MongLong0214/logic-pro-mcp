@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""The parts of live_1697_recipes.py that need no Logic."""
+"""The parts of recipe_runner.py that need no Logic."""
 import json, struct, tempfile, unittest
 from pathlib import Path
 
-import live_1697_recipes as R
+import recipe_runner as R
 import logic_live_ax as L
 
 DUMPS = R.REPO / "docs/observations/evidence/2026-09-27-send-slot-strip-dumps-ko-KR-en-US.json"

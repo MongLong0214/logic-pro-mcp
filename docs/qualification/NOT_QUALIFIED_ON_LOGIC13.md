@@ -6,7 +6,7 @@ Generated from `docs/qualification/not-qualified-logic13.json`. Do not edit by h
 An operation is listed here when the live gate does not EXERCISE it: the real handler ran,
 an independent readback was compared, and (for a write) the restore was read back.
 An operation with a row in the recipe table that the gate cannot read itself is proved by
-`Scripts/livekit/live_1697_recipes.py`, which the same qualification runs on the same binary.
+`Scripts/livekit/recipe_runner.py`, which the same qualification runs on the same binary.
 Nothing listed here is reported as qualified.
 
 Listed operations: 124

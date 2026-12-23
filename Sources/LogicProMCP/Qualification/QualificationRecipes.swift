@@ -2,7 +2,7 @@ import ApplicationServices
 import Foundation
 
 /// The qualification recipes (#1697): one row per operation. Put the fixture in a state, call, read by another
-/// path, undo, read again. `Scripts/livekit/live_1697_recipes.py` reads this very text and runs every row on the
+/// path, undo, read again. `Scripts/livekit/recipe_runner.py` reads this very text and runs every row on the
 /// running Logic; the release gate runs the rows whose readings the server itself offers (`gateRow`), and
 /// `Scripts/release-qualify.sh` runs the others with that script on the same binary (`provedByRunner`).
 ///
@@ -132,7 +132,7 @@ enum QualificationRecipes {
     // recipes:begin
     static let json = #"""
 {
- "about": "One row per operation: put the fixture in a state, call, read by another path, undo, read again. live_1697_recipes.py runs it.",
+ "about": "One row per operation: put the fixture in a state, call, read by another path, undo, read again. recipe_runner.py runs it.",
  "states": {
   "tracks":          [{"call": "tracks.select", "params": {"index": 2}}],
   "none_selected":   [{"call": "tracks.select", "params": {"index": 2}}, {"regions": "none"}],
