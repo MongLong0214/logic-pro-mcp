@@ -213,6 +213,8 @@ def _work(s, folder, kind, score, path, hashes):
     publish(s.src, midi.host_import(score))
     if score.markers:
         lanes.update({label: None for _, label in score.markers})
+    if midi.pickup(score.clock):
+        lanes[midi.LEAD] = None
     s.meta = dict(lanes=lanes, digest=digest(s.src),
                   clock=dict(tempi=score.clock.tempi, bars=len(score.clock.tempi),
                              endtick=score.clock.end, end=score.clock.starts[-1]))
@@ -222,6 +224,9 @@ def _work(s, folder, kind, score, path, hashes):
         s.settings()
         require(logic.front(s.pid), "Logic lost focus")
         s.create(s.src)
+        if midi.pickup(score.clock):
+            locales.cut_lead(s)
+            s.probe("after cut_lead")
         if score.markers:
             locales.markers(s)
             s.probe("after markers")

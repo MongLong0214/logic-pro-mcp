@@ -87,6 +87,11 @@ class Edits(Case):
         self.assertEqual(self.edit(request), (folder, changes)); self.assertEqual(self.edit(request, on=folder), (folder, []))
         self.assertEqual(midi.smf(edits.unattended.read_score(folder)), (folder / 'Arrangement.mid').read_bytes())
 
+    def test_the_same_edit_for_the_project_file_names_one_note(self):
+        self.assertEqual(edits.for_project([dict(region='Bass Line', before=[960, 1440, 40, 90], after=[1200, 1680, 42, 90]), dict(region='Keys', before=[0, 960, 60, 80], after=[0, 1920, 60, 70])]), [
+            dict(field='notes', region='Bass Line', from_tick=39360, to_tick=39361, pitch_from=40, pitch_to=40, velocity_from=90, velocity_to=90, change=dict(pitch=42, move_ticks=240)),
+            dict(field='notes', region='Keys', from_tick=38400, to_tick=38401, pitch_from=60, pitch_to=60, velocity_from=80, velocity_to=80, change=dict(velocity=70, length_ticks=1920))])
+
     def test_a_later_edit_keeps_the_earlier_ones(self):
         keys, drums = self.lines['keyboard'], self.lines['drums']; first = self.score.clock.bars[1]
         k = next(r for r in keys.rows if r[0] == first); d = next(r for r in drums.rows if r[0] == first and r[2] == 36)

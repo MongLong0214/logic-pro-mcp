@@ -79,7 +79,9 @@ class Voice:
         c, clock = self.P.clock, self.P.clock; first, end = clock.bars[j], clock.bars[j + 1]; rows = self.rows; here = [n for n in rows if first <= n[0] < end]; kit = self.role in UNPITCHED
         tick = lambda s: max(first, min(end - 2, int(round(clock.tick_at(s) / 2)) * 2)); swap = lambda old, new: sorted([n for n in rows if n not in old] + new)
         used = sorted({n[2] for n in rows}); a0 = clock.seconds(first); a1 = clock.seconds(end) if j + 1 < self.P.nb else len(self.stem) / SR
-        for n in here:yield 'remove', swap([n], [])
+        # Silence is often nearer than a note that is only somewhat off, so distance alone would empty the part: a note goes only where the stem has no attack.
+        for n in here:
+            if not np.any(np.abs(self.hits - clock.seconds(n[0])) < .04):yield 'remove', swap([n], [])
         for n in here:
             keys = [k for k in used if k != n[2]] if kit else [n[2] + s for s in (12, -12, 1, -1, 2, -2, 7, -7, 5, -5)]
             for k in keys:

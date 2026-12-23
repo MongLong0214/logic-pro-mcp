@@ -151,6 +151,21 @@ def markers(s):
     s.mapping()
 
 
+def cut_lead(s):
+    """Take the bar that midi.host_import put in front of a pickup out again, with its tempo and time signature."""
+    from .logic import wait
+    from .midi import LEAD
+
+    draft(s)
+    select(s, [LEAD])
+    s.menu("탐색", "선택 범위로 로케이터 설정 및 사이클 활성화")
+    time.sleep(0.6)
+    s.menu(*CUT_SECTION)
+    del s.meta["lanes"][LEAD]
+    wait(lambda: set(s.mapping(False)) == set(s.meta["lanes"]), "bar before the pickup removed")
+    s.mapping()
+
+
 def remove_empty(s):
     from .logic import wait
 

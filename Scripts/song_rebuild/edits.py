@@ -91,6 +91,17 @@ def make(build, request, out):
     return root, changes
 
 
+def for_project(changes):
+    """The same changes for the project file made from this build: the edits list of the server's offline_edit. Each names one note by region, tick, pitch
+    and velocity and gives absolute values, except the move, which the editor takes as a distance: a second time the selection finds no note."""
+    out = []
+    for c in changes:
+        require('instrument' not in c, 'instrument_needs_a_new_project'); (a, b, k, v), (x, y, q, w) = c['before'], c['after']; start = 38400 + a      # bar 1 lies at tick 38400
+        new = {**({'pitch': q} if q != k else {}), **({'velocity': w} if w != v else {}), **({'move_ticks': x - a} if x != a else {}), **({'length_ticks': y - x} if y - x != b - a else {})}
+        out.append(dict(field='notes', region=c['region'], from_tick=start, to_tick=start + 1, pitch_from=k, pitch_to=k, velocity_from=v, velocity_to=v, change=new))
+    return out
+
+
 def sounds(build, line, score, release=0.):
     """(first sample, last sample, key, velocity, zone digest) of every note as the Sampler plays it."""
     from Scripts.score_rebuild.dynamics import layout
@@ -124,6 +135,6 @@ def compare(before, after, changes, out, release=None):
 
 if __name__ == '__main__':
     build, request, out = Path(sys.argv[1]).resolve(), read_json(Path(sys.argv[2]).resolve()), Path(sys.argv[3]).resolve()
-    root, changes = make(build, request, out); print(json.dumps(dict(folder=str(root), changes=changes)), flush=True)
+    root, changes = make(build, request, out); print(json.dumps(dict(folder=str(root), changes=changes, **({} if any('instrument' in c for c in changes) else dict(project_edits=for_project(changes))))), flush=True)
     if root != build:
         r = compare(build, root, changes, out / 'Renders'); print(json.dumps(r)); raise SystemExit(bool(r['failures']))

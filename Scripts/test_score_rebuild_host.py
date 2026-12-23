@@ -72,11 +72,33 @@ class TestRoundTrip(unittest.TestCase):
             half.save(file=out)
             after, proof = midi.verify(score, out.getvalue(), markers_required=True)
             self.assertEqual((after, proof["peakClockErrorMs"]), (score, 0))
+        # Logic writes the 4/4 of a new project first when a file starts with another metre.
+        half.tracks[0].insert(0, mido.MetaMessage("time_signature", numerator=4, denominator=4))
+        out = io.BytesIO()
+        half.save(file=out)
+        self.assertEqual(midi.verify(score, out.getvalue())[0], score)
         half.tracks[0] = mido.MidiTrack(e for e in half.tracks[0] if e.type != "time_signature" or e.denominator == 4)
         out = io.BytesIO()
         half.save(file=out)
         with self.assertRaisesRegex(Refuse, "meter_changed"):
             midi.verify(score, out.getvalue())
+
+    def test_a_pickup_is_imported_behind_one_bar_that_logic_cuts_out(self):
+        clock = beat.Clock.make([500000, 480000, 480000], [[1, 4], [4, 4], [4, 4]])
+        score = arrange.make(clock, [(0, "keyboard", "keyboard", "", [notes.Note(.5, 1., 60, 80)])], ((0, "Intro"), (4800, "Ending")))
+        self.assertTrue(midi.pickup(clock))
+        self.assertFalse(midi.pickup(self.clock))
+        plain, moved = [], []
+        for content, out, back in ((midi.marker_import(score, channels=[0]), plain, 0), (midi.host_import(score), moved, 3840)):
+            for track in mido.MidiFile(file=io.BytesIO(content)).tracks:
+                tick, name = 0, track.name
+                for e in track:
+                    tick += e.time
+                    if e.type not in ("track_name", "end_of_track"):
+                        out.append((name, tick - back, str(e.copy(time=0))))
+        extra = [v for v in moved if v not in plain]
+        self.assertEqual([v for v in moved if v in plain], plain)
+        self.assertEqual({(name, tick) for name, tick, _ in extra}, {("", -3840), (midi.LEAD, -3840), (midi.LEAD, -2)})
 
     def test_a_constant_metre_is_one_number_however_it_is_given(self):
         self.assertEqual(beat.Clock.make([500000] * 3, [[3, 4]] * 3), beat.Clock.make([500000] * 3, 3))
