@@ -98,6 +98,7 @@ class Song:
     exports: tuple = ()
     skipped: tuple = ()
     export_folder: Optional[Path] = None
+    metre: Optional[File] = None     # metre.json beside the mix: the metres as the user names them
 
 
 # Stems exported from the same session can end a few ms apart from the mix (export tail rounding, encoder
@@ -329,9 +330,11 @@ def collect(mix, folder):
     require(samples and any(t.peak > .001 for t in samples), "no_instrumental_audio")
     routed, unused = _bind(samples, midi)
     parts = tuple(Part(label(p.path), family(label(p.path)), p, tuple(routed[p.path])) for p in samples)
-    entries = [(v.path.name, v.sha) for v in (master, *samples, *midi, *excluded)]
+    named = mix.with_name("metre.json")
+    named = File(named, digest(named)) if named.exists() else None
+    entries = [(v.path.name, v.sha) for v in (master, *samples, *midi, *excluded, *([named] if named else []))]
     require(paths == _files(folder), "input_changed")
-    return Song(title, master, parts, tuple(excluded), unused, folder, key(entries))
+    return Song(title, master, parts, tuple(excluded), unused, folder, key(entries), metre=named)
 
 
 def verify(source):
@@ -342,7 +345,7 @@ def verify(source):
     values.extend(source.unused)
     present = {v.path for v in values}
     require(present == set(_files(source.folder)) - {source.mix.path}, "input_changed")
-    for v in [source.mix, *source.exports] + values:
+    for v in [source.mix, *source.exports, *([source.metre] if source.metre else [])] + values:
         require(digest(v.path) == v.sha, "input_changed")
 
 

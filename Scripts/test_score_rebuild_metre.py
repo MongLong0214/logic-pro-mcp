@@ -1,15 +1,18 @@
 """Tempo and bar lines withheld from a generated band and read back from its sound: one beat of pickup, 120 to 100 a minute, 4/4 to 6/8 and back."""
 import io
+import json
 import os
 from pathlib import Path
+import tempfile
 import unittest
 
 import mido
 import numpy as np
+import soundfile as sf
 from scipy.signal import resample_poly
 
 from . import score_rebuild_metre_song as song
-from .score_rebuild import arrange, beat, meter, midi, notes
+from .score_rebuild import arrange, beat, inventory, meter, midi, notes
 from .score_rebuild.storage import Refuse
 
 # The network's two curves for this recording (meter.likelihood), kept so that the test needs no model files.
@@ -87,6 +90,50 @@ class Metre(unittest.TestCase):
         self.assertIsNone(meter.undecided_metre(slower, [(4, 4)] * 18))
         threes = [(i * 75, 3, 75) for i in range(16)]
         self.assertRegex(meter.undecided_metre(threes, [(3, 4)] * 8 + [(6, 8)] * 8), "bars 9 to 16 .*3/4 and 6/8 side by side")
+
+    def test_a_map_given_by_hand_is_followed_and_a_wrong_one_refused_by_name(self):
+        bars = {"1": "4/4", "9": "4/4", "17": "6/8", "25": "4/4"}          # bar 9 is named for its new tempo
+        def named(first, second, bars=bars, **more):
+            return meter.given(json.dumps(dict(downbeats={"1": first, "2": second, **more}, bars=bars)).encode())
+        def read(map_, field=self.field, chords=self.curves[1]):
+            return meter.read(field, self.curves[0], chords, self.seconds, map_)
+        clock = read(named(.5, 2.5))
+        self.assertEqual((clock.meters, clock.bars), (self.true.meters, self.true.bars))
+        self.assertLess(np.abs(np.array(clock.starts) - self.true.starts).max(), .04)
+        # The way out for a song that is refused: the third beat is as good a first beat as the first one.
+        twice, chords = self.field.copy(), np.full_like(self.curves[1], -1.)
+        for bar in range(1, 33):
+            first, end = (int(round(t * 50)) for t in self.true.starts[bar:bar + 2])
+            twice[1, (first + end) // 2 - 3:(first + end) // 2 + 4] = twice[1, first - 3:first + 4]
+        with self.assertRaisesRegex(Refuse, "ambiguous_downbeat.*metre.json"):
+            meter.read(twice, self.curves[0], chords, self.seconds)
+        self.assertEqual(read(named(.5, 2.5), twice, chords).meters, self.true.meters)
+        for reason, map_ in (("metre_map_contradicted: bars .* given as 4/4", named(1.5, 3.5)),       # half a bar late
+                             ("metre_map_contradicted: bars .* given as 3/4", named(.5, 2., {"1": "3/4"})),
+                             ("metre_map_contradicted: no bars of 4/4 lead to the start of bar 2", named(.5, 9.)),
+                             ("metre_map_beyond_end: bar 90", named(.5, 2.5, dict(bars, **{"90": "3/4"})))):
+            with self.subTest(reason), self.assertRaisesRegex(Refuse, reason):
+                read(map_)
+        for wrong in (b"{}", b"no", b'{"downbeats": {"1": 1}, "bars": {"1": "4/4"}}', b'{"downbeats": {"1": 2, "2": 1}, "bars": {"1": "4/4"}}',
+                      b'{"downbeats": {"1": 1, "2": 3}, "bars": {"1": "5/4"}}', b'{"downbeats": {"1": 1, "2": 3}, "bars": {"2": "4/4"}}'):
+            with self.subTest(wrong), self.assertRaisesRegex(Refuse, "invalid_metre_map"):
+                meter.given(wrong)
+
+    def test_the_map_beside_the_mix_is_part_of_the_input(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder).resolve()
+            (root / "stems").mkdir()
+            for name in ("Mix.wav", "stems/Bass.wav"):
+                sf.write(str(root / name), self.mix[:meter.RATE], meter.RATE, subtype="PCM_24")
+            plain = inventory.collect(root / "Mix.wav", root / "stems")
+            (root / "metre.json").write_text('{"downbeats": {"1": 0, "2": 2}, "bars": {"1": "4/4"}}')
+            named = inventory.collect(root / "Mix.wav", root / "stems")
+            self.assertIsNone(plain.metre)
+            self.assertNotEqual(plain.digest, named.digest)
+            inventory.verify(named)
+            (root / "metre.json").write_text('{"downbeats": {"1": 0, "2": 2}, "bars": {"1": "3/4"}}')
+            with self.assertRaisesRegex(Refuse, "input_changed"):
+                inventory.verify(named)
 
     @unittest.skipUnless(os.environ.get("LPM_MODEL_DIR"), "set LPM_MODEL_DIR to run the network itself")
     def test_the_kept_curves_are_what_the_network_says(self):

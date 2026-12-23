@@ -8,7 +8,7 @@ import numpy as np
 
 from . import arrange, beat, inventory, meter, performance, polyphony, rhythm
 from .notes import UNPITCHED
-from .storage import key, put_json, read_json, require
+from .storage import data, key, put_json, read_json, require
 
 
 def _record(source, clock, lanes, details, markers):
@@ -81,7 +81,8 @@ def write(source, folder, fingerprint, emit=lambda *_: None):
         markers = tuple((t, name) for t, name in pulse["sections"])
     else:
         mix = inventory.decode(source.mix, beat.INPUT_RATE)
-        clock = meter.track(inventory.decode(source.mix, meter.RATE), mix)
+        named = meter.given(data(source.metre.path, 1 << 16)) if source.metre else None
+        clock = meter.track(inventory.decode(source.mix, meter.RATE), mix, named)
         markers = arrange.sections(clock, mix)
         del mix
         pulse = dict(tempi=clock.tempi, meter=clock.meter, sections=markers)

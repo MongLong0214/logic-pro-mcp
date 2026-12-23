@@ -1,6 +1,7 @@
 """Estimate beat phase, meter and expressive tempo from audio only."""
 from functools import lru_cache
 import hashlib
+import json
 from itertools import groupby
 import os
 from pathlib import Path
@@ -462,8 +463,111 @@ def _named(bars, a, b):
     return "bars %d to %d (%.1f to %.1f s)" % (a + 1, b, bars[a][0] / 50, (bars[b - 1][0] + bars[b - 1][2]) / 50)
 
 
-def read(field, curve, change, duration):
+# A map given by hand: the user says which bars have which metre and when some of them start, the recording says how long each bar is.
+# Only at a bar the map names may the length of the bars jump; elsewhere they drift, or the search would walk off to the downbeat it prefers.
+BEATS = {(2, 4): 2, (3, 4): 3, (4, 4): 4, (6, 8): 2, (9, 8): 3, (12, 8): 4}
+# True maps of the generated songs lose up to 2.9 against the free reading, clearly wrong ones 4.3 and more (log odds per bar line).
+AGAINST = 4.
+NEAR, HOLD = 3, 2000.                     # frames a named downbeat may be off; cost of drift, five times DRIFT: a map is not to be slid off
+WAY_OUT = "; name the metres in metre.json beside the mix"
+
+
+def given(raw):
+    """({bar: second it starts}, [(bar, metre)]) of a metre.json: {"downbeats": {"1": 0.48, "2": 2.48}, "bars": {"1": "4/4", "17": "6/8"}}."""
+    try:
+        value = json.loads(raw)
+        times = dict(sorted((int(k), v) for k, v in value["downbeats"].items()))
+        rows = sorted((int(k), tuple(map(int, v.split("/")))) for k, v in value["bars"].items())
+        good = set(value) == {"downbeats", "bars"} and list(times)[:2] == [1, 2] and all(type(v) in (int, float) for v in times.values()) \
+            and 0 <= times[1] and all(a < b for a, b in zip(list(times.values()), list(times.values())[1:])) and rows[0][0] == 1 and all(m in BEATS for _, m in rows)
+    except (ValueError, KeyError, TypeError, AttributeError, IndexError):
+        good = False
+    require(good, "invalid_metre_map: the start of bars 1 and 2 (others as needed) in seconds, bars from 1, metres " + ", ".join("%d/%d" % m for m in BEATS))
+    return times, rows
+
+
+def _odds(grid, t, n, metre):
+    """Log odds of bars of a known metre, as _Bars.score has them."""
+    def at(x, share):return x[t + np.rint(n * share).astype(int)]
+    beats = BEATS[metre]
+    own = sum(at(grid.beat, i / beats) for i in range(1, beats))
+    if metre == (6, 8):
+        split = np.mean([at(grid.onset, i / 6) for i in (1, 2, 4, 5)], axis=0) - np.maximum(at(grid.onset, 1 / 4), at(grid.onset, 3 / 4))
+        own = np.maximum(own + np.clip(8. * split, -9., 3.) - 2., sum(at(grid.beat, i / 6) for i in range(1, 6)))
+    return grid.beat[t] + grid.down[t] + own
+
+
+def follow(grid, times, rows, keep=1500):
+    """The bars of a given map, [(first frame, beats, frames)] and their metres: the best lengths under the metres it names."""
+    fixed = {bar: round(v * 50) for bar, v in times.items()}
+    first = fixed[1]
+    start = np.arange(max(0, first - NEAR), min(grid.size - 1, first + NEAR) + 1)
+    require(len(start), "metre_map_beyond_end")
+    names, steps = dict(rows), []
+    pulse, total, done, best = np.zeros(len(start)), np.zeros(len(start)), None, -np.inf
+    while len(start):
+        metre = names.get(len(steps) + 1, steps[-1][3] if steps else None)
+        n = np.arange(BEATS[metre] * QUARTER[0], BEATS[metre] * QUARTER[1] + 1)
+        quarter = n / beat.quarters(metre)
+        n, quarter = n[quarter >= 10], quarter[quarter >= 10]               # a score holds 300 quarters a minute at most
+        ratio = np.abs(np.log(quarter / pulse[:, None])) if steps else 0.
+        cost = np.where(ratio < .06, HOLD * ratio ** 2, TURN if len(steps) + 1 in names else np.inf) if steps else 0.
+        value = total[:, None] - cost + _odds(grid, start[:, None], n, metre)
+        bar = len(steps) + 1
+        if bar + 1 in fixed:
+            value = np.where(abs(start[:, None] + n - fixed[bar + 1]) <= NEAR, value, -np.inf)
+            require(np.isfinite(value).any(), "metre_map_contradicted: no bars of %d/%d lead to the start of bar %d at %.2f s" % (*metre, bar + 1, fixed[bar + 1] / 50))
+        order = np.argsort(value, axis=None)[::-1]
+        order = order[np.isfinite(value.ravel()[order])]
+        a, b = np.unravel_index(order, value.shape)
+        _, one = np.unique(start[a] * 1000 + b, return_index=True)          # one way to every bar, the best
+        one = np.sort(one)[:keep]
+        a, b = a[one], b[one]
+        steps.append((start[a], n[b], a, metre))
+        start, pulse, total = start[a] + n[b], quarter[b], value[a, b]
+        over = start >= grid.size
+        if over.any() and total[over].max() > best:
+            best, done = total[over].max(), (len(steps) - 1, int(np.flatnonzero(over)[np.argmax(total[over])]))
+        live = np.flatnonzero(~over)
+        start, pulse, total = start[live], pulse[live], total[live]
+        steps[-1] = (*steps[-1], live)
+    require(done is not None, "metre_map_contradicted: no bars of these metres reach the end of the recording")
+    i, j = done
+    last = max(rows[-1][0], *times)
+    require(last <= i + 1, "metre_map_beyond_end: bar %d is named, the recording has %d" % (last, i + 1))
+    bars, metres = [], []
+    while i >= 0:
+        at, n, back, metre, _ = steps[i]
+        bars.append((int(at[j]), BEATS[metre], int(n[j])))
+        metres.append(metre)
+        j = int(back[j]) if i == 0 else int(steps[i - 1][4][back[j]])
+        i -= 1
+    return bars[::-1], metres[::-1]
+
+
+def contradicted(grid, bars, metres, named):
+    """The section of a given map, in words, that the recording clearly speaks against, else None: there the lines of the free reading are marked
+    as first beats more clearly than the given ones. Asked of the song and of every named section of eight bars or more."""
+    free = np.array([t for t, _, _ in grid.best()])
+    cuts = [bar - 1 for bar in named] + [len(bars)]
+    worst = (-np.inf, 0, 0)
+    for a, b in [(0, len(bars)), *((a, b) for a, b in zip(cuts, cuts[1:]) if b - a >= SECTION)]:
+        there = free[(free >= bars[a][0] - NEAR) & (free < bars[b - 1][0] + bars[b - 1][2] - NEAR)]
+        if len(there):
+            worst = max(worst, (grid.down[there].mean() - grid.down[[t for t, _, _ in bars[a:b]]].mean(), a, b))
+    loss, a, b = worst
+    return None if loss <= AGAINST else "%s are given as %s, the recording has its first beats elsewhere" % (
+        _named(bars, a, b), " and ".join(sorted({"%d/%d" % m for m in metres[a:b]})))
+
+
+def read(field, curve, change, duration, map_=None):
     """Bars of any metre with a pickup and changes, from the network's two curves, the onsets and the changes of harmony. None without a pulse."""
+    if map_:
+        grid = _Bars(field, curve, change)
+        bars, metres = follow(grid, *map_)
+        doubt = contradicted(grid, bars, metres, dict(map_[1]))
+        require(doubt is None, "metre_map_contradicted: %s" % doubt)
+        return _clock(_lines(bars, metres, field[0].astype(float)), metres, duration)
     simple = fit(field, duration)
     if simple is None:
         return None
@@ -472,10 +576,10 @@ def read(field, curve, change, duration):
     metres = _accents(bars, grid)
     _, twice, half = margins(bars, metres, grid)
     first, a, b = weakest_downbeat(bars, metres, grid)
-    require(first >= CLEAR_DOWNBEAT, "ambiguous_downbeat: no beat stands out as the first in " + _named(bars, a, b))
-    require(twice <= -CLEAR_PULSE and half >= CLEAR_PULSE, "ambiguous_half_time: the pulse could be half or twice as fast in " + _named(bars, 0, len(bars)))
+    require(first >= CLEAR_DOWNBEAT, "ambiguous_downbeat: no beat stands out as the first in " + _named(bars, a, b) + WAY_OUT)
+    require(twice <= -CLEAR_PULSE and half >= CLEAR_PULSE, "ambiguous_half_time: the pulse could be half or twice as fast in " + _named(bars, 0, len(bars)) + WAY_OUT)
     doubt = undecided_metre(bars, metres)
-    require(doubt is None, "ambiguous_metre: %s" % doubt)
+    require(doubt is None, "ambiguous_metre: %s" % doubt + WAY_OUT)
     clock = _clock(_lines(bars, metres, field[0].astype(float)), metres, duration)
     # One metre from the first beat to the last: the constant or drifting grid of fit, when it says the same.
     if clock.meter == simple.meter and abs(len(clock.starts) - len(simple.starts)) <= 1 and all(
@@ -484,6 +588,6 @@ def read(field, curve, change, duration):
     return clock
 
 
-def track(mix, fallback):
-    clock = read(likelihood(mix), beat.novelty(fallback), harmony(mix), len(mix) / RATE)
+def track(mix, fallback, map_=None):
+    clock = read(likelihood(mix), beat.novelty(fallback), harmony(mix), len(mix) / RATE, map_)
     return clock if clock else beat.infer(fallback)

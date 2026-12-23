@@ -8,7 +8,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) 
 
 ## [Unreleased]
 
-- Song rebuild (#1752): bar lines follow a pickup, tempo changes, 3/4, 6/8 and changes of metre. A recording whose downbeat or pulse is undecided is refused by name instead of becoming 4/4. Every supplied note is listed with what became of it.
+- Song rebuild (#1752): bar lines follow a pickup, tempo changes, 3/4, 6/8 and changes of metre. A recording whose downbeat or pulse is undecided is refused by name instead of becoming 4/4. Every supplied note is listed with what became of it. A metre has to last eight bars, and each refusal names its bars; `metre.json` beside the mix names the metres by hand and is checked against the recording.
 - Song rebuild (#1755): comparable renders of one revision: mix, parts, mix without each part, silence, no notes.
 - Song rebuild (#1757): change single notes or a part's instrument in a new revision; everything else keeps its samples. `project_edits.py` does the same to an existing `.logicx`, in a copy written by the server's `offline_edit`; a request it already holds writes nothing.
 - Song rebuild (#1756): notes are corrected bar by bar against the recording; the run can be resumed and names every bar that stays outside the limits. `live_improved.py` builds the corrected version in Logic, and `improve.follow` compares its score with the offline one.

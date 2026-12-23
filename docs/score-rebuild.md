@@ -61,6 +61,27 @@ neighbours: it is written as pairs of 6/8, or when fast as 4/4 whose quarters ar
 the dotted beats. When a song puts its chord changes and its heaviest beat on the
 third beat, that beat is taken for the first.
 
+When a song is refused, or its bar lines are wrong, name the metres in a file
+`metre.json` beside the mix:
+
+```json
+{"downbeats": {"1": 0.48, "2": 2.48}, "bars": {"1": "4/4", "17": "6/8", "25": "4/4"}}
+```
+
+`downbeats` gives the start of bars 1 and 2 in seconds, to about 0.05 s; bar 1 is
+the first full bar, what comes before it is the pickup. `bars` names the bar at
+which each metre begins: 2/4, 3/4, 4/4, 6/8, 9/8 or 12/8. Name a bar again where
+only the tempo jumps; elsewhere it may drift but not jump. The bars are then taken
+from the file, and their exact places from the recording. If the lines still slip,
+as in fast 12/8, give the start of more bars in `downbeats`.
+
+The map is checked against the recording. `metre_map_contradicted` means that
+the recording clearly has its first beats elsewhere, `metre_map_beyond_end` that a
+named bar does not exist, `invalid_metre_map` that the file cannot be read. In
+music that repeats every half bar the check cannot tell right from wrong and
+follows the map. A song that stresses the third beat throughout is refused even
+with a true map.
+
 `Transcription/correspondence.json` lists every supplied note with the score
 row it became, or the reason it was dropped.
 
