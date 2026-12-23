@@ -171,6 +171,18 @@ struct Issue1906OSCParameterMapTests {
         #expect(map.lookup(["Freq"]) == .found(.init(page: 2, slot: 14)))
         #expect(map.parameterIndex(of: .init(page: 2, slot: 5)) == 9)
         #expect(map.parameterNames == page1 + ["Mode", "Freq", "Q", "Gain"])
+        #expect(!map.isLast(1))
+        #expect(map.isLast(2))
+        // Channel EQ, read live 2026-12-23: 42 parameters, the 39th blank; page 3 is parameters 27…42.
+        var equaliser = PluginParamIndexMap(pluginName: "Channel EQ")
+        let names = (1...42).map { $0 == 39 ? "" : "E\($0)" }
+        func page(_ start: Int) -> [Int: String] { slots((0..<16).map { names[start + $0] }) }
+        equaliser.record(page: 1, names: page(0)); equaliser.record(page: 2, names: page(16)); equaliser.record(page: 3, names: page(26))
+        #expect(equaliser.lookup(["E27"]) == .found(.init(page: 2, slot: 11)))
+        #expect(equaliser.lookup(["E32"]) == .found(.init(page: 2, slot: 16)))
+        #expect(equaliser.parameterIndex(of: .init(page: 3, slot: 16)) == 42)
+        #expect(equaliser.parameterNames.count == 41)
+        #expect(equaliser.isLast(3))
         // A page that does not repeat the previous one in order stays distinct parameters.
         var other = PluginParamIndexMap(pluginName: "X")
         other.record(page: 1, names: slots(page1))

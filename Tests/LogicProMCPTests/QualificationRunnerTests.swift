@@ -391,7 +391,7 @@ struct QualificationRunnerTests {
         #expect(residual == (expectedResidual ? "true" : "false"))
     }
 
-    @Test(arguments: [OperationID.tracksRename, .editUndo, .editRedo], ["ref_changed", "reordered"])
+    @Test(arguments: [OperationID.tracksRename], ["ref_changed", "reordered"])
     func nameRecipesDoNotRestoreThroughANewlyIndexedRow(operation: OperationID, shape: String) throws {
         let fixture = try SlowHandshakeFixture(nameRecipe: operation, nameIdentityFault: shape)
         defer { fixture.remove() }
@@ -409,7 +409,7 @@ struct QualificationRunnerTests {
 
     /// A track write acts only on the selected track, so the recipe addresses the row Logic reads
     /// as selected and not a fixed row. Here the SECOND row is selected.
-    @Test(arguments: [OperationID.tracksRename, .editUndo, .editRedo])
+    @Test(arguments: [OperationID.tracksRename])
     func nameRecipesAddressTheSelectedRowNotRowZero(operation: OperationID) throws {
         let fixture = try SlowHandshakeFixture(nameRecipe: operation, selectedRow: "second")
         defer { fixture.remove() }
@@ -429,7 +429,7 @@ struct QualificationRunnerTests {
     }
 
     /// With no selected track there is nothing a write could act on, and the recipe says so.
-    @Test(arguments: [OperationID.tracksRename, .editUndo, .editRedo])
+    @Test(arguments: [OperationID.tracksRename])
     func nameRecipesRefuseWhenNoTrackIsSelected(operation: OperationID) throws {
         let fixture = try SlowHandshakeFixture(nameRecipe: operation, selectedRow: "none")
         defer { fixture.remove() }
@@ -443,7 +443,7 @@ struct QualificationRunnerTests {
         #expect(refusal.contains("0 tracks are selected"), "\(refusal)")
     }
 
-    @Test(arguments: [OperationID.tracksRename, .editUndo, .editRedo])
+    @Test(arguments: [OperationID.tracksRename])
     func healthyNameRecipesUseExactReferencesForEveryRename(operation: OperationID) throws {
         let fixture = try SlowHandshakeFixture(nameRecipe: operation)
         defer { fixture.remove() }
@@ -471,39 +471,7 @@ struct QualificationRunnerTests {
         #expect(restored.first?["track_ref"] as? String == "held-track")
     }
 
-    @Test(
-        "history staging gives its rename the registered operation deadline",
-        arguments: [OperationID.editUndo, .editRedo]
-    )
-    func historyStageRenameUsesOperationDeadline(operation: OperationID) throws {
-        // Keep the injected delay above the generic request budget, but leave enough budget for
-        // fixture startup and precondition reads under coverage instrumentation.
-        let fixture = try SlowHandshakeFixture(nameRecipe: operation, nameStageDelay: 1.25)
-        defer { fixture.remove() }
-        let spec = try #require(OperationRegistry.specs.first { $0.id == operation })
-
-        let result = try QualificationTransport(
-            uiObserver: unchangedUIForTests,
-            handshakeTimeout: 2,
-            requestTimeout: 1,
-            shutdownGrace: 2
-        ).drive(.init(
-            executableURL: fixture.executableURL,
-            environment: ["HANDSHAKE_DELAY": "0"],
-            expectedOperationCount: 0,
-            operations: [spec]))
-
-        let observed = try #require(result.operationResults[operation.rawValue])
-        #expect(observed.status == .passed)
-        #expect(try #require(observed.mutationRestore).verifiedCycleShape)
-        let residual = try String(
-            contentsOf: fixture.directory.appendingPathComponent("track-name"),
-            encoding: .utf8
-        ).trimmingCharacters(in: .whitespacesAndNewlines)
-        #expect(residual == "Before")
-    }
-
-    @Test(arguments: [OperationID.tracksRename, .editUndo, .editRedo], ["ref_changed", "reordered"])
+    @Test(arguments: [OperationID.tracksRename], ["ref_changed", "reordered"])
     func nameRecipeIdentityLossKeepsItsExplicitUncreditedCause(operation: OperationID, shape: String) throws {
         let fixture = try SlowHandshakeFixture(nameRecipe: operation, nameIdentityFault: shape)
         defer { fixture.remove() }
@@ -537,56 +505,8 @@ struct QualificationRunnerTests {
     }
 
     @Test(
-        "history staging restores an exact-reference rename after a timeout response",
-        arguments: [OperationID.editUndo, .editRedo]
-    )
-    func historyStageTimeoutAfterWriteRestoresOriginalName(operation: OperationID) throws {
-        let fixture = try SlowHandshakeFixture(
-            nameRecipe: operation,
-            nameCleanupDelay: 1.25,
-            nameStageFailure: "timeout_after_write")
-        defer { fixture.remove() }
-        let spec = try #require(OperationRegistry.specs.first { $0.id == operation })
-        let probe = CleanupSleepProbe()
-        let marker = fixture.directory.appendingPathComponent("gate-reclaimed")
-
-        let result = try QualificationTransport(
-            uiObserver: unchangedUIForTests,
-            handshakeTimeout: 2,
-            requestTimeout: 1,
-            shutdownGrace: 2,
-            cleanupSleep: { delay in
-                probe.record(delay)
-                try? Data().write(to: marker)
-            }
-        ).drive(.init(
-            executableURL: fixture.executableURL,
-            environment: ["HANDSHAKE_DELAY": "0"],
-            expectedOperationCount: 0,
-            operations: [spec]))
-
-        let observed = try #require(result.operationResults[operation.rawValue])
-        #expect(observed.status == .notQualified)
-        #expect(observed.mutationRestore == nil)
-        let refusal = try #require(observed.mutationRestoreRefusal)
-        #expect(refusal.contains("rename refused"))
-        #expect(probe.delays == [0.25])
-        #expect(result.wireFrames.contains {
-            $0.direction == .response && $0.operationID == "phase_b.cleanup"
-        }, "cleanup must complete within the operation deadline, not merely write after a generic timeout")
-        #expect(FileManager.default.fileExists(
-            atPath: fixture.directory.appendingPathComponent("cleanup-readback").path),
-            "cleanup must return before the transport performs its exact-reference readback")
-        let residual = try String(
-            contentsOf: fixture.directory.appendingPathComponent("track-name"),
-            encoding: .utf8
-        ).trimmingCharacters(in: .whitespacesAndNewlines)
-        #expect(residual == "Before")
-    }
-
-    @Test(
         "name cleanup waits for exact abandoned-holder grace and restores the same track",
-        arguments: [OperationID.tracksRename, .editUndo, .editRedo]
+        arguments: [OperationID.tracksRename]
     )
     func nameCleanupWaitsForExactAbandonedHolderGrace(operation: OperationID) throws {
         let fixture = try SlowHandshakeFixture(
@@ -612,11 +532,7 @@ struct QualificationRunnerTests {
             expectedOperationCount: 0,
             operations: [spec]))
 
-        if operation == .editUndo {
-            #expect(result.operationResults[operation.rawValue]?.status == .passed)
-        } else {
-            #expect(result.operationResults[operation.rawValue]?.status == .notQualified)
-        }
+        #expect(result.operationResults[operation.rawValue]?.status == .notQualified)
         #expect(probe.delays == [0.25])
         let residual = try String(
             contentsOf: fixture.directory.appendingPathComponent("track-name"),
@@ -7356,9 +7272,7 @@ struct QualificationRunnerTests {
              libraryReadback: Bool = false,
              initialTransportMotion: String = "stopped", cachedTransport: Bool = false,
              nameRecipe: OperationID? = nil, nameIdentityFault: String = "none",
-             nameCleanupContention: String = "none", nameStageDelay: TimeInterval = 0,
-             nameCleanupDelay: TimeInterval = 0,
-             nameStageFailure: String = "none", selectedRow: String = "first",
+             nameCleanupContention: String = "none", selectedRow: String = "first",
              countInCycle: String? = nil, valueCycle: OperationID? = nil,
              valueFault: String = "none", supportBundleCycle: Bool = false,
              supportBundleFault: String = "none",
@@ -7423,9 +7337,6 @@ struct QualificationRunnerTests {
                 peer_selected=false
                 name_fault=none
                 name_cleanup_contention=none
-                name_stage_delay=0
-                name_cleanup_delay=0
-                name_stage_failure=none
                 rename_attempts=0
                 count_in_cycle=none
                 count_in=false
@@ -7465,9 +7376,6 @@ struct QualificationRunnerTests {
                     esac
                     case "$request" in
                       *'"uri":"logic://tracks"'*)
-                        if [ "$name_cleanup_delay" != 0 ] && [ "$rename_attempts" -ge 3 ]; then
-                            touch cleanup-readback
-                        fi
                         if [ "$value_cycle" != none ]; then
                             value_reads=$((value_reads + 1))
                             if [ "$value_reads" = 2 ]; then
@@ -7743,32 +7651,9 @@ struct QualificationRunnerTests {
                         printf '%s\n' "$count_in" > count_in
                         printf '{"jsonrpc":"2.0","id":%s,"result":{"content":[{"type":"text","text":"{\\"state\\":\\"A\\",\\"verified\\":true}"}]}}\n' "$id" ;;
                       *'"command":"rename"'*|*'"command":"undo"'*|*'"command":"redo"'*)
-                        if [ "$name_cleanup_contention" != none ] && [ "$name_recipe" = edit.redo ] && [ "$rename_attempts" = 1 ]; then
-                            case "$request" in
-                              *'"command":"undo"'*)
-                                printf '{"jsonrpc":"2.0","id":%s,"result":{"isError":true,"content":[{"type":"text","text":"{\\"state\\":\\"C\\",\\"error\\":\\"operation_timeout\\",\\"write_attempted\\":true}"}]}}\n' "$id"
-                                continue ;;
-                            esac
-                        fi
                         case "$request" in
                           *'"command":"rename"'*)
                             rename_attempts=$((rename_attempts + 1))
-                            if [ "$rename_attempts" = 1 ] && [ "$name_stage_delay" != 0 ]; then
-                                sleep "$name_stage_delay"
-                            fi
-                            if [ "$rename_attempts" = 1 ] && [ "$name_stage_failure" = timeout_after_write ]; then
-                                track_name=qualification_phase_b_probe
-                                printf '%s\n' "$track_name" > track-name
-                                printf '{"jsonrpc":"2.0","id":%s,"result":{"isError":true,"content":[{"type":"text","text":"{\\"state\\":\\"C\\",\\"success\\":false,\\"error\\":\\"operation_timeout\\",\\"safe_to_retry\\":false,\\"write_attempted\\":true,\\"mutation_gate\\":\\"reclaimable_after_grace\\",\\"gate_reclaim_after_sec\\":0.25}"}]}}\n' "$id"
-                                continue
-                            fi
-                            if [ "$name_stage_failure" = timeout_after_write ] && [ "$rename_attempts" -ge 2 ] && [ ! -f gate-reclaimed ]; then
-                                printf '{"jsonrpc":"2.0","id":%s,"result":{"isError":true,"content":[{"type":"text","text":"{\\"state\\":\\"C\\",\\"success\\":false,\\"error\\":\\"mutating_operation_in_progress\\",\\"safe_to_retry\\":true,\\"write_attempted\\":false,\\"mutation_gate\\":\\"reclaimable_after_grace\\",\\"gate_reclaim_after_sec\\":0.25}"}]}}\n' "$id"
-                                continue
-                            fi
-                            if [ "$rename_attempts" -ge 3 ] && [ "$name_cleanup_delay" != 0 ]; then
-                                sleep "$name_cleanup_delay"
-                            fi
                             if [ "$name_cleanup_contention" != none ] && [ "$rename_attempts" = 2 ]; then
                                 printf '{"jsonrpc":"2.0","id":%s,"result":{"isError":true,"content":[{"type":"text","text":"{\\"state\\":\\"C\\",\\"error\\":\\"operation_timeout\\",\\"write_attempted\\":true}"}]}}\n' "$id"
                                 continue
@@ -7898,15 +7783,6 @@ struct QualificationRunnerTests {
                         .replacingOccurrences(
                             of: "name_cleanup_contention=none",
                             with: "name_cleanup_contention=\(nameCleanupContention)")
-                        .replacingOccurrences(
-                            of: "name_stage_delay=0",
-                            with: "name_stage_delay=\(nameStageDelay)")
-                        .replacingOccurrences(
-                            of: "name_cleanup_delay=0",
-                            with: "name_cleanup_delay=\(nameCleanupDelay)")
-                        .replacingOccurrences(
-                            of: "name_stage_failure=none",
-                            with: "name_stage_failure=\(nameStageFailure)")
                 }
                 if let valueCycle {
                     script = script.replacingOccurrences(

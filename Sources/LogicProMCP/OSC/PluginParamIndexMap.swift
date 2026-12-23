@@ -65,16 +65,25 @@ struct PluginParamIndexMap: Equatable, Sendable {
     private func pageStart(_ page: Int) -> Int {
         guard page > 1 else { return 0 }
         let previous = pageStart(page - 1)
-        guard let current = pages[page], let before = pages[page - 1],
-              current.count == OSCChannel.parameterSlotCount else { return previous + OSCChannel.parameterSlotCount }
-        let shift = (1..<OSCChannel.parameterSlotCount).first { shift in
-            (1...(OSCChannel.parameterSlotCount - shift)).allSatisfy { slot in
-                guard let shown = current[slot], let earlier = before[slot + shift] else { return false }
-                return Self.normalized(shown) == Self.normalized(earlier)
+        return previous + (overlapShift(page) ?? OSCChannel.parameterSlotCount)
+    }
+
+    /// How many new parameters a clamped last page adds; nil: it repeats nothing of the page before. The page
+    /// ends with the plug-in's last parameter, so its last slot is named; a slot in between can be blank
+    /// (Channel EQ, parameter 39 of 42), and a blank one has to be blank on both pages.
+    private func overlapShift(_ page: Int) -> Int? {
+        guard let current = pages[page], let before = pages[page - 1], current[OSCChannel.parameterSlotCount] != nil else { return nil }
+        return (1..<OSCChannel.parameterSlotCount).first { shift in
+            let shared = 1...(OSCChannel.parameterSlotCount - shift)
+            return shared.contains { current[$0] != nil } && shared.allSatisfy { slot in
+                current[slot].map(Self.normalized) == before[slot + shift].map(Self.normalized)
             }
         }
-        return previous + (shift ?? OSCChannel.parameterSlotCount)
     }
+
+    /// Nothing comes after this page: it is the clamped one. A page with empty slots proves nothing, a plug-in
+    /// can leave a parameter blank anywhere.
+    func isLast(_ page: Int) -> Bool { page > 1 && overlapShift(page) != nil }
 
     func lookup(_ names: [String]) -> Lookup {
         let wanted = Set(names.map(Self.normalized).filter { !$0.isEmpty })

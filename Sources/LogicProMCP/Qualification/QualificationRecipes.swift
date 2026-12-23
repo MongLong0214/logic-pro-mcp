@@ -233,7 +233,7 @@ enum QualificationRecipes {
   {"op": "system.help", "params": {"category": "transport"}, "read": "logic_running", "expect": {"reply_text": "goto_position"}, "undo": []},
   {"op": "midi.mmc_record", "state": "track_3", "read": "midi_in", "expect": {"includes": ["F07F7F0606F7"]}, "undo": [{"call": "transport.stop"}], "inverse": false, "answers": "B"},
   {"op": "midi.mmc_locate", "params": {"bar": 7}, "state": "bar_5", "read": "bar", "expect": {"equals": 7}, "undo": [{"call": "transport.goto_position", "params": {"position": "5.1.1.1"}}], "refuse": {"params": {"bar": 0}}},
-  {"op": "navigate.capture_markers", "read": "marker_window", "expect": {"reply_has_all": true}, "undo": []},
+  {"op": "navigate.capture_markers", "read": "markers", "expect": {"reply_has_all": true}, "undo": []},
 
   {"op": "audio.analyze_spectrum", "params": {"path": "$tone"}, "read": "tone", "expect": {"near": {"frequencyPeaks.0.frequency_hz": [1000, 60], "sampleRate": [44100, 0], "durationSeconds": [2, 0.05]}}, "undo": [], "refuse": {"params": {"path": "/no/such/file.wav"}}},
   {"op": "audio.compare_spectra", "params": {"before_path": "$tone", "after_path": "$tone2", "comparison_mode": "dominant_peak"}, "read": "tone", "expect": {"near": {"dominantPeakComparison.beforeHz": [1000, 60], "dominantPeakComparison.afterHz": [3000, 180], "dominantPeakComparison.deltaHz": [2000, 200]}}, "undo": [], "refuse": {"params": {"before_path": "$tone", "after_path": "/no/such/file.wav"}}},

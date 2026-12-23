@@ -346,7 +346,8 @@ enum ProjectSessionAudit {
             sampleRate: snapshot.project.sampleRate,
             tempo: snapshot.project.tempo,
             timeSignature: snapshot.project.timeSignature,
-            trackCount: snapshot.project.trackCount,
+            // The tracks that were read, as in the evidence below; the project information is often read before them.
+            trackCount: snapshot.tracks.isEmpty ? snapshot.project.trackCount : snapshot.tracks.count,
             provenance: snapshot.project.source ?? freshness(
                 fetchedAt: snapshot.projectFetchedAt,
                 fallbackProvenance: "cache",

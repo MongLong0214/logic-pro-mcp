@@ -162,7 +162,10 @@ extension AccessibilityChannel {
         }
         func lists(_ windows: [AXUIElement], document: String) throws -> [AXUIElement] {
             try windows.filter { window in
-                let title = try text(window, kAXTitleAttribute as String)
+                let title: String
+                do { title = try text(window, kAXTitleAttribute as String) }
+                // Logic also lists windows without any title, a help tag for one; the Marker List always has one.
+                catch let error as AXHelpers.AXStatusError where error.isDefinitiveAbsence { return false }
                 guard AXLocalePolicy.markerListWindowSuffixes.contains(where: { title.hasSuffix($0) }) else {
                     return false
                 }
