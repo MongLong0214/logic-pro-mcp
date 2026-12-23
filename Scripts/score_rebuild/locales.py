@@ -151,6 +151,10 @@ def markers(s):
     s.mapping()
 
 
+# Edit > Cut/Insert Time > "Cut Section Between Locators", read from Logic 13's menu.
+CUT_SECTION = ("편집", "시간 오려두기/삽입", "로케이터 사이의 섹션 오려두기")
+
+
 def cut_lead(s):
     """Take the bar that midi.host_import put in front of a pickup out again, with its tempo and time signature."""
     from .logic import wait
