@@ -118,6 +118,7 @@ struct DynamicsAnalysis: Codable, Equatable, Sendable {
 /// Advice, never a write: `changes` is the list `apply_parameters_verified` takes after the user agreed.
 struct CompressorRecommendation: Encodable, Equatable, Sendable {
     let changes: [AdvisedChange]
+    let autoReleaseNote: String?
     /// Why there is no advice; nil when there is.
     let noSafeRecommendation: String?
     /// How far a loud passage is turned down by these settings (static curve, no knee).
@@ -130,7 +131,7 @@ struct CompressorRecommendation: Encodable, Equatable, Sendable {
 
     static let largestReductionDb = 6.0
 
-    init(_ analysis: DynamicsAnalysis) {
+    init(_ analysis: DynamicsAnalysis, circuitType: String? = nil) {
         self.analysis = analysis
         assumptions = ["The threshold is right only if the file is the signal that enters this Compressor: bounce the track with the plug-ins after it bypassed.",
                        "The settings even out the level. Whether that sounds better is for the ear to decide.",
@@ -164,7 +165,9 @@ struct CompressorRecommendation: Encodable, Equatable, Sendable {
                 change("makeup", reduction / 2, "gives back half of the \(reduction) dB that loud passages lose"),
             ], nil, reduction, ((min(1, analysis.activeSeconds / 10, (analysis.levelRangeDb - 4) / 8)) * 100).rounded() / 100)
         }
-        changes = made.changes
+        let note = OSCParameterTable.autoReleaseOff(circuitType: circuitType).note
+        autoReleaseNote = made.changes.isEmpty ? nil : note
+        changes = made.changes.filter { note == nil || $0.param != "auto_release" }
         noSafeRecommendation = made.reason
         expectedReductionDb = made.reduction
         confidence = made.confidence

@@ -523,8 +523,9 @@ struct Issue1906OSCRaceTests {
         actor Bound: OSCSurfaceLink {
             var seq: UInt64 = 0
             var time = 0
+            var stops = 0
             func start() async throws {}
-            func stop() async {}
+            func stop() async { stops += 1 }
             func isConnected() async -> Bool { true }
             func send(_ address: String, _ arguments: [OSCArgument]) async -> Bool {
                 if seq == 0 || address == "/3" { seq += 1 }
@@ -538,10 +539,17 @@ struct Issue1906OSCRaceTests {
         let host = OSCChannel.Host(enabled: { true }, trackNames: { nil }, boundStrip: { nil },
                                    frontDocumentPath: { nil }, enable: {}, pageSettleMs: 0, echoTimeoutMs: 10,
                                    latencyBoundMs: 1, closeSetupWindow: { true })
-        let channel = OSCChannel(link: Bound(), host: host)
+        let link = Bound()
+        let channel = OSCChannel(link: link, host: host)
         #expect(await channel.setUp(timeoutMs: 500) == .connected(messages: 1, setupWindowClosed: true))
         await channel.disable()
+        #expect(await link.stops == 0)
+        #expect(!(await channel.healthCheck()).available)
+        #expect(await channel.echoSnapshot() == nil)
         #expect(await channel.setUp(timeoutMs: 4000) == .connected(messages: 1, setupWindowClosed: true))
+        #expect((await channel.healthCheck()).available)
+        await channel.stop()
+        #expect(await link.stops == 1)
     }
 
     @Test("setup closes the Control Surface Setup window Logic opens for a new surface, every time")

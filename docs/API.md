@@ -337,6 +337,7 @@ The whole request is checked before editor acquisition. Unknown, unsupported, mi
 `set_param_verified` and `get_param_verified` take the same units for one parameter, for example `{"param":"ratio","value":4.1,"unit":":1"}`. Compressor threshold in dB needs `unit: "dB"`; without it the older percentage applies.
 
 `logic_audio recommend_compressor { path }` and `recommend_eq { path }` return `changes`, a list `apply_parameters_verified` takes once the user agreed; pass `recommendation: {"artifact_fingerprint": …}` to keep the source with the result. They only propose: nothing is applied without the confirmed call, and State A says that the settings are in Logic, not that the mix sounds better. The Compressor advice evens out the level of the recording it was given, which has to be the signal that enters the plug-in; it does not pick a circuit type, set a side chain or listen to the result.
+Pass the loaded `circuit_type` from `get_param_verified` to `recommend_compressor` for circuit-specific advice — for Platinum Digital or an unknown type, `autoReleaseNote` explains why Auto Release is omitted and how it affects timing, and `apply_parameters_verified` rejects Auto Release Off on Platinum Digital before writing.
 
 `get_channel_eq_state_verified` reads the eight bands of the current referenced Channel EQ insert in one owned Controls-view acquisition:
 

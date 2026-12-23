@@ -97,10 +97,14 @@ extension AccessibilityChannel {
     /// Bind positions only inside one coherent read. The caller proves the exact
     /// allowed route delta before using these elements for any subsequent action.
     static func auxDrawing(_ whole: WholeMixer, runtime: AXHelpers.Runtime) -> AuxBus.Drawing? {
-        guard let elements = whole.strips(runtime: runtime), !elements.isEmpty else { return nil }
+        auxDrawing(runtime: runtime) { whole.strips(runtime: runtime) }
+    }
+
+    static func auxDrawing(runtime: AXHelpers.Runtime, strips: () -> [AXUIElement]?) -> AuxBus.Drawing? {
+        guard let elements = strips(), !elements.isEmpty else { return nil }
         let routes = elements.map { routing(of: $0, runtime: runtime) }
         let drawing = AuxBus.Drawing(elements: elements, routes: routes)
-        guard drawing.held(in: whole, runtime: runtime),
+        guard let end = strips(), end.elementsEqual(elements, by: { CFEqual($0, $1) }),
               AuxBus.uniformRows(routes), routes.allSatisfy({ $0.complete }),
               routes.indices.allSatisfy({ i in
                   !routes[..<i].contains(routes[i]) && !elements[..<i].contains { CFEqual($0, elements[i]) }

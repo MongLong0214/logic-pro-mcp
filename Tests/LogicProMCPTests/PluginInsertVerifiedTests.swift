@@ -900,6 +900,7 @@ enum Late1417Editor {
     /// 2.4 s after the pick and its editor opens with it.
     case mountsLateWithItsEditor
     case frontEditor
+    case redraw, redrawWithPeerEdit
     case slotLostOnClose
     case visibleWhenMixerRaised
     /// Nothing mounts; a Gain editor on the same track (one the user opened) appears instead.
@@ -993,6 +994,21 @@ private func makeSlotPopupInsertFixture(
     b.setAttribute(stripName, kAXDescriptionAttribute as String, "이름")
     b.setAttribute(stripName, kAXValueAttribute as String, "Track 1")
     b.setChildren(strip, [stripName, slot])
+
+    let redraw = late1417Editor == .redraw || late1417Editor == .redrawWithPeerEdit
+    let drawPeer: @Sendable (Int, String) -> AXUIElement = { id, name in
+        let peer = b.element(id), field = b.element(id + 1)
+        b.setRole(peer, kAXLayoutItemRole as String)
+        b.setRole(field, kAXTextFieldRole as String)
+        b.setAttribute(field, kAXDescriptionAttribute as String, "Name")
+        b.setAttribute(field, kAXValueAttribute as String, "Peer")
+        b.setChildren(peer, [field, addOccupiedSlot(b, id + 2, name: name)])
+        return peer
+    }
+    if redraw {
+        b.setAttribute(window, kAXDocumentAttribute as String, URL(fileURLWithPath: coordFreeExpectedPath).absoluteString)
+        b.setChildren(mixer, [strip, drawPeer(9200, "Channel EQ")])
+    }
 
     // Another Mixer may be first in AXWindows; it is not the acquired slot's owner.
     let otherWindow = b.element(9060)
@@ -1292,6 +1308,17 @@ private func makeSlotPopupInsertFixture(
                 missingFirstGroup?.value = true
                 if mountGainOnLeafPick { mountGain() }
                 if late1417Editor != nil { pickedAt.value = Date() }
+                if redraw {
+                    let fresh = b.element(9210), field = b.element(9211)
+                    b.setRole(fresh, kAXLayoutItemRole as String)
+                    b.setRole(field, kAXTextFieldRole as String)
+                    b.setAttribute(field, kAXDescriptionAttribute as String, "Name")
+                    b.setAttribute(field, kAXValueAttribute as String, "Track 1")
+                    b.setChildren(fresh, [field, addOccupiedSlot(b, 9212, name: "Gain")])
+                    let peer = drawPeer(9220, late1417Editor == .redraw ? "Channel EQ" : "Compressor")
+                    b.setChildren(mixer, [fresh, peer])
+                    openEditor()
+                }
                 if late1417Editor == .frontEditor {
                     b.setAttribute(editor, kAXModalAttribute as String, false)
                     b.setAttribute(app, kAXWindowsAttribute as String, [editor, window])
@@ -1836,6 +1863,14 @@ func testIssue862LegacyCleanupUsesNameFieldAndRecognizesChannelEQAlias(_ hasAlia
         #expect(!(try #require(receipt["post_insert_editor_cleanup_observed"] as? Bool)))
         #expect(receipt["post_insert_focus_restore_attempted"] == nil)
     }
+}
+
+@Test(arguments: [false, true])
+func testPlugin1417AllStripsRedrawnAfterPick(peerChanged: Bool) async throws {
+    let f = makeSlotPopupInsertFixture(late1417Editor: peerChanged ? .redrawWithPeerEdit : .redraw)
+    let result = await runRealInsert(runtime: f.runtime)
+    #expect(result["state"] as? String == (peerChanged ? "B" : "A"), "\(result)")
+    #expect(f.editorClosePresses.value == (peerChanged ? 0 : 1))
 }
 
 @Test func testPlugin1417LostSlotAfterClosingEditorCannotVerifyInsert() async throws {

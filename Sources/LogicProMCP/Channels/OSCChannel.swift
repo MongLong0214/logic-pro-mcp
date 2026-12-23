@@ -203,6 +203,7 @@ actor OSCChannel: Channel {
     let link: any OSCSurfaceLink
     let host: Host
     private var started = false
+    private var suspended = false
     private var startFailure: String?
     /// Bringing the link up spawns ps, ipconfig and dns-sd; it runs beside the server's startup
     /// so `initialize` is never held behind it. Everything that needs the link awaits it.
@@ -286,7 +287,7 @@ actor OSCChannel: Channel {
 
     func healthCheck() async -> ChannelHealth {
         await linkStart?.value
-        guard started else {
+        guard started, !suspended else {
             return .unavailable(startFailure ?? "OSC surface not set up (logic_system setup_control_surface surface=osc)")
         }
         guard await link.isConnected() else {
@@ -296,6 +297,7 @@ actor OSCChannel: Channel {
     }
 
     func execute(operation: String, params: [String: String]) async -> ChannelResult {
+        guard !suspended else { return refuse(operation, "OSC is disabled") }
         undo = []
         listStopped = false
         originTrackNumber = nil
@@ -453,6 +455,7 @@ actor OSCChannel: Channel {
                     await link.pause(milliseconds: host.latencyBoundMs)
                     // Only a window this setup caused is closed; one the user had open stays.
                     let closed = setupWindowWasOpen ? nil : host.closeSetupWindow()
+                    suspended = false
                     return .connected(messages: now - before, setupWindowClosed: closed,
                                       connectAlertPressed: alertPressed,
                                       frontmost: await restoreFrontmost(frontBefore))
@@ -492,10 +495,11 @@ actor OSCChannel: Channel {
         return FrontmostRestore(before: before, after: now, restoreAttempted: true, restored: now?.pid == before.pid)
     }
 
-    /// Turns the surface off: removes the persisted enable and closes the socket.
+    /// Logic keeps its binding while it runs. Keep the UDP listener until server
+    /// shutdown, but withdraw this channel from routing and refuse direct use.
     func disable() async {
+        suspended = true
         host.disable()
-        await stop()
     }
 
     private func startLink() async {

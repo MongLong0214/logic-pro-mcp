@@ -411,6 +411,45 @@ struct Issue955ParameterListTests {
 
     private func start(_ parameters: [PluginPagesSurface.Parameter]) -> [Int] { parameters.map { $0.name == "CirctTyp" ? 0 : $0.texts.count / 2 } }
 
+    @Test("Unknown circuits keep ordinary verification and Platinum Digital still accepts an unchanged On")
+    func autoReleaseScope() {
+        let auto = OSCChannel.SurfaceValue(position: 6, name: "Auto Rel", location: .init(page: 1, slot: 6),
+                                           control: 1, display: "On")
+        let platinum = OSCChannel.SurfaceValue(position: 1, name: "CirctTyp", location: .init(page: 1, slot: 1),
+                                               control: 0, display: "PltnDigt")
+        let off = OSCChannel.check([["param": "auto_release", "value": false]], against: [auto], plugin: OSCParameterTable.compressor)
+        let on = OSCChannel.check([["param": "auto_release", "value": true]], against: [platinum, auto], plugin: OSCParameterTable.compressor)
+        #expect(off.first?.status == "change")
+        #expect(on.first?.status == "unchanged")
+    }
+
+    @Test("Platinum Digital refuses Auto Release Off before any write, including an explicit model change")
+    func autoReleasePreflight() async throws {
+        let parameters = try measured(OSCParameterTable.compressor)
+        let fake = PluginPagesSurface(insert: "Compressor", parameters: parameters, steps: start(parameters))
+        let channel = listChannel(fake)
+        let changes: [[String: Any]] = [["param": "ratio", "value": 4.1], ["param": "auto_release", "value": false]]
+        let result = body(await channel.execute(operation: "plugin.apply_parameters_verified",
+            params: request("Compressor", key: "a", changes: changes)))
+        #expect(result["state"] as? String == "C")
+        #expect(result["write_attempted"] as? Bool == false)
+        #expect(statuses(result)["auto_release"] == "unsupported_circuit")
+        #expect((result["hint"] as? String)?.contains("Platinum Digital") == true)
+        #expect(await fake.writes.isEmpty)
+
+        let allowed = body(await channel.execute(operation: "plugin.apply_parameters_verified",
+            params: request("Compressor", key: "a", changes: changes + [["param": "type", "value": "Studio VCA"]])))
+        #expect(allowed["state"] as? String == "A", "\(allowed)")
+        #expect(await fake.text("Auto Rel") == "Off")
+        await fake.turn("Auto Rel", to: 1)
+        await fake.forgetWrites()
+        let denied = body(await channel.execute(operation: "plugin.apply_parameters_verified",
+            params: request("Compressor", key: "b", changes: [["param": "Auto Rel", "control": 0],
+                ["param": "CirctTyp", "control": 0]])))
+        #expect(statuses(denied)["Auto Rel"] == "unsupported_circuit")
+        #expect(await fake.writes.isEmpty)
+    }
+
     @Test("#299: ratio, attack, release and make-up in their own units, the circuit type by name and first")
     func compressorInUnits() async throws {
         let parameters = try measured(OSCParameterTable.compressor)
