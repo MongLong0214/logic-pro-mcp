@@ -1,11 +1,18 @@
 """Write and independently recover every note and controller from a reopened host export."""
-from dataclasses import replace
+from dataclasses import dataclass, replace
 import io
 
 import mido
 
+from .arrange import Line
 from .beat import Clock, PPQ
 from .storage import Refuse, publish, require
+
+
+@dataclass(frozen=True)
+class BentLine(Line):
+    """Opt in to signed 14-bit wheel events without changing ordinary score receipts."""
+    bends: tuple = ()
 
 
 def _track(events, end):
@@ -52,6 +59,8 @@ def smf(score, *, include_markers=True, channels=None):
         region = [(0, 0, mido.MetaMessage("track_name", name=lane.region))]
         for tick, c, value in lane.cc:
             region.append((tick, 1, mido.Message("control_change", control=c, value=value, channel=ch)))
+        for tick, value in getattr(lane, "bends", ()):
+            region.append((tick, 1, mido.Message("pitchwheel", pitch=value, channel=ch)))
         for a, b, k, v in lane.rows:
             region.append((a, 3, mido.Message("note_on", note=k, velocity=v, channel=ch)))
             region.append((b, 2, mido.Message("note_off", note=k, velocity=64, channel=ch)))
@@ -130,7 +139,7 @@ def _read(content):
     names, tempos, meter, markers = {}, [], [], []
     for i, track in enumerate(data.tracks):
         tick = 0
-        down, rows, controls = {}, [], []
+        down, rows, controls, bends = {}, [], [], []
         regions, patches = [], []
         channels = set()
         prefix = []
@@ -160,6 +169,9 @@ def _read(content):
                 require(e.control in (1, 7, 10, 11, 64), "unapproved_controller")
                 channels.add(e.channel)
                 controls.append((tick, e.control, e.value))
+            elif i and e.type == "pitchwheel":
+                channels.add(e.channel)
+                bends.append((tick, e.pitch))
             elif i and e.type in ("note_on", "note_off"):
                 channels.add(e.channel)
                 if e.type == "note_on" and e.velocity:
@@ -171,15 +183,13 @@ def _read(content):
                     require(t < tick, "missing_note_body")
                     rows.append((t, tick, e.note, velocity))
             else:
-                # Pitch bends are legal in the format, but these scores never
-                # request one. Reject any unexpected event, including a hidden bend.
                 raise Refuse("unexpected_midi_event")
         require(ended and not down, "truncated_export")
         if i:
             require(len(regions) == 1 and regions[0] not in names and len(patches) == 1
                     and len(channels) == 1 and len(prefix) <= 1 and set(prefix) <= channels
                     and rows, "invalid_exported_line")
-            names[regions[0]] = (patches[0], tuple(sorted(rows)), tuple(controls), channels.pop())
+            names[regions[0]] = (patches[0], tuple(sorted(rows)), tuple(controls), tuple(bends), channels.pop())
     return tempos, meter, tuple(markers), names
 
 
@@ -202,12 +212,14 @@ def verify(expected, content, *, markers_required=False):
     require(set(observed) == {line.region for line in expected.lines}, "regions_changed")
     exported, route = [], []
     for line in expected.lines:
-        patch, rows, controls, channel = observed[line.region]
+        patch, rows, controls, bends, channel = observed[line.region]
+        require(bends == getattr(line, "bends", ()), "bends_changed")
         require(patch == line.name, "instrument_changed")
         require(rows == line.rows and controls == line.cc, "performance_changed")
         # Logic can rewrite a track's input channel. Delivery files restore GM routing.
         route.append(channel)
-        exported.append(replace(line, rows=rows, cc=controls))
+        wheel = dict(bends=bends) if isinstance(line, BentLine) else {}
+        exported.append(replace(line, rows=rows, cc=controls, **wheel))
     proof = dict(notes=sum(len(line.rows) for line in exported), regions=len(exported),
                  exportChannels=route, markersInExport=len(markers),
                  peakTempoErrorUs=max(abs(i - j) for i, j in zip(clock.tempi, actual)),

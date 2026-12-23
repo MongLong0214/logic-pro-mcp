@@ -178,3 +178,51 @@ class Metre(unittest.TestCase):
         fresh, kept = meter.track(self.mix, self.slow), self.read(self.field)
         self.assertEqual(fresh.meters, kept.meters)
         np.testing.assert_allclose(fresh.starts, kept.starts, atol=.001)
+
+
+class Confidence(unittest.TestCase):
+    def test_ranking_and_disagreements(self):
+        from . import score_rebuild_confidence as battery
+        results, (flagged, right) = battery.run(range(1, 4), battery.DEV)
+        for kind, (wins, pairs) in results.items():
+            self.assertGreaterEqual(wins / pairs, .90, kind)
+        self.assertLessEqual(flagged / right, .05)
+
+    def test_diagnostics_leave_performance_and_all_takes_unchanged(self):
+        from unittest.mock import patch
+        from .score_rebuild import confidence, storage, transcribe
+        bars = song.BARS[:3]
+        clock = song.clock(bars)
+        stems = song.render(bars, rate=confidence.RATE, seed=1)
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            parts, supplied = [], []
+            for role, audio in stems.items():
+                path = root / (role + ".wav")
+                sf.write(path, audio, confidence.RATE)
+                clip = inventory.File(path, storage.digest(path), len(audio), confidence.RATE, 2)
+                parts.append(inventory.Part(role, role, clip, ()))
+                supplied.append([notes.Note(clock.seconds(t), clock.seconds(t+d), k, v)
+                                 for r, t, d, k, v in song.score(bars) if r == role])
+            source = inventory.Song("Band", clip, tuple(parts), (), (), root, "band",
+                                    tuple(supplied), tuple(row[:1] for row in supplied))
+
+            def write(name):
+                folder = root / name
+                with (patch.object(meter, "track", return_value=clock),
+                      patch.object(transcribe.time, "monotonic", return_value=1.)):
+                    _, report = transcribe.write(source, folder, "same")
+                takes = sorted(folder.glob("source-*.json"))
+                self.assertEqual(len(takes), len(parts))
+                return report["performance"], [p.read_bytes() for p in takes]
+
+            with patch.dict(os.environ, LPM_MIDI_ASIS="0"):
+                with patch.object(confidence.Evidence, "measure", return_value={}):
+                    before = write("without")
+                self.assertEqual(before, write("with"))
+            for part in storage.read_json(root / "with" / "correspondence.json"):
+                self.assertEqual(part["notes"][-1]["dropped"], "doubled")
+                for item in part["notes"]:
+                    self.assertTrue(0 <= item["confidence"] <= 1)
+                    self.assertEqual(item["pitch"] is None, part["part"] == "drums")
+                    self.assertEqual(item["moved"] is None, "dropped" in item)
