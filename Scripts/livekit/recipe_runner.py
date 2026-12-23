@@ -10,6 +10,8 @@
       Live, only under logic-run.sh. --behind brings Finder to the front before each call and
       records whether it stayed there. --typing does it with a text window of its own, types into it
       while the command works, and every character must arrive there.
+  recipe_runner.py --binary SERVER --promote DIRECTORY
+      Offline. Read results.json files below DIRECTORY for those bytes and update the list.
   recipe_runner.py --binary SERVER --release
       What a release qualification runs: the rows of every operation that is off the NOT_QUALIFIED
       list and that the gate cannot read itself, on a copy of the project that is open in Logic.
@@ -17,9 +19,11 @@
 A step or row may say "answers": "B" where the command can only say that it was sent.
 
 A row passes when the reading by another path moved as expected, nothing else moved, the undo
-brought the first reading back, and the wrong call (if the row has one) was refused and changed nothing.
+brought the first reading back, and the operation refused the wrong call without changing anything.
+An unknown-key probe only reaches the parser. Its best verdict is "parser only".
 """
-import argparse, json, os, re, shutil, signal, struct, subprocess, sys, tempfile, threading, time, wave
+from collections import Counter
+import argparse, hashlib, json, os, re, shutil, signal, struct, subprocess, sys, tempfile, threading, time, wave
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -97,13 +101,16 @@ def follow(root, path, labels):
 def check(ledger):
     table, bad = read_table(), []
     labels = json.loads(Path(ledger).read_text())["labels"]
-    allowed, tool = {}, None
+    allowed, closed, tool = {}, set(), None
     for line in (REPO / "docs/COMMAND-PARAMETERS.md").read_text().splitlines():
         if line.startswith("## `logic_"):
             tool = line.split("`")[1][len("logic_"):]
         elif line.startswith("| `") and tool:
             cells = line.split("|")
-            allowed[f"{tool}.{cells[1].strip().strip('`')}"] = set(re.findall(r"`(\w+)`", cells[2]))
+            op = f"{tool}.{cells[1].strip().strip('`')}"
+            if cells[4].strip() == "closed":
+                closed.add(op)
+            allowed[op] = set(re.findall(r"`(\w+)`", cells[2]))
 
     def call(where, op, params):
         if op not in allowed:
@@ -127,7 +134,18 @@ def check(ledger):
         call(r["op"], r["op"], r.get("params", {}))
         steps(r["op"], r["undo"])
         refuse = r.get("refuse", {})
-        call(r["op"], r["op"], refuse.get("params", {}))
+        if refuse.get("unknown"):
+            if r["op"] not in closed or "recipe_unknown" in allowed[r["op"]]:
+                bad.append(f"{r['op']}: unknown key is not forbidden")
+        elif refuse.get("params") == {"port": "midi"} and r["op"].startswith("midi."):
+            if "port" in allowed[r["op"]]:
+                bad.append(f"{r['op']}: port is allowed")
+        else:
+            call(r["op"], r["op"], refuse.get("params", {}))
+        if not (refuse.get("unknown") or "params" in refuse or refuse.get("state")):
+            bad.append(f"{r['op']}: no refusal")
+        if missing_reader(r):
+            print("no reader", r["op"], missing_reader(r))
         for state in (r.get("state"), refuse.get("state")):
             if state and state not in table["states"]:
                 bad.append(f"{r['op']}: no state {state}")
@@ -140,6 +158,7 @@ def check(ledger):
     listed = {e["operation"] for e in json.loads(
         (REPO / "docs/qualification/not-qualified-logic13.json").read_text())["entries"]}
     paths = sum("path" in r for r in table["recipes"])
+    print("parser only:", ", ".join(r["op"] for r in table["recipes"] if parser_only(r)))
     print(f"{len(ops)} rows, {len(listed & set(ops))} of {len(listed)} unqualified operations, "
           f"{paths} menu paths in {len(LOCALES)} languages")
     for line in bad:
@@ -272,12 +291,49 @@ def unmet(expect, before, after, reply):
 
 # ---- the running Logic
 
+def changed(before, after, row):
+    moves = set(row.get("moves", []))
+    what = row["read"]
+    moves.add({"region_names": "regions", "mixer_visible": "mixer"}.get(what, what))
+    wrong = [f"{k} moved too" for k in before if k != "tracks" and k not in moves and before[k] != after.get(k)]
+    if "tracks" in before:
+        old, new = before["tracks"], after["tracks"]
+        if "tracks" in moves and (row["undo"] == "edit" or "tracks" in row.get("moves", [])):
+            # Even a correct count can hide a rename or a toggle on another track.
+            removed = row.get("expect", {}).get("removes", [])
+            keep = [track for i, track in enumerate(old) if f"$track{i}" not in removed]
+            remaining = iter(new)
+            if row["op"] == "tracks.sort_verified":
+                preserved = not added(new, keep)
+            else:
+                preserved = all(track in remaining for track in keep)
+            if not preserved:
+                wrong.append("unrelated track changed")
+        else:
+            for i, (a, b) in enumerate(zip(old, new)):
+                for key in a.keys() | b.keys():
+                    if a.get(key) != b.get(key) and f"{key}:{i}" not in moves:
+                        wrong.append(f"track {i} {key} moved too")
+            if len(old) != len(new):
+                wrong.append("track count changed")
+    return wrong
+
+
+def missing_reader(row):
+    for key in ("read", "clean"):
+        name = row.get(key)
+        if name and not (callable(getattr(Live, "read_" + name, None)) or
+                         re.fullmatch(r"notes[0-9]+|(?:strip|track)[0-9]+\.\w+", name)):
+            return name
+
+
 class Live:
     def __init__(self, binary, out, behind, typing=False):
         sys.path.insert(0, str(HERE))
         import logic_live_ax as L
         import AppKit
         self.L, self.AppKit, self.ax, self.out, self.behind = L, AppKit, L.AX(), out, behind
+        self.labels = json.loads(LEDGER.read_text())["labels"]
         self.record = open(out / "records.jsonl", "w", encoding="utf-8")
         self.binary, self.server, self.number, self.names, self.held = binary, None, 0, {}, None
         self.listener = self.copy = self.typist = None
@@ -288,7 +344,7 @@ class Live:
     def start(self):
         import queue, threading
         # Sagas are off unless the operator asks for them; their rows prove them switched on.
-        self.server = subprocess.Popen([self.binary], env={**os.environ, "LOGIC_MCP_ADR004_MUTATION_SAGA": "1"}, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+        self.server = subprocess.Popen([self.binary], env={**os.environ, "LOGIC_MCP_ADR003_STRICT_PARAMS": "1", "LOGIC_MCP_ADR004_MUTATION_SAGA": "1"}, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                        stderr=open(self.out / "server.stderr", "w"), text=True, bufsize=1)
         self.lines = queue.Queue()
         threading.Thread(target=lambda: [self.lines.put(x) for x in self.server.stdout], daemon=True).start()
@@ -368,13 +424,27 @@ class Live:
 
     def regions(self):
         area = self.inside(8, "AXGroup", "trackContentExplicit") or self.inside(8, "AXGroup", "trackContentGeneric")
+        if area is None:
+            raise RuntimeError("cannot observe region selection")
         return [e for e, _ in self.ax.walk(area, 8) if self.get(e, "AXRole") == "AXLayoutItem"
-                and self.L.matches(self.get(e, "AXHelp"), "regionHelpKeyword")] if area is not None else []
+                and self.L.matches(self.get(e, "AXHelp"), "regionHelpKeyword")]
 
     def headers(self):
         rail = next(e for e, _ in self.ax.walk(self.window(), 12)
                     if self.L.matches(self.get(e, "AXDescription"), "trackHeadersDescription"))
         return [k for k in self.ax.children(rail) if self.get(k, "AXRole") == "AXLayoutItem"]
+
+    def locale(self):
+        titles = {self.get(k, "AXTitle") for k in self.ax.children(self.get(self.app(), "AXMenuBar"))}
+        matches = []
+        for loc in LOCALES:
+            with open(CENSUS % loc, encoding="utf-8") as handle:
+                menu = json.loads(next(handle))["menu_bar"]
+            if len(menu) >= 6 and set(menu[2:6]) <= titles:
+                matches.append(loc)
+        if len(matches) != 1:
+            raise RuntimeError(f"cannot identify Logic locale: {matches}")
+        return matches[0]
 
     def menus(self):
         def build(element, item):
@@ -887,7 +957,39 @@ RunLoop.main.run()
             time.sleep(0.1)
 
     def whole(self):
-        return {} if self.apart else {"tracks": self.read_tracks(), "regions": self.read_regions(), "mixer": self.read_mixer_visible()}
+        if self.apart:
+            return {}  # document lifecycle rows can have no Arrange window
+        headers, regions = self.headers(), self.regions()
+        if not headers:
+            raise RuntimeError("no track headers")
+        tracks = []
+        for header in headers:
+            fields = {}
+            for k in self.ax.children(header):
+                role, desc = self.get(k, "AXRole"), self.get(k, "AXDescription")
+                if role == "AXTextField":
+                    fields.setdefault("name", desc)
+                elif role == "AXSlider":
+                    fields.setdefault("sliders", []).append(self.get(k, "AXValue"))
+                elif role == "AXCheckBox":
+                    for key, label in (("mute", "MuteButton"), ("solo", "SoloButton"),
+                                       ("armed", "RecordEnableCheckbox"), ("armed", "RecordButton"),
+                                       ("monitoring", "InputMonitoringButton")):
+                        if label_matches(desc or "", self.labels["track" + label]):
+                            fields[key] = self.get(k, "AXValue")
+            if not fields.get("name"):
+                raise RuntimeError("unreadable track header")
+            tracks.append(fields)
+
+        def selected(items):
+            values = [self.get(k, "AXSelected") for k in items]
+            if None in values:
+                raise RuntimeError("unreadable selection")
+            return [i for i, value in enumerate(values) if value]
+
+        return {"tracks": tracks, "tracks_selected": selected(headers), "regions_selected": selected(regions),
+                "regions": [[self.get(k, "AXDescription"), self.get(k, "AXHelp")] for k in regions],
+                "mixer": self.read_mixer_visible()}
 
     def steps(self, items, states):
         for step in items:
@@ -923,17 +1025,6 @@ RunLoop.main.run()
             self.call("edit.undo")
         return self.settle(what, lambda x: x == first) == first
 
-    def reopen(self, fixture):
-        """A fresh copy for the rows that follow one that could not take its work back."""
-        self.close_own()
-        shutil.rmtree(self.copy)
-        shutil.copytree(fixture, self.copy)
-        self.held = None
-        subprocess.run(["open", "-b", "com.apple.logic10", str(self.copy)], check=True, timeout=30)
-        self.bring("com.apple.logic10")
-        self.ready()
-        self.learn()
-
     def learn(self):
         lists = self.pane("listEditors")   # beside them the server cannot tie a strip to its track
         if lists is not None and self.get(lists, "AXValue"):
@@ -967,8 +1058,8 @@ RunLoop.main.run()
         self.steps([{"use": r["state"]}] if "state" in r else [], states)
         if "$marker_new" in json.dumps(r):
             self.names["marker_new"] = self.last["navigate.create_marker"]["observed_marker_id"]
-        view, before = self.whole(), self.read(what)
         params = fill(r.get("params", {}), self.names)
+        before, view = self.read(what), self.whole()
         if self.behind:
             self.other()
         reply, refused = self.type_while(lambda: self.call(r["op"], params)) if self.typing else self.call(r["op"], params)
@@ -983,11 +1074,7 @@ RunLoop.main.run()
             wrong.append(f"typed characters lost ({self.sent} sent)")
         if reply.get("state") in ("B", "C") and reply["state"] != r.get("answers"):
             wrong.append(f"state {reply['state']}")
-        own = {"regions": ("regions", "region_names"), "tracks": ("tracks",), "mixer": ("mixer_visible",)}
-        allowed = r.get("moves", [])
-        now = self.whole()
-        wrong += [f"{k} moved too" for k, v in now.items() if v != view[k] and what not in own[k] and k not in allowed and k in view
-                  and not (k == "regions" and what == "tracks")]
+        wrong += changed(view, self.whole(), r)
         if self.behind:
             self.bring("com.apple.logic10")
         if r["undo"] == "edit":
@@ -995,20 +1082,33 @@ RunLoop.main.run()
         else:
             self.steps(r["undo"], states)
             back = not r["undo"] or r.get("inverse") is False or self.settle(what, lambda x: x == before) == before
-        if not back:
-            wrong.append("not undone")
+        lost = [] if back else ["not undone"]
+        restored = self.whole()
+        for key in ("tracks_selected", "regions_selected"):
+            if key not in r.get("moves", []) and restored.get(key) != view.get(key):
+                lost.append(f"{key} not restored")
+        if lost:
+            return wrong, lost, before, after
+        negative = r["refuse"]
+        if "state" in negative:
+            self.steps([{"use": negative["state"]}], states)
+        params = ({"recipe_unknown": True} if negative.get("unknown") else
+                  fill(negative.get("params", r.get("params", {})), self.names))
+        still, prior = self.read(what), self.whole()
+        refusal, refused = self.call(r["op"], params)
+        if not refused:
+            wrong.append("the wrong call was not refused")
+        if negative.get("unknown") and (refusal.get("unknown_params") != ["recipe_unknown"]
+                                        or refusal.get("write_attempted") is not False):
+            wrong.append("missing strict parameter refusal")
+        if self.whole() != prior or self.read(what) != still:
+            return wrong, ["refusal changed state"], before, after
         if "clean" in r and not self.edit_undo(r["clean"], clean):
-            wrong.append("preparation not undone")
-        if "refuse" in r:
-            state = r["refuse"].get("state", r.get("state"))
-            if state and not r.get("clean"):
-                self.steps([{"use": state}], states)
-            still = self.read(what)
-            _, refused = self.call(r["op"], fill(r["refuse"].get("params", r.get("params", {})), self.names))
-            if not refused or self.read(what) != still:
-                wrong.append("the wrong call was not refused")
+            lost.append("preparation not undone")
         end_view = self.whole()
-        lost = [k for k in end_view if end_view[k] != start_view.get(k, end_view[k]) and k != "mixer"]
+        # Setup itself can select a different track or region. Compare selection around
+        # each command above, and the project contents across the entire recipe.
+        lost += [k for k in ("tracks", "regions") if end_view.get(k) != start_view.get(k)]
         return wrong, lost, before, after
 
 
@@ -1042,15 +1142,110 @@ def released(row):
                 and set(row["expect"]) <= {"delta", "adds", "removes", "equals", "differs"})
 
 
+LIST = REPO / "docs/qualification/not-qualified-logic13.json"
+
+
+def parser_only(row):
+    return row["refuse"].get("unknown") is True
+
+
+def select_rows(rows, only, release):
+    wanted = None if only is None else {x.strip() for x in only.split(",")}
+    if release:
+        data = json.loads(LIST.read_text())
+        entries = data["entries"]
+        if data.get("schema") != 1 or not isinstance(entries, list):
+            raise ValueError("invalid not-qualified list")
+        listed = {e["operation"] for e in entries}
+        names = {r["op"] for r in rows}
+        if (not rows or len(names) != len(rows) or len(listed) != len(entries)
+                or any(not isinstance(op, str) or not op.strip() for op in names | listed)):
+            raise ValueError("invalid operations in recipe table or not-qualified list")
+        for row in rows:
+            if (not isinstance(row["read"], str) or not row["read"]
+                    or not isinstance(row["expect"], dict) or not row["expect"]
+                    or not isinstance(row.get("gate", True), bool)
+                    or not (row["undo"] == "edit" or isinstance(row["undo"], list))
+                    or not isinstance(row["refuse"], dict) or not row["refuse"]):
+                raise ValueError(f"invalid recipe for {row['op']}")
+        wanted = {r["op"] for r in rows if released(r) and r["op"] not in listed}
+        if not wanted:
+            return []
+    selected = [r for r in rows if wanted is None or r["op"] in wanted]
+    names = {r["op"] for r in selected}
+    if not selected or len(names) != len(selected) or (wanted is not None and names != wanted):
+        raise SystemExit("empty or unknown recipe selection")
+    return selected
+
+
+def sha256(binary):
+    return hashlib.sha256(Path(binary).read_bytes()).hexdigest()
+
+
+def run_rows(it, rows, states, results):
+    for row in rows:
+        op, begin = row["op"], time.monotonic()
+        reader = missing_reader(row)
+        if reader:
+            results[op] = "no reader"
+            print("no reader", op, reader)
+            continue
+        try:
+            wrong, lost, before, after = it.row(row, states)
+        except Exception as error:
+            wrong, lost, before, after = [f"{type(error).__name__}: {error}"], ["exception"], None, None
+        verdict = "parser only" if parser_only(row) else "pass"
+        results[op] = "fail" if wrong or lost else verdict
+        seconds = round(time.monotonic() - begin, 1)
+        it.note(row=op, verdict=results[op], wrong=wrong, lost=lost, before=before, after=after, seconds=seconds)
+        print(results[op], op, f"{seconds}s", "; ".join(wrong + lost), flush=True)
+        if lost:
+            return False
+    return True
+
+
 def live(args):
-    table = read_table()
-    only = set(args.only.split(",")) if args.only else None
-    if args.release:
-        listed = {e["operation"] for e in json.loads((REPO / "docs/qualification/not-qualified-logic13.json").read_text())["entries"]}
-        only = {r["op"] for r in table["recipes"] if released(r) and r["op"] not in listed}
+    try:
+        table = read_table()
+        if not isinstance(table["states"], dict) or not isinstance(table["recipes"], list):
+            raise ValueError("invalid recipe table")
+        rows = select_rows(table["recipes"], args.only, args.release)
+    except (OSError, ValueError, KeyError, IndexError, TypeError, AttributeError) as error:
+        print(f"cannot read qualification inputs: {error}", file=sys.stderr)
+        return 1
+    if args.release and not rows:
+        print("No qualified script-owned recipes. Skipping the release recipe step.")
+        return 0
     out = Path(args.out or tempfile.mkdtemp(prefix="lpm-recipes-", dir=Path.home() / "Music"))
     out.mkdir(parents=True, exist_ok=True)
-    it, copy, results = Live(args.binary, out, args.behind or args.typing, args.typing), out / "Recipes.logicx", {}
+    path = out / "results.json"
+    results = {r["op"]: "not run" for r in rows}
+    report = dict(sha256=sha256(args.binary), locale=None, selected=list(results), results=results, complete=False)
+    if path.exists():
+        raise SystemExit(f"results already exist in {out}; choose a fresh directory")
+    with path.open("x") as handle:
+        json.dump(report, handle)
+    try:
+        finished = session(args, out, rows, table["states"], report)
+        if sha256(args.binary) != report["sha256"]:
+            raise RuntimeError("binary changed during qualification")
+        report["complete"] = finished and "not run" not in results.values()
+    except (Exception, SystemExit, KeyboardInterrupt) as error:
+        report["error"] = f"{type(error).__name__}: {error}"
+        print(report["error"], file=sys.stderr)
+    finally:
+        signal.alarm(0)
+        path.write_text(json.dumps(report, indent=2) + "\n")
+        for op, status in results.items():
+            if status == "not run":
+                print(status, op)
+    good = list(results.values()).count("pass")
+    print(f"{good} of {len(results)} rows passed; records in {out}")
+    return 0 if report["complete"] and good == len(results) else 1
+
+
+def session(args, out, rows, states, report):
+    it, copy = Live(args.binary, out, args.behind or args.typing, args.typing), out / "Recipes.logicx"
 
     def stop(number, _):
         raise SystemExit(f"stopped by signal {number}")
@@ -1084,25 +1279,11 @@ def live(args):
         subprocess.run(["open", "-b", "com.apple.logic10", str(copy)], check=True, timeout=30)
         it.bring("com.apple.logic10")
         it.ready()
+        report["locale"] = it.locale()
         it.start()
         it.call("navigate.capture_markers")
         it.learn()
-        for r in table["recipes"]:
-            if only and r["op"] not in only:
-                continue
-            begin = time.monotonic()
-            try:
-                wrong, lost, before, after = it.row(r, table["states"])
-            except (RuntimeError, KeyError, StopIteration, TypeError) as error:
-                wrong, lost, before, after = [f"{type(error).__name__}: {error}"], [], None, None
-                it.edit_undo("tracks", [it.names[f"track{i}"] for i in range(4)])
-                lost = [] if it.read_tracks() == [it.names[f"track{i}"] for i in range(4)] else ["tracks"]
-            results[r["op"]] = wrong
-            it.note(row=r["op"], wrong=wrong, lost=lost, before=before, after=after, seconds=round(time.monotonic() - begin, 1))
-            print("ok  " if not wrong else "FAIL", r["op"], f"{time.monotonic() - begin:.1f}s", "; ".join(wrong), flush=True)
-            if lost:
-                print("     the project was changed by it, a fresh copy is opened:", lost, flush=True)
-                it.reopen(fixture)
+        return run_rows(it, rows, states, report["results"])
     finally:
         signal.alarm(0)
         if it.server:
@@ -1114,9 +1295,58 @@ def live(args):
         if opened:
             for path in (copy, out / "Saved.logicx", out / "Second.logicx"):
                 subprocess.run(["osascript", "-e", f'tell application "Logic Pro" to close (every document whose path is {json.dumps(str(path))}) saving no'], timeout=30)
-    good = sum(not w for w in results.values())
-    print(f"{good} of {len(results)} rows passed{' with Finder in front' if args.behind else ' with somebody typing in front' if args.typing else ''}; records in {out}")
-    return 0 if results and good == len(results) else 1
+
+
+def eligible(directory, digest):
+    rows = {r["op"]: r for r in read_table()["recipes"]}
+    passes, blocked = {}, set()
+    for path in Path(directory).rglob("results.json"):
+        report = json.loads(path.read_text())
+        if report["sha256"] != digest:
+            continue
+        selected, results, locale = report["selected"], report["results"], report["locale"]
+        if not selected or sorted(selected) != sorted(results) or not set(selected) <= rows.keys():
+            raise ValueError(f"inconsistent selection in {path}")
+        if (report["complete"] is not True or locale not in LOCALES or "error" in report
+                or not set(results.values()) <= {"pass", "fail", "no reader", "parser only"}):
+            blocked.update(selected)
+            continue
+        for op, status in results.items():
+            if status != "pass" or parser_only(rows[op]) or missing_reader(rows[op]):
+                blocked.add(op)
+            else:
+                passes.setdefault(op, set()).add(locale)
+    return {op for op, locales in passes.items() if locales == set(LOCALES)} - blocked
+
+
+def promote(directory, binary):
+    operations = eligible(directory, sha256(binary))
+    data = json.loads(LIST.read_text())
+    entries = data["entries"]
+    old = len(entries)
+    entries[:] = [e for e in entries if e["operation"] not in operations]
+    if len(entries) == old:
+        raise SystemExit("no listed operation passed all ten locales on this binary")
+
+    # Match QualificationNotQualifiedList.markdown, preserving its static introduction.
+    md = LIST.with_name("NOT_QUALIFIED_ON_LOGIC13.md")
+    intro, _ = md.read_text().split("Listed operations:")
+    lines = [intro + f"Listed operations: {len(entries)}", "", "## By reason", "",
+             "| reason | count |", "|---|---|"]
+    counts = Counter(e["reason"] for e in entries)
+    lines += [f"| `{key}` | {counts[key]} |" for key in sorted(counts)]
+    lines += ["", "## Operations", "", "| operation | reason | detail |", "|---|---|---|"]
+    for e in sorted(entries, key=lambda e: (e["reason"], e["operation"])):
+        detail = e["detail"].replace("|", "\\|").replace("\n", " ")
+        lines.append(f"| `{e['operation']}` | `{e['reason']}` | {detail} |")
+    readme = REPO / "README.md"
+    summary, n = re.subn(fr"\b{old}(?= of the \d+ operations are \*\*not\*\* qualified)", str(len(entries)), readme.read_text())
+    if n != 1:
+        raise ValueError("README qualification count disagrees with list")
+    md.write_text("\n".join(lines) + "\n")
+    readme.write_text(summary)
+    LIST.write_text(json.dumps(data, indent=2, ensure_ascii=False) + "\n")
+    print(f"{old} -> {len(entries)}")
 
 
 def menus():
@@ -1141,9 +1371,17 @@ if __name__ == "__main__":
     p.add_argument("--binary")
     p.add_argument("--behind", action="store_true")
     p.add_argument("--typing", action="store_true")
-    p.add_argument("--release", action="store_true")
-    p.add_argument("--only")
+    selection = p.add_mutually_exclusive_group()
+    selection.add_argument("--release", action="store_true")
+    selection.add_argument("--only")
+    selection.add_argument("--promote", metavar="DIRECTORY")
     p.add_argument("--out")
-    p.add_argument("--limit", type=int, default=900)
+    p.add_argument("--limit", type=int, default=3600)
     a = p.parse_args()
+    if a.promote is not None:
+        if not a.binary or not a.promote:
+            p.error("--promote needs a results directory and --binary")
+        sys.exit(promote(a.promote, a.binary))
+    if a.limit <= 0:
+        p.error("--limit must be positive")
     sys.exit(check(a.labels) if a.check else menus() if a.menus else live(a) if a.binary else p.error("--check, --menus or --binary"))
