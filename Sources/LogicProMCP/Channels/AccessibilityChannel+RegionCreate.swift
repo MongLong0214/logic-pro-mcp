@@ -8,10 +8,11 @@ import Foundation
 /// area, opens the menu after 0.2 s, and `AXPress` on the item makes a region of one bar at the playhead,
 /// named after the track and selected. So no pointer and no key is used.
 extension AccessibilityChannel {
-    /// Moves the playhead and reads it while the transport is stopped; nil while it runs or does not read.
+    /// Reads the playhead while the transport is stopped, with as many parts as Logic shows; nil while it
+    /// runs or does not read. `move` says whether Logic took the whole position.
     struct RegionPlayhead: Sendable {
         var position: @Sendable () -> String?
-        var move: @Sendable (String) async -> Void
+        var move: @Sendable (String) async -> Bool
 
         static func live(_ runtime: AXLogicProElements.Runtime) -> Self {
             Self(position: {
@@ -20,19 +21,42 @@ extension AccessibilityChannel {
                       !state.isPlaying, !state.isRecording else { return nil }
                 return state.positionReadback?.value
             }, move: { position in
-                _ = await gotoPositionViaBarSlider(
+                let answer = await gotoPositionViaBarSlider(
                     params: ["position": position], runtime: runtime, observeFrontmost: runtime.observeFrontmost)
+                return answer.isSuccess && decodedJSONObject(answer.message)?["via"] as? String == "dialog"
             })
         }
     }
 
     private struct SendableElement: @unchecked Sendable { let element: AXUIElement }
 
+    private final class Flag: @unchecked Sendable {
+        private let lock = NSLock()
+        private var raised = false
+        var isRaised: Bool { lock.withLock { raised } }
+        func raise() { lock.withLock { raised = true } }
+    }
+
+    /// Whether a region starts on its bar's first beat, as far as Logic says: its help text names beat,
+    /// division and tick after the bar only where the region starts off the bar. Nil when it does not read.
+    static func regionStartsOnBar(help: String?) -> Bool? {
+        guard let help else { return nil }
+        for pattern in AXLocalePolicy.regionBarsPatterns() {
+            guard let regex = try? NSRegularExpression(pattern: pattern, options: [.dotMatchesLineSeparators]),
+                  let match = regex.firstMatch(in: help, range: NSRange(help.startIndex..., in: help)), match.numberOfRanges >= 3,
+                  let start = Range(match.range(at: 1), in: help), let end = Range(match.range(at: 2), in: help) else { continue }
+            return help[start.upperBound..<end.lowerBound].split { !$0.isNumber }.allSatisfy { Int($0) == 1 }
+        }
+        return nil
+    }
+
     static func defaultCreateRegion(
         params: [String: String],
         runtime: AXLogicProElements.Runtime = .production,
         playhead injected: RegionPlayhead? = nil,
-        selectTrack: @Sendable (Int, AXLogicProElements.Runtime) -> Bool = { AXLogicProElements.selectTrackViaAX(at: $0, runtime: $1) },
+        selectTrack: @Sendable (Int, AXLogicProElements.Runtime) async -> ChannelResult = {
+            await defaultSelectTrack(params: ["index": String($0)], runtime: $1)
+        },
         pause: @escaping @Sendable (UInt64) async -> Void = { try? await Task.sleep(nanoseconds: $0) }
     ) async -> ChannelResult {
         guard let track = params["track"].flatMap(Int.init), track >= 0,
@@ -61,7 +85,8 @@ extension AccessibilityChannel {
                 .filter { AXHelpers.getRole($0, runtime: ax) != kAXMenuBarRole }
                 .flatMap { top in
                     (AXHelpers.getRole(top, runtime: ax) == kAXMenuRole ? [top] : [])
-                        + AXHelpers.findAllDescendants(of: top, role: kAXMenuRole, maxDepth: 14, runtime: ax)
+                        + AXHelpers.findAllDescendants(
+                            of: top, role: kAXMenuRole, maxDepth: 14, outsideContentTables: true, runtime: ax)
                 }
         }
 
@@ -99,21 +124,46 @@ extension AccessibilityChannel {
             return refused(.unsupportedState, "A region is created only while the transport is stopped.")
         }
         let target = "\(startBar).1.1.1"
-        func isAtTarget() -> Bool { playhead.position().map { target.hasPrefix($0) } == true }
-        func finish(_ result: ([String: Any]) -> ChannelResult) async -> ChannelResult {
-            if playhead.position() != home {
-                let parts = home.split(separator: ".").map(String.init)
-                await playhead.move((parts + Array(repeating: "1", count: max(0, 4 - parts.count))).joined(separator: "."))
+        var menuIsOpen = false
+        /// Reads the playhead until it is as asked, for at most half a second.
+        func playheadSettles(_ asked: (String) -> Bool) async -> Bool {
+            for attempt in 1...10 {
+                if playhead.position().map(asked) == true { return true }
+                if attempt < 10 { await pause(50_000_000) }
             }
-            extras["playhead_restored"] = playhead.position() == home
+            return false
+        }
+        // With a menu open the way to another position would go into it, so the playhead then stays.
+        func finish(_ result: ([String: Any]) -> ChannelResult) async -> ChannelResult {
+            let shown = home.split(separator: ".").map(String.init)
+            let back = (shown + Array(repeating: "1", count: max(0, 4 - shown.count))).joined(separator: ".")
+            if menuIsOpen {
+                extras["menu_closed"] = false
+            } else if playhead.position() != home {
+                _ = await playhead.move(back)
+            }
+            let restored = await playheadSettles { $0 == home }
+            extras["playhead_restored"] = restored
+            // The control bar may show bar and beat only; the playhead is then at the start of that beat.
+            if restored, let last = TransportPositionComponent.allCases.prefix(shown.count).last {
+                extras["playhead_restored_to"] = last.rawValue
+            }
             return result(extras)
         }
-        guard selectTrack(track, runtime) else {
+        // The Tracks area can answer a selection and keep the old one, so only a selection read back counts.
+        let selection = await selectTrack(track, runtime)
+        let selectionAnswer = decodedJSONObject(selection.message)
+        if let hidden = selectionAnswer?["mixer_shown_and_hidden_again"] { extras["mixer_shown_and_hidden_again"] = hidden }
+        guard channelResultIsVerified(selection) else {
+            extras["selection_error"] = selectionAnswer?["error"] ?? selectionAnswer?["reason"] ?? NSNull()
             return refused(.axWriteFailed, "Track \(track) could not be selected.")
         }
-        if !isAtTarget() { await playhead.move(target) }
-        guard isAtTarget() else {
-            return await finish { _ in refused(.axWriteFailed, "The playhead could not be moved to bar \(startBar).") }
+        // Logic may show the bar and the beat only, and "5.1" is also what it shows for 5.1.3.1.
+        if home != target {
+            let moved = await playhead.move(target)
+            guard moved, await playheadSettles({ target == $0 || target.hasPrefix($0 + ".") }) else {
+                return await finish { _ in refused(.axWriteFailed, "The playhead could not be moved to bar \(startBar).") }
+            }
         }
         _ = focusArrangeWindow(runtime: runtime)
         guard !Task.isCancelled, let owner = lane() else {
@@ -135,25 +185,50 @@ extension AccessibilityChannel {
 
         // The call does not answer while its menu is open, so it runs beside the search for the menu.
         let held = SendableElement(element: owner)
-        let asked = Task.detached { _ = AXHelpers.performAction(held.element, kAXShowMenuAction, runtime: ax) }
+        let answered = Flag()
+        Task.detached {
+            _ = AXHelpers.performAction(held.element, kAXShowMenuAction, runtime: ax)
+            answered.raise()
+        }
         var menus: [AXUIElement] = []
         for _ in 1...80 {
             menus = newMenus()
             if !menus.isEmpty { break }
             await pause(50_000_000)
         }
+        /// Cancels the menu this request opened, on the menu, and reads for some seconds that none is open and
+        /// that Logic has answered the request for it. Where none was seen yet, one can still come.
+        func closeMenu(seen: Bool) async -> Bool {
+            var seen = seen, cancelled: [AXUIElement] = [], quiet = 0
+            for _ in 1...80 {
+                if let menu = newMenus().first {
+                    seen = true
+                    quiet = 0
+                    if !cancelled.contains(where: { CFEqual($0, menu) }) {
+                        cancelled.append(menu)
+                        _ = AXHelpers.performAction(menu, kAXCancelAction, runtime: ax)
+                    }
+                } else if answered.isRaised {
+                    quiet += 1
+                    if quiet >= (seen ? 2 : 10) { return true }
+                }
+                await pause(50_000_000)
+            }
+            return false
+        }
         guard let item = createItem(in: menus), AXHelpers.getAttribute(item, kAXEnabledAttribute, runtime: ax) != false else {
             let shown = !menus.isEmpty
-            if let menu = menus.first { _ = AXHelpers.performAction(menu, kAXCancelAction, runtime: ax) }
-            await asked.value
-            extras["menu_closed"] = newMenus().isEmpty
-            return await finish { _ in refused(.elementNotFound, shown
+            menuIsOpen = await !closeMenu(seen: shown)
+            extras["menu_closed"] = !menuIsOpen
+            return await finish { _ in refused(.elementNotFound, (shown
                 ? "The shortcut menu of track \(track) has no Create MIDI Region. Only software instrument tracks have it."
-                : "The shortcut menu of track \(track) did not open.") }
+                : "The shortcut menu of track \(track) did not open.")
+                + (menuIsOpen ? " It could not be read as closed, so the playhead was left where it is." : "")) }
         }
         extras["write_attempted"] = true
         _ = AXHelpers.performAction(item, kAXPressAction, runtime: ax)
-        await asked.value
+        for _ in 1...40 where !newMenus().isEmpty { await pause(50_000_000) }
+        menuIsOpen = await !closeMenu(seen: true)
 
         func identity(_ region: RegionInfo) -> [String] {
             [region.name, String(region.trackIndex), String(region.startBar), String(region.endBar)]
@@ -175,7 +250,7 @@ extension AccessibilityChannel {
         }
         extras["region_may_exist"] = true
         // The new region is in view here, at the playhead, and that is what naming it needs.
-        if let name = params["name"], let first = made, first.trackIndex == track, first.startBar == startBar {
+        if !menuIsOpen, let name = params["name"], let first = made, first.trackIndex == track, first.startBar == startBar {
             let named = await defaultRenameRegion(params: [
                 "track": String(track), "start_bar": String(startBar), "current_name": first.name, "name": name,
             ], runtime: runtime, settle: { await pause(400_000_000) })
@@ -185,8 +260,10 @@ extension AccessibilityChannel {
             if extras["name_applied"] as? Bool != true { extras["name_error"] = answer?["hint"] ?? answer?["reason"] ?? NSNull() }
             made = created()
         }
+        let startsOnBar = regionStartsOnBar(help: made?.rawHelp)
         if let made {
             extras["name"] = made.name
+            extras["observed_start_on_bar"] = startsOnBar as Any? ?? NSNull()
             extras["observed_track"] = made.trackIndex
             extras["observed_start_bar"] = made.startBar
             extras["observed_end_bar"] = made.endBar
@@ -198,7 +275,7 @@ extension AccessibilityChannel {
                     "hint": "Create MIDI Region was pressed and no single new region was read. Read the regions before trying again.",
                 ]) { _, new in new }))
             }
-            guard made.trackIndex == track, made.startBar == startBar, extras["playhead_restored"] as? Bool == true,
+            guard made.trackIndex == track, made.startBar == startBar, startsOnBar != false, extras["playhead_restored"] as? Bool == true,
                   params["name"] == nil || (made.name == params["name"] && extras["name_applied"] as? Bool == true) else {
                 return .success(HonestContract.encodeStateB(
                     reason: .readbackMismatch, extras: extras.merging(["safe_to_retry": false]) { _, new in new }))
