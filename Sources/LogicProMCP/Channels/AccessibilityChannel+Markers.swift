@@ -174,10 +174,16 @@ extension AccessibilityChannel {
             extras["observation"] = observation
             return .error(HonestContract.encodeStateC(error: error, hint: hint, extras: extras))
         }
+        var unreadRowKeys: Set<String> = []
         func capture(_ list: AXUIElement) -> [MarkerState]? {
             switch AXLogicProElements.markerListInventoryFromListWindowWithReadFailure(list, runtime: runtime.ax) {
-            case .success(let inventory): return inventory.markers
+            case .success(let inventory):
+                extras["marker_read_failure_site"] = nil
+                extras["marker_read_status"] = nil
+                for key in unreadRowKeys { extras[key] = nil }
+                return inventory.markers
             case .failure(let error):
+                unreadRowKeys.formUnion(error.unreadRowExtras.keys)
                 extras["marker_read_failure_site"] = error.site.rawValue
                 extras["marker_read_status"] = error.status.diagnosticLabel
                 extras.merge(error.unreadRowExtras) { _, new in new }
@@ -292,7 +298,13 @@ extension AccessibilityChannel {
                   try text(try element(app, kAXFocusedWindowAttribute as String), kAXDocumentAttribute as String) == document else {
                 return failure(hint: "The new Marker List could not be uniquely owned; no window was closed.")
             }
-            let markers = opened.isSuccess ? capture(owned) : nil
+            // The cells of a list that was opened this moment may not answer yet (one of two captures in a row,
+            // 2026-12-23): the reading, which changes nothing, is repeated for up to a second.
+            var markers = opened.isSuccess ? capture(owned) : nil
+            for _ in 0..<10 where opened.isSuccess && markers == nil && !writeBlocked() {
+                do { try await Task.sleep(for: .milliseconds(100)) } catch { break }
+                markers = capture(owned)
+            }
             // Revalidate ownership after the potentially failing inventory read.
             func closeOwned() throws -> Bool {
                 guard !writeBlocked() else { return false }

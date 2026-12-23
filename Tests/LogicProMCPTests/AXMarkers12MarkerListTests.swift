@@ -142,6 +142,8 @@ private final class Issue1118CaptureFixture: @unchecked Sendable {
     var phase = "before"
     var unreadInitial: String?
     var unreadRows = false
+    /// So many readings of the rows fail before they answer, as in a list that was opened this moment.
+    var unreadRowReadings = 0
     var closeRemains = false
     var unreadAfterClose = false
     var focusIneffective = false
@@ -266,6 +268,10 @@ private final class Issue1118CaptureFixture: @unchecked Sendable {
                 if phase == "closed", unreadAfterClose, CFEqual(element, app),
                    attribute == kAXWindowsAttribute as String {
                     return .failure(.init(raw: AXError.cannotComplete.rawValue))
+                }
+                if unreadRowReadings > 0, attribute == "AXRows" {
+                    unreadRowReadings -= 1
+                    return .failure(.init(raw: AXError.failure.rawValue))
                 }
                 if unreadRows, attribute == "AXRows" {
                     return .failure(.init(raw: AXError.cannotComplete.rawValue))
@@ -640,6 +646,19 @@ func issue1118CaptureUnknownInitialStateRefusesBeforeOpening(attribute: String) 
     let attempted = try #require(body["write_attempted"] as? Bool)
     #expect(!attempted)
     #expect(fixture.events.isEmpty)
+}
+
+@Test func captureReadsAListWhoseRowsAnswerLate() async throws {
+    let fixture = Issue1118CaptureFixture()
+    fixture.unreadRowReadings = 2
+    let result = await fixture.capture()
+    let body = fixture.object(result)
+    #expect(body["state"] as? String == "A", "\(result.message)")
+    let markers = try #require(body["markers"] as? [[String: Any]])
+    #expect(markers.count == 1)
+    #expect(body["marker_read_failure_site"] == nil)
+    #expect(fixture.events.filter { $0 == "open" }.count == 1)
+    #expect(fixture.events.filter { $0 == "close" }.count == 1)
 }
 
 @Test func issue1118CaptureUnreadInventoryStillClosesOwnedListAndRestoresFocus() async throws {

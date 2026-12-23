@@ -2427,6 +2427,11 @@ actor AccessibilityChannel: Channel {
         case "nav.release_marker_list":
             return await Self.releaseMarkerList(runtime: runtime.logicRuntime)
         case "nav.capture_markers":
+            // The caller is usually another application in front, and the capture refuses unless Logic has the
+            // keyboard. Logic is brought forward as for the other marker commands; if it does not come, the
+            // capture refuses by itself before anything is opened.
+            _ = FrontmostGate.prepare(isFrontmost: { ProcessUtils.logicIsTheFocusedApplication() },
+                                      activate: runtime.activateLogicPro, sleepMicros: { usleep($0) })
             return await Self.defaultCaptureMarkers(
                 runtime: runtime.logicRuntime,
                 openMarkerList: { await Self.defaultOpenMarkerListForCapture(runtime: runtime.logicRuntime) }
