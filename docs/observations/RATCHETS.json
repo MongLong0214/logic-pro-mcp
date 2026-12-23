@@ -2272,191 +2272,98 @@
       "date": "2026-12-23",
       "members": [
         "browserMenuItem",
-        "catchPlayheadToggle",
-        "editBounceOrJoinMenuItem",
-        "editJoinMenuItem",
-        "editSplitAtPlayheadMenuItem",
-        "editSplitMenuItem",
         "hideBrowserMenuItem",
-        "newTrackWithDuplicateSettingsMenuItem",
-        "openMarkerTextMenuItem",
-        "showBrowserMenuItem",
-        "toFocusedTrackMenuItem",
-        "trackOtherMenuItem"
+        "showBrowserMenuItem"
       ],
-      "reason": "#1983 marker names are written in the separate Marker Text window: its menu item and its Catch switch are rows derived from Logic.framework Localizable.strings and confirmed in every locale; both were pressed live on Logic 13.0 in ko-KR, no census record covers that window yet | Seven Edit and Track menu titles, each derived from its own row in Logic.framework Localizable.strings; the items were pressed on a Korean Logic 13.0 (7801) on 2026-12-22 and 2026-12-23, and no observation record cites them per cell yet View > Browser (browserMenuItem, and its show and hide titles) is Apple's own row in every locale; pressed live on 13.0 in ko-KR only, without a census record."
+      "reason": "set_instrument finds patches in Logic's Browser (#1939). Its View menu item and the two titles the item shows are rows derived from Logic's own strings. The command was run on Korean Logic 13.0; no census of this menu exists yet in any language."
     },
     "cells_not_measured_on_current_version.en-US": {
       "date": "2026-12-23",
       "members": [
         "browserMenuItem",
-        "catchPlayheadToggle",
-        "editBounceOrJoinMenuItem",
-        "editJoinMenuItem",
-        "editSplitAtPlayheadMenuItem",
-        "editSplitMenuItem",
         "hideBrowserMenuItem",
-        "newTrackWithDuplicateSettingsMenuItem",
-        "openMarkerTextMenuItem",
-        "showBrowserMenuItem",
-        "toFocusedTrackMenuItem",
-        "trackOtherMenuItem"
+        "showBrowserMenuItem"
       ],
-      "reason": "#1983 marker names are written in the separate Marker Text window: its menu item and its Catch switch are rows derived from Logic.framework Localizable.strings and confirmed in every locale; both were pressed live on Logic 13.0 in ko-KR, no census record covers that window yet | Seven Edit and Track menu titles, each derived from its own row in Logic.framework Localizable.strings; the items were pressed on a Korean Logic 13.0 (7801) on 2026-12-22 and 2026-12-23, and no observation record cites them per cell yet View > Browser (browserMenuItem, and its show and hide titles) is Apple's own row in every locale; pressed live on 13.0 in ko-KR only, without a census record."
+      "reason": "set_instrument finds patches in Logic's Browser (#1939). Its View menu item and the two titles the item shows are rows derived from Logic's own strings. The command was run on Korean Logic 13.0; no census of this menu exists yet in any language."
     },
     "cells_not_measured_on_current_version.es-ES": {
       "date": "2026-12-23",
       "members": [
         "browserMenuItem",
-        "catchPlayheadToggle",
-        "editBounceOrJoinMenuItem",
-        "editJoinMenuItem",
-        "editSplitAtPlayheadMenuItem",
-        "editSplitMenuItem",
         "hideBrowserMenuItem",
-        "newTrackWithDuplicateSettingsMenuItem",
-        "openMarkerTextMenuItem",
-        "showBrowserMenuItem",
-        "toFocusedTrackMenuItem",
-        "trackOtherMenuItem"
+        "showBrowserMenuItem"
       ],
-      "reason": "#1983 marker names are written in the separate Marker Text window: its menu item and its Catch switch are rows derived from Logic.framework Localizable.strings and confirmed in every locale; both were pressed live on Logic 13.0 in ko-KR, no census record covers that window yet | Seven Edit and Track menu titles, each derived from its own row in Logic.framework Localizable.strings; the items were pressed on a Korean Logic 13.0 (7801) on 2026-12-22 and 2026-12-23, and no observation record cites them per cell yet View > Browser (browserMenuItem, and its show and hide titles) is Apple's own row in every locale; pressed live on 13.0 in ko-KR only, without a census record."
+      "reason": "set_instrument finds patches in Logic's Browser (#1939). Its View menu item and the two titles the item shows are rows derived from Logic's own strings. The command was run on Korean Logic 13.0; no census of this menu exists yet in any language."
     },
     "cells_not_measured_on_current_version.fr-FR": {
       "date": "2026-12-23",
       "members": [
         "browserMenuItem",
-        "catchPlayheadToggle",
-        "editBounceOrJoinMenuItem",
-        "editJoinMenuItem",
-        "editSplitAtPlayheadMenuItem",
-        "editSplitMenuItem",
         "hideBrowserMenuItem",
-        "newTrackWithDuplicateSettingsMenuItem",
-        "openMarkerTextMenuItem",
-        "showBrowserMenuItem",
-        "toFocusedTrackMenuItem",
-        "trackOtherMenuItem"
+        "showBrowserMenuItem"
       ],
-      "reason": "#1983 marker names are written in the separate Marker Text window: its menu item and its Catch switch are rows derived from Logic.framework Localizable.strings and confirmed in every locale; both were pressed live on Logic 13.0 in ko-KR, no census record covers that window yet | Seven Edit and Track menu titles, each derived from its own row in Logic.framework Localizable.strings; the items were pressed on a Korean Logic 13.0 (7801) on 2026-12-22 and 2026-12-23, and no observation record cites them per cell yet View > Browser (browserMenuItem, and its show and hide titles) is Apple's own row in every locale; pressed live on 13.0 in ko-KR only, without a census record."
+      "reason": "set_instrument finds patches in Logic's Browser (#1939). Its View menu item and the two titles the item shows are rows derived from Logic's own strings. The command was run on Korean Logic 13.0; no census of this menu exists yet in any language."
     },
     "cells_not_measured_on_current_version.it-IT": {
       "date": "2026-12-23",
       "members": [
         "browserMenuItem",
-        "catchPlayheadToggle",
-        "editBounceOrJoinMenuItem",
-        "editJoinMenuItem",
-        "editSplitAtPlayheadMenuItem",
-        "editSplitMenuItem",
         "hideBrowserMenuItem",
-        "newTrackWithDuplicateSettingsMenuItem",
-        "openMarkerTextMenuItem",
-        "showBrowserMenuItem",
-        "toFocusedTrackMenuItem",
-        "trackOtherMenuItem"
+        "showBrowserMenuItem"
       ],
-      "reason": "#1983 marker names are written in the separate Marker Text window: its menu item and its Catch switch are rows derived from Logic.framework Localizable.strings and confirmed in every locale; both were pressed live on Logic 13.0 in ko-KR, no census record covers that window yet | Seven Edit and Track menu titles, each derived from its own row in Logic.framework Localizable.strings; the items were pressed on a Korean Logic 13.0 (7801) on 2026-12-22 and 2026-12-23, and no observation record cites them per cell yet View > Browser (browserMenuItem, and its show and hide titles) is Apple's own row in every locale; pressed live on 13.0 in ko-KR only, without a census record."
+      "reason": "set_instrument finds patches in Logic's Browser (#1939). Its View menu item and the two titles the item shows are rows derived from Logic's own strings. The command was run on Korean Logic 13.0; no census of this menu exists yet in any language."
     },
     "cells_not_measured_on_current_version.ja-JP": {
       "date": "2026-12-23",
       "members": [
         "browserMenuItem",
-        "catchPlayheadToggle",
-        "editBounceOrJoinMenuItem",
-        "editJoinMenuItem",
-        "editSplitAtPlayheadMenuItem",
-        "editSplitMenuItem",
         "hideBrowserMenuItem",
-        "newTrackWithDuplicateSettingsMenuItem",
-        "openMarkerTextMenuItem",
-        "showBrowserMenuItem",
-        "toFocusedTrackMenuItem",
-        "trackOtherMenuItem"
+        "showBrowserMenuItem"
       ],
-      "reason": "#1983 marker names are written in the separate Marker Text window: its menu item and its Catch switch are rows derived from Logic.framework Localizable.strings and confirmed in every locale; both were pressed live on Logic 13.0 in ko-KR, no census record covers that window yet | Seven Edit and Track menu titles, each derived from its own row in Logic.framework Localizable.strings; the items were pressed on a Korean Logic 13.0 (7801) on 2026-12-22 and 2026-12-23, and no observation record cites them per cell yet View > Browser (browserMenuItem, and its show and hide titles) is Apple's own row in every locale; pressed live on 13.0 in ko-KR only, without a census record."
+      "reason": "set_instrument finds patches in Logic's Browser (#1939). Its View menu item and the two titles the item shows are rows derived from Logic's own strings. The command was run on Korean Logic 13.0; no census of this menu exists yet in any language."
     },
     "cells_not_measured_on_current_version.ko-KR": {
       "date": "2026-12-23",
       "members": [
         "browserMenuItem",
-        "catchPlayheadToggle",
-        "editBounceOrJoinMenuItem",
-        "editJoinMenuItem",
-        "editSplitAtPlayheadMenuItem",
-        "editSplitMenuItem",
         "hideBrowserMenuItem",
-        "newTrackWithDuplicateSettingsMenuItem",
-        "openMarkerTextMenuItem",
-        "showBrowserMenuItem",
-        "toFocusedTrackMenuItem",
-        "trackOtherMenuItem"
+        "showBrowserMenuItem"
       ],
-      "reason": "#1983 marker names are written in the separate Marker Text window: its menu item and its Catch switch are rows derived from Logic.framework Localizable.strings and confirmed in every locale; both were pressed live on Logic 13.0 in ko-KR, no census record covers that window yet | Seven Edit and Track menu titles, each derived from its own row in Logic.framework Localizable.strings; the items were pressed on a Korean Logic 13.0 (7801) on 2026-12-22 and 2026-12-23, and no observation record cites them per cell yet View > Browser (browserMenuItem, and its show and hide titles) is Apple's own row in every locale; pressed live on 13.0 in ko-KR only, without a census record."
+      "reason": "set_instrument finds patches in Logic's Browser (#1939). Its View menu item and the two titles the item shows are rows derived from Logic's own strings. The command was run on Korean Logic 13.0; no census of this menu exists yet in any language."
     },
     "cells_not_measured_on_current_version.pt-BR": {
       "date": "2026-12-23",
       "members": [
         "browserMenuItem",
-        "catchPlayheadToggle",
-        "editBounceOrJoinMenuItem",
-        "editJoinMenuItem",
-        "editSplitAtPlayheadMenuItem",
-        "editSplitMenuItem",
         "hideBrowserMenuItem",
-        "newTrackWithDuplicateSettingsMenuItem",
-        "openMarkerTextMenuItem",
-        "showBrowserMenuItem",
-        "toFocusedTrackMenuItem",
-        "trackOtherMenuItem"
+        "showBrowserMenuItem"
       ],
-      "reason": "#1983 marker names are written in the separate Marker Text window: its menu item and its Catch switch are rows derived from Logic.framework Localizable.strings and confirmed in every locale; both were pressed live on Logic 13.0 in ko-KR, no census record covers that window yet | Seven Edit and Track menu titles, each derived from its own row in Logic.framework Localizable.strings; the items were pressed on a Korean Logic 13.0 (7801) on 2026-12-22 and 2026-12-23, and no observation record cites them per cell yet View > Browser (browserMenuItem, and its show and hide titles) is Apple's own row in every locale; pressed live on 13.0 in ko-KR only, without a census record."
+      "reason": "set_instrument finds patches in Logic's Browser (#1939). Its View menu item and the two titles the item shows are rows derived from Logic's own strings. The command was run on Korean Logic 13.0; no census of this menu exists yet in any language."
     },
     "cells_not_measured_on_current_version.zh-CN": {
       "date": "2026-12-23",
       "members": [
         "browserMenuItem",
-        "catchPlayheadToggle",
-        "editBounceOrJoinMenuItem",
-        "editJoinMenuItem",
-        "editSplitAtPlayheadMenuItem",
-        "editSplitMenuItem",
         "hideBrowserMenuItem",
-        "newTrackWithDuplicateSettingsMenuItem",
-        "openMarkerTextMenuItem",
-        "showBrowserMenuItem",
-        "toFocusedTrackMenuItem",
-        "trackOtherMenuItem"
+        "showBrowserMenuItem"
       ],
-      "reason": "#1983 marker names are written in the separate Marker Text window: its menu item and its Catch switch are rows derived from Logic.framework Localizable.strings and confirmed in every locale; both were pressed live on Logic 13.0 in ko-KR, no census record covers that window yet | Seven Edit and Track menu titles, each derived from its own row in Logic.framework Localizable.strings; the items were pressed on a Korean Logic 13.0 (7801) on 2026-12-22 and 2026-12-23, and no observation record cites them per cell yet View > Browser (browserMenuItem, and its show and hide titles) is Apple's own row in every locale; pressed live on 13.0 in ko-KR only, without a census record."
+      "reason": "set_instrument finds patches in Logic's Browser (#1939). Its View menu item and the two titles the item shows are rows derived from Logic's own strings. The command was run on Korean Logic 13.0; no census of this menu exists yet in any language."
     },
     "cells_not_measured_on_current_version.zh-TW": {
       "date": "2026-12-23",
       "members": [
         "browserMenuItem",
-        "catchPlayheadToggle",
-        "editBounceOrJoinMenuItem",
-        "editJoinMenuItem",
-        "editSplitAtPlayheadMenuItem",
-        "editSplitMenuItem",
         "hideBrowserMenuItem",
-        "newTrackWithDuplicateSettingsMenuItem",
-        "openMarkerTextMenuItem",
-        "showBrowserMenuItem",
-        "toFocusedTrackMenuItem",
-        "trackOtherMenuItem"
+        "showBrowserMenuItem"
       ],
-      "reason": "#1983 marker names are written in the separate Marker Text window: its menu item and its Catch switch are rows derived from Logic.framework Localizable.strings and confirmed in every locale; both were pressed live on Logic 13.0 in ko-KR, no census record covers that window yet | Seven Edit and Track menu titles, each derived from its own row in Logic.framework Localizable.strings; the items were pressed on a Korean Logic 13.0 (7801) on 2026-12-22 and 2026-12-23, and no observation record cites them per cell yet View > Browser (browserMenuItem, and its show and hide titles) is Apple's own row in every locale; pressed live on 13.0 in ko-KR only, without a census record."
+      "reason": "set_instrument finds patches in Logic's Browser (#1939). Its View menu item and the two titles the item shows are rows derived from Logic's own strings. The command was run on Korean Logic 13.0; no census of this menu exists yet in any language."
     },
     "manual_reverify": {
       "date": "2026-12-23",
-      "reason": "Re-reading needs a live Logic: for the OSC records with the OSC surface connected, and for the project commands because which open project a command reaches, which file closing deletes, and where the export panels write show only there. No hosted runner has Logic.",
       "members": [
-        "2026-12-22-osc-empty-slot-placeholder",
-        "2026-12-22-osc-surface-follow-and-page-reset",
-        "2026-12-23-export-panels-by-element",
-        "2026-12-23-project-commands-by-path"
-      ]
+        "2026-12-23-export-panels-by-element"
+      ],
+      "reason": "Re-reading needs a live Logic: for the OSC records with the OSC surface connected, and for the project commands because which open project a command reaches, which file closing deletes, and where the export panels write show only there. No hosted runner has Logic."
     },
     "undocumented_variants": {
       "date": "2026-12-20",
