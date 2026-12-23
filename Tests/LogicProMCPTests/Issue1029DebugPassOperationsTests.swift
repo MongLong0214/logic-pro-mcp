@@ -39,7 +39,7 @@ import Testing
 
     /// Mutation this kills: a named operation widened even when its chain holds the channel, which
     /// would let the harness route an op under test through Accessibility first.
-    @Test(arguments: ["edit.undo", "track.create_audio", "transport.goto_position"])
+    @Test(arguments: ["track.create_instrument", "track.create_audio", "transport.goto_position"])
     func aNamedChainHoldingTheChannelKeepsItAlone(_ operation: String) throws {
         let chain = try #require(Router.routingTable[operation])
         #expect(chain.count > 1)

@@ -1660,7 +1660,7 @@ func testIssue862LegacyReadbackStaysWithTheAcquiredMixer(_ change: String) async
             b.setAttribute(replacement, kAXDescriptionAttribute as String, renamed ? "Other strip" : "Original strip")
             b.setRole(name, kAXTextFieldRole as String)
             b.setAttribute(name, kAXDescriptionAttribute as String, "이름")
-            b.setAttribute(name, kAXValueAttribute as String, "Track 1")
+            b.setAttribute(name, kAXValueAttribute as String, change == "description" ? "Other strip" : "Track 1")
             b.setChildren(replacement, [name, addOccupiedSlot(b, 9082, name: "Gain")])
             b.setChildren(current, [replacement])
             b.setAttribute(app, kAXMainWindowAttribute as String, main)
