@@ -107,17 +107,17 @@ private func makeCGEventRuntime(
     #expect(result.message.contains("No keyboard shortcut mapped"))
 }
 
-@Test func testCGEventExecutePostsMappedShortcut() async {
+@Test func testCGEventExecutePostsMappedShortcut() async throws {
     let recorder = CGEventRecorder()
     let channel = CGEventChannel(runtime: makeCGEventRuntime(recorder: recorder))
 
-    let result = await channel.execute(operation: "edit.undo", params: [:])
+    let result = await channel.execute(operation: "edit.bounce_in_place", params: [:])
     #expect(result.isSuccess)
 
     let events = recorder.snapshot()
-    #expect(events.count == 1)
-    #expect(events[0].keyCode == 6)
-    #expect(events[0].flags == .maskCommand)
+    try #require(events.count == 1)
+    #expect(events[0].keyCode == 11)
+    #expect(events[0].flags == .maskControl)
     #expect(events[0].pid == 42)
     #expect(result.message.contains("\"sent\":true"))
 }
@@ -127,7 +127,7 @@ private func makeCGEventRuntime(
     recorder.failAtEventIndex = 0
     let channel = CGEventChannel(runtime: makeCGEventRuntime(recorder: recorder))
 
-    let result = await channel.execute(operation: "edit.undo", params: [:])
+    let result = await channel.execute(operation: "edit.bounce_in_place", params: [:])
     #expect(!result.isSuccess)
     #expect(result.message.contains("Failed to post CGEvent"))
 }
