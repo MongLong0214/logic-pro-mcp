@@ -28,6 +28,8 @@ private actor PluginPagesSurface: OSCSurfaceLink {
     private var echoOnly: String?
     func echoWithoutHolding(_ name: String) { echoOnly = name }
     private var silentAfter: Int?
+    private var mute = false
+    func stopFeedback() { mute = true }
     /// Logic in front with the plug-in window closed: a write is taken and not answered until an insert press opens it.
     private var windowClosed = false
     func closeWindow() { windowClosed = true }
@@ -95,6 +97,7 @@ private actor PluginPagesSurface: OSCSurfaceLink {
     func milliseconds() async -> Int { clock }
 
     func send(_ address: String, _ arguments: [OSCArgument]) async -> Bool {
+        if mute { return true }
         if let silentAfter, writes.count > silentAfter || (writes.count == silentAfter && address.hasPrefix("/3/par")) {
             if writes.count == silentAfter { writes.append("lost") }
             return true
@@ -166,6 +169,23 @@ private let unknownPlugin = (1...20).map { PluginPagesSurface.Parameter(name: "P
 @Suite("#955: all parameters of one insert, a confirmed list, and its undo")
 struct Issue955ParameterListTests {
     // MARK: Read
+
+    @Test("An OSC read after re-enable needs fresh feedback even with a complete old cache", arguments: [false, true])
+    func readAfterResume(silent: Bool) async throws {
+        let fake = PluginPagesSurface(insert: "Phat FX", parameters: unknownPlugin)
+        let channel = listChannel(fake)
+        try await channel.start()
+        #expect((await channel.healthCheck()).available)
+        let initial = await channel.execute(operation: "plugin.get_parameters_verified", params: request("Phat FX"))
+        #expect(body(initial)["state"] as? String == "A")
+        await channel.disable()
+        #expect(await channel.setUp() == .enabledPendingFeedback)
+        if silent { await fake.stopFeedback() }
+        let read = await channel.execute(operation: "plugin.get_parameters_verified", params: request("Phat FX"))
+        #expect((body(read)["state"] as? String == "A") == !silent, "\(read.message)")
+        #expect(await channel.feedbackPending == silent)
+        #expect(await fake.writes.isEmpty)
+    }
 
     @Test("every parameter is read once, in Logic's order, and the surface is handed back")
     func readAll() async throws {
@@ -421,6 +441,27 @@ struct Issue955ParameterListTests {
         let on = OSCChannel.check([["param": "auto_release", "value": true]], against: [platinum, auto], plugin: OSCParameterTable.compressor)
         #expect(off.first?.status == "change")
         #expect(on.first?.status == "unchanged")
+    }
+
+    @Test("Platinum Digital rejects Auto Gain Off before ratio, including raw surface requests")
+    func autoGainPreflight() async throws {
+        let parameters = try measured(OSCParameterTable.compressor)
+        let fake = PluginPagesSurface(insert: "Compressor", parameters: parameters, steps: start(parameters))
+        await fake.turn("AutoGain", to: 2)
+        let channel = listChannel(fake)
+        let requests: [[String: Any]] = [["param": "auto_gain", "value": "Off"], ["param": "AutoGain", "control": 0]]
+        for row in requests {
+            let changes: [[String: Any]] = [["param": "ratio", "value": 4.1], row]
+            let result = body(await channel.execute(operation: "plugin.apply_parameters_verified",
+                params: request("Compressor", key: "gain", changes: changes)))
+            #expect(result["state"] as? String == "C")
+            #expect(result["write_attempted"] as? Bool == false)
+            #expect((result["hint"] as? String)?.contains("Platinum Digital kept Auto Gain") == true)
+            #expect(await fake.writes.isEmpty)
+        }
+        let allowed = body(await channel.execute(operation: "plugin.apply_parameters_verified",
+            params: request("Compressor", key: "gain", changes: [["param": "auto_gain", "value": "0 dB"]])))
+        #expect(allowed["state"] as? String == "A", "\(allowed)")
     }
 
     @Test("Platinum Digital refuses Auto Release Off before any write, including an explicit model change")

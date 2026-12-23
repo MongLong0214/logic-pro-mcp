@@ -204,6 +204,7 @@ actor OSCChannel: Channel {
     let host: Host
     private var started = false
     private var suspended = false
+    private(set) var feedbackPending = false
     private var startFailure: String?
     /// Bringing the link up spawns ps, ipconfig and dns-sd; it runs beside the server's startup
     /// so `initialize` is never held behind it. Everything that needs the link awaits it.
@@ -283,6 +284,7 @@ actor OSCChannel: Channel {
         guard started else { return }
         await link.stop()
         started = false
+        feedbackPending = false
     }
 
     func healthCheck() async -> ChannelHealth {
@@ -293,7 +295,7 @@ actor OSCChannel: Channel {
         guard await link.isConnected() else {
             return .unavailable("OSC surface advertised but Logic has not connected to it")
         }
-        return .healthy(detail: "OSC surface connected")
+        return .healthy(detail: feedbackPending ? "OSC enabled, awaiting fresh feedback" : "OSC surface connected")
     }
 
     func execute(operation: String, params: [String: String]) async -> ChannelResult {
@@ -419,6 +421,7 @@ actor OSCChannel: Channel {
         /// `setupWindowClosed`: nil when Logic opened no Control Surface Setup window.
         case connected(messages: UInt64, setupWindowClosed: Bool?, connectAlertPressed: Bool = false,
                        frontmost: FrontmostRestore? = nil)
+        case enabledPendingFeedback
         case waitingForConnect
         case failed(String)
     }
@@ -427,6 +430,15 @@ actor OSCChannel: Channel {
     /// answers. The first time, Logic asks once to connect the surface and someone must confirm
     /// it; after that Logic re-binds by itself.
     func setUp(timeoutMs: Int = 20_000) async -> SetupOutcome {
+        // A retained surface can suppress every unchanged bank and page message.
+        // A parameter read proves the connection by eliciting fresh values.
+        if started, suspended || feedbackPending, await link.sequence() > 0 {
+            host.enable()
+            suspended = false
+            feedbackPending = true
+            page = nil
+            return .enabledPendingFeedback
+        }
         // Read before anything is advertised: the connect alert brings Logic to the front.
         let frontBefore = host.frontmostApp()
         let before = await link.sequence()
@@ -456,6 +468,7 @@ actor OSCChannel: Channel {
                     // Only a window this setup caused is closed; one the user had open stays.
                     let closed = setupWindowWasOpen ? nil : host.closeSetupWindow()
                     suspended = false
+                    feedbackPending = false
                     return .connected(messages: now - before, setupWindowClosed: closed,
                                       connectAlertPressed: alertPressed,
                                       frontmost: await restoreFrontmost(frontBefore))
@@ -883,9 +896,13 @@ actor OSCChannel: Channel {
     /// apart, and a refreshed page of 14 to 16 values took at most 1716 of the about 3040 bytes.
     func arrivedParameter(_ slot: Int) async -> ArrivedValue? {
         guard let value = await arrivedValue("/3/par\(slot)", "/3/value\(slot)", since: pageMark) else { return nil }
-        if value.control != nil { return value }
-        guard pageMark == blankedMark, await latestNumber("/3/par\(slot)") == 0 else { return nil }
-        return ArrivedValue(control: 0, display: value.display, controlReceivedAt: nil)
+        if value.control == nil {
+            guard pageMark == blankedMark, await latestNumber("/3/par\(slot)") == 0 else { return nil }
+        }
+        // Only a parameter value sent for this operation proves a resumed link.
+        // A cached snapshot, a replay or an unrelated transport packet cannot.
+        if feedbackPending, pageMark >= operationStart { feedbackPending = false }
+        return value.control != nil ? value : ArrivedValue(control: 0, display: value.display, controlReceivedAt: nil)
     }
 
     private func readRefusal(_ operation: String, status: String, detail: String) -> ChannelResult {

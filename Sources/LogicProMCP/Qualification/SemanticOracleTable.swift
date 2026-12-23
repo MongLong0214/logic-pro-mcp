@@ -1732,7 +1732,9 @@ enum SemanticOracleTable {
               (analysis["artifactFingerprint"] as? String)?.hasPrefix("sha256:") == true else { return false }
         let refusal = object["noSafeRecommendation"] as? String
         guard !changes.isEmpty else { return refusal?.isEmpty == false }
-        var expected: Set<String> = ["ratio", "threshold", "attack", "release", "auto_gain", "makeup"]
+        var expected: Set<String> = ["ratio", "threshold", "attack", "release", "makeup"]
+        if object["autoGainNote"] == nil { expected.insert("auto_gain") }
+        else if (object["autoGainNote"] as? String)?.isEmpty != false { return false }
         if object["autoReleaseNote"] == nil { expected.insert("auto_release") }
         else if (object["autoReleaseNote"] as? String)?.isEmpty != false { return false }
         return refusal == nil && Set(changes.compactMap { $0["param"] as? String }) == expected

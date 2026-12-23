@@ -91,7 +91,7 @@ extension OSCChannel {
     /// nil when the surface is not connected: no stale cache is published as a reading.
     /// Returned as JSON text so it can leave the actor.
     func echoSnapshot(now: Date = Date()) async -> String? {
-        guard (await healthCheck()).available else { return nil }
+        guard (await healthCheck()).available, !feedbackPending else { return nil }
         var values: [String: OSCEcho] = [:]
         for address in Self.echoAddresses {
             if let echo = await link.latest(address) { values[address] = echo }

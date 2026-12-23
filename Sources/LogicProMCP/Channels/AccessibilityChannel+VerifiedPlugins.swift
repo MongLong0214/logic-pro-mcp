@@ -5573,13 +5573,20 @@ extension AccessibilityChannel {
         let pluginID: String?
         let removing: Bool
 
-        func permits(_ target: AXPluginTrackBinding.Binding, runtime: AXLogicProElements.Runtime) -> Bool {
+        func permits(_ target: AXPluginTrackBinding.Binding, runtime: AXLogicProElements.Runtime,
+                     onRefusal: ((String) -> Void)?) -> Bool {
             let index = target.mixerStripIndex
-            guard let next = before.after(position: index, slot: slot, removing: removing, runtime: runtime),
-                  CFEqual(next.drawing.elements[index], target.strip) else { return false }
+            guard let next = before.after(position: index, slot: slot, removing: removing, runtime: runtime,
+                                          onRefusal: onRefusal) else { return false }
+            guard CFEqual(next.drawing.elements[index], target.strip) else {
+                onRefusal?("elements[\(index)].target"); return false
+            }
             if removing { return true }
-            guard let name = next.chains[index][slot]?.name, let pluginID else { return false }
-            return VerifiedPluginCatalog.pluginID(forObservedName: name) == pluginID
+            guard let name = next.chains[index][slot]?.name, let pluginID,
+                  VerifiedPluginCatalog.pluginID(forObservedName: name) == pluginID else {
+                onRefusal?("chains[\(index)][\(slot)].plugin"); return false
+            }
+            return true
         }
     }
 
@@ -5607,13 +5614,14 @@ extension AccessibilityChannel {
                 onRefusal?("retained_header_mismatch"); return nil
             }
             if !CFEqual(original.strip, target.strip) || (requireDelta && redraw != nil) {
-                guard let redraw, original.mixerStripIndex == target.mixerStripIndex,
-                      CFEqual(original.window, target.window),
-                      redraw.before.drawing.elements.indices.contains(original.mixerStripIndex),
-                      CFEqual(redraw.before.drawing.elements[original.mixerStripIndex], original.strip),
-                      redraw.permits(target, runtime: runtime) else {
-                    onRefusal?("retained_strip_mismatch"); return nil
+                guard let redraw else { onRefusal?("redraw_baseline_unreadable"); return nil }
+                guard original.mixerStripIndex == target.mixerStripIndex else { onRefusal?("position"); return nil }
+                guard CFEqual(original.window, target.window) else { onRefusal?("window"); return nil }
+                guard redraw.before.drawing.elements.indices.contains(original.mixerStripIndex),
+                      CFEqual(redraw.before.drawing.elements[original.mixerStripIndex], original.strip) else {
+                    onRefusal?("elements[\(original.mixerStripIndex)].baseline"); return nil
                 }
+                guard redraw.permits(target, runtime: runtime, onRefusal: onRefusal) else { return nil }
             }
         }
         return target
@@ -7208,8 +7216,9 @@ extension AccessibilityChannel {
             return (.transientSetupFailure(stage: "target_mixer_window_unavailable"), trace)
         }
 
-        let redraw = authorizedPluginTrack.flatMap { PluginDrawing.read($0.mixer, runtime: runtime) }
-            .map { PluginRedraw(before: $0, slot: insert, pluginID: pluginID, removing: false) }
+        let redraw = authorizedPluginTrack.flatMap { target in
+            PluginDrawing.read(target.mixer, runtime: runtime, onRefusal: { trace["redraw_baseline_refusal"] = $0 })
+        }.map { PluginRedraw(before: $0, slot: insert, pluginID: pluginID, removing: false) }
         trace["redraw_baseline_readable"] = redraw != nil
         let preSnapshot = fullStripInventory(track: track, runtime: runtime)
         trace["pre_inventory_readable"] = (preSnapshot != nil)
@@ -7400,7 +7409,8 @@ extension AccessibilityChannel {
         if let detected = newlyMountedSlot(pluginID: pluginID, pre: preInventory, post: postInventory) {
             trace["observed_slot"] = detected.slot
             trace["observed_name"] = detected.name ?? NSNull()
-            guard let cleanupTarget = boundPluginTrack(track: track, runtime: runtime, redraw: redraw, requireDelta: true)
+            guard let cleanupTarget = boundPluginTrack(track: track, runtime: runtime, redraw: redraw,
+                requireDelta: true, onRefusal: { trace["cleanup_refusal"] = $0 })
             else { return (.readbackUnavailable, trace) }
             if let original = authorizedPluginTrack {
                 trace["strip_redrawn"] = !CFEqual(original.strip, cleanupTarget.strip)
@@ -7425,7 +7435,8 @@ extension AccessibilityChannel {
                 },
                 runtime: runtime)) { $1 }
             if (trace["post_insert_editor_close_attempts"] as? Int ?? 0) > 0 {
-                guard let final = fullStripInventory(track: track, runtime: runtime, redraw: redraw, requireDelta: true),
+                guard let final = fullStripInventory(track: track, runtime: runtime, redraw: redraw,
+                    requireDelta: true, onRefusal: { trace["post_close_refusal"] = $0 }),
                       final[detected.slot]?.pluginID == pluginID else { return (.readbackUnavailable, trace) }
             }
             return (.mounted(slot: detected.slot, pluginID: pluginID, observedName: detected.name), trace)

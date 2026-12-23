@@ -119,6 +119,7 @@ struct DynamicsAnalysis: Codable, Equatable, Sendable {
 struct CompressorRecommendation: Encodable, Equatable, Sendable {
     let changes: [AdvisedChange]
     let autoReleaseNote: String?
+    let autoGainNote: String?
     /// Why there is no advice; nil when there is.
     let noSafeRecommendation: String?
     /// How far a loud passage is turned down by these settings (static curve, no knee).
@@ -133,6 +134,7 @@ struct CompressorRecommendation: Encodable, Equatable, Sendable {
 
     init(_ analysis: DynamicsAnalysis, circuitType: String? = nil) {
         self.analysis = analysis
+        let circuit = OSCParameterTable.CompressorCircuit(circuitType)
         assumptions = ["The threshold is right only if the file is the signal that enters this Compressor: bounce the track with the plug-ins after it bypassed.",
                        "The settings even out the level. Whether that sounds better is for the ear to decide.",
                        "The circuit type stays as it is."]
@@ -161,13 +163,18 @@ struct CompressorRecommendation: Encodable, Equatable, Sendable {
                 change("release", release, analysis.onsetSpacingMs.map { "half of the \(Int($0)) ms between two strokes, so the level is back before the next one" }
                     ?? "no regular strokes: a middle value"),
                 AdvisedChange(param: "auto_release", value: .on(false), unit: "boolean", reason: "it is on in a new Compressor and would replace the release time"),
-                AdvisedChange(param: "auto_gain", value: .name("Off"), unit: "string", reason: "it is on in a new Compressor and would add its own gain to the make-up"),
-                change("makeup", reduction / 2, "gives back half of the \(reduction) dB that loud passages lose"),
+                AdvisedChange(param: "auto_gain", value: .name("Off"), unit: "string", reason: "use manual make-up gain alone so the amount of gain compensation is predictable"),
+                change("makeup", reduction / 2, circuit.autoGainNote == nil
+                    ? "gives back half of the \(reduction) dB that loud passages lose"
+                    : "start with half of the estimated \(reduction) dB reduction as a manual offset, then check loudness with Auto Gain unchanged"),
             ], nil, reduction, ((min(1, analysis.activeSeconds / 10, (analysis.levelRangeDb - 4) / 8)) * 100).rounded() / 100)
         }
-        let note = OSCParameterTable.autoReleaseOff(circuitType: circuitType).note
-        autoReleaseNote = made.changes.isEmpty ? nil : note
-        changes = made.changes.filter { note == nil || $0.param != "auto_release" }
+        autoReleaseNote = made.changes.isEmpty ? nil : circuit.autoReleaseNote
+        autoGainNote = made.changes.isEmpty ? nil : circuit.autoGainNote
+        changes = made.changes.filter {
+            ($0.param != "auto_release" || circuit.autoReleaseNote == nil)
+                && ($0.param != "auto_gain" || circuit.autoGainNote == nil)
+        }
         noSafeRecommendation = made.reason
         expectedReductionDb = made.reduction
         confidence = made.confidence

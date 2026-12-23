@@ -263,17 +263,15 @@ extension OSCChannel {
                 let observed = values.filter { OSCParameterTable.entry(plugin: plugin, surfaceName: $0.name)?.key == type.key }
                 circuit = observed.count == 1 ? observed.first?.display : nil
             }
-            let support = OSCParameterTable.autoReleaseOff(circuitType: circuit)
-            if support == .platinumDigital {
-                for index in rows.indices {
-                    let row = rows[index]
-                    guard row.status == "change" || row.status == "unchanged",
-                          let value = row.value, row.wanted?.control == 0,
-                          OSCParameterTable.entry(plugin: plugin, surfaceName: value.name)?.key == "auto_release"
-                    else { continue }
-                    rows[index].status = "unsupported_circuit"
-                    rows[index].detail = support.note
-                }
+            let model = OSCParameterTable.CompressorCircuit(circuit)
+            for index in rows.indices {
+                let row = rows[index]
+                guard row.status == "change" || row.status == "unchanged",
+                      let value = row.value, row.wanted?.control == 0,
+                      let key = OSCParameterTable.entry(plugin: plugin, surfaceName: value.name)?.key,
+                      let reason = model.refusalForOff(key) else { continue }
+                rows[index].status = "unsupported_circuit"
+                rows[index].detail = reason
             }
         }
         return rows

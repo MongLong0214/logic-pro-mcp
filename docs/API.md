@@ -320,6 +320,8 @@ The observation scope is one parameter of the **current referenced physical inse
 
 The whole request is checked before editor acquisition. Unknown, unsupported, missing, duplicate and extra fields remain in the returned entries; a known-invalid later entry prevents every read. Valid entries reuse `get_param_verified` under one UI lease, with two value-observation sweeps and current-reference/project checks. Entries report observed before values, requested values, exact deltas, `change`/`unchanged` or explicit failed observation statuses, and each read's separate UI-cleanup receipt. `complete` applies only to this requested subset; matching bookends are not atomic or whole-plugin completeness. Use the canonical raw units; Compressor threshold also accepts its same-scale `percent`/`%` aliases. Engineering-unit conversions are not inferred. The result has `application_authorized:false`: it is not a retained approval, apply/reset command, inverse proof or audio-outcome recommendation. Only the explicitly selected Saga workflows below can apply approved subsets; generic snapshot application/reset remains unimplemented.
 
+After `osc_off`, enabling a previously responsive OSC link returns State B with `feedback_pending: true` immediately while the next parameter read waits for a fresh value from Logic.
+
 `get_parameters_verified`, `apply_parameters_verified` and `undo_parameters_verified` work on all parameters of one insert at once. They need Logic's OSC surface (`logic_system setup_control_surface { surface: "osc", consent: "true" }`) and Logic 13, and take any plug-in Logic puts on its OSC pages, on any track with a unique name:
 
 ```json
@@ -337,7 +339,7 @@ The whole request is checked before editor acquisition. Unknown, unsupported, mi
 `set_param_verified` and `get_param_verified` take the same units for one parameter, for example `{"param":"ratio","value":4.1,"unit":":1"}`. Compressor threshold in dB needs `unit: "dB"`; without it the older percentage applies.
 
 `logic_audio recommend_compressor { path }` and `recommend_eq { path }` return `changes`, a list `apply_parameters_verified` takes once the user agreed; pass `recommendation: {"artifact_fingerprint": …}` to keep the source with the result. They only propose: nothing is applied without the confirmed call, and State A says that the settings are in Logic, not that the mix sounds better. The Compressor advice evens out the level of the recording it was given, which has to be the signal that enters the plug-in; it does not pick a circuit type, set a side chain or listen to the result.
-Pass the loaded `circuit_type` from `get_param_verified` to `recommend_compressor` for circuit-specific advice — for Platinum Digital or an unknown type, `autoReleaseNote` explains why Auto Release is omitted and how it affects timing, and `apply_parameters_verified` rejects Auto Release Off on Platinum Digital before writing.
+Pass the loaded `circuit_type` from `get_param_verified` to `recommend_compressor` for circuit-specific advice — `autoReleaseNote` and `autoGainNote` explain omitted switches when Off is unverified, and `apply_parameters_verified` rejects either Off request on Platinum Digital before writing.
 
 `get_channel_eq_state_verified` reads the eight bands of the current referenced Channel EQ insert in one owned Controls-view acquisition:
 

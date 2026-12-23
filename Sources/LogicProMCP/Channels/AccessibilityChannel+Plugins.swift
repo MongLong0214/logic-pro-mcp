@@ -275,8 +275,7 @@ extension AccessibilityChannel {
             guard let population else { return current.elementsEqual(strips, by: { CFEqual($0, $1) }) }
             guard CFEqual(population.window, window),
                   population.drawing.elements.elementsEqual(strips, by: { CFEqual($0, $1) }),
-                  let next = population.after(position: position, slot: slotIndex,
-                                              receiverOnly: expectedBus != nil, runtime: runtime),
+                  let next = population.after(position: position, slot: slotIndex, runtime: runtime),
                   next.drawing.elements.elementsEqual(current, by: { CFEqual($0, $1) }),
                   let name = next.chains[position][slotIndex]?.name else { return false }
             return spec.matches(name)
@@ -584,59 +583,81 @@ extension AccessibilityChannel {
         let drawing: AuxBus.Drawing
         let chains: [[Int: Insert]]
 
-        static func read(_ mixer: AXUIElement, runtime: AXLogicProElements.Runtime) -> Self? {
+        static func read(_ mixer: AXUIElement, runtime: AXLogicProElements.Runtime,
+                         onRefusal: ((String) -> Void)? = nil) -> Self? {
             func elements() -> [AXUIElement]? {
                 AXLogicProElements.mixerChannelStripsIfCompletelyRead(in: mixer, runtime: runtime.ax)?.strips
             }
-            guard case .found(let window) = AXLogicProElements.arrangeWindowVerifiedRead(runtime: runtime),
-                  let project = AccessibilityChannel.document(of: window, runtime: runtime), !project.isEmpty,
-                  case .read(let headers) = AXLogicProElements.allTrackHeadersVerifiedRead(in: window, runtime: runtime),
-                  !headers.isEmpty,
-                  let drawing = AccessibilityChannel.auxDrawing(runtime: runtime.ax, strips: elements) else { return nil }
+            func fail(_ why: String) -> Self? { onRefusal?(why); return nil }
+            guard case .found(let window) = AXLogicProElements.arrangeWindowVerifiedRead(runtime: runtime)
+            else { return fail("window_unreadable") }
+            guard let project = AccessibilityChannel.document(of: window, runtime: runtime), !project.isEmpty
+            else { return fail("project_unreadable") }
+            guard case .read(let headers) = AXLogicProElements.allTrackHeadersVerifiedRead(in: window, runtime: runtime),
+                  !headers.isEmpty else { return fail("headers_unreadable") }
             var names: [String] = []
-            for header in headers {
+            for (i, header) in headers.enumerated() {
                 guard case .success(let name?) = AXValueExtractors.extractTrackNameResult(from: header, runtime: runtime.ax)
-                else { return nil }
+                else { return fail("names[\(i)]_unreadable") }
                 names.append(name)
             }
+            guard let drawing = AccessibilityChannel.auxDrawing(runtime: runtime.ax, onRefusal: onRefusal, strips: elements)
+            else { return nil }
             var chains: [[Int: Insert]] = []
-            for strip in drawing.elements {
-                guard let slots = AccessibilityChannel.verifiedInsertSlots(in: strip, runtime: runtime.ax) else { return nil }
+            for (i, strip) in drawing.elements.enumerated() {
+                guard let slots = AccessibilityChannel.verifiedInsertSlots(in: strip, runtime: runtime.ax)
+                else { return fail("chains[\(i)]_unreadable") }
                 var chain: [Int: Insert] = [:]
                 for slot in slots where !slot.isEmpty {
-                    guard slot.readStatus == .occupiedReadable, let name = slot.name else { return nil }
+                    guard slot.readStatus == .occupiedReadable, let name = slot.name
+                    else { return fail("chains[\(i)][\(slot.index)]_unreadable") }
                     chain[slot.index] = Insert(name: name, bypassed: slot.isBypassed)
                 }
                 chains.append(chain)
             }
-            guard let live = elements(), live.elementsEqual(drawing.elements, by: { CFEqual($0, $1) }),
-                  let area = AXLogicProElements.mixerAreaLookup(in: window, runtime: runtime).mixer, CFEqual(area, mixer),
-                  AccessibilityChannel.document(of: window, runtime: runtime) == project else { return nil }
+            guard let live = elements(), live.elementsEqual(drawing.elements, by: { CFEqual($0, $1) })
+            else { return fail("elements_changed_during_read") }
+            guard let area = AXLogicProElements.mixerAreaLookup(in: window, runtime: runtime).mixer, CFEqual(area, mixer)
+            else { return fail("window.mixer") }
+            guard AccessibilityChannel.document(of: window, runtime: runtime) == project else { return fail("project") }
             return Self(window: window, mixer: mixer, project: project, headers: headers, names: names,
                         drawing: drawing, chains: chains)
         }
 
         /// The caller separately verifies the exact requested name or empty row.
-        func after(position: Int, slot: Int, removing: Bool = false, receiverOnly: Bool = false,
-                   runtime: AXLogicProElements.Runtime) -> Self? {
-            guard chains.indices.contains(position), let next = Self.read(mixer, runtime: runtime),
-                  CFEqual(next.window, window), project.utf8.elementsEqual(next.project.utf8),
-                  next.headers.elementsEqual(headers, by: { CFEqual($0, $1) }),
-                  next.names.elementsEqual(names, by: { $0.utf8.elementsEqual($1.utf8) }),
-                  next.drawing.routes == drawing.routes,
-                  next.drawing.routes.elementsEqual(drawing.routes, by: {
-                      $0.name?.utf8.elementsEqual(($1.name ?? "").utf8) == true
-                  }),
-                  next.drawing.follows(drawing) || (receiverOnly &&
-                    next.drawing.follows(drawing, inserted: position, deleted: position)) else { return nil }
+        func after(position: Int, slot: Int, removing: Bool = false, runtime: AXLogicProElements.Runtime,
+                   onRefusal: ((String) -> Void)? = nil) -> Self? {
+            func fail(_ why: String) -> Self? { onRefusal?(why); return nil }
+            guard chains.indices.contains(position) else { return fail("position") }
+            guard let next = Self.read(mixer, runtime: runtime, onRefusal: onRefusal) else { return nil }
+            guard CFEqual(next.window, window) else { return fail("window") }
+            guard project.utf8.elementsEqual(next.project.utf8) else { return fail("project") }
+            guard next.headers.elementsEqual(headers, by: { CFEqual($0, $1) }) else { return fail("headers") }
+            guard next.names.elementsEqual(names, by: { $0.utf8.elementsEqual($1.utf8) }) else { return fail("names") }
+            guard next.drawing.routes.count == drawing.routes.count else { return fail("routes.count") }
+            for (i, route) in drawing.routes.enumerated() {
+                let after = next.drawing.routes[i]
+                guard route.name?.utf8.elementsEqual((after.name ?? "").utf8) == true else { return fail("routes[\(i)].name") }
+                if route != after { return fail("routes[\(i)]." + (route.changes(to: after).first ?? "content")) }
+            }
+            // #1618: a pick can rebuild just the receiving strip. No peer may
+            // move or be replaced unless the entire drawing was rebuilt.
+            if !next.drawing.follows(drawing) {
+                let replaced = drawing.elements.indices.filter { !CFEqual(drawing.elements[$0], next.drawing.elements[$0]) }
+                guard !removing, replaced == [position],
+                      next.drawing.follows(drawing, inserted: position, deleted: position)
+                else { return fail("elements_replaced=\(replaced)") }
+            }
             var expected = chains
             if removing {
-                guard expected[position].removeValue(forKey: slot) != nil else { return nil }
+                guard expected[position].removeValue(forKey: slot) != nil else { return fail("chains[\(position)][\(slot)]") }
             } else {
-                guard expected[position][slot] == nil, let mounted = next.chains[position][slot] else { return nil }
+                guard expected[position][slot] == nil, let mounted = next.chains[position][slot]
+                else { return fail("chains[\(position)][\(slot)]") }
                 expected[position][slot] = mounted
             }
-            return expected == next.chains ? next : nil
+            for i in expected.indices where expected[i] != next.chains[i] { return fail("chains[\(i)]") }
+            return next
         }
     }
 
