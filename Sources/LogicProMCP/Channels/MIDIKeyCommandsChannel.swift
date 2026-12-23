@@ -31,6 +31,8 @@ actor MIDIKeyCommandsChannel: KeyCmdCCChannel, OperationReadinessProviding {
     private var recordedIdentity: MIDIKeyCommandBindingHistory.Identity?
     private var recordedOperations: Set<String> = []
     private var verifiedOperations: Set<String> = []
+    private let logicPID: (@Sendable () -> pid_t?)?
+    private var verifiedPID: pid_t?
     private var stopping = false
     private var verifiedExecutionsInFlight = 0
     private var stopWaiters: [CheckedContinuation<Void, Never>] = []
@@ -38,9 +40,11 @@ actor MIDIKeyCommandsChannel: KeyCmdCCChannel, OperationReadinessProviding {
     init(
         transport: any KeyCmdTransportProtocol,
         approvalStore: any ManualValidationStoring = ManualValidationStore(),
-        history: MIDIKeyCommandBindingHistory? = nil
+        history: MIDIKeyCommandBindingHistory? = nil,
+        logicPID: (@Sendable () -> pid_t?)? = nil
     ) {
         self.history = history
+        self.logicPID = logicPID
         self.transport = transport
         self.approvalStore = approvalStore
     }
@@ -142,16 +146,40 @@ actor MIDIKeyCommandsChannel: KeyCmdCCChannel, OperationReadinessProviding {
         Log.info("MIDIKeyCommands channel stopped", subsystem: "keycmd")
     }
 
+    func invalidateBinding(operation: String) {
+        verifiedOperations.remove(operation)
+    }
+
+    /// Keep both verification presses on the instance and Logic process that learned the CC.
+    func bindingPID() -> pid_t? { logicPID?() }
+
+    func probeMetronome(pid: pid_t?, authorized: @Sendable () async -> Bool) async -> ChannelResult? {
+        guard !stopping else { return nil }
+        verifiedExecutionsInFlight += 1
+        defer { finishVerifiedExecution() }
+        guard await transport.readiness().available, await authorized(), !stopping, !Task.isCancelled,
+              logicPID == nil || (pid != nil && bindingPID() == pid) else { return nil }
+        return await execute(operation: "transport.toggle_metronome", params: [:], verified: true)
+    }
+
     /// Record only catalog operations that were functionally verified through this
     /// actor's owned transport during the current process lifetime.
-    func recordVerifiedBinding(operation: String) {
-        guard !stopping,
+    @discardableResult
+    func recordVerifiedBinding(operation: String, pid: pid_t? = nil,
+                               authorized: @Sendable () -> Bool = { true }) -> Bool {
+        guard !stopping, !Task.isCancelled, authorized(),
+              logicPID == nil || (pid != nil && bindingPID() == pid),
               MIDIKeyCommandBindingCatalog.entries.contains(where: { $0.operation == operation }) else {
-            return
+            return false
         }
+        verifiedPID = pid
         verifiedOperations.insert(operation)
         // Losing diagnostic history must not turn a completed verification into a retry.
-        guard let history, let current = history.identity() else { return }
+        guard let history, let current = history.identity() else {
+            recordedIdentity = nil
+            recordedOperations.removeAll()
+            return true
+        }
         if recordedIdentity != current {
             recordedOperations.removeAll()
             recordedIdentity = current
@@ -162,10 +190,16 @@ actor MIDIKeyCommandsChannel: KeyCmdCCChannel, OperationReadinessProviding {
         } catch {
             Log.warn("Could not save MIDI binding history", subsystem: "keycmd")
         }
+        return true
     }
 
     func isReady(operation: String) -> Bool {
-        !stopping && verifiedOperations.contains(operation)
+        guard !stopping, verifiedOperations.contains(operation) else { return false }
+        guard verifiedPID == bindingPID(), recordedIdentity == history?.identity() else {
+            invalidateBinding(operation: operation)
+            return false
+        }
+        return true
     }
 
     func executeIfReady(
@@ -173,16 +207,18 @@ actor MIDIKeyCommandsChannel: KeyCmdCCChannel, OperationReadinessProviding {
         params: [String: String],
         beforeExecution: @escaping @Sendable () async -> Bool
     ) async -> OperationReadyExecution {
-        guard !stopping, verifiedOperations.contains(operation) else {
+        guard params["state_known"] != "false", isReady(operation: operation) else {
             return .notReady
         }
         verifiedExecutionsInFlight += 1
         defer { finishVerifiedExecution() }
 
-        guard await beforeExecution() else {
+        guard await beforeExecution(), isReady(operation: operation) else {
             return .notReady
         }
-        return .executed(await execute(operation: operation, params: params, verified: true))
+        let result = await execute(operation: operation, params: params, verified: true)
+        if !result.isSuccess { invalidateBinding(operation: operation) }
+        return .executed(result)
     }
 
     private func finishVerifiedExecution() {
@@ -783,9 +819,8 @@ actor MIDIKeyCommandsChannel: KeyCmdCCChannel, OperationReadinessProviding {
     }
 
     func healthCheck() async -> ChannelHealth {
-        // The port remains usable by raw-MIDI bypass operations. Mapped Logic
-        // commands have no programmatic setup/readback and never become ready
-        // from a stored assertion.
+        // The port remains usable by raw-MIDI bypass operations. Stored history
+        // never makes a mapped command ready.
         let count = history?.operations.count ?? 0
         return await unattendedSendOnlyHealth {
             "Port: \(MIDIKeyCommandBindingHistory.port) — \($0.detail). "
@@ -797,7 +832,7 @@ actor MIDIKeyCommandsChannel: KeyCmdCCChannel, OperationReadinessProviding {
     /// enumerates the same op set as `expectedKeycmdOnlyOps` — the runtime
     /// health string and the docs SETUP.md §4.1 matrix must agree.
     static let manualValidationDetailSuffix =
-        "Mapped Logic key-command unattended execution unavailable: bindings have no programmatic setup or outcome readback. " +
+        "Mapped Logic key-command unattended execution unavailable: only Metronome can qualify in-session. Other bindings have no programmatic setup or outcome readback. " +
         "No MCP command needs a binding: every one has an AX/MCU/AppleScript/CGEvent path. " +
         "Orphans (in mappingTable + routingTable but no MCP tool exposes a call path): " +
         "nav.goto_marker, transport.capture_recording, " +

@@ -69,17 +69,30 @@ struct SystemDispatcher: OperationTraceDispatching {
         case flippedAndRestored(before: Bool)
         case notFlipped(before: Bool)
         case restoreFailed(before: Bool)
+        case uncertain(stage: String, before: Bool)
         /// Nothing to read with or send through; the binding stays source-unverified (State B).
         case unavailable(String)
     }
 
     static func productionMetronomeCheck(
-        _ router: ChannelRouter, settle: @escaping @Sendable () async -> Void = {
+        _ router: ChannelRouter, learnedOn: MIDIKeyCommandsChannel?, pid: pid_t?,
+        settle: @escaping @Sendable () async -> Void = {
             try? await Task.sleep(for: .milliseconds(100))
         }
     ) async -> MetronomeFunctionalCheck {
         guard let ax = await router.channel(.accessibility) else { return .unavailable("accessibility_unavailable") }
-        guard let keycmd = await router.learnChannel() else { return .unavailable("keycmd_unavailable") }
+        guard let keycmd = learnedOn, let context = OperationTraceContext.current, context.mutationGateAcquired else {
+            return .unavailable("keycmd_unavailable")
+        }
+        @Sendable func permitted() -> Bool {
+            !Task.isCancelled && context.ownsGate() && !context.cancellationRequested()
+                && (context.deadline.map { ContinuousClock.now < $0 } ?? true)
+        }
+        @Sendable func owned() async -> Bool {
+            guard permitted(), await router.ownsLearnChannel(keycmd),
+                  let current = await router.channel(.accessibility), current === ax else { return false }
+            return permitted()
+        }
         @Sendable func read() async -> Bool? {
             let result = await ax.execute(operation: "transport.get_state", params: [:])
             guard result.isSuccess,
@@ -87,18 +100,32 @@ struct SystemDispatcher: OperationTraceDispatching {
             else { return nil }
             return object["isMetronomeEnabled"] as? Bool
         }
-        func waitFor(_ wanted: Bool) async -> Bool {
+        func waitFor(_ wanted: Bool) async -> Bool? {
+            var last: Bool?
             for _ in 0..<20 {
                 await settle()
-                if await read() == wanted { return true }
+                guard await owned() else { return nil }
+                last = await read()
+                if last == wanted { break }
             }
-            return false
+            return last
         }
-        guard let before = await read() else { return .unavailable("metronome_unreadable") }
-        _ = await keycmd.execute(operation: "transport.toggle_metronome", params: [:])
-        guard await waitFor(!before) else { return .notFlipped(before: before) }
-        _ = await keycmd.execute(operation: "transport.toggle_metronome", params: [:])
-        guard await waitFor(before) else { return .restoreFailed(before: before) }
+        guard await owned(), let before = await read() else { return .unavailable("metronome_unreadable") }
+        guard let press = await keycmd.probeMetronome(pid: pid, authorized: owned) else {
+            return .unavailable("keycmd_unavailable")
+        }
+        guard press.isSuccess, let observed = await waitFor(!before) else {
+            return .uncertain(stage: "functional_verify", before: before)
+        }
+        guard observed != before else { return .notFlipped(before: before) }
+        guard let restore = await keycmd.probeMetronome(pid: pid, authorized: owned),
+              restore.isSuccess, let restored = await waitFor(before) else {
+            return .uncertain(stage: "functional_restore", before: before)
+        }
+        guard restored == before else { return .restoreFailed(before: before) }
+        guard await keycmd.transport.readiness().available, await owned(), await keycmd.recordVerifiedBinding(
+            operation: "transport.toggle_metronome", pid: pid, authorized: permitted
+        ) else { return .unavailable("readiness_rejected") }
         return .flippedAndRestored(before: before)
     }
 
@@ -110,6 +137,7 @@ struct SystemDispatcher: OperationTraceDispatching {
             "target_operation": entry.operation, "configuration_write_attempted": true,
             "write_attempted": true, "cleanup_confirmed": true, "binding_learned": true,
             "verify_source": "control_bar_metronome",
+            "safe_to_retry": false,
         ]
         switch check {
         case .unavailable:
@@ -119,6 +147,19 @@ struct SystemDispatcher: OperationTraceDispatching {
             extras["metronome_before"] = before
             extras["metronome_restored"] = true
             return toolTextResult(HonestContract.encodeStateA(extras: extras))
+        case .uncertain(let stage, let before):
+            extras["bound_operations"] = [String]()
+            extras["source_unverified_operations"] = [entry.operation]
+            extras["metronome_before"] = before
+            extras["cleanup_confirmed"] = false
+            extras["stage"] = stage
+            extras["human_intervention_required"] = true
+            extras["terminal"] = true
+            return toolTextResult(HonestContract.encodeStateC(
+                error: .readbackUnavailable,
+                hint: "Delivery or readback was uncertain. Inspect the metronome and assignment before retrying.",
+                extras: extras
+            ), isError: true)
         case .notFlipped(let before):
             extras["bound_operations"] = [String]()
             extras["source_unverified_operations"] = [entry.operation]
@@ -692,7 +733,7 @@ struct SystemDispatcher: OperationTraceDispatching {
         midiKeyCommandApply: @Sendable (ChannelRouter, MIDIKeyCommandBindingCatalog.Entry) async
             -> MIDIKeyCommandSetup.LearnResult = { router, entry in
             let context = OperationTraceContext.current
-            let ownsGate: @Sendable () -> Bool = { context?.ownsGate() ?? false }
+            let ownsGate: @Sendable () -> Bool = { context?.mutationGateAcquired == true && context?.ownsGate() == true }
             guard ownsGate(), !Task.isCancelled, let channel = await router.learnChannel() else {
                 return .failed(stage: "keycmd_unavailable", cleanupConfirmed: true, writeAttempted: false)
             }
@@ -705,9 +746,7 @@ struct SystemDispatcher: OperationTraceDispatching {
                 }
             }
         },
-        midiKeyCommandVerify: @Sendable (ChannelRouter) async -> MetronomeFunctionalCheck = {
-            await SystemDispatcher.productionMetronomeCheck($0)
-        },
+        midiKeyCommandVerify: (@Sendable (ChannelRouter) async -> MetronomeFunctionalCheck)? = nil,
         midiKeyCommandSetup: @escaping @Sendable (
             Bool, MIDIKeyCommandSetup.Mode
         ) async -> MIDIKeyCommandSetup.Outcome = { consent, mode in
@@ -1039,14 +1078,36 @@ struct SystemDispatcher: OperationTraceDispatching {
                     )
                     return await finalizeTrace(refusal, traceID: traceID)
                 }
+                let channel = await router.channel(.midiKeyCommands) as? MIDIKeyCommandsChannel
+                let pid = await channel?.bindingPID()
+                await channel?.invalidateBinding(operation: entry.operation)
                 let result = await midiKeyCommandApply(router, entry)
-                if case .learnedAndObserved(let proof) = result, proof.entry == entry,
-                   let verified = Self.functionalResult(await midiKeyCommandVerify(router), entry: entry) {
-                    return await finalizeTrace(verified, traceID: traceID)
+                if case .learnedAndObserved(let proof) = result, proof.entry == entry {
+                    let check: MetronomeFunctionalCheck
+                    if let midiKeyCommandVerify {
+                        check = await midiKeyCommandVerify(router)
+                    } else {
+                        check = await Self.productionMetronomeCheck(router, learnedOn: channel, pid: pid)
+                    }
+                    if let verified = Self.functionalResult(check, entry: entry) {
+                        return await finalizeTrace(verified, traceID: traceID)
+                    }
                 }
                 return await finalizeTrace(Self.learnResult(result, entry: entry), traceID: traceID)
             }
             let setupOutcome = await midiKeyCommandSetup(true, .check)
+            // A matching label cannot grant readiness. Contrary or incomplete evidence revokes it.
+            let metronome = "transport.toggle_metronome"
+            let observations: [MIDIKeyCommandSetup.Inspection]
+            if case .checked(let readings) = setupOutcome {
+                observations = readings.filter { $0.operation == metronome }.map(\.inspection)
+            } else {
+                observations = []
+            }
+            if observations != [.matchingLabelUnverifiedSource],
+               let channel = await router.channel(.midiKeyCommands) as? MIDIKeyCommandsChannel {
+                await channel.invalidateBinding(operation: metronome)
+            }
             let setupResult: CallTool.Result
             switch setupOutcome {
             case .consentRequired:
@@ -1090,6 +1151,7 @@ struct SystemDispatcher: OperationTraceDispatching {
                         "inspections": byOperation,
                         "catalog_count": readings.count,
                         "checked_operations": readings.map(\.operation),
+                        "inspection_only_operations": readings.map(\.operation).filter { $0 != metronome },
                         "bound_operations": [String](),
                         "source_unverified_operations": operations(.matchingLabelUnverifiedSource),
                         "missing_operations": operations(.missing),
@@ -1102,7 +1164,8 @@ struct SystemDispatcher: OperationTraceDispatching {
                         "configuration_write_attempted": false,
                         "cleanup_confirmed": true,
                         "detail": "The Key Commands checks do not certify "
-                            + "the assignment source or promote routing readiness.",
+                            + "the assignment source or promote routing readiness. Apply supports only Metronome. "
+                            + "Bounce in Place uses Accessibility. Loop and Set Start/End lack verified region targets.",
                     ]
                 ))
             case .verified:

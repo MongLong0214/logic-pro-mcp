@@ -636,7 +636,8 @@ actor LogicProServer {
         self.keyCommandsChannel = MIDIKeyCommandsChannel(
             transport: keyCmdTransport,
             approvalStore: manualValidationStore,
-            history: .standard
+            history: .standard,
+            logicPID: { LogicProTarget.runningApplication()?.processIdentifier }
         )
 
         let scripterTransport = ProductionKeyCmdTransport(portManager: portManager, portName: "LogicProMCP-Scripter-Internal")
