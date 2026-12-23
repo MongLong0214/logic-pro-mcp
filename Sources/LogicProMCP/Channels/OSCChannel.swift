@@ -138,10 +138,12 @@ actor OSCChannel: Channel {
                     at: enableMarker.deletingLastPathComponent(), withIntermediateDirectories: true)
                 FileManager.default.createFile(atPath: enableMarker.path, contents: Data())
             },
-            pageSettleMs: 450,
+            // From 1500 recorded presses on Logic 13.0: a page answers within 37 ms, a value within 36, a track
+            // step in two datagrams within 88, an insert press within 619 (waited for by its own echo).
+            pageSettleMs: 120,
             echoTimeoutMs: 800,
-            quietMs: 150,
-            latencyBoundMs: 300,
+            quietMs: 60,
+            latencyBoundMs: 120,
             disable: { try? FileManager.default.removeItem(at: enableMarker) },
             closeSetupWindow: {
                 var runtime = ControlSurfaceSetup.Runtime.production()
@@ -260,6 +262,8 @@ actor OSCChannel: Channel {
     private var editorWatchFailed = false
     /// An insert focus press moved focus in this operation: Logic may be opening an editor.
     private var focusPressed = false
+    /// When the last insert press went out: its editor window comes within `editorOpenMs` of that.
+    private var focusPressedAt = 0
 
     init(link: any OSCSurfaceLink = UDPOSCSurface(), host: Host = .production) {
         self.link = link
@@ -367,6 +371,12 @@ actor OSCChannel: Channel {
         if restored { restored = await arrangeSelectionRestored() }
         guard restored else {
             let inner = (try? JSONSerialization.jsonObject(with: Data(result.message.utf8))) as? [String: Any]
+            if operation.hasSuffix("_parameters_verified"), !readOnly {
+                // A list answers row by row: that stays readable, with what is wrong about the surface beside it.
+                return .error(Self.merging(arrangeUnverified().merging([
+                    "navigation_restored": false, "editor_window_restored": editorClosed, "fallback_unsafe": true, "safe_to_retry": false,
+                ]) { _, new in new }, into: result.message))
+            }
             // Logic may be left on another track, plug-in or page: nothing else may act on it.
             return .error(HonestContract.encodeStateC(error: .readbackUnavailable,
                 hint: "The surface's selection, plug-in focus or page could not be proved restored after: \(result.message)",
@@ -585,6 +595,11 @@ actor OSCChannel: Channel {
         steppedControls[control].map { (value * $0).rounded() / $0 } ?? value
     }
 
+    /// The slot N of `/3/parN`; nil for any other control.
+    static func parameterSlot(_ control: String) -> Int? {
+        control.hasPrefix("/3/par") ? Int(control.dropFirst(6)) : nil
+    }
+
     static let channelEQTarget = OSCPluginTarget(requested: "Channel EQ")!
 
     private enum ParameterMode {
@@ -787,7 +802,10 @@ actor OSCChannel: Channel {
             let before = await link.sequence()
             _ = await link.send(control, [.float(Float(value))])
             lastWriteAt = await link.milliseconds()
-            guard await link.echo(control, after: before, timeoutMs: host.echoTimeoutMs) != nil else { return nil }
+            guard await link.echo(control, after: before, timeoutMs: writeAnswerMs) != nil else {
+                guard let slot = Self.parameterSlot(control) else { return nil }
+                return await valueAfterSilentWrite(slot)?.control
+            }
             await quiet(after: before)
             return await latestNumber(control)
         }
@@ -851,7 +869,7 @@ actor OSCChannel: Channel {
     /// That holds only while a slot's number and text share a datagram, or the number could be lost
     /// alone. Measured on Logic 13.0: 751 datagrams with `/3/par` or `/3/value` never had the two
     /// apart, and a refreshed page of 14 to 16 values took at most 1716 of the about 3040 bytes.
-    private func arrivedParameter(_ slot: Int) async -> ArrivedValue? {
+    func arrivedParameter(_ slot: Int) async -> ArrivedValue? {
         guard let value = await arrivedValue("/3/par\(slot)", "/3/value\(slot)", since: pageMark) else { return nil }
         if value.control != nil { return value }
         guard pageMark == blankedMark, await latestNumber("/3/par\(slot)") == 0 else { return nil }
@@ -1116,6 +1134,8 @@ actor OSCChannel: Channel {
             guard page.namesArrived else { return nil }
             map.record(page: pageNumber, names: page.names)
             for (slot, value) in page.values { readings[.init(page: pageNumber, slot: slot)] = value }
+            // Logic does not answer a step past the last page; that would only be waited for.
+            if map.isLast(pageNumber) { break }
             guard let moved = await press("/3/page+", onPage: 3, waitingFor: "/3/page#", readOnPage: 3) else { break }
             undo.append((3, "/3/page-", "/3/page#"))
             mark = moved
@@ -1141,7 +1161,7 @@ actor OSCChannel: Channel {
     /// Makes Logic send the shown parameter page again, whole: focusing an empty insert slot blanks
     /// every name and value, and the plug-in comes back on the page it was left on (LB-57). False
     /// when the strip has no empty slot or Logic did not answer.
-    private func refreshPage() async -> Bool {
+    func refreshPage() async -> Bool {
         guard let insert = focusedInsert, let name = await latestText("/3/pluginname") else { return false }
         let page = await latestNumber("/3/page#")
         var empty: Int?
@@ -1162,6 +1182,7 @@ actor OSCChannel: Channel {
         guard let mark = await press(Self.insertEditAddress(insert), onPage: 3, waitingFor: "/3/pluginname", readOnPage: 3, mustMove: true)
         else { return false }
         undo.removeLast()
+        focusPressedAt = await link.milliseconds()
         guard blank, await latestText("/3/pluginname") == name, await latestNumber("/3/page#") == page else { return false }
         focusMark = mark
         pageMark = mark
@@ -1185,6 +1206,7 @@ actor OSCChannel: Channel {
         if let mark = await press(Self.insertEditAddress(insert), onPage: 3, waitingFor: "/3/pluginname", readOnPage: 3) {
             focusMark = mark
             focusPressed = true
+            focusPressedAt = await link.milliseconds()
             guard let name = await latestText("/3/pluginname"), await isFresh("/3/pluginname", since: mark) else { return false }
             return target.matches(surfaceName: name)
         }
@@ -1562,7 +1584,7 @@ actor OSCChannel: Channel {
             _ = await link.send(control, [.float(Float(sent))])
             lastWriteAt = await link.milliseconds()
             // This write's own echo: the control value it sent, received after it.
-            let deadline = await link.milliseconds() + host.echoTimeoutMs
+            let deadline = await link.milliseconds() + (Self.parameterSlot(control) == nil ? host.echoTimeoutMs : writeAnswerMs)
             var echoed = false
             while await link.milliseconds() < deadline {
                 if let echo = await link.latest(control), echo.sequence > before, let value = echo.arguments.first?.number {
@@ -1570,7 +1592,13 @@ actor OSCChannel: Channel {
                 }
                 await link.pause(milliseconds: 5)
             }
-            guard echoed else { return .unconfirmed }
+            if !echoed {
+                guard let slot = Self.parameterSlot(control), let read = await valueAfterSilentWrite(slot),
+                      let value = OSCDisplayValue.number(read.display) else { return .unconfirmed }
+                guard abs(read.control - sent) <= Self.controlEchoTolerance else { return .conflict(read.control) }
+                closestReading = read.display
+                return .reading(text: read.display, value: value, echoed: true)
+            }
             await quiet(after: before)
             guard let now = await latestNumber(control) else { return .unconfirmed }
             guard abs(now - sent) <= Self.controlEchoTolerance else { return .conflict(now) }
@@ -1700,11 +1728,13 @@ actor OSCChannel: Channel {
     /// sent again; an ignored press never lands later (LB-50). A press that had to move, or any
     /// press after such a switch, is therefore repeated once after sending the page.
     func press(_ address: String, onPage: Int, waitingFor: String, readOnPage: Int,
-                       mustMove: Bool = false) async -> UInt64? {
+               mustMove: Bool = false) async -> UInt64? {
         await showPage(onPage)
         if address.hasSuffix("/track+") || address.hasSuffix("/track-") { await noteTrackStep() }
         let mark = await link.sequence()
-        let echoWait = mustMove ? host.echoTimeoutMs * 4 + host.latencyBoundMs : host.echoTimeoutMs
+        // A parameter page answers within 37 ms; past the last one there is no answer to wait for.
+        let echoWait = mustMove ? host.echoTimeoutMs * 4 + host.latencyBoundMs
+            : waitingFor == "/3/page#" ? writeAnswerMs : host.echoTimeoutMs
         var (answered, pressedAt) = await pressOnce(address, onPage: onPage, waitingFor: waitingFor, readOnPage: readOnPage,
                                                     after: mark, timeoutMs: echoWait)
         if !answered, mustMove || (!logicWasFrontAtPage && logicIsFront()) {
@@ -1778,7 +1808,7 @@ actor OSCChannel: Channel {
         guard host.watchEditorWindows != nil else { return true }
         guard let watch = editorWatch, !editorWatchFailed else { return false }
         if focusPressed {
-            let deadline = await link.milliseconds() + host.editorOpenMs
+            let deadline = focusPressedAt + host.editorOpenMs
             while (await watch.opened() ?? 0) == 0, await link.milliseconds() < deadline { await link.pause(milliseconds: 50) }
         }
         guard let opened = await watch.opened() else { return false }

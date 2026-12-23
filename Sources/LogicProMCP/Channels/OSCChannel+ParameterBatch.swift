@@ -314,14 +314,27 @@ extension OSCChannel {
         return (control, display)
     }
 
+    /// Logic answers a write within 93 ms or not at all.
+    var writeAnswerMs: Int { min(host.echoTimeoutMs, 300) }
+
+    /// In front with the plug-in window closed, Logic takes a value and sends no answer (LB-158). The round trip
+    /// over an empty insert slot makes it send the page, with what it holds now. Nil: it did not send it.
+    func valueAfterSilentWrite(_ slot: Int) async -> (control: Double, display: String)? {
+        guard await refreshPage(), let value = await arrivedParameter(slot), let control = value.control else { return nil }
+        return (control, value.display)
+    }
+
     /// Sends one control value and waits until Logic's own answer to it has held.
     func writeSlot(_ slot: Int, _ control: Double) async -> SlotWrite {
         let address = "/3/par\(slot)", mark = await link.sequence()
         _ = await link.send(address, [.float(Float(control))])
         let sentAt = await link.milliseconds()
         lastWriteAt = sentAt
-        guard await link.echo(address, after: mark, timeoutMs: host.echoTimeoutMs) != nil else {
-            return .unknown("Logic did not answer the value written to \(address)")
+        guard await link.echo(address, after: mark, timeoutMs: writeAnswerMs) != nil else {
+            guard let read = await valueAfterSilentWrite(slot) else {
+                return .unknown("Logic did not answer the value written to \(address), and its page could not be read again")
+            }
+            return .shown(control: read.control, display: read.display)
         }
         let remaining = host.latencyBoundMs - (await link.milliseconds() - sentAt)
         if remaining > 0 { await link.pause(milliseconds: remaining) }

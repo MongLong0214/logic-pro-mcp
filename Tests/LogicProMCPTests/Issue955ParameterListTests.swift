@@ -26,6 +26,9 @@ private actor PluginPagesSurface: OSCSurfaceLink {
     /// Written to right after the n-th write, as a user would.
     private var intruder: (after: Int, name: String, step: Int)?
     private var silentAfter: Int?
+    /// Logic in front with the plug-in window closed: a write is taken and not answered until an insert press opens it.
+    private var windowClosed = false
+    func closeWindow() { windowClosed = true }
     private var lastSent: [String: [OSCArgument]] = [:]
     private var cache: [String: OSCEcho] = [:]
     private var seq: UInt64 = 0
@@ -90,14 +93,17 @@ private actor PluginPagesSurface: OSCSurfaceLink {
     func milliseconds() async -> Int { clock }
 
     func send(_ address: String, _ arguments: [OSCArgument]) async -> Bool {
+        if let silentAfter, writes.count > silentAfter || (writes.count == silentAfter && address.hasPrefix("/3/par")) {
+            if writes.count == silentAfter { writes.append("lost") }
+            return true
+        }
         if address.hasPrefix("/3/par"), let slot = Int(address.dropFirst(6)) {
             let index = firstOnPage + slot - 1
             guard index < parameters.count, focused == 0, visible(index), let value = arguments.first?.number else { return true }
             writes.append(parameters[index].name)
-            if let silentAfter, writes.count > silentAfter { return true }
             let last = Double(parameters[index].texts.count - 1)
             steps[selected][index] = stuck.removeValue(forKey: parameters[index].name) ?? Int((value * last).rounded())
-            push()
+            if !windowClosed { push() }
             if let next = intruder, writes.count == next.after { intruder = nil; turn(next.name, to: next.step, track: selected) }
             return true
         }
@@ -108,7 +114,7 @@ private actor PluginPagesSurface: OSCSurfaceLink {
         case "/3/page+": page = min(pageCount, page + 1)
         case "/3/page-": page = max(1, page - 1)
         default:
-            if address.hasPrefix("/3/mInsertEdit/"), let row = Int(address.split(separator: "/")[2]) { focused = 12 - row }
+            if address.hasPrefix("/3/mInsertEdit/"), let row = Int(address.split(separator: "/")[2]) { focused = 12 - row; windowClosed = false }
         }
         push()
         return true
@@ -273,6 +279,31 @@ struct Issue955ParameterListTests {
         #expect((object["restoration"] as? [String: Any])?["outcome"] as? String == "fully_restored")
         #expect(await fake.text("P3") == "5.0 dB")
         #expect(!(await fake.writes.contains("P20")))
+    }
+
+    @Test("Logic in front with the plug-in window closed takes a write and does not answer: its page is read again and decides")
+    func unansweredWrites() async throws {
+        let fake = PluginPagesSurface(insert: "Phat FX", parameters: unknownPlugin)
+        let channel = listChannel(fake)
+        await fake.closeWindow()
+        let object = body(await channel.execute(operation: "plugin.apply_parameters_verified", params: request("Phat FX", key: "a", changes: two)))
+        #expect(object["state"] as? String == "A", "\(object)")
+        #expect(statuses(object) == ["P3": "applied", "P19": "applied"])
+        await fake.closeWindow()
+        let undone = body(await channel.execute(operation: "plugin.undo_parameters_verified", params: request("Phat FX", key: "a")))
+        #expect((undone["restoration"] as? [String: Any])?["outcome"] as? String == "fully_restored", "\(undone)")
+        await fake.closeWindow()
+        let single = body(await channel.execute(operation: "plugin.set_param_verified",
+            params: request("Phat FX").merging(["param": "P3", "value": "0.9", "unit": "osc_control"]) { _, new in new }))
+        #expect(single["state"] as? String == "A", "\(single)")
+        #expect(await fake.text("P3") == "9.0 dB")
+        // The value it holds decides, also when that is not the one written.
+        await fake.closeWindow()
+        await fake.makeStuck("P5", at: 6)
+        let other = body(await channel.execute(operation: "plugin.apply_parameters_verified",
+            params: request("Phat FX", key: "b", changes: [["param": "P5", "value": 0.1]])))
+        #expect(statuses(other) == ["P5": "rejected"], "\(other)")
+        #expect((other["restoration"] as? [String: Any])?["outcome"] as? String == "fully_restored")
     }
 
     @Test("no answer to a write is reported as unknown, never as unchanged")
@@ -451,7 +482,8 @@ struct Issue955ParameterListTests {
     ])
     func startStates(_ plugin: String) throws {
         let start = try #require(OSCParameterTable.startState[plugin]), table = try #require(OSCParameterTable.parameters[plugin])
-        #expect(start.map(\.position) == Array(1...start.count))
+        // In Logic's order; the Channel EQ has a blank parameter in 39th place.
+        #expect(start.map(\.position) == Array(1...(start.last?.position ?? 0)).filter { plugin != OSCParameterTable.channelEQ || $0 != 39 })
         #expect(Set(table.map(\.surfaceName)).isSubset(of: Set(start.map(\.name))))
         for value in start {
             // The Channel EQ's analyzer settings have no measured unit; they are written back by position.

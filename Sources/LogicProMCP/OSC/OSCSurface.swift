@@ -193,6 +193,7 @@ final class UDPOSCSurface: OSCSurfaceLink, @unchecked Sendable {
         destination.sin_family = sa_family_t(AF_INET)
         destination.sin_port = Self.logicReceivePort.bigEndian
         inet_pton(AF_INET, ip, &destination.sin_addr)
+        Self.trace("T", OSCMessage(address: address, arguments: arguments))
         let sent = data.withUnsafeBytes { buffer in
             withUnsafePointer(to: &destination) {
                 $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
@@ -202,6 +203,21 @@ final class UDPOSCSurface: OSCSurfaceLink, @unchecked Sendable {
         }
         return sent == data.count
     }
+
+    /// Debug builds write every message with its time to the file LOGIC_MCP_OSC_TRACE names.
+    private static func trace(_ direction: String, _ message: OSCMessage) {
+        #if DEBUG
+        guard let file = traceFile else { return }
+        let values = message.arguments.map { $0.text ?? $0.number.map { String($0) } ?? "" }.joined(separator: " ")
+        file.write(Data("\(DispatchTime.now().uptimeNanoseconds / 1_000_000) \(direction) \(message.address) \(values)\n".utf8))
+        #endif
+    }
+
+    #if DEBUG
+    private static let traceFile: FileHandle? = ProcessInfo.processInfo.environment["LOGIC_MCP_OSC_TRACE"].flatMap { path in
+        FileManager.default.createFile(atPath: path, contents: nil) ? FileHandle(forWritingAtPath: path) : nil
+    }
+    #endif
 
     func sequence() async -> UInt64 { lock.withLock { receiveCount } }
 
@@ -215,6 +231,7 @@ final class UDPOSCSurface: OSCSurfaceLink, @unchecked Sendable {
             lastReceive = Date()
             for message in messages {
                 receiveCount += 1
+                Self.trace("R", message)
                 cache[message.address] = OSCEcho(sequence: receiveCount, arguments: message.stateArguments, receivedAt: Date())
             }
         }
