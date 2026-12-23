@@ -62,76 +62,226 @@ extension AccessibilityChannel {
         }
     }
 
-    /// The Mixer with every strip in view, and the way back. All view and every type filter are needed before
+    /// The Mixer shown when it was hidden, by the control bar's own button, and the way back.
+    struct ShownMixer: @unchecked Sendable {
+        let mixer: AXUIElement
+        /// The button that showed it; nil when it was in view already.
+        private let box: AXUIElement?
+
+        static func show(runtime: AXLogicProElements.Runtime, timing: MixerPopupTiming,
+                         onFailure: (Bool) -> Void = { _ in }) async -> ShownMixer? {
+            if let mixer = AXLogicProElements.mixerAreaLookup(runtime: runtime).mixer { return .init(mixer: mixer, box: nil) }
+            guard let box = paneBox(.mixer, runtime: runtime), isOn(box, runtime: runtime) == false else { return nil }
+            func reach(_ visible: Bool) -> Bool {
+                Press.reach(box, to: visible, within: 2_000_000, runtime: runtime.ax,
+                            read: { isOn(box, runtime: runtime) })?.reached == true
+            }
+            guard reach(true) else {
+                onFailure(reach(false))
+                return nil
+            }
+            // The strips come after the button; the same count twice is a Mixer that has been drawn.
+            var last: Int?
+            let drawn = await poll(timing.popup, every: timing.poll) { () -> AXUIElement? in
+                guard let mixer = AXLogicProElements.mixerAreaLookup(runtime: runtime).mixer,
+                      let read = AXLogicProElements.stripEnumeration(in: mixer, runtime: runtime.ax),
+                      read.unreadableChildren == 0, !read.strips.isEmpty else { return nil }
+                defer { last = read.strips.count }
+                return last == read.strips.count ? mixer : nil
+            }
+            guard let drawn else {
+                onFailure(reach(false))
+                return nil
+            }
+            return .init(mixer: drawn, box: box)
+        }
+
+        func restore(runtime: AXLogicProElements.Runtime) -> Bool {
+            guard let box else { return true }
+            return Press.reach(box, to: false, within: 2_000_000, runtime: runtime.ax, read: { isOn(box, runtime: runtime) })?.reached == true
+        }
+    }
+
+    /// Which strips the Mixer shows: Single, Tracks or All, and the eight channel types. A wide Mixer has a button for
+    /// each; a narrow one, as beside an open Browser, has one menu button with the same modes and filters (LB-162).
+    struct MixerView: @unchecked Sendable {
+        struct State: Equatable, Sendable {
+            let mode: String
+            let types: [String: Bool]
+        }
+        static let modes: [(key: String, label: AXLocalePolicy.LabelSet)] = [
+            ("single", AXLocalePolicy.mixerPresentationSingle), ("tracks", AXLocalePolicy.mixerPresentationTracks),
+            ("all", AXLocalePolicy.mixerPresentationAll),
+        ]
+        static let types: [(key: String, label: AXLocalePolicy.LabelSet)] = [
+            ("audio", AXLocalePolicy.mixerTypeFilterAudio), ("instrument", AXLocalePolicy.mixerTypeFilterInstrument),
+            ("aux", AXLocalePolicy.mixerTypeFilterAux), ("bus", AXLocalePolicy.mixerTypeFilterBus),
+            ("input", AXLocalePolicy.mixerTypeFilterInput), ("output", AXLocalePolicy.mixerTypeFilterOutput),
+            ("master_vca", AXLocalePolicy.mixerTypeFilterMasterVCA), ("midi", AXLocalePolicy.mixerTypeFilterMIDI),
+        ]
+
+        let runtime: AXLogicProElements.Runtime
+        let timing: MixerPopupTiming
+        let window: AXUIElement
+        private var ax: AXHelpers.Runtime { runtime.ax }
+
+        func binding() -> AXLogicProElements.MixerAreaBinding? {
+            guard case .found(let front) = AXLogicProElements.arrangeWindowRead(runtime: runtime), CFEqual(front, window) else { return nil }
+            return try? AXLogicProElements.mixerPopulationAreaLookup(in: window, runtime: runtime).binding
+        }
+
+        /// The buttons of a wide Mixer: what they say, and the elements.
+        private func buttons(_ binding: AXLogicProElements.MixerAreaBinding) -> (state: State, elements: [AXUIElement])? {
+            guard let read = try? AXLogicProElements.mixerPresentationRead(binding: binding, runtime: ax, checking: {}),
+                  let mode = read.presentation.mode else { return nil }
+            let types = read.presentation.typeFilters.compactMapValues { $0 }
+            return types.count == MixerView.types.count ? (State(mode: mode, types: types), read.elements) : nil
+        }
+
+        /// The menu button of a narrow Mixer: the only one in the toolbar itself, and it has no name.
+        private func foldedButton(_ binding: AXLogicProElements.MixerAreaBinding) -> (button: AXUIElement, hosts: [AXUIElement])? {
+            guard let pane = binding.owners.last else { return nil }
+            let bars = AXHelpers.getChildren(pane, runtime: ax).filter {
+                AXHelpers.getRole($0, runtime: ax) == kAXGroupRole as String
+                    && AXLocalePolicy.mixerNamedElement.containsNormalized(AXHelpers.getDescription($0, runtime: ax))
+            }
+            guard bars.count == 1 else { return nil }
+            let found = AXHelpers.getChildren(bars[0], runtime: ax).filter {
+                AXHelpers.getRole($0, runtime: ax) == kAXMenuButtonRole as String
+                    && (AXHelpers.getDescription($0, runtime: ax) ?? "").isEmpty && (AXHelpers.getTitle($0, runtime: ax) ?? "").isEmpty
+            }
+            return found.count == 1 ? (found[0], [found[0], bars[0], pane, binding.mixer]) : nil
+        }
+
+        /// The open menu as a state, with its entries; nil unless it holds every mode and type exactly once.
+        private func read(_ menu: AXUIElement) -> (state: State, items: [String: AXUIElement])? {
+            guard let children = AXLogicProElements.childrenIfRead(menu, runtime: ax) else { return nil }
+            var items: [String: AXUIElement] = [:], on: Set<String> = []
+            for item in children where !(AXHelpers.getTitle(item, runtime: ax) ?? "").isEmpty {
+                let keys = (MixerView.modes + MixerView.types).filter { $0.label.containsNormalized(AXHelpers.getTitle(item, runtime: ax)) }
+                guard keys.count == 1, items[keys[0].key] == nil else { return nil }
+                items[keys[0].key] = item
+                // A failed mark read is not evidence that the filter was off.
+                let mark: Result<String?, AXHelpers.AXStatusError> = AXHelpers.getAttributeResult(
+                    item, "AXMenuItemMarkChar", runtime: ax
+                )
+                switch mark {
+                case .success(let value):
+                    if value?.isEmpty == false { on.insert(keys[0].key) }
+                case .failure(let error) where error.isDefinitiveAbsence: break
+                case .failure: return nil
+                }
+            }
+            let modes = MixerView.modes.map(\.key).filter(on.contains)
+            guard items.count == MixerView.modes.count + MixerView.types.count, modes.count == 1 else { return nil }
+            return (State(mode: modes[0], types: Dictionary(uniqueKeysWithValues: MixerView.types.map { ($0.key, on.contains($0.key)) })), items)
+        }
+
+        func state() async -> State? {
+            guard let binding = binding() else { return nil }
+            if let wide = buttons(binding) { return wide.state }
+            guard let folded = foldedButton(binding),
+                  let popup = await MixerPopup.open(folded.button, in: folded.hosts, timing: timing, runtime: ax) else { return nil }
+            let state = read(popup.menu)?.state
+            return await popup.close(timing: timing, runtime: ax) ? state : nil
+        }
+
+        /// Presses one entry, a mode to choose it or a type to turn it over, and waits until it shows.
+        func press(_ key: String) async -> State? {
+            guard let binding = binding(), let label = (MixerView.modes + MixerView.types).first(where: { $0.key == key })?.label else { return nil }
+            let isMode = MixerView.modes.contains { $0.key == key }
+            func took(_ now: State, _ old: State) -> Bool { isMode ? now.mode == key : now.types[key] != old.types[key] }
+            if let wide = buttons(binding) {
+                let role = isMode ? kAXRadioButtonRole as String : kAXCheckBoxRole as String
+                let found = wide.elements.filter { AXHelpers.getRole($0, runtime: ax) == role
+                    && label.containsNormalized(AXHelpers.getDescription($0, runtime: ax)) }
+                guard found.count == 1 else { return nil }
+                _ = AXHelpers.performAction(found[0], kAXPressAction as String, runtime: ax)
+                return await poll(timing.popup, every: timing.poll) {
+                    self.binding().flatMap { self.buttons($0) }.flatMap { took($0.state, wide.state) ? $0.state : nil }
+                }
+            }
+            guard let folded = foldedButton(binding),
+                  let popup = await MixerPopup.open(folded.button, in: folded.hosts, timing: timing, runtime: ax) else { return nil }
+            guard let (old, items) = read(popup.menu), let item = items[key] else {
+                _ = await popup.close(timing: timing, runtime: ax)
+                return nil
+            }
+            _ = AXHelpers.performAction(item, kAXPressAction as String, runtime: ax)
+            guard await popup.close(chosen: true, timing: timing, runtime: ax), let now = await state(), took(now, old) else { return nil }
+            return now
+        }
+
+        /// Puts the view into `target`; true when it reads so.
+        func reach(_ target: State) async -> Bool {
+            guard var now = await state() else { return false }
+            for _ in 0...MixerView.types.count {
+                guard now != target else { return true }
+                let key = now.mode != target.mode ? target.mode
+                    : MixerView.types.map(\.key).first { now.types[$0] != target.types[$0] }
+                guard let key, let next = await press(key) else { return false }
+                now = next
+            }
+            return now == target
+        }
+    }
+
+    /// The Mixer with every strip in view, and the way back. All view and every channel type are needed before
     /// anything can be said about a bus nobody uses: a strip left out could be the one that uses it.
-    struct WholeMixer {
+    struct WholeMixer: @unchecked Sendable {
         let window: AXUIElement
         let mixer: AXUIElement
         /// The pane that holds the strips, the view buttons and the Mixer's own menus.
         let pane: AXUIElement
-        private let pressedBack: [AXUIElement]
+        private let selection: [AXUIElement]?
+        var canRestoreSelection: Bool { selection != nil }
 
-        enum Failure: Error { case noMixer, view(String) }
-
-        static func show(runtime: AXLogicProElements.Runtime, timing: MixerPopupTiming) async -> Result<WholeMixer, Failure> {
-            func read() -> (window: AXUIElement, pane: AXUIElement, mixer: AXUIElement, view: AXLogicProElements.MixerPresentationRead)? {
-                guard case .found(let window) = AXLogicProElements.arrangeWindowRead(runtime: runtime),
-                      let binding = try? AXLogicProElements.mixerPopulationAreaLookup(in: window, runtime: runtime).binding,
-                      let pane = binding.owners.last,
-                      let view = try? AXLogicProElements.mixerPresentationRead(binding: binding, runtime: runtime.ax, checking: {}) else { return nil }
-                return (window, pane, binding.mixer, view)
+        static func withView(runtime: AXLogicProElements.Runtime, timing: MixerPopupTiming,
+                             refusing: (String, Bool) -> ChannelResult,
+                             body: (WholeMixer) async -> ChannelResult) async -> ChannelResult {
+            var restored = false
+            guard case .found(let window) = AXLogicProElements.arrangeWindowRead(runtime: runtime),
+                  let shown = await ShownMixer.show(runtime: runtime, timing: timing, onFailure: { restored = $0 }) else {
+                return refusing("The Mixer could not be shown or read.", restored)
             }
-            guard let first = read() else { return .failure(.noMixer) }
-            let ax = runtime.ax
-            func button(_ role: String, _ label: AXLocalePolicy.LabelSet, in elements: [AXUIElement]) -> AXUIElement? {
-                let found = elements.filter { AXHelpers.getRole($0, runtime: ax) == role
-                    && AXHelpers.getDescription($0, runtime: ax).map { label.containsNormalized($0) } == true }
-                return found.count == 1 ? found[0] : nil
+            let view = MixerView(runtime: runtime, timing: timing, window: window)
+            guard let before = await view.state(), let binding = view.binding(),
+                  CFEqual(binding.mixer, shown.mixer), let pane = binding.owners.last else {
+                _ = shown.restore(runtime: runtime)
+                return refusing("The Mixer's original view did not read.", false)
             }
-            var back: [AXUIElement] = []
-            func undo() { for element in back.reversed() { _ = AXHelpers.performAction(element, kAXPressAction as String, runtime: ax) } }
-            if first.view.presentation.mode != "all" {
-                let views = ["single": AXLocalePolicy.mixerPresentationSingle, "tracks": AXLocalePolicy.mixerPresentationTracks]
-                guard let mode = first.view.presentation.mode, let label = views[mode],
-                      let old = button(kAXRadioButtonRole as String, label, in: first.view.elements),
-                      let all = button(kAXRadioButtonRole as String, AXLocalePolicy.mixerPresentationAll, in: first.view.elements) else {
-                    return .failure(.view("the Mixer's view buttons did not read"))
-                }
-                _ = AXHelpers.performAction(all, kAXPressAction as String, runtime: ax)
-                back.append(old)
-                guard await AccessibilityChannel.poll(timing.popup, every: timing.poll, { read()?.view.presentation.mode == "all" ? true : nil }) == true else {
-                    undo(); return .failure(.view("the Mixer did not change to All view"))
-                }
+            let whole = WholeMixer(window: window, mixer: binding.mixer, pane: pane,
+                                   selection: AXHelpers.getAttribute(binding.mixer, kAXSelectedChildrenAttribute as String, runtime: runtime.ax))
+            let all = MixerView.State(mode: "all", types: Dictionary(uniqueKeysWithValues: MixerView.types.map { ($0.key, true) }))
+            // Even a failed transition may already have changed the mode or some filters.
+            let result: ChannelResult
+            if await view.reach(all), let current = view.binding(), CFEqual(current.mixer, whole.mixer), !Task.isCancelled {
+                result = await body(whole)
+            } else {
+                result = refusing("The Mixer did not show all strips.", false)
             }
-            let filters: [(String, AXLocalePolicy.LabelSet)] = [
-                ("audio", AXLocalePolicy.mixerTypeFilterAudio), ("instrument", AXLocalePolicy.mixerTypeFilterInstrument),
-                ("aux", AXLocalePolicy.mixerTypeFilterAux), ("bus", AXLocalePolicy.mixerTypeFilterBus),
-                ("input", AXLocalePolicy.mixerTypeFilterInput), ("output", AXLocalePolicy.mixerTypeFilterOutput),
-                ("master_vca", AXLocalePolicy.mixerTypeFilterMasterVCA), ("midi", AXLocalePolicy.mixerTypeFilterMIDI),
-            ]
-            for (key, label) in filters {
-                guard let now = read() else { undo(); return .failure(.noMixer) }
-                guard case .some(.some(let on)) = now.view.presentation.typeFilters[key] else {
-                    undo(); return .failure(.view("the Mixer's '\(key)' filter button did not read"))
-                }
-                if on { continue }
-                guard let box = button(kAXCheckBoxRole as String, label, in: now.view.elements) else {
-                    undo(); return .failure(.view("the Mixer's '\(key)' filter button did not read"))
-                }
-                _ = AXHelpers.performAction(box, kAXPressAction as String, runtime: ax)
-                back.append(box)
-                guard await AccessibilityChannel.poll(timing.popup, every: timing.poll, {
-                    read()?.view.presentation.typeFilters[key] == .some(.some(true)) ? true : nil }) == true else {
-                    undo(); return .failure(.view("the Mixer's '\(key)' filter did not turn on"))
-                }
-            }
-            guard let now = back.isEmpty ? first : read() else { undo(); return .failure(.noMixer) }
-            return .success(.init(window: now.window, mixer: now.mixer, pane: now.pane, pressedBack: back))
+            let putBack = await Task {
+                var reached = await view.reach(before)
+                if !reached { reached = await view.reach(before) }
+                let selected = reached && whole.restoreSelection(runtime: runtime.ax)
+                let hiddenAgain = shown.restore(runtime: runtime)
+                return selected && hiddenAgain
+            }.value
+            return mergingInventoryExtras(["mixer_view_restored": putBack], into: result)
         }
 
-        /// Puts the view and the filters back as they were.
-        func restore(runtime: AXHelpers.Runtime) {
-            for element in pressedBack.reversed() { _ = AXHelpers.performAction(element, kAXPressAction as String, runtime: runtime) }
+        // Delete requires an exclusive selection. Restore surviving strips by identity, never by position.
+        private func restoreSelection(runtime: AXHelpers.Runtime) -> Bool {
+            guard let selection else { return true }
+            guard let live = strips(runtime: runtime) else { return false }
+            let wanted = selection.filter { old in live.contains { CFEqual(old, $0) } }
+            func matches() -> Bool {
+                guard let now: [AXUIElement] = AXHelpers.getAttribute(mixer, kAXSelectedChildrenAttribute as String, runtime: runtime) else { return false }
+                return now.count == wanted.count && wanted.allSatisfy { old in now.contains { CFEqual(old, $0) } }
+            }
+            if matches() { return true }
+            _ = AXHelpers.setAttribute(mixer, kAXSelectedChildrenAttribute as String, wanted as CFArray, runtime: runtime)
+            return matches()
         }
 
         /// Every strip, or nil when one child did not say what it is.

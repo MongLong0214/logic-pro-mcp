@@ -142,283 +142,305 @@ extension AccessibilityChannel {
             return refuse(.unsupportedState, "Logic is playing or recording, or its transport did not read. Nothing was changed.")
         }
 
-        let whole: WholeMixer
-        switch await WholeMixer.show(runtime: runtime, timing: timing) {
-        case .success(let shown): whole = shown
-        case .failure(.noMixer): return refuse(.elementNotFound, "The Mixer is not visible or did not read. Show it with logic_navigate toggle_view. Nothing was changed.")
-        case .failure(.view(let why)): return refuse(.elementNotFound, "All strips have to be in view to tell which busses are in use, and \(why). Nothing was changed.")
-        }
-        defer { whole.restore(runtime: ax) }
-        var unproved = ""
-        guard let project = document(of: whole.window, runtime: runtime),
-              let elements = whole.strips(runtime: ax), let before = whole.routing(runtime: ax), elements.count == before.count,
-              let (source, strip) = AXPluginTrackBinding.requestedStrip(
-                track: track ?? -1, mixer: whole.mixer, runtime: runtime, onRefusal: { unproved = $0 }),
-              before.indices.contains(source) else {
-            return refuse(.elementNotFound, AXPluginTrackBinding.unprovedStripHint, ["strip_unproved_reason": unproved])
-        }
-        extras["mixer_strip_index"] = source
-        guard (try? SessionPopulationObservation.requireOwnedAcquisition()) != nil,
-              let execution = AuxBus.execution, let session = execution.session,
-              let tracks = AXLogicProElements.trackNames(runtime: runtime) else {
-            return refuse(.readbackUnavailable, "A session journal and readable Arrange headers are required.")
-        }
-        extras["idempotency_key"] = execution.key
+        return await WholeMixer.withView(runtime: runtime, timing: timing, refusing: { hint, restored in
+            refuse(.elementNotFound, hint, ["mixer_view_restored": restored])
+        }, body: connect)
 
-        // Which bus: the one asked for, or the one the return of that name reads, or a free one.
-        var bus = asked
-        if bus == nil, let wantedName {
-            let named = before.indices.filter { before[$0].name == wantedName && before[$0].inputBus != nil }
-            guard named.count <= 1 else {
-                return refuse(.ambiguousTargetName, "\(named.count) strips named '\(wantedName)' read a bus. Say which one with 'bus'. Nothing was changed.",
-                              ["buses": named.compactMap { before[$0].inputBus }])
+        func connect(_ whole: WholeMixer) async -> ChannelResult {
+            var unproved = ""
+            guard let project = document(of: whole.window, runtime: runtime),
+                  let elements = whole.strips(runtime: ax), let before = whole.routing(runtime: ax), elements.count == before.count,
+                  let (source, strip) = AXPluginTrackBinding.requestedStrip(
+                    track: track ?? -1, mixer: whole.mixer, runtime: runtime, onRefusal: { unproved = $0 }),
+                  before.indices.contains(source), CFEqual(elements[source], strip) else {
+                return refuse(.elementNotFound, AXPluginTrackBinding.unprovedStripHint, ["strip_unproved_reason": unproved])
             }
-            bus = named.first.flatMap { before[$0].inputBus }
-        }
-        if let bus, before[source].feeds(bus) {
-            let receivers = AuxBus.receivers(of: bus, in: before)
-            let linked = via == .output ? before[source].outputBus == bus : before[source].sendBuses.contains(bus)
-            if linked, !receivers.isEmpty {
-                guard execution.claim == nil else {
-                    return refuse(.staleSnapshot, "The approved connection already exists. Preview again.")
+            extras["mixer_strip_index"] = source
+            guard (try? SessionPopulationObservation.requireOwnedAcquisition()) != nil,
+                  let execution = AuxBus.execution, let session = execution.session,
+                  let tracks = AXLogicProElements.trackNames(runtime: runtime) else {
+                return refuse(.readbackUnavailable, "A session journal and readable Arrange headers are required.")
+            }
+            extras["idempotency_key"] = execution.key
+
+            func current() -> Bool {
+                (try? SessionPopulationObservation.requireOwnedAcquisition()) != nil && auxStopped(runtime) && document(of: whole.window, runtime: runtime) == project
+                    && AXLogicProElements.trackNames(runtime: runtime) == tracks
+                    && !AXLogicProElements.dialogPresenceReason(runtime: runtime).isBlocked
+            }
+            func unchanged() -> Bool {
+                guard current(), let fresh = whole.strips(runtime: ax),
+                      fresh.elementsEqual(elements, by: { CFEqual($0, $1) }) else { return false }
+                return whole.routing(runtime: ax) == before
+            }
+
+            // Which bus: the one asked for, or the one the return of that name reads, or a free one.
+            var bus = asked
+            if bus == nil, let wantedName {
+                let named = before.indices.filter { before[$0].name == wantedName && before[$0].inputBus != nil }
+                guard named.count <= 1 else {
+                    return refuse(.ambiguousTargetName, "\(named.count) strips named '\(wantedName)' read a bus. Say which one with 'bus'. Nothing was changed.",
+                                  ["buses": named.compactMap { before[$0].inputBus }])
                 }
-                extras["outcome"] = "reused"
-                extras.merge(["bus": bus, "changed": false, "reused": true, "created_aux": NSNull(),
-                              "receivers": receivers.map { ["strip_index": $0, "name": before[$0].name as Any] }]) { $1 }
+                bus = named.first.flatMap { before[$0].inputBus }
+            }
+            if let bus, before[source].feeds(bus) {
+                let receivers = AuxBus.receivers(of: bus, in: before)
+                let linked = via == .output ? before[source].outputBus == bus : before[source].sendBuses.contains(bus)
+                if linked, !receivers.isEmpty {
+                    guard execution.claim == nil else {
+                        return refuse(.staleSnapshot, "The approved connection already exists. Preview again.")
+                    }
+                    guard let slot = auxConnectionSlot(via, bus: bus, strip: strip, route: before[source], runtime: ax),
+                          let menu = await MixerPopup.open(slot, in: [whole.mixer], timing: timing, runtime: ax) else {
+                        return refuse(.readbackUnavailable, "The existing connection could not be checked.")
+                    }
+                    let checked = auxConnectionChecks(via, bus: bus, menu: menu.menu, runtime: ax)
+                    let closed = await menu.close(timing: timing, runtime: ax)
+                    extras["menu_closed"] = closed
+                    guard closed, checked != nil, unchanged() else {
+                        return refuse(.staleSnapshot, "The existing connection did not verify.")
+                    }
+                    extras["outcome"] = "reused"
+                    extras.merge(["bus": bus, "changed": false, "reused": true, "created_aux": NSNull(),
+                                  "receivers": receivers.map { ["strip_index": $0, "name": before[$0].name as Any] }]) { $1 }
+                    return .success(HonestContract.encodeStateA(extras: extras))
+                }
+                if linked {
+                    return refuse(.busHasNoReceiver, "The track already goes to bus \(bus), but no strip reads that bus. Take another bus. Nothing was changed.", ["bus": bus])
+                }
+            }
+            if bus.map({ AuxBus.receivers(of: $0, in: before).isEmpty }) ?? true {
+                let unknown = before.indices.filter { !before[$0].unknown.isEmpty }
+                guard unknown.isEmpty else {
+                    return refuse(.routingDependencyUnknown, "Some strips do not say which bus they use, so no bus can be called free. Read the missing routes before allocating. Nothing was changed.",
+                                  ["strips": unknown.map { ["strip_index": $0, "name": before[$0].name as Any, "unread": before[$0].unknown] }])
+                }
+            }
+
+            // The slot menu shows which busses Logic itself gives a strip's name to, so the free one is chosen with it open.
+            let slot: AXUIElement?
+            switch via {
+            case .output: slot = AXLogicProElements.outputSlotButton(in: strip, runtime: ax)
+            case .send:
+                var empty: [AXUIElement] = []
+                _ = AXLogicProElements.sendSlotObservations(in: strip, runtime: ax, observingEmptySlot: { empty.append($0.control) })
+                slot = empty.first
+            }
+            guard let slot else {
+                return refuse(.elementNotFound, via == .send ? "This strip has no empty send slot. Nothing was changed." : "This strip has no output slot. Nothing was changed.")
+            }
+            guard let popup = await MixerPopup.open(slot, in: [whole.mixer], timing: timing, runtime: ax) else {
+                return refuse(.elementNotFound, "The slot opened no menu. Nothing was changed.")
+            }
+            func leave(_ error: HonestContract.FailureError, _ hint: String, _ more: [String: Any] = [:]) async -> ChannelResult {
+                let closed = await popup.close(timing: timing, runtime: ax)
+                return refuse(error, hint + " Nothing was changed.", more.merging(["menu_closed": closed]) { $1 })
+            }
+            guard let offered = busMenuEntries(in: popup.menu, runtime: ax), !offered.isEmpty else {
+                return await leave(.readbackUnavailable, "The slot's menu did not read whole.")
+            }
+            if bus == nil { bus = AuxBus.free(in: before, offered: offered) }
+            guard let bus else { return await leave(.unsupportedState, "Every bus is in use.") }
+            extras["bus"] = bus
+            let receivers = AuxBus.receivers(of: bus, in: before)
+            let creating = receivers.isEmpty
+            if creating, let token = params["output"], case .bus(let destination)? = OutputAssignment(token: token),
+               AuxBus.receivers(of: destination, in: before).isEmpty {
+                return await leave(.busHasNoReceiver, "The requested Aux output would need a second allocation.")
+            }
+            guard !creating || (!before.contains { $0.feeds(bus) }
+                && !offered.contains { $0.number == bus && $0.title.contains("→") }) else {
+                return await leave(.staleSnapshot, "Bus \(bus) already has a feeder or a named destination.")
+            }
+            guard via != .output || (before[source].outputAssignment != nil
+                  && currentOutputMenuAssignment(in: popup.menu, runtime: ax) == before[source].outputAssignment) else {
+                return await leave(.readbackUnavailable, "The source output cannot be restored.")
+            }
+            extras["reused"] = !receivers.isEmpty
+            extras["receivers"] = receivers.map { ["strip_index": $0, "name": before[$0].name as Any] }
+            if case .refused(let error, let hint, let more) = busCheck(into: bus, from: source, strips: elements, runtime: ax, creatingAux: true) {
+                return await leave(error, hint + ".", more)
+            }
+            guard case .item(let item, let path) = outputMenuChoice(for: .bus(bus), in: popup.menu, runtime: ax),
+                  AXHelpers.getAttribute(item, kAXEnabledAttribute as String, runtime: ax) as Bool? == true else {
+                return await leave(.elementNotFound, "The menu does not offer bus \(bus) exactly once.")
+            }
+            // The session and the exact requested fields, source, namespace and menu bind the approval.
+            let evidence = [session.uuidString, execution.key, execution.request, project, String(CFHash(whole.window)),
+                            String(source), String(bus), String(reflecting: elements.map { CFHash($0) }),
+                            String(reflecting: before), String(reflecting: tracks.sorted { $0.key < $1.key }),
+                            String(reflecting: offered)]
+            guard let encoded = try? JSONEncoder().encode(evidence) else {
+                return await leave(.readbackUnavailable, "The approval snapshot could not be encoded.")
+            }
+            let digest = AuxBus.digest(encoded)
+            extras["will_create_aux"] = creating
+            extras["source_name"] = before[source].name
+            extras["source_output_before"] = before[source].outputAssignment?.json
+            guard let journal = execution.journal, let claim = execution.claim else {
+                let closed = await popup.close(timing: timing, runtime: ax)
+                extras["menu_closed"] = closed
+                guard closed, unchanged() else {
+                    return refuse(.staleSnapshot, "The source menu did not close or the Mixer changed. Preview again.")
+                }
+                extras["confirmed_plan_hash"] = digest
+                extras["outcome"] = "preview"
+                extras["changed"] = false
                 return .success(HonestContract.encodeStateA(extras: extras))
             }
-            if linked {
-                return refuse(.busHasNoReceiver, "The track already goes to bus \(bus), but no strip reads that bus. Take another bus. Nothing was changed.", ["bus": bus])
+            guard execution.hash == digest, !creating || execution.create, await journal.owns(claim) else {
+                return await leave(.staleSnapshot, "Preview again and approve that exact allocation with confirmed:true and allow_create_aux:true for creation.")
             }
-        }
-        if bus.map({ AuxBus.receivers(of: $0, in: before).isEmpty }) ?? true {
-            let unknown = before.indices.filter { !before[$0].unknown.isEmpty }
-            guard unknown.isEmpty else {
-                return refuse(.routingDependencyUnknown, "Some strips do not say which bus they use, so no bus can be called free. Read the missing routes before allocating. Nothing was changed.",
-                              ["strips": unknown.map { ["strip_index": $0, "name": before[$0].name as Any, "unread": before[$0].unknown] }])
+            let knobsBefore = sendKnobs(of: strip, runtime: ax).map(\.level)
+            guard unchanged(), popup.isOpen(runtime: ax) else {
+                return await leave(.staleSnapshot, "The Mixer changed while the menu was open.")
             }
-        }
+            extras["write_attempted"] = true
+            extras["menu_path"] = path
+            _ = AXHelpers.performAction(item, kAXPressAction as String, runtime: ax)
+            extras["menu_closed"] = await popup.close(chosen: true, timing: timing, runtime: ax)
 
-        // The slot menu shows which busses Logic itself gives a strip's name to, so the free one is chosen with it open.
-        let slot: AXUIElement?
-        switch via {
-        case .output: slot = AXLogicProElements.outputSlotButton(in: strip, runtime: ax)
-        case .send:
-            var empty: [AXUIElement] = []
-            _ = AXLogicProElements.sendSlotObservations(in: strip, runtime: ax, observingEmptySlot: { empty.append($0.control) })
-            slot = empty.first
-        }
-        guard let slot else {
-            return refuse(.elementNotFound, via == .send ? "This strip has no empty send slot. Nothing was changed." : "This strip has no output slot. Nothing was changed.")
-        }
-        guard let popup = await MixerPopup.open(slot, in: [whole.mixer], timing: timing, runtime: ax) else {
-            return refuse(.elementNotFound, "The slot opened no menu. Nothing was changed.")
-        }
-        func leave(_ error: HonestContract.FailureError, _ hint: String, _ more: [String: Any] = [:]) async -> ChannelResult {
-            let closed = await popup.close(timing: timing, runtime: ax)
-            return refuse(error, hint + " Nothing was changed.", more.merging(["menu_closed": closed]) { $1 })
-        }
-        guard let offered = busMenuEntries(in: popup.menu, runtime: ax), !offered.isEmpty else {
-            return await leave(.readbackUnavailable, "The slot's menu did not read whole.")
-        }
-        if bus == nil { bus = AuxBus.free(in: before, offered: offered) }
-        guard let bus else { return await leave(.unsupportedState, "Every bus is in use.") }
-        extras["bus"] = bus
-        let receivers = AuxBus.receivers(of: bus, in: before)
-        let creating = receivers.isEmpty
-        if creating, let token = params["output"], case .bus(let destination)? = OutputAssignment(token: token),
-           AuxBus.receivers(of: destination, in: before).isEmpty {
-            return await leave(.busHasNoReceiver, "The requested Aux output would need a second allocation.")
-        }
-        guard !creating || (!before.contains { $0.feeds(bus) }
-            && !offered.contains { $0.number == bus && $0.title.contains("→") }) else {
-            return await leave(.staleSnapshot, "Bus \(bus) already has a feeder or a named destination.")
-        }
-        guard via != .output || (before[source].outputAssignment != nil
-              && currentOutputMenuAssignment(in: popup.menu, runtime: ax) == before[source].outputAssignment) else {
-            return await leave(.readbackUnavailable, "The source output cannot be restored.")
-        }
-        extras["reused"] = !receivers.isEmpty
-        extras["receivers"] = receivers.map { ["strip_index": $0, "name": before[$0].name as Any] }
-        if case .refused(let error, let hint, let more) = busCheck(into: bus, from: source, strips: elements, runtime: ax, creatingAux: true) {
-            return await leave(error, hint + ".", more)
-        }
-        guard case .item(let item, let path) = outputMenuChoice(for: .bus(bus), in: popup.menu, runtime: ax),
-              AXHelpers.getAttribute(item, kAXEnabledAttribute as String, runtime: ax) as Bool? == true else {
-            return await leave(.elementNotFound, "The menu does not offer bus \(bus) exactly once.")
-        }
-        // The session and the exact requested fields, source, namespace and menu bind the approval.
-        let evidence = [session.uuidString, execution.key, execution.request, project, String(CFHash(whole.window)),
-                        String(source), String(bus), String(reflecting: elements.map { CFHash($0) }),
-                        String(reflecting: before), String(reflecting: tracks.sorted { $0.key < $1.key }),
-                        String(reflecting: offered)]
-        guard let encoded = try? JSONEncoder().encode(evidence) else {
-            return await leave(.readbackUnavailable, "The approval snapshot could not be encoded.")
-        }
-        let digest = AuxBus.digest(encoded)
-        extras["will_create_aux"] = creating
-        extras["source_name"] = before[source].name
-        extras["source_output_before"] = before[source].outputAssignment?.json
-        extras["via"] = via.rawValue
-        guard let journal = execution.journal, let claim = execution.claim else {
-            extras["confirmed_plan_hash"] = digest
-            extras["outcome"] = "preview"
-            extras["changed"] = false
-            let closed = await popup.close(timing: timing, runtime: ax)
-            extras["menu_closed"] = closed
-            guard closed else {
-                extras.removeValue(forKey: "confirmed_plan_hash")
-                return refuse(.readbackUnavailable, "Close the source menu and preview again.")
+            // Two equal readings: Logic rebuilds the strips when it makes one.
+            var last: [AuxBus.Strip]?
+            let landed = await poll(timing.landing, every: timing.poll) { () -> AuxBus.Landed? in
+                let now = whole.routing(runtime: ax)
+                defer { last = now }
+                guard let now, now == last else { return nil }
+                return AuxBus.landed(before: before, now: now, source: source, via: via, bus: bus, mayCreate: receivers.isEmpty)
             }
-            return .success(HonestContract.encodeStateA(extras: extras))
-        }
-        guard execution.hash == digest, !creating || execution.create, await journal.owns(claim) else {
-            return await leave(.staleSnapshot, "Preview again and approve that exact allocation with confirmed:true and allow_create_aux:true for creation.")
-        }
-        let knobsBefore = sendKnobs(of: strip, runtime: ax).map(\.level)
-        guard (try? SessionPopulationObservation.requireOwnedAcquisition()) != nil,
-              let fresh = whole.strips(runtime: ax), fresh.count == elements.count,
-              zip(fresh, elements).allSatisfy({ CFEqual($0, $1) }),
-              AXLogicProElements.trackNames(runtime: runtime) == tracks,
-              !AXLogicProElements.dialogPresenceReason(runtime: runtime).isBlocked,
-              whole.routing(runtime: ax) == before, auxStopped(runtime), document(of: whole.window, runtime: runtime) == project, !Task.isCancelled else {
-            return await leave(.staleSnapshot, "The Mixer changed while the menu was open.")
-        }
-        extras["write_attempted"] = true
-        extras["menu_path"] = path
-        _ = AXHelpers.performAction(item, kAXPressAction as String, runtime: ax)
-        extras["menu_closed"] = await popup.close(chosen: true, timing: timing, runtime: ax)
-
-        // Two equal readings: Logic rebuilds the strips when it makes one.
-        var last: [AuxBus.Strip]?
-        let landed = await poll(timing.landing, every: timing.poll) { () -> AuxBus.Landed? in
-            let now = whole.routing(runtime: ax)
-            defer { last = now }
-            guard let now, now == last else { return nil }
-            return AuxBus.landed(before: before, now: now, source: source, via: via, bus: bus, mayCreate: receivers.isEmpty)
-        }
-        let currentTracks = AXLogicProElements.trackNames(runtime: runtime)
-        extras["added_tracks"] = currentTracks?.keys.sorted().filter { tracks[$0] == nil }.map {
-            ["index": $0, "name": currentTracks?[$0] as Any]
-        }
-        guard let landed, landed.created != nil || !receivers.isEmpty, let after = last else {
-            extras["observed_receivers"] = last?.indices.filter { last?[$0].inputBus == bus }.map {
-                ["strip_index": $0, "name": last?[$0].name as Any]
+            let currentTracks = AXLogicProElements.trackNames(runtime: runtime)
+            extras["added_tracks"] = currentTracks?.keys.sorted().filter { tracks[$0] == nil }.map {
+                ["index": $0, "name": currentTracks?[$0] as Any]
             }
-            extras["strip_count_before"] = before.count
-            extras["strip_count_after"] = last?.count ?? NSNull()
-            return unsure(.readbackMismatch, "Bus \(bus) was chosen, but the Mixer does not show just that change. Look at it before the next write; nothing was put back.")
-        }
-        extras["changed"] = true
-        extras["source_strip_index"] = landed.source
-        func stripAt(_ index: Int) -> AXUIElement? { whole.strips(runtime: ax).flatMap { $0.count == after.count ? $0[index] : nil } }
-
-        guard let observed = whole.strips(runtime: ax), observed.count == after.count,
-              observed.indices.filter({ $0 != landed.created }).map({ observed[$0] }).elementsEqual(elements, by: { CFEqual($0, $1) }),
-              whole.routing(runtime: ax) == after else {
-            extras["observed_receivers"] = AuxBus.receivers(of: bus, in: after)
-            return unsure(.readbackMismatch, "Strip identities changed. Inspect the observed receivers before cleanup.")
-        }
-        let initial = landed.created.map { observed[$0] }
-        if let initial, elements.contains(where: { CFEqual(initial, $0) }) {
-            return unsure(.readbackMismatch, "The receiver was already present. Creation could not be attributed.")
-        }
-        if via == .send {
-            extras["send_ordinal"] = after[landed.source].occupiedSends.first { $0.destinationDisplay.flatMap(AuxBus.number) == bus }?.ordinal
-        }
-        let initialFace = initial.flatMap { auxFace(of: $0, runtime: runtime) }
-        if let index = landed.created {
-            extras["created_aux"] = ["strip_index": index, "name": after[index].name as Any, "bus": bus,
-                                     "output": after[index].outputAssignment?.json as Any]
-            extras["initial_aux"] = extras["created_aux"]
-            extras["initial_controls"] = initialFace?.controls
-        }
-        func current() -> Bool {
-            (try? SessionPopulationObservation.requireOwnedAcquisition()) != nil && auxStopped(runtime) && document(of: whole.window, runtime: runtime) == project
-                && AXLogicProElements.trackNames(runtime: runtime) == tracks
-                && !AXLogicProElements.dialogPresenceReason(runtime: runtime).isBlocked
-        }
-        guard currentTracks == tracks, current(), await journal.owns(claim),
-              !creating || (initialFace != nil && initialFace?.routing.occupiedSends.isEmpty == true
-                  && initialFace?.routing.unknown.isEmpty == true) else {
-            return unsure(.readbackUnavailable, "Inspect the source, Aux and Arrange tracks. No further configuration or deletion is authorized.")
-        }
-        guard let connection = auxConnectionSlot(via, bus: bus, strip: strip, route: after[landed.source], runtime: ax),
-              let check = await MixerPopup.open(connection, in: [whole.mixer], timing: timing, runtime: ax) else {
-            return unsure(.readbackUnavailable, "The source menu could not be reopened. Inspect the connection.")
-        }
-        let checks = auxConnectionChecks(via, bus: bus, menu: check.menu, runtime: ax)
-        guard await check.close(timing: timing, runtime: ax), let checks, current(), whole.routing(runtime: ax) == after else {
-            return unsure(.readbackMismatch, "The checked source destination did not confirm the connection.")
-        }
-        extras["checked_bus"] = bus
-        var missed: [String] = []
-        if let level, via == .send {
-            if let source = stripAt(landed.source), let knob = newSendKnob(in: source, before: knobsBefore, runtime: ax),
-               case .reached(let reading) = stepSlider(knob, runtime: ax, isCurrent: { current() },
-                                                       distance: { levelDistance(from: $0.text, to: level) }) {
-                extras["send_level_db"] = reading.text.flatMap(Self.level).map(levelText) ?? NSNull()
-            } else { missed.append("level_db") }
-        }
-        if let created = landed.created {
-            guard await journal.owns(claim), current(), let initial, let actual = stripAt(created), CFEqual(initial, actual),
-                  auxFace(of: actual, runtime: runtime) == initialFace else {
-                return unsure(.readbackMismatch, "The new Aux changed before configuration.")
-            }
-            if let wantedName {
-                if let aux = stripAt(created), await renameStrip(aux, at: created, to: wantedName, in: whole, timing: timing, runtime: runtime) {} else { missed.append("name") }
-            }
-            if let token = params["output"], let output = OutputAssignment(token: token) {
-                guard await journal.owns(claim), current(), let aux = stripAt(created), CFEqual(initial, aux),
-                      let live = auxFace(of: aux, runtime: runtime), let initialFace,
-                      live.routing.input == initialFace.routing.input, live.routing.output == initialFace.routing.output,
-                      live.routing.sends == initialFace.routing.sends, live.controls == initialFace.controls else {
-                    return unsure(.readbackMismatch, "The Aux changed before output configuration.")
+            guard let landed, landed.created != nil || !receivers.isEmpty, let after = last else {
+                extras["observed_receivers"] = last?.indices.filter { last?[$0].inputBus == bus }.map {
+                    ["strip_index": $0, "name": last?[$0].name as Any]
                 }
-                if !(await chooseOutput(output, of: aux, at: created, in: whole, timing: timing, runtime: ax,
-                                       isCurrent: { current() && auxFace(of: aux, runtime: runtime) == live })) {
+                extras["strip_count_before"] = before.count
+                extras["strip_count_after"] = last?.count ?? NSNull()
+                return unsure(.readbackMismatch, "Bus \(bus) was chosen, but the Mixer does not show just that change. Look at it before the next write; nothing was put back.")
+            }
+            extras["changed"] = true
+            extras["source_strip_index"] = landed.source
+            func stripAt(_ index: Int) -> AXUIElement? { whole.strips(runtime: ax).flatMap { $0.count == after.count ? $0[index] : nil } }
+
+            guard let observed = whole.strips(runtime: ax), observed.count == after.count,
+                  observed.indices.filter({ $0 != landed.created }).map({ observed[$0] }).elementsEqual(elements, by: { CFEqual($0, $1) }),
+                  whole.routing(runtime: ax) == after else {
+                extras["observed_receivers"] = AuxBus.receivers(of: bus, in: after)
+                return unsure(.readbackMismatch, "Strip identities changed. Inspect the observed receivers before cleanup.")
+            }
+            let initial = landed.created.map { observed[$0] }
+            if let initial, elements.contains(where: { CFEqual(initial, $0) }) {
+                return unsure(.readbackMismatch, "The receiver was already present. Creation could not be attributed.")
+            }
+            if via == .send {
+                extras["send_ordinal"] = after[landed.source].occupiedSends.first { $0.destinationDisplay.flatMap(AuxBus.number) == bus }?.ordinal
+            }
+            let initialFace = initial.flatMap { auxFace(of: $0, runtime: runtime) }
+            if let index = landed.created {
+                extras["created_aux"] = ["strip_index": index, "name": after[index].name as Any, "bus": bus,
+                                         "output": after[index].outputAssignment?.json as Any]
+                extras["initial_aux"] = extras["created_aux"]
+                extras["initial_controls"] = initialFace?.controls
+            }
+            guard currentTracks == tracks, current(), await journal.owns(claim),
+                  !creating || (initialFace != nil && initialFace?.routing.occupiedSends.isEmpty == true
+                      && initialFace?.routing.unknown.isEmpty == true) else {
+                return unsure(.readbackUnavailable, "Inspect the source, Aux and Arrange tracks. No further configuration or deletion is authorized.")
+            }
+            guard let connection = auxConnectionSlot(via, bus: bus, strip: strip, route: after[landed.source], runtime: ax),
+                  let check = await MixerPopup.open(connection, in: [whole.mixer], timing: timing, runtime: ax) else {
+                return unsure(.readbackUnavailable, "The source menu could not be reopened. Inspect the connection.")
+            }
+            let checks = auxConnectionChecks(via, bus: bus, menu: check.menu, runtime: ax)
+            guard await check.close(timing: timing, runtime: ax), let checks, current(), whole.routing(runtime: ax) == after else {
+                return unsure(.readbackMismatch, "The checked source destination did not confirm the connection.")
+            }
+            extras["checked_bus"] = bus
+            var missed: [String] = []
+            var configuredSource: AuxBus.Strip?
+            if let level, via == .send {
+                if await journal.owns(claim), current(), let source = stripAt(landed.source), CFEqual(source, strip),
+                   let knob = newSendKnob(in: source, before: knobsBefore, runtime: ax),
+                   case .reached(let reading) = stepSlider(knob, runtime: ax, isCurrent: { current() },
+                                                           distance: { levelDistance(from: $0.text, to: level) }) {
+                    // At the requested level the knob may now tie an older one. Keep its identity.
+                    guard sendKnobs(of: source, runtime: ax).contains(where: { CFEqual($0.knob, knob) && $0.level == reading.raw }),
+                          levelDistance(from: AXValueExtractors.extractValueDescription(knob, runtime: ax), to: level) == 0 else {
+                        return unsure(.readbackMismatch, "The new send level could not be confirmed.")
+                    }
+                    configuredSource = routing(of: source, runtime: ax)
+                    extras["send_level_db"] = reading.text.flatMap(Self.level).map(levelText) ?? NSNull()
+                } else { missed.append("level_db") }
+            }
+            if let created = landed.created {
+                guard await journal.owns(claim), current(), let initial, let actual = stripAt(created), CFEqual(initial, actual),
+                      auxFace(of: actual, runtime: runtime) == initialFace else {
+                    return unsure(.readbackMismatch, "The new Aux changed before configuration.")
+                }
+                if let wantedName {
+                    if let aux = stripAt(created), await renameStrip(aux, at: created, to: wantedName, in: whole, timing: timing, runtime: runtime) {} else { missed.append("name") }
+                }
+                if let token = params["output"], let output = OutputAssignment(token: token) {
+                    guard await journal.owns(claim), current(), let aux = stripAt(created), CFEqual(initial, aux),
+                          let live = auxFace(of: aux, runtime: runtime), let initialFace,
+                          live.routing.input == initialFace.routing.input, live.routing.output == initialFace.routing.output,
+                          live.routing.sends == initialFace.routing.sends, live.controls == initialFace.controls else {
+                        return unsure(.readbackMismatch, "The Aux changed before output configuration.")
+                    }
+                    if !(await chooseOutput(output, of: aux, at: created, in: whole, timing: timing, runtime: ax,
+                                           isCurrent: { current() && auxFace(of: aux, runtime: runtime) == live })) {
+                        missed.append("output")
+                    }
+                }
+            }
+            guard await journal.owns(claim), current(), let final = whole.routing(runtime: ax), final.indices.contains(landed.source),
+                  final[landed.source] == (configuredSource ?? after[landed.source]),
+                  AuxBus.landed(before: before, now: final, source: source, via: via, bus: bus, mayCreate: creating) == landed else {
+                return unsure(.readbackUnavailable, "The connection stands, but the Mixer did not read whole afterwards. Read it again; it cannot be removed by receipt.")
+            }
+            let face = landed.created.flatMap(stripAt).flatMap { auxFace(of: $0, runtime: runtime) }
+            if let initial, let index = landed.created, let initialFace {
+                guard let actual = stripAt(index), CFEqual(initial, actual), let face,
+                      face.routing == final[index], face.routing.input == initialFace.routing.input, face.routing.sends == initialFace.routing.sends,
+                      face.routing.name == initialFace.routing.name || (wantedName != nil && face.routing.name == wantedName),
+                      face.routing.output == initialFace.routing.output || (params["output"] != nil && face.routing.outputAssignment?.token == params["output"]),
+                      face.controls == initialFace.controls else {
+                    return unsure(.readbackMismatch, "The new Aux changed outside the approved configuration. Inspect it before cleanup.")
+                }
+            }
+            guard landed.created == nil || face != nil else {
+                return unsure(.readbackUnavailable, "The connection stands, but the Mixer did not read whole afterwards. Read it again; it cannot be removed by receipt.")
+            }
+            guard let sourceElement = stripAt(landed.source), CFEqual(sourceElement, strip) else {
+                return unsure(.readbackUnavailable, "Source identity lost. Inspect the connection.")
+            }
+            if let face {
+                if let wantedName, face.routing.name != wantedName, !missed.contains("name") { missed.append("name") }
+                if let token = params["output"], face.routing.outputAssignment?.token != token, !missed.contains("output") {
                     missed.append("output")
                 }
             }
-        }
-        guard current(), let final = whole.routing(runtime: ax), final.indices.contains(landed.source),
-              (level != nil || final[landed.source] == after[landed.source]),
-              AuxBus.landed(before: before, now: final, source: source, via: via, bus: bus, mayCreate: creating) == landed else {
-            return unsure(.readbackUnavailable, "The connection stands, but the Mixer did not read whole afterwards. Read it again; it cannot be removed by receipt.")
-        }
-        let face = landed.created.flatMap(stripAt).flatMap { auxFace(of: $0, runtime: runtime) }
-        if let initial, let index = landed.created, let initialFace {
-            guard let actual = stripAt(index), CFEqual(initial, actual), let face,
-                  face.routing.input == initialFace.routing.input, face.routing.sends == initialFace.routing.sends,
-                  face.routing.name == initialFace.routing.name || (wantedName != nil && face.routing.name == wantedName),
-                  face.routing.output == initialFace.routing.output || (params["output"] != nil && face.routing.outputAssignment?.token == params["output"]),
-                  face.controls == initialFace.controls else {
-                return unsure(.readbackMismatch, "The new Aux changed outside the approved configuration. Inspect it before cleanup.")
+            let receipt = AuxBus.Receipt(id: execution.key, document: project, window: whole.window, tracks: tracks,
+                                         bus: bus, via: via, sourceChecks: checks, sourceElement: sourceElement, source: final[landed.source], original: before[source],
+                                         created: face, aux: initial)
+            guard await journal.attachAux(receipt, to: claim) else {
+                return unsure(.readbackUnavailable, "The session ended or was cancelled. Inspect the connection and Aux.")
             }
+            extras["outcome"] = creating ? "created" : "reused"
+            extras["receipt"] = receipt.id
+            extras["inverse"] = ["tool": "logic_mixer", "command": "remove_aux_bus_verified", "params": ["receipt": receipt.id, "confirmed": true] as [String: Any]]
+            extras["created_aux"] = landed.created.map { index -> Any in
+                ["strip_index": index, "name": final[index].name as Any, "bus": bus, "output": final[index].outputAssignment?.json as Any]
+            } ?? NSNull()
+            guard missed.isEmpty else {
+                extras["not_done"] = missed
+                return unsure(.readbackMismatch, "The connection stands, but this did not take: " + missed.joined(separator: ", ") + ".")
+            }
+            return .success(HonestContract.encodeStateA(extras: extras))
         }
-        guard landed.created == nil || face != nil else {
-            return unsure(.readbackUnavailable, "The connection stands, but the Mixer did not read whole afterwards. Read it again; it cannot be removed by receipt.")
-        }
-        guard let sourceElement = stripAt(landed.source), CFEqual(sourceElement, strip) else {
-            return unsure(.readbackUnavailable, "Source identity lost. Inspect the connection.")
-        }
-        let receipt = AuxBus.Receipt(id: execution.key, document: project, window: whole.window, tracks: tracks,
-                                     bus: bus, via: via, sourceChecks: checks, sourceElement: sourceElement, source: final[landed.source], original: before[source],
-                                     created: face, aux: initial)
-        guard await journal.attachAux(receipt, to: claim) else {
-            return unsure(.readbackUnavailable, "The session ended or was cancelled. Inspect the connection and Aux.")
-        }
-        extras["outcome"] = creating ? "created" : "reused"
-        extras["receipt"] = receipt.id
-        extras["inverse"] = ["tool": "logic_mixer", "command": "remove_aux_bus_verified", "params": ["receipt": receipt.id, "confirmed": true] as [String: Any]]
-        extras["created_aux"] = landed.created.map { index -> Any in
-            ["strip_index": index, "name": final[index].name as Any, "bus": bus, "output": final[index].outputAssignment?.json as Any]
-        } ?? NSNull()
-        guard missed.isEmpty else {
-            extras["not_done"] = missed
-            return unsure(.readbackMismatch, "The connection stands, but this did not take: " + missed.joined(separator: ", ") + ".")
-        }
-        return .success(HonestContract.encodeStateA(extras: extras))
     }
 
     /// The send knobs of a strip in the order it shows them, with their raw levels.

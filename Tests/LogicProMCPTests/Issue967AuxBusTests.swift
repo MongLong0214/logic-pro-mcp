@@ -20,13 +20,23 @@ private final class FakeMixer: @unchecked Sendable {
     var strips: [Strip] { didSet { draw() } }
     var mode = "모두" { didSet { drawView() } }
     var offFilters: Set<String> = [] { didSet { drawView() } }
+    /// Beside an open Browser Logic puts the view and the types into one nameless menu button.
+    var narrow = false { didSet { drawView() } }
+    var hidden = false { didSet { drawView() } }
+    private var wideToolbar: [AXUIElement] = []
+    private var fold: AXUIElement!, pane: AXUIElement!, mixerBox: AXUIElement!, above: [AXUIElement] = []
     var tracks: [String] { didSet { drawTracks() } }
     /// What the press of a menu leaf leaves undone.
     var deaf = false
     var renameWorks = true
+    var moveSendDuringRename = false
     var addTrackOnCreation = false
     var editWhileDeleting = false
     var hideCheck = false
+    var unreadableFilterMark = false
+    var refuseFilter = false
+    var replaceOnUnlink = false
+    var replaceOnCancel = false
     private(set) var pressed: [String] = []
     private(set) var asked = false
     private var actions: [Int: (String) -> Void] = [:]
@@ -64,7 +74,10 @@ private final class FakeMixer: @unchecked Sendable {
         let bar = make(kAXGroupRole as String, "컨트롤 막대"), record = make(kAXCheckBoxRole as String, "녹음")
         put(play, kAXCheckBoxRole as String, "재생")
         for box in [play, record] { b.setAttribute(box, kAXValueAttribute as String, 0) }
-        b.setChildren(bar, [play, record])
+        mixerBox = make(kAXCheckBoxRole as String, "믹서")
+        b.setAttribute(mixerBox, kAXIdentifierAttribute as String, "controlBar/mixerButton")
+        on(mixerBox) { [unowned self] _ in hidden.toggle() }
+        b.setChildren(bar, [play, record, mixerBox])
         for label in ["단일", "트랙", "모두"] {
             let radio = make(kAXRadioButtonRole as String, label)
             modes[label] = radio
@@ -73,18 +86,36 @@ private final class FakeMixer: @unchecked Sendable {
         for label in ["오디오", "악기", "Aux", "버스", "입력", "출력", "마스터/VCA", "MIDI"] {
             let box = make(kAXCheckBoxRole as String, label)
             filters[label] = box
-            actions[b.elementID(box)] = { [unowned self] _ in if offFilters.contains(label) { offFilters.remove(label) } else { offFilters.insert(label) } }
+            actions[b.elementID(box)] = { [unowned self] _ in
+                guard !refuseFilter else { return }
+                offFilters.formSymmetricDifference([label])
+            }
         }
-        let radios = make(kAXRadioGroupRole as String), boxes = make(kAXGroupRole as String), pane = make(kAXGroupRole as String, "믹서")
+        let radios = make(kAXRadioGroupRole as String), widths = make(kAXRadioGroupRole as String), boxes = make(kAXGroupRole as String)
+        pane = make(kAXGroupRole as String, "믹서")
         b.setChildren(radios, ["단일", "트랙", "모두"].map { modes[$0]! })
         b.setChildren(boxes, ["오디오", "악기", "Aux", "버스", "입력", "출력", "마스터/VCA", "MIDI"].map { filters[$0]! })
         put(toolbar, kAXGroupRole as String, "믹서")
-        b.setChildren(toolbar, [editButton, radios, boxes]); b.setChildren(pane, [toolbar, area])
+        let width = [1, 0].map { on -> AXUIElement in   // strip width: no description, as in Logic 13.0
+            let button = make(kAXRadioButtonRole as String)
+            b.setAttribute(button, kAXValueAttribute as String, on)
+            return button
+        }
+        b.setChildren(widths, width)
+        fold = make(kAXMenuButtonRole as String)
+        on(fold) { [unowned self] _ in
+            let types = ["오디오", "악기", "Aux", "버스", "입력", "출력", "마스터/VCA", "MIDI"]
+            openMenu(under: toolbar, (["단일", "트랙", "모두"] + types).map { ($0, []) }, marks: Set(types.filter { !offFilters.contains($0) } + [mode])) { title in
+                if types.contains(title) { self.offFilters.formSymmetricDifference([title]) } else { self.mode = title }
+            }
+        }
+        wideToolbar = [editButton, radios, boxes, widths]
+        b.setChildren(pane, [toolbar, area])
         put(window, kAXWindowRole as String)
         b.setAttribute(window, kAXSubroleAttribute as String, kAXStandardWindowSubrole as String)
         b.setAttribute(window, kAXTitleAttribute as String, "Aux.logicx - 트랙")
         b.setAttribute(window, kAXDocumentAttribute as String, "file:///tmp/Aux.logicx")
-        b.setChildren(window, [bar, rail, pane])
+        above = [bar, rail]
         b.setAttribute(app, kAXMainWindowAttribute as String, window)
         b.setAttribute(app, kAXWindowsAttribute as String, [window])
         drawTracks(); drawView(); draw()
@@ -102,6 +133,9 @@ private final class FakeMixer: @unchecked Sendable {
     private func drawView() {
         for (label, radio) in modes { b.setAttribute(radio, kAXValueAttribute as String, label == mode ? 1 : 0) }
         for (label, box) in filters { b.setAttribute(box, kAXValueAttribute as String, offFilters.contains(label) ? 0 : 1) }
+        b.setChildren(toolbar, narrow ? [editButton, fold] + wideToolbar.suffix(1) : wideToolbar)
+        b.setAttribute(mixerBox, kAXValueAttribute as String, hidden ? 0 : 1)
+        b.setChildren(window, above + (hidden ? [] : [pane]))
     }
 
     private func draw() {
@@ -115,6 +149,7 @@ private final class FakeMixer: @unchecked Sendable {
                 guard action == kAXConfirmAction as String, renameWorks, let text = b.attributeValue(field, kAXValueAttribute as String) as? String else { return }
                 b.setAttribute(app, kAXFocusedUIElementAttribute as String, area)
                 strips[index].name = text
+                if moveSendDuringRename { strips[0].sends[0].level = 1 }
             }
             let fader = make(kAXSliderRole as String, "볼륨 페이더")
             b.setAttribute(fader, kAXValueAttribute as String, strip.volume)
@@ -194,8 +229,10 @@ private final class FakeMixer: @unchecked Sendable {
         if deaf { return }
         let label = title.components(separatedBy: " → ")[0]
         var now = strips
-        if let send, title == "센드 없음" { now[index].sends.remove(at: send) }
-        else if let send { if send < 0 { now[index].sends.append(.init(label: label)) } else { now[index].sends[send].label = label } }
+        if let send, title == "센드 없음" {
+            now[index].sends.remove(at: send)
+            if replaceOnUnlink { now[index].identity = UUID() }
+        } else if let send { if send < 0 { now[index].sends.append(.init(label: label)) } else { now[index].sends[send].label = label } }
         else { now[index].output = label == "Stereo Output" ? "스테레오 출력" : label }
         if label.hasPrefix("버스"), !now.contains(where: { $0.input == label }) {
             let count = now.filter { $0.name.hasPrefix("Aux") }.count
@@ -212,14 +249,14 @@ private final class FakeMixer: @unchecked Sendable {
         strips.remove(at: index)
     }
 
-    private func openMenu(under host: AXUIElement, _ content: [(String, [String])], identifier: String? = nil, mark: String? = nil,
+    private func openMenu(under host: AXUIElement, _ content: [(String, [String])], identifier: String? = nil, mark: String? = nil, marks: Set<String> = [],
                           _ choose: @escaping (String) -> Void) {
         let menu = make(kAXMenuRole as String), old = b.makeAXRuntime().children(host)
         func close() { b.setChildren(host, b.makeAXRuntime().children(host).filter { !CFEqual($0, menu) }) }
         func item(_ title: String) -> AXUIElement {
             let item = make(kAXMenuItemRole as String)
             b.setAttribute(item, kAXTitleAttribute as String, title); b.setAttribute(item, kAXEnabledAttribute as String, true)
-            if title == mark { b.setAttribute(item, "AXMenuItemMarkChar", "✓") }
+            if title == mark || marks.contains(title) { b.setAttribute(item, "AXMenuItemMarkChar", "✓") }
             if let identifier { b.setAttribute(item, kAXIdentifierAttribute as String, identifier) }
             on(item) { [unowned self] _ in pressed.append(title); close(); choose(title) }
             return item
@@ -229,7 +266,11 @@ private final class FakeMixer: @unchecked Sendable {
             if !below.isEmpty { let sub = make(kAXMenuRole as String); b.setChildren(sub, below.map(item)); b.setChildren(entry, [sub]) }
             return entry
         })
-        on(menu) { if $0 == kAXCancelAction as String { close() } }
+        on(menu) { [unowned self] action in
+            guard action == kAXCancelAction as String else { return }
+            close()
+            if replaceOnCancel, CFEqual(host, area) { strips[0].identity = UUID() }
+        }
         b.setChildren(host, old + [menu])
     }
 
@@ -254,7 +295,11 @@ private final class FakeMixer: @unchecked Sendable {
     var openMenus: Int { b.makeAXRuntime().children(area).filter { b.attributeValue($0, kAXRoleAttribute as String) as? String == kAXMenuRole as String }.count }
 
     var runtime: AXLogicProElements.Runtime {
-        b.makeLogicRuntime(appElement: app, setAttributeHandler: { [self] element, attribute, value in
+        b.makeLogicRuntime(appElement: app, attributeValueResultHandler: { [self] element, key in
+            guard unreadableFilterMark, key == "AXMenuItemMarkChar",
+                  b.attributeValue(element, kAXTitleAttribute as String) as? String == "Aux" else { return nil }
+            return .failure(.init(raw: AXError.cannotComplete.rawValue))
+        }, setAttributeHandler: { [self] element, attribute, value in
             if let (strip, send) = levelOf[b.elementID(element)], attribute == kAXValueAttribute as String {
                 let old = strips[strip].sends[send].level, goal = (value as? NSNumber)?.doubleValue ?? 0
                 let new = Double(old) < goal ? old + 1 : (Double(old) > goal ? old - 1 : old)
@@ -407,10 +452,17 @@ struct Issue967AuxBusTests {
     @Test func changedArrangeDuringDeleteLeavesTheAuxAndReplaysTheResidual() async throws {
         let f = FakeMixer(), journal = SagaJournal()
         let made = try await ensure(f, journal)
+        f.hidden = true
+        f.narrow = true
+        f.mode = "트랙"
         f.editWhileDeleting = true
         let result = try await remove(f, journal, made)
         #expect(result["state"] as? String == "B")
         #expect(result["connection_removed"] as? Bool == true)
+        #expect(result["mixer_view_restored"] as? Bool == true)
+        #expect(f.hidden && f.mode == "트랙")
+        let selected = f.b.attributeValue(f.area, kAXSelectedChildrenAttribute as String) as? [AXUIElement]
+        #expect(selected?.isEmpty == true)
         #expect(f.strips.count == 4)
         let pressed = f.pressed
         #expect(try await remove(f, journal, made)["state"] as? String == "B")
@@ -499,12 +551,92 @@ struct Issue967AuxBusTests {
         #expect(f.pressed.count == pressed)
     }
 
-    @Test func theMixersViewIsWidenedAndPutBack() async throws {
+    @Test(arguments: [(false, false), (true, false), (false, true), (true, true)])
+    func theMixersViewIsWidenedAndPutBack(_ narrow: Bool, _ hidden: Bool) async throws {
         let f = FakeMixer(), kept = SagaJournal()
-        f.mode = "트랙"; f.offFilters = ["Aux"]
-        #expect(try await ensure(f, kept)["state"] as? String == "A")
+        f.mode = "트랙"; f.offFilters = ["Aux"]; f.narrow = narrow; f.hidden = hidden
+        let r = try await ensure(f, kept)
+        #expect(r["state"] as? String == "A", "\(r)")
+        #expect(r["mixer_view_restored"] as? Bool == true)
+        #expect(f.hidden == hidden)
         #expect(f.mode == "트랙")
         #expect(f.offFilters == ["Aux"])
+        f.strips[2].volume += 1
+        let refused = try await remove(f, kept, r)
+        #expect(refused["state"] as? String == "C")
+        #expect(refused["mixer_view_restored"] as? Bool == true)
+        #expect(f.hidden == hidden)
+        f.strips[2].volume -= 1
+        let gone = try await remove(f, kept, r)
+        #expect(gone["state"] as? String == "A")
+        #expect(gone["mixer_view_restored"] as? Bool == true)
+        #expect(f.hidden == hidden)
+        #expect(f.mode == "트랙")
+        #expect(f.offFilters == ["Aux"])
+    }
+
+    @Test func levelChangedDuringRenameCannotBecomeAnOwnedReceipt() async throws {
+        let f = FakeMixer()
+        f.moveSendDuringRename = true
+        let result = try await ensure(f, SagaJournal(), ["name": "Hall", "level_db": "-6.0"])
+        #expect(result["state"] as? String == "B")
+        #expect(result["receipt"] == nil)
+        #expect(result["mixer_view_restored"] as? Bool == true)
+    }
+
+    @Test func unreadableFoldedFilterIsNeverToggledAsIfOff() async throws {
+        let f = FakeMixer()
+        f.hidden = true
+        f.narrow = true
+        f.unreadableFilterMark = true
+        let result = try await ensure(f, SagaJournal())
+        #expect(result["state"] as? String == "C")
+        #expect(result["mixer_view_restored"] as? Bool == false)
+        #expect(f.hidden && f.offFilters.isEmpty)
+        #expect(f.pressed.isEmpty)
+    }
+
+    @Test func failedViewSetupRestoresTheModeAndHidesTheMixer() async throws {
+        let f = FakeMixer()
+        f.mode = "트랙"
+        f.offFilters = ["Aux"]
+        f.hidden = true
+        f.refuseFilter = true
+        let result = try await ensure(f, SagaJournal())
+        #expect(result["state"] as? String == "C")
+        #expect(result["mixer_view_restored"] as? Bool == true)
+        #expect(f.hidden && f.mode == "트랙")
+        #expect(f.offFilters == ["Aux"])
+        #expect(f.pressed.isEmpty)
+    }
+
+    @Test func previewCannotSignAReplacementSourceAfterMenuCancel() async throws {
+        let f = FakeMixer()
+        f.narrow = true
+        f.hidden = true
+        f.replaceOnCancel = true
+        let result = try await request(f, SagaJournal(), ["track": .string("0")])
+        #expect(result["state"] as? String == "C")
+        #expect(result["confirmed_plan_hash"] == nil)
+        #expect(result["write_attempted"] as? Bool == false)
+        #expect(result["mixer_view_restored"] as? Bool == true)
+        #expect(f.hidden && f.openMenus == 0)
+    }
+
+    @Test func reuseNeedsACheckmarkAndUnlinkNeedsTheSameSource() async throws {
+        let f = FakeMixer(), journal = SagaJournal()
+        _ = try await ensure(f, journal, ["name": "Hall"])
+        f.hideCheck = true
+        let reused = try await ensure(f, journal, ["name": "Hall"])
+        #expect(reused["state"] as? String == "C")
+        #expect(reused["write_attempted"] as? Bool == false)
+        f.hideCheck = false
+        let other = try await ensure(f, journal, ["track": "1", "name": "Hall"])
+        f.replaceOnUnlink = true
+        let result = try await remove(f, journal, other)
+        #expect(result["state"] as? String == "B")
+        #expect(result["mixer_view_restored"] as? Bool == true)
+        #expect(f.strips.count == 4)
     }
 
     @Test func noFreeBusIsNamedWhileAStripDoesNotSayWhereItGoes() async throws {
@@ -588,6 +720,13 @@ struct Issue291SideChainTests {
         #expect(!repeatedChanged)
         #expect(try await run(f, ["source": "none"])["state"] as? String == "A")
         #expect(f.sideChain == "내부")
+    }
+
+    @Test func aHiddenMixerIsShownForItAndHiddenAgain() async throws {
+        let f = FakeMixer()
+        f.hidden = true
+        #expect(try await run(f, ["source": "bus:7"])["state"] as? String == "A")
+        #expect(f.hidden)
     }
 
     @Test func aSourceLogicDoesNotOfferIsRefusedWithTheOnesItDoes() async throws {

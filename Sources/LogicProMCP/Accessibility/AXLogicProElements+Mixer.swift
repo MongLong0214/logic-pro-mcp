@@ -1031,6 +1031,19 @@ extension AXLogicProElements {
             guard case .success(let value) = read else { return nil }
             return value
         }
+        /// The description of a toolbar control: "" when it has none, nil when it did not read. Logic 13.0 puts a
+        /// second pair of radio buttons there, for the width of the strips, that have no description. A control
+        /// without one is none of those looked for; a wanted one that lost its own is then missing from its set.
+        func ownDescription(_ control: AXUIElement) throws -> String? {
+            try check()
+            let read: Result<String?, AXHelpers.AXStatusError> = AXHelpers.getAttributeResult(
+                control, kAXDescriptionAttribute as String, runtime: runtime
+            )
+            switch read {
+            case .success(let value): return value ?? ""
+            case .failure(let error): return error.isDefinitiveAbsence ? "" : nil
+            }
+        }
         func children(_ element: AXUIElement) throws -> [AXUIElement]? {
             try check()
             guard case .success(let values) = AXHelpers.childrenResult(element, runtime: runtime),
@@ -1099,7 +1112,7 @@ extension AXLogicProElements {
             // Only exact mode descriptions belong to this set; width selection is not mode.
             if role == (kAXRadioButtonRole as String) {
                 elements.append(group)
-                guard let description = try text(group, kAXDescriptionAttribute) else {
+                guard let description = try ownDescription(group) else {
                     return .init(presentation: result, elements: elements)
                 }
                 let keys = modeLabels.filter { $0.1.containsNormalized(description) }
@@ -1121,7 +1134,7 @@ extension AXLogicProElements {
                 }
                 let expectedRole = isModeGroup ? kAXRadioButtonRole : kAXCheckBoxRole
                 guard controlRole == (expectedRole as String) else { continue }
-                guard let description = try text(control, kAXDescriptionAttribute) else {
+                guard let description = try ownDescription(control) else {
                     return .init(presentation: result, elements: elements)
                 }
                 let labels = isModeGroup ? modeLabels : filterLabels
