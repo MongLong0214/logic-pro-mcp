@@ -1351,6 +1351,37 @@ enum AXLocalePolicy {
         derivedFrom: "logic-canon://strings/Contents%2FFrameworks%2FLogic.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/en/StrToolbItemName%7C%7C%7CCreate%20Marker#value"
     )
 
+    /// Navigate > Rename Marker, which opens a text field on the marker under the playhead.
+    static let renameMarkerMenuItem = LabelSet(
+        canonical: "Rename Marker",
+        variants: ["마커 이름 변경", "マーカーの名前を変更", "Marker umbenennen", "Renombrar marcador",
+                   "Renommer le marqueur", "Rinomina marcatore", "Renomear Marcador", "给标记重新命名", "重新命名標記"],
+        rationale: "Navigate menu entry that opens the name field; pressed on Logic 13.0 in Korean on 2026-12-23. "
+            + "Checked offline by Scripts/check-labelsets-are-derived.py.",
+        derivedFrom: "logic-canon://strings/Contents%2FFrameworks%2FLogic.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/en/Rename%20Marker#value"
+    )
+
+    /// The mark of the playhead in a time ruler.
+    static let playheadThumb = LabelSet(
+        canonical: "Playhead thumb",
+        variants: ["재생헤드 썸네일", "再生ヘッドのつまみ", "Symbol der Abspielposition", "Cuadro de cursor de reproducción",
+                   "Barre de défilement de la tête de lecture", "Testina di riproduzione",
+                   "Miniatura do cursor de reprodução", "播放头缩略图", "播放磁頭指標"],
+        rationale: "AXDescription of the AXValueIndicator in the Tracks ruler; read on Logic 13.0 in Korean on "
+            + "2026-12-23. Checked offline by Scripts/check-labelsets-are-derived.py.",
+        derivedFrom: "logic-canon://strings/Contents%2FFrameworks%2FLogic.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/en/Playhead%20thumb#value"
+    )
+
+    /// Create MIDI Region in the shortcut menu of a software instrument track's lane.
+    static let createMIDIRegionMenuItem = LabelSet(
+        canonical: "Create MIDI Region",
+        variants: ["MIDI 리전 생성", "MIDI リージョンを作成", "MIDI-Region erzeugen", "Crear pasaje MIDI",
+                   "Créer une région MIDI", "Crea regione MIDI", "Criar Região de MIDI", "创建 MIDI 片段", "製作 MIDI 區段"],
+        rationale: "Leaf of the lane's shortcut menu that makes an empty MIDI region (#1588). Checked offline by "
+            + "Scripts/check-labelsets-are-derived.py.",
+        derivedFrom: "logic-canon://strings/Contents%2FFrameworks%2FLogic.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/en/Create%20MIDI%20Region#value"
+    )
+
     /// The Marker List toolbar's own Edit menu button, not the application menu bar.
     /// The marker-list Edit TOGGLE, whose AXDescription is the whole phrase rather than the verb.
     ///
@@ -4264,6 +4295,9 @@ enum AXLocalePolicy {
         openMarkerListMenuItem,
         openMarkerTextMenuItem,
         createMarkerMenuItem,
+        renameMarkerMenuItem,
+        playheadThumb,
+        createMIDIRegionMenuItem,
         newSoftwareInstrumentTrackMenuItem,
         newAudioTrackMenuItem,
         newSessionPlayerTrackMenuItem,

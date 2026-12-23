@@ -13,6 +13,12 @@ struct Issue965OwnedMixerNavigationTests {
         let rail: AXUIElement
         let menuBar: AXUIElement
         let view: AXUIElement
+        /// The menu itself. AXCancel goes here; on the title it answers 0 and leaves Logic in the menu (LB-155).
+        lazy var viewMenu: AXUIElement = {
+            let menu = builder.element(965_990)
+            builder.setRole(menu, kAXMenuRole as String)
+            return menu
+        }()
         let toggle: AXUIElement
         let mixer: AXUIElement
         let strip: AXUIElement
@@ -62,7 +68,7 @@ struct Issue965OwnedMixerNavigationTests {
             builder.setAttribute(toggle, kAXEnabledAttribute as String, true)
             builder.setActionNames(toggle, [kAXPressAction as String])
             builder.setChildren(menuBar, [view])
-            builder.setChildren(view, [toggle])
+            builder.setChildren(view, [viewMenu]); builder.setChildren(viewMenu, [toggle])
             builder.setRole(mixer, kAXGroupRole as String)
             builder.setAttribute(mixer, kAXIdentifierAttribute as String, "Mixer")
             builder.setRole(strip, kAXLayoutItemRole as String)
@@ -91,7 +97,8 @@ struct Issue965OwnedMixerNavigationTests {
                 },
                 setAttributeHandler: { _, _, _ in Issue.record("inspection must not set AX attributes"); return false },
                 performActionHandler: { [self] element, action in
-                    if CFEqual(element, view) {
+                    if CFEqual(element, view) && action == kAXPressAction as String
+                        || CFEqual(element, viewMenu) && action == kAXCancelAction as String {
                         pressed.append(action == kAXCancelAction as String ? "cancel_view" : "open_view")
                         if action == kAXPressAction as String {
                             builder.setAttribute(view, kAXSelectedAttribute as String, true)
@@ -668,7 +675,7 @@ struct Issue965OwnedMixerNavigationTests {
         let competing = fixture.builder.element(965_960)
         fixture.builder.setRole(competing, atMenuBar ? kAXMenuBarItemRole as String : kAXMenuItemRole as String)
         fixture.unreadLabelElement = competing
-        fixture.builder.setChildren(atMenuBar ? fixture.menuBar : fixture.view,
+        fixture.builder.setChildren(atMenuBar ? fixture.menuBar : fixture.viewMenu,
                                     [atMenuBar ? fixture.view : fixture.toggle, competing])
         let body = try await inspect(fixture, navigation: true)
         #expect(fixture.pressed == (atMenuBar ? [] : ["open_view", "cancel_view"]))

@@ -654,7 +654,8 @@ extension AccessibilityChannel {
             if let obstacle = markerNamingObstacle(runtime: runtime) {
                 return refusal(.readbackUnavailable, obstacle.stage, obstacle.hint)
             }
-            if let other = markerIndistinguishable(from: nil, in: before) {
+            if markerIndistinguishable(from: nil, in: before) != nil,
+               let other = markerTooCloseToANewOne(in: before, runtime: runtime) {
                 return refusal(.ambiguousTargetName, "target_not_unique", notDistinguishable(other), [
                     "indistinguishable_marker_index": other.id, "indistinguishable_marker_name": other.name,
                 ])
@@ -750,8 +751,8 @@ extension AccessibilityChannel {
     }
 
     private static func notDistinguishable(_ other: MarkerState) -> String {
-        "The marker cannot be told from marker \(other.id), '\(other.name)': Logic's marker text window does not say "
-            + "which marker it shows, and both can hold the same text."
+        "The marker's text cannot be told from that of marker \(other.id), '\(other.name)': Logic's marker text window "
+            + "does not say which marker it shows, and both can hold the same text."
     }
 
     static func defaultRenameMarker(
@@ -849,17 +850,6 @@ extension AccessibilityChannel {
                 ]) { _, new in new }
             ))
         }
-        if let other = markerIndistinguishable(from: index, in: before) {
-            return .error(HonestContract.encodeStateC(
-                error: .ambiguousTargetName,
-                hint: notDistinguishable(other) + " Nothing was written.",
-                extras: extras.merging([
-                    "target_position": target.position, "write_attempted": false,
-                    "name_write_failure_stage": "target_not_unique",
-                    "indistinguishable_marker_index": other.id, "indistinguishable_marker_name": other.name,
-                ]) { _, new in new }
-            ))
-        }
         if let obstacle = markerNamingObstacle(runtime: runtime) {
             return .error(HonestContract.encodeStateC(
                 error: .readbackUnavailable, hint: obstacle.hint + " Nothing was written.",
@@ -869,10 +859,29 @@ extension AccessibilityChannel {
                 ]) { _, new in new }
             ))
         }
-        let written = writeMarkerName(name, toMarker: index, of: before, runtime: runtime)
+        let other = markerIndistinguishable(from: index, in: before)
+        let written = other == nil
+            ? writeMarkerName(name, toMarker: index, of: before, runtime: runtime)
+            : writeMarkerNameInField(name, toMarker: index, of: before, runtime: runtime)
         let failedStage = written.failedStage
         extras.merge(written.extras) { _, new in new }
-        if let stage = failedStage, stage != markerNameOutcomeUnknown {
+        let mayHaveChanged = [markerNameOutcomeUnknown, markerFieldElsewhere, markerFieldStillOpen]
+        if let other, let stage = failedStage, ["marker_has_notes", "notes_unread", "neighbour_too_close"].contains(stage) {
+            let reason = switch stage {
+            case "marker_has_notes": "it has notes, which Logic's Rename Marker field would delete"
+            case "notes_unread": "whether it has notes could not be read, and Logic's Rename Marker field would delete them"
+            default: "another marker is less than a bar away, so Logic's Rename Marker field cannot be told from that one's"
+            }
+            return .error(HonestContract.encodeStateC(
+                error: .ambiguousTargetName,
+                hint: notDistinguishable(other) + " The name was not written either way, because " + reason + ".",
+                extras: extras.merging([
+                    "target_position": target.position, "write_attempted": false, "name_write_failure_stage": stage,
+                    "indistinguishable_marker_index": other.id, "indistinguishable_marker_name": other.name,
+                ]) { _, new in new }
+            ))
+        }
+        if let stage = failedStage, !mayHaveChanged.contains(stage) {
             let unproved = stage == "target_unproved"
             extras["name_write_failure_stage"] = stage
             extras["target_position"] = target.position
@@ -880,8 +889,8 @@ extension AccessibilityChannel {
             return .error(HonestContract.encodeStateC(
                 error: unproved ? .readbackUnavailable : .axWriteFailed,
                 hint: unproved
-                    ? "Logic opens the marker text window on the marker under the playhead, and the playhead is "
-                        + "not at rest inside this one. Nothing was written."
+                    ? "Logic opens the text or name of the marker under the playhead, and the playhead is not at "
+                        + "rest there. Nothing was written."
                     : "The marker name could not be written (\(stage)). Nothing was written.",
                 extras: extras
             ))
@@ -890,8 +899,8 @@ extension AccessibilityChannel {
         if let failedStage {
             extras["name_write_failure_stage"] = failedStage
             extras["safe_to_retry"] = false
-            extras["hint"] = "Logic answered the write with an error and its text could not be read afterwards, so the "
-                + "name may have been written. Read logic://markers before renaming again."
+            extras["hint"] = "Whether the name was written (\(failedStage)) is not known. Read logic://markers before "
+                + "renaming again."
         }
         usleep(200_000)
 
@@ -959,7 +968,7 @@ extension AccessibilityChannel {
         }
     }
 
-    private static func focusArrangeWindow(runtime: AXLogicProElements.Runtime) -> Bool {
+    static func focusArrangeWindow(runtime: AXLogicProElements.Runtime) -> Bool {
         guard let app = AXLogicProElements.appRoot(runtime: runtime) else {
             return false
         }

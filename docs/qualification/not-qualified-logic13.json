@@ -33,6 +33,11 @@
       "detail": "only the unknown-parameter zero-write probe ran; strict-param validation rejects it before the handler is looked up, so the handler never ran; needs a selected fixture region and a later paste as the only observable of the clipboard (recipe, DESIGN 6a)"
     },
     {
+      "operation": "edit.create_region",
+      "reason": "unknown_param_probe_only",
+      "detail": "only the unknown-parameter zero-write probe ran; strict-param validation rejects it before the handler is looked up, so the handler never ran; needs a recipe that creates a region on a software instrument track and removes it, with independent readback (#1588)"
+    },
+    {
       "operation": "edit.cut",
       "reason": "unknown_param_probe_only",
       "detail": "only the unknown-parameter zero-write probe ran; strict-param validation rejects it before the handler is looked up, so the handler never ran; needs a selected fixture region and a region census before/after (recipe, DESIGN 6a)"

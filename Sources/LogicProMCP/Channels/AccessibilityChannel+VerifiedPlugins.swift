@@ -615,6 +615,12 @@ extension AccessibilityChannel {
         )
         var itemFound = menuAttempt.itemFound
         var menuClicked = menuAttempt.clicked
+        // With the menu still open a key would go to it, and another press on its title starts a second session.
+        func leftOpen(keySent: Bool) -> (mixer: AXUIElement?, result: MixerRevealResult) {
+            (nil, .init(attempted: true, alreadyVisible: false, strategies: strategies + ["view_menu_left_open"],
+                menuItemFound: itemFound, menuClicked: false, keySent: keySent, mixerVisible: false))
+        }
+        if menuAttempt.menuLeftOpen { return leftOpen(keySent: false) }
         if menuAttempt.clicked {
             strategies.append("ax_menu_view_show_mixer")
             let polled = await pollMixerAreaVisible(runtime: runtime, timeoutMs: mixerRevealPollTimeoutMs,
@@ -701,6 +707,7 @@ extension AccessibilityChannel {
             permittingActuation: windowCurrent
         )
         itemFound = itemFound || menuRetry.itemFound
+        if menuRetry.menuLeftOpen { return leftOpen(keySent: keySent) }
         if menuRetry.clicked {
             menuClicked = true
             if !strategies.contains("ax_menu_view_show_mixer_retry") {
@@ -958,8 +965,7 @@ extension AccessibilityChannel {
         ) async -> Bool {
             guard menuOpen else { return true }
             guard await stillOwned(stoppingWhen: stop), ownedMenuFocus(), let bar else { return false }
-            if AXHelpers.getAttribute(bar, kAXSelectedAttribute as String, runtime: runtime.ax) as Bool? == false,
-               sameFocus() {
+            if AccessibilityChannel.menuIsGone(of: bar, runtime: runtime), sameFocus() {
                 menuOpen = false
                 return true
             }
@@ -969,10 +975,8 @@ extension AccessibilityChannel {
                   await permittingActuation?() ?? true,
                   !stop(), (try? SessionPopulationObservation.requireOwnedAcquisition()) != nil else { return false }
             cancelIssued = true
-            guard AXHelpers.performAction(bar, kAXCancelAction as String, runtime: runtime.ax) else { return false }
-            guard await stillOwned(stoppingWhen: stop), sameFocus(),
-                  AXHelpers.getAttribute(bar, kAXSelectedAttribute as String, runtime: runtime.ax) as Bool? == false
-            else { return false }
+            guard await AccessibilityChannel.closeMenu(of: bar, runtime: runtime) else { return false }
+            guard await stillOwned(stoppingWhen: stop), sameFocus() else { return false }
             menuOpen = false
             return true
         }
@@ -7433,23 +7437,23 @@ extension AccessibilityChannel {
         focusBetweenAttempts: Bool,
         actuators: MenuClickActuators = .production,
         permittingActuation: () -> Bool = { true }
-    ) async -> (itemFound: Bool, clicked: Bool, enabledRetries: Int) {
+    ) async -> (itemFound: Bool, clicked: Bool, enabledRetries: Int, menuLeftOpen: Bool) {
         var itemFound = false
         for attempt in 0..<maxEnabledRetries {
-            guard permittingActuation() else { return (itemFound,false,attempt) }
+            guard permittingActuation() else { return (itemFound,false,attempt,false) }
             _ = actuators.activateLogic()
-            guard permittingActuation() else { return (itemFound,false,attempt) }
+            guard permittingActuation() else { return (itemFound,false,attempt,false) }
             for candidate in candidates {
                 guard let barItem = menuBarItem(matching: candidate.bar, runtime: runtime) else {
                     continue
                 }
 
-                guard permittingActuation() else { return (itemFound,false,attempt) }
+                guard permittingActuation() else { return (itemFound,false,attempt,false) }
                 if !openMenuBarItem(barItem, runtime: runtime.ax) {
                     continue
                 }
                 try? await Task.sleep(for: .milliseconds(120))
-                guard permittingActuation() else { return (itemFound,false,attempt) }
+                guard permittingActuation() else { return (itemFound,false,attempt,false) }
 
                 guard let item = menuItem(
                     matching: candidate.item,
@@ -7457,16 +7461,16 @@ extension AccessibilityChannel {
                     under: barItem,
                     runtime: runtime.ax
                 ) else {
-                    guard permittingActuation() else { return (itemFound,false,attempt) }
-                    _ = AXHelpers.performAction(barItem, kAXCancelAction as String, runtime: runtime.ax)
+                    guard permittingActuation() else { return (itemFound,false,attempt,false) }
+                    guard await closeMenu(of: barItem, runtime: runtime) else { return (itemFound, false, attempt, true) }
                     continue
                 }
                 itemFound = true
 
                 if let enabled: Bool = AXHelpers.getAttribute(item, kAXEnabledAttribute, runtime: runtime.ax),
                    enabled == false {
-                    guard permittingActuation() else { return (itemFound,false,attempt) }
-                    _ = AXHelpers.performAction(barItem, kAXCancelAction as String, runtime: runtime.ax)
+                    guard permittingActuation() else { return (itemFound,false,attempt,false) }
+                    guard await closeMenu(of: barItem, runtime: runtime) else { return (itemFound, false, attempt, true) }
                     continue
                 }
 
@@ -7477,21 +7481,21 @@ extension AccessibilityChannel {
                 // runs, the mixer-reveal consumer falls back to the non-coordinate
                 // cgevent key-7 channel, and the hide-plugin-windows consumer is
                 // explicitly best-effort — so no feature is degraded.
-                guard permittingActuation() else { return (itemFound,false,attempt) }
+                guard permittingActuation() else { return (itemFound,false,attempt,false) }
                 if AXHelpers.performAction(item, kAXPressAction as String, runtime: runtime.ax) {
-                    return (true, true, attempt)
+                    return (true, true, attempt, false)
                 }
-                guard permittingActuation() else { return (itemFound,false,attempt) }
-                _ = AXHelpers.performAction(barItem, kAXCancelAction as String, runtime: runtime.ax)
+                guard permittingActuation() else { return (itemFound,false,attempt,false) }
+                guard await closeMenu(of: barItem, runtime: runtime) else { return (itemFound, false, attempt, true) }
             }
 
             if focusBetweenAttempts {
-                guard permittingActuation() else { return (itemFound,false,attempt) }
+                guard permittingActuation() else { return (itemFound,false,attempt,false) }
                 _ = actuators.raiseMixerWindow()
             }
             try? await Task.sleep(for: .milliseconds(250))
         }
-        return (itemFound, false, maxEnabledRetries)
+        return (itemFound, false, maxEnabledRetries, false)
     }
 
     private static func menuBarItem(

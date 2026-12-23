@@ -942,7 +942,7 @@ extension AccessibilityChannel {
             entry = insertEntry()
         }
         guard let entry else {
-            if isOpen() { _ = AXHelpers.performAction(edit, kAXCancelAction as String, runtime: ax) }
+            if isOpen(), await !closeMenu(of: edit, runtime: runtime) { return .refused("edit_menu_left_open") }
             return .refused("undo_entry_is_not_a_plugin_insert")
         }
         _ = AXHelpers.performAction(entry, kAXPressAction, runtime: ax)

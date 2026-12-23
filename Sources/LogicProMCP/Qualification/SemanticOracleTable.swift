@@ -359,6 +359,9 @@ enum SemanticOracleTable {
             "semantic oracle pending — a bounded native write-and-readback on fixture copies exists "
             + "(#1588), but no audited qualification write-and-restore recipe or independent "
             + "readback oracle exists",
+        .editCreateRegion:
+            "semantic oracle pending — the new region is read back from the Tracks area (#1588), but no audited "
+            + "qualification create-and-remove recipe or independent readback oracle exists",
         .editRenameRegion:
             "semantic oracle pending — a bounded native rename-and-restore round trip exists "
             + "(#1588), but no audited qualification write-and-restore recipe or independent "

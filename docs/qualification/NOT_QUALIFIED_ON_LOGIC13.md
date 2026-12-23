@@ -7,7 +7,7 @@ An operation is listed here when the live gate does not EXERCISE it: the real ha
 an independent readback was compared, and (for a write) the restore was read back.
 Nothing listed here is reported as qualified.
 
-Listed operations: 132
+Listed operations: 133
 
 ## By reason
 
@@ -22,7 +22,7 @@ Listed operations: 132
 | `recipe_refused` | 9 |
 | `restore_not_verified` | 1 |
 | `semantic_validator_unavailable` | 10 |
-| `unknown_param_probe_only` | 79 |
+| `unknown_param_probe_only` | 80 |
 | `unsupported_by_contract` | 1 |
 
 ## Operations
@@ -83,6 +83,7 @@ Listed operations: 132
 | `system.dialog_state` | `semantic_validator_unavailable` | the oracle declares an independent-readback deferral (best status is protocolSmoke): the dialog is read once from AX and no logic:// resource publishes the open dialog independently (#1696) |
 | `edit.bounce_in_place` | `unknown_param_probe_only` | only the unknown-parameter zero-write probe ran; strict-param validation rejects it before the handler is looked up, so the handler never ran; needs a fixture region + recipe; writes an audio file and opens a Bounce-in-Place dialog (modal) |
 | `edit.copy` | `unknown_param_probe_only` | only the unknown-parameter zero-write probe ran; strict-param validation rejects it before the handler is looked up, so the handler never ran; needs a selected fixture region and a later paste as the only observable of the clipboard (recipe, DESIGN 6a) |
+| `edit.create_region` | `unknown_param_probe_only` | only the unknown-parameter zero-write probe ran; strict-param validation rejects it before the handler is looked up, so the handler never ran; needs a recipe that creates a region on a software instrument track and removes it, with independent readback (#1588) |
 | `edit.cut` | `unknown_param_probe_only` | only the unknown-parameter zero-write probe ran; strict-param validation rejects it before the handler is looked up, so the handler never ran; needs a selected fixture region and a region census before/after (recipe, DESIGN 6a) |
 | `edit.delete` | `unknown_param_probe_only` | only the unknown-parameter zero-write probe ran; strict-param validation rejects it before the handler is looked up, so the handler never ran; needs a selected fixture region; with focus on a track header it deletes the TRACK (recipe, DESIGN 6a) |
 | `edit.duplicate` | `unknown_param_probe_only` | only the unknown-parameter zero-write probe ran; strict-param validation rejects it before the handler is looked up, so the handler never ran; needs a fixture with selected regions and a recipe that reads the copies back independently; the AX route (Edit > Repeat > Once) needs no key binding (#1692) |

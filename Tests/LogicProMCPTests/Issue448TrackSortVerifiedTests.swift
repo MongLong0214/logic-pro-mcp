@@ -174,6 +174,7 @@ private struct TrackSortAXFixture: @unchecked Sendable {
         let sortByName = builder.element(448_008)
         let sortByCreation = builder.element(448_009)
         let view = builder.element(448_010), mixerToggle = builder.element(448_011), mixer = builder.element(448_012)
+        let viewMenu = builder.element(448_990)
 
         builder.setAttribute(app, kAXMainWindowAttribute as String, arrange)
         builder.setAttribute(app, kAXFocusedWindowAttribute as String, arrange)
@@ -280,7 +281,8 @@ private struct TrackSortAXFixture: @unchecked Sendable {
             builder.setAttribute(mixerToggle, kAXTitleAttribute as String, "믹서 보기")
             builder.setAttribute(mixerToggle, kAXEnabledAttribute as String, true)
             builder.setActionNames(mixerToggle, [kAXPressAction as String])
-            builder.setChildren(view, [mixerToggle])
+            builder.setRole(viewMenu, kAXMenuRole as String)
+            builder.setChildren(view, [viewMenu]); builder.setChildren(viewMenu, [mixerToggle])
             builder.setChildren(menuBar, [file, edit, track, view])
             builder.setRole(mixer, kAXGroupRole as String)
             builder.setAttribute(mixer, kAXIdentifierAttribute as String, "Mixer")
@@ -495,7 +497,8 @@ private struct TrackSortAXFixture: @unchecked Sendable {
                 return true
             },
             performActionHandler: { element, action in
-                if includingMixerView, CFEqual(element, view) {
+                if includingMixerView, CFEqual(element, view) && action == kAXPressAction as String
+                    || CFEqual(element, viewMenu) && action == kAXCancelAction as String {
                     if action == kAXPressAction as String {
                         probe.viewEvents.append("open_view")
                         builder.setAttribute(view, kAXSelectedAttribute as String, true)

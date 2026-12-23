@@ -13,6 +13,12 @@ struct Issue969MixerVisibilitySetterTests {
         let rail: AXUIElement
         let menuBar: AXUIElement
         let view: AXUIElement
+        /// The menu itself. AXCancel goes here; on the title it answers 0 and leaves Logic in the menu (LB-155).
+        lazy var viewMenu: AXUIElement = {
+            let menu = builder.element(969_990)
+            builder.setRole(menu, kAXMenuRole as String)
+            return menu
+        }()
         let toggle: AXUIElement
         let mixer: AXUIElement
         var showing: Bool
@@ -84,7 +90,7 @@ struct Issue969MixerVisibilitySetterTests {
             builder.setAttribute(toggle, kAXEnabledAttribute as String, true)
             builder.setActionNames(toggle, [kAXPressAction as String])
             builder.setChildren(menuBar, [view])
-            builder.setChildren(view, [toggle])
+            builder.setChildren(view, [viewMenu]); builder.setChildren(viewMenu, [toggle])
             builder.setRole(mixer, kAXGroupRole as String)
             builder.setAttribute(mixer, kAXIdentifierAttribute as String, "Mixer")
             builder.setChildren(mixer, [])
@@ -166,7 +172,8 @@ struct Issue969MixerVisibilitySetterTests {
                     }
                     events.append("unexpected_setter"); Issue.record("visibility must not set an AX attribute"); return false
                 }, performActionHandler: { [self] element, action in
-                    if CFEqual(element, view) {
+                    if CFEqual(element, view) && action == kAXPressAction as String
+                        || CFEqual(element, viewMenu) && action == kAXCancelAction as String {
                         if action == kAXPressAction as String {
                             events.append("open_view")
                             builder.setAttribute(view, kAXSelectedAttribute as String, true)

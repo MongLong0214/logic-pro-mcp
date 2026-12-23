@@ -205,6 +205,7 @@ struct OperationCatalogTests {
         ],
         .editQuantize: ["grid", "value"],
         .editRenameRegion: ["current_name", "name", "start_bar", "track"],
+        .editCreateRegion: ["name", "start_bar", "track", "track_name"],
         .editWriteChord: ["bar", "bass", "extensions", "quality", "replace_existing", "root"],
         .editDuplicate: ["scope"],
         .projectOpen: ["confirmed", "path"],
@@ -314,6 +315,9 @@ struct OperationCatalogTests {
             params["start_bar"] = .int(1)
             params["current_name"] = .string("Selector Probe Region")
             params["name"] = .string("Selector Probe")
+        case .editCreateRegion:
+            params["start_bar"] = .int(1)
+            params["track_name"] = .string("Track \(value)")
         case .navigateRenameMarker, .tracksRename:
             params["name"] = .string("Selector Probe")
         case .tracksMute, .tracksSolo, .tracksArm:

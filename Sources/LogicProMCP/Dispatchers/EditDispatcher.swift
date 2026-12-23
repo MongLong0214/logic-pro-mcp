@@ -43,7 +43,7 @@ struct EditDispatcher: OperationTraceDispatching {
             Editing actions in Logic Pro. \
             Commands: undo, redo, cut, copy, paste, delete, select_all, \
             split, join, quantize, bounce_in_place, normalize, duplicate, toggle_step_input, \
-            move_to_playhead, rename_region, write_chord, read_chords. \
+            move_to_playhead, rename_region, create_region, write_chord, read_chords. \
             Params by command: \
             quantize -> { value: String } ("1/4", "1/8", "1/16", etc.); \
             duplicate -> { scope?: "selection" | "all_regions" } defaults to the selection. \
@@ -59,6 +59,9 @@ struct EditDispatcher: OperationTraceDispatching {
             and is currently named current_name; refused before any write when no region or more \
             than one occupies that slot or its name differs; State A only when a fresh read of the \
             region shows the new name; \
+            create_region -> { track: Int (≥0), track_name: String (its current name), start_bar: Int (≥1), name?: String } makes one empty MIDI region there with Create MIDI Region \
+            in the shortcut menu of a software instrument track; Logic makes it one bar long and calls it after the track unless name is given. \
+            Needs stopped transport; refused when that bar already has a region; \
             write_chord -> { bar: Int (≥1), root: String (C, C#, Db … B), quality: major|minor|sus2|sus4|5|augmented|diminished, \
             extensions?: [String] (6, 7, maj7, 9, 11, 13, b5, #5, b9, #9, #11, b13), bass?: String, \
             replace_existing?: Bool (default false) } moves the playhead to the bar, shows the Chord Track if hidden \
@@ -155,8 +158,7 @@ struct EditDispatcher: OperationTraceDispatching {
             guard case .string(let expected)? = params["current_name"], !expected.isEmpty else {
                 return toolInvalidParamsResult("rename_region requires the region's current name as 'current_name'")
             }
-            guard case .string(let name)? = params["name"], !name.isEmpty, name.count <= 255,
-                  !name.unicodeScalars.contains(where: { CharacterSet.controlCharacters.contains($0) }) else {
+            guard case .string(let name)? = params["name"], isRegionName(name) else {
                 return toolInvalidParamsResult(
                     "rename_region 'name' must be 1-255 characters with no control characters")
             }
@@ -166,6 +168,29 @@ struct EditDispatcher: OperationTraceDispatching {
                     "track": String(track), "start_bar": String(startBar),
                     "current_name": expected, "name": name,
                 ])
+            }
+            return await finalizeTrace(toolTextResultTreatingUnverifiedAsError(result), traceID: traceID)
+
+        case "create_region":
+            guard case .int(let track)? = params["track"], track >= 0 else {
+                return toolInvalidParamsResult("create_region requires explicit 'track' (Int ≥ 0)")
+            }
+            guard case .string(let trackName)? = params["track_name"], !trackName.isEmpty else {
+                return toolInvalidParamsResult("create_region requires the track's current name as 'track_name'")
+            }
+            guard case .int(let startBar)? = params["start_bar"], (1...TransportDispatcher.maxGotoBar).contains(startBar) else {
+                return toolInvalidParamsResult("create_region requires 'start_bar' (Int in 1..\(TransportDispatcher.maxGotoBar))")
+            }
+            var request = ["track": String(track), "track_name": trackName, "start_bar": String(startBar)]
+            if let supplied = params["name"] {
+                guard case .string(let name) = supplied, isRegionName(name) else {
+                    return toolInvalidParamsResult("create_region 'name' must be 1-255 characters with no control characters")
+                }
+                request["name"] = name
+            }
+            let traceID = await startTraceIfEnabled(command: command)
+            let result = await withWriteBoundaryArmed(traceID) { [request] in
+                await router.route(operation: "region.create", params: request)
             }
             return await finalizeTrace(toolTextResultTreatingUnverifiedAsError(result), traceID: traceID)
 
@@ -228,6 +253,11 @@ struct EditDispatcher: OperationTraceDispatching {
         default:
             return Self.unhandledCommandResult(command, label: "edit")
         }
+    }
+
+    private static func isRegionName(_ name: String) -> Bool {
+        !name.isEmpty && name.count <= 255
+            && !name.unicodeScalars.contains { CharacterSet.controlCharacters.contains($0) }
     }
 
     private static func routeEditCommand(

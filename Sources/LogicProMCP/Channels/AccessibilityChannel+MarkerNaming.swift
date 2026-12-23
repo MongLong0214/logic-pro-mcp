@@ -9,7 +9,10 @@ import Foundation
 /// written there could land on another marker.
 ///
 /// The window does not say which marker it holds. Only its text does, so a name is written only
-/// where no other marker can hold that text.
+/// where no other marker can hold that text. Where another one can, the name goes into the field of
+/// Navigate > Rename Marker, whose place in the ruler says which marker it belongs to (LB-129).
+/// Opening that field deletes the marker's notes however it is left (24 of 24), so it is opened only
+/// on a marker whose text was read and holds nothing below its name.
 extension AccessibilityChannel {
     /// The first answer of `read`, asked again every 50 ms for at most half a second.
     private static func settled<Value>(_ read: () -> Value?) -> Value? {
@@ -186,16 +189,11 @@ extension AccessibilityChannel {
             if let failure = setCatch(false) { return failure }
             if let failure = setEditing(true) { return failure }
             // The window stays with its marker from here on. Its text has to be the target's and fit no
-            // other marker: `##` in it stands for the marker's number.
-            func canHold(_ text: String, _ marker: MarkerState) -> Bool {
-                let line = String(text.prefix { !$0.isNewline })
-                return [line, line.replacingOccurrences(of: "##", with: String(marker.id + 1))]
-                    .contains { $0.trimmingCharacters(in: .whitespacesAndNewlines) == marker.name }
-            }
-            guard let bound = settled({ text().flatMap { canHold($0, markers[index]) ? $0 : nil } }) else {
+            // other marker.
+            guard let bound = settled({ text().flatMap { markerText($0, canBe: markers[index]) ? $0 : nil } }) else {
                 return "bound_text"
             }
-            guard !markers.contains(where: { $0.id != markers[index].id && canHold(bound, $0) }) else {
+            guard !markers.contains(where: { $0.id != markers[index].id && markerText(bound, canBe: $0) }) else {
                 return "bound_text_not_unique"
             }
             guard let editor = settled({ () -> AXUIElement? in
@@ -216,12 +214,209 @@ extension AccessibilityChannel {
         var extras: [String: Any] = [:]
         _ = setEditing(false)
         if wasCatching?.boolValue == true, setCatch(true) != nil { extras["marker_text_catch_restored"] = false }
+        if !closeMarkerText(window, runtime: runtime) { extras["marker_text_window_closed"] = false }
+        return (failedStage, extras)
+    }
+
+    /// Whether `text` can be the text of `marker`: `##` in it stands for the marker's number.
+    private static func markerText(_ text: String, canBe marker: MarkerState) -> Bool {
+        let line = String(text.prefix { !$0.isNewline })
+        return [line, line.replacingOccurrences(of: "##", with: String(marker.id + 1))]
+            .contains { $0.trimmingCharacters(in: .whitespacesAndNewlines) == marker.name }
+    }
+
+    private static func closeMarkerText(_ window: AXUIElement, runtime: AXLogicProElements.Runtime) -> Bool {
         if let button: AXUIElement = AXHelpers.getAttribute(window, kAXCloseButtonAttribute, runtime: runtime.ax) {
             _ = AXHelpers.performAction(button, kAXPressAction, runtime: runtime.ax)
         }
-        if settled({ AXLogicProElements.markerTextWindows(runtime: runtime).isEmpty ? true : nil }) == nil {
-            extras["marker_text_window_closed"] = false
+        return settled({ AXLogicProElements.markerTextWindows(runtime: runtime).isEmpty ? true : nil }) != nil
+    }
+
+    // MARK: - Navigate > Rename Marker
+
+    /// The field starts this far right of the playhead's mark when the playhead is at the marker's
+    /// start (23 of 23), and is this wide.
+    private static let markerFieldOffset: CGFloat = 10, markerFieldWidth: CGFloat = 202
+
+    /// A field was opened on a marker that is not the target.
+    static let markerFieldElsewhere = "field_place"
+    /// The name was written and the field did not close.
+    static let markerFieldStillOpen = "field_open"
+
+    private static func positionParts(_ position: String) -> [Int] { position.split(separator: ".").compactMap { Int($0) } }
+
+    /// Whether every one of `markers` is at least one bar away from `position`. Zoomed out, a bar is
+    /// 7 px wide, and nothing closer can be told apart by its place in the ruler.
+    static func isABarAway(_ position: [Int], from markers: [MarkerState]) -> Bool {
+        guard position.count == 4 else { return false }
+        return markers.allSatisfy { marker in
+            let other = positionParts(marker.position)
+            guard marker.positionSource == .parser, other.count == 4 else { return false }
+            let (low, high) = position.lexicographicallyPrecedes(other) ? (position, other) : (other, position)
+            return !high.lexicographicallyPrecedes([low[0] + 1] + low.dropFirst())
         }
-        return (failedStage, extras)
+    }
+
+    /// A marker too close to where Create Marker would put a new one for its field to be told apart.
+    static func markerTooCloseToANewOne(in markers: [MarkerState], runtime: AXLogicProElements.Runtime) -> MarkerState? {
+        guard case .success(let json) = defaultGetTransportState(runtime: runtime),
+              let shown = decodeJSONValue(TransportState.self, from: json)?.positionReadback.map({ positionParts($0.value) }),
+              shown.count >= 2 else { return markers.first }
+        let bars = shown[1] == 1 ? [shown[0]] : [shown[0], shown[0] + 1]
+        return markers.first { marker in bars.contains { !isABarAway([$0, 1, 1, 1], from: [marker]) } }
+    }
+
+    private static func playheadIsAtStart(
+        ofMarker index: Int, of markers: [MarkerState], runtime: AXLogicProElements.Runtime
+    ) -> Bool {
+        guard case .success(let json) = defaultGetTransportState(runtime: runtime),
+              let transport = decodeJSONValue(TransportState.self, from: json),
+              playheadIsInside(marker: index, of: markers, transport: transport),
+              let shown = transport.positionReadback.map({ positionParts($0.value) }) else { return false }
+        return positionParts(markers[index].position).starts(with: shown)
+    }
+
+    /// The whole text of the marker under the playhead, read in the Marker Text window.
+    private static func markerTextUnderPlayhead(
+        expecting marker: MarkerState, runtime: AXLogicProElements.Runtime
+    ) -> (text: String?, closed: Bool) {
+        if case .notPressed = pressMenuItem(
+            AXLocalePolicy.openMarkerTextMenuItem, in: AXLocalePolicy.navigateMenuBar, runtime: runtime) { return (nil, true) }
+        guard let window = settled({ AXLogicProElements.markerTextWindows(runtime: runtime).first }) else { return (nil, true) }
+        let text: String? = settled {
+            AXHelpers.findAllDescendants(of: window, role: kAXTextAreaRole, maxDepth: 8, runtime: runtime.ax).first
+                .flatMap { AXHelpers.getAttribute($0, kAXValueAttribute, runtime: runtime.ax) }
+                .flatMap { markerText($0, canBe: marker) ? $0 : nil }
+        }
+        return (text, closeMarkerText(window, runtime: runtime))
+    }
+
+    /// The Tracks area's ruler: the topmost one of the window that shows the playhead.
+    static func tracksRuler(in window: AXUIElement, runtime: AXHelpers.Runtime) -> AXUIElement? {
+        AXHelpers.findAllDescendants(of: window, role: kAXValueIndicatorRole, maxDepth: 14, runtime: runtime)
+            .filter { AXLocalePolicy.playheadThumb.matches(AXHelpers.getDescription($0, runtime: runtime)) }
+            .compactMap { thumb in AXHelpers.getPosition(thumb, runtime: runtime).map { (thumb, $0.y) } }
+            .min { $0.1 < $1.1 }
+            .flatMap { AXHelpers.getAttribute($0.0, kAXParentAttribute, runtime: runtime) }
+    }
+
+    /// Writes `name` into the field Navigate > Rename Marker opens on marker `index`, for a marker the
+    /// Marker Text window cannot be tied to. Results as in `writeMarkerName`; after
+    /// `markerFieldElsewhere` and `markerFieldStillOpen` something may have changed.
+    static func writeMarkerNameInField(
+        _ name: String,
+        toMarker index: Int,
+        of markers: [MarkerState],
+        runtime: AXLogicProElements.Runtime
+    ) -> (failedStage: String?, extras: [String: Any]) {
+        let ax = runtime.ax
+        guard isABarAway(positionParts(markers[index].position), from: markers.filter { $0.id != markers[index].id }) else {
+            return ("neighbour_too_close", [:])
+        }
+        func atStart() -> Bool { playheadIsAtStart(ofMarker: index, of: markers, runtime: runtime) }
+        guard atStart() else { return ("target_unproved", [:]) }
+        var extras: [String: Any] = [:]
+        let read = markerTextUnderPlayhead(expecting: markers[index], runtime: runtime)
+        if !read.closed { return ("text_window_close", ["marker_text_window_closed": false]) }
+        guard let text = read.text, atStart() else { return ("notes_unread", extras) }
+        guard !text.contains(where: \.isNewline) else { return ("marker_has_notes", extras) }
+
+        guard let app = AXLogicProElements.appRoot(runtime: runtime) else { return ("tracks_window", extras) }
+        func openField() -> AXUIElement? {
+            guard let focused: AXUIElement = AXHelpers.getAttribute(app, kAXFocusedUIElementAttribute, runtime: ax),
+                  AXHelpers.getRole(focused, runtime: ax) == kAXTextFieldRole else { return nil }
+            return focused
+        }
+        guard openField() == nil else { return ("text_field_open", extras) }
+        // The menu item is disabled while the Marker List is Logic's main window.
+        let mainBefore: AXUIElement? = AXHelpers.getAttribute(app, kAXMainWindowAttribute, runtime: ax)
+        guard focusArrangeWindow(runtime: runtime), let window = AXLogicProElements.mainWindow(runtime: runtime),
+              let ruler = tracksRuler(in: window, runtime: ax) else { return ("ruler", extras) }
+        func markX() -> CGFloat? {
+            AXHelpers.getChildren(ruler, runtime: ax)
+                .first { AXLocalePolicy.playheadThumb.matches(AXHelpers.getDescription($0, runtime: ax)) }
+                .flatMap { AXHelpers.getPosition($0, runtime: ax)?.x }
+        }
+        let scrolled = bringMarkerFieldIntoView(ruler: ruler, window: window, markX: markX, runtime: runtime)
+        defer {
+            if let scrolled {
+                _ = AXHelpers.setAttribute(scrolled.bar, kAXValueAttribute, scrolled.was, runtime: ax)
+            }
+            if let mainBefore, !CFEqual(mainBefore, window) {
+                _ = AXHelpers.setAttribute(mainBefore, kAXMainAttribute, kCFBooleanTrue, runtime: ax)
+            }
+        }
+        guard scrolled?.inView ?? true else { return ("field_out_of_view", extras) }
+
+        func write() -> String? {
+            var field: AXUIElement?
+            // A press on the item while it is still disabled only refreshes its menu, and Logic then may
+            // replace the item (LB-149), so it is looked up for every press.
+            for attempt in 1...3 where field == nil {
+                if attempt > 1, let late = openField() {
+                    field = late
+                    break
+                }
+                guard let item = AXLogicProElements.menuItem(
+                    labelPath: [AXLocalePolicy.navigateMenuBar, AXLocalePolicy.renameMarkerMenuItem], runtime: runtime)
+                else { return "rename_menu" }
+                guard let mark = markX(), atStart(), openField() == nil, markX() == mark else { return "target_unproved" }
+                _ = AXHelpers.performAction(item, kAXPressAction, runtime: ax)
+                field = settled { openField() }
+            }
+            guard let field else { return "rename_field" }
+            func leave() -> Bool {
+                _ = AXHelpers.performAction(field, kAXConfirmAction, runtime: ax)
+                return settled({ openField() == nil ? true : nil }) != nil
+            }
+            // The ruler may still be scrolling, so the two places count once they read the same twice.
+            var last: [CGFloat]?
+            let place: [CGFloat]? = settled {
+                guard let mark = markX(), let left = AXHelpers.getPosition(field, runtime: ax)?.x else { return nil }
+                defer { last = [mark, left] }
+                return last == [mark, left] ? [mark, left] : nil
+            }
+            guard let place, abs(place[1] - place[0] - markerFieldOffset) <= 2, atStart() else {
+                extras["other_marker_notes_may_be_lost"] = true
+                return leave() ? markerFieldElsewhere : markerFieldStillOpen
+            }
+            guard AXHelpers.setAttribute(field, kAXValueAttribute, name as CFString, runtime: ax)
+                    || AXHelpers.getAttribute(field, kAXValueAttribute, runtime: ax) == name else {
+                return leave() ? "field_value" : markerFieldStillOpen
+            }
+            return leave() ? nil : markerFieldStillOpen
+        }
+        return (write(), extras)
+    }
+
+    /// Logic pushes the field left where it would pass the ruler's right end, and its place then names
+    /// no marker, so the view is scrolled first. Nil when it already fits.
+    private static func bringMarkerFieldIntoView(
+        ruler: AXUIElement, window: AXUIElement, markX: () -> CGFloat?, runtime logic: AXLogicProElements.Runtime
+    ) -> (bar: AXUIElement, was: NSNumber, inView: Bool)? {
+        let runtime = logic.ax
+        guard let origin = AXHelpers.getPosition(ruler, runtime: runtime),
+              let size = AXHelpers.getSize(ruler, runtime: runtime) else { return nil }
+        func fits() -> Bool {
+            guard let mark = markX() else { return false }
+            return mark > origin.x && mark + markerFieldOffset + markerFieldWidth < origin.x + size.width - 4
+        }
+        if fits() { return nil }
+        let bars = AXHelpers.findAllDescendants(of: window, role: kAXScrollAreaRole, maxDepth: 14, runtime: runtime)
+            .filter { area in AXHelpers.getPosition(area, runtime: runtime).map { abs($0.x - origin.x) < 2 } == true }
+            .compactMap { AXHelpers.getAttribute($0, kAXHorizontalScrollBarAttribute, runtime: runtime) as AXUIElement? }
+        guard let bar = bars.first,
+              let was: NSNumber = AXHelpers.getAttribute(bar, kAXValueAttribute, runtime: runtime),
+              case .success(let content) = trackContent(in: window, runtime: logic),
+              let width = AXHelpers.getSize(content, runtime: runtime)?.width, width > size.width else { return nil }
+        for _ in 1...4 {
+            guard let mark = markX(),
+                  let value: NSNumber = AXHelpers.getAttribute(bar, kAXValueAttribute, runtime: runtime) else { break }
+            let wanted = value.doubleValue + Double((mark - origin.x - 150) / (width - size.width))
+            _ = AXHelpers.setAttribute(bar, kAXValueAttribute, min(1, max(0, wanted)) as CFNumber, runtime: runtime)
+            usleep(100_000)
+            if fits() { return (bar, was, true) }
+        }
+        return (bar, was, false)
     }
 }

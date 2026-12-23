@@ -85,6 +85,7 @@ enum OperationID: String, CaseIterable, Codable, Sendable, Hashable {
     case editToggleStepInput = "edit.toggle_step_input"
     case editMoveToPlayhead = "edit.move_to_playhead"
     case editRenameRegion = "edit.rename_region"
+    case editCreateRegion = "edit.create_region"
     case editWriteChord = "edit.write_chord"
     case editReadChords = "edit.read_chords"
     case projectNew = "project.new"
@@ -368,7 +369,7 @@ enum OperationRegistry {
             "edit.undo", "edit.redo", "edit.cut", "edit.copy", "edit.paste", "edit.delete",
             "edit.select_all", "edit.split", "edit.join", "edit.quantize",
             "edit.bounce_in_place", "edit.normalize", "edit.duplicate", "edit.toggle_step_input",
-            "edit.move_to_playhead", "edit.rename_region", "edit.write_chord", "edit.read_chords",
+            "edit.move_to_playhead", "edit.rename_region", "edit.create_region", "edit.write_chord", "edit.read_chords",
         ],
         ToolID.logicProject.rawValue: [
             "project.new", "project.open", "project.save", "project.save_as", "project.close",
@@ -431,7 +432,7 @@ enum OperationRegistry {
         ToolID.logicEdit.rawValue: [
             "undo", "redo", "cut", "copy", "paste", "delete", "select_all", "split", "join",
             "quantize", "bounce_in_place", "normalize", "duplicate", "toggle_step_input",
-            "move_to_playhead", "rename_region", "write_chord", "read_chords",
+            "move_to_playhead", "rename_region", "create_region", "write_chord", "read_chords",
         ],
         ToolID.logicProject.rawValue: [
             "new", "open", "save", "save_as", "close", "bounce", "is_running", "launch",
@@ -902,6 +903,8 @@ enum OperationRegistry {
         (.editMoveToPlayhead, "move_to_playhead", .defaultInstall, .readbackRequired, []),
         // #1588: names the region by (track, start_bar, current_name) and reads the new name back.
         (.editRenameRegion, "rename_region", .defaultInstall, .readbackRequired, ["track", "start_bar", "current_name", "name"]),
+        // #1588: an empty MIDI region through the track's shortcut menu, read back from the Tracks area.
+        (.editCreateRegion, "create_region", .defaultInstall, .readbackRequired, ["track", "track_name", "start_bar", "name"]),
         // #1588: one chord on the global Chord Track at a bar, read back from the Chord Track.
         (.editWriteChord, "write_chord", .defaultInstall, .readbackRequired, ["bar", "root", "quality", "extensions", "bass", "replace_existing"]),
         // Mutating only in that it shows a hidden Chord Track for the read and hides it again.

@@ -89,11 +89,14 @@ final class FakeAXRuntimeBuilder: @unchecked Sendable {
     /// upward from a focused element (identity checks, window binding) reads it — a fixture that
     /// only sets children silently fails those walks and makes an identity guard look broken.
     func setChildren(_ element: AXUIElement, _ value: [AXUIElement]) {
-        children[key(for: element)] = value
+        let elementKey = key(for: element)
+        attributesLock.withLock { children[elementKey] = value }
         for child in value {
             setAttribute(child, kAXParentAttribute as String, element)
         }
     }
+
+    private func storedChildren(_ elementKey: Int) -> [AXUIElement]? { attributesLock.withLock { children[elementKey] } }
 
     /// The roles Logic's menu bar has: bar, bar item, and items below it.
     func setMenuRoles(bar: AXUIElement, menu: AXUIElement, items: [AXUIElement]) {
@@ -157,7 +160,7 @@ final class FakeAXRuntimeBuilder: @unchecked Sendable {
                     // Children live separately from scalar attributes. A name
                     // census also batches AXRole and AXChildren in this runtime.
                     if name == kAXChildrenAttribute as String {
-                        switch childrenResultHandler?(element) ?? .success(children[id] ?? []) {
+                        switch childrenResultHandler?(element) ?? .success(storedChildren(id) ?? []) {
                         case let .success(items): values.append(items as NSArray)
                         case let .failure(error): return .failure(error)
                         }
@@ -198,7 +201,7 @@ final class FakeAXRuntimeBuilder: @unchecked Sendable {
                 if let handled = childrenHandler?(element) {
                     return handled
                 }
-                return children[key(for: element)] ?? []
+                return storedChildren(key(for: element)) ?? []
             },
             performAction: { [self] element, action in
                 allActionCalls.append((key(for: element), action))
@@ -209,7 +212,7 @@ final class FakeAXRuntimeBuilder: @unchecked Sendable {
                 return true
             },
             childCount: { [self] element in
-                children[key(for: element)]?.count
+                storedChildren(key(for: element))?.count
             },
             actionNames: { [self] element in
                 if let handled = actionNamesHandler?(element) { return handled }
@@ -224,7 +227,7 @@ final class FakeAXRuntimeBuilder: @unchecked Sendable {
                 if let handled = childrenResultHandler?(element) {
                     return handled
                 }
-                return .success(children[key(for: element)] ?? [])
+                return .success(storedChildren(key(for: element)) ?? [])
             },
             attributeValueResult: { [self] element, attribute in
                 if let handled = attributeValueResultHandler?(element, attribute) {

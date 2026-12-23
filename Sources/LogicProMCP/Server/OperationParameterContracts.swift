@@ -324,6 +324,10 @@ extension OperationRegistry {
                 "current_name": .enforced(.string, .string("MIDI Region")),
                 "name": .enforced(.string, .string("Verse")),
             ], required: [["track"], ["start_bar"], ["current_name"], ["name"]]),
+            "edit.create_region": .init(params: [
+                "track": .enforced(.integer, .int(0)), "track_name": .enforced(.string, .string("Lyrics")),
+                "start_bar": .enforced(.integer, .int(5)), "name": .enforced(.string, .string("First line")),
+            ], required: [["track"], ["track_name"], ["start_bar"]]),
             "edit.write_chord": .init(params: [
                 "bar": .enforced(.integer, .int(5)), "root": .enforced(.string, .string("D")),
                 "quality": .enforced(.string, .string("major"), allowed: EditDispatcher.chordQualities),

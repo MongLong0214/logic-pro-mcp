@@ -318,6 +318,7 @@ extension ChannelRouter {
         "region.select_last":         [.accessibility],
         "region.move_to_playhead":    [.accessibility],
         "region.rename":              [.accessibility],
+        "region.create":              [.accessibility],
         "chord.write":                [.accessibility],
         "chord.read":                 [.accessibility],
 

@@ -1,0 +1,81 @@
+@preconcurrency import ApplicationServices
+import Foundation
+import Testing
+@testable import LogicProMCP
+
+/// The View menu the Mixer reveal opens, closed again through its AXMenu.
+///
+/// AXCancel on the title answers 0 and the title reads unselected, but Logic stays in the menu's event loop
+/// and answers nobody until it is restarted (LB-155). The fake does the same.
+@Suite("A menu-bar menu is cancelled on the menu, never on its title")
+struct MenuBarCancelTests {
+    private final class Fixture: @unchecked Sendable {
+        enum Item: CaseIterable { case missing, disabled, pressFails }
+        let b = FakeAXRuntimeBuilder()
+        let app: AXUIElement, view: AXUIElement, menu: AXUIElement, item: AXUIElement
+        let session = MutableBox(false), opens = MutableBox(0), keys = MutableBox(0)
+        var menuTakesCancel = true
+
+        init(_ kind: Item) {
+            app = b.element(1); view = b.element(4); menu = b.element(5); item = b.element(6)
+            let window = b.element(2), bar = b.element(3)
+            b.setAttribute(app, kAXWindowsAttribute as String, [window])
+            b.setAttribute(app, kAXMainWindowAttribute as String, window)
+            b.setAttribute(app, kAXMenuBarAttribute as String, bar)
+            b.setRole(window, kAXWindowRole as String)
+            b.setAttribute(window, kAXTitleAttribute as String, "P - Tracks")
+            b.setRole(bar, kAXMenuBarRole as String); b.setRole(view, kAXMenuBarItemRole as String)
+            b.setRole(menu, kAXMenuRole as String); b.setRole(item, kAXMenuItemRole as String)
+            b.setAttribute(view, kAXTitleAttribute as String, "View")
+            b.setAttribute(view, kAXSelectedAttribute as String, false)
+            b.setAttribute(item, kAXTitleAttribute as String, kind == .missing ? "Something Else" : "Show Mixer")
+            b.setAttribute(item, kAXEnabledAttribute as String, kind != .disabled)
+            b.setAttribute(menu, kAXSizeAttribute as String, axSize(0, 0))
+            b.setChildren(bar, [view]); b.setChildren(view, [menu]); b.setChildren(menu, [item])
+        }
+
+        func reveal() async -> AccessibilityChannel.MixerRevealResult {
+            let ax = b.makeAXRuntime(appElement: app, setAttributeHandler: nil, performActionHandler: { [self] element, action in
+                if CFEqual(element, view), action == kAXPressAction as String {
+                    opens.value += 1; session.value = true
+                    b.setAttribute(menu, kAXSizeAttribute as String, axSize(313, 436))
+                    b.setAttribute(view, kAXSelectedAttribute as String, true)
+                    return true
+                }
+                if CFEqual(element, view), action == kAXCancelAction as String {
+                    b.setAttribute(view, kAXSelectedAttribute as String, false)
+                    return true
+                }
+                if CFEqual(element, menu), action == kAXCancelAction as String {
+                    b.setAttribute(view, kAXSelectedAttribute as String, false)
+                    if menuTakesCancel { session.value = false; b.setAttribute(menu, kAXSizeAttribute as String, axSize(0, 0)) }
+                    return true
+                }
+                return false
+            })
+            let runtime = AXLogicProElements.Runtime(logicProPID: { 4242 }, ax: ax, executeAppleScript: { _ in .error("unused") })
+            let actuators = AccessibilityChannel.MenuClickActuators(
+                activateLogic: { true }, postKeyEvent: { [self] _, _, _ in keys.value += 1; return false }, raiseMixerWindow: { true })
+            return await AccessibilityChannel.ensureMixerAreaVisibleForInventory(runtime: runtime, actuators: actuators).result
+        }
+    }
+
+    @Test(arguments: Fixture.Item.allCases)
+    private func theRevealLeavesNoMenuSessionBehind(kind: Fixture.Item) async {
+        let f = Fixture(kind)
+        _ = await f.reveal()
+        #expect(f.opens.value > 0, "control: the menu was opened")
+        #expect(!f.session.value, "Logic is still in the menu")
+    }
+
+    @Test(arguments: Fixture.Item.allCases)
+    private func aMenuThatDoesNotCloseEndsTheReveal(kind: Fixture.Item) async {
+        let f = Fixture(kind)
+        f.menuTakesCancel = false
+        let result = await f.reveal()
+        #expect(f.opens.value == 1, "the title was pressed again")
+        #expect(f.keys.value == 0, "a key was sent into the open menu")
+        #expect(result.strategies.last == "view_menu_left_open")
+        #expect(!result.mixerVisible)
+    }
+}

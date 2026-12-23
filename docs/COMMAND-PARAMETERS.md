@@ -19,6 +19,7 @@ Each command's accepted parameters and the registry's policy words for it. "Clos
 |---|---|---|---|---|---|---|---|---|---|
 | `bounce_in_place` | none | none | closed | mutating | none | none | none | never_automatic | default_install |
 | `copy` | none | none | closed | mutating | none | none | none | never_automatic | default_install |
+| `create_region` | `name`: string, `start_bar`: integer, `track`: integer, `track_name`: string | `track`; `track_name`; `start_bar` | closed | mutating | none | none | readback_required | never_automatic | default_install |
 | `cut` | none | none | closed | mutating | none | none | none | never_automatic | default_install |
 | `delete` | none | none | closed | mutating | none | none | none | never_automatic | default_install |
 | `duplicate` | `scope`: string (selection, all_regions) | none | closed | mutating | none | none | readback_required | never_automatic | default_install |

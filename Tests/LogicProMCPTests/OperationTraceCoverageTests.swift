@@ -237,7 +237,7 @@ private let operationTraceCensusInternalWriteRoutes: Set<String> = [
     "mmc.play", "mmc.record_strobe", "mmc.stop",
     "nav.capture_markers", "nav.delete_marker", "nav.open_marker_list", "nav.rename_marker", "nav.zoom_to_fit",
     "plugin.insert", "plugin.insert_verified", "plugin.remove", "plugin.set_bypass_verified", "plugin.set_eq_band_verified", "plugin.set_param_verified",
-    "region.move_to_playhead", "region.rename", "chord.write", "chord.read",
+    "region.move_to_playhead", "region.rename", "region.create", "chord.write", "chord.read",
     "track.create_audio", "track.create_drummer", "track.create_external_midi", "track.create_instrument",
     "track.rename", "track.select", "track.set_arm", "track.set_automation", "track.set_input_monitoring", "track.set_instrument",
     "track.set_mute", "track.set_solo", "track.sort_verified", "track.stack",
@@ -1094,6 +1094,8 @@ private func operationTraceCoverageParams(
         return ["value": .string("1/16")]
     case .editRenameRegion:
         return ["track": .int(0), "start_bar": .int(1), "current_name": .string("MIDI Region"), "name": .string("Verse")]
+    case .editCreateRegion:
+        return ["track": .int(0), "track_name": .string("Lyrics"), "start_bar": .int(5)]
     case .editWriteChord:
         return ["bar": .int(5), "root": .string("D"), "quality": .string("major")]
     case .projectOpen:

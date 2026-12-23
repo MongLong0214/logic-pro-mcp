@@ -2476,6 +2476,8 @@ actor AccessibilityChannel: Channel {
             return await AccessibilityChannel.defaultMoveSelectedRegionToPlayhead(runtime: runtime.logicRuntime)
         case "region.select_last":
             return await AccessibilityChannel.defaultSelectLastRegion(runtime: runtime.logicRuntime)
+        case "region.create":
+            return await AccessibilityChannel.defaultCreateRegion(params: params, runtime: runtime.logicRuntime)
         case "region.rename":
             return await AccessibilityChannel.defaultRenameRegion(params: params, runtime: runtime.logicRuntime)
         case "chord.write":
