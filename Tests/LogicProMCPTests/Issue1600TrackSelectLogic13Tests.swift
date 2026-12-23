@@ -177,6 +177,17 @@ final class Logic13SelectFixture: @unchecked Sendable {
         b.setAttribute(rows[row], kAXSelectedAttribute as String, NSNumber(value: 1))
     }
 
+    /// Several rows selected, as Command-clicks leave them: the Mixer holds the strips of all of them.
+    func selectTogether(_ targets: [Int]) {
+        for (i, row) in rows.enumerated() {
+            b.setAttribute(row, kAXSelectedAttribute as String, NSNumber(value: targets.contains(i) ? 1 : 0))
+        }
+        if let mixer {
+            b.setAttribute(mixer, kAXSelectedChildrenAttribute as String,
+                           targets.compactMap { target in owners.firstIndex { $0 == target }.map { strips[$0] } })
+        }
+    }
+
     var mixerSelectedStrip: Int? {
         guard let mixer, let selected = b.attributeValue(mixer, kAXSelectedChildrenAttribute as String) as? [AXUIElement],
               selected.count == 1 else { return nil }
@@ -506,11 +517,23 @@ struct Issue1600TrackSelectLogic13Tests {
         #expect(await keys.executedOps.isEmpty)
     }
 
-    /// Two rows selected: there is no single header whose strip the Mixer names, so nothing binds.
+    /// Several selected tracks are ordinary use: the one asked for becomes the only one, whether it was among
+    /// them or not (all eight such renames were refused in Logic 13.0, 2026-12-23).
+    @Test(arguments: [[1, 2], [0, 1], [0, 1, 2]])
+    func aTrackIsSelectedAloneOutOfSeveralSelectedOnes(before: [Int]) {
+        let f = Logic13SelectFixture(headers: names, strips: inOrder(names), selected: 2)
+        f.selectTogether(before)
+        #expect(f.outcome(0) == .selected)
+        #expect(f.events == ["rail_write", "mixer_write:0"])
+        #expect(f.selectedRow == 0)
+        #expect(f.mixerSelectedStrip == 0)
+    }
+
+    /// Two rows selected, but the Mixer names only one of them: nothing binds.
     @Test func anUnreadRelationshipRefusesBeforeWriting() async {
         let f = Logic13SelectFixture(headers: names, strips: inOrder(names), selected: 2)
         f.alsoSelect(1)
-        #expect(f.outcome(0) == .mixerRefused("selection_not_exclusive"))
+        #expect(f.outcome(0) == .mixerRefused("mixer_selected_child_not_at_selected_row"))
         #expect(f.events == ["rail_write"])
     }
 
@@ -699,7 +722,7 @@ struct TrackSelectRungOrderTests {
         // on its account. The Mixer route refuses an unreadable relationship and the rail write is
         // the rung left.
         let outcome = AXLogicProElements.selectTrackOutcome(at: 0, runtime: logic)
-        #expect(outcome == .mixerRefused("selection_not_exclusive"))
+        #expect(outcome == .mixerRefused("mixer_selected_child_not_at_selected_row"))
         #expect(f.events.last == "rail_write")
     }
 
