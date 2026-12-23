@@ -416,13 +416,14 @@ class TheRepositorysOwnComposition(GuardRun):
         self.assertIn("provider", err)
         self.assertIn("es", err)
 
-    def test_all_four_compositions_name_every_supported_locale_and_verify(self):
+    def test_every_composition_names_every_supported_locale_and_verifies(self):
         canon = _load("canon_for_composition_locale_control", "logic_canon.py")
         waivers = guard.waivers()
         composed = {name: entry["composed_from"] for name, entry in waivers.items()
                     if "composed_from" in entry}
         self.assertEqual(set(composed), {"metronomeClickKeyCommandName", "showLibraryMenuItem",
-                                         "trackHeadersDescription", "trackContentExplicit"})
+                                         "trackHeadersDescription", "trackContentExplicit",
+                                         "showChordTrackMenuItem", "hideChordTrackMenuItem"})
         for name, composition in composed.items():
             for field in ("template_values", "noun_values"):
                 self.assertEqual(set(composition[field]), set(canon.LOCALE_NAMES), (name, field))
