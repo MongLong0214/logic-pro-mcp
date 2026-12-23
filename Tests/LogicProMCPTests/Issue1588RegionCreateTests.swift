@@ -305,7 +305,8 @@ struct Issue1588RegionCreateTests {
         ("Spur 5", nil),
     ] as [(String, Bool?)])
     func startOnBar(help: String, expected: Bool?) {
-        #expect(AccessibilityChannel.regionStartsOnBar(help: help) == expected)
+        let onBar = AccessibilityChannel.regionStartsOnBar(help: help)
+        #expect(String(describing: onBar) == String(describing: expected))
     }
 
     @Test("a menu that comes after the wait is cancelled before the playhead moves")
@@ -350,7 +351,7 @@ struct Issue1588RegionCreateTests {
     }
 
     @Test("create_region validates its parameters before routing")
-    func parameters() async {
+    func parameters() async throws {
         #expect(ChannelRouter.routingTable["region.create"] == [.accessibility])
         for params: [String: Value] in [
             ["track_name": .string("Lyrics"), "start_bar": .int(5)], ["track": .int(1), "start_bar": .int(5)],
@@ -359,7 +360,8 @@ struct Issue1588RegionCreateTests {
         ] {
             let result = await EditDispatcher.handle(
                 command: "create_region", params: params, router: ChannelRouter(), cache: StateCache())
-            #expect(result.isError == true)
+            let isError = try #require(result.isError)
+        #expect(isError)
         }
     }
 }

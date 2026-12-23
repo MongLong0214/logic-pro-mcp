@@ -145,7 +145,8 @@ struct ExportByPanelTests {
         #expect(model.userPanel != nil)
         #expect(model.presses == 0)
         #expect(hint.contains("저장"))
-        #expect(hint.contains("‘Same’ 바운스") == (moment != .insteadOfTheFolderPanel))
+        let namesTheBounce = hint.contains("‘Same’ 바운스")
+        if moment == .insteadOfTheFolderPanel { #expect(!namesTheBounce) } else { #expect(namesTheBounce) }
         #expect(model.open == [.withTheBounceWindow: .bounce, .insteadOfTheFolderPanel: .none][moment, default: .savePanel])
         #expect(place.files(place.out).isEmpty)
     }
@@ -170,7 +171,8 @@ struct ExportByPanelTests {
         (model.plugInIsOpen, model.offersDepths) = (true, ["24비트"])
         let outcome = ProjectBounce.perform(place.request(depth: .b16), logic: model.logic)
         #expect(outcome.stage == "setting_not_taken")
-        #expect(outcome.hint?.contains("open") == false)
+        let hint = try #require(outcome.hint)
+        #expect(!hint.contains("open"))
         #expect(!model.panelIsOpen())
         #expect(model.clock < 3, "\(model.clock) s")
         model.offersDepths = ["16비트", "24비트"]
@@ -369,7 +371,8 @@ struct ExportByPanelTests {
         model.writtenSeconds = 0.5
         let first = try answer(place, logic, timeout: 60)
         #expect(first["failure_stage"] as? String == "result_incomplete")
-        #expect(first["cycle_restored"] as? Bool == true)
+        let firstCycle1 = try #require(first["cycle_restored"] as? Bool)
+        #expect(firstCycle1)
         #expect(!cycle.isOn)
         cycle.isOn = true
         #expect(try answer(place, logic)["failure_stage"] as? String == "earlier_export_unclear")
@@ -384,7 +387,8 @@ struct ExportByPanelTests {
         for stage in ["timed_out", "still_exporting"] {
             let during = try answer(place, logic)
             #expect(during["failure_stage"] as? String == stage)
-            #expect(during["cycle_restored"] as? Bool == false)
+            let duringCycle2 = try #require(during["cycle_restored"] as? Bool)
+            #expect(!duringCycle2)
             #expect(during["cycle_before"] as? String == "off")
         }
         #expect(cycle.isOn)
@@ -393,7 +397,8 @@ struct ExportByPanelTests {
         try place.save()
         let after = try answer(place, logic)
         #expect(after["failure_stage"] as? String == "earlier_export_unclear")
-        #expect(after["cycle_restored"] as? Bool == true)
+        let afterCycle3 = try #require(after["cycle_restored"] as? Bool)
+        #expect(afterCycle3)
         #expect(!cycle.isOn)
     }
 
@@ -404,13 +409,15 @@ struct ExportByPanelTests {
         cycle.canRestore = false
         let refused = try answer(place, logic)
         #expect(refused["failure_stage"] as? String == "dialog_beside")
-        #expect(refused["cycle_restored"] as? Bool == false)
+        let refusedCycle4 = try #require(refused["cycle_restored"] as? Bool)
+        #expect(!refusedCycle4)
         #expect(refused["cycle_before"] as? String == "off")
         #expect(cycle.isOn)
         model.closeAll()
         cycle.canRestore = true
         let again = try answer(place, logic)
-        #expect(again["cycle_restored"] as? Bool == true)
+        let againCycle5 = try #require(again["cycle_restored"] as? Bool)
+        #expect(againCycle5)
         #expect(!cycle.isOn)
         #expect(place.files(place.out) == ["Mix.v1 é.wav"])
     }
@@ -429,7 +436,8 @@ struct ExportByPanelTests {
         cycle.canRestore = false
         model.whenPressed = { _ in cycle.canRestore = true }
         let again = try answer(place, logic)
-        #expect(again["cycle_restored"] as? Bool == true)
+        let againCycle6 = try #require(again["cycle_restored"] as? Bool)
+        #expect(againCycle6)
         #expect(!cycle.isOn)
     }
 
